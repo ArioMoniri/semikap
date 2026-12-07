@@ -9,6 +9,7 @@
  */
 
 import type { BenchmarkRecord } from './types';
+import { studentTQuantile } from '../stats/paired-t';
 
 /** Metadata field a set of records can be stratified by. */
 export type SubgroupKey =
@@ -91,5 +92,82 @@ export function subgroupSegmentation(
     });
   }
   out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return out;
+}
+
+// --- Per model, then per subgroup ---------------------------------------------
+
+/** Per-case metric a subgroup table can show. */
+export type SubgroupMetric = 'dice' | 'iou' | 'hd95Mm' | 'assdMm';
+
+/** One cell: a model's mean over the distinct cases of one subgroup, with a CI. */
+export interface SubgroupCell {
+  key: string;
+  /** Distinct cases with a finite value. */
+  n: number;
+  mean: number;
+  /** (1 − α) CI of the mean; NaN when n < 2. Clipped to [0, 1] for Dice and IoU. */
+  ciLow: number;
+  ciHigh: number;
+  ciMethod: string;
+}
+
+export interface ModelSubgroups {
+  /** Model key `name@version`. */
+  model: string;
+  rows: SubgroupCell[];
+}
+
+const byKey = <T>(a: [string, T], b: [string, T]) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+
+/**
+ * Subgroup metrics grouped by model first, then by the metadata field, so
+ * models are never pooled into one mean. Each case counts once per model: the
+ * metric is macro-averaged over the record's labels (NaN labels ignored), and a
+ * later record for the same model and case replaces an earlier one. The CI is
+ * the Student-t interval mean ± t_{1−α/2, n−1}·s/√n over cases.
+ */
+export function subgroupByModel(
+  records: readonly BenchmarkRecord[],
+  key: SubgroupKey,
+  metric: SubgroupMetric = 'dice',
+  opts: { alpha?: number } = {},
+): ModelSubgroups[] {
+  const alpha = opts.alpha ?? 0.05;
+  const byModel = new Map<string, Map<string, { bucket: string; value: number }>>();
+  for (const rec of records) {
+    if (rec.task !== 'segmentation' || !rec.segmentation?.length) continue;
+    const model = `${rec.model.name}@${rec.model.version}`;
+    if (!byModel.has(model)) byModel.set(model, new Map());
+    byModel.get(model)!.set(rec.case.caseId, {
+      bucket: bucketOf(rec, key),
+      value: mean(rec.segmentation.map((s) => s[metric])),
+    });
+  }
+  const bounded = metric === 'dice' || metric === 'iou';
+  const level = Number(((1 - alpha) * 100).toFixed(2));
+  const ciMethod = `Student t interval over cases (${level}%)${bounded ? ', clipped to [0, 1]' : ''}`;
+  const out: ModelSubgroups[] = [];
+  for (const [model, cases] of [...byModel].sort(byKey)) {
+    const buckets = new Map<string, number[]>();
+    for (const { bucket, value } of cases.values()) {
+      if (!Number.isFinite(value)) continue;
+      buckets.set(bucket, [...(buckets.get(bucket) ?? []), value]);
+    }
+    const rows: SubgroupCell[] = [...buckets].sort(byKey).map(([bucket, vals]) => {
+      const n = vals.length;
+      const m = vals.reduce((s, v) => s + v, 0) / n;
+      let lo = NaN;
+      let hi = NaN;
+      if (n >= 2) {
+        const sd = Math.sqrt(vals.reduce((s, v) => s + (v - m) ** 2, 0) / (n - 1));
+        const half = studentTQuantile(1 - alpha / 2, n - 1) * (sd / Math.sqrt(n));
+        lo = bounded ? Math.max(0, m - half) : m - half;
+        hi = bounded ? Math.min(1, m + half) : m + half;
+      }
+      return { key: bucket, n, mean: m, ciLow: lo, ciHigh: hi, ciMethod };
+    });
+    out.push({ model, rows });
+  }
   return out;
 }

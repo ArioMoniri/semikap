@@ -7,7 +7,7 @@
 
 import { useState } from 'react';
 import { GitCompare } from 'lucide-react';
-import { parseLabelCsv, parseLabelJson, type CaseLabel } from '../lib/datasets/labels';
+import { parseLabelFile, type CaseLabel } from '../lib/datasets/labels';
 import { deLongTest, type DeLongResult } from '../lib/stats/roc-compare';
 import { mcNemarTest, type McNemarResult } from '../lib/stats/paired-tests';
 import { ActionButton } from './ui/Button';
@@ -22,8 +22,7 @@ function fmt(n: number, d = 4): string {
 
 async function readLabels(f: File | null): Promise<CaseLabel[] | null> {
   if (!f) return null;
-  const text = await f.text();
-  return f.name.toLowerCase().endsWith('.json') ? parseLabelJson(text) : parseLabelCsv(text);
+  return parseLabelFile(f.name, new Uint8Array(await f.arrayBuffer()));
 }
 
 export function BenchmarkRocComparePanel() {
@@ -77,8 +76,8 @@ export function BenchmarkRocComparePanel() {
         Import <code>caseId,label,score</code> for two classifiers to compare their ROC AUCs (DeLong) and paired accuracy (McNemar).
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <FilePicker label="Model A scores" accept=".csv,.json" onFiles={(f) => setFileA(f[0] ?? null)} />
-        <FilePicker label="Model B scores" accept=".csv,.json" onFiles={(f) => setFileB(f[0] ?? null)} />
+        <FilePicker label="Model A scores" accept=".csv,.tsv,.txt,.xlsx,.json" onFiles={(f) => setFileA(f[0] ?? null)} />
+        <FilePicker label="Model B scores" accept=".csv,.tsv,.txt,.xlsx,.json" onFiles={(f) => setFileB(f[0] ?? null)} />
       </div>
       <div className="flex flex-wrap items-end gap-2">
         <Field label="McNemar threshold" className="w-36">
@@ -102,7 +101,15 @@ export function BenchmarkRocComparePanel() {
             {count(nPaired ?? 0, 'paired case')}: {delong.nPos} positive, {delong.nNeg} negative
           </div>
           <div>
-            DeLong: AUC A {fmt(delong.auc1)}, AUC B {fmt(delong.auc2)}, z = {fmt(delong.z, 3)}, p = {fmt(delong.pValue)}
+            AUC A {fmt(delong.auc1)} ({Math.round(delong.confLevel * 100)}% CI {fmt(delong.auc1Ci[0], 3)} to{' '}
+            {fmt(delong.auc1Ci[1], 3)}), AUC B {fmt(delong.auc2)} ({fmt(delong.auc2Ci[0], 3)} to {fmt(delong.auc2Ci[1], 3)})
+          </div>
+          <div className="font-medium">
+            ΔAUC (A − B) {fmt(delong.aucDiff)}, {Math.round(delong.confLevel * 100)}% CI {fmt(delong.ciLow)} to{' '}
+            {fmt(delong.ciHigh)}
+          </div>
+          <div className="text-muted">
+            {delong.test}: z = {fmt(delong.z, 3)}, p = {fmt(delong.pValue)}
           </div>
           {mcnemar && (
             <div>

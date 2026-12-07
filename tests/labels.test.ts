@@ -7,6 +7,24 @@ import {
 } from '../src/lib/datasets/labels';
 
 describe('parseLabelCsv', () => {
+  it('carries patientId (aliases patient_id, PatientID, Patient ID) so stored runs can use the patient bootstrap', () => {
+    for (const h of ['patientId', 'patient_id', 'PatientID', 'Patient ID']) {
+      const rows = parseLabelCsv(`case_id,${h},label,score\nc1,P1,1,0.9\nc2,,0,0.2`);
+      expect(rows).toEqual<CaseLabel[]>([
+        { caseId: 'c1', label: 1, score: 0.9, patientId: 'P1' },
+        { caseId: 'c2', label: 0, score: 0.2 },
+      ]);
+    }
+  });
+
+  it('reads semicolon files with decimal-comma scores', () => {
+    expect(parseLabelCsv('CaseID;label;score\nc1;1;0,91')).toEqual([{ caseId: 'c1', label: 1, score: 0.91 }]);
+  });
+
+  it('reads patientId from JSON rows', () => {
+    expect(parseLabelJson('[{"caseId":"c1","label":1,"score":0.5,"patientId":"P7"}]')[0]!.patientId).toBe('P7');
+  });
+
   it('parses header plus three rows including a score column', () => {
     const csv = 'caseId,label,score\nc1,1,0.9\nc2,0,0.1\nc3,1,0.75';
     const rows = parseLabelCsv(csv);
@@ -48,15 +66,15 @@ describe('parseLabelCsv', () => {
   });
 
   it('throws when the label column is missing', () => {
-    expect(() => parseLabelCsv('caseId,score\nc1,0.9')).toThrow(/label column/i);
+    expect(() => parseLabelCsv('caseId,score\nc1,0.9')).toThrow(/Column "label" not found\. Accepted names: label, class, truth/);
   });
 
   it('throws when the caseId column is missing', () => {
-    expect(() => parseLabelCsv('label,score\n1,0.9')).toThrow(/caseId column/i);
+    expect(() => parseLabelCsv('label,score\n1,0.9')).toThrow(/Column "case ID" not found\. Accepted names: caseId, case_id, CaseID/);
   });
 
   it('throws on an unparseable label value', () => {
-    expect(() => parseLabelCsv('id,label\nc1,maybe')).toThrow(/Unparseable label/i);
+    expect(() => parseLabelCsv('id,label\nc1,maybe')).toThrow(/Row 2: label "maybe" is not a binary outcome/);
   });
 });
 

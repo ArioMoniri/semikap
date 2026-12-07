@@ -7,7 +7,8 @@
  * hashed with the profile's salt, which stays in this browser profile.
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { clearMonitoring, loadMonitoring, saveMonitoring } from '../lib/state/profile-data';
 import { AlertTriangle, Database, Download, FileJson, FileText, Info, Shield } from 'lucide-react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { generateHtmlReport } from '../lib/benchmark/report';
@@ -223,6 +224,31 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
   const [subField, setSubField] = useState<SubgroupField>('scanner');
   const [subMetric, setSubMetric] = useState<MonitorMetric>('agreement');
   const [minN, setMinN] = useState(DEFAULT_MIN_N);
+  // Restore this profile's last imported records (IndexedDB); an import made meanwhile wins.
+  useEffect(() => {
+    let cancelled = false;
+    if (profileId) {
+      void loadMonitoring<MonitorRecord>(profileId).then((saved) => {
+        if (cancelled || !saved || saved.records.length === 0) return;
+        setMonitor((cur) => (cur.length ? cur : saved.records));
+        setSource((cur) => cur ?? saved.source);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [profileId]);
+
+  function remember(recs: MonitorRecord[], name: string) {
+    if (profileId) void saveMonitoring(profileId, recs, name);
+  }
+
+  function onForget() {
+    setMonitor([]);
+    setSource(null);
+    setNotice(null);
+    if (profileId) void clearMonitoring(profileId);
+  }
 
   const built = useMemo((): { report: MonitoringReport | null; error: string | null } => {
     if (monitor.length === 0) return { report: null, error: null };
@@ -260,6 +286,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     setFailed(null);
     setMonitor(res.records);
     setSource(name);
+    remember(res.records, name);
     return true;
   }
 
@@ -285,6 +312,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     setFailed(null);
     setMonitor(res.records);
     setSource('local benchmark runs');
+    remember(res.records, 'local benchmark runs');
     if (res.skipped.length > 0) {
       setNotice(
         `${count(res.records.length, 'run')} converted; ${res.skipped.length} skipped (no binary AI result).`
@@ -388,6 +416,9 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
               {report.firstExam?.slice(0, 10)} to {report.lastExam?.slice(0, 10)}
             </span>
             <span>from {source}</span>
+            <Button size="sm" variant="ghost" onClick={onForget} title="Remove these records from this profile on this device">
+              Forget records
+            </Button>
             <label className="inline-flex items-center gap-1">
               Compare AI with
               <select aria-label="Reference" value={reference} onChange={(e) => setReference(e.target.value as ReferenceKind)} className={SELECT}>

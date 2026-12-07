@@ -29,7 +29,8 @@ import { downloadText } from '../lib/ui/download';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
-import { Checkbox } from './ui/Input';
+import { Checkbox, Field, Select } from './ui/Input';
+import { recommendedFoundationModels } from '../lib/registry/recommended';
 import { count } from '../lib/ui/format';
 import { Progress } from './ui/Progress';
 
@@ -81,6 +82,15 @@ function ModelLoader() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const recommended = useMemo(() => recommendedFoundationModels(), []);
+  const [recommendedId, setRecommendedId] = useState('');
+
+  function onRecommended(id: string) {
+    setRecommendedId(id);
+    setError(null);
+    setNotice(null);
+    setManifest(recommended.find((r) => r.id === id)?.manifest ?? null);
+  }
 
   async function onManifest(f: File | undefined) {
     setError(null);
@@ -151,12 +161,31 @@ function ModelLoader() {
 
   return (
     <Section title="Load a model">
+      <Field
+        label="Recommended model"
+        help="Curated models that run in the browser, with their licence. Choosing one fills in the manifest; nothing is downloaded until you ask."
+      >
+        <Select value={recommendedId} onChange={(e) => onRecommended(e.target.value)} data-testid="foundation-recommended">
+          <option value="">Choose a recommended model…</option>
+          {recommended.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.manifest.name} · {r.task} · {r.sizeMb} MB · {r.licenseTags.join(', ')}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {recommendedId && (
+        <div className="text-caption text-muted">{recommended.find((r) => r.id === recommendedId)?.note}</div>
+      )}
       <FilePicker
-        label="Model manifest"
+        label="Or a model manifest"
         help="A tamias.foundation.v1 JSON file."
         accept=".json,application/json"
         testId="foundation-manifest-input"
-        onFiles={(f) => void onManifest(f[0])}
+        onFiles={(f) => {
+          setRecommendedId('');
+          void onManifest(f[0]);
+        }}
       />
 
       {manifest && (

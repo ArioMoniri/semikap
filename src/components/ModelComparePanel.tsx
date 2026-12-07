@@ -20,7 +20,8 @@ import { useMemo, useState } from 'react';
 import { FileUp } from 'lucide-react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import {
-  COMPARE_METRICS,
+  compareMetricsFor,
+  defaultCompareMetric,
   classificationRunModels,
   metricMapsByModel,
   pairClassificationRuns,
@@ -28,7 +29,8 @@ import {
   type CompareMetric,
 } from '../lib/eval/compare-records';
 import { pairedLeaderboard, type Adjustment, type Leaderboard, type PairComparison } from '../lib/stats/paired-t';
-import { parseClsResultsCsv, type ClsResultRow } from '../lib/stats/results-import';
+import { parseClsResultsFile, type ClsResultRow } from '../lib/stats/results-import';
+import { exampleResultsFile } from '../lib/benchmark/example-results';
 import {
   compareThresholdWeightedScores,
   decisionCurve,
@@ -38,6 +40,7 @@ import {
 import { calibrationSummary, type CalibrationSummary } from '../lib/eval/calibration';
 import { LineChart } from './plots/Plots';
 import { FilePicker } from './ui/FilePicker';
+import { Button } from './ui/Button';
 import { Checkbox } from './ui/Input';
 import { count } from '../lib/ui/format';
 
@@ -232,11 +235,12 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
   const [centers, setCenters] = useState('0.1, 0.3');
   const [width, setWidth] = useState(0.03);
 
-  async function onFile(file: File | undefined) {
+  async function onFile(file: { name: string; bytes: Uint8Array } | File | undefined) {
     setFileError(null);
     if (!file) return;
     try {
-      const parsed = parseClsResultsCsv(await file.text());
+      const bytes = file instanceof File ? new Uint8Array(await file.arrayBuffer()) : file.bytes;
+      const parsed = await parseClsResultsFile(file.name, bytes);
       const bad = parsed.find((r) => r.scoreA < 0 || r.scoreA > 1 || r.scoreB < 0 || r.scoreB > 1);
       if (bad) throw new Error(`case ${bad.caseId}: scores must be probabilities in [0, 1].`);
       if (parsed.length < 2) throw new Error('need at least 2 cases.');
@@ -260,7 +264,8 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
           y: rows.map((r) => r.label),
           a: rows.map((r) => r.scoreA),
           b: rows.map((r) => r.scoreB),
-          clusters: ids.every((p) => p !== undefined) ? (ids as string[]) : undefined,
+          // A case without a patient ID is its own cluster, so one missing ID does not switch off clustering.
+          clusters: ids.some((p) => p !== undefined) ? rows.map((r) => r.patientId ?? `\u0000case:${r.caseId}`) : undefined,
         },
         error: null,
       };
@@ -378,12 +383,19 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
           </div>
         )
       ) : (
-        <FilePicker
-          label="Probabilities file (.csv / .tsv)"
-          inputLabel="Per-case probabilities file"
-          accept=".csv,.tsv,.txt,text/csv"
-          onFiles={(f) => void onFile(f[0])}
-        />
+        <div className="flex flex-wrap items-end gap-2">
+          <FilePicker
+            label="Probabilities file (.csv, .tsv or .xlsx)"
+            inputLabel="Per-case probabilities file"
+            help="Columns caseId, label, scoreA, scoreB; add patientId for a patient-level bootstrap."
+            accept=".csv,.tsv,.txt,.xlsx,text/csv"
+            onFiles={(f) => void onFile(f[0])}
+            chosen={fileName || null}
+          />
+          <Button variant="ghost" size="sm" onClick={() => void onFile(exampleResultsFile('classification'))}>
+            Load example
+          </Button>
+        </div>
       )}
       <div className="flex flex-wrap items-end gap-2">
         <label className={MUTED}>
@@ -444,7 +456,13 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
             </div>
             <div>
               A − B {fmt(result.cmp.meanDiff, 4)}, {ciLabel(alpha)} [{fmt(result.cmp.ciLow, 4)}, {fmt(result.cmp.ciHigh, 4)}]
-              by {result.grouped ? `patient-level bootstrap over ${result.cmp.clusters} patients` : 'case bootstrap'}, p{' '}
+              by{' '}
+              {result.grouped
+                ? `patient-level (cluster) bootstrap over ${count(result.cmp.clusters, 'patient')}`
+                : data.data?.clusters
+                  ? 'case bootstrap (every patient has one case)'
+                  : 'case bootstrap (no patient IDs, so cases are treated as independent)'}
+              , p{' '}
               {fmtP(result.cmp.bootstrapP)} (paired t p {fmtP(result.cmp.t.pTwoSided)})
             </div>
             <div className="font-semibold">
@@ -484,7 +502,10 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
 }
 
 export function ModelComparePanel({ records }: { records: BenchmarkRecord[] }) {
-  const [metric, setMetric] = useState<CompareMetric>('dice');
+  // Starts on the task's metric (Dice for segmentation, per-case Brier for classification runs).
+  const metricOptions = useMemo(() => compareMetricsFor(records), [records]);
+  const [picked, setMetric] = useState<CompareMetric | null>(null);
+  const metric = picked && metricOptions.some((m) => m.key === picked) ? picked : defaultCompareMetric(records, { perCase: true });
   const [mode, setMode] = useState<'all-pairs' | 'vs-baseline'>('all-pairs');
   const [baseline, setBaseline] = useState('');
   const [adjust, setAdjust] = useState<Adjustment>('holm');
@@ -492,7 +513,7 @@ export function ModelComparePanel({ records }: { records: BenchmarkRecord[] }) {
   const [margin, setMargin] = useState(0);
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
 
-  const meta = COMPARE_METRICS.find((m) => m.key === metric)!;
+  const meta = metricOptions.find((m) => m.key === metric)!;
   const maps = useMemo(() => metricMapsByModel(records, metric), [records, metric]);
   const clusterOf = useMemo(() => patientOfCase(records), [records]);
   const allModels = useMemo(() => [...maps.keys()].sort(), [maps]);
@@ -542,7 +563,7 @@ export function ModelComparePanel({ records }: { records: BenchmarkRecord[] }) {
         <label className={MUTED}>
           Metric
           <select value={metric} onChange={(e) => setMetric(e.target.value as CompareMetric)} className={SELECT}>
-            {COMPARE_METRICS.map((m) => (
+            {metricOptions.map((m) => (
               <option key={m.key} value={m.key}>
                 {m.label} ({m.higherIsBetter ? 'higher' : 'lower'} is better)
               </option>

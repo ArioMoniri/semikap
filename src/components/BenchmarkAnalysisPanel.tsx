@@ -6,7 +6,7 @@
 
 import { useState } from 'react';
 import { summarizeCompleteness } from '../lib/benchmark/completeness';
-import { subgroupSegmentation, type SubgroupKey } from '../lib/benchmark/subgroup';
+import { subgroupByModel, type SubgroupCell, type SubgroupKey } from '../lib/benchmark/subgroup';
 import { concordanceFromRecords } from '../lib/benchmark/concordance';
 import { auditNetwork, type NetEntry } from '../lib/benchmark/network-log';
 import { caseReviewRows, sortRows, type SortKey } from '../lib/benchmark/case-review';
@@ -91,15 +91,20 @@ export function BenchmarkAnalysisPanel({
   }
 
   const completeness = summarizeCompleteness(records);
-  const caseCount = new Set(records.map((r) => r.case.caseId)).size;
-  // Subgroups are computed per model, so two models scored on the same cases
-  // are never pooled into one row.
-  const byModel = new Map<string, BenchmarkRecord[]>();
-  for (const r of records) byModel.set(r.model.name, [...(byModel.get(r.model.name) ?? []), r]);
-  const subgroupRows = [...byModel].flatMap(([model, recs]) =>
-    subgroupSegmentation(recs, subKey).map((g) => ({ model, ...g }))
+  // Subgroups per model, then per group: models are never pooled, each case
+  // counts once per model (a re-run replaces the earlier record), and each
+  // cell has its n of distinct cases and a 95% CI.
+  const byMetric = {
+    dice: subgroupByModel(records, subKey, 'dice'),
+    iou: subgroupByModel(records, subKey, 'iou'),
+    hd95: subgroupByModel(records, subKey, 'hd95Mm'),
+  };
+  const cell = (m: keyof typeof byMetric, model: string, key: string): SubgroupCell | undefined =>
+    byMetric[m].find((g) => g.model === model)?.rows.find((r) => r.key === key);
+  const subgroupRows = byMetric.dice.flatMap((g) =>
+    g.rows.map((r) => ({ model: g.model, key: r.key, dice: r, iou: cell('iou', g.model, r.key), hd95: cell('hd95', g.model, r.key) }))
   );
-  const severalModels = byModel.size > 1;
+  const severalModels = completeness.summary.models > 1;
   const concordance = concordanceFromRecords(records);
   // Network audit from the page's own resource timings (doc §4.10).
   const selfOrigin = typeof location !== 'undefined' ? location.origin : 'app://local';
@@ -163,8 +168,8 @@ export function BenchmarkAnalysisPanel({
       <div className="space-y-1">
         <h3 className={H3}>Data completeness</h3>
         <p className="text-muted">
-          {count(caseCount, 'case')} in {count(summary.total, 'record')}
-          {severalModels ? ` from ${count(byModel.size, 'model')}` : ''}. Of the records, {summary.withAiResult} have
+          {count(summary.cases, 'distinct case')} in {count(summary.records, 'record')}
+          {severalModels ? ` from ${count(summary.models, 'model')}` : ''}. Of the cases, {summary.withAiResult} have
           an AI result, {summary.withReference} a reference and {summary.withDicomMeta} DICOM metadata;{' '}
           <span className="font-medium text-fg">{(summary.completeFraction * 100).toFixed(0)}% are complete</span>.
         </p>
@@ -190,10 +195,11 @@ export function BenchmarkAnalysisPanel({
           <Table aria-label={`Segmentation metrics by ${fieldLabel(subKey).toLowerCase()}`}>
             <THead>
               <tr>
-                {severalModels && <Th>Model</Th>}
+                <Th>Model</Th>
                 <Th>{fieldLabel(subKey)}</Th>
                 <Th numeric>Cases</Th>
                 <Th numeric>Dice</Th>
+                <Th numeric>95% CI</Th>
                 <Th numeric>IoU</Th>
                 <Th numeric>HD95 (mm)</Th>
               </tr>
@@ -201,12 +207,15 @@ export function BenchmarkAnalysisPanel({
             <tbody>
               {subgroupRows.map((g) => (
                 <Tr key={`${g.model}|${g.key}`}>
-                  {severalModels && <Td>{g.model}</Td>}
+                  <Td>{g.model}</Td>
                   <Td>{g.key === 'unknown' ? 'Not recorded' : g.key}</Td>
-                  <Td numeric>{g.count}</Td>
-                  <Td numeric>{fmt(g.meanDice)}</Td>
-                  <Td numeric>{fmt(g.meanIou)}</Td>
-                  <Td numeric>{fmt(g.meanHd95Mm, 2)}</Td>
+                  <Td numeric>{g.dice.n}</Td>
+                  <Td numeric>{fmt(g.dice.mean)}</Td>
+                  <Td numeric title={g.dice.ciMethod}>
+                    {g.dice.n < 2 ? 'n < 2' : `${fmt(g.dice.ciLow)} to ${fmt(g.dice.ciHigh)}`}
+                  </Td>
+                  <Td numeric>{fmt(g.iou?.mean ?? NaN)}</Td>
+                  <Td numeric>{fmt(g.hd95?.mean ?? NaN, 2)}</Td>
                 </Tr>
               ))}
             </tbody>

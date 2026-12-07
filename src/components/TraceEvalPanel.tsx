@@ -11,7 +11,9 @@
  * Files are parsed on this device. Schema and formulas: docs/EVALUATION.md.
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useBenchmarkStore } from '../lib/state/benchmarkStore';
+import { loadTraceFiles, saveTraceFiles } from '../lib/state/profile-data';
 import { Trash2 } from 'lucide-react';
 import { parseTraceFile, TraceParseError, type Trace } from '../lib/eval/trace-schema';
 import {
@@ -147,6 +149,19 @@ export function TraceEvalPanel() {
   const [eta, setEta] = useState(0.1);
   const [decay, setDecay] = useState(0.85);
   const [ratio, setRatio] = useState(0);
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
+  // Restore this profile's imported traces (IndexedDB); an import made meanwhile wins.
+  useEffect(() => {
+    let cancelled = false;
+    if (profileId) {
+      void loadTraceFiles<Trace>(profileId).then((saved) => {
+        if (!cancelled && saved.length > 0) setFiles((cur) => (cur.length ? cur : saved));
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [profileId]);
 
   async function onFiles(list: File[]) {
     if (list.length === 0) return;
@@ -166,6 +181,7 @@ export function TraceEvalPanel() {
       }
     }
     setFiles([...next.values()]);
+    if (profileId) void saveTraceFiles(profileId, [...next.values()]);
     setErrors(errs);
   }
 
@@ -225,6 +241,7 @@ export function TraceEvalPanel() {
               onClick={() => {
                 setFiles([]);
                 setErrors([]);
+                if (profileId) void saveTraceFiles(profileId, []);
               }}
             >
               <Trash2 className="h-3 w-3" /> Clear

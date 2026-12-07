@@ -48,7 +48,7 @@ async function openPage(page: Page, name: string): Promise<void> {
 test('paired comparison leaderboard renders for imported records', async ({ page }) => {
   await openBenchmark(page);
   await openPage(page, 'Import results');
-  await page.getByLabel('Results file (.csv / .tsv)').setInputFiles({
+  await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({
     name: 'three-models.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(RESULTS),

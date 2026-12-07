@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
-import { registerModel, removeModel, type RegistryEntry } from '../lib/registry/registry';
+import { entrySource, MODEL_SOURCE_LABELS, registerModel, removeModel, type RegistryEntry } from '../lib/registry/registry';
 import { validateOnnx } from '../lib/registry/onnx-validate';
 import { parseManifest } from '../lib/inference/manifest';
 import { cacheModel, sha256Hex } from '../lib/fs/opfs';
@@ -15,7 +15,7 @@ import { StatusDot, Tag } from './ui/Tag';
 import { Table, THead, Td, Th, Tr } from './ui/Table';
 import { EmptyState } from './ui/EmptyState';
 import { cn } from '../lib/ui/cn';
-import { formatDate } from '../lib/ui/format';
+import { count, formatDate } from '../lib/ui/format';
 
 function validity(e: RegistryEntry) {
   if (!e.validation.ok) return <StatusDot status="danger">Invalid ONNX</StatusDot>;
@@ -155,7 +155,8 @@ export function ModelRegistry({
       {(entries.length > 0 || adding) && (
         <div className="flex items-center justify-between gap-2">
           <div className="text-body text-muted">
-            {entries.length} {entries.length === 1 ? 'model' : 'models'} in profile
+            {count(entries.length, 'model')} in this profile: added here or loaded in Radiology. Batch runs in
+            Benchmark choose from this list.
           </div>
           <Button variant={adding ? 'secondary' : 'primary'} onClick={() => setAdding((a) => !a)} aria-expanded={adding}>
             {adding ? 'Close' : <><Plus /> Add model</>}
@@ -189,6 +190,7 @@ export function ModelRegistry({
               <Th>Name</Th>
               <Th>Version</Th>
               <Th>Modality</Th>
+              <Th>Source</Th>
               <Th>Input</Th>
               <Th numeric>Opset</Th>
               <Th>Check</Th>
@@ -221,6 +223,7 @@ export function ModelRegistry({
                 <Td>
                   <Tag>{e.modality}</Tag>
                 </Td>
+                <Td className="text-muted">{MODEL_SOURCE_LABELS[entrySource(e)]}</Td>
                 <Td className="font-mono text-caption text-muted">
                   {e.validation.inputShape ? `[${e.validation.inputShape.join('×')}]` : 'Not declared'}
                   {e.validation.precision ? ` ${e.validation.precision}` : ''}

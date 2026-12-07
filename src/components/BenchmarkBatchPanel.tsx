@@ -18,7 +18,7 @@ import { useMemo, useRef, useState } from 'react';
 import * as Comlink from 'comlink';
 import { Play, Square, Layers } from 'lucide-react';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
-import type { RegistryEntry } from '../lib/registry/registry';
+import { entrySource, MODEL_SOURCE_LABELS, type RegistryEntry } from '../lib/registry/registry';
 import { loadCachedModel } from '../lib/fs/opfs';
 import { readNiftiVolume, type VolumeVoxels } from '../lib/datasets/nifti-volume';
 import { readNiftiMask } from '../lib/datasets/nifti-mask';
@@ -254,20 +254,20 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
         />
         <Field label="Model A">
           <Select value={modelA || entries[0]?.hash || ''} onChange={(e) => setModelA(e.target.value)}>
-            {entries.length === 0 && <option value="">No models. Add them in Models.</option>}
+            {entries.length === 0 && <option value="">No models. Add them in Models or load one in Radiology.</option>}
             {entries.map((e) => (
               <option key={e.hash} value={e.hash}>
-                {e.name} {e.version}
+                {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
               </option>
             ))}
           </Select>
         </Field>
         <Field label="Model B">
           <Select value={modelB || entries[1]?.hash || ''} onChange={(e) => setModelB(e.target.value)}>
-            {entries.length === 0 && <option value="">No models. Add them in Models.</option>}
+            {entries.length === 0 && <option value="">No models. Add them in Models or load one in Radiology.</option>}
             {entries.map((e) => (
               <option key={e.hash} value={e.hash}>
-                {e.name} {e.version}
+                {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
               </option>
             ))}
           </Select>

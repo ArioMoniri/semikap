@@ -308,6 +308,12 @@ export interface ScoreComparison {
   t: PairedTResult;
   /** Number of independent units resampled (patients when `clusters` was given, else cases). */
   clusters: number;
+  /**
+   * Which bootstrap produced the CI: 'patient-cluster' when patient ids were given and
+   * some patient has more than one case (patients resampled, docs/EVALUATION.md), else
+   * 'case' (every case is its own unit).
+   */
+  resampling: 'patient-cluster' | 'case';
 }
 
 /**
@@ -347,5 +353,6 @@ export function compareThresholdWeightedScores(
     bootstrapP: boot.pValue,
     t: pairedTTest(sA, sB, { alpha }),
     clusters,
+    resampling: grouped ? 'patient-cluster' : 'case',
   };
 }

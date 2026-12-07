@@ -17,6 +17,8 @@ import { InlineMessage, Section } from './ui/Panel';
 import { StatusDot } from './ui/Tag';
 import { cn } from '../lib/ui/cn';
 import { openIdcSeries } from '../lib/ohif/session';
+import { useBenchmarkStore } from '../lib/state/benchmarkStore';
+import { loadOpenStudy, reopenLastIdcStudy, type OpenStudyRef } from '../lib/state/profile-data';
 
 /**
  * IDC (Imaging Data Commons) browser panel.
@@ -149,6 +151,30 @@ export function IdcBrowser() {
     [pushError]
   );
 
+  // The profile's last IDC study (UIDs only), offered after a reload. Local files are not
+  // listed here: the browser cannot reopen them without the user choosing them again.
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
+  const volume = useAppStore((s) => s.volume);
+  const [lastStudy, setLastStudy] = useState<OpenStudyRef | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    if (profileId) void loadOpenStudy(profileId).then((r) => !cancelled && setLastStudy(r?.origin === 'idc' ? r : null));
+    return () => {
+      cancelled = true;
+    };
+  }, [profileId, volume]);
+  const reopenLast = useCallback(async () => {
+    if (!profileId) return;
+    setDownloading(lastStudy && lastStudy.origin === 'idc' ? (lastStudy.seriesInstanceUID ?? lastStudy.studyInstanceUID) : null);
+    try {
+      await reopenLastIdcStudy(profileId, openIdcSeries);
+    } catch (e) {
+      pushError(`Could not reopen the IDC study: ${(e as Error).message}`);
+    } finally {
+      setDownloading(null);
+    }
+  }, [profileId, lastStudy, pushError]);
+
   const handleClearCache = useCallback(async () => {
     await clearCache();
     setCacheUsage({ bytes: 0, series: 0 });
@@ -188,6 +214,11 @@ export function IdcBrowser() {
           Public cancer imaging from the NCI Imaging Data Commons, which mirrors TCIA. Series stream into the
           viewer; nothing is uploaded.
         </p>
+        {lastStudy && lastStudy.origin === 'idc' && volume?.studyInstanceUID !== lastStudy.studyInstanceUID && (
+          <Button size="sm" variant="secondary" disabled={downloading !== null} onClick={() => void reopenLast()} title={lastStudy.name}>
+            Reopen last IDC study
+          </Button>
+        )}
         <form
           className="grid grid-cols-2 gap-2"
           onSubmit={(e) => {

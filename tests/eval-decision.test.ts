@@ -128,6 +128,11 @@ describe('compareThresholdWeightedScores', () => {
     expect(r.clusters).toBe(4);
     const flat = compareThresholdWeightedScores(a, b, y, { kind: 'uniform' }, { seed: 5 });
     expect(flat.clusters).toBe(8);
+    expect(r.resampling).toBe('patient-cluster');
+    expect(flat.resampling).toBe('case');
+    // One case per patient is the ordinary case bootstrap, and is reported as such.
+    const single = compareThresholdWeightedScores(a, b, y, { kind: 'uniform' }, { clusters: clusters.map((c, i) => c + i), seed: 5 });
+    expect(single.resampling).toBe('case');
     expect(r.meanDiff).toBeCloseTo(flat.meanDiff, 14);
   });
   it('scoring 2000 cases with five kernels stays fast (weights computed once per ν)', () => {

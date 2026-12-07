@@ -14,6 +14,8 @@ import {
 } from '../lib/fs/opfs';
 import type { ModelManifest } from '../types';
 import type { ModelRecord } from '../lib/state/store';
+import { useBenchmarkStore } from '../lib/state/benchmarkStore';
+import { lastModelOffer, type LastModelOffer } from '../lib/state/profile-data';
 import { Button } from './ui/Button';
 import { SearchInput } from './ui/Input';
 import { InlineMessage, KeyValue, Section } from './ui/Panel';
@@ -54,6 +56,22 @@ export function ModelPicker({ onLoaded, current }: Props) {
   useEffect(() => {
     void refreshCache();
   }, [refreshCache]);
+
+  // The profile's last model is offered with one click while it is still cached; it is never
+  // loaded on its own (memory, GPU time, and the next result must come from a model the user chose).
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
+  const [offer, setOffer] = useState<LastModelOffer>({ kind: 'none' });
+  useEffect(() => {
+    let cancelled = false;
+    if (profileId) {
+      void lastModelOffer(profileId, { cachedHashes: cached.map((c) => c.hash), loadedHash: current?.hash ?? null }).then(
+        (o) => !cancelled && setOffer(o)
+      );
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [profileId, cached, current]);
 
   const handlePickModel = useCallback(async () => {
     setError(null);
@@ -259,6 +277,18 @@ export function ModelPicker({ onLoaded, current }: Props) {
             <FolderOpen /> Choose model files
           </Button>
         </div>
+        {offer.kind === 'cached' && !current && (
+          <Button
+            variant="secondary"
+            data-testid="load-last-model"
+            onClick={() => {
+              const m = cached.find((c) => c.hash === offer.ref.hash);
+              if (m) void handleLoadFromCache(m);
+            }}
+          >
+            {offer.label}
+          </Button>
+        )}
         {pendingOnnx && !error && (
           <InlineMessage>{pendingOnnx.name} is ready. Now choose its manifest .json.</InlineMessage>
         )}

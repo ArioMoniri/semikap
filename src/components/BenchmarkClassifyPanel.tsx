@@ -9,7 +9,7 @@
 
 import { useState } from 'react';
 import { Upload, Save } from 'lucide-react';
-import { parseLabelCsv, parseLabelJson, toLabelsAndScores, type CaseLabel } from '../lib/datasets/labels';
+import { parseLabelFile, toLabelsAndScores, type CaseLabel } from '../lib/datasets/labels';
 import { classificationMetrics, type ClassificationMetrics } from '../lib/metrics/classification';
 import { rocCurve, prCurve, calibrationCurve, confusionCounts } from '../lib/plots/curves';
 import { LineChart, ConfusionMatrix } from './plots/Plots';
@@ -59,7 +59,7 @@ export function BenchmarkClassifyPanel() {
         appVersion: __APP_VERSION__,
         modelName: name,
         datasetName: sourceName,
-        cases: rows.map((r) => ({ caseId: r.caseId, label: r.label, score: r.score! })),
+        cases: rows.map((r) => ({ caseId: r.caseId, label: r.label, score: r.score!, ...(r.patientId ? { patientId: r.patientId } : {}) })),
         threshold,
         id: crypto.randomUUID(),
         createdAt: new Date().toISOString(),
@@ -80,8 +80,7 @@ export function BenchmarkClassifyPanel() {
       return;
     }
     try {
-      const text = await f.text();
-      const parsed = f.name.toLowerCase().endsWith('.json') ? parseLabelJson(text) : parseLabelCsv(text);
+      const parsed = await parseLabelFile(f.name, new Uint8Array(await f.arrayBuffer()));
       setRows(parsed);
       setSourceName(f.name);
       setSaved(null);
@@ -129,8 +128,8 @@ export function BenchmarkClassifyPanel() {
     <section className="space-y-2">
       <FilePicker
         label="Labels and scores"
-        help="CSV or JSON with caseId, label (0 or 1) and score columns."
-        accept=".csv,.json,text/csv,application/json"
+        help="CSV, .xlsx or JSON with caseId, label (0 or 1) and score columns; add patientId for a patient-level bootstrap."
+        accept=".csv,.tsv,.txt,.xlsx,.json,text/csv,application/json"
         onFiles={(f) => setFile(f[0] ?? null)}
       />
       <ActionButton onClick={() => void onImport()} disabled={!file} reason="Choose a labels file first.">

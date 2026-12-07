@@ -1,0 +1,243 @@
+/**
+ * Per-profile working data that should survive a reload: imported monitoring
+ * records, imported reasoning traces, the last opened study and the last used
+ * model. Stored in IndexedDB (records can be large and structured; localStorage
+ * is small and string-only), one key per profile through `profileScope`, so
+ * profiles on one machine never see each other's data. Nothing leaves the device.
+ *
+ * The storage backend is injectable (`memoryKV` in tests). When IndexedDB is not
+ * available (private mode, sandboxed frames) every read returns null and writes
+ * are dropped: the app keeps working without persistence.
+ */
+
+import { profileScope } from '../workspace/profiles';
+
+/** Minimal async key/value surface. */
+export interface AsyncKV {
+  get(key: string): Promise<unknown>;
+  set(key: string, value: unknown): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+const DB_NAME = 'tamias-profile-data';
+const STORE = 'kv';
+
+function openDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let req: IDBOpenDBRequest;
+    try {
+      req = indexedDB.open(DB_NAME, 1);
+    } catch {
+      resolve(null);
+      return;
+    }
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+    req.onblocked = () => resolve(null);
+  });
+}
+
+function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest): Promise<T | null> {
+  return openDb().then(
+    (db) =>
+      new Promise<T | null>((resolve) => {
+        if (!db) return resolve(null);
+        try {
+          const t = db.transaction(STORE, mode);
+          const req = fn(t.objectStore(STORE));
+          let value: T | null = null;
+          req.onsuccess = () => {
+            value = (req.result as T) ?? null;
+          };
+          t.oncomplete = () => {
+            db.close();
+            resolve(value);
+          };
+          t.onerror = t.onabort = () => {
+            db.close();
+            resolve(null);
+          };
+        } catch {
+          db.close();
+          resolve(null);
+        }
+      }),
+  );
+}
+
+/** IndexedDB-backed store (values are structured-cloned, not JSON). */
+function indexedDbKV(): AsyncKV {
+  return {
+    get: (key) => run('readonly', (s) => s.get(key)),
+    set: async (key, value) => {
+      await run('readwrite', (s) => s.put(value, key));
+    },
+    delete: async (key) => {
+      await run('readwrite', (s) => s.delete(key));
+    },
+  };
+}
+
+/** In-memory store for tests and for environments without IndexedDB. */
+export function memoryKV(): AsyncKV & { readonly size: number; keys(): string[] } {
+  const m = new Map<string, unknown>();
+  return {
+    get: async (key) => (m.has(key) ? structuredClone(m.get(key)) : null),
+    set: async (key, value) => {
+      m.set(key, structuredClone(value));
+    },
+    delete: async (key) => {
+      m.delete(key);
+    },
+    get size() {
+      return m.size;
+    },
+    keys: () => [...m.keys()],
+  };
+}
+
+let defaultKV: AsyncKV | null = null;
+function kv(store?: AsyncKV): AsyncKV {
+  if (store) return store;
+  defaultKV ??= indexedDbKV();
+  return defaultKV;
+}
+
+const KEYS = {
+  monitoring: 'tamias.data.monitoring.v1',
+  traces: 'tamias.data.traces.v1',
+  study: 'tamias.data.openStudy.v1',
+  model: 'tamias.data.lastModel.v1',
+} as const;
+
+const keyFor = (profileId: string, base: string) => profileScope(profileId).key(base);
+
+// --- Monitoring records ---------------------------------------------------------
+
+/** Imported monitoring records (already validated and pseudonymised). */
+export interface SavedMonitoring<R = unknown> {
+  records: R[];
+  /** Where they came from (file name, "local benchmark runs"). */
+  source: string;
+  savedAt: string;
+}
+
+export async function saveMonitoring<R>(profileId: string, records: readonly R[], source: string, store?: AsyncKV): Promise<void> {
+  const value: SavedMonitoring<R> = { records: [...records], source, savedAt: new Date().toISOString() };
+  await kv(store).set(keyFor(profileId, KEYS.monitoring), value);
+}
+
+export async function loadMonitoring<R>(profileId: string, store?: AsyncKV): Promise<SavedMonitoring<R> | null> {
+  const v = (await kv(store).get(keyFor(profileId, KEYS.monitoring))) as SavedMonitoring<R> | null;
+  return v && Array.isArray(v.records) && typeof v.source === 'string' ? v : null;
+}
+
+export async function clearMonitoring(profileId: string, store?: AsyncKV): Promise<void> {
+  await kv(store).delete(keyFor(profileId, KEYS.monitoring));
+}
+
+// --- Reasoning traces -----------------------------------------------------------
+
+/** One imported trace file: a stable key, its name and the parsed traces. */
+export interface SavedTraceFile<T = unknown> {
+  key: string;
+  name: string;
+  traces: T[];
+}
+
+export async function saveTraceFiles<T>(profileId: string, files: readonly SavedTraceFile<T>[], store?: AsyncKV): Promise<void> {
+  if (files.length === 0) await kv(store).delete(keyFor(profileId, KEYS.traces));
+  else await kv(store).set(keyFor(profileId, KEYS.traces), [...files]);
+}
+
+export async function loadTraceFiles<T>(profileId: string, store?: AsyncKV): Promise<SavedTraceFile<T>[]> {
+  const v = await kv(store).get(keyFor(profileId, KEYS.traces));
+  return Array.isArray(v) ? (v as SavedTraceFile<T>[]) : [];
+}
+
+// --- Open study -----------------------------------------------------------------
+
+/**
+ * What was open in the viewer. An IDC study can be reopened from its UIDs (the
+ * images come from the public archive again). A local file is referenced by its
+ * name only: the browser cannot reopen a local file without the user picking it
+ * again, and its contents are never copied.
+ */
+export type OpenStudyRef =
+  | { origin: 'idc'; name: string; studyInstanceUID: string; seriesInstanceUID?: string; openedAt: string }
+  | { origin: 'local'; name: string; openedAt: string };
+
+export async function saveOpenStudy(profileId: string, ref: OpenStudyRef, store?: AsyncKV): Promise<void> {
+  await kv(store).set(keyFor(profileId, KEYS.study), ref);
+}
+
+export async function loadOpenStudy(profileId: string, store?: AsyncKV): Promise<OpenStudyRef | null> {
+  const v = (await kv(store).get(keyFor(profileId, KEYS.study))) as OpenStudyRef | null;
+  if (!v || typeof v.name !== 'string') return null;
+  if (v.origin === 'idc' && typeof v.studyInstanceUID === 'string') return v;
+  if (v.origin === 'local') return { origin: 'local', name: v.name, openedAt: v.openedAt };
+  return null;
+}
+
+/**
+ * Reopen the profile's last IDC study with the given opener (the viewer's
+ * `openIdcSeries`). Returns the reference that was reopened, or null when the
+ * last study was a local file or there is none.
+ */
+export async function reopenLastIdcStudy(
+  profileId: string,
+  open: (studyInstanceUID: string, seriesInstanceUID: string | null, name: string) => Promise<void>,
+  store?: AsyncKV,
+): Promise<OpenStudyRef | null> {
+  const ref = await loadOpenStudy(profileId, store);
+  if (!ref || ref.origin !== 'idc') return null;
+  await open(ref.studyInstanceUID, ref.seriesInstanceUID ?? null, ref.name);
+  return ref;
+}
+
+// --- Last used model ------------------------------------------------------------
+
+export interface LastModelRef {
+  hash: string;
+  name: string;
+  version: string;
+  usedAt: string;
+}
+
+export async function saveLastModel(profileId: string, ref: Omit<LastModelRef, 'usedAt'>, store?: AsyncKV): Promise<void> {
+  await kv(store).set(keyFor(profileId, KEYS.model), { ...ref, usedAt: new Date().toISOString() });
+}
+
+async function loadLastModel(profileId: string, store?: AsyncKV): Promise<LastModelRef | null> {
+  const v = (await kv(store).get(keyFor(profileId, KEYS.model))) as LastModelRef | null;
+  return v && typeof v.hash === 'string' ? v : null;
+}
+
+/**
+ * What to offer for the last used model after a reload. The model is NOT loaded
+ * automatically: loading costs memory and GPU time (models can be hundreds of
+ * MB), a stale model could silently produce the next results, and the audit log
+ * should show a load the user asked for. Instead the UI shows "Model cached —
+ * Load" when the bytes are still in the device cache, and nothing otherwise.
+ */
+export type LastModelOffer =
+  | { kind: 'none' }
+  | { kind: 'loaded'; ref: LastModelRef }
+  | { kind: 'cached'; ref: LastModelRef; label: string }
+  | { kind: 'evicted'; ref: LastModelRef; label: string };
+
+export async function lastModelOffer(
+  profileId: string,
+  opts: { cachedHashes: readonly string[]; loadedHash?: string | null },
+  store?: AsyncKV,
+): Promise<LastModelOffer> {
+  const ref = await loadLastModel(profileId, store);
+  if (!ref) return { kind: 'none' };
+  if (opts.loadedHash && opts.loadedHash === ref.hash) return { kind: 'loaded', ref };
+  if (opts.cachedHashes.includes(ref.hash)) return { kind: 'cached', ref, label: `Model cached — Load ${ref.name} v${ref.version}` };
+  return { kind: 'evicted', ref, label: `${ref.name} v${ref.version} is no longer in the device cache; pick the file again.` };
+}

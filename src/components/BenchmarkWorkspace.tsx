@@ -27,6 +27,7 @@ import type { MultiLabelResult } from '../lib/metrics/segmentation';
 import type { MetricsApi } from '../workers/metrics.worker';
 import { captureEnv } from '../lib/benchmark/env';
 import { summarizeSegmentation, type BenchmarkRecord } from '../lib/benchmark/types';
+import { summarizeByTask } from '../lib/benchmark/task-summary';
 import { recordsToCsv, recordsToJson } from '../lib/benchmark/export';
 import { generateHtmlReport } from '../lib/benchmark/report';
 import { appendRecord, listRecords, clearRecords } from '../lib/benchmark/store';
@@ -473,8 +474,8 @@ export function BenchmarkWorkspace({
   }
 
   const summary = summarizeSegmentation(records);
-  const segRecords = records.filter((r) => r.task === 'segmentation' && r.segmentation).length;
-  const otherTasks = [...new Set(records.map((r) => r.task))].join(' and ') + ' tasks';
+  // One set of counts per task, so every block describes the same records the same way.
+  const byTask = summarizeByTask(records);
   const exportButtons = records.length > 0 && (
     <>
       <Button variant="ghost" size="xs" onClick={() => download('tamias-benchmark.csv', recordsToCsv(records), 'text/csv')}>
@@ -653,8 +654,8 @@ export function BenchmarkWorkspace({
           <Block
             title="Segmentation runs"
             description={
-              summary.length > 0
-                ? `${count(segRecords, 'scored case')} from ${count(summary.length, 'model')}`
+              byTask.segmentation.runs > 0
+                ? `${count(byTask.segmentation.runs, 'run')} on ${count(byTask.segmentation.cases, 'case')} from ${count(byTask.segmentation.models, 'model')}`
                 : undefined
             }
             actions={exportButtons}
@@ -666,8 +667,8 @@ export function BenchmarkWorkspace({
                 </EmptyState>
               ) : (
                 <EmptyState compact title="No segmentation runs yet">
-                  The {count(records.length, 'saved record')} {records.length === 1 ? 'is' : 'are'} from{' '}
-                  {otherTasks}. Classification runs are compared under Paired model comparison below.
+                  {byTask.sentence} Classification runs are compared under Paired model comparison and Statistical
+                  comparison below.
                 </EmptyState>
               )
             ) : (
@@ -747,7 +748,8 @@ export function BenchmarkWorkspace({
           title="Monitoring"
           description="Agreement between the AI result and the reader over time, drift alarms and subgroups, from exported exam records."
         >
-          <MonitoringPanel records={records} profileId={profileId} />
+          {/* Keyed by profile: switching profile never shows another profile's records. */}
+          <MonitoringPanel key={`monitoring-${profileId ?? ''}`} records={records} profileId={profileId} />
         </Page>
 
         <Page
@@ -756,7 +758,7 @@ export function BenchmarkWorkspace({
           description="Score each step of a diagnostic agent's trace and find the cheapest fix for each failure."
         >
           <Block title="Traces">
-            <TraceEvalPanel />
+            <TraceEvalPanel key={`traces-${profileId ?? ''}`} />
           </Block>
         </Page>
       </div>
