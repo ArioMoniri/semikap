@@ -8,6 +8,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Foundation models (G6).** Run image encoders (DINOv2/v3, RAD-DINO, I-JEPA, SigLIP …), JEPA
+  world models (V-JEPA 2 encoder + predictor, exported to ONNX) and vision-language models
+  (SmolVLM, Qwen-VL, MedGemma …) in the browser. New `tamias.foundation.v1` manifest with
+  licence and gating fields; raw ONNX models run on the existing onnxruntime-web, Hugging Face
+  folders on Transformers.js (loaded lazily, local files only, WASM served from the app).
+  Models load from local files or folders, or from Hugging Face on an explicit button press
+  into OPFS. **Foundation models** and **Foundation benchmark** panels (stand-alone at
+  `#/foundation`): embeddings, latent prediction error (causal-future and tube masks, mean and
+  copy-last baselines, leakage flag), streamed VLM answers with greedy decoding; kNN, linear
+  probe, retrieval mAP/recall@k, RankMe, CKA, kNN overlap and per-image cosine across models or
+  quantisations with McNemar/bootstrap paired tests; closed/open VQA accuracy, EM, token F1,
+  BLEU-4, ROUGE-L; `tamias.benchmark.v1` records and `tamias.trace.v1` reasoning-trace export.
+  Toy ONNX fixtures in `examples/foundation/`. See [docs/FOUNDATION_MODELS.md](docs/FOUNDATION_MODELS.md).
+  (`src/lib/foundation/`, `src/workers/foundation.worker.ts`.)
+
 - **Real-world monitoring (G5).** A `tamias.monitor.v1` record (one row per exam: pseudonymised ids,
   DICOM scanner and acquisition fields, age band and sex, AI output with an optional graded scale,
   radiologist read, whether the AI was shown to the reader, adjudicated truth) with a strict
@@ -55,6 +70,76 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- Foundation models: Hugging Face downloads follow redirects to its CDN (`*.cdn.hf.co`,
+  `*.xethub.hf.co`, now in the Content-Security-Policy as in the pathology change) and
+  name a blocked host in the error; files stream into OPFS with incremental SHA-256 and
+  are deleted on mismatch. WebGPU is used only when an adapter is granted, with WASM
+  fallback and the device shown. Cancel for embedding, generation and benchmark runs;
+  benchmark metrics run in their own worker. Encoders without a pooler fall back to the
+  CLS token and report the pooling. Images are identified by folder path, duplicates are
+  flagged. Benchmark records use tasks `embedding`, `vlm` and `world-model` (older
+  `classification` records still read), are written in one batch, and world-model runs
+  are recorded per target step. VLM timings show total, preprocessing and generation.
+  `targetNorm: "target"` scores the V-JEPA loss form. `onnxruntime-node` and `sharp` are
+  replaced by an empty local package (about 580 MB less in `node_modules`); foundation
+  chunks are no longer precached by the service worker.
+- **The radiology viewer is now OHIF.** The prebuilt OHIF viewer (`@ohif/app`
+  3.13.18) is vendored at build time into `/ohif/` by
+  `scripts/vendor-ohif.mjs` and embedded in a same-origin iframe. It is not an npm
+  dependency: the script fetches the published tarball with `npm pack` (or takes
+  it from `TAMIAS_OHIF_TARBALL` offline), checks it against the sha512 pinned in
+  `package.json` (`ohifViewer`) and extracts only `dist/` into `.cache/ohif/`, so
+  `npm ci` no longer installs ~420 viewer build packages. TAMIAS drives it
+  through a typed bridge (`src/lib/ohif/bridge.ts`): local DICOM series, NIfTI and
+  NRRD files open through OHIF's DICOM-JSON data source (NIfTI/NRRD are converted
+  to DICOM in the browser with geometry taken from the affine), IDC series open
+  through an `idc` DICOMweb data source, model output and accepted SAM masks are
+  written as OHIF labelmap segmentations, and exports read segmentations back from
+  the viewer (so manual edits are included). OHIF provides MPR, 3D, measurements,
+  segmentation editing (brush, eraser, threshold, scissors, interpolation),
+  DICOM-SEG / RTSTRUCT / SR, the tag browser and hotkeys.
+- OHIF stays in its segmentation mode; `ohif/app-config.js` adds the measurement
+  tools (Probe, Rectangle / Ellipse / Circle ROI, Arrow, Length, Bidirectional) to
+  that mode, so there is no mode switch that could drop segmentations. Opening
+  another study asks first when the viewer holds segmentations.
+- SAM runs on the plane of the active viewport (axial, coronal or sagittal; oblique
+  views are refused). Prompts are OHIF Probe / Arrow (point) and Rectangle /
+  Ellipse ROI (box) annotations on the encoded slice; propagation follows the
+  plane normal.
+- Model manifests: `orientation` is optional and defaults to `"native"` (local
+  NIfTI / NRRD run in their file voxel order, DICOM / IDC in OHIF's order); an
+  axis code such as `"RAS"` or `"LPS"` reorients the input first. The output is
+  mapped back onto the displayed series exactly. See docs/MODEL_LOADING.md §10.
+- OHIF's own AI labelmap tools (Marker Guided Labelmap, Labelmap Assist) keep the
+  bundled onnxruntime, load it from `/ohif/ort/`, run single-threaded under the
+  viewer CSP and read SAM ViT-B from files loaded in Settings → OHIF AI tools
+  instead of huggingface.co. See docs/MODEL_LOADING.md §11.
+- DICOM-SEG export is written by OHIF (any open study, not only DICOM sources).
+- NIfTI mask export from a NIfTI / NRRD source uses the source file's shape, voxel
+  order and affine, so the mask overlays the original file exactly; sform and
+  qform agree (the qform is derived from the affine, flips and oblique included).
+- A NIfTI / NRRD study can also be exported as the DICOM series it was converted to
+  (**Converted DICOM series (.zip)** in Export). Converted series get UIDs derived
+  from the file's contents (`2.25.` + SHA-256), so reopening a file gives the same
+  series; ImageType follows the slice orientation. The viewer header shows the
+  modality the file was converted as (CT or MR, guessed from Hounsfield-like values
+  or the file name) and lets the user change it.
+- When the OHIF iframe reloads or OHIF navigates away, TAMIAS waits for the study to
+  come back and re-syncs the active series and segmentations, or reopens the study
+  from the files still in memory and says so. Run, SAM and Export re-resolve the
+  series first, so they never act on a stale display set. Unexported segmentations
+  do not survive an OHIF reload.
+- The OHIF service worker routes: hashed OHIF bundles are cache-first, other OHIF
+  files stale-while-revalidate, the OHIF page network-first with an offline copy;
+  unhashed files and route pages are no longer cached forever.
+- OHIF's study list starts collapsed. Export opens after a run, and its label
+  volumes are re-read from the viewer when a segmentation is edited.
+- IDC: network failures and the proxy's daily quota give plain messages, and series
+  without an instance count in the index are counted (or show no count, not "0").
+- Inference warns (without stopping) when a series' slices are unevenly spaced.
+- Benchmark: the reference can be taken from a viewer segmentation, the prediction
+  can be the latest model result or a viewer segmentation, and NIfTI reference
+  masks are resampled onto the displayed series grid.
 - Cheapest fix: only a full repair counts as a fix by default (`improvementRatio` 0).
   Partial improvement, when enabled, is reported separately as "improved by prompt /
   retrieval (not fixed)".
@@ -102,6 +187,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the calibration the run used.
 - The cursor readout works while placing SAM prompts; the overlay is sharp on HiDPI screens;
   colours must start with `#`; the pathology and SAM workers check their inputs.
+
+### Removed
+
+- NiiVue (`@niivue/niivue`) and the bespoke viewer: `Viewer`, ROI / measurement /
+  slice-chip / crosshair / segment-label overlays, viewer toolbar, tool picker,
+  Tools, Layout, Annotate, Correction, Sync & overlays, Measurements, DICOM tags and
+  Hotkeys panels, the volume preview, the secondary-series picker and the loaded
+  images list. Direct `@cornerstonejs/*` dependencies and the unused Cornerstone
+  bridge. TAMIAS' own DICOM-SEG writer and IDC series downloader (OHIF covers both).
+- Viewer-only preferences (screenshot folder, pinch sensitivity, distance unit,
+  crosshair options, DPI calibration, clean-canvas toggles).
 
 ## [0.15.0] — Batch benchmarking, Excel-results import & mask-difference visuals
 

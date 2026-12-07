@@ -1,4 +1,5 @@
 import type { ModelManifest } from '../../types';
+import { isModelOrientation } from './orientation';
 
 /**
  * Validate a parsed JSON object as a ModelManifest. Throws with a precise
@@ -17,7 +18,14 @@ export function parseManifest(raw: unknown): ModelManifest {
   const license = expectString(m, 'license');
   const modality = expectEnum(m, 'modality', ['CT', 'MR', 'PT', 'XR', 'US', 'Other'] as const);
   const spacing = expectTriple(m, 'spacing');
-  const orientation = expectEnum(m, 'orientation', ['RAS', 'LPS', 'LAS', 'RAI'] as const);
+  // Voxel order the network expects: "native" (default) or a three-letter
+  // axis code such as RAS / LPS (see src/lib/inference/orientation.ts).
+  const orientation = m.orientation === undefined ? 'native' : m.orientation;
+  if (!isModelOrientation(orientation)) {
+    throw new Error(
+      'Manifest "orientation" must be "native" or a three-letter axis code such as RAS or LPS (one of R/L, A/P, S/I each).'
+    );
+  }
 
   const norm = m.normalization;
   if (typeof norm !== 'object' || norm === null) {

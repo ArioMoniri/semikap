@@ -4,12 +4,13 @@
  * The NIfTI-1 header is a fixed 348-byte structure followed (after a 4-byte
  * extension flag) by the voxel data. The format spec lives at
  * https://nifti.nimh.nih.gov/nifti-1/documentation/nifti1fields. This writer
- * emits a uint8 mask in canonical [X, Y, Z] order, with the supplied voxel
- * spacing, and identity orientation. That's the right output for a label
- * map produced from a pre-registered input.
+ * emits a uint8 mask in [X, Y, Z] order. The voxel→RAS affine is written
+ * twice, as the sform rows and as the equivalent qform (quaternion, qfac,
+ * pixdim, offsets), so readers that use either agree on where voxels are.
  */
 
 import type { Bytes } from '../../types';
+import type { Affine } from '../ohif/geometry';
 
 const DT_UINT8 = 2;
 const HEADER_SIZE = 348;
@@ -66,11 +67,7 @@ export function writeNifti1Uint8({ mask, dims, spacing, origin, srowX, srowY, sr
   dv.setInt16(72, 8, true);
 
   // slice_start = 0
-  // pixdim[8]: pixdim[0]=qfac (1.0), pixdim[1..3] = spacing, rest 1
-  dv.setFloat32(76, 1.0, true);
-  dv.setFloat32(80, spacing[0], true);
-  dv.setFloat32(84, spacing[1], true);
-  dv.setFloat32(88, spacing[2], true);
+  // pixdim[0] = qfac and pixdim[1..3] are written with the qform below.
   dv.setFloat32(92, 1.0, true);
   dv.setFloat32(96, 1.0, true);
   dv.setFloat32(100, 1.0, true);
@@ -96,35 +93,28 @@ export function writeNifti1Uint8({ mask, dims, spacing, origin, srowX, srowY, sr
   dv.setInt16(252, 1, true);
   dv.setInt16(254, 1, true);
 
-  // Quaternion (identity rotation) — qform path is only used by readers that
-  // ignore sform; the sform we write below is the canonical affine.
-  dv.setFloat32(256, 0.0, true); // quatern_b
-  dv.setFloat32(260, 0.0, true); // quatern_c
-  dv.setFloat32(264, 0.0, true); // quatern_d
+  // srow_x/y/z. Prefer the source affine when we have it (carries any axis
+  // flips and rotations); fall back to spacing on the diagonal + origin.
   const ox = srowX?.[3] ?? origin?.[0] ?? 0;
   const oy = srowY?.[3] ?? origin?.[1] ?? 0;
   const oz = srowZ?.[3] ?? origin?.[2] ?? 0;
-  dv.setFloat32(268, ox, true); // qoffset_x
-  dv.setFloat32(272, oy, true); // qoffset_y
-  dv.setFloat32(276, oz, true); // qoffset_z
-
-  // srow_x/y/z. Prefer the source NIfTI's affine when we have it (carries
-  // any RAS axis flips and rotations); fall back to spacing*identity + origin.
   const sx = srowX ?? ([spacing[0], 0, 0, ox] as const);
   const sy = srowY ?? ([0, spacing[1], 0, oy] as const);
   const sz = srowZ ?? ([0, 0, spacing[2], oz] as const);
-  dv.setFloat32(280, sx[0], true);
-  dv.setFloat32(284, sx[1], true);
-  dv.setFloat32(288, sx[2], true);
-  dv.setFloat32(292, sx[3], true);
-  dv.setFloat32(296, sy[0], true);
-  dv.setFloat32(300, sy[1], true);
-  dv.setFloat32(304, sy[2], true);
-  dv.setFloat32(308, sy[3], true);
-  dv.setFloat32(312, sz[0], true);
-  dv.setFloat32(316, sz[1], true);
-  dv.setFloat32(320, sz[2], true);
-  dv.setFloat32(324, sz[3], true);
+  [sx, sy, sz].forEach((row, r) => row.forEach((v, c) => dv.setFloat32(280 + 16 * r + 4 * c, v, true)));
+
+  // The same affine as a qform, so qform-only readers place voxels identically.
+  const q = niftiQuaternion([[...sx], [...sy], [...sz], [0, 0, 0, 1]]);
+  dv.setFloat32(76, q.qfac, true);
+  dv.setFloat32(80, q.pixdim[0], true);
+  dv.setFloat32(84, q.pixdim[1], true);
+  dv.setFloat32(88, q.pixdim[2], true);
+  dv.setFloat32(256, q.b, true);
+  dv.setFloat32(260, q.c, true);
+  dv.setFloat32(264, q.d, true);
+  dv.setFloat32(268, ox, true);
+  dv.setFloat32(272, oy, true);
+  dv.setFloat32(276, oz, true);
 
   // intent_name[16] @ 328
   writeAscii(u8, 328, 'label', 16);
@@ -146,4 +136,115 @@ function writeAscii(target: Uint8Array, offset: number, value: string, maxLen: n
   const n = Math.min(bytes.length, maxLen - 1);
   target.set(bytes.subarray(0, n), offset);
   // Remaining bytes are zero.
+}
+
+export interface NiftiQuaternion {
+  b: number;
+  c: number;
+  d: number;
+  /** pixdim[0]: -1 when the affine is left-handed (third axis negated). */
+  qfac: 1 | -1;
+  /** Column lengths of the affine (voxel sizes). */
+  pixdim: [number, number, number];
+}
+
+/**
+ * NIfTI-1 qform parameters of a voxel→RAS affine (port of
+ * nifti_mat44_to_quatern from nifti1_io.c): the rotation part is made
+ * orthogonal by polar decomposition, a left-handed matrix gets qfac = -1 and
+ * its third column negated, and the quaternion is returned with a >= 0.
+ */
+export function niftiQuaternion(affine: Affine): NiftiQuaternion {
+  const col = (c: number) => [affine[0]![c]!, affine[1]![c]!, affine[2]![c]!];
+  const cols = [col(0), col(1), col(2)];
+  const pixdim = cols.map((v) => Math.hypot(v[0]!, v[1]!, v[2]!)) as [number, number, number];
+  // Columns → unit vectors (a zero column becomes the matching unit axis).
+  const unit = cols.map((v, i) => {
+    const n = pixdim[i]!;
+    if (n === 0) {
+      pixdim[i] = 1;
+      return [0, 1, 2].map((k) => (k === i ? 1 : 0));
+    }
+    return v.map((x) => x / n);
+  });
+  // R[r][c]: row r, column c (columns are the voxel axes).
+  let R = [0, 1, 2].map((r) => [0, 1, 2].map((c) => unit[c]![r]!));
+  R = polar(R);
+  let qfac: 1 | -1 = 1;
+  if (det3(R) < 0) {
+    qfac = -1;
+    for (let r = 0; r < 3; r++) R[r]![2] = -R[r]![2]!;
+  }
+  const [r11, r12, r13] = R[0]!;
+  const [r21, r22, r23] = R[1]!;
+  const [r31, r32, r33] = R[2]!;
+  let a = r11! + r22! + r33! + 1;
+  let b: number, c: number, d: number;
+  if (a > 0.5) {
+    a = 0.5 * Math.sqrt(a);
+    b = (0.25 * (r32! - r23!)) / a;
+    c = (0.25 * (r13! - r31!)) / a;
+    d = (0.25 * (r21! - r12!)) / a;
+  } else {
+    const xd = 1 + r11! - (r22! + r33!);
+    const yd = 1 + r22! - (r11! + r33!);
+    const zd = 1 + r33! - (r11! + r22!);
+    if (xd > 1) {
+      b = 0.5 * Math.sqrt(xd);
+      c = (0.25 * (r12! + r21!)) / b;
+      d = (0.25 * (r13! + r31!)) / b;
+      a = (0.25 * (r32! - r23!)) / b;
+    } else if (yd > 1) {
+      c = 0.5 * Math.sqrt(yd);
+      b = (0.25 * (r12! + r21!)) / c;
+      d = (0.25 * (r23! + r32!)) / c;
+      a = (0.25 * (r13! - r31!)) / c;
+    } else {
+      d = 0.5 * Math.sqrt(zd);
+      b = (0.25 * (r13! + r31!)) / d;
+      c = (0.25 * (r23! + r32!)) / d;
+      a = (0.25 * (r21! - r12!)) / d;
+    }
+    if (a < 0) {
+      b = -b;
+      c = -c;
+      d = -d;
+    }
+  }
+  const z = (v: number) => (Object.is(v, -0) || Math.abs(v) < 1e-12 ? 0 : v);
+  return { b: z(b), c: z(c), d: z(d), qfac, pixdim };
+}
+
+function det3(m: number[][]): number {
+  return (
+    m[0]![0]! * (m[1]![1]! * m[2]![2]! - m[1]![2]! * m[2]![1]!) -
+    m[0]![1]! * (m[1]![0]! * m[2]![2]! - m[1]![2]! * m[2]![0]!) +
+    m[0]![2]! * (m[1]![0]! * m[2]![1]! - m[1]![1]! * m[2]![0]!)
+  );
+}
+
+function inverseTranspose3(m: number[][]): number[][] {
+  const det = det3(m);
+  const cof = (r: number, c: number) => {
+    const rs = [0, 1, 2].filter((i) => i !== r);
+    const cs = [0, 1, 2].filter((i) => i !== c);
+    const v = m[rs[0]!]![cs[0]!]! * m[rs[1]!]![cs[1]!]! - m[rs[0]!]![cs[1]!]! * m[rs[1]!]![cs[0]!]!;
+    return ((r + c) % 2 === 0 ? v : -v) / det;
+  };
+  // (M^-1)^T = cofactor(M) / det(M)
+  return [0, 1, 2].map((r) => [0, 1, 2].map((c) => cof(r, c)));
+}
+
+/** Closest orthogonal matrix (polar decomposition by Newton iteration). */
+function polar(m: number[][]): number[][] {
+  let x = m.map((r) => [...r]);
+  for (let it = 0; it < 50; it++) {
+    const y = inverseTranspose3(x);
+    const next = x.map((r, i) => r.map((v, j) => 0.5 * (v + y[i]![j]!)));
+    let diff = 0;
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) diff = Math.max(diff, Math.abs(next[i]![j]! - x[i]![j]!));
+    x = next;
+    if (diff < 1e-12) break;
+  }
+  return x;
 }

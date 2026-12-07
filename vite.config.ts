@@ -1,7 +1,10 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Connect, Plugin } from 'vite';
+import { ohifRuntimeCaching } from './scripts/ohif-sw-routes.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8')) as {
   version: string;
@@ -17,11 +20,48 @@ const crossOriginIsolationHeaders = {
   'Cross-Origin-Resource-Policy': 'same-origin',
 };
 
+/**
+ * The embedded OHIF viewer (public/ohif/, vendored by scripts/vendor-ohif.mjs)
+ * is its own single-page app: any /ohif/<route> that is not a file must serve
+ * /ohif/index.html instead of the TAMIAS index.html. /ohif/__tamias__/ is the
+ * shell's in-memory namespace (local-study manifests, OHIF AI model URLs in
+ * Cache Storage): never a file, never the SPA page, always 404 on the wire.
+ */
+function ohifSpaFallback(): Plugin {
+  const publicOhif = join(process.cwd(), 'public', 'ohif');
+  const middleware: Connect.NextHandleFunction = (req, res, next) => {
+    const url = req.url ?? '';
+    const path = url.split('?')[0] ?? '';
+    if (path.startsWith('/ohif/__tamias__/')) {
+      res.statusCode = 404;
+      res.end('Not found');
+      return;
+    }
+    if (path === '/ohif' || path.startsWith('/ohif/')) {
+      const rel = decodeURIComponent(path.slice('/ohif'.length)).replace(/^\/+/, '');
+      const file = join(publicOhif, rel);
+      const isFile = rel !== '' && file.startsWith(publicOhif) && existsSync(file) && statSync(file).isFile();
+      if (!isFile) req.url = '/ohif/index.html';
+    }
+    next();
+  };
+  return {
+    name: 'tamias-ohif-spa-fallback',
+    configureServer(server) {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(middleware);
+    },
+  };
+}
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
   plugins: [
+    ohifSpaFallback(),
     react(),
     VitePWA({
       registerType: 'autoUpdate',
@@ -58,11 +98,26 @@ export default defineConfig({
         // bundle) and large model files are deliberately fetched on demand
         // via runtimeCaching, so the first install pays only ~1 MB.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,json,webmanifest}'],
+        // Not precached, cached at runtime on first use (see runtimeCaching below) so
+        // the shell install stays small and both still work offline afterwards:
+        //  - the vendored OHIF viewer (~30 MB);
+        //  - foundation-model chunks (Transformers.js and the workers that import it),
+        //    only needed on #/foundation.
+        globIgnores: [
+          'ohif/**',
+          '**/transformers.web-*.js',
+          '**/tjs-engine-*.js',
+          '**/foundation.worker-*.js',
+          '**/foundation-eval.worker-*.js',
+        ],
+        navigateFallbackDenylist: [/^\/ohif(\/|$)/],
         // Some shell assets (sourcemaps in dev builds, large JS chunks) can
         // breach the default 2 MB cap; lift it to 8 MB so precache succeeds.
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         navigateFallback: 'index.html',
         runtimeCaching: [
+          // OHIF viewer under /ohif/: see scripts/ohif-sw-routes.mjs.
+          ...ohifRuntimeCaching(),
           {
             // Lazily cache ORT WASM/JSEP on first inference run.
             urlPattern: ({ url }) => url.pathname.endsWith('.wasm'),
@@ -70,6 +125,16 @@ export default defineConfig({
             options: {
               cacheName: 'wasm-cache',
               expiration: { maxEntries: 32, maxAgeSeconds: 60 * 60 * 24 * 90 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            // Content-hashed foundation chunks left out of the precache above.
+            urlPattern: ({ url }) => /\/(transformers\.web|tjs-engine|foundation\.worker|foundation-eval\.worker)-[\w-]+\.js$/.test(url.pathname),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'foundation-chunks',
+              expiration: { maxEntries: 16, maxAgeSeconds: 60 * 60 * 24 * 90 },
               cacheableResponse: { statuses: [0, 200] },
             },
           },
@@ -89,7 +154,9 @@ export default defineConfig({
   },
   optimizeDeps: {
     // ORT ships its own WASM/glue; pre-bundling breaks the worker imports.
-    exclude: ['onnxruntime-web'],
+    // Transformers.js carries its own (newer) onnxruntime-web; keep it un-prebundled
+    // too so its `new URL('*.wasm', import.meta.url)` resolves to a same-origin asset.
+    exclude: ['onnxruntime-web', '@huggingface/transformers'],
   },
   build: {
     target: 'es2022',
@@ -97,7 +164,6 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          niivue: ['@niivue/niivue'],
           ort: ['onnxruntime-web'],
         },
       },

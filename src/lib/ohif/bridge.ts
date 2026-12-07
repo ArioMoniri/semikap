@@ -1,0 +1,747 @@
+/**
+ * Typed bridge from the TAMIAS shell to the OHIF viewer running in a
+ * same-origin iframe at /ohif/.
+ *
+ * OHIF 3.13 exposes its service registry and cornerstone on its window
+ * (extensions/cornerstone/src/init.tsx): `services`, `commandsManager`,
+ * `extensionManager`, `cornerstone`, `cornerstoneTools`. Everything here goes
+ * through those public APIs:
+ *   - studies open by in-app navigation to /ohif/<mode>/<dataSource>?…
+ *     (local studies: DICOM-JSON manifests served from memory by
+ *     ohif/tamias-boot.js; IDC: the `idc` DICOMweb data source),
+ *   - volumes are read slice by slice through cornerstone's image loader,
+ *   - model output becomes an OHIF labelmap via
+ *     segmentationService.createLabelmapForDisplaySet, whose derived images
+ *     are then filled and announced with triggerSegmentationDataModified.
+ */
+
+import {
+  MANIFEST_PREFIX,
+  annotationsToPrompts,
+  assembleVolume,
+  buildViewerPath,
+  copyLabelSlice,
+  gatherLabelSlices,
+  hexToRgba,
+  type AnnotationLike,
+  type OhifMode,
+  type OhifVolume,
+  type SegmentSpec,
+  type VoxelPrompt,
+} from './bridge-core';
+import type { DicomJsonManifest } from './dicom-json';
+import { prepareLocalStudy, type LocalStudy, type LocalStudyFile } from './local-study';
+import type { ConvertModality } from './nifti-to-dicom';
+import { planeFromCamera, type ViewPlane } from './planes';
+import { geometryFromImagePlanes, sliceSpacingWarning, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
+
+/* ----------------------------- OHIF surface ------------------------------ */
+
+interface PubSub {
+  EVENTS: Record<string, string>;
+  subscribe(event: string, cb: (payload: unknown) => void): { unsubscribe(): void };
+}
+
+export interface OhifDisplaySet {
+  displaySetInstanceUID: string;
+  StudyInstanceUID: string;
+  SeriesInstanceUID: string;
+  SeriesDescription?: string;
+  Modality?: string;
+  imageIds?: string[];
+  isReconstructable?: boolean;
+}
+
+interface OhifSegment {
+  segmentIndex?: number;
+  label?: string;
+}
+
+export interface OhifSegmentation {
+  segmentationId: string;
+  label?: string;
+  segments: Record<string, OhifSegment | undefined>;
+  representationData: {
+    Labelmap?: { imageIds?: string[]; referencedImageIds?: string[]; volumeId?: string };
+  };
+}
+
+interface CsImage {
+  getPixelData(): ArrayLike<number>;
+  slope?: number;
+  intercept?: number;
+  preScale?: { scaled?: boolean };
+  voxelManager?: { getScalarData(): { [i: number]: number; length: number } };
+}
+
+export interface OhifWindowLike {
+  services?: {
+    displaySetService: PubSub & {
+      getDisplaySetByUID(uid: string): OhifDisplaySet | undefined;
+      getActiveDisplaySets(): OhifDisplaySet[];
+    };
+    viewportGridService: PubSub & {
+      getActiveViewportId(): string;
+      getDisplaySetsUIDsForViewport(viewportId: string): string[] | undefined;
+    };
+    segmentationService: PubSub & {
+      createLabelmapForDisplaySet(
+        ds: OhifDisplaySet,
+        options: { label?: string; segments?: Record<number, { label: string; active?: boolean }> }
+      ): Promise<string>;
+      addSegmentationRepresentation(viewportId: string, opts: { segmentationId: string }): Promise<void>;
+      getSegmentation(id: string): OhifSegmentation | undefined;
+      getSegmentations(): OhifSegmentation[];
+      setSegmentColor(viewportId: string, segmentationId: string, index: number, color: number[]): void;
+      setActiveSegmentation?(viewportId: string, segmentationId: string): void;
+    };
+    measurementService?: PubSub & { getMeasurements(): Array<Record<string, unknown>> };
+    cornerstoneViewportService?: {
+      getCornerstoneViewport(
+        viewportId: string
+      ):
+        | {
+            element?: HTMLElement;
+            getCurrentImageId?(): string | undefined;
+            getCurrentImageIdIndex?(): number;
+            getCamera?(): { viewPlaneNormal?: number[]; focalPoint?: number[] };
+          }
+        | undefined;
+    };
+    uiNotificationService?: { show(opts: { title: string; message: string; type?: string }): void };
+  };
+  commandsManager?: { runCommand(name: string, args?: Record<string, unknown>): unknown };
+  cornerstone?: {
+    metaData: { get(type: string, imageId: string): unknown };
+    imageLoader: { loadAndCacheImage(imageId: string): Promise<CsImage> };
+    cache: {
+      getImage(imageId: string): CsImage | undefined;
+      getVolume?(id: string): { voxelManager?: { getCompleteScalarDataArray(): ArrayLike<number> } } | undefined;
+    };
+    utilities?: { jumpToSlice?(element: HTMLElement, opts: { imageIndex: number }): Promise<void> | void };
+  };
+  cornerstoneTools?: {
+    segmentation: { triggerSegmentationEvents: { triggerSegmentationDataModified(id: string): void } };
+    annotation: { state: { getAllAnnotations(): AnnotationLike[] } };
+  };
+  history: { pushState(data: unknown, unused: string, url: string): void };
+  location: { origin: string; pathname: string; search: string; assign?(url: string): void };
+  dispatchEvent(e: Event): boolean;
+  PopStateEvent?: typeof PopStateEvent;
+}
+
+/** Registry the boot shim reads manifests from (lives on the shell window). */
+export interface TamiasOhifRegistry {
+  manifests: Map<string, string>;
+}
+
+/* ------------------------------ Bridge types ----------------------------- */
+
+export type { SegmentSpec };
+
+export interface WriteLabelmapInput {
+  labels: ArrayLike<number>;
+  dims: Vec3;
+  segments: SegmentSpec[];
+  /** Segmentation name shown in OHIF's panel. */
+  name: string;
+  /** Defaults to the active viewport's display set. */
+  displaySetInstanceUID?: string;
+}
+
+export interface SegmentationSummary {
+  segmentationId: string;
+  label: string;
+  segments: { index: number; label: string }[];
+  displaySetInstanceUID: string | null;
+}
+
+export interface ReadSegmentationResult extends VolumeGeometry {
+  labels: Uint8Array | Uint16Array;
+  segments: { index: number; label: string }[];
+  displaySetInstanceUID: string;
+  seriesInstanceUID: string;
+}
+
+export type BridgeEvent =
+  | { type: 'segmentations-changed' }
+  | { type: 'measurements-changed' }
+  | { type: 'active-display-set-changed' }
+  | { type: 'display-sets-added' };
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** An open that a newer open replaced before it finished. */
+export class SupersededOpenError extends Error {
+  constructor() {
+    super('This open was superseded by a newer one');
+    this.name = 'SupersededOpenError';
+  }
+}
+
+export function isSupersededOpen(e: unknown): boolean {
+  return e instanceof SupersededOpenError;
+}
+
+/* --------------------------------- Bridge -------------------------------- */
+
+export class OhifBridge {
+  private manifestCounter = 0;
+  /** OHIF route TAMIAS opens studies in (see ohif/app-config.js). */
+  private currentMode: OhifMode = 'segmentation';
+  /** blob: URLs of the local study OHIF shows (revoked when it is replaced). */
+  private shownUrls: string[] = [];
+  /** Incremented by every open; an open that is no longer the latest gives up. */
+  private openSeq = 0;
+  /**
+   * SeriesInstanceUID of every display set handed out. OHIF rebuilds display
+   * sets (new UIDs) when its iframe reloads or its route changes; callers
+   * holding an old UID are re-pointed at the same series.
+   */
+  private seriesByDisplaySet = new Map<string, string>();
+  private revokeUrl: (url: string) => void = (u) => URL.revokeObjectURL(u);
+
+  constructor(
+    private readonly getWindow: () => OhifWindowLike | null,
+    private readonly registry: TamiasOhifRegistry,
+    private readonly origin: string
+  ) {}
+
+  private win(): OhifWindowLike {
+    const w = this.getWindow();
+    if (!w) throw new Error('The OHIF viewer is not loaded');
+    return w;
+  }
+
+  private services() {
+    const s = this.win().services;
+    if (!s) throw new Error('The OHIF viewer is still starting');
+    return s;
+  }
+
+  isReady(): boolean {
+    const w = this.getWindow();
+    return !!(w?.services && w.commandsManager && w.cornerstone && w.cornerstoneTools);
+  }
+
+  async waitForReady(timeoutMs = 60_000): Promise<void> {
+    const t0 = Date.now();
+    while (!this.isReady()) {
+      if (Date.now() - t0 > timeoutMs) throw new Error('Timed out waiting for the OHIF viewer to start');
+      await sleep(100);
+    }
+  }
+
+  private navigate(path: string): void {
+    const w = this.win();
+    w.history.pushState({}, '', path);
+    const Ctor = w.PopStateEvent ?? PopStateEvent;
+    w.dispatchEvent(new Ctor('popstate', { state: {} }));
+  }
+
+  private checkCurrent(seq: number | undefined): void {
+    if (seq !== undefined && seq !== this.openSeq) throw new SupersededOpenError();
+  }
+
+  /**
+   * Wait until OHIF shows a display set of `studyUID` (and, when given, one
+   * of `seriesUIDs`) in the active viewport.
+   */
+  private async waitForStudy(studyUID: string, seriesUIDs: string[], timeoutMs: number, seq?: number): Promise<OhifDisplaySet> {
+    const t0 = Date.now();
+    for (;;) {
+      this.checkCurrent(seq);
+      const ds = this.tryActiveDisplaySet();
+      if (ds && ds.StudyInstanceUID === studyUID && (seriesUIDs.length === 0 || seriesUIDs.includes(ds.SeriesInstanceUID))) {
+        const s = this.win().services;
+        const vpId = s?.viewportGridService.getActiveViewportId();
+        const vp = vpId ? s?.cornerstoneViewportService?.getCornerstoneViewport(vpId) : undefined;
+        if (!s?.cornerstoneViewportService || vp?.getCurrentImageId?.()) return ds;
+      }
+      if (Date.now() - t0 > timeoutMs) throw new Error('Timed out waiting for OHIF to display the study');
+      await sleep(150);
+    }
+  }
+
+  /**
+   * Wait until the active viewport shows an image of `seriesUID` (after an
+   * iframe reload OHIF restores its route on its own). Null on timeout.
+   */
+  async waitForSeriesShown(seriesUID: string, timeoutMs: number): Promise<OhifDisplaySet | null> {
+    const t0 = Date.now();
+    for (;;) {
+      const ds = this.tryActiveDisplaySet();
+      if (ds?.SeriesInstanceUID === seriesUID) {
+        try {
+          const s = this.getWindow()?.services;
+          const vpId = s?.viewportGridService.getActiveViewportId();
+          const vp = vpId ? s?.cornerstoneViewportService?.getCornerstoneViewport(vpId) : undefined;
+          if (!s?.cornerstoneViewportService || vp?.getCurrentImageId?.()) return ds;
+        } catch {
+          /* viewport not mounted yet */
+        }
+      }
+      if (Date.now() - t0 > timeoutMs) return null;
+      await sleep(150);
+    }
+  }
+
+  private async openPath(
+    studyUID: string,
+    seriesUIDs: string[],
+    path: (mode: OhifMode) => string,
+    opts: { mode?: OhifMode; timeoutMs?: number; seq?: number }
+  ): Promise<OhifDisplaySet> {
+    await this.waitForReady();
+    this.checkCurrent(opts.seq);
+    if (opts.mode) this.currentMode = opts.mode;
+    this.navigate(path(this.currentMode));
+    return this.waitForStudy(studyUID, seriesUIDs, opts.timeoutMs ?? 120_000, opts.seq);
+  }
+
+  /**
+   * Open a local study described by a DICOM-JSON manifest (instance URLs are
+   * blob: URLs owned by the caller).
+   */
+  async openManifest(
+    manifest: DicomJsonManifest,
+    opts: { mode?: OhifMode; timeoutMs?: number; seq?: number } = {}
+  ): Promise<OhifDisplaySet> {
+    const study = manifest.studies[0];
+    if (!study) throw new Error('Manifest has no studies');
+    const id = `study-${Date.now().toString(36)}-${++this.manifestCounter}`;
+    this.registry.manifests.set(id, JSON.stringify(manifest));
+    const manifestUrl = `${this.origin}${MANIFEST_PREFIX}${id}.json`;
+    const uids = manifest.studies.map((s) => s.StudyInstanceUID);
+    let ds: OhifDisplaySet;
+    try {
+      ds = await this.openPath(
+        study.StudyInstanceUID,
+        study.series.map((s) => s.SeriesInstanceUID),
+        (mode) => buildViewerPath({ mode, dataSource: 'dicomjson', studyInstanceUIDs: uids, manifestUrl }),
+        opts
+      );
+    } catch (e) {
+      this.registry.manifests.delete(id);
+      throw e;
+    }
+    // Keep only the manifest of the study on screen: an iframe reload
+    // fetches it again.
+    for (const k of [...this.registry.manifests.keys()]) if (k !== id) this.registry.manifests.delete(k);
+    await this.jumpToMiddleSlice();
+    return ds;
+  }
+
+  /**
+   * Open local files (DICOM, NIfTI, NRRD) in OHIF. Instances are served from
+   * blob: URLs; the previous local study's URLs are revoked.
+   */
+  async openLocal(
+    files: LocalStudyFile[],
+    opts: {
+      mode?: OhifMode;
+      timeoutMs?: number;
+      createUrl?: (bytes: Uint8Array) => string;
+      revokeUrl?: (url: string) => void;
+      /** Modality NIfTI / NRRD files are converted as (default: guessed). */
+      modality?: ConvertModality;
+    } = {}
+  ): Promise<{ study: LocalStudy; displaySet: OhifDisplaySet }> {
+    const seq = ++this.openSeq;
+    if (opts.revokeUrl) this.revokeUrl = opts.revokeUrl;
+    const study = await prepareLocalStudy(files, {
+      ...(opts.createUrl ? { createUrl: opts.createUrl } : {}),
+      ...(opts.modality ? { modality: opts.modality } : {}),
+    });
+    let displaySet: OhifDisplaySet;
+    try {
+      this.checkCurrent(seq);
+      displaySet = await this.openManifest(study.manifest, {
+        seq,
+        ...(opts.mode ? { mode: opts.mode } : {}),
+        ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+      });
+      this.checkCurrent(seq);
+    } catch (e) {
+      // Failed or superseded: the study on screen (if any) keeps its URLs.
+      study.urls.forEach((u) => this.revokeUrl(u));
+      throw e;
+    }
+    this.replaceShownUrls(study.urls);
+    return { study, displaySet };
+  }
+
+  private replaceShownUrls(next: string[]): void {
+    const previous = this.shownUrls;
+    this.shownUrls = next;
+    previous.forEach((u) => this.revokeUrl(u));
+  }
+
+  /** Open a study (optionally one series) from the IDC DICOMweb proxy. */
+  async openIdcStudy(
+    studyInstanceUID: string,
+    seriesInstanceUIDs: string[] = [],
+    opts: { mode?: OhifMode; timeoutMs?: number } = {}
+  ): Promise<OhifDisplaySet> {
+    const seq = ++this.openSeq;
+    const ds = await this.openPath(
+      studyInstanceUID,
+      seriesInstanceUIDs,
+      (mode) =>
+        buildViewerPath({ mode, dataSource: 'idc', studyInstanceUIDs: [studyInstanceUID], seriesInstanceUIDs }),
+      { ...opts, seq }
+    );
+    // The local study it replaced is gone from the viewer.
+    this.replaceShownUrls([]);
+    this.clearManifests();
+    await this.jumpToMiddleSlice();
+    return ds;
+  }
+
+  /** Forget in-memory manifests (local studies) the viewer no longer needs. */
+  clearManifests(): void {
+    this.registry.manifests.clear();
+  }
+
+  private remember(ds: OhifDisplaySet): OhifDisplaySet {
+    this.seriesByDisplaySet.set(ds.displaySetInstanceUID, ds.SeriesInstanceUID);
+    return ds;
+  }
+
+  tryActiveDisplaySet(): OhifDisplaySet | null {
+    const s = this.getWindow()?.services;
+    if (!s) return null;
+    let ds: OhifDisplaySet | null = null;
+    try {
+      const vpId = s.viewportGridService.getActiveViewportId();
+      const uid = vpId ? s.viewportGridService.getDisplaySetsUIDsForViewport(vpId)?.[0] : undefined;
+      ds = (uid && s.displaySetService.getDisplaySetByUID(uid)) || null;
+    } catch {
+      // Services exist before OHIF's viewer has mounted their state
+      // (right after an iframe reload): nothing is shown yet.
+      return null;
+    }
+    return ds ? this.remember(ds) : null;
+  }
+
+  /**
+   * The image display set OHIF currently has for a series (the one in the
+   * active viewport when several), or null when the series is not loaded.
+   */
+  findDisplaySetForSeries(seriesInstanceUID: string): OhifDisplaySet | null {
+    const s = this.getWindow()?.services;
+    if (!s) return null;
+    let hits: OhifDisplaySet[];
+    try {
+      hits = s.displaySetService
+        .getActiveDisplaySets()
+        .filter((d) => d.SeriesInstanceUID === seriesInstanceUID && d.imageIds?.length);
+    } catch {
+      return null;
+    }
+    const active = this.tryActiveDisplaySet();
+    const ds = hits.find((d) => d.displaySetInstanceUID === active?.displaySetInstanceUID) ?? hits[0] ?? null;
+    return ds ? this.remember(ds) : null;
+  }
+
+  private displaySet(uid?: string): OhifDisplaySet {
+    let ds = uid ? this.services().displaySetService.getDisplaySetByUID(uid) : this.tryActiveDisplaySet();
+    if (!ds && uid) {
+      // A UID from before OHIF rebuilt its display sets: same series, new UID.
+      const series = this.seriesByDisplaySet.get(uid);
+      if (series) {
+        ds = this.findDisplaySetForSeries(series) ?? undefined;
+        if (!ds) {
+          throw new Error('The viewer no longer shows this series (it was reloaded or navigated away). Open the study again.');
+        }
+      }
+    }
+    if (!ds) throw new Error('No image series is displayed in OHIF');
+    if (!ds.imageIds?.length) throw new Error(`Series "${ds.SeriesDescription ?? ds.Modality ?? ''}" has no images`);
+    return this.remember(ds);
+  }
+
+  /** Index (in display-set order) of the slice shown in the active viewport. */
+  getCurrentSliceIndex(): number {
+    const s = this.services();
+    const vp = s.cornerstoneViewportService?.getCornerstoneViewport(s.viewportGridService.getActiveViewportId());
+    const k = vp?.getCurrentImageIdIndex?.();
+    if (typeof k !== 'number') throw new Error('No slice is displayed');
+    return k;
+  }
+
+  /**
+   * The plane shown in the active viewport, as a plane of the display set's
+   * voxel grid (axial, coronal or sagittal). Throws for oblique views.
+   */
+  async getViewPlane(displaySetInstanceUID?: string): Promise<ViewPlane> {
+    const s = this.services();
+    const ds = this.displaySet(displaySetInstanceUID);
+    const vpId = s.viewportGridService.getActiveViewportId();
+    if (!s.viewportGridService.getDisplaySetsUIDsForViewport(vpId)?.includes(ds.displaySetInstanceUID)) {
+      throw new Error('The active viewport does not show this series');
+    }
+    const g = await this.geometryOf(ds);
+    const vp = s.cornerstoneViewportService?.getCornerstoneViewport(vpId);
+    const cam = vp?.getCamera?.();
+    if (cam?.viewPlaneNormal && cam.focalPoint) {
+      const plane = planeFromCamera(g, cam.viewPlaneNormal, cam.focalPoint);
+      if (!plane) throw new Error('The viewport shows an oblique plane; SAM runs on axial, coronal or sagittal planes only');
+      return plane;
+    }
+    // Stack viewport without a camera API: the displayed image is the plane.
+    const k = this.getCurrentSliceIndex();
+    const n = g.direction.slice(6, 9).map(Math.abs);
+    const major = n.indexOf(Math.max(...n));
+    return { axis: 2, index: k, orientation: major === 0 ? 'sagittal' : major === 1 ? 'coronal' : 'axial' };
+  }
+
+  /** Scroll the active viewport to its middle slice. */
+  async jumpToMiddleSlice(): Promise<void> {
+    try {
+      const w = this.win();
+      const s = this.services();
+      const vpId = s.viewportGridService.getActiveViewportId();
+      const ds = this.tryActiveDisplaySet();
+      const el = s.cornerstoneViewportService?.getCornerstoneViewport(vpId)?.element;
+      const n = ds?.imageIds?.length ?? 0;
+      if (el && n > 1) await w.cornerstone?.utilities?.jumpToSlice?.(el, { imageIndex: Math.floor(n / 2) });
+    } catch {
+      /* cosmetic only */
+    }
+  }
+
+  /** Read a display set (default: active viewport) as one x-fastest volume in LPS. */
+  async getVolume(displaySetInstanceUID?: string): Promise<OhifVolume> {
+    const w = this.win();
+    const cs = w.cornerstone;
+    if (!cs) throw new Error('cornerstone is not available in the OHIF window');
+    const ds = this.displaySet(displaySetInstanceUID);
+    const imageIds = ds.imageIds!;
+    const slices = [];
+    for (const imageId of imageIds) {
+      const plane = cs.metaData.get('imagePlaneModule', imageId) as ImagePlane | undefined;
+      if (!plane?.imagePositionPatient || !plane.rowCosines) {
+        throw new Error('Series has no patient geometry (not a volumetric image series)');
+      }
+      const image = await cs.imageLoader.loadAndCacheImage(imageId);
+      slices.push({
+        plane,
+        pixels: image.getPixelData(),
+        prescaled: !!image.preScale?.scaled,
+        slope: image.slope ?? 1,
+        intercept: image.intercept ?? 0,
+      });
+    }
+    const vol = assembleVolume(slices);
+    return {
+      ...vol,
+      displaySetInstanceUID: ds.displaySetInstanceUID,
+      imageIds: [...imageIds],
+      ...(ds.Modality ? { modality: ds.Modality } : {}),
+    };
+  }
+
+  /**
+   * Create an OHIF labelmap segmentation on a display set and fill it from a
+   * label volume in OHIF slice order (as returned by {@link getVolume}).
+   * Returns the segmentation id.
+   */
+  async writeLabelmap(input: WriteLabelmapInput): Promise<string> {
+    const w = this.win();
+    const s = this.services();
+    const ds = this.displaySet(input.displaySetInstanceUID);
+    const imageIds = ds.imageIds!;
+    const [nx, ny, nz] = input.dims;
+    if (nz !== imageIds.length) {
+      throw new Error(`Mask has ${nz} slices but the series has ${imageIds.length}`);
+    }
+    if (input.labels.length !== nx * ny * nz) throw new Error('Mask size does not match its dimensions');
+    const segments: Record<number, { label: string; active?: boolean }> = {};
+    const specs = input.segments.length ? input.segments : [{ index: 1, label: 'Segment 1' }];
+    specs.forEach((seg, i) => {
+      segments[seg.index] = { label: seg.label, ...(i === 0 ? { active: true } : {}) };
+    });
+    const segmentationId = await s.segmentationService.createLabelmapForDisplaySet(ds, {
+      label: input.name,
+      segments,
+    });
+    const seg = s.segmentationService.getSegmentation(segmentationId);
+    const lm = seg?.representationData.Labelmap;
+    if (!lm?.imageIds) throw new Error('OHIF did not create a labelmap for this series');
+    const refIndex = new Map(imageIds.map((id, k) => [id, k]));
+    const cache = w.cornerstone!.cache;
+    lm.imageIds.forEach((segImageId, idx) => {
+      const ref = lm.referencedImageIds?.[idx];
+      const k = ref !== undefined ? refIndex.get(ref) ?? -1 : idx;
+      if (k < 0) return;
+      const img = cache.getImage(segImageId);
+      if (!img) return;
+      const target = img.voxelManager ? img.voxelManager.getScalarData() : (img.getPixelData() as unknown as number[]);
+      copyLabelSlice(input.labels, input.dims, k, target);
+    });
+    w.cornerstoneTools!.segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(segmentationId);
+
+    const vpId = s.viewportGridService.getActiveViewportId();
+    const shownHere = s.viewportGridService.getDisplaySetsUIDsForViewport(vpId)?.includes(ds.displaySetInstanceUID);
+    if (shownHere) {
+      await s.segmentationService.addSegmentationRepresentation(vpId, { segmentationId });
+      specs.forEach((seg, i) => {
+        try {
+          s.segmentationService.setSegmentColor(vpId, segmentationId, seg.index, hexToRgba(seg.color, i));
+        } catch {
+          /* colour is cosmetic */
+        }
+      });
+    }
+    return segmentationId;
+  }
+
+  private displaySetForSegmentation(seg: OhifSegmentation): OhifDisplaySet | null {
+    const ref = seg.representationData.Labelmap?.referencedImageIds?.[0];
+    if (!ref) return null;
+    const all = this.services().displaySetService.getActiveDisplaySets();
+    return all.find((d) => d.imageIds?.includes(ref)) ?? null;
+  }
+
+  listSegmentations(): SegmentationSummary[] {
+    const s = this.getWindow()?.services;
+    if (!s) return [];
+    return s.segmentationService.getSegmentations().map((seg) => ({
+      segmentationId: seg.segmentationId,
+      label: seg.label ?? seg.segmentationId,
+      segments: Object.entries(seg.segments)
+        .filter(([, v]) => !!v)
+        .map(([k, v]) => ({ index: Number(k), label: v!.label ?? `Segment ${k}` })),
+      displaySetInstanceUID: this.displaySetForSegmentation(seg)?.displaySetInstanceUID ?? null,
+    }));
+  }
+
+  /** Read an OHIF labelmap back as a label volume on its source series grid. */
+  async readSegmentation(segmentationId: string): Promise<ReadSegmentationResult> {
+    const w = this.win();
+    const s = this.services();
+    const seg = s.segmentationService.getSegmentation(segmentationId);
+    if (!seg) throw new Error('Segmentation not found');
+    const ds = this.displaySetForSegmentation(seg);
+    if (!ds) throw new Error('The series this segmentation belongs to is not loaded');
+    const vol = await this.geometryOf(ds);
+    const lm = seg.representationData.Labelmap;
+    const cache = w.cornerstone!.cache;
+    let labels: Uint8Array | Uint16Array;
+    if (lm?.imageIds?.length) {
+      const refIndex = new Map(ds.imageIds!.map((id, k) => [id, k]));
+      const slices: ArrayLike<number>[] = [];
+      const sliceIndex: number[] = [];
+      lm.imageIds.forEach((id, idx) => {
+        const img = cache.getImage(id);
+        const ref = lm.referencedImageIds?.[idx];
+        slices.push(img ? (img.voxelManager ? img.voxelManager.getScalarData() : img.getPixelData()) : []);
+        sliceIndex.push(ref !== undefined ? refIndex.get(ref) ?? -1 : idx);
+      });
+      labels = gatherLabelSlices(slices, sliceIndex, vol.dims);
+    } else if (lm?.volumeId && cache.getVolume) {
+      const data = cache.getVolume(lm.volumeId)?.voxelManager?.getCompleteScalarDataArray();
+      if (!data) throw new Error('Segmentation volume is not in the cache');
+      labels = gatherLabelSlices(
+        Array.from({ length: vol.dims[2] }, (_, k) => {
+          const per = vol.dims[0] * vol.dims[1];
+          return Array.prototype.slice.call(data, k * per, (k + 1) * per) as number[];
+        }),
+        Array.from({ length: vol.dims[2] }, (_, k) => k),
+        vol.dims
+      );
+    } else {
+      throw new Error('Only labelmap segmentations can be read');
+    }
+    return {
+      ...vol,
+      labels,
+      segments: Object.entries(seg.segments)
+        .filter(([, v]) => !!v)
+        .map(([k, v]) => ({ index: Number(k), label: v!.label ?? `Segment ${k}` })),
+      displaySetInstanceUID: ds.displaySetInstanceUID,
+      seriesInstanceUID: ds.SeriesInstanceUID,
+    };
+  }
+
+  /** Geometry of a display set (default: active viewport) without loading pixel data. */
+  async displaySetGeometry(displaySetInstanceUID?: string): Promise<VolumeGeometry> {
+    return this.geometryOf(this.displaySet(displaySetInstanceUID));
+  }
+
+  /** Geometry of a display set without loading pixel data. */
+  async geometryOf(ds: OhifDisplaySet): Promise<VolumeGeometry> {
+    const cs = this.win().cornerstone!;
+    const planes = ds.imageIds!.map((id) => cs.metaData.get('imagePlaneModule', id) as ImagePlane);
+    if (planes.some((p) => !p?.imagePositionPatient)) throw new Error('Series has no patient geometry');
+    return geometryFromImagePlanes(planes);
+  }
+
+  /** Warning text when the display set's slices are unevenly spaced, else null. */
+  spacingWarningOf(ds: OhifDisplaySet): string | null {
+    try {
+      const cs = this.win().cornerstone!;
+      const pos = ds.imageIds!.map((id) => (cs.metaData.get('imagePlaneModule', id) as ImagePlane | undefined)?.imagePositionPatient);
+      if (pos.some((p) => !p)) return null;
+      return sliceSpacingWarning(pos as Vec3[]);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Point / box annotations on a display set, as voxel prompts (for SAM). */
+  async listPrompts(displaySetInstanceUID?: string): Promise<VoxelPrompt[]> {
+    const w = this.win();
+    const ds = this.displaySet(displaySetInstanceUID);
+    const g = await this.geometryOf(ds);
+    const ids = new Set(ds.imageIds);
+    const all = w.cornerstoneTools?.annotation.state.getAllAnnotations() ?? [];
+    const onSeries = all.filter((a) => !a.metadata?.referencedImageId || ids.has(a.metadata.referencedImageId));
+    return annotationsToPrompts(onSeries, g);
+  }
+
+  /** OHIF measurement summaries (label, tool, display text). */
+  listMeasurements(): Array<{ uid: string; toolName: string; label: string; text: string }> {
+    const m = this.getWindow()?.services?.measurementService;
+    if (!m) return [];
+    return m.getMeasurements().map((x) => ({
+      uid: String(x.uid ?? ''),
+      toolName: String(x.toolName ?? ''),
+      label: String(x.label ?? ''),
+      text: Array.isArray(x.displayText) ? x.displayText.join(' ') : String(x.displayText ?? ''),
+    }));
+  }
+
+  /** OHIF's own DICOM-SEG export (downloads a .dcm from the viewer). */
+  downloadDicomSeg(segmentationId: string): void {
+    const cm = this.win().commandsManager;
+    if (!cm) throw new Error('OHIF commands are not available');
+    cm.runCommand('downloadSegmentation', { segmentationId });
+  }
+
+  /** Subscribe to the OHIF events the shell cares about. */
+  subscribe(cb: (e: BridgeEvent) => void): () => void {
+    const s = this.getWindow()?.services;
+    if (!s) return () => undefined;
+    const subs: Array<{ unsubscribe(): void }> = [];
+    const on = (svc: PubSub | undefined, names: string[], ev: BridgeEvent) => {
+      if (!svc) return;
+      for (const n of names) {
+        const key = svc.EVENTS?.[n];
+        if (key) subs.push(svc.subscribe(key, () => cb(ev)));
+      }
+    };
+    on(
+      s.segmentationService,
+      ['SEGMENTATION_ADDED', 'SEGMENTATION_MODIFIED', 'SEGMENTATION_REMOVED', 'SEGMENTATION_DATA_MODIFIED'],
+      { type: 'segmentations-changed' }
+    );
+    on(s.measurementService, ['MEASUREMENT_ADDED', 'MEASUREMENT_UPDATED', 'MEASUREMENT_REMOVED', 'MEASUREMENTS_CLEARED'], {
+      type: 'measurements-changed',
+    });
+    on(s.viewportGridService, ['ACTIVE_VIEWPORT_ID_CHANGED', 'GRID_STATE_CHANGED'], { type: 'active-display-set-changed' });
+    on(s.displaySetService, ['DISPLAY_SETS_ADDED'], { type: 'display-sets-added' });
+    return () => subs.forEach((x) => x.unsubscribe());
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "schema": "tamias.foundation.v1",
+  "task": "world-model",
+  "runtime": "ort",
+  "name": "Toy JEPA",
+  "version": "1.0.0",
+  "family": "jepa",
+  "license": {
+    "spdx": "Apache-2.0",
+    "name": "Apache-2.0 (synthetic test fixture)",
+    "nonCommercial": false,
+    "noDerivatives": false,
+    "gated": false,
+    "clinicalUse": "prohibited"
+  },
+  "files": [
+    {
+      "role": "encoder",
+      "path": "toy_jepa_encoder.onnx",
+      "sha256": "5f300409d1e9a58e6bd01e057916788eb8792b024f4051de2560c0a1fbaa1773",
+      "dtype": "fp32"
+    },
+    {
+      "role": "predictor",
+      "path": "toy_jepa_predictor.onnx",
+      "sha256": "b255cbf4d92e28febb2d2dcf5be121fb55cc5a057e25d7e35a6975af8b42e772",
+      "dtype": "fp32"
+    }
+  ],
+  "input": {
+    "kind": "image-sequence",
+    "name": "pixel_values_videos",
+    "size": [
+      16,
+      16
+    ],
+    "channels": 3,
+    "rescale": 0.00392156862745098,
+    "mean": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "std": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "layout": "NTCHW",
+    "frames": 4,
+    "tubeletSize": 1
+  },
+  "tokens": {
+    "output": "last_hidden_state",
+    "grid": [
+      4,
+      4,
+      4
+    ],
+    "dim": 8,
+    "dynamicFrames": true
+  },
+  "predictor": {
+    "tokens": "encoder_tokens",
+    "contextIdx": "context_idx",
+    "targetIdx": "target_idx",
+    "output": "predicted_tokens",
+    "contextLeak": true
+  },
+  "targetNorm": "layernorm",
+  "preferredEP": "wasm"
+}

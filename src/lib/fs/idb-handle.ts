@@ -94,7 +94,6 @@ export async function requestHandlePermission(
   return state === 'granted';
 }
 
-export const SCREENSHOT_DIR_KEY = 'screenshotDirHandle';
 /** v0.8.2 — model download directory chosen by the user in Settings.
  *  When set, SAM weights (graph + sidecar) go to <dir>/sam-cache/ instead
  *  of the invisible OPFS cache. Same IDB-backed persistence pattern as
