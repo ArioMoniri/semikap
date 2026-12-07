@@ -85,6 +85,7 @@ export interface OhifWindowLike {
     viewportGridService: PubSub & {
       getActiveViewportId(): string;
       getDisplaySetsUIDsForViewport(viewportId: string): string[] | undefined;
+      setDisplaySetsForViewport?(opts: { viewportId: string; displaySetInstanceUIDs: string[] }): void;
     };
     segmentationService: PubSub & {
       createLabelmapForDisplaySet(
@@ -129,6 +130,9 @@ export interface OhifWindowLike {
   history: { pushState(data: unknown, unused: string, url: string): void };
   location: { origin: string; pathname: string; search: string; replace?(url: string): void };
   dispatchEvent(e: Event): boolean;
+  addEventListener?(type: string, listener: (e: Event) => void): void;
+  focus?(): void;
+  console?: { error(...args: unknown[]): void };
   PopStateEvent?: typeof PopStateEvent;
   /**
    * StudyInstanceUIDs this OHIF document has loaded from local manifests
@@ -178,6 +182,19 @@ export type BridgeEvent =
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Modalities OHIF shows on top of an image series, never by themselves. */
+const OVERLAY_MODALITIES = new Set(['SEG', 'RTSTRUCT', 'SR', 'KO', 'PR']);
+
+/** `Name: message` of an error from any realm (iframe errors fail instanceof). */
+function errorText(x: unknown): string {
+  if (typeof x === 'string') return x;
+  if (x && typeof x === 'object' && 'message' in x) {
+    const e = x as { name?: unknown; message?: unknown };
+    return `${typeof e.name === 'string' ? e.name : 'Error'}: ${String(e.message)}`;
+  }
+  return '';
+}
+
 /** Where the viewer document lives (ohif/app-config.js routerBasename). */
 const OHIF_ROOT = '/ohif/';
 
@@ -212,6 +229,10 @@ export class OhifBridge {
    */
   private seriesByDisplaySet = new Map<string, string>();
   private revokeUrl: (url: string) => void = (u) => URL.revokeObjectURL(u);
+  /** OHIF documents whose errors are recorded. */
+  private watched = new WeakSet<object>();
+  /** Errors the OHIF document reported since the current open started. */
+  private viewerErrors: string[] = [];
 
   constructor(
     private readonly getWindow: () => OhifWindowLike | null,
@@ -278,6 +299,63 @@ export class OhifBridge {
     this.checkCurrent(seq);
   }
 
+  /**
+   * Record what goes wrong inside OHIF (uncaught errors, rejected promises,
+   * CSP violations and errors it logs), so a study that never appears is
+   * explained by its real cause rather than a guess.
+   */
+  private watchErrors(): void {
+    const w = this.getWindow();
+    if (!w?.addEventListener || this.watched.has(w)) return;
+    this.watched.add(w);
+    const add = (msg: string) => {
+      if (!msg) return;
+      this.viewerErrors.push(msg.length > 300 ? `${msg.slice(0, 300)}…` : msg);
+      if (this.viewerErrors.length > 20) this.viewerErrors.shift();
+    };
+    w.addEventListener('error', (e) => add(errorText((e as ErrorEvent).error ?? (e as ErrorEvent).message)));
+    w.addEventListener('unhandledrejection', (e) => add(errorText((e as PromiseRejectionEvent).reason)));
+    w.addEventListener('securitypolicyviolation', (e) => {
+      const v = e as SecurityPolicyViolationEvent;
+      add(`the Content-Security-Policy blocked ${v.blockedURI || 'a script'} (${v.effectiveDirective})`);
+    });
+    const con = w.console;
+    if (con) {
+      const original = con.error.bind(con);
+      con.error = (...args: unknown[]) => {
+        const err = args.find((a) => a && typeof a === 'object' && 'message' in a);
+        if (err) add(errorText(err));
+        original(...args);
+      };
+    }
+  }
+
+  /**
+   * Why `studyUID` is not on screen: only annotation series (SEG, RTSTRUCT,
+   * SR) loaded, an error inside the viewer, or nothing arrived at all.
+   */
+  private stallReason(studyUID: string, seriesUIDs: string[], waitedMs: number): string {
+    let sets: OhifDisplaySet[] = [];
+    try {
+      sets = this.getWindow()?.services?.displaySetService.getActiveDisplaySets() ?? [];
+    } catch {
+      /* viewer restarting */
+    }
+    const ofStudy = sets.filter((d) => d.StudyInstanceUID === studyUID);
+    const wanted = seriesUIDs.length ? ofStudy.filter((d) => seriesUIDs.includes(d.SeriesInstanceUID)) : ofStudy;
+    const errors = [...new Set(this.viewerErrors)].slice(-3).join('; ');
+    const waited = `${Math.round(waitedMs / 1000)} s`;
+    if (wanted.length > 0 && wanted.every((d) => OVERLAY_MODALITIES.has(String(d.Modality)) && !d.imageIds?.length)) {
+      const kinds = [...new Set(wanted.map((d) => (d.Modality === 'SEG' ? 'DICOM-SEG' : String(d.Modality))))].join(' / ');
+      return `the viewer loaded only a ${kinds} series, which has no images of its own. Open it together with the image series it labels.`;
+    }
+    if (errors) return `the viewer failed while loading the study (${errors}).`;
+    if (ofStudy.length === 0) {
+      return `no series information arrived within ${waited}. The network may be down, or the IDC proxy's daily quota for this network may be used up.`;
+    }
+    return `the series information arrived but no image was displayed within ${waited}. The image server may be slow or refusing requests; try again.`;
+  }
+
   private checkCurrent(seq: number | undefined): void {
     if (seq !== undefined && seq !== this.openSeq) throw new SupersededOpenError();
   }
@@ -290,6 +368,7 @@ export class OhifBridge {
     const t0 = Date.now();
     for (;;) {
       this.checkCurrent(seq);
+      this.watchErrors();
       const ds = this.tryActiveDisplaySet();
       if (ds && ds.StudyInstanceUID === studyUID && (seriesUIDs.length === 0 || seriesUIDs.includes(ds.SeriesInstanceUID))) {
         const s = this.win().services;
@@ -297,7 +376,14 @@ export class OhifBridge {
         const vp = vpId ? s?.cornerstoneViewportService?.getCornerstoneViewport(vpId) : undefined;
         if (!s?.cornerstoneViewportService || vp?.getCurrentImageId?.()) return ds;
       }
-      if (Date.now() - t0 > timeoutMs) throw new Error('Timed out waiting for OHIF to display the study');
+      const waited = Date.now() - t0;
+      if (waited > timeoutMs) {
+        throw new Error(`Timed out waiting for OHIF to display the study: ${this.stallReason(studyUID, seriesUIDs, waited)}`);
+      }
+      // Only annotation series and no image: waiting longer will not help.
+      if (waited > 5_000 && this.stallReason(studyUID, seriesUIDs, waited).includes('no images of its own')) {
+        throw new Error(`The study cannot be shown: ${this.stallReason(studyUID, seriesUIDs, waited)}`);
+      }
       await sleep(150);
     }
   }
@@ -333,6 +419,8 @@ export class OhifBridge {
   ): Promise<OhifDisplaySet> {
     await this.waitForReady();
     this.checkCurrent(opts.seq);
+    this.viewerErrors = [];
+    this.watchErrors();
     if (opts.mode) this.currentMode = opts.mode;
     this.navigate(path(this.currentMode));
     return this.waitForStudy(studyUID, seriesUIDs, opts.timeoutMs ?? 120_000, opts.seq);
@@ -376,6 +464,7 @@ export class OhifBridge {
     // fetches it again.
     for (const k of [...this.registry.manifests.keys()]) if (k !== id) this.registry.manifests.delete(k);
     await this.jumpToMiddleSlice();
+    this.focusViewer();
     return ds;
   }
 
@@ -460,6 +549,7 @@ export class OhifBridge {
     this.replaceShownUrls([]);
     this.clearManifests();
     await this.jumpToMiddleSlice();
+    this.focusViewer();
     return ds;
   }
 
@@ -562,6 +652,48 @@ export class OhifBridge {
   }
 
   /** Scroll the active viewport to its middle slice. */
+  /**
+   * Show an annotation series (DICOM-SEG, RTSTRUCT, SR) that OHIF has loaded
+   * on the image series it references, in the active viewport: what a
+   * double-click on its thumbnail does. For SEG and RTSTRUCT, waits until
+   * the segmentation exists and throws with the viewer's error otherwise.
+   */
+  async showAnnotationSeries(seriesUID: string, timeoutMs = 60_000): Promise<void> {
+    const s = this.services();
+    const ds = s.displaySetService.getActiveDisplaySets().find((d) => d.SeriesInstanceUID === seriesUID);
+    if (!ds) throw new Error('The viewer did not load the annotation series.');
+    const before = s.segmentationService.getSegmentations().length;
+    this.viewerErrors = [];
+    s.viewportGridService.setDisplaySetsForViewport?.({
+      viewportId: s.viewportGridService.getActiveViewportId(),
+      displaySetInstanceUIDs: [ds.displaySetInstanceUID],
+    });
+    if (ds.Modality !== 'SEG' && ds.Modality !== 'RTSTRUCT') return;
+    const t0 = Date.now();
+    for (;;) {
+      if (this.services().segmentationService.getSegmentations().length > before) return;
+      const errors = [...new Set(this.viewerErrors)].slice(-3).join('; ');
+      if (errors && Date.now() - t0 > 2_000) throw new Error(`The viewer could not load the ${ds.Modality} series (${errors}).`);
+      if (Date.now() - t0 > timeoutMs) {
+        throw new Error(`The viewer did not load the ${ds.Modality} series within ${Math.round(timeoutMs / 1000)} s.`);
+      }
+      await sleep(150);
+    }
+  }
+
+  /**
+   * Give the viewer keyboard focus after a study opens, so the arrow keys
+   * page through slices (OHIF's hotkeys listen on its own document) without
+   * a click into the viewport first.
+   */
+  focusViewer(): void {
+    try {
+      this.getWindow()?.focus?.();
+    } catch {
+      /* the iframe is navigating */
+    }
+  }
+
   async jumpToMiddleSlice(): Promise<void> {
     try {
       const w = this.win();

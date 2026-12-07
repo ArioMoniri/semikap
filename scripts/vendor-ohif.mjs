@@ -146,6 +146,8 @@ export function rewriteOhifIndexHtml(html, { csp }) {
   if (!out.includes('tamias-boot.js')) {
     out = out.replace('</head>', `${boot}</head>`);
   }
+  // TAMIAS accent and wordmark (ohif/tamias-theme.css), after OHIF's styles.
+  out = out.replace('</head>', `<link rel="stylesheet" href="${OHIF_BASE}tamias-theme.css"></head>`);
   const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
   out = out.replace(/<meta charset="UTF-8">/i, (m) => `${m}${meta}`);
   out = out.replace('<title>OHIF Viewer</title>', '<title>TAMIAS viewer</title>');
@@ -678,6 +680,7 @@ export async function vendorOhif({ repoRoot, outDir, log = console.log, srcDir: 
   await writeFile(join(outDir, 'index.html'), rewriteOhifIndexHtml(html, { csp: buildOhifCsp() }));
   await cp(join(repoRoot, 'ohif', 'tamias-boot.js'), join(outDir, 'tamias-boot.js'));
   await cp(join(repoRoot, 'ohif', 'app-config.js'), join(outDir, 'app-config.js'));
+  await cp(join(repoRoot, 'ohif', 'tamias-theme.css'), join(outDir, 'tamias-theme.css'));
   await writeFile(stampPath, JSON.stringify(stamp, null, 2));
 }
 

@@ -83,8 +83,9 @@ export const EXAMPLE_BUNDLES: ExampleBundle[] = [
     name: 'Head and neck CT with threshold model',
     description: '463 KB head/neck CT + intensity-threshold ONNX. Smoke test.',
     longDescription:
-      'A small head and neck CT and a single-threshold model that labels voxels above about 200 HU. ' +
-      'A quick end-to-end check, not a clinical model.',
+      'A small head and neck CT and a single-threshold model that labels the brightest voxels: those above ' +
+      'the middle of its 0 to 255 input range. The image holds scaled intensities from 0 to 563, not ' +
+      'Hounsfield units, so the threshold is not a HU value. A quick end-to-end check, not a clinical model.',
     imageName: 'CT_AVM.nii.gz',
     modelName: 'threshold_seg.onnx',
     manifestName: 'threshold_seg.json',

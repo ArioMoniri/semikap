@@ -51,11 +51,12 @@ async function segmentationVoxels(frame: Frame): Promise<Record<string, number> 
 async function runThresholdModel(page: Page, frame: Frame): Promise<void> {
   const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8'));
   manifest.spacing = [0.72, 0.721, 1];
-  await dropFiles(page.locator('.border-dashed', { hasText: 'ONNX model + manifest' }).first(), [
+  await page.getByRole('tab', { name: 'Model' }).click();
+  await dropFiles(page.getByTestId('model-dropzone'), [
     example('threshold_seg.onnx'),
     { name: 'threshold_seg.json', base64: Buffer.from(JSON.stringify(manifest)).toString('base64') },
   ]);
-  const run = page.getByRole('button', { name: /^Run$/ });
+  const run = page.getByRole('button', { name: 'Run model on this series' });
   await expect(run).toBeEnabled({ timeout: 30_000 });
   await run.click();
   await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
@@ -81,7 +82,7 @@ test.describe('DICOM-SEG in OHIF', () => {
     expect(exported).toBeGreaterThan(1000);
 
     // Export: the SEG and the converted series it references.
-    const exportHeader = page.getByRole('button', { name: /^Export/ });
+    const exportHeader = page.getByRole('tab', { name: 'Export' });
     const segButton = page.getByRole('button', { name: /DICOM-SEG/ });
     if (!(await segButton.isVisible())) await exportHeader.click();
     await segButton.click();
@@ -94,7 +95,8 @@ test.describe('DICOM-SEG in OHIF', () => {
     expect(series).toHaveLength(154);
 
     // Load the series and the SEG together.
-    await dropFiles(page.locator('.border-dashed', { hasText: 'Medical image' }).first(), [
+    await page.getByRole('tab', { name: 'Data' }).click();
+    await dropFiles(page.getByTestId('image-dropzone'), [
       ...series,
       { name: segName, base64: seg.toString('base64') },
     ]);
@@ -127,14 +129,15 @@ test.describe('DICOM-SEG in OHIF', () => {
     await waitForViewer(page);
     const frame = await openCtAvm(page);
     await runThresholdModel(page, frame);
-    const exportHeader = page.getByRole('button', { name: /^Export/ });
+    const exportHeader = page.getByRole('tab', { name: 'Export' });
     const segButton = page.getByRole('button', { name: /DICOM-SEG/ });
     if (!(await segButton.isVisible())) await exportHeader.click();
     await segButton.click();
     const seg = { name: 'only_seg.dcm', base64: (await savedFile(page, /_seg\.dcm$/)).toString('base64') };
 
     // CT_AVM is open and the SEG labels it: the study is reopened with it.
-    await dropFiles(page.locator('.border-dashed', { hasText: 'Medical image' }).first(), [seg]);
+    await page.getByRole('tab', { name: 'Data' }).click();
+    await dropFiles(page.getByTestId('image-dropzone'), [seg]);
     const modalities = () =>
       frame
         .evaluate(() =>
@@ -149,7 +152,8 @@ test.describe('DICOM-SEG in OHIF', () => {
     // Nothing open: the SEG alone is refused with the reason.
     await page.reload();
     await waitForViewer(page);
-    await dropFiles(page.locator('.border-dashed', { hasText: 'Medical image' }).first(), [seg]);
+    await page.getByRole('tab', { name: 'Data' }).click();
+    await dropFiles(page.getByTestId('image-dropzone'), [seg]);
     await expect(page.getByText(/only_seg\.dcm is a DICOM-SEG and the image series it labels is not loaded/)).toBeVisible();
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open');
   });
@@ -161,13 +165,14 @@ test.describe('DICOM-SEG in OHIF', () => {
     await waitForViewer(page);
     let frame = await openCtAvm(page);
     await runThresholdModel(page, frame);
-    const exportHeader = page.getByRole('button', { name: /^Export/ });
+    const exportHeader = page.getByRole('tab', { name: 'Export' });
     const zipButton = page.getByRole('button', { name: /Converted DICOM series/ });
     if (!(await zipButton.isVisible())) await exportHeader.click();
     await zipButton.click();
     const series = unzipStored(await savedFile(page, /__dicom_series\.zip$/));
     // Same UIDs as the NIfTI conversion on screen (OHIF has cached them).
-    await dropFiles(page.locator('.border-dashed', { hasText: 'Medical image' }).first(), series);
+    await page.getByRole('tab', { name: 'Data' }).click();
+    await dropFiles(page.getByTestId('image-dropzone'), series);
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz (CT, series 1)', { timeout: 120_000 });
     frame = await ohifFrame(page);
     await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
@@ -177,5 +182,39 @@ test.describe('DICOM-SEG in OHIF', () => {
       return s.cornerstoneViewportService.getCornerstoneViewport(s.viewportGridService.getActiveViewportId()).getCurrentImageIdIndex();
     });
     expect(slice).toBe(77);
+  });
+
+  test('an IDC DICOM-SEG opens on its CT with its segment (LIDC-IDRI-0001)', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('console', (m) => {
+      if (m.type() === 'error' && /EvalError|Content Security Policy/.test(m.text())) errors.push(m.text());
+    });
+    await page.goto('/');
+    await waitForViewer(page);
+    await page.getByRole('radio', { name: 'IDC archive' }).click();
+    await page.getByLabel('Collection').selectOption('lidc_idri');
+    await page.getByLabel('Modality').selectOption('SEG');
+    await page.getByPlaceholder('e.g. TCGA-CC-A8KK').fill('LIDC-IDRI-0001');
+    await page.getByRole('button', { name: /^Search$/ }).click();
+    // Only the CT study has a SEG; the row has the real counts.
+    const study = page.getByRole('button', { name: /LIDC-IDRI-0001/ });
+    await expect(study).toHaveCount(1, { timeout: 60_000 });
+    await expect(study).toContainText('CT, SEG, SR');
+    await expect(study).toContainText('9 series · 141 images');
+    await study.click();
+    const segRow = page
+      .locator('li li') // series rows sit inside the study row
+      .filter({ has: page.getByRole('button', { name: 'Open' }) })
+      .filter({ hasText: 'Segmentation of Nodule 1 - Annotation Nodule 001' });
+    await segRow.getByRole('button', { name: 'Open' }).click({ timeout: 60_000 });
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText(/512 × 512/, { timeout: 180_000 });
+    const frame = await ohifFrame(page);
+    await expect.poll(async () => Object.keys((await segmentationVoxels(frame)) ?? {}), { timeout: 120_000 }).toEqual([
+      'Segmentation of Nodule 1 - Annotation Nodule 001',
+    ]);
+    const voxels = Object.values((await segmentationVoxels(frame))!)[0]!;
+    expect(voxels).toBeGreaterThan(0);
+    await expect(page.getByText(/Could not open the IDC series/)).toHaveCount(0);
+    expect(errors).toEqual([]);
   });
 });

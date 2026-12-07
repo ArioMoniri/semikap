@@ -14,6 +14,9 @@ const fake = vi.hoisted(() => {
     series: 'SE',
     opening: false,
     lastFiles: [] as { name: string }[],
+    idcOpens: [] as string[][],
+    annotations: [] as string[],
+    idcError: null as string | null,
   };
   const geometry = { dims: [2, 2, 2], spacing: [1, 1, 1], origin: [0, 0, 0], direction: [1, 0, 0, 0, 1, 0, 0, 0, 1] };
   const show = () => {
@@ -30,9 +33,14 @@ const fake = vi.hoisted(() => {
       if (state.failOpen) throw new Error('blob URL is gone');
       return { study: { name: 'ct.nii', kind: 'volume', warnings: [], sourceVolumes: {}, convertedSeries: {} }, displaySet: show() };
     },
-    async openIdcStudy() {
+    async openIdcStudy(_study: string, series: string[]) {
       state.opens++;
+      state.idcOpens.push(series);
+      if (state.idcError) throw new Error(state.idcError);
       return show();
+    },
+    async showAnnotationSeries(uid: string) {
+      state.annotations.push(uid);
     },
     tryActiveDisplaySet: () => (state.shown ? { ...state.shown, imageIds: ['a', 'b'] } : null),
     findDisplaySetForSeries: (se: string) =>
@@ -146,6 +154,40 @@ describe('OHIF session recovery', () => {
       /^m_seg\.dcm is a DICOM-SEG and the image series it labels is not loaded/
     );
     expect(fake.state.opens).toBe(1);
+  });
+
+  it('opens an IDC SEG on the image series of its study', async () => {
+    const studySeries = [
+      { SeriesInstanceUID: 'CT1', Modality: 'CT', name: 'CT (133 images)' },
+      { SeriesInstanceUID: 'SEG1', Modality: 'SEG', name: 'Nodule 1 (1 image)' },
+      { SeriesInstanceUID: 'SR1', Modality: 'SR', name: 'Nodule 1 evaluations' },
+    ];
+    fake.state.idcOpens = [];
+    fake.state.annotations = [];
+    fake.state.series = 'CT1';
+    await session.openIdcSeries('ST', 'SEG1', 'Nodule 1 (1 image)', studySeries);
+    expect(fake.state.idcOpens).toEqual([['CT1', 'SEG1']]);
+    expect(fake.state.annotations).toEqual(['SEG1']);
+    expect(useAppStore.getState().volume?.name).toBe('CT (133 images) + Nodule 1 (1 image)');
+    // Reopening (after OHIF lost the study) shows the SEG again.
+    fake.state.shown = null;
+    await session.ensureStudyDisplayed();
+    expect(fake.state.idcOpens).toEqual([['CT1', 'SEG1'], ['CT1', 'SEG1']]);
+    expect(fake.state.annotations).toEqual(['SEG1', 'SEG1']);
+    // An image series opens alone.
+    await session.openIdcSeries('ST', 'CT1', 'CT (133 images)', studySeries);
+    expect(fake.state.idcOpens.at(-1)).toEqual(['CT1']);
+    await expect(session.openIdcSeries('ST', 'SEG1', 'Nodule 1', [studySeries[1]!])).rejects.toThrow(
+      /Nodule 1 is a SEG series and its study has no image series to show it on/
+    );
+  });
+
+  it('passes on why the viewer did not show an IDC study', async () => {
+    fake.state.idcError = 'Timed out waiting for OHIF to display the study: the viewer failed while loading the study (EvalError: x).';
+    await expect(session.openIdcSeries('ST', 'CT1', 'CT')).rejects.toThrow(
+      /^the viewer did not show the study: the viewer failed while loading the study \(EvalError: x\)\.$/
+    );
+    fake.state.idcError = null;
   });
 
   it('does nothing after a reload when no study is open', async () => {

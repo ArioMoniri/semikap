@@ -137,14 +137,20 @@ export function IdcBrowser() {
       setDownloading(series.SeriesInstanceUID);
       try {
         const name = seriesLabel(series);
-        await openIdcSeries(series.StudyInstanceUID, series.SeriesInstanceUID, name);
+        // The study's series let a SEG / RTSTRUCT / SR open on its image series.
+        const studySeries = (seriesByStudy[series.StudyInstanceUID] ?? []).map((x) => ({
+          SeriesInstanceUID: x.SeriesInstanceUID,
+          Modality: x.Modality,
+          name: seriesLabel(x),
+        }));
+        await openIdcSeries(series.StudyInstanceUID, series.SeriesInstanceUID, name, studySeries);
       } catch (e) {
         pushError(`Could not open the IDC series: ${(e as Error).message}`);
       } finally {
         setDownloading(null);
       }
     },
-    [pushError]
+    [pushError, seriesByStudy]
   );
 
   const handleClearCache = useCallback(async () => {

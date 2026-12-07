@@ -313,6 +313,63 @@ describe('OhifBridge', () => {
     await expect(bridge.openIdcStudy('ST', ['SE2'], { timeoutMs: 300 })).rejects.toThrow(/Timed out/);
   });
 
+  it('says why a study did not appear: the error inside the viewer, or that nothing arrived', async () => {
+    const { win, state } = fakeOhif();
+    const listeners = new Map<string, (e: Event) => void>();
+    win.addEventListener = (type, fn) => void listeners.set(type, fn);
+    const { bridge } = bridgeWith(win);
+    state.frozen = true;
+    const open = bridge.openIdcStudy('ST2', ['SE2'], { timeoutMs: 400 });
+    await new Promise((r) => setTimeout(r, 50));
+    const reason = { name: 'EvalError', message: "Evaluating a string as JavaScript violates the Content Security Policy" };
+    listeners.get('unhandledrejection')!(Object.assign(new Event('unhandledrejection'), { reason }));
+    await expect(open).rejects.toThrow(/viewer failed while loading the study \(EvalError: Evaluating a string/);
+    // A new open starts with a clean record; nothing of the study arrived.
+    win.services!.displaySetService.getActiveDisplaySets = () => [];
+    await expect(bridge.openIdcStudy('ST3', [], { timeoutMs: 300 })).rejects.toThrow(
+      /no series information arrived within 0 s\. The network may be down, or the IDC proxy's daily quota/
+    );
+  });
+
+  it('gives the viewer keyboard focus once a study is shown', async () => {
+    const { win } = fakeOhif();
+    let focused = 0;
+    win.focus = () => void focused++;
+    const { bridge } = bridgeWith(win);
+    await bridge.openIdcStudy('ST', ['SE']);
+    expect(focused).toBe(1);
+  });
+
+  it('stops waiting at once when only a SEG of the study loaded', async () => {
+    const { win, ds, state } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    state.frozen = true;
+    const seg = { displaySetInstanceUID: 'DS9', StudyInstanceUID: 'ST', SeriesInstanceUID: 'SEG1', Modality: 'SEG' };
+    win.services!.displaySetService.getActiveDisplaySets = () => [ds, seg];
+    const t0 = Date.now();
+    await expect(bridge.openIdcStudy('ST', ['SEG1'], { timeoutMs: 60_000 })).rejects.toThrow(
+      /cannot be shown: the viewer loaded only a DICOM-SEG series, which has no images of its own/
+    );
+    expect(Date.now() - t0).toBeLessThan(10_000);
+  }, 15_000);
+
+  it('shows a SEG on the image series it labels and waits for its segmentation', async () => {
+    const { win, ds } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const seg = { displaySetInstanceUID: 'DS9', StudyInstanceUID: 'ST', SeriesInstanceUID: 'SEG1', Modality: 'SEG' };
+    win.services!.displaySetService.getActiveDisplaySets = () => [ds, seg];
+    const set: string[][] = [];
+    win.services!.viewportGridService.setDisplaySetsForViewport = ({ displaySetInstanceUIDs }) => {
+      set.push(displaySetInstanceUIDs);
+      // OHIF loads the SEG onto its referenced series as a segmentation.
+      void win.services!.segmentationService.createLabelmapForDisplaySet(ds, { label: 'Nodule 1' });
+    };
+    await bridge.showAnnotationSeries('SEG1');
+    expect(set).toEqual([['DS9']]);
+    expect(bridge.listSegmentations().map((x) => x.label)).toEqual(['Nodule 1']);
+    await expect(bridge.showAnnotationSeries('NOT-LOADED')).rejects.toThrow(/did not load the annotation series/);
+  });
+
   it('revokes blob URLs of an open that failed or was superseded, and of local studies replaced by IDC', async () => {
     const { win, state } = fakeOhif();
     const { bridge } = bridgeWith(win);

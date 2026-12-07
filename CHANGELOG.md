@@ -39,6 +39,46 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **DICOM-SEG loads in OHIF.** OHIF's SEG loader builds its views with ndarray, which
+  compiles them with `new Function`; the OHIF page's CSP (`script-src 'self'
+  'wasm-unsafe-eval'`) forbids that, so every SEG failed with an `EvalError` and a blank
+  viewport. `scripts/vendor-ohif.mjs` now replaces ndarray's `compileConstructor` in the
+  vendored bundles with an equivalent that needs no eval (`patchNdarrayNoEval`), and stops the
+  vendoring when the SEG loader would still need eval (`assertOhifNoEvalNdarray`). The CSP is
+  not weakened. `tests/vendor-ohif.test.ts` runs the patched and the original ndarray side by
+  side under a no-eval context; `e2e/radiology-seg.spec.ts` exports a SEG for CT_AVM, loads it
+  back with its series and checks the voxel count in OHIF's segmentation.
+- A DICOM-SEG / RTSTRUCT opened on its own joins the open local study it labels, or says
+  which series is missing, instead of a blank viewport. A local study opened again (the same
+  files, or the DICOM series exported from a converted NIfTI) used to show a blank slice 1:
+  OHIF's `dicomjson` source answered from the first manifest, whose blob: URLs were gone. The
+  bridge now restarts the viewer for it.
+- **IDC studies with a SEG.** Opening an IDC SEG series waited 2 minutes and blamed the network
+  or the quota. A SEG / RTSTRUCT / SR now opens on its study's image series and is shown as a
+  segmentation (checked on LIDC-IDRI-0001 in `e2e/radiology-seg.spec.ts`). When OHIF does not
+  show a study, the error gives the real cause the bridge saw: an error inside the viewer
+  (uncaught errors, CSP violations, errors OHIF logs), only an annotation series loaded (fails
+  at once), or nothing arriving from the proxy.
+- **IDC search.** The DICOMweb proxy's QIDO-RS ignores the modality filter, cannot filter by
+  collection and returns no modalities or counts (rows read "0 series · 0 instances", and a
+  modality list could read ", CT"). Search now uses the IDC API
+  (`api.imaging.datacommons.cancer.gov/v3`, added to both CSPs): a Collection filter from IDC's
+  collection list, working modality, patient, date and description filters, and real series and
+  image counts. The proxy still serves the images. The study date is checked as typed (year,
+  range, month, day, DICOM form, open ranges) with a message under the field instead of a server
+  400. The panel says when it is still checking the image proxy.
+- Local DICOM is named after its largest image series (description, modality, series number),
+  not "IM0027.dcm (+153 more)", and opens on its middle slice like converted volumes.
+- DICOM-SEG and NIfTI exports are named `<series>_<model>_seg.dcm` / `.nii.gz` (no spaces);
+  the NIfTI mask is gzipped.
+- The OHIF viewer uses the TAMIAS accent (rgb(47 111 214), `ohif/tamias-theme.css`), shows a
+  plain "TAMIAS" wordmark instead of the OHIF logo, drops its patient button (the shell shows
+  the study), and takes keyboard focus once a study opens, so the arrow keys page through
+  slices.
+- The CT_AVM example said its model labels voxels "above about 200 HU"; the image holds scaled
+  intensities (0 to 563), not HU. The copy says so, and a converted "CT" without negative values
+  opens with a window over its data range instead of a HU soft-tissue window.
+
 - Class merging (`cn`) knew only Tailwind's default font sizes, so a size from the type scale
   could silently drop a colour class on the same element; it now knows every custom theme key
   (including `shadow-overlay` and the bare `duration`), with one test per key.

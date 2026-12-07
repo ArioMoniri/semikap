@@ -118,6 +118,27 @@ describe('volumeToDicomSeries', () => {
   });
 });
 
+describe('initial window of converted series', () => {
+  const I = [
+    [1, 0, 0, 0],
+    [0, 1, 0, 0],
+    [0, 0, 1, 0],
+  ];
+  const windowOf = (voxels: ScalarVolume['voxels'], modality: 'CT' | 'MR') => {
+    const md = volumeToDicomSeries(vol(voxels, [2, 2, 1], I), { name: 'x.nii', uid, modality }).instances[0]!.metadata;
+    return [Number(md.WindowCenter), Number(md.WindowWidth)];
+  };
+
+  it('gives CT in Hounsfield units a soft-tissue window', () => {
+    expect(windowOf(new Int16Array([-1000, 0, 40, 1200]), 'CT')).toEqual([40, 400]);
+  });
+
+  it('windows a CT without HU values (all >= 0, like CT_AVM) and MR to their data range', () => {
+    expect(windowOf(new Float32Array([0, 100, 300, 563]), 'CT')).toEqual([281.5, 563]);
+    expect(windowOf(new Uint8Array([10, 20, 30, 110]), 'MR')).toEqual([60, 100]);
+  });
+});
+
 describe('modality and image type of converted series', () => {
   it('guesses CT from Hounsfield-like data or a CT file name, MR otherwise', async () => {
     const { guessModality } = await import('../src/lib/ohif/nifti-to-dicom');

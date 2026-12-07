@@ -55,6 +55,12 @@ describe('rewriteOhifIndexHtml', () => {
     expect(cfg).toBeLessThan(bundle);
   });
 
+  it("links the TAMIAS theme after OHIF's own stylesheet", () => {
+    const theme = out.indexOf('href="/ohif/tamias-theme.css"');
+    expect(theme).toBeGreaterThan(out.indexOf('href="/ohif/app.bundle.css"'));
+    expect(theme).toBeLessThan(out.indexOf('</head>'));
+  });
+
   it('drops the service-worker killer and the competing PWA manifest', () => {
     // OHIF's init-service-worker.js unregisters EVERY service worker on the
     // origin, which would kill the TAMIAS PWA worker.
@@ -396,6 +402,7 @@ describe('vendorOhif', () => {
     expect(list(out).filter((f) => f.startsWith('ort/'))).toEqual(['ort/ort-wasm-simd.jsep.wasm']);
     expect(readFileSync(join(out, '2169.bundle.abc.js'), 'utf8')).toContain("wasmPaths = '/ohif/ort/'");
     expect(readFileSync(join(out, '4104.bundle.abc.js'), 'utf8')).toContain(NDARRAY_NO_EVAL_MARKER);
+    expect(readFileSync(join(out, 'tamias-theme.css'), 'utf8')).toContain('--primary: 217 67% 51%');
   });
 
   it('stops when the DICOM-SEG loader would need eval', async () => {

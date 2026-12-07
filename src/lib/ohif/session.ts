@@ -30,7 +30,18 @@ interface OpenStudyInfo {
 /** What is needed to open the current study again. */
 type Reopen =
   | { kind: 'local'; files: PickedFile[]; modality?: ConvertModality }
-  | { kind: 'idc'; studyInstanceUID: string; seriesInstanceUID: string | null; name: string };
+  | { kind: 'idc'; studyInstanceUID: string; seriesInstanceUIDs: string[]; annotation: string | null; name: string };
+
+/** An IDC series as the IDC browser lists it. */
+export interface IdcSeriesRef {
+  SeriesInstanceUID: string;
+  Modality: string;
+  /** Display name (seriesLabel). */
+  name: string;
+}
+
+/** Series OHIF shows on top of an image series (never by themselves). */
+const ANNOTATION_MODALITIES = new Set(['SEG', 'RTSTRUCT', 'SR']);
 
 let current: OpenStudyInfo | null = null;
 let lastOpen: Reopen | null = null;
@@ -78,10 +89,17 @@ async function openLocal(files: PickedFile[], modality?: ConvertModality): Promi
   return study.warnings;
 }
 
-async function openIdc(studyInstanceUID: string, seriesInstanceUID: string | null, name: string): Promise<void> {
-  await ohifBridge.openIdcStudy(studyInstanceUID, seriesInstanceUID ? [seriesInstanceUID] : []);
+async function openIdc(
+  studyInstanceUID: string,
+  seriesInstanceUIDs: string[],
+  annotation: string | null,
+  name: string
+): Promise<void> {
+  await ohifBridge.openIdcStudy(studyInstanceUID, seriesInstanceUIDs);
+  // A DICOM-SEG / RTSTRUCT / SR opens on the image series it labels.
+  if (annotation) await ohifBridge.showAnnotationSeries(annotation);
   current = { name, source: null, sourceFormat: 'dicom', origin: 'idc' };
-  lastOpen = { kind: 'idc', studyInstanceUID, seriesInstanceUID, name };
+  lastOpen = { kind: 'idc', studyInstanceUID, seriesInstanceUIDs, annotation, name };
   lastSeries = [];
   sourceVolumes = {};
   convertedSeries = {};
@@ -137,18 +155,38 @@ export async function convertLocalStudyAs(modality: ConvertModality): Promise<vo
   }
 }
 
-/** Open an IDC study (optionally one series) through OHIF's IDC data source. */
-export async function openIdcSeries(studyInstanceUID: string, seriesInstanceUID: string | null, name: string): Promise<void> {
+/**
+ * Open an IDC study (optionally one series) through OHIF's IDC data source.
+ * `studySeries` (the study's series as listed) lets a DICOM-SEG, RTSTRUCT or
+ * SR open on the study's image series: OHIF cannot show one by itself, and
+ * used to wait two minutes and fail. Errors carry the viewer's own reason.
+ */
+export async function openIdcSeries(
+  studyInstanceUID: string,
+  seriesInstanceUID: string | null,
+  name: string,
+  studySeries: IdcSeriesRef[] = []
+): Promise<void> {
+  const chosen = studySeries.find((s) => s.SeriesInstanceUID === seriesInstanceUID);
+  let seriesUIDs = seriesInstanceUID ? [seriesInstanceUID] : [];
+  let annotation: string | null = null;
+  let label = name;
+  if (seriesInstanceUID && chosen && ANNOTATION_MODALITIES.has(chosen.Modality)) {
+    const images = studySeries.filter((s) => !ANNOTATION_MODALITIES.has(s.Modality));
+    if (images.length === 0) {
+      throw new Error(`${name} is a ${chosen.Modality} series and its study has no image series to show it on.`);
+    }
+    seriesUIDs = [...images.map((s) => s.SeriesInstanceUID), seriesInstanceUID];
+    annotation = seriesInstanceUID;
+    label = images.length === 1 ? `${images[0]!.name} + ${name}` : name;
+  }
   if (!confirmReplaceStudy()) return;
   try {
-    await openIdc(studyInstanceUID, seriesInstanceUID, name);
+    await openIdc(studyInstanceUID, seriesUIDs, annotation, label);
   } catch (e) {
     if (isSupersededOpen(e)) return;
-    if (/Timed out/.test((e as Error).message)) {
-      throw new Error(
-        'the viewer did not receive its images within 2 minutes (no network, or the IDC proxy’s daily quota is used up). Try again.'
-      );
-    }
+    const m = /^Timed out waiting for OHIF to display the study: (.*)$/s.exec((e as Error).message);
+    if (m) throw new Error(`the viewer did not show the study: ${m[1]}`);
     throw e;
   }
 }
@@ -195,7 +233,7 @@ async function reopen(): Promise<void> {
   const r = lastOpen;
   if (!r) throw new Error('The study is no longer in the viewer. Open it again.');
   if (r.kind === 'local') await openLocal(r.files, r.modality);
-  else await openIdc(r.studyInstanceUID, r.seriesInstanceUID, r.name);
+  else await openIdc(r.studyInstanceUID, r.seriesInstanceUIDs, r.annotation, r.name);
 }
 
 /**
