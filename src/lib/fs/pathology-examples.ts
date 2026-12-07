@@ -33,6 +33,10 @@ export const PATHOLOGY_EXAMPLE_KIT: Array<{ name: string; description: string }>
     description: '512×512 synthetic H&E patch (CC0)',
   },
   {
+    name: 'synthetic_he_512.json',
+    description: 'Calibration sidecar (0.5 µm/px)',
+  },
+  {
     name: 'tissue_mask.onnx',
     description: 'Tiny tissue-mask ONNX model (~450 B)',
   },
@@ -79,12 +83,6 @@ export async function readPathologyExample(name: string): Promise<Bytes | null> 
   } catch {
     return null;
   }
-}
-
-export async function deletePathologyExample(name: string): Promise<void> {
-  const dir = await root();
-  if (!dir) return;
-  await dir.removeEntry(name).catch(() => undefined);
 }
 
 export async function deleteAllPathologyExamples(): Promise<void> {
