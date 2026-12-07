@@ -11,7 +11,7 @@
  * Files are parsed on this device. Schema and formulas: docs/EVALUATION.md.
  */
 
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { parseTraceFile, TraceParseError, type Trace } from '../lib/eval/trace-schema';
 import {
@@ -24,6 +24,8 @@ import {
   type Verdict,
 } from '../lib/eval/trace';
 import { Button } from './ui/Button';
+import { FilePicker } from './ui/FilePicker';
+import { count } from '../lib/ui/format';
 
 const VERDICT_LABEL: Record<Verdict, string> = {
   ok: 'Acceptable',
@@ -130,7 +132,7 @@ function EncounterCard({ fix }: { fix: EncounterFix }) {
           ))}
         </ul>
       ) : (
-        <div className="text-subtle">No coherence issues in {s.coherence.checks} check(s).</div>
+        <div className="text-subtle">No coherence issues in {count(s.coherence.checks, 'check')}.</div>
       )}
     </div>
   );
@@ -145,10 +147,9 @@ export function TraceEvalPanel() {
   const [eta, setEta] = useState(0.1);
   const [decay, setDecay] = useState(0.85);
   const [ratio, setRatio] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
 
-  async function onFiles(list: FileList | null) {
-    if (!list) return;
+  async function onFiles(list: File[]) {
+    if (list.length === 0) return;
     const errs: FileError[] = [];
     const next = new Map(files.map((f) => [f.key, f]));
     for (const file of Array.from(list)) {
@@ -166,7 +167,6 @@ export function TraceEvalPanel() {
     }
     setFiles([...next.values()]);
     setErrors(errs);
-    if (inputRef.current) inputRef.current.value = '';
   }
 
   const traces = useMemo(() => files.flatMap((f) => f.traces), [files]);
@@ -185,18 +185,13 @@ export function TraceEvalPanel() {
         test choices by value of information, plus coherence and calibration. Runs under prompt variants, retrieval
         and correct upstream inputs show the cheapest fix for each failing step.
       </div>
-      <label className="block text-muted">
-        Trace files (.json)
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          accept=".json,application/json"
-          aria-label="Trace files"
-          className="mt-0.5 block w-full text-body-sm"
-          onChange={(e) => void onFiles(e.target.files)}
-        />
-      </label>
+      <FilePicker
+        label="Trace files (.json)"
+        inputLabel="Trace files"
+        multiple
+        accept=".json,application/json"
+        onFiles={(f) => void onFiles(f)}
+      />
       {errors.length > 0 && (
         <ul className="space-y-0.5 text-danger" aria-label="Trace import errors">
           {errors.map((e, i) => (
@@ -222,7 +217,7 @@ export function TraceEvalPanel() {
         <>
           <div className="flex flex-wrap items-center gap-2 text-muted">
             <span>
-              {traces.length} trace(s) from {files.length} file(s)
+              {count(traces.length, 'trace')} from {count(files.length, 'file')}
             </span>
             <Button
               size="sm"

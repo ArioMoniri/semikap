@@ -8,13 +8,15 @@
  * NO inference on this device. Nothing is uploaded.
  */
 
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { FileSpreadsheet, Trash2 } from 'lucide-react';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { parseSegResultsCsv } from '../lib/stats/results-import';
 import { segRowsToRecords } from '../lib/benchmark/import-records';
 import { appendRecord } from '../lib/benchmark/store';
 import { Button } from './ui/Button';
+import { FilePicker } from './ui/FilePicker';
+import { count } from '../lib/ui/format';
 
 const TEMPLATE = 'caseId,model,dice,iou,hd95,assd\ncase001,ModelA,0.91,0.83,3.4,0.9\ncase001,ModelB,0.74,0.60,7.1,2.2\ncase002,ModelA,0.88,0.79,4.1,1.1\ncase002,ModelB,0.69,0.53,9.0,3.0\n';
 
@@ -32,7 +34,6 @@ export function BenchmarkResultsImportPanel() {
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const records = useBenchmarkStore((s) => s.records);
   const setRecords = useBenchmarkStore((s) => s.setRecords);
-  const inputRef = useRef<HTMLInputElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -63,10 +64,9 @@ export function BenchmarkResultsImportPanel() {
       setRecords([...byId.values()]);
       const models = [...new Set(rows.map((r) => r.model))];
       setNotice(
-        `Imported ${rows.length} row(s) across ${models.length} model(s): ${models.join(', ')}. ` +
+        `Imported ${count(rows.length, 'row')} for ${count(models.length, 'model')}: ${models.join(', ')}. ` +
           `The comparison table and statistical panel now include them.`,
       );
-      if (inputRef.current) inputRef.current.value = '';
     } catch (e) {
       setError(`Could not import results: ${(e as Error).message}`);
     }
@@ -83,16 +83,11 @@ export function BenchmarkResultsImportPanel() {
         One row per <em>case, model</em> with a <code>dice</code> column (optionally{' '}
         <code>iou</code>, <code>hd95</code>, <code>assd</code>). Comma or TAB. No inference, no upload.
       </div>
-      <label className="block text-muted">
-        Results file (.csv / .tsv)
-        <input
-          ref={inputRef}
-          type="file"
-          accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values"
-          className="mt-0.5 block w-full text-body-sm"
-          onChange={(e) => void onFile(e.target.files?.[0])}
-        />
-      </label>
+      <FilePicker
+        label="Results file (.csv / .tsv)"
+        accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values"
+        onFiles={(f) => void onFile(f[0])}
+      />
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"

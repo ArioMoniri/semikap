@@ -76,7 +76,7 @@ export function RadiologyInspector() {
               ['Time', `${(result.elapsedMs / 1000).toFixed(1)} s`],
               ...Object.entries(result.labelCounts)
                 .filter(([k]) => k !== '0')
-                .map(([k, n]): [ReactNode, ReactNode] => [labels[Number(k)] ?? `Label ${k}`, `${n.toLocaleString()} voxels`]),
+                .map(([k, n]): [ReactNode, ReactNode] => [labels[Number(k)] ?? `Label ${k}`, `${n.toLocaleString('en')} voxels`]),
               ...(scored?.segmentation
                 ? scored.segmentation
                     .slice(0, 4)

@@ -4,6 +4,7 @@ import {
   WORKSPACES,
   closeSettings,
   defaultNav,
+  historyUpdate,
   navFromHash,
   navToHash,
   parseHash,
@@ -11,6 +12,7 @@ import {
   sanitizeNav,
   selectPanel,
   selectView,
+  setPanel,
   storeNav,
   viewForShortcut,
 } from '../src/lib/ui/workspace';
@@ -97,13 +99,82 @@ describe('workspace navigation', () => {
     expect(navToHash(navFromHash(defaultNav(), '#/settings'))).toBe('#/settings');
   });
 
-  it('maps Alt+digit to a view, but never while typing', () => {
-    const base = { altKey: true, ctrlKey: false, metaKey: false, targetIsEditable: false };
+  it('maps Alt+Shift+digit to a view, but never while typing', () => {
+    const base = { altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, targetIsEditable: false };
     expect(viewForShortcut({ ...base, code: 'Digit1' })).toBe('radiology');
     expect(viewForShortcut({ ...base, code: 'Digit4' })).toBe('models');
     expect(viewForShortcut({ ...base, code: 'Digit0' })).toBe('settings');
     expect(viewForShortcut({ ...base, code: 'Digit5' })).toBeNull();
     expect(viewForShortcut({ ...base, code: 'Digit2', targetIsEditable: true })).toBeNull();
     expect(viewForShortcut({ ...base, altKey: false, code: 'Digit2' })).toBeNull();
+  });
+
+  it('leaves Alt+digit alone: browsers on Linux and Windows switch tabs with it', () => {
+    const plain = { altKey: true, shiftKey: false, ctrlKey: false, metaKey: false, targetIsEditable: false };
+    expect(viewForShortcut({ ...plain, code: 'Digit1' })).toBeNull();
+    expect(viewForShortcut({ ...plain, shiftKey: true, ctrlKey: true, code: 'Digit1' })).toBeNull();
+  });
+
+  it('a finished run can change the Radiology panel without changing the view', () => {
+    const nav = selectView(defaultNav(), 'benchmark');
+    const next = setPanel(nav, 'radiology', 'export');
+    expect(next.view).toBe('benchmark');
+    expect(next.panel.radiology).toBe('export');
+    expect(next.collapsed).toEqual(nav.collapsed);
+    expect(next.lastWorkspace).toBe('benchmark');
+  });
+
+  it('accepts readable aliases for panel slugs', () => {
+    expect(navFromHash(defaultNav(), '#/benchmark/classification').panel.benchmark).toBe('tasks');
+    expect(navFromHash(defaultNav(), '#/benchmark/detection').panel.benchmark).toBe('tasks');
+    expect(navFromHash(defaultNav(), '#/benchmark/governance').panel.benchmark).toBe('analysis');
+    expect(navFromHash(defaultNav(), '#/benchmark/compare').panel.benchmark).toBe('leaderboard');
+    expect(navFromHash(defaultNav(), '#/benchmark/results').panel.benchmark).toBe('import');
+    expect(navFromHash(defaultNav(), '#/benchmark/Monitoring').panel.benchmark).toBe('monitoring');
+    expect(navFromHash(defaultNav(), '#/radiology/sam').panel.radiology).toBe('segment');
+    expect(navFromHash(defaultNav(), '#/radiology/inference').panel.radiology).toBe('model');
+    expect(navFromHash(defaultNav(), '#/models/task-models').panel.models).toBe('registry');
+    expect(navFromHash(defaultNav(), '#/models/foundation-models').panel.models).toBe('foundation');
+  });
+
+  describe('history', () => {
+    const at = (hash: string) => navFromHash(defaultNav(), hash);
+
+    it('pushes an entry when the view or panel changes', () => {
+      const prev = at('#/radiology/data');
+      expect(historyUpdate('#/radiology/data', prev, selectView(prev, 'benchmark'))).toEqual({
+        mode: 'push',
+        hash: '#/benchmark/score',
+      });
+      expect(historyUpdate('#/radiology/data', prev, selectPanel(prev, 'radiology', 'export'))).toEqual({
+        mode: 'push',
+        hash: '#/radiology/export',
+      });
+    });
+
+    it('collapsing a panel does not add an entry', () => {
+      const prev = at('#/radiology/data');
+      expect(historyUpdate('#/radiology/data', prev, selectView(prev, 'radiology'))).toBeNull();
+    });
+
+    it('replaces a missing or non-canonical hash instead of pushing', () => {
+      const nav = defaultNav();
+      expect(historyUpdate('', null, nav)).toEqual({ mode: 'replace', hash: '#/radiology/data' });
+      expect(historyUpdate('#/benchmark/classification', null, at('#/benchmark/classification'))).toEqual({
+        mode: 'replace',
+        hash: '#/benchmark/tasks',
+      });
+    });
+
+    it('rewrites a bad hash to the current view', () => {
+      const nav = at('#/benchmark/monitoring');
+      expect(navFromHash(nav, '#/nonsense')).toBe(nav);
+      expect(historyUpdate('#/nonsense', nav, nav)).toEqual({ mode: 'replace', hash: '#/benchmark/monitoring' });
+    });
+
+    it('does nothing when the hash already matches (back and forward)', () => {
+      const nav = at('#/models/foundation');
+      expect(historyUpdate('#/models/foundation', nav, nav)).toBeNull();
+    });
   });
 });

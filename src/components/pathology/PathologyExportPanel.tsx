@@ -266,12 +266,13 @@ function ExportButton({
     <Button
       variant="outline"
       size="sm"
-      className="w-full justify-start gap-2 [&>svg]:h-3.5 [&>svg]:w-3.5"
+      // Long labels wrap inside the button instead of running out of it.
+      className="h-auto min-h-7 w-full justify-start gap-2 whitespace-normal py-1 text-left [&>svg]:h-3.5 [&>svg]:w-3.5"
       disabled={disabled}
       onClick={() => void onClick()}
     >
       {icon}
-      {children}
+      <span className="min-w-0">{children}</span>
     </Button>
   );
 }

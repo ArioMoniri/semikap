@@ -24,10 +24,6 @@ export interface PickedFile {
 
 const FSA_AVAILABLE = typeof window !== 'undefined' && 'showOpenFilePicker' in window;
 
-export function isFileSystemAccessSupported(): boolean {
-  return FSA_AVAILABLE;
-}
-
 /**
  * v0.8.16 — sanitize an accept-extension list so the FSA picker accepts it.
  *

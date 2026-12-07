@@ -1,4 +1,4 @@
-import { forwardRef, type ButtonHTMLAttributes } from 'react';
+import { forwardRef, useId, type ButtonHTMLAttributes } from 'react';
 import { Slot } from '@radix-ui/react-slot';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/ui/cn';
@@ -9,20 +9,24 @@ import { cn } from '../../lib/ui/cn';
  * verbs. Labels are verb + object. `default`, `outline` and `ink` are kept as
  * aliases for callers written before the design pass (pathology panels).
  */
-// eslint-disable-next-line react-refresh/only-export-components
-export const buttonVariants = cva(
+const buttonVariants = cva(
   'inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-sm font-medium transition-colors ease-out ' +
-    'disabled:pointer-events-none disabled:opacity-50 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.5]',
+    // Disabled: one look for every variant (raised fill, subtle text, a line
+    // border), no hover change, and pointer events kept so the title
+    // tooltip with the reason still shows.
+    'disabled:cursor-not-allowed disabled:border disabled:border-line disabled:bg-raised disabled:text-subtle ' +
+    'disabled:hover:bg-raised disabled:hover:text-subtle ' +
+    '[&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.5]',
   {
     variants: {
       variant: {
         primary: 'bg-accent-fill text-accent-contrast hover:bg-accent-fill-hover',
-        secondary: 'border border-line bg-raised text-fg hover:bg-hover',
+        secondary: 'border border-line-control bg-raised text-fg hover:bg-hover',
         ghost: 'bg-transparent text-muted hover:bg-hover hover:text-fg',
-        danger: 'border border-line bg-raised text-danger hover:bg-hover',
+        danger: 'border border-line-control bg-raised text-danger hover:bg-hover',
         // Aliases.
         default: 'bg-accent-fill text-accent-contrast hover:bg-accent-fill-hover',
-        outline: 'border border-line bg-raised text-fg hover:bg-hover',
+        outline: 'border border-line-control bg-raised text-fg hover:bg-hover',
         ink: 'bg-accent-fill text-accent-contrast hover:bg-accent-fill-hover',
       },
       size: {
@@ -58,3 +62,31 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     />
   );
 });
+
+/**
+ * A button that says why it is disabled: the reason is shown next to it in
+ * subtle text, is its accessible description and its tooltip. Use it for a
+ * panel's primary action whenever it can be unavailable.
+ */
+export function ActionButton({
+  reason,
+  wrapperClassName,
+  ...props
+}: ButtonProps & { reason?: string | null; wrapperClassName?: string }) {
+  const id = useId();
+  const show = Boolean(props.disabled && reason);
+  return (
+    <span className={cn('inline-flex flex-wrap items-center gap-x-2 gap-y-1', wrapperClassName)}>
+      <Button
+        {...props}
+        aria-describedby={show ? id : props['aria-describedby']}
+        title={show ? (reason ?? undefined) : props.title}
+      />
+      {show && (
+        <span id={id} className="text-caption text-subtle">
+          {reason}
+        </span>
+      )}
+    </span>
+  );
+}

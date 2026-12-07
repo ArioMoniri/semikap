@@ -9,6 +9,7 @@ import { Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
 import { StatusDot } from './ui/Tag';
+import { formatDateTime } from '../lib/ui/format';
 
 /**
  * The controls inside Settings rows. Each row in SettingsPage already names
@@ -67,7 +68,7 @@ export function AuditLogSection() {
               .map((e, i) => (
                 <li key={i} className="grid grid-cols-[auto_auto_1fr] items-baseline gap-2 px-2 py-1 text-body-sm">
                   <span className="font-mono text-caption text-subtle tabular-nums">
-                    {new Date(e.ts).toLocaleTimeString()}
+                    {formatDateTime(e.ts)}
                   </span>
                   <span className="font-mono text-caption text-muted">{e.kind}</span>
                   <span className="min-w-0 break-words text-fg">{e.message}</span>

@@ -1,18 +1,25 @@
 import {
+  cloneElement,
   forwardRef,
+  isValidElement,
   useId,
   type InputHTMLAttributes,
+  type ReactElement,
   type ReactNode,
   type SelectHTMLAttributes,
-  type TextareaHTMLAttributes,
 } from 'react';
-import { Search } from 'lucide-react';
+import { Check, Search } from 'lucide-react';
 import { cn } from '../../lib/ui/cn';
 
-/** Shared control look (spec 5.2): 28px, raised fill, 1px border, 4px radius. */
+/**
+ * Shared control look (spec 5.2): 28px, raised fill, 4px radius, and a 1px
+ * border at 3:1 against every surface (WCAG 1.4.11). Disabled controls keep
+ * their size and read as unavailable through subtle text and a quiet border.
+ */
 const CONTROL =
-  'h-7 w-full min-w-0 rounded-sm border border-line bg-raised px-2 text-body text-fg ' +
-  'placeholder:text-subtle hover:border-line-strong focus:border-line-strong disabled:opacity-50';
+  'h-7 w-full min-w-0 rounded-sm border border-line-control bg-raised px-2 text-body text-fg ' +
+  'placeholder:text-subtle hover:border-muted focus:border-muted ' +
+  'disabled:cursor-not-allowed disabled:border-line disabled:text-subtle disabled:hover:border-line';
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
   { className, ...props },
@@ -20,12 +27,6 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
 ) {
   return <input ref={ref} className={cn(CONTROL, className)} {...props} />;
 });
-
-export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(
-  function Textarea({ className, ...props }, ref) {
-    return <textarea ref={ref} className={cn(CONTROL, 'h-auto py-1.5', className)} {...props} />;
-  }
-);
 
 export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(function Select(
   { className, ...props },
@@ -51,7 +52,8 @@ export const SearchInput = forwardRef<HTMLInputElement, InputHTMLAttributes<HTML
 
 /**
  * Label above, help text below (12px muted / 11px subtle). Renders a
- * <label> around the control so the accessible name comes for free.
+ * <label> around the control so the accessible name comes for free, and
+ * points the control's aria-describedby at the help text.
  */
 export function Field({
   label,
@@ -65,10 +67,16 @@ export function Field({
   className?: string;
 }) {
   const id = useId();
+  let control = children;
+  if (help && isValidElement(children)) {
+    const el = children as ReactElement<{ 'aria-describedby'?: string }>;
+    const own = el.props['aria-describedby'];
+    control = cloneElement(el, { 'aria-describedby': own ? `${own} ${id}` : id });
+  }
   return (
-    <label className={cn('flex min-w-0 flex-col gap-1', className)} aria-describedby={help ? id : undefined}>
+    <label className={cn('flex min-w-0 flex-col gap-1', className)}>
       <span className="text-body-sm text-muted">{label}</span>
-      {children}
+      {control}
       {help && (
         <span id={id} className="text-caption text-subtle">
           {help}
@@ -78,15 +86,38 @@ export function Field({
   );
 }
 
-/** Checkbox with its label to the right. */
+/**
+ * Checkbox with its label to the right: a 16px box with the control border,
+ * filled with the accent and a check mark when on. The native input keeps
+ * keyboard, form and screen-reader behaviour.
+ */
 export function Checkbox({
   label,
   className,
   ...props
 }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & { label: ReactNode }) {
   return (
-    <label className={cn('inline-flex items-center gap-2 text-body text-fg', className)}>
-      <input type="checkbox" className="h-3.5 w-3.5" {...props} />
+    <label
+      className={cn(
+        'inline-flex items-center gap-2 text-body text-fg has-[:disabled]:cursor-not-allowed has-[:disabled]:text-subtle',
+        className
+      )}
+    >
+      <span className="relative inline-flex h-4 w-4 shrink-0">
+        <input
+          type="checkbox"
+          className={cn(
+            'peer h-4 w-4 cursor-pointer appearance-none rounded-sm border border-line-control bg-raised',
+            'checked:border-accent-fill checked:bg-accent-fill hover:border-muted',
+            'disabled:cursor-not-allowed disabled:border-line disabled:checked:bg-line'
+          )}
+          {...props}
+        />
+        <Check
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 m-auto hidden h-3 w-3 stroke-[2.5] text-accent-contrast peer-checked:block"
+        />
+      </span>
       <span>{label}</span>
     </label>
   );

@@ -21,8 +21,62 @@ export const PANELS = {
 
 export type PanelId<W extends WorkspaceId = WorkspaceId> = (typeof PANELS)[W][number];
 
-export const SETTINGS_SECTIONS = ['appearance', 'compute', 'storage', 'privacy', 'profiles', 'about'] as const;
-export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+/**
+ * Other names people type or link for a panel (`#/benchmark/classification`
+ * opens the page whose slug is `tasks`). Lower case; slugs match case-insensitively.
+ */
+const PANEL_ALIASES: { [W in WorkspaceId]: Record<string, PanelId<W>> } = {
+  radiology: {
+    open: 'data',
+    files: 'data',
+    examples: 'data',
+    idc: 'data',
+    inference: 'model',
+    run: 'model',
+    models: 'model',
+    sam: 'segment',
+    segmentation: 'segment',
+    save: 'export',
+  },
+  pathology: {},
+  benchmark: {
+    scoring: 'score',
+    cases: 'score',
+    batch: 'score',
+    results: 'import',
+    spreadsheet: 'import',
+    compare: 'leaderboard',
+    comparison: 'leaderboard',
+    stats: 'leaderboard',
+    statistics: 'leaderboard',
+    classification: 'tasks',
+    detection: 'tasks',
+    roc: 'tasks',
+    froc: 'tasks',
+    governance: 'analysis',
+    subgroups: 'analysis',
+    'model-card': 'analysis',
+    drift: 'monitoring',
+    trace: 'traces',
+    agents: 'traces',
+  },
+  models: {
+    tasks: 'registry',
+    'task-models': 'registry',
+    onnx: 'registry',
+    'foundation-models': 'foundation',
+    encoders: 'foundation',
+    vlm: 'foundation',
+  },
+};
+
+/** The panel a URL slug names in a workspace (its id or an alias), or null. */
+function resolvePanel<W extends WorkspaceId>(ws: W, slug: string | null): PanelId<W> | null {
+  if (!slug) return null;
+  const s = slug.toLowerCase();
+  if (isPanel(ws, s)) return s;
+  return (PANEL_ALIASES[ws] as Record<string, PanelId<W>>)[s] ?? null;
+}
 
 export interface NavState {
   view: View;
@@ -39,15 +93,15 @@ interface NavStore {
 
 const KEY = 'tamias.nav.v1';
 
-export function isWorkspace(v: unknown): v is WorkspaceId {
+function isWorkspace(v: unknown): v is WorkspaceId {
   return typeof v === 'string' && (WORKSPACES as readonly string[]).includes(v);
 }
 
-export function isView(v: unknown): v is View {
+function isView(v: unknown): v is View {
   return v === 'settings' || isWorkspace(v);
 }
 
-export function isPanel<W extends WorkspaceId>(ws: W, v: unknown): v is PanelId<W> {
+function isPanel<W extends WorkspaceId>(ws: W, v: unknown): v is PanelId<W> {
   return typeof v === 'string' && (PANELS[ws] as readonly string[]).includes(v);
 }
 
@@ -116,6 +170,15 @@ export function closeSettings(nav: NavState): NavState {
   return { ...nav, view: nav.lastWorkspace };
 }
 
+/**
+ * Change a workspace's panel without showing it: a model run that finishes
+ * while you are in Benchmark readies Radiology's Export panel for when you
+ * come back, but does not pull you there.
+ */
+export function setPanel<W extends WorkspaceId>(nav: NavState, ws: W, panel: PanelId<W>): NavState {
+  return nav.panel[ws] === panel ? nav : { ...nav, panel: { ...nav.panel, [ws]: panel } };
+}
+
 /** Open a panel inside a workspace (and show the workspace, expanded). */
 export function selectPanel<W extends WorkspaceId>(nav: NavState, ws: W, panel: PanelId<W>): NavState {
   return {
@@ -149,21 +212,44 @@ export function navFromHash(nav: NavState, hash: string): NavState {
   if (parsed.view === 'settings') return { ...nav, view: 'settings' };
   const ws = parsed.view;
   const next: NavState = { ...nav, view: ws, lastWorkspace: ws };
-  return isPanel(ws, parsed.panel) ? selectPanel(next, ws, parsed.panel) : next;
+  const panel = resolvePanel(ws, parsed.panel);
+  return panel ? selectPanel(next, ws, panel) : next;
 }
 
 /**
- * Keyboard shortcut for a workspace: Alt+1…4, Alt+0 for Settings. Ignored
- * while typing in a field so it never eats characters.
+ * What to do with the browser history after navigation state changes:
+ * - `push` when the view or panel changed, so Back returns to it;
+ * - `replace` to normalise the address (first load, an alias, a bad hash)
+ *   without adding an entry;
+ * - nothing when the hash already says the same (collapse, Back/Forward).
+ * `prev` is null on first load.
+ */
+export function historyUpdate(
+  currentHash: string,
+  prev: NavState | null,
+  next: NavState
+): { mode: 'push' | 'replace'; hash: string } | null {
+  const hash = navToHash(next);
+  if (currentHash === hash) return null;
+  if (prev && navToHash(prev) !== hash) return { mode: 'push', hash };
+  return { mode: 'replace', hash };
+}
+
+/**
+ * Keyboard shortcut for a workspace: Alt+Shift+1…4, Alt+Shift+0 for
+ * Settings (Option+Shift on a Mac). Plain Alt+digit is left to the browser,
+ * which switches tabs with it on Linux and Windows. Matched on the physical
+ * key, so it works on any layout, and ignored while typing in a field.
  */
 export function viewForShortcut(e: {
   altKey: boolean;
+  shiftKey: boolean;
   ctrlKey: boolean;
   metaKey: boolean;
   code: string;
   targetIsEditable: boolean;
 }): View | null {
-  if (!e.altKey || e.ctrlKey || e.metaKey || e.targetIsEditable) return null;
+  if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || e.targetIsEditable) return null;
   const m = /^Digit([0-4])$/.exec(e.code);
   if (!m) return null;
   const n = Number(m[1]);

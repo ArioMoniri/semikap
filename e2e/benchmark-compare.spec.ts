@@ -53,7 +53,7 @@ test('paired comparison leaderboard renders for imported records', async ({ page
     mimeType: 'text/csv',
     buffer: Buffer.from(RESULTS),
   });
-  await expect(page.getByText(/Imported 25 row\(s\) across 3 model\(s\)/)).toBeVisible();
+  await expect(page.getByText(/Imported 25 rows for 3 models/)).toBeVisible();
   await openPage(page, 'Leaderboard');
 
   const ranking = page.getByRole('table', { name: 'Model ranking' });
@@ -127,7 +127,7 @@ test('importing the example trace shows cheapest-fix verdicts and the fix map', 
   await page
     .getByLabel('Trace files')
     .setInputFiles(resolve('examples', 'traces', 'pe-workup.json'));
-  await expect(page.getByText('8 trace(s) from 1 file(s)')).toBeVisible();
+  await expect(page.getByText('8 traces from 1 file')).toBeVisible();
   const fixMap = page.getByRole('list', { name: 'Fix map' });
   await expect(fixMap).toContainText('test-choice');
   await expect(fixMap).toContainText('committed-diagnosis');
@@ -155,7 +155,7 @@ test('trace import errors show the field path, and Clear removes them', async ({
   ]);
   const errors = page.getByRole('list', { name: 'Trace import errors' });
   await expect(errors).toContainText('bad.json at trace[0].steps[0].kind');
-  await expect(page.getByText('8 trace(s) from 1 file(s)')).toBeVisible();
+  await expect(page.getByText('8 traces from 1 file')).toBeVisible();
   await page.getByRole('button', { name: 'Clear' }).click();
   await expect(errors).toHaveCount(0);
   await expect(page.getByText(/No traces loaded/)).toBeVisible();

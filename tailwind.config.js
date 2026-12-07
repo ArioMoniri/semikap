@@ -71,7 +71,7 @@ export default {
         panel: token('bg-panel'),
         raised: token('bg-raised'),
         hover: token('bg-hover'),
-        line: { DEFAULT: token('border'), strong: token('border-strong') },
+        line: { DEFAULT: token('border'), strong: token('border-strong'), control: token('border-control') },
         fg: token('text'),
         muted: token('text-muted'),
         subtle: token('text-subtle'),
@@ -88,19 +88,23 @@ export default {
         focus: token('focus'),
         // Model / series colours for charts, assigned in registry order.
         data: {
-          1: '#56B4E9',
-          2: '#E69F00',
-          3: '#4CC5A4',
-          4: '#CC79A7',
-          5: '#F0E442',
-          6: '#E0703A',
-          ref: '#A3A1B0',
+          1: token('data-1'),
+          2: token('data-2'),
+          3: token('data-3'),
+          4: token('data-4'),
+          5: token('data-5'),
+          6: token('data-6'),
+          ref: token('data-ref'),
         },
       },
       borderColor: { DEFAULT: token('border') },
       spacing: { 4.5: '18px', 13: '52px' },
       boxShadow: { overlay: 'var(--shadow-overlay)' },
       keyframes: {
+        indeterminate: {
+          from: { transform: 'translateX(-100%)' },
+          to: { transform: 'translateX(300%)' },
+        },
         'accordion-down': {
           from: { height: '0' },
           to: { height: 'var(--radix-collapsible-content-height)' },
@@ -111,6 +115,7 @@ export default {
         },
       },
       animation: {
+        indeterminate: 'indeterminate 1.4s ease-in-out infinite',
         'accordion-down': 'accordion-down 120ms ease-out',
         'accordion-up': 'accordion-up 120ms ease-out',
       },

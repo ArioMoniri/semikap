@@ -15,7 +15,7 @@
 
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import * as Comlink from 'comlink';
-import { Crosshair, Download, Play, Trash2 } from 'lucide-react';
+import { Crosshair, Download, Play, Trash2, X } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { ohifBridge } from '../lib/ohif/instance';
@@ -36,8 +36,11 @@ import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../lib/metrics
 import { readDicomSeg } from '../lib/datasets/dicom-seg-import';
 import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import type { NavState, PanelId } from '../lib/ui/workspace';
+import { count } from '../lib/ui/format';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
-import { Button } from './ui/Button';
+import { ActionButton, Button } from './ui/Button';
+import { FilePicker } from './ui/FilePicker';
+import { Progress } from './ui/Progress';
 import { Checkbox, Field, Select } from './ui/Input';
 import { InlineMessage, PageHeader } from './ui/Panel';
 import { Table, THead, Td, Th, Tr } from './ui/Table';
@@ -57,23 +60,31 @@ import { TraceEvalPanel } from './TraceEvalPanel';
 import { LeftPanel } from './shell/LeftPanel';
 import { SideNav } from './shell/SideNav';
 
+/** Thrown when the user cancels scoring. */
+class ScoringCancelled extends Error {}
+
 /**
  * Score off the main thread via the metrics worker (HD95/ASSD are O(surface²));
- * fall back to synchronous scoring if the worker can't be created.
+ * fall back to synchronous scoring if the worker can't be created. Aborting
+ * the signal terminates the worker, so Cancel stops the work at once.
  */
-async function runScoring(input: ScoreInputs): Promise<MultiLabelResult> {
+async function runScoring(input: ScoreInputs, signal: AbortSignal): Promise<MultiLabelResult> {
+  let worker: Worker;
   try {
-    const worker = new Worker(new URL('../workers/metrics.worker.ts', import.meta.url), {
-      type: 'module',
-    });
-    const api = Comlink.wrap<MetricsApi>(worker);
-    try {
-      return await api.computeSegmentation(input);
-    } finally {
-      worker.terminate();
-    }
+    worker = new Worker(new URL('../workers/metrics.worker.ts', import.meta.url), { type: 'module' });
   } catch {
     return scoreSegmentation(input);
+  }
+  const api = Comlink.wrap<MetricsApi>(worker);
+  try {
+    return await new Promise<MultiLabelResult>((resolve, reject) => {
+      const onAbort = () => reject(new ScoringCancelled('Scoring cancelled.'));
+      if (signal.aborted) return onAbort();
+      signal.addEventListener('abort', onAbort, { once: true });
+      api.computeSegmentation(input).then(resolve, reject);
+    });
+  } finally {
+    worker.terminate();
   }
 }
 
@@ -100,9 +111,52 @@ function download(name: string, text: string, type: string): void {
 }
 
 function fmt(n: number, digits = 3): string {
-  return Number.isFinite(n) ? n.toFixed(digits) : '—';
+  return Number.isFinite(n) ? n.toFixed(digits) : 'n/a';
 }
 
+/** Per-label scores of the last run, shown under the Score button. */
+function ScoreTable({ result }: { result: MultiLabelResult }) {
+  return (
+    <Table aria-label="Scores per label">
+      <THead>
+        <tr>
+          <Th>Label</Th>
+          <Th numeric>Dice</Th>
+          <Th numeric>IoU</Th>
+          <Th numeric>HD95 (mm)</Th>
+          <Th numeric>ASSD (mm)</Th>
+          <Th numeric title="Model volume minus reference volume">Volume diff. (mL)</Th>
+        </tr>
+      </THead>
+      <tbody>
+        {result.perLabel.map((m) => (
+          <Tr key={m.label}>
+            <Td>{m.label}</Td>
+            <Td numeric>{fmt(m.dice)}</Td>
+            <Td numeric>{fmt(m.iou)}</Td>
+            <Td numeric>{fmt(m.hd95Mm, 2)}</Td>
+            <Td numeric>{fmt(m.assdMm, 2)}</Td>
+            <Td numeric>{Number.isFinite(m.volumeDiffMl) ? `${m.volumeDiffMl > 0 ? '+' : ''}${m.volumeDiffMl.toFixed(2)}` : 'n/a'}</Td>
+          </Tr>
+        ))}
+        {result.perLabel.length > 1 && (
+          <Tr className="font-medium">
+            <Td>Mean</Td>
+            <Td numeric>{fmt(result.macroDice)}</Td>
+            <Td numeric>{fmt(result.macroIou)}</Td>
+            <Td numeric />
+            <Td numeric />
+            <Td numeric />
+          </Tr>
+        )}
+      </tbody>
+    </Table>
+  );
+}
+
+
+/** The page list is a fixed-width column; it has no resize handle. */
+const NAV_WIDTH = 240;
 
 const NAV: ReadonlyArray<{ id: PanelId<'benchmark'>; label: string; hint: string }> = [
   { id: 'score', label: 'Score cases', hint: 'Reference, score, batch' },
@@ -166,14 +220,10 @@ function Page({
 export function BenchmarkWorkspace({
   nav,
   hidden,
-  width,
-  onWidth,
   onOpenPanel,
 }: {
   nav: NavState;
   hidden: boolean;
-  width: number;
-  onWidth(w: number): void;
   onOpenPanel(p: PanelId<'benchmark'>): void;
 }) {
   const page = nav.panel.benchmark ?? 'score';
@@ -200,6 +250,8 @@ export function BenchmarkWorkspace({
   const [notice, setNotice] = useState<string | null>(null);
   const [surface, setSurface] = useState(true);
   const [diffSlice, setDiffSlice] = useState<DiffSlice | null>(null);
+  const [lastScore, setLastScore] = useState<MultiLabelResult | null>(null);
+  const [scoring, setScoring] = useState<AbortController | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -325,7 +377,9 @@ export function BenchmarkWorkspace({
       setError('Capture a reference first (ground-truth volume or a prior model output).');
       return;
     }
-    setBusy('Scoring against reference…');
+    setBusy(surface ? 'Scoring. Surface distances can take half a minute on large volumes.' : 'Scoring…');
+    const abort = new AbortController();
+    setScoring(abort);
     try {
       // Prediction: the latest model output, or a segmentation from the viewer
       // (for example the model output after manual correction).
@@ -342,7 +396,7 @@ export function BenchmarkWorkspace({
         predGrid: { dims: pred.dims, spacing: pred.spacing },
         labels,
         options: { surface },
-      });
+      }, abort.signal);
       const metricMs = performance.now() - t0;
 
       const record: BenchmarkRecord = {
@@ -374,11 +428,16 @@ export function BenchmarkWorkspace({
       };
       await appendRecord(profileId!, record);
       addRecord(record);
-      setNotice(`Scored: macro Dice ${fmt(metrics.macroDice)} across ${labels.length} label(s).`);
+      setLastScore(metrics);
+      setNotice(
+        `Scored ${count(labels.length, 'label')}: mean Dice ${fmt(metrics.macroDice)}. Saved to the leaderboard.`
+      );
     } catch (e) {
-      setError(`Scoring failed: ${(e as Error).message}`);
+      if (e instanceof ScoringCancelled) setNotice('Scoring cancelled. Nothing was saved.');
+      else setError(`Scoring failed: ${(e as Error).message}`);
     } finally {
       setBusy(null);
+      setScoring(null);
     }
   }
 
@@ -400,7 +459,9 @@ export function BenchmarkWorkspace({
       const d = diffVolume(result.mask, aligned.ref);
       const dims: [number, number, number] = [aligned.dims[0], aligned.dims[1], aligned.dims[2]];
       setDiffSlice(maxDisagreementSlice(d.diff, dims));
-      setNotice(`Difference: IoU ${fmt(d.agreeFraction)} · only-result ${d.aOnly} · only-reference ${d.bOnly} voxels.`);
+      setNotice(
+        `Difference: IoU ${fmt(d.agreeFraction)}; ${d.aOnly.toLocaleString('en')} voxels only in the result, ${d.bOnly.toLocaleString('en')} only in the reference.`
+      );
     } catch (e) {
       setError(`Could not compute difference: ${(e as Error).message}`);
     }
@@ -412,6 +473,8 @@ export function BenchmarkWorkspace({
   }
 
   const summary = summarizeSegmentation(records);
+  const segRecords = records.filter((r) => r.task === 'segmentation' && r.segmentation).length;
+  const otherTasks = [...new Set(records.map((r) => r.task))].join(' and ') + ' tasks';
   const exportButtons = records.length > 0 && (
     <>
       <Button variant="ghost" size="xs" onClick={() => download('tamias-benchmark.csv', recordsToCsv(records), 'text/csv')}>
@@ -444,8 +507,8 @@ export function BenchmarkWorkspace({
   );
 
   return (
-    <main hidden={hidden} className="flex min-h-0 min-w-0 flex-1" aria-label="Benchmark">
-      <LeftPanel width={Math.min(width, 260)} onWidth={onWidth} collapsed={nav.collapsed.benchmark} label="Benchmark navigation">
+    <main hidden={hidden} data-view="benchmark" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none" aria-label="Benchmark">
+      <LeftPanel width={NAV_WIDTH} collapsed={nav.collapsed.benchmark} label="Benchmark navigation">
         <SideNav title="Benchmark" items={NAV} value={page} onChange={onOpenPanel} />
       </LeftPanel>
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">
@@ -480,14 +543,13 @@ export function BenchmarkWorkspace({
                   <Crosshair /> Use current result
                 </Button>
               </div>
-              <Field label="Or load a ground-truth mask" help="NIfTI (.nii, .nii.gz), DICOM-SEG or RTSTRUCT (.dcm).">
-                <input
-                  type="file"
-                  accept=".nii,.nii.gz,.gz,.dcm"
-                  aria-label="Ground-truth mask file"
-                  onChange={(e) => void onImportReferenceFile(e.target.files?.[0])}
-                />
-              </Field>
+              <FilePicker
+                label="Or load a ground-truth mask"
+                inputLabel="Ground-truth mask file"
+                help="NIfTI (.nii, .nii.gz), DICOM-SEG or RTSTRUCT (.dcm)."
+                accept=".nii,.nii.gz,.gz,.dcm"
+                onFiles={(f) => void onImportReferenceFile(f[0])}
+              />
               {reference ? (
                 <div className="flex items-center justify-between gap-2 rounded-sm border border-line bg-raised px-2 py-1">
                   <span className="min-w-0 truncate">
@@ -524,20 +586,43 @@ export function BenchmarkWorkspace({
                   </Select>
                 </Field>
               )}
-              <div className="flex flex-wrap gap-2">
-                <Button variant="primary" onClick={() => void onScore()} disabled={!!busy || (!result && !predSegId) || !reference}>
+              <div className="flex flex-wrap items-start gap-2">
+                <ActionButton
+                  variant="primary"
+                  onClick={() => void onScore()}
+                  disabled={!!busy || (!result && !predSegId) || !reference}
+                  reason={
+                    busy
+                      ? null
+                      : !result && !predSegId
+                        ? 'Run a model in Radiology first; its output is scored here.'
+                        : !reference
+                          ? 'Set a reference first.'
+                          : null
+                  }
+                >
                   <Play /> Score against reference
-                </Button>
-                <Button onClick={onShowDiff} disabled={!result || !reference}>
+                </ActionButton>
+                <Button onClick={onShowDiff} disabled={!result || !reference || !!busy}>
                   <Crosshair /> Show difference
                 </Button>
               </div>
-              {!result && !predSegId && (
-                <p className="text-body-sm text-muted">Run a model in Radiology first; its output is scored here.</p>
+              {busy && (
+                <div className="space-y-1.5" role="status" aria-live="polite">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-body-sm text-muted">{busy}</span>
+                    {scoring && (
+                      <Button size="xs" variant="ghost" onClick={() => scoring.abort()}>
+                        <X /> Cancel
+                      </Button>
+                    )}
+                  </div>
+                  <Progress aria-label="Scoring progress" />
+                </div>
               )}
-              {busy && <InlineMessage role="status">{busy}</InlineMessage>}
               {notice && <InlineMessage tone="success" role="status">{notice}</InlineMessage>}
               {error && <InlineMessage tone="danger">{error}</InlineMessage>}
+              {lastScore && !busy && <ScoreTable result={lastScore} />}
               {diffSlice && (
                 <div className="rounded-sm border border-line p-2">
                   <MaskDiffCanvas slice={diffSlice} labelA="result" labelB="reference" />
@@ -565,11 +650,26 @@ export function BenchmarkWorkspace({
           title="Leaderboard"
           description="Models scored on the same cases, with paired tests, effect sizes and confidence intervals."
         >
-          <Block title="Scored runs" description={`${records.length} records`} actions={exportButtons}>
+          <Block
+            title="Segmentation runs"
+            description={
+              summary.length > 0
+                ? `${count(segRecords, 'scored case')} from ${count(summary.length, 'model')}`
+                : undefined
+            }
+            actions={exportButtons}
+          >
             {summary.length === 0 ? (
-              <EmptyState compact title="No scored runs yet">
-                Run a model on a case that has a reference mask, or import results from a spreadsheet, to see scores here.
-              </EmptyState>
+              records.length === 0 ? (
+                <EmptyState compact title="No scored runs yet">
+                  Score a model against a reference under Score cases, or import results from a spreadsheet.
+                </EmptyState>
+              ) : (
+                <EmptyState compact title="No segmentation runs yet">
+                  The {count(records.length, 'saved record')} {records.length === 1 ? 'is' : 'are'} from{' '}
+                  {otherTasks}. Classification runs are compared under Paired model comparison below.
+                </EmptyState>
+              )
             ) : (
               <Table aria-label="Mean scores per model">
                 <THead>

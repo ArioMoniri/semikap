@@ -36,6 +36,7 @@ export function RadiologyWorkspace({
   onWidth,
   inspectorOpen,
   onOpenPanel,
+  onResultReady,
 }: {
   nav: NavState;
   hidden: boolean;
@@ -43,6 +44,8 @@ export function RadiologyWorkspace({
   onWidth(w: number): void;
   inspectorOpen: boolean;
   onOpenPanel(p: PanelId<'radiology'>): void;
+  /** A model run finished (readies the Export panel without switching view). */
+  onResultReady(): void;
 }) {
   const volume = useAppStore((s) => s.volume);
   const model = useAppStore((s) => s.model);
@@ -65,15 +68,15 @@ export function RadiologyWorkspace({
     [pushError]
   );
 
-  // A finished run opens the Export panel, where the result can be saved.
+  // A finished run readies the Export panel, where the result can be saved.
   const lastResult = useRef(result);
   useEffect(() => {
-    if (result && result !== lastResult.current) onOpenPanel('export');
+    if (result && result !== lastResult.current) onResultReady();
     lastResult.current = result;
-  }, [result, onOpenPanel]);
+  }, [result, onResultReady]);
 
   return (
-    <main hidden={hidden} className="flex min-h-0 min-w-0 flex-1" aria-label="Radiology">
+    <main hidden={hidden} data-view="radiology" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none" aria-label="Radiology">
       <LeftPanel width={width} onWidth={onWidth} collapsed={nav.collapsed.radiology} label="Radiology panel">
         <Tabs
           items={PANEL_TABS}

@@ -37,10 +37,14 @@ import {
 } from '../lib/eval/decision';
 import { calibrationSummary, type CalibrationSummary } from '../lib/eval/calibration';
 import { LineChart } from './plots/Plots';
+import { FilePicker } from './ui/FilePicker';
+import { Checkbox } from './ui/Input';
+import { count } from '../lib/ui/format';
 
 const SELECT =
-  'mt-0.5 block w-full rounded border border-line px-1 py-0.5';
-const NUM = 'mt-0.5 block w-16 rounded border border-line px-1';
+  'mt-1 block h-7 w-full rounded-sm border border-line-control bg-raised px-2 text-body text-fg hover:border-muted';
+const NUM =
+  'mt-1 block h-7 w-20 rounded-sm border border-line-control bg-raised px-2 text-body tabular-nums text-fg hover:border-muted';
 const MUTED = 'text-muted';
 
 function fmt(n: number | undefined, d = 3): string {
@@ -131,6 +135,7 @@ function ComparisonItem({ c, lb, margin }: { c: PairComparison; lb: Leaderboard;
 
 function LeaderboardView({ lb, margin, vsBaseline }: { lb: Leaderboard; margin: number; vsBaseline: boolean }) {
   const method = lb.adjust === 'holm' ? 'Holm' : lb.adjust === 'bh' ? 'Benjamini–Hochberg' : 'no';
+  const hasTies = new Set(lb.rows.map((r) => r.rank)).size < lb.rows.length;
   return (
     <div className="space-y-2">
       <table className="w-full border-collapse text-left text-caption" aria-label="Model ranking">
@@ -156,11 +161,11 @@ function LeaderboardView({ lb, margin, vsBaseline }: { lb: Leaderboard; margin: 
         </tbody>
       </table>
       <div className={MUTED}>
-        Tied ranks: the difference from the higher-ranked model is not significant after {method} adjustment over all{' '}
-        {lb.rankFamilySize} pairwise comparison(s) at α = {lb.alpha}. Ordering uses the {lb.commonCases} case(s) scored
-        by every model.
+        {hasTies &&
+          `Tied ranks: the difference from the higher-ranked model is not significant after ${method} adjustment over all ${count(lb.rankFamilySize, 'pairwise comparison')} at α = ${lb.alpha}. `}
+        Ordering uses the {count(lb.commonCases, 'case')} scored by every model.
         {vsBaseline &&
-          ` Ranks use the all-pairs family because comparisons against the baseline alone cannot order two other models; the ${lb.comparisons.length} comparison(s) below are against the baseline and adjusted as their own family.`}
+          ` Ranks use the all-pairs family because comparisons against the baseline alone cannot order two other models; the ${count(lb.comparisons.length, 'comparison')} below ${lb.comparisons.length === 1 ? 'is' : 'are'} against the baseline and adjusted as their own family.`}
       </div>
       <ul className="space-y-1" aria-label="Paired comparisons">
         {lb.comparisons.map((c) => (
@@ -276,10 +281,10 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
           clusters: p.patients,
           note:
             left > 0
-              ? `Left out ${p.onlyA.length} case(s) only in ${pickA} and ${p.onlyB.length} only in ${pickB}.`
+              ? `Left out ${count(p.onlyA.length, 'case')} only in ${pickA} and ${p.onlyB.length} only in ${pickB}.`
               : undefined,
         },
-        error: p.caseIds.length < 2 ? `Only ${p.caseIds.length} case(s) shared; need at least 2.` : null,
+        error: p.caseIds.length < 2 ? `Only ${count(p.caseIds.length, 'case')} shared; at least 2 are needed.` : null,
       };
     } catch (e) {
       return { data: null, error: (e as Error).message };
@@ -373,16 +378,12 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
           </div>
         )
       ) : (
-        <label className={`block ${MUTED}`}>
-          Probabilities file (.csv / .tsv)
-          <input
-            type="file"
-            accept=".csv,.tsv,.txt,text/csv"
-            aria-label="Per-case probabilities file"
-            className="mt-0.5 block w-full text-body-sm"
-            onChange={(e) => void onFile(e.target.files?.[0])}
-          />
-        </label>
+        <FilePicker
+          label="Probabilities file (.csv / .tsv)"
+          inputLabel="Per-case probabilities file"
+          accept=".csv,.tsv,.txt,text/csv"
+          onFiles={(f) => void onFile(f[0])}
+        />
       )}
       <div className="flex flex-wrap items-end gap-2">
         <label className={MUTED}>
@@ -439,7 +440,7 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
               </div>
             )}
             <div className="break-all">
-              {d.label}: {result.cmp.n} cases · S_ν A {fmt(result.cmp.scoreA, 4)} · S_ν B {fmt(result.cmp.scoreB, 4)}
+              {d.label}: {count(result.cmp.n, 'case')} · S_ν A {fmt(result.cmp.scoreA, 4)} · S_ν B {fmt(result.cmp.scoreB, 4)}
             </div>
             <div>
               A − B {fmt(result.cmp.meanDiff, 4)}, {ciLabel(alpha)} [{fmt(result.cmp.ciLow, 4)}, {fmt(result.cmp.ciHigh, 4)}]
@@ -462,24 +463,19 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
           <div>
             <div className={MUTED}>Decision curve (net benefit vs threshold probability)</div>
             <LineChart
-              size={220}
-              xLabel="threshold probability"
-              yLabel="net benefit"
+              width={420}
+              height={260}
+              xLabel="Threshold probability"
+              yLabel="Net benefit"
               xDomain={[0, 1]}
               yDomain={[-0.05, yMax]}
               series={[
-                { label: 'Model A', color: '#2563eb', points: result.da.map((p) => ({ x: p.threshold, y: p.netBenefit })) },
-                { label: 'Model B', color: '#d97706', points: result.db.map((p) => ({ x: p.threshold, y: p.netBenefit })) },
-                { label: 'Treat all', color: '#64748b', dash: true, points: result.da.map((p) => ({ x: p.threshold, y: p.treatAll })) },
-                { label: 'Treat none', color: '#94a3b8', points: [{ x: 0, y: 0 }, { x: 1, y: 0 }] },
+                { label: 'Model A', color: 1, points: result.da.map((p) => ({ x: p.threshold, y: p.netBenefit })) },
+                { label: 'Model B', color: 2, points: result.db.map((p) => ({ x: p.threshold, y: p.netBenefit })) },
+                { label: 'Treat all', color: 'ref', dash: true, points: result.da.map((p) => ({ x: p.threshold, y: p.treatAll })) },
+                { label: 'Treat none', color: 'ref', points: [{ x: 0, y: 0 }, { x: 1, y: 0 }] },
               ]}
             />
-            <div className="flex flex-wrap gap-x-3 text-caption text-muted">
-              <span className="text-accent">Model A</span>
-              <span className="text-warning">Model B</span>
-              <span>Treat all (dashed)</span>
-              <span>Treat none (0)</span>
-            </div>
           </div>
         </div>
       )}
@@ -538,8 +534,8 @@ export function ModelComparePanel({ records }: { records: BenchmarkRecord[] }) {
   return (
     <section className="space-y-2 text-body-sm" aria-label="Paired model comparison">
       <div className={MUTED}>
-        Paired t-test on per-case differences, matched by case id. For cross-validation folds use the corrected
-        tests above instead.
+        Paired t-test on per-case differences, matched by case ID. For cross-validation folds, use the corrected
+        tests under Statistical comparison below.
       </div>
 
       <div className="grid grid-cols-2 gap-1">
@@ -605,10 +601,7 @@ export function ModelComparePanel({ records }: { records: BenchmarkRecord[] }) {
       {allModels.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {allModels.map((m) => (
-            <label key={m} className="flex items-center gap-1 break-all text-muted">
-              <input type="checkbox" checked={!excluded.has(m)} onChange={() => toggle(m)} />
-              {m}
-            </label>
+            <Checkbox key={m} className="break-all" checked={!excluded.has(m)} onChange={() => toggle(m)} label={m} />
           ))}
         </div>
       )}

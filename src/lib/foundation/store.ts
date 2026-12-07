@@ -27,9 +27,11 @@ function dtypeOf(m: FoundationManifest): string | undefined {
   return undefined;
 }
 
+/** "Name version (dtype)"; the dtype is left out when the version already ends with it. */
 export function modelLabel(m: FoundationManifest): string {
   const dt = dtypeOf(m);
-  return `${m.name} ${m.version}${dt ? ` (${dt})` : ''}`;
+  const named = dt && m.version.toLowerCase().endsWith(dt.toLowerCase());
+  return `${m.name} ${m.version}${dt && !named ? ` (${dt})` : ''}`;
 }
 
 export function modelRef(m: LoadedFoundationModel): FoundationModelRef {

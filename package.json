@@ -42,7 +42,6 @@
     "@huggingface/transformers": "^4.3.2",
     "@radix-ui/react-collapsible": "^1.1.2",
     "@radix-ui/react-progress": "^1.1.1",
-    "@radix-ui/react-separator": "^1.1.1",
     "@radix-ui/react-slot": "^1.1.1",
     "@tauri-apps/plugin-opener": "^2.0.0",
     "@tauri-apps/plugin-process": "^2.0.0",

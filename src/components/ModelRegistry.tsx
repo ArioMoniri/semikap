@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
@@ -7,13 +7,15 @@ import { validateOnnx } from '../lib/registry/onnx-validate';
 import { parseManifest } from '../lib/inference/manifest';
 import { cacheModel, sha256Hex } from '../lib/fs/opfs';
 import { asBytes } from '../types';
-import { Button } from './ui/Button';
+import { ActionButton, Button } from './ui/Button';
+import { FilePicker } from './ui/FilePicker';
 import { Field, Input } from './ui/Input';
 import { InlineMessage, KeyValue, Section } from './ui/Panel';
 import { StatusDot, Tag } from './ui/Tag';
 import { Table, THead, Td, Th, Tr } from './ui/Table';
 import { EmptyState } from './ui/EmptyState';
 import { cn } from '../lib/ui/cn';
+import { formatDate } from '../lib/ui/format';
 
 function validity(e: RegistryEntry) {
   if (!e.validation.ok) return <StatusDot status="danger">Invalid ONNX</StatusDot>;
@@ -22,12 +24,12 @@ function validity(e: RegistryEntry) {
 }
 
 /** Form to add a task model (ONNX + manifest) to the active profile. */
-export function AddModelForm({ onDone }: { onDone?(): void }) {
+function AddModelForm({ onDone }: { onDone?(): void }) {
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const bump = useBenchmarkStore((s) => s.bump);
   const model = useAppStore((s) => s.model);
-  const onnxRef = useRef<HTMLInputElement>(null);
-  const manifestRef = useRef<HTMLInputElement>(null);
+  const [onnxFile, setOnnxFile] = useState<File | null>(null);
+  const [manifestFile, setManifestFile] = useState<File | null>(null);
   const [sourceUrl, setSourceUrl] = useState('');
   const [intendedUse, setIntendedUse] = useState('');
   const [limitations, setLimitations] = useState('');
@@ -45,8 +47,6 @@ export function AddModelForm({ onDone }: { onDone?(): void }) {
     setError(null);
     setNotice(null);
     if (!profileId) return setError('Choose a profile first (top bar).');
-    const onnxFile = onnxRef.current?.files?.[0];
-    const manifestFile = manifestRef.current?.files?.[0];
     if (!onnxFile || !manifestFile) return setError('Choose both the .onnx file and its manifest .json.');
     setBusy(true);
     try {
@@ -57,8 +57,8 @@ export function AddModelForm({ onDone }: { onDone?(): void }) {
       await cacheModel(bytes, manifest);
       registerModel(profileId, { hash, manifest, validation, ...meta() });
       bump();
-      if (onnxRef.current) onnxRef.current.value = '';
-      if (manifestRef.current) manifestRef.current.value = '';
+      setOnnxFile(null);
+      setManifestFile(null);
       setNotice(
         validation.ok
           ? `Added ${manifest.name} (opset ${validation.opsets[0]?.version ?? 'unknown'}).`
@@ -86,12 +86,19 @@ export function AddModelForm({ onDone }: { onDone?(): void }) {
   return (
     <div className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="ONNX file">
-          <input ref={onnxRef} type="file" accept=".onnx" aria-label="ONNX file" />
-        </Field>
-        <Field label="Manifest (.json)">
-          <input ref={manifestRef} type="file" accept=".json,application/json" aria-label="Manifest JSON" />
-        </Field>
+        <FilePicker
+          label="ONNX file"
+          accept=".onnx"
+          chosen={onnxFile?.name ?? null}
+          onFiles={(f) => setOnnxFile(f[0] ?? null)}
+        />
+        <FilePicker
+          label="Manifest (.json)"
+          inputLabel="Manifest JSON"
+          accept=".json,application/json"
+          chosen={manifestFile?.name ?? null}
+          onFiles={(f) => setManifestFile(f[0] ?? null)}
+        />
         <Field label="Source URL" help="Optional. Where the model came from.">
           <Input value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="https://" />
         </Field>
@@ -103,10 +110,20 @@ export function AddModelForm({ onDone }: { onDone?(): void }) {
         </Field>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button variant="primary" onClick={() => void onAdd()} disabled={busy}>
+        <ActionButton
+          variant="primary"
+          onClick={() => void onAdd()}
+          disabled={busy || !onnxFile || !manifestFile}
+          reason={busy ? null : 'Choose the ONNX file and its manifest.'}
+        >
           <Plus /> {busy ? 'Checking the model…' : 'Add model'}
-        </Button>
-        <Button variant="secondary" onClick={onAddLoaded} disabled={!model || !profileId}>
+        </ActionButton>
+        <Button
+          variant="secondary"
+          onClick={onAddLoaded}
+          disabled={!model || !profileId}
+          title={!model ? 'No model is loaded in Radiology.' : undefined}
+        >
           Add the model loaded in Radiology
         </Button>
       </div>
@@ -247,7 +264,7 @@ export function ModelCardDetails({ entry }: { entry: RegistryEntry }) {
         rows={[
           ['Modality', entry.modality],
           ['Licence', entry.license || 'Not stated'],
-          ['Added', new Date(entry.addedAt).toLocaleDateString()],
+          ['Added', formatDate(entry.addedAt)],
           ['Check', validity(entry)],
           ['IR version', v.irVersion ?? 'n/a'],
           ['Opsets', v.opsets.map((o) => `${o.domain || 'ai.onnx'} ${o.version}`).join(', ') || 'n/a'],

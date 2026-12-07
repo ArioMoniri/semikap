@@ -43,14 +43,10 @@ function useCurrentSeriesSource(): ImageSource | null {
 export function ModelsWorkspace({
   nav,
   hidden,
-  width,
-  onWidth,
   onOpenPanel,
 }: {
   nav: NavState;
   hidden: boolean;
-  width: number;
-  onWidth(w: number): void;
   onOpenPanel(p: PanelId<'models'>): void;
 }) {
   const panel = nav.panel.models ?? 'registry';
@@ -60,8 +56,8 @@ export function ModelsWorkspace({
   const imageSource = useCurrentSeriesSource();
 
   return (
-    <main hidden={hidden} className="flex min-h-0 min-w-0 flex-1" aria-label="Models">
-      <LeftPanel width={Math.min(width, 260)} onWidth={onWidth} collapsed={nav.collapsed.models} label="Models navigation">
+    <main hidden={hidden} data-view="models" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none" aria-label="Models">
+      <LeftPanel width={240} collapsed={nav.collapsed.models} label="Models navigation">
         <SideNav title="Models" items={NAV} value={panel} onChange={onOpenPanel} />
       </LeftPanel>
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">

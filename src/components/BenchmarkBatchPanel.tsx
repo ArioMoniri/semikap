@@ -30,7 +30,9 @@ import { appendRecord } from '../lib/benchmark/store';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import type { InferenceApi, InferenceProgressEvent } from '../workers/inference.worker';
 import type { Bytes, ModelManifest } from '../types';
-import { Button } from './ui/Button';
+import { ActionButton, Button } from './ui/Button';
+import { FilePicker } from './ui/FilePicker';
+import { count } from '../lib/ui/format';
 import { Checkbox, Field, Select } from './ui/Input';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
 
@@ -80,8 +82,6 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
   const records = useBenchmarkStore((s) => s.records);
   const setRecords = useBenchmarkStore((s) => s.setRecords);
 
-  const imageRef = useRef<HTMLInputElement>(null);
-  const maskRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef(false);
 
   const [imageFiles, setImageFiles] = useState<File[]>([]);
@@ -171,7 +171,7 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
                 schema: 'tamias.benchmark.v1',
                 id: `batch:${model.name}:${bc.caseId}:${res.provider}`,
                 profileId,
-                datasetName: `batch (${imageFiles.length} images)`,
+                datasetName: `batch (${count(imageFiles.length, 'image')})`,
                 task: 'segmentation',
                 model: { name: model.name, version: model.version, sha256: model.hash },
                 case: { caseId: bc.caseId, imageName: bc.imageName, referenceName: bc.referenceName },
@@ -210,10 +210,13 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
       const firstWithPreview = result.find((o) => newPreviews[o.caseId]);
       if (firstWithPreview) setSelected(firstWithPreview.caseId);
       setNotice(
-        `Done: ${s.ok}/${s.total} cases ran` +
+        `Done: ${s.ok} of ${count(s.total, 'case')} ran` +
           (s.failed ? `, ${s.failed} failed` : '') +
-          (s.scored ? `, ${s.scored} scored vs ground truth` : ' — no ground-truth masks, showing model-vs-model agreement') +
-          '. ' + (collected.length ? `${collected.length} records added to the comparison.` : ''),
+          (s.scored
+            ? `, ${s.scored} scored against ground truth`
+            : '. No ground-truth masks, so the two models are compared with each other') +
+          '. ' +
+          (collected.length ? `${count(collected.length, 'record')} added to the comparison.` : ''),
       );
     } catch (e) {
       setError(`Batch failed: ${(e as Error).message}`);
@@ -235,24 +238,20 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
       </p>
 
       <div className="grid gap-3 md:grid-cols-2">
-        <Field label="Images" help="NIfTI (.nii, .nii.gz). Select several.">
-          <input
-            ref={imageRef}
-            type="file"
-            multiple
-            accept=".nii,.nii.gz,.gz"
-            onChange={(e) => setImageFiles([...(e.target.files ?? [])])}
-          />
-        </Field>
-        <Field label="Ground-truth masks (optional)" help="Paired with images by file name.">
-          <input
-            ref={maskRef}
-            type="file"
-            multiple
-            accept=".nii,.nii.gz,.gz"
-            onChange={(e) => setMaskFiles([...(e.target.files ?? [])])}
-          />
-        </Field>
+        <FilePicker
+          label="Images"
+          help="NIfTI (.nii, .nii.gz). Choose several."
+          multiple
+          accept=".nii,.nii.gz,.gz"
+          onFiles={setImageFiles}
+        />
+        <FilePicker
+          label="Ground-truth masks (optional)"
+          help="Paired with images by file name."
+          multiple
+          accept=".nii,.nii.gz,.gz"
+          onFiles={setMaskFiles}
+        />
         <Field label="Model A">
           <Select value={modelA || entries[0]?.hash || ''} onChange={(e) => setModelA(e.target.value)}>
             {entries.length === 0 && <option value="">No models. Add them in Models.</option>}
@@ -289,12 +288,21 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
 
       <div className="flex items-center gap-2">
         {!running ? (
-          <Button variant="primary" onClick={() => void onRun()} disabled={cases.length === 0 || entries.length < 2}>
-            <Play className="h-3 w-3" /> Run batch
-          </Button>
+          <ActionButton
+            variant="primary"
+            onClick={() => void onRun()}
+            disabled={cases.length === 0 || entries.length < 2}
+            reason={
+              entries.length < 2
+                ? 'Add at least two models under Models first.'
+                : 'Choose the images to run on.'
+            }
+          >
+            <Play /> Run batch
+          </ActionButton>
         ) : (
           <Button onClick={() => { cancelRef.current = true; }}>
-            <Square className="h-3 w-3" /> Stop after current
+            <Square /> Stop after current
           </Button>
         )}
         {progress && (

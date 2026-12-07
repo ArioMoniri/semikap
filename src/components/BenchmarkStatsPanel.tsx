@@ -17,8 +17,11 @@ import { wilcoxonSignedRank, permutationTest, bootstrapDiffCI } from '../lib/sta
 import { bayesianCorrelatedTtest, rhoFromSizes } from '../lib/stats/bayesian';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { Button } from './ui/Button';
+import { Field, Input, Select } from './ui/Input';
+import { count } from '../lib/ui/format';
 
 type Metric = 'dice' | 'iou' | 'hd95' | 'auroc';
+const METRIC_LABEL: Record<Metric, string> = { dice: 'Dice', iou: 'IoU', hd95: 'HD95', auroc: 'AUROC' };
 type UITest = 'resampled' | 'kfold' | 'repeated-kfold' | 'wilcoxon' | 'permutation' | 'bootstrap' | 'bayesian';
 
 const METRICS: { key: Metric; label: string }[] = [
@@ -28,9 +31,9 @@ const METRICS: { key: Metric; label: string }[] = [
   { key: 'auroc', label: 'AUROC' },
 ];
 const TESTS: { key: UITest; label: string }[] = [
-  { key: 'resampled', label: 'Corrected t-test — resampled' },
-  { key: 'kfold', label: 'Corrected t-test — k-fold CV' },
-  { key: 'repeated-kfold', label: 'Corrected t-test — repeated k-fold' },
+  { key: 'resampled', label: 'Corrected t-test, resampled' },
+  { key: 'kfold', label: 'Corrected t-test, k-fold cross-validation' },
+  { key: 'repeated-kfold', label: 'Corrected t-test, repeated k-fold' },
   { key: 'wilcoxon', label: 'Wilcoxon signed-rank' },
   { key: 'permutation', label: 'Permutation (sign-flip)' },
   { key: 'bootstrap', label: 'Bootstrap CI' },
@@ -98,7 +101,7 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
       return;
     }
     const { diffs } = pairedDifferences(caseMap(records, a, metric), caseMap(records, b, metric));
-    const head = `${diffs.length} paired case(s) · metric ${metric}`;
+    const head = `${count(diffs.length, "paired case")}, metric ${METRIC_LABEL[metric]}`;
     try {
       if (test === 'resampled') {
         const x = resampledTtest(diffs, n1, n2);
@@ -141,59 +144,59 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
   return (
     <section className="space-y-2 text-body-sm">
       <div className="text-muted">
-        Corrected / non-parametric / Bayesian tests valid for CV / resampled data. Paired by case.
+        Corrected, non-parametric and Bayesian tests that stay valid on cross-validated or resampled data. Cases are paired by case ID.
       </div>
 
-      <div className="grid grid-cols-2 gap-1">
-        <label className="text-muted">Model A
-          <select value={modelA || models[0]} onChange={(e) => setModelA(e.target.value)} className="mt-0.5 block w-full rounded border border-line px-1 py-0.5">
+      <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+        <Field label="Model A">
+          <Select value={modelA || models[0]} onChange={(e) => setModelA(e.target.value)}>
             {models.map((m) => <option key={m} value={m}>{m}</option>)}
-          </select>
-        </label>
-        <label className="text-muted">Model B
-          <select value={modelB || models[1]} onChange={(e) => setModelB(e.target.value)} className="mt-0.5 block w-full rounded border border-line px-1 py-0.5">
+          </Select>
+        </Field>
+        <Field label="Model B">
+          <Select value={modelB || models[1]} onChange={(e) => setModelB(e.target.value)}>
             {models.map((m) => <option key={m} value={m}>{m}</option>)}
-          </select>
-        </label>
-        <label className="text-muted">Metric
-          <select value={metric} onChange={(e) => setMetric(e.target.value as Metric)} className="mt-0.5 block w-full rounded border border-line px-1 py-0.5">
+          </Select>
+        </Field>
+        <Field label="Metric">
+          <Select value={metric} onChange={(e) => setMetric(e.target.value as Metric)}>
             {METRICS.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
-          </select>
-        </label>
-        <label className="text-muted">Test
-          <select value={test} onChange={(e) => setTest(e.target.value as UITest)} className="mt-0.5 block w-full rounded border border-line px-1 py-0.5">
+          </Select>
+        </Field>
+        <Field label="Test">
+          <Select value={test} onChange={(e) => setTest(e.target.value as UITest)}>
             {TESTS.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
-          </select>
-        </label>
+          </Select>
+        </Field>
       </div>
 
       <div className="flex flex-wrap items-end gap-2">
         {needsSizes && (
           <>
-            <label className="text-muted">n₁ (train)
-              <input type="number" min={1} value={n1} onChange={(e) => setN1(Number(e.target.value))} className="mt-0.5 block w-16 rounded border border-line px-1" />
-            </label>
-            <label className="text-muted">n₂ (test)
-              <input type="number" min={0} value={n2} onChange={(e) => setN2(Number(e.target.value))} className="mt-0.5 block w-16 rounded border border-line px-1" />
-            </label>
+            <Field label="n₁ (train)">
+              <Input type="number" min={1} value={n1} onChange={(e) => setN1(Number(e.target.value))} className="w-20 font-mono tabular-nums" />
+            </Field>
+            <Field label="n₂ (test)">
+              <Input type="number" min={0} value={n2} onChange={(e) => setN2(Number(e.target.value))} className="w-20 font-mono tabular-nums" />
+            </Field>
           </>
         )}
         {needsK && (
-          <label className="text-muted">k (folds)
-            <input type="number" min={2} value={k} onChange={(e) => setK(Number(e.target.value))} className="mt-0.5 block w-14 rounded border border-line px-1" />
-          </label>
+          <Field label="k (folds)">
+            <Input type="number" min={2} value={k} onChange={(e) => setK(Number(e.target.value))} className="w-16 font-mono tabular-nums" />
+          </Field>
         )}
         {test === 'repeated-kfold' && (
-          <label className="text-muted">r (repeats)
-            <input type="number" min={1} value={r} onChange={(e) => setR(Number(e.target.value))} className="mt-0.5 block w-14 rounded border border-line px-1" />
-          </label>
+          <Field label="r (repeats)">
+            <Input type="number" min={1} value={r} onChange={(e) => setR(Number(e.target.value))} className="w-16 font-mono tabular-nums" />
+          </Field>
         )}
         {test === 'bayesian' && (
-          <label className="text-muted">ROPE ±
-            <input type="number" step={0.005} min={0} value={rope} onChange={(e) => setRope(Number(e.target.value))} className="mt-0.5 block w-16 rounded border border-line px-1" />
-          </label>
+          <Field label="ROPE ±">
+            <Input type="number" step={0.005} min={0} value={rope} onChange={(e) => setRope(Number(e.target.value))} className="w-20 font-mono tabular-nums" />
+          </Field>
         )}
-        <Button size="sm" onClick={run}><Sigma className="h-3 w-3" /> Run test</Button>
+        <Button onClick={run}><Sigma /> Run test</Button>
       </div>
 
       {lines && (

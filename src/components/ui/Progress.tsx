@@ -16,7 +16,7 @@ export const Progress = forwardRef<
       {...props}
     >
       <ProgressPrimitive.Indicator
-        className={cn('h-full bg-accent transition-transform', indeterminate && 'w-1/3 animate-pulse')}
+        className={cn('h-full bg-accent transition-transform', indeterminate && 'w-1/3 animate-indeterminate')}
         style={indeterminate ? undefined : { transform: `translateX(-${100 - (value ?? 0)}%)` }}
       />
     </ProgressPrimitive.Root>

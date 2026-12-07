@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../lib/state/store';
 import { detectBackend } from '../lib/diagnostics/gpu';
 import { appendAudit } from '../lib/fs/audit';
@@ -13,7 +13,7 @@ import { StatusBar } from './shell/StatusBar';
 import { StudyContext, TopBar } from './shell/TopBar';
 import { useNav } from './shell/useNav';
 import { usePanelWidth } from './shell/usePanelWidth';
-import { Toaster } from './ui/Toast';
+import { Toaster, toast } from './ui/Toast';
 
 /**
  * The application shell (spec 3.2): top bar, workspace rail, one workspace
@@ -24,7 +24,7 @@ import { Toaster } from './ui/Toast';
 export function AppShell() {
   const setBackend = useAppStore((s) => s.setBackend);
   const pushError = useAppStore((s) => s.pushError);
-  const { nav, select, exitSettings, openPanel } = useNav();
+  const { nav, select, exitSettings, openPanel, setPanel } = useNav();
   const [width, setWidth] = usePanelWidth();
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [visited, setVisited] = useState<Set<View>>(() => new Set([nav.view]));
@@ -47,6 +47,14 @@ export function AppShell() {
   }, [setBackend, pushError]);
 
   const openRadiology = useCallback((p: PanelId<'radiology'>) => openPanel('radiology', p), [openPanel]);
+  // A finished run readies the Export panel but never pulls you out of
+  // another workspace; there, a toast says where the result is.
+  const viewRef = useRef(nav.view);
+  viewRef.current = nav.view;
+  const onResultReady = useCallback(() => {
+    setPanel('radiology', 'export');
+    if (viewRef.current !== 'radiology') toast('Model run finished. Review and export it in Radiology.', 'success');
+  }, [setPanel]);
   const openBenchmark = useCallback((p: PanelId<'benchmark'>) => openPanel('benchmark', p), [openPanel]);
   const openModels = useCallback((p: PanelId<'models'>) => openPanel('models', p), [openPanel]);
   const togglePathologyPanel = useCallback(() => select('pathology'), [select]);
@@ -54,8 +62,32 @@ export function AppShell() {
   const view = nav.view;
   const shown = (v: View) => view === v || visited.has(v);
 
+  // Move focus to the workspace that was just shown (rail, shortcut, Back,
+  // Settings and Exit settings), so keyboard and screen-reader users land in it.
+  const focusView = useCallback((v: View) => {
+    document.querySelector<HTMLElement>(`main[data-view="${v}"]`)?.focus({ preventScroll: true });
+  }, []);
+  const firstView = useRef(true);
+  useEffect(() => {
+    if (firstView.current) {
+      firstView.current = false;
+      return;
+    }
+    focusView(view);
+  }, [view, focusView]);
+
   return (
     <div className="flex h-full w-full flex-col bg-canvas text-fg">
+      <a
+        href="#content"
+        onClick={(e) => {
+          e.preventDefault();
+          focusView(view);
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[100] focus:rounded-sm focus:border focus:border-line-control focus:bg-panel focus:px-3 focus:py-2 focus:text-body focus:text-fg focus:no-underline focus:shadow-overlay"
+      >
+        Skip to content
+      </a>
       <TopBar
         view={view}
         context={view === 'radiology' ? <StudyContext /> : undefined}
@@ -71,6 +103,7 @@ export function AppShell() {
             onWidth={setWidth}
             inspectorOpen={inspectorOpen}
             onOpenPanel={openRadiology}
+            onResultReady={onResultReady}
           />
           {shown('pathology') && (
             <div hidden={view !== 'pathology'} className="flex min-h-0 min-w-0 flex-1">
@@ -82,16 +115,10 @@ export function AppShell() {
             </div>
           )}
           {shown('benchmark') && (
-            <BenchmarkWorkspace
-              nav={nav}
-              hidden={view !== 'benchmark'}
-              width={width}
-              onWidth={setWidth}
-              onOpenPanel={openBenchmark}
-            />
+            <BenchmarkWorkspace nav={nav} hidden={view !== 'benchmark'} onOpenPanel={openBenchmark} />
           )}
           {shown('models') && (
-            <ModelsWorkspace nav={nav} hidden={view !== 'models'} width={width} onWidth={setWidth} onOpenPanel={openModels} />
+            <ModelsWorkspace nav={nav} hidden={view !== 'models'} onOpenPanel={openModels} />
           )}
           {view === 'settings' && <SettingsPage onExit={exitSettings} />}
         </div>

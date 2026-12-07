@@ -241,7 +241,7 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
   const errors = [...(error ? [error] : []), ...storeErrors.map((e) => e.message)];
 
   return (
-    <main className="flex flex-1 min-h-0">
+    <main aria-label="Pathology" data-view="pathology" tabIndex={-1} className="flex min-h-0 flex-1 outline-none">
       <aside
         className={
           sidebarCollapsed
@@ -391,7 +391,7 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
               {meta.sourceName}
             </div>
             <div className="text-muted">
-              {meta.width.toLocaleString()} × {meta.height.toLocaleString()} px · {meta.levels}{' '}
+              {meta.width.toLocaleString('en')} × {meta.height.toLocaleString('en')} px · {meta.levels}{' '}
               level{meta.levels === 1 ? '' : 's'} ·{' '}
               {mpp ? `${mpp.x.toFixed(3)} µm/px` : 'resolution unknown'}
               {meta.vendor ? ` · ${meta.vendor}` : ''}
@@ -472,7 +472,7 @@ function SlideInfo({ meta, mpp }: { meta: SlideMetadata | null; mpp: SlideCalibr
       </div>
       {meta.levelDims.map(([w, h], i) => (
         <div key={i} className="font-mono text-caption text-muted">
-          L{i}: {w.toLocaleString()} × {h.toLocaleString()} px (×{meta.downsamples[i]?.toFixed(1)})
+          L{i}: {w.toLocaleString('en')} × {h.toLocaleString('en')} px (×{meta.downsamples[i]?.toFixed(1)})
         </div>
       ))}
     </dl>

@@ -30,7 +30,7 @@ function systemPrefersDark(): boolean {
   return window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
-export function isTheme(v: unknown): v is Theme {
+function isTheme(v: unknown): v is Theme {
   return v === 'light' || v === 'dark' || v === 'system';
 }
 

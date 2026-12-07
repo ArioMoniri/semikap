@@ -236,13 +236,6 @@ export interface SamPathologyState {
 
 export interface UserPrefs {
   /**
-   * v0.7.4 — the "No upload" privacy badge in the header is dismissable.
-   * Once the user clicks the X, this flag persists in localStorage so the
-   * badge stays hidden across reloads. Reset via Settings → "Restore
-   * privacy banner". Defaults to false (banner shown).
-   */
-  dismissedNoUploadBanner: boolean;
-  /**
    * v0.8.0 — HuggingFace personal access token, only needed for gated
    * repos. Attached as `Authorization: Bearer …` ONLY on requests against
    * `huggingface.co`. Stored in localStorage with the rest of UserPrefs.
@@ -576,7 +569,6 @@ function defaultPrefs(): UserPrefs {
   return {
     modelDownloadDirHandle: null,
     modelDownloadDirName: null,
-    dismissedNoUploadBanner: false,
     huggingfaceToken: '',
   };
 }

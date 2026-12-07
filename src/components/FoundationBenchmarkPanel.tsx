@@ -19,7 +19,7 @@
 
 import { useRef, useState } from 'react';
 import * as Comlink from 'comlink';
-import { BarChart3, CircleStop, Download, FileSpreadsheet, FolderOpen, Play, Save } from 'lucide-react';
+import { BarChart3, CircleStop, Download, Play, Save } from 'lucide-react';
 import { foundationRuntime } from '../lib/foundation/runtime';
 import { modelRef, sameEmbeddingSpace, useFoundationStore, type LoadedFoundationModel } from '../lib/foundation/store';
 import {
@@ -53,6 +53,9 @@ import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { downloadText } from '../lib/ui/download';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
+import { FilePicker } from './ui/FilePicker';
+import { Checkbox, Input } from './ui/Input';
+import { count } from '../lib/ui/format';
 import { Progress } from './ui/Progress';
 
 type Mode = 'encoder' | 'vqa' | 'world-model';
@@ -63,10 +66,6 @@ function fmt(n: number | undefined, d = 3): string {
 
 function pfmt(p: number): string {
   return !Number.isFinite(p) ? '—' : p < 0.001 ? '<0.001' : p.toFixed(3);
-}
-
-function folderRef(el: HTMLInputElement | null): void {
-  el?.setAttribute('webkitdirectory', '');
 }
 
 interface EncoderResult {
@@ -106,7 +105,7 @@ function cancelled(): DOMException {
 function duplicateNotice(groups: string[][]): string | null {
   if (groups.length === 0) return null;
   const ex = groups[0]!.slice(0, 3).join(', ');
-  return `${groups.length} group(s) of identical images (e.g. ${ex}). Duplicates inflate kNN and retrieval scores; remove them for a fair benchmark.`;
+  return `${count(groups.length, 'group')} of identical images (for example ${ex}). Duplicates inflate kNN and retrieval scores; remove them for a fair benchmark.`;
 }
 
 function DiffCell({ c }: { c: PairedRunComparison }) {
@@ -219,7 +218,9 @@ export function FoundationBenchmarkPanel() {
       const notes: string[] = [];
       const skipped = set.unlabelled.length + set.missingImages.length;
       if (skipped > 0) {
-        notes.push(`${set.unlabelled.length} image(s) without a label and ${set.missingImages.length} listed file(s) not found were skipped.`);
+        notes.push(
+          `Skipped ${count(set.unlabelled.length, 'image')} without a label and ${count(set.missingImages.length, 'listed file')} not found.`
+        );
       }
       if (dupes) notes.push(dupes);
       if (notes.length > 0) setNotice(notes.join(' '));
@@ -379,65 +380,56 @@ export function FoundationBenchmarkPanel() {
         <div className="text-body-sm font-medium">Models (pick two or more to compare)</div>
         {eligible.length === 0 && <div className="text-body-sm text-muted">No {task === 'vlm' ? 'vision-language' : task === 'embedding' ? 'embedding' : 'world'} model loaded. Load one under Models and runs.</div>}
         {eligible.map((m) => (
-          <label key={m.id} className="flex items-center gap-2 text-body-sm">
-            <input
-              type="checkbox"
-              checked={selected.includes(m.id)}
-              onChange={() => toggle(m.id)}
-              data-testid={`foundation-bench-model-${m.id}`}
-            />
-            {m.label}
-            <span className="text-muted">{m.info.provider}</span>
-          </label>
+          <Checkbox
+            key={m.id}
+            className="flex"
+            checked={selected.includes(m.id)}
+            onChange={() => toggle(m.id)}
+            data-testid={`foundation-bench-model-${m.id}`}
+            label={
+              <>
+                {m.label} <span className="text-muted">{m.info.provider}</span>
+              </>
+            }
+          />
         ))}
       </div>
 
-      <label className="block text-body-sm text-muted">
-        <FolderOpen className="mr-1 inline h-3 w-3" />
-        {mode === 'world-model' ? 'Frames of one clip (read in path order)' : 'Image folder'}
-        <input
-          ref={folderRef}
-          type="file"
-          multiple
-          className="mt-1 block w-full text-body-sm"
-          data-testid="foundation-bench-images"
-          onChange={(e) => setImages(imageFiles(e.target.files))}
-        />
-      </label>
-      {images.length > 0 && <div className="text-caption text-muted">{images.length} images.</div>}
+      <FilePicker
+        label={mode === 'world-model' ? 'Frames of one clip (read in path order)' : 'Image folder'}
+        directory
+        testId="foundation-bench-images"
+        help={images.length > 0 ? `${count(images.length, 'image')} found.` : undefined}
+        onFiles={(f) => setImages(imageFiles(f))}
+      />
 
       {needsCsv && (
-        <label className="block text-body-sm text-muted">
-          <FileSpreadsheet className="mr-1 inline h-3 w-3" />
-          {mode === 'encoder' ? 'Labels CSV (file,label)' : 'Questions CSV (image,question,answer,options)'}
-          <input
-            type="file"
-            accept=".csv,text/csv"
-            className="mt-1 block w-full text-body-sm"
-            data-testid="foundation-bench-csv"
-            onChange={(e) => setCsv(e.target.files?.[0] ?? null)}
-          />
-        </label>
+        <FilePicker
+          label={mode === 'encoder' ? 'Labels CSV (file, label)' : 'Questions CSV (image, question, answer, options)'}
+          accept=".csv,text/csv"
+          testId="foundation-bench-csv"
+          onFiles={(f) => setCsv(f[0] ?? null)}
+        />
       )}
 
       {mode === 'encoder' && (
         <div className="flex flex-wrap gap-3 text-body-sm">
-          <label className="flex items-center gap-1">
+          <label className="flex items-center gap-2 text-muted">
             k (kNN)
-            <input
+            <Input
               type="number"
               min={1}
-              className="w-14 rounded border border-line px-1"
+              className="w-16 tabular-nums"
               value={k}
               onChange={(e) => setK(Math.max(1, Number(e.target.value)))}
             />
           </label>
-          <label className="flex items-center gap-1">
+          <label className="flex items-center gap-2 text-muted">
             Probe folds
-            <input
+            <Input
               type="number"
               min={2}
-              className="w-14 rounded border border-line px-1"
+              className="w-16 tabular-nums"
               value={folds}
               onChange={(e) => setFolds(Math.max(2, Number(e.target.value)))}
             />
@@ -474,7 +466,7 @@ export function FoundationBenchmarkPanel() {
         <div className="space-y-2" data-testid="foundation-bench-encoder-results">
           <div className="text-body-sm text-muted">
             <BarChart3 className="mr-1 inline h-3 w-3" />
-            {datasetName}: {enc.results[0]?.metrics.n ?? 0} images, {enc.classes.length} classes ({enc.classes.join(', ')})
+            {datasetName}: {count(enc.results[0]?.metrics.n ?? 0, 'image')}, {count(enc.classes.length, 'class', 'classes')} ({enc.classes.join(', ')})
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-caption">

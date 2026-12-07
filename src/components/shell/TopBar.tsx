@@ -54,7 +54,7 @@ export function StudyContext() {
             onChange={(e) => {
               convertLocalStudyAs(e.target.value as 'CT' | 'MR').catch((err: Error) => pushError(`Viewer: ${err.message}`));
             }}
-            className="h-6 rounded-sm border border-line bg-raised px-1 text-body-sm text-fg"
+            className="h-6 rounded-sm border border-line-control bg-raised px-1 text-body-sm text-fg"
           >
             <option value="CT">CT</option>
             <option value="MR">MR</option>

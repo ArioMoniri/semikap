@@ -8,7 +8,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { AlertTriangle, Database, Download, FileJson, FileText, Info, Shield, Upload } from 'lucide-react';
+import { AlertTriangle, Database, Download, FileJson, FileText, Info, Shield } from 'lucide-react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { generateHtmlReport } from '../lib/benchmark/report';
 import { checklistCounts, checklistToJson } from '../lib/monitor/checklist';
@@ -37,10 +37,14 @@ import {
 import { downloadText } from '../lib/ui/download';
 import { DEFAULT_PROFILE_ID, profileSalt } from '../lib/workspace/profiles';
 import { LineChart } from './plots/Plots';
-import { Button } from './ui/Button';
+import { ActionButton, Button } from './ui/Button';
+import { FilePicker } from './ui/FilePicker';
+import { count, fieldLabel } from '../lib/ui/format';
 
 const SELECT =
-  'h-6 rounded border border-line bg-raised px-1 text-caption';
+  'h-7 rounded-sm border border-line-control bg-raised px-2 text-body-sm text-fg hover:border-muted';
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
 const SERIES_METRICS: { key: 'agreement' | 'ppa' | 'npa' | 'aiPositiveRate'; label: string }[] = [
   { key: 'agreement', label: 'Agreement' },
   { key: 'ppa', label: 'PPA' },
@@ -70,6 +74,14 @@ function isIdError(e: MonitorImportError): boolean {
   return /^(examId|patientKey): (must be a pseudonymised hash|looks like a DICOM UID)/.test(e.message);
 }
 
+/** At most eight evenly spaced period indices for the x axis. */
+function periodTicks(n: number): number[] {
+  const step = Math.max(1, Math.ceil(n / 8));
+  const out: number[] = [];
+  for (let i = 0; i < n; i += step) out.push(i);
+  return out;
+}
+
 /** Estimate over time with its Wilson band; periods with no denominator are skipped. */
 function PeriodChart({ series, metric, label, periodWord }: { series: PeriodPoint[]; metric: (p: PeriodPoint) => Proportion; label: string; periodWord: string }) {
   const last = Math.max(1, series.length - 1);
@@ -83,19 +95,21 @@ function PeriodChart({ series, metric, label, periodWord }: { series: PeriodPoin
   return (
     <>
       <LineChart
-        size={220}
+        width={560}
+        height={260}
         xLabel={periodWord}
         yLabel={label}
         xDomain={[0, last]}
+        xTicks={periodTicks(series.length)}
         xTickLabel={(v) => (Number.isInteger(v) && series[v] ? series[v]!.period : '')}
         series={[
-          { label: 'upper 95% limit', color: '#cbd5e1', points: pts((e) => e.high) },
-          { label: 'lower 95% limit', color: '#cbd5e1', points: pts((e) => e.low) },
-          { label: 'estimate', color: '#2563eb', points: pts((e) => e.estimate) },
+          { label: 'Estimate', color: 1, points: pts((e) => e.estimate) },
+          { label: 'Upper 95% limit (Wilson)', color: 'ref', dash: true, points: pts((e) => e.high) },
+          { label: 'Lower 95% limit (Wilson)', color: 'ref', dash: true, points: pts((e) => e.low) },
         ]}
       />
       <div className="text-caption text-subtle">
-        Blue: estimate; grey: Wilson 95% CI. {series[0]!.period} to {series[series.length - 1]!.period}
+        {series[0]!.period} to {series[series.length - 1]!.period}
         {skipped > 0 ? `; ${skipped} period${skipped === 1 ? '' : 's'} with no exams for this metric not plotted` : ''}.
       </div>
     </>
@@ -115,7 +129,7 @@ function SubgroupRows({ table, field }: { table: SubgroupTable; field: string })
       </colgroup>
       <thead>
         <tr className="text-muted">
-          <th className="py-1 pr-2">{field}</th>
+          <th className="py-1 pr-2">{fieldLabel(field)}</th>
           <th className="py-1 pr-2">n</th>
           <th className="py-1 pr-2">Estimate (95% CI)</th>
           <th className="py-1">CI on 0–1</th>
@@ -141,11 +155,11 @@ function SubgroupRows({ table, field }: { table: SubgroupTable; field: string })
                 >
                   <div className="absolute top-0 h-3 w-px bg-line-strong" style={{ left: pct(table.overall.estimate) }} />
                   <div
-                    className={`absolute top-1.5 h-px ${r.flag ? '0' : 'bg-accent-fill'}`}
+                    className={`absolute top-1.5 h-px ${r.flag ? 'bg-danger' : 'bg-accent-fill'}`}
                     style={{ left: pct(r.low), width: `calc(${pct(r.high)} - ${pct(r.low)})` }}
                   />
                   <div
-                    className={`absolute top-0.5 h-2 w-1 -translate-x-1/2 rounded-sm ${r.flag ? '0' : 'bg-accent-fill'}`}
+                    className={`absolute top-0.5 h-2 w-1 -translate-x-1/2 rounded-sm ${r.flag ? 'bg-danger' : 'bg-accent-fill'}`}
                     style={{ left: pct(r.estimate) }}
                   />
                 </div>
@@ -202,7 +216,10 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
   const [reference, setReference] = useState<ReferenceKind>('read');
   const [period, setPeriod] = useState<PeriodUnit>('month');
   const [seriesMetric, setSeriesMetric] = useState<(typeof SERIES_METRICS)[number]['key']>('agreement');
-  const [baselineEnd, setBaselineEnd] = useState('');
+  // Typed as ISO YYYY-MM-DD (a native date field shows the browser locale's
+  // order, such as mm/dd/yyyy); used once it is a complete date.
+  const [baselineText, setBaselineText] = useState('');
+  const baselineEnd = ISO_DATE.test(baselineText) ? baselineText : '';
   const [subField, setSubField] = useState<SubgroupField>('scanner');
   const [subMetric, setSubMetric] = useState<MonitorMetric>('agreement');
   const [minN, setMinN] = useState(DEFAULT_MIN_N);
@@ -269,7 +286,9 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     setMonitor(res.records);
     setSource('local benchmark runs');
     if (res.skipped.length > 0) {
-      setNotice(`${res.records.length} runs converted; ${res.skipped.length} skipped (no binary AI result).`);
+      setNotice(
+        `${count(res.records.length, 'run')} converted; ${res.skipped.length} skipped (no binary AI result).`
+      );
     }
   }
 
@@ -306,25 +325,22 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
       </p>
 
       {/* Inputs */}
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-line px-2 py-1 hover:bg-hover">
-          <Upload className="h-3 w-3" aria-hidden />
-          <span>Import monitoring records</span>
-          <input
-            type="file"
-            accept=".csv,.tsv,.txt,.ndjson,.jsonl,.json"
-            aria-label="Import monitoring records (CSV or NDJSON)"
-            className="sr-only"
-            onChange={(e) => {
-              void onFile(e.target.files?.[0]);
-              e.target.value = '';
-            }}
-          />
-        </label>
-        <Button size="sm" variant="outline" disabled={records.length === 0} onClick={() => void onFromBenchmark()}>
-          <Database className="h-3 w-3" aria-hidden />
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+        <FilePicker
+          label="Import monitoring records"
+          inputLabel="Import monitoring records (CSV or NDJSON)"
+          help="CSV or NDJSON, one exam per row."
+          accept=".csv,.tsv,.txt,.ndjson,.jsonl,.json"
+          onFiles={(f) => void onFile(f[0])}
+        />
+        <ActionButton
+          disabled={records.length === 0}
+          reason="No benchmark runs saved yet."
+          onClick={() => void onFromBenchmark()}
+        >
+          <Database aria-hidden />
           Build from local benchmark runs
-        </Button>
+        </ActionButton>
       </div>
 
       {errors.length > 0 && failed && (
@@ -367,7 +383,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted">
-            <span className="font-medium text-fg">{report.nRecords} exams</span>
+            <span className="font-medium text-fg">{count(report.nRecords, 'exam')}</span>
             <span>
               {report.firstExam?.slice(0, 10)} to {report.lastExam?.slice(0, 10)}
             </span>
@@ -402,7 +418,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
                       ? ([
                           [
                             'Graded outputs',
-                            `${report.ordinal.n} exams with AI and read grades, scale 0–${report.ordinal.grades.length - 1}${report.ordinal.declaredLevels ? ' (declared)' : ' (highest grade seen)'}`,
+                            `${count(report.ordinal.n, 'exam')} with AI and read grades, scale 0–${report.ordinal.grades.length - 1}${report.ordinal.declaredLevels ? ' (declared)' : ' (highest grade seen)'}`,
                           ],
                           ['Weighted kappa, linear (95% CI)', kappaCi(report.ordinal.linear)],
                           ['Weighted kappa, quadratic (95% CI)', kappaCi(report.ordinal.quadratic)],
@@ -451,7 +467,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
           {/* Time series */}
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2 text-muted">
-              <span>Over time</span>
+              <span className="font-medium text-fg">Over time</span>
               <select aria-label="Series metric" value={seriesMetric} onChange={(e) => setSeriesMetric(e.target.value as typeof seriesMetric)} className={SELECT}>
                 {SERIES_METRICS.map((m) => (
                   <option key={m.key} value={m.key}>
@@ -497,21 +513,23 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
             <div className="flex flex-wrap items-center gap-2 text-muted">
               <span>Drift alarms</span>
               <label className="inline-flex items-center gap-1">
-                baseline ends
+                Baseline ends
                 <input
-                  type="date"
+                  inputMode="numeric"
                   aria-label="Baseline window end date"
-                  value={baselineEnd}
-                  onChange={(e) => setBaselineEnd(e.target.value)}
-                  className={SELECT}
+                  aria-invalid={baselineText !== '' && !ISO_DATE.test(baselineText)}
+                  placeholder="YYYY-MM-DD"
+                  value={baselineText}
+                  onChange={(e) => setBaselineText(e.target.value.trim())}
+                  className={`${SELECT} w-32 tabular-nums`}
                 />
               </label>
             </div>
             {report.drift && (
               <div className="text-caption text-subtle">
-                Baseline {report.drift.windows.baseline} exams
+                Baseline {count(report.drift.windows.baseline, 'exam')}
                 {report.drift.windows.baselineEnd ? ` to ${report.drift.windows.baselineEnd.slice(0, 10)}` : ''}
-                {baselineEnd ? '' : ' (earliest third)'}; monitoring {report.drift.windows.monitoring} exams. Bernoulli CUSUM h{' '}
+                {baselineEnd ? '' : ' (earliest third)'}; monitoring {count(report.drift.windows.monitoring, 'exam')}. Bernoulli CUSUM h{' '}
                 {report.drift.parameters.cusumH}, shift ×{report.drift.parameters.shiftRatio}, one alarm per excursion;
                 chi-square and KS at alpha {report.drift.parameters.alpha} after Holm adjustment across fields; PSI alarm{' '}
                 {report.drift.parameters.psiAlarm}.
@@ -532,7 +550,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
                 <select aria-label="Subgroup field" value={subField} onChange={(e) => setSubField(e.target.value as SubgroupField)} className={SELECT}>
                   {SUBGROUP_FIELDS.map((f) => (
                     <option key={f} value={f}>
-                      {f}
+                      {fieldLabel(f)}
                     </option>
                   ))}
                 </select>

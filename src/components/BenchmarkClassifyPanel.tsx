@@ -7,23 +7,27 @@
  * (decision-aware scoring, calibration) can use them later.
  */
 
-import { useRef, useState } from 'react';
-import { Upload, Play, Save } from 'lucide-react';
+import { useState } from 'react';
+import { Upload, Save } from 'lucide-react';
 import { parseLabelCsv, parseLabelJson, toLabelsAndScores, type CaseLabel } from '../lib/datasets/labels';
 import { classificationMetrics, type ClassificationMetrics } from '../lib/metrics/classification';
 import { rocCurve, prCurve, calibrationCurve, confusionCounts } from '../lib/plots/curves';
 import { LineChart, ConfusionMatrix } from './plots/Plots';
-import { Button } from './ui/Button';
+import { ActionButton, Button } from './ui/Button';
+import { FilePicker } from './ui/FilePicker';
+import { Field, Input } from './ui/Input';
+import { InlineMessage } from './ui/Panel';
+import { count } from '../lib/ui/format';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { appendRecord } from '../lib/benchmark/store';
 import { classificationRunRecord } from '../lib/eval/compare-records';
 
 function fmt(n: number, d = 3): string {
-  return Number.isFinite(n) ? n.toFixed(d) : '—';
+  return Number.isFinite(n) ? n.toFixed(d) : 'n/a';
 }
 
 export function BenchmarkClassifyPanel() {
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
   const [rows, setRows] = useState<CaseLabel[]>([]);
   const [threshold, setThreshold] = useState(0.5);
   const [metrics, setMetrics] = useState<ClassificationMetrics | null>(null);
@@ -46,7 +50,7 @@ export function BenchmarkClassifyPanel() {
     }
     const missing = rows.filter((r) => r.score === undefined).length;
     if (missing > 0) {
-      setError(`${missing} case(s) have no score; a saved run needs a score for every case.`);
+      setError(`${count(missing, 'case has', 'cases have')} no score; a saved run needs a score for every case.`);
       return;
     }
     try {
@@ -62,7 +66,7 @@ export function BenchmarkClassifyPanel() {
       });
       await appendRecord(profileId, record);
       setRecords([...records, record]);
-      setSaved(`Saved ${rows.length} case(s) as ${name}@run. It is now available under Decision-aware scoring.`);
+      setSaved(`Saved ${count(rows.length, 'case')} as ${name}@run. It is now available under Decision-aware scoring.`);
     } catch (e) {
       setError(`Could not save run: ${(e as Error).message}`);
     }
@@ -70,7 +74,7 @@ export function BenchmarkClassifyPanel() {
 
   async function onImport() {
     setError(null);
-    const f = fileRef.current?.files?.[0];
+    const f = file;
     if (!f) {
       setError('Pick a CSV or JSON file of case labels (caseId,label[,score]).');
       return;
@@ -123,22 +127,23 @@ export function BenchmarkClassifyPanel() {
 
   return (
     <section className="space-y-2">
-      <div className="text-muted">
-        Import a CSV/JSON of <code>caseId,label,score</code> to score a classifier locally.
-      </div>
-      <input ref={fileRef} type="file" accept=".csv,.json,text/csv,application/json" className="block w-full text-body-sm" />
-      <Button size="sm" onClick={() => void onImport()}>
-        <Upload className="h-3 w-3" /> Import labels
-      </Button>
+      <FilePicker
+        label="Labels and scores"
+        help="CSV or JSON with caseId, label (0 or 1) and score columns."
+        accept=".csv,.json,text/csv,application/json"
+        onFiles={(f) => setFile(f[0] ?? null)}
+      />
+      <ActionButton onClick={() => void onImport()} disabled={!file} reason="Choose a labels file first.">
+        <Upload /> Import labels
+      </ActionButton>
 
       {rows.length > 0 && (
         <>
           <div className="text-muted">
-            {sourceName}: {rows.length} cases · {rows.filter((r) => r.label === 1).length} positive
+            {sourceName}: {count(rows.length, 'case')}, {rows.filter((r) => r.label === 1).length} positive
           </div>
-          <label className="flex items-center gap-2">
-            <Play className="h-3 w-3 text-subtle" />
-            Threshold {threshold.toFixed(2)}
+          <label className="flex items-center gap-2 text-body-sm text-muted">
+            <span className="w-28 shrink-0 tabular-nums">Threshold {threshold.toFixed(2)}</span>
             <input
               type="range"
               min={0}
@@ -151,78 +156,80 @@ export function BenchmarkClassifyPanel() {
           </label>
           {profileId && (
             <div className="flex flex-wrap items-end gap-2">
-              <label className="text-muted">
-                Model name
-                <input
-                  type="text"
+              <Field label="Model name" className="w-44">
+                <Input
                   value={runName}
                   onChange={(e) => setRunName(e.target.value)}
                   aria-label="Model name for saved run"
-                  className="mt-0.5 block w-32 rounded border border-line px-1"
                 />
-              </label>
-              <Button size="sm" variant="ghost" onClick={() => void onSave()}>
-                <Save className="h-3 w-3" /> Save as benchmark run
+              </Field>
+              <Button onClick={() => void onSave()}>
+                <Save /> Save as benchmark run
               </Button>
             </div>
           )}
-          {saved && <div className="text-success">{saved}</div>}
+          {saved && <InlineMessage tone="success" role="status">{saved}</InlineMessage>}
         </>
       )}
 
       {metrics && derived && (
         <>
-          <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-caption">
-            <span>AUROC: <b>{fmt(metrics.auroc)}</b></span>
-            <span>AUPRC: <b>{fmt(metrics.auprc)}</b></span>
-            <span>Sens: {fmt(metrics.sensitivity)}</span>
-            <span>Spec: {fmt(metrics.specificity)}</span>
-            <span>PPV: {fmt(metrics.ppv)}</span>
-            <span>NPV: {fmt(metrics.npv)}</span>
-            <span>F1: {fmt(metrics.f1)}</span>
-            <span>Acc: {fmt(metrics.accuracy)}</span>
-            <span>Brier: {fmt(metrics.brier)}</span>
-            <span>ECE: {fmt(metrics.ece)}</span>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-body-sm text-muted sm:grid-cols-5">
+            <span>AUROC <b className="font-semibold tabular-nums text-fg">{fmt(metrics.auroc)}</b></span>
+            <span>AUPRC <b className="font-semibold tabular-nums text-fg">{fmt(metrics.auprc)}</b></span>
+            <span>Sensitivity <span className="tabular-nums text-fg">{fmt(metrics.sensitivity)}</span></span>
+            <span>Specificity <span className="tabular-nums text-fg">{fmt(metrics.specificity)}</span></span>
+            <span>PPV <span className="tabular-nums text-fg">{fmt(metrics.ppv)}</span></span>
+            <span>NPV <span className="tabular-nums text-fg">{fmt(metrics.npv)}</span></span>
+            <span>F1 <span className="tabular-nums text-fg">{fmt(metrics.f1)}</span></span>
+            <span>Accuracy <span className="tabular-nums text-fg">{fmt(metrics.accuracy)}</span></span>
+            <span>Brier score <span className="tabular-nums text-fg">{fmt(metrics.brier)}</span></span>
+            <span>ECE <span className="tabular-nums text-fg">{fmt(metrics.ece)}</span></span>
           </div>
-          <div className="flex flex-wrap gap-3">
-            <figure className="text-center">
+          <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]">
+            <figure className="min-w-0 space-y-1">
+              <figcaption className="text-body-sm font-medium text-fg">ROC curve (AUC {fmt(derived.roc.auc, 2)})</figcaption>
               <LineChart
-                series={[{ label: 'ROC', points: derived.roc.points, color: '#2563eb' }]}
-                xLabel="FPR"
-                yLabel="TPR"
+                series={[{ label: 'ROC', points: derived.roc.points, color: 1 }]}
+                xLabel="False positive rate"
+                yLabel="True positive rate"
+                width={300}
+                height={280}
                 diagonal
               />
-              <figcaption className="text-caption text-muted">ROC (AUC {fmt(derived.roc.auc, 2)})</figcaption>
             </figure>
-            <figure className="text-center">
+            <figure className="min-w-0 space-y-1">
+              <figcaption className="text-body-sm font-medium text-fg">Precision-recall (AP {fmt(derived.pr.ap, 2)})</figcaption>
               <LineChart
-                series={[{ label: 'PR', points: derived.pr.points, color: '#16a34a' }]}
+                series={[{ label: 'Precision-recall', points: derived.pr.points, color: 3 }]}
                 xLabel="Recall"
                 yLabel="Precision"
+                width={300}
+                height={280}
               />
-              <figcaption className="text-caption text-muted">PR (AP {fmt(derived.pr.ap, 2)})</figcaption>
             </figure>
-            <figure className="text-center">
+            <figure className="min-w-0 space-y-1">
+              <figcaption className="text-body-sm font-medium text-fg">Calibration</figcaption>
               <LineChart
                 series={[
-                  { label: 'perfect', points: derived.cal.perfect, color: '#94a3b8' },
-                  { label: 'cal', points: derived.cal.points, color: '#ea580c' },
+                  { label: 'Perfect calibration', points: derived.cal.perfect, color: 'ref', dash: true },
+                  { label: 'Observed', points: derived.cal.points, color: 2 },
                 ]}
-                xLabel="Predicted"
-                yLabel="Observed"
-                diagonal
+                xLabel="Predicted probability"
+                yLabel="Observed frequency"
+                width={300}
+                height={280}
               />
-              <figcaption className="text-caption text-muted">Calibration</figcaption>
             </figure>
-            <figure className="text-center">
+            <figure className="min-w-0 space-y-1">
+              <figcaption className="text-body-sm font-medium text-fg">Confusion at threshold {threshold.toFixed(2)}</figcaption>
               <ConfusionMatrix tp={derived.cm.tp} fp={derived.cm.fp} fn={derived.cm.fn} tn={derived.cm.tn} />
-              <figcaption className="text-caption text-muted">Confusion @ {threshold.toFixed(2)}</figcaption>
             </figure>
           </div>
         </>
       )}
 
-      {error && <div className="text-danger">{error}</div>}
+      {error && <InlineMessage tone="danger">{error}</InlineMessage>}
     </section>
   );
 }

@@ -274,7 +274,6 @@ export function ExportPanel() {
   const colors = model?.manifest.output.colors ?? {};
   const spacing = stats?.id === segmentationId ? stats.spacing : result.spacing;
   const voxToMl = (spacing[0] * spacing[1] * spacing[2]) / 1000;
-  const voxToMm2Surface = (spacing[0] + spacing[1] + spacing[2]) / 3;
   const rows: { index: number; label: string; voxels: number; ml: number }[] =
     stats?.id === segmentationId
       ? stats.rows
@@ -295,45 +294,43 @@ export function ExportPanel() {
         <p className="text-body-sm text-muted">
           Finished in {(result.elapsedMs / 1000).toFixed(1)} s{runMeta ? ` on ${runMeta.provider.toUpperCase()}` : ''}.
         </p>
-        <Table aria-label="Labels">
+        <Table aria-label="Labels" className="table-fixed">
+          <colgroup>
+            <col />
+            <col className="w-[72px]" />
+            <col className="w-[84px]" />
+          </colgroup>
           <THead>
             <tr>
               <Th>Label</Th>
               <Th numeric>Voxels</Th>
               <Th numeric>Volume (mL)</Th>
-              <Th numeric title="Voxel-count approximation; indicative only.">
-                Surface (mm²)
-              </Th>
             </tr>
           </THead>
           <tbody>
             {rows.map(({ index: idx, label: name, voxels: count, ml }) => {
               const color = colors[idx];
-              // Indicative only: cube-root proxy of the voxel count times mean spacing.
-              const surfaceMm2 = Math.pow(count, 2 / 3) * 6 * voxToMm2Surface * voxToMm2Surface;
               return (
                 <Tr key={idx}>
                   <Td>
-                    <span className="flex items-center gap-2">
+                    <span className="flex min-w-0 items-center gap-2" title={name}>
                       <span
                         aria-hidden
                         className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm bg-data-1"
                         style={color ? { background: color } : undefined}
                       />
-                      {name}
+                      <span className="truncate">{name}</span>
                     </span>
                   </Td>
-                  <Td numeric>{count.toLocaleString()}</Td>
+                  <Td numeric>{count.toLocaleString('en')}</Td>
                   <Td numeric>{ml.toFixed(2)}</Td>
-                  <Td numeric>{surfaceMm2.toLocaleString(undefined, { maximumFractionDigits: 0 })}</Td>
                 </Tr>
               );
             })}
           </tbody>
         </Table>
         <p className="text-caption text-subtle">
-          Read from the viewer, so your edits are included. Surface is a voxel approximation, not a mesh measurement.
-          Research use only; not for clinical decisions.
+          Read from the viewer, so your edits are included. Research use only; not for clinical decisions.
         </p>
       </Section>
     </>

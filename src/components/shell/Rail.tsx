@@ -4,13 +4,13 @@ import type { NavState, View } from '../../lib/ui/workspace';
 import { cn } from '../../lib/ui/cn';
 
 const ITEMS: Array<{ view: View; label: string; icon: LucideIcon; key: string }> = [
-  { view: 'radiology', label: 'Radiology', icon: ScanLine, key: 'Alt+1' },
-  { view: 'pathology', label: 'Pathology', icon: Microscope, key: 'Alt+2' },
-  { view: 'benchmark', label: 'Benchmark', icon: ChartColumn, key: 'Alt+3' },
-  { view: 'models', label: 'Models', icon: Boxes, key: 'Alt+4' },
+  { view: 'radiology', label: 'Radiology', icon: ScanLine, key: 'Alt+Shift+1' },
+  { view: 'pathology', label: 'Pathology', icon: Microscope, key: 'Alt+Shift+2' },
+  { view: 'benchmark', label: 'Benchmark', icon: ChartColumn, key: 'Alt+Shift+3' },
+  { view: 'models', label: 'Models', icon: Boxes, key: 'Alt+Shift+4' },
 ];
 
-const SETTINGS = { view: 'settings' as const, label: 'Settings', icon: Settings, key: 'Alt+0' };
+const SETTINGS = { view: 'settings' as const, label: 'Settings', icon: Settings, key: 'Alt+Shift+0' };
 
 /** Up / Down move focus between rail buttons. */
 function onRailKey(e: KeyboardEvent<HTMLElement>) {

@@ -9,7 +9,7 @@
  */
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { Boxes, Cpu, Download, FileJson, FolderOpen, HardDrive, Play, Square, Trash2 } from 'lucide-react';
+import { Boxes, Cpu, Download, HardDrive, Play, Square, Trash2 } from 'lucide-react';
 import { licenseAttention, licenseWarnings, parseFoundationManifest, type FoundationManifest, type LicenseInfo } from '../lib/foundation/manifest';
 import {
   collectLocalFiles,
@@ -28,18 +28,16 @@ import type { WorldModelReport } from '../lib/foundation/engines/ort-engine';
 import { downloadText } from '../lib/ui/download';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
+import { FilePicker } from './ui/FilePicker';
+import { Checkbox } from './ui/Input';
+import { count } from '../lib/ui/format';
 import { Progress } from './ui/Progress';
 
 function fmt(n: number | undefined, d = 3): string {
   return n !== undefined && Number.isFinite(n) ? n.toFixed(d) : '—';
 }
 
-/** <input webkitdirectory> without a non-standard JSX attribute. */
-function folderRef(el: HTMLInputElement | null): void {
-  el?.setAttribute('webkitdirectory', '');
-}
-
-export function LicenseBadge({ license }: { license: LicenseInfo }) {
+function LicenseBadge({ license }: { license: LicenseInfo }) {
   const warnings = licenseWarnings(license);
   return (
     <div className="space-y-1" data-testid="foundation-license">
@@ -153,17 +151,13 @@ function ModelLoader() {
 
   return (
     <Section title="Load a model">
-      <label className="block text-body-sm text-muted">
-        <FileJson className="mr-1 inline h-3 w-3" />
-        Model manifest (tamias.foundation.v1 JSON)
-        <input
-          type="file"
-          accept=".json,application/json"
-          className="mt-1 block w-full text-body-sm"
-          data-testid="foundation-manifest-input"
-          onChange={(e) => void onManifest(e.target.files?.[0])}
-        />
-      </label>
+      <FilePicker
+        label="Model manifest"
+        help="A tamias.foundation.v1 JSON file."
+        accept=".json,application/json"
+        testId="foundation-manifest-input"
+        onFiles={(f) => void onManifest(f[0])}
+      />
 
       {manifest && (
         <div className="space-y-2 rounded border border-line p-2" data-testid="foundation-manifest-summary">
@@ -174,34 +168,16 @@ function ModelLoader() {
           {manifest.description && <div className="text-caption text-muted">{manifest.description}</div>}
           <LicenseBadge license={manifest.license} />
 
-          <label className="block text-body-sm text-muted">
-            Model files
-            <input
-              type="file"
-              multiple
-              className="mt-1 block w-full text-body-sm"
-              data-testid="foundation-model-files"
-              onChange={(e) => setPicked([...(e.target.files ?? [])])}
-            />
-          </label>
-          <label className="block text-body-sm text-muted">
-            <FolderOpen className="mr-1 inline h-3 w-3" />
-            or a model folder
-            <input
-              ref={folderRef}
-              type="file"
-              multiple
-              className="mt-1 block w-full text-body-sm"
-              data-testid="foundation-model-folder"
-              onChange={(e) => setPicked([...(e.target.files ?? [])])}
-            />
-          </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FilePicker label="Model files" multiple testId="foundation-model-files" onFiles={setPicked} />
+            <FilePicker label="Or a model folder" directory testId="foundation-model-folder" onFiles={setPicked} />
+          </div>
 
           <label className="flex items-center gap-2 text-body-sm">
             <Cpu className="h-3 w-3 text-subtle" />
             Device
             <select
-              className="rounded border border-line bg-raised px-1 py-0.5"
+              className="rounded-sm border border-line-control bg-raised h-7 px-2"
               value={device}
               onChange={(e) => setDevice(e.target.value as Device)}
             >
@@ -366,7 +342,7 @@ function EmbeddingTable({ r }: { r: EmbeddingView }) {
   return (
     <div className="space-y-1" data-testid="foundation-embedding-results">
       <div className="text-body-sm text-muted">
-        {r.model}: {r.n} images, {r.d} dimensions, {fmt(r.msPerImage, 1)} ms per image
+        {r.model}: {count(r.n, 'image')}, {r.d} dimensions, {fmt(r.msPerImage, 1)} ms per image
         {r.pooling && <span data-testid="foundation-embedding-pooling">, pooling: {r.pooling}</span>}
       </div>
       <div className="max-h-64 overflow-auto">
@@ -391,7 +367,7 @@ function EmbeddingTable({ r }: { r: EmbeddingView }) {
           </tbody>
         </table>
       </div>
-      {r.n > rows.length && <div className="text-caption text-muted">First {rows.length} of {r.n} images shown.</div>}
+      {r.n > rows.length && <div className="text-caption text-muted">First {rows.length} of {count(r.n, 'image')} shown.</div>}
       <Button
         size="sm"
         variant="outline"
@@ -414,7 +390,7 @@ function EmbeddingTable({ r }: { r: EmbeddingView }) {
   );
 }
 
-export function WorldModelTable({ r }: { r: WorldModelReport }) {
+function WorldModelTable({ r }: { r: WorldModelReport }) {
   return (
     <div className="space-y-1 text-caption" data-testid="foundation-worldmodel-results">
       <div className="flex flex-wrap items-center gap-1">
@@ -592,7 +568,7 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
         <Boxes className="h-3 w-3 text-subtle" />
         Model
         <select
-          className="flex-1 rounded border border-line bg-raised px-1 py-0.5"
+          className="flex-1 rounded-sm border border-line-control bg-raised h-7 px-2"
           value={model?.id ?? ''}
           onChange={(e) => setModelId(e.target.value)}
           data-testid="foundation-run-model"
@@ -609,7 +585,7 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
         {imageSource && (
           <label className="flex items-center gap-2">
             <input type="radio" checked={useSeries} onChange={() => setUseSeries(true)} />
-            Current series ({imageSource.label}, {imageSource.count} images)
+            Current series ({imageSource.label}, {count(imageSource.count, 'image')})
           </label>
         )}
         <label className="flex items-center gap-2">
@@ -617,16 +593,15 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
           Images from a folder
         </label>
         {(!useSeries || !imageSource) && (
-          <input
-            ref={folderRef}
-            type="file"
-            multiple
-            className="block w-full text-body-sm"
-            data-testid="foundation-run-images"
-            onChange={(e) => setFiles(imageFiles(e.target.files))}
+          <FilePicker
+            label="Image folder"
+            hideLabel
+            directory
+            testId="foundation-run-images"
+            onFiles={(f) => setFiles(imageFiles(f))}
           />
         )}
-        {source && <div className="text-caption text-muted">{source.count} images selected.</div>}
+        {source && <div className="text-caption text-muted">{count(source.count, 'image')} selected.</div>}
       </div>
 
       {model?.manifest.task === 'embedding' && (
@@ -644,7 +619,7 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
           <label className="flex items-center gap-2">
             Protocol
             <select
-              className="rounded border border-line bg-raised px-1 py-0.5"
+              className="rounded-sm border border-line-control bg-raised h-7 px-2"
               value={protocol}
               onChange={(e) => setProtocol(e.target.value as 'causal-future' | 'tube')}
             >
@@ -658,7 +633,7 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
               <input
                 type="number"
                 min={0}
-                className="w-16 rounded border border-line px-1"
+                className="h-7 w-20 rounded-sm border border-line-control bg-raised px-2 tabular-nums"
                 value={contextFrames}
                 onChange={(e) => setContextFrames(Number(e.target.value))}
               />
@@ -677,20 +652,21 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
             <input
               type="number"
               min={0}
-              className="w-16 rounded border border-line px-1"
+              className="h-7 w-20 rounded-sm border border-line-control bg-raised px-2 tabular-nums"
               value={imageIndex}
               onChange={(e) => setImageIndex(Number(e.target.value))}
             />
           </label>
           <textarea
-            className="block h-20 w-full rounded border border-line p-1 text-body-sm"
+            className="block h-20 w-full rounded-sm border border-line-control bg-raised p-2 text-body-sm"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
           />
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={reasoning} onChange={(e) => setReasoning(e.target.checked)} />
-            Ask for step-by-step reasoning
-          </label>
+          <Checkbox
+            checked={reasoning}
+            onChange={(e) => setReasoning(e.target.checked)}
+            label="Ask for step-by-step reasoning"
+          />
           <Button size="sm" disabled={busy || !source} onClick={() => void runVlm()} data-testid="foundation-run-ask">
             <Play className="h-3 w-3" /> Ask
           </Button>

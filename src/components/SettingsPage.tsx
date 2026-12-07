@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { writeStoredHandle, deleteStoredHandle, MODEL_DIR_KEY } from '../lib/fs/idb-handle';
-import { readStoredTheme, setTheme, type Theme } from '../lib/ui/theme';
+import { readStoredTheme, setTheme, THEME_EVENT, type Theme } from '../lib/ui/theme';
 import { Button } from './ui/Button';
 import { Segmented } from './ui/Tabs';
 import { AboutPanel } from './AboutPanel';
@@ -20,9 +20,36 @@ const GROUPS = [
   { id: 'compute', label: 'Compute' },
   { id: 'storage', label: 'Storage' },
   { id: 'viewer', label: 'Viewer' },
+  { id: 'keyboard', label: 'Keyboard' },
   { id: 'privacy', label: 'Privacy and audit' },
   { id: 'about', label: 'About and updates' },
 ] as const;
+
+/** Shell shortcuts (src/lib/ui/workspace.ts viewForShortcut). */
+const SHORTCUTS: Array<[string[], string]> = [
+  [['Alt', 'Shift', '1'], 'Radiology'],
+  [['Alt', 'Shift', '2'], 'Pathology'],
+  [['Alt', 'Shift', '3'], 'Benchmark'],
+  [['Alt', 'Shift', '4'], 'Models'],
+  [['Alt', 'Shift', '0'], 'Settings'],
+  [['Up', 'Down'], 'Move between workspace buttons in the rail'],
+  [['Left', 'Right'], 'Move between tabs; resize a panel when its divider has focus'],
+];
+
+function Keys({ keys }: { keys: string[] }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {keys.map((k, i) => (
+        <kbd
+          key={i}
+          className="inline-flex h-5 min-w-5 items-center justify-center rounded-sm border border-line-control bg-raised px-1.5 font-sans text-caption text-fg"
+        >
+          {k}
+        </kbd>
+      ))}
+    </span>
+  );
+}
 
 /** A settings row: label and one-line description left, control right. */
 function Row({ label, description, children }: { label: string; description?: ReactNode; children: ReactNode }) {
@@ -56,9 +83,15 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
   const prefs = useAppStore((s) => s.prefs);
   const setPrefs = useAppStore((s) => s.setPrefs);
   const [theme, setThemeState] = useState<Theme>(readStoredTheme);
+  // The top-bar toggle changes the theme too; follow it.
+  useEffect(() => {
+    const sync = () => setThemeState(readStoredTheme());
+    window.addEventListener(THEME_EVENT, sync);
+    return () => window.removeEventListener(THEME_EVENT, sync);
+  }, []);
 
   return (
-    <main aria-label="Settings" className="flex min-h-0 min-w-0 flex-1 bg-canvas">
+    <main aria-label="Settings" data-view="settings" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 bg-canvas outline-none">
       <nav aria-label="Settings sections" className="flex w-56 shrink-0 flex-col border-r border-line bg-panel p-2">
         <Button variant="ghost" className="mb-2 justify-start" onClick={onExit}>
           <ArrowLeft /> Exit settings
@@ -137,6 +170,26 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
           <Group id="viewer" title="Viewer">
             <Row label="OHIF AI tools" description="Model files for the viewer's own AI-assisted labelmap tools.">
               <OhifAiModelSection />
+            </Row>
+          </Group>
+
+          <Group id="keyboard" title="Keyboard">
+            <Row
+              label="Shortcuts"
+              description="Option+Shift on a Mac. Plain Alt+digit is left to the browser, which uses it to switch tabs. The workspace keys also work while the viewer has focus."
+            >
+              <table className="w-full text-body-sm" aria-label="Keyboard shortcuts">
+                <tbody>
+                  {SHORTCUTS.map(([keys, what]) => (
+                    <tr key={what} className="border-b border-line last:border-b-0">
+                      <td className="py-1.5 pr-3 align-top">
+                        <Keys keys={keys} />
+                      </td>
+                      <td className="py-1.5 text-fg">{what}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </Row>
           </Group>
 

@@ -19,6 +19,7 @@
   --bg-hover: 23 29 71; /* #171D47 */
   --border: 31 38 80; /* #1F2650 */
   --border-strong: 46 55 104; /* #2E3768 */
+  --border-control: 102 112 160; /* #6670A0: input and control edges, 3:1 on every surface */
   --text: 230 231 236; /* #E6E7EC */
   --text-muted: 163 161 176; /* #A3A1B0 */
   --text-subtle: 139 136 154; /* #8B889A */
@@ -31,6 +32,14 @@
   --warning: 232 176 74; /* #E8B04A */
   --danger: 242 107 107; /* #F26B6B */
   --focus: 75 155 255; /* #4B9BFF */
+  /* Chart series (Okabe-Ito, colour-blind safe), assigned in registry order. */
+  --data-1: 86 180 233; /* #56B4E9 */
+  --data-2: 230 159 0; /* #E69F00 */
+  --data-3: 76 197 164; /* #4CC5A4 */
+  --data-4: 204 121 167; /* #CC79A7 */
+  --data-5: 240 228 66; /* #F0E442 */
+  --data-6: 224 112 58; /* #E0703A */
+  --data-ref: 163 161 176; /* #A3A1B0: reference lines, treat-all, limits */
   --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.45);
   color-scheme: dark;
 }
@@ -43,9 +52,10 @@ html.light {
   --bg-hover: 230 233 238; /* #E6E9EE */
   --border: 216 220 227; /* #D8DCE3 */
   --border-strong: 185 192 203; /* #B9C0CB */
+  --border-control: 122 131 148; /* #7A8394 */
   --text: 20 22 31; /* #14161F */
   --text-muted: 84 91 107; /* #545B6B */
-  --text-subtle: 100 107 123; /* #646B7B */
+  --text-subtle: 92 99 115; /* #5C6373: 4.5:1 on bg-hover too */
   --accent: 31 98 208; /* #1F62D0 */
   --accent-fill: 31 98 208; /* #1F62D0 */
   --accent-fill-hover: 26 85 184; /* #1A55B8 */
@@ -55,6 +65,14 @@ html.light {
   --warning: 154 98 0; /* #9A6200 */
   --danger: 196 43 43; /* #C42B2B */
   --focus: 31 98 208;
+  /* The same hues, darkened to 3:1 on white. */
+  --data-1: 0 114 178; /* #0072B2 */
+  --data-2: 179 92 0; /* #B35C00 */
+  --data-3: 0 128 106; /* #00806A */
+  --data-4: 176 66 138; /* #B0428A */
+  --data-5: 122 106 0; /* #7A6A00 */
+  --data-6: 196 68 27; /* #C4441B */
+  --data-ref: 107 114 128; /* #6B7280 */
   --shadow-overlay: 0 8px 24px rgba(20, 22, 31, 0.12);
   color-scheme: light;
 }
@@ -102,7 +120,7 @@ body {
   textarea {
     background-color: rgb(var(--bg-raised));
     color: rgb(var(--text));
-    border-color: rgb(var(--border));
+    border-color: rgb(var(--border-control));
   }
   input[type='checkbox'],
   input[type='radio'],
