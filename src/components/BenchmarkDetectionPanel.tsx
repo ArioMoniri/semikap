@@ -47,32 +47,31 @@ export function BenchmarkDetectionPanel() {
   }
 
   return (
-    <section className="space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-      <div className="font-semibold text-tamias-ink dark:text-slate-100">Detection (lesion-level)</div>
-      <div className="text-slate-500 dark:text-slate-400">
+    <section className="space-y-2">
+      <div className="text-muted">
         Import prediction + reference boxes (JSON array of <code>{'{caseId,x,y,w,h,score?}'}</code>).
       </div>
-      <label className="block text-slate-500 dark:text-slate-400">
+      <label className="block text-muted">
         Predictions
         <input
           ref={predRef}
           type="file"
           accept=".json,application/json"
-          className="mt-0.5 block w-full text-xs"
+          className="mt-0.5 block w-full text-body-sm"
           onChange={() => void loadBoxes(predRef.current, setPreds)}
         />
       </label>
-      <label className="block text-slate-500 dark:text-slate-400">
+      <label className="block text-muted">
         References
         <input
           ref={refRef}
           type="file"
           accept=".json,application/json"
-          className="mt-0.5 block w-full text-xs"
+          className="mt-0.5 block w-full text-body-sm"
           onChange={() => void loadBoxes(refRef.current, setRefs)}
         />
       </label>
-      <div className="text-slate-500 dark:text-slate-400">
+      <div className="text-muted">
         {preds.length} pred boxes · {refs.length} ref boxes
       </div>
       <label className="flex items-center gap-2">
@@ -97,7 +96,7 @@ export function BenchmarkDetectionPanel() {
 
       {result && (
         <>
-          <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
+          <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-caption">
             <span>Sensitivity: <b>{fmt(result.lesionSensitivity)}</b></span>
             <span>FP/image: <b>{fmt(result.fpPerImage, 2)}</b></span>
             <span>mAP: {fmt(result.meanAp)}</span>
@@ -111,12 +110,12 @@ export function BenchmarkDetectionPanel() {
                 xLabel="FP / image"
                 yLabel="Sensitivity"
               />
-              <figcaption className="text-[10px] text-slate-500">FROC</figcaption>
+              <figcaption className="text-caption text-muted">FROC</figcaption>
             </figure>
           )}
         </>
       )}
-      {error && <div className="text-red-500">{error}</div>}
+      {error && <div className="text-danger">{error}</div>}
     </section>
   );
 }

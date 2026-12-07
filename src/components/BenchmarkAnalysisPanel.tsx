@@ -61,9 +61,9 @@ export function BenchmarkAnalysisPanel({
 
   if (records.length === 0) {
     return (
-      <section className="space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-        <div className="font-semibold text-tamias-ink dark:text-slate-100">Analysis</div>
-        <div className="text-slate-400">Score at least one run to see completeness, subgroups, and concordance.</div>
+      <section className="space-y-2 border-t border-line pt-3">
+        <div className="font-semibold text-fg">Analysis</div>
+        <div className="text-subtle">Score at least one run to see completeness, subgroups, and concordance.</div>
       </section>
     );
   }
@@ -130,18 +130,17 @@ export function BenchmarkAnalysisPanel({
   }
 
   return (
-    <section className="space-y-3 border-t border-slate-100 pt-3 dark:border-slate-800">
-      <div className="font-semibold text-tamias-ink dark:text-slate-100">Analysis</div>
+    <section className="space-y-3">
 
       {/* Completeness (Assess-AI accrual) */}
       <div>
-        <div className="mb-1 text-slate-500 dark:text-slate-400">Data completeness</div>
+        <div className="mb-1 text-muted">Data completeness</div>
         <div className="flex flex-wrap gap-x-3 gap-y-0.5">
           <span>cases: {completeness.summary.total}</span>
           <span>AI result: {completeness.summary.withAiResult}</span>
           <span>DICOM meta: {completeness.summary.withDicomMeta}</span>
           <span>reference: {completeness.summary.withReference}</span>
-          <span className="font-medium text-tamias-ink dark:text-slate-100">
+          <span className="font-medium text-fg">
             complete: {(completeness.summary.completeFraction * 100).toFixed(0)}%
           </span>
         </div>
@@ -150,11 +149,11 @@ export function BenchmarkAnalysisPanel({
       {/* Subgroup metrics */}
       <div>
         <div className="mb-1 flex items-center gap-2">
-          <span className="text-slate-500 dark:text-slate-400">Subgroups by</span>
+          <span className="text-muted">Subgroups by</span>
           <select
             value={subKey}
             onChange={(e) => setSubKey(e.target.value as SubgroupKey)}
-            className="h-6 rounded border border-slate-300 bg-white px-1 text-[11px] dark:border-slate-600 dark:bg-slate-800"
+            className="h-6 rounded border border-line bg-raised px-1 text-caption"
           >
             {SUBGROUP_KEYS.map((k) => (
               <option key={k} value={k}>
@@ -164,9 +163,9 @@ export function BenchmarkAnalysisPanel({
           </select>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-[11px]">
+          <table className="w-full border-collapse text-left text-caption">
             <thead>
-              <tr className="text-slate-500 dark:text-slate-400">
+              <tr className="text-muted">
                 <th className="py-1 pr-2">{subKey}</th>
                 <th className="py-1 pr-2">n</th>
                 <th className="py-1 pr-2">Dice</th>
@@ -176,7 +175,7 @@ export function BenchmarkAnalysisPanel({
             </thead>
             <tbody>
               {subgroups.map((g) => (
-                <tr key={g.key} className="border-t border-slate-100 dark:border-slate-800">
+                <tr key={g.key} className="border-t border-line">
                   <td className="py-1 pr-2">{g.key}</td>
                   <td className="py-1 pr-2">{g.count}</td>
                   <td className="py-1 pr-2">{fmt(g.meanDice)}</td>
@@ -191,9 +190,9 @@ export function BenchmarkAnalysisPanel({
 
       {/* Concordance (Assess-AI) */}
       <div>
-        <div className="mb-1 text-slate-500 dark:text-slate-400">Concordance (AI vs reference)</div>
+        <div className="mb-1 text-muted">Concordance (AI vs reference)</div>
         {concordance.total === 0 ? (
-          <div className="text-slate-400">
+          <div className="text-subtle">
             No result-indicator data — populate <code>aiResult</code> / <code>referenceResult</code> on cases to score
             concordance.
           </div>
@@ -210,7 +209,7 @@ export function BenchmarkAnalysisPanel({
         )}
         {concordance.discordant > 0 && (
           <div className="mt-1 space-y-1" data-adj-tick={adjTick}>
-            <div className="text-slate-500 dark:text-slate-400">Discordant-case adjudication:</div>
+            <div className="text-muted">Discordant-case adjudication:</div>
             {concordance.discordantCaseIds.slice(0, 12).map((cid) => {
               const adj = profileId ? getAdjudication(profileId, cid) : null;
               return (
@@ -219,7 +218,7 @@ export function BenchmarkAnalysisPanel({
                   <select
                     value={adj?.status ?? 'pending'}
                     onChange={(e) => onAdjudicate(cid, { status: e.target.value as AdjudicationStatus })}
-                    className="h-6 rounded border border-slate-300 bg-white px-1 text-[10px] dark:border-slate-600 dark:bg-slate-800"
+                    className="h-6 rounded border border-line bg-raised px-1 text-caption"
                   >
                     {ADJ_STATUSES.map((s) => (
                       <option key={s} value={s}>{s}</option>
@@ -228,7 +227,7 @@ export function BenchmarkAnalysisPanel({
                   <select
                     value={adj?.reason ?? ''}
                     onChange={(e) => onAdjudicate(cid, { reason: e.target.value as DiscordanceReason })}
-                    className="h-6 rounded border border-slate-300 bg-white px-1 text-[10px] dark:border-slate-600 dark:bg-slate-800"
+                    className="h-6 rounded border border-line bg-raised px-1 text-caption"
                   >
                     <option value="">reason…</option>
                     {ADJ_REASONS.map((r) => (
@@ -243,7 +242,7 @@ export function BenchmarkAnalysisPanel({
       </div>
 
       {/* Failure-mode summary (doc §4.5) */}
-      <div className="text-slate-500 dark:text-slate-400">
+      <div className="text-muted">
         Failure rate: <span className="font-medium">{(failures.failureRate * 100).toFixed(0)}%</span>{' '}
         ({failures.failed}/{failures.total})
         {failures.failed > 0 && (
@@ -254,11 +253,11 @@ export function BenchmarkAnalysisPanel({
       {/* Case-level review (doc §4.6) */}
       <div>
         <div className="mb-1 flex items-center gap-2">
-          <span className="text-slate-500 dark:text-slate-400">Case-level review, sort by</span>
+          <span className="text-muted">Case-level review, sort by</span>
           <select
             value={sortKey}
             onChange={(e) => setSortKey(e.target.value as SortKey)}
-            className="h-6 rounded border border-slate-300 bg-white px-1 text-[11px] dark:border-slate-600 dark:bg-slate-800"
+            className="h-6 rounded border border-line bg-raised px-1 text-caption"
           >
             {(['dice', 'iou', 'hd95Mm', 'auroc', 'inferMs', 'caseId'] as SortKey[]).map((k) => (
               <option key={k} value={k}>{k}</option>
@@ -266,9 +265,9 @@ export function BenchmarkAnalysisPanel({
           </select>
         </div>
         <div className="max-h-40 overflow-auto">
-          <table className="w-full border-collapse text-left text-[11px]">
+          <table className="w-full border-collapse text-left text-caption">
             <thead>
-              <tr className="text-slate-500 dark:text-slate-400">
+              <tr className="text-muted">
                 <th className="py-0.5 pr-2">case</th>
                 <th className="py-0.5 pr-2">model</th>
                 <th className="py-0.5 pr-2">Dice</th>
@@ -279,7 +278,7 @@ export function BenchmarkAnalysisPanel({
             </thead>
             <tbody>
               {reviewRows.slice(0, 100).map((r) => (
-                <tr key={r.recordId} className="border-t border-slate-100 dark:border-slate-800">
+                <tr key={r.recordId} className="border-t border-line">
                   <td className="py-0.5 pr-2 max-w-[7rem] truncate">{r.caseId}</td>
                   <td className="py-0.5 pr-2 max-w-[7rem] truncate">{r.model}</td>
                   <td className="py-0.5 pr-2">{r.dice === undefined ? '—' : fmt(r.dice)}</td>
@@ -307,7 +306,7 @@ export function BenchmarkAnalysisPanel({
                 { y: ba.loaHigh, color: '#94a3b8', dash: true },
               ]}
             />
-            <figcaption className="text-[10px] text-slate-500">
+            <figcaption className="text-caption text-muted">
               Bland-Altman · bias {fmt(ba.bias, 0)} · r {fmt(corr, 2)}
             </figcaption>
           </figure>
@@ -315,24 +314,24 @@ export function BenchmarkAnalysisPanel({
         {runtimeBins.length > 0 && (
           <figure className="text-center">
             <BarChart bars={runtimeBins.map((b) => ({ label: `${Math.round(b.x0)}ms`, value: b.count }))} />
-            <figcaption className="text-[10px] text-slate-500">Inference-time distribution</figcaption>
+            <figcaption className="text-caption text-muted">Inference-time distribution</figcaption>
           </figure>
         )}
         {forestRows.length > 0 && (
           <figure className="text-center">
             <ForestPlot rows={forestRows} />
-            <figcaption className="text-[10px] text-slate-500">Dice by {subKey} (95% CI)</figcaption>
+            <figcaption className="text-caption text-muted">Dice by {subKey} (95% CI)</figcaption>
           </figure>
         )}
       </div>
 
       {/* Privacy / no-upload confirmation + real network audit (doc §4.10) */}
-      <div className="text-[11px] text-emerald-600 dark:text-emerald-400">
-        🔒 {privacy.summary}
-        <div className="text-slate-500 dark:text-slate-400">
-          Network audit: {netAudit.total} request(s), {netAudit.external.length} external
-          {netAudit.uploadedExternally ? ' · ⚠️ external upload detected' : ' · no external uploads'}
-          {netAudit.externalHosts.length > 0 ? ` (${netAudit.externalHosts.slice(0, 5).join(', ')})` : ''}
+      <div className="space-y-0.5 text-caption">
+        <div className="text-fg">{privacy.summary}</div>
+        <div className={netAudit.uploadedExternally ? 'text-danger' : 'text-muted'}>
+          Network audit: {netAudit.total} requests, {netAudit.external.length} external.{' '}
+          {netAudit.uploadedExternally ? 'An external upload was detected.' : 'No external uploads.'}
+          {netAudit.externalHosts.length > 0 ? ` Hosts: ${netAudit.externalHosts.slice(0, 5).join(', ')}` : ''}
         </div>
       </div>
     </section>

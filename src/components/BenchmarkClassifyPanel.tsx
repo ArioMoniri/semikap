@@ -122,23 +122,22 @@ export function BenchmarkClassifyPanel() {
       : null;
 
   return (
-    <section className="space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-      <div className="font-semibold text-tamias-ink dark:text-slate-100">Classification (CXR-style)</div>
-      <div className="text-slate-500 dark:text-slate-400">
+    <section className="space-y-2">
+      <div className="text-muted">
         Import a CSV/JSON of <code>caseId,label,score</code> to score a classifier locally.
       </div>
-      <input ref={fileRef} type="file" accept=".csv,.json,text/csv,application/json" className="block w-full text-xs" />
+      <input ref={fileRef} type="file" accept=".csv,.json,text/csv,application/json" className="block w-full text-body-sm" />
       <Button size="sm" onClick={() => void onImport()}>
         <Upload className="h-3 w-3" /> Import labels
       </Button>
 
       {rows.length > 0 && (
         <>
-          <div className="text-slate-500 dark:text-slate-400">
+          <div className="text-muted">
             {sourceName}: {rows.length} cases · {rows.filter((r) => r.label === 1).length} positive
           </div>
           <label className="flex items-center gap-2">
-            <Play className="h-3 w-3 text-slate-400" />
+            <Play className="h-3 w-3 text-subtle" />
             Threshold {threshold.toFixed(2)}
             <input
               type="range"
@@ -152,14 +151,14 @@ export function BenchmarkClassifyPanel() {
           </label>
           {profileId && (
             <div className="flex flex-wrap items-end gap-2">
-              <label className="text-slate-500 dark:text-slate-400">
+              <label className="text-muted">
                 Model name
                 <input
                   type="text"
                   value={runName}
                   onChange={(e) => setRunName(e.target.value)}
                   aria-label="Model name for saved run"
-                  className="mt-0.5 block w-32 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800"
+                  className="mt-0.5 block w-32 rounded border border-line px-1"
                 />
               </label>
               <Button size="sm" variant="ghost" onClick={() => void onSave()}>
@@ -167,13 +166,13 @@ export function BenchmarkClassifyPanel() {
               </Button>
             </div>
           )}
-          {saved && <div className="text-emerald-700 dark:text-emerald-400">{saved}</div>}
+          {saved && <div className="text-success">{saved}</div>}
         </>
       )}
 
       {metrics && derived && (
         <>
-          <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
+          <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-caption">
             <span>AUROC: <b>{fmt(metrics.auroc)}</b></span>
             <span>AUPRC: <b>{fmt(metrics.auprc)}</b></span>
             <span>Sens: {fmt(metrics.sensitivity)}</span>
@@ -193,7 +192,7 @@ export function BenchmarkClassifyPanel() {
                 yLabel="TPR"
                 diagonal
               />
-              <figcaption className="text-[10px] text-slate-500">ROC (AUC {fmt(derived.roc.auc, 2)})</figcaption>
+              <figcaption className="text-caption text-muted">ROC (AUC {fmt(derived.roc.auc, 2)})</figcaption>
             </figure>
             <figure className="text-center">
               <LineChart
@@ -201,7 +200,7 @@ export function BenchmarkClassifyPanel() {
                 xLabel="Recall"
                 yLabel="Precision"
               />
-              <figcaption className="text-[10px] text-slate-500">PR (AP {fmt(derived.pr.ap, 2)})</figcaption>
+              <figcaption className="text-caption text-muted">PR (AP {fmt(derived.pr.ap, 2)})</figcaption>
             </figure>
             <figure className="text-center">
               <LineChart
@@ -213,17 +212,17 @@ export function BenchmarkClassifyPanel() {
                 yLabel="Observed"
                 diagonal
               />
-              <figcaption className="text-[10px] text-slate-500">Calibration</figcaption>
+              <figcaption className="text-caption text-muted">Calibration</figcaption>
             </figure>
             <figure className="text-center">
               <ConfusionMatrix tp={derived.cm.tp} fp={derived.cm.fp} fn={derived.cm.fn} tn={derived.cm.tn} />
-              <figcaption className="text-[10px] text-slate-500">Confusion @ {threshold.toFixed(2)}</figcaption>
+              <figcaption className="text-caption text-muted">Confusion @ {threshold.toFixed(2)}</figcaption>
             </figure>
           </div>
         </>
       )}
 
-      {error && <div className="text-red-500">{error}</div>}
+      {error && <div className="text-danger">{error}</div>}
     </section>
   );
 }

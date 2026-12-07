@@ -69,35 +69,34 @@ export function BenchmarkRocComparePanel() {
   }
 
   return (
-    <section className="space-y-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
-      <div className="font-semibold text-tamias-ink dark:text-slate-100">AUROC comparison (DeLong + McNemar)</div>
-      <div className="text-slate-500 dark:text-slate-400">
+    <section className="space-y-2 text-body-sm">
+      <div className="text-muted">
         Import <code>caseId,label,score</code> for two classifiers to compare their ROC AUCs (DeLong) and paired accuracy (McNemar).
       </div>
-      <label className="block text-slate-500 dark:text-slate-400">Model A scores
-        <input ref={aRef} type="file" accept=".csv,.json" className="mt-0.5 block w-full text-xs" />
+      <label className="block text-muted">Model A scores
+        <input ref={aRef} type="file" accept=".csv,.json" className="mt-0.5 block w-full text-body-sm" />
       </label>
-      <label className="block text-slate-500 dark:text-slate-400">Model B scores
-        <input ref={bRef} type="file" accept=".csv,.json" className="mt-0.5 block w-full text-xs" />
+      <label className="block text-muted">Model B scores
+        <input ref={bRef} type="file" accept=".csv,.json" className="mt-0.5 block w-full text-body-sm" />
       </label>
       <div className="flex items-end gap-2">
-        <label className="text-slate-500 dark:text-slate-400">McNemar threshold
-          <input type="number" step={0.05} min={0} max={1} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} className="mt-0.5 block w-16 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800" />
+        <label className="text-muted">McNemar threshold
+          <input type="number" step={0.05} min={0} max={1} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} className="mt-0.5 block w-16 rounded border border-line px-1" />
         </label>
         <Button size="sm" onClick={() => void run()}><GitCompare className="h-3 w-3" /> Compare</Button>
       </div>
 
       {delong && (
-        <div className={`rounded border px-2 py-1 ${delong.significant ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}`}>
+        <div className={`rounded border px-2 py-1 ${delong.significant ? 'border-line  text-success' : 'border-line bg-raised text-fg'}`}>
           <div>{nPaired} paired case(s) · {delong.nPos} pos / {delong.nNeg} neg</div>
           <div>DeLong: AUC_A {fmt(delong.auc1)} · AUC_B {fmt(delong.auc2)} · z {fmt(delong.z, 3)} · p {fmt(delong.pValue)}</div>
           {mcnemar && (
             <div>McNemar: b {mcnemar.b} / c {mcnemar.c} · p {fmt(mcnemar.pValue)}</div>
           )}
-          <div className="font-semibold">{delong.significant ? '✓ AUROC difference significant (α=0.05)' : '✗ AUROC difference not significant'}</div>
+          <div className="font-semibold">{delong.significant ? 'AUROC difference significant at α = 0.05' : 'AUROC difference not significant at α = 0.05'}</div>
         </div>
       )}
-      {error && <div className="text-red-500">{error}</div>}
+      {error && <div className="text-danger">{error}</div>}
     </section>
   );
 }

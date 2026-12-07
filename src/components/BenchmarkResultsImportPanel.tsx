@@ -78,21 +78,18 @@ export function BenchmarkResultsImportPanel() {
   }
 
   return (
-    <section className="space-y-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
-      <div className="font-semibold text-tamias-ink dark:text-slate-100">
-        Import results (Excel / CSV)
-      </div>
-      <div className="text-slate-500 dark:text-slate-400">
+    <section className="space-y-2 text-body-sm">
+      <div className="text-muted">
         One row per <em>case, model</em> with a <code>dice</code> column (optionally{' '}
         <code>iou</code>, <code>hd95</code>, <code>assd</code>). Comma or TAB. No inference, no upload.
       </div>
-      <label className="block text-slate-500 dark:text-slate-400">
+      <label className="block text-muted">
         Results file (.csv / .tsv)
         <input
           ref={inputRef}
           type="file"
           accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values"
-          className="mt-0.5 block w-full text-xs"
+          className="mt-0.5 block w-full text-body-sm"
           onChange={(e) => void onFile(e.target.files?.[0])}
         />
       </label>
@@ -110,8 +107,8 @@ export function BenchmarkResultsImportPanel() {
           </Button>
         )}
       </div>
-      {notice && <div className="text-emerald-600 dark:text-emerald-400">{notice}</div>}
-      {error && <div className="text-red-500">{error}</div>}
+      {notice && <div className="text-success">{notice}</div>}
+      {error && <div className="text-danger">{error}</div>}
     </section>
   );
 }

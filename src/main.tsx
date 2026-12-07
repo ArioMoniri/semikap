@@ -4,6 +4,7 @@ import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { UpdatePrompt } from './components/UpdatePrompt';
 import { initTheme } from './lib/ui/theme';
+import '@fontsource-variable/inter/wght.css';
 import './index.css';
 
 initTheme();

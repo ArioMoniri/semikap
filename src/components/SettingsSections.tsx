@@ -1,0 +1,440 @@
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { FileDown, Trash2, FolderOpen } from 'lucide-react';
+import { clearAuditLog, exportAuditLog, readAuditLog, type AuditEntry } from '../lib/fs/audit';
+import { saveBytes, pickDirectory } from '../lib/fs/filesystem';
+import { describeWritePath, listSamBlobs, deleteSamBlob } from '../lib/sam/cache';
+import { revealPath } from '../lib/fs/reveal';
+import { useAppStore } from '../lib/state/store';
+import { Button } from './ui/Button';
+import { Input } from './ui/Input';
+import { InlineMessage } from './ui/Panel';
+import { StatusDot } from './ui/Tag';
+
+/**
+ * The controls inside Settings rows. Each row in SettingsPage already names
+ * the setting, so these render only the control, its state and one line of
+ * help.
+ */
+
+const PREVIEW_LIMIT = 8;
+
+function formatMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** Local audit log: recent entries, export and clear. */
+export function AuditLogSection() {
+  const [entries, setEntries] = useState<AuditEntry[]>([]);
+
+  const refresh = useCallback(async () => {
+    setEntries(await readAuditLog());
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const handleExport = useCallback(async () => {
+    const bytes = await exportAuditLog();
+    if (bytes.byteLength === 0) return;
+    const ts = new Date().toISOString().replace(/[:.]/g, '-');
+    await saveBytes(bytes, `tamias-audit-${ts}.log`, 'TAMIAS audit log (NDJSON)', '.log');
+  }, []);
+
+  const handleClear = useCallback(async () => {
+    await clearAuditLog();
+    await refresh();
+  }, [refresh]);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => void handleExport()}>
+          <FileDown /> Export audit log
+        </Button>
+        <Button variant="danger" onClick={() => void handleClear()}>
+          <Trash2 /> Clear audit log
+        </Button>
+      </div>
+      {entries.length === 0 ? (
+        <p className="text-body-sm text-muted">No entries yet. Model runs, exports and errors are recorded here.</p>
+      ) : (
+        <>
+          <ul className="divide-y divide-line rounded-sm border border-line">
+            {entries
+              .slice(-PREVIEW_LIMIT)
+              .reverse()
+              .map((e, i) => (
+                <li key={i} className="grid grid-cols-[auto_auto_1fr] items-baseline gap-2 px-2 py-1 text-body-sm">
+                  <span className="font-mono text-caption text-subtle tabular-nums">
+                    {new Date(e.ts).toLocaleTimeString()}
+                  </span>
+                  <span className="font-mono text-caption text-muted">{e.kind}</span>
+                  <span className="min-w-0 break-words text-fg">{e.message}</span>
+                </li>
+              ))}
+          </ul>
+          <p className="text-caption text-subtle">The most recent {PREVIEW_LIMIT} entries. Export for the full log.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Model download folder. With no folder picked, downloads go to browser
+ * private storage (OPFS). A picked folder's handle is kept in IndexedDB;
+ * `describeWritePath()` says where the next download lands even when the
+ * handle has lost its permission after a reload.
+ */
+export function ModelDownloadFolderSection({
+  handle,
+  name,
+  onPick,
+  onForget,
+}: {
+  handle: FileSystemDirectoryHandle | null;
+  name: string | null;
+  onPick: (handle: FileSystemDirectoryHandle) => void;
+  onForget: () => void;
+}) {
+  const writeTarget = describeWritePath(handle);
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-2">
+        <Button
+          onClick={async () => {
+            const picked = await pickDirectory();
+            if (picked) onPick(picked);
+          }}
+        >
+          <FolderOpen /> Choose folder
+        </Button>
+        {handle && (
+          <Button variant="ghost" onClick={onForget}>
+            Use browser storage
+          </Button>
+        )}
+      </div>
+      <p className="text-body-sm text-muted">
+        Next download goes to <span className="break-words text-fg">{writeTarget}</span>
+      </p>
+      {!handle && name && (
+        <p className="text-body-sm text-muted">
+          Last used <span className="font-mono">{name}</span>. Choose it again to allow access in this session.
+        </p>
+      )}
+      <p className="text-caption text-subtle">
+        Browser storage needs no setup but is hidden from your file manager. A folder lets you copy or delete
+        weights yourself.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Hugging Face token. "Test" calls huggingface.co/api/whoami-v2 with the
+ * token and shows the account name or the error; the token is never logged
+ * and is only sent to huggingface.co.
+ */
+export function HuggingFaceTokenSection({
+  token,
+  onChange,
+}: {
+  token: string;
+  onChange: (next: string) => void;
+}) {
+  const [draft, setDraft] = useState(token);
+  const [testState, setTestState] = useState<
+    { kind: 'idle' } | { kind: 'testing' } | { kind: 'ok'; user: string } | { kind: 'err'; message: string }
+  >({ kind: 'idle' });
+
+  // Follow changes made elsewhere (another tab clearing the token).
+  useEffect(() => {
+    setDraft(token);
+  }, [token]);
+
+  const test = useCallback(async () => {
+    if (!draft.trim()) {
+      setTestState({ kind: 'err', message: 'Enter a token first.' });
+      return;
+    }
+    setTestState({ kind: 'testing' });
+    try {
+      const res = await fetch('https://huggingface.co/api/whoami-v2', {
+        headers: { Authorization: `Bearer ${draft.trim()}` },
+      });
+      if (!res.ok) {
+        setTestState({ kind: 'err', message: `Hugging Face rejected the token (HTTP ${res.status}).` });
+        return;
+      }
+      const json = (await res.json()) as { name?: string; fullname?: string };
+      setTestState({ kind: 'ok', user: json.name ?? json.fullname ?? 'authenticated' });
+    } catch (e) {
+      setTestState({ kind: 'err', message: (e as Error).message });
+    }
+  }, [draft]);
+
+  const dirty = draft.trim() !== token.trim();
+
+  return (
+    <div className="space-y-2">
+      <Input
+        type="password"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        placeholder="hf_"
+        spellCheck={false}
+        autoComplete="off"
+        className="font-mono"
+        aria-label="Hugging Face access token"
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="primary" onClick={() => onChange(draft.trim())} disabled={!dirty}>
+          Save
+        </Button>
+        <Button onClick={() => void test()} disabled={!draft.trim() || testState.kind === 'testing'}>
+          {testState.kind === 'testing' ? 'Testing' : 'Test'}
+        </Button>
+        {token.trim() && (
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setDraft('');
+              onChange('');
+              setTestState({ kind: 'idle' });
+            }}
+          >
+            Remove
+          </Button>
+        )}
+      </div>
+      {testState.kind === 'ok' && (
+        <InlineMessage tone="success" role="status">
+          Signed in as {testState.user}
+        </InlineMessage>
+      )}
+      {testState.kind === 'err' && <InlineMessage tone="danger">{testState.message}</InlineMessage>}
+      <p className="text-caption text-subtle">
+        Create a read token at{' '}
+        <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">
+          huggingface.co/settings/tokens
+        </a>
+        . Stored in this browser and sent only to huggingface.co.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Multi-threaded WASM needs `crossOriginIsolated` (SharedArrayBuffer). The
+ * macOS desktop app (WKWebView) does not honour COEP: credentialless yet,
+ * so it runs single-threaded; Chrome, Edge and Firefox get threads.
+ */
+export function WasmIsolationStatus() {
+  const isolated =
+    typeof window !== 'undefined' && (window as Window & { crossOriginIsolated?: boolean }).crossOriginIsolated === true;
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center gap-2 text-body text-fg">
+        <StatusDot status={isolated ? 'success' : 'warning'} />
+        {isolated ? 'Multi-threaded' : 'Single-threaded'}
+      </div>
+      {!isolated && (
+        <p className="text-body-sm text-muted">
+          This page is not cross-origin isolated, so WASM runs on one thread. The macOS desktop app cannot isolate
+          yet (WebKit bug 230550). Open TAMIAS in Chrome, Edge or Firefox for 4 to 8 times faster SAM encoding.
+        </p>
+      )}
+    </div>
+  );
+}
+
+type RevealNote = 'copied' | 'failed' | null;
+
+function RevealNoteText({ note }: { note: RevealNote }) {
+  if (note === 'copied') return <span className="text-caption text-muted">Path copied</span>;
+  if (note === 'failed') return <span className="text-caption text-danger">Could not show or copy the path</span>;
+  return null;
+}
+
+/** One file: kind, path, size, and Show (reveal, or copy the path in a browser). */
+function FileRow({
+  kind,
+  path,
+  bytes,
+  canReveal = true,
+  onReveal,
+  note,
+  onDelete,
+}: {
+  kind: ReactNode;
+  path: string;
+  bytes: number;
+  canReveal?: boolean;
+  onReveal(): void;
+  note: RevealNote;
+  onDelete?(): void;
+}) {
+  return (
+    <li className="flex items-center gap-2 px-2 py-1.5 text-body-sm">
+      <span className="w-24 shrink-0 text-caption text-muted">{kind}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-mono text-caption text-fg" title={path}>
+          {path}
+        </span>
+        <RevealNoteText note={note} />
+      </span>
+      <span className="shrink-0 text-caption text-muted tabular-nums">{formatMb(bytes)}</span>
+      <Button size="xs" variant="ghost" onClick={onReveal} disabled={!canReveal} title="Show in your file manager">
+        Show
+      </Button>
+      {onDelete && (
+        <Button size="icon-sm" variant="ghost" aria-label={`Delete ${path}`} onClick={onDelete}>
+          <Trash2 />
+        </Button>
+      )}
+    </li>
+  );
+}
+
+function FileGroup({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="space-y-1">
+      <div className="flex min-h-6 items-center justify-between">
+        <span className="text-caption font-medium text-muted">{title}</span>
+        {action}
+      </div>
+      <ul className="divide-y divide-line rounded-sm border border-line">{children}</ul>
+    </div>
+  );
+}
+
+/**
+ * Files: what is open now, cached SAM weights (picked folder or OPFS) and
+ * recently imported files. In the desktop app Show opens the folder; in a
+ * browser, where absolute paths are not exposed, it copies the path. OPFS
+ * files cannot be shown in a file manager.
+ */
+export function FilesBrowserSection() {
+  const userDir = useAppStore((s) => s.prefs.modelDownloadDirHandle);
+  const recentFiles = useAppStore((s) => s.recentFiles);
+  const clearRecentFiles = useAppStore((s) => s.clearRecentFiles);
+  const activeVolume = useAppStore((s) => s.volume);
+  const activeModel = useAppStore((s) => s.model);
+  const [files, setFiles] = useState<{ sha256: string; bytes: number; backend: 'user-folder' | 'opfs' }[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [notes, setNotes] = useState<Record<string, RevealNote>>({});
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      setFiles(await listSamBlobs(userDir));
+    } finally {
+      setLoading(false);
+    }
+  }, [userDir]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const reveal = useCallback(async (key: string, path: string) => {
+    const result = await revealPath(path);
+    setNotes((prev) => ({ ...prev, [key]: result === 'revealed' ? null : result }));
+  }, []);
+
+  const onDelete = useCallback(
+    async (sha: string) => {
+      await deleteSamBlob(sha, userDir);
+      await refresh();
+    },
+    [userDir, refresh]
+  );
+
+  const volumePath = activeVolume?.source ? (activeVolume.source.hint ?? activeVolume.source.name) : null;
+  const modelPath = activeModel?.source ? (activeModel.source.hint ?? activeModel.source.name) : null;
+
+  return (
+    <div className="space-y-3">
+      {(volumePath || modelPath) && (
+        <FileGroup title="Open now">
+          {volumePath && (
+            <FileRow
+              kind="Image"
+              path={volumePath}
+              bytes={activeVolume?.source?.bytes?.byteLength ?? 0}
+              onReveal={() => void reveal('active-image', volumePath)}
+              note={notes['active-image'] ?? null}
+            />
+          )}
+          {modelPath && (
+            <FileRow
+              kind="Model"
+              path={modelPath}
+              bytes={activeModel?.bytes?.byteLength ?? 0}
+              onReveal={() => void reveal('active-model', modelPath)}
+              note={notes['active-model'] ?? null}
+            />
+          )}
+        </FileGroup>
+      )}
+
+      {loading ? (
+        <p className="text-body-sm text-muted">Loading cached weights</p>
+      ) : files.length === 0 ? (
+        <p className="text-body-sm text-muted">No cached weights. SAM weights you download in Segment are listed here.</p>
+      ) : (
+        <FileGroup
+          title="Cached weights"
+          action={
+            <Button size="xs" variant="ghost" onClick={() => void refresh()}>
+              Refresh
+            </Button>
+          }
+        >
+          {files.map((f) => {
+            const path =
+              f.backend === 'user-folder'
+                ? `${userDir?.name ?? 'folder'}/sam-cache/${f.sha256}.bin`
+                : `OPFS:/sam/${f.sha256}.bin`;
+            return (
+              <FileRow
+                key={`${f.backend}-${f.sha256}`}
+                kind={f.backend === 'user-folder' ? 'Your folder' : 'Browser storage'}
+                path={path}
+                bytes={f.bytes}
+                canReveal={f.backend === 'user-folder'}
+                onReveal={() => void reveal(f.sha256, path)}
+                note={notes[f.sha256] ?? null}
+                onDelete={() => void onDelete(f.sha256)}
+              />
+            );
+          })}
+        </FileGroup>
+      )}
+
+      {recentFiles.length > 0 && (
+        <FileGroup
+          title={recentFiles.length > 20 ? `Recent files (20 of ${recentFiles.length})` : 'Recent files'}
+          action={
+            <Button size="xs" variant="ghost" onClick={() => clearRecentFiles()}>
+              Clear
+            </Button>
+          }
+        >
+          {recentFiles.slice(0, 20).map((f) => (
+            <FileRow
+              key={f.id}
+              kind={f.kind.charAt(0).toUpperCase() + f.kind.slice(1)}
+              path={f.path || f.name}
+              bytes={f.bytes}
+              onReveal={() => void reveal(`recent-${f.id}`, f.path || f.name)}
+              note={notes[`recent-${f.id}`] ?? null}
+            />
+          ))}
+        </FileGroup>
+      )}
+    </div>
+  );
+}

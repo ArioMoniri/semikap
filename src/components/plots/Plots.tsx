@@ -123,8 +123,8 @@ export function ConfusionMatrix({ tp, fp, fn, tn }: { tp: number; fp: number; fn
       {cells.map((c) => (
         <div
           key={c.label}
-          className={`rounded px-2 py-1 text-center text-[11px] ${
-            c.good ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300' : 'bg-red-100 text-red-800 dark:bg-red-950/50 dark:text-red-300'
+          className={`rounded px-2 py-1 text-center text-caption ${
+            c.good ? ' text-success' : ' text-danger'
           }`}
         >
           <div className="font-semibold">{c.v}</div>
@@ -191,12 +191,12 @@ export function BarChart({ bars, size = 180 }: { bars: { label: string; value: n
   return (
     <div className="space-y-0.5" style={{ maxWidth: size * 1.6 }}>
       {bars.map((b) => (
-        <div key={b.label} className="flex items-center gap-1 text-[10px]">
-          <span className="w-20 shrink-0 truncate text-slate-500 dark:text-slate-400">{b.label}</span>
-          <div className="h-2.5 flex-1 rounded bg-slate-100 dark:bg-slate-800">
-            <div className="h-2.5 rounded bg-tamias-accent" style={{ width: `${(b.value / max) * 100}%` }} />
+        <div key={b.label} className="flex items-center gap-1 text-caption">
+          <span className="w-20 shrink-0 truncate text-muted">{b.label}</span>
+          <div className="h-2.5 flex-1 rounded bg-raised">
+            <div className="h-2.5 rounded bg-accent-fill" style={{ width: `${(b.value / max) * 100}%` }} />
           </div>
-          <span className="w-6 text-right tabular-nums text-slate-500">{b.value}</span>
+          <span className="w-6 text-right tabular-nums text-muted">{b.value}</span>
         </div>
       ))}
     </div>
@@ -218,8 +218,8 @@ export function ForestPlot({
   return (
     <div className="space-y-1">
       {rows.map((r) => (
-        <div key={r.label} className="flex items-center gap-2 text-[10px]">
-          <span className="w-24 shrink-0 truncate text-slate-500 dark:text-slate-400">
+        <div key={r.label} className="flex items-center gap-2 text-caption">
+          <span className="w-24 shrink-0 truncate text-muted">
             {r.label} <span className="opacity-60">(n={r.n})</span>
           </span>
           <svg viewBox={`0 0 ${size} 12`} width={size} height={12} className="shrink-0">
@@ -228,7 +228,7 @@ export function ForestPlot({
             )}
             {Number.isFinite(r.value) && <circle cx={sx(r.value)} cy={6} r={3} fill="#2563eb" />}
           </svg>
-          <span className="tabular-nums text-slate-500">{Number.isFinite(r.value) ? r.value.toFixed(3) : '—'}</span>
+          <span className="tabular-nums text-muted">{Number.isFinite(r.value) ? r.value.toFixed(3) : '—'}</span>
         </div>
       ))}
     </div>

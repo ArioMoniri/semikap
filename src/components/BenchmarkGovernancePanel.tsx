@@ -98,8 +98,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
   }
 
   return (
-    <section className="space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-      <div className="font-semibold text-tamias-ink dark:text-slate-100">Governance</div>
+    <section className="space-y-2">
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" onClick={onModelCard} disabled={!loadedModel}>
           <FileText className="h-3 w-3" /> Model card
@@ -111,7 +110,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
           <Fingerprint className="h-3 w-3" /> Lock reference set
         </Button>
       </div>
-      {notice && <div className="text-emerald-600 dark:text-emerald-400">{notice}</div>}
+      {notice && <div className="text-success">{notice}</div>}
     </section>
   );
 }

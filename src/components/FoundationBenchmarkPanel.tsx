@@ -113,7 +113,7 @@ function DiffCell({ c }: { c: PairedRunComparison }) {
   return (
     <span title={`${c.test}; 95% CI ${fmt(c.ciLow)} to ${fmt(c.ciHigh)}; n = ${c.n}`}>
       {c.diff >= 0 ? '+' : ''}
-      {fmt(c.diff)} <span className="text-slate-500">[{fmt(c.ciLow)}, {fmt(c.ciHigh)}]</span> p {pfmt(c.pValue)}
+      {fmt(c.diff)} <span className="text-muted">[{fmt(c.ciLow)}, {fmt(c.ciHigh)}]</span> p {pfmt(c.pValue)}
     </span>
   );
 }
@@ -356,8 +356,8 @@ export function FoundationBenchmarkPanel() {
   const canRun = !busy && chosen.length >= 1 && images.length > 0 && (!needsCsv || csv !== null);
 
   return (
-    <div className="space-y-3 text-sm" data-testid="foundation-benchmark-panel">
-      <div className="text-xs text-slate-500 dark:text-slate-400">
+    <div className="space-y-3 text-body" data-testid="foundation-benchmark-panel">
+      <div className="text-body-sm text-muted">
         Compare loaded foundation models, or quantisations of one model, on the same images. Results stay on this device.
       </div>
 
@@ -376,10 +376,10 @@ export function FoundationBenchmarkPanel() {
       </div>
 
       <div className="space-y-1">
-        <div className="text-xs font-medium">Models (pick two or more to compare)</div>
-        {eligible.length === 0 && <div className="text-xs text-slate-500">Load a {task} model in the Foundation models panel first.</div>}
+        <div className="text-body-sm font-medium">Models (pick two or more to compare)</div>
+        {eligible.length === 0 && <div className="text-body-sm text-muted">No {task === 'vlm' ? 'vision-language' : task === 'embedding' ? 'embedding' : 'world'} model loaded. Load one under Models and runs.</div>}
         {eligible.map((m) => (
-          <label key={m.id} className="flex items-center gap-2 text-xs">
+          <label key={m.id} className="flex items-center gap-2 text-body-sm">
             <input
               type="checkbox"
               checked={selected.includes(m.id)}
@@ -387,33 +387,33 @@ export function FoundationBenchmarkPanel() {
               data-testid={`foundation-bench-model-${m.id}`}
             />
             {m.label}
-            <span className="text-slate-500">{m.info.provider}</span>
+            <span className="text-muted">{m.info.provider}</span>
           </label>
         ))}
       </div>
 
-      <label className="block text-xs text-slate-600 dark:text-slate-300">
+      <label className="block text-body-sm text-muted">
         <FolderOpen className="mr-1 inline h-3 w-3" />
         {mode === 'world-model' ? 'Frames of one clip (read in path order)' : 'Image folder'}
         <input
           ref={folderRef}
           type="file"
           multiple
-          className="mt-1 block w-full text-xs"
+          className="mt-1 block w-full text-body-sm"
           data-testid="foundation-bench-images"
           onChange={(e) => setImages(imageFiles(e.target.files))}
         />
       </label>
-      {images.length > 0 && <div className="text-[11px] text-slate-500">{images.length} images.</div>}
+      {images.length > 0 && <div className="text-caption text-muted">{images.length} images.</div>}
 
       {needsCsv && (
-        <label className="block text-xs text-slate-600 dark:text-slate-300">
+        <label className="block text-body-sm text-muted">
           <FileSpreadsheet className="mr-1 inline h-3 w-3" />
           {mode === 'encoder' ? 'Labels CSV (file,label)' : 'Questions CSV (image,question,answer,options)'}
           <input
             type="file"
             accept=".csv,text/csv"
-            className="mt-1 block w-full text-xs"
+            className="mt-1 block w-full text-body-sm"
             data-testid="foundation-bench-csv"
             onChange={(e) => setCsv(e.target.files?.[0] ?? null)}
           />
@@ -421,13 +421,13 @@ export function FoundationBenchmarkPanel() {
       )}
 
       {mode === 'encoder' && (
-        <div className="flex flex-wrap gap-3 text-xs">
+        <div className="flex flex-wrap gap-3 text-body-sm">
           <label className="flex items-center gap-1">
             k (kNN)
             <input
               type="number"
               min={1}
-              className="w-14 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800"
+              className="w-14 rounded border border-line px-1"
               value={k}
               onChange={(e) => setK(Math.max(1, Number(e.target.value)))}
             />
@@ -437,7 +437,7 @@ export function FoundationBenchmarkPanel() {
             <input
               type="number"
               min={2}
-              className="w-14 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800"
+              className="w-14 rounded border border-line px-1"
               value={folds}
               onChange={(e) => setFolds(Math.max(2, Number(e.target.value)))}
             />
@@ -463,22 +463,22 @@ export function FoundationBenchmarkPanel() {
 
       {progress && (
         <div className="space-y-1">
-          <div className="text-[11px] text-slate-500">{progress.text}</div>
+          <div className="text-caption text-muted">{progress.text}</div>
           <Progress value={Math.round(progress.fraction * 100)} />
         </div>
       )}
-      {error && <div className="text-xs text-red-600" role="alert">{error}</div>}
-      {notice && <div className="text-xs text-slate-600 dark:text-slate-300">{notice}</div>}
+      {error && <div className="text-body-sm text-danger" role="alert">{error}</div>}
+      {notice && <div className="text-body-sm text-muted">{notice}</div>}
 
       {mode === 'encoder' && enc && (
         <div className="space-y-2" data-testid="foundation-bench-encoder-results">
-          <div className="text-xs text-slate-600 dark:text-slate-300">
+          <div className="text-body-sm text-muted">
             <BarChart3 className="mr-1 inline h-3 w-3" />
             {datasetName}: {enc.results[0]?.metrics.n ?? 0} images, {enc.classes.length} classes ({enc.classes.join(', ')})
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-[11px]">
-              <thead className="text-left text-slate-500">
+            <table className="w-full text-caption">
+              <thead className="text-left text-muted">
                 <tr>
                   <th>Model</th>
                   <th>Dim</th>
@@ -494,7 +494,7 @@ export function FoundationBenchmarkPanel() {
               </thead>
               <tbody>
                 {enc.results.map((r) => (
-                  <tr key={r.model.id} className="border-t border-slate-100 dark:border-slate-800">
+                  <tr key={r.model.id} className="border-t border-line">
                     <td>{r.model.label}</td>
                     <td>{r.metrics.d}</td>
                     <td data-testid="foundation-bench-knn">{fmt(r.metrics.knn.accuracy)}</td>
@@ -512,8 +512,8 @@ export function FoundationBenchmarkPanel() {
           </div>
           {enc.pairs.length > 0 && (
             <div className="overflow-x-auto">
-              <table className="w-full text-[11px]" data-testid="foundation-bench-pairs">
-                <thead className="text-left text-slate-500">
+              <table className="w-full text-caption" data-testid="foundation-bench-pairs">
+                <thead className="text-left text-muted">
                   <tr>
                     <th>A vs B</th>
                     <th title="Linear centred kernel alignment">CKA</th>
@@ -526,7 +526,7 @@ export function FoundationBenchmarkPanel() {
                 </thead>
                 <tbody>
                   {enc.pairs.map((p) => (
-                    <tr key={`${p.a}|${p.b}`} className="border-t border-slate-100 dark:border-slate-800">
+                    <tr key={`${p.a}|${p.b}`} className="border-t border-line">
                       <td>
                         {p.a} vs {p.b}
                       </td>
@@ -546,7 +546,7 @@ export function FoundationBenchmarkPanel() {
                   ))}
                 </tbody>
               </table>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-caption text-muted">
                 Accuracy differences use McNemar&apos;s test on the per-image results; AP differences a paired bootstrap.
               </div>
             </div>
@@ -556,8 +556,8 @@ export function FoundationBenchmarkPanel() {
 
       {mode === 'vqa' && vqa && (
         <div className="space-y-2" data-testid="foundation-bench-vqa-results">
-          <table className="w-full text-[11px]">
-            <thead className="text-left text-slate-500">
+          <table className="w-full text-caption">
+            <thead className="text-left text-muted">
               <tr>
                 <th>Model</th>
                 <th>Accuracy</th>
@@ -573,7 +573,7 @@ export function FoundationBenchmarkPanel() {
             </thead>
             <tbody>
               {vqa.results.map((r) => (
-                <tr key={r.model.id} className="border-t border-slate-100 dark:border-slate-800">
+                <tr key={r.model.id} className="border-t border-line">
                   <td>{r.model.label}</td>
                   <td>{fmt(r.scores.accuracy)}</td>
                   <td>{fmt(r.scores.closedAccuracy)}</td>
@@ -589,7 +589,7 @@ export function FoundationBenchmarkPanel() {
             </tbody>
           </table>
           {vqa.pairs.map((p) => (
-            <div key={`${p.a}|${p.b}`} className="text-[11px]">
+            <div key={`${p.a}|${p.b}`} className="text-caption">
               {p.a} vs {p.b}: Δ accuracy <DiffCell c={p.c} />
             </div>
           ))}
@@ -610,8 +610,8 @@ export function FoundationBenchmarkPanel() {
       )}
 
       {mode === 'world-model' && world && (
-        <table className="w-full text-[11px]" data-testid="foundation-bench-world-results">
-          <thead className="text-left text-slate-500">
+        <table className="w-full text-caption" data-testid="foundation-bench-world-results">
+          <thead className="text-left text-muted">
             <tr>
               <th>Model</th>
               <th title="Target steps are token frames (one per tubelet)">Context frames / target steps</th>
@@ -624,7 +624,7 @@ export function FoundationBenchmarkPanel() {
           </thead>
           <tbody>
             {world.map((w) => (
-              <tr key={w.model.id} className="border-t border-slate-100 dark:border-slate-800">
+              <tr key={w.model.id} className="border-t border-line">
                 <td>{w.model.label}</td>
                 <td>
                   {w.report.causal?.contextFrames} / {w.report.causal?.perTargetFrameL1.length}

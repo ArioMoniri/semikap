@@ -1,0 +1,93 @@
+import type { ReactNode } from 'react';
+import { useAppStore } from '../../lib/state/store';
+import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
+import { CollapsibleSection } from '../ui/Collapsible';
+import { KeyValue, PanelHeader } from '../ui/Panel';
+
+/** Right-hand detail panel (spec 3.2), 320px. */
+export function InspectorFrame({ children, label = 'Inspector' }: { children: ReactNode; label?: string }) {
+  return (
+    <aside aria-label={label} className="flex w-80 min-h-0 shrink-0 flex-col border-l border-line bg-panel">
+      <PanelHeader title={label} />
+      <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+    </aside>
+  );
+}
+
+function mm(v: readonly number[], digits = 2) {
+  return `${v.map((x) => x.toFixed(digits)).join(' × ')} mm`;
+}
+
+/** Radiology inspector: the open series, the loaded model and its last run. */
+export function RadiologyInspector() {
+  const volume = useAppStore((s) => s.volume);
+  const model = useAppStore((s) => s.model);
+  const result = useAppStore((s) => s.result);
+  const runMeta = useAppStore((s) => s.runMeta);
+  const records = useBenchmarkStore((s) => s.records);
+
+  if (!volume && !model) {
+    return (
+      <InspectorFrame>
+        <p className="px-3 py-3 text-body text-muted">Open a series and run a model to see details here.</p>
+      </InspectorFrame>
+    );
+  }
+
+  const labels = model?.manifest.output.labels ?? {};
+  const scored = records
+    .filter((r) => r.case.caseId === volume?.name && r.model.sha256 === model?.hash)
+    .slice(-1)[0];
+
+  return (
+    <InspectorFrame>
+      {volume && (
+        <CollapsibleSection title="Series" defaultOpen>
+          <KeyValue
+            rows={[
+              ['Name', <span title={volume.name}>{volume.name}</span>],
+              ['Modality', volume.meta.modality ?? 'Unknown'],
+              ['Dimensions', volume.meta.dims.join(' × ')],
+              ['Voxel size', mm(volume.meta.spacing)],
+              ['Source', volume.origin === 'idc' ? 'IDC archive' : volume.sourceFormat.toUpperCase()],
+            ]}
+          />
+        </CollapsibleSection>
+      )}
+      {model && (
+        <CollapsibleSection title="Model" defaultOpen>
+          <KeyValue
+            rows={[
+              ['Name', model.manifest.name],
+              ['Version', model.manifest.version],
+              ['Modality', model.manifest.modality],
+              ['Input spacing', mm(model.manifest.spacing)],
+              ['Labels', Object.values(labels).join(', ') || 'None'],
+              ['SHA-256', <span className="font-mono" title={model.hash}>{model.hash.slice(0, 12)}</span>],
+            ]}
+          />
+        </CollapsibleSection>
+      )}
+      <CollapsibleSection title="Last run" defaultOpen>
+        {result ? (
+          <KeyValue
+            rows={[
+              ['Backend', runMeta?.provider?.toUpperCase() ?? 'Unknown'],
+              ['Time', `${(result.elapsedMs / 1000).toFixed(1)} s`],
+              ...Object.entries(result.labelCounts)
+                .filter(([k]) => k !== '0')
+                .map(([k, n]): [ReactNode, ReactNode] => [labels[Number(k)] ?? `Label ${k}`, `${n.toLocaleString()} voxels`]),
+              ...(scored?.segmentation
+                ? scored.segmentation
+                    .slice(0, 4)
+                    .map((m): [ReactNode, ReactNode] => [`Dice, label ${m.label}`, m.dice.toFixed(3)])
+                : []),
+            ]}
+          />
+        ) : (
+          <p className="text-body-sm text-muted">Run the model on this series to see results here.</p>
+        )}
+      </CollapsibleSection>
+    </InspectorFrame>
+  );
+}

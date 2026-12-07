@@ -1,101 +1,37 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ShieldCheck, X, ExternalLink as ExternalLinkIcon, Copy as CopyIcon, Check as CheckIcon } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import { useAppStore } from '../lib/state/store';
 import { detectBackend } from '../lib/diagnostics/gpu';
-import { LocalFilePicker } from './LocalFilePicker';
-import { ModelPicker } from './ModelPicker';
-import { OhifViewer } from './OhifViewer';
-import { InferencePanel } from './InferencePanel';
-import { SamPanel } from './SamPanel';
-import { IdcBrowser } from './IdcBrowser';
-import { ExportPanel } from './ExportPanel';
-import { GpuInfoPanel } from './GpuInfoPanel';
-import { SettingsPanel } from './SettingsPanel';
-import { AboutPanel } from './AboutPanel';
-import { ExamplesPanel } from './ExamplesPanel';
-import { BenchmarkPanel } from './BenchmarkPanel';
-import { WorkspacePicker } from './WorkspacePicker';
-import { Logo } from './Logo';
-import { ThemeToggle } from './ThemeToggle';
-import { Microscope, ScanLine } from 'lucide-react';
-import { PathologyShell } from './pathology/PathologyShell';
-import { ExternalLink } from './ExternalLink';
-import { Badge } from './ui/Badge';
-import { Button } from './ui/Button';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/Card';
-import { Separator } from './ui/Separator';
-import { CollapsibleSection } from './ui/Collapsible';
 import { appendAudit } from '../lib/fs/audit';
-import { openLocalFiles } from '../lib/ohif/session';
-import type { PickedFile } from '../lib/fs/filesystem';
+import type { PanelId, View } from '../lib/ui/workspace';
+import { PathologyShell } from './pathology/PathologyShell';
+import { BenchmarkWorkspace } from './BenchmarkWorkspace';
+import { ModelsWorkspace } from './ModelsWorkspace';
+import { SettingsPage } from './SettingsPage';
+import { Rail } from './shell/Rail';
+import { RadiologyWorkspace } from './shell/RadiologyWorkspace';
+import { StatusBar } from './shell/StatusBar';
+import { StudyContext, TopBar } from './shell/TopBar';
+import { useNav } from './shell/useNav';
+import { usePanelWidth } from './shell/usePanelWidth';
+import { Toaster } from './ui/Toast';
 
-const REPO_URL = 'https://github.com/ArioMoniri/semikap';
-
+/**
+ * The application shell (spec 3.2): top bar, workspace rail, one workspace
+ * at a time, status bar. Radiology stays mounted while hidden so the OHIF
+ * viewer keeps its study and segmentations; the other workspaces mount on
+ * first visit and then stay, so their state survives switching.
+ */
 export function AppShell() {
-  const backend = useAppStore((s) => s.backend);
   const setBackend = useAppStore((s) => s.setBackend);
-  const volume = useAppStore((s) => s.volume);
-  const model = useAppStore((s) => s.model);
-  const setModel = useAppStore((s) => s.setModel);
-  const errors = useAppStore((s) => s.errors);
-  const clearErrors = useAppStore((s) => s.clearErrors);
   const pushError = useAppStore((s) => s.pushError);
-  const result = useAppStore((s) => s.result);
-
-  /**
-   * Modality toggle. Radiology is the only mode that actually does anything
-   * today; Pathology renders a "coming in v0.6.0" placeholder card so
-   * users can see the roadmap without us having to ship a full pathology
-   * viewer in the same release as the toolbar polish. The pathology
-   * implementation (OpenSeadragon + tile-based ONNX inference + WSI
-   * loaders) is tracked in docs/ROADMAP.md.
-   */
-  const [modality, setModality] = useState<'radiology' | 'pathology'>('radiology');
-
-  // ── Resizable + collapsible sidebar ─────────────────────────────────────
-  // Width persists to localStorage; collapsed state is session-only so the
-  // user gets a visible sidebar on a fresh launch. Min 280px (panels stay
-  // legible), max 720px (don't crowd the viewer).
-  const SIDEBAR_MIN = 280;
-  const SIDEBAR_MAX = 720;
-  const SIDEBAR_DEFAULT = 400;
-  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
-    if (typeof window === 'undefined') return SIDEBAR_DEFAULT;
-    const v = Number(window.localStorage.getItem('tamias.sidebarWidth'));
-    return Number.isFinite(v) && v >= SIDEBAR_MIN && v <= SIDEBAR_MAX ? v : SIDEBAR_DEFAULT;
-  });
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const draggingRef = useRef(false);
+  const { nav, select, exitSettings, openPanel } = useNav();
+  const [width, setWidth] = usePanelWidth();
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [visited, setVisited] = useState<Set<View>>(() => new Set([nav.view]));
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem('tamias.sidebarWidth', String(sidebarWidth));
-  }, [sidebarWidth]);
-
-  const handleResizeStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    draggingRef.current = true;
-    const startX = e.clientX;
-    const startW = sidebarWidth;
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-    const onMove = (ev: PointerEvent) => {
-      if (!draggingRef.current) return;
-      const next = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, startW + (ev.clientX - startX)));
-      setSidebarWidth(next);
-    };
-    const onUp = () => {
-      draggingRef.current = false;
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  }, [sidebarWidth]);
-
-  const toggleSidebar = useCallback(() => setSidebarCollapsed((c) => !c), []);
+    setVisited((v) => (v.has(nav.view) ? v : new Set(v).add(nav.view)));
+  }, [nav.view]);
 
   useEffect(() => {
     detectBackend()
@@ -103,290 +39,65 @@ export function AppShell() {
         setBackend(b);
         void appendAudit({
           kind: 'app-start',
-          message: `Booted on ${b.provider.toUpperCase()}${
-            b.adapter ? ` (${b.adapter.vendor})` : ''
-          }`,
+          message: `Booted on ${b.provider.toUpperCase()}${b.adapter ? ` (${b.adapter.vendor})` : ''}`,
           details: { provider: b.provider, isolated: b.crossOriginIsolated },
         });
       })
-      .catch((e: Error) => pushError(`GPU detection failed: ${e.message}`));
+      .catch((e: Error) => pushError(`Could not detect the compute backend: ${e.message}`));
   }, [setBackend, pushError]);
 
-  /** Open picked / dropped files (one volume or a DICOM series) in OHIF. */
-  const handleFilesPicked = useCallback(
-    async (files: PickedFile[]) => {
-      try {
-        const warnings = await openLocalFiles(files);
-        for (const w of warnings) pushError(`Skipped ${w}`);
-      } catch (e) {
-        pushError(`Failed to open image: ${(e as Error).message}`);
-      }
-    },
-    [pushError]
-  );
+  const openRadiology = useCallback((p: PanelId<'radiology'>) => openPanel('radiology', p), [openPanel]);
+  const openBenchmark = useCallback((p: PanelId<'benchmark'>) => openPanel('benchmark', p), [openPanel]);
+  const openModels = useCallback((p: PanelId<'models'>) => openPanel('models', p), [openPanel]);
+  const togglePathologyPanel = useCallback(() => select('pathology'), [select]);
+
+  const view = nav.view;
+  const shown = (v: View) => view === v || visited.has(v);
 
   return (
-    <div className="flex h-full w-full flex-col bg-slate-100">
-      {/* Header */}
-      <header className="relative flex items-center justify-between border-b border-slate-900/40 bg-gradient-to-r from-tamias-ink via-slate-900 to-tamias-ink px-4 py-2.5 text-white shadow">
-        <div className="flex items-center gap-4">
-          <Logo />
-          <Separator orientation="vertical" className="h-5 bg-white/15" />
-          <div className="hidden text-xs text-white/60 sm:block">
-            Transparent locAl Medical Image AnalysiS — runs entirely in your browser
-          </div>
-        </div>
-        <div className="flex items-center gap-2 text-xs">
-          {/* Modality segmented control. Pathology is wired up but renders
-              a placeholder for v0.5.7; full implementation in v0.6.0. */}
-          <div className="inline-flex overflow-hidden rounded-md border border-white/15 bg-white/5">
-            <button
-              type="button"
-              onClick={() => setModality('radiology')}
-              aria-pressed={modality === 'radiology'}
-              title="Volumetric DICOM / NIfTI / NRRD viewer"
-              className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] transition ${
-                modality === 'radiology'
-                  ? 'bg-white/15 text-white'
-                  : 'text-white/65 hover:bg-white/10 hover:text-white/85'
-              }`}
-            >
-              <ScanLine className="h-3 w-3" /> Radiology
-            </button>
-            <button
-              type="button"
-              onClick={() => setModality('pathology')}
-              aria-pressed={modality === 'pathology'}
-              title="Whole-slide image viewer — OpenSeadragon + OME-TIFF / SVS / NDPI + tile-based ONNX inference"
-              className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] transition ${
-                modality === 'pathology'
-                  ? 'bg-white/15 text-white'
-                  : 'text-white/65 hover:bg-white/10 hover:text-white/85'
-              }`}
-            >
-              <Microscope className="h-3 w-3" /> Pathology
-            </button>
-          </div>
-          <NoUploadBadge />
-          <WorkspacePicker />
-          {backend && (
-            <Badge variant={backend.provider === 'webgpu' ? 'accent' : 'outline'}>
-              {backend.provider.toUpperCase()}
-              {backend.adapter ? ` · ${backend.adapter.vendor}` : ''}
-            </Badge>
-          )}
-          <Badge variant="outline">v{__APP_VERSION__}</Badge>
-          <ThemeToggle />
-          <ExternalLink
-            href={REPO_URL}
-            className="ml-1 inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/10 px-2 py-1 text-[11px] text-white/80 hover:bg-white/15"
-          >
-            GitHub <ExternalLinkIcon className="h-3 w-3" />
-          </ExternalLink>
-        </div>
-      </header>
-
-      {/* Main */}
-      {modality === 'pathology' && (
-        <PathologyShell
-          sidebarWidth={sidebarWidth}
-          sidebarCollapsed={sidebarCollapsed}
-          onToggleSidebar={toggleSidebar}
-        />
-      )}
-      {/* The radiology layout stays mounted (hidden) while pathology is
-          shown, so the OHIF viewer keeps its study and segmentations. */}
-      <main className={modality === 'pathology' ? 'hidden' : 'flex flex-1 min-h-0'}>
-        <aside
-          className={
-            sidebarCollapsed
-              ? 'hidden'
-              : 'flex min-h-0 shrink-0 flex-col gap-2.5 overflow-y-auto border-r border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950'
-          }
-          style={sidebarCollapsed ? undefined : { width: sidebarWidth }}
-        >
-          <GpuInfoPanel backend={backend} />
-
-          <CollapsibleSection title="Inputs" defaultOpen trailing={volume ? 'loaded' : 'pick'}>
-            <div className="space-y-2.5">
-              <LocalFilePicker
-                onPicked={(files) => void handleFilesPicked(files)}
-                currentName={volume?.name ?? null}
+    <div className="flex h-full w-full flex-col bg-canvas text-fg">
+      <TopBar
+        view={view}
+        context={view === 'radiology' ? <StudyContext /> : undefined}
+        inspector={view === 'radiology' ? { open: inspectorOpen, toggle: () => setInspectorOpen((o) => !o) } : undefined}
+      />
+      <div className="flex min-h-0 flex-1">
+        <Rail nav={nav} onSelect={select} />
+        <div className="flex min-h-0 min-w-0 flex-1">
+          <RadiologyWorkspace
+            nav={nav}
+            hidden={view !== 'radiology'}
+            width={width}
+            onWidth={setWidth}
+            inspectorOpen={inspectorOpen}
+            onOpenPanel={openRadiology}
+          />
+          {shown('pathology') && (
+            <div hidden={view !== 'pathology'} className="flex min-h-0 min-w-0 flex-1">
+              <PathologyShell
+                sidebarWidth={width}
+                sidebarCollapsed={nav.collapsed.pathology}
+                onToggleSidebar={togglePathologyPanel}
               />
-              {/* Search NCI Imaging Data Commons; series open in the viewer
-                  through OHIF's IDC data source. */}
-              <IdcBrowser />
             </div>
-          </CollapsibleSection>
-
-          <CollapsibleSection title="Examples" defaultOpen={!volume} trailing={volume ? '' : 'try one'}>
-            <ExamplesPanel />
-          </CollapsibleSection>
-
-          <CollapsibleSection title="Model" defaultOpen trailing={model ? 'ready' : 'pick'}>
-            <ModelPicker onLoaded={setModel} current={model} />
-          </CollapsibleSection>
-
-          <CollapsibleSection title="Inference" defaultOpen trailing={result ? 'done' : ''}>
-            <InferencePanel />
-          </CollapsibleSection>
-
-          <CollapsibleSection title="Benchmark" defaultOpen={false} trailing="local">
-            <BenchmarkPanel />
-          </CollapsibleSection>
-
-          {/*
-            On-device interactive segmentation (SAM family). Runs entirely
-            on this device — no cloud inference.
-          */}
-          <CollapsibleSection
-            title="On-Prem AI"
-            defaultOpen={false}
-            trailing="preview"
-          >
-            <div className="space-y-2.5">
-              <SamPanel />
-            </div>
-          </CollapsibleSection>
-
-          {/* Remounts (and opens) when a run produces a result. */}
-          <CollapsibleSection key={result ? 'export-result' : 'export'} title="Export" defaultOpen={!!result}>
-            <ExportPanel />
-          </CollapsibleSection>
-
-          <CollapsibleSection title="About & updates" defaultOpen={false}>
-            <AboutPanel />
-          </CollapsibleSection>
-
-          <CollapsibleSection title="Settings" defaultOpen={false}>
-            <SettingsPanel />
-          </CollapsibleSection>
-
-          {errors.length > 0 && (
-            <Card className="border-red-200 bg-red-50">
-              <CardHeader className="flex-row items-center justify-between space-y-0 pb-1">
-                <CardTitle className="text-red-700">Errors</CardTitle>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 w-6 p-0 text-red-700 hover:bg-red-100"
-                  onClick={clearErrors}
-                  aria-label="Clear errors"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </CardHeader>
-              <CardContent>
-                <ul className="list-disc space-y-1.5 pl-4 text-xs text-red-700">
-                  {errors.map((e, i) => (
-                    <li key={i}>
-                      <span className="block">{e.message}</span>
-                      {e.stack ? <ErrorStackBlock stack={e.stack} /> : null}
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
           )}
-        </aside>
-
-        {/* Drag handle — hidden when sidebar is collapsed so the toggle is the
-            only way to bring it back. 4px hit area, 1px visual line. */}
-        {!sidebarCollapsed && (
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize sidebar"
-            onPointerDown={handleResizeStart}
-            onDoubleClick={() => setSidebarWidth(SIDEBAR_DEFAULT)}
-            className="group relative w-1 shrink-0 cursor-col-resize bg-slate-200 hover:bg-tamias-accent/60 dark:bg-slate-800"
-            title="Drag to resize · double-click to reset"
-          >
-            <div className="pointer-events-none absolute inset-y-0 -left-1 -right-1" />
-          </div>
-        )}
-
-        <OhifViewer
-          sidebarCollapsed={sidebarCollapsed}
-          onToggleSidebar={toggleSidebar}
-          onFilesDropped={(files) => void handleFilesPicked(files)}
-        />
-      </main>
-    </div>
-  );
-}
-
-/** Header "No upload" privacy badge; dismissable, restored from Settings. */
-function NoUploadBadge() {
-  const dismissed = useAppStore((s) => s.prefs.dismissedNoUploadBanner);
-  const setPrefs = useAppStore((s) => s.setPrefs);
-  if (dismissed) return null;
-  return (
-    <Badge variant="ok" className="gap-1 pr-0.5">
-      <ShieldCheck className="h-3 w-3" />
-      <span>No upload</span>
-      <button
-        type="button"
-        onClick={() => setPrefs({ dismissedNoUploadBanner: true })}
-        aria-label="Dismiss no-upload banner"
-        title="Dismiss · re-enable in Settings"
-        className="ml-1 inline-flex h-3.5 w-3.5 items-center justify-center rounded-sm text-emerald-700/70 hover:bg-emerald-200/40 hover:text-emerald-900 dark:text-emerald-200/70 dark:hover:bg-emerald-700/30 dark:hover:text-emerald-100"
-      >
-        <X className="h-2.5 w-2.5" />
-      </button>
-    </Badge>
-  );
-}
-
-/**
- * Renders a captured Error.stack as an expandable <details> block with a
- * one-click copy. Lets users without DevTools share the raw trace when
- * something blows up inside ORT / a worker. Falls back to legacy execCommand
- * when navigator.clipboard is unavailable (older Tauri WebViews).
- */
-function ErrorStackBlock({ stack }: { stack: string }) {
-  const [copied, setCopied] = useState(false);
-  const handleCopy = useCallback(async () => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(stack);
-      } else {
-        const ta = document.createElement('textarea');
-        ta.value = stack;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-      }
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      /* ignore — user can still select the text manually */
-    }
-  }, [stack]);
-
-  return (
-    <details className="mt-1 rounded border border-red-200 bg-white/70 px-2 py-1">
-      <summary className="cursor-pointer text-[11px] font-medium text-red-700/80 select-none">
-        Stack trace
-      </summary>
-      <div className="mt-1 flex items-start gap-2">
-        <pre className="flex-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-red-50 p-1.5 font-mono text-[10px] leading-snug text-red-900">
-{stack}
-        </pre>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-6 w-6 shrink-0 p-0 text-red-700 hover:bg-red-100"
-          onClick={handleCopy}
-          aria-label={copied ? 'Copied' : 'Copy stack trace'}
-          title={copied ? 'Copied' : 'Copy'}
-        >
-          {copied ? <CheckIcon className="h-3.5 w-3.5" /> : <CopyIcon className="h-3.5 w-3.5" />}
-        </Button>
+          {shown('benchmark') && (
+            <BenchmarkWorkspace
+              nav={nav}
+              hidden={view !== 'benchmark'}
+              width={width}
+              onWidth={setWidth}
+              onOpenPanel={openBenchmark}
+            />
+          )}
+          {shown('models') && (
+            <ModelsWorkspace nav={nav} hidden={view !== 'models'} width={width} onWidth={setWidth} onOpenPanel={openModels} />
+          )}
+          {view === 'settings' && <SettingsPage onExit={exitSettings} />}
+        </div>
       </div>
-    </details>
+      <StatusBar />
+      <Toaster />
+    </div>
   );
 }

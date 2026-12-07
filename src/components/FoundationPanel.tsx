@@ -53,21 +53,21 @@ export function LicenseBadge({ license }: { license: LicenseInfo }) {
         {warnings.length === 0 && <Badge variant="ok">no use restrictions declared</Badge>}
       </div>
       {warnings.length > 0 && (
-        <ul className="list-disc pl-4 text-[11px] text-amber-800 dark:text-amber-300">
+        <ul className="list-disc pl-4 text-caption text-warning">
           {warnings.map((w) => (
             <li key={w.kind}>{w.text}</li>
           ))}
         </ul>
       )}
-      {license.notice && <div className="text-[11px] text-slate-500">{license.notice}</div>}
+      {license.notice && <div className="text-caption text-muted">{license.notice}</div>}
     </div>
   );
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-      <div className="font-semibold text-tamias-ink dark:text-slate-100">{title}</div>
+    <section className="space-y-2 border-t border-line pt-3">
+      <h3 className="text-title font-semibold text-fg">{title}</h3>
       {children}
     </section>
   );
@@ -153,55 +153,55 @@ function ModelLoader() {
 
   return (
     <Section title="Load a model">
-      <label className="block text-xs text-slate-600 dark:text-slate-300">
+      <label className="block text-body-sm text-muted">
         <FileJson className="mr-1 inline h-3 w-3" />
         Model manifest (tamias.foundation.v1 JSON)
         <input
           type="file"
           accept=".json,application/json"
-          className="mt-1 block w-full text-xs"
+          className="mt-1 block w-full text-body-sm"
           data-testid="foundation-manifest-input"
           onChange={(e) => void onManifest(e.target.files?.[0])}
         />
       </label>
 
       {manifest && (
-        <div className="space-y-2 rounded border border-slate-200 p-2 dark:border-slate-700" data-testid="foundation-manifest-summary">
-          <div className="text-xs">
+        <div className="space-y-2 rounded border border-line p-2" data-testid="foundation-manifest-summary">
+          <div className="text-body-sm">
             <b>{manifest.name}</b> {manifest.version} · {manifest.task} · {manifest.runtime}
-            {manifest.source && <span className="text-slate-500"> · {manifest.source.hfRepo}</span>}
+            {manifest.source && <span className="text-muted"> · {manifest.source.hfRepo}</span>}
           </div>
-          {manifest.description && <div className="text-[11px] text-slate-500">{manifest.description}</div>}
+          {manifest.description && <div className="text-caption text-muted">{manifest.description}</div>}
           <LicenseBadge license={manifest.license} />
 
-          <label className="block text-xs text-slate-600 dark:text-slate-300">
+          <label className="block text-body-sm text-muted">
             Model files
             <input
               type="file"
               multiple
-              className="mt-1 block w-full text-xs"
+              className="mt-1 block w-full text-body-sm"
               data-testid="foundation-model-files"
               onChange={(e) => setPicked([...(e.target.files ?? [])])}
             />
           </label>
-          <label className="block text-xs text-slate-600 dark:text-slate-300">
+          <label className="block text-body-sm text-muted">
             <FolderOpen className="mr-1 inline h-3 w-3" />
             or a model folder
             <input
               ref={folderRef}
               type="file"
               multiple
-              className="mt-1 block w-full text-xs"
+              className="mt-1 block w-full text-body-sm"
               data-testid="foundation-model-folder"
               onChange={(e) => setPicked([...(e.target.files ?? [])])}
             />
           </label>
 
-          <label className="flex items-center gap-2 text-xs">
-            <Cpu className="h-3 w-3 text-slate-400" />
+          <label className="flex items-center gap-2 text-body-sm">
+            <Cpu className="h-3 w-3 text-subtle" />
             Device
             <select
-              className="rounded border border-slate-300 bg-white px-1 py-0.5 dark:border-slate-600 dark:bg-slate-800"
+              className="rounded border border-line bg-raised px-1 py-0.5"
               value={device}
               onChange={(e) => setDevice(e.target.value as Device)}
             >
@@ -248,7 +248,7 @@ function ModelLoader() {
             )}
           </div>
           {manifest.source && (
-            <div className="text-[11px] text-slate-500">
+            <div className="text-caption text-muted">
               {manifest.license.gated
                 ? 'Gated model: accept its terms on huggingface.co, download the files there and load them as a folder.'
                 : 'Download fetches the model files from huggingface.co once; images never leave this device.'}
@@ -259,12 +259,12 @@ function ModelLoader() {
 
       {progress && (
         <div className="space-y-1">
-          <div className="text-[11px] text-slate-500">{progress.text}</div>
+          <div className="text-caption text-muted">{progress.text}</div>
           <Progress value={Math.round(progress.fraction * 100)} />
         </div>
       )}
-      {notice && <div className="text-xs text-emerald-700 dark:text-emerald-400" data-testid="foundation-load-notice">{notice}</div>}
-      {error && <div className="text-xs text-red-600" role="alert">{error}</div>}
+      {notice && <div className="text-body-sm text-success" data-testid="foundation-load-notice">{notice}</div>}
+      {error && <div className="text-body-sm text-danger" role="alert">{error}</div>}
     </Section>
   );
 }
@@ -272,10 +272,10 @@ function ModelLoader() {
 function LoadedModels() {
   const models = useFoundationStore((s) => s.models);
   const remove = useFoundationStore((s) => s.remove);
-  if (models.length === 0) return <div className="text-xs text-slate-500">No foundation model loaded.</div>;
+  if (models.length === 0) return <div className="text-body-sm text-muted">No foundation model loaded. Choose its manifest under Load a model.</div>;
   return (
-    <table className="w-full text-[11px]" data-testid="foundation-loaded-models">
-      <thead className="text-left text-slate-500">
+    <table className="w-full text-caption" data-testid="foundation-loaded-models">
+      <thead className="text-left text-muted">
         <tr>
           <th>Model</th>
           <th>Task</th>
@@ -289,7 +289,7 @@ function LoadedModels() {
       </thead>
       <tbody>
         {models.map((m) => (
-          <tr key={m.id} className="border-t border-slate-100 dark:border-slate-800">
+          <tr key={m.id} className="border-t border-line">
             <td>
               {m.label}
               {licenseAttention(m.manifest.license).length > 0 && (
@@ -304,7 +304,7 @@ function LoadedModels() {
             </td>
             <td>{(m.info.loadMs / 1000).toFixed(1)} s</td>
             <td>
-              <span className="text-slate-500">{m.info.hashKind === 'fingerprint' ? 'fingerprint ' : 'SHA-256 '}</span>
+              <span className="text-muted">{m.info.hashKind === 'fingerprint' ? 'fingerprint ' : 'SHA-256 '}</span>
               <span className="font-mono">{m.info.sha256.slice(0, 10)}</span>
             </td>
             <td>
@@ -365,13 +365,13 @@ function EmbeddingTable({ r }: { r: EmbeddingView }) {
 
   return (
     <div className="space-y-1" data-testid="foundation-embedding-results">
-      <div className="text-xs text-slate-600 dark:text-slate-300">
+      <div className="text-body-sm text-muted">
         {r.model}: {r.n} images, {r.d} dimensions, {fmt(r.msPerImage, 1)} ms per image
         {r.pooling && <span data-testid="foundation-embedding-pooling">, pooling: {r.pooling}</span>}
       </div>
       <div className="max-h-64 overflow-auto">
-        <table className="w-full text-[11px]">
-          <thead className="text-left text-slate-500">
+        <table className="w-full text-caption">
+          <thead className="text-left text-muted">
             <tr>
               <th>Image</th>
               <th>L2 norm</th>
@@ -381,7 +381,7 @@ function EmbeddingTable({ r }: { r: EmbeddingView }) {
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.name} className="border-t border-slate-100 dark:border-slate-800">
+              <tr key={row.name} className="border-t border-line">
                 <td>{row.name}</td>
                 <td>{fmt(row.norm)}</td>
                 <td>{row.nn?.name ?? '—'}</td>
@@ -391,7 +391,7 @@ function EmbeddingTable({ r }: { r: EmbeddingView }) {
           </tbody>
         </table>
       </div>
-      {r.n > rows.length && <div className="text-[11px] text-slate-500">First {rows.length} of {r.n} images shown.</div>}
+      {r.n > rows.length && <div className="text-caption text-muted">First {rows.length} of {r.n} images shown.</div>}
       <Button
         size="sm"
         variant="outline"
@@ -416,7 +416,7 @@ function EmbeddingTable({ r }: { r: EmbeddingView }) {
 
 export function WorldModelTable({ r }: { r: WorldModelReport }) {
   return (
-    <div className="space-y-1 text-[11px]" data-testid="foundation-worldmodel-results">
+    <div className="space-y-1 text-caption" data-testid="foundation-worldmodel-results">
       <div className="flex flex-wrap items-center gap-1">
         <Badge variant="outline">{r.protocol}</Badge>
         <Badge variant="outline">context encoding: {r.contextEncoding}</Badge>
@@ -430,7 +430,7 @@ export function WorldModelTable({ r }: { r: WorldModelReport }) {
       </div>
       {r.causal && (
         <table className="w-full">
-          <thead className="text-left text-slate-500">
+          <thead className="text-left text-muted">
             <tr>
               <th>Context frames</th>
               <th>Targets</th>
@@ -456,7 +456,7 @@ export function WorldModelTable({ r }: { r: WorldModelReport }) {
       )}
       {r.curve && (
         <table className="w-full">
-          <thead className="text-left text-slate-500">
+          <thead className="text-left text-muted">
             <tr>
               <th>Mask ratio</th>
               <th>Targets</th>
@@ -468,7 +468,7 @@ export function WorldModelTable({ r }: { r: WorldModelReport }) {
           </thead>
           <tbody>
             {r.curve.map((p) => (
-              <tr key={p.ratio} className="border-t border-slate-100 dark:border-slate-800">
+              <tr key={p.ratio} className="border-t border-line">
                 <td>{p.ratio}</td>
                 <td>{p.targets}</td>
                 <td>{fmt(p.l1, 4)}</td>
@@ -480,7 +480,7 @@ export function WorldModelTable({ r }: { r: WorldModelReport }) {
           </tbody>
         </table>
       )}
-      <div className="text-slate-500">
+      <div className="text-muted">
         Token grid {r.tokenGrid.t}×{r.tokenGrid.h}×{r.tokenGrid.w}, width {r.dim}; encoder {fmt(r.encoderMs, 0)} ms, predictor{' '}
         {fmt(r.predictorMs, 0)} ms.
       </div>
@@ -588,11 +588,11 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
 
   return (
     <Section title="Run">
-      <label className="flex items-center gap-2 text-xs">
-        <Boxes className="h-3 w-3 text-slate-400" />
+      <label className="flex items-center gap-2 text-body-sm">
+        <Boxes className="h-3 w-3 text-subtle" />
         Model
         <select
-          className="flex-1 rounded border border-slate-300 bg-white px-1 py-0.5 dark:border-slate-600 dark:bg-slate-800"
+          className="flex-1 rounded border border-line bg-raised px-1 py-0.5"
           value={model?.id ?? ''}
           onChange={(e) => setModelId(e.target.value)}
           data-testid="foundation-run-model"
@@ -605,7 +605,7 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
         </select>
       </label>
 
-      <div className="space-y-1 text-xs">
+      <div className="space-y-1 text-body-sm">
         {imageSource && (
           <label className="flex items-center gap-2">
             <input type="radio" checked={useSeries} onChange={() => setUseSeries(true)} />
@@ -621,12 +621,12 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
             ref={folderRef}
             type="file"
             multiple
-            className="block w-full text-xs"
+            className="block w-full text-body-sm"
             data-testid="foundation-run-images"
             onChange={(e) => setFiles(imageFiles(e.target.files))}
           />
         )}
-        {source && <div className="text-[11px] text-slate-500">{source.count} images selected.</div>}
+        {source && <div className="text-caption text-muted">{source.count} images selected.</div>}
       </div>
 
       {model?.manifest.task === 'embedding' && (
@@ -636,15 +636,15 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
       )}
 
       {model?.manifest.task === 'world-model' && (
-        <div className="space-y-1 text-xs">
-          <div className="text-[11px] text-slate-500">
+        <div className="space-y-1 text-body-sm">
+          <div className="text-caption text-muted">
             The images are read in path order as the frames of one clip ({model.manifest.input.frames} frames expected
             {model.manifest.tokens.dynamicFrames ? ', fewer allowed' : ''}).
           </div>
           <label className="flex items-center gap-2">
             Protocol
             <select
-              className="rounded border border-slate-300 bg-white px-1 py-0.5 dark:border-slate-600 dark:bg-slate-800"
+              className="rounded border border-line bg-raised px-1 py-0.5"
               value={protocol}
               onChange={(e) => setProtocol(e.target.value as 'causal-future' | 'tube')}
             >
@@ -658,7 +658,7 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
               <input
                 type="number"
                 min={0}
-                className="w-16 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800"
+                className="w-16 rounded border border-line px-1"
                 value={contextFrames}
                 onChange={(e) => setContextFrames(Number(e.target.value))}
               />
@@ -671,19 +671,19 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
       )}
 
       {model?.manifest.task === 'vlm' && (
-        <div className="space-y-1 text-xs">
+        <div className="space-y-1 text-body-sm">
           <label className="flex items-center gap-2">
             Image number
             <input
               type="number"
               min={0}
-              className="w-16 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800"
+              className="w-16 rounded border border-line px-1"
               value={imageIndex}
               onChange={(e) => setImageIndex(Number(e.target.value))}
             />
           </label>
           <textarea
-            className="block h-20 w-full rounded border border-slate-300 p-1 text-xs dark:border-slate-600 dark:bg-slate-800"
+            className="block h-20 w-full rounded border border-line p-1 text-body-sm"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
           />
@@ -697,13 +697,13 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
           {(answer || genInfo) && (
             <div className="space-y-1">
               <pre
-                className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-2 text-[11px] dark:bg-slate-800"
+                className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-raised p-2 text-caption"
                 data-testid="foundation-vlm-answer"
               >
                 {answer}
               </pre>
               {genInfo && (
-                <div className="text-[11px] text-slate-500" data-testid="foundation-vlm-info">
+                <div className="text-caption text-muted" data-testid="foundation-vlm-info">
                   {genInfo}
                 </div>
               )}
@@ -727,7 +727,7 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
               )}
             </div>
           )}
-          <div className="text-[11px] text-slate-500">Model output is not a diagnosis. Review every answer against the image.</div>
+          <div className="text-caption text-muted">Model output is not a diagnosis. Review every answer against the image.</div>
         </div>
       )}
 
@@ -737,8 +737,8 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
         </Button>
       )}
       {busy && progress !== null && <Progress value={Math.round(progress * 100)} />}
-      {notice && <div className="text-xs text-slate-600 dark:text-slate-300">{notice}</div>}
-      {error && <div className="text-xs text-red-600" role="alert">{error}</div>}
+      {notice && <div className="text-body-sm text-muted">{notice}</div>}
+      {error && <div className="text-body-sm text-danger" role="alert">{error}</div>}
       {embedding && model?.manifest.task === 'embedding' && <EmbeddingTable r={embedding} />}
       {world && model?.manifest.task === 'world-model' && <WorldModelTable r={world} />}
     </Section>
@@ -752,10 +752,7 @@ export interface FoundationPanelProps {
 
 export function FoundationPanel({ imageSource = null }: FoundationPanelProps) {
   return (
-    <div className="space-y-3 text-sm" data-testid="foundation-panel">
-      <div className="text-xs text-slate-500 dark:text-slate-400">
-        Run image encoders, JEPA world models and vision-language models in this browser. Research use only.
-      </div>
+    <div className="space-y-3 text-body" data-testid="foundation-panel">
       <LoadedModels />
       <ModelLoader />
       <ModelRunner imageSource={imageSource} />

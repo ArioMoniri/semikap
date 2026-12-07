@@ -3,10 +3,10 @@ import * as Comlink from 'comlink';
 import { Play, Loader2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import type { InferenceApi, InferenceProgressEvent } from '../workers/inference.worker';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/Card';
 import { Button } from './ui/Button';
 import { Progress } from './ui/Progress';
-import { Badge } from './ui/Badge';
+import { EmptyState } from './ui/EmptyState';
+import { InlineMessage, Section } from './ui/Panel';
 import { appendAudit } from '../lib/fs/audit';
 import { useSmoothedProgress, useThrottledBusy } from '../lib/ui/useThrottledBusy';
 import { ohifBridge } from '../lib/ohif/instance';
@@ -24,7 +24,12 @@ import { lpsAffineToRas, modelInput } from '../lib/inference/orientation';
  * axis code such as RAS reorients first. The output is mapped back onto
  * OHIF's display grid exactly (src/lib/inference/orientation.ts).
  */
-export function InferencePanel() {
+interface Props {
+  /** Switches the left panel to the Data tab. */
+  onOpenData?(): void;
+}
+
+export function InferencePanel({ onOpenData }: Props = {}) {
   const volume = useAppStore((s) => s.volume);
   const model = useAppStore((s) => s.model);
   const progress = useAppStore((s) => s.progress);
@@ -35,7 +40,7 @@ export function InferencePanel() {
   const ready = !!volume && !!model && !progress.active;
 
   /**
-   * v0.8.1 — smooth out the progress bar so fast inferences (cached
+   * Smooth out the progress bar so fast inferences (cached
    * WebGPU encode, small model) don't flash the bar on screen for
    * <100 ms. The hook only renders the bar after `active` has stayed
    * true for 150 ms, and once shown keeps it on screen for 400 ms
@@ -50,7 +55,7 @@ export function InferencePanel() {
    */
   const showBar = useThrottledBusy(progress.active);
   /**
-   * v0.8.3 — smooth the progress fraction so multi-stage inferences
+   * Smooth the progress fraction so multi-stage inferences
    * (preprocess → infer → postprocess) appear as a single monotonic
    * 0→100 fill instead of N separate fills. Also sticky-determinate
    * so an intermediate stage without a Content-Length doesn't yank
@@ -126,7 +131,7 @@ export function InferencePanel() {
         active: false,
         stage: 'done',
         fraction: 1,
-        message: `via ${res.provider} (${(res.elapsedMs / 1000).toFixed(1)}s), input ${input.axes}${
+        message: `on ${res.provider} in ${(res.elapsedMs / 1000).toFixed(1)} s · input ${input.axes}${
           model.manifest.orientation === 'native' || !model.manifest.orientation ? ' (native)' : ''
         }`,
       });
@@ -147,62 +152,66 @@ export function InferencePanel() {
     }
   }, [volume, model, setProgress, setResult, setRunMeta, pushError]);
 
-  // v0.8.3 — render the SMOOTHED fraction (monotonic, sticky-determinate),
-  // not the raw per-stage value, so the bar can only fill upward across
-  // the run.
+  // Render the smoothed fraction (monotonic, sticky-determinate), not the
+  // raw per-stage value, so the bar only fills upward across the run.
   const pct = smoothed.fraction >= 0 ? Math.round(smoothed.fraction * 100) : 0;
+  const finished = !showBar && progress.stage === 'done' && !!progress.message;
 
   return (
-    <Card>
-      <CardHeader className="flex-row items-center justify-between space-y-0">
-        <CardTitle>Run inference</CardTitle>
-        <Button variant="ink" size="sm" disabled={!ready} onClick={handleRun} className="gap-1.5">
+    <Section title="Run">
+      {!volume || !model ? (
+        <EmptyState
+          compact
+          title={!volume ? 'No series open' : 'No model loaded'}
+          actions={
+            !volume && onOpenData ? (
+              <Button size="sm" onClick={onOpenData}>
+                Open data
+              </Button>
+            ) : undefined
+          }
+        >
+          {!volume
+            ? 'Open a series from the Data tab, then load a model below.'
+            : 'Load an ONNX model and its manifest below.'}
+        </EmptyState>
+      ) : (
+        <Button variant="primary" className="w-full" disabled={!ready} onClick={() => void handleRun()}>
           {progress.active ? (
             <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Running
+              <Loader2 className="animate-spin" /> Running
             </>
           ) : (
             <>
-              <Play className="h-3.5 w-3.5" /> Run
+              <Play /> Run model on this series
             </>
           )}
         </Button>
-      </CardHeader>
-      <CardContent className="space-y-2">
-        {/*
-          v0.8.1 — render the progress bar based on `showBar` (throttled),
-          not `progress.active` (raw). When the inference completes within
-          the show-delay window, the bar never mounts and the user sees
-          a clean transition straight to the success badge — no flash.
-          When the bar IS shown, it renders at the latest fraction (which
-          is 1.0 once active flips false with stage='done') so the user
-          watches the bar fill to 100% before the hide-delay fires.
-        */}
-        {showBar ? (
-          <>
-            <div className="text-xs text-slate-500">
-              {progress.stage}
-              {progress.message ? ` · ${progress.message}` : ''}
-            </div>
-            {smoothed.hasDeterminate ? (
-              <Progress value={pct} />
-            ) : (
-              <div className="h-2 w-full animate-pulse rounded-full bg-slate-200" />
-            )}
-          </>
-        ) : progress.message ? (
-          <Badge variant="ok">{progress.stage} · {progress.message}</Badge>
-        ) : (
-          <div className="text-xs text-slate-500">
-            Load an image and a model to enable.
+      )}
+      {/*
+        The bar mounts from `showBar` (throttled), not `progress.active`:
+        runs that finish inside the show delay never flash a bar.
+      */}
+      {showBar && (
+        <div className="space-y-1" role="status" aria-live="polite">
+          <div className="flex justify-between text-caption text-muted">
+            <span className="first-letter:uppercase">{progress.stage}</span>
+            {smoothed.hasDeterminate && <span className="tabular-nums">{pct}%</span>}
           </div>
-        )}
-        {volume?.spacingWarning && (
-          <p role="note" className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900">
-            {volume.spacingWarning}
-          </p>
-        )}
-      </CardContent>
-    </Card>
+          <Progress value={smoothed.hasDeterminate ? pct : undefined} />
+          {progress.message && <div className="truncate text-caption text-subtle">{progress.message}</div>}
+        </div>
+      )}
+      {finished && (
+        <InlineMessage tone="success" role="status">
+          Finished {progress.message}
+        </InlineMessage>
+      )}
+      {volume?.spacingWarning && (
+        <InlineMessage tone="warning" role="note">
+          {volume.spacingWarning}
+        </InlineMessage>
+      )}
+    </Section>
   );
 }
