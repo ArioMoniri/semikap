@@ -4,10 +4,10 @@
  * (SmolVLM / Idefics3, Qwen-VL, Gemma 3 / MedGemma, LLaVA-style models).
  *
  * The package is imported lazily, the first time a Transformers.js model is loaded, so
- * the 450 KB library and its ONNX Runtime build are only fetched when needed. It runs
- * with remote models disabled and a local-only `env.fetch` (./tjs-local.ts). Its ONNX
- * Runtime WASM binary is emitted by Vite as a same-origin asset (see loadTjs) instead
- * of the library's public-CDN default.
+ * the 450 KB library is only fetched when needed. It runs with remote models disabled and
+ * a local-only `env.fetch` (./tjs-local.ts). It shares the app's ONNX Runtime
+ * (../../inference/ort-runtime.ts): same onnxruntime-web build, same self-hosted WASM
+ * binary, instead of the library's public-CDN default.
  *
  * Florence-2 (encoder-decoder with task tokens) needs its own prompt handling and is not
  * wired yet.
@@ -19,6 +19,7 @@ import { toRgb8 } from '../preprocess';
 import { buildChatMessages, createLocalFetch, LOCAL_MODEL_PREFIX, localModelId, poolOutputs, type TensorOut } from './tjs-local';
 import type { EmbedResult } from './ort-engine';
 import { browserGpu, deviceChain, type Device } from './device';
+import { ORT_WASM_PATHS } from '../../inference/ort-runtime';
 import type * as TjsModule from '@huggingface/transformers';
 
 type Tjs = typeof TjsModule;
@@ -44,11 +45,10 @@ function loadTjs(baseUrl: string): Promise<Tjs> {
     });
     const wasm = env.backends.onnx.wasm;
     if (wasm) {
-      // Transformers.js points wasmPaths at a public CDN when it is unset. Clearing it makes
-      // its ONNX Runtime bundle (onnxruntime-web/webgpu, *.bundle.min.mjs: glue code
-      // inlined) load the WASM binary from `new URL(<file>, import.meta.url)`, which Vite
-      // emits as a same-origin asset at build time.
-      delete (wasm as { wasmPaths?: unknown }).wasmPaths;
+      // Transformers.js points wasmPaths at a public CDN when it is unset. Its runtime is
+      // the app's (onnxruntime-web/webgpu, deduplicated by package.json overrides), so use
+      // the app's self-hosted binary: one WASM file for every model in the app.
+      wasm.wasmPaths = { ...ORT_WASM_PATHS };
       const g = globalThis as unknown as { crossOriginIsolated?: boolean; navigator?: { hardwareConcurrency?: number } };
       wasm.numThreads = g.crossOriginIsolated ? Math.min(g.navigator?.hardwareConcurrency ?? 1, 4) : 1;
     }

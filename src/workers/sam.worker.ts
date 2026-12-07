@@ -9,7 +9,7 @@
 // without re-loading the ONNX bytes (~30-360 MB depending on backbone).
 
 import * as Comlink from 'comlink';
-import * as ort from 'onnxruntime-web';
+import { ort } from '../lib/inference/ort-runtime';
 import type {
   SamEncodeRequest,
   SamDecodeRequest,

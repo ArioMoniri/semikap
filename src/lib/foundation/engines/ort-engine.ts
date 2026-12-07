@@ -9,7 +9,7 @@
  * before a session is created.
  */
 
-import * as ort from 'onnxruntime-web';
+import { ort } from '../../inference/ort-runtime';
 import type { ImageItem } from '../image-source';
 import type { ModelFile, OrtEmbeddingManifest, WorldModelManifest } from '../manifest';
 import { batchTensor, clipTensor } from '../preprocess';

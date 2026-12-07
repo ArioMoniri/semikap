@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 // The vendor script is plain Node ESM so it can run before `tsc`; its pure
 // helpers are exported for these tests.
 import {
   OHIF_AI_MODEL_BASE,
   OHIF_BASE,
+  OHIF_ORT_WASM,
+  assertOhifOrtRuntime,
   buildOhifCsp,
   ensureOhifDist,
   extractTar,
@@ -19,6 +21,7 @@ import {
   rebaseWebpackPublicPath,
   rewriteOhifIndexHtml,
   shouldPrune,
+  vendorOhif,
 } from '../scripts/vendor-ohif.mjs';
 
 const SAMPLE = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="theme-color" content="#000000"><meta name="msapplication-TileImage" content="/assets/mstile-144x144.png"><script>console.time("scriptToView"),window.PUBLIC_URL="/"</script><link rel="manifest" href="/manifest.json"><link rel="icon shortcut" href="/assets/favicon.ico"><link rel="apple-touch-icon" sizes="57x57" href="/assets/apple-touch-icon-57x57.png"><script rel="preload" as="script" src="/app-config.js"></script><script rel="preload" as="script" type="module" src="/init-service-worker.js"></script><title>OHIF Viewer</title><script>function browserImportFunction(n){return import(n)}window.PUBLIC_URL="/"</script><script defer src="/app.bundle.2ebc6810b560fb2f.js"></script><link href="/app.bundle.css" rel="stylesheet"></head><body><noscript> You need to enable JavaScript to run this app. </noscript>
@@ -112,13 +115,127 @@ describe('shouldPrune', () => {
       'dicom-microscopy-viewer/dicomMicroscopyViewer.min.js',
       'index.html',
       'polySeg.bundle.bb830462c629693e.js',
-      // OHIF's onnxruntime, used by its AI-assisted labelmap tools.
-      'ort/ort-wasm-simd-threaded.jsep.wasm',
-      'ort/ort-wasm.wasm',
-      'ort/esm/ort.min.js',
+      // The WASM binary of OHIF's onnxruntime, used by its AI-assisted labelmap tools.
+      'ort/ort-wasm-simd.jsep.wasm',
     ]) {
       expect(shouldPrune(p), p).toBe(false);
     }
+  });
+
+  // OHIF bundles onnxruntime-web 1.17.1 (WebGPU build) into its own chunk and only
+  // fetches the WASM binary from ort/. With one thread and no proxy (rewriteOhifAiAssets)
+  // and WASM SIMD, that is ort-wasm-simd.jsep.wasm; nothing else in ort/ is loaded.
+  it('keeps only the WASM binary OHIF\'s bundled onnxruntime loads from ort/', () => {
+    expect(OHIF_ORT_WASM).toBe('ort-wasm-simd.jsep.wasm');
+    for (const p of [
+      // JS builds: the runtime is compiled into OHIF's chunk, these are never requested.
+      'ort/ort.all.js',
+      'ort/ort.all.min.js',
+      'ort/ort.js',
+      'ort/ort.min.js',
+      'ort/ort.node.min.js',
+      'ort/ort.training.wasm.min.js',
+      'ort/ort.wasm-core.min.js',
+      'ort/ort.wasm.min.js',
+      'ort/ort.webgl.min.js',
+      'ort/ort.webgpu.min.js',
+      'ort/esm/ort.min.js',
+      'ort/esm/ort.webgpu.min.js',
+      'ort/cjs/ort.webgpu.min.js',
+      'ort/cjs/package.json',
+      // Threaded binaries: numThreads is pinned to 1.
+      'ort/ort-wasm-simd-threaded.jsep.wasm',
+      'ort/ort-wasm-simd-threaded.wasm',
+      'ort/ort-wasm-threaded.wasm',
+      // Training build: never selected by the inference runtime.
+      'ort/ort-training-wasm-simd.wasm',
+      // Non-JSEP SIMD binary: the WebGPU build maps ort-wasm-simd.wasm to the .jsep one.
+      'ort/ort-wasm-simd.wasm',
+      // Non-SIMD binary: requested only without WASM SIMD, where the WebGPU build's
+      // glue cannot instantiate it ("RuntimeError: null function").
+      'ort/ort-wasm.wasm',
+    ]) {
+      expect(shouldPrune(p), p).toBe(true);
+    }
+    expect(shouldPrune(`ort/${OHIF_ORT_WASM}`)).toBe(false);
+    // Only inside ort/: top-level viewer WASM (codecs) stays.
+    expect(shouldPrune('ort-wasm.wasm')).toBe(false);
+  });
+});
+
+/** The parts of OHIF's AI chunk the ort/ pruning depends on (as minified upstream). */
+const OHIF_ORT_CHUNK = [
+  'let w=n?rd:Mi,_={locateFile:(I,$)=>{if(I.endsWith(".wasm")){if(c)return c;let x=l??$;return i==="ort-wasm-simd.wasm"?x+"ort-wasm-simd.jsep.wasm":i==="ort-wasm-simd-threaded.wasm"?x+"ort-wasm-simd-threaded.jsep.wasm":x+i}return $+I}};',
+  "        Vw.env.wasm.wasmPaths = 'ort/';",
+  '        Vw.env.wasm.numThreads = config.threads;',
+  "        Vw.env.wasm.proxy = config.provider == 'wasm';",
+].join('\n');
+
+describe('assertOhifOrtRuntime', () => {
+  it('accepts the rewritten OHIF chunk', () => {
+    expect(() => assertOhifOrtRuntime([rewriteOhifAiAssets(OHIF_ORT_CHUNK), 'other bundle'])).not.toThrow();
+  });
+
+  it('refuses bundles whose onnxruntime could load a file the pruning drops', () => {
+    const rewritten = rewriteOhifAiAssets(OHIF_ORT_CHUNK);
+    // No AI chunk at all (OHIF changed how it ships onnxruntime).
+    expect(() => assertOhifOrtRuntime(['other bundle'])).toThrow(/ort\//);
+    // Threads not pinned to one (the threaded binaries would be requested).
+    expect(() => assertOhifOrtRuntime([rewritten.replace('numThreads = 1;', 'numThreads = config.threads;')])).toThrow(/numThreads/);
+    // Proxy worker on.
+    expect(() => assertOhifOrtRuntime([rewritten.replace('proxy = false;', 'proxy = true;')])).toThrow(/proxy/);
+    // A runtime that no longer maps the SIMD binary to ort-wasm-simd.jsep.wasm.
+    expect(() =>
+      assertOhifOrtRuntime([rewritten.replace('?x+"ort-wasm-simd.jsep.wasm"', '?x+"ort-wasm-simd-threaded.asyncify.wasm"')])
+    ).toThrow(/ort-wasm-simd\.jsep\.wasm/);
+  });
+});
+
+describe('vendorOhif', () => {
+  const repoRoot = join(dirname(new URL(import.meta.url).pathname), '..');
+  const write = (root: string, rel: string, body: string) => {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), body);
+  };
+  const list = (dir: string, out: string[] = [], root = dir): string[] => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) list(p, out, root);
+      else out.push(relative(root, p).split('\\').join('/'));
+    }
+    return out.sort();
+  };
+  const ORT_FILES = [
+    'ort/ort-wasm-simd.jsep.wasm',
+    'ort/ort-wasm-simd.wasm',
+    'ort/ort-wasm.wasm',
+    'ort/ort-wasm-threaded.wasm',
+    'ort/ort-wasm-simd-threaded.wasm',
+    'ort/ort-wasm-simd-threaded.jsep.wasm',
+    'ort/ort-training-wasm-simd.wasm',
+    'ort/ort.min.js',
+    'ort/esm/ort.webgpu.min.js',
+    'ort/cjs/package.json',
+  ];
+
+  it('ships ort/ with only the binary the AI tools load', async () => {
+    const src = mkdtempSync(join(tmpdir(), 'ohif-src-'));
+    const out = join(mkdtempSync(join(tmpdir(), 'ohif-out-')), 'ohif');
+    write(src, 'index.html', '<html><head><meta charset="UTF-8"></head></html>');
+    write(src, '2169.bundle.abc.js', OHIF_ORT_CHUNK);
+    for (const f of ORT_FILES) write(src, f, f);
+    await vendorOhif({ repoRoot, outDir: out, srcDir: src, log: () => {} });
+    expect(list(out).filter((f) => f.startsWith('ort/'))).toEqual(['ort/ort-wasm-simd.jsep.wasm']);
+    expect(readFileSync(join(out, '2169.bundle.abc.js'), 'utf8')).toContain("wasmPaths = '/ohif/ort/'");
+  });
+
+  it('stops when OHIF\'s onnxruntime would need a pruned file', async () => {
+    const src = mkdtempSync(join(tmpdir(), 'ohif-src-'));
+    const out = join(mkdtempSync(join(tmpdir(), 'ohif-out-')), 'ohif');
+    write(src, 'index.html', '<html><head><meta charset="UTF-8"></head></html>');
+    write(src, '2169.bundle.abc.js', OHIF_ORT_CHUNK.replace('"ort-wasm-simd.jsep.wasm"', '"ort-wasm-simd.jsep2.wasm"'));
+    for (const f of ORT_FILES) write(src, f, f);
+    await expect(vendorOhif({ repoRoot, outDir: out, srcDir: src, log: () => {} })).rejects.toThrow(/shouldPrune/);
   });
 });
 

@@ -5,7 +5,7 @@
 // expensive encoder session alive while it runs the cheap decoder
 // repeatedly per prompt revision.
 
-import * as ort from 'onnxruntime-web';
+import { ort } from '../inference/ort-runtime';
 import { configureOrt, type Provider } from '../inference/ort';
 import type { Bytes } from '../../types';
 import type { SamExternalDataBlob, SamPrompt } from './types';

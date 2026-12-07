@@ -266,7 +266,12 @@ example `input RAS` or `input LPI (native)`.
 
 The OHIF viewer has two AI-assisted tools of its own in the segmentation
 toolbox, **Marker Guided Labelmap** and **Labelmap Assist**. They run SAM
-ViT-B (fp16) with the onnxruntime bundled in OHIF (served from `/ohif/ort/`).
+ViT-B (fp16) with the onnxruntime bundled in OHIF (1.17.1, compiled into
+OHIF's own JS; its WASM binary is served from `/ohif/ort/`). Of OHIF's `ort/`
+folder only `ort-wasm-simd.jsep.wasm` ships: it is the one file that runtime
+loads with one thread and WASM SIMD (`scripts/vendor-ohif.mjs`, `OHIF_ORT_WASM`).
+It cannot share the app's own onnxruntime-web, whose WASM binary belongs to a
+different version.
 Upstream OHIF downloads the weights from huggingface.co on first use;
 TAMIAS's viewer does not reach that host, so:
 
