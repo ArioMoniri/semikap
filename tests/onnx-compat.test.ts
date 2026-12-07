@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { validateOnnx } from '../src/lib/registry/onnx-validate';
-import { assessCompatibility } from '../src/lib/registry/onnx-compat';
+import { assessCompatibility, webgpuHasKernel } from '../src/lib/registry/onnx-compat';
 import { WEBGPU_OPS, WEBGPU_OPS_VERSION } from '../src/lib/registry/webgpu-ops';
 import { parseOperatorTable } from '../scripts/gen-webgpu-ops.mjs';
 
@@ -16,6 +16,38 @@ describe('WebGPU operator table', () => {
     const pkg = JSON.parse(readFileSync('node_modules/onnxruntime-web/package.json', 'utf8')) as { version: string };
     expect(WEBGPU_OPS_VERSION).toBe(pkg.version);
     expect(parseOperatorTable(md)).toEqual(WEBGPU_OPS);
+  });
+
+  it('keeps the opset ranges of each kernel, closed and open', () => {
+    const t = parseOperatorTable(
+      ['| Operator | Opset | Comments |', '|---|---|---|', '| GridSample | ai.onnx(16-19); com.ms.internal.nhwc(16-19) |  |',
+        '| Resize | ai.onnx(10,11-12,13-17,18,19+) | note |'].join('\n')
+    );
+    expect(t).toEqual({
+      'ai.onnx': {
+        GridSample: { ranges: [[16, 19]] },
+        Resize: { ranges: [[10, 10], [11, 12], [13, 17], [18, 18], [19, null]], comment: 'note' },
+      },
+    });
+    expect(WEBGPU_OPS['ai.onnx']!.GridSample).toEqual({ ranges: [[16, 19]] });
+  });
+
+  it('has a kernel only for opsets inside a range', () => {
+    expect(webgpuHasKernel('ai.onnx', 'GridSample', 16)).toBe(true);
+    expect(webgpuHasKernel('ai.onnx', 'GridSample', 19)).toBe(true);
+    expect(webgpuHasKernel('ai.onnx', 'GridSample', 20)).toBe(false);
+    expect(webgpuHasKernel('ai.onnx', 'GridSample', 15)).toBe(false);
+    expect(webgpuHasKernel('ai.onnx', 'Conv', 22)).toBe(true);
+    expect(webgpuHasKernel('ai.onnx', 'NoSuchOp', 17)).toBe(false);
+  });
+
+  it('GridSample at opset 20 is not "WebGPU ok"', () => {
+    const v = validateOnnx(fixture('cnn2d_norm.onnx'));
+    const at = (opset: number) =>
+      assessCompatibility({ ...v, opsets: [{ domain: '', version: opset }], nodeOps: [...v.nodeOps, { domain: 'ai.onnx', opType: 'GridSample' }] });
+    expect(at(17).webgpu.status).toBe('ok');
+    expect(at(20).webgpu.status).toBe('warn');
+    expect(at(20).webgpu.cpuFallbackOps).toEqual(['GridSample']);
   });
 });
 

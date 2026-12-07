@@ -76,6 +76,16 @@ function opsetFor(v: OnnxValidation, domain: string): number | undefined {
   return v.opsets.find((o) => (o.domain === '' ? 'ai.onnx' : o.domain) === domain)?.version;
 }
 
+/**
+ * Whether the WebGPU provider has a kernel for `opType` at the model's opset of
+ * `domain`: the opset must fall inside one of the operator's ranges (GridSample
+ * "16-19" has none at opset 20, where the operator changed).
+ */
+export function webgpuHasKernel(domain: string, opType: string, opset: number): boolean {
+  const entry = WEBGPU_OPS[domain]?.[opType];
+  return !!entry && entry.ranges.some(([from, to]) => opset >= from && (to === null || opset <= to));
+}
+
 /** Judge a parsed model against the onnxruntime-web WASM and WebGPU providers. */
 export function assessCompatibility(parsed: OnnxValidation): OnnxCompatibility {
   // Validation objects stored or built before the graph details existed lack them.
@@ -125,9 +135,7 @@ export function assessCompatibility(parsed: OnnxValidation): OnnxCompatibility {
   // WebGPU: operators without a kernel run on the CPU (WASM) provider instead.
   for (const o of v.nodeOps) {
     if (!BUILT_IN_DOMAINS.has(o.domain)) continue;
-    const entry = WEBGPU_OPS[o.domain]?.[o.opType];
-    const version = opsetFor(v, o.domain) ?? 1;
-    if (!entry || version < entry.since) webgpu.cpuFallbackOps.push(o.opType);
+    if (!webgpuHasKernel(o.domain, o.opType, opsetFor(v, o.domain) ?? 1)) webgpu.cpuFallbackOps.push(o.opType);
   }
   if (v.conv3d) webgpu.cpuFallbackOps.push('Conv (3-D)');
   if (webgpu.cpuFallbackOps.length > 0) {
