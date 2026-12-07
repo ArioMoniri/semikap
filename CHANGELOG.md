@@ -488,6 +488,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Security
 
+- `npm audit` is clean. dcmjs is upgraded from 0.42 to 0.54 (GHSA-px68-xx5g-48q5, low): the app
+  uses it at run time to read DICOM-SEG and RTSTRUCT references and DICOM headers, and a crafted
+  decimal string such as `1e999` used to read as Infinity; it now reads as no value
+  (`tests/rtstruct-import.test.ts`). The vendored OHIF viewer bundles its own dcmjs 0.52, which
+  is already patched. workbox-build, a build-time dependency of vite-plugin-pwa, is moved from
+  glob 11 to glob 15 with a scoped npm override (GHSA-3g3m-2fjr-6pw4, GHSA-c6wh-w8c3-cv3g and two
+  minimatch advisories, moderate); it only lists the files to precache, which are unchanged. The
+  adm-zip override is dropped: dcmjs 0.54 no longer depends on it.
 - Both Content-Security-Policies (`index.html`, `src-tauri/tauri.conf.json`) drop
   `https://cdn.jsdelivr.net`, `https://pypi.org` and `https://files.pythonhosted.org`, left over
   from TotalSegmentator's Pyodide runtime. The desktop policy also drops `https://github.com`
