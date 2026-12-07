@@ -18,7 +18,7 @@ import type {
   LoadProgress,
 } from '../../workers/foundation.worker';
 import type { EmbedResult, Device, WorldModelOptions, WorldModelReport } from './engines/ort-engine';
-import type { GenerateRequest, GenerateResult } from './engines/tjs-engine';
+import type { FlorenceRequest, FlorenceResult, GenerateRequest, GenerateResult } from './engines/tjs-engine';
 import type { ImageItem, ImageSource } from './image-source';
 import type { FoundationManifest } from './manifest';
 import { describeFetchFailure, hfApiUrl, hfResolveUrl, isHfHost, matchLocalFiles, requiredFiles, selectTransformersFiles } from './hub';
@@ -293,6 +293,17 @@ export class FoundationRuntime {
     const job = this.job(signal);
     try {
       return await this.api.generate(id, req, onText ? Comlink.proxy(onText) : undefined, job.key);
+    } finally {
+      job.done();
+    }
+  }
+
+  /** A Florence-2 task; generation stops at the next token when `signal` aborts. */
+  async florence(id: string, req: FlorenceRequest, signal?: AbortSignal): Promise<FlorenceResult> {
+    throwIfCancelled(signal);
+    const job = this.job(signal);
+    try {
+      return await this.api.florence(id, req, job.key);
     } finally {
       job.done();
     }

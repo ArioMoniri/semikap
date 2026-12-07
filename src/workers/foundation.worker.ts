@@ -21,7 +21,14 @@ import {
   type WorldModelOptions,
   type WorldModelReport,
 } from '../lib/foundation/engines/ort-engine';
-import type { GenerateRequest, GenerateResult, Interrupt, TjsModel } from '../lib/foundation/engines/tjs-engine';
+import type {
+  FlorenceRequest,
+  FlorenceResult,
+  GenerateRequest,
+  GenerateResult,
+  Interrupt,
+  TjsModel,
+} from '../lib/foundation/engines/tjs-engine';
 import { Sha256 } from '../lib/foundation/sha256';
 
 export interface LoadRequest {
@@ -61,6 +68,8 @@ export interface FoundationWorkerApi {
   embed(id: string, items: ImageItem[], job?: string): Promise<EmbedResult>;
   worldModel(id: string, frames: ImageItem[], opts: WorldModelOptions): Promise<WorldModelReport>;
   generate(id: string, req: GenerateRequest, onText?: (piece: string) => void, job?: string): Promise<GenerateResult>;
+  /** One Florence-2 task (caption, detection, grounding) on one image. */
+  florence(id: string, req: FlorenceRequest, job?: string): Promise<FlorenceResult>;
   /** Stop a running embed (before its next image or batch) or generation (at its next token). */
   cancel(job: string): void;
   unload(id: string): Promise<void>;
@@ -174,6 +183,17 @@ const api: FoundationWorkerApi = {
     const { tjsGenerate } = await import('../lib/foundation/engines/tjs-engine');
     try {
       return await tjsGenerate(e.model, req, onText, interruptFor(job));
+    } finally {
+      if (job) jobs.delete(job);
+    }
+  },
+
+  async florence(id, req, job) {
+    const e = get(id);
+    if (e.kind !== 'tjs') throw new Error('This model is not a Florence-2 model.');
+    const { tjsFlorence } = await import('../lib/foundation/engines/tjs-engine');
+    try {
+      return await tjsFlorence(e.model, req, interruptFor(job));
     } finally {
       if (job) jobs.delete(job);
     }

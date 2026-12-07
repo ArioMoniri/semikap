@@ -3,7 +3,8 @@
  *
  *  - `embedding`   image encoders (DINOv2, RAD-DINO, I-JEPA, CLIP/SigLIP vision towers …)
  *  - `world-model` JEPA-style encoder + predictor pairs (V-JEPA 2 and similar)
- *  - `vlm`         vision-language models (SmolVLM, Florence-2, Qwen-VL, MedGemma …)
+ *  - `vlm`         vision-language models (SmolVLM, Florence-2, Qwen-VL, MedGemma …);
+ *                  Florence-2 is marked `architecture: "florence-2"` (task tokens)
  *
  * Runtimes: `ort` runs the ONNX files directly with onnxruntime-web (full control over
  * inputs, used for encoders and world models); `transformers.js` hands a Hugging Face
@@ -162,11 +163,18 @@ export interface WorldModelManifest extends Common {
   targetNorm: 'layernorm' | 'target' | 'none';
 }
 
-export type VlmCapability = 'vqa' | 'caption' | 'report' | 'reasoning-trace' | 'grounding';
+export type VlmCapability = 'vqa' | 'caption' | 'report' | 'reasoning-trace' | 'grounding' | 'detection';
+const VLM_CAPABILITIES: readonly VlmCapability[] = ['vqa', 'caption', 'report', 'reasoning-trace', 'grounding', 'detection'];
 
 export interface VlmManifest extends Common {
   task: 'vlm';
   runtime: 'transformers.js';
+  /**
+   * "chat" (default): image-text-to-text models with a chat template (SmolVLM, Qwen-VL,
+   * Gemma 3). "florence-2": task-token encoder-decoder (captions, detection, grounding;
+   * no free-form questions).
+   */
+  architecture?: 'chat' | 'florence-2';
   files?: ModelFile[];
   dtype?: Dtype | Record<string, Dtype>;
   input: ProcessorInputSpec;
@@ -526,7 +534,8 @@ function parseWorldModel(o: Obj, c: Common): WorldModelManifest {
 
 function parseVlm(o: Obj, c: Common): VlmManifest {
   if (o.runtime !== 'transformers.js') fail('runtime', `a vlm runs on "transformers.js", got ${show(o.runtime)}`);
-  allowOnly(o, '(root)', [...COMMON_KEYS, 'files', 'dtype', 'input', 'prompt', 'generation', 'capabilities']);
+  allowOnly(o, '(root)', [...COMMON_KEYS, 'architecture', 'files', 'dtype', 'input', 'prompt', 'generation', 'capabilities']);
+  const architecture = o.architecture === undefined ? undefined : oneOf(o.architecture, 'architecture', ['chat', 'florence-2'] as const);
   const files = o.files === undefined ? undefined : parseFiles(o.files, 'files');
   needSourceOrFiles(c, files);
   const g = obj(o.generation, 'generation');
@@ -544,9 +553,13 @@ function parseVlm(o: Obj, c: Common): VlmManifest {
   }
   if (g.topK !== undefined) generation.topK = posInt(g.topK, 'generation.topK');
   if (!Array.isArray(o.capabilities) || o.capabilities.length === 0) fail('capabilities', 'expected a non-empty array');
-  const capabilities = o.capabilities.map((x, i) =>
-    oneOf(x, `capabilities[${i}]`, ['vqa', 'caption', 'report', 'reasoning-trace', 'grounding'] as const),
-  );
+  const capabilities = o.capabilities.map((x, i) => oneOf(x, `capabilities[${i}]`, VLM_CAPABILITIES));
+  if (architecture === 'florence-2') {
+    const free = capabilities.filter((c) => c === 'vqa' || c === 'reasoning-trace' || c === 'report');
+    if (free.length > 0) {
+      fail('capabilities', `Florence-2 answers task prompts (captions, detection, grounding), not free-form questions: remove ${free.join(', ')}`);
+    }
+  }
   const m: VlmManifest = {
     ...c,
     task: 'vlm',
@@ -555,6 +568,7 @@ function parseVlm(o: Obj, c: Common): VlmManifest {
     generation,
     capabilities,
   };
+  if (architecture) m.architecture = architecture;
   if (files) m.files = files;
   if (o.dtype !== undefined) m.dtype = parseDtype(o.dtype, 'dtype');
   if (o.prompt !== undefined) {

@@ -235,6 +235,26 @@ const RAW: { id: string; sizeMb: number; note: string; manifest: Record<string, 
       capabilities: ['vqa', 'caption', 'reasoning-trace'],
     },
   },
+  {
+    id: 'florence-2-base-ft',
+    sizeMb: 275,
+    note: 'Florence-2 base (fine-tuned): captions, object detection and phrase grounding from task prompts; feeds the hallucination benchmark (CHAIR, POPE).',
+    manifest: {
+      schema: SCHEMA,
+      task: 'vlm',
+      runtime: 'transformers.js',
+      architecture: 'florence-2',
+      name: 'Florence-2 base (ft)',
+      version: 'q8',
+      family: 'vlm',
+      license: { ...MIT, url: 'https://huggingface.co/microsoft/Florence-2-base-ft' },
+      source: { hfRepo: 'onnx-community/Florence-2-base-ft', revision: 'e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f' },
+      dtype: { embed_tokens: 'q8', vision_encoder: 'q8', encoder_model: 'q8', decoder_model_merged: 'q8' },
+      input: { kind: 'image', maxImages: 1 },
+      generation: { maxNewTokens: 256, doSample: false },
+      capabilities: ['caption', 'detection', 'grounding'],
+    },
+  },
 ];
 
 const TAG_TEXT: Record<LicenseWarning['kind'], string> = {
