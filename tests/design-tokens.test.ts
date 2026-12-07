@@ -83,7 +83,7 @@ describe('design tokens', () => {
 });
 
 /** Components that belong to other in-flight work and are not restyled here. */
-const EXEMPT = [/[\\/]pathology[\\/]/];
+const EXEMPT: RegExp[] = [];
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((f) => {

@@ -149,6 +149,7 @@ async function shoot(browser: Browser, view: View, theme: 'dark' | 'light', dpr:
   }
   // The service worker's "ready to work offline" note is not part of the view.
   const dismiss = page.getByRole('button', { name: 'Dismiss' });
+  await dismiss.waitFor({ timeout: 4000 }).catch(() => undefined);
   if (await dismiss.isVisible()) await dismiss.click();
   await page.mouse.move(VIEWPORT.width - 1, VIEWPORT.height - 1);
   await page.waitForTimeout(300);

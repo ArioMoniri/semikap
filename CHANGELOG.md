@@ -22,7 +22,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   pages; the model registry and the foundation-model panels live under Models, where the
   foundation panels run on the series open in Radiology. Copy is rewritten throughout: no
   emoji or status glyphs, no version numbers or debug strings, and every empty state says what
-  to do next. `e2e/navigation.spec.ts` checks mouse and keyboard reach of every workspace and
+  to do next. The pathology panels use the same tokens, and its viewer stays dark like OHIF.
+  `e2e/navigation.spec.ts` checks mouse and keyboard reach of every workspace and
   regenerates the screenshots in `docs/assets/screenshots/` with `UPDATE_SCREENSHOTS=1`.
 
 ### Fixed

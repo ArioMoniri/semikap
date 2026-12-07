@@ -84,8 +84,8 @@ export function PathologyExamplesPanel({ onSlide, onModel, onError }: Props) {
   }, [refresh]);
 
   return (
-    <div className="space-y-2 text-xs">
-      <p className="text-slate-500 dark:text-slate-400">
+    <div className="space-y-2 text-body-sm">
+      <p className="text-muted">
         Synthetic H&amp;E image (512 × 512 px, 0.5 µm/px, CC0) and a minimal tissue-mask model for
         checking the workflow end to end. Not real tissue; the model is not clinically meaningful.
       </p>
@@ -94,12 +94,12 @@ export function PathologyExamplesPanel({ onSlide, onModel, onError }: Props) {
           (f) => (
             <li
               key={f.name}
-              className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300"
+              className="flex items-center justify-between gap-2 text-muted"
             >
-              <span className="min-w-0 truncate font-mono text-[11px]" title={f.description}>
+              <span className="min-w-0 truncate font-mono text-caption" title={f.description}>
                 {f.name}
               </span>
-              <span className="shrink-0 text-[10px] text-slate-400">
+              <span className="shrink-0 text-caption text-subtle">
                 {f.bytes === null
                   ? 'not downloaded'
                   : f.bytes < 1024
@@ -144,13 +144,14 @@ export function PathologyExamplesPanel({ onSlide, onModel, onError }: Props) {
             onClick={handleDownload}
             disabled={busy !== null}
             className="flex-1 gap-1.5"
+            title="About 220 KB"
           >
             {busy === 'download' ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <Download className="h-3.5 w-3.5" />
             )}
-            Download examples (about 220 KB)
+            Download examples
           </Button>
         )}
       </div>

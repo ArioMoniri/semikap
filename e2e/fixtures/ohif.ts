@@ -58,7 +58,7 @@ export async function waitForViewer(page: Page): Promise<void> {
 
 /** Open examples/CT_AVM.nii.gz in OHIF and wait until the viewport shows it. */
 export async function openCtAvm(page: Page): Promise<Frame> {
-  await dropFiles(page.locator('.border-dashed', { hasText: 'Medical image' }).first(), [example('CT_AVM.nii.gz')]);
+  await dropFiles(page.getByTestId('image-dropzone'), [example('CT_AVM.nii.gz')]);
   await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
   await expect(page.getByRole('status', { name: 'Study' })).toContainText('256 × 242 × 154');
   const frame = await ohifFrame(page);

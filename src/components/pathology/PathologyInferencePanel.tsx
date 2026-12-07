@@ -118,17 +118,17 @@ export function PathologyInferencePanel({
   }, [getVisibleRegion, run]);
 
   return (
-    <div className="space-y-2 text-xs">
+    <div className="space-y-2 text-body-sm">
       {!slide || !model ? (
-        <p className="text-slate-500 dark:text-slate-400">
+        <p className="text-muted">
           {!slide ? 'Load a slide' : 'Load a model'} to run inference.
         </p>
       ) : null}
 
       {meta && !mpp ? <MppInput onApply={onManualMpp} /> : null}
 
-      <div className="grid grid-cols-2 gap-1.5">
-        <Button size="sm" onClick={runFull} disabled={!ready} className="gap-1.5">
+      <div className="grid grid-cols-1 gap-1.5">
+        <Button variant="primary" onClick={runFull} disabled={!ready} className="gap-1.5">
           {active ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
@@ -150,7 +150,7 @@ export function PathologyInferencePanel({
 
       {active ? (
         <div className="space-y-1" role="status" aria-label="Inference progress">
-          <div className="text-[11px] text-slate-500">
+          <div className="text-caption text-muted">
             {progress ? STAGE_LABEL[progress.stage] : 'Starting'}
             {progress?.stage === 'inference' ? ` · ${(progress.fraction * 100).toFixed(0)}%` : ''}
           </div>
@@ -159,7 +159,7 @@ export function PathologyInferencePanel({
       ) : null}
 
       {error ? (
-        <div role="alert" className="rounded-md border border-red-200 bg-red-50 p-2 text-red-700">
+        <div role="alert" className="rounded-sm border border-line p-2 text-danger">
           Inference failed: {error}
         </div>
       ) : null}
@@ -174,13 +174,13 @@ function MppInput({ onApply }: { onApply(mpp: number): void }) {
   const value = Number(draft);
   const valid = Number.isFinite(value) && value >= 0.05 && value <= 20;
   return (
-    <div className="space-y-1.5 rounded-md border border-amber-200 bg-amber-50 p-2 text-amber-900 dark:border-amber-900/40 dark:bg-amber-900/20 dark:text-amber-200">
+    <div className="space-y-1.5 rounded-sm border border-line p-2 text-warning">
       <div>
         This slide has no scan resolution. Models and the ruler need it. Typical values: 0.25 µm/px
         (40×), 0.5 (20×), 1.0 (10×).
       </div>
       <div className="flex items-center gap-1.5">
-        <label htmlFor="pathology-mpp" className="text-[11px] font-medium">
+        <label htmlFor="pathology-mpp" className="text-caption font-medium">
           Resolution
         </label>
         <input
@@ -191,15 +191,15 @@ function MppInput({ onApply }: { onApply(mpp: number): void }) {
           step={0.01}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          className="w-20 rounded border border-amber-300 bg-white px-1.5 py-0.5 font-mono text-[11px] tabular-nums focus:border-tamias-accent focus:outline-none dark:border-amber-900/40 dark:bg-slate-900"
+          className="w-20 rounded border border-line bg-raised px-1.5 py-0.5 font-mono text-caption tabular-nums focus:border-line-strong"
         />
-        <span className="text-[11px]">µm/px</span>
+        <span className="text-caption">µm/px</span>
         <Button
           size="sm"
           variant="outline"
           disabled={!valid}
           onClick={() => onApply(value)}
-          className="ml-auto h-6 text-[11px]"
+          className="ml-auto h-6 text-caption"
         >
           Apply
         </Button>

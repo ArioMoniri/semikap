@@ -25,23 +25,23 @@ export function DisplayWindowControls({ auto, current, onApply }: Props) {
   const hi = Number(high);
   const valid = low !== '' && high !== '' && Number.isFinite(lo) && Number.isFinite(hi) && hi > lo;
   const field =
-    'w-20 rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-[11px] tabular-nums focus:border-tamias-accent focus:outline-none dark:border-slate-700 dark:bg-slate-900';
+    'w-20 rounded border border-line bg-raised px-1.5 py-0.5 font-mono text-caption tabular-nums focus:border-line-strong';
 
   return (
     <fieldset
-      className="mt-2 space-y-1.5 rounded-md border border-slate-200 p-2 text-xs dark:border-slate-800"
+      className="mt-2 space-y-1.5 rounded-sm border border-line p-2 text-body-sm"
       aria-label="Display window"
     >
-      <legend className="flex items-center gap-1 px-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+      <legend className="flex items-center gap-1 px-1 text-caption font-medium text-muted">
         <Contrast className="h-3 w-3" />
         Display window
       </legend>
-      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+      <p className="text-caption text-muted">
         This slide stores more than 8 bits per sample. Values from minimum to maximum are shown
         black to white. Inference uses the same window.
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
-        <label htmlFor="pathology-window-low" className="text-[11px]">
+        <label htmlFor="pathology-window-low" className="text-caption">
           Minimum
         </label>
         <input
@@ -51,7 +51,7 @@ export function DisplayWindowControls({ auto, current, onApply }: Props) {
           onChange={(e) => setLow(e.target.value)}
           className={field}
         />
-        <label htmlFor="pathology-window-high" className="text-[11px]">
+        <label htmlFor="pathology-window-high" className="text-caption">
           Maximum
         </label>
         <input
@@ -82,7 +82,7 @@ export function DisplayWindowControls({ auto, current, onApply }: Props) {
         </Button>
       </div>
       {!valid ? (
-        <p className="text-[11px] text-red-600 dark:text-red-400">
+        <p className="text-caption text-danger">
           Enter numbers with the minimum below the maximum.
         </p>
       ) : null}
