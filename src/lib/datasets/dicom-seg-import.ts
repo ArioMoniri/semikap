@@ -15,8 +15,7 @@
 import * as dcmjsDefault from 'dcmjs';
 import { reconstructSegVolume, type SegFrame, type ImportedMask } from './dicom-reconstruct';
 
-export type { ImportedMask, SegFrame, SegSource } from './dicom-reconstruct';
-export { reconstructSegVolume } from './dicom-reconstruct';
+export type { ImportedMask } from './dicom-reconstruct';
 
 interface DcmjsRead {
   data: {

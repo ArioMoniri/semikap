@@ -48,7 +48,9 @@ function displayGeometry(vol: ScalarVolume, order: 'ascending' | 'descending'): 
   return geometryFromImagePlanes(planes);
 }
 
-describe('mask export on the source grid', () => {
+// The first case reads, converts and resamples the whole CT_AVM volume (~4 s locally, ~7 s on
+// CI runners), so the default 5 s per-test limit is too tight for real data.
+describe('mask export on the source grid', { timeout: 60_000 }, () => {
   for (const orientation of ['native', 'RAS', 'LPS'] as ModelOrientation[]) {
     for (const order of ['ascending', 'descending'] as const) {
       it(`CT_AVM, ${orientation} model, slices ${order}: export equals the model on the file array`, async () => {

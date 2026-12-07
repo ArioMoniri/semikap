@@ -1,4 +1,4 @@
-# 🧪 TAMIAS test kit
+# TAMIAS test kit
 
 A self-contained 3-file bundle that lets you verify your TAMIAS install end-to-end without hunting for medical imaging data or ML models elsewhere. Total size: **~470 KB**.
 
@@ -21,10 +21,10 @@ Logic:  fg_logit = voxels - 0.5    (after min-max normalisation to [0, 1])
 ```
 
 So you get a clean "everything bright is the segmentation" result on the CT image. Useful for confirming:
-- File loading works (DICOM/NIfTI/NRRD ingestion via NiiVue)
+- File loading works (DICOM/NIfTI/NRRD opened in the OHIF viewer)
 - Manifest parsing + SHA-256 verification
 - Sliding-window inference (it's set to 64×64×64 patches, 25% overlap)
-- Mask overlay rendering on the viewer
+- The result appearing as an OHIF segmentation
 - WebGPU vs WASM-SIMD backend selection
 - Mask export (NIfTI / DICOM-SEG)
 

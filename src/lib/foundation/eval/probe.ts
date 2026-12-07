@@ -275,7 +275,7 @@ function fitPredict(
   return predictProba(model, Xte);
 }
 
-export function balancedAccuracy(labels: readonly number[], predictions: readonly number[]): number {
+function balancedAccuracy(labels: readonly number[], predictions: readonly number[]): number {
   const classes = [...new Set(labels)];
   let sum = 0;
   for (const c of classes) {

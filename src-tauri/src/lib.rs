@@ -21,17 +21,6 @@ pub fn run() {
         // (so clicking a cached-model row opens its parent folder in
         // Finder/Explorer/the default Linux file manager).
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![
-            about,
-        ])
         .run(tauri::generate_context!())
         .expect("error while running TAMIAS desktop app");
-}
-
-#[tauri::command]
-fn about() -> String {
-    format!(
-        "TAMIAS desktop {} — Transparent locAl Medical Image AnalysiS Tool",
-        env!("CARGO_PKG_VERSION")
-    )
 }

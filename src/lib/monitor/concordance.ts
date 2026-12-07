@@ -96,7 +96,7 @@ export function binaryPairs(
   return { pairs, excluded };
 }
 
-export function tableOf(pairs: readonly { ai: 0 | 1; ref: 0 | 1 }[]): TwoByTwo {
+function tableOf(pairs: readonly { ai: 0 | 1; ref: 0 | 1 }[]): TwoByTwo {
   const t: TwoByTwo = { a: 0, b: 0, c: 0, d: 0 };
   for (const p of pairs) {
     if (p.ai === 1 && p.ref === 1) t.a++;
@@ -187,7 +187,7 @@ export function weightedKappa(table: readonly (readonly number[])[], weights: 'l
 }
 
 /** Prevalence- and bias-adjusted kappa, 2·p_o − 1. */
-export function pabak(t: TwoByTwo): number {
+function pabak(t: TwoByTwo): number {
   const n = t.a + t.b + t.c + t.d;
   return n > 0 ? (2 * (t.a + t.d)) / n - 1 : NaN;
 }

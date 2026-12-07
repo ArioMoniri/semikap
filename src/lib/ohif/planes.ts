@@ -59,7 +59,7 @@ export function planeFromCamera(g: VolumeGeometry, viewPlaneNormal: readonly num
 }
 
 /** In-plane axes (u = columns, v = rows of the 2D image) for a plane normal. */
-export function inPlaneAxes(axis: VoxelAxis): [VoxelAxis, VoxelAxis] {
+function inPlaneAxes(axis: VoxelAxis): [VoxelAxis, VoxelAxis] {
   return axis === 0 ? [1, 2] : axis === 1 ? [0, 2] : [0, 1];
 }
 
@@ -108,7 +108,7 @@ export function insertPlane(
 }
 
 /** Annotation labels that mark a point prompt as negative (exclude). */
-export const NEGATIVE_LABEL = /^\s*(-|neg|negative|exclude|background|bg)\b/i;
+const NEGATIVE_LABEL = /^\s*(-|neg|negative|exclude|background|bg)\b/i;
 
 /**
  * SAM prompts lying on `plane`, in the plane's pixel coordinates. An

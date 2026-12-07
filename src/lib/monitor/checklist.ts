@@ -62,7 +62,7 @@ export interface ChecklistInput {
   generatedAt?: string;
 }
 
-export const CHECKLIST_NOTE =
+const CHECKLIST_NOTE =
   'Item ids are TAMIAS topic keys and topics are short paraphrases, not the checklist text or official item numbers. ' +
   'Check each item against the published CLAIM 2024, STARD-AI and TRIPOD+AI checklists. ' +
   'Labels extracted from radiology reports are agreement with the report, not ground truth.';

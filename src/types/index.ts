@@ -118,14 +118,6 @@ export interface VolumeMetadata {
   modality?: Modality;
 }
 
-export interface InferenceProgress {
-  stage: 'preprocessing' | 'inference' | 'postprocessing' | 'done';
-  /** 0..1 within the current stage; -1 means indeterminate. */
-  fraction: number;
-  /** Optional human-readable message. */
-  message?: string;
-}
-
 export interface BackendInfo {
   /** Resolved execution provider. */
   provider: 'webgpu' | 'wasm';
@@ -160,12 +152,9 @@ export interface RunResult {
 // imports geotiff/openseadragon transitively.
 export type {
   DisplayRange,
-  Mpp,
   PathologyActivation,
-  PathologyFormat,
   PathologyManifest,
   PathologyNormalization,
-  PathologyOutputKind,
   PathologyROI,
   PathologyRunOutput,
   PickedSlide,

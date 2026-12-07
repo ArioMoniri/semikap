@@ -20,10 +20,8 @@
 import { parseManifest } from '../inference/manifest';
 import type { ModelManifest } from '../../types';
 
-export const FOUNDATION_SCHEMA = 'tamias.foundation.v1';
+const FOUNDATION_SCHEMA = 'tamias.foundation.v1';
 
-export type FoundationTask = 'embedding' | 'world-model' | 'vlm';
-export type FoundationRuntime = 'ort' | 'transformers.js';
 export type Dtype = 'fp32' | 'fp16' | 'int8' | 'uint8' | 'q8' | 'q4' | 'q4f16' | 'bnb4' | 'quantized';
 const DTYPES: readonly Dtype[] = ['fp32', 'fp16', 'int8', 'uint8', 'q8', 'q4', 'q4f16', 'bnb4', 'quantized'];
 
@@ -170,7 +168,7 @@ export type AnyManifest = { task: 'segmentation'; manifest: ModelManifest } | Fo
 
 type Obj = Record<string, unknown>;
 
-export class FoundationManifestError extends Error {
+class FoundationManifestError extends Error {
   constructor(
     readonly path: string,
     detail: string,

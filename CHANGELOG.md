@@ -33,6 +33,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Dead-code check (G8): `npm run knip` runs in CI and must report nothing. `knip.ts` lists the
+  entry points knip cannot find (workers, `scripts/*.mjs`, `ohif/*.js`, the `tools/stubs`
+  override target). Four component files are ignored until the UI restyle lands (see the file).
+- `tests/csp.test.ts`: the web and desktop Content-Security-Policies allow the same hosts,
+  load no third-party script, and connect only to the download allowlist.
+
 - Radiology SAM end-to-end test (`e2e/radiology-sam.spec.ts`, runs with `E2E_SAM=1` because
   it downloads SAM 2.1 Tiny from Hugging Face): CT_AVM in OHIF, encode the displayed slice, a
   Probe as the point prompt, accept, and check the OHIF segment against the probed vessel
@@ -101,6 +107,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- Test and build tooling: vitest 2 → 4.1 and vite 5 → 6.4, which clears the critical
+  `npm audit` findings (tinypool, cross-spawn) and the esbuild dev-server advisory. `adm-zip`
+  (listed by dcmjs, used only by its tests) is overridden to 0.6.1.
+- The PWA manifest icon is `favicon.svg`; it pointed at `icons/icon-192.png` and
+  `icons/icon-512.png`, which were never shipped.
 - One ONNX Runtime Web in the app. `onnxruntime-web` is pinned to the build Transformers.js
   uses (1.31.0-dev.20260914) and deduplicated with a `package.json` `overrides` entry, so
   `npm ls onnxruntime-web` shows one copy. All inference code imports it through
@@ -243,6 +254,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   bridge. TAMIAS' own DICOM-SEG writer and IDC series downloader (OHIF covers both).
 - Viewer-only preferences (screenshot folder, pinch sensitivity, distance unit,
   crosshair options, DPI calibration, clean-canvas toggles).
+- Leftovers found by knip and by hand: unused dependencies (`@radix-ui/react-dialog`,
+  `-scroll-area`, `-tabs`, `-tooltip`, `@tauri-apps/api` as a direct dependency, `dicom-parser`,
+  `@types/openseadragon`, `@typescript-eslint/eslint-plugin`, `@typescript-eslint/parser`,
+  `coi-serviceworker`); `listExamples`, `EXAMPLE_KIT`, `saveBytesToDirectory` and other exports
+  nothing called; unused types; the Tauri `about` command (never invoked) and the unused `serde`
+  crate; `examples/liver_vessel_threshold.json` (superseded by `liver_vessel_band.json`); the
+  vitest coverage block (its provider was never installed).
+
+### Security
+
+- Both Content-Security-Policies (`index.html`, `src-tauri/tauri.conf.json`) drop
+  `https://cdn.jsdelivr.net`, `https://pypi.org` and `https://files.pythonhosted.org`, left over
+  from TotalSegmentator's Pyodide runtime. The desktop policy also drops `https://github.com`
+  and `https://*.githubusercontent.com` in favour of `https://raw.githubusercontent.com`, the
+  only GitHub host the app fetches from (example kits).
 
 ## [0.15.0] — Batch benchmarking, Excel-results import & mask-difference visuals
 

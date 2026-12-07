@@ -242,7 +242,7 @@ function fmtP(p: number): string {
 // Input drift
 // ---------------------------------------------------------------------------
 
-export const CATEGORICAL_FIELDS = [
+const CATEGORICAL_FIELDS = [
   'site',
   'manufacturer',
   'scannerModel',
@@ -254,7 +254,7 @@ export const CATEGORICAL_FIELDS = [
   'sex',
   'ageBand',
 ] as const;
-export const NUMERIC_FIELDS = ['kvp', 'sliceThicknessMm'] as const;
+const NUMERIC_FIELDS = ['kvp', 'sliceThicknessMm'] as const;
 
 type CategoricalField = (typeof CATEGORICAL_FIELDS)[number];
 type NumericField = (typeof NUMERIC_FIELDS)[number];

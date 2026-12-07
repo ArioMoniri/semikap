@@ -306,7 +306,7 @@ function optIso(obj: Record<string, unknown>, key: string, path: string): string
  * number or MRN cannot pass as a hash. This is a heuristic guard against raw
  * identifiers, not proof that a value was hashed.
  */
-export const HASH_ID_RULE =
+const HASH_ID_RULE =
   '16-128 lowercase hex characters (at least one a-f when under 32), optionally prefixed like "pt-"';
 const HASH_ID_RE = /^(?:[a-z][a-z0-9]{0,7}-)?([0-9a-f]{16,128})$/;
 const DICOM_UID_RE = /^\d+(\.\d+){3,}$/;
@@ -586,7 +586,7 @@ const NEGATIVE_WORDS = new Set(['negative', 'neg', '0', 'false', 'no', 'n', 'abs
  * trimmed input unchanged when it is not a recognised synonym (the strict
  * parser then rejects or accepts it as an enum value).
  */
-export function normaliseBinary(raw: string): string {
+function normaliseBinary(raw: string): string {
   const t = raw.trim().toLowerCase();
   if (POSITIVE_WORDS.has(t)) return 'positive';
   if (NEGATIVE_WORDS.has(t)) return 'negative';

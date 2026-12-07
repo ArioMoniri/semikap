@@ -23,7 +23,7 @@ import type {
 import { DETECTION_EMPTY, parseHex, transparentLabelFor } from './overlay';
 
 /** Largest result buffer on either axis. */
-export const MAX_RESULT_SIDE = 16384;
+const MAX_RESULT_SIDE = 16384;
 
 export interface PatchOutput {
   data: Float32Array;
@@ -329,7 +329,7 @@ function positiveProbability(values: Float32Array, activation: PathologyActivati
 
 /** Patch label and its probability. A single sigmoid / probability output
  *  is binary: label 1 when p >= 0.5, else label 0 with 1 - p. */
-export function classify(
+function classify(
   values: Float32Array,
   activation: PathologyActivation
 ): { label: number; score: number } {

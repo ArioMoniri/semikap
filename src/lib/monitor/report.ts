@@ -56,7 +56,7 @@ export interface MonitoringReportOptions {
   benchmarkRecords?: readonly BenchmarkRecord[];
 }
 
-export const DEFAULT_REPORT_SUBGROUPS: { field: SubgroupField; metric: MonitorMetric }[] = [
+const DEFAULT_REPORT_SUBGROUPS: { field: SubgroupField; metric: MonitorMetric }[] = [
   { field: 'scannerModel', metric: 'agreement' },
   { field: 'scannerModel', metric: 'npa' },
   { field: 'scannerModel', metric: 'ppa' },

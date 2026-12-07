@@ -30,10 +30,6 @@ export function fromFlat(data: Float32Array | Float64Array, n: number, d: number
   return { n, d, data };
 }
 
-export function row(e: Embeddings, i: number): Float64Array {
-  return Float64Array.from(e.data.subarray(i * e.d, (i + 1) * e.d));
-}
-
 export function selectRows(e: Embeddings, idx: readonly number[]): Embeddings {
   const out = new Float64Array(idx.length * e.d);
   idx.forEach((r, i) => out.set(e.data.subarray(r * e.d, (r + 1) * e.d), i * e.d));
@@ -121,7 +117,7 @@ export function crossProduct(x: Embeddings, y: Embeddings): Float64Array {
  * Eigenvalues of a symmetric matrix (cyclic Jacobi rotations). Accurate to machine
  * precision; O(m³) per sweep, so keep m ≲ 1000.
  */
-export function symmetricEigenvalues(matrix: Float64Array, m: number, maxSweeps = 100): Float64Array {
+function symmetricEigenvalues(matrix: Float64Array, m: number, maxSweeps = 100): Float64Array {
   const a = Float64Array.from(matrix);
   for (let sweep = 0; sweep < maxSweeps; sweep++) {
     let off = 0;

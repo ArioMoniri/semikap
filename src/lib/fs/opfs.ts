@@ -26,11 +26,6 @@ async function sha256Hex(bytes: Bytes): Promise<string> {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export interface CachedModel {
-  hash: string;
-  bytes: Bytes;
-}
-
 export interface CachedModelMeta {
   hash: string;
   /** Display name from the manifest (or original file name as a fallback). */

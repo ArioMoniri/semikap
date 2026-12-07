@@ -88,7 +88,7 @@ export function affineSpacing(a: Affine): Vec3 {
  * Axis transform from a source voxel order to `code`: output axis `o` reads
  * source axis `perm[o]`, flipped when `flip[o]`.
  */
-export function axisTransform(affineRas: Affine, code: AxisCode): { perm: [number, number, number]; flip: [boolean, boolean, boolean] } {
+function axisTransform(affineRas: Affine, code: AxisCode): { perm: [number, number, number]; flip: [boolean, boolean, boolean] } {
   if (!isModelOrientation(code) || code === 'native') throw new Error(`Unknown orientation "${code}"`);
   const src = axisCodes(affineRas);
   const perm: [number, number, number] = [0, 0, 0];
