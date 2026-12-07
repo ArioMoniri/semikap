@@ -20,6 +20,8 @@ export interface AsyncKV {
   get(key: string): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
   delete(key: string): Promise<void>;
+  /** Every key held (all profiles). */
+  listKeys(): Promise<string[]>;
 }
 
 const DB_NAME = 'tamias-profile-data';
@@ -88,6 +90,8 @@ function indexedDbKV(): AsyncKV {
     delete: async (key) => {
       await run('readwrite', (s) => s.delete(key));
     },
+    listKeys: async () =>
+      ((await run<IDBValidKey[]>('readonly', (s) => s.getAllKeys())) ?? []).filter((k): k is string => typeof k === 'string'),
   };
 }
 
@@ -102,6 +106,7 @@ export function memoryKV(): AsyncKV & { readonly size: number; keys(): string[] 
     delete: async (key) => {
       m.delete(key);
     },
+    listKeys: async () => [...m.keys()],
     get size() {
       return m.size;
     },
@@ -126,9 +131,18 @@ const KEYS = {
 
 const keyFor = (profileId: string, base: string) => profileScope(profileId).key(base);
 
-/** Remove everything kept here for a profile (it is being deleted). */
+/**
+ * Remove everything kept here for a profile (it is being deleted): every key in
+ * the profile's namespace, including those other modules add later (such as
+ * the monitoring audit log), and the known keys even when the store cannot be
+ * listed.
+ */
 export async function clearProfileData(profileId: string, store?: AsyncKV): Promise<void> {
-  for (const base of Object.values(KEYS)) await kv(store).delete(keyFor(profileId, base));
+  const s = kv(store);
+  const keys = new Set(Object.values(KEYS).map((base) => keyFor(profileId, base)));
+  const suffix = keyFor(profileId, '');
+  for (const key of await s.listKeys()) if (key.endsWith(suffix)) keys.add(key);
+  for (const key of keys) await s.delete(key);
 }
 
 // --- Monitoring records ---------------------------------------------------------

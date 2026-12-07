@@ -152,3 +152,28 @@ export function storedOnlyBy(profileId: string, kv: SyncKV = sessionKV()): strin
   const others = heldByOthers(profileId, kv);
   return storedFoundationModels(profileId, kv).filter((k) => !others.has(k));
 }
+
+/**
+ * Download a model for the profile that asked for it. The owner is the active
+ * profile when the download starts: the stored copy joins that profile's list
+ * even when the user switches profile during the download. The model is
+ * loaded only while that profile is still the active one; otherwise this
+ * throws and nothing is loaded (it would appear in the next user's profile).
+ */
+export async function downloadForProfile<F>(opts: {
+  activeProfile: () => string | null;
+  cacheKey: string;
+  download: () => Promise<F>;
+  load: (files: F) => Promise<void>;
+  kv?: SyncKV;
+}): Promise<void> {
+  const owner = opts.activeProfile();
+  const files = await opts.download();
+  if (owner) addStoredFoundationModel(owner, opts.cacheKey, opts.kv);
+  if (opts.activeProfile() !== owner) {
+    throw new Error(
+      'The profile changed while the model was downloading. It was stored for the profile that asked for it, but not loaded.',
+    );
+  }
+  await opts.load(files);
+}

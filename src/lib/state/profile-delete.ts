@@ -22,6 +22,7 @@ import { sessionKV, type SyncKV } from '../fs/storage-probe';
 import { deleteProfile, profileScope } from '../workspace/profiles';
 import { modelsOnlyHeldBy } from './model-cache-index';
 import { clearProfileData, type AsyncKV } from './profile-data';
+import { migrateModelCache } from './profile-migration';
 
 export interface DeleteProfileDeps {
   kv?: SyncKV;
@@ -45,6 +46,8 @@ export async function deleteProfileAndData(profileId: string, deps: DeleteProfil
   const kv = deps.kv ?? sessionKV();
   // Decide which shared bytes go while the profile's lists still exist.
   const cached = await (deps.listCachedModels ?? listCachedModels)().catch(() => []);
+  // Models cached before per-profile lists are Local's, even when this profile loaded one too.
+  await migrateModelCache(async () => cached, kv);
   const models = modelsOnlyHeldBy(profileId, cached, kv);
   const foundation = storedOnlyBy(profileId, kv);
 

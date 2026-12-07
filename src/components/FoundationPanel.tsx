@@ -23,7 +23,7 @@ import {
 } from '../lib/foundation/runtime';
 import { modelLabel, newModelId, useFoundationStore, type LoadedFoundationModel } from '../lib/foundation/store';
 import {
-  addStoredFoundationModel,
+  downloadForProfile,
   removeStoredFoundationModel,
   storedFoundationModels,
   type CachedEmbedding,
@@ -156,18 +156,23 @@ function ModelLoader() {
 
   const fromHub = () =>
     run(async (m) => {
-      abort.current = new AbortController();
-      const files = await downloadFromHub(m, {
-        signal: abort.current.signal,
-        onProgress: (p) =>
-          setProgress({
-            text: `Downloading ${p.file} (${p.index + 1} of ${p.count})`,
-            fraction: p.total ? p.loaded / p.total : 0,
+      const controller = new AbortController();
+      abort.current = controller;
+      // The profile that starts the download owns the stored copy, even if the user switches meanwhile.
+      await downloadForProfile({
+        activeProfile: () => useFoundationStore.getState().profileId,
+        cacheKey: cacheKey(m),
+        download: () =>
+          downloadFromHub(m, {
+            signal: controller.signal,
+            onProgress: (p) =>
+              setProgress({
+                text: `Downloading ${p.file} (${p.index + 1} of ${p.count})`,
+                fraction: p.total ? p.loaded / p.total : 0,
+              }),
           }),
+        load: (files) => loadWith(m, files),
       });
-      const profileId = useFoundationStore.getState().profileId;
-      if (profileId) addStoredFoundationModel(profileId, cacheKey(m));
-      await loadWith(m, files);
     });
 
   // Stored copies are shared bytes, but a profile only uses the ones it downloaded.

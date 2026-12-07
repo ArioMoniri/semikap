@@ -9,7 +9,10 @@
  *
  * Models cached before this list existed belong to nobody; they are shown in
  * the default Local profile only (the profile everyone used until then),
- * unless another profile has them in its registry.
+ * unless another profile has them in its registry. `claimLegacyModels` (run
+ * once at start, lib/state/profile-migration.ts) writes them into Local's
+ * list, so Local keeps them when another profile loads the same model, and
+ * deleting that profile does not remove bytes Local still uses.
  */
 
 import { listRegistry } from '../registry/registry';
@@ -79,9 +82,23 @@ export function removeProfileModel(
 }
 
 /**
+ * Give Local the cached models no profile lists (those cached before profiles
+ * had their own lists): they join Local's list, so they count as held by
+ * Local from then on. Returns how many were added.
+ */
+export function claimLegacyModels(cachedHashes: readonly string[], store: KVStore | null = defaultStore()): number {
+  const others = heldByOthers(DEFAULT_PROFILE_ID, store);
+  const own = profileModelHashes(DEFAULT_PROFILE_ID, store);
+  const added = [...new Set(cachedHashes)].filter((h) => !others.has(h) && !own.includes(h));
+  if (added.length > 0) write(DEFAULT_PROFILE_ID, [...own, ...added], store);
+  return added.length;
+}
+
+/**
  * The cached models only this profile uses: their bytes go when it is
  * deleted. `cached` is every model in the device cache; for the Local profile
- * it adds the models cached before profiles had their own lists.
+ * it adds the models cached before profiles had their own lists. Those count
+ * as held by Local for every other profile once `claimLegacyModels` has run.
  */
 export function modelsOnlyHeldBy(
   profileId: string,

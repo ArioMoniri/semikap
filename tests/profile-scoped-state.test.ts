@@ -27,9 +27,12 @@ const { createProfile, DEFAULT_PROFILE_ID, ensureLocalDefaultProfile, listProfil
   '../src/lib/workspace/profiles'
 );
 const { loadRecentFiles, saveRecentFiles } = await import('../src/lib/state/recent-files');
-const { migrateFoundationCache, migrateRecentFiles, migrateSharedProfileData } = await import('../src/lib/state/profile-migration');
+const { migrateFoundationCache, migrateModelCache, migrateRecentFiles, migrateSharedProfileData } = await import(
+  '../src/lib/state/profile-migration'
+);
 const {
   addStoredFoundationModel,
+  downloadForProfile,
   loadFoundationSettings,
   removeStoredFoundationModel,
   saveFoundationSettings,
@@ -40,8 +43,8 @@ const { useBenchmarkStore } = await import('../src/lib/state/benchmarkStore');
 const { useFoundationStore } = await import('../src/lib/foundation/store');
 const { startProfileSwitchReset } = await import('../src/lib/state/profile-switch');
 const { deleteProfileAndData } = await import('../src/lib/state/profile-delete');
-const { addProfileModel } = await import('../src/lib/state/model-cache-index');
-const { memoryKV, saveOpenStudy, loadOpenStudy } = await import('../src/lib/state/profile-data');
+const { addProfileModel, visibleCachedModels } = await import('../src/lib/state/model-cache-index');
+const { clearProfileData, memoryKV, saveOpenStudy, loadOpenStudy } = await import('../src/lib/state/profile-data');
 
 /** A localStorage stand-in (getItem/setItem/removeItem/key/length). */
 function fakeLocalStorage(opts: { refuseWrites?: boolean } = {}) {
@@ -231,6 +234,34 @@ describe('isolation between profiles', () => {
     expect(removeStoredFoundationModel(DEFAULT_PROFILE_ID, 'k')).toEqual({ usedElsewhere: false });
   });
 
+  it('a download belongs to the profile that started it, and is not loaded after a switch', async () => {
+    let active: string | null = 'p-a';
+    let finish!: (files: string) => void;
+    const loaded: string[] = [];
+    const done = downloadForProfile({
+      activeProfile: () => active,
+      cacheKey: 'org_enc@main',
+      download: () => new Promise<string>((resolve) => (finish = resolve)),
+      load: async (files) => void loaded.push(`${active}:${files}`),
+    });
+    active = 'p-b';
+    finish('weights');
+    await expect(done).rejects.toThrow(/profile changed/);
+    expect(storedFoundationModels('p-a')).toEqual(['org_enc@main']);
+    expect(storedFoundationModels('p-b')).toEqual([]);
+    expect(loaded).toEqual([]);
+
+    // Without a switch the model is stored and loaded for the same profile.
+    await downloadForProfile({
+      activeProfile: () => active,
+      cacheKey: 'org_vlm@main',
+      download: async () => 'vlm',
+      load: async (files) => void loaded.push(`${active}:${files}`),
+    });
+    expect(storedFoundationModels('p-b')).toEqual(['org_vlm@main']);
+    expect(loaded).toEqual(['p-b:vlm']);
+  });
+
   it('reads corrupt or foreign settings as the defaults', () => {
     ls.setItem(profileScope('p1').key('tamias.foundation.settings.v1'), '{"device":"gpu","benchmark":{"k":-3,"mode":"x"}}');
     expect(loadFoundationSettings('p1')).toEqual(loadFoundationSettings(null));
@@ -303,6 +334,43 @@ describe('deleting a profile', () => {
       clearRecords: async () => undefined,
     });
     expect(removed).toEqual(['legacy']);
+  });
+
+  it('keeps a model cached before per-profile lists for Local when another profile that loaded it is deleted', async () => {
+    ensureLocalDefaultProfile(ls);
+    const reader = await createProfile('Reader2', undefined, ls);
+    const cached = [{ hash: 'legacy' }];
+    // Start-up: the model nobody lists becomes Local's (once).
+    expect(await migrateModelCache(async () => cached)).toBe(1);
+    expect(await migrateModelCache(async () => [...cached, { hash: 'later' }])).toBe(0);
+    // Reader2 picks the same file: same hash, same bytes. Local still sees it.
+    addProfileModel(reader.id, 'legacy', ls);
+    expect(visibleCachedModels(cached, DEFAULT_PROFILE_ID, ls).map((m) => m.hash)).toEqual(['legacy']);
+
+    const removed: string[] = [];
+    await deleteProfileAndData(reader.id, {
+      data: memoryKV(),
+      listCachedModels: async () => cached,
+      deleteModelBytes: async (h) => void removed.push(h),
+      deleteFoundationCopy: async () => undefined,
+      clearRecords: async () => undefined,
+    });
+    expect(removed).toEqual([]);
+    expect(visibleCachedModels(cached, DEFAULT_PROFILE_ID, ls).map((m) => m.hash)).toEqual(['legacy']);
+  });
+
+  it('removes every saved-data key in the profile\'s namespace, also keys no list names', async () => {
+    const data = memoryKV();
+    const audit = profileScope('p1').key('tamias.data.monitorAudit.v1');
+    const later = profileScope('p1').key('tamias.data.somethingAddedLater.v3');
+    const otherAudit = profileScope('p2').key('tamias.data.monitorAudit.v1');
+    await data.set(audit, [{ at: 'now', action: 'import' }]);
+    await data.set(later, { x: 1 });
+    await data.set(otherAudit, [{ at: 'now', action: 'import' }]);
+    await saveOpenStudy('p1', { origin: 'local', name: 'a.nii', openedAt: 'now' }, data);
+
+    await clearProfileData('p1', data);
+    expect(data.keys()).toEqual([otherAudit]);
   });
 });
 

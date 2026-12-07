@@ -52,12 +52,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
     saved per profile; the last embeddings are kept in memory per profile for the session. Each
     profile lists the Hugging Face downloads it stored, and **Use stored copy** offers only
     those (`src/lib/foundation/profile-state.ts`). A model still loading, or embeddings still
-    running, when the profile changes are not kept.
-  - The old shared recent-files list and the models stored before this change move to the
-    Local profile once (`src/lib/state/profile-migration.ts`). Running it again adds nothing;
-    the old list stays while the browser refuses to store Local's copy.
+    running, when the profile changes are not kept. A Hugging Face download belongs to the
+    profile that started it; when the profile changes before it finishes, it is stored for that
+    profile and not loaded.
+  - The old shared recent-files list, the foundation models stored before this change and the
+    cached models no profile lists move to the Local profile once
+    (`src/lib/state/profile-migration.ts`). Running it again adds nothing; the old list stays
+    while the browser refuses to store Local's copy. A model Local had before profiles kept
+    their own lists stays Local's when another profile loads it, so deleting that profile keeps
+    it.
   - Deleting a profile (after a confirmation) removes its data: every key in its namespace,
-    its IndexedDB entries, its benchmark runs, its embeddings in memory, and the cached and
+    every IndexedDB entry in its namespace (also keys added later), its benchmark runs, its embeddings in memory, and the cached and
     stored model files no other profile uses (`src/lib/state/profile-delete.ts`). Before, only
     the profile entry was removed, and its cached models then showed up in the Local profile.
   - Where localStorage is missing or full, these values live in memory for the session
