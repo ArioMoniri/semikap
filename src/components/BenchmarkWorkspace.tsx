@@ -17,7 +17,7 @@ import { useEffect, useId, useState, type ReactNode } from 'react';
 import * as Comlink from 'comlink';
 import { Crosshair, Download, Play, Trash2, X } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
-import { useBenchmarkStore } from '../lib/state/benchmarkStore';
+import { useBenchmarkStore, type ReferenceSnapshot } from '../lib/state/benchmarkStore';
 import { ohifBridge } from '../lib/ohif/instance';
 import { resampleLabelsToGeometry } from '../lib/ohif/bridge-core';
 import { readVolumeFile } from '../lib/ohif/volume-readers';
@@ -38,7 +38,9 @@ import { readDicomSeg } from '../lib/datasets/dicom-seg-import';
 import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import type { NavState, PanelId } from '../lib/ui/workspace';
 import { count } from '../lib/ui/format';
-import { labelName, segmentNameMap, type LabelNames } from '../lib/benchmark/label-names';
+import { alignToLabelSchema, labelName, segmentNameMap, type LabelNames } from '../lib/benchmark/label-names';
+import { describeMatches } from '../lib/labels/schema';
+import { useLabelSchemaStore } from '../lib/labels/store';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
 import { ActionButton, Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
@@ -277,6 +279,19 @@ export function BenchmarkWorkspace({
   const [diffSlice, setDiffSlice] = useState<DiffSlice | null>(null);
   const [lastScore, setLastScore] = useState<{ result: MultiLabelResult; names: (LabelNames | undefined)[] } | null>(null);
   const [scoring, setScoring] = useState<AbortController | null>(null);
+  const labelSchema = useLabelSchemaStore((st) => st.schema);
+
+  /** Set the reference, mapped onto the label schema when one is active, and say how its labels matched. */
+  function adoptReference(r: ReferenceSnapshot, message: string) {
+    if (!labelSchema) {
+      setReference(r);
+      setNotice(message);
+      return;
+    }
+    const [a] = alignToLabelSchema([{ mask: r.mask, ...(r.segmentNames ? { names: r.segmentNames } : {}) }], labelSchema);
+    setReference({ ...r, mask: a!.mask, segmentNames: a!.names });
+    setNotice(`${message} ${describeMatches(a!.matches, labelSchema.name)}`);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -296,15 +311,17 @@ export function BenchmarkWorkspace({
       setError('No inference result to capture. Run a model first.');
       return;
     }
-    setReference({
-      source: 'result',
-      label: `${model?.manifest.name ?? 'model'} output`,
-      mask: new Uint8Array(result.mask),
-      dims: result.dims,
-      spacing: result.spacing,
-      ...(model ? { segmentNames: { ...model.manifest.output.labels } } : {}),
-    });
-    setNotice('Captured current result as the reference.');
+    adoptReference(
+      {
+        source: 'result',
+        label: `${model?.manifest.name ?? 'model'} output`,
+        mask: new Uint8Array(result.mask),
+        dims: result.dims,
+        spacing: result.spacing,
+        ...(model ? { segmentNames: { ...model.manifest.output.labels } } : {}),
+      },
+      'Captured current result as the reference.'
+    );
   }
 
   async function onImportReferenceFile(file: File | undefined) {
@@ -335,15 +352,17 @@ export function BenchmarkWorkspace({
           });
           out = { mask: rt.mask, dims: rt.dims, spacing: volume.meta.spacing };
         }
-        setReference({
-          source: 'volume',
-          label: file.name,
-          mask: out.mask,
-          dims: out.dims,
-          spacing: out.spacing ?? (volume?.meta.spacing ?? [1, 1, 1]),
-          ...(out.segmentNames && Object.keys(out.segmentNames).length ? { segmentNames: out.segmentNames } : {}),
-        });
-        setNotice(`Loaded DICOM reference "${file.name}" (${out.dims.join('×')}).`);
+        adoptReference(
+          {
+            source: 'volume',
+            label: file.name,
+            mask: out.mask,
+            dims: out.dims,
+            spacing: out.spacing ?? (volume?.meta.spacing ?? [1, 1, 1]),
+            ...(out.segmentNames && Object.keys(out.segmentNames).length ? { segmentNames: out.segmentNames } : {}),
+          },
+          `Loaded DICOM reference "${file.name}" (${out.dims.join('×')}).`
+        );
         return;
       }
       if (volume) {
@@ -359,13 +378,17 @@ export function BenchmarkWorkspace({
         const res = resampleLabelsToGeometry({ labels, dims: src.dims, affineRas: src.affineRas }, grid);
         const mask = new Uint8Array(res.length);
         for (let i = 0; i < res.length; i++) mask[i] = Math.min(255, res[i]!);
-        setReference({ source: 'volume', label: file.name, mask, dims: grid.dims, spacing: grid.spacing });
-        setNotice(`Loaded reference mask "${file.name}" on the viewer grid (${grid.dims.join('×')}).`);
+        adoptReference(
+          { source: 'volume', label: file.name, mask, dims: grid.dims, spacing: grid.spacing },
+          `Loaded reference mask "${file.name}" on the viewer grid (${grid.dims.join('×')}).`
+        );
         return;
       }
       const nm = await readNiftiMask(bytes, file.name);
-      setReference({ source: 'volume', label: file.name, mask: nm.mask, dims: nm.dims, spacing: nm.spacing });
-      setNotice(`Loaded reference mask "${file.name}" (${nm.dims.join('×')}).`);
+      adoptReference(
+        { source: 'volume', label: file.name, mask: nm.mask, dims: nm.dims, spacing: nm.spacing },
+        `Loaded reference mask "${file.name}" (${nm.dims.join('×')}).`
+      );
     } catch (e) {
       setError(`Could not read reference mask: ${(e as Error).message}`);
     } finally {
@@ -391,8 +414,10 @@ export function BenchmarkWorkspace({
     }
     try {
       const m = await readViewerMask(id);
-      setReference({ source: 'volume', label: m.label, mask: m.mask, dims: m.dims, spacing: m.spacing, segmentNames: m.names });
-      setNotice(`Captured viewer segmentation "${m.label}" as the reference.`);
+      adoptReference(
+        { source: 'volume', label: m.label, mask: m.mask, dims: m.dims, spacing: m.spacing, segmentNames: m.names },
+        `Captured viewer segmentation "${m.label}" as the reference.`
+      );
     } catch (e) {
       setError(`Could not read the segmentation: ${(e as Error).message}`);
     }
@@ -415,20 +440,34 @@ export function BenchmarkWorkspace({
     try {
       // Prediction: the latest model output, or a segmentation from the viewer
       // (for example the model output after manual correction).
-      const pred = predSegId
+      const raw = predSegId
         ? { ...(await readViewerMask(predSegId)), elapsedMs: 0 }
         : {
             mask: result!.mask,
             dims: result!.dims,
             spacing: result!.spacing,
             elapsedMs: result!.elapsedMs,
-            names: model?.manifest.output.labels,
+            names: model?.manifest.output.labels as LabelNames | undefined,
           };
-      const labelSet = new Set<number>([...uniqueLabels(reference.mask), ...uniqueLabels(pred.mask)]);
+      // Under a label schema both sides are mapped onto its values first.
+      let pred = raw;
+      let ref = { mask: reference.mask, names: reference.segmentNames as LabelNames | undefined };
+      if (labelSchema) {
+        const [p, r] = alignToLabelSchema(
+          [
+            { mask: raw.mask, ...(raw.names ? { names: raw.names } : {}) },
+            { mask: reference.mask, ...(reference.segmentNames ? { names: reference.segmentNames } : {}) },
+          ],
+          labelSchema
+        );
+        pred = { ...raw, mask: p!.mask, names: p!.names };
+        ref = { mask: r!.mask, names: r!.names };
+      }
+      const labelSet = new Set<number>([...uniqueLabels(ref.mask), ...uniqueLabels(pred.mask)]);
       const labels = [...labelSet].sort((a, b) => a - b);
       const t0 = performance.now();
       const metrics = await runScoring({
-        refMask: reference.mask,
+        refMask: ref.mask,
         refGrid: { dims: reference.dims, spacing: reference.spacing },
         predMask: pred.mask,
         predGrid: { dims: pred.dims, spacing: pred.spacing },
@@ -466,7 +505,7 @@ export function BenchmarkWorkspace({
       };
       await appendRecord(profileId!, record);
       addRecord(record);
-      setLastScore({ result: metrics, names: [pred.names, reference.segmentNames] });
+      setLastScore({ result: metrics, names: [pred.names, ref.names] });
       setNotice(
         `Scored ${count(labels.length, 'label')}: mean Dice ${fmt(metrics.macroDice)}. Saved to the leaderboard.`
       );

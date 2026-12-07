@@ -7,6 +7,7 @@ import { Button } from './ui/Button';
 import { Segmented } from './ui/Tabs';
 import { AboutPanel } from './AboutPanel';
 import { OhifAiModelSection } from './OhifAiModelSection';
+import { LabelSchemaSection } from './LabelSchemaSection';
 import {
   AuditLogSection,
   CrashReportsSection,
@@ -21,6 +22,7 @@ const GROUPS = [
   { id: 'compute', label: 'Compute' },
   { id: 'storage', label: 'Storage' },
   { id: 'viewer', label: 'Viewer' },
+  { id: 'labels', label: 'Labels' },
   { id: 'keyboard', label: 'Keyboard' },
   { id: 'privacy', label: 'Privacy and audit' },
   { id: 'about', label: 'About and updates' },
@@ -171,6 +173,15 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
           <Group id="viewer" title="Viewer">
             <Row label="OHIF AI tools" description="Model files for the viewer's own AI-assisted labelmap tools.">
               <OhifAiModelSection />
+            </Row>
+          </Group>
+
+          <Group id="labels" title="Labels">
+            <Row
+              label="Label schema"
+              description="One list of labels, with values, colours, reader guidelines, synonyms and DICOM codes, used to match model outputs and references."
+            >
+              <LabelSchemaSection />
             </Row>
           </Group>
 

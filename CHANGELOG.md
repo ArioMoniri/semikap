@@ -17,6 +17,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the Segmentation Algorithm Identification Sequence (family, name and version)
   (`src/lib/ohif/seg-provenance.ts`).
 
+- **Label schemas (`tamias.labelschema.v1`).** One list of labels with stable values (never
+  reused once retired), colours, reader guidelines, synonyms and coded concepts: Segmented
+  Property Category and Type as code triplets, plus a type modifier and an anatomic region
+  (`src/lib/labels/`). Settings, Labels imports and exports the JSON, starts from an example and
+  edits names, colours, synonyms and guidelines. Under a schema, a model result is shown in the
+  viewer with the schema's values, names and colours; a reference is mapped onto it when loaded;
+  scoring maps both sides first (`alignToLabelSchema` in `src/lib/benchmark/label-names.ts`), so
+  labels pair by meaning rather than by number; and DICOM-SEG exports carry the schema's codes
+  and colours. OHIF's retired SNOMED RT tissue code becomes SNOMED CT 85756007. Four example
+  schemas are in `examples/label-schemas/`; every code in them was checked against the code
+  dictionary of pydicom 3.0.2, and the one without a fitting code (AVM nidus) is marked for
+  checking.
+
 ### Changed
 
 - **README rewritten (G9, #16).** Plain description of what each workspace does, what stays

@@ -40,6 +40,8 @@ import type { ConvertModality } from './nifti-to-dicom';
 import { planeFromCamera, type ViewPlane } from './planes';
 import { geometryFromImagePlanes, sliceSpacingWarning, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
 import { applySegmentOrigins, lo, SegmentProvenance, type SegmentAlgorithm, type SegmentOrigin } from './seg-provenance';
+import { applySchemaToSegDataset } from '../labels/dicom';
+import type { LabelSchema } from '../labels/schema';
 
 /* ----------------------------- OHIF surface ------------------------------ */
 
@@ -1145,9 +1147,10 @@ export class OhifBridge {
 
   /**
    * A segmentation as a DICOM-SEG file (Part-10 bytes), built by OHIF's
-   * `generateSegmentation` command against the series it labels.
+   * `generateSegmentation` command against the series it labels. With a
+   * label schema, segments it knows get its coded concepts and colours.
    */
-  async dicomSegBytes(segmentationId: string): Promise<Uint8Array<ArrayBuffer>> {
+  async dicomSegBytes(segmentationId: string, opts: { schema?: LabelSchema | null } = {}): Promise<Uint8Array<ArrayBuffer>> {
     const cm = this.win().commandsManager;
     if (!cm) throw new Error('OHIF commands are not available');
     if (!this.services().segmentationService.getSegmentation(segmentationId)) throw new Error('Segmentation not found');
@@ -1158,6 +1161,7 @@ export class OhifBridge {
     const dataset = structuredClone(out.dataset);
     const origins = await this.segmentOrigins(segmentationId);
     nameSegDataset(dataset, this.services().segmentationService.getSegmentation(segmentationId)?.label, origins);
+    applySchemaToSegDataset(dataset, opts.schema ?? null);
     return segDatasetToPart10(dataset);
   }
 

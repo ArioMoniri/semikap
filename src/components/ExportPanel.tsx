@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, FileJson } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { gzipBytes, writeNifti1Uint8 } from '../lib/export/nifti';
+import { useLabelSchemaStore } from '../lib/labels/store';
 import { maskExportName } from '../lib/export/filenames';
 import { buildReproducibilityBundle, bundleToBytes } from '../lib/export/repro';
 import { saveBytes } from '../lib/fs/filesystem';
@@ -159,7 +160,7 @@ export function ExportPanel() {
     if (!segmentationId) return;
     try {
       await ensureStudyDisplayed();
-      const bytes = await ohifBridge.dicomSegBytes(segmentationId);
+      const bytes = await ohifBridge.dicomSegBytes(segmentationId, { schema: useLabelSchemaStore.getState().schema });
       const suggested = maskExportName({ series: volume?.name ?? baseName, model: modelOf(segmentationId), segmentation: segLabel, kind: 'dicom-seg' });
       if (await saveBytes(bytes, suggested, 'DICOM Segmentation', '.dcm')) {
         await appendAudit({

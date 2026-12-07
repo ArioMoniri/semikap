@@ -15,6 +15,8 @@ import { geometryToAffine } from '../lib/ohif/geometry';
 import { ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
 import { lpsAffineToRas, modelInput } from '../lib/inference/orientation';
 import { watchWorker } from '../lib/diagnostics/crash-log';
+import { useLabelSchemaStore } from '../lib/labels/store';
+import { schemaSegments } from '../lib/labels/schema';
 
 /**
  * Runs the loaded model on the series shown in OHIF and writes the label map
@@ -109,13 +111,18 @@ export function InferencePanel({ onOpenData }: Props = {}) {
       setRunMeta({ provider: res.provider, attempted: res.attempted, startedAt });
       // Model grid → OHIF display grid (a permutation / flip: exact).
       const labels = resampleLabelsToGeometry({ labels: res.mask, dims: res.dims, affineRas: input.affineRas }, display);
-      const segments = segmentSpecsFromManifest(model.manifest, res.labelCounts);
+      // Under a label schema the viewer shows the schema's values, names and
+      // colours; the result kept for scoring stays in the model's own values.
+      const schema = useLabelSchemaStore.getState().schema;
+      const onViewer = schema
+        ? schemaSegments(labels, model.manifest.output.labels, schema, model.manifest.output.colors)
+        : { labels, segments: segmentSpecsFromManifest(model.manifest, res.labelCounts) };
       const segmentationId = await ohifBridge.writeLabelmap({
-        labels,
+        labels: onViewer.labels,
         dims: display.dims,
         name: `${model.manifest.name} output`,
         algorithm: { name: model.manifest.name, version: model.manifest.version },
-        segments,
+        segments: onViewer.segments,
         displaySetInstanceUID: shown.displaySetInstanceUID,
       });
       setResult({

@@ -179,7 +179,7 @@ export function sequenceItems(seq: unknown): Record<string, unknown>[] {
 }
 
 /** SegmentNumber of a SegmentSequence item (OHIF writes it as a string). */
-export function segmentNumberOf(item: Record<string, unknown>): number {
+function segmentNumberOf(item: Record<string, unknown>): number {
   const v = Array.isArray(item.SegmentNumber) ? item.SegmentNumber[0] : item.SegmentNumber;
   return Number(v);
 }
