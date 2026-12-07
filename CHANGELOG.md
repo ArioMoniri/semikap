@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **README rewritten (G9, #16).** Plain description of what each workspace does, what stays
+  local, how to run it and how to bring a model, with screenshots of the app in use
+  (`e2e/readme-screenshots.spec.ts`, opt-in with `UPDATE_README_SCREENSHOTS=1`). Emoji removed
+  from the README and the docs.
 - **Interface redesign (G9, #16).** One design system: dark and light palettes as CSS variables
   (dark by default, light and System in Settings), one Inter type scale of six sizes, 4/6/8 px
   radii and 1 px borders. The contrast pairs are checked against WCAG AA in
@@ -344,6 +348,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Removed
 
+- README banner, download-button images, badge wall, star-history chart, and the
+  repo-visualizer workflow with its generated SVG. Old "before" screenshots.
 - NiiVue (`@niivue/niivue`) and the bespoke viewer: `Viewer`, ROI / measurement /
   slice-chip / crosshair / segment-label overlays, viewer toolbar, tool picker,
   Tools, Layout, Annotate, Correction, Sync & overlays, Measurements, DICOM tags and
