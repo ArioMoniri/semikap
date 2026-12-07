@@ -249,7 +249,8 @@ export function AppShell() {
             </div>
           </CollapsibleSection>
 
-          <CollapsibleSection title="Export" defaultOpen={!!result}>
+          {/* Remounts (and opens) when a run produces a result. */}
+          <CollapsibleSection key={result ? 'export-result' : 'export'} title="Export" defaultOpen={!!result}>
             <ExportPanel />
           </CollapsibleSection>
 

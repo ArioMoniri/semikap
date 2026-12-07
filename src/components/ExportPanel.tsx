@@ -10,6 +10,7 @@ import { maskForExport } from '../lib/export/mask-grid';
 import { affineSpacing } from '../lib/inference/orientation';
 import { convertedSeriesFor, ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
 import { zipStored } from '../lib/export/zip';
+import { labelStats, type LabelStat } from '../lib/export/stats';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card';
 import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
@@ -41,6 +42,31 @@ export function ExportPanel() {
     return segmentations[0]?.segmentationId ?? '';
   }, [picked, segmentations, result]);
   const segLabel = segmentations.find((s) => s.segmentationId === segmentationId)?.label ?? 'segmentation';
+
+  // Label volumes of the selected segmentation, re-read from the viewer when
+  // OHIF reports a change (brush / eraser edits), so they never go stale.
+  const [stats, setStats] = useState<{ id: string; spacing: [number, number, number]; rows: LabelStat[] } | null>(null);
+  useEffect(() => {
+    if (!segmentationId) {
+      setStats(null);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      ohifBridge
+        .readSegmentation(segmentationId)
+        .then((seg) => {
+          if (!cancelled) setStats({ id: segmentationId, spacing: seg.spacing, rows: labelStats(seg.labels, seg.spacing, seg.segments) });
+        })
+        .catch(() => {
+          if (!cancelled) setStats(null);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [segmentationId, segmentations]);
 
   const baseName = useMemo(() => {
     const v = volume?.name ?? 'tamias';
@@ -256,8 +282,15 @@ export function ExportPanel() {
 
   const labels = model?.manifest.output.labels ?? {};
   const colors = model?.manifest.output.colors ?? {};
-  const voxToMl = (result.spacing[0] * result.spacing[1] * result.spacing[2]) / 1000;
-  const voxToMm2Surface = (result.spacing[0] + result.spacing[1] + result.spacing[2]) / 3;
+  const spacing = stats?.id === segmentationId ? stats.spacing : result.spacing;
+  const voxToMl = (spacing[0] * spacing[1] * spacing[2]) / 1000;
+  const voxToMm2Surface = (spacing[0] + spacing[1] + spacing[2]) / 3;
+  const rows: { index: number; label: string; voxels: number; ml: number }[] =
+    stats?.id === segmentationId
+      ? stats.rows
+      : Object.entries(result.labelCounts)
+          .filter(([k]) => k !== '0')
+          .map(([k, voxels]) => ({ index: Number(k), label: labels[Number(k)] ?? `class ${k}`, voxels, ml: voxels * voxToMl }));
 
   return (
     <Card>
@@ -295,38 +328,34 @@ export function ExportPanel() {
             </tr>
           </thead>
           <tbody>
-            {Object.entries(result.labelCounts)
-              .filter(([k]) => k !== '0')
-              .map(([k, count]) => {
-                const idx = Number(k);
-                const name = labels[idx] ?? `class ${idx}`;
-                const color = colors[idx] ?? '#22c55e';
-                const ml = count * voxToMl;
-                // Crude surface approximation: cube-root proxy of the voxel
-                // count multiplied by mean spacing; explicitly indicative.
-                const surfaceMm2 = Math.pow(count, 2 / 3) * 6 * voxToMm2Surface * voxToMm2Surface;
-                return (
-                  <tr key={k} className="border-t border-slate-100">
-                    <td className="flex items-center gap-2 py-0.5">
-                      <span
-                        className="inline-block h-2.5 w-2.5 rounded-sm"
-                        style={{ background: color }}
-                      />
-                      {name}
-                    </td>
-                    <td className="py-0.5 text-right tabular-nums">{count.toLocaleString()}</td>
-                    <td className="py-0.5 text-right tabular-nums">{ml.toFixed(2)} mL</td>
-                    <td className="py-0.5 text-right tabular-nums">
-                      {surfaceMm2.toLocaleString(undefined, { maximumFractionDigits: 0 })}
-                    </td>
-                  </tr>
-                );
-              })}
+            {rows.map(({ index: idx, label: name, voxels: count, ml }) => {
+              const k = String(idx);
+              const color = colors[idx] ?? '#22c55e';
+              // Crude surface approximation: cube-root proxy of the voxel
+              // count multiplied by mean spacing; explicitly indicative.
+              const surfaceMm2 = Math.pow(count, 2 / 3) * 6 * voxToMm2Surface * voxToMm2Surface;
+              return (
+                <tr key={k} className="border-t border-slate-100">
+                  <td className="flex items-center gap-2 py-0.5">
+                    <span
+                      className="inline-block h-2.5 w-2.5 rounded-sm"
+                      style={{ background: color }}
+                    />
+                    {name}
+                  </td>
+                  <td className="py-0.5 text-right tabular-nums">{count.toLocaleString()}</td>
+                  <td className="py-0.5 text-right tabular-nums">{ml.toFixed(2)} mL</td>
+                  <td className="py-0.5 text-right tabular-nums">
+                    {surfaceMm2.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
         <div className="flex items-center gap-2 text-[11px] text-slate-500">
           <ImageIcon className="h-3 w-3" />
-          Volumes use the source-grid spacing; surface area is a marching-cubes-free voxel
+          Read from the viewer, so edits are included. Surface area is a marching-cubes-free voxel
           approximation, not a true mesh measurement.
         </div>
         <Badge variant="warn" className="gap-1">
