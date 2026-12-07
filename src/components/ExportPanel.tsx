@@ -6,7 +6,9 @@ import { buildReproducibilityBundle, bundleToBytes } from '../lib/export/repro';
 import { saveBytes } from '../lib/fs/filesystem';
 import { appendAudit } from '../lib/fs/audit';
 import { ohifBridge } from '../lib/ohif/instance';
-import { volumeMetaFromGeometry } from '../lib/ohif/bridge-core';
+import { maskForExport } from '../lib/export/mask-grid';
+import { affineSpacing } from '../lib/inference/orientation';
+import { ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card';
 import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
@@ -52,20 +54,17 @@ export function ExportPanel() {
     if (!segmentationId) return;
     setBusy('mask');
     try {
+      await ensureStudyDisplayed();
       const seg = await ohifBridge.readSegmentation(segmentationId);
-      if (seg.labels instanceof Uint16Array) {
+      // Local NIfTI / NRRD: write on the file's own grid (shape, voxel order,
+      // affine); DICOM / IDC: on the displayed series grid.
+      const out = maskForExport(seg, sourceVolumeFor(seg.seriesInstanceUID));
+      if (out.labels instanceof Uint16Array) {
         throw new Error('Label values above 255 cannot be written as an 8-bit NIfTI mask.');
       }
-      const meta = volumeMetaFromGeometry(seg);
-      const bytes = writeNifti1Uint8({
-        mask: seg.labels,
-        dims: meta.dims,
-        spacing: meta.spacing,
-        origin: meta.origin,
-        ...(meta.srowX ? { srowX: meta.srowX } : {}),
-        ...(meta.srowY ? { srowY: meta.srowY } : {}),
-        ...(meta.srowZ ? { srowZ: meta.srowZ } : {}),
-      });
+      const [srowX, srowY, srowZ] = out.affineRas.map((r) => [r[0]!, r[1]!, r[2]!, r[3]!] as [number, number, number, number]);
+      const meta = { dims: out.dims, spacing: affineSpacing(out.affineRas) };
+      const bytes = writeNifti1Uint8({ mask: out.labels, dims: out.dims, spacing: meta.spacing, srowX: srowX!, srowY: srowY!, srowZ: srowZ! });
       const suggested = `${baseName}__${segTag}__mask.nii`;
       const ok = await saveBytes(bytes, suggested, 'NIfTI label mask', '.nii');
       if (ok) {
