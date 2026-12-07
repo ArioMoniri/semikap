@@ -49,7 +49,7 @@ describe('buildChecklist', () => {
     const custom = buildMonitoringReport(RECORDS, {
       generatedAt: 'now',
       reference: 'truth',
-      stratifyBy: 'scannerModel',
+      stratifyBy: 'modelName',
       windows: { baseline: { to: '2024-03-01' } },
     });
     const alarms = custom.drift!.alarms.filter((a) => a.severity === 'alarm').length;
@@ -90,7 +90,7 @@ describe('buildChecklist', () => {
 });
 
 describe('monitoring section of the HTML report', () => {
-  const report = buildMonitoringReport(RECORDS, { generatedAt: '2026-12-07T00:00:00Z', stratifyBy: 'scannerModel' });
+  const report = buildMonitoringReport(RECORDS, { generatedAt: '2026-12-07T00:00:00Z', stratifyBy: 'modelName' });
   const html = generateHtmlReport({ profileName: 'Local', generatedAt: '2026-12-07', records: [], summary: [], monitoring: report });
 
   it('renders concordance, the period table, alarms, subgroups and the checklist', () => {
@@ -107,13 +107,13 @@ describe('monitoring section of the HTML report', () => {
 
   it('stays self-contained and escapes record text', () => {
     expect(html).not.toMatch(/<script|<link|https?:\/\//i);
-    const evil = RECORDS.map((r, i) => (i === 0 ? { ...r, scannerModel: '<b>x</b>' } : r));
+    const evil = RECORDS.map((r, i) => (i === 0 ? { ...r, modelName: '<b>x</b>' } : r));
     const h2 = generateHtmlReport({
       profileName: 'Local',
       generatedAt: 'now',
       records: [],
       summary: [],
-      monitoring: buildMonitoringReport(evil, { generatedAt: 'now', stratifyBy: 'scannerModel' }),
+      monitoring: buildMonitoringReport(evil, { generatedAt: 'now', stratifyBy: 'modelName' }),
     });
     expect(h2).not.toContain('<b>x</b>');
     expect(h2).toContain('&lt;b&gt;x&lt;/b&gt;');
@@ -130,7 +130,7 @@ describe('monitoring section of the HTML report', () => {
     expect(html).not.toContain('Weighted kappa');
     const graded = RECORDS.map((r, i) => ({
       ...r,
-      ai: { ...r.ai, ordinal: i % 4, ordinalLevels: 4 },
+      aiResult: { ...r.aiResult, ordinal: i % 4, ordinalLevels: 4 },
       ...(r.read ? { read: { ...r.read, ordinal: (i + (i % 3 === 0 ? 1 : 0)) % 4 } } : {}),
     }));
     const m = buildMonitoringReport(graded, { generatedAt: 'now' });

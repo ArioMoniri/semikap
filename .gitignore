@@ -26,3 +26,7 @@ playwright-report/
 # and the copy served at /ohif/ (public/ohif), both made by scripts/vendor-ohif.mjs
 public/ohif/
 .cache/ohif/
+
+# Python bytecode (e.g. from scripts/vjepa2)
+__pycache__/
+*.pyc

@@ -18,7 +18,7 @@ import type {
   LoadProgress,
 } from '../../workers/foundation.worker';
 import type { EmbedResult, Device, WorldModelOptions, WorldModelReport } from './engines/ort-engine';
-import type { GenerateRequest, GenerateResult } from './engines/tjs-engine';
+import type { FlorenceRequest, FlorenceResult, GenerateRequest, GenerateResult } from './engines/tjs-engine';
 import type { ImageItem, ImageSource } from './image-source';
 import type { FoundationManifest } from './manifest';
 import { describeFetchFailure, hfApiUrl, hfResolveUrl, isHfHost, matchLocalFiles, requiredFiles, selectTransformersFiles } from './hub';
@@ -298,6 +298,17 @@ export class FoundationRuntime {
     }
   }
 
+  /** A Florence-2 task; generation stops at the next token when `signal` aborts. */
+  async florence(id: string, req: FlorenceRequest, signal?: AbortSignal): Promise<FlorenceResult> {
+    throwIfCancelled(signal);
+    const job = this.job(signal);
+    try {
+      return await this.api.florence(id, req, job.key);
+    } finally {
+      job.done();
+    }
+  }
+
   unload(id: string): Promise<void> {
     return this.api.unload(id);
   }
@@ -308,5 +319,10 @@ let shared: FoundationRuntime | null = null;
 /** One worker for the whole app; models are keyed by id inside it. */
 export function foundationRuntime(): FoundationRuntime {
   shared ??= new FoundationRuntime();
+  return shared;
+}
+
+/** The worker if it was started (models can only be loaded once it is); never starts one. */
+export function startedFoundationRuntime(): FoundationRuntime | null {
   return shared;
 }

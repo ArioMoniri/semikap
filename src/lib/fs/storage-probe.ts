@@ -14,17 +14,31 @@
  * missing, or a write to it fails, the files live in memory until the window
  * closes. Large caches (model bytes) do not use it; they skip caching instead.
  *
+ * `sessionKV()` does the same for small settings kept in localStorage (recent
+ * files, per-profile foundation-model settings): a value the browser refuses
+ * to keep is held in memory until the window closes.
+ *
  * `probeStorage()` also checks that IndexedDB accepts a write, and the shell
  * shows {@link STORAGE_UNAVAILABLE_NOTICE} once when either store is missing.
- * The navigator and IndexedDB are injectable so tests run in node.
+ * The navigator, IndexedDB and localStorage are injectable so tests run in node.
  */
 
 export const STORAGE_UNAVAILABLE_NOTICE =
   'This browser window does not allow local storage (a private window?). Models and results will not be kept after you close it.';
 
+/** The parts of `localStorage` used here. */
+export interface LocalStorageLike {
+  readonly length: number;
+  key(index: number): string | null;
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
 export interface StorageEnv {
   storage?: { getDirectory?(): Promise<FileSystemDirectoryHandle> } | undefined;
   indexedDB?: IDBFactory | undefined;
+  localStorage?: LocalStorageLike | undefined;
 }
 
 export interface StorageStatus {
@@ -44,15 +58,26 @@ let statusPromise: Promise<StorageStatus> | null = null;
 let status: StorageStatus | null = null;
 const listeners = new Set<(s: StorageStatus) => void>();
 const memoryDirs = new Map<string, FileSystemDirectoryHandle>();
+/** sessionKV values the browser would not keep. */
+const memoryItems = new Map<string, string>();
 const warned = new Set<string>();
 /** Bumped by setStorageEnv so session stores forget a memory fallback. */
 let generation = 0;
+
+function defaultLocalStorage(): LocalStorageLike | undefined {
+  try {
+    return typeof localStorage === 'undefined' ? undefined : localStorage;
+  } catch {
+    return undefined; // reading the property throws where storage is blocked
+  }
+}
 
 function defaultEnv(): StorageEnv {
   const nav = typeof navigator === 'undefined' ? undefined : (navigator as Navigator & StorageEnv);
   return {
     storage: nav?.storage,
     indexedDB: typeof indexedDB === 'undefined' ? undefined : indexedDB,
+    localStorage: defaultLocalStorage(),
   };
 }
 
@@ -68,6 +93,7 @@ export function setStorageEnv(next: StorageEnv | null): void {
   statusPromise = null;
   status = null;
   memoryDirs.clear();
+  memoryItems.clear();
   warned.clear();
   generation++;
 }
@@ -191,6 +217,68 @@ export function sessionStore(name: string | null): SessionStore {
       current();
       return fallback === null;
     },
+  };
+}
+
+/** Minimal synchronous key/value surface over localStorage. */
+export interface SyncKV {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+  /** Every key held, in localStorage and in memory. */
+  keys(): string[];
+  /** False while the key's value lives in memory only (the browser refused to keep it). */
+  persists(key: string): boolean;
+}
+
+/**
+ * localStorage, or memory for the session where it is missing or refuses a
+ * write (quota, a private window, a sandboxed frame). Never throws.
+ */
+export function sessionKV(): SyncKV {
+  const backing = () => getEnv().localStorage;
+  return {
+    getItem(key) {
+      if (memoryItems.has(key)) return memoryItems.get(key)!;
+      try {
+        return backing()?.getItem(key) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    setItem(key, value) {
+      const ls = backing();
+      try {
+        if (!ls) throw new DOMException('localStorage is not available', 'NotSupportedError');
+        ls.setItem(key, value);
+        memoryItems.delete(key);
+      } catch (e) {
+        warnStorage('Local storage', e);
+        memoryItems.set(key, value);
+      }
+    },
+    removeItem(key) {
+      memoryItems.delete(key);
+      try {
+        backing()?.removeItem(key);
+      } catch {
+        /* nothing kept to remove */
+      }
+    },
+    keys() {
+      const out = new Set(memoryItems.keys());
+      try {
+        const ls = backing();
+        for (let i = 0; ls && i < ls.length; i++) {
+          const k = ls.key(i);
+          if (k !== null) out.add(k);
+        }
+      } catch {
+        /* only the memory keys */
+      }
+      return [...out];
+    },
+    persists: (key) => !memoryItems.has(key),
   };
 }
 

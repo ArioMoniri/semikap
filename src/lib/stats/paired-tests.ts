@@ -11,8 +11,9 @@
 import { normalTwoTailedP } from './normal';
 import { logGamma } from './corrected-tests';
 
-// --- seeded PRNG (mulberry32) for reproducible resampling ---------------
-function mulberry32(seed: number): () => number {
+// --- seeded PRNG (mulberry32) for reproducible resampling and sampling ---
+/** Seeded uniform [0, 1) generator (mulberry32); the same seed gives the same sequence. */
+export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return function () {
     a |= 0;

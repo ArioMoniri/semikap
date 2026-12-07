@@ -19,10 +19,12 @@ tools are OHIF's own. Public studies can be searched and opened from the NCI
 A model's output becomes an OHIF segmentation you can edit with brush, eraser and
 threshold tools, then export as DICOM-SEG or as NIfTI on the source grid.
 
-**Pathology.** Whole-slide images (OME-TIFF, Aperio SVS, Hamamatsu NDPI, TIFF, PNG,
-JPEG) open in OpenSeadragon. Tile models run for segmentation, classification,
-detection or heatmaps; measurements use the slide's microns per pixel. JPEG 2000
-slides are not decoded in the browser; TAMIAS tells you how to convert them.
+**Pathology.** Whole-slide images (OME-TIFF, Aperio SVS including JPEG 2000, Hamamatsu
+NDPI, Leica SCN, 3DHISTECH MRXS, Zeiss CZI, TIFF, JPEG 2000, PNG, JPEG) open in
+OpenSeadragon, decoded on the device. Tile models run for segmentation, classification,
+detection or heatmaps; measurements use the slide's microns per pixel. Files TAMIAS cannot
+decode (for example CZI with JPEG XR) are refused with the conversion to use; see
+[docs/PATHOLOGY.md](docs/PATHOLOGY.md#support-by-format).
 
 **Segment Anything.** SAM 2.1 (Tiny, Base+) and MedSAM run in both modes with point
 and box prompts. Weights are downloaded once from Hugging Face and cached locally.
@@ -53,12 +55,14 @@ they are stored. See [docs/MONITORING.md](docs/MONITORING.md).
 
 ![Monitoring: agreement between the AI and the radiologist's read, by month](docs/assets/screenshots/readme-monitoring.png)
 
-**Foundation models.** Embedding models (DINOv2, RAD-DINO, BiomedCLIP, I-JEPA),
-JEPA world models (V-JEPA 2, exported to ONNX yourself; the steps are in the docs) and
-small vision-language models such as SmolVLM run locally through ONNX Runtime Web or
+**Foundation models.** Embedding models (DINOv2, RAD-DINO, BiomedCLIP, I-JEPA, the
+V-JEPA 2 encoder on still images), JEPA world models (V-JEPA 2 with its predictor,
+exported with `scripts/vjepa2`), small vision-language models such as SmolVLM, and
+Florence-2 for captions, detection and grounding run locally through ONNX Runtime Web or
 Transformers.js. Larger VLMs like MedGemma need a GPU with 8 GB or more and are untested. Benchmarks include kNN and
 linear-probe accuracy, retrieval, representation quality (RankMe, alignment and
-uniformity, CKA), latent prediction error for world models, and VQA accuracy for VLMs.
+uniformity, CKA), latent prediction error for world models, VQA accuracy for VLMs, and
+object hallucination (CHAIR, POPE) for captions and detections.
 Licences are shown and gated per model. See [docs/FOUNDATION_MODELS.md](docs/FOUNDATION_MODELS.md).
 
 ## What stays local
@@ -67,8 +71,9 @@ Licences are shown and gated per model. See [docs/FOUNDATION_MODELS.md](docs/FOU
   are ones you start: model and example downloads, and IDC reads.
 - The content security policy allows exactly those hosts, and a CI test
   (`tests/onprem-invariant.test.ts`, `tests/csp.test.ts`) fails if code adds another.
-- Profiles, model registry, benchmark runs and monitoring records are stored in the
-  browser (IndexedDB, OPFS) per profile. A profile can have a passphrase.
+- Profiles, model registry, recent files, foundation-model settings, benchmark runs and
+  monitoring records are stored in the browser (localStorage, IndexedDB, OPFS) per
+  profile. A profile can have a passphrase. Deleting a profile removes its data.
 
 ## Running it
 

@@ -52,6 +52,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   reader variability, and a note on why agreeing with a consensus is easier than agreeing with
   one reader (`src/lib/agreement/reader-band.ts`).
 
+- **Monitoring audit log.** Imports, Forget, alarm-limit and setting changes, alarms, stop-rule
+  decisions and exports are written to a per-profile, append-only log (`tamias.audit.v1`) in which
+  each record holds the SHA-256 of the previous hash plus its own canonical JSON.
+  `verifyAuditLog()` reports the first broken link; the panel shows the head hash to record
+  outside TAMIAS, checks the log against a recorded head, and exports the log with its head.
+  Imports are logged with a generic label ("CSV import") and the SHA-256 of the file's bytes,
+  never the file name, which can carry an identifier. Storage errors are handled per profile and
+  retried on the next append; `deleteAuditLog(profileId)` removes a deleted profile's log.
+- **Stop rules.** Every drift or performance alarm opens a stop-rule event (rule, statistic,
+  threshold, window, model version, and the encoder model for alarms computed on another model's
+  output, such as embedding drift) that waits for a decision (continue, pause the model, retrain
+  or escalate) with a reason and the deciding profile. Listed in the Monitoring page and the HTML
+  report, and kept in the audit log.
+- **Alarm limits in the panel.** CUSUM h, PSI alarm and alpha can be changed and are kept per
+  profile with the baseline date, minimum subgroup n and reference.
+- **Assess-AI names, files and reports.** Checked against the Assess-AI Ingest Specification v2.1,
+  the Assess-AI Data Dictionary (2025-05-28) and the Assess-AI Report User Guide v1.0; see
+  [docs/MONITORING.md](docs/MONITORING.md#8-assess-ai-field-names-files-and-reports).
+  - Monitoring records are now `tamias.monitor.v2`, with the dictionary's element names
+    (`accessionNumber`, `acrId`, `examDate`, `bodyPartExamined`, `modelName`, `sliceThickness`,
+    `aiResult.model`, `aiResult.swVersion`, `aiResult.resultIndicator`, `aiResult.inferenceDate`).
+    v1 files and saved v1 records are converted on load; the conversion is idempotent.
+  - New fields: exam name, modalities in study, contrast, race, ethnicity, AI manufacturer and
+    platform, the raw AI result, and the reading physician (pseudonymised like the accession
+    number). Device serial numbers, exact ages and report text are refused.
+  - Import and export of the Assess-AI AI Results CSV layout, and export as data dictionary
+    objects (JSON). Local files only.
+  - Accrual and completeness, concordance by use case and algorithm per month with Wilson 95%
+    intervals, and a concordant/discordant case list with CSV download, on the Monitoring page.
+  - Ages built from years now use the dashboard age groups (<18, 18-29, ..., 70+).
+
 ### Changed
 
 - **README rewritten (G9, #16).** Plain description of what each workspace does, what stays
@@ -89,6 +120,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Recent files and foundation-model state are per profile.** They were shared by every
+  profile on the computer.
+  - Recent files (Settings, Files) are kept in the profile's namespace
+    (`src/lib/state/recent-files.ts`); signed out, nothing is kept.
+  - Foundation models: switching profile unloads every loaded model, like the radiology model.
+    The model picked under Run, the load device and the benchmark mode, models, k and folds are
+    saved per profile; the last embeddings are kept in memory per profile for the session. Each
+    profile lists the Hugging Face downloads it stored, and **Use stored copy** offers only
+    those (`src/lib/foundation/profile-state.ts`). A model still loading, or embeddings still
+    running, when the profile changes are not kept. A Hugging Face download belongs to the
+    profile that started it; when the profile changes before it finishes, it is stored for that
+    profile and not loaded.
+  - The old shared recent-files list, the foundation models stored before this change and the
+    cached models no profile lists move to the Local profile once
+    (`src/lib/state/profile-migration.ts`). Running it again adds nothing; the old list stays
+    while the browser refuses to store Local's copy. A model Local had before profiles kept
+    their own lists stays Local's when another profile loads it, so deleting that profile keeps
+    it.
+  - Deleting a profile (after a confirmation) removes its data: every key in its namespace,
+    every IndexedDB entry in its namespace (also keys added later), its benchmark runs, its embeddings in memory, and the cached and
+    stored model files no other profile uses (`src/lib/state/profile-delete.ts`). Before, only
+    the profile entry was removed, and its cached models then showed up in the Local profile.
+  - Where localStorage is missing or full, these values live in memory for the session
+    (`sessionKV` in `src/lib/fs/storage-probe.ts`).
 - **Safari, including Private Browsing (WebKit).** Found on a real Mac (macOS 26.6, WebKit 26.6).
   - Dropped files: when WebKit's entries API fails (`NotFoundError: Path does not exist`), the
     drop is read through `item.getAsFile()` and then `dataTransfer.files`. A drop never ends in
@@ -254,9 +309,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   monitoring panel sat at the bottom of a Benchmark column that was still growing while it
   mounted, so the button moved between mouse down and mouse up. Monitoring is now its own page;
   the test passed 300 of 300 runs under CPU load with no timeout changed. Details in
-  [docs/MONITORING.md](docs/MONITORING.md#8-verification).
+  [docs/MONITORING.md](docs/MONITORING.md#11-verification).
 
 ### Added
+
+- **Embedding drift in monitoring.** The Monitoring page compares a reference and a current set
+  of images through an image encoder loaded under Models: MMD² with an RBF kernel (median
+  bandwidth, seeded permutation p-value, at most 5,000 permutations), a domain classifier on the
+  leading principal components with a cross-validated AUC, and a Kolmogorov–Smirnov test per
+  principal component with Bonferroni. Sets are folders of images, the open series or sets saved
+  in this profile (vectors and model only). The tests run in the foundation evaluation worker and
+  can be cancelled; the result shows next to the drift alarms with a scatter plot of the first two
+  components, and its alarms join the drift alarms, the HTML report and the checklist as a fourth
+  layer. Each alarm opens a stop-rule event that waits for a decision ("Input change: MMD",
+  "Input change: domain classifier AUC", "Input change: KS on PCA"), naming the encoder and its
+  revision, and each run is written to the audit log without the set names. Sets are named
+  "Reference" and "Current" unless renamed, never after a folder or file. Checked against NumPy,
+  SciPy and scikit-learn. See [docs/MONITORING.md](docs/MONITORING.md#3-drift-alarms).
+- **Labels from radiology and pathology reports.** Rule-based extraction after NegEx and
+  pyConText with the CheXpert outcomes (positive, negative, uncertain, not mentioned): negation,
+  uncertainty and history triggers before or after the finding, scope ended by termination terms
+  and semicolons, pseudo and stable triggers, section detection that prefers the impression. A
+  default lexicon of 16 findings can be extended or replaced with a JSON or CSV lexicon. Import
+  reports as CSV or paste one, review each label with the finding and trigger highlighted, override
+  or confirm it, export labels as CSV or JSON with "extracted" or "confirmed" provenance (report
+  text is never saved or exported), and use them as the read in the monitoring records. See
+  [docs/MONITORING.md](docs/MONITORING.md#12-labels-from-reports).
+- **More slide formats in Pathology, decoded on the device.** JPEG 2000 (Aperio SVS
+  compression 33003 and 33005, other JPEG 2000 TIFFs, and stand-alone `.jp2` images up to
+  64 megapixels) through OpenJPEG compiled to WebAssembly, in workers. Leica SCN (the first
+  brightfield image, from the XML description). 3DHISTECH MRXS from **Open folder** or a
+  dropped folder, with camera positions as OpenSlide reads them. Zeiss CZI with
+  uncompressed, JPEG and Zstandard subblocks and their pyramid. Unsupported variants (CZI
+  with JPEG XR, subsampled JPEG 2000, and others) are refused with a message that names the
+  format, what is not supported and the conversion to use. Support table in
+  [docs/PATHOLOGY.md](docs/PATHOLOGY.md#support-by-format).
 
 - **Crash reports.** Errors the app did not handle are kept on this device:
   - uncaught errors and rejected promises,
@@ -534,6 +621,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Security
 
+- `npm audit` is clean. dcmjs is upgraded from 0.42 to 0.54 (GHSA-px68-xx5g-48q5, low): the app
+  uses it at run time to read DICOM-SEG and RTSTRUCT references and DICOM headers, and a crafted
+  decimal string such as `1e999` used to read as Infinity; it now reads as no value
+  (`tests/rtstruct-import.test.ts`). The vendored OHIF viewer bundles its own dcmjs 0.52, which
+  is already patched. workbox-build, a build-time dependency of vite-plugin-pwa, is moved from
+  glob 11 to glob 15 with a scoped npm override (GHSA-3g3m-2fjr-6pw4, GHSA-c6wh-w8c3-cv3g and two
+  minimatch advisories, moderate); it only lists the files to precache, which are unchanged. The
+  adm-zip override is dropped: dcmjs 0.54 no longer depends on it.
 - Both Content-Security-Policies (`index.html`, `src-tauri/tauri.conf.json`) drop
   `https://cdn.jsdelivr.net`, `https://pypi.org` and `https://files.pythonhosted.org`, left over
   from TotalSegmentator's Pyodide runtime. The desktop policy also drops `https://github.com`
