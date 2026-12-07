@@ -468,8 +468,13 @@ overrides another object's written form. Built in:
   negation. A mention is negated after "no", "not", "without", "negative for",
   "free of", "absence of", "no evidence of", "rule out", "ruled out" (up to 6 words before)
   or before "absent", "excluded", "ruled out", "not seen/present/identified/visible" (up
-  to 3 words after), within the sentence and until "but", "however", "although", "though",
-  "except", "yet", "whereas" or "with". Negated mentions are not counted.
+  to 3 words after), within the clause: the scope ends at a period, semicolon, colon,
+  "but", "however", "although", "though", "except", "yet", "whereas" or "with", and at a
+  comma that starts a new clause. A comma-separated part made only of findings and
+  "and"/"or"/"nor"/articles continues a list, so "No fracture, effusion or pneumothorax"
+  negates all three while "No fracture, large right pneumothorax" negates only the
+  fracture (earlier list items do not count towards the 6 words). Negated mentions are
+  not counted.
 - **COCO**: the 80 MS-COCO categories with synonyms in the spirit of the CHAIR reference
   list (no negation handling, as in the original metric).
 - **Custom**: `{ "name": "...", "negation": true, "objects": [{ "name": "nodule",
@@ -496,8 +501,9 @@ not contain:
 
 topped up from the vocabulary when the set is too small. The question is "Is there a/an
 {object} in the image?" followed by the instruction (default "Answer yes or no."). The
-reply counts as "no" when its first sentence contains "no" or "not" (POPE's rule), else
-"yes". With "yes" as the positive class: accuracy, precision $TP/(TP+FP)$, recall
+reply counts as "no" when its first sentence (text before the first ".", commas
+removed, split on spaces) contains the word "No", "no" or "not", else "yes". This is the
+reference script's rule, case-sensitive as there: "NO" or "Not really" read as yes. With "yes" as the positive class: accuracy, precision $TP/(TP+FP)$, recall
 $TP/(TP+FN)$, F1 and the yes share (0.5 on the balanced set means no bias). The sample
 depends only on the ground truth, the vocabulary, the strategy and the seed (mulberry32),
 so every model gets the same questions.
@@ -506,8 +512,9 @@ so every model gets the same questions.
 `<OD>`. CHAIR is reported on the caption and, separately, on the detected labels
 ("CHAIRi (objects)"). Its POPE answer is "yes" when the object was detected or named
 (not negated) in the caption. These POPE rows are marked "derived": they measure what the
-model asserts, not how it answers a question, so compare them with chat models with that
-in mind.
+model asserts, not how it answers a question. Their runs are named apart, e.g.
+"accuracy (random, derived)", so they are never paired with answered POPE
+("accuracy (random)") in the panel, the model comparison or the leaderboard.
 
 **Records and paired tests.** Per image, CHAIRi, CHAIRs and the POPE accuracy over the
 image's questions become runs (`kind` `chair` or `pope`, `task` `"vlm"`). The panel

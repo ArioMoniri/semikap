@@ -197,6 +197,19 @@ describe('POPE (Li et al. 2023)', () => {
     expect(parseYesNo('I see a dog. No other animals.')).toBe('yes');
   });
 
+  it('reads yes/no exactly as the POPE reference does (case-sensitive "No", "no", "not")', () => {
+    expect(parseYesNo('No, there is no dog.')).toBe('no');
+    expect(parseYesNo('no')).toBe('no');
+    expect(parseYesNo('It is not there.')).toBe('no');
+    // The reference compares exact words, so these read as yes.
+    expect(parseYesNo('Not really.')).toBe('yes');
+    expect(parseYesNo('NO')).toBe('yes');
+    expect(parseYesNo('nO')).toBe('yes');
+    expect(parseYesNo('NOT here.')).toBe('yes');
+    // Words are split on single spaces only, like the reference.
+    expect(parseYesNo('Yes\nno')).toBe('yes');
+  });
+
   it('samples balanced questions, never asking about a present object as a negative', () => {
     for (const strategy of ['random', 'popular', 'adversarial'] as const) {
       const qs = samplePopeQuestions(images, vocab, { strategy, perImage: 3, seed: 7 });

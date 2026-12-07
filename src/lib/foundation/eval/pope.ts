@@ -57,11 +57,19 @@ export function popeQuestionText(object: string): string {
   return `Is there ${article} ${object} in the image?`;
 }
 
-/** POPE's answer rule (first sentence; "no" or "not" anywhere in it means no). */
+/**
+ * POPE's answer rule, exactly as the reference evaluation script (Li et al. 2023,
+ * evaluate.py) applies it: keep the text before the first ".", drop commas, split on
+ * single spaces, and answer "no" when one of the words is exactly "No", "no" or "not";
+ * anything else is "yes". The match is case-sensitive like the reference, so "NO",
+ * "nO", "Not" and "NOT" read as yes. Matching the reference keeps scores comparable
+ * with published POPE numbers; the yes ratio in the scores shows when a model's
+ * replies are being read as yes.
+ */
 export function parseYesNo(response: string): 'yes' | 'no' {
   const first = response.split('.')[0] ?? '';
-  const words = first.replace(/,/g, '').split(/\s+/);
-  return words.some((w) => w === 'No' || w === 'no' || w === 'not' || w === 'NO' || w === 'Not' || w === 'NOT') ? 'no' : 'yes';
+  const words = first.replace(/,/g, '').split(' ');
+  return words.includes('No') || words.includes('not') || words.includes('no') ? 'no' : 'yes';
 }
 
 /** k distinct elements of `xs` (seeded partial Fisher–Yates), in draw order. */
