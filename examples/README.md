@@ -1,4 +1,4 @@
-# 🧪 TAMIAS test kit
+# TAMIAS test kit
 
 A self-contained 3-file bundle that lets you verify your TAMIAS install end-to-end without hunting for medical imaging data or ML models elsewhere. Total size: **~470 KB**.
 

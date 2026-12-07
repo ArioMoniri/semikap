@@ -15,13 +15,13 @@ Last reviewed: **2026-05-11** for v0.7.9.
 
 | Model | Status | Action |
 |---|---|---|
-| **SAM 2.1 Tiny** | ✅ One-tap | Click "SAM 2.1 Tiny" in the SAM panel |
-| **SAM 2.1 Base+** | ✅ One-tap | Click "SAM 2.1 Base+" in the SAM panel |
-| **MedSAM** | ✅ One-tap | Click "MedSAM" in the SAM panel |
-| **SAM 3 (Meta, 2026)** | ⚠️ BYO URL or local zip | See §3 |
-| **nnUNet (any task)** | ❌ Not a single static ONNX graph | Run it elsewhere, load the mask (§4) |
-| **MONAI bundles** | ⚠️ Manual ONNX export needed | See §5 |
-| **Custom HF ONNX export** | ✅ BYO URL | Click "Custom URL…" in the SAM panel |
+| **SAM 2.1 Tiny** | Yes, one tap | Click "SAM 2.1 Tiny" in the SAM panel |
+| **SAM 2.1 Base+** | Yes, one tap | Click "SAM 2.1 Base+" in the SAM panel |
+| **MedSAM** | Yes, one tap | Click "MedSAM" in the SAM panel |
+| **SAM 3 (Meta, 2026)** | Partly: bring your own URL or local zip | See §3 |
+| **nnUNet (any task)** | No: not a single static ONNX graph | Run it elsewhere, load the mask (§4) |
+| **MONAI bundles** | Partly: manual ONNX export needed | See §5 |
+| **Custom HF ONNX export** | Yes, bring your own URL | Click "Custom URL…" in the SAM panel |
 
 ---
 
