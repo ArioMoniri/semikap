@@ -195,7 +195,7 @@ test.describe('DICOM-SEG in OHIF', () => {
     });
     await page.goto('/');
     await waitForViewer(page);
-    await page.getByRole('radio', { name: 'IDC archive' }).click();
+    await page.getByRole('radio', { name: 'Public archive (IDC)' }).click();
     await page.getByLabel('Collection').selectOption('lidc_idri');
     await page.getByLabel('Modality').selectOption('SEG');
     await page.getByPlaceholder('e.g. TCGA-CC-A8KK').fill('LIDC-IDRI-0001');

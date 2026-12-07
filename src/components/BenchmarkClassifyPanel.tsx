@@ -139,7 +139,7 @@ export function BenchmarkClassifyPanel() {
     <section className="space-y-2">
       <FilePicker
         label="Labels and scores"
-        help="CSV, .xlsx or JSON with caseId, label (0 or 1) and score columns; add patientId for a patient-level bootstrap. With several score columns (scoreA, scoreB) you choose one."
+        help="Columns caseId, label (0 or 1) and a score; optional patientId. With several score columns you pick one."
         accept=".csv,.tsv,.txt,.xlsx,.json,text/csv,application/json"
         onFiles={(f) => onPickFile(f[0] ?? null)}
       />

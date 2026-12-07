@@ -94,7 +94,7 @@ export function RadiologyWorkspace({
                 items={[
                   { id: 'local', label: 'Local' },
                   { id: 'examples', label: 'Examples' },
-                  { id: 'idc', label: 'IDC archive' },
+                  { id: 'idc', label: 'Public archive (IDC)' },
                 ]}
                 value={source}
                 onChange={setSource}

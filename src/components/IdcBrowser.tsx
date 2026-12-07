@@ -248,7 +248,7 @@ export function IdcBrowser() {
   return (
     <>
       <Section
-        title="Search the IDC archive"
+        title="Search the public archive (IDC)"
         actions={
           <span className="flex items-center gap-1.5 text-caption text-muted" title="The IDC proxy serves the images">
             {proxyOk !== null && <StatusDot status={proxyOk ? 'success' : 'warning'} />}

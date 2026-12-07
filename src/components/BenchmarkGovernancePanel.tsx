@@ -96,7 +96,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     }
     const lock = await computeDatasetLock(ds, fileHashes, new Date().toISOString());
     downloadText('tamias-reference-lock.json', JSON.stringify(lock, null, 2), 'application/json');
-    setNotice(`Locked the reference set: ${count(lock.caseCount, 'case')}, fingerprint ${lock.fingerprint.slice(0, 12)}…`);
+    setNotice(`Froze the reference set: ${count(lock.caseCount, 'case')}, fingerprint ${lock.fingerprint.slice(0, 12)}…`);
   }
 
   const actions = [
@@ -116,7 +116,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     },
     {
       title: 'Benchmark definition',
-      description: 'A locked, versioned JSON of the task, the registered models and the metric settings.',
+      description: 'Saves the task, the models and the metric settings so anyone can reproduce the result.',
       button: (
         <ActionButton
           onClick={onBenchmarkDefinition}
@@ -124,7 +124,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
           reason="Add a model under Models first."
           wrapperClassName="justify-end"
         >
-          <Lock /> Lock definition
+          <Lock /> Freeze comparison
         </ActionButton>
       ),
     },
@@ -138,7 +138,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
           reason="Score or import results first."
           wrapperClassName="justify-end"
         >
-          <Fingerprint /> Lock reference set
+          <Fingerprint /> Freeze reference set
         </ActionButton>
       ),
     },

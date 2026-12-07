@@ -64,7 +64,7 @@ export function ModelsWorkspace({
         <div hidden={panel !== 'registry'} className="mx-auto max-w-[1200px] px-6 py-5">
           <PageHeader
             title="Task models"
-            description="ONNX models you can run on a series in Radiology and compare in Benchmark. Each is checked for opset, inputs and outputs when added."
+            description="ONNX models to run in Radiology and compare in Benchmark. Each is checked when added."
           />
           <ModelRegistry entries={entries} selected={selected} onSelect={setSelected} />
         </div>
@@ -72,7 +72,7 @@ export function ModelsWorkspace({
         <div hidden={panel !== 'foundation'} className="mx-auto max-w-[1400px] px-6 py-5">
           <PageHeader
             title="Foundation models"
-            description="Image encoders, JEPA world models and vision-language models, run on this device. Use them on the series open in Radiology or on a folder of images, and compare them on a labelled set."
+            description="Encoders, world models and vision-language models that run on this device, on a series or a folder."
           />
           <div className="grid gap-4 xl:grid-cols-2">
             <section aria-labelledby="fm-models" className="min-w-0 rounded-sm border border-line bg-panel">
@@ -95,7 +95,7 @@ export function ModelsWorkspace({
         </div>
       </div>
       {panel === 'registry' && (
-        <InspectorFrame label="Model card">
+        <InspectorFrame label="Details">
           {entry ? (
             <ModelCardDetails entry={entry} />
           ) : (

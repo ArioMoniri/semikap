@@ -43,6 +43,7 @@ import { FilePicker } from './ui/FilePicker';
 import { Button } from './ui/Button';
 import { Checkbox } from './ui/Input';
 import { count } from '../lib/ui/format';
+import { Term } from './ui/Term';
 
 const SELECT =
   'mt-1 block h-7 w-full rounded-sm border border-line-control bg-raised px-2 text-body text-fg hover:border-muted';
@@ -136,7 +137,17 @@ function ComparisonItem({ c, lb, margin }: { c: PairComparison; lb: Leaderboard;
   );
 }
 
-function LeaderboardView({ lb, margin, vsBaseline }: { lb: Leaderboard; margin: number; vsBaseline: boolean }) {
+function LeaderboardView({
+  lb,
+  margin,
+  vsBaseline,
+  metric,
+}: {
+  lb: Leaderboard;
+  margin: number;
+  vsBaseline: boolean;
+  metric: CompareMetric;
+}) {
   const method = lb.adjust === 'holm' ? 'Holm' : lb.adjust === 'bh' ? 'Benjamini–Hochberg' : 'no';
   const hasTies = new Set(lb.rows.map((r) => r.rank)).size < lb.rows.length;
   if (lb.testedPairs === 0) {
@@ -163,7 +174,9 @@ function LeaderboardView({ lb, margin, vsBaseline }: { lb: Leaderboard; margin: 
             <th className="py-1 pr-2">Rank</th>
             <th className="py-1 pr-2">Model</th>
             <th className="py-1 pr-2">Cases</th>
-            <th className="py-1">Mean (SD)</th>
+            <th className="py-1">
+              <Term id={metric} variant="short" />, mean (SD)
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -677,7 +690,7 @@ export function ModelComparePanel({ records, onShowDeLong }: { records: Benchmar
       ) : error ? (
         <div className="text-danger">{error}</div>
       ) : (
-        lb && <LeaderboardView lb={lb} margin={margin} vsBaseline={mode === 'vs-baseline'} />
+        lb && <LeaderboardView lb={lb} margin={margin} vsBaseline={mode === 'vs-baseline'} metric={metric} />
       )}
 
       <DecisionSection records={records} alpha={alpha} />

@@ -219,5 +219,5 @@ export function describeWritePath(
   userDir: FileSystemDirectoryHandle | null | undefined
 ): string {
   if (userDir) return `${userDir.name}/${USER_SAM_SUBDIR}/`;
-  return `OPFS:/${SAM_DIR}/ (browser private storage)`;
+  return 'browser storage';
 }

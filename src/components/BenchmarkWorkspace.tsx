@@ -59,6 +59,7 @@ import { BenchmarkResultsImportPanel } from './BenchmarkResultsImportPanel';
 import { MonitoringPanel } from './MonitoringPanel';
 import { ModelComparePanel } from './ModelComparePanel';
 import { TraceEvalPanel } from './TraceEvalPanel';
+import { Term } from './ui/Term';
 import { LeftPanel } from './shell/LeftPanel';
 import { SideNav } from './shell/SideNav';
 import { watchWorker } from '../lib/diagnostics/crash-log';
@@ -124,11 +125,21 @@ function ScoreTable({ result, names }: { result: MultiLabelResult; names: readon
       <THead>
         <tr>
           <Th>Label</Th>
-          <Th numeric>Dice</Th>
-          <Th numeric>IoU</Th>
-          <Th numeric>HD95 (mm)</Th>
-          <Th numeric>ASSD (mm)</Th>
-          <Th numeric title="Model volume minus reference volume">Volume diff. (mL)</Th>
+          <Th numeric>
+            <Term id="dice" variant="short" />
+          </Th>
+          <Th numeric>
+            <Term id="hd95" variant="short" />
+          </Th>
+          <Th numeric>
+            <Term id="assd" variant="short" />
+          </Th>
+          <Th numeric>
+            <Term id="volume-error" variant="short" />
+          </Th>
+          <Th numeric>
+            <Term id="iou" variant="short" />
+          </Th>
         </tr>
       </THead>
       <tbody>
@@ -139,20 +150,20 @@ function ScoreTable({ result, names }: { result: MultiLabelResult; names: readon
               <span className="ml-1 text-caption text-subtle tabular-nums">({m.label})</span>
             </Td>
             <Td numeric>{fmt(m.dice)}</Td>
-            <Td numeric>{fmt(m.iou)}</Td>
             <Td numeric>{fmt(m.hd95Mm, 2)}</Td>
             <Td numeric>{fmt(m.assdMm, 2)}</Td>
             <Td numeric>{Number.isFinite(m.volumeDiffMl) ? `${m.volumeDiffMl > 0 ? '+' : ''}${m.volumeDiffMl.toFixed(2)}` : 'n/a'}</Td>
+            <Td numeric>{fmt(m.iou)}</Td>
           </Tr>
         ))}
         {result.perLabel.length > 1 && (
           <Tr className="font-medium">
             <Td>Mean</Td>
             <Td numeric>{fmt(result.macroDice)}</Td>
+            <Td numeric />
+            <Td numeric />
+            <Td numeric />
             <Td numeric>{fmt(result.macroIou)}</Td>
-            <Td numeric />
-            <Td numeric />
-            <Td numeric />
           </Tr>
         )}
       </tbody>
@@ -733,12 +744,22 @@ export function BenchmarkWorkspace({
                 <THead>
                   <tr>
                     <Th>Model</Th>
-                    <Th numeric>n</Th>
-                    <Th numeric>Dice</Th>
-                    <Th numeric>IoU</Th>
-                    <Th numeric>HD95 (mm)</Th>
-                    <Th numeric>ASSD (mm)</Th>
-                    <Th numeric>Inference (ms)</Th>
+                    <Th numeric>Cases</Th>
+                    <Th numeric>
+                      <Term id="dice" variant="short" />
+                    </Th>
+                    <Th numeric>
+                      <Term id="hd95" variant="short" />
+                    </Th>
+                    <Th numeric>
+                      <Term id="assd" variant="short" />
+                    </Th>
+                    <Th numeric>
+                      <Term id="inference-time" variant="short" />
+                    </Th>
+                    <Th numeric>
+                      <Term id="iou" variant="short" />
+                    </Th>
                   </tr>
                 </THead>
                 <tbody>
@@ -749,10 +770,10 @@ export function BenchmarkWorkspace({
                       </Td>
                       <Td numeric>{m.cases}</Td>
                       <Td numeric>{fmt(m.meanDice)}</Td>
-                      <Td numeric>{fmt(m.meanIou)}</Td>
                       <Td numeric>{fmt(m.meanHd95Mm, 1)}</Td>
                       <Td numeric>{fmt(m.meanAssdMm, 1)}</Td>
                       <Td numeric>{fmt(m.meanInferMs, 0)}</Td>
+                      <Td numeric>{fmt(m.meanIou)}</Td>
                     </Tr>
                   ))}
                 </tbody>
@@ -765,7 +786,7 @@ export function BenchmarkWorkspace({
           <Block
             anchor={STATS_ANCHOR}
             title="Statistical comparison"
-            description="DeLong for the AUROCs of two classification runs; corrected resampled t-test, Wilcoxon and Bayesian comparison of two models."
+            description="DeLong for two runs’ AUROCs; corrected t-tests, Wilcoxon and a Bayesian comparison for two models."
           >
             <BenchmarkStatsPanel records={records} />
           </Block>
@@ -788,7 +809,7 @@ export function BenchmarkWorkspace({
         <Page
           active={page === 'analysis'}
           title="Analysis and governance"
-          description="Completeness, subgroups, concordance and case review; model cards, benchmark definitions and reference-set locking."
+          description="Completeness, subgroups, concordance and case review; model cards and freezing a comparison."
         >
           <Block title="Analysis">
             <BenchmarkAnalysisPanel records={records} profileId={profileId} />

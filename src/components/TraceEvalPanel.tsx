@@ -198,7 +198,7 @@ export function TraceEvalPanel() {
   return (
     <section className="space-y-2 text-body-sm" aria-label="Diagnostic trace evaluation">
       <div className="text-muted">
-        Score a model&apos;s work-up step by step (tamias.trace.v1 JSON): each step against its acceptable answer,
+        Score a model&apos;s work-up step by step (a JSON trace file): each step against its acceptable answer,
         test choices by value of information, plus coherence and calibration. Runs under prompt variants, retrieval
         and correct upstream inputs show the cheapest fix for each failing step.
       </div>
