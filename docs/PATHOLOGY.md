@@ -47,22 +47,45 @@ detected from the file content, so the extension does not matter.
 
 | Format | How it is read | Resolution source |
 |---|---|---|
-| OME-TIFF (`.ome.tif`) | geotiff.js; levels from the IFD chain or SubIFDs | OME-XML `PhysicalSizeX/Y` (converted from mm or nm when given) |
+| OME-TIFF (`.ome.tif`) | geotiff.js; levels from the IFD chain or SubIFDs; little- or big-endian | OME-XML `PhysicalSizeX/Y` (converted from mm or nm when given) |
 | Pyramidal TIFF (`.tif`) | as OME-TIFF | `XResolution`/`YResolution` with `ResolutionUnit` cm or inch |
-| Aperio SVS (`.svs`) | TIFF path; the label and macro images are skipped | `MPP = …` in `ImageDescription` |
-| Hamamatsu NDPI (`.ndpi`) | TIFF path, files under 4 GB | resolution tags |
+| Aperio SVS (`.svs`) | TIFF path; the label and macro images are skipped; JPEG tiles only | `MPP = …` in `ImageDescription` |
+| Hamamatsu NDPI (`.ndpi`) | TIFF path, files under 4 GB; YCbCr converted to RGB | resolution tags |
 | PNG, JPEG | decoded once with `createImageBitmap` | sidecar or manual entry |
 
+TIFF compression: none, JPEG, LZW, Deflate, PackBits, LERC, Zstandard and
+WebP. JPEG tiles that leave out their Huffman tables get the standard JPEG
+tables, as libjpeg does. Colour: RGB and greyscale are shown as stored;
+YCbCr (NDPI), MinIsWhite, palette, CMYK and CIELab are converted to RGB.
+
 A slide file is held in browser memory while it is open. If a file cannot be
-opened, the error says why, the current slide stays on screen, and TIFF-family
-failures include a conversion recipe:
+opened, the error says why and the current slide stays on screen.
 
-```sh
-bioformats2raw input.svs out.zarr
-raw2ometiff out.zarr out.ome.tif
-```
+- **JPEG 2000** (Aperio compression 33003 or 33005) is detected when the
+  slide opens. TAMIAS does not decode it in the browser: no maintained
+  JPEG 2000 decoder ships with the app, and adding OpenJPEG compiled to
+  WebAssembly would add about a megabyte for one scanner setting. Re-save
+  the slide with JPEG tiles, which keeps the pyramid and the calibration:
 
-or in QuPath: File > Export > OME-TIFF.
+  ```sh
+  vips tiffsave input.svs out.tif --tile --pyramid --compression jpeg --Q 90 --bigtiff
+  ```
+
+  or open it in QuPath and use File > Export > OME-TIFF with JPEG
+  compression.
+- Other TIFF-family failures include a conversion recipe for the vendor
+  format (`bioformats2raw input.svs out.zarr && raw2ometiff out.zarr
+  out.ome.tif`, or QuPath). For an OME-TIFF the error suggests re-exporting
+  it instead.
+
+### More than 8 bits per sample
+
+Fluorescence and other 16-bit or floating-point slides are mapped to the
+screen through one display window for the whole slide, so neighbouring
+tiles match. The window starts at the 0.5th to 99.5th percentile of the
+coarsest pyramid level. **Display window** in the Slide section shows it
+and accepts a manual minimum and maximum; **Automatic** restores the
+computed one. Inference reads the slide through the same window.
 
 ### Scan resolution
 
@@ -90,10 +113,12 @@ leaves the previous model loaded.
   "stride": [256, 256],
   "channelOrder": "rgb",
   "normalization": { "type": "imagenet", "mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225] },
+  "padColor": "#ffffff",
   "output": {
     "type": "segmentation",
     "labels": { "0": "background", "1": "tissue" },
-    "colors": { "1": "#22c55e" }
+    "colors": { "1": "#22c55e" },
+    "transparentLabel": 0
   },
   "preferredEP": "auto",
   "sha256": "optional 64-character hex digest of the .onnx file"
@@ -108,9 +133,12 @@ leaves the previous model loaded.
 | `stride` | yes | whole pixels, positive, not larger than `patch`; smaller than `patch` gives overlap |
 | `channelOrder` | yes | `rgb` or `bgr` |
 | `normalization` | yes | `none`, `imagenet` (with `mean` and non-zero `std`) or `minmax` |
+| `padColor` | no | `#rrggbb` for the part of an edge patch outside the slide; default `#ffffff` (empty glass) |
+| `activation` | no | `softmax`, `sigmoid` or `none` (the model outputs probabilities); default `softmax` for classification, `none` for heatmap |
 | `output.type` | yes | `segmentation`, `classification`, `detection` or `heatmap` |
 | `output.labels` | not for heatmap | at least one `"index": "name"` entry |
 | `output.colors` | no | `"index": "#rrggbb"`; uncoloured labels get a fixed palette, the same on screen and in exports |
+| `output.transparentLabel` | no | segmentation and classification: the label left clear on the overlay, or `null` to paint every label. Default `0` for segmentation, none for classification |
 | `output.color`, `output.label` | heatmap only | colour (`#rrggbb`) and name of a score of 1.0 |
 | `preferredEP` | no | `auto`, `webgpu`, `webnn` or `wasm` |
 | `sha256` | no | if present, the ONNX file must match it |
@@ -120,15 +148,20 @@ leaves the previous model loaded.
 The model receives `[1, 3, patch_h, patch_w]` float32.
 
 - **segmentation**: `[1, classes, H, W]`; the argmax is stitched into a
-  label map. Where patches overlap, the later patch wins.
-- **classification**: one logit vector per patch; the overlay fills each
-  patch with its class and the JSON lists every patch with its softmax
-  probability.
-- **heatmap**: `[1, 1, H, W]` scores in 0 to 1, or one score per patch;
+  label map. Where patches overlap, the later patch wins. Label 0 is left
+  clear on the overlay unless `output.transparentLabel` says otherwise.
+- **classification**: one vector per patch, turned into probabilities by
+  `activation`. The overlay fills each patch with its class, class 0
+  included, and the JSON lists every patch with its probability. A single
+  output with `sigmoid` or `none` is binary: label 1 when p ≥ 0.5, else
+  label 0 with 1 − p. `softmax` over a single output is refused.
+- **heatmap**: `[1, C, H, W]`, or `[1, C]` for one score per patch. The
+  score is the last channel (the positive class) after `activation`;
   overlapping patches are averaged.
 - **detection**: rows of `[x, y, score, label?]` in patch pixels; each
   detection is listed in the JSON at level-0 coordinates and drawn as a
-  5-pixel marker.
+  5-pixel marker in its class colour. In the label mask, 255 means no
+  detection and unlabelled detections are class 0.
 
 ## Running inference
 
@@ -138,7 +171,8 @@ The model receives `[1, 3, patch_h, patch_w]` float32.
 
 The slide is read at the model's resolution, one patch at a time, from the
 coarsest pyramid level that is still at least as detailed. Patches at the
-slide edge are padded, not stretched. Progress is shown per patch. When the
+slide edge are padded with `padColor` (white by default, like glass), not
+stretched. Progress is shown per patch. When the
 run finishes the result is drawn over the slide and the Export section opens.
 
 Results are limited to 16 384 × 16 384 pixels at the model's resolution
@@ -194,21 +228,24 @@ and `-`. Every JSON file carries `"researchUseOnly": true` and the statement
 |---|---|
 | Overlay PNG | the result in the colours shown on screen |
 | Label mask PNG (score map PNG for heatmaps) | 8-bit greyscale; pixel value = class index (or score × 255) at the model's resolution |
-| Result JSON | slide size and resolution with its source, model name, version, licence, SHA-256, settings, labels and colours, the covered region, provider, duration, per-label pixel counts, classification or detection records, the measurement, and the names of the PNG files |
+| Result JSON | slide size, SHA-256 and the resolution the run used with its source, model name, version, licence, SHA-256, settings (including activation and pad colour), labels and colours, the covered region, the transparent label, provider, duration, per-label pixel counts, classification or detection records, the measurement, and the names of the PNG files |
 | Brush mask and measurement | greyscale PNG with the brush labels (if anything was painted) and a JSON with its placement on the slide and the measurement |
 | SAM mask PNG and JSON | 0/255 mask over the SAM region, with the region, model name and prompts |
 | Current view PNG | the viewer as shown, including overlays |
 
 The result PNGs cover the region in the JSON (`result.roi`, level-0 pixels)
-at `result.mpp`.
+at `result.mpp`. The slide SHA-256 is computed in the background when the
+slide opens, a few megabytes at a time, without a second copy of the file;
+an export made before it finishes waits for it.
 
 ## Limits
 
 - Slides are read into browser memory; very large SVS or NDPI files may
   exceed what the browser allows. Inference also gives the worker its own
   copy of the file.
-- JPEG 2000 compressed slides (some Aperio scanners), NDPI files over 4 GB,
-  and CZI, MRXS and SCN files must be converted to OME-TIFF first.
+- JPEG 2000 compressed slides (some Aperio scanners) must be re-saved with
+  JPEG tiles; NDPI files over 4 GB and CZI, MRXS and SCN files must be
+  converted to OME-TIFF first.
 - Only the first image series and the first Z-plane are shown; there is no
   focal-stack or channel selection.
 - There is no stain normalisation.

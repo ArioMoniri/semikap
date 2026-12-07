@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Download, type Page } from '@playwright/test';
 import { buildPyramidalOmeTiff } from './fixtures/ome-tiff';
@@ -84,6 +85,30 @@ async function probeAt(page: Page, x: number, y: number): Promise<[number, numbe
   const m = /(-?\d+), (-?\d+) px/.exec(text);
   if (!m) throw new Error(`no probe reading in "${text}"`);
   return [Number(m[1]), Number(m[2])];
+}
+
+/** Statistics of a screenshot of the viewer, computed in the page (the
+ *  tile canvas may be WebGL, which cannot be read back directly). */
+async function viewerShot(page: Page) {
+  const png = await page.getByTestId('pathology-viewer').screenshot();
+  return page.evaluate(async (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const c = document.createElement('canvas');
+    c.width = bmp.width;
+    c.height = bmp.height;
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(bmp, 0, 0);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    const at = (fx: number) => d[((c.height >> 1) * c.width + Math.round(c.width * fx)) * 4]!;
+    let n = 0;
+    let teal = 0;
+    for (let i = 0; i < d.length; i += 4 * 97) {
+      n++;
+      if (d[i + 1]! > d[i]! + 40 && d[i + 2]! > d[i]! + 40) teal++;
+    }
+    return { left: at(0.3), right: at(0.7), teal: teal / n };
+  }, png.toString('base64'));
 }
 
 async function saveDownload(
@@ -204,6 +229,12 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
   expect(sidecar.researchUseOnly).toBe(true);
   expect(sidecar.statement).toMatch(/Research use only/);
   expect(sidecar.slide.mpp).toEqual({ x: 0.5, y: 0.5, source: 'sidecar' });
+  expect(sidecar.slide.sha256).toBe(
+    createHash('sha256')
+      .update(readFileSync(join(EXAMPLES, 'synthetic_he_512.png')))
+      .digest('hex')
+  );
+  expect(sidecar.result.transparentLabel).toBe(0);
   expect(sidecar.model.sha256).toMatch(/^[0-9a-f]{64}$/);
   expect(sidecar.model.labels).toEqual({ 0: 'background', 1: 'tissue' });
   expect(sidecar.result.width).toBe(256);
@@ -398,12 +429,117 @@ test('SAM: a preset downloads through the CSP and failures are reported', async 
   // Text prompts are hidden for checkpoints without text support.
   await page.getByRole('button', { name: 'Place region' }).click();
   const box = await viewerBox(page);
+  // The SAM layer takes the pointer; the cursor readout must keep working.
+  await expect(page.getByTestId('pathology-sam-overlay')).toHaveClass(/cursor-crosshair/);
+  const left = await probeAt(page, box.x + box.width / 2 - 100, box.y + box.height / 2);
+  const right = await probeAt(page, box.x + box.width / 2 + 100, box.y + box.height / 2);
+  expect(right[0]).toBeGreaterThan(left[0]);
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await expect(page.getByText(/Region at \(0, 0\), 512 × 512 px/)).toBeVisible();
 
   // The stand-in encoder cannot run; the error must be visible in pathology mode.
   await page.getByRole('button', { name: 'Encode region' }).click();
   await expect(page.getByRole('alert').first()).toContainText('SAM encode failed');
+});
+
+test('16-bit slides: one display window for the whole slide, adjustable', async ({ page }) => {
+  const errors = await openPathology(page);
+  // Left half 1000, right half 3000.
+  const tiff = buildPyramidalOmeTiff({
+    width: 1024,
+    height: 512,
+    levels: 2,
+    photometric: 'gray16',
+    gray16: (x) => (x < 512 ? 1000 : 3000),
+  });
+  await pickFileVia(page, 'Open slide', { name: 'fluo16.ome.tif', buffer: Buffer.from(tiff) });
+  await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('fluo16');
+  const window = page.getByRole('group', { name: 'Display window' });
+  await expect(window.getByLabel('Minimum')).toHaveValue('1000');
+  await expect(window.getByLabel('Maximum')).toHaveValue('3000');
+
+  // At fit the slide spans the viewer's width: sample both halves.
+  await expect.poll(async () => (await viewerShot(page)).left).toBeLessThan(10);
+  await expect.poll(async () => (await viewerShot(page)).right).toBeGreaterThan(245);
+
+  await window.getByLabel('Minimum').fill('0');
+  await window.getByLabel('Maximum').fill('4000');
+  await window.getByRole('button', { name: 'Apply' }).click();
+  // 1000 / 4000 → 64, 3000 / 4000 → 191.
+  await expect.poll(async () => (await viewerShot(page)).left).toBeGreaterThan(55);
+  await expect.poll(async () => (await viewerShot(page)).right).toBeLessThan(200);
+  await window.getByRole('button', { name: 'Automatic' }).click();
+  await expect(window.getByLabel('Maximum')).toHaveValue('3000');
+  expect(errors).toEqual([]);
+});
+
+test('JPEG 2000 slides are refused with a conversion command', async ({ page }) => {
+  await openPathology(page);
+  const jp2k = buildPyramidalOmeTiff({
+    width: 256,
+    height: 256,
+    levels: 1,
+    layout: 'ifd-chain',
+    compressionTag: 33005,
+  });
+  await pickFileVia(page, 'Open slide', { name: 'aperio-jp2k.svs', buffer: Buffer.from(jp2k) });
+  const alert = page.getByRole('alert').first();
+  await expect(alert).toContainText('JPEG 2000');
+  await expect(alert).toContainText('vips tiffsave');
+  await expect(alert).not.toContainText('raw2ometiff');
+});
+
+test.describe('HiDPI', () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  test('the overlay canvas is backed by device pixels', async ({ page }) => {
+    await openPathology(page);
+    await loadExampleKit(page);
+    await page.getByRole('button', { name: 'Run on whole slide' }).click();
+    await expect
+      .poll(async () => (await overlayPixels(page)).green, { timeout: 60_000 })
+      .toBeGreaterThan(1000);
+    const size = await page.evaluate(() => {
+      const c = document.querySelector<HTMLCanvasElement>(
+        '[data-testid="pathology-overlay-canvas"]'
+      )!;
+      return { backing: c.width, css: c.getBoundingClientRect().width };
+    });
+    expect(size.backing).toBe(Math.round(Math.floor(size.css) * 2));
+  });
+});
+
+// Optional check against real scanner files (TIAToolBox / OpenSlide test
+// slides). Set E2E_WSI_DIR to a folder holding them.
+test.describe('real slides', () => {
+  const dir = process.env.E2E_WSI_DIR ?? '';
+  test.skip(!dir, 'set E2E_WSI_DIR to a folder of real slides to run');
+
+  for (const [file, expected] of [
+    ['CMU-1-Small-Region.jpeg.tiff', 'µm/px'],
+    ['CMU-1-Small-Region-Pyramid.ome.tif', '0.499 µm/px'],
+    ['bioformatspull2759.ndpi', '0.228 µm/px'],
+    ['CMU-1-Small-Region.svs', '0.499 µm/px'],
+  ] as const) {
+    test(`${file} opens, is calibrated and every tile decodes`, async ({ page }) => {
+      test.skip(!existsSync(join(dir, file)), `${file} not in E2E_WSI_DIR`);
+      const tileErrors: string[] = [];
+      page.on('console', (m) => {
+        if (m.type() === 'error' && /Tile .* failed/.test(m.text())) tileErrors.push(m.text());
+      });
+      await openPathology(page);
+      await pickFileVia(page, 'Open slide', { name: file, buffer: readFileSync(join(dir, file)) });
+      const meta = page.getByRole('status', { name: 'Slide metadata' });
+      await expect(meta).toContainText(file);
+      await expect(meta).toContainText(expected);
+      await expect(meta).not.toContainText('resolution unknown');
+      for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
+      await page.waitForTimeout(2500);
+      expect(tileErrors).toEqual([]);
+      // No YCbCr left unconverted: H&E and dark backgrounds are not teal.
+      expect((await viewerShot(page)).teal).toBeLessThan(0.05);
+    });
+  }
 });
 
 test.describe('SAM with the real SAM 2.1 Tiny checkpoint', () => {

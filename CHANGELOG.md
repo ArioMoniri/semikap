@@ -87,6 +87,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and labels; PNG colours match the screen; new label-mask, annotation and SAM-mask exports.
 - The manifest validator rejects non-hex colours, empty label sets, fractional patch sizes and
   malformed sha256 values.
+- TIFF reading: `XResolution`/`YResolution` calibration is read from geotiff 3's typed arrays
+  (NDPI, plain TIFF); NDPI and other YCbCr, MinIsWhite and palette slides show true colour;
+  big-endian (Bio-Formats) OME-TIFFs and single-value `SampleFormat` tags open; JPEG tiles that
+  rely on the standard Huffman tables decode in any order (the intermittent "Huffman table not
+  found"), and OpenSeadragon retries a failed tile twice.
+- JPEG 2000 SVS files are refused when they open, with a `vips` command to re-save them.
+- 16-bit and float slides use one display window per slide (no tile seams), adjustable under
+  Display window; inference uses the same window.
+- Manifests: `activation` (`softmax`, `sigmoid`, `none`), `padColor` (edge patches default to
+  white, not black) and `output.transparentLabel` (classification class 0 is now painted).
+  Heatmaps read the last channel. Detection label masks use 255 for "no detection".
+- Result JSON records the slide SHA-256 (hashed in the background without copying the file) and
+  the calibration the run used.
+- The cursor readout works while placing SAM prompts; the overlay is sharp on HiDPI screens;
+  colours must start with `#`; the pathology and SAM workers check their inputs.
 
 ## [0.15.0] — Batch benchmarking, Excel-results import & mask-difference visuals
 

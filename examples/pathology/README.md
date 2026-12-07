@@ -35,8 +35,14 @@ These datasets are released for research use and may carry citation or
 registration requirements; check each one's terms before publishing
 derived results.
 
-TIFF, OME-TIFF, SVS and NDPI open directly. Convert JPEG 2000 compressed
-slides, NDPI files over 4 GB, and CZI, MRXS or SCN files to OME-TIFF first:
+TIFF, OME-TIFF, SVS and NDPI open directly. Re-save JPEG 2000 compressed
+SVS files with JPEG tiles:
+
+```sh
+vips tiffsave input.svs out.tif --tile --pyramid --compression jpeg --Q 90 --bigtiff
+```
+
+Convert NDPI files over 4 GB, and CZI, MRXS or SCN files, to OME-TIFF:
 
 ```sh
 bioformats2raw input.svs out.zarr
@@ -49,5 +55,6 @@ or in QuPath: File > Export > OME-TIFF.
 
 Export a patch model to ONNX with input `[1, 3, H, W]` and write a manifest
 like `tissue_mask.json` with the model's resolution, patch size, stride,
-normalisation and output labels. The manifest fields and expected output
-shapes are listed in [docs/PATHOLOGY.md](../../docs/PATHOLOGY.md#models).
+normalisation and output labels. State `activation` (`softmax`, `sigmoid`
+or `none`) when the model is a classifier or heatmap. The manifest fields
+and expected output shapes are listed in [docs/PATHOLOGY.md](../../docs/PATHOLOGY.md#models).
