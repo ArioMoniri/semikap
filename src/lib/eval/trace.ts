@@ -81,7 +81,7 @@ export function bayesPosterior(prior: number, lr: number): number {
 }
 
 /** U(b) = −min((1 − t)·b, t·(1 − b)): minus the expected loss of the best act at belief b. */
-export function decisionUtility(b: number, threshold: number): number {
+function decisionUtility(b: number, threshold: number): number {
   return -Math.min((1 - threshold) * b, threshold * (1 - b));
 }
 
@@ -114,7 +114,7 @@ export interface AcquisitionGrade {
  * Credit for an acquisition choice: (VOI(chosen) − min VOI)/(max VOI − min VOI) over the
  * options plus "stop" (VOI 0). 1 when the chosen action is (one of) the best.
  */
-export function gradeAcquisition(step: TraceStep): AcquisitionGrade | null {
+function gradeAcquisition(step: TraceStep): AcquisitionGrade | null {
   if (!step.options || step.prior === undefined || step.threshold === undefined) return null;
   const voi: Record<string, number> = { stop: 0 };
   for (const o of step.options) {
@@ -410,7 +410,7 @@ export type Verdict = 'ok' | 'prompt-fixable' | 'retrieval-fixable' | 'capabilit
 export type Origin = 'none' | 'own' | 'inherited' | 'unknown';
 
 export const VERDICTS: readonly Verdict[] = ['ok', 'prompt-fixable', 'retrieval-fixable', 'capability-bound', 'untested'];
-export const ORIGINS: readonly Origin[] = ['none', 'own', 'inherited', 'unknown'];
+const ORIGINS: readonly Origin[] = ['none', 'own', 'inherited', 'unknown'];
 
 /** Ladder level ℓ*: 0 = already acceptable, 1 = prompting, 2 = retrieval, 3 = retraining. */
 const LEVEL: Record<Verdict, number | null> = {
