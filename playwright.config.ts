@@ -24,7 +24,9 @@ export default defineConfig({
   webServer: {
     command: `PORT=${PORT} HOST=127.0.0.1 node scripts/serve.mjs`,
     url: `http://127.0.0.1:${PORT}/healthz`,
-    reuseExistingServer: true,
+    // Never attach to a server someone else started on this port: parallel
+    // worktrees each run their own build. Opt in with E2E_REUSE=1.
+    reuseExistingServer: process.env.E2E_REUSE === '1',
     timeout: 30_000,
   },
 });

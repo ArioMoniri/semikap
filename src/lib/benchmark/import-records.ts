@@ -75,7 +75,12 @@ export function segRowsToRecords(
     datasetName: dataset,
     task: 'segmentation',
     model: { name: row.model, version: 'imported', sha256: '' },
-    case: { caseId: row.caseId, imageName: row.caseId, referenceName: dataset },
+    case: {
+      caseId: row.caseId,
+      imageName: row.caseId,
+      referenceName: dataset,
+      ...(row.patientId ? { patientId: row.patientId } : {}),
+    },
     runtime: { provider: 'imported', inferMs: NaN, totalMs: NaN },
     segmentation: [rowToSegMetrics(row)],
     createdAt,

@@ -6,6 +6,69 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Real-world monitoring (G5).** A `tamias.monitor.v1` record (one row per exam: pseudonymised ids,
+  DICOM scanner and acquisition fields, age band and sex, AI output with an optional graded scale,
+  radiologist read, whether the AI was shown to the reader, adjudicated truth) with a strict
+  CSV/NDJSON parser that rejects direct identifiers, ids that do not look like hashes (raw
+  accession numbers, MRNs, DICOM UIDs), date-times without a time zone and empty files. Ids are
+  pseudonymised on this device with a salted SHA-256; the salt is random per local profile
+  (`profileSalt`) and never exported, and the panel offers **Pseudonymise IDs and import** for files
+  with raw ids. Agreement with the read or truth: Cohen's kappa, weighted kappa over the declared
+  grade scale, PABAK, PPA/NPA with Wilson CIs, discordance lists, per-month or per-week series with
+  x/n. Drift: chi-square (sparse categories pooled), PSI and new-category alerts on DICOM fields, KS
+  on numeric fields, Holm-adjusted across fields; Bernoulli CUSUM and Page-Hinkley on the AI positive
+  rate (overall and per scanner, one alarm per excursion); performance drift against delayed labels.
+  Subgroup tables with CIs, minimum-n suppression, flags and inline CI whiskers. A CLAIM 2024 /
+  STARD-AI / TRIPOD+AI checklist export (JSON) that quotes the report's own drift result, a
+  monitoring-only HTML report, and NDJSON/CSV record exports. New **Real-world monitoring** panel in
+  the Benchmark section; synthetic example in `examples/monitoring/sample.ndjson`. See
+  [docs/MONITORING.md](docs/MONITORING.md). (`src/lib/monitor/`, `src/components/MonitoringPanel.tsx`.)
+- `LineChart` takes an optional `xTickLabel` formatter (used for period labels).
+- **Paired model comparison** in the Benchmark panel: paired t-test on per-case
+  differences matched by case id (mean difference, 95% CI, d_z, g_av), all-pairs or
+  vs-baseline leaderboard with Holm or Benjamini–Hochberg adjustment and tied ranks,
+  TOST equivalence and non-inferiority (`src/lib/stats/paired-t.ts`,
+  `src/components/ModelComparePanel.tsx`).
+- **Decision-aware scoring**: threshold-weighted proper score S_ν (uniform = Brier/2,
+  Beta, or kernels at clinical thresholds), decision curves with net benefit, and a
+  paired S_ν comparison with a bootstrap CI (`src/lib/eval/decision.ts`).
+- **Step-level trace scoring** for diagnostic agents and VLMs: `tamias.trace.v1`
+  schema with a strict parser, per-step losses against acceptable regions, value of
+  information for test choice, coherence checks, encounter loss, cheapest-fix verdicts
+  (prompt / retrieval / capability-bound, own vs inherited error) and a fix map
+  (`src/lib/eval/trace.ts`, `src/components/TraceEvalPanel.tsx`,
+  `examples/traces/pe-workup.json`). Methods: `docs/EVALUATION.md`.
+- **Patient-level paired bootstrap**: an optional `patientId` column in imported
+  results; comparisons where a patient has several cases also report a CI from
+  resampling patients (`pairedClusterBootstrap`), and S_ν comparisons resample
+  patients when ids are known.
+- **Calibration slope and intercept** with Wald CIs, O/E and Spiegelhalter's z
+  (`src/lib/eval/calibration.ts`), shown next to S_ν.
+- **Stored classification runs**: "Save as benchmark run" in the classification panel
+  keeps per-case label and score in the record (`classificationCases`, optional and
+  backward compatible), so decision-aware scoring and calibration work from stored
+  runs as well as from a CSV.
+- Non-inferiority against the baseline in the vs-baseline leaderboard; tick labels on
+  line charts.
+
+### Changed
+
+- Cheapest fix: only a full repair counts as a fix by default (`improvementRatio` 0).
+  Partial improvement, when enabled, is reported separately as "improved by prompt /
+  retrieval (not fixed)".
+- Trace scoring: `L_C` stays in [0, 1] (each acquisition is one
+  acquisition-after-commitment check); only coherence issues up to the committed
+  diagnosis make a correct diagnosis a lucky hit; an acquisition output that is not
+  one of its options, and duplicate (case, model, condition, upstream) traces, are
+  errors.
+- Paired comparison: a case with a missing value for any label is reported as missing
+  rather than averaged over the other labels; the CI label follows α, and α outside
+  (0, 0.5) is refused; NaN p-values are rejected by Holm/BH; the comparison and trace
+  views use stacked layouts that fit the sidebar.
+- S_ν kernel weights are precomputed once per ν, so large comparisons stay fast.
+
 ## [0.15.0] — Batch benchmarking, Excel-results import & mask-difference visuals
 
 This release makes model comparison practical at scale and removes friction from
