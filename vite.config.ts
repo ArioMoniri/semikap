@@ -153,20 +153,16 @@ export default defineConfig({
     format: 'es',
   },
   optimizeDeps: {
-    // ORT ships its own WASM/glue; pre-bundling breaks the worker imports.
-    // Transformers.js carries its own (newer) onnxruntime-web; keep it un-prebundled
-    // too so its `new URL('*.wasm', import.meta.url)` resolves to a same-origin asset.
+    // ORT ships its own WASM/glue; pre-bundling breaks the worker imports. Covers
+    // every subpath (onnxruntime-web/webgpu, the one entry the app and Transformers.js
+    // share: src/lib/inference/ort-runtime.ts). Transformers.js stays un-prebundled too
+    // so it resolves the same deduplicated onnxruntime-web.
     exclude: ['onnxruntime-web', '@huggingface/transformers'],
   },
   build: {
     target: 'es2022',
     sourcemap: true,
-    rollupOptions: {
-      output: {
-        manualChunks: {
-          ort: ['onnxruntime-web'],
-        },
-      },
-    },
+    // No manualChunks for ORT: only the workers import it (each worker is its own
+    // bundle), so a main-build `ort` chunk would always be empty.
   },
 });

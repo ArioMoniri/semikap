@@ -58,7 +58,7 @@
     "dicom-parser": "^1.8.21",
     "geotiff": "^3.0.5",
     "lucide-react": "^0.468.0",
-    "onnxruntime-web": "^1.20.1",
+    "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
     "openseadragon": "^6.0.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -101,6 +101,7 @@
     "cacache": "^19.0.1",
     "@tootallnate/once": "^3.0.1",
     "onnxruntime-node": "file:../../../tools/stubs/empty",
-    "sharp": "file:../../../tools/stubs/empty"
+    "sharp": "file:../../../tools/stubs/empty",
+    "onnxruntime-web": "$onnxruntime-web"
   }
 }

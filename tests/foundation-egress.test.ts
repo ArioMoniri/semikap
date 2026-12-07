@@ -65,7 +65,7 @@ describe('foundation-model egress', () => {
     const src = read('src/lib/foundation/engines/tjs-engine.ts');
     expect(src).toMatch(/env\.allowRemoteModels = false/);
     expect(src).toMatch(/local_files_only: true/);
-    expect(src).toMatch(/delete \(wasm as \{ wasmPaths\?: unknown \}\)\.wasmPaths/);
+    expect(src).toMatch(/wasm\.wasmPaths = \{ \.\.\.ORT_WASM_PATHS \}/);
   });
 
   it('no CDN reference in the foundation sources', () => {

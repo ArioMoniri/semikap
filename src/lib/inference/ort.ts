@@ -1,4 +1,4 @@
-import * as ort from 'onnxruntime-web';
+import { ort } from './ort-runtime';
 
 let configured = false;
 
