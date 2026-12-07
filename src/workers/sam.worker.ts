@@ -23,6 +23,14 @@ import { preprocessSliceForSam, sourceToSamCoords } from '../lib/sam/preprocess'
 import { preprocessRgbPatchForSam } from '../lib/sam/preprocess-rgb';
 import { upsampleSamMask, pickBestSamMask } from '../lib/sam/postprocess';
 import {
+  embeddingFor,
+  maskGeometry,
+  packEmbeddings,
+  pointShapes,
+  unpackEmbeddings,
+  type NamedTensor,
+} from '../lib/sam/tensors';
+import {
   createSamEncoderSession,
   createSamDecoderSession,
   packSamPointPrompts,
@@ -110,14 +118,16 @@ const api: SamApi = {
         : preprocessSliceForSam(req.pixels, req.width, req.height, targetHW).data;
     const tensor = new ort.Tensor('float32', preData, [1, 3, inputH, inputW]);
     const out = await encoderSession.session.run({ [encoderSession.inputName]: tensor });
-    const embTensor = out[encoderSession.outputName]!;
-    const embF32 = embTensor.data as Float32Array;
+    // Keep every float output: SAM 2 decoders need all three feature maps.
+    const outputs: NamedTensor[] = Object.entries(out)
+      .filter(([, v]) => v.type === 'float32')
+      .map(([name, v]) => ({ name, dims: [...v.dims], data: v.data as Float32Array }));
 
     return {
       volumeHash: '',
       axis: 'axial',
       index: 0,
-      embedding: asBytes(new Uint8Array(embF32.buffer)),
+      embedding: asBytes(packEmbeddings(outputs)),
       encodeMs: performance.now() - t0,
       provider: encoderSession.provider,
     };
@@ -156,41 +166,42 @@ const api: SamApi = {
       });
 
     const { coords, labels, n } = packSamPointPrompts(mapped);
-
-    // Re-hydrate the cached embedding (1×256×64×64 float32).
-    const embF32 = new Float32Array(
-      req.embedding.buffer,
-      req.embedding.byteOffset,
-      req.embedding.byteLength / 4
+    const embeddings = unpackEmbeddings(req.embedding);
+    const meta = new Map(
+      decoderSession.session.inputMetadata.map((m) => [
+        m.name,
+        m.isTensor ? { rank: m.shape.length, type: m.type } : { rank: 0, type: '' },
+      ])
     );
-    const embTensor = new ort.Tensor('float32', embF32, [1, 256, 64, 64]);
-    const coordsTensor = new ort.Tensor('float32', coords, [1, n, 2]);
-    const labelsTensor = new ort.Tensor('float32', labels, [1, n]);
     const maskInput = new ort.Tensor('float32', new Float32Array(1 * 1 * 256 * 256), [
       1, 1, 256, 256,
     ]);
     const hasMaskInput = new ort.Tensor('float32', new Float32Array([0]), [1]);
 
-    // Best-effort name matching — different exports use different input
-    // names. Walk the decoder's declared inputs and assign by substring.
-    //
-    // v0.10.10 — added the SAM 2 / MedSAM input naming convention
-    // (`input_points`, `input_labels`, `input_mask`). The onnx-community
-    // and Xenova exports use `input_*` names; the original SAM 1
-    // released ONNX used `point_coords`, `point_labels`. Pre-v0.10.10
-    // we only matched the SAM 1 names — for any SAM 2 / MedSAM model
-    // the decoder threw "input 'input_points' is missing in 'feeds'"
-    // because nothing in our matcher bound to that name. User reported
-    // exactly this after v0.10.9 wired their MedSAM session correctly.
+    // Feed by input name; the conventions differ between the original SAM
+    // export (point_coords, float labels, rank 3), the transformers.js /
+    // onnx-community exports (input_points, int64 labels, rank 4) and SAM 2
+    // (three image_embeddings.N feature maps, separate input_boxes). Boxes
+    // are always sent as two corner points with labels 2 and 3, which every
+    // SAM prompt encoder understands, so input_boxes gets an empty tensor.
+    const pointsInput = decoderSession.inputs.find((name) => /point_coord|input_point/i.test(name));
+    const shapes = pointShapes((pointsInput && meta.get(pointsInput)?.rank) || 3, n);
     const feeds: Record<string, ort.Tensor> = {};
     for (const inputName of decoderSession.inputs) {
       const lower = inputName.toLowerCase();
-      if (lower.includes('image_embed')) {
-        feeds[inputName] = embTensor;
+      const info = meta.get(inputName) ?? { rank: 0, type: 'float32' };
+      const emb = embeddingFor(inputName, embeddings);
+      if (emb) {
+        feeds[inputName] = new ort.Tensor('float32', emb.data, emb.dims);
       } else if (lower.includes('point_coord') || lower.includes('input_point')) {
-        feeds[inputName] = coordsTensor;
+        feeds[inputName] = new ort.Tensor('float32', coords, shapes.coords);
       } else if (lower.includes('point_label') || lower.includes('input_label')) {
-        feeds[inputName] = labelsTensor;
+        feeds[inputName] =
+          info.type === 'int64'
+            ? new ort.Tensor('int64', BigInt64Array.from(labels, (v) => BigInt(v)), shapes.labels)
+            : new ort.Tensor('float32', labels, shapes.labels);
+      } else if (lower.includes('input_box')) {
+        feeds[inputName] = new ort.Tensor('float32', new Float32Array(0), [1, 0, 4]);
       } else if (
         (lower.includes('mask_input') || lower === 'input_mask') &&
         !lower.includes('has')
@@ -221,10 +232,7 @@ const api: SamApi = {
     const masksOut = decoderOut[maskOutName]!;
     const iouOut = decoderOut[iouOutName];
     const masksF32 = masksOut.data as Float32Array;
-    const dims = masksOut.dims as readonly number[];
-    const numMasks = dims[1] ?? 1;
-    const maskH = dims[2] ?? 256;
-    const maskW = dims[3] ?? 256;
+    const { numMasks, h: maskH, w: maskW } = maskGeometry(masksOut.dims);
     const iouF32 = (iouOut?.data as Float32Array | undefined) ?? new Float32Array([1]);
 
     const { logits, score } = pickBestSamMask(masksF32, iouF32, numMasks, maskW, maskH);
