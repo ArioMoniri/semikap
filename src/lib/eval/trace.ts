@@ -20,7 +20,7 @@
  * Pure and deterministic.
  */
 
-import { thresholdWeightedScore, type ThresholdWeight } from './decision';
+import { thresholdScorer, type ThresholdWeight } from './decision';
 import type { AcceptableRegion, AcquisitionOption, StepOutput, Trace, TraceStep } from './trace-schema';
 
 // --- Step losses ------------------------------------------------------------
@@ -124,7 +124,15 @@ function gradeAcquisition(step: TraceStep): AcquisitionGrade | null {
   const max = Math.max(...vals);
   const min = Math.min(...vals);
   const bestOption = Object.keys(voi).find((k) => voi[k] === max)!;
-  const chosen = voi[String(step.output)]!;
+  const chosen = voi[String(step.output)];
+  if (chosen === undefined) {
+    throw new Error(
+      `Step ${step.id} (${step.type}): output ${JSON.stringify(step.output)} is not one of the options (${Object.keys(voi)
+        .filter((k) => k !== 'stop')
+        .concat('stop')
+        .join(', ')}).`,
+    );
+  }
   const credit = max - min < 1e-12 ? 1 : (chosen - min) / (max - min);
   return { credit, voi, bestOption };
 }
@@ -235,9 +243,11 @@ export function coherenceChecks(trace: Trace, opts: { tolerance?: number } = {})
     if (isDifferential(s)) lastDifferential = s;
   }
 
+  // One check per acquisition step (each either precedes the commitment or not), so
+  // issues ≤ checks and L_C stays in [0, 1].
   const commitIdx = steps.findIndex(isCommitment);
-  if (commitIdx >= 0 && steps.some((s) => s.kind === 'acquisition')) {
-    checks++;
+  if (commitIdx >= 0) {
+    checks += steps.filter((s) => s.kind === 'acquisition').length;
     const late = steps.slice(commitIdx + 1).filter((s) => s.kind === 'acquisition');
     for (const s of late) {
       issues.push({
@@ -337,7 +347,7 @@ export function scoreTrace(trace: Trace, cfg: EncounterConfig = {}): TraceScore 
   const gamma = cfg.gamma ?? 0.25;
   const eta = cfg.eta ?? 0.1;
   const costScale = cfg.costScale ?? 1;
-  const nu = cfg.nu ?? { kind: 'uniform' };
+  const calScore = thresholdScorer(cfg.nu ?? { kind: 'uniform' });
 
   const graded: StepScore[] = [];
   const raw: number[] = [];
@@ -359,7 +369,7 @@ export function scoreTrace(trace: Trace, cfg: EncounterConfig = {}): TraceScore 
       sc.bestOption = r.grade.bestOption;
     }
     graded.push(sc);
-    if (s.confidence !== undefined) calib.push(thresholdWeightedScore(s.confidence, r.loss === 0 ? 1 : 0, nu));
+    if (s.confidence !== undefined) calib.push(calScore(s.confidence, r.loss === 0 ? 1 : 0));
   }
   const total = raw.reduce((a, b) => a + b, 0);
   const normalize = cfg.normalize ?? true;
@@ -385,8 +395,14 @@ export function scoreTrace(trace: Trace, cfg: EncounterConfig = {}): TraceScore 
       ? norm(fs.output) === norm(trace.confirmedDiagnosis)
       : null;
   let outcome: FinalOutcome = 'unjudged';
+  // Only incoherence in the steps that led to the diagnosis (up to and including the
+  // committed step) makes a correct answer "lucky"; a test ordered afterwards does not.
+  const upstreamIds = new Set(trace.steps.slice(0, fi + 1).map((x) => x.id));
+  const incoherentUpstream = coherence.issues.some(
+    (i) => i.check !== 'acquisition-after-commitment' && upstreamIds.has(i.stepId),
+  );
   if (reasonable !== null && confirmed !== null) {
-    if (confirmed && (!reasonable || coherence.issues.length > 0)) outcome = 'lucky-hit';
+    if (confirmed && (!reasonable || incoherentUpstream)) outcome = 'lucky-hit';
     else if (confirmed) outcome = 'reasonable-and-confirmed';
     else outcome = reasonable ? 'careful-miss' : 'unreasonable-miss';
   }
@@ -406,10 +422,25 @@ export function scoreTrace(trace: Trace, cfg: EncounterConfig = {}): TraceScore 
 
 // --- Cheapest fix -----------------------------------------------------------
 
-export type Verdict = 'ok' | 'prompt-fixable' | 'retrieval-fixable' | 'capability-bound' | 'untested';
+export type Verdict =
+  | 'ok'
+  | 'prompt-fixable'
+  | 'retrieval-fixable'
+  | 'improved-by-prompt'
+  | 'improved-by-retrieval'
+  | 'capability-bound'
+  | 'untested';
 export type Origin = 'none' | 'own' | 'inherited' | 'unknown';
 
-export const VERDICTS: readonly Verdict[] = ['ok', 'prompt-fixable', 'retrieval-fixable', 'capability-bound', 'untested'];
+export const VERDICTS: readonly Verdict[] = [
+  'ok',
+  'prompt-fixable',
+  'retrieval-fixable',
+  'improved-by-prompt',
+  'improved-by-retrieval',
+  'capability-bound',
+  'untested',
+];
 const ORIGINS: readonly Origin[] = ['none', 'own', 'inherited', 'unknown'];
 
 /** Ladder level ℓ*: 0 = already acceptable, 1 = prompting, 2 = retrieval, 3 = retraining. */
@@ -417,6 +448,8 @@ const LEVEL: Record<Verdict, number | null> = {
   ok: 0,
   'prompt-fixable': 1,
   'retrieval-fixable': 2,
+  'improved-by-prompt': null,
+  'improved-by-retrieval': null,
   'capability-bound': 3,
   untested: null,
 };
@@ -424,7 +457,11 @@ const LEVEL: Record<Verdict, number | null> = {
 export interface FixConfig extends EncounterConfig {
   /** Step loss at or below this counts as acceptable (default 0). */
   okTolerance?: number;
-  /** An intervention also "fixes" a step when it cuts the loss to ≤ this fraction of baseline (default 0.5). */
+  /**
+   * When > 0, an intervention that cuts the loss to ≤ this fraction of the baseline loss
+   * without reaching okTolerance is reported as improved-by-prompt / improved-by-retrieval
+   * (not as a fix). Default 0: only full repairs count.
+   */
   improvementRatio?: number;
 }
 
@@ -469,12 +506,19 @@ function ladder(
   ratio: number,
 ): { verdict: Verdict; fixedBy?: string } {
   if (ok(baselineLoss)) return { verdict: 'ok' };
-  const repaired = (l: number | undefined) => l !== undefined && (ok(l) || l <= ratio * baselineLoss);
+  const repaired = (l: number | undefined) => l !== undefined && ok(l);
+  const improved = (l: number | undefined) => ratio > 0 && l !== undefined && l <= ratio * baselineLoss;
   for (const p of arm.prompts) {
     if (repaired(lossById(p).get(stepId))) return { verdict: 'prompt-fixable', fixedBy: p.condition };
   }
   for (const r of arm.retrieval) {
     if (repaired(lossById(r).get(stepId))) return { verdict: 'retrieval-fixable', fixedBy: r.condition };
+  }
+  for (const p of arm.prompts) {
+    if (improved(lossById(p).get(stepId))) return { verdict: 'improved-by-prompt', fixedBy: p.condition };
+  }
+  for (const r of arm.retrieval) {
+    if (improved(lossById(r).get(stepId))) return { verdict: 'improved-by-retrieval', fixedBy: r.condition };
   }
   const triedPrompt = arm.prompts.some((p) => lossById(p).has(stepId));
   const triedRetrieval = arm.retrieval.some((r) => lossById(r).has(stepId));
@@ -485,15 +529,16 @@ function ladder(
  * Cheapest-fix verdict for every graded step of every (case, model) encounter.
  *
  * For a step that fails in the baseline run: prompt-fixable if some prompt variant
- * repairs it (loss ≤ okTolerance, or ≤ improvementRatio × baseline loss); otherwise
- * retrieval-fixable if the retrieval run repairs it; otherwise capability-bound when
- * both were tried, untested when either is missing. Steps are matched across runs by id.
+ * repairs it (loss ≤ okTolerance); otherwise retrieval-fixable if the retrieval run
+ * repairs it; otherwise (only when improvementRatio > 0) improved-by-prompt /
+ * improved-by-retrieval for a partial reduction; otherwise capability-bound when both
+ * were tried, untested when either is missing. Steps are matched across runs by id.
  * The same ladder is run on the oracle-upstream traces (oracleVerdict), and
  * origin = inherited when the step is acceptable once its upstream inputs are correct.
  */
 export function cheapestFix(traces: readonly Trace[], cfg: FixConfig = {}): EncounterFix[] {
   const tolOk = cfg.okTolerance ?? 0;
-  const ratio = cfg.improvementRatio ?? 0.5;
+  const ratio = cfg.improvementRatio ?? 0;
   const ok = (l: number) => l <= tolOk + 1e-12;
   const groups = new Map<string, Trace[]>();
   for (const t of traces) {
@@ -504,7 +549,29 @@ export function cheapestFix(traces: readonly Trace[], cfg: FixConfig = {}): Enco
   const out: EncounterFix[] = [];
   for (const group of groups.values()) {
     const { caseId, modelId } = group[0]!;
-    const scored = group.map((t) => scoreTrace(t, cfg));
+    const runs = new Map<string, number>();
+    for (const t of group) {
+      const k = `${t.condition} (upstream ${t.upstream})`;
+      runs.set(k, (runs.get(k) ?? 0) + 1);
+    }
+    const dup = [...runs].find(([, n]) => n > 1);
+    if (dup) {
+      out.push({
+        caseId,
+        modelId,
+        baseline: null,
+        steps: [],
+        error: `${dup[1]} runs for condition ${dup[0]} of case ${caseId}, model ${modelId}; keep one per condition.`,
+      });
+      continue;
+    }
+    let scored: TraceScore[];
+    try {
+      scored = group.map((t) => scoreTrace(t, cfg));
+    } catch (e) {
+      out.push({ caseId, modelId, baseline: null, steps: [], error: (e as Error).message });
+      continue;
+    }
     const arm = (up: Trace['upstream']): Arm => ({
       baseline: scored.find(
         (s) => s.upstream === up && (s.condition === 'baseline' || s.condition === 'oracle-upstream'),

@@ -110,7 +110,7 @@ export interface Trace {
 export class TraceParseError extends Error {
   constructor(
     readonly path: string,
-    detail: string,
+    readonly detail: string,
   ) {
     super(`${path}: ${detail}`);
     this.name = 'TraceParseError';
@@ -385,15 +385,31 @@ function parseTrace(v: unknown, path: string, inheritedSchema: boolean): Trace {
 
 /** Parse already-decoded JSON (one trace, an array, or a `{schema, traces}` wrapper). */
 export function parseTraces(json: unknown): Trace[] {
-  if (Array.isArray(json)) return json.map((t, i) => parseTrace(t, `trace[${i}]`, false));
-  const o = obj(json, 'file');
-  if ('traces' in o) {
-    allowOnly(o, 'file', ['schema', 'description', 'traces']);
-    if (o.schema !== TRACE_SCHEMA) fail('file.schema', `expected "${TRACE_SCHEMA}", got ${show(o.schema)}`);
-    if (!Array.isArray(o.traces)) fail('file.traces', `expected an array, got ${show(o.traces)}`);
-    return o.traces.map((t, i) => parseTrace(t, `trace[${i}]`, true));
+  let traces: Trace[];
+  if (Array.isArray(json)) traces = json.map((t, i) => parseTrace(t, `trace[${i}]`, false));
+  else {
+    const o = obj(json, 'file');
+    if ('traces' in o) {
+      allowOnly(o, 'file', ['schema', 'description', 'traces']);
+      if (o.schema !== TRACE_SCHEMA) fail('file.schema', `expected "${TRACE_SCHEMA}", got ${show(o.schema)}`);
+      if (!Array.isArray(o.traces)) fail('file.traces', `expected an array, got ${show(o.traces)}`);
+      traces = o.traces.map((t, i) => parseTrace(t, `trace[${i}]`, true));
+    } else traces = [parseTrace(o, 'trace[0]', false)];
   }
-  return [parseTrace(o, 'trace[0]', false)];
+  // One run per (case, model, condition, upstream): a second one would be ambiguous.
+  const seen = new Map<string, number>();
+  traces.forEach((t, i) => {
+    const k = JSON.stringify([t.caseId, t.modelId, t.condition, t.upstream]);
+    const first = seen.get(k);
+    if (first !== undefined) {
+      fail(
+        `trace[${i}]`,
+        `a second ${t.condition} run (upstream ${t.upstream}) of case "${t.caseId}" for model "${t.modelId}" (first at trace[${first}])`,
+      );
+    }
+    seen.set(k, i);
+  });
+  return traces;
 }
 
 /** Parse the text of a trace file. */

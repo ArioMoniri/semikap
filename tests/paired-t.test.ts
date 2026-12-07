@@ -248,4 +248,45 @@ describe('pairedLeaderboard', () => {
   it('rejects an unknown baseline', () => {
     expect(() => pairedLeaderboard(models, { mode: 'vs-baseline', baseline: 'nope' })).toThrow(/baseline/);
   });
+
+  it('rejects an α outside (0, 0.5)', () => {
+    expect(() => pairedLeaderboard(models, { alpha: 0 })).toThrow('α must be between 0 and 0.5');
+    expect(() => pairedLeaderboard(models, { alpha: 0.7 })).toThrow('α must be between 0 and 0.5');
+  });
+
+  it('puts models without finite values last, in a stable order', () => {
+    const lb = pairedLeaderboard([
+      { id: 'n1', values: mk([NaN, NaN]) },
+      { id: 'A', values: mk(A) },
+      { id: 'n2', values: mk([NaN, NaN]) },
+    ]);
+    expect(lb.rows.map((r) => r.id)).toEqual(['A', 'n1', 'n2']);
+  });
+
+  it('in vs-baseline mode with a margin, tests non-inferiority of each model against the baseline', () => {
+    const lb = pairedLeaderboard(models, { mode: 'vs-baseline', baseline: 'B', equivalenceMargin: 0.02 });
+    const ab = lb.comparisons.find((c) => c.a === 'A')!;
+    expect(ab.nonInferiority!.pValue).toBeCloseTo(2.905639988393253e-5, 12);
+    expect(ab.nonInferiority!.nonInferior).toBe(true);
+    // all-pairs mode does not have a reference model, so no non-inferiority there
+    expect(pairedLeaderboard(models, { equivalenceMargin: 0.02 }).comparisons[0]!.nonInferiority).toBeUndefined();
+  });
+
+  it('adds a patient-level bootstrap CI when cases are grouped by patient', () => {
+    const patient = (caseId: string) => `p${Math.floor(Number(caseId.slice(1)) / 2)}`;
+    const lb = pairedLeaderboard(models, { clusterOf: patient });
+    const ab = lb.comparisons.find((c) => c.a === 'A' && c.b === 'B')!;
+    expect(ab.clusterBootstrap!.clusters).toBe(5);
+    expect(ab.clusterBootstrap!.n).toBe(10);
+    expect(ab.clusterBootstrap!.meanDiff).toBeCloseTo(0.034, 12);
+    // without patient ids nothing is added
+    expect(pairedLeaderboard(models).comparisons[0]!.clusterBootstrap).toBeUndefined();
+  });
+});
+
+describe('multiplicity input checks', () => {
+  it('rejects NaN p-values', () => {
+    expect(() => holmAdjust([0.1, NaN])).toThrow(/p-values/);
+    expect(() => bhAdjust([NaN])).toThrow(/p-values/);
+  });
 });

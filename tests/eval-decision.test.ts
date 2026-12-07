@@ -12,27 +12,19 @@ import { describe, expect, it } from 'vitest';
 import {
   compareThresholdWeightedScores,
   decisionCurve,
-  elementaryLoss,
-  meanThresholdWeightedScore,
   thresholdGrid,
-  thresholdWeightedScore,
-  weightDensity,
+  thresholdScorer,
+  type ThresholdWeight,
 } from '../src/lib/eval/decision';
 import { brierScore } from '../src/lib/metrics/classification';
 
 const CS = [0.1, 0.35, 0.8, 0.62, 0.05, 0.97];
-const YS = [0, 1, 1, 0, 0, 1];
 
-describe('elementaryLoss', () => {
-  it('charges (1 − t) for a missed positive and t for a false alarm', () => {
-    expect(elementaryLoss(0.3, 0.2, 1)).toBeCloseTo(0.7, 15);
-    expect(elementaryLoss(0.3, 0.4, 1)).toBe(0);
-    expect(elementaryLoss(0.3, 0.4, 0)).toBeCloseTo(0.3, 15);
-    expect(elementaryLoss(0.3, 0.2, 0)).toBe(0);
-    // c = t counts as "treat" (positive call).
-    expect(elementaryLoss(0.3, 0.3, 0)).toBeCloseTo(0.3, 15);
-  });
-});
+/** ℓ_t(c, y), written out independently of the implementation. */
+const elementaryLoss = (t: number, c: number, y: number) => (y === 1 ? (c < t ? 1 - t : 0) : c >= t ? t : 0);
+const thresholdWeightedScore = (c: number, y: number, nu: ThresholdWeight, opts?: { method: 'numeric' }) =>
+  thresholdScorer(nu, opts)(c, y);
+const YS = [0, 1, 1, 0, 0, 1];
 
 describe('thresholdWeightedScore', () => {
   it('uniform ν equals one half of the squared error (Brier / 2), per case and on average', () => {
@@ -43,7 +35,8 @@ describe('thresholdWeightedScore', () => {
         13,
       );
     });
-    expect(meanThresholdWeightedScore(CS, YS, { kind: 'uniform' })).toBeCloseTo(brierScore(YS, CS) / 2, 14);
+    const cmp = compareThresholdWeightedScores(CS, CS, YS, { kind: 'uniform' });
+    expect(cmp.scoreA).toBeCloseTo(brierScore(YS, CS) / 2, 14);
   });
 
   const beta = [
@@ -69,20 +62,6 @@ describe('thresholdWeightedScore', () => {
     CS.forEach((c, i) => {
       expect(thresholdWeightedScore(c, YS[i]!, nu)).toBeCloseTo(mix[i]!, 11);
     });
-  });
-
-  it('weight densities integrate to 1', () => {
-    for (const nu of [
-      { kind: 'uniform' as const },
-      { kind: 'beta' as const, a: 2, b: 5 },
-      { kind: 'kernels' as const, centers: [0.05, 0.5], width: 0.04 },
-    ]) {
-      const w = weightDensity(nu);
-      let s = 0;
-      const N = 20000;
-      for (let k = 0; k < N; k++) s += w((k + 0.5) / N) / N;
-      expect(s).toBeCloseTo(1, 4);
-    }
   });
 
   it('rejects invalid inputs with precise messages', () => {
@@ -139,6 +118,26 @@ describe('compareThresholdWeightedScores', () => {
     expect(r1.ciLow).toBeLessThanOrEqual(r1.meanDiff);
     expect(r1.n).toBe(12);
     expect(r1.t.pTwoSided).toBeLessThan(0.05);
+  });
+  it('uses a patient-level bootstrap when cases are grouped by patient', () => {
+    const y = [0, 1, 1, 0, 1, 0, 0, 1];
+    const a = [0.1, 0.9, 0.8, 0.2, 0.7, 0.3, 0.1, 0.95];
+    const b = [0.5, 0.5, 0.4, 0.6, 0.5, 0.5, 0.4, 0.5];
+    const clusters = ['p1', 'p1', 'p2', 'p2', 'p3', 'p3', 'p4', 'p4'];
+    const r = compareThresholdWeightedScores(a, b, y, { kind: 'uniform' }, { clusters, seed: 5 });
+    expect(r.clusters).toBe(4);
+    const flat = compareThresholdWeightedScores(a, b, y, { kind: 'uniform' }, { seed: 5 });
+    expect(flat.clusters).toBe(8);
+    expect(r.meanDiff).toBeCloseTo(flat.meanDiff, 14);
+  });
+  it('scoring 2000 cases with five kernels stays fast (weights computed once per ν)', () => {
+    const nu: ThresholdWeight = { kind: 'kernels', centers: [0.05, 0.1, 0.2, 0.3, 0.5], width: 0.02 };
+    const n = 2000;
+    const y = Array.from({ length: n }, (_, i) => i % 2);
+    const p = Array.from({ length: n }, (_, i) => ((i * 7919) % 1000) / 1000);
+    const t0 = performance.now();
+    compareThresholdWeightedScores(p, p.map((v) => 1 - v), y, nu, { samples: 200 });
+    expect(performance.now() - t0).toBeLessThan(400);
   });
   it('requires aligned inputs', () => {
     expect(() => compareThresholdWeightedScores([0.1], [0.2, 0.3], [0, 1], { kind: 'uniform' })).toThrow(/length/);

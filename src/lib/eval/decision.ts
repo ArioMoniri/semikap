@@ -30,7 +30,7 @@
  */
 
 import { ibeta, logGamma } from '../stats/corrected-tests';
-import { bootstrapDiffCI } from '../stats/paired-tests';
+import { bootstrapDiffCI, pairedClusterBootstrap } from '../stats/paired-tests';
 import { pairedTTest, type PairedTResult } from '../stats/paired-t';
 
 /** Distribution ν over decision thresholds. */
@@ -48,12 +48,6 @@ export type ThresholdWeight =
       /** Optional mixture weights (normalised to sum 1; default equal). */
       weights?: number[];
     };
-
-/** ℓ_t(c, y): cost-weighted 0/1 loss of the decision "positive iff c ≥ t". */
-export function elementaryLoss(t: number, c: number, y: number): number {
-  if (y === 1) return c < t ? 1 - t : 0;
-  return c >= t ? t : 0;
-}
 
 function checkCase(c: number, y: number): void {
   if (!(c >= 0 && c <= 1)) throw new Error(`Score must be a probability in [0, 1]; got ${c}.`);
@@ -160,20 +154,19 @@ function kernels(nu: Extract<ThresholdWeight, { kind: 'kernels' }>): Kernel[] {
   });
 }
 
-/** Density of ν on [0, 1] (for plotting and numeric integration). */
-export function weightDensity(nu: ThresholdWeight): (t: number) => number {
-  validate(nu);
+/** Density of ν on [0, 1]; kernel normalisation is computed once here. */
+function weightDensity(nu: ThresholdWeight, ks?: Kernel[]): (t: number) => number {
   if (nu.kind === 'uniform') return (t) => (t >= 0 && t <= 1 ? 1 : 0);
   if (nu.kind === 'beta') {
     const logB = logGamma(nu.a) + logGamma(nu.b) - logGamma(nu.a + nu.b);
     return (t) =>
       t <= 0 || t >= 1 ? 0 : Math.exp((nu.a - 1) * Math.log(t) + (nu.b - 1) * Math.log(1 - t) - logB);
   }
-  const ks = kernels(nu);
+  const kk = ks ?? kernels(nu);
   return (t) => {
     if (t < 0 || t > 1) return 0;
     let s = 0;
-    for (const k of ks) s += (k.weight * gauss(t, k.mu, k.sigma)) / k.z;
+    for (const k of kk) s += (k.weight * gauss(t, k.mu, k.sigma)) / k.z;
     return s;
   };
 }
@@ -181,42 +174,60 @@ export function weightDensity(nu: ThresholdWeight): (t: number) => number {
 // --- Threshold-weighted score ---------------------------------------------
 
 /**
- * S_ν(c, y) = ∫ ℓ_t(c, y) dν(t). Lower is better; 0 is perfect.
- * `method: 'numeric'` forces quadrature even when a closed form exists (for checks).
+ * Build the per-case scorer (c, y) ↦ S_ν(c, y) = ∫ ℓ_t(c, y) dν(t) for one ν. Lower is
+ * better; 0 is perfect. ν is validated and kernel normalisations are computed once,
+ * so scoring many cases costs one quadrature each. `method: 'numeric'` forces
+ * quadrature even when a closed form exists (for checks).
  */
-export function thresholdWeightedScore(
-  c: number,
-  y: number,
+export function thresholdScorer(
   nu: ThresholdWeight,
   opts: { method?: 'auto' | 'numeric' } = {},
-): number {
-  checkCase(c, y);
+): (c: number, y: number) => number {
   validate(nu);
   const numeric = opts.method === 'numeric';
-  if (!numeric && nu.kind === 'uniform') return ((c - y) * (c - y)) / 2;
+  if (!numeric && nu.kind === 'uniform') {
+    return (c, y) => {
+      checkCase(c, y);
+      return ((c - y) * (c - y)) / 2;
+    };
+  }
   if (!numeric && nu.kind === 'beta') {
     const { a, b } = nu;
     // y = 0: ∫_0^c t·Beta(t; a, b) dt = a/(a+b) · I_c(a+1, b)
     // y = 1: ∫_c^1 (1−t)·Beta(t; a, b) dt = b/(a+b) · (1 − I_c(a, b+1))
-    return y === 0 ? (a / (a + b)) * ibeta(c, a + 1, b) : (b / (a + b)) * (1 - ibeta(c, a, b + 1));
+    return (c, y) => {
+      checkCase(c, y);
+      return y === 0 ? (a / (a + b)) * ibeta(c, a + 1, b) : (b / (a + b)) * (1 - ibeta(c, a, b + 1));
+    };
   }
-  const w = weightDensity(nu);
-  const breaks = nu.kind === 'kernels' ? kernelBreaks(kernels(nu)) : [0.25, 0.5, 0.75];
-  if (y === 0) return integrate((t) => t * w(t), 0, c, breaks);
-  return integrate((t) => (1 - t) * w(t), c, 1, breaks);
-}
-
-/** Mean S_ν over cases. */
-export function meanThresholdWeightedScore(
-  scores: readonly number[],
-  labels: readonly number[],
-  nu: ThresholdWeight,
-): number {
-  if (scores.length !== labels.length) throw new Error('Scores and labels must have the same length.');
-  if (scores.length === 0) throw new Error('Need at least one case.');
-  let s = 0;
-  for (let i = 0; i < scores.length; i++) s += thresholdWeightedScore(scores[i]!, labels[i]!, nu);
-  return s / scores.length;
+  const ks = nu.kind === 'kernels' ? kernels(nu) : undefined;
+  const w = weightDensity(nu, ks);
+  const breaks = ks ? kernelBreaks(ks) : [0.25, 0.5, 0.75];
+  const f0 = (t: number) => t * w(t);
+  const f1 = (t: number) => (1 - t) * w(t);
+  // Precompute ∫_0^{x_j} f0 (prefix) and ∫_{x_j}^1 f1 (suffix) on the break grid once;
+  // each case then needs a single partial segment.
+  const xs = [...new Set([0, 1, ...breaks.filter((v) => v > 0 && v < 1)])].sort((a, b) => a - b);
+  const pre0 = [0];
+  for (let j = 1; j < xs.length; j++) pre0.push(pre0[j - 1]! + glSegment(f0, xs[j - 1]!, xs[j]!));
+  const suf1 = new Array<number>(xs.length).fill(0);
+  for (let j = xs.length - 2; j >= 0; j--) suf1[j] = suf1[j + 1]! + glSegment(f1, xs[j]!, xs[j + 1]!);
+  const cell = (c: number): number => {
+    let lo = 0;
+    let hi = xs.length - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (xs[mid]! <= c) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  };
+  return (c, y) => {
+    checkCase(c, y);
+    const j = cell(c);
+    if (y === 0) return pre0[j]! + glSegment(f0, xs[j]!, c);
+    return glSegment(f1, c, xs[j + 1]!) + suf1[j + 1]!;
+  };
 }
 
 // --- Decision curve analysis -----------------------------------------------
@@ -295,24 +306,36 @@ export interface ScoreComparison {
   bootstrapP: number;
   /** Paired t on the per-case score differences, for reference. */
   t: PairedTResult;
+  /** Number of independent units resampled (patients when `clusters` was given, else cases). */
+  clusters: number;
 }
 
-/** Paired difference of S_ν between two models on the same cases, with a bootstrap CI. */
+/**
+ * Paired difference of S_ν between two models on the same cases, with a bootstrap CI.
+ * Pass `clusters` (patient id per case) to resample patients instead of cases.
+ */
 export function compareThresholdWeightedScores(
   scoresA: readonly number[],
   scoresB: readonly number[],
   labels: readonly number[],
   nu: ThresholdWeight,
-  opts: { alpha?: number; samples?: number; seed?: number } = {},
+  opts: { alpha?: number; samples?: number; seed?: number; clusters?: readonly string[] } = {},
 ): ScoreComparison {
   if (scoresA.length !== labels.length || scoresB.length !== labels.length) {
     throw new Error('Scores A, scores B and labels must have the same length.');
   }
-  const sA = labels.map((y, i) => thresholdWeightedScore(scoresA[i]!, y, nu));
-  const sB = labels.map((y, i) => thresholdWeightedScore(scoresB[i]!, y, nu));
+  const score = thresholdScorer(nu);
+  const sA = labels.map((y, i) => score(scoresA[i]!, y));
+  const sB = labels.map((y, i) => score(scoresB[i]!, y));
   const d = sA.map((v, i) => v - sB[i]!);
   const alpha = opts.alpha ?? 0.05;
-  const boot = bootstrapDiffCI(d, alpha, { samples: opts.samples ?? 2000, seed: opts.seed ?? 12345 });
+  const bo = { samples: opts.samples ?? 2000, seed: opts.seed ?? 12345 };
+  if (opts.clusters && opts.clusters.length !== labels.length) {
+    throw new Error('Patient ids must have the same length as the labels.');
+  }
+  const grouped = opts.clusters !== undefined && new Set(opts.clusters).size < labels.length;
+  const boot = grouped ? pairedClusterBootstrap(d, opts.clusters!, alpha, bo) : bootstrapDiffCI(d, alpha, bo);
+  const clusters = grouped ? new Set(opts.clusters).size : labels.length;
   const mean = (x: number[]) => x.reduce((a, b) => a + b, 0) / x.length;
   return {
     n: labels.length,
@@ -323,5 +346,6 @@ export function compareThresholdWeightedScores(
     ciHigh: boot.ciHigh,
     bootstrapP: boot.pValue,
     t: pairedTTest(sA, sB, { alpha }),
+    clusters,
   };
 }

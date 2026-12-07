@@ -24,6 +24,7 @@
  */
 
 import { studentTCdf } from './corrected-tests';
+import { pairedClusterBootstrap, type ClusterBootstrapResult } from './paired-tests';
 
 export type Alternative = 'two-sided' | 'greater' | 'less';
 
@@ -311,8 +312,13 @@ export function nonInferiorityPaired(
 
 // --- Multiplicity ---------------------------------------------------------
 
+function checkP(p: readonly number[]): void {
+  if (p.some((v) => !(v >= 0 && v <= 1))) throw new Error('Multiplicity adjustment: p-values must be numbers in [0, 1].');
+}
+
 /** Holm step-down adjusted p-values (same order as the input). */
 export function holmAdjust(p: readonly number[]): number[] {
+  checkP(p);
   const m = p.length;
   const order = p.map((_, i) => i).sort((i, j) => p[i]! - p[j]!);
   const out = new Array<number>(m);
@@ -326,6 +332,7 @@ export function holmAdjust(p: readonly number[]): number[] {
 
 /** Benjamini–Hochberg step-up adjusted p-values (same order as the input). */
 export function bhAdjust(p: readonly number[]): number[] {
+  checkP(p);
   const m = p.length;
   const order = p.map((_, i) => i).sort((i, j) => p[j]! - p[i]!); // descending
   const out = new Array<number>(m);
@@ -363,8 +370,18 @@ export interface LeaderboardOptions {
   alpha?: number;
   /** Default 'holm'. */
   adjust?: Adjustment;
-  /** When > 0, also run TOST with margin ±equivalenceMargin on every pair. */
+  /**
+   * When > 0, also run TOST with margin ±equivalenceMargin on every pair, and in
+   * vs-baseline mode a non-inferiority test of each model against the baseline.
+   */
   equivalenceMargin?: number;
+  /**
+   * Patient (cluster) id of a case. When given and some patient has several cases,
+   * each comparison also gets a patient-level paired bootstrap CI.
+   */
+  clusterOf?: (caseId: string) => string | undefined;
+  /** Bootstrap settings for the patient-level CI. */
+  bootstrap?: { samples?: number; seed?: number };
 }
 
 export interface PairComparison {
@@ -377,6 +394,10 @@ export interface PairComparison {
   pAdjusted: number;
   significant: boolean;
   tost?: TostResult;
+  /** vs-baseline mode with a margin: is model `a` non-inferior to the baseline `b`? */
+  nonInferiority?: NonInferiorityResult;
+  /** Patient-level paired bootstrap of the mean difference (when patient ids are known). */
+  clusterBootstrap?: ClusterBootstrapResult;
   error?: string;
 }
 
@@ -400,20 +421,24 @@ export interface Leaderboard {
   adjust: Adjustment;
   alpha: number;
   higherIsBetter: boolean;
+  /** Size of the all-pairs family that the ranks are based on (in either mode). */
+  rankFamilySize: number;
 }
 
 function finiteValues(m: LeaderboardModel): number[] {
   return [...m.values.values()].filter(Number.isFinite);
 }
 
-function compare(
-  x: LeaderboardModel,
-  y: LeaderboardModel,
-  orient: 'better-first' | 'fixed',
-  higherIsBetter: boolean,
-  alpha: number,
-  margin: number | undefined,
-): PairComparison {
+interface CompareCtx {
+  higherIsBetter: boolean;
+  alpha: number;
+  margin: number | undefined;
+  clusterOf: LeaderboardOptions['clusterOf'];
+  bootstrap: LeaderboardOptions['bootstrap'];
+}
+
+function compare(x: LeaderboardModel, y: LeaderboardModel, orient: 'better-first' | 'vs-baseline', ctx: CompareCtx): PairComparison {
+  const { higherIsBetter, alpha, margin } = ctx;
   let al = alignByCase(x.values, y.values);
   let first = x;
   let second = y;
@@ -441,7 +466,18 @@ function compare(
   }
   const test = pairedTTest(al.a, al.b, { alpha });
   const out: PairComparison = { ...base, test, pAdjusted: test.pTwoSided, significant: false };
-  if (margin !== undefined && margin > 0) out.tost = tostPaired(al.a, al.b, -margin, margin, alpha);
+  if (margin !== undefined && margin > 0) {
+    out.tost = tostPaired(al.a, al.b, -margin, margin, alpha);
+    if (orient === 'vs-baseline') out.nonInferiority = nonInferiorityPaired(al.a, al.b, margin, { higherIsBetter, alpha });
+  }
+  if (ctx.clusterOf) {
+    const cl = al.caseIds.map((id) => ctx.clusterOf!(id) ?? `case:${id}`);
+    const k = new Set(cl).size;
+    if (k < cl.length && k >= 2) {
+      const d = al.a.map((v, i) => v - al.b[i]!);
+      out.clusterBootstrap = pairedClusterBootstrap(d, cl, alpha, ctx.bootstrap ?? {});
+    }
+  }
   return out;
 }
 
@@ -469,21 +505,30 @@ function adjustFamily(comps: PairComparison[], method: Adjustment, alpha: number
  * (their own mean if none are shared). Walking down that order, a model joins the
  * current rank group when its all-pairs adjusted comparison with the group's
  * leader is not significant; otherwise it starts a new group whose rank is its
- * position (competition ranking: 1, 1, 3). In vs-baseline mode the rank still
- * uses an all-pairs family internally, so it means the same thing in both modes.
+ * position (competition ranking: 1, 1, 3). In vs-baseline mode the rank is still
+ * based on the all-pairs family (its size is returned as `rankFamilySize` so the UI
+ * can say so), because a baseline-only family cannot order two non-baseline models.
  */
 export function pairedLeaderboard(models: readonly LeaderboardModel[], opts: LeaderboardOptions = {}): Leaderboard {
   const mode = opts.mode ?? 'all-pairs';
   const higherIsBetter = opts.higherIsBetter ?? true;
   const alpha = opts.alpha ?? 0.05;
   const method = opts.adjust ?? 'holm';
+  if (!(alpha > 0 && alpha < 0.5)) throw new Error(`Leaderboard: α must be between 0 and 0.5 (got ${alpha}).`);
+  const ctx: CompareCtx = {
+    higherIsBetter,
+    alpha,
+    margin: opts.equivalenceMargin,
+    clusterOf: opts.clusterOf,
+    bootstrap: opts.bootstrap,
+  };
   const ids = new Set(models.map((m) => m.id));
   if (ids.size !== models.length) throw new Error('Leaderboard: model ids must be unique.');
 
   const allPairs: PairComparison[] = [];
   for (let i = 0; i < models.length; i++) {
     for (let j = i + 1; j < models.length; j++) {
-      allPairs.push(compare(models[i]!, models[j]!, 'better-first', higherIsBetter, alpha, opts.equivalenceMargin));
+      allPairs.push(compare(models[i]!, models[j]!, 'better-first', ctx));
     }
   }
   adjustFamily(allPairs, method, alpha);
@@ -494,7 +539,7 @@ export function pairedLeaderboard(models: readonly LeaderboardModel[], opts: Lea
     if (!base) throw new Error(`Leaderboard: baseline "${opts.baseline ?? ''}" is not one of the models.`);
     comparisons = models
       .filter((m) => m !== base)
-      .map((m) => compare(m, base, 'fixed', higherIsBetter, alpha, opts.equivalenceMargin));
+      .map((m) => compare(m, base, 'vs-baseline', ctx));
     adjustFamily(comparisons, method, alpha);
   } else {
     comparisons = allPairs;
@@ -519,8 +564,9 @@ export function pairedLeaderboard(models: readonly LeaderboardModel[], opts: Lea
   stats.sort((x, y) => {
     const kx = key(x);
     const ky = key(y);
-    if (!Number.isFinite(kx)) return 1;
-    if (!Number.isFinite(ky)) return -1;
+    const fx = Number.isFinite(kx);
+    const fy = Number.isFinite(ky);
+    if (!fx || !fy) return fx === fy ? 0 : fx ? -1 : 1;
     return higherIsBetter ? ky - kx : kx - ky;
   });
 
@@ -539,5 +585,5 @@ export function pairedLeaderboard(models: readonly LeaderboardModel[], opts: Lea
     rows.push({ ...s, rank: groupRank });
   });
 
-  return { rows, comparisons, commonCases: common.length, adjust: method, alpha, higherIsBetter };
+  return { rows, comparisons, commonCases: common.length, adjust: method, alpha, higherIsBetter, rankFamilySize: allPairs.length };
 }

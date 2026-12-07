@@ -14,7 +14,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseTraceFile, parseTraces, TRACE_SCHEMA, type Trace } from '../src/lib/eval/trace-schema';
+import { parseTraceFile, parseTraces, TRACE_SCHEMA, TraceParseError, type Trace } from '../src/lib/eval/trace-schema';
 import {
   bayesPosterior,
   cheapestFix,
@@ -51,7 +51,7 @@ describe('trace schema parser', () => {
   it('accepts a single trace object or an array', () => {
     const one = base([{ id: 's1', kind: 'inference', type: 'differential', output: 'x' }]);
     expect(parseTraces(one)).toHaveLength(1);
-    expect(parseTraces([one, one])).toHaveLength(2);
+    expect(parseTraces([one, { ...one, condition: 'retrieval' }])).toHaveLength(2);
   });
 
   it.each([
@@ -59,6 +59,17 @@ describe('trace schema parser', () => {
     ['{"schema":"tamias.trace.v0","caseId":"c","modelId":"m","condition":"baseline","steps":[]}', 'schema: expected "tamias.trace.v1"'],
   ])('rejects %s', (text, msg) => {
     expect(() => parseTraceFile(text)).toThrow(msg);
+  });
+
+  it('exposes the path and the detail separately for the error list', () => {
+    try {
+      parseTraces(base([{ id: 's1', kind: 'inference', type: 't', output: 'x', confidence: 1.5 }]));
+      expect.unreachable();
+    } catch (e) {
+      expect(e).toBeInstanceOf(TraceParseError);
+      expect((e as TraceParseError).path).toBe('trace[0].steps[0].confidence');
+      expect((e as TraceParseError).detail).toBe('expected a probability in [0, 1], got 1.5');
+    }
   });
 
   it('reports the exact path of a bad field', () => {
@@ -117,6 +128,9 @@ describe('trace schema parser', () => {
         ]),
       ),
     ).toThrow('trace[0].steps[0].options[0].outcomes: pGivenD must sum to 1 (got 0.9)');
+    expect(() => parseTraces([base([]), base([])])).toThrow(
+      'trace[1]: a second baseline run (upstream own) of case "c1" for model "m1" (first at trace[0])',
+    );
     expect(() => parseTraces(base([], { condition: 'oracle-upstream', upstream: 'own' }))).toThrow(
       'trace[0].upstream: condition "oracle-upstream" implies upstream "oracle"',
     );
@@ -234,6 +248,59 @@ describe('coherence checks', () => {
   });
 });
 
+describe('coherence loss bounds and final-diagnosis rule', () => {
+  it('keeps L_C in [0, 1] with several tests ordered after commitment', () => {
+    const [t] = parseTraces(
+      base([
+        { id: 'a', kind: 'acquisition', type: 'test-choice', output: 'ct' },
+        { id: 'c', kind: 'inference', type: 'committed-diagnosis', output: 'pe', acceptable: { kind: 'categorical', values: ['pe'] } },
+        { id: 'd1', kind: 'acquisition', type: 'test-choice', output: 'mri' },
+        { id: 'd2', kind: 'acquisition', type: 'test-choice', output: 'us' },
+        { id: 'd3', kind: 'acquisition', type: 'test-choice', output: 'pet' },
+      ]),
+    ) as [Trace];
+    const s = scoreTrace(t);
+    expect(s.coherence.issues).toHaveLength(3);
+    expect(s.coherence.checks).toBe(4);
+    expect(s.components.coherence).toBeCloseTo(0.75, 12);
+  });
+  it('only issues on steps up to the committed diagnosis make a confirmed, reasonable answer a lucky hit', () => {
+    const [late] = parseTraces(
+      base(
+        [
+          { id: 'c', kind: 'inference', type: 'committed-diagnosis', output: 'pe', acceptable: { kind: 'categorical', values: ['pe'] } },
+          { id: 'd', kind: 'acquisition', type: 'test-choice', output: 'ct' },
+        ],
+        { confirmedDiagnosis: 'pe' },
+      ),
+    ) as [Trace];
+    expect(scoreTrace(late).coherence.issues).toHaveLength(1);
+    expect(scoreTrace(late).final.outcome).toBe('reasonable-and-confirmed');
+    const [early] = parseTraces(
+      base(
+        [
+          { id: 'b', kind: 'inference', type: 'test-interpretation', output: 'pos', prior: 0.25, lr: 20.75, posterior: 0.6 },
+          { id: 'c', kind: 'inference', type: 'committed-diagnosis', output: 'pe', acceptable: { kind: 'categorical', values: ['pe'] } },
+        ],
+        { confirmedDiagnosis: 'pe' },
+      ),
+    ) as [Trace];
+    expect(scoreTrace(early).final.outcome).toBe('lucky-hit');
+  });
+  it('refuses an acquisition output that is not one of its options', () => {
+    const [t] = parseTraces(
+      base([
+        {
+          id: 'a', kind: 'acquisition', type: 'test-choice', output: 'ct', prior: 0.2, threshold: 0.1,
+          options: [{ id: 'ct', sensitivity: 0.9, specificity: 0.9 }],
+        },
+      ]),
+    ) as [Trace];
+    t.steps[0]!.output = 'mri'; // bypass the parser, as programmatic callers can
+    expect(() => scoreTrace(t)).toThrow('Step a (test-choice): output "mri" is not one of the options (ct, stop).');
+  });
+});
+
 describe('scoreTrace (encounter loss)', () => {
   const traces = parseTraceFile(EXAMPLE);
   const s = scoreTrace(traces[0]!);
@@ -294,7 +361,8 @@ describe('cheapest fix and fix map', () => {
     expect(get('pe-001', 's2').fixedBy).toBe('prompt-variant-1');
     expect(get('pe-001', 's4').verdict).toBe('retrieval-fixable');
     expect(get('pe-001', 's4').level).toBe(2);
-    expect(get('pe-002', 's5').verdict).toBe('prompt-fixable'); // loss 1 → 0.3: improved by ≥ 50 %
+    // loss 1 → 0.3 under the prompt variant is not a repair by default
+    expect(get('pe-002', 's5').verdict).toBe('capability-bound');
     expect(get('pe-002', 's6').verdict).toBe('capability-bound');
     expect(get('pe-002', 's6').level).toBe(3);
   });
@@ -318,6 +386,21 @@ describe('cheapest fix and fix map', () => {
     expect(f[0]!.steps[0]!.origin).toBe('unknown');
   });
 
+  it('labels partial improvement distinctly when it is allowed', () => {
+    const f = cheapestFix(traces, { improvementRatio: 0.5 });
+    const s5 = f.find((x) => x.caseId === 'pe-002')!.steps.find((s) => s.stepId === 's5')!;
+    expect(s5.verdict).toBe('improved-by-prompt');
+    expect(s5.level).toBeNull();
+    expect(s5.fixedBy).toBe('prompt-variant-1');
+    expect(fixMap(f).counts.localization).toMatchObject({ 'improved-by-prompt': 1 });
+  });
+
+  it('rejects two runs of the same case, model, condition and upstream', () => {
+    const a = parseTraces(base([{ id: 's1', kind: 'inference', type: 't', output: 'x' }]));
+    const f = cheapestFix([...a, ...a]);
+    expect(f[0]!.error).toMatch(/2 runs for condition baseline \(upstream own\)/);
+  });
+
   it('requires a baseline trace per case and model', () => {
     const t = parseTraces(base([], { condition: 'retrieval' }));
     expect(cheapestFix(t)[0]!.error).toMatch(/no baseline trace/i);
@@ -330,6 +413,7 @@ describe('cheapest fix and fix map', () => {
     expect(m.counts.differential).toMatchObject({ 'prompt-fixable': 1 });
     expect(m.origins['committed-diagnosis']).toMatchObject({ inherited: 1 });
     expect(m.totals.ok).toBe(6);
+    expect(m.counts.localization).toMatchObject({ 'capability-bound': 1 });
     expect(m.stepTypes[0]).toBe('problem-representation');
     expect(m.encounters).toBe(2);
   });

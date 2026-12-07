@@ -222,3 +222,78 @@ export function bootstrapDiffCI(
     alpha,
   };
 }
+
+// --- Patient-level (cluster) paired bootstrap ----------------------------
+
+export interface ClusterBootstrapResult extends BootstrapResult {
+  /** Number of cases (paired differences). */
+  n: number;
+  /** Number of patients (clusters). */
+  clusters: number;
+}
+
+/**
+ * Percentile bootstrap CI for the mean paired difference when several cases come
+ * from the same patient. Patients are resampled with replacement (all of a drawn
+ * patient's cases enter together), so within-patient correlation widens the CI as
+ * it should. With one case per patient this is exactly {@link bootstrapDiffCI}.
+ *
+ * @param d per-case differences (A − B). @param cluster patient id per case.
+ */
+export function pairedClusterBootstrap(
+  d: readonly number[],
+  cluster: readonly string[],
+  alpha = 0.05,
+  opts: { samples?: number; seed?: number } = {}
+): ClusterBootstrapResult {
+  if (d.length !== cluster.length) throw new Error('pairedClusterBootstrap: d and cluster must have the same length.');
+  const ids: string[] = [];
+  const sum = new Map<string, number>();
+  const cnt = new Map<string, number>();
+  d.forEach((v, i) => {
+    const c = cluster[i]!;
+    if (!sum.has(c)) {
+      ids.push(c);
+      sum.set(c, 0);
+      cnt.set(c, 0);
+    }
+    sum.set(c, sum.get(c)! + v);
+    cnt.set(c, cnt.get(c)! + 1);
+  });
+  const k = ids.length;
+  if (k < 2) throw new Error('pairedClusterBootstrap: need at least 2 patients.');
+  const s = ids.map((c) => sum.get(c)!);
+  const m = ids.map((c) => cnt.get(c)!);
+  const samples = opts.samples ?? 2000;
+  const rng = mulberry32(opts.seed ?? 12345);
+  const means = new Array<number>(samples);
+  let leq = 0;
+  let geq = 0;
+  for (let b = 0; b < samples; b++) {
+    let tot = 0;
+    let n = 0;
+    for (let j = 0; j < k; j++) {
+      const idx = (rng() * k) | 0;
+      tot += s[idx]!;
+      n += m[idx]!;
+    }
+    const mean = tot / n;
+    means[b] = mean;
+    if (mean <= 0) leq++;
+    if (mean >= 0) geq++;
+  }
+  means.sort((x, y) => x - y);
+  const q = (p: number): number => means[Math.min(samples - 1, Math.max(0, Math.round(p * (samples - 1))))]!;
+  const pValue = Math.min(1, 2 * Math.min(leq / samples, geq / samples));
+  return {
+    meanDiff: d.reduce((a, b) => a + b, 0) / d.length,
+    ciLow: q(alpha / 2),
+    ciHigh: q(1 - alpha / 2),
+    pValue,
+    iterations: samples,
+    significant: pValue < alpha,
+    alpha,
+    n: d.length,
+    clusters: k,
+  };
+}
