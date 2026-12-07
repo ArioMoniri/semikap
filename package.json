@@ -80,9 +80,9 @@
     "tailwindcss": "^3.4.17",
     "typescript": "^5.6.3",
     "typescript-eslint": "^8.18.1",
-    "vite": "^5.4.11",
+    "vite": "^6.4.6",
     "vite-plugin-pwa": "^0.21.1",
-    "vitest": "^2.1.8",
+    "vitest": "^4.1.12",
     "workbox-window": "^7.3.0"
   },
   "engines": {
@@ -94,6 +94,8 @@
     "@tootallnate/once": "^3.0.1",
     "onnxruntime-node": "file:../../../tools/stubs/empty",
     "sharp": "file:../../../tools/stubs/empty",
-    "onnxruntime-web": "$onnxruntime-web"
+    "onnxruntime-web": "$onnxruntime-web",
+    "vite": "$vite",
+    "adm-zip": "^0.6.1"
   }
 }
