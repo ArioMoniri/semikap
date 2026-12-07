@@ -21,6 +21,9 @@ export interface PickedFile {
   handle?: FileSystemFileHandle;
   /** Directory handle of the parent, when available. */
   parent?: FileSystemDirectoryHandle;
+  /** Path inside a dropped or picked folder ('folder/sub/file'), when the
+   *  file came from one. Multi-file slides (MRXS) are matched by it. */
+  relativePath?: string;
 }
 
 const FSA_AVAILABLE = typeof window !== 'undefined' && 'showOpenFilePicker' in window;
@@ -229,22 +232,6 @@ export async function pickDirectory(): Promise<FileSystemDirectoryHandle | null>
 }
 
 /**
- * Drag-and-drop adapter for a single file: the first readable file of the
- * drop, or null. Never rejects; see {@link collectDroppedFiles}. The hint
- * carries Tauri's `path` property (or webkitRelativePath) so the recent-files
- * panel can show the user's actual path rather than just the basename.
- */
-export async function readDroppedFile(
-  event: DragEvent,
-  report: (message: string) => void = (m) => useAppStore.getState().pushError(m)
-): Promise<PickedFile | null> {
-  event.preventDefault();
-  const dt = event.dataTransfer;
-  if (!dt) return null;
-  return (await collectDroppedFiles(dt, report))[0] ?? null;
-}
-
-/**
  * Multi-file drag-drop variant. Returns every dropped file (and recursively
  * walks dropped folders via the webkitGetAsEntry tree). Used by the
  * radiology multi-DICOM input where the user drops a folder containing N
@@ -320,7 +307,7 @@ export async function collectDroppedFiles(
     let missed = 0;
     if (it.entry) {
       try {
-        missed = await walkEntry(it.entry, got, errors);
+        missed = await walkEntry(it.entry, got, errors, '');
       } catch (e) {
         errors.push(e);
       }
@@ -353,13 +340,19 @@ export async function collectDroppedFiles(
   return out;
 }
 
-/** Read an entry (a file, or a folder recursively). Returns how many files in it failed. */
-async function walkEntry(entry: FileSystemEntry, out: PickedFile[], errors: unknown[]): Promise<number> {
+/** Read an entry (a file, or a folder recursively). Returns how many files
+ *  in it failed. `prefix` is the folder path above the entry. */
+async function walkEntry(
+  entry: FileSystemEntry,
+  out: PickedFile[],
+  errors: unknown[],
+  prefix: string
+): Promise<number> {
   if (entry.isFile) {
     const file: File = await new Promise((resolve, reject) =>
       (entry as FileSystemFileEntry).file(resolve, reject)
     );
-    out.push(await toPicked(file));
+    out.push({ ...(await toPicked(file)), relativePath: prefix + entry.name });
     return 0;
   }
   let failed = 0;
@@ -373,7 +366,7 @@ async function walkEntry(entry: FileSystemEntry, out: PickedFile[], errors: unkn
       if (batch.length === 0) break;
       for (const child of batch) {
         try {
-          failed += await walkEntry(child, out, errors);
+          failed += await walkEntry(child, out, errors, `${prefix}${entry.name}/`);
         } catch (e) {
           errors.push(e);
           failed++;
@@ -470,7 +463,12 @@ export async function pickDirectoryFiles(): Promise<PickedFile[]> {
         const out: PickedFile[] = [];
         for (const file of input.files ? Array.from(input.files) : []) {
           const bytes = asBytes(new Uint8Array(await file.arrayBuffer()));
-          out.push({ name: file.name, hint: file.webkitRelativePath || filePathHint(file), bytes });
+          out.push({
+            name: file.name,
+            hint: file.webkitRelativePath || filePathHint(file),
+            bytes,
+            ...(file.webkitRelativePath ? { relativePath: file.webkitRelativePath } : {}),
+          });
         }
         resolve(out);
       } catch (e) {

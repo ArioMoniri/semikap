@@ -4,8 +4,10 @@ import { dropFiles, example, ohifFrame, openCtAvm, viewportInk, waitForViewer } 
 
 /**
  * What a study open and a profile switch leave behind: the profile's viewer,
- * model and cached-model list (privacy on a shared workstation), the "Reopen
- * last IDC study" record, IDC proxy failures, and the model file chooser.
+ * model and cached-model list (privacy on a shared workstation), its recent
+ * files and foundation-model state, what deleting a profile removes, the
+ * "Reopen last IDC study" record, IDC proxy failures, and the model file
+ * chooser.
  */
 
 function thresholdModelFiles() {
@@ -100,6 +102,82 @@ test.describe('study and profile state', () => {
     await page.getByRole('tab', { name: 'Model' }).click();
     await expect(cachedModel).toBeVisible();
     expect(dialogs).toHaveLength(1);
+  });
+
+  test('each profile keeps its own recent files and foundation-model state; deleting one removes its data', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('dialog', (d) => void d.accept());
+    // A recent-files list from before profiles had their own: it becomes Local's.
+    await page.addInitScript(() => {
+      if (localStorage.getItem('e2e.seeded')) return;
+      localStorage.setItem('e2e.seeded', '1');
+      const old = { id: 'old-1', kind: 'image', name: 'legacy-scan.nii.gz', path: 'legacy-scan.nii.gz', bytes: 4096, loadedAt: '2026-01-01T00:00:00Z' };
+      localStorage.setItem('tamias.recentFiles.v1', JSON.stringify([old]));
+    });
+    const go = (hash: string) => page.evaluate((h) => void (window.location.hash = h), hash);
+    const recent = page.getByText('legacy-scan.nii.gz');
+    const bench = page.getByTestId('foundation-benchmark-panel');
+    const kInput = bench.getByLabel('k (kNN)');
+    const loaded = page.getByTestId('foundation-loaded-models');
+    const embeddings = page.getByTestId('foundation-embedding-results');
+
+    await page.goto('/#/settings');
+    await expect(recent).toBeVisible();
+
+    // Local: a foundation model, its embeddings and a benchmark setting.
+    await go('#/foundation');
+    await page.getByTestId('foundation-manifest-input').setInputFiles('examples/foundation/toy_encoder.json');
+    await page.getByTestId('foundation-model-files').setInputFiles('examples/foundation/toy_encoder.onnx');
+    await page.getByTestId('foundation-load-files').click();
+    await expect(loaded.locator('tbody tr')).toHaveCount(1);
+    await page.getByTestId('foundation-run-images').setInputFiles('examples/foundation/images');
+    await page.getByTestId('foundation-run-embed').click();
+    await expect(embeddings).toContainText('24 images, 16 dimensions');
+    await kInput.fill('7');
+
+    // Reader2 sees none of it.
+    const profiles = await openProfiles(page);
+    await profiles.getByLabel('New profile name').fill('Reader2');
+    await profiles.getByRole('button', { name: 'Create profile' }).click();
+    await expect(page.getByRole('button', { name: 'Profile: Reader2' })).toBeVisible();
+    await expect(page.getByText('No foundation model loaded.')).toBeVisible();
+    await expect(loaded).toHaveCount(0);
+    await expect(embeddings).toHaveCount(0);
+    await expect(kInput).toHaveValue('5');
+    await kInput.fill('9');
+    await go('#/settings');
+    await expect(page.getByText('Open files and cached model weights.')).toBeVisible();
+    await expect(recent).toHaveCount(0);
+    const readerId = await page.evaluate(() => localStorage.getItem('tamias.activeProfile.v1'));
+    expect(readerId).toMatch(/^reader2-/);
+
+    // Back in Local: its recent files, settings and last embeddings; the model itself was unloaded.
+    const again = await openProfiles(page);
+    await again.getByRole('button', { name: 'Local', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Profile: Local' })).toBeVisible();
+    await expect(recent).toBeVisible();
+    await go('#/foundation');
+    await expect(kInput).toHaveValue('7');
+    await expect(loaded).toHaveCount(0);
+    await expect(embeddings).toContainText('24 images, 16 dimensions');
+
+    // Delete Reader2: its keys go, Local's stay.
+    const scoped = () => page.evaluate((id) => Object.keys(localStorage).filter((k) => k.endsWith(`__u_${id}`)), readerId!);
+    expect((await scoped()).length).toBeGreaterThan(0);
+    const menu = await openProfiles(page);
+    await menu.getByRole('button', { name: 'Delete profile Reader2' }).click();
+    await expect(menu.getByRole('button', { name: 'Reader2', exact: true })).toHaveCount(0);
+    await expect.poll(scoped).toEqual([]);
+
+    // After a reload Local still has its data, and the old shared list was moved, not copied again.
+    await page.reload();
+    await go('#/foundation');
+    await expect(kInput).toHaveValue('7');
+    await go('#/settings');
+    await expect(recent).toHaveCount(1);
+    expect(await page.evaluate(() => localStorage.getItem('tamias.recentFiles.v1'))).toBeNull();
+    expect(errors).toEqual([]);
   });
 
   test('the last IDC study can be reopened after a local study was opened', async ({ page }) => {

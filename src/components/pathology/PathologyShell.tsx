@@ -276,7 +276,7 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
         ) : null}
 
         <CollapsibleSection title="Slide" defaultOpen>
-          <PathologySlidePicker onPicked={handleSlide} current={slide} />
+          <PathologySlidePicker onPicked={handleSlide} onError={setError} current={slide} />
           {display ? (
             <DisplayWindowControls
               auto={display.auto}

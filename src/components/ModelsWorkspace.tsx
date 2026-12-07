@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useAppStore } from '../lib/state/store';
+import { useFoundationStore } from '../lib/foundation/store';
 import { ohifBridge } from '../lib/ohif/instance';
 import { sourceVolumeFor } from '../lib/ohif/session';
 import { lazySeriesSource } from '../lib/ohif/series-source';
@@ -50,6 +51,7 @@ export function ModelsWorkspace({
   onOpenPanel(p: PanelId<'models'>): void;
 }) {
   const panel = nav.panel.models ?? 'registry';
+  const foundationProfile = useFoundationStore((s) => s.profileId);
   const entries = useRegistry();
   const [selected, setSelected] = useState<string | null>(null);
   const entry = entries.find((e) => e.hash === selected) ?? null;
@@ -68,7 +70,9 @@ export function ModelsWorkspace({
           />
           <ModelRegistry entries={entries} selected={selected} onSelect={setSelected} />
         </div>
-        {/* Foundation models stay mounted so loaded models and results survive tab switches. */}
+        {/* Foundation models stay mounted so loaded models and results survive tab switches.
+            Keyed by profile: a profile change starts both panels afresh (no file picks,
+            answers or results of the previous profile). */}
         <div hidden={panel !== 'foundation'} className="mx-auto max-w-[1400px] px-6 py-5">
           <PageHeader
             title="Foundation models"
@@ -80,7 +84,7 @@ export function ModelsWorkspace({
                 Models and runs
               </h2>
               <div className="p-3">
-                <FoundationPanel imageSource={imageSource} />
+                <FoundationPanel key={foundationProfile ?? ''} imageSource={imageSource} />
               </div>
             </section>
             <section aria-labelledby="fm-bench" className="min-w-0 rounded-sm border border-line bg-panel">
@@ -88,7 +92,7 @@ export function ModelsWorkspace({
                 Benchmark
               </h2>
               <div className="p-3">
-                <FoundationBenchmarkPanel />
+                <FoundationBenchmarkPanel key={foundationProfile ?? ''} />
               </div>
             </section>
           </div>
