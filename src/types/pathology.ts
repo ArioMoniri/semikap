@@ -69,17 +69,13 @@ export interface TileBitmap {
   rgba: Uint8ClampedArray;
 }
 
-/** Tile-source contract. OpenSeadragon talks to one of these via the
- *  `OSDTileBridge` adapter — the bridge generates blob URLs from the
- *  RGBA pixels each loader returns. */
+/** Tile-source contract. The OpenSeadragon tile source, the inference
+ *  worker and SAM all read pixels through `readRegion`. */
 export interface TileLoader {
   meta: SlideMetadata;
-  /** Read a tile at pyramid level L, tile coordinate (col, row). The
-   *  returned bitmap may be smaller than `tileSize` at the right/bottom
-   *  edges of the image. */
-  readTile(level: number, col: number, row: number, tileSize: number): Promise<TileBitmap>;
-  /** Read a region at level 0 in source pixels. Used by the inference
-   *  worker, which requests a patch at the manifest's target MPP. */
+  /** Read a level-0 rectangle resampled to `targetW × targetH`. The loader
+   *  picks the stored pyramid level that best matches the downsample.
+   *  Parts of the rectangle outside the slide come back transparent. */
   readRegion(
     level0X: number,
     level0Y: number,
@@ -186,6 +182,9 @@ export interface PickedSlide {
   format: PathologyFormat;
   /** Display-only path hint (browsers don't expose absolute paths). */
   hint: string;
+  /** Microns per pixel from a sidecar file (e.g. the example kit). Used
+   *  only when the slide itself carries no calibration. */
+  mpp?: number;
 }
 
 // ── Inference outputs ──────────────────────────────────────────────────

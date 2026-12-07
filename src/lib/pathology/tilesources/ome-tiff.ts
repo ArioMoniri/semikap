@@ -1,155 +1,120 @@
-// OME-TIFF tile source — the primary pathway for real WSIs.
+// TIFF / OME-TIFF / SVS / NDPI tile source, backed by geotiff.js.
 //
-// The strategy:
-//   1. Open the file with geotiff.js so we get the raw IFD list.
-//   2. Treat each top-level IFD as a candidate pyramid level. Real
-//      OME-TIFFs from QuPath / bfconvert / bioformats2raw store the
-//      pyramid as a chain of IFDs whose dimensions halve each step;
-//      we filter to that monotonic-decreasing chain so any extra IFDs
-//      (label, macro thumbnail) don't get treated as pyramid levels.
-//   3. Parse the OME-XML in IFD 0's ImageDescription to recover
-//      `PhysicalSizeX/Y` (microns per pixel). When the file lacks it
-//      we surface mppX/mppY as null and the UI prompts the user.
-//   4. readTile reads one tile (or strip) directly from geotiff.js,
-//      which honours the on-disk tile geometry. readRegion picks the
-//      best level by downsample, reads the rectangle, and resamples
-//      to the requested target size.
+//   1. Open the file and collect every image: the top-level IFD chain plus
+//      any SubIFDs of IFD 0 (OME-TIFF 6 and raw2ometiff store reduced
+//      resolutions there, older exports chain them as top-level IFDs).
+//   2. Keep the chain of images whose width and height strictly decrease;
+//      that drops label / macro thumbnails stored alongside the pyramid.
+//   3. Read MPP from, in order: OME-XML PhysicalSizeX/Y, the Aperio
+//      "MPP = " token, TIFF XResolution/YResolution with ResolutionUnit.
+//   4. readRegion picks the coarsest level that still satisfies the
+//      requested downsample, reads that window and resamples to the target
+//      size. Parts of the region outside the slide come back transparent.
 
-import { fromArrayBuffer } from 'geotiff';
-import type GeoTIFFType from 'geotiff';
-import type { SlideMetadata, TileLoader } from '../../../types';
-
-// Structural alias for GeoTIFFImage. The class is exported as the default
-// of geotiff's `geotiffimage.d.ts`, but Vite's package-resolution paths
-// aren't friendly to deep imports, so we re-declare just the surface we use.
-interface TiffFileDirectory {
-  ImageDescription?: string;
-  /** TIFF resolution tags: pixels per `ResolutionUnit`. Used to derive
-   *  MPP for vendor formats that don't expose explicit physical-size XML
-   *  (Hamamatsu NDPI, plain pyramidal TIFFs). */
-  XResolution?: number | [number, number];
-  YResolution?: number | [number, number];
-  /** 1 = none, 2 = inch, 3 = centimetre. */
-  ResolutionUnit?: number;
-}
-interface GeoTIFFImage {
-  getWidth(): number;
-  getHeight(): number;
-  getTileWidth(): number;
-  getTileHeight(): number;
-  getSamplesPerPixel(): number;
-  getFileDirectory(): TiffFileDirectory;
-  readRasters(options: {
-    window?: [number, number, number, number];
-    interleave?: boolean;
-  }): Promise<unknown>;
-}
+import { fromArrayBuffer, GeoTIFFImage } from 'geotiff';
+import type { SlideMetadata, TileBitmap, TileLoader } from '../../../types';
 
 interface LevelInfo {
-  index: number; // index in the original IFD list
   image: GeoTIFFImage;
   width: number;
   height: number;
-  tileWidth: number;
-  tileHeight: number;
   samples: number;
-  /** Downsample relative to level 0. Always >= 1. */
-  downsample: number;
+  /** Downsample relative to level 0, per axis. */
+  dsX: number;
+  dsY: number;
 }
 
-/** Build an OME-TIFF tile loader. Errors fast (with an explanatory
- *  message) when the file is not a valid TIFF or the levels can't be
- *  identified. */
+type FileDirectory = ReturnType<GeoTIFFImage['getFileDirectory']>;
+
+/** Build a tile loader for any TIFF-based slide. Errors fast (with an
+ *  explanatory message) when the file is not a readable TIFF. */
 export async function createOmeTiffTileLoader(
   bytes: Uint8Array,
   filename: string
 ): Promise<TileLoader> {
-  const buf =
-    bytes.buffer instanceof ArrayBuffer
-      ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
-      : (() => {
-          const out = new Uint8Array(bytes.byteLength);
-          out.set(bytes);
-          return out.buffer;
-        })();
+  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 
-  let tiff: GeoTIFFType;
+  let tiff: Awaited<ReturnType<typeof fromArrayBuffer>>;
   try {
-    tiff = await fromArrayBuffer(buf);
+    tiff = await fromArrayBuffer(buf as ArrayBuffer);
   } catch (e) {
-    throw new Error(
-      `Could not open ${filename} as a TIFF: ${(e as Error).message}.`
-    );
+    throw new Error(`Could not open ${filename} as a TIFF: ${(e as Error).message}.`);
   }
 
+  const images: GeoTIFFImage[] = [];
   const count = await tiff.getImageCount();
-  if (count === 0) {
-    throw new Error(`${filename} contains no images.`);
+  for (let i = 0; i < count; i++) images.push(await tiff.getImage(i));
+  if (images.length === 0) throw new Error(`${filename} contains no images.`);
+
+  // SubIFDs of the first image (OME-TIFF pyramids).
+  const subIfds = (await images[0]!.getFileDirectory().loadValue('SubIFDs')) as
+    | ArrayLike<number | bigint>
+    | number
+    | bigint
+    | undefined;
+  const subOffsets =
+    subIfds === undefined
+      ? []
+      : typeof subIfds === 'number' || typeof subIfds === 'bigint'
+        ? [subIfds]
+        : Array.from(subIfds);
+  for (const offset of subOffsets) {
+    const ifd = await tiff.parser.parseFileDirectoryAt(Number(offset));
+    images.push(new GeoTIFFImage(ifd, tiff.littleEndian, tiff.cache, tiff.source));
   }
 
-  // First pass: load every IFD's geometry. We only call getImage(i) — no
-  // pixel decoding yet, so this is cheap even for 50-level pyramids.
-  const all: LevelInfo[] = [];
-  for (let i = 0; i < count; i++) {
-    const image = (await tiff.getImage(i)) as unknown as GeoTIFFImage;
-    const w = image.getWidth();
-    const h = image.getHeight();
-    if (w === 0 || h === 0) continue;
-    all.push({
-      index: i,
+  const all: LevelInfo[] = images
+    .map((image) => ({
       image,
-      width: w,
-      height: h,
-      tileWidth: image.getTileWidth() || w,
-      tileHeight: image.getTileHeight() || h,
+      width: image.getWidth(),
+      height: image.getHeight(),
       samples: image.getSamplesPerPixel(),
-      downsample: 1, // overwritten below
-    });
-  }
+      dsX: 1,
+      dsY: 1,
+    }))
+    .filter((l) => l.width > 0 && l.height > 0);
+  if (all.length === 0) throw new Error(`${filename} contains no readable images.`);
 
-  if (all.length === 0) {
-    throw new Error(`${filename} contains no readable images.`);
-  }
-
-  // Second pass: identify the pyramid chain. Sort by area descending,
-  // then keep IFDs whose width/height are strictly decreasing (so a
-  // tiny label image scattered between levels is dropped). This matches
-  // what OpenSlide's `tiff` driver does for plain pyramidal TIFFs.
+  // Largest first, then keep strictly shrinking images with the base image's
+  // aspect ratio. This drops SVS label and macro images, which sit in the
+  // same IFD chain but show the glass slide, not the scanned area.
   const byArea = [...all].sort((a, b) => b.width * b.height - a.width * a.height);
+  const top = byArea[0]!;
+  const sameShape = (l: LevelInfo) => {
+    const expectedH = (l.width * top.height) / top.width;
+    return Math.abs(l.height - expectedH) <= Math.max(2, expectedH * 0.02);
+  };
   const levels: LevelInfo[] = [];
   for (const lvl of byArea) {
-    if (
-      levels.length === 0 ||
-      (lvl.width < levels[levels.length - 1]!.width &&
-        lvl.height < levels[levels.length - 1]!.height)
-    ) {
-      levels.push(lvl);
-    }
+    const prev = levels[levels.length - 1];
+    if (!prev) levels.push(lvl);
+    else if (lvl.width < prev.width && lvl.height < prev.height && sameShape(lvl)) levels.push(lvl);
   }
-  // Compute downsample relative to level 0.
-  const baseW = levels[0]!.width;
+  const base = levels[0]!;
   for (const lvl of levels) {
-    lvl.downsample = baseW / lvl.width;
+    lvl.dsX = base.width / lvl.width;
+    lvl.dsY = base.height / lvl.height;
   }
 
-  // Parse vendor metadata for MPP. We try, in order:
-  //   1. OME-XML PhysicalSizeX/Y (OME-TIFF, QuPath exports, bfconvert)
-  //   2. Aperio "MPP = 0.25" string in ImageDescription (.svs)
-  //   3. TIFF XResolution/YResolution + ResolutionUnit (Hamamatsu NDPI
-  //      and plain pyramidal TIFFs)
-  const fd = levels[0]!.image.getFileDirectory();
-  const desc = fd.ImageDescription;
+  const fd = base.image.getFileDirectory();
+  const desc = await loadString(fd, 'ImageDescription');
   const mpp =
-    parseOmeMpp(desc) ?? parseAperioMpp(desc) ?? parseResolutionMpp(fd);
+    parseOmeMpp(desc) ??
+    parseAperioMpp(desc) ??
+    parseResolutionMpp(
+      await fd.loadValue('XResolution'),
+      await fd.loadValue('YResolution'),
+      await fd.loadValue('ResolutionUnit')
+    );
   const vendor = parseVendor(desc, filename);
 
   const meta: SlideMetadata = {
-    width: levels[0]!.width,
-    height: levels[0]!.height,
+    width: base.width,
+    height: base.height,
     mppX: mpp?.x ?? null,
     mppY: mpp?.y ?? null,
     levels: levels.length,
-    downsamples: levels.map((l) => l.downsample),
+    downsamples: levels.map((l) => l.dsX),
     levelDims: levels.map((l) => [l.width, l.height] as [number, number]),
     sourceName: filename,
     ...(vendor ? { vendor } : {}),
@@ -157,105 +122,105 @@ export async function createOmeTiffTileLoader(
 
   return {
     meta,
-    async readTile(level, col, row, tileSize) {
-      // OSD asks for tiles at our advertised pyramid levels. The level
-      // it passes is "OSD level" (0 = lowest-res). We expose levels in
-      // OpenSlide convention (0 = highest-res), so convert.
-      const slideLevel = levels.length - 1 - level;
-      const lvl = levels[Math.max(0, Math.min(levels.length - 1, slideLevel))];
-      if (!lvl) {
-        throw new Error(`No pyramid level for OSD level ${level}.`);
-      }
-
-      const x = col * tileSize;
-      const y = row * tileSize;
-      const w = Math.min(tileSize, lvl.width - x);
-      const h = Math.min(tileSize, lvl.height - y);
-      if (w <= 0 || h <= 0) {
-        return { width: 0, height: 0, rgba: new Uint8ClampedArray() };
-      }
-
-      const data = (await lvl.image.readRasters({
-        window: [x, y, x + w, y + h],
-        interleave: true,
-      })) as Uint8Array | Uint16Array | Float32Array;
-
-      const rgba = new Uint8ClampedArray(w * h * 4);
-      toRgba(data, lvl.samples, rgba);
-      return { width: w, height: h, rgba };
-    },
     async readRegion(x0, y0, w, h, targetW, targetH) {
-      // Pick the level whose downsample ≤ requested downsample. The
-      // requested downsample is the larger of (w/targetW, h/targetH);
-      // reading from a higher-res-than-needed level just adds work, so
-      // we step down to the closest level coarser than that ratio
-      // (clamped to level 0 if we're zooming in).
-      const requestedDS = Math.max(w / targetW, h / targetH);
-      let chosen = 0;
-      for (let i = 0; i < levels.length; i++) {
-        if (levels[i]!.downsample <= requestedDS) {
-          chosen = i;
-        } else {
-          break;
-        }
+      const requested = Math.max(w / targetW, h / targetH);
+      let lvl = levels[0]!;
+      for (const l of levels) {
+        if (Math.max(l.dsX, l.dsY) <= requested * 1.001) lvl = l;
       }
-      const lvl = levels[chosen]!;
-      const lx = Math.floor(x0 / lvl.downsample);
-      const ly = Math.floor(y0 / lvl.downsample);
-      const lw = Math.max(1, Math.ceil(w / lvl.downsample));
-      const lh = Math.max(1, Math.ceil(h / lvl.downsample));
-
-      const data = (await lvl.image.readRasters({
-        window: [lx, ly, lx + lw, ly + lh],
-        interleave: true,
-      })) as Uint8Array | Uint16Array | Float32Array;
-
-      const rgba = new Uint8ClampedArray(lw * lh * 4);
-      toRgba(data, lvl.samples, rgba);
-
-      // Resample to the requested target size via a 2D canvas.
-      if (lw === targetW && lh === targetH) {
-        return { width: targetW, height: targetH, rgba };
-      }
-      const src: OffscreenCanvas | HTMLCanvasElement =
-        typeof OffscreenCanvas !== 'undefined'
-          ? new OffscreenCanvas(lw, lh)
-          : Object.assign(document.createElement('canvas'), { width: lw, height: lh });
-      const srcCtx = src.getContext('2d') as
-        | OffscreenCanvasRenderingContext2D
-        | CanvasRenderingContext2D
-        | null;
-      if (!srcCtx) throw new Error('Could not acquire 2D context.');
-      srcCtx.putImageData(new ImageData(rgba, lw, lh), 0, 0);
-
-      const dst: OffscreenCanvas | HTMLCanvasElement =
-        typeof OffscreenCanvas !== 'undefined'
-          ? new OffscreenCanvas(targetW, targetH)
-          : Object.assign(document.createElement('canvas'), {
-              width: targetW,
-              height: targetH,
-            });
-      const dstCtx = dst.getContext('2d') as
-        | OffscreenCanvasRenderingContext2D
-        | CanvasRenderingContext2D
-        | null;
-      if (!dstCtx) throw new Error('Could not acquire 2D context.');
-      dstCtx.imageSmoothingEnabled = true;
-      dstCtx.imageSmoothingQuality = 'high';
-      dstCtx.drawImage(src as CanvasImageSource, 0, 0, lw, lh, 0, 0, targetW, targetH);
-      const out = (dstCtx as CanvasRenderingContext2D).getImageData(0, 0, targetW, targetH);
-      return { width: targetW, height: targetH, rgba: out.data };
+      return readLevelRegion(lvl, x0, y0, w, h, targetW, targetH);
     },
     dispose() {
-      // geotiff.js doesn't expose an explicit close for ArrayBuffer-backed
-      // sources — the buffer is GC'd when nothing references the GeoTIFF
-      // instance. Drop the references so it becomes collectible.
-      for (const lvl of levels) {
-        (lvl as { image: GeoTIFFImage | undefined }).image = undefined;
-      void tiff; // keep reference for the closure-bound dispose path
-      }
+      levels.length = 0;
     },
   };
+}
+
+async function readLevelRegion(
+  lvl: LevelInfo,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+  targetW: number,
+  targetH: number
+): Promise<TileBitmap> {
+  const out = new Uint8ClampedArray(targetW * targetH * 4);
+  // Requested rectangle in this level's pixel grid (fractional).
+  const fx0 = x0 / lvl.dsX;
+  const fy0 = y0 / lvl.dsY;
+  const fx1 = (x0 + w) / lvl.dsX;
+  const fy1 = (y0 + h) / lvl.dsY;
+  // Integer read window, clamped to the image.
+  const wx0 = clamp(Math.floor(fx0), 0, lvl.width);
+  const wy0 = clamp(Math.floor(fy0), 0, lvl.height);
+  const wx1 = clamp(Math.ceil(fx1), 0, lvl.width);
+  const wy1 = clamp(Math.ceil(fy1), 0, lvl.height);
+  const ww = wx1 - wx0;
+  const wh = wy1 - wy0;
+  if (ww <= 0 || wh <= 0) return { width: targetW, height: targetH, rgba: out };
+
+  const raster = (await lvl.image.readRasters({
+    window: [wx0, wy0, wx1, wy1],
+    interleave: true,
+  })) as unknown as Uint8Array | Uint16Array | Float32Array;
+  const rgba = new Uint8ClampedArray(ww * wh * 4);
+  toRgba(raster, lvl.samples, rgba);
+
+  // Where the window lands in the target image.
+  const sx = targetW / (fx1 - fx0);
+  const sy = targetH / (fy1 - fy0);
+  const dx = (wx0 - fx0) * sx;
+  const dy = (wy0 - fy0) * sy;
+
+  const exact =
+    Math.abs(sx - 1) < 1e-9 &&
+    Math.abs(sy - 1) < 1e-9 &&
+    Number.isInteger(dx) &&
+    Number.isInteger(dy);
+  if (exact) {
+    // Straight copy, no resampling (the common case for OSD tiles).
+    for (let row = 0; row < wh; row++) {
+      const ty = dy + row;
+      if (ty < 0 || ty >= targetH) continue;
+      const cols = Math.min(ww, targetW - dx);
+      if (cols <= 0) continue;
+      out.set(rgba.subarray(row * ww * 4, (row * ww + cols) * 4), (ty * targetW + dx) * 4);
+    }
+    return { width: targetW, height: targetH, rgba: out };
+  }
+
+  const src = makeCanvas(ww, wh);
+  const srcCtx = src.getContext('2d') as CanvasRenderingContext2D | null;
+  const dst = makeCanvas(targetW, targetH);
+  const dstCtx = dst.getContext('2d') as CanvasRenderingContext2D | null;
+  if (!srcCtx || !dstCtx) throw new Error('Could not acquire a 2D canvas context.');
+  srcCtx.putImageData(new ImageData(rgba, ww, wh), 0, 0);
+  dstCtx.imageSmoothingEnabled = true;
+  dstCtx.imageSmoothingQuality = 'high';
+  dstCtx.drawImage(src as CanvasImageSource, dx, dy, ww * sx, wh * sy);
+  return {
+    width: targetW,
+    height: targetH,
+    rgba: dstCtx.getImageData(0, 0, targetW, targetH).data,
+  };
+}
+
+function makeCanvas(w: number, h: number): OffscreenCanvas | HTMLCanvasElement {
+  if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
+  return Object.assign(document.createElement('canvas'), { width: w, height: h });
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+async function loadString(
+  fd: FileDirectory,
+  tag: Parameters<FileDirectory['loadValue']>[0]
+): Promise<string | undefined> {
+  const v = (await fd.loadValue(tag)) as unknown;
+  return typeof v === 'string' ? v : undefined;
 }
 
 // ── Vendor metadata parsing ────────────────────────────────────────────
@@ -273,18 +238,14 @@ function parseOmeMpp(desc: string | undefined): MppPair | null {
   if (!xMatch || !yMatch) return null;
   const x = Number(xMatch[1]);
   const y = Number(yMatch[1]);
-  if (!Number.isFinite(x) || !Number.isFinite(y) || x <= 0 || y <= 0) {
-    return null;
-  }
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x <= 0 || y <= 0) return null;
   // Default unit in OME 2016+ is µm; honour an explicit unit when set.
   const xUnit = /PhysicalSizeXUnit\s*=\s*"([^"]+)"/i.exec(desc)?.[1] ?? 'µm';
   const yUnit = /PhysicalSizeYUnit\s*=\s*"([^"]+)"/i.exec(desc)?.[1] ?? 'µm';
   return { x: toMicrons(x, xUnit), y: toMicrons(y, yUnit) };
 }
 
-/** Aperio SVS form. ImageDescription is a pipe-delimited blob:
- *    Aperio Image Library v11.2.1 ... |MPP = 0.2492|AppMag = 40|...
- *  The MPP token is in microns per pixel directly. */
+/** Aperio SVS: pipe-delimited ImageDescription with "MPP = 0.2492". */
 function parseAperioMpp(desc: string | undefined): MppPair | null {
   if (!desc || !/aperio/i.test(desc)) return null;
   const m = /\bMPP\s*=\s*([0-9.]+)/i.exec(desc);
@@ -294,31 +255,24 @@ function parseAperioMpp(desc: string | undefined): MppPair | null {
   return { x: v, y: v };
 }
 
-/** Generic TIFF resolution tags. NDPI doesn't carry an OME-XML and
- *  Aperio-style ImageDescription, but it does expose XResolution /
- *  YResolution in pixels per centimetre (ResolutionUnit = 3) which we
- *  invert to microns per pixel. */
-function parseResolutionMpp(fd: TiffFileDirectory): MppPair | null {
-  const x = readResolution(fd.XResolution);
-  const y = readResolution(fd.YResolution);
+/** TIFF XResolution/YResolution (pixels per ResolutionUnit). NDPI and
+ *  plain pyramidal TIFFs carry calibration this way. */
+function parseResolutionMpp(xRes: unknown, yRes: unknown, unitRaw: unknown): MppPair | null {
+  const x = readResolution(xRes);
+  const y = readResolution(yRes);
   if (x === null || y === null) return null;
   // ResolutionUnit: 1 = no absolute unit (skip), 2 = inch, 3 = cm.
-  const unit = fd.ResolutionUnit ?? 0;
-  let micronsPerUnit: number;
-  if (unit === 2) micronsPerUnit = 25400; // 1 inch = 25,400 µm
-  else if (unit === 3) micronsPerUnit = 10000; // 1 cm = 10,000 µm
-  else return null;
-  return {
-    x: micronsPerUnit / x,
-    y: micronsPerUnit / y,
-  };
+  const unit = typeof unitRaw === 'number' ? unitRaw : 0;
+  const micronsPerUnit = unit === 2 ? 25400 : unit === 3 ? 10000 : null;
+  if (micronsPerUnit === null) return null;
+  return { x: micronsPerUnit / x, y: micronsPerUnit / y };
 }
 
-function readResolution(v: number | [number, number] | undefined): number | null {
+function readResolution(v: unknown): number | null {
   if (typeof v === 'number') return v > 0 ? v : null;
   if (Array.isArray(v) && v.length === 2) {
-    const [num, den] = v;
-    if (typeof num === 'number' && typeof den === 'number' && den > 0) {
+    const [num, den] = v as [unknown, unknown];
+    if (typeof num === 'number' && typeof den === 'number' && den > 0 && num > 0) {
       return num / den;
     }
   }
@@ -327,11 +281,6 @@ function readResolution(v: number | [number, number] | undefined): number | null
 
 function toMicrons(v: number, unit: string): number {
   switch (unit.toLowerCase()) {
-    case 'µm':
-    case 'um':
-    case 'micrometer':
-    case 'micrometre':
-      return v;
     case 'nm':
     case 'nanometer':
     case 'nanometre':
@@ -345,7 +294,7 @@ function toMicrons(v: number, unit: string): number {
     case 'centimetre':
       return v * 10000;
     default:
-      return v; // assume µm if unrecognised
+      return v; // µm, um, micrometre, or unrecognised: assume µm
   }
 }
 
@@ -354,7 +303,7 @@ function parseVendor(desc: string | undefined, filename: string): string | undef
     if (/aperio/i.test(desc)) return 'Aperio';
     if (/hamamatsu/i.test(desc) || /\bndp(\.|i)/i.test(desc)) return 'Hamamatsu';
     if (/qupath/i.test(desc)) return 'QuPath';
-    if (/bioformats/i.test(desc)) return 'Bio-Formats';
+    if (/bioformats|<OME[\s>]/i.test(desc)) return 'OME';
   }
   const f = filename.toLowerCase();
   if (f.endsWith('.svs')) return 'Aperio';
@@ -362,19 +311,23 @@ function parseVendor(desc: string | undefined, filename: string): string | undef
   return undefined;
 }
 
-// ── pixel format conversion (mirror of tiff-fallback.ts) ───────────────
+// ── pixel format conversion ────────────────────────────────────────────
 
+/** Interleaved raster → RGBA. 16-bit / float data is linearly windowed
+ *  to its own min..max. */
 function toRgba(
   src: Uint8Array | Uint16Array | Float32Array,
   samples: number,
   out: Uint8ClampedArray
 ): void {
-  let lo = Infinity;
-  let hi = -Infinity;
-  if (src instanceof Uint8Array) {
-    lo = 0;
-    hi = 255;
-  } else {
+  if (samples !== 1 && samples !== 3 && samples !== 4) {
+    throw new Error(`Unsupported samples per pixel: ${samples}.`);
+  }
+  let lo = 0;
+  let hi = 255;
+  if (!(src instanceof Uint8Array)) {
+    lo = Infinity;
+    hi = -Infinity;
     for (let i = 0; i < src.length; i++) {
       const v = src[i] as number;
       if (v < lo) lo = v;
@@ -387,46 +340,20 @@ function toRgba(
   }
   const scale = 255 / (hi - lo);
   const npx = out.length / 4;
-
-  if (samples === 1) {
-    for (let i = 0; i < npx; i++) {
-      const v = Math.max(0, Math.min(255, ((src[i] as number) - lo) * scale));
-      out[i * 4] = v;
-      out[i * 4 + 1] = v;
-      out[i * 4 + 2] = v;
-      out[i * 4 + 3] = 255;
-    }
-  } else if (samples === 3) {
-    for (let i = 0; i < npx; i++) {
-      out[i * 4] = Math.max(0, Math.min(255, ((src[i * 3] as number) - lo) * scale));
-      out[i * 4 + 1] = Math.max(
-        0,
-        Math.min(255, ((src[i * 3 + 1] as number) - lo) * scale)
-      );
-      out[i * 4 + 2] = Math.max(
-        0,
-        Math.min(255, ((src[i * 3 + 2] as number) - lo) * scale)
-      );
-      out[i * 4 + 3] = 255;
-    }
-  } else if (samples === 4) {
-    if (src instanceof Uint8Array) {
-      out.set(src);
+  for (let i = 0; i < npx; i++) {
+    const o = i * 4;
+    if (samples === 1) {
+      const v = ((src[i] as number) - lo) * scale;
+      out[o] = v;
+      out[o + 1] = v;
+      out[o + 2] = v;
+      out[o + 3] = 255;
     } else {
-      for (let i = 0; i < npx; i++) {
-        out[i * 4] = Math.max(0, Math.min(255, ((src[i * 4] as number) - lo) * scale));
-        out[i * 4 + 1] = Math.max(
-          0,
-          Math.min(255, ((src[i * 4 + 1] as number) - lo) * scale)
-        );
-        out[i * 4 + 2] = Math.max(
-          0,
-          Math.min(255, ((src[i * 4 + 2] as number) - lo) * scale)
-        );
-        out[i * 4 + 3] = src[i * 4 + 3] as number;
-      }
+      const s = i * samples;
+      out[o] = ((src[s] as number) - lo) * scale;
+      out[o + 1] = ((src[s + 1] as number) - lo) * scale;
+      out[o + 2] = ((src[s + 2] as number) - lo) * scale;
+      out[o + 3] = samples === 4 ? ((src[s + 3] as number) - lo) * scale : 255;
     }
-  } else {
-    throw new Error(`Unsupported samples-per-pixel: ${samples}.`);
   }
 }

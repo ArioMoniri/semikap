@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed — Pathology
+
+- Slide calibration: OME-TIFF, SVS and NDPI resolution is read again (geotiff 3 API); SubIFD
+  pyramids (OME-TIFF 6) and 4× level steps open at the right scale; SVS label and macro images
+  are no longer treated as pyramid levels; edge tiles are padded, not stretched.
+- Loading a second slide no longer leaves the previous viewer in the page, and a slide that fails
+  to open keeps the current one on screen.
+- Tile inference: edge patches are padded, overlapping heatmaps are averaged, detections map back
+  to slide coordinates and show on the overlay, classification scores are probabilities. The
+  example slide now carries its 0.5 µm/px calibration; slides without one ask for it.
+- The ruler line stays after release and across tool changes; Reset keeps the model overlay.
+- SAM in pathology mode works end to end: the click layer sits over the slide, prompts are mapped
+  into the encoded region, the region stays inside the slide, SAM 2.1 decoder weights and feature
+  maps are loaded, Hugging Face CDN downloads are allowed by the CSP, and errors are shown.
+- Exports: the result JSON carries the research-use-only stamp, slide calibration, model SHA-256
+  and labels; PNG colours match the screen; new label-mask, annotation and SAM-mask exports.
+- The manifest validator rejects non-hex colours, empty label sets, fractional patch sizes and
+  malformed sha256 values.
+
 ## [0.15.0] — Batch benchmarking, Excel-results import & mask-difference visuals
 
 This release makes model comparison practical at scale and removes friction from

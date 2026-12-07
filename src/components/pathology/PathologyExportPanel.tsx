@@ -1,222 +1,281 @@
-import { useCallback } from 'react';
-import { FileJson, Image as ImageIcon, Palette } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '../ui/Card';
+import { useCallback, useMemo, useState } from 'react';
+import { Camera, FileJson, Image as ImageIcon, Layers, PenTool, Sparkles } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { saveBytes } from '../../lib/fs/filesystem';
 import { asBytes } from '../../types';
-import type {
-  PathologyManifest,
-  PathologyRunOutput,
-  PickedSlide,
-} from '../../types';
-import { BRUSH_PALETTE } from '../../lib/pathology/osd-viewer';
-import type { PathologyViewerHandle } from './PathologyViewer';
+import type { PickedSlide, SlideMetadata } from '../../types';
+import type { SamPrompt } from '../../lib/sam/types';
+import {
+  BRUSH_PALETTE,
+  type DistanceMeasurement,
+  type OsdViewer,
+} from '../../lib/pathology/osd-viewer';
+import { labelBufferToRgba, resolveLabelColors } from '../../lib/pathology/overlay';
+import {
+  RUO_STATEMENT,
+  buildMaskSidecar,
+  buildResultSidecar,
+  encodeGrayPng,
+  exportStem,
+  type SidecarInputs,
+} from '../../lib/pathology/export';
+import type { Roi } from '../../lib/pathology/sam-roi';
+import type { ModelResult, SlideCalibration } from './PathologyShell';
 
-interface Props {
-  result: PathologyRunOutput | null;
-  manifest: PathologyManifest | null;
-  slide: PickedSlide | null;
-  viewerRef: React.MutableRefObject<PathologyViewerHandle | null>;
+/** A committed SAM mask: one byte per pixel (non-zero = object) covering
+ *  `roi` on the slide. */
+export interface SamMaskRecord {
+  mask: Uint8Array;
+  width: number;
+  height: number;
+  roi: Roi;
+  modelName: string;
+  prompts: SamPrompt[];
 }
 
-export function PathologyExportPanel({ result, manifest, slide, viewerRef }: Props) {
-  const handlePng = useCallback(async () => {
-    if (!result || !manifest || !slide) return;
-    const png = await renderResultPng(result, manifest);
-    if (!png) return;
-    const arr = new Uint8Array(await png.arrayBuffer());
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const base = slide.name.replace(/\.[^.]+$/, '');
-    await saveBytes(asBytes(arr), `${base}__${manifest.name}__${stamp}.png`, 'PNG image', '.png');
-  }, [result, manifest, slide]);
+interface Props {
+  result: ModelResult | null;
+  slide: PickedSlide | null;
+  meta: SlideMetadata | null;
+  mpp: SlideCalibration | null;
+  measurement: DistanceMeasurement | null;
+  samMask: SamMaskRecord | null;
+  viewer(): OsdViewer | null;
+}
 
-  const handleJson = useCallback(async () => {
-    if (!result || !manifest || !slide) return;
-    const payload = {
-      tamias: { version: __APP_VERSION__, kind: 'pathology-result' },
-      slide: { name: slide.name, bytes: slide.bytes.length },
-      manifest: {
-        name: manifest.name,
-        version: manifest.version,
-        mpp: manifest.mpp,
-        patch: manifest.patch,
-        stride: manifest.stride,
-        outputType: manifest.output.type,
-      },
-      result: {
-        kind: result.kind,
-        roi: result.roi,
-        mpp: result.mpp,
-        width: result.resultWidth,
-        height: result.resultHeight,
-        provider: result.provider,
-        attempted: result.attempted,
-        durationMs: Math.round(result.durationMs),
-        ...(result.patches ? { patches: result.patches } : {}),
-      },
+const jsonBytes = (v: unknown) => asBytes(new TextEncoder().encode(JSON.stringify(v, null, 2)));
+
+export function PathologyExportPanel({
+  result,
+  slide,
+  meta,
+  mpp,
+  measurement,
+  samMask,
+  viewer,
+}: Props) {
+  const [note, setNote] = useState<string | null>(null);
+
+  // One timestamp per result so the PNGs and the JSON share a stem.
+  const resultStem = useMemo(
+    () => (result && slide ? exportStem([slide.name, result.model.manifest.name]) : null),
+    [result, slide]
+  );
+
+  const slideInfo = useCallback((): SidecarInputs['slide'] | null => {
+    if (!slide || !meta) return null;
+    return {
+      name: slide.name,
+      bytes: slide.bytes.byteLength,
+      width: meta.width,
+      height: meta.height,
+      mppX: mpp?.x ?? null,
+      mppY: mpp?.y ?? null,
+      mppSource: mpp?.source ?? null,
     };
-    const text = JSON.stringify(payload, null, 2);
-    const arr = new Uint8Array(new TextEncoder().encode(text));
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const base = slide.name.replace(/\.[^.]+$/, '');
-    await saveBytes(asBytes(arr), `${base}__${manifest.name}__${stamp}.json`, 'JSON sidecar', '.json');
-  }, [result, manifest, slide]);
+  }, [slide, meta, mpp]);
 
-  const handleBrushPerColour = useCallback(async () => {
-    if (!slide) return;
-    const brush = viewerRef.current?.getBrushBuffer();
-    if (!brush) return;
-    const present = new Set<number>();
-    for (let i = 0; i < brush.buffer.length; i++) {
-      const v = brush.buffer[i];
-      if (v && v > 0) present.add(v);
+  const resultFiles = useCallback(() => {
+    if (!resultStem || !result) return null;
+    return {
+      overlay: `${resultStem}__overlay.png`,
+      [result.output.kind === 'heatmap' ? 'scoreMap' : 'labelMask']:
+        `${resultStem}__${result.output.kind === 'heatmap' ? 'scores' : 'labels'}.png`,
+    };
+  }, [resultStem, result]);
+
+  const saveOverlay = useCallback(async () => {
+    const files = resultFiles();
+    if (!result || !files) return;
+    const { output, model } = result;
+    const rgba = labelBufferToRgba(
+      output.buffer,
+      resolveLabelColors(model.manifest.output),
+      output.kind === 'heatmap' ? 'heatmap' : 'labels'
+    );
+    const png = await rgbaToPng(rgba, output.resultWidth, output.resultHeight);
+    if (png) await saveBytes(png, files.overlay, 'PNG image', '.png');
+  }, [result, resultFiles]);
+
+  const saveLabelMask = useCallback(async () => {
+    const files = resultFiles();
+    if (!result || !files) return;
+    const { output } = result;
+    const png = await encodeGrayPng(output.buffer, output.resultWidth, output.resultHeight);
+    const name = (files.labelMask ?? files.scoreMap) as string;
+    await saveBytes(asBytes(png), name, 'PNG image', '.png');
+  }, [result, resultFiles]);
+
+  const saveResultJson = useCallback(async () => {
+    const files = resultFiles();
+    const s = slideInfo();
+    if (!result || !files || !s || !resultStem) return;
+    const sidecar = buildResultSidecar({
+      appVersion: __APP_VERSION__,
+      slide: s,
+      model: {
+        manifest: result.model.manifest,
+        sha256: result.model.hash,
+        fileName: result.model.fileName,
+      },
+      result: result.output,
+      files,
+      measurement,
+    });
+    await saveBytes(jsonBytes(sidecar), `${resultStem}.json`, 'JSON sidecar', '.json');
+  }, [result, resultFiles, slideInfo, resultStem, measurement]);
+
+  const saveAnnotations = useCallback(async () => {
+    const v = viewer();
+    const s = slideInfo();
+    if (!v || !s || !slide) return;
+    const brush = v.getBrushBuffer();
+    const painted = brush.buffer.some((x) => x > 0);
+    if (!painted && !measurement) {
+      setNote('Nothing to export yet. Paint with the brush or draw a measurement first.');
+      return;
     }
-    if (present.size === 0) return;
-
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const base = slide.name.replace(/\.[^.]+$/, '');
-
-    for (const label of present) {
-      const colour = BRUSH_PALETTE.find((c) => c.label === label);
-      if (!colour) continue;
-      const png = await renderBrushChannelPng(brush, label, colour.hex);
-      if (!png) continue;
-      const arr = new Uint8Array(await png.arrayBuffer());
-      await saveBytes(
-        asBytes(arr),
-        `${base}__brush_${colour.name}__${stamp}.png`,
-        `Brush layer (${colour.name})`,
-        '.png'
-      );
+    setNote(null);
+    const stem = exportStem([slide.name, 'annotations']);
+    const files: Record<string, string> = {};
+    if (painted) {
+      files.mask = `${stem}.png`;
+      const png = await encodeGrayPng(brush.buffer, brush.width, brush.height);
+      await saveBytes(asBytes(png), files.mask, 'PNG image', '.png');
     }
-  }, [slide, viewerRef]);
+    const values: Record<number, string> = { 0: 'unlabelled' };
+    for (const c of BRUSH_PALETTE) values[c.label] = `label ${c.label} (${c.name} ${c.hex})`;
+    const sidecar = buildMaskSidecar({
+      appVersion: __APP_VERSION__,
+      kind: 'annotation',
+      slide: s,
+      level0: brush.level0,
+      width: brush.width,
+      height: brush.height,
+      values,
+      files,
+      measurement,
+    });
+    await saveBytes(jsonBytes(sidecar), `${stem}.json`, 'JSON sidecar', '.json');
+  }, [viewer, slideInfo, slide, measurement]);
 
-  const disabled = !result || !manifest || !slide;
+  const saveSam = useCallback(async () => {
+    const s = slideInfo();
+    if (!samMask || !s || !slide) return;
+    const stem = exportStem([slide.name, 'sam']);
+    const binary = new Uint8Array(samMask.mask.length);
+    for (let i = 0; i < binary.length; i++) binary[i] = samMask.mask[i] ? 255 : 0;
+    const png = await encodeGrayPng(binary, samMask.width, samMask.height);
+    await saveBytes(asBytes(png), `${stem}.png`, 'PNG image', '.png');
+    const sidecar = buildMaskSidecar({
+      appVersion: __APP_VERSION__,
+      kind: 'sam',
+      slide: s,
+      level0: samMask.roi,
+      width: samMask.width,
+      height: samMask.height,
+      values: { 0: 'background', 255: 'object' },
+      files: { mask: `${stem}.png` },
+      extra: {
+        sam: { model: samMask.modelName, prompts: samMask.prompts, promptFrame: 'level-0 pixels' },
+      },
+    });
+    await saveBytes(jsonBytes(sidecar), `${stem}.json`, 'JSON sidecar', '.json');
+  }, [samMask, slideInfo, slide]);
+
+  const saveView = useCallback(async () => {
+    const v = viewer();
+    if (!v || !slide) return;
+    const blob = await v.screenshot();
+    if (!blob) return;
+    await saveBytes(
+      asBytes(new Uint8Array(await blob.arrayBuffer())),
+      `${exportStem([slide.name, 'view'])}.png`,
+      'PNG image',
+      '.png'
+    );
+  }, [viewer, slide]);
+
+  const isHeatmap = result?.output.kind === 'heatmap';
 
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm">Export</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-1.5">
-        <Button
-          variant="outline"
-          size="sm"
-          className="w-full justify-start gap-2"
-          disabled={disabled}
-          onClick={handlePng}
-        >
-          <ImageIcon className="h-3.5 w-3.5" /> Save result PNG
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="w-full justify-start gap-2"
-          disabled={disabled}
-          onClick={handleJson}
-        >
-          <FileJson className="h-3.5 w-3.5" /> Save result JSON
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="w-full justify-start gap-2"
-          disabled={!slide}
-          onClick={handleBrushPerColour}
-          title="Save each painted colour as its own PNG mask"
-        >
-          <Palette className="h-3.5 w-3.5" /> Save brush colours
-        </Button>
-        <p className="text-[10px] text-slate-500 dark:text-slate-400">
-          Research Use Only — every export is stamped in the JSON sidecar.
-        </p>
-      </CardContent>
-    </Card>
+    <div className="space-y-2.5 text-xs">
+      <Group title="Model result">
+        {!result ? <Hint>Run a model to export its result.</Hint> : null}
+        <ExportButton icon={<ImageIcon />} disabled={!result} onClick={saveOverlay}>
+          Overlay PNG (colours as shown)
+        </ExportButton>
+        <ExportButton icon={<Layers />} disabled={!result} onClick={saveLabelMask}>
+          {isHeatmap ? 'Score map PNG (0 to 255)' : 'Label mask PNG (class index per pixel)'}
+        </ExportButton>
+        <ExportButton icon={<FileJson />} disabled={!result} onClick={saveResultJson}>
+          Result JSON (provenance and settings)
+        </ExportButton>
+      </Group>
+
+      <Group title="Annotations">
+        <ExportButton icon={<PenTool />} disabled={!slide} onClick={saveAnnotations}>
+          Brush mask and measurement
+        </ExportButton>
+        <ExportButton icon={<Sparkles />} disabled={!samMask} onClick={saveSam}>
+          SAM mask PNG and JSON
+        </ExportButton>
+        <ExportButton icon={<Camera />} disabled={!slide} onClick={saveView}>
+          Current view PNG
+        </ExportButton>
+        {note ? <Hint>{note}</Hint> : null}
+      </Group>
+
+      <p className="text-[10px] text-slate-500 dark:text-slate-400">{RUO_STATEMENT}</p>
+    </div>
   );
 }
 
-async function renderResultPng(
-  result: PathologyRunOutput,
-  manifest: PathologyManifest
-): Promise<Blob | null> {
-  // Render the per-pixel buffer to a canvas using the manifest's colour
-  // table, identical to the on-screen overlay so the exported PNG matches
-  // what the user sees.
-  const canvas = document.createElement('canvas');
-  canvas.width = result.resultWidth;
-  canvas.height = result.resultHeight;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  const img = ctx.createImageData(result.resultWidth, result.resultHeight);
-
-  const colours = (() => {
-    if (manifest.output.type === 'segmentation') return manifest.output.colors ?? {};
-    if (manifest.output.type === 'classification') return manifest.output.colors ?? {};
-    if (manifest.output.type === 'heatmap') return { 1: manifest.output.color ?? '#ff0040' };
-    return {};
-  })();
-
-  if (result.kind === 'heatmap') {
-    const high = parseHex(colours[1] ?? '#ff0040');
-    for (let i = 0; i < result.buffer.length; i++) {
-      const s = result.buffer[i] as number;
-      img.data[i * 4] = high[0];
-      img.data[i * 4 + 1] = high[1];
-      img.data[i * 4 + 2] = high[2];
-      img.data[i * 4 + 3] = s;
-    }
-  } else {
-    for (let i = 0; i < result.buffer.length; i++) {
-      const label = result.buffer[i] as number;
-      if (label === 0) {
-        img.data[i * 4 + 3] = 0;
-        continue;
-      }
-      const c = parseHex(colours[label] ?? '#3b82f6');
-      img.data[i * 4] = c[0];
-      img.data[i * 4 + 1] = c[1];
-      img.data[i * 4 + 2] = c[2];
-      img.data[i * 4 + 3] = 220;
-    }
-  }
-
-  ctx.putImageData(img, 0, 0);
-  return new Promise<Blob | null>((res) => canvas.toBlob((b) => res(b), 'image/png'));
+function Group({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <div className="text-[10px] font-medium uppercase tracking-wide text-slate-500">{title}</div>
+      {children}
+    </div>
+  );
 }
 
-function parseHex(hex: string): [number, number, number] {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
-  if (!m) return [255, 0, 64];
-  const n = parseInt(m[1] as string, 16);
-  return [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
+function Hint({ children }: { children: React.ReactNode }) {
+  return <p className="text-[11px] text-slate-500 dark:text-slate-400">{children}</p>;
 }
 
-/** Render a single brush colour channel as a PNG. Pixels matching
- *  `label` are drawn in `hex` at full alpha; everything else is left
- *  transparent. The output dimensions match the brush canvas size
- *  (capped at 4 K), not the slide level-0 size. */
-async function renderBrushChannelPng(
-  brush: { buffer: Uint8Array; width: number; height: number },
-  label: number,
-  hex: string
-): Promise<Blob | null> {
+function ExportButton({
+  icon,
+  disabled,
+  onClick,
+  children,
+}: {
+  icon: React.ReactElement<{ className?: string }>;
+  disabled: boolean;
+  onClick: () => void | Promise<void>;
+  children: React.ReactNode;
+}) {
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className="w-full justify-start gap-2 [&>svg]:h-3.5 [&>svg]:w-3.5"
+      disabled={disabled}
+      onClick={() => void onClick()}
+    >
+      {icon}
+      {children}
+    </Button>
+  );
+}
+
+async function rgbaToPng(rgba: Uint8ClampedArray, width: number, height: number) {
   const canvas = document.createElement('canvas');
-  canvas.width = brush.width;
-  canvas.height = brush.height;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  const img = ctx.createImageData(brush.width, brush.height);
-  const c = parseHex(hex);
-  for (let i = 0; i < brush.buffer.length; i++) {
-    if (brush.buffer[i] === label) {
-      img.data[i * 4] = c[0];
-      img.data[i * 4 + 1] = c[1];
-      img.data[i * 4 + 2] = c[2];
-      img.data[i * 4 + 3] = 255;
-    } else {
-      img.data[i * 4 + 3] = 0;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  return new Promise<Blob | null>((res) => canvas.toBlob((b) => res(b), 'image/png'));
+  ctx.putImageData(new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, width, height), 0, 0);
+  const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
+  return blob ? asBytes(new Uint8Array(await blob.arrayBuffer())) : null;
 }

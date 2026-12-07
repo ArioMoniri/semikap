@@ -1,0 +1,471 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type Download, type Page } from '@playwright/test';
+import { buildPyramidalOmeTiff } from './fixtures/ome-tiff';
+
+// Pathology mode end to end, against the production build. Example files are
+// served from the repository checkout instead of raw.githubusercontent.com so
+// the suite runs offline. The real SAM download test only runs with E2E_SAM=1.
+
+const EXAMPLES = join(process.cwd(), 'examples/pathology');
+
+// Requests made by the app's service worker bypass page.route().
+test.use({ serviceWorkers: 'block' });
+
+async function openPathology(page: Page) {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  // Force the <input type=file> picker and anchor downloads so Playwright can
+  // drive file choosers and capture downloads.
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    delete w.showOpenFilePicker;
+    delete w.showSaveFilePicker;
+  });
+  await page.route('https://raw.githubusercontent.com/**/examples/pathology/*', async (route) => {
+    const name = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() ?? '');
+    await route.fulfill({ body: readFileSync(join(EXAMPLES, name)) });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Pathology', exact: true }).click();
+  await expect(page.getByTestId('pathology-viewer')).toBeVisible();
+  return errors;
+}
+
+async function loadExampleKit(page: Page) {
+  await page.getByRole('button', { name: /Download examples/ }).click();
+  await page.getByRole('button', { name: 'Load example slide and model' }).click();
+  const meta = page.getByRole('status', { name: 'Slide metadata' });
+  await expect(meta).toContainText('synthetic_he_512.png');
+  await expect(meta).toContainText('512 × 512 px');
+  await expect(meta).toContainText('0.500 µm/px');
+  await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');
+}
+
+async function pickFileVia(
+  page: Page,
+  button: RegExp | string,
+  file: { name: string; buffer: Buffer }
+) {
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: button }).click();
+  await (await chooser).setFiles({ ...file, mimeType: 'application/octet-stream' });
+}
+
+/** Overlay canvas pixels with alpha > 0, split by dominant channel. */
+async function overlayPixels(page: Page) {
+  return page.evaluate(() => {
+    const c = document.querySelector<HTMLCanvasElement>('[data-testid="pathology-overlay-canvas"]');
+    if (!c || c.width === 0) return { total: 0, green: 0, blue: 0 };
+    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    let total = 0;
+    let green = 0;
+    let blue = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3]! === 0) continue;
+      total++;
+      if (d[i + 1]! > d[i]! && d[i + 1]! > d[i + 2]!) green++;
+      if (d[i + 2]! > d[i]! && d[i + 2]! > d[i + 1]!) blue++;
+    }
+    return { total, green, blue };
+  });
+}
+
+async function viewerBox(page: Page) {
+  const box = await page.getByTestId('pathology-viewer').boundingBox();
+  if (!box) throw new Error('viewer not visible');
+  return box;
+}
+
+/** Level-0 pixel under the cursor, read from the probe readout. */
+async function probeAt(page: Page, x: number, y: number): Promise<[number, number]> {
+  await page.mouse.move(x, y);
+  const text = await page.getByRole('status', { name: 'Cursor position' }).innerText();
+  const m = /(-?\d+), (-?\d+) px/.exec(text);
+  if (!m) throw new Error(`no probe reading in "${text}"`);
+  return [Number(m[1]), Number(m[2])];
+}
+
+async function saveDownload(
+  page: Page,
+  click: () => Promise<void>,
+  count = 1
+): Promise<Download[]> {
+  const downloads: Download[] = [];
+  const done = new Promise<void>((resolve) => {
+    const onDownload = (d: Download) => {
+      downloads.push(d);
+      if (downloads.length === count) {
+        page.off('download', onDownload);
+        resolve();
+      }
+    };
+    page.on('download', onDownload);
+  });
+  await click();
+  await done;
+  return downloads;
+}
+
+async function bytesOf(d: Download) {
+  return readFileSync(await d.path());
+}
+
+const PNG_MAGIC = [137, 80, 78, 71, 13, 10, 26, 10];
+
+test('example kit: open, navigate, run the tissue model, measure and export', async ({ page }) => {
+  const errors = await openPathology(page);
+  await loadExampleKit(page);
+
+  // Navigation. Zooming in shrinks the slide distance between two screen
+  // points; panning moves the slide under a fixed screen point.
+  const box = await viewerBox(page);
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const spanAt = async () => {
+    const a = await probeAt(page, cx - 100, cy);
+    const b = await probeAt(page, cx + 100, cy);
+    return b[0] - a[0];
+  };
+  const fitSpan = await spanAt();
+  expect(fitSpan).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(spanAt).toBeLessThan(fitSpan * 0.8);
+  const before = await probeAt(page, cx, cy);
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx - 150, cy, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await probeAt(page, cx, cy))[0]).toBeGreaterThan(before[0] + 20);
+  await page.getByRole('button', { name: 'Fit' }).click();
+  await expect.poll(spanAt).toBeGreaterThan(fitSpan * 0.9);
+
+  // Inference on the whole slide paints the model colour (#22c55e) and opens Export.
+  await page.getByRole('button', { name: 'Run on whole slide' }).click();
+  await expect
+    .poll(async () => (await overlayPixels(page)).green, { timeout: 60_000 })
+    .toBeGreaterThan(1000);
+  await expect(page.getByRole('button', { name: /Overlay PNG/ })).toBeVisible();
+
+  // Reset keeps the model overlay.
+  await page.getByRole('button', { name: 'Reset' }).click();
+  await page.waitForTimeout(500);
+  expect((await overlayPixels(page)).green).toBeGreaterThan(1000);
+
+  // Measurement: drag 200 screen px; the line and its length stay after release.
+  await page.getByRole('button', { name: 'Measure', exact: true }).click();
+  await page.mouse.move(cx - 100, cy + 40);
+  await page.mouse.down();
+  await page.mouse.move(cx + 100, cy + 40, { steps: 10 });
+  await page.mouse.up();
+  const ruler = page.getByRole('status', { name: 'Distance measurement' });
+  await expect(ruler).toContainText('µm');
+  await page.mouse.move(cx, cy - 100);
+  await page.waitForTimeout(400);
+  await expect(ruler).toBeVisible();
+  const microns = Number(/([\d.]+) µm/.exec(await ruler.innerText())?.[1]);
+  // 200 screen px at fit covers fitSpan slide px at 0.5 µm/px.
+  expect(microns).toBeGreaterThan(fitSpan * 0.5 * 0.8);
+  expect(microns).toBeLessThan(fitSpan * 0.5 * 1.2);
+
+  // A brush stroke for the annotation export.
+  await page.getByRole('button', { name: 'Brush', exact: true }).click();
+  await page.mouse.move(cx - 30, cy - 30);
+  await page.mouse.down();
+  await page.mouse.move(cx + 30, cy - 30, { steps: 6 });
+  await page.mouse.up();
+  await page.getByRole('button', { name: 'Pan', exact: true }).click();
+
+  // Exports.
+  const [overlay] = await saveDownload(page, () =>
+    page.getByRole('button', { name: /Overlay PNG/ }).click()
+  );
+  expect(overlay!.suggestedFilename()).toMatch(
+    /^synthetic_he_512__Tissue_mask_reference_manifest__\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d__overlay\.png$/
+  );
+  expect([...(await bytesOf(overlay!)).subarray(0, 8)]).toEqual(PNG_MAGIC);
+  const stem = overlay!.suggestedFilename().replace(/__overlay\.png$/, '');
+
+  const [labels] = await saveDownload(page, () =>
+    page.getByRole('button', { name: /Label mask PNG/ }).click()
+  );
+  expect(labels!.suggestedFilename()).toBe(`${stem}__labels.png`);
+  const labelPng = await bytesOf(labels!);
+  expect([...labelPng.subarray(0, 8)]).toEqual(PNG_MAGIC);
+  expect(labelPng.readUInt32BE(16)).toBe(256); // 512 px at 0.5 µm/px → 256 px at the model's 1.0 µm/px
+  expect(labelPng[25]).toBe(0); // greyscale
+
+  const [json] = await saveDownload(page, () =>
+    page.getByRole('button', { name: /Result JSON/ }).click()
+  );
+  expect(json!.suggestedFilename()).toBe(`${stem}.json`);
+  const sidecar = JSON.parse((await bytesOf(json!)).toString('utf8'));
+  expect(sidecar.researchUseOnly).toBe(true);
+  expect(sidecar.statement).toMatch(/Research use only/);
+  expect(sidecar.slide.mpp).toEqual({ x: 0.5, y: 0.5, source: 'sidecar' });
+  expect(sidecar.model.sha256).toMatch(/^[0-9a-f]{64}$/);
+  expect(sidecar.model.labels).toEqual({ 0: 'background', 1: 'tissue' });
+  expect(sidecar.result.width).toBe(256);
+  expect(
+    Object.values(sidecar.result.labelCounts as Record<string, number>).reduce((a, b) => a + b, 0)
+  ).toBe(256 * 256);
+  expect(sidecar.files.overlay).toBe(`${stem}__overlay.png`);
+  expect(sidecar.measurement.microns).toBeCloseTo(microns, 0);
+
+  const annotations = await saveDownload(
+    page,
+    () => page.getByRole('button', { name: /Brush mask and measurement/ }).click(),
+    2
+  );
+  const names = annotations.map((d) => d.suggestedFilename()).sort();
+  expect(names[0]).toMatch(/^synthetic_he_512__annotations__.*\.json$/);
+  expect(names[1]).toMatch(/^synthetic_he_512__annotations__.*\.png$/);
+  const annJson = JSON.parse(
+    (await bytesOf(annotations.find((d) => d.suggestedFilename().endsWith('.json'))!)).toString(
+      'utf8'
+    )
+  );
+  expect(annJson.researchUseOnly).toBe(true);
+  expect(annJson.mask.level0).toEqual({ x: 0, y: 0, width: 512, height: 512 });
+
+  const [view] = await saveDownload(page, () =>
+    page.getByRole('button', { name: /Current view PNG/ }).click()
+  );
+  expect([...(await bytesOf(view!)).subarray(0, 8)]).toEqual(PNG_MAGIC);
+
+  expect(errors).toEqual([]);
+});
+
+test('local files: pyramidal OME-TIFF, uncalibrated PNG and the visible-region run', async ({
+  page,
+}) => {
+  const errors = await openPathology(page);
+
+  const tiff = buildPyramidalOmeTiff({ width: 2048, height: 1536, levels: 3, mpp: 0.25 });
+  await pickFileVia(page, 'Open slide', { name: 'fixture.ome.tif', buffer: Buffer.from(tiff) });
+  const meta = page.getByRole('status', { name: 'Slide metadata' });
+  await expect(meta).toContainText('fixture.ome.tif');
+  await expect(meta).toContainText('2,048 × 1,536 px · 3 levels · 0.250 µm/px · OME');
+  await page.getByRole('button', { name: 'Slide info', exact: true }).click();
+  await expect(page.getByText('L2: 512 × 384 px')).toBeVisible();
+  await expect(page.getByText(/0\.2500 µm\/px \(from the slide file\)/)).toBeVisible();
+
+  // The example PNG opened as a plain file has no calibration: running is
+  // blocked until a resolution is entered.
+  await pickFileVia(page, 'Open slide', {
+    name: 'synthetic_he_512.png',
+    buffer: readFileSync(join(EXAMPLES, 'synthetic_he_512.png')),
+  });
+  await expect(meta).toContainText('resolution unknown');
+  // The previous viewer is torn down, not left behind under the new one.
+  await expect(
+    page.locator('[data-testid="pathology-viewer"] > .openseadragon-container')
+  ).toHaveCount(1);
+  await expect(page.getByTestId('pathology-overlay-canvas')).toHaveCount(1);
+  await pickFileVia(page, 'Model .onnx', {
+    name: 'tissue_mask.onnx',
+    buffer: readFileSync(join(EXAMPLES, 'tissue_mask.onnx')),
+  });
+  await pickFileVia(page, 'Manifest .json', {
+    name: 'tissue_mask.json',
+    buffer: readFileSync(join(EXAMPLES, 'tissue_mask.json')),
+  });
+  await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');
+  await expect(page.getByRole('button', { name: 'Run on whole slide' })).toBeDisabled();
+  await page.getByLabel('Resolution').fill('0.5');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(meta).toContainText('0.500 µm/px');
+
+  // Zoom into the top-left quarter and run on what is visible only.
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
+  await page.waitForTimeout(800);
+  await page.getByRole('button', { name: 'Run on visible area' }).click();
+  await expect
+    .poll(async () => (await overlayPixels(page)).green, { timeout: 60_000 })
+    .toBeGreaterThan(100);
+  const [json] = await saveDownload(page, () =>
+    page.getByRole('button', { name: /Result JSON/ }).click()
+  );
+  const sidecar = JSON.parse((await bytesOf(json!)).toString('utf8'));
+  expect(sidecar.slide.mpp.source).toBe('manual');
+  expect(sidecar.result.roi.width).toBeLessThan(512);
+  expect(sidecar.result.roi.width).toBeGreaterThan(64);
+
+  expect(errors).toEqual([]);
+});
+
+test('error states: unsupported files, broken TIFF and rejected manifests', async ({ page }) => {
+  await openPathology(page);
+  const alert = page.getByRole('alert').first();
+
+  await pickFileVia(page, 'Open slide', { name: 'notes.txt', buffer: Buffer.from('not an image') });
+  await expect(alert).toContainText('Could not open notes.txt');
+  await expect(alert).toContainText('not a supported slide');
+  await page.getByRole('button', { name: 'Dismiss errors' }).click();
+
+  const broken = Buffer.concat([
+    Buffer.from([0x49, 0x49, 0x2a, 0x00, 0xff, 0xff, 0xff, 0x7f]),
+    Buffer.alloc(64),
+  ]);
+  await pickFileVia(page, 'Open slide', { name: 'broken.svs', buffer: broken });
+  await expect(alert).toContainText('Could not open broken.svs');
+  await page.getByRole('button', { name: 'Dismiss errors' }).click();
+
+  // A failed load keeps the slide that was already open.
+  await page.getByRole('button', { name: /Download examples/ }).click();
+  await page.getByRole('button', { name: 'Load example slide and model' }).click();
+  const meta = page.getByRole('status', { name: 'Slide metadata' });
+  await expect(meta).toContainText('synthetic_he_512.png');
+  await pickFileVia(page, 'Open slide', {
+    name: 'notes.txt',
+    buffer: Buffer.from('still not an image'),
+  });
+  await expect(alert).toContainText('Could not open notes.txt');
+  await expect(meta).toContainText('synthetic_he_512.png');
+  await expect(page.getByTestId('pathology-slide-current')).toContainText('synthetic_he_512.png');
+
+  const onnx = {
+    name: 'tissue_mask.onnx',
+    buffer: readFileSync(join(EXAMPLES, 'tissue_mask.onnx')),
+  };
+  const good = JSON.parse(readFileSync(join(EXAMPLES, 'tissue_mask.json'), 'utf8'));
+  const cases: Array<[string, Buffer, RegExp]> = [
+    ['not-json.json', Buffer.from('{ name: '), /not valid JSON/],
+    [
+      'no-labels.json',
+      Buffer.from(JSON.stringify({ ...good, output: { type: 'segmentation', labels: {} } })),
+      /label/,
+    ],
+    [
+      'bad-patch.json',
+      Buffer.from(JSON.stringify({ ...good, patch: [255.5, 256] })),
+      /whole numbers/,
+    ],
+    [
+      'bad-colour.json',
+      Buffer.from(JSON.stringify({ ...good, output: { ...good.output, colors: { 1: 'green' } } })),
+      /#rrggbb/,
+    ],
+    [
+      'wrong-sha.json',
+      Buffer.from(JSON.stringify({ ...good, sha256: '0'.repeat(64) })),
+      /does not match/,
+    ],
+  ];
+  const modelAlert = page.getByTestId('pathology-model-error');
+  for (const [name, buffer, message] of cases) {
+    await pickFileVia(page, 'Model .onnx', onnx);
+    await pickFileVia(page, 'Manifest .json', { name, buffer });
+    await expect(modelAlert).toContainText('Manifest rejected');
+    await expect(modelAlert).toContainText(message);
+  }
+  // The example model loaded earlier is still the active one.
+  await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');
+});
+
+test('SAM: a preset downloads through the CSP and failures are reported', async ({ page }) => {
+  await openPathology(page);
+  // Hugging Face redirects resolve URLs to its CDN (us.aws.cdn.hf.co and
+  // similar). Serve stand-ins so the test stays offline; the page's CSP is
+  // still enforced before routing, so a blocked host fails here.
+  const cors = { 'access-control-allow-origin': '*' };
+  for (const host of [
+    'https://huggingface.co/**',
+    'https://us.aws.cdn.hf.co/**',
+    'https://example.org/**',
+  ]) {
+    await page.route(host, (route) =>
+      route.fulfill({ status: 200, headers: cors, body: Buffer.from('not a real onnx file') })
+    );
+  }
+  const status = (url: string) =>
+    page.evaluate(
+      (u) =>
+        fetch(u).then(
+          (r) => String(r.status),
+          (e: Error) => e.message
+        ),
+      url
+    );
+  expect(await status('https://us.aws.cdn.hf.co/repos/x/model.onnx')).toBe('200');
+  expect(await status('https://example.org/model.onnx')).not.toBe('200'); // not in connect-src
+  await loadExampleKit(page);
+  await page.getByRole('button', { name: 'SAM', exact: true }).click();
+  await page.getByRole('button', { name: /SAM 2\.1 Tiny/ }).click();
+  await expect(page.getByTestId('pathology-sam-model')).toContainText('SAM 2.1 Tiny');
+
+  // Text prompts are hidden for checkpoints without text support.
+  await page.getByRole('button', { name: 'Place region' }).click();
+  const box = await viewerBox(page);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.getByText(/Region at \(0, 0\), 512 × 512 px/)).toBeVisible();
+
+  // The stand-in encoder cannot run; the error must be visible in pathology mode.
+  await page.getByRole('button', { name: 'Encode region' }).click();
+  await expect(page.getByRole('alert').first()).toContainText('SAM encode failed');
+});
+
+test.describe('SAM with the real SAM 2.1 Tiny checkpoint', () => {
+  test.skip(!process.env.E2E_SAM, 'set E2E_SAM=1 (network access to huggingface.co) to run');
+  const proxy = process.env.HTTPS_PROXY ?? process.env.https_proxy;
+  if (proxy) test.use({ proxy: { server: proxy, bypass: '127.0.0.1,localhost' } });
+
+  test('region, point and box prompts, keep and export', async ({ page }) => {
+    test.setTimeout(600_000);
+    const errors = await openPathology(page);
+    await loadExampleKit(page);
+    await page.getByRole('button', { name: 'SAM', exact: true }).click();
+    await page.getByRole('button', { name: /SAM 2\.1 Tiny/ }).click();
+    await expect(page.getByTestId('pathology-sam-model')).toBeVisible({ timeout: 480_000 });
+    await expect(page.getByRole('button', { name: 'Text', exact: true })).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Place region' }).click();
+    const box = await viewerBox(page);
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    await page.mouse.click(cx, cy);
+    await page.getByRole('button', { name: 'Encode region' }).click();
+    await expect(page.getByText('region encoded')).toBeVisible({ timeout: 120_000 });
+
+    // Point prompt (Point mode is selected after encoding).
+    await expect(page.getByRole('button', { name: 'Point', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await page.mouse.click(cx, cy);
+    await expect(page.getByRole('list', { name: 'SAM prompts' }).getByRole('listitem')).toHaveCount(
+      1
+    );
+    await page.getByRole('button', { name: 'Generate mask' }).click();
+    await expect(page.getByTestId('pathology-sam-preview')).toContainText('Predicted IoU', {
+      timeout: 60_000,
+    });
+    await expect.poll(async () => (await overlayPixels(page)).blue).toBeGreaterThan(50);
+    await page.getByRole('button', { name: 'Discard' }).click();
+
+    // Box prompt.
+    await page.getByRole('button', { name: 'Clear', exact: true }).click();
+    await page.getByRole('button', { name: 'Box', exact: true }).click();
+    await page.mouse.move(cx - 80, cy - 80);
+    await page.mouse.down();
+    await page.mouse.move(cx + 80, cy + 80, { steps: 8 });
+    await page.mouse.up();
+    await page.getByRole('button', { name: 'Generate mask' }).click();
+    await expect(page.getByTestId('pathology-sam-preview')).toBeVisible({ timeout: 60_000 });
+    await page.getByRole('button', { name: 'Keep mask' }).click();
+    await expect.poll(async () => (await overlayPixels(page)).green).toBeGreaterThan(50);
+
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const files = await saveDownload(
+      page,
+      () => page.getByRole('button', { name: /SAM mask PNG and JSON/ }).click(),
+      2
+    );
+    const json = files.find((d) => d.suggestedFilename().endsWith('.json'))!;
+    const sidecar = JSON.parse((await bytesOf(json)).toString('utf8'));
+    expect(sidecar.format).toBe('tamias-pathology-sam-mask');
+    expect(sidecar.sam.prompts[0].kind).toBe('box');
+    expect(errors).toEqual([]);
+  });
+});

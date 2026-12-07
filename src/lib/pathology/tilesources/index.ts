@@ -1,82 +1,65 @@
-// Tile-source dispatcher. Picks the right loader for the user's slide
-// based on the sniffed format. Vendor formats (SVS, NDPI) currently fall
-// through to a clear error directing the user to convert via bfconvert /
-// QuPath; native OpenSlide-WASM is roadmapped (see docs/PATHOLOGY.md).
+// Tile-source dispatcher. Routes on the file's magic bytes (the extension
+// is only used for error messages): TIFF-based slides (OME-TIFF, plain
+// pyramidal TIFF, Aperio SVS, Hamamatsu NDPI) go through geotiff.js,
+// PNG / JPEG through the browser's image decoder.
 
 import { detectPathologyFormat } from '../../../types';
-import type { PathologyFormat, TileLoader } from '../../../types';
+import type { TileLoader } from '../../../types';
 import { createOmeTiffTileLoader } from './ome-tiff';
 import { createSingleFileTileLoader } from './single-file';
 
-export interface OpenSlideArgs {
+export type SlideContainer = 'tiff' | 'png' | 'jpeg' | 'unknown';
+
+/** Identify the container from the first bytes of the file. */
+export function sniffSlideContainer(bytes: Uint8Array): SlideContainer {
+  const b = bytes;
+  if (b.length >= 4) {
+    // II*\0 / MM\0* (classic TIFF), II+\0 / MM\0+ (BigTIFF)
+    if (b[0] === 0x49 && b[1] === 0x49 && (b[2] === 0x2a || b[2] === 0x2b) && b[3] === 0x00)
+      return 'tiff';
+    if (b[0] === 0x4d && b[1] === 0x4d && b[2] === 0x00 && (b[3] === 0x2a || b[3] === 0x2b))
+      return 'tiff';
+    if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'png';
+  }
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpeg';
+  return 'unknown';
+}
+
+export async function openSlide({
+  bytes,
+  filename,
+}: {
   bytes: Uint8Array;
   filename: string;
-}
-
-/**
- * Pick + open a tile loader. SVS and NDPI files are TIFF variants under
- * the hood, so they route through the same pyramidal-TIFF path as
- * OME-TIFF; vendor-specific MPP parsing happens inside `ome-tiff.ts`
- * (Aperio "MPP =" token, Hamamatsu XResolution/YResolution).
- *
- * The vendor path can still fail on a small subset of slides — most
- * commonly NDPI files larger than 4 GB, which use a Hamamatsu-specific
- * 64-bit offset extension that `geotiff.js` doesn't read. We surface a
- * clear conversion error in that case rather than corrupting the read.
- */
-export async function openSlide({ bytes, filename }: OpenSlideArgs): Promise<TileLoader> {
-  const format = detectPathologyFormat(filename);
-  switch (format) {
-    case 'ome-tiff':
-    case 'tiff':
-      try {
-        return await createOmeTiffTileLoader(bytes, filename);
-      } catch (e) {
-        // Fall back to a non-pyramidal decode rather than failing
-        // outright — small TIFFs that geotiff.js can't read as a
-        // pyramid may still be readable as a single image.
-        if (format === 'tiff') {
-          return await createSingleFileTileLoader(bytes, filename);
-        }
-        throw e;
-      }
-    case 'png':
-    case 'jpeg':
-      return createSingleFileTileLoader(bytes, filename);
-    case 'svs':
-    case 'ndpi':
-      try {
-        return await createOmeTiffTileLoader(bytes, filename);
-      } catch (e) {
-        throw vendorFallbackError(format, filename, (e as Error).message);
-      }
-    default:
-      throw new Error(
-        `Unsupported pathology file format for ${filename}. ` +
-          `Supported: OME-TIFF (.ome.tif), TIFF (.tif), Aperio SVS (.svs), ` +
-          `Hamamatsu NDPI (.ndpi), PNG, JPEG.`
-      );
+}): Promise<TileLoader> {
+  const container = sniffSlideContainer(bytes);
+  if (container === 'png' || container === 'jpeg') {
+    return createSingleFileTileLoader(bytes, filename);
   }
-}
-
-function vendorFallbackError(
-  format: 'svs' | 'ndpi',
-  filename: string,
-  cause: string
-): Error {
-  // SVS and NDPI usually open through the TIFF path. When they don't,
-  // the user is on a Hamamatsu file with the >4 GB NDP_OFFSET_HIGH
-  // extension, a JPEG2000-encoded SVS, or a corrupt slide. We surface
-  // the bfconvert recipe so the user can recover.
-  const vendor = format === 'svs' ? 'Aperio SVS' : 'Hamamatsu NDPI';
-  return new Error(
-    `${vendor} file ${filename} could not be opened directly: ${cause}\n\n` +
-      `This usually means the slide uses a vendor extension that the ` +
-      `in-browser TIFF reader doesn't handle (NDPI > 4 GB, JPEG2000, etc.). ` +
-      `Convert it offline:\n\n` +
-      `  bioformats2raw "${filename}" out.zarr && raw2ometiff out.zarr "${filename}.ome.tif"\n\n` +
-      `Or open the slide in QuPath and choose File → Export → OME-TIFF.`
+  if (container === 'tiff') {
+    try {
+      return await createOmeTiffTileLoader(bytes, filename);
+    } catch (e) {
+      throw conversionError(filename, (e as Error).message);
+    }
+  }
+  throw new Error(
+    `${filename} is not a supported slide. TAMIAS opens OME-TIFF, pyramidal TIFF, ` +
+      `Aperio SVS, Hamamatsu NDPI, PNG and JPEG. DICOM whole-slide images are not ` +
+      `opened in this view. Other vendor formats (CZI, MRXS, SCN) need converting ` +
+      `to OME-TIFF first, for example with bioformats2raw and raw2ometiff.`
   );
 }
 
-export type { PathologyFormat };
+function conversionError(filename: string, cause: string): Error {
+  const format = detectPathologyFormat(filename);
+  const vendor =
+    format === 'svs' ? 'Aperio SVS file' : format === 'ndpi' ? 'Hamamatsu NDPI file' : 'TIFF file';
+  return new Error(
+    `${vendor} ${filename} could not be opened: ${cause}\n\n` +
+      `Common causes are JPEG 2000 compression, NDPI files over 4 GB, or a damaged file. ` +
+      `Convert it to OME-TIFF offline:\n\n` +
+      `  bioformats2raw "${filename}" out.zarr && raw2ometiff out.zarr out.ome.tif\n\n` +
+      `or in QuPath: File > Export > OME-TIFF.`
+  );
+}

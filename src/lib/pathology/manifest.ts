@@ -5,9 +5,10 @@
 // kind, all of which are clinically load-bearing.
 
 import type { PathologyManifest, PathologyNormalization } from '../../types';
+import { isHexColor } from './overlay';
 
 export function parsePathologyManifest(raw: unknown): PathologyManifest {
-  if (typeof raw !== 'object' || raw === null) {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new Error('Pathology manifest must be a JSON object.');
   }
   const m = raw as Record<string, unknown>;
@@ -19,6 +20,9 @@ export function parsePathologyManifest(raw: unknown): PathologyManifest {
   const mpp = expectPositiveNumber(m, 'mpp');
   const patch = expectPair(m, 'patch');
   const stride = expectPair(m, 'stride');
+  if (![...patch, ...stride].every(Number.isInteger)) {
+    throw new Error('Manifest "patch" and "stride" must be whole numbers of pixels.');
+  }
   if (patch[0] <= 0 || patch[1] <= 0) {
     throw new Error('Manifest "patch" must be positive.');
   }
@@ -50,6 +54,12 @@ export function parsePathologyManifest(raw: unknown): PathologyManifest {
       };
       break;
     case 'heatmap':
+      if (
+        outObj.color !== undefined &&
+        !(typeof outObj.color === 'string' && isHexColor(outObj.color))
+      ) {
+        throw new Error('Manifest "output.color" must be a #rrggbb colour.');
+      }
       output = {
         type: 'heatmap',
         label: expectString(outObj, 'label'),
@@ -77,6 +87,12 @@ export function parsePathologyManifest(raw: unknown): PathologyManifest {
     throw new Error('Manifest "preferredEP" must be auto|webgpu|webnn|wasm.');
   }
 
+  if (
+    m.sha256 !== undefined &&
+    !(typeof m.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(m.sha256))
+  ) {
+    throw new Error('Manifest "sha256" must be a 64-character hex digest.');
+  }
   const sha256 = typeof m.sha256 === 'string' ? m.sha256 : undefined;
 
   return {
@@ -181,6 +197,9 @@ function parseLabels(raw: unknown, key: string): Record<number, string> {
     }
     out[idx] = v;
   }
+  if (Object.keys(out).length === 0) {
+    throw new Error(`Manifest "${key}" must declare at least one label.`);
+  }
   return out;
 }
 
@@ -194,8 +213,8 @@ function parseColors(raw: unknown, key: string): Record<number, string> {
     if (!Number.isInteger(idx) || idx < 0) {
       throw new Error(`Manifest "${key}" key "${k}" must be a non-negative integer.`);
     }
-    if (typeof v !== 'string') {
-      throw new Error(`Manifest "${key}.${k}" must be a string.`);
+    if (typeof v !== 'string' || !isHexColor(v)) {
+      throw new Error(`Manifest "${key}.${k}" must be a #rrggbb colour.`);
     }
     out[idx] = v;
   }
