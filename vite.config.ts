@@ -98,10 +98,18 @@ export default defineConfig({
         // bundle) and large model files are deliberately fetched on demand
         // via runtimeCaching, so the first install pays only ~1 MB.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,json,webmanifest}'],
-        // The vendored OHIF viewer (~30 MB) is not precached; it is cached at
-        // runtime on first use (see runtimeCaching below) so the shell install
-        // stays small and the viewer still works offline afterwards.
-        globIgnores: ['ohif/**'],
+        // Not precached, cached at runtime on first use (see runtimeCaching below) so
+        // the shell install stays small and both still work offline afterwards:
+        //  - the vendored OHIF viewer (~30 MB);
+        //  - foundation-model chunks (Transformers.js and the workers that import it),
+        //    only needed on #/foundation.
+        globIgnores: [
+          'ohif/**',
+          '**/transformers.web-*.js',
+          '**/tjs-engine-*.js',
+          '**/foundation.worker-*.js',
+          '**/foundation-eval.worker-*.js',
+        ],
         navigateFallbackDenylist: [/^\/ohif(\/|$)/],
         // Some shell assets (sourcemaps in dev builds, large JS chunks) can
         // breach the default 2 MB cap; lift it to 8 MB so precache succeeds.
@@ -117,6 +125,16 @@ export default defineConfig({
             options: {
               cacheName: 'wasm-cache',
               expiration: { maxEntries: 32, maxAgeSeconds: 60 * 60 * 24 * 90 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            // Content-hashed foundation chunks left out of the precache above.
+            urlPattern: ({ url }) => /\/(transformers\.web|tjs-engine|foundation\.worker|foundation-eval\.worker)-[\w-]+\.js$/.test(url.pathname),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'foundation-chunks',
+              expiration: { maxEntries: 16, maxAgeSeconds: 60 * 60 * 24 * 90 },
               cacheableResponse: { statuses: [0, 200] },
             },
           },
@@ -136,7 +154,9 @@ export default defineConfig({
   },
   optimizeDeps: {
     // ORT ships its own WASM/glue; pre-bundling breaks the worker imports.
-    exclude: ['onnxruntime-web'],
+    // Transformers.js carries its own (newer) onnxruntime-web; keep it un-prebundled
+    // too so its `new URL('*.wasm', import.meta.url)` resolves to a same-origin asset.
+    exclude: ['onnxruntime-web', '@huggingface/transformers'],
   },
   build: {
     target: 'es2022',

@@ -47,10 +47,16 @@ function fileName(profileId: string): string {
 
 /** Append one record to a profile's benchmark file. */
 export async function appendRecord(profileId: string, record: BenchmarkRecord): Promise<void> {
+  await appendRecords(profileId, [record]);
+}
+
+/** Append several records with one read and one rewrite of the profile's file. */
+export async function appendRecords(profileId: string, records: readonly BenchmarkRecord[]): Promise<void> {
+  if (records.length === 0) return;
   const dir = await opfsRoot();
   if (!dir) return;
   const existing = await listRecords(profileId);
-  existing.push(record);
+  existing.push(...records);
   const handle = await dir.getFileHandle(fileName(profileId), { create: true });
   const writable = await handle.createWritable();
   await writable.write(new TextEncoder().encode(serializeNdjson(existing)));

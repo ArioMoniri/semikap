@@ -8,6 +8,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Foundation models (G6).** Run image encoders (DINOv2/v3, RAD-DINO, I-JEPA, SigLIP …), JEPA
+  world models (V-JEPA 2 encoder + predictor, exported to ONNX) and vision-language models
+  (SmolVLM, Qwen-VL, MedGemma …) in the browser. New `tamias.foundation.v1` manifest with
+  licence and gating fields; raw ONNX models run on the existing onnxruntime-web, Hugging Face
+  folders on Transformers.js (loaded lazily, local files only, WASM served from the app).
+  Models load from local files or folders, or from Hugging Face on an explicit button press
+  into OPFS. **Foundation models** and **Foundation benchmark** panels (stand-alone at
+  `#/foundation`): embeddings, latent prediction error (causal-future and tube masks, mean and
+  copy-last baselines, leakage flag), streamed VLM answers with greedy decoding; kNN, linear
+  probe, retrieval mAP/recall@k, RankMe, CKA, kNN overlap and per-image cosine across models or
+  quantisations with McNemar/bootstrap paired tests; closed/open VQA accuracy, EM, token F1,
+  BLEU-4, ROUGE-L; `tamias.benchmark.v1` records and `tamias.trace.v1` reasoning-trace export.
+  Toy ONNX fixtures in `examples/foundation/`. See [docs/FOUNDATION_MODELS.md](docs/FOUNDATION_MODELS.md).
+  (`src/lib/foundation/`, `src/workers/foundation.worker.ts`.)
+
 - **Real-world monitoring (G5).** A `tamias.monitor.v1` record (one row per exam: pseudonymised ids,
   DICOM scanner and acquisition fields, age band and sex, AI output with an optional graded scale,
   radiologist read, whether the AI was shown to the reader, adjudicated truth) with a strict
@@ -55,6 +70,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- Foundation models: Hugging Face downloads follow redirects to its CDN (`*.cdn.hf.co`,
+  `*.xethub.hf.co`, now in the Content-Security-Policy as in the pathology change) and
+  name a blocked host in the error; files stream into OPFS with incremental SHA-256 and
+  are deleted on mismatch. WebGPU is used only when an adapter is granted, with WASM
+  fallback and the device shown. Cancel for embedding, generation and benchmark runs;
+  benchmark metrics run in their own worker. Encoders without a pooler fall back to the
+  CLS token and report the pooling. Images are identified by folder path, duplicates are
+  flagged. Benchmark records use tasks `embedding`, `vlm` and `world-model` (older
+  `classification` records still read), are written in one batch, and world-model runs
+  are recorded per target step. VLM timings show total, preprocessing and generation.
+  `targetNorm: "target"` scores the V-JEPA loss form. `onnxruntime-node` and `sharp` are
+  replaced by an empty local package (about 580 MB less in `node_modules`); foundation
+  chunks are no longer precached by the service worker.
 - **The radiology viewer is now OHIF.** The prebuilt OHIF viewer (`@ohif/app`
   3.13.18) is vendored at build time into `/ohif/` by
   `scripts/vendor-ohif.mjs` and embedded in a same-origin iframe. It is not an npm

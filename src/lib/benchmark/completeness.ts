@@ -27,7 +27,7 @@ export interface CompletenessSummary {
 
 /** Assess a single benchmark record's AI-result / metadata / reference presence. */
 export function recordCompleteness(r: BenchmarkRecord): CaseCompleteness {
-  const hasAiResult = !!(r.segmentation?.length || r.classification || r.case.aiResult);
+  const hasAiResult = !!(r.segmentation?.length || r.classification || r.foundation || r.case.aiResult);
   const hasDicomMeta = !!r.case.meta;
   const hasReference = !!(r.case.referenceName || r.case.referenceResult);
   return {

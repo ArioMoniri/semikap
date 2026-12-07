@@ -37,6 +37,7 @@
     "integrity": "sha512-jk3QWZeYnwuv38wXZfjhJ2NZrhNU23ESZ3TeBvCWRwGmsEkt6VUTHG6Nz8ELS+910Ls2RbaPCfWq2vUmHLO5EQ=="
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
     "@radix-ui/react-collapsible": "^1.1.2",
     "@radix-ui/react-dialog": "^1.1.4",
     "@radix-ui/react-progress": "^1.1.1",
@@ -98,6 +99,8 @@
   "overrides": {
     "tar": "^7.5.10",
     "cacache": "^19.0.1",
-    "@tootallnate/once": "^3.0.1"
+    "@tootallnate/once": "^3.0.1",
+    "onnxruntime-node": "file:../../../tools/stubs/empty",
+    "sharp": "file:../../../tools/stubs/empty"
   }
 }
