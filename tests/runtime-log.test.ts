@@ -6,7 +6,9 @@ import {
   environmentRows,
   listRuntimeSamples,
   logRun,
+  logReadFailure,
   memorySnapshot,
+  sanitizeErrorMessage,
   parseUserAgent,
   runtimeEnvironment,
   runtimeSamplesToCsv,
@@ -179,6 +181,47 @@ describe('logRun', () => {
     expect(s.schema).toBe('tamias.runtime.v1');
     expect(typeof s.env.browser).toBe('string');
     expect(listRuntimeSamples('p', store)).toEqual([s]);
+  });
+});
+
+describe('sanitizeErrorMessage', () => {
+  it('strips POSIX, Windows, URL and bare file names, and caps the length at 300', () => {
+    const m = sanitizeErrorMessage(
+      'Could not read /Users/dr/PACS/DOE^JANE_19650412_1234567.nii (see C:\\Data\\Smith John\\scan.dcm, ' +
+        'file:///home/x/a.nrrd and "DOE^JANE_1965.nii.gz")'
+    );
+    expect(m).toBe('Could not read <path> (see <path>, <path> and "<file>")');
+    expect(sanitizeErrorMessage('x'.repeat(1000))).toHaveLength(300);
+    expect(sanitizeErrorMessage('Session failed: unsupported op GridSample')).toBe('Session failed: unsupported op GridSample');
+  });
+
+  it('is applied when a failed run is stored', () => {
+    const store = memStore();
+    logRun(
+      'p',
+      null,
+      { at: 't', model: { name: 'M', version: '1', sha256: 'h' }, ok: false, error: `ENOENT /Users/dr/${'a'.repeat(400)}`, provider: 'wasm', timings: { totalMs: 1 } },
+      store
+    );
+    const [s] = listRuntimeSamples('p', store);
+    expect(s!.error).toBe('ENOENT <path>');
+  });
+});
+
+describe('logReadFailure', () => {
+  it('logs one failed run per model when the image could not be read', () => {
+    const store = memStore();
+    const models = [
+      { name: 'A', version: '1', sha256: 'a' },
+      { name: 'B', version: '2', sha256: 'b' },
+    ];
+    logReadFailure('p', null, models, new Error('Not a NIfTI file: /Users/dr/DOE^JANE.nii'), 12, store);
+    const list = listRuntimeSamples('p', store);
+    expect(list.map((s) => [s.model.name, s.ok, s.error, s.timings])).toEqual([
+      ['A', false, 'Image read failed: Not a NIfTI file: <path>', { readMs: 12, totalMs: 12 }],
+      ['B', false, 'Image read failed: Not a NIfTI file: <path>', { readMs: 12, totalMs: 12 }],
+    ]);
+    expect(summarizeRuntime(list).map((r) => r.failures)).toEqual([1, 1]);
   });
 });
 

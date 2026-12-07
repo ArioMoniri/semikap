@@ -6,13 +6,18 @@
  * slice thickness, contrast, whether a SEG or RTSTRUCT in the folder refers to
  * the series (ground truth), and the de-identification status.
  *
- * Nothing identifying is copied: the case id is a short SHA-256 of the series
- * UID, file names are not kept, and for de-identification only the NAMES of
- * identifying attributes that carry a value are listed, never their values.
+ * Nothing identifying is copied: the case id is a salted pseudonym of the
+ * series UID (HMAC-SHA-256 keyed by the profile's salt, so a known UID cannot
+ * be hashed and looked up), file names are not kept, and for de-identification
+ * only the NAMES of identifying attributes that carry a value are listed, never
+ * their values. The free-text De-identification Method (0012,0063) is not kept:
+ * only the coded methods of CID 7050 (0012,0064), else "present" or "absent".
+ * Exports keep the study year and month unless full dates are asked for.
  * Pixel data is never read (headers stop at 7FE0,0010).
  */
 
 import { csvCell } from '../benchmark/export';
+import { hmacSha256Hex } from '../crypto/hmac';
 import { parseDicomPart10 } from '../ohif/dicom-json';
 import { profileScope, type KVStore } from '../workspace/profiles';
 import { extractCaseMeta } from './dicom-meta';
@@ -74,9 +79,56 @@ function hasValue(v: unknown): boolean {
   return text(v) !== undefined;
 }
 
-async function shortHash(s: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
-  return Array.from(new Uint8Array(digest).slice(0, 6), (b) => b.toString(16).padStart(2, '0')).join('');
+/** Case id of a series: the first 12 hex characters of HMAC-SHA-256(salt, series UID). */
+async function seriesPseudonym(uid: string, salt: string): Promise<string> {
+  return `s-${(await hmacSha256Hex(salt, `series\u0000${uid}`)).slice(0, 12)}`;
+}
+
+/**
+ * De-identification methods of DICOM CID 7050 (PS3.16), by code value (DCM).
+ * Only these coded values are exported; the free-text method is not.
+ */
+export const DEID_METHOD_CODES: Readonly<Record<string, string>> = {
+  '113100': 'Basic Application Confidentiality Profile',
+  '113101': 'Clean Pixel Data Option',
+  '113102': 'Clean Recognizable Visual Features Option',
+  '113103': 'Clean Graphics Option',
+  '113104': 'Clean Structured Content Option',
+  '113105': 'Clean Descriptors Option',
+  '113106': 'Retain Longitudinal Temporal Information Full Dates Option',
+  '113107': 'Retain Longitudinal Temporal Information Modified Dates Option',
+  '113108': 'Retain Patient Characteristics Option',
+  '113109': 'Retain Device Identity Option',
+  '113110': 'Retain UIDs Option',
+  '113111': 'Retain Safe Private Option',
+  '113112': 'Retain Institution Identity Option',
+};
+
+function codedMethods(codes: Iterable<string>): string | undefined {
+  const known = [...new Set(codes)].filter((c) => c in DEID_METHOD_CODES).sort();
+  return known.length ? known.map((c) => `${c} ${DEID_METHOD_CODES[c]}`).join('; ') : undefined;
+}
+
+/**
+ * The De-identification Method as exported: the CID 7050 codes it names, each
+ * with its standard meaning (never the free text around them), else "present"
+ * when some method was recorded, else "absent". Also cleans manifests stored
+ * before the free text was dropped.
+ */
+export function exportDeidentificationMethod(method: string | undefined): string {
+  if (!method || method === 'absent') return 'absent';
+  return codedMethods(method.match(/\b1131\d\d\b/g) ?? []) ?? 'present';
+}
+
+/**
+ * A study date as exported: `YYYY-MM` by default, or as stored (YYYYMMDD) when
+ * `full` is set. Dates in another form are left out.
+ */
+export function exportStudyDate(date: string | undefined, full = false): string | undefined {
+  if (!date) return undefined;
+  if (full) return date;
+  const m = /^(\d{4})-?(\d{2})/.exec(date);
+  return m ? `${m[1]}-${m[2]}` : undefined;
 }
 
 /** Series UIDs (and frames of reference) a SEG or RTSTRUCT points at. */
@@ -113,8 +165,17 @@ function deidentification(instances: Record<string, unknown>[]): CaseDeidentific
   const identifyingFields = IDENTIFYING.filter((k) => present.has(k));
   const removed = instances.every((m) => text(m.PatientIdentityRemoved)?.toUpperCase() === 'YES');
   const status: DeidentificationStatus = removed ? 'de-identified' : identifyingFields.length > 0 ? 'identifiable' : 'unknown';
-  const method = instances.map((m) => text(m.DeidentificationMethod)).find((x) => x !== undefined);
-  return { status, ...(method ? { method } : {}), identifyingFields };
+  const codes: string[] = [];
+  for (const m of instances) {
+    const seq = m.DeidentificationMethodCodeSequence;
+    for (const item of Array.isArray(seq) ? seq : seq ? [seq] : []) {
+      const code = text((item as Record<string, unknown>)?.CodeValue);
+      if (code) codes.push(code);
+    }
+  }
+  const freeText = instances.some((m) => hasValue(m.DeidentificationMethod));
+  const method = codedMethods(codes) ?? (freeText || codes.length ? 'present' : 'absent');
+  return { status, method, identifyingFields };
 }
 
 /** Tags {@link extractCaseMeta} reads, by the keyword dcmjs names them with. */
@@ -155,7 +216,8 @@ export function caseMetaFromDicom(meta: Record<string, unknown>): CaseMeta {
 async function caseFor(
   instances: Record<string, unknown>[],
   uid: string,
-  gt: string | undefined
+  gt: string | undefined,
+  salt: string
 ): Promise<CaseManifest> {
   const first = instances[0]!;
   // First value per field across the series' instances.
@@ -165,7 +227,7 @@ async function caseFor(
       if ((meta as Record<string, unknown>)[k] === undefined) (meta as Record<string, unknown>)[k] = v;
     }
   }
-  const caseId = `s-${await shortHash(uid)}`;
+  const caseId = await seriesPseudonym(uid, salt);
   const out: CaseManifest = { caseId, imageName: caseId, groundTruthAvailable: gt !== undefined };
   if (gt) out.referenceLabelName = `${caseId}-${gt}`;
   for (const k of ['modality', 'bodyPart', 'studyDate', 'contrast', 'manufacturer', 'modelName', 'sliceThicknessMm', 'sex', 'ageYears'] as const) {
@@ -185,8 +247,14 @@ async function caseFor(
 /**
  * Group headers into image series and build a `tamias.dataset.v1` manifest
  * (task `segmentation`: DICOM ground truth is a SEG or RTSTRUCT object).
+ * `salt` is the profile's salt (`profileSalt(profileId)`): case ids are stable
+ * within a profile and differ across profiles.
  */
-export async function buildDicomManifest(files: readonly DicomHeaderFile[], name: string): Promise<DicomManifestResult> {
+export async function buildDicomManifest(
+  files: readonly DicomHeaderFile[],
+  name: string,
+  salt: string
+): Promise<DicomManifestResult> {
   const skipped: DicomManifestResult['skipped'] = [];
   const series = new Map<string, { frame?: string; instances: Record<string, unknown>[] }>();
   const derived: { modality: string; series: Set<string>; frames: Set<string> }[] = [];
@@ -221,7 +289,7 @@ export async function buildDicomManifest(files: readonly DicomHeaderFile[], name
     [...series.entries()].map(([uid, s]) => {
       const byUid = derived.find((d) => d.series.has(uid));
       const byFrame = byUid ?? (s.frame ? derived.find((d) => d.series.size === 0 && d.frames.has(s.frame!)) : undefined);
-      return caseFor(s.instances, uid, byFrame?.modality);
+      return caseFor(s.instances, uid, byFrame?.modality, salt);
     })
   );
   const key = (c: CaseManifest): string => `${c.studyDate ?? '99999999'}|${c.modality ?? ''}|${c.caseId}`;
@@ -261,14 +329,15 @@ export function summarizeDicomManifest(m: DatasetManifest): DicomManifestSummary
   return out;
 }
 
-export function dicomManifestToCsv(m: DatasetManifest): string {
+/** CSV of the manifest, one row per series; study dates are year and month unless `fullStudyDates`. */
+export function dicomManifestToCsv(m: DatasetManifest, opts: { fullStudyDates?: boolean } = {}): string {
   const header = [
     'caseId', 'modality', 'bodyPart', 'studyDate', 'manufacturer', 'modelName', 'dims', 'sliceThicknessMm',
     'contrast', 'groundTruthAvailable', 'deidentification', 'identifyingFields',
   ];
   const rows = m.cases.map((c) =>
     [
-      c.caseId, c.modality, c.bodyPart, c.studyDate, c.manufacturer, c.modelName, c.dims?.join('x'), c.sliceThicknessMm,
+      c.caseId, c.modality, c.bodyPart, exportStudyDate(c.studyDate, opts.fullStudyDates), c.manufacturer, c.modelName, c.dims?.join('x'), c.sliceThicknessMm,
       c.contrast === undefined ? '' : c.contrast ? 'yes' : 'no', c.groundTruthAvailable ? 'yes' : 'no',
       c.deidentification?.status, c.deidentification?.identifyingFields.join(';'),
     ]

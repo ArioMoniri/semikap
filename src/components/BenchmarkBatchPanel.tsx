@@ -37,7 +37,7 @@ import type { BenchmarkRecord } from '../lib/benchmark/types';
 import type { InferenceApi, InferenceProgressEvent } from '../workers/inference.worker';
 import type { BackendInfo, Bytes, ModelManifest } from '../types';
 import { useAppStore } from '../lib/state/store';
-import { logRun, type RuntimeTimings } from '../lib/benchmark/runtime-log';
+import { logReadFailure, logRun, type RuntimeTimings } from '../lib/benchmark/runtime-log';
 import { ActionButton, Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count } from '../lib/ui/format';
@@ -173,7 +173,15 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
         const imgFile = imageByName.get(bc.imageName);
         if (!imgFile) throw new Error(`image file "${bc.imageName}" missing`);
         const tRead = performance.now();
-        const vol = await readNiftiVolume(new Uint8Array(await imgFile.arrayBuffer()), bc.imageName);
+        let vol: Awaited<ReturnType<typeof readNiftiVolume>>;
+        try {
+          vol = await readNiftiVolume(new Uint8Array(await imgFile.arrayBuffer()), bc.imageName);
+        } catch (e) {
+          // A case whose image cannot be read is a failed run of both models.
+          const refs = [mA, mB].map((m) => ({ name: m.name, version: m.version, sha256: m.hash }));
+          logReadFailure(profileId, backend, refs, e, performance.now() - tRead);
+          throw e;
+        }
         const log = { profileId, backend, readMs: performance.now() - tRead };
 
         const rA = await infer(api, vol.voxels, vol.dims, vol.spacing, vol.origin, mA, log);

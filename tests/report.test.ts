@@ -179,7 +179,8 @@ describe('generateHtmlReport: plan sections', () => {
       expect(html).toContain(`<h2>${heading}</h2>`);
     }
     expect(html).toContain('<td><code>ffffffffffffffff</code></td>');
-    expect(html).toContain('<td>20240101 to 20240301</td>');
+    expect(html).toContain('<td>2024-01 to 2024-03</td>');
+    expect(html).not.toContain('20240101');
     expect(html).toContain('<td>1 to 3</td>');
     expect(html).toContain('<td>0.820</td>');
     expect(html).toContain('<td>0.875</td><td>0.875</td><td>3.50</td>');
@@ -187,6 +188,18 @@ describe('generateHtmlReport: plan sections', () => {
     expect(html).toContain('<td>1 (25%)</td>');
     expect(html).toContain('<td>Chrome 131</td>');
     expect(html).toContain('@media print');
+  });
+
+  it('shows full study dates only when asked to', () => {
+    const dataset = {
+      schema: 'tamias.dicomdataset.v1' as const, builtAt: '2026-12-07', derivedObjects: 0, skipped: {},
+      manifest: {
+        schema: 'tamias.dataset.v1' as const, name: 'chest', task: 'segmentation' as const,
+        cases: [{ caseId: 's-1', imageName: 's-1', groundTruthAvailable: true, studyDate: '20240101' }],
+      },
+    };
+    expect(full({ dataset })).toContain('<td>2024-01 to 2024-01</td>');
+    expect(full({ dataset, fullStudyDates: true })).toContain('<td>20240101 to 20240101</td>');
   });
 
   it('leaves the sections out when not asked for', () => {

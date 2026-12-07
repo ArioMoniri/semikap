@@ -84,6 +84,7 @@ describe('buildBenchmarkBundle', () => {
     generatedAt: '2026-12-07T12:00:00.000Z',
     definitionId: 'def-1',
     surface: true,
+    salt: 's'.repeat(64),
   };
 
   it('writes every part, with checksums that verify', async () => {
@@ -102,7 +103,7 @@ describe('buildBenchmarkBundle', () => {
       expect(createHash('sha256').update(files.get(name)!).digest('hex')).toBe(hex);
     }
     expect(JSON.parse(files.get('models.json')!)).toHaveLength(1);
-    expect(files.get('classification-cases.csv')).toContain('Cls,1,cxr,x,1,0.9');
+    expect(files.get('classification-cases.csv')).toMatch(/^Cls,1,dataset-[0-9a-f]{16},case-[0-9a-f]{16},1,0\.9$/m);
     expect(JSON.parse(files.get('environment.json')!)).toMatchObject({ appVersion: '0.15.0', Browser: 'Chrome 131' });
     expect(files.get('README.txt')).toContain('4 scored runs, 3 models, 4 cases');
   });

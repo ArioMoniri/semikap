@@ -8,6 +8,8 @@ import {
   saveDicomDataset,
   toStoredDicomDataset,
   dicomManifestToCsv,
+  exportDeidentificationMethod,
+  exportStudyDate,
   readDicomHeader,
   summarizeDicomManifest,
   type DicomHeaderFile,
@@ -18,6 +20,7 @@ const STUDY = '1.2.826.0.1.3680043.8.498.1';
 const CT = '1.2.826.0.1.3680043.8.498.1.1';
 const MR = '1.2.826.0.1.3680043.8.498.1.2';
 const FOR = '1.2.826.0.1.3680043.8.498.1.9';
+const SALT = 'a'.repeat(64);
 
 function ct(i: number): Record<string, unknown> {
   return {
@@ -77,7 +80,7 @@ const files: DicomHeaderFile[] = [
 
 describe('buildDicomManifest', () => {
   it('makes one case per image series, with the plan fields, and no identifying values', async () => {
-    const r = await buildDicomManifest(files, 'chest-and-brain');
+    const r = await buildDicomManifest(files, 'chest-and-brain', SALT);
     expect(r.manifest.schema).toBe('tamias.dataset.v1');
     expect(r.manifest.task).toBe('segmentation');
     expect(r.manifest.cases).toHaveLength(2);
@@ -95,7 +98,7 @@ describe('buildDicomManifest', () => {
       groundTruthAvailable: true,
       sex: 'F',
       ageYears: 64,
-      deidentification: { status: 'de-identified', method: 'DICOM PS3.15 Basic Profile', identifyingFields: [] },
+      deidentification: { status: 'de-identified', method: 'present', identifyingFields: [] },
     });
     expect(c!.caseId).toMatch(/^s-[0-9a-f]{12}$/);
     expect(c!.referenceLabelName).toBe(`${c!.caseId}-SEG`);
@@ -114,13 +117,44 @@ describe('buildDicomManifest', () => {
   });
 
   it('is stable: the same series gives the same case id', async () => {
-    const a = await buildDicomManifest(files, 'x');
-    const b = await buildDicomManifest([...files].reverse(), 'x');
+    const a = await buildDicomManifest(files, 'x', SALT);
+    const b = await buildDicomManifest([...files].reverse(), 'x', SALT);
     expect(b.manifest.cases.map((c) => c.caseId)).toEqual(a.manifest.cases.map((c) => c.caseId));
   });
 
+  it('keys case ids by the profile salt (HMAC-SHA-256), so another profile gets other ids', async () => {
+    const { createHash, createHmac } = await import('node:crypto');
+    const a = await buildDicomManifest(files, 'x', SALT);
+    const b = await buildDicomManifest(files, 'x', 'b'.repeat(64));
+    const ids = (r: typeof a) => r.manifest.cases.map((c) => c.caseId).sort();
+    expect(ids(b)).not.toEqual(ids(a));
+    expect(ids(a)).toContain(`s-${createHmac('sha256', SALT).update(`series\u0000${CT}`).digest('hex').slice(0, 12)}`);
+    // Not the unsalted hash, which anyone holding the series UID could recompute.
+    expect(ids(a)).not.toContain(`s-${createHash('sha256').update(CT).digest('hex').slice(0, 12)}`);
+    await expect(buildDicomManifest(files, 'x', '')).rejects.toThrow(/salt/);
+  });
+
+  it('keeps only coded CID 7050 de-identification methods, never the free text', async () => {
+    const coded = {
+      ...ct(1),
+      DeidentificationMethod: 'Anonymised by Dr Smith with in-house script v2 at St Elsewhere',
+      DeidentificationMethodCodeSequence: [
+        { CodeValue: '113101', CodingSchemeDesignator: 'DCM', CodeMeaning: 'free text here' },
+        { CodeValue: '113100', CodingSchemeDesignator: 'DCM', CodeMeaning: 'Basic' },
+        { CodeValue: '999999', CodingSchemeDesignator: '99LOCAL', CodeMeaning: 'Local' },
+      ],
+    };
+    const r = await buildDicomManifest([{ name: 'a.dcm', meta: coded }], 'x', SALT);
+    expect(r.manifest.cases[0]!.deidentification!.method).toBe(
+      '113100 Basic Application Confidentiality Profile; 113101 Clean Pixel Data Option'
+    );
+    expect(JSON.stringify(r.manifest)).not.toMatch(/Smith|Elsewhere|in-house|free text|999999/);
+    const none = await buildDicomManifest([{ name: 'm.dcm', meta: mr }], 'x', SALT);
+    expect(none.manifest.cases[0]!.deidentification!.method).toBe('absent');
+  });
+
   it('round-trips through the dataset-manifest parser', async () => {
-    const r = await buildDicomManifest(files, 'x');
+    const r = await buildDicomManifest(files, 'x', SALT);
     expect(parseDatasetManifest(JSON.parse(JSON.stringify(r.manifest)))).toEqual(r.manifest);
   });
 
@@ -134,13 +168,13 @@ describe('buildDicomManifest', () => {
         { RTReferencedStudySequence: [{ RTReferencedSeriesSequence: [{ SeriesInstanceUID: MR }] }] },
       ],
     };
-    const r = await buildDicomManifest([{ name: 'mr.dcm', meta: mr }, { name: 'rt.dcm', meta: rt }], 'x');
+    const r = await buildDicomManifest([{ name: 'mr.dcm', meta: mr }, { name: 'rt.dcm', meta: rt }], 'x', SALT);
     expect(r.manifest.cases[0]!.groundTruthAvailable).toBe(true);
     expect(r.manifest.cases[0]!.referenceLabelName).toMatch(/-RTSTRUCT$/);
   });
 
   it('refuses a folder with no image series', async () => {
-    await expect(buildDicomManifest([{ name: 'seg.dcm', meta: seg }], 'x')).rejects.toThrow(/no image series/i);
+    await expect(buildDicomManifest([{ name: 'seg.dcm', meta: seg }], 'x', SALT)).rejects.toThrow(/no image series/i);
   });
 });
 
@@ -180,7 +214,7 @@ describe('caseMetaFromDicom', () => {
 
 describe('summary and CSV', () => {
   it('counts modalities, vendors, ground truth and de-identification', async () => {
-    const r = await buildDicomManifest(files, 'x');
+    const r = await buildDicomManifest(files, 'x', SALT);
     expect(summarizeDicomManifest(r.manifest)).toEqual({
       cases: 2,
       withGroundTruth: 1,
@@ -191,13 +225,33 @@ describe('summary and CSV', () => {
   });
 
   it('writes one CSV row per case', async () => {
-    const r = await buildDicomManifest(files, 'x');
+    const r = await buildDicomManifest(files, 'x', SALT);
     const lines = dicomManifestToCsv(r.manifest).trim().split('\n');
     expect(lines[0]).toBe(
       'caseId,modality,bodyPart,studyDate,manufacturer,modelName,dims,sliceThicknessMm,contrast,groundTruthAvailable,deidentification,identifyingFields'
     );
     expect(lines).toHaveLength(3);
     expect(lines[1]).toContain('512x512x3');
+  });
+
+  it('exports the study year and month unless full dates are asked for', async () => {
+    const r = await buildDicomManifest(files, 'x', SALT);
+    const csv = dicomManifestToCsv(r.manifest);
+    expect(csv).toContain(',2024-03,');
+    expect(csv).not.toContain('20240311');
+    expect(dicomManifestToCsv(r.manifest, { fullStudyDates: true })).toContain(',20240311,');
+  });
+
+  it('cleans methods stored before the free text was dropped', () => {
+    expect(exportDeidentificationMethod('Removed by Dr Smith (113100) and 113109')).toBe(
+      '113100 Basic Application Confidentiality Profile; 113109 Retain Device Identity Option'
+    );
+    expect(exportDeidentificationMethod('DICOM PS3.15 Basic Profile')).toBe('present');
+    expect(exportDeidentificationMethod(undefined)).toBe('absent');
+    expect(exportStudyDate('20240311')).toBe('2024-03');
+    expect(exportStudyDate('2024-03')).toBe('2024-03');
+    expect(exportStudyDate('20240311', true)).toBe('20240311');
+    expect(exportStudyDate('garbage')).toBeUndefined();
   });
 });
 
@@ -209,7 +263,7 @@ describe('stored dataset', () => {
       setItem: (k: string, v: string) => void mem.set(k, v),
       removeItem: (k: string) => void mem.delete(k),
     };
-    const r = await buildDicomManifest(files, 'x');
+    const r = await buildDicomManifest(files, 'x', SALT);
     const stored = toStoredDicomDataset(r, '2026-01-01T00:00:00.000Z');
     saveDicomDataset('p', stored, store);
     expect([...mem.keys()]).toEqual(['tamias.dicomdataset.v1__u_p']);

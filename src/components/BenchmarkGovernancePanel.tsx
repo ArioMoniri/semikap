@@ -12,7 +12,10 @@ import { buildModelCard, modelCardToMarkdown } from '../lib/registry/model-card'
 import { validateOnnx } from '../lib/registry/onnx-validate';
 import { lockDefinition, type BenchmarkDefinition } from '../lib/benchmark/definition';
 import { computeDatasetLockV2 } from '../lib/datasets/lock';
-import { buildBenchmarkBundle, bundleZip, scoredCasesDataset } from '../lib/benchmark/bundle';
+import { buildBenchmarkBundle, bundleZip, scanIdentifiers, scoredCasesDataset } from '../lib/benchmark/bundle';
+import { sanitizeForExport } from '../lib/benchmark/export-privacy';
+import type { PhiWarning } from '../lib/benchmark/network-log';
+import { profileSalt } from '../lib/workspace/profiles';
 import { buildClaimChecklist, claimChecklistToMarkdown } from '../lib/benchmark/claim-checklist';
 import { buildModelRecord } from '../lib/registry/model-record';
 import { environmentRows, runtimeEnvironment } from '../lib/benchmark/runtime-log';
@@ -26,7 +29,7 @@ import { downloadText } from '../lib/ui/download';
 import { modelCardAddendum } from '../lib/registry/model-card-addendum';
 import { listRuntimeSamples, summarizeRuntime } from '../lib/benchmark/runtime-log';
 import { loadDicomDataset } from '../lib/datasets/dicom-manifest';
-import { ActionButton } from './ui/Button';
+import { ActionButton, Button } from './ui/Button';
 import { InlineMessage } from './ui/Panel';
 import { count } from '../lib/ui/format';
 
@@ -49,10 +52,14 @@ interface Props {
 
 export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, reference, records }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
-  const [warning, setWarning] = useState<string | null>(null);
+  /** Identifier warnings of the names, waiting for the user to confirm the bundle. */
+  const [pendingBundle, setPendingBundle] = useState<PhiWarning[] | null>(null);
   const backend = useAppStore((st) => st.backend);
 
   if (!profileId) return null;
+
+  /** Records and DICOM manifest as every download here shows them (pseudonyms, no patient ids). */
+  const exportView = () => sanitizeForExport(records, loadDicomDataset(profileId), { salt: profileSalt(profileId) });
 
   const environment = () =>
     environmentRows(runtimeEnvironment(backend, navigator), backend?.provider ?? 'not resolved', __APP_VERSION__);
@@ -76,13 +83,13 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     setNotice(`Model card generated for "${loadedModel.manifest.name}".`);
   }
 
-  function onAddendum() {
+  async function onAddendum() {
     const now = new Date().toISOString();
     const runtime = summarizeRuntime(listRuntimeSamples(profileId!));
-    const dataset = loadDicomDataset(profileId!);
-    const models = new Map(records.map((r) => [`${r.model.sha256}|${r.model.name}|${r.model.version}`, r.model]));
+    const { records: view, dataset } = await exportView();
+    const models = new Map(view.map((r) => [`${r.model.sha256}|${r.model.name}|${r.model.version}`, r.model]));
     const md = [...models.values()]
-      .map((model) => modelCardAddendum({ model, records, runtime, ...(dataset ? { dataset } : {}), generatedAt: now }))
+      .map((model) => modelCardAddendum({ model, records: view, runtime, ...(dataset ? { dataset } : {}), generatedAt: now }))
       .join('\n---\n\n');
     downloadText('model-card-addendum.md', md, 'text/markdown');
     setNotice(`Local results addendum written for ${count(models.size, 'model')}.`);
@@ -90,7 +97,8 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
 
   async function onBenchmarkDefinition() {
     const now = new Date().toISOString();
-    const scored = records.length ? scoredCasesDataset(records) : null;
+    const { records: view } = await exportView();
+    const scored = view.length ? scoredCasesDataset(view) : null;
     const lock = scored ? await computeDatasetLockV2(scored.dataset, scored.fileHashes, now) : undefined;
     const def: BenchmarkDefinition = {
       schema: 'tamias.benchmarkdef.v1',
@@ -113,13 +121,21 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
   }
 
   async function onReferenceLock() {
-    const { dataset, fileHashes } = scoredCasesDataset(records);
+    const { dataset, fileHashes } = scoredCasesDataset((await exportView()).records);
     const lock = await computeDatasetLockV2(dataset, fileHashes, new Date().toISOString());
     downloadText('tamias-reference-lock.json', JSON.stringify(lock, null, 2), 'application/json');
     setNotice(`Locked the reference set: ${count(lock.caseCount, 'case')}, fingerprint ${lock.fingerprint.slice(0, 12)}…`);
   }
 
-  async function onBundle() {
+  async function onBundle(confirmed: boolean) {
+    // The names are checked before anything is built; nothing downloads until the user confirms.
+    const warnings = scanIdentifiers(records);
+    if (warnings.length > 0 && !confirmed) {
+      setNotice(null);
+      setPendingBundle(warnings);
+      return;
+    }
+    setPendingBundle(null);
     const now = new Date();
     const dataset = loadDicomDataset(profileId!);
     const bundle = await buildBenchmarkBundle({
@@ -137,6 +153,8 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
         performance.getEntriesByType('resource').map((e) => ({ url: e.name, method: 'GET' })),
         location.origin
       ),
+      salt: profileSalt(profileId!),
+      identifiersConfirmed: confirmed,
     });
     const zip = bundleZip(bundle, now);
     const url = URL.createObjectURL(new Blob([zip as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
@@ -145,23 +163,20 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     a.download = `tamias-benchmark-bundle-${now.toISOString().slice(0, 10)}.zip`;
     a.click();
     URL.revokeObjectURL(url);
-    setNotice(`Bundle written: ${count(bundle.files.length, 'file')}, reference set ${bundle.lock.fingerprint.slice(0, 12)}…`);
-    setWarning(
-      bundle.identifierWarnings.length
-        ? `Some case or file names look like ${[...new Set(bundle.identifierWarnings.map((w) => PHI_KIND[w.kind]))].join(', ')}` +
-            ' (see privacy-check.json). Rename them before sharing the bundle.'
-        : null
+    setNotice(
+      `Bundle written: ${count(bundle.files.length, 'file')}, reference set ${bundle.lock.fingerprint.slice(0, 12)}…` +
+        ' Case, image and dataset names are pseudonyms of this profile.'
     );
   }
 
   async function onClaim() {
     const now = new Date().toISOString();
-    const dataset = loadDicomDataset(profileId!);
-    const scored = records.length ? scoredCasesDataset(records) : null;
-    const used = new Set(records.map((r) => r.model.sha256));
+    const { records: view, dataset } = await exportView();
+    const scored = view.length ? scoredCasesDataset(view) : null;
+    const used = new Set(view.map((r) => r.model.sha256));
     const items = buildClaimChecklist({
       models: entries.filter((e) => used.has(e.hash)).map((e) => buildModelRecord(e, now)),
-      records,
+      records: view,
       runtime: summarizeRuntime(listRuntimeSamples(profileId!)),
       ...(dataset ? { dataset } : {}),
       ...(scored ? { lock: await computeDatasetLockV2(scored.dataset, scored.fileHashes, now) } : {}),
@@ -194,7 +209,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
         'The local results of each scored model, as Markdown to add to its model card: scores, subgroups, runtime per environment, and what was not measured.',
       button: (
         <ActionButton
-          onClick={onAddendum}
+          onClick={() => void onAddendum()}
           disabled={records.length === 0}
           reason="Score or import results first."
           wrapperClassName="justify-end"
@@ -239,7 +254,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
         'One ZIP with the locked definition, reference lock, model records, dataset manifest, every result, the runtime log, the environment, the report and SHA-256 checksums. No images.',
       button: (
         <ActionButton
-          onClick={() => void onBundle()}
+          onClick={() => void onBundle(false)}
           disabled={records.length === 0}
           reason="Score or import results first."
           wrapperClassName="justify-end"
@@ -273,9 +288,22 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
           </li>
         ))}
       </ul>
-      {warning && (
+      {pendingBundle && (
         <InlineMessage tone="warning" role="alert">
-          {warning}
+          <p>
+            Some case, image or dataset names look like{' '}
+            {[...new Set(pendingBundle.map((w) => PHI_KIND[w.kind]))].join(', ')} (for example{' '}
+            {pendingBundle.map((w) => w.sample).slice(0, 3).join(', ')}). The bundle replaces every name with a
+            pseudonym of this profile and leaves patient ids out, but check the names before sharing it.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="xs" onClick={() => void onBundle(true)}>
+              <FileArchive /> Download bundle with pseudonyms
+            </Button>
+            <Button size="xs" variant="ghost" onClick={() => setPendingBundle(null)}>
+              Cancel
+            </Button>
+          </div>
         </InlineMessage>
       )}
       {notice && (

@@ -63,10 +63,13 @@ describe('buildClaimChecklist', () => {
   });
 
   it('pre-fills data, de-identification, acquisition and demographics from the DICOM manifest', () => {
-    expect(byTopic(/^Data sources/).text).toContain('Study dates 20240101 to 20240305');
+    expect(byTopic(/^Data sources/).text).toContain('Study dates 2024-01 to 2024-03');
+    expect(JSON.stringify(items)).not.toMatch(/20240101|20240305/);
     expect(byTopic(/^De-identification/)).toMatchObject({ status: 'partial' });
     expect(byTopic(/^De-identification/).text).toContain('1 of 2 series; identifiable attributes present: 1');
-    expect(byTopic(/^De-identification/).text).toContain('Method recorded: Basic Profile.');
+    // Free text is not repeated: only CID 7050 codes, else "present".
+    expect(byTopic(/^De-identification/).text).toContain('Method recorded: present.');
+    expect(JSON.stringify(items)).not.toContain('Basic Profile');
     expect(byTopic(/acquisition/).text).toContain('Slice thickness 1 to 2.5 mm. Contrast recorded in 1 of 2 series.');
     expect(byTopic(/Demographic/).text).toContain('Age: 40 to 90 years (ages over 89 shown as 90)');
     expect(byTopic(/missing data/).text).toContain('1 of 2 series have no ground truth');
@@ -88,6 +91,24 @@ describe('buildClaimChecklist', () => {
     expect(md).toContain('not numbered as in the published checklist');
     expect(md).toContain('| [x] | Software libraries, frameworks and versions | Filled by TAMIAS |');
     expect(md.match(/^## /gm)!.length).toBe(new Set(items.map((i) => i.section)).size);
+  });
+
+  it('gives full study dates and coded methods when asked to', () => {
+    const coded = {
+      ...dataset,
+      manifest: {
+        ...dataset.manifest,
+        cases: dataset.manifest.cases.map((c) => ({
+          ...c,
+          deidentification: { status: 'de-identified' as const, method: '113100 Basic Application Confidentiality Profile', identifyingFields: [] },
+        })),
+      },
+    };
+    const it2 = buildClaimChecklist({ ...ctx, dataset: coded, fullStudyDates: true });
+    expect(it2.find((i) => /^Data sources/.test(i.topic))!.text).toContain('Study dates 20240101 to 20240305');
+    expect(it2.find((i) => /^De-identification/.test(i.topic))!.text).toContain(
+      'Method recorded: 113100 Basic Application Confidentiality Profile.'
+    );
   });
 
   it('without a dataset, the data items are for the authors', () => {

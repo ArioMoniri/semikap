@@ -4,7 +4,8 @@
  * with modality, anatomy, study date, vendor, size, slice thickness, contrast,
  * ground-truth availability and de-identification status. The manifest is kept
  * per profile for the report and the reproducibility bundle. Pixel data is not
- * read and file names are not kept.
+ * read and file names are not kept. Downloads are the export view: the dataset
+ * name is a salted pseudonym and study dates keep the year and month.
  */
 
 import { useEffect, useState } from 'react';
@@ -22,6 +23,8 @@ import {
   type StoredDicomDataset,
 } from '../lib/datasets/dicom-manifest';
 import { downloadText } from '../lib/ui/download';
+import { sanitizeForExport } from '../lib/benchmark/export-privacy';
+import { profileSalt } from '../lib/workspace/profiles';
 import { count } from '../lib/ui/format';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
@@ -62,7 +65,7 @@ export function BenchmarkDatasetPanel({ profileId }: { profileId: string | null 
     setProgress(null);
     const folder = files[0]?.webkitRelativePath.split('/')[0];
     try {
-      const result = await buildDicomManifest(headers, folder || 'dicom-dataset');
+      const result = await buildDicomManifest(headers, folder || 'dicom-dataset', profileSalt(profileId!));
       saveDicomDataset(profileId!, toStoredDicomDataset(result, new Date().toISOString()));
     } catch (e) {
       setError((e as Error).message);
@@ -113,6 +116,8 @@ export function BenchmarkDatasetPanel({ profileId }: { profileId: string | null 
 
   const m = stored.manifest;
   const s = summarizeDicomManifest(m);
+  /** The manifest as exported: pseudonymised name, year-month dates, coded de-identification methods. */
+  const exported = async () => (await sanitizeForExport([], stored, { salt: profileSalt(profileId) })).dataset!.manifest;
   const skipped = Object.values(stored.skipped).reduce((a, b) => a + b, 0);
   return (
     <section className="space-y-3 text-body">
@@ -130,14 +135,16 @@ export function BenchmarkDatasetPanel({ profileId }: { profileId: string | null 
           <Button
             variant="ghost"
             size="xs"
-            onClick={() => downloadText('tamias-dataset-manifest.json', JSON.stringify(m, null, 2), 'application/json')}
+            onClick={() =>
+              void exported().then((e) => downloadText('tamias-dataset-manifest.json', JSON.stringify(e, null, 2), 'application/json'))
+            }
           >
             <Download /> JSON
           </Button>
           <Button
             variant="ghost"
             size="xs"
-            onClick={() => downloadText('tamias-dataset-manifest.csv', dicomManifestToCsv(m), 'text/csv')}
+            onClick={() => void exported().then((e) => downloadText('tamias-dataset-manifest.csv', dicomManifestToCsv(e), 'text/csv'))}
           >
             <Download /> CSV
           </Button>

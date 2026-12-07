@@ -12,7 +12,7 @@ import type { MonitoringReport } from '../monitor/report';
 import { METRIC_LABELS } from '../monitor/subgroups';
 import type { ModelRecord } from '../registry/model-record';
 import type { StoredDicomDataset } from '../datasets/dicom-manifest';
-import { summarizeDicomManifest } from '../datasets/dicom-manifest';
+import { exportStudyDate, summarizeDicomManifest } from '../datasets/dicom-manifest';
 import type { RuntimeSummaryRow } from './runtime-log';
 import { decisionLabel, type StopRuleEntry } from '../monitor/stop-rules';
 
@@ -46,6 +46,8 @@ export interface ReportInput {
   environment?: Array<[string, string]>;
   /** List every case-level output (one row per record and label). */
   caseLevel?: boolean;
+  /** Show full study dates (YYYYMMDD); by default the data section shows year and month. */
+  fullStudyDates?: boolean;
 }
 
 /** Case-level rows are capped so a very large run still opens and prints. */
@@ -321,9 +323,12 @@ function tally(rec: Record<string, number>): string {
   return parts.length ? parts.join(', ') : '—';
 }
 
-function datasetHtml(d: StoredDicomDataset): string {
+function datasetHtml(d: StoredDicomDataset, fullStudyDates = false): string {
   const s = summarizeDicomManifest(d.manifest);
-  const dates = d.manifest.cases.map((c) => c.studyDate).filter((x): x is string => !!x).sort();
+  const dates = d.manifest.cases
+    .map((c) => exportStudyDate(c.studyDate, fullStudyDates))
+    .filter((x): x is string => !!x)
+    .sort();
   const thick = d.manifest.cases.map((c) => c.sliceThicknessMm).filter((x): x is number => x !== undefined);
   const out = ['<h2>Data</h2>', '<table class="kv"><tbody>'];
   out.push(tr(['Dataset', escapeHtml(d.manifest.name)]));
@@ -494,7 +499,7 @@ export function generateHtmlReport(input: ReportInput): string {
     `<h1>${title}</h1>`,
     `<p class="meta">Profile: ${escapeHtml(input.profileName)} &middot; Generated: ${escapeHtml(input.generatedAt)}</p>`,
     ...(input.models?.length ? [modelsHtml(input.models)] : []),
-    ...(input.dataset ? [datasetHtml(input.dataset)] : []),
+    ...(input.dataset ? [datasetHtml(input.dataset, input.fullStudyDates)] : []),
     ...(showBenchmark
       ? [
           `<p class="runs">Runs: ${input.records.length}</p>`,

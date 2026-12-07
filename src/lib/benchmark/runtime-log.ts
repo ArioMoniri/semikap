@@ -9,7 +9,8 @@
  * log also keeps the failures, so a failure rate can be reported.
  *
  * Stored per profile in localStorage (the newest 500 samples). No image data,
- * no file names, no network.
+ * no file names, no network: error messages are stored without file paths or
+ * file names and cut to 300 characters ({@link sanitizeErrorMessage}).
  */
 
 import { profileScope, type KVStore } from '../workspace/profiles';
@@ -82,12 +83,37 @@ function defaultStore(): KVStore | null {
   return null;
 }
 
+/** Longest error message kept in the log. */
+const MAX_ERROR_CHARS = 300;
+const FILE_EXT = String.raw`\.(?:nii(?:\.gz)?|gz|dcm|dicom|ima|nrrd|nhdr|mha|mhd|hdr|img|raw|png|jpe?g|bmp|tiff?|svs|ndpi|scn|mrxs|jp2|onnx|ort|json|csv|tsv|txt|zip|bin|data)\b`;
+/** URLs, Windows drive and UNC paths, POSIX paths, relative paths to a file, bare file names. */
+const PATH_RULES: ReadonlyArray<[RegExp, string]> = [
+  [/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>()]*/gi, '<path>'],
+  [/(?:\b[A-Za-z]:|\\\\[^\\\s]+)\\[^,;"'<>()\n]*/g, '<path>'],
+  [/(?<=^|[\s"'(=:])(?:~|\.{1,2})?\/[^\s,;"'<>()]+/g, '<path>'],
+  [new RegExp(String.raw`[^\s"'<>(),;]+\/[^\s"'<>(),;]*${FILE_EXT}`, 'gi'), '<path>'],
+  [new RegExp(String.raw`[^\s"'<>(),;:/\\]+${FILE_EXT}`, 'gi'), '<file>'],
+];
+
+/**
+ * An error message as the log keeps it: file paths, URLs and file names are
+ * replaced by `<path>` or `<file>` (they can carry a patient's name or record
+ * number) and the result is cut to 300 characters.
+ */
+export function sanitizeErrorMessage(message: string): string {
+  let out = String(message);
+  for (const [re, by] of PATH_RULES) out = out.replace(re, by);
+  return out.slice(0, MAX_ERROR_CHARS);
+}
+
 /** The profile's samples, oldest first. A corrupt entry reads as an empty log. */
 export function listRuntimeSamples(profileId: string, store: KVStore | null = defaultStore()): RuntimeSample[] {
   if (!store) return [];
   try {
     const parsed: unknown = JSON.parse(store.getItem(profileScope(profileId).key(BASE_KEY)) ?? '[]');
-    return Array.isArray(parsed) ? (parsed as RuntimeSample[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    // Samples stored before messages were cleaned are cleaned on read.
+    return (parsed as RuntimeSample[]).map((s) => (typeof s?.error === 'string' ? { ...s, error: sanitizeErrorMessage(s.error) } : s));
   } catch {
     return [];
   }
@@ -96,7 +122,8 @@ export function listRuntimeSamples(profileId: string, store: KVStore | null = de
 /** Store one sample, keeping the newest {@link MAX_SAMPLES}. */
 export function appendRuntimeSample(profileId: string, sample: RuntimeSample, store: KVStore | null = defaultStore()): void {
   if (!store) return;
-  const all = [...listRuntimeSamples(profileId, store), sample].slice(-MAX_SAMPLES);
+  const clean = sample.error === undefined ? sample : { ...sample, error: sanitizeErrorMessage(sample.error) };
+  const all = [...listRuntimeSamples(profileId, store), clean].slice(-MAX_SAMPLES);
   try {
     store.setItem(profileScope(profileId).key(BASE_KEY), JSON.stringify(all));
   } catch {
@@ -199,8 +226,28 @@ export function logRun(
     ...(memory ? { memory } : {}),
     env: runtimeEnvironment(backend, nav),
   };
+  if (sample.error !== undefined) sample.error = sanitizeErrorMessage(sample.error);
   appendRuntimeSample(profileId, sample, store);
   return sample;
+}
+
+/**
+ * Log a batch case whose image could not be read as a failed run of each model
+ * that would have run on it, so read failures count in the failure rate.
+ */
+export function logReadFailure(
+  profileId: string,
+  backend: BackendInfo | null,
+  models: ReadonlyArray<RuntimeSample['model']>,
+  error: unknown,
+  readMs: number,
+  store: KVStore | null = defaultStore()
+): void {
+  const at = new Date().toISOString();
+  const message = `Image read failed: ${error instanceof Error ? error.message : String(error)}`;
+  for (const model of models) {
+    logRun(profileId, backend, { at, model, ok: false, error: message, provider: backend?.provider ?? 'auto', timings: { readMs, totalMs: readMs } }, store);
+  }
 }
 
 /** One line naming where a run happened: browser, OS, provider and adapter. */

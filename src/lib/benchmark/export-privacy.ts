@@ -1,0 +1,134 @@
+/**
+ * The sanitised view every shareable benchmark export is built from (the
+ * reproducibility bundle, the model card addendum, the CLAIM checklist, the
+ * reference-set lock and the benchmark definition).
+ *
+ * Case ids, image and reference file names, dataset names, record ids and the
+ * profile id come from file and folder names, which often carry a patient's
+ * name, a record number or a birth date. They are replaced by salted pseudonyms
+ * (HMAC-SHA-256 keyed by the profile's salt, see ../crypto/hmac), so the same
+ * name maps to the same pseudonym in every export of a profile and to a
+ * different one in another profile. Patient ids are dropped. Study dates keep
+ * the year and month unless the caller opts in to full dates, station names are
+ * pseudonymised, ages over 89 are reported as 90, the free-text
+ * De-identification Method is reduced to its coded values (or "present" /
+ * "absent"), and error messages lose file paths.
+ */
+
+import type { BenchmarkRecord } from './types';
+import type { CaseMeta } from '../datasets/manifest';
+import type { StoredDicomDataset } from '../datasets/dicom-manifest';
+import { exportDeidentificationMethod, exportStudyDate } from '../datasets/dicom-manifest';
+import { hmacSha256Hex } from '../crypto/hmac';
+import { sanitizeErrorMessage } from './runtime-log';
+
+export type PseudonymKind = 'case' | 'image' | 'ref' | 'dataset' | 'run' | 'profile' | 'station';
+
+/** Hex characters kept from the HMAC (64 bits: collisions are negligible at dataset sizes). */
+const PSEUDONYM_HEX = 16;
+
+/**
+ * Pseudonym of `value`: `<kind>-` plus the first 16 hex characters of
+ * HMAC-SHA-256(salt, kind + NUL + value). The kind is part of the message, so a
+ * case id and a file name that happen to be equal do not share a pseudonym.
+ */
+export async function pseudonym(salt: string, kind: PseudonymKind, value: string): Promise<string> {
+  return `${kind}-${(await hmacSha256Hex(salt, `${kind}\u0000${value}`)).slice(0, PSEUDONYM_HEX)}`;
+}
+
+export interface ExportPrivacyOptions {
+  /** The profile's salt (`profileSalt(profileId)`). */
+  salt: string;
+  /** Keep full study dates (YYYYMMDD). Off by default: exports keep the year and month. */
+  fullStudyDates?: boolean;
+}
+
+/** Ages above this are reported as this value (HIPAA Safe Harbor: "90 or older"). */
+const AGE_CAP_YEARS = 90;
+
+type Pseudo = (kind: PseudonymKind, value: string) => Promise<string>;
+
+function memo(salt: string): Pseudo {
+  const cache = new Map<string, Promise<string>>();
+  return (kind, value) => {
+    const k = `${kind}\u0000${value}`;
+    let p = cache.get(k);
+    if (!p) {
+      p = pseudonym(salt, kind, value);
+      cache.set(k, p);
+    }
+    return p;
+  };
+}
+
+async function sanitizeMeta(meta: CaseMeta, p: Pseudo, opts: ExportPrivacyOptions): Promise<CaseMeta> {
+  const { studyDate, stationName, ageYears, ...rest } = meta;
+  const out: CaseMeta = { ...rest };
+  const date = exportStudyDate(studyDate, opts.fullStudyDates);
+  if (date) out.studyDate = date;
+  if (stationName) out.stationName = await p('station', stationName);
+  if (ageYears !== undefined) out.ageYears = Math.min(ageYears, AGE_CAP_YEARS);
+  return out;
+}
+
+async function sanitizeRecord(r: BenchmarkRecord, p: Pseudo, opts: ExportPrivacyOptions): Promise<BenchmarkRecord> {
+  // patientId is dropped by leaving it out of the destructured rest.
+  const { patientId: _patientId, caseId, imageName, referenceName, meta, ...caseRest } = r.case;
+  const out: BenchmarkRecord = {
+    ...r,
+    id: await p('run', r.id),
+    profileId: await p('profile', r.profileId),
+    datasetName: await p('dataset', r.datasetName),
+    case: {
+      ...caseRest,
+      caseId: await p('case', caseId),
+      imageName: await p('image', imageName),
+      ...(referenceName ? { referenceName: await p('ref', referenceName) } : {}),
+      ...(meta ? { meta: await sanitizeMeta(meta, p, opts) } : {}),
+    },
+  };
+  if (r.classificationCases) {
+    out.classificationCases = await Promise.all(
+      r.classificationCases.map(async (c) => ({ caseId: await p('case', c.caseId), label: c.label, score: c.score }))
+    );
+  }
+  return out;
+}
+
+async function sanitizeDataset(d: StoredDicomDataset, p: Pseudo, opts: ExportPrivacyOptions): Promise<StoredDicomDataset> {
+  const skipped: Record<string, number> = {};
+  for (const [reason, n] of Object.entries(d.skipped)) {
+    const r = sanitizeErrorMessage(reason);
+    skipped[r] = (skipped[r] ?? 0) + n;
+  }
+  return {
+    ...d,
+    manifest: {
+      ...d.manifest,
+      name: await p('dataset', d.manifest.name),
+      cases: d.manifest.cases.map((c) => {
+        const { studyDate, deidentification, ...rest } = c;
+        const date = exportStudyDate(studyDate, opts.fullStudyDates);
+        return {
+          ...rest,
+          ...(date ? { studyDate: date } : {}),
+          ...(deidentification
+            ? { deidentification: { ...deidentification, method: exportDeidentificationMethod(deidentification.method) } }
+            : {}),
+        };
+      }),
+    },
+    skipped,
+  };
+}
+
+/** The sanitised view of a profile's records and DICOM dataset manifest. */
+export async function sanitizeForExport(
+  records: readonly BenchmarkRecord[],
+  dataset: StoredDicomDataset | undefined | null,
+  opts: ExportPrivacyOptions
+): Promise<{ records: BenchmarkRecord[]; dataset?: StoredDicomDataset }> {
+  const p = memo(opts.salt);
+  const out = await Promise.all(records.map((r) => sanitizeRecord(r, p, opts)));
+  return { records: out, ...(dataset ? { dataset: await sanitizeDataset(dataset, p, opts) } : {}) };
+}

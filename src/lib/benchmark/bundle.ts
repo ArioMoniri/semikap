@@ -6,7 +6,11 @@
  * the environment, the report, and a SHA256SUMS file over all of them
  * (`sha256sum -c SHA256SUMS` checks it).
  *
- * Names, hashes and metrics only: no image bytes. Built on the device.
+ * Names, hashes and metrics only: no image bytes. Built on the device, from
+ * the sanitised view of ./export-privacy: case, image, reference, dataset,
+ * record and profile names are salted pseudonyms, patient ids are dropped,
+ * study dates keep the year and month. Names that look like PHI must be
+ * confirmed before the bundle is built ({@link IdentifierConfirmationRequired}).
  */
 
 import type { BenchmarkRecord } from './types';
@@ -22,6 +26,8 @@ import type { RegistryEntry } from '../registry/registry';
 import { buildModelRecord } from '../registry/model-record';
 import { zipStored } from '../export/zip';
 import { scanForPhi, type NetworkAudit, type PhiWarning } from './network-log';
+import { pseudonym, sanitizeForExport } from './export-privacy';
+import { sanitizeErrorMessage } from './runtime-log';
 
 /** The scored cases as a dataset manifest, with the image hashes the records carry. */
 export function scoredCasesDataset(records: readonly BenchmarkRecord[]): {
@@ -78,6 +84,23 @@ export interface BundleInput {
   surface: boolean;
   /** Network audit of this session (requests the page made), for the privacy check. */
   network?: NetworkAudit;
+  /** The profile's salt (`profileSalt(profileId)`): keys the pseudonyms. */
+  salt: string;
+  /**
+   * The user saw the identifier warnings of {@link scanIdentifiers} and chose to
+   * continue. Without it a bundle whose names look like PHI is not built.
+   */
+  identifiersConfirmed?: boolean;
+  /** Keep full study dates (YYYYMMDD) instead of the year and month. */
+  fullStudyDates?: boolean;
+}
+
+/** Thrown when names look like PHI and the user has not confirmed: nothing is built. */
+export class IdentifierConfirmationRequired extends Error {
+  constructor(readonly warnings: PhiWarning[]) {
+    super('Some case, image or dataset names look like identifiers; confirm before building the bundle.');
+    this.name = 'IdentifierConfirmationRequired';
+  }
 }
 
 export interface BenchmarkBundle {
@@ -113,7 +136,22 @@ async function sha256Hex(data: Uint8Array): Promise<string> {
 
 const json = (v: unknown): string => JSON.stringify(v, null, 2) + '\n';
 
-export async function buildBenchmarkBundle(input: BundleInput): Promise<BenchmarkBundle> {
+export async function buildBenchmarkBundle(raw: BundleInput): Promise<BenchmarkBundle> {
+  // The PHI check runs on the names as they are, before anything is built.
+  const identifierWarnings = scanIdentifiers(raw.records);
+  if (identifierWarnings.length > 0 && !raw.identifiersConfirmed) throw new IdentifierConfirmationRequired(identifierWarnings);
+  const clean = await sanitizeForExport(raw.records, raw.dataset, {
+    salt: raw.salt,
+    ...(raw.fullStudyDates ? { fullStudyDates: true } : {}),
+  });
+  const { dataset: _rawDataset, ...rest } = raw;
+  const input: BundleInput = {
+    ...rest,
+    profileName: await pseudonym(raw.salt, 'profile', raw.profileName),
+    records: clean.records,
+    ...(clean.dataset ? { dataset: clean.dataset } : {}),
+    runtimeSamples: raw.runtimeSamples.map((s) => (s.error === undefined ? s : { ...s, error: sanitizeErrorMessage(s.error) })),
+  };
   const { records } = input;
   const { dataset, fileHashes } = scoredCasesDataset(records);
   const lock = await computeDatasetLockV2(dataset, fileHashes, input.generatedAt);
@@ -155,12 +193,16 @@ export async function buildBenchmarkBundle(input: BundleInput): Promise<Benchmar
   if (input.runtimeSamples.length) {
     text.push(['runtime-log.json', json(input.runtimeSamples)], ['runtime-log.csv', runtimeSamplesToCsv(input.runtimeSamples)]);
   }
-  const identifierWarnings = scanIdentifiers(records);
   text.push([
     'privacy-check.json',
     json({
       imagesIncluded: false,
+      pseudonymised: ['case ids', 'image names', 'reference names', 'dataset names', 'record ids', 'profile', 'station names'],
+      pseudonymMethod: 'HMAC-SHA-256 keyed by a per-profile salt kept on the device (first 64 bits, hex)',
+      dropped: ['patient ids', 'free-text de-identification method'],
+      studyDates: raw.fullStudyDates ? 'full (YYYYMMDD), as chosen when the bundle was made' : 'year and month only',
       identifierWarnings,
+      identifierWarningsConfirmed: identifierWarnings.length > 0,
       ...(input.network
         ? {
             network: {
@@ -216,7 +258,8 @@ function readme(input: BundleInput, def: BenchmarkDefinition, lock: DatasetLockV
     '  SHA256SUMS',
     '',
     'Check the files with: sha256sum -c SHA256SUMS',
-    'privacy-check.json lists case or file names that look like dates, record numbers or names: check them before sharing.',
+    'Case, image, reference and dataset names are salted pseudonyms; patient ids are not included.',
+    'privacy-check.json says what was pseudonymised and which original names looked like identifiers (redacted).',
     'No image data is included: cases are named and hashed, never copied.',
     'For research use only. Not for diagnostic or clinical use.',
     '',

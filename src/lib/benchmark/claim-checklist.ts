@@ -16,7 +16,7 @@
 import type { BenchmarkRecord } from './types';
 import type { RuntimeSummaryRow } from './runtime-log';
 import type { StoredDicomDataset } from '../datasets/dicom-manifest';
-import { summarizeDicomManifest } from '../datasets/dicom-manifest';
+import { exportDeidentificationMethod, exportStudyDate, summarizeDicomManifest } from '../datasets/dicom-manifest';
 import type { DatasetLockV2 } from '../datasets/lock';
 import type { ModelRecord } from '../registry/model-record';
 
@@ -38,6 +38,8 @@ export interface ClaimContext {
   lock?: DatasetLockV2;
   environment: ReadonlyArray<[string, string]>;
   appVersion: string;
+  /** Give full study dates (YYYYMMDD); by default year and month only. */
+  fullStudyDates?: boolean;
 }
 
 type Fill = (c: ClaimContext) => { status: ClaimStatus; text: string } | null;
@@ -65,7 +67,10 @@ const clsRecords = (c: ClaimContext) => c.records.filter((r) => r.classification
 const dataSources: Fill = (c) => {
   if (!c.dataset) return null;
   const s = summarizeDicomManifest(c.dataset.manifest);
-  const dates = c.dataset.manifest.cases.map((x) => x.studyDate).filter((x): x is string => !!x).sort();
+  const dates = c.dataset.manifest.cases
+    .map((x) => exportStudyDate(x.studyDate, c.fullStudyDates))
+    .filter((x): x is string => !!x)
+    .sort();
   return {
     status: 'partial',
     text:
@@ -78,7 +83,14 @@ const dataSources: Fill = (c) => {
 const deidentification: Fill = (c) => {
   if (!c.dataset) return null;
   const s = summarizeDicomManifest(c.dataset.manifest);
-  const methods = [...new Set(c.dataset.manifest.cases.map((x) => x.deidentification?.method).filter((m): m is string => !!m))];
+  // Coded CID 7050 methods only; free text (which can name people or sites) is reduced to "present".
+  const methods = [
+    ...new Set(
+      c.dataset.manifest.cases
+        .map((x) => exportDeidentificationMethod(x.deidentification?.method))
+        .filter((m) => m !== 'absent')
+    ),
+  ];
   return {
     status: s.deidentification.identifiable > 0 || s.deidentification.unknown > 0 ? 'partial' : 'filled',
     text:
