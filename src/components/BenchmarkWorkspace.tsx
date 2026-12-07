@@ -56,6 +56,9 @@ import { BenchmarkDetectionPanel } from './BenchmarkDetectionPanel';
 import { BenchmarkStatsPanel } from './BenchmarkStatsPanel';
 import { BenchmarkRocComparePanel } from './BenchmarkRocComparePanel';
 import { BenchmarkGuide } from './BenchmarkGuide';
+import { BenchmarkReadersPanel } from './BenchmarkReadersPanel';
+import { CollapsibleSection } from './ui/Collapsible';
+import { modelsAgainstReaders, readerBand, READER_BAND_NOTE } from '../lib/agreement/reader-band';
 import { BenchmarkBatchPanel } from './BenchmarkBatchPanel';
 import { BenchmarkResultsImportPanel } from './BenchmarkResultsImportPanel';
 import { MonitoringPanel } from './MonitoringPanel';
@@ -260,6 +263,7 @@ export function BenchmarkWorkspace({
   const records = useBenchmarkStore((s) => s.records);
   const setRecords = useBenchmarkStore((s) => s.setRecords);
   const addRecord = useBenchmarkStore((s) => s.addRecord);
+  const readerCases = useBenchmarkStore((s) => s.readerCases);
 
   const result = useAppStore((s) => s.result);
   const volume = useAppStore((s) => s.volume);
@@ -491,6 +495,7 @@ export function BenchmarkWorkspace({
           caseId: volume?.name ?? 'current-case',
           imageName: volume?.name ?? 'current-case',
           referenceName: reference.label,
+          ...(reference.consensus ? { referenceFingerprint: reference.consensus.fingerprint } : {}),
         },
         runtime: {
           provider: runMeta?.provider ?? 'wasm',
@@ -550,6 +555,9 @@ export function BenchmarkWorkspace({
   }
 
   const summary = summarizeSegmentation(records);
+  // Reader-to-reader agreement from Score cases, and each model set against it.
+  const band = readerBand(readerCases);
+  const againstReaders = band ? modelsAgainstReaders(records, band) : [];
   // One set of counts per task, so every block describes the same records the same way.
   const byTask = summarizeByTask(records);
   const exportButtons = records.length > 0 && (
@@ -570,7 +578,13 @@ export function BenchmarkWorkspace({
         onClick={() =>
           download(
             'tamias-benchmark-report.html',
-            generateHtmlReport({ profileName: profileId!, generatedAt: new Date().toISOString(), records, summary }),
+            generateHtmlReport({
+              profileName: profileId!,
+              generatedAt: new Date().toISOString(),
+              records,
+              summary,
+              ...(band ? { readerVariability: { band, models: againstReaders } } : {}),
+            }),
             'text/html'
           )
         }
@@ -640,7 +654,7 @@ export function BenchmarkWorkspace({
                   <span className="min-w-0 truncate">
                     <span className="text-fg">{reference.label}</span>
                     <span className="ml-2 text-body-sm text-muted tabular-nums">
-                      {reference.dims.join(' × ')} · {reference.source === 'result' ? 'model output' : 'mask'}
+                      {reference.dims.join(' × ')} · {reference.source === 'result' ? 'model output' : reference.consensus ? 'consensus' : 'mask'}
                     </span>
                   </span>
                   <Button variant="ghost" size="icon-sm" onClick={() => setReference(null)} aria-label="Clear the reference">
@@ -730,6 +744,13 @@ export function BenchmarkWorkspace({
           <Block title="Batch" description="Two models over many cases. Step through cases to see where they disagree.">
             <BenchmarkBatchPanel profileId={profileId!} entries={entries} />
           </Block>
+          <CollapsibleSection
+            title="Readers: agreement and consensus"
+            trailing={readerCases.length > 0 ? count(readerCases.length, 'case') : undefined}
+            className="rounded-sm border border-line bg-panel"
+          >
+            <BenchmarkReadersPanel onUseAsReference={adoptReference} />
+          </CollapsibleSection>
         </Page>
 
         <Page
@@ -798,6 +819,26 @@ export function BenchmarkWorkspace({
               </Table>
             )}
           </Block>
+          {band && (
+            <Block
+              title="Against reader variability"
+              description={`Readers' pairwise Dice: ${fmt(band.min)} to ${fmt(band.max)}, mean ${fmt(band.mean)} (${count(band.pairs, 'pair')} on ${count(band.cases, 'case')})`}
+            >
+              {againstReaders.length === 0 ? (
+                <p className="text-body-sm text-muted">No segmentation runs to set against the readers yet.</p>
+              ) : (
+                <ul className="space-y-1">
+                  {againstReaders.map((m) => (
+                    <li key={`${m.modelName}@${m.modelVersion}`}>
+                      {m.sentence}
+                      {!m.sameCases && <span className="text-muted"> (Not on the readers' cases.)</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="text-body-sm text-muted">{READER_BAND_NOTE}</p>
+            </Block>
+          )}
           <Block title="Paired model comparison">
             <ModelComparePanel records={records} onShowDeLong={() => showBlock(STATS_ANCHOR)} />
           </Block>
