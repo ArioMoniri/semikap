@@ -15,9 +15,11 @@ import { readFileSync } from 'node:fs';
 
 const read = (f: string) => readFileSync(f, 'utf8');
 
-const webCsp = read('index.html').match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/)?.[1] ?? '';
-const desktopCsp = (JSON.parse(read('src-tauri/tauri.conf.json')) as { app: { security: { csp: string } } }).app
-  .security.csp;
+const webCsp =
+  read('index.html').match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/)?.[1] ?? '';
+const desktopCsp = (
+  JSON.parse(read('src-tauri/tauri.conf.json')) as { app: { security: { csp: string } } }
+).app.security.csp;
 
 function directive(policy: string, name: string): string[] {
   const d = policy
@@ -51,7 +53,13 @@ const ALLOWED_CONNECT_HOSTS = [
   'https://proxy.imaging.datacommons.cancer.gov',
 ].sort();
 
-const REMOVED_HOSTS = ['cdn.jsdelivr.net', 'files.pythonhosted.org', 'pypi.org', 'unpkg.com', 'cdnjs.cloudflare.com'];
+const REMOVED_HOSTS = [
+  'cdn.jsdelivr.net',
+  'files.pythonhosted.org',
+  'pypi.org',
+  'unpkg.com',
+  'cdnjs.cloudflare.com',
+];
 
 describe('Content-Security-Policy', () => {
   it('both policies are present', () => {
