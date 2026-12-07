@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Real-world monitoring (G5).** A `tamias.monitor.v1` record (one row per exam: pseudonymised ids,
+  DICOM scanner and acquisition fields, age band and sex, AI output, radiologist read, whether the
+  AI was shown to the reader, adjudicated truth) with a strict CSV/NDJSON parser that rejects
+  direct identifiers. Agreement with the read or truth: Cohen's and weighted kappa, PABAK, PPA/NPA
+  with Wilson CIs, discordance lists, per-month or per-week series. Drift: chi-square, PSI and
+  new-category alerts on DICOM fields, KS on numeric fields, Bernoulli CUSUM and Page-Hinkley on the
+  AI positive rate (overall and per scanner), and performance drift against delayed labels.
+  Subgroup tables with CIs, minimum-n suppression and flags. A CLAIM 2024 / STARD-AI / TRIPOD+AI
+  checklist export (JSON) and a monitoring section in the HTML report. New **Real-world monitoring**
+  panel in the Benchmark section; synthetic example in `examples/monitoring/sample.ndjson`. See
+  [docs/MONITORING.md](docs/MONITORING.md). (`src/lib/monitor/`, `src/components/MonitoringPanel.tsx`.)
+
 ## [0.15.0] — Batch benchmarking, Excel-results import & mask-difference visuals
 
 This release makes model comparison practical at scale and removes friction from

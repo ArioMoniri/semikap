@@ -42,6 +42,7 @@ const EXTRA_FILES = [
   'src/components/BenchmarkBatchPanel.tsx',
   'src/components/BenchmarkResultsImportPanel.tsx',
   'src/components/BenchmarkGuide.tsx',
+  'src/components/MonitoringPanel.tsx',
   'src/components/MaskDiffCanvas.tsx',
   'src/components/WorkspacePicker.tsx',
 ];
