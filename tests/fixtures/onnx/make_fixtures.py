@@ -2,6 +2,10 @@
 
     python3 tests/fixtures/onnx/make_fixtures.py   (needs the `onnx` package; written with onnx 1.23.2)
 
+The `onnx` package need not be installed in the repository: a throwaway virtual
+environment outside it works (python3 -m venv /tmp/onnx && /tmp/onnx/bin/pip install onnx numpy).
+Only the generated .onnx files are committed. Re-running leaves the existing files byte-identical.
+
 Each model is tiny (a few kB) and exercises one thing the browser-runtime check
 looks at. The weights are constants; nothing here is a trained model.
 """
@@ -107,12 +111,84 @@ def quant_int8():
     save(m, 'quant_int8.onnx')
 
 
+def _mark_external(t, location='weights.bin'):
+    """Point a tensor's data at an external file (the file itself is not kept)."""
+    n = len(t.raw_data) or 16
+    t.ClearField('raw_data')
+    t.ClearField('float_data')
+    t.data_location = TensorProto.EXTERNAL
+    for k, v in (('location', location), ('offset', '0'), ('length', str(n))):
+        e = t.external_data.add()
+        e.key, e.value = k, v
+
+
+def _if_model(then_nodes, then_inits, name, extra_opsets=()):
+    """Top level: If(cond) whose then-branch is the given graph and else-branch an Identity."""
+    cond = helper.make_tensor_value_info('cond', TensorProto.BOOL, [])
+    x = helper.make_tensor_value_info('x', TensorProto.FLOAT, [1, 4])
+    y = helper.make_tensor_value_info('y', TensorProto.FLOAT, [1, 4])
+    out = helper.make_tensor_value_info('b', TensorProto.FLOAT, [1, 4])
+    then_g = helper.make_graph(then_nodes, 'then', [], [out], then_inits)
+    else_g = helper.make_graph([helper.make_node('Identity', ['x'], ['b'])], 'else', [], [out])
+    node = helper.make_node('If', ['cond'], ['y'], then_branch=then_g, else_branch=else_g)
+    g = helper.make_graph([node], name, [cond, x], [y])
+    m = helper.make_model(g, opset_imports=[helper.make_opsetid('', 17), *extra_opsets])
+    m.ir_version = 8
+    return m
+
+
+def custom_in_if():
+    """A custom-domain operator hidden inside an If branch."""
+    m = _if_model([helper.make_node('MyNorm', ['x'], ['b'], domain='com.example')], [], 'custom_in_if',
+                  [helper.make_opsetid('com.example', 1)])
+    onnx.save(m, os.path.join(HERE, 'custom_in_if.onnx'))  # the checker rejects unknown domains
+
+
+def external_in_if():
+    """An initializer of an If branch whose data lives in a separate file."""
+    w = numpy_helper.from_array(np.ones((1, 4), np.float32), 'w')
+    _mark_external(w)
+    m = _if_model([helper.make_node('Add', ['x', 'w'], ['b'])], [w], 'external_in_if')
+    onnx.save(m, os.path.join(HERE, 'external_in_if.onnx'))
+
+
+def constant_external():
+    """A Constant node whose value tensor uses external data."""
+    x = helper.make_tensor_value_info('x', TensorProto.FLOAT, [1, 4])
+    y = helper.make_tensor_value_info('y', TensorProto.FLOAT, [1, 4])
+    value = numpy_helper.from_array(np.ones((1, 4), np.float32), 'c')
+    _mark_external(value)
+    nodes = [helper.make_node('Constant', [], ['c'], value=value), helper.make_node('Add', ['x', 'c'], ['y'])]
+    m = helper.make_model(helper.make_graph(nodes, 'const_ext', [x], [y]), opset_imports=[helper.make_opsetid('', 17)])
+    m.ir_version = 8
+    onnx.save(m, os.path.join(HERE, 'constant_external.onnx'))
+
+
+def local_function():
+    """A model-local function (domain local.fn) called from the graph; its body uses Mod and Relu."""
+    fn = helper.make_function(
+        'local.fn', 'ModRelu', ['a'], ['r'],
+        [helper.make_node('Mod', ['a', 'a'], ['m'], fmod=1), helper.make_node('Relu', ['m'], ['r'])],
+        opset_imports=[helper.make_opsetid('', 17)],
+    )
+    x = helper.make_tensor_value_info('x', TensorProto.FLOAT, [1, 4])
+    y = helper.make_tensor_value_info('y', TensorProto.FLOAT, [1, 4])
+    g = helper.make_graph([helper.make_node('ModRelu', ['x'], ['y'], domain='local.fn')], 'local_fn', [x], [y])
+    m = helper.make_model(g, opset_imports=[helper.make_opsetid('', 17), helper.make_opsetid('local.fn', 1)], functions=[fn])
+    m.ir_version = 8
+    save(m, 'local_function.onnx')
+
+
 if __name__ == '__main__':
     cnn2d_norm()
     seg3d_fp16()
     custom_ops()
     external_data()
     quant_int8()
+    custom_in_if()
+    external_in_if()
+    constant_external()
+    local_function()
     for f in sorted(os.listdir(HERE)):
         if f.endswith('.onnx'):
             print(f, os.path.getsize(os.path.join(HERE, f)))

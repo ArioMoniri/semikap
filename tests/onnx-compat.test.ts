@@ -113,3 +113,49 @@ describe('assessCompatibility', () => {
     expect(c.webgpu.status).toBe('fail');
   });
 });
+
+describe('load blockers inside subgraphs, attribute tensors and local functions', () => {
+  it('a custom operator inside an If branch cannot load', () => {
+    const v = validateOnnx(fixture('custom_in_if.onnx'));
+    expect(v.nodeOps).toContainEqual({ domain: 'com.example', opType: 'MyNorm' });
+    expect(v.nodeCount).toBe(1); // the top-level graph has one node, the If
+    const c = assessCompatibility(v);
+    expect(c.wasm.status).toBe('fail');
+    expect(c.wasm.notes.join(' ')).toMatch(/com\.example\.MyNorm/);
+  });
+
+  it('an initializer with external data inside an If branch is refused', () => {
+    const v = validateOnnx(fixture('external_in_if.onnx'));
+    expect(v.externalData).toBe(true);
+    const c = assessCompatibility(v);
+    expect(c.wasm.status).toBe('fail');
+    expect(c.wasm.notes.join(' ')).toMatch(/external/i);
+  });
+
+  it('a Constant whose value tensor uses external data is refused', () => {
+    const v = validateOnnx(fixture('constant_external.onnx'));
+    expect(v.externalData).toBe(true);
+    expect(assessCompatibility(v).wasm.status).toBe('fail');
+  });
+
+  it('a model-local function is not a custom operator, but the operators in its body are checked', () => {
+    const v = validateOnnx(fixture('local_function.onnx'));
+    expect(v.localFunctions).toEqual([{ domain: 'local.fn', name: 'ModRelu' }]);
+    expect(v.nodeOps).toEqual(
+      expect.arrayContaining([
+        { domain: 'ai.onnx', opType: 'Mod' },
+        { domain: 'ai.onnx', opType: 'Relu' },
+      ])
+    );
+    const c = assessCompatibility(v);
+    expect(c.wasm.status).toBe('ok');
+    expect(c.wasm.notes.join(' ')).not.toMatch(/local\.fn|Custom/);
+    expect(c.webgpu.cpuFallbackOps).toEqual(['Mod']);
+  });
+
+  it('a custom operator inside a local function body cannot load', () => {
+    const v = validateOnnx(fixture('local_function.onnx'));
+    const c = assessCompatibility({ ...v, nodeOps: [...v.nodeOps, { domain: 'com.example', opType: 'MyNorm' }] });
+    expect(c.wasm.status).toBe('fail');
+  });
+});
