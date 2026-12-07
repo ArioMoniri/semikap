@@ -37,6 +37,7 @@ import {
   type SamEncoderSession,
   type SamDecoderSession,
 } from '../lib/sam/session';
+import { validateSamDecodeRequest, validateSamEncodeRequest } from '../lib/sam/validate';
 
 export interface SamApi {
   encode(req: SamEncodeRequest): Promise<SamSliceEmbedding & { provider: Provider }>;
@@ -67,6 +68,7 @@ function bytesId(b: Uint8Array): string {
 
 const api: SamApi = {
   async encode(req) {
+    validateSamEncodeRequest(req);
     const t0 = performance.now();
 
     const newId = bytesId(req.encoderBytes);
@@ -134,6 +136,7 @@ const api: SamApi = {
   },
 
   async decode(req) {
+    validateSamDecodeRequest(req);
     const t0 = performance.now();
 
     const newId = bytesId(req.decoderBytes);
