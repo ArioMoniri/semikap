@@ -6,25 +6,17 @@
 
 import * as Comlink from 'comlink';
 import * as ort from 'onnxruntime-web';
-import type { PathologyManifest, PathologyROI, PathologyRunOutput } from '../types';
+import type { PathologyRunOutput } from '../types';
 import { createSession, type Provider } from '../lib/inference/ort';
 import { openSlide } from '../lib/pathology/tilesources/index';
 import { runTileInference } from '../lib/pathology/tile-inference';
+import { validatePathologyRunInputs, type PathologyRunInputs } from '../lib/pathology/run-inputs';
+
+export type { PathologyRunInputs };
 
 export interface PathologyInferenceProgress {
   stage: 'opening-slide' | 'loading-model' | 'inference' | 'done';
   fraction: number;
-}
-
-export interface PathologyRunInputs {
-  slideBytes: Uint8Array;
-  slideName: string;
-  modelBytes: Uint8Array;
-  manifest: PathologyManifest;
-  roi: PathologyROI;
-  /** Microns per pixel to use when the slide file carries none (from a
-   *  sidecar or entered by the user). The file's own value wins. */
-  mppOverride?: number | null;
 }
 
 export interface PathologyInferenceApi {
@@ -36,10 +28,12 @@ export interface PathologyInferenceApi {
 
 const api: PathologyInferenceApi = {
   async run(inputs, onProgress) {
+    const manifest = validatePathologyRunInputs(inputs);
     const t0 = performance.now();
     onProgress({ stage: 'opening-slide', fraction: 0 });
     const loader = await openSlide({ bytes: inputs.slideBytes, filename: inputs.slideName });
     try {
+      if (inputs.displayRange && loader.display) loader.display.set(inputs.displayRange);
       const slideMpp = loader.meta.mppX ?? inputs.mppOverride ?? null;
       if (slideMpp === null) {
         throw new Error(
@@ -49,13 +43,13 @@ const api: PathologyInferenceApi = {
       onProgress({ stage: 'loading-model', fraction: 0 });
       const { session, provider, attempted } = await createSession(
         inputs.modelBytes,
-        inputs.manifest.preferredEP ?? 'auto'
+        manifest.preferredEP ?? 'auto'
       );
       const inputName = session.inputNames[0]!;
       const outputName = session.outputNames[0]!;
       const result = await runTileInference({
         loader,
-        manifest: inputs.manifest,
+        manifest,
         roi: inputs.roi,
         slideMpp,
         async runPatch(input, dims) {
