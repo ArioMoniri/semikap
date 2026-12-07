@@ -38,7 +38,9 @@ import {
 import { downloadText } from '../lib/ui/download';
 import { DEFAULT_PROFILE_ID, profileSalt } from '../lib/workspace/profiles';
 import { LineChart } from './plots/Plots';
-import { ActionButton, Button } from './ui/Button';
+import { Button } from './ui/Button';
+import { EmptyState } from './ui/EmptyState';
+import { exampleMonitoringFile, monitoringTemplate } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { count, fieldLabel } from '../lib/ui/format';
 
@@ -298,6 +300,12 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     load(parseMonitorFile(file.name, text), file.name, text);
   }
 
+  async function onExample() {
+    setNotice(null);
+    const f = await exampleMonitoringFile();
+    load(parseMonitorFile(f.name, f.text), f.name, f.text);
+  }
+
   async function onPseudonymise() {
     if (!failed) return;
     const out = await pseudonymiseIdColumns(failed.name, failed.text, profileSalt(profileId ?? DEFAULT_PROFILE_ID));
@@ -362,14 +370,12 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
           accept=".csv,.tsv,.txt,.ndjson,.jsonl,.json"
           onFiles={(f) => void onFile(f[0])}
         />
-        <ActionButton
-          disabled={records.length === 0}
-          reason="No benchmark runs saved yet."
-          onClick={() => void onFromBenchmark()}
-        >
-          <Database aria-hidden />
-          Build from local benchmark runs
-        </ActionButton>
+        {records.length > 0 && (
+          <Button onClick={() => void onFromBenchmark()}>
+            <Database aria-hidden />
+            Build from local benchmark runs
+          </Button>
+        )}
       </div>
 
       {errors.length > 0 && failed && (
@@ -405,10 +411,14 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
       )}
 
       {!report || !c ? (
-        <div className="text-subtle">
-          Import a CSV or NDJSON file in the tamias.monitor.v1 format (a synthetic example is in
-          examples/monitoring/sample.ndjson), or build records from local benchmark runs that carry an AI result.
-        </div>
+        <EmptyState
+          compact
+          title="Track a model after it goes live"
+          example={{ label: 'Use the sample records', onLoad: onExample }}
+          template={{ file: monitoringTemplate }}
+        >
+          Import exam records exported from your systems, or build them from benchmark runs that carry an AI result.
+        </EmptyState>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted">

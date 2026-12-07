@@ -68,8 +68,7 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
 
   if (models.length < 2) {
     return (
-      <section className="space-y-2 border-t border-line pt-3">
-        <div className="font-semibold text-fg">Statistical comparison</div>
+      <section className="text-body-sm">
         <div className="text-subtle">Score at least two different models to run a significance test.</div>
       </section>
     );

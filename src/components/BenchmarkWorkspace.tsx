@@ -15,7 +15,7 @@
 
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import * as Comlink from 'comlink';
-import { Crosshair, Download, Play, Trash2, X } from 'lucide-react';
+import { Crosshair, Download, Play, Trash2, Upload, X } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { ohifBridge } from '../lib/ohif/instance';
@@ -30,7 +30,7 @@ import { summarizeSegmentation, type BenchmarkRecord } from '../lib/benchmark/ty
 import { summarizeByTask } from '../lib/benchmark/task-summary';
 import { recordsToCsv, recordsToJson } from '../lib/benchmark/export';
 import { generateHtmlReport } from '../lib/benchmark/report';
-import { appendRecord, listRecords, clearRecords } from '../lib/benchmark/store';
+import { appendRecord, appendRecords, listRecords, clearRecords } from '../lib/benchmark/store';
 import { readNiftiMask } from '../lib/datasets/nifti-mask';
 import { alignToPrediction } from '../lib/metrics/align';
 import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../lib/metrics/mask-diff';
@@ -38,9 +38,16 @@ import { readDicomSeg } from '../lib/datasets/dicom-seg-import';
 import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import type { NavState, PanelId } from '../lib/ui/workspace';
 import { count } from '../lib/ui/format';
+import { scorePrerequisites } from '../lib/ui/prerequisites';
+import { readOptionsOpen, writeOptionsOpen } from '../lib/ui/options-summary';
+import { RESULTS_TEMPLATE } from '../lib/ui/templates';
+import { exampleResultsFile } from '../lib/benchmark/example-results';
+import { parseSegResultsFile } from '../lib/stats/results-import';
+import { segRowsToRecords } from '../lib/benchmark/import-records';
 import { labelName, segmentNameMap, type LabelNames } from '../lib/benchmark/label-names';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
-import { ActionButton, Button } from './ui/Button';
+import { Button } from './ui/Button';
+import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
 import { FilePicker } from './ui/FilePicker';
 import { Progress } from './ui/Progress';
 import { Checkbox, Field, Select } from './ui/Input';
@@ -57,7 +64,8 @@ import { BenchmarkGuide } from './BenchmarkGuide';
 import { BenchmarkBatchPanel } from './BenchmarkBatchPanel';
 import { BenchmarkResultsImportPanel } from './BenchmarkResultsImportPanel';
 import { MonitoringPanel } from './MonitoringPanel';
-import { ModelComparePanel } from './ModelComparePanel';
+import { DecisionSection, ModelComparePanel } from './ModelComparePanel';
+import { CollapsibleSection } from './ui/Collapsible';
 import { TraceEvalPanel } from './TraceEvalPanel';
 import { LeftPanel } from './shell/LeftPanel';
 import { SideNav } from './shell/SideNav';
@@ -219,6 +227,56 @@ function Block({
       </div>
       <div className="space-y-3 p-3 text-body">{children}</div>
     </section>
+  );
+}
+
+/** A sub-section with its own heading, inside a block. */
+function SubSection({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="space-y-2 border-t border-line pt-3 first:border-t-0 first:pt-0">
+      <div>
+        <h3 id={id} className="text-body font-semibold text-fg">
+          {title}
+        </h3>
+        {description && <p className="text-body-sm text-muted">{description}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+const SCORES_FILE_PANEL = 'leaderboard.scores-file';
+
+/**
+ * Before any run is stored, the Leaderboard shows its empty state; the tools
+ * that work straight from a scores file (decision-aware scoring, DeLong and
+ * McNemar) wait behind one collapsed row, remembered per profile.
+ */
+function ScoresFileTools() {
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
+  const [open, setOpen] = useState(() => readOptionsOpen(SCORES_FILE_PANEL, profileId));
+  return (
+    <div className="rounded-sm border border-line bg-panel">
+      <CollapsibleSection
+        className="border-b-0"
+        open={open}
+        onOpenChange={(o) => {
+          setOpen(o);
+          writeOptionsOpen(SCORES_FILE_PANEL, profileId, o);
+        }}
+        title="Compare two classifiers from a scores file"
+        trailing="Decision curve, DeLong, McNemar"
+        contentClassName="space-y-4 border-t border-line pt-3"
+      >
+        <SubSection title="Decision-aware scoring">
+          <DecisionSection records={[]} alpha={0.05} />
+        </SubSection>
+        <SubSection title="AUROC comparison" description="DeLong test on per-case scores; McNemar for paired classifiers.">
+          <BenchmarkRocComparePanel />
+        </SubSection>
+      </CollapsibleSection>
+    </div>
   );
 }
 
@@ -505,6 +563,40 @@ export function BenchmarkWorkspace({
     }
   }
 
+  /** "Try with example data": the bundled segmentation results, through the normal import path. */
+  async function loadExampleResults() {
+    if (!profileId) return;
+    const f = exampleResultsFile('segmentation');
+    const rows = await parseSegResultsFile(f.name, f.bytes);
+    const recs = segRowsToRecords(rows, {
+      profileId,
+      appVersion: __APP_VERSION__,
+      datasetName: f.name,
+      createdAt: new Date().toISOString(),
+    });
+    await appendRecords(profileId, recs);
+    // A re-load replaces rather than doubles (record ids are stable per row).
+    const byId = new Map(useBenchmarkStore.getState().records.map((r) => [r.id, r]));
+    for (const r of recs) byId.set(r.id, r);
+    setRecords([...byId.values()]);
+  }
+
+  /** Empty state for pages that compare scored runs (Leaderboard, Analysis). */
+  const noRuns = (title: string, sentence: string) => (
+    <EmptyState
+      title={title}
+      actions={
+        <Button variant="primary" onClick={() => onOpenPanel('import')}>
+          <Upload /> Import results
+        </Button>
+      }
+      example={{ onLoad: loadExampleResults }}
+      template={{ file: RESULTS_TEMPLATE }}
+    >
+      {sentence}
+    </EmptyState>
+  );
+
   async function onClearRecords() {
     await clearRecords(profileId!);
     setRecords([]);
@@ -574,23 +666,19 @@ export function BenchmarkWorkspace({
                     ))}
                   </Select>
                 )}
-                <ActionButton
-                  onClick={() => void captureViewerReference()}
-                  disabled={segmentations.length === 0}
-                  reason="Load or draw a segmentation in the Radiology viewer first."
-                >
-                  <Crosshair /> Use viewer segmentation
-                </ActionButton>
-                <ActionButton
-                  onClick={captureResultReference}
-                  disabled={!result}
-                  reason="Run a model in Radiology first; its output becomes the reference."
-                >
-                  <Crosshair /> Use current result
-                </ActionButton>
+                {segmentations.length > 0 && (
+                  <Button onClick={() => void captureViewerReference()}>
+                    <Crosshair /> Use viewer segmentation
+                  </Button>
+                )}
+                {result && (
+                  <Button onClick={captureResultReference}>
+                    <Crosshair /> Use current result
+                  </Button>
+                )}
               </div>
               <FilePicker
-                label="Or load a ground-truth mask"
+                label={segmentations.length > 0 || result ? 'Or load a ground-truth mask' : 'Ground-truth mask'}
                 inputLabel="Ground-truth mask file"
                 help="NIfTI (.nii, .nii.gz), DICOM-SEG or RTSTRUCT (.dcm)."
                 accept=".nii,.nii.gz,.gz,.dcm"
@@ -615,56 +703,48 @@ export function BenchmarkWorkspace({
               )}
             </Block>
             <Block title="Score the current result" description="Dice, IoU, HD95, ASSD and volume difference per label.">
-              <Checkbox
-                checked={surface}
-                onChange={(e) => setSurface(e.target.checked)}
-                label="Compute surface distances (HD95, ASSD). Slower on large volumes."
-              />
-              {segmentations.length > 0 && (
-                <Field label="Prediction">
-                  <Select value={predSegId} onChange={(e) => setPredSegId(e.target.value)} aria-label="Prediction to score">
-                    <option value="">Latest model result</option>
-                    {segmentations.map((x) => (
-                      <option key={x.segmentationId} value={x.segmentationId}>
-                        Viewer: {x.label}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              )}
-              <div className="flex flex-wrap items-start gap-2">
-                <ActionButton
-                  variant="primary"
-                  onClick={() => void onScore()}
-                  disabled={!!busy || (!result && !predSegId) || !reference}
-                  reason={
-                    busy
-                      ? null
-                      : !result && !predSegId
-                        ? 'Run a model in Radiology first; its output is scored here.'
-                        : !reference
-                          ? 'Set a reference first.'
-                          : null
-                  }
-                >
-                  <Play /> Score against reference
-                </ActionButton>
-                <ActionButton
-                  onClick={onShowDiff}
-                  disabled={!result || !reference || !!busy}
-                  reason={
-                    busy
-                      ? null
-                      : !result
-                        ? 'Needs a model result: run a model in Radiology first.'
-                        : !reference
-                          ? 'Set a reference first.'
-                          : null
-                  }
-                >
-                  <Crosshair /> Show difference
-                </ActionButton>
-              </div>
+              <Prerequisites
+                title="Before you can score"
+                items={scorePrerequisites({ hasPrediction: !!result || !!predSegId, hasReference: !!reference }).map((i) =>
+                  i.id === 'prediction' && segmentations.length === 0
+                    ? { ...i, action: <PrerequisiteLink href="#/radiology/model">Open Radiology</PrerequisiteLink> }
+                    : i
+                )}
+              >
+                {(result || predSegId) && reference && (
+                  <Checkbox
+                    checked={surface}
+                    onChange={(e) => setSurface(e.target.checked)}
+                    label="Compute surface distances (HD95, ASSD). Slower on large volumes."
+                  />
+                )}
+                {segmentations.length > 0 && (
+                  <Field label="Prediction">
+                    <Select value={predSegId} onChange={(e) => setPredSegId(e.target.value)} aria-label="Prediction to score">
+                      <option value="">Latest model result</option>
+                      {segmentations.map((x) => (
+                        <option key={x.segmentationId} value={x.segmentationId}>
+                          Viewer: {x.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                )}
+                <div className="flex flex-wrap items-start gap-2">
+                  <Button
+                    variant="primary"
+                    onClick={() => void onScore()}
+                    disabled={!!busy || (!result && !predSegId) || !reference}
+                  >
+                    <Play /> Score against reference
+                  </Button>
+                  {result && reference && (
+                    <Button onClick={onShowDiff} disabled={!!busy}>
+                      <Crosshair /> Show difference
+                    </Button>
+                  )}
+                </div>
+              </Prerequisites>
               {busy && (
                 <div className="space-y-1.5" role="status" aria-live="polite">
                   <div className="flex items-center justify-between gap-2">
@@ -708,6 +788,16 @@ export function BenchmarkWorkspace({
           title="Leaderboard"
           description="Models scored on the same cases, with paired tests, effect sizes and confidence intervals."
         >
+          {records.length === 0 ? (
+            <>
+              {noRuns(
+                'Your comparisons will appear here',
+                'Score cases or import results for two or more models; the ranking and paired tests appear here.'
+              )}
+              <ScoresFileTools />
+            </>
+          ) : (
+            <>
           <Block
             title="Segmentation runs"
             description={
@@ -718,16 +808,10 @@ export function BenchmarkWorkspace({
             actions={exportButtons}
           >
             {summary.length === 0 ? (
-              records.length === 0 ? (
-                <EmptyState compact title="No scored runs yet">
-                  Score a model against a reference under Score cases, or import results from a spreadsheet.
-                </EmptyState>
-              ) : (
-                <EmptyState compact title="No segmentation runs yet">
-                  {byTask.sentence} Classification runs are compared under Paired model comparison and Statistical
-                  comparison below.
-                </EmptyState>
-              )
+              <EmptyState compact title="No segmentation runs yet">
+                {byTask.sentence} Classification runs are compared under Paired model comparison and Statistical
+                comparison below.
+              </EmptyState>
             ) : (
               <Table aria-label="Mean scores per model">
                 <THead>
@@ -772,6 +856,8 @@ export function BenchmarkWorkspace({
           <Block title="AUROC comparison" description="DeLong test on imported per-case scores; McNemar for paired classifiers.">
             <BenchmarkRocComparePanel />
           </Block>
+            </>
+          )}
         </Page>
 
         <Page active={page === 'tasks'} title="Classification and detection">
@@ -791,7 +877,14 @@ export function BenchmarkWorkspace({
           description="Completeness, subgroups, concordance and case review; model cards, benchmark definitions and reference-set locking."
         >
           <Block title="Analysis">
-            <BenchmarkAnalysisPanel records={records} profileId={profileId} />
+            {records.length === 0 ? (
+              noRuns(
+                'Completeness and subgroups will appear here',
+                'Score cases or import results; completeness, subgroups, concordance and case review follow.'
+              )
+            ) : (
+              <BenchmarkAnalysisPanel records={records} profileId={profileId} />
+            )}
           </Block>
           <Block title="Governance">
             <BenchmarkGovernancePanel

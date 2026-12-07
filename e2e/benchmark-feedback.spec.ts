@@ -7,7 +7,7 @@ import { dropFiles, example, ohifFrame, waitForViewer } from './fixtures/ohif';
  * `score` column is never scored as a perfect classifier, AUROC in the paired
  * comparison points to DeLong instead of printing a ranking, the two-score
  * example runs through ROC compare in one step, monitoring CSV errors name
- * every missing column, disabled buttons say why, and the per-label score
+ * every missing column, blocked actions list what is missing, and the per-label score
  * table names the segment.
  */
 
@@ -55,6 +55,7 @@ test('a file without a score column asks for the column and is never scored from
   // Paired comparison on AUROC: no test can run on one value per run, so no ranking line.
   await openPage(page, 'Leaderboard');
   const paired = page.locator('section[aria-label="Paired model comparison"]');
+  await paired.getByRole('button', { name: /^Options/ }).click();
   await paired.getByLabel('Metric').selectOption({ label: 'AUROC (higher is better)' });
   await expect(paired.getByText(/AUROC is one value per run, not per case/)).toBeVisible();
   await expect(paired).not.toContainText('Tied ranks');
@@ -72,6 +73,9 @@ test('a file without a score column asks for the column and is never scored from
 test('ROC compare runs DeLong on one file with two score columns, from the bundled example', async ({ page }) => {
   const errors = await openBenchmark(page);
   await openPage(page, 'Leaderboard');
+  // With no stored runs the page shows its empty state; the scores-file tools wait behind one row.
+  await expect(page.getByText('Your comparisons will appear here')).toBeVisible();
+  await page.getByRole('button', { name: /^Compare two classifiers from a scores file/ }).click();
   const roc = page.getByRole('region', { name: 'AUROC comparison' });
   await expect(roc.getByRole('radio', { name: 'One file, two score columns' })).toBeChecked();
   await expect(roc.getByText('Choose a file with two score columns, or load the example.')).toBeVisible();
@@ -116,24 +120,38 @@ test('a monitoring CSV with several missing columns names them all, as CSV colum
   await expect(input).not.toContainText('softwareVersion:');
 });
 
-test('disabled actions say why', async ({ page }) => {
+test('blocked actions list what is missing instead of disabling every button', async ({ page }) => {
   await openBenchmark(page);
-  const score = page.getByRole('region', { name: 'Reference', exact: true });
-  await expect(score.getByText('Run a model in Radiology first; its output becomes the reference.')).toBeVisible();
-  await expect(score.getByText('Load or draw a segmentation in the Radiology viewer first.')).toBeVisible();
+  // Score cases: one checklist and one disabled primary action on the whole page.
   const current = page.getByRole('region', { name: 'Score the current result' });
-  await expect(current.getByText('Needs a model result: run a model in Radiology first.')).toBeVisible();
+  const checklist = current.getByRole('list', { name: /^Before you can score/ });
+  await expect(checklist.getByRole('listitem')).toHaveCount(2);
+  await expect(checklist.getByRole('listitem').first()).toContainText('Run a model in Radiology');
+  await expect(checklist.getByRole('listitem').first()).toContainText('To do');
+  await expect(checklist.getByRole('link', { name: 'Open Radiology' })).toHaveAttribute('href', '#/radiology/model');
+  await expect(current.getByRole('button', { name: 'Score against reference' })).toBeDisabled();
+  const batch = page.getByRole('region', { name: 'Batch', exact: true });
+  await expect(batch.getByRole('list', { name: /^Before you can run a batch/ })).toContainText('Add two models under Models (0 of 2)');
+  await expect(page.locator('main[data-view="benchmark"] :is(button, input, select):disabled:visible')).toHaveCount(1);
 
-  // Foundation benchmark: nothing loaded, then nothing ticked.
+  // Governance: a checklist with a link per output, no disabled buttons.
+  await openPage(page, 'Analysis and governance');
+  const governance = page.getByRole('region', { name: 'Governance', exact: true });
+  await expect(governance.getByRole('listitem')).toHaveCount(3);
+  await expect(governance.getByRole('button', { disabled: true })).toHaveCount(0);
+
+  // Foundation benchmark: nothing loaded shows an empty state, then the checklist.
   await page.goto('/#/foundation');
   const bench = page.getByTestId('foundation-benchmark-panel');
-  await expect(page.getByTestId('foundation-bench-run')).toBeDisabled();
-  await expect(bench.getByText('Load a model of this kind under Models first.')).toBeVisible();
+  await expect(bench.getByText('No embedding model loaded')).toBeVisible();
+  await expect(page.getByTestId('foundation-bench-run')).toHaveCount(0);
+  await expect(bench.getByRole('button', { name: 'Download a template' })).toBeVisible();
   await page.getByTestId('foundation-manifest-input').setInputFiles('examples/foundation/toy_encoder.json');
   await page.getByTestId('foundation-model-files').setInputFiles('examples/foundation/toy_encoder.onnx');
   await page.getByTestId('foundation-load-files').click();
   await expect(page.getByTestId('foundation-load-notice')).toContainText('Toy encoder A');
-  await expect(bench.getByText('Tick at least one model above.')).toBeVisible();
+  await expect(bench.getByRole('list', { name: /^Before you can run the benchmark/ })).toContainText('Tick at least one model');
+  await expect(page.getByTestId('foundation-bench-run')).toBeDisabled();
 
   // Hugging Face token.
   await page.goto('/#/settings');

@@ -13,7 +13,10 @@ import { parseLabelFile, ScoreColumnError, toLabelsAndScores, type CaseLabel } f
 import { classificationMetrics, type ClassificationMetrics } from '../lib/metrics/classification';
 import { rocCurve, prCurve, calibrationCurve, confusionCounts } from '../lib/plots/curves';
 import { LineChart, ConfusionMatrix } from './plots/Plots';
-import { ActionButton, Button } from './ui/Button';
+import { Button } from './ui/Button';
+import { EmptyState } from './ui/EmptyState';
+import { exampleResultsFile } from '../lib/benchmark/example-results';
+import { LABELS_TEMPLATE } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { Field, Input, Select } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
@@ -70,9 +73,8 @@ export function BenchmarkClassifyPanel() {
     }
   }
 
-  async function onImport(column = scoreColumn) {
+  async function onImport(column = scoreColumn, f = file) {
     setError(null);
-    const f = file;
     if (!f) {
       setError('Pick a CSV or JSON file of case labels and scores (caseId, label, score).');
       return;
@@ -101,6 +103,14 @@ export function BenchmarkClassifyPanel() {
     setFile(f);
     setScoreChoices([]);
     setScoreColumn('');
+  }
+
+  /** The bundled example has a score column per model, so it opens the column choice. */
+  async function onExample() {
+    const ex = exampleResultsFile('classification');
+    const f = new File([new TextDecoder().decode(ex.bytes)], ex.name, { type: 'text/csv' });
+    onPickFile(f);
+    await onImport('', f);
   }
 
   function recompute(data: CaseLabel[], t: number) {
@@ -137,12 +147,31 @@ export function BenchmarkClassifyPanel() {
 
   return (
     <section className="space-y-2">
-      <FilePicker
-        label="Labels and scores"
-        help="CSV, .xlsx or JSON with caseId, label (0 or 1) and score columns; add patientId for a patient-level bootstrap. With several score columns (scoreA, scoreB) you choose one."
-        accept=".csv,.tsv,.txt,.xlsx,.json,text/csv,application/json"
-        onFiles={(f) => onPickFile(f[0] ?? null)}
-      />
+      {!file && rows.length === 0 ? (
+        <EmptyState
+          compact
+          title="Score a classifier"
+          actions={
+            <FilePicker
+              label="Labels and scores"
+              accept=".csv,.tsv,.txt,.xlsx,.json,text/csv,application/json"
+              onFiles={(f) => onPickFile(f[0] ?? null)}
+            />
+          }
+          example={{ onLoad: onExample }}
+          template={{ file: LABELS_TEMPLATE }}
+        >
+          A label and a score per case give AUROC, calibration and a confusion matrix.
+        </EmptyState>
+      ) : (
+        <FilePicker
+          label="Labels and scores"
+          help="CSV, .xlsx or JSON with caseId, label (0 or 1) and score columns; add patientId for a patient-level bootstrap. With several score columns (scoreA, scoreB) you choose one."
+          accept=".csv,.tsv,.txt,.xlsx,.json,text/csv,application/json"
+          onFiles={(f) => onPickFile(f[0] ?? null)}
+          chosen={file?.name ?? null}
+        />
+      )}
       {scoreChoices.length > 0 && (
         <div className="space-y-2 rounded-sm border border-line bg-raised p-2" role="group" aria-label="Choose the score column">
           <p className="text-body-sm text-muted">
@@ -160,9 +189,11 @@ export function BenchmarkClassifyPanel() {
           </Field>
         </div>
       )}
-      <ActionButton onClick={() => void onImport()} disabled={!file} reason="Choose a labels file first.">
-        <Upload /> {scoreChoices.length > 0 ? `Import with ${scoreColumn}` : 'Import labels'}
-      </ActionButton>
+      {file && (
+        <Button onClick={() => void onImport()}>
+          <Upload /> {scoreChoices.length > 0 ? `Import with ${scoreColumn}` : 'Import labels'}
+        </Button>
+      )}
 
       {rows.length > 0 && (
         <>

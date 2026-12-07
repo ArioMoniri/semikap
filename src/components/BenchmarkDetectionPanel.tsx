@@ -10,7 +10,11 @@ import { Play } from 'lucide-react';
 import { parseBoxesJson, type Box } from '../lib/datasets/boxes';
 import { detectionMetrics, type DetectionResult } from '../lib/metrics/detection';
 import { Scatter } from './plots/Plots';
-import { ActionButton } from './ui/Button';
+import { Button } from './ui/Button';
+import { EmptyState } from './ui/EmptyState';
+import { OptionsSummary } from './ui/OptionsSummary';
+import { detectionOptions } from '../lib/ui/options-summary';
+import { DETECTION_TEMPLATE } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { InlineMessage } from './ui/Panel';
 import { count } from '../lib/ui/format';
@@ -46,48 +50,68 @@ export function BenchmarkDetectionPanel() {
     setResult(detectionMetrics(preds, refs, caseIds, nextIou));
   }
 
+  function onIou(v: number) {
+    setIou(v);
+    if (result) onScore(v);
+  }
+
+  const pickers = (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <FilePicker
+        label="Predictions"
+        accept=".json,application/json"
+        help={preds.length ? count(preds.length, 'box', 'boxes') : undefined}
+        onFiles={(f) => void loadBoxes(f[0], setPreds)}
+      />
+      <FilePicker
+        label="References"
+        accept=".json,application/json"
+        help={refs.length ? count(refs.length, 'box', 'boxes') : undefined}
+        onFiles={(f) => void loadBoxes(f[0], setRefs)}
+      />
+    </div>
+  );
+
   return (
     <section className="space-y-2">
-      <div className="text-muted">
-        Import prediction and reference boxes: a JSON array of <code>{'{caseId,x,y,w,h,score?}'}</code>.
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <FilePicker
-          label="Predictions"
-          accept=".json,application/json"
-          help={preds.length ? count(preds.length, 'box', 'boxes') : undefined}
-          onFiles={(f) => void loadBoxes(f[0], setPreds)}
-        />
-        <FilePicker
-          label="References"
-          accept=".json,application/json"
-          help={refs.length ? count(refs.length, 'box', 'boxes') : undefined}
-          onFiles={(f) => void loadBoxes(f[0], setRefs)}
-        />
-      </div>
-      <label className="flex items-center gap-2 text-body-sm text-muted">
-        <span className="w-24 shrink-0 tabular-nums">IoU ≥ {iou.toFixed(2)}</span>
-        <input
-          type="range"
-          min={0.1}
-          max={0.9}
-          step={0.05}
-          value={iou}
-          onChange={(e) => {
-            const v = Number(e.target.value);
-            setIou(v);
-            if (result) onScore(v);
-          }}
-          className="flex-1"
-        />
-      </label>
-      <ActionButton
-        onClick={() => onScore()}
-        disabled={preds.length === 0 || refs.length === 0}
-        reason="Choose both box files first."
-      >
-        <Play /> Score detection
-      </ActionButton>
+      {preds.length === 0 && refs.length === 0 ? (
+        <EmptyState
+          compact
+          title="Score a detector against reference boxes"
+          actions={pickers}
+          template={{ file: DETECTION_TEMPLATE }}
+        >
+          Choose a boxes file of the model&apos;s predictions and one of the reference findings.
+        </EmptyState>
+      ) : (
+        <>
+          {pickers}
+          {preds.length > 0 && refs.length > 0 ? (
+            <>
+              <OptionsSummary id="tasks.detection" settings={detectionOptions({ iou })} onReset={() => onIou(0.3)}>
+                <label className="flex items-center gap-2 text-body-sm text-muted">
+                  <span className="w-24 shrink-0 tabular-nums">IoU ≥ {iou.toFixed(2)}</span>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={0.9}
+                    step={0.05}
+                    value={iou}
+                    aria-label="IoU match threshold"
+                    onChange={(e) => onIou(Number(e.target.value))}
+                    className="flex-1"
+                  />
+                </label>
+              </OptionsSummary>
+              <Button variant="primary" onClick={() => onScore()}>
+                <Play /> Score detection
+              </Button>
+            </>
+          ) : (
+            <p className="text-body-sm text-muted">Choose the {preds.length === 0 ? 'predictions' : 'references'} file too.</p>
+          )}
+        </>
+      )}
 
       {result && (
         <>

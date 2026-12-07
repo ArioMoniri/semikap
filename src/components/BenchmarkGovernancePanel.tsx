@@ -5,7 +5,7 @@
  * scored cases so a benchmark is reproducible against a fixed reference set.
  */
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { FileText, Lock, Fingerprint } from 'lucide-react';
 import { buildModelCard, modelCardToMarkdown } from '../lib/registry/model-card';
 import { validateOnnx } from '../lib/registry/onnx-validate';
@@ -17,7 +17,9 @@ import type { ModelRecord } from '../lib/state/store';
 import type { ReferenceSnapshot } from '../lib/state/benchmarkStore';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { downloadText } from '../lib/ui/download';
-import { ActionButton } from './ui/Button';
+import { Button } from './ui/Button';
+import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
+import { governancePrerequisites } from '../lib/ui/prerequisites';
 import { InlineMessage } from './ui/Panel';
 import { count } from '../lib/ui/format';
 
@@ -99,64 +101,72 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     setNotice(`Locked the reference set: ${count(lock.caseCount, 'case')}, fingerprint ${lock.fingerprint.slice(0, 12)}…`);
   }
 
+  const ready = {
+    'model-card': !!loadedModel,
+    definition: entries.length > 0,
+    'reference-set': records.length > 0,
+  };
+  const links: Record<keyof typeof ready, ReactNode> = {
+    'model-card': <PrerequisiteLink href="#/radiology/model">Open Radiology</PrerequisiteLink>,
+    definition: <PrerequisiteLink href="#/models/registry">Open Models</PrerequisiteLink>,
+    'reference-set': <PrerequisiteLink href="#/benchmark/score">Score cases</PrerequisiteLink>,
+  };
+  const items = governancePrerequisites({
+    loadedModel: ready['model-card'],
+    registered: entries.length,
+    records: records.length,
+  }).map((i) => ({ ...i, action: links[i.id as keyof typeof ready] }));
+
+  // Each output appears once what it needs is there; the checklist says what is missing.
   const actions = [
     {
+      id: 'model-card' as const,
       title: 'Model card',
       description: 'A Markdown card for the model loaded in Radiology: inputs, outputs, ONNX check, intended use.',
       button: (
-        <ActionButton
-          onClick={onModelCard}
-          disabled={!loadedModel}
-          reason="Load a model in Radiology first."
-          wrapperClassName="justify-end"
-        >
+        <Button onClick={onModelCard}>
           <FileText /> Download model card
-        </ActionButton>
+        </Button>
       ),
     },
     {
+      id: 'definition' as const,
       title: 'Benchmark definition',
       description: 'A locked, versioned JSON of the task, the registered models and the metric settings.',
       button: (
-        <ActionButton
-          onClick={onBenchmarkDefinition}
-          disabled={entries.length === 0}
-          reason="Add a model under Models first."
-          wrapperClassName="justify-end"
-        >
+        <Button onClick={onBenchmarkDefinition}>
           <Lock /> Lock definition
-        </ActionButton>
+        </Button>
       ),
     },
     {
+      id: 'reference-set' as const,
       title: 'Reference set',
       description: 'A content fingerprint of the scored cases, so results can be reproduced on the same set.',
       button: (
-        <ActionButton
-          onClick={() => void onReferenceLock()}
-          disabled={records.length === 0}
-          reason="Score or import results first."
-          wrapperClassName="justify-end"
-        >
+        <Button onClick={() => void onReferenceLock()}>
           <Fingerprint /> Lock reference set
-        </ActionButton>
+        </Button>
       ),
     },
-  ];
+  ].filter((a) => ready[a.id]);
 
   return (
-    <section className="space-y-2">
-      <ul className="divide-y divide-line">
-        {actions.map((a) => (
-          <li key={a.title} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 first:pt-0 last:pb-0">
-            <div className="min-w-0 max-w-[60ch]">
-              <div className="text-body font-medium text-fg">{a.title}</div>
-              <p className="text-body-sm text-muted">{a.description}</p>
-            </div>
-            {a.button}
-          </li>
-        ))}
-      </ul>
+    <section className="space-y-3">
+      <Prerequisites title="Each output needs one step first" items={items} />
+      {actions.length > 0 && (
+        <ul className="divide-y divide-line">
+          {actions.map((a) => (
+            <li key={a.title} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 first:pt-0 last:pb-0">
+              <div className="min-w-0 max-w-[60ch]">
+                <div className="text-body font-medium text-fg">{a.title}</div>
+                <p className="text-body-sm text-muted">{a.description}</p>
+              </div>
+              {a.button}
+            </li>
+          ))}
+        </ul>
+      )}
       {notice && (
         <InlineMessage tone="success" role="status">
           {notice}
