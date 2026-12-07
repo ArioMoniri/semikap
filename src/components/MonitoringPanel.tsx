@@ -15,7 +15,9 @@ import { generateHtmlReport } from '../lib/benchmark/report';
 import { checklistCounts, checklistToJson } from '../lib/monitor/checklist';
 import type { PeriodPoint, PeriodUnit, Proportion, ReferenceKind } from '../lib/monitor/concordance';
 import type { DriftAlarm, DriftLayer } from '../lib/monitor/drift';
+import type { EmbeddingDriftResult } from '../lib/monitor/embedding-drift';
 import { buildMonitoringReport, type MonitoringReport } from '../lib/monitor/report';
+import { applyLabelsToMonitorRecords, type ApplyOptions, type LabelRow } from '../lib/monitor/report-labels';
 import {
   benchmarkToMonitorRecords,
   monitorRecordsToCsv,
@@ -37,7 +39,9 @@ import {
 } from '../lib/monitor/subgroups';
 import { downloadText } from '../lib/ui/download';
 import { DEFAULT_PROFILE_ID, profileSalt } from '../lib/workspace/profiles';
+import { EmbeddingDriftPanel } from './EmbeddingDriftPanel';
 import { LineChart } from './plots/Plots';
+import { ReportLabelsPanel } from './ReportLabelsPanel';
 import { ActionButton, Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count, fieldLabel } from '../lib/ui/format';
@@ -56,6 +60,7 @@ const LAYERS: { key: DriftLayer; label: string }[] = [
   { key: 'input', label: 'Input (DICOM fields)' },
   { key: 'output', label: 'Output (AI positive rate, scores)' },
   { key: 'performance', label: 'Performance (agreement with labels)' },
+  { key: 'embedding', label: 'Embedding (image distribution)' },
 ];
 
 function f3(n: number): string {
@@ -174,10 +179,10 @@ function SubgroupRows({ table, field }: { table: SubgroupTable; field: string })
   );
 }
 
-function AlarmGroups({ alarms }: { alarms: DriftAlarm[] }) {
+function AlarmGroups({ alarms, embedding }: { alarms: DriftAlarm[]; embedding: boolean }) {
   return (
     <div className="space-y-1">
-      {LAYERS.map(({ key, label }) => {
+      {LAYERS.filter((l) => embedding || l.key !== 'embedding').map(({ key, label }) => {
         const list = alarms.filter((a) => a.layer === key);
         const nAlarm = list.filter((a) => a.severity === 'alarm').length;
         const nWarn = list.length - nAlarm;
@@ -225,6 +230,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
   const [subField, setSubField] = useState<SubgroupField>('scanner');
   const [subMetric, setSubMetric] = useState<MonitorMetric>('agreement');
   const [minN, setMinN] = useState(DEFAULT_MIN_N);
+  const [embedding, setEmbedding] = useState<EmbeddingDriftResult | null>(null);
   // Restore this profile's last imported records (IndexedDB); an import made meanwhile wins.
   useEffect(() => {
     let cancelled = false;
@@ -261,6 +267,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
           stratifyBy: 'scannerModel',
           minN,
           benchmarkRecords: records,
+          embeddingDrift: embedding,
           ...(baselineEnd ? { windows: { baseline: { to: baselineEnd } } } : {}),
         }),
         error: null,
@@ -268,7 +275,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     } catch (e) {
       return { report: null, error: (e as Error).message };
     }
-  }, [monitor, reference, period, minN, records, baselineEnd]);
+  }, [monitor, reference, period, minN, records, baselineEnd, embedding]);
   const report = built.report;
   const subgroups = useMemo(
     () => (monitor.length === 0 ? null : monitorSubgroups(monitor, subField, subMetric, { reference, minN })),
@@ -320,6 +327,17 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
       );
     }
   }
+
+  async function onApplyLabels(rows: LabelRow[], opts: Omit<ApplyOptions, 'salt'>) {
+    const res = await applyLabelsToMonitorRecords(monitor, rows, { ...opts, salt: profileSalt(profileId ?? DEFAULT_PROFILE_ID) });
+    if (res.matched > 0) {
+      setMonitor(res.records);
+      remember(res.records, source ?? 'monitoring records');
+    }
+    return res;
+  }
+
+  const useCases = useMemo(() => [...new Set(monitor.flatMap((r) => (r.ai.useCase ? [r.ai.useCase] : [])))], [monitor]);
 
   function onExportChecklist() {
     if (!report) return;
@@ -570,9 +588,17 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
             {!report.drift ? (
               <div className="text-subtle">Not enough exams to compare a baseline with a monitoring window.</div>
             ) : (
-              <AlarmGroups alarms={report.drift.alarms} />
+              <AlarmGroups alarms={report.drift.alarms} embedding={embedding !== null} />
             )}
           </div>
+        </>
+      )}
+
+      {/* Embedding drift sits next to the drift alarms and stays mounted when records change. */}
+      <EmbeddingDriftPanel profileId={profileId} onResult={setEmbedding} showAlarms={!report?.drift} />
+
+      {report && (
+        <>
 
           {/* Subgroups */}
           {subgroups && (
@@ -646,6 +672,8 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
           </div>
         </>
       )}
+
+      <ReportLabelsPanel recordCount={monitor.length} useCases={useCases} onApply={onApplyLabels} />
     </section>
   );
 }

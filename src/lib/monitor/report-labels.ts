@@ -84,11 +84,6 @@ export function overrideLabel(rows: readonly LabelRow[], reportId: string, findi
   return rows.map((r) => (r.reportId === reportId && r.findingId === findingId ? { ...r, label, provenance: 'confirmed' } : r));
 }
 
-/** Undo an override: back to the extracted label. */
-export function resetLabel(rows: readonly LabelRow[], reportId: string, findingId: string): LabelRow[] {
-  return rows.map((r) => (r.reportId === reportId && r.findingId === findingId ? { ...r, label: r.extracted, provenance: 'extracted' } : r));
-}
-
 const CSV_HEADER = [
   'report_id',
   'finding',

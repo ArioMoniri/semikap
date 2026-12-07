@@ -1,0 +1,141 @@
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+
+/**
+ * Monitoring: embedding drift with the toy encoder in examples/foundation, and
+ * labels from report text used as the read. Everything runs on this device.
+ */
+
+const SAMPLE = 'examples/monitoring/sample.ndjson';
+const FX = 'examples/foundation';
+
+async function openMonitoring(page: Page) {
+  // Change the hash in place so the foundation models loaded earlier stay loaded.
+  await page.evaluate(() => {
+    window.location.hash = '#/benchmark/monitoring';
+  });
+  const panel = page.getByTestId('monitoring-panel');
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+/** A folder holding `copies` copies of each image whose name starts with one of `prefixes`. */
+function imageFolder(name: string, prefixes: string[], copies: number): string {
+  const dir = join(mkdtempSync(join(tmpdir(), 'tamias-e2e-')), name);
+  mkdirSync(dir);
+  const files = readdirSync(join(FX, 'images')).filter((f) => f.endsWith('.png') && prefixes.some((p) => f.startsWith(p)));
+  for (const f of files) for (let c = 0; c < copies; c++) copyFileSync(join(FX, 'images', f), join(dir, `${c}_${f}`));
+  return dir;
+}
+
+test('embedding drift: two image folders, alarms with the other drift alarms, saved reference set', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/#/foundation');
+  await page.getByTestId('foundation-manifest-input').setInputFiles(join(FX, 'toy_encoder.json'));
+  await page.getByTestId('foundation-model-files').setInputFiles(join(FX, 'toy_encoder.onnx'));
+  await page.getByTestId('foundation-load-files').click();
+  await expect(page.getByTestId('foundation-load-notice')).toContainText('Toy encoder A');
+
+  const panel = await openMonitoring(page);
+  await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles(SAMPLE);
+  await expect(panel).toContainText('200 exams');
+
+  const drift = panel.getByTestId('monitoring-embedding-drift');
+  await expect(drift.getByLabel('Image encoder')).toContainText('Toy encoder A');
+  await drift.getByTestId('embedding-reference-folder').setInputFiles(imageFolder('central', ['central_'], 3));
+  await drift.getByTestId('embedding-current-folder').setInputFiles(imageFolder('edges', ['left_', 'upper_'], 2));
+  await drift.getByLabel('Permutations').fill('200');
+  await drift.getByTestId('embedding-drift-run').click();
+
+  const result = drift.getByTestId('embedding-drift-result');
+  await expect(result).toContainText('MMD²');
+  await expect(result).toContainText('200 permutations');
+  await expect(result).toContainText(/AUC \d\.\d{3}/);
+  await expect(result.getByRole('img', { name: /PC2/ })).toBeVisible();
+
+  // The alarms join the other drift alarms, in their own layer.
+  const layer = panel.getByTestId('monitoring-alarms-embedding');
+  await expect(layer).toContainText(/Embedding \(image distribution\): [1-9]\d* alarms?/);
+  await expect(layer).toContainText('MMD');
+
+  // The HTML report includes the embedding drift section.
+  const [report] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Export HTML report' }).click()]);
+  const html = readFileSync((await report.path())!, 'utf8');
+  expect(html).toContain('Embedding drift');
+
+  // Save the reference set and pick it again from the profile.
+  await drift.getByRole('button', { name: 'Save reference set' }).click();
+  await expect(drift).toContainText('Saved "central"');
+  await drift.getByTestId('embedding-reference').getByLabel(/Saved set/).check();
+  await expect(drift.getByLabel('Reference set: saved set')).toContainText('central');
+  await drift.getByLabel('Reference set: saved set').selectOption({ index: 1 });
+  await drift.getByTestId('embedding-drift-run').click();
+  await expect(drift.getByTestId('embedding-drift-result')).toContainText('against central');
+
+  expect(errors).toEqual([]);
+});
+
+test('labels from reports: review, override, export and use as the read', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/');
+  const panel = await openMonitoring(page);
+  await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles(SAMPLE);
+  await expect(panel).toContainText('200 exams');
+
+  const ids = readFileSync(SAMPLE, 'utf8')
+    .trim()
+    .split('\n')
+    .slice(0, 3)
+    .map((l) => (JSON.parse(l) as { examId: string }).examId);
+  const csv = [
+    'exam_id,report',
+    `${ids[0]},"FINDINGS: Hyperdense collection over the left convexity.\nIMPRESSION: Acute subdural hemorrhage."`,
+    `${ids[1]},"IMPRESSION: No evidence of intracranial hemorrhage."`,
+    `${ids[2]},"IMPRESSION: Hemorrhage cannot be excluded."`,
+    'not-an-exam,"IMPRESSION: Normal."',
+  ].join('\n');
+  const file = join(mkdtempSync(join(tmpdir(), 'tamias-e2e-')), 'reports.csv');
+  writeFileSync(file, csv);
+
+  const labels = panel.getByTestId('report-labels');
+  await labels.getByLabel('Import reports (CSV with an id and a report column)').setInputFiles(file);
+  await expect(labels).toContainText('4 reports added');
+  await labels.getByLabel('Finding to review').selectOption('hemorrhage');
+
+  const table = labels.getByTestId('report-labels-table');
+  await expect(table.getByLabel(`Label for ${ids[0]}`)).toHaveValue('positive');
+  await expect(table.getByLabel(`Label for ${ids[1]}`)).toHaveValue('negative');
+  await expect(table.getByLabel(`Label for ${ids[2]}`)).toHaveValue('uncertain');
+  // The finding and the trigger are marked in the evidence sentence; the impression decides.
+  const row1 = table.getByRole('row', { name: new RegExp(ids[1]!) });
+  await expect(row1.locator('mark[title="finding"]')).toHaveText('hemorrhage');
+  await expect(row1.locator('mark[title="negation trigger"]')).toHaveText('No evidence of');
+  await expect(table.getByRole('row', { name: new RegExp(ids[0]!) })).toContainText('IMPRESSION');
+
+  // Override the uncertain label: it becomes confirmed, the rules' label is kept.
+  await table.getByLabel(`Label for ${ids[2]}`).selectOption('positive');
+  await expect(table.getByRole('row', { name: new RegExp(ids[2]!) })).toContainText('confirmed');
+  await expect(table.getByRole('row', { name: new RegExp(ids[2]!) })).toContainText('rules: uncertain');
+
+  const [dl] = await Promise.all([page.waitForEvent('download'), labels.getByRole('button', { name: 'Export labels (CSV)' }).click()]);
+  const out = readFileSync((await dl.path())!, 'utf8');
+  expect(out).toContain(`${ids[2]},hemorrhage,positive,confirmed,uncertain`);
+  expect(out).toContain(`${ids[1]},hemorrhage,negative,extracted,negative`);
+  expect(out).not.toContain('Hyperdense collection');
+
+  await labels.getByRole('button', { name: 'Use as the read in monitoring records' }).click();
+  await expect(labels).toContainText('the read of 3 exams now comes from the report labels');
+  await expect(labels).toContainText('1 report matched no exam');
+
+  const [rec] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Export records (CSV)' }).click()]);
+  const records = readFileSync((await rec.path())!, 'utf8');
+  const line = records.split('\n').find((l) => l.startsWith(ids[2]!))!;
+  expect(line).toContain('manual');
+  expect(line).toContain('tamias-report-rules/1');
+
+  expect(errors).toEqual([]);
+});
