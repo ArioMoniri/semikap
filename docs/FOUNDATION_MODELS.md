@@ -394,6 +394,10 @@ before the next image or batch, generation at the next token (the partial answer
 in the single-image runner), and the benchmark's evaluation step runs in its own worker
 (`src/workers/foundation-eval.worker.ts`), which is terminated.
 
+The same evaluation worker runs embedding drift for monitoring (MMD², a domain classifier and KS
+on principal components between a reference and a current set of embeddings); see
+[MONITORING.md](MONITORING.md#3-drift-alarms).
+
 ## Limits
 
 - **Memory.** A browser tab can address at most 4 GB of WASM memory, and less on many
