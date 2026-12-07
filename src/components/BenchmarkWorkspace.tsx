@@ -16,7 +16,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import * as Comlink from 'comlink';
 import { Crosshair, Download, Play, Trash2, X } from 'lucide-react';
-import { useAppStore } from '../lib/state/store';
+import { useAppStore, type VolumeRecord } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { ohifBridge } from '../lib/ohif/instance';
 import { resampleLabelsToGeometry } from '../lib/ohif/bridge-core';
@@ -52,6 +52,9 @@ import { BenchmarkAnalysisPanel } from './BenchmarkAnalysisPanel';
 import { BenchmarkGovernancePanel } from './BenchmarkGovernancePanel';
 import { BenchmarkRuntimePanel } from './BenchmarkRuntimePanel';
 import { BenchmarkDatasetPanel } from './BenchmarkDatasetPanel';
+import { caseMetaFromDicom } from '../lib/datasets/dicom-manifest';
+import type { CaseMeta } from '../lib/datasets/manifest';
+import { parseDicomPart10 } from '../lib/ohif/dicom-json';
 import { BenchmarkClassifyPanel } from './BenchmarkClassifyPanel';
 import { BenchmarkDetectionPanel } from './BenchmarkDetectionPanel';
 import { BenchmarkStatsPanel } from './BenchmarkStatsPanel';
@@ -172,6 +175,20 @@ function ScoreTable({ result, names }: { result: MultiLabelResult; names: readon
   );
 }
 
+
+/**
+ * Assess-AI case metadata (modality, anatomy, scanner, contrast, sex, age) of
+ * the open study when it came from a local DICOM file; nothing identifying.
+ */
+function dicomCaseMeta(volume: VolumeRecord | null): CaseMeta | undefined {
+  if (volume?.sourceFormat !== 'dicom' || !volume.source) return undefined;
+  try {
+    const meta = caseMetaFromDicom(parseDicomPart10(volume.source.bytes));
+    return Object.keys(meta).length ? meta : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Id of the Statistical comparison block, where DeLong compares two runs' AUROCs. */
 const STATS_ANCHOR = 'benchmark-statistical-comparison';
@@ -448,6 +465,7 @@ export function BenchmarkWorkspace({
         options: { surface },
       }, abort.signal);
       const metricMs = performance.now() - t0;
+      const caseMeta = dicomCaseMeta(volume);
 
       const record: BenchmarkRecord = {
         schema: 'tamias.benchmark.v1',
@@ -464,6 +482,7 @@ export function BenchmarkWorkspace({
           caseId: volume?.name ?? 'current-case',
           imageName: volume?.name ?? 'current-case',
           referenceName: reference.label,
+          ...(caseMeta ? { meta: caseMeta } : {}),
         },
         runtime: {
           provider: runMeta?.provider ?? 'wasm',

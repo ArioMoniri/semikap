@@ -15,8 +15,8 @@
 import { csvCell } from '../benchmark/export';
 import { parseDicomPart10 } from '../ohif/dicom-json';
 import { profileScope, type KVStore } from '../workspace/profiles';
-import { normalizeModality, parseAgeYears } from './dicom-meta';
-import type { CaseDeidentification, CaseManifest, DatasetManifest, DeidentificationStatus } from './manifest';
+import { extractCaseMeta } from './dicom-meta';
+import type { CaseDeidentification, CaseManifest, CaseMeta, DatasetManifest, DeidentificationStatus } from './manifest';
 
 /** A picked file after its header was read: metadata, or why it was skipped. */
 export interface DicomHeaderFile {
@@ -117,44 +117,66 @@ function deidentification(instances: Record<string, unknown>[]): CaseDeidentific
   return { status, ...(method ? { method } : {}), identifyingFields };
 }
 
+/** Tags {@link extractCaseMeta} reads, by the keyword dcmjs names them with. */
+const META_TAGS: Record<string, string> = {
+  Modality: '00080060',
+  BodyPartExamined: '00180015',
+  Manufacturer: '00080070',
+  ManufacturerModelName: '00081090',
+  SoftwareVersions: '00181020',
+  SliceThickness: '00180050',
+  StudyDate: '00080020',
+  PatientSex: '00100040',
+  PatientAge: '00101010',
+  ContrastBolusAgent: '00180010',
+};
+
+/** Ages above this are reported as this value (HIPAA Safe Harbor: "90 or older"). */
+export const AGE_CAP_YEARS = 90;
+
+/**
+ * Assess-AI case metadata from one naturalized DICOM header, through
+ * {@link extractCaseMeta}. Only non-identifying fields are passed in: no
+ * names, ids, birth date, institution or station name (PS3.15 Basic Profile
+ * removes Station Name), and an age over 89 is reported as 90.
+ */
+export function caseMetaFromDicom(meta: Record<string, unknown>): CaseMeta {
+  const tags: Record<string, unknown> = {};
+  for (const [keyword, tag] of Object.entries(META_TAGS)) {
+    const v = meta[keyword];
+    tags[tag] = Array.isArray(v) ? v.join('\\') : v;
+  }
+  const out = extractCaseMeta(tags);
+  if (out.ageYears !== undefined && out.ageYears > AGE_CAP_YEARS) out.ageYears = AGE_CAP_YEARS;
+  if (out.contrast === undefined && hasValue(meta.ContrastBolusAgentSequence)) out.contrast = true;
+  return out;
+}
+
 async function caseFor(
   instances: Record<string, unknown>[],
   uid: string,
   gt: string | undefined
 ): Promise<CaseManifest> {
   const first = instances[0]!;
-  const pick = (key: string): string | undefined => instances.map((m) => text(m[key])).find((x) => x !== undefined);
+  // First value per field across the series' instances.
+  const meta: CaseMeta = {};
+  for (const m of instances) {
+    for (const [k, v] of Object.entries(caseMetaFromDicom(m))) {
+      if ((meta as Record<string, unknown>)[k] === undefined) (meta as Record<string, unknown>)[k] = v;
+    }
+  }
   const caseId = `s-${await shortHash(uid)}`;
   const out: CaseManifest = { caseId, imageName: caseId, groundTruthAvailable: gt !== undefined };
   if (gt) out.referenceLabelName = `${caseId}-${gt}`;
-
-  const modality = pick('Modality');
-  if (modality) out.modality = normalizeModality(modality);
-  const bodyPart = pick('BodyPartExamined');
-  if (bodyPart) out.bodyPart = bodyPart;
-  const studyDate = pick('StudyDate');
-  if (studyDate && /^\d{8}$/.test(studyDate)) out.studyDate = studyDate;
-  const agent = pick('ContrastBolusAgent');
-  if (agent) out.contrast = !['NO', 'NONE'].includes(agent.toUpperCase());
-  else if (instances.some((m) => hasValue(m.ContrastBolusAgentSequence))) out.contrast = true;
-  const manufacturer = pick('Manufacturer');
-  if (manufacturer) out.manufacturer = manufacturer;
-  const modelName = pick('ManufacturerModelName');
-  if (modelName) out.modelName = modelName;
-  const thickness = num(first.SliceThickness);
-  if (thickness !== undefined && thickness >= 0) out.sliceThicknessMm = thickness;
+  for (const k of ['modality', 'bodyPart', 'studyDate', 'contrast', 'manufacturer', 'modelName', 'sliceThicknessMm', 'sex', 'ageYears'] as const) {
+    if (meta[k] !== undefined) (out as unknown as Record<string, unknown>)[k] = meta[k];
+  }
 
   const cols = num(first.Columns);
   const rows = num(first.Rows);
   const frames = instances.reduce((n, m) => n + Math.max(1, num(m.NumberOfFrames) ?? 1), 0);
   if (cols !== undefined && rows !== undefined) out.dims = [cols, rows, frames];
   out.instanceCount = instances.length;
-
-  const sex = pick('PatientSex')?.toUpperCase();
-  if (sex === 'M' || sex === 'F' || sex === 'O') out.sex = sex;
-  const age = pick('PatientAge');
-  const years = age ? parseAgeYears(age) : undefined;
-  if (years !== undefined) out.ageYears = years;
 
   out.deidentification = deidentification(instances);
   return out;

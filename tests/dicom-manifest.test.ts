@@ -2,6 +2,7 @@ import * as dcmjsNs from 'dcmjs';
 import { describe, expect, it } from 'vitest';
 import {
   buildDicomManifest,
+  caseMetaFromDicom,
   clearDicomDataset,
   loadDicomDataset,
   saveDicomDataset,
@@ -140,6 +141,40 @@ describe('buildDicomManifest', () => {
 
   it('refuses a folder with no image series', async () => {
     await expect(buildDicomManifest([{ name: 'seg.dcm', meta: seg }], 'x')).rejects.toThrow(/no image series/i);
+  });
+});
+
+describe('caseMetaFromDicom', () => {
+  it('reads the Assess-AI fields through extractCaseMeta and nothing identifying', () => {
+    const meta = caseMetaFromDicom({
+      ...ct(1),
+      ...mr,
+      Modality: 'CT',
+      PatientAge: '094Y',
+      StationName: 'CT-ROOM-3-STJAMES',
+      InstitutionName: 'St James',
+      SoftwareVersions: ['VA40', 'syngo'],
+    });
+    expect(meta).toEqual({
+      modality: 'CT',
+      bodyPart: 'BRAIN',
+      manufacturer: 'GE MEDICAL SYSTEMS',
+      modelName: 'SOMATOM Force',
+      softwareVersion: 'VA40\\syngo',
+      sliceThicknessMm: 1.5,
+      studyDate: '20240312',
+      sex: 'F',
+      ageYears: 90,
+      contrast: true,
+    });
+    const text = JSON.stringify(meta);
+    for (const phi of ['Doe', 'MRN123456', '19600101', 'STJAMES', 'St James']) expect(text).not.toContain(phi);
+  });
+
+  it('says "no contrast" only when the header says so', () => {
+    expect(caseMetaFromDicom({ ContrastBolusAgent: 'NO' }).contrast).toBe(false);
+    expect(caseMetaFromDicom({ ContrastBolusAgentSequence: [{ CodeValue: 'C-B0300' }] }).contrast).toBe(true);
+    expect(caseMetaFromDicom({}).contrast).toBeUndefined();
   });
 });
 
