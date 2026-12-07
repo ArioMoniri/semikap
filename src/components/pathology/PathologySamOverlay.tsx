@@ -179,7 +179,7 @@ export function PathologySamOverlay({ viewerRef, mode, onSetRoi, roi }: Props) {
       {interactive && missed ? (
         <div
           role="status"
-          className="pointer-events-none absolute bottom-10 left-2 rounded-md border border-red-400/60 bg-red-900/50 px-2 py-1 text-[11px] text-red-50 backdrop-blur"
+          className="pointer-events-none absolute bottom-10 left-2 rounded-sm border border-line bg-danger px-2 py-1 text-caption text-danger backdrop-blur"
         >
           That click was outside the slide.
         </div>

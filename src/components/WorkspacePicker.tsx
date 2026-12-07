@@ -1,12 +1,12 @@
 /**
- * Local-profile "login" control for the header. No backend: a profile is a
- * named on-device workspace that namespaces the user's models, datasets, and
- * benchmark runs. Gated profiles require a passphrase (verified against a local
- * PBKDF2 verifier — never uploaded, never used to decrypt anything).
+ * Local profile menu (top bar). No backend: a profile is a named on-device
+ * workspace that namespaces the user's models, datasets and benchmark runs.
+ * Gated profiles require a passphrase (verified against a local PBKDF2
+ * verifier, never uploaded, never used to decrypt anything).
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { UserRound, Plus, Trash2, Lock, LogOut, Check } from 'lucide-react';
+import { Check, Lock, LogOut, Plus, Trash2 } from 'lucide-react';
 import {
   listProfiles,
   createProfile,
@@ -19,6 +19,8 @@ import {
 import { listRecords } from '../lib/benchmark/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { Button } from './ui/Button';
+import { Input } from './ui/Input';
+import { InlineMessage } from './ui/Panel';
 
 export function WorkspacePicker() {
   const currentProfileId = useBenchmarkStore((s) => s.currentProfileId);
@@ -35,6 +37,7 @@ export function WorkspacePicker() {
   const [unlockPass, setUnlockPass] = useState('');
   const [error, setError] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setProfiles(listProfiles());
@@ -45,8 +48,18 @@ export function WorkspacePicker() {
     const onDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
     document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [open]);
 
   const current = currentProfileId ? getProfile(currentProfileId) : null;
@@ -108,106 +121,105 @@ export function WorkspacePicker() {
     setOpen(false);
   }
 
+  const initial = (current?.name ?? '?').trim().charAt(0).toUpperCase() || '?';
+
   return (
     <div ref={rootRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
-        title="Local benchmarking profile"
-        className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/10 px-2 py-1 text-[11px] text-white/85 hover:bg-white/15"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={current ? `Profile: ${current.name}` : 'Choose a profile'}
+        className="inline-flex h-7 items-center gap-2 rounded-sm px-1.5 text-body text-muted hover:bg-hover hover:text-fg"
       >
-        <UserRound className="h-3 w-3" />
-        {current ? current.name : 'Sign in'}
+        <span
+          aria-hidden="true"
+          className="grid h-5 w-5 place-items-center rounded-full bg-raised text-caption font-semibold text-fg ring-1 ring-line"
+        >
+          {initial}
+        </span>
+        <span className="max-w-[12ch] truncate">{current ? current.name : 'No profile'}</span>
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-1 w-64 rounded-lg border border-slate-200 bg-white p-3 text-slate-800 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-            Benchmarking profiles
+        <div
+          role="dialog"
+          aria-label="Profiles"
+          className="absolute right-0 z-50 mt-1 w-72 rounded-md border border-line bg-panel text-fg shadow-overlay"
+        >
+          <div className="border-b border-line px-3 py-2">
+            <div className="text-title font-semibold">Profiles</div>
+            <p className="text-body-sm text-muted">
+              Models and results are saved per profile on this computer. Add a passphrase if several people use it.
+            </p>
           </div>
-
-          <div className="max-h-40 space-y-1 overflow-y-auto">
-            {profiles.length === 0 && (
-              <div className="py-2 text-xs text-slate-400">No profiles yet — create one below.</div>
-            )}
+          <ul className="max-h-48 overflow-y-auto py-1">
+            {profiles.length === 0 && <li className="px-3 py-2 text-body-sm text-muted">No profiles yet. Create one below.</li>}
             {profiles.map((p) => (
-              <div key={p.id} className="rounded-md border border-slate-100 dark:border-slate-800">
-                <div className="flex items-center justify-between gap-2 px-2 py-1.5">
+              <li key={p.id}>
+                <div className="group flex h-8 items-center gap-2 px-3 hover:bg-hover">
                   <button
                     type="button"
-                    onClick={() => onSelect(p)}
-                    className="flex min-w-0 flex-1 items-center gap-1 text-left text-xs"
+                    onClick={() => void onSelect(p)}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left text-body"
                   >
-                    {p.id === currentProfileId ? (
-                      <Check className="h-3 w-3 shrink-0 text-emerald-500" />
-                    ) : p.hasPassphrase ? (
-                      <Lock className="h-3 w-3 shrink-0 text-slate-400" />
-                    ) : (
-                      <UserRound className="h-3 w-3 shrink-0 text-slate-400" />
-                    )}
+                    <span className="flex w-4 justify-center">
+                      {p.id === currentProfileId ? (
+                        <Check aria-label="Active" className="h-3.5 w-3.5 stroke-[1.5] text-accent" />
+                      ) : p.hasPassphrase ? (
+                        <Lock aria-label="Passphrase" className="h-3.5 w-3.5 stroke-[1.5] text-subtle" />
+                      ) : null}
+                    </span>
                     <span className="truncate">{p.name}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onDelete(p.id)}
-                    title="Delete profile"
-                    className="text-slate-400 hover:text-red-500"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
+                  <Button variant="ghost" size="icon-sm" onClick={() => onDelete(p.id)} aria-label={`Delete profile ${p.name}`}>
+                    <Trash2 />
+                  </Button>
                 </div>
                 {unlockId === p.id && (
-                  <div className="flex items-center gap-1 px-2 pb-2">
-                    <input
+                  <div className="flex items-center gap-1 px-3 pb-2">
+                    <Input
                       type="password"
                       value={unlockPass}
                       onChange={(e) => setUnlockPass(e.target.value)}
                       placeholder="Passphrase"
-                      className="h-7 min-w-0 flex-1 rounded border border-slate-300 px-2 text-xs dark:border-slate-600 dark:bg-slate-800"
+                      aria-label={`Passphrase for ${p.name}`}
+                      autoFocus
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') void onUnlock();
                       }}
                     />
-                    <Button size="sm" onClick={() => void onUnlock()}>
+                    <Button variant="primary" onClick={() => void onUnlock()}>
                       Unlock
                     </Button>
                   </div>
                 )}
-              </div>
+              </li>
             ))}
-          </div>
-
-          <div className="mt-3 border-t border-slate-100 pt-2 dark:border-slate-800">
-            <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="New profile name"
-              className="mb-1 h-7 w-full rounded border border-slate-300 px-2 text-xs dark:border-slate-600 dark:bg-slate-800"
-            />
-            <input
+          </ul>
+          <div className="space-y-1.5 border-t border-line p-3">
+            <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New profile name" aria-label="New profile name" />
+            <Input
               type="password"
               value={newPass}
               onChange={(e) => setNewPass(e.target.value)}
               placeholder="Passphrase (optional)"
-              className="mb-1 h-7 w-full rounded border border-slate-300 px-2 text-xs dark:border-slate-600 dark:bg-slate-800"
+              aria-label="Passphrase for the new profile (optional)"
             />
-            <Button size="sm" className="w-full" onClick={() => void onCreate()}>
-              <Plus className="h-3 w-3" /> Create & switch
+            <Button variant="secondary" className="w-full" onClick={() => void onCreate()} disabled={!newName.trim()}>
+              <Plus /> Create profile
             </Button>
+            {error && <InlineMessage tone="danger">{error}</InlineMessage>}
           </div>
-
           {current && (
-            <button
-              type="button"
-              onClick={signOut}
-              className="mt-2 inline-flex w-full items-center justify-center gap-1 text-xs text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
-            >
-              <LogOut className="h-3 w-3" /> Sign out of {current.name}
-            </button>
+            <div className="border-t border-line p-1">
+              <Button variant="ghost" className="w-full justify-start" onClick={signOut}>
+                <LogOut /> Sign out of {current.name}
+              </Button>
+            </div>
           )}
-
-          {error && <div className="mt-2 text-xs text-red-500">{error}</div>}
         </div>
       )}
     </div>

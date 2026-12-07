@@ -1,4 +1,4 @@
-# 🔄 Auto-updates
+# Auto-updates
 
 The TAMIAS desktop app self-updates. On launch (and every 6 hours after) it checks `https://github.com/ArioMoniri/semikap/releases/latest/download/latest.json`. When a newer **signed** bundle is published, the in-app toast offers a one-click "Install update" that downloads, verifies, and relaunches.
 
@@ -8,11 +8,11 @@ This is the same pattern Sparkle popularised on macOS, implemented via Tauri's o
 
 ```mermaid
 flowchart LR
-  App[🖥️ installed app<br/>Tauri WebView] -- /releases/latest/<br/>download/latest.json --> Releases[📦 GitHub Releases]
+  App[installed app<br/>Tauri WebView] -- /releases/latest/<br/>download/latest.json --> Releases[GitHub Releases]
   Releases -- TAMIAS_x64.dmg.sig<br/>TAMIAS_x64.msi.sig<br/>tamias_amd64.AppImage.sig<br/>latest.json (signed) --> App
-  App -- verify Ed25519 sig<br/>install + relaunch --> Done[✅ on the new version]
+  App -- verify Ed25519 sig<br/>install + relaunch --> Done[on the new version]
 
-  Tag[git push --tags<br/>v0.3.0] --> Action[🤖 tauri-release.yml]
+  Tag[git push --tags<br/>v0.3.0] --> Action[tauri-release.yml]
   Action -- build + sign + publish --> Releases
 ```
 

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { useSmoothedProgress, useThrottledBusy } from '../lib/ui/useThrottledBusy';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card';
+import { Section } from './ui/Panel';
 import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
 import { Progress } from './ui/Progress';
@@ -729,26 +729,14 @@ export function SamPanel() {
 
   return (
     <>
-      <Card>
-        <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
-          <div className="space-y-1">
-            <CardTitle className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-tamias-accent" /> SAM (assisted)
-            </CardTitle>
-            <CardDescription>
-              Point and box prompts from the viewer → mask. Runs on this device (WebGPU or WASM).
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-3 text-xs">
+      <Section title="Segment with SAM">
+        <p className="text-body-sm text-muted">
+          Place points or a box in the viewer and SAM draws the mask on that slice. Runs on this device.
+        </p>
           {/*
-            v0.8.1 — same flash fix as InferencePanel. SAM encode +
-            decode on a cached WebGPU session can finish in <100 ms,
-            making the BusyView strobe on screen. We throttle the
-            visibility (skip if <150 ms; once shown stay ≥400 ms) and
-            mirror the latest non-null `sam.busy` into local state so
-            we have something to render during the hide-delay window
-            after the store's busy flag has cleared.
+            Same flash guard as InferencePanel: cached encode/decode can
+            finish in under 100 ms, so BusyView only shows after 150 ms and
+            then stays at least 400 ms.
           */}
           <ThrottledSamBusyView busy={sam.busy} />
 
@@ -758,14 +746,11 @@ export function SamPanel() {
                   so the user can re-trigger it after a CSP / network
                   fix without re-finding the right preset button. */}
               {lastDownload && (
-                <div className="flex items-center justify-between gap-2 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900 dark:border-amber-900/40 dark:bg-amber-900/20 dark:text-amber-200">
-                  <span className="truncate">
-                    Last download attempt failed.
-                  </span>
+                <div className="flex items-center justify-between gap-2 text-body-sm text-warning" role="status">
+                  <span className="truncate">The last download failed.</span>
                   <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-6 shrink-0 px-2 text-[11px]"
+                    size="xs"
+                    className="shrink-0"
                     onClick={() => {
                       if (lastDownload.kind === 'preset') {
                         void handleDownloadPreset(lastDownload.presetId);
@@ -824,15 +809,11 @@ export function SamPanel() {
             />
           )}
 
-          <Badge variant="warn" className="gap-1.5">
-            See{' '}
-            <ExternalLink href={SAM_DOC_URL} className="underline">
-              docs/SAM.md
-            </ExternalLink>{' '}
-            for compatible HuggingFace exports + the BYOM contract.
-          </Badge>
-        </CardContent>
-      </Card>
+          <p className="text-caption text-subtle">
+            Compatible exports and the bring-your-own-model contract:{' '}
+            <ExternalLink href={SAM_DOC_URL}>docs/SAM.md</ExternalLink>
+          </p>
+      </Section>
     </>
   );
 }
@@ -896,17 +877,17 @@ function BusyView({
   hasDeterminate: boolean;
 }) {
   return (
-    <div className="space-y-1.5 rounded border border-blue-200 bg-blue-50 p-2 dark:border-blue-900 dark:bg-blue-950">
-      <div className="text-[11px] font-medium text-blue-900 dark:text-blue-200">
+    <div className="space-y-1.5 rounded border border-line p-2">
+      <div className="text-caption font-medium text-accent">
         {busy.label}
       </div>
       {hasDeterminate && smoothedPct >= 0 ? (
         <Progress value={smoothedPct} />
       ) : (
-        <div className="h-2 w-full animate-pulse rounded-full bg-blue-200" />
+        <div className="h-2 w-full animate-pulse rounded-full bg-accent-fill" />
       )}
       {busy.stage === 'fetching' && (
-        <div className="text-[10px] tabular-nums text-blue-800/70 dark:text-blue-200/60">
+        <div className="text-caption tabular-nums text-accent">
           {(busy.bytesLoaded / (1024 * 1024)).toFixed(1)} MB
           {busy.bytesTotal
             ? ` / ${(busy.bytesTotal / (1024 * 1024)).toFixed(1)} MB`
@@ -927,68 +908,43 @@ function OnboardingView({
   onCustomUrl: () => void;
 }) {
   return (
-    <div className="space-y-2">
-      <div className="text-slate-600 dark:text-slate-300">
-        Pick or download a SAM checkpoint to enable click + box + text-prompted
-        segmentation on the active slice. Same "no upload" guarantee as regular
-        Tamias inference — once cached, the model runs entirely on your device.
-      </div>
-      <div className="grid grid-cols-1 gap-1.5">
-        <Button
-          variant="ink"
-          size="sm"
-          className="justify-start gap-1.5"
-          onClick={onPickLocal}
-        >
-          <FolderOpen className="h-3.5 w-3.5" /> Pick local manifest + ONNX
-        </Button>
+    <div className="space-y-3">
+      <p className="text-body-sm text-muted">
+        Load a SAM model to start. Downloads come from Hugging Face once and are then kept on this device.
+      </p>
+      <Button variant="primary" className="w-full" onClick={onPickLocal}>
+        <FolderOpen /> Choose model files
+      </Button>
+      <ul className="-mx-1 divide-y divide-line" aria-label="SAM models to download">
         {PRESET_SAM_MODELS.map((preset) => {
-          const sizeMB = (
-            (preset.approxBytesEncoder + preset.approxBytesDecoder) /
-            (1024 * 1024)
-          ).toFixed(0);
+          const sizeMB = ((preset.approxBytesEncoder + preset.approxBytesDecoder) / (1024 * 1024)).toFixed(0);
           const isBYO = preset.manifest.encoder.url === null;
           return (
-            <Button
-              key={preset.id}
-              variant="outline"
-              size="sm"
-              className="justify-between gap-1.5"
-              onClick={() => onDownload(preset.id)}
-              title={
-                isBYO
-                  ? 'No bundled URL yet — opens the Custom URL flow.'
-                  : `Stream ~${sizeMB} MB from HuggingFace into OPFS.`
-              }
-            >
-              <span className="flex items-center gap-1.5">
-                <Download className="h-3.5 w-3.5" /> {preset.manifest.name}
+            <li key={preset.id} className="flex items-center gap-2 px-1 py-1.5">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-body text-fg">{preset.manifest.name}</span>
+                <span className="block truncate text-caption text-muted" title={preset.manifest.license}>
+                  {isBYO ? 'Your own URL' : `${sizeMB} MB`} · {preset.manifest.license}
+                </span>
               </span>
-              <span className="text-[10px] text-slate-500">
-                {isBYO
-                  ? 'BYO URL · ' + preset.manifest.license
-                  : `~${sizeMB} MB · ${preset.manifest.license}`}
-              </span>
-            </Button>
+              <Button
+                size="xs"
+                onClick={() => onDownload(preset.id)}
+                aria-label={`${isBYO ? 'Set up' : 'Download'} ${preset.manifest.name}`}
+                title={isBYO ? 'Opens the form for your own encoder and decoder URLs.' : `Download about ${sizeMB} MB.`}
+              >
+                {isBYO ? 'Set up' : <><Download /> Download</>}
+              </Button>
+            </li>
           );
         })}
-        <Button
-          variant="outline"
-          size="sm"
-          className="justify-start gap-1.5"
-          onClick={onCustomUrl}
-          title="Paste your own HuggingFace encoder + decoder URLs"
-        >
-          <FolderOpen className="h-3.5 w-3.5" /> Custom URL…
-        </Button>
-      </div>
-      <div className="text-[11px] text-slate-500">
-        Recommended starter: <strong>SAM 2 Tiny</strong> (~30 MB, runs on phones)
-        or <strong>MedSAM</strong> (~360 MB, fine-tuned on medical imaging).
-        For SAM 3 or any other compatible ONNX export, use the
-        <strong> SAM 3 (BYO URL)</strong> entry or the
-        <strong> Custom URL…</strong> button to paste encoder + decoder links.
-      </div>
+      </ul>
+      <Button variant="ghost" size="sm" onClick={onCustomUrl}>
+        Use your own encoder and decoder URLs
+      </Button>
+      <p className="text-caption text-subtle">
+        Start with SAM 2.1 Tiny for speed, or MedSAM, which is fine-tuned on medical images.
+      </p>
     </div>
   );
 }
@@ -1051,12 +1007,12 @@ function ReadyView(props: {
 
   return (
     <div className="space-y-2.5">
-      <div className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-emerald-50 px-2 py-1 dark:border-slate-800 dark:bg-emerald-950">
-        <div className="flex min-w-0 items-center gap-1.5 text-emerald-800 dark:text-emerald-300">
+      <div className="flex items-center justify-between gap-2 rounded border border-line px-2 py-1">
+        <div className="flex min-w-0 items-center gap-1.5 text-success">
           <Sparkles className="h-3 w-3 shrink-0" />
-          <span className="truncate text-[11px]">{modelName ?? 'Model loaded'}</span>
+          <span className="truncate text-caption">{modelName ?? 'Model loaded'}</span>
           {encoded && (
-            <Badge variant="ok" className="ml-1 text-[10px]">
+            <Badge variant="ok" className="ml-1 text-caption">
               encoded
             </Badge>
           )}
@@ -1065,7 +1021,7 @@ function ReadyView(props: {
           type="button"
           onClick={forget}
           aria-label="Forget loaded SAM model"
-          className="rounded p-1 text-slate-400 hover:bg-red-100 hover:text-red-600"
+          className="rounded p-1 text-subtle hover:bg-hover hover:text-danger"
           title="Unload model"
         >
           <Trash2 className="h-3 w-3" />
@@ -1080,14 +1036,14 @@ function ReadyView(props: {
         live wherever the user picked them, no cache write.
       */}
       {writePaths.length > 0 && (
-        <div className="space-y-0.5 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] dark:border-slate-800 dark:bg-slate-900">
-          <div className="font-medium text-slate-600 dark:text-slate-400">
+        <div className="space-y-0.5 rounded border border-line bg-raised px-2 py-1 text-caption">
+          <div className="font-medium text-muted">
             Saved to ({writePaths[0]?.backend === 'user-folder' ? 'your folder' : 'browser private storage'}):
           </div>
           {writePaths.map((wp, i) => (
             <div
               key={i}
-              className="break-all font-mono text-slate-500 dark:text-slate-400"
+              className="break-all font-mono text-muted"
               title={wp.path}
             >
               {wp.path}
@@ -1113,7 +1069,7 @@ function ReadyView(props: {
             <Wand2 className="h-3.5 w-3.5" /> Encode current slice
           </Button>
           {!volumeLoaded && (
-            <div className="text-[10px] text-amber-600 dark:text-amber-400">
+            <div className="text-caption text-warning">
               No image loaded — pick a DICOM/NIfTI/NRRD on the left
               first, then come back.
             </div>
@@ -1123,7 +1079,7 @@ function ReadyView(props: {
 
       {encoded && (
         <>
-          <div className="space-y-1 rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] leading-snug text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+          <div className="space-y-1 rounded border border-line bg-raised px-2 py-1.5 text-caption leading-snug text-muted">
             Encoded {encodedPlane ? encodedPlane.toLowerCase() : ''} slice{' '}
             {encodedSlice !== null ? encodedSlice + 1 : '—'}. With the viewer&apos;s{' '}
             <span className="font-semibold">Measurement tools</span>, on this slice place a{' '}
@@ -1135,14 +1091,14 @@ function ReadyView(props: {
 
           {/* Colour of the segment added to the viewer on commit. */}
           <div className="flex items-center gap-1.5">
-            <label className="text-[11px] text-slate-500" htmlFor="sam-mask-color">
+            <label className="text-caption text-muted" htmlFor="sam-mask-color">
               Mask color
             </label>
             <select
               id="sam-mask-color"
               value={maskColor}
               onChange={(e) => setMaskColor(e.target.value)}
-              className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-900"
+              className="rounded border border-line bg-raised px-1.5 py-0.5 text-caption"
               aria-label="SAM mask color"
             >
               {MASK_COLORS.map((c) => (
@@ -1154,20 +1110,20 @@ function ReadyView(props: {
           </div>
 
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-slate-500">
+            <div className="flex items-center justify-between text-caption font-medium text-muted">
               <span>Prompts ({prompts.length})</span>
               {prompts.length > 0 && (
                 <button
                   type="button"
                   onClick={clearPrompts}
-                  className="text-slate-500 hover:text-red-600"
+                  className="text-muted hover:text-danger"
                 >
                   clear
                 </button>
               )}
             </div>
             {prompts.length === 0 ? (
-              <div className="text-[11px] text-slate-500">
+              <div className="text-caption text-muted">
                 Prompts are read from the viewer when you click Generate mask.
               </div>
             ) : (
@@ -1175,16 +1131,16 @@ function ReadyView(props: {
                 {prompts.map((p, i) => (
                   <li
                     key={i}
-                    className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] dark:border-slate-800 dark:bg-slate-900"
+                    className="flex items-center justify-between gap-2 rounded border border-line bg-raised px-2 py-1 text-caption"
                   >
-                    <span className="min-w-0 truncate font-mono text-slate-600 dark:text-slate-300">
+                    <span className="min-w-0 truncate font-mono text-muted">
                       {summarisePrompt(p)}
                     </span>
                     <button
                       type="button"
                       onClick={() => removePrompt(i)}
                       aria-label={`Remove prompt ${i + 1}`}
-                      className="rounded p-0.5 text-slate-400 hover:bg-red-100 hover:text-red-600"
+                      className="rounded p-0.5 text-subtle hover:bg-hover hover:text-danger"
                     >
                       <XIcon className="h-3 w-3" />
                     </button>
@@ -1205,13 +1161,13 @@ function ReadyView(props: {
           </Button>
 
           {hasPreview && (
-            <div className="space-y-1.5 rounded border border-emerald-300 bg-emerald-50 p-2 dark:border-emerald-800 dark:bg-emerald-950">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-medium text-emerald-900 dark:text-emerald-200">
+            <div className="space-y-1.5 rounded border border-line p-2">
+              <div className="flex items-center justify-between text-caption">
+                <span className="font-medium text-success">
                   Preview ready
                 </span>
                 {previewScore !== null && (
-                  <Badge variant="ok" className="text-[10px]">
+                  <Badge variant="ok" className="text-caption">
                     IoU {(previewScore * 100).toFixed(0)}%
                   </Badge>
                 )}
@@ -1243,11 +1199,11 @@ function ReadyView(props: {
                   explainer + a "Whole volume" button that
                   propagates ±N where N covers the entire Z range
                   (capped at 200 slices to keep the UI responsive). */}
-              <div className="space-y-1.5 border-t border-emerald-200 pt-1.5 dark:border-emerald-800/50">
-                <div className="text-[11px] font-medium uppercase tracking-wide text-emerald-900/70 dark:text-emerald-300/80">
+              <div className="space-y-1.5 border-t border-line pt-1.5">
+                <div className="text-caption font-medium text-success">
                   Propagate to neighbours
                 </div>
-                <div className="text-[10px] text-emerald-900/60 dark:text-emerald-300/60">
+                <div className="text-caption text-success">
                   SAM is 2D — encodes one slice. Propagate to grow the
                   mask through neighbouring slices of the same plane; each
                   new slice reuses the prior mask&apos;s bbox as a prompt.
@@ -1352,8 +1308,8 @@ function CustomUrlForm({
 }) {
   const canSubmit = name.trim() && encoderUrl.trim() && decoderUrl.trim();
   return (
-    <div className="space-y-2 rounded border border-slate-200 bg-slate-50 p-2 dark:border-slate-800 dark:bg-slate-900">
-      <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+    <div className="space-y-2 rounded border border-line bg-raised p-2">
+      <div className="text-caption font-medium text-muted">
         {isSam3 ? 'SAM 3 — bring your own URL' : 'Custom SAM URL'}
       </div>
       {/* v0.7.9 — quick-fill SAM 3 URLs. The user asked "the sam3 is BYO
@@ -1367,7 +1323,7 @@ function CustomUrlForm({
           `vietanhdev/segment-anything-3-onnx-models` zip is the closest
           drop-in. We surface BOTH options inline so the user can pick. */}
       {isSam3 && (
-        <div className="space-y-1.5 rounded border border-amber-200 bg-amber-50 p-2 text-[10px] text-amber-900 dark:border-amber-900/40 dark:bg-amber-900/20 dark:text-amber-200">
+        <div className="space-y-1.5 rounded border border-line p-2 text-caption text-warning">
           <div className="font-medium">Known SAM 3 ONNX exports</div>
           <ul className="list-disc space-y-1 pl-4">
             <li>
@@ -1391,17 +1347,17 @@ function CustomUrlForm({
         </div>
       )}
       <label className="block space-y-1">
-        <span className="text-[11px] text-slate-600 dark:text-slate-300">Name</span>
+        <span className="text-caption text-muted">Name</span>
         <input
           type="text"
           value={name}
           onChange={(e) => onChange({ name: e.target.value })}
           placeholder="My SAM"
-          className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs placeholder:text-slate-400 focus:border-tamias-accent focus:outline-none focus:ring-2 focus:ring-tamias-accent/20 dark:border-slate-700 dark:bg-slate-950"
+          className="w-full rounded border border-line bg-raised px-2 py-1 text-body-sm placeholder:text-subtle focus:border-line-strong"
         />
       </label>
       <label className="block space-y-1">
-        <span className="text-[11px] text-slate-600 dark:text-slate-300">
+        <span className="text-caption text-muted">
           Encoder ONNX URL
         </span>
         <input
@@ -1410,11 +1366,11 @@ function CustomUrlForm({
           onChange={(e) => onChange({ encoderUrl: e.target.value })}
           placeholder="https://huggingface.co/.../encoder.onnx"
           spellCheck={false}
-          className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] placeholder:text-slate-400 focus:border-tamias-accent focus:outline-none focus:ring-2 focus:ring-tamias-accent/20 dark:border-slate-700 dark:bg-slate-950"
+          className="w-full rounded border border-line bg-raised px-2 py-1 font-mono text-caption placeholder:text-subtle focus:border-line-strong"
         />
       </label>
       <label className="block space-y-1">
-        <span className="text-[11px] text-slate-600 dark:text-slate-300">
+        <span className="text-caption text-muted">
           Decoder ONNX URL
         </span>
         <input
@@ -1423,7 +1379,7 @@ function CustomUrlForm({
           onChange={(e) => onChange({ decoderUrl: e.target.value })}
           placeholder="https://huggingface.co/.../decoder.onnx"
           spellCheck={false}
-          className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] placeholder:text-slate-400 focus:border-tamias-accent focus:outline-none focus:ring-2 focus:ring-tamias-accent/20 dark:border-slate-700 dark:bg-slate-950"
+          className="w-full rounded border border-line bg-raised px-2 py-1 font-mono text-caption placeholder:text-subtle focus:border-line-strong"
         />
       </label>
       <div className="flex gap-1.5 pt-1">

@@ -56,7 +56,7 @@ test('toy encoders: load from local files, compare by kNN, probe and CKA', async
   const pairs = page.getByTestId('foundation-bench-pairs');
   await expect(pairs.locator('tbody tr')).toHaveCount(3);
   // A vs its int8 copy: same embedding space, so a per-image cosine is shown.
-  await expect(pairs.locator('tbody tr').first()).toContainText('Toy encoder A 1.0.0 (fp32) vs Toy encoder A 1.0.0-int8 (int8)');
+  await expect(pairs.locator('tbody tr').first()).toContainText('Toy encoder A 1.0.0 (fp32) vs Toy encoder A 1.0.0-int8');
   await expect(pairs.locator('tbody tr').first().locator('td').nth(2)).toContainText('min');
   expect(errors).toEqual([]);
 });

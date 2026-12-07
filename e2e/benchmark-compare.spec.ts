@@ -34,20 +34,27 @@ async function openBenchmark(page: Page): Promise<void> {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
-  await page.getByRole('button', { name: /^Benchmark/ }).click();
-  await expect(page.getByText('Paired model comparison')).toBeVisible();
+  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Benchmark' }).click();
+  await expect(page.getByRole('heading', { name: 'Score cases', level: 1 })).toBeVisible();
   expect(errors).toEqual([]);
+}
+
+/** Opens a page from the Benchmark side navigation. */
+async function openPage(page: Page, name: string): Promise<void> {
+  await page.getByRole('navigation', { name: 'Benchmark' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
 }
 
 test('paired comparison leaderboard renders for imported records', async ({ page }) => {
   await openBenchmark(page);
-  await page.getByRole('button', { name: 'Import results (Excel)' }).click();
+  await openPage(page, 'Import results');
   await page.getByLabel('Results file (.csv / .tsv)').setInputFiles({
     name: 'three-models.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(RESULTS),
   });
-  await expect(page.getByText(/Imported 25 row\(s\) across 3 model\(s\)/)).toBeVisible();
+  await expect(page.getByText(/Imported 25 rows for 3 models/)).toBeVisible();
+  await openPage(page, 'Leaderboard');
 
   const ranking = page.getByRole('table', { name: 'Model ranking' });
   await expect(ranking).toContainText('Alpha@imported');
@@ -91,7 +98,8 @@ test('paired comparison leaderboard renders for imported records', async ({ page
 
 test('saved classification runs feed decision-aware scoring', async ({ page }) => {
   await openBenchmark(page);
-  const classify = page.locator('section', { hasText: 'Classification (CXR-style)' });
+  await openPage(page, 'Classification and detection');
+  const classify = page.getByRole('region', { name: 'Classification', exact: true });
   const rows = PROBS.split('\n').slice(1).map((l) => l.split(','));
   for (const [name, col] of [
     ['Alpha', 2],
@@ -107,6 +115,7 @@ test('saved classification runs feed decision-aware scoring', async ({ page }) =
     await classify.getByRole('button', { name: 'Save as benchmark run' }).click();
     await expect(classify.getByText(`as ${name}@run`)).toBeVisible();
   }
+  await openPage(page, 'Leaderboard');
   await expect(page.getByLabel('Probability source')).toHaveValue('stored');
   await expect(page.getByText('A = Alpha@run, B = Beta@run')).toBeVisible();
   await expect(page.getByText('Model A has the lower decision loss.')).toBeVisible();
@@ -114,10 +123,11 @@ test('saved classification runs feed decision-aware scoring', async ({ page }) =
 
 test('importing the example trace shows cheapest-fix verdicts and the fix map', async ({ page }) => {
   await openBenchmark(page);
+  await openPage(page, 'Agent traces');
   await page
     .getByLabel('Trace files')
     .setInputFiles(resolve('examples', 'traces', 'pe-workup.json'));
-  await expect(page.getByText('8 trace(s) from 1 file(s)')).toBeVisible();
+  await expect(page.getByText('8 traces from 1 file')).toBeVisible();
   const fixMap = page.getByRole('list', { name: 'Fix map' });
   await expect(fixMap).toContainText('test-choice');
   await expect(fixMap).toContainText('committed-diagnosis');
@@ -132,6 +142,7 @@ test('importing the example trace shows cheapest-fix verdicts and the fix map', 
 
 test('trace import errors show the field path, and Clear removes them', async ({ page }) => {
   await openBenchmark(page);
+  await openPage(page, 'Agent traces');
   const bad = {
     schema: 'tamias.trace.v1',
     traces: [
@@ -144,7 +155,7 @@ test('trace import errors show the field path, and Clear removes them', async ({
   ]);
   const errors = page.getByRole('list', { name: 'Trace import errors' });
   await expect(errors).toContainText('bad.json at trace[0].steps[0].kind');
-  await expect(page.getByText('8 trace(s) from 1 file(s)')).toBeVisible();
+  await expect(page.getByText('8 traces from 1 file')).toBeVisible();
   await page.getByRole('button', { name: 'Clear' }).click();
   await expect(errors).toHaveCount(0);
   await expect(page.getByText(/No traces loaded/)).toBeVisible();

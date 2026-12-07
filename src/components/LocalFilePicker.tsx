@@ -1,40 +1,39 @@
 import { useCallback, useState } from 'react';
-import { FileImage, Upload } from 'lucide-react';
-import {
-  isFileSystemAccessSupported,
-  pickFiles,
-  readDroppedFiles,
-} from '../lib/fs/filesystem';
+import { FileUp, FolderOpen } from 'lucide-react';
+import { pickDirectoryFiles, pickFiles, readDroppedFiles } from '../lib/fs/filesystem';
 import type { PickedFile } from '../lib/fs/filesystem';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card';
+import type { VolumeRecord } from '../lib/state/store';
 import { Button } from './ui/Button';
-import { Badge } from './ui/Badge';
+import { KeyValue, Section } from './ui/Panel';
 import { cn } from '../lib/ui/cn';
 
 const IMAGE_ACCEPT: Record<string, string[]> = {
   'application/dicom': ['.dcm', '.dicom'],
-  // v0.8.16 — kept .nii.gz here for the <input type="file"> fallback
-  // path (HTML spec accepts compound extensions). The FSA picker path
-  // strips multi-segment extensions in `sanitizeFsaExtensions()` so
-  // Chromium doesn't throw a TypeError on '.nii.gz'.
+  // .nii.gz stays for the <input type="file"> fallback; the File System
+  // Access path strips compound extensions (see sanitizeFsaExtensions).
   'application/octet-stream': ['.nii', '.nii.gz', '.nrrd', '.gz'],
 };
 
 interface Props {
   /** One file (NIfTI, NRRD, single DICOM) or many (a DICOM series). */
   onPicked(files: PickedFile[]): void;
-  /** Name of the study currently open, if any. */
-  currentName: string | null;
+  /** The study currently open, if any. */
+  current: VolumeRecord | null;
 }
 
-export function LocalFilePicker({ onPicked, currentName }: Props) {
+/** Data → Local: a drop zone, Choose files / Choose folder, and the open series. */
+export function LocalFilePicker({ onPicked, current }: Props) {
   const [dragOver, setDragOver] = useState(false);
 
-  // One Browse button for single files and multi-file DICOM series. The
-  // dialog opens on "All files": vendor exports with unusual suffixes are
-  // recognised from their content (DICOM preamble) rather than the name.
+  // The dialog opens on "All files": vendor exports with unusual suffixes
+  // are recognised from their content (DICOM preamble), not the name.
   const handlePick = useCallback(async () => {
     const files = await pickFiles(IMAGE_ACCEPT, { anyFile: true });
+    if (files.length > 0) onPicked(files);
+  }, [onPicked]);
+
+  const handlePickFolder = useCallback(async () => {
+    const files = await pickDirectoryFiles();
     if (files.length > 0) onPicked(files);
   }, [onPicked]);
 
@@ -47,47 +46,51 @@ export function LocalFilePicker({ onPicked, currentName }: Props) {
     },
     [onPicked]
   );
+
   return (
-    <Card
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDragOver(true);
-      }}
-      onDragLeave={() => setDragOver(false)}
-      onDrop={handleDrop}
-      className={cn(
-        'border-2 border-dashed transition-colors',
-        dragOver ? 'border-tamias-accent bg-blue-50' : 'border-slate-200'
-      )}
-    >
-      <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
-        <div className="space-y-1">
-          <CardTitle className="flex items-center gap-2">
-            <FileImage className="h-4 w-4 text-tamias-accent" /> Medical image
-          </CardTitle>
-          <CardDescription>DICOM series · NIfTI · NRRD</CardDescription>
-        </div>
-        <div className="flex shrink-0 flex-col gap-1">
-          <Button size="sm" onClick={handlePick} className="gap-1.5">
-            <Upload className="h-3.5 w-3.5" /> Browse
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-2">
-        {currentName ? (
-          <div className="truncate text-xs text-slate-600 dark:text-slate-300" title={currentName}>
-            Open: <span className="font-medium">{currentName}</span>
+    <>
+      <Section title="Open files">
+        <div
+          data-testid="image-dropzone"
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={handleDrop}
+          className={cn(
+            'space-y-3 rounded-sm border border-dashed px-3 py-4 text-center transition-colors',
+            dragOver ? 'border-accent bg-accent-soft' : 'border-line-strong'
+          )}
+        >
+          <p className="text-body text-muted">
+            Drop a DICOM series, a NIfTI or an NRRD file here.
+          </p>
+          <div className="flex justify-center gap-2">
+            <Button variant="primary" onClick={() => void handlePick()}>
+              <FileUp /> Choose files
+            </Button>
+            <Button onClick={() => void handlePickFolder()}>
+              <FolderOpen /> Choose folder
+            </Button>
           </div>
+        </div>
+        <p className="text-caption text-subtle">For a DICOM series, choose its folder or all of its files.</p>
+      </Section>
+      <Section title="Open series">
+        {current ? (
+          <KeyValue
+            rows={[
+              ['Name', <span title={current.name}>{current.name}</span>],
+              ['Modality', current.meta.modality ?? 'Unknown'],
+              ['Dimensions', current.meta.dims.join(' × ')],
+              ['Voxel size', `${current.meta.spacing.map((s) => s.toFixed(2)).join(' × ')} mm`],
+            ]}
+          />
         ) : (
-          <div className="text-xs text-slate-500">
-            Drop a file or folder, or click <span className="font-medium">Browse</span>. Pick one NIfTI or NRRD
-            file, or all .dcm files of a series.
-          </div>
+          <p className="text-body-sm text-muted">Nothing open yet.</p>
         )}
-        {!isFileSystemAccessSupported() && (
-          <Badge variant="warn">FSA unavailable — using file-input fallback</Badge>
-        )}
-      </CardContent>
-    </Card>
+      </Section>
+    </>
   );
 }

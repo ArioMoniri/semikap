@@ -10,7 +10,7 @@ test('monitoring panel imports records and shows concordance, drift, subgroups a
 
   const panel = page.getByTestId('monitoring-panel');
   if (!(await panel.isVisible())) {
-    await page.getByRole('button', { name: /^Benchmark/ }).click();
+    await page.goto('/#/benchmark/monitoring');
   }
   await expect(panel).toBeVisible();
   await expect(panel).toContainText('Import monitoring records');
@@ -76,7 +76,7 @@ test('monitoring panel rejects a file with identifier columns and says why', asy
   await page.goto('/');
   const panel = page.getByTestId('monitoring-panel');
   if (!(await panel.isVisible())) {
-    await page.getByRole('button', { name: /^Benchmark/ }).click();
+    await page.goto('/#/benchmark/monitoring');
   }
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles({
     name: 'bad.csv',
@@ -91,7 +91,7 @@ test('monitoring panel pseudonymises raw accession numbers on request', async ({
   await page.goto('/');
   const panel = page.getByTestId('monitoring-panel');
   if (!(await panel.isVisible())) {
-    await page.getByRole('button', { name: /^Benchmark/ }).click();
+    await page.goto('/#/benchmark/monitoring');
   }
   const csv = [
     'exam_id,patient_key,exam_datetime,ai_model_id,ai_model_version,ai_result,read_result,read_source',

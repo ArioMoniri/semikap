@@ -229,13 +229,13 @@ docs/
 
 | Phase | Status |
 |---|---|
-| **A** — Scaffolding (types, cache, manifest schema) | ✅ shipped on `feat/sam-radiology` |
-| **B** — Runtime ONNX wiring (real encode + decode) | ✅ shipped on `feat/sam-radiology` |
+| **A** — Scaffolding (types, cache, manifest schema) | Shipped on `feat/sam-radiology` |
+| **B** — Runtime ONNX wiring (real encode + decode) | Shipped on `feat/sam-radiology` |
 | **C** — Smart brush | removed with the NiiVue viewer; OHIF's own segmentation tools replace it |
-| **D** — Cross-slice propagation (bbox carry-forward over neighbour slices) | ✅ shipped on `feat/sam-radiology` |
+| **D** — Cross-slice propagation (bbox carry-forward over neighbour slices) | Shipped on `feat/sam-radiology` |
 | **E** — Screenshot auto-save folder | removed with the NiiVue viewer (OHIF has its own image capture) |
 | **F** — Pathology-mode SAM (plumbed through OpenSeadragon) | v0.6.0 |
-| **F.2** — SAM 3 placeholder + Custom-URL onboarding for BYO ONNX exports | ✅ shipped on `feat/sam-radiology` |
+| **F.2** — SAM 3 placeholder + Custom-URL onboarding for BYO ONNX exports | Shipped on `feat/sam-radiology` |
 
 When the user's device has WebGPU, the encoder + decoder run on the GPU; when it doesn't, the same code path runs through WASM-SIMD. The fallback chain is `webgpu → webnn → wasm` for both sessions, and the worker auto-promotes to a less ambitious EP if the preferred one fails to compile.
 

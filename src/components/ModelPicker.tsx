@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Brain, FileCheck2, History, Trash2, FolderOpen } from 'lucide-react';
+import { Trash2, FolderOpen } from 'lucide-react';
 import { pickFile, readDroppedFiles } from '../lib/fs/filesystem';
 import { asBytes, type Bytes } from '../types';
 import { parseManifest } from '../lib/inference/manifest';
@@ -14,10 +14,9 @@ import {
 } from '../lib/fs/opfs';
 import type { ModelManifest } from '../types';
 import type { ModelRecord } from '../lib/state/store';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card';
 import { Button } from './ui/Button';
-import { Badge } from './ui/Badge';
-import { Separator } from './ui/Separator';
+import { SearchInput } from './ui/Input';
+import { InlineMessage, KeyValue, Section } from './ui/Panel';
 
 interface Props {
   onLoaded(model: ModelRecord): void;
@@ -28,7 +27,7 @@ export function ModelPicker({ onLoaded, current }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [cached, setCached] = useState<CachedModelMeta[]>([]);
   /**
-   * v0.7.4 — drag-and-drop hover state for the visual outline. The user
+   * Drag-and-drop hover state for the visual outline. The user
    * can drop one .onnx and one .json (in either order) and we route by
    * extension; or drop just one and we hold it as "pending" the same way
    * the two-click flow does.
@@ -229,125 +228,114 @@ export function ModelPicker({ onLoaded, current }: Props) {
     [refreshCache]
   );
 
+  const shown = cached.filter((m) => {
+    if (!search.trim()) return true;
+    const q = search.toLowerCase();
+    return (
+      m.name.toLowerCase().includes(q) ||
+      m.manifest.version.toLowerCase().includes(q) ||
+      m.manifest.modality.toLowerCase().includes(q)
+    );
+  });
+
   return (
-    <Card
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDragOver(true);
-      }}
-      onDragLeave={() => setDragOver(false)}
-      onDrop={(e) => void handleDrop(e)}
-      className={cn(
-        'border-2 border-dashed transition-colors',
-        dragOver ? 'border-tamias-accent bg-blue-50 dark:bg-blue-950/30' : 'border-slate-200'
-      )}
-    >
-      <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
-        <div className="space-y-1">
-          <CardTitle className="flex items-center gap-2">
-            <Brain className="h-4 w-4 text-tamias-accent" /> ONNX model + manifest
-          </CardTitle>
-          <CardDescription>
-            Drop the .onnx + .json together, or pick them in turn.
-          </CardDescription>
+    <>
+      <Section title="Load a model">
+        <div
+          data-testid="model-dropzone"
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => void handleDrop(e)}
+          className={cn(
+            'space-y-3 rounded-sm border border-dashed px-3 py-3 text-center transition-colors',
+            dragOver ? 'border-accent bg-accent-soft' : 'border-line-strong'
+          )}
+        >
+          <p className="text-body text-muted">Drop the .onnx file and its manifest .json here.</p>
+          <Button onClick={() => void handlePickModel()}>
+            <FolderOpen /> Choose model files
+          </Button>
         </div>
-        <Button size="sm" onClick={handlePickModel} className="shrink-0 gap-1.5">
-          <FolderOpen className="h-3.5 w-3.5" /> Pick .onnx
-        </Button>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {current && (
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-xs">
-              <Badge variant="ok" className="gap-1">
-                <FileCheck2 className="h-3 w-3" /> {current.manifest.modality}
-              </Badge>
-              <span className="font-medium text-slate-800">{current.manifest.name}</span>
-              <span className="text-slate-400">v{current.manifest.version}</span>
-            </div>
-            <div className="text-[11px] text-slate-500">
-              Spacing [{current.manifest.spacing.join(', ')}] mm ·{' '}
-              {current.manifest.inference.type.replace('_', ' ')}
-            </div>
-            <div className="truncate text-[11px] text-slate-400">
-              SHA-256 {current.hash.slice(0, 16)}…
-            </div>
-          </div>
+        {pendingOnnx && !error && (
+          <InlineMessage>{pendingOnnx.name} is ready. Now choose its manifest .json.</InlineMessage>
         )}
-        {error && (
-          <pre className="whitespace-pre-wrap rounded bg-red-50 p-2 text-xs text-red-700">
-            {error}
-          </pre>
-        )}
-        {cached.length > 0 && (
+        {error && <InlineMessage tone="danger">{error}</InlineMessage>}
+      </Section>
+      {current && (
+        <Section title="Loaded model">
+          <KeyValue
+            rows={[
+              ['Name', <span title={current.manifest.name}>{current.manifest.name}</span>],
+              ['Version', current.manifest.version],
+              ['Modality', current.manifest.modality],
+              ['Spacing', `${current.manifest.spacing.join(' × ')} mm`],
+              ['Inference', current.manifest.inference.type.replace('_', ' ')],
+              ['SHA-256', <span className="font-mono" title={current.hash}>{current.hash.slice(0, 12)}</span>],
+            ]}
+          />
+        </Section>
+      )}
+      <Section
+        title="Cached models"
+        actions={cached.length > 0 ? <span className="text-caption text-subtle tabular-nums">{cached.length}</span> : undefined}
+      >
+        {cached.length === 0 ? (
+          <p className="text-body-sm text-muted">Models you load are kept in this browser and listed here.</p>
+        ) : (
           <>
-            <Separator />
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                <History className="h-3 w-3" /> Cached models
-              </div>
-              {cached.length > 4 && (
-                <input
-                  type="search"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search cached models…"
-                  aria-label="Search cached models"
-                  className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs placeholder:text-slate-400 focus:border-tamias-accent focus:outline-none focus:ring-2 focus:ring-tamias-accent/20 dark:border-slate-700 dark:bg-slate-900"
-                />
-              )}
-              <ul className="space-y-1">
-                {cached
-                  .filter((m) => {
-                    if (!search.trim()) return true;
-                    const q = search.toLowerCase();
-                    return (
-                      m.name.toLowerCase().includes(q) ||
-                      m.manifest.version.toLowerCase().includes(q) ||
-                      m.manifest.modality.toLowerCase().includes(q)
-                    );
-                  })
-                  .map((m) => {
-                  const isCurrent = current?.hash === m.hash;
-                  return (
-                    <li
-                      key={m.hash}
-                      className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs"
+            {cached.length > 4 && (
+              <SearchInput
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search cached models"
+                aria-label="Search cached models"
+              />
+            )}
+            <ul className="-mx-1 space-y-px">
+              {shown.map((m) => {
+                const isCurrent = current?.hash === m.hash;
+                return (
+                  <li
+                    key={m.hash}
+                    className={cn(
+                      'group flex items-center gap-2 rounded-sm px-1 py-1',
+                      isCurrent ? 'bg-accent-soft' : 'hover:bg-hover'
+                    )}
+                  >
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 text-left disabled:cursor-default"
+                      onClick={() => void handleLoadFromCache(m)}
+                      disabled={isCurrent}
+                      title={`SHA-256 ${m.hash}`}
                     >
-                      <button
-                        type="button"
-                        className="flex-1 truncate text-left hover:underline disabled:cursor-default disabled:no-underline"
-                        onClick={() => handleLoadFromCache(m)}
-                        disabled={isCurrent}
-                        title={`SHA-256 ${m.hash}`}
-                      >
-                        <div className="truncate">
-                          <span className="font-medium text-slate-700">{m.name}</span>{' '}
-                          <span className="text-slate-400">
-                            v{m.manifest.version} · {m.manifest.modality} ·{' '}
-                            {(m.bytes / (1024 * 1024)).toFixed(1)} MB
-                          </span>
-                        </div>
-                        <div className="truncate text-[10px] text-slate-400">
-                          {m.hash.slice(0, 12)}…
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete cached model ${m.name}`}
-                        className="rounded p-1 text-slate-400 hover:bg-red-100 hover:text-red-600"
-                        onClick={() => handleDeleteFromCache(m.hash)}
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
+                      <div className="truncate text-body text-fg">
+                        {m.name} <span className="text-muted">{m.manifest.version}</span>
+                      </div>
+                      <div className="truncate text-caption text-subtle tabular-nums">
+                        {m.manifest.modality} · {(m.bytes / (1024 * 1024)).toFixed(1)} MB ·{' '}
+                        <span className="font-mono">{m.hash.slice(0, 8)}</span>
+                        {isCurrent ? ' · Loaded' : ''}
+                      </div>
+                    </button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Delete cached model ${m.name}`}
+                      onClick={() => void handleDeleteFromCache(m.hash)}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
           </>
         )}
-      </CardContent>
-    </Card>
+      </Section>
+    </>
   );
 }

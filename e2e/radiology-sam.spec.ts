@@ -231,7 +231,7 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
     const frame = await openCtAvm(page);
 
     // SAM 2.1 Tiny, downloaded from Hugging Face into OPFS.
-    await page.getByRole('button', { name: /On-Prem AI/ }).click();
+    await page.getByRole('tab', { name: 'Segment' }).click();
     await page.getByRole('button', { name: /SAM 2\.1 Tiny/ }).click();
     const encode = page.getByRole('button', { name: /Encode current slice/ });
     await expect(encode).toBeEnabled({ timeout: 480_000 });

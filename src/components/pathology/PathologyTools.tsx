@@ -71,14 +71,14 @@ export function PathologyTools({
         />
       </div>
       {dragMode === 'distance' ? (
-        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+        <p className="text-caption text-muted">
           Drag across the slide to measure. The line stays until the next measurement or Reset.
         </p>
       ) : null}
       {dragMode === 'brush' || dragMode === 'eraser' ? (
-        <div className="space-y-2 rounded-md border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-900">
+        <div className="space-y-2 rounded-sm border border-line bg-raised p-2">
           <div>
-            <div className="mb-1 text-[10px] uppercase tracking-wide text-slate-500">Label</div>
+            <div className="mb-1 text-caption text-muted">Label</div>
             <div className="flex flex-wrap gap-1.5">
               {BRUSH_PALETTE.map((c) => (
                 <button
@@ -88,10 +88,10 @@ export function PathologyTools({
                   aria-label={`Brush label ${c.label} (${c.name})`}
                   aria-pressed={brushLabel === c.label}
                   title={`Label ${c.label} (${c.name})`}
-                  className={`h-6 w-6 rounded-md border-2 transition ${
+                  className={`h-6 w-6 rounded-sm border-2 transition ${
                     brushLabel === c.label
-                      ? 'border-slate-900 ring-2 ring-tamias-accent dark:border-white'
-                      : 'border-transparent hover:border-slate-300'
+                      ? 'border-line ring-2 ring-accent'
+                      : 'border-transparent hover:border-line'
                   }`}
                   style={{ backgroundColor: c.hex }}
                 />
@@ -99,9 +99,9 @@ export function PathologyTools({
             </div>
           </div>
           <div>
-            <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wide text-slate-500">
+            <div className="mb-1 flex items-center justify-between text-caption text-muted">
               <span>Radius</span>
-              <span className="tabular-nums text-slate-700 dark:text-slate-300">
+              <span className="tabular-nums text-fg">
                 {brushRadius} px
               </span>
             </div>
@@ -186,7 +186,7 @@ function ToolButton({
     <Button
       variant={active ? 'ink' : 'outline'}
       size="sm"
-      className="h-8 justify-start gap-1.5 px-2 text-[11px]"
+      className="h-8 justify-start gap-1.5 px-2 text-caption"
       onClick={onClick}
       disabled={disabled}
       title={title}

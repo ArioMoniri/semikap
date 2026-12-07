@@ -6,11 +6,48 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- **Interface redesign (G9, #16).** One design system: dark and light palettes as CSS variables
+  (dark by default, light and System in Settings), one Inter type scale of six sizes, 4/6/8 px
+  radii and 1 px borders. The contrast pairs are checked against WCAG AA in
+  `tests/design-tokens.test.ts`, which also lints components for emoji, raw palette colours,
+  gradients and version strings. New primitives in `src/components/ui/`: Tabs, Segmented, Table,
+  Input/Select/Field, Panel sections, EmptyState, Tag/StatusDot and Toast. The shell is now an
+  icon rail with four workspaces (Radiology, Pathology, Benchmark, Models) and Settings, one left
+  panel at a time (resizable from the keyboard), OHIF in the centre, an optional inspector, and a
+  24 px status bar for compute backend, threads, profile, the no-upload state and version.
+  Workspaces are mirrored in the URL (`#/benchmark/leaderboard`; `#/foundation` and panel
+  aliases such as `#/benchmark/classification` still work), Back and Forward move between
+  workspaces and panels, and Alt+Shift+1 to Alt+Shift+4 open them (Alt+Shift+0 for Settings;
+  plain Alt+digit stays with the browser), also while the OHIF viewer has focus. Focus moves
+  into the workspace shown, and a "Skip to content" link is the first Tab stop. Benchmark is a full-width workspace with seven
+  pages; the model registry and the foundation-model panels live under Models, where the
+  foundation panels run on the series open in Radiology. Copy is rewritten throughout: no
+  emoji or status glyphs, no version numbers or debug strings, and every empty state says what
+  to do next. The pathology panels use the same tokens, and its viewer stays dark like OHIF.
+  One file picker (`ui/FilePicker`) and one checkbox replace the browser's native controls;
+  disabled buttons keep their tooltip and primary actions show why they are disabled. Charts
+  use theme-aware Okabe-Ito data colours, a fixed aspect ratio and the type scale. A finished
+  model run readies Radiology's Export panel without switching workspace. Scoring cases shows
+  the per-label table and can be cancelled while HD95 runs; a pathology run shows a summary
+  (area or count per class and the time taken). Dates are ISO (YYYY-MM-DD), counts use proper
+  plurals, and record field names are shown as labels. `e2e/navigation.spec.ts` checks mouse
+  and keyboard reach of every workspace, Back and Forward, focus, the skip link and that no
+  switch reloads OHIF, and regenerates the screenshots in `docs/assets/screenshots/` with
+  `UPDATE_SCREENSHOTS=1`.
+
+### Fixed
+
+- Class merging (`cn`) knew only Tailwind's default font sizes, so a size from the type scale
+  could silently drop a colour class on the same element; it now knows every custom theme key
+  (including `shadow-overlay` and the bare `duration`), with one test per key.
+
 ### Added
 
 - Dead-code check (G8): `npm run knip` runs in CI and must report nothing. `knip.ts` lists the
   entry points knip cannot find (workers, `scripts/*.mjs`, `ohif/*.js`, the `tools/stubs`
-  override target). Four component files are ignored until the UI restyle lands (see the file).
+  override target). Nothing is ignored.
 - `tests/csp.test.ts`: the web and desktop Content-Security-Policies allow the same hosts,
   load no third-party script, and connect only to the download allowlist.
 
