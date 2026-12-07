@@ -4,7 +4,7 @@
  * sets from the same model.
  */
 import { describe, expect, it } from 'vitest';
-import { comparableSets, embeddingSet, type EmbeddingSet } from '../src/lib/monitor/embedding-sets';
+import { comparableSets, embeddingSet, embeddingSetName, type EmbeddingSet } from '../src/lib/monitor/embedding-sets';
 import { clearEmbeddingSet, loadEmbeddingSets, memoryKV, saveEmbeddingSet } from '../src/lib/state/profile-data';
 
 const model = { label: 'Toy encoder 1 (fp32)', name: 'Toy encoder', version: '1', sha256: 'a'.repeat(64) };
@@ -14,6 +14,12 @@ function set(n: number, d: number, over: Partial<EmbeddingSet> = {}): EmbeddingS
 }
 
 describe('embedding sets', () => {
+  it('names a set "Reference" or "Current" unless the user types a name', () => {
+    expect(embeddingSetName('', 'reference')).toBe('Reference');
+    expect(embeddingSetName('   ', 'current')).toBe('Current');
+    expect(embeddingSetName('  Site A,  2026 Q3 ', 'reference')).toBe('Site A, 2026 Q3');
+  });
+
   it('builds a set with a key and checks the vector count', () => {
     const s = set(3, 4);
     expect(s.key).toMatch(/^emb-/);

@@ -180,7 +180,10 @@ earlier in this profile. The images are embedded on this device, one vector per 
 reference set** keeps the vectors in this profile's IndexedDB (`saveEmbeddingSet` in
 `src/lib/state/profile-data.ts`), so later batches can be compared with the same reference
 without the original images. A saved set holds the vectors, the model's name, version and hash,
-and a name: no file names and no pixels. Two sets are compared only when they come from the same
+and a name: no file names and no pixels. The name is "Reference" or "Current" unless you type one
+in the set's **Name** box (it is never taken from the folder, file or series, which can carry
+patient names or accession numbers); the box can be changed after the run, before **Save**. The
+same name appears in the result and the HTML report. Two sets are compared only when they come from the same
 model (same weights hash, or same name and version when there is no hash) and have the same width.
 
 Three tests run in the foundation evaluation worker (`src/workers/foundation-eval.worker.ts`), so
@@ -391,18 +394,26 @@ not the CheXpert labeler and has not been validated against it.
    it. **Pseudo-triggers** contain a trigger word but do not negate ("not only", "gram negative",
    "prior study", "compared with"); their words are skipped. **Stable** pseudo-triggers ("no
    change", "no increase", "no interval change") mean the finding is present and unchanged: the
-   label is positive and the review marks it unchanged.
+   label is positive and the review marks it unchanged. "May" before a day or a year ("CT from May
+   2024"), or written "May" after "from", "in", "since" and similar, is the month, not uncertainty.
 4. **Findings** are matched on word boundaries; the last word also matches with "s" or "es".
    **Exclusions** stop look-alikes ("mass effect" is not a mass, "pericardial effusion" is not a
    pleural effusion).
 5. **Scope.** A negation or uncertainty trigger before a finding applies unless something ends its
    scope in between: a termination term ("but", "however", "although", "except", "which", "there
    is", "due to"), a semicolon, the end of the sentence, or another negation, uncertainty or
-   pseudo-trigger (as in pyConText, a modifier of another kind ends the scope). A comma does not end
-   the scope, so "No pneumothorax, effusion or consolidation" negates all three; a colon does not
-   either, so "Pneumothorax: none" is negative. A trigger after the finding applies backwards on
-   the same terms. History triggers have their own scope, so "No evidence of prior fracture" is
-   still negative.
+   pseudo-trigger (as in pyConText, a modifier of another kind ends the scope), a comma that starts
+   a new clause, or more than 5 words (the NegEx window). A comma starts a new clause when the next
+   word is a determiner ("the", "a"), a size, severity or side word ("large", "mild", "right") or a
+   verb ("is", "shows"), so in "No fracture, large right pneumothorax" and "No acute fracture is
+   identified, the chest shows a large pneumothorax" the pneumothorax is positive. The window
+   counts the words between the trigger and the finding (articles and "of" not counted) and starts
+   again at every finding in between, so a list stays in scope: "No pneumothorax, effusion or
+   consolidation" negates all three, while "No pneumothorax, large effusion" leaves the effusion
+   positive. A colon does not end the scope, so "Pneumothorax: none" is negative. A trigger after
+   the finding applies backwards on the same terms, and also stops at a comma just before it, so
+   in "Small effusion, not present on prior" the effusion is positive. History triggers have their
+   own scope, so "No evidence of prior fracture" is still negative.
 6. **A mention** is uncertain if an uncertainty trigger applies, else negative if a negation
    applies, else, when it is mentioned only as history, whatever "History mentions count as" says
    (uncertain by default, so an old fracture neither agrees nor disagrees with the AI), else
@@ -419,6 +430,10 @@ Examples from the tests (`tests/monitor.report-labels.test.ts`):
 | No evidence of pneumothorax. | negative |
 | No effusion but there is consolidation. | effusion negative, consolidation positive |
 | No pneumothorax, possible small effusion. | pneumothorax negative, effusion uncertain |
+| No pneumothorax, effusion or consolidation. | all three negative |
+| No fracture, large right pneumothorax. | fracture negative, pneumothorax positive |
+| Small effusion, not present on prior. | positive |
+| Compared with CT from May 2024, new pneumothorax. | positive |
 | Cannot exclude pneumothorax. / Pneumothorax cannot be excluded. | uncertain |
 | Pulmonary embolism is not ruled out. | uncertain |
 | Prior rib fracture. | uncertain (history) |
@@ -467,13 +482,13 @@ confirmed by you; the rules' label is kept next to it, and undo returns to it).
 - **Export labels (CSV)**: `report_id, finding, label, provenance, extracted_label, section,
   finding_text, finding_start, finding_end, trigger, trigger_kind, trigger_start, trigger_end,
   historical, stable, extractor_version`. **Export labels (JSON)**: `tamias.report-labels.v1` with
-  the extractor version (`tamias-report-rules/1`) and the lexicon id. Offsets point into the
+  the extractor version (`tamias-report-rules/2`) and the lexicon id. Offsets point into the
   original report. The report text itself is not exported and not saved: it stays in the tab's
   memory and is gone on reload.
 - **Use as the read in monitoring records** copies the labels of the chosen finding into the
   `read` of the monitoring records with the same id: positive, negative or uncertain, with `source`
   "report-rules" for extracted labels and "manual" for confirmed ones, `extractorVersion`
-  "tamias-report-rules/1 <lexicon id>", and the time as `labelDateTime`. Report ids are matched
+  "tamias-report-rules/2 <lexicon id>", and the time as `labelDateTime`. Report ids are matched
   with `examId` as given, then after hashing with this profile's salt (as **Pseudonymise IDs and
   import** does), so raw accession numbers in the reports file match pseudonymised records. "Not
   mentioned" counts as a negative read unless you untick that option. Agreement, drift and

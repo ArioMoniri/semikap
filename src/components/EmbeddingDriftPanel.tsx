@@ -5,7 +5,8 @@
  * the two distributions with MMD², a domain classifier and KS on principal
  * components. The statistics run in the foundation evaluation worker; the
  * alarms join the other drift alarms through `onResult`. Saved sets keep the
- * vectors and the model, not file names or pixels.
+ * vectors, the model and a name ("Reference", "Current" or what the user
+ * types), not file, folder or series names, and no pixels.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -17,7 +18,7 @@ import type { ImageSource } from '../lib/foundation/image-source';
 import { foundationRuntime } from '../lib/foundation/runtime';
 import { modelRef, useFoundationStore, type LoadedFoundationModel } from '../lib/foundation/store';
 import { EMBEDDING_DRIFT_DEFAULTS, type EmbeddingDriftResult } from '../lib/monitor/embedding-drift';
-import { comparableSets, embeddingSet, type EmbeddingModelId, type EmbeddingSet } from '../lib/monitor/embedding-sets';
+import { comparableSets, embeddingSet, embeddingSetName, type EmbeddingModelId, type EmbeddingSet, type EmbeddingSide } from '../lib/monitor/embedding-sets';
 import { useCurrentSeriesSource } from '../lib/ohif/use-current-series';
 import { clearEmbeddingSet, loadEmbeddingSets, saveEmbeddingSet } from '../lib/state/profile-data';
 import { count } from '../lib/ui/format';
@@ -68,6 +69,7 @@ function thin(flat: number[], max: number): { x: number; y: number }[] {
 
 function SetPicker({
   title,
+  side,
   testId,
   state,
   onChange,
@@ -76,6 +78,7 @@ function SetPicker({
   computed,
 }: {
   title: string;
+  side: EmbeddingSide;
   testId: string;
   state: SideState;
   onChange(s: SideState): void;
@@ -103,7 +106,7 @@ function SetPicker({
           hideLabel
           directory
           testId={`${testId}-folder`}
-          onFiles={(f) => onChange({ ...state, files: imageFiles(f), name: state.name || f[0]?.webkitRelativePath.split('/')[0] || state.name })}
+          onFiles={(f) => onChange({ ...state, files: imageFiles(f) })}
         />
       )}
       {state.kind === 'folder' && state.files.length > 0 && <div className="text-caption text-muted">{count(state.files.length, 'image')} selected.</div>}
@@ -122,7 +125,9 @@ function SetPicker({
           Name
           <input
             aria-label={`${title}: name`}
-            placeholder={title}
+            placeholder={embeddingSetName('', side)}
+            title="Saved and reported under this name; folder and file names are not kept"
+            maxLength={80}
             className={`${SELECT} flex-1`}
             value={state.name}
             onChange={(e) => onChange({ ...state, name: e.target.value })}
@@ -178,15 +183,16 @@ export function EmbeddingDriftPanel({
     (!needsModel || !!model) &&
     [ref, cur].every((s) => (s.kind === 'folder' ? s.files.length > 0 : s.kind === 'series' ? !!series : !!s.savedKey));
 
-  async function embedSide(s: SideState, signal: AbortSignal, label: string): Promise<EmbeddingSet> {
+  async function embedSide(s: SideState, side: EmbeddingSide, signal: AbortSignal): Promise<EmbeddingSet> {
+    const label = embeddingSetName('', side);
     if (s.kind === 'saved') {
       const hit = saved.find((x) => x.key === s.savedKey);
       if (!hit) throw new Error(`${label}: choose a saved set.`);
       return hit;
     }
     if (!model) throw new Error('Load an image encoder first.');
-    const source = s.kind === 'series' ? series : fileImageSource(s.name || label, s.files);
-    const name = s.name.trim() || (s.kind === 'series' && series ? series.label : label);
+    const name = embeddingSetName(s.name, side);
+    const source = s.kind === 'series' ? series : fileImageSource(name, s.files);
     if (!source) throw new Error(`${label}: no series is open in Radiology.`);
     const r = await foundationRuntime().embedSource(model.id, source, {
       signal,
@@ -204,8 +210,8 @@ export function EmbeddingDriftPanel({
     setResult(null);
     onResult(null);
     try {
-      const a = await embedSide(ref, ctl.signal, 'Reference');
-      const b = await embedSide(cur, ctl.signal, 'Current');
+      const a = await embedSide(ref, 'reference', ctl.signal);
+      const b = await embedSide(cur, 'current', ctl.signal);
       setSets({ ref: a, cur: b });
       const why = comparableSets(a, b);
       if (why) throw new Error(why);
@@ -235,9 +241,12 @@ export function EmbeddingDriftPanel({
   }
 
   async function onSave(which: 'ref' | 'cur') {
-    const s = sets[which];
-    if (!s || !profileId) return;
+    const computed = sets[which];
+    if (!computed || !profileId) return;
+    // Saved under the name in the box now, so a set can be renamed after it was embedded.
+    const s = { ...computed, name: embeddingSetName((which === 'ref' ? ref : cur).name, which === 'ref' ? 'reference' : 'current') };
     await saveEmbeddingSet(profileId, s);
+    setSets((prev) => ({ ...prev, [which]: s }));
     setSaved(await loadEmbeddingSets(profileId));
     setNotice(`Saved "${s.name}" (${count(s.n, 'vector')}) in this profile. Only the vectors and the model are kept.`);
   }
@@ -280,8 +289,8 @@ export function EmbeddingDriftPanel({
       </label>
 
       <div className="grid gap-2 md:grid-cols-2">
-        <SetPicker title="Reference set" testId="embedding-reference" state={ref} onChange={setRef} saved={saved} series={series} computed={sets.ref} />
-        <SetPicker title="Current set" testId="embedding-current" state={cur} onChange={setCur} saved={saved} series={series} computed={sets.cur} />
+        <SetPicker title="Reference set" side="reference" testId="embedding-reference" state={ref} onChange={setRef} saved={saved} series={series} computed={sets.ref} />
+        <SetPicker title="Current set" side="current" testId="embedding-current" state={cur} onChange={setCur} saved={saved} series={series} computed={sets.cur} />
       </div>
 
       <div className="flex flex-wrap items-center gap-3 text-muted">

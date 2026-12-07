@@ -65,15 +65,23 @@ test('embedding drift: two image folders, alarms with the other drift alarms, sa
   const [report] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Export HTML report' }).click()]);
   const html = readFileSync((await report.path())!, 'utf8');
   expect(html).toContain('Embedding drift');
+  // Sets are named "Reference" and "Current", never after the picked folders.
+  expect(html).toContain('Reference');
+  expect(html).not.toContain('central');
+  expect(html).not.toContain('edges');
 
   // Save the reference set and pick it again from the profile.
+  // Save the reference set under a name the user types, and pick it again from the profile.
+  await drift.getByLabel('Reference set: name').fill('Baseline Q3');
   await drift.getByRole('button', { name: 'Save reference set' }).click();
-  await expect(drift).toContainText('Saved "central"');
+  await expect(drift).toContainText('Saved "Baseline Q3"');
   await drift.getByTestId('embedding-reference').getByLabel(/Saved set/).check();
-  await expect(drift.getByLabel('Reference set: saved set')).toContainText('central');
+  await expect(drift.getByLabel('Reference set: saved set')).toContainText('Baseline Q3');
+  await expect(drift.getByLabel('Reference set: saved set')).not.toContainText('central');
   await drift.getByLabel('Reference set: saved set').selectOption({ index: 1 });
   await drift.getByTestId('embedding-drift-run').click();
-  await expect(drift.getByTestId('embedding-drift-result')).toContainText('against central');
+  await expect(drift.getByTestId('embedding-drift-result')).toContainText('Current (');
+  await expect(drift.getByTestId('embedding-drift-result')).toContainText('against Baseline Q3');
 
   expect(errors).toEqual([]);
 });
@@ -135,7 +143,7 @@ test('labels from reports: review, override, export and use as the read', async 
   const records = readFileSync((await rec.path())!, 'utf8');
   const line = records.split('\n').find((l) => l.startsWith(ids[2]!))!;
   expect(line).toContain('manual');
-  expect(line).toContain('tamias-report-rules/1');
+  expect(line).toContain('tamias-report-rules/2');
 
   expect(errors).toEqual([]);
 });

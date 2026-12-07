@@ -12,17 +12,27 @@
  * 3. Triggers are matched first, longest phrase first; pseudo-triggers ("not
  *    only", "no change") consume their words so the "no" inside them is not a
  *    negation. A post-trigger takes a preceding auxiliary with it ("is" in "is
- *    not seen").
+ *    not seen"). "May" before a day or a year ("May 2024"), or written "May"
+ *    after "from", "in", "since" and similar, is the month, not uncertainty.
  * 4. Findings are matched on word boundaries (the last word also with "s" or
  *    "es"), unless an exclusion phrase of that finding covers them.
  * 5. Scope. A negation or uncertainty trigger before a finding applies when
  *    nothing ends its scope in between: a termination term ("but", "however"),
- *    a semicolon, the end of the sentence, or another negation,
- *    uncertainty or pseudo-trigger (pyConText: a modifier of another kind ends
- *    the scope). A trigger after the finding applies backwards on the same
- *    terms. Historical triggers have their own scope and only stop at
- *    termination terms and punctuation, so "no evidence of prior fracture"
- *    stays negated.
+ *    a semicolon, the end of the sentence, another negation, uncertainty or
+ *    pseudo-trigger (pyConText: a modifier of another kind ends the scope), a
+ *    comma that starts a new clause, or more than `SCOPE_WORDS` words (the
+ *    NegEx window, Chapman et al. 2001). A comma starts a new clause when the
+ *    next word is a determiner ("the", "a"), a size, severity or side word
+ *    ("large", "mild", "right") or a verb ("is", "shows"); for a trigger after
+ *    the finding, also when the trigger itself follows the comma ("Small
+ *    effusion, not present on prior"). The window counts the words between
+ *    the trigger and the finding, without articles and "of", and starts again
+ *    at every finding in between, so a list stays in scope: "No pneumothorax,
+ *    effusion or consolidation" negates all three, while "No pneumothorax,
+ *    large effusion" leaves the effusion positive. A trigger after the finding
+ *    applies backwards on the same terms. Historical triggers have their own
+ *    scope (not ended by negation or uncertainty triggers, otherwise the
+ *    same), so "no evidence of prior fracture" stays negated.
  * 6. A mention is uncertain if an uncertainty trigger applies, else negative if
  *    a negation applies, else (if historical) `historicalAs` (uncertain by
  *    default), else positive. A `stable` pseudo-trigger ("no increase in")
@@ -36,7 +46,7 @@
 import { DEFAULT_LEXICON, type LabelValue, type Lexicon } from './report-lexicon';
 
 /** Version of the rules; the lexicon id is recorded next to it. */
-export const EXTRACTOR_VERSION = 'tamias-report-rules/1';
+export const EXTRACTOR_VERSION = 'tamias-report-rules/2';
 
 export type SectionKind = 'impression' | 'findings' | 'other' | 'ignored';
 
@@ -279,6 +289,72 @@ function matchAt(toks: Tok[], i: number, phrase: string[], plural: boolean): num
 
 const AUXILIARIES = new Set(['is', 'are', 'was', 'were', 'be', 'been', 'has', 'have', 'had']);
 
+/** Most words between a trigger (or the previous finding of a list) and a finding: the NegEx window. */
+const SCOPE_WORDS = 5;
+/** Not counted in the window ("no evidence of a pneumothorax"). */
+const WINDOW_FILLERS = new Set(['a', 'an', 'the', 'of']);
+/** After a comma, these start a new clause: determiners, size, severity and side words, verbs. */
+const CLAUSE_STARTS = new Set([
+  'the',
+  'a',
+  'an',
+  'this',
+  'these',
+  'that',
+  'those',
+  'its',
+  'their',
+  'small',
+  'large',
+  'moderate',
+  'mild',
+  'severe',
+  'massive',
+  'tiny',
+  'trace',
+  'minimal',
+  'extensive',
+  'big',
+  'huge',
+  'left',
+  'right',
+  'bilateral',
+  'is',
+  'are',
+  'was',
+  'were',
+  'has',
+  'have',
+  'had',
+  'shows',
+  'show',
+  'showed',
+  'demonstrates',
+  'demonstrated',
+  'reveals',
+  'revealed',
+  'measures',
+  'measuring',
+  'remains',
+  'remain',
+  'persists',
+  'persist',
+  'appears',
+  'appear',
+]);
+
+/** "may" followed by a day or a year. */
+const DAY_OR_YEAR = /^(?:\d{1,2}(?:st|nd|rd|th)?|\d{4})$/;
+const DATE_PREPOSITIONS = new Set(['from', 'in', 'on', 'of', 'since', 'during', 'until', 'till', 'dated', 'before', 'after', 'by']);
+
+/** Token i is "may" the month ("CT from May 2024"), not the uncertainty trigger. */
+function isMonthMay(text: string, toks: Tok[], i: number): boolean {
+  const next = toks[i + 1];
+  if (next && !next.punct && DAY_OR_YEAR.test(next.w)) return true;
+  const prev = toks[i - 1];
+  return !!prev && !prev.punct && DATE_PREPOSITIONS.has(prev.w) && text.slice(toks[i]!.start, toks[i]!.end) === 'May';
+}
+
 interface FoundTrigger {
   category: TriggerCategory;
   pre: boolean;
@@ -337,6 +413,7 @@ function sentenceMentions(
         len = l;
       }
     }
+    if (best && len === 1 && best.words[0] === 'may' && isMonthMay(text, toks, i)) best = null;
     if (best && len > 0) {
       let a = i;
       if (best.post) while (a > 0 && !inTrigger[a - 1] && AUXILIARIES.has(toks[a - 1]!.w)) a--;
@@ -350,7 +427,8 @@ function sentenceMentions(
   const triggerAt = new Map<number, FoundTrigger>();
   for (const f of found) for (let k = f.a; k < f.b; k++) triggerAt.set(k, f);
 
-  const out: Mention[] = [];
+  const spans: { id: string; a: number; b: number }[] = [];
+  const inFinding = new Uint8Array(toks.length);
   for (const fd of lex.findings) {
     const blocked = new Uint8Array(toks.length);
     for (const ex of fd.exclusions) {
@@ -377,15 +455,39 @@ function sentenceMentions(
         i++;
         continue;
       }
-      out.push(resolveMention(text, toks, i, i + len, triggerAt, fd.id, section, range, historicalAs));
+      spans.push({ id: fd.id, a: i, b: i + len });
+      for (let k = i; k < i + len; k++) inFinding[k] = 1;
       i += len;
     }
   }
-  return out;
+  return spans.map((sp) => resolveMention(text, toks, sp.a, sp.b, triggerAt, inFinding, sp.id, section, range, historicalAs));
 }
 
 function isTermination(t: FoundTrigger | undefined): boolean {
   return t?.category === 'termination';
+}
+
+/** The comma at token k starts a new clause; `backward` when looking from a trigger after the finding. */
+function clauseComma(toks: Tok[], k: number, triggerAt: Map<number, FoundTrigger>, backward: boolean): boolean {
+  if (toks[k]!.w !== ',') return false;
+  let n = k + 1;
+  if (toks[n]?.w === 'and') n++;
+  const next = toks[n];
+  if (!next || next.punct) return false;
+  if (backward && triggerAt.get(n)?.a === n) return true;
+  return CLAUSE_STARTS.has(next.w) && !triggerAt.has(n);
+}
+
+/** Counts window words while walking from a finding towards a trigger; true once the window is exceeded. */
+function windowStep(toks: Tok[], k: number, triggerAt: Map<number, FoundTrigger>, inFinding: Uint8Array, gap: { n: number }): boolean {
+  if (inFinding[k]) {
+    gap.n = 0;
+    return false;
+  }
+  const t = toks[k]!;
+  if (t.punct || triggerAt.has(k) || WINDOW_FILLERS.has(t.w)) return false;
+  gap.n += 1;
+  return gap.n > SCOPE_WORDS;
 }
 
 function resolveMention(
@@ -394,6 +496,7 @@ function resolveMention(
   a: number,
   b: number,
   triggerAt: Map<number, FoundTrigger>,
+  inFinding: Uint8Array,
   findingId: string,
   section: Section,
   range: [number, number],
@@ -403,10 +506,11 @@ function resolveMention(
   let preCertainty: FoundTrigger | null = null;
   let preHistorical: FoundTrigger | null = null;
   let certaintyOpen = true;
+  const gap = { n: 0 };
   for (let k = a - 1; k >= 0; k--) {
     const tok = toks[k]!;
     const trig = triggerAt.get(k);
-    if (tok.stop || isTermination(trig)) break;
+    if (tok.stop || isTermination(trig) || clauseComma(toks, k, triggerAt, false) || windowStep(toks, k, triggerAt, inFinding, gap)) break;
     if (!trig) continue;
     if (k !== trig.a) continue; // visit each trigger once, at its first token
     if (certaintyOpen && CERTAINTY.has(trig.category)) {
@@ -419,10 +523,11 @@ function resolveMention(
   let postCertainty: FoundTrigger | null = null;
   let postHistorical: FoundTrigger | null = null;
   certaintyOpen = true;
+  gap.n = 0;
   for (let k = b; k < toks.length; k++) {
     const tok = toks[k]!;
     const trig = triggerAt.get(k);
-    if (tok.stop || isTermination(trig)) break;
+    if (tok.stop || isTermination(trig) || clauseComma(toks, k, triggerAt, true) || windowStep(toks, k, triggerAt, inFinding, gap)) break;
     if (!trig) continue;
     if (k !== trig.a) continue;
     if (certaintyOpen && CERTAINTY.has(trig.category)) {

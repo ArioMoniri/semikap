@@ -93,6 +93,42 @@ describe('scope', () => {
     expect(label(text, 'consolidation')).toBe('positive');
     expect(label(text, 'pneumothorax')).toBe('negative');
   });
+
+  it('ends at a comma that starts a new clause', () => {
+    expect(label('No fracture, large right pneumothorax.', 'pneumothorax')).toBe('positive');
+    expect(label('No fracture, large right pneumothorax.', 'fracture')).toBe('negative');
+    const text = 'No acute fracture is identified, the chest shows a large pneumothorax.';
+    expect(label(text, 'pneumothorax')).toBe('positive');
+    expect(label(text, 'fracture')).toBe('negative');
+    expect(label('No pneumothorax, mild cardiomegaly.', 'cardiomegaly')).toBe('positive');
+  });
+
+  it('does not run backwards through a comma before the trigger', () => {
+    expect(label('Small effusion, not present on prior.', 'pleural-effusion')).toBe('positive');
+    expect(label('Effusion, the pneumothorax is not seen.', 'pleural-effusion')).toBe('positive');
+    expect(label('Effusion, the pneumothorax is not seen.', 'pneumothorax')).toBe('negative');
+  });
+
+  it('is limited to a window of words (NegEx)', () => {
+    const text = 'No acute fracture is identified and the right lung shows a large pneumothorax.';
+    expect(label(text, 'fracture')).toBe('negative');
+    expect(label(text, 'pneumothorax')).toBe('positive');
+    expect(label('No radiographic evidence of acute displaced rib fracture.', 'fracture')).toBe('negative');
+    const backward = 'Pneumothorax persists at the right apex with the drain in place and effusion is not seen.';
+    expect(label(backward, 'pneumothorax')).toBe('positive');
+    expect(label(backward, 'pleural-effusion')).toBe('negative');
+  });
+
+  it('keeps negated lists in scope, and ends at a positive item', () => {
+    const text = 'No pneumothorax, effusion or consolidation.';
+    for (const f of ['pneumothorax', 'pleural-effusion', 'consolidation']) expect(label(text, f)).toBe('negative');
+    expect(label('No pneumothorax or effusion.', 'pneumothorax')).toBe('negative');
+    expect(label('No pneumothorax or effusion.', 'pleural-effusion')).toBe('negative');
+    expect(label('No pneumothorax or large effusion.', 'pleural-effusion')).toBe('negative');
+    expect(label('No pneumothorax, large effusion.', 'pneumothorax')).toBe('negative');
+    expect(label('No pneumothorax, large effusion.', 'pleural-effusion')).toBe('positive');
+    expect(label('Pneumothorax, effusion and consolidation are not seen.', 'pneumothorax')).toBe('negative');
+  });
 });
 
 describe('uncertainty', () => {
@@ -110,6 +146,14 @@ describe('uncertainty', () => {
     const r = labelFor(text, finding);
     expect(r.label).toBe('uncertain');
     expect(r.evidence!.trigger!.kind).toBe('uncertainty');
+  });
+
+  it('reads "May" before a day or a year as the month', () => {
+    expect(label('Compared with CT from May 2024, new pneumothorax.', 'pneumothorax')).toBe('positive');
+    expect(label('Pneumothorax, unchanged since May 3, 2025.', 'pneumothorax')).toBe('positive');
+    expect(label('Effusion, smaller than in May.', 'pleural-effusion')).toBe('positive');
+    expect(label('This may represent a small pneumothorax.', 'pneumothorax')).toBe('uncertain');
+    expect(label('MAY REPRESENT PNEUMOTHORAX.', 'pneumothorax')).toBe('uncertain');
   });
 });
 

@@ -31,6 +31,17 @@ export interface EmbeddingSet {
   createdAt: string;
 }
 
+export type EmbeddingSide = 'reference' | 'current';
+
+/**
+ * The name a set is shown, saved and reported under: what the user typed, else
+ * "Reference" or "Current". Never a folder, file or series name, which can
+ * carry patient names or accession numbers.
+ */
+export function embeddingSetName(typed: string, side: EmbeddingSide): string {
+  return typed.trim().replace(/\s+/g, ' ') || (side === 'reference' ? 'Reference' : 'Current');
+}
+
 let counter = 0;
 
 export function embeddingSet(s: Omit<EmbeddingSet, 'key' | 'createdAt'> & { key?: string; createdAt?: string }): EmbeddingSet {
