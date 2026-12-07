@@ -31,6 +31,10 @@
  *     OHIF's onnxruntime folder (ort/) except the one WASM binary its
  *     AI-assisted labelmap tools (Marker Guided Labelmap, Labelmap Assist)
  *     load; see OHIF_ORT_WASM, rewriteOhifAiAssets and assertOhifOrtRuntime.
+ *   - Every bundled copy of ndarray compiles its view classes with
+ *     `new Function`, which the CSP forbids; the DICOM-SEG loader needs them.
+ *     patchNdarrayNoEval swaps in an eval-free equivalent and
+ *     assertOhifNoEvalNdarray fails the build if an upgrade moves it.
  *
  * Usage: node scripts/vendor-ohif.mjs [outDir]   (default: public/ohif)
  * Idempotent: the copy is skipped when the stamp matches the pinned version
@@ -142,6 +146,8 @@ export function rewriteOhifIndexHtml(html, { csp }) {
   if (!out.includes('tamias-boot.js')) {
     out = out.replace('</head>', `${boot}</head>`);
   }
+  // TAMIAS accent and wordmark (ohif/tamias-theme.css), after OHIF's styles.
+  out = out.replace('</head>', `<link rel="stylesheet" href="${OHIF_BASE}tamias-theme.css"></head>`);
   const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
   out = out.replace(/<meta charset="UTF-8">/i, (m) => `${m}${meta}`);
   out = out.replace('<title>OHIF Viewer</title>', '<title>TAMIAS viewer</title>');
@@ -212,6 +218,261 @@ export function assertOhifOrtRuntime(bundles) {
     const simd = new RegExp(`"ort-wasm-simd\\.wasm"\\?\\w+\\+"${OHIF_ORT_WASM.replace(/\./g, '\\.')}"`);
     if (!simd.test(js)) fail(`no longer loads ${OHIF_ORT_WASM} for its SIMD build`);
   }
+}
+
+/**
+ * Marker left in every ndarray copy patchNdarrayNoEval rewrote (checked by
+ * assertOhifNoEvalNdarray).
+ */
+export const NDARRAY_NO_EVAL_MARKER = 'TAMIAS: ndarray views without eval';
+
+/**
+ * Drop-in replacement for ndarray 1.0.x `compileConstructor(dtype, dimension)`.
+ *
+ * Upstream generates each view class (one per dtype and dimension) as source
+ * text and compiles it with `new Function`. The OHIF document's CSP has no
+ * 'unsafe-eval', so that throws an EvalError the first time anything builds
+ * an ndarray: @cornerstonejs/adapters does, for every frame of a DICOM-SEG it
+ * loads (`ndarray(view, [Rows, Columns])` before aligning the frame with its
+ * source image), and so do the dcmjs copies in the app chunk. "Loading SEG…"
+ * then never finishes. This version builds the same views from closures:
+ * same constructor signatures (`(a)` for the trivial view, `(a,b,c,d)` for
+ * 0-d, `(data, shape, stride, offset)` otherwise), same prototype members
+ * (dtype, dimension, size, order, get, set, index, hi, lo, step, transpose,
+ * pick, valueOf for 0-d) and the same arithmetic. Fixed-arity fast paths
+ * cover the 1-3 dimensional views the SEG loader uses per pixel.
+ * `CACHED_CONSTRUCTORS` and `order` are the module's own bindings.
+ */
+const NDARRAY_NO_EVAL_CONSTRUCTOR = `function compileConstructor(dtype, dimension) {
+  /* ${NDARRAY_NO_EVAL_MARKER} (scripts/vendor-ohif.mjs) */
+  var useGetters = dtype === "generic";
+  if (dimension === -1) {
+    var Nil = function (a) { this.data = a; };
+    var np = Nil.prototype;
+    np.dtype = dtype;
+    np.index = function () { return -1; };
+    np.size = 0;
+    np.dimension = -1;
+    np.shape = np.stride = np.order = [];
+    np.lo = np.hi = np.transpose = np.step = function () { return new Nil(this.data); };
+    np.get = np.set = function () {};
+    np.pick = function () { return null; };
+    return function (a) { return new Nil(a); };
+  }
+  if (dimension === 0) {
+    var Zero = function (a, d) { this.data = a; this.offset = d; };
+    var zp = Zero.prototype;
+    var trivial = CACHED_CONSTRUCTORS[dtype][0];
+    zp.dtype = dtype;
+    zp.index = function () { return this.offset; };
+    zp.dimension = 0;
+    zp.size = 1;
+    zp.shape = zp.stride = zp.order = [];
+    zp.lo = zp.hi = zp.transpose = zp.step = function () { return new Zero(this.data, this.offset); };
+    zp.pick = function () { return trivial(this.data); };
+    zp.valueOf = zp.get = useGetters
+      ? function () { return this.data.get(this.offset); }
+      : function () { return this.data[this.offset]; };
+    zp.set = useGetters
+      ? function (v) { return this.data.set(this.offset, v); }
+      : function (v) { return (this.data[this.offset] = v); };
+    return function (a, b, c, d) { return new Zero(a, d); };
+  }
+  var n = dimension;
+  var ctorList = CACHED_CONSTRUCTORS[dtype];
+  var View = function (a, shape, stride, d) {
+    this.data = a;
+    this.shape = shape;
+    this.stride = stride;
+    this.offset = d | 0;
+  };
+  var proto = View.prototype;
+  proto.dtype = dtype;
+  proto.dimension = n;
+  Object.defineProperty(proto, "size", {
+    get: function () {
+      var s = 1;
+      for (var k = 0; k < n; ++k) s *= this.shape[k];
+      return s;
+    }
+  });
+  if (n === 1) {
+    proto.order = [0];
+  } else if (n === 2) {
+    Object.defineProperty(proto, "order", {
+      get: function () { return Math.abs(this.stride[0]) > Math.abs(this.stride[1]) ? [1, 0] : [0, 1]; }
+    });
+  } else if (n === 3) {
+    Object.defineProperty(proto, "order", {
+      get: function () {
+        var s0 = Math.abs(this.stride[0]), s1 = Math.abs(this.stride[1]), s2 = Math.abs(this.stride[2]);
+        if (s0 > s1) {
+          if (s1 > s2) return [2, 1, 0];
+          if (s0 > s2) return [1, 2, 0];
+          return [1, 0, 2];
+        }
+        if (s0 > s2) return [2, 0, 1];
+        if (s2 > s1) return [0, 1, 2];
+        return [0, 2, 1];
+      }
+    });
+  } else {
+    Object.defineProperty(proto, "order", { get: order });
+  }
+  var index;
+  if (n === 1) {
+    index = function (i0) { return this.offset + this.stride[0] * i0; };
+  } else if (n === 2) {
+    index = function (i0, i1) { return this.offset + this.stride[0] * i0 + this.stride[1] * i1; };
+  } else if (n === 3) {
+    index = function (i0, i1, i2) {
+      return this.offset + this.stride[0] * i0 + this.stride[1] * i1 + this.stride[2] * i2;
+    };
+  } else {
+    index = function () {
+      var x = this.offset;
+      for (var k = 0; k < n; ++k) x += this.stride[k] * arguments[k];
+      return x;
+    };
+  }
+  proto.index = index;
+  if (n === 1) {
+    proto.get = useGetters
+      ? function (i0) { return this.data.get(this.offset + this.stride[0] * i0); }
+      : function (i0) { return this.data[this.offset + this.stride[0] * i0]; };
+    proto.set = useGetters
+      ? function (i0, v) { return this.data.set(this.offset + this.stride[0] * i0, v); }
+      : function (i0, v) { return (this.data[this.offset + this.stride[0] * i0] = v); };
+  } else if (n === 2) {
+    proto.get = useGetters
+      ? function (i0, i1) { return this.data.get(this.offset + this.stride[0] * i0 + this.stride[1] * i1); }
+      : function (i0, i1) { return this.data[this.offset + this.stride[0] * i0 + this.stride[1] * i1]; };
+    proto.set = useGetters
+      ? function (i0, i1, v) { return this.data.set(this.offset + this.stride[0] * i0 + this.stride[1] * i1, v); }
+      : function (i0, i1, v) { return (this.data[this.offset + this.stride[0] * i0 + this.stride[1] * i1] = v); };
+  } else {
+    proto.get = function () {
+      var x = index.apply(this, arguments);
+      return useGetters ? this.data.get(x) : this.data[x];
+    };
+    proto.set = function () {
+      var x = index.apply(this, arguments);
+      var v = arguments[n];
+      return useGetters ? this.data.set(x, v) : (this.data[x] = v);
+    };
+  }
+  proto.hi = function () {
+    var a = new Array(n);
+    for (var k = 0; k < n; ++k) {
+      var i = arguments[k];
+      a[k] = typeof i !== "number" || i < 0 ? this.shape[k] : i | 0;
+    }
+    return new View(this.data, a, this.stride.slice(0, n), this.offset);
+  };
+  proto.lo = function () {
+    var b = this.offset, a = this.shape.slice(0, n), c = this.stride.slice(0, n);
+    for (var k = 0; k < n; ++k) {
+      var i = arguments[k];
+      if (typeof i === "number" && i >= 0) {
+        var d = i | 0;
+        b += c[k] * d;
+        a[k] -= d;
+      }
+    }
+    return new View(this.data, a, c, b);
+  };
+  proto.step = function () {
+    var a = this.shape.slice(0, n), b = this.stride.slice(0, n), c = this.offset;
+    for (var k = 0; k < n; ++k) {
+      var i = arguments[k];
+      if (typeof i === "number") {
+        var d = i | 0;
+        if (d < 0) {
+          c += b[k] * (a[k] - 1);
+          a[k] = Math.ceil(-a[k] / d);
+        } else {
+          a[k] = Math.ceil(a[k] / d);
+        }
+        b[k] *= d;
+      }
+    }
+    return new View(this.data, a, b, c);
+  };
+  proto.transpose = function () {
+    var a = new Array(n), b = new Array(n);
+    for (var k = 0; k < n; ++k) {
+      var i = arguments[k];
+      i = i === undefined ? k : i | 0;
+      a[k] = this.shape[i];
+      b[k] = this.stride[i];
+    }
+    return new View(this.data, a, b, this.offset);
+  };
+  proto.pick = function () {
+    var a = [], b = [], c = this.offset;
+    for (var k = 0; k < n; ++k) {
+      var i = arguments[k];
+      if (typeof i === "number" && i >= 0) {
+        c = (c + this.stride[k] * i) | 0;
+      } else {
+        a.push(this.shape[k]);
+        b.push(this.stride[k]);
+      }
+    }
+    return ctorList[a.length + 1](this.data, a, b, c);
+  };
+  return function (data, shape, stride, offset) {
+    return new View(data, Array.prototype.slice.call(shape, 0, n), Array.prototype.slice.call(stride, 0, n), offset);
+  };
+}`;
+
+const NDARRAY_COMPILE_START = 'function compileConstructor(dtype, dimension) {';
+const NDARRAY_COMPILE_END = /return procedure\(CACHED_CONSTRUCTORS\[dtype\], order\);?\s*\n[ \t]*\}/;
+
+/**
+ * Replace every bundled copy of ndarray's eval-based compileConstructor with
+ * NDARRAY_NO_EVAL_CONSTRUCTOR. Throws when a copy is found whose end cannot
+ * be located (an ndarray upgrade changed the function), so the build stops
+ * instead of shipping a SEG loader that fails at run time.
+ */
+export function patchNdarrayNoEval(js) {
+  if (!js.includes(NDARRAY_COMPILE_START)) return js;
+  let out = '';
+  let rest = js;
+  for (;;) {
+    const start = rest.indexOf(NDARRAY_COMPILE_START);
+    if (start < 0) break;
+    const tail = rest.slice(start);
+    const end = NDARRAY_COMPILE_END.exec(tail);
+    if (!end || !tail.slice(0, end.index).includes('new Function("CTOR_LIST", "ORDER"')) {
+      throw new Error(
+        'vendor-ohif: found ndarray compileConstructor but not its upstream body; revisit patchNdarrayNoEval for this OHIF version.'
+      );
+    }
+    out += rest.slice(0, start) + NDARRAY_NO_EVAL_CONSTRUCTOR;
+    rest = tail.slice(end.index + end[0].length);
+  }
+  return out + rest;
+}
+
+/**
+ * Check the vendored bundles: ndarray is still bundled where the DICOM-SEG
+ * loader needs it, and no copy of it compiles code at run time (the OHIF
+ * CSP forbids eval). Throws when an OHIF upgrade moved or changed it.
+ */
+export function assertOhifNoEvalNdarray(bundles) {
+  const fail = (why) => {
+    throw new Error(`vendor-ohif: ${why}; revisit patchNdarrayNoEval before shipping (DICOM-SEG would fail to load).`);
+  };
+  const copies = bundles.filter((js) => js.includes('function compileConstructor(dtype, dimension)'));
+  if (copies.length === 0) fail('no bundled ndarray found');
+  for (const js of copies) {
+    if (!js.includes(NDARRAY_NO_EVAL_MARKER)) fail('an ndarray copy was not patched');
+    if (/new Function\("(CTOR_LIST|TrivialArray)"/.test(js)) fail('an ndarray copy still compiles views with new Function');
+  }
+  const segLoader = bundles.filter((js) => js.includes('alignPixelDataWithSourceData') && /\bndarray\(/.test(js));
+  if (segLoader.length === 0) fail('the DICOM-SEG loader (@cornerstonejs/adapters) no longer builds ndarrays where expected');
+  for (const js of segLoader) if (!js.includes(NDARRAY_NO_EVAL_MARKER)) fail('the DICOM-SEG loader bundle has an unpatched ndarray');
 }
 
 /** Rebase root-absolute url(/…) references (fonts) in CSS onto /ohif/. */
@@ -400,7 +661,7 @@ export async function vendorOhif({ repoRoot, outDir, log = console.log, srcDir: 
       const dest = join(outDir, rel);
       await mkdir(dirname(dest), { recursive: true });
       if (rel.endsWith('.js') && !rel.includes(sep)) {
-        const js = rewriteOhifAiAssets(rebaseWebpackPublicPath(await readFile(join(srcDir, rel), 'utf8')));
+        const js = patchNdarrayNoEval(rewriteOhifAiAssets(rebaseWebpackPublicPath(await readFile(join(srcDir, rel), 'utf8'))));
         bundles.push(js);
         await writeFile(dest, js);
       } else if (rel.endsWith('.css')) {
@@ -411,6 +672,7 @@ export async function vendorOhif({ repoRoot, outDir, log = console.log, srcDir: 
       kept++;
     }
     assertOhifOrtRuntime(bundles);
+    assertOhifNoEvalNdarray(bundles);
     log(`vendor-ohif: ${kept} files kept, ${files.length - kept} pruned`);
   }
 
@@ -418,6 +680,7 @@ export async function vendorOhif({ repoRoot, outDir, log = console.log, srcDir: 
   await writeFile(join(outDir, 'index.html'), rewriteOhifIndexHtml(html, { csp: buildOhifCsp() }));
   await cp(join(repoRoot, 'ohif', 'tamias-boot.js'), join(outDir, 'tamias-boot.js'));
   await cp(join(repoRoot, 'ohif', 'app-config.js'), join(outDir, 'app-config.js'));
+  await cp(join(repoRoot, 'ohif', 'tamias-theme.css'), join(outDir, 'tamias-theme.css'));
   await writeFile(stampPath, JSON.stringify(stamp, null, 2));
 }
 

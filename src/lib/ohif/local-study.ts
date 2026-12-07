@@ -13,6 +13,7 @@ import { buildDicomJsonManifest, parseDicomPart10, type DicomJsonManifest, type 
 import { guessModality, volumeToDicomSeries, type ConvertModality } from './nifti-to-dicom';
 import { readVolumeFile, type ScalarVolume } from './volume-readers';
 import { contentUids } from './uids';
+import { dicomSeriesLabel } from './bridge-core';
 
 export interface LocalStudyFile {
   name: string;
@@ -20,7 +21,10 @@ export interface LocalStudyFile {
 }
 
 export interface LocalStudy {
-  /** Display name: the first file, plus a count when there are several. */
+  /**
+   * Display name: the NIfTI / NRRD file name, or for DICOM the largest image
+   * series' description, modality and number (plus how many other series).
+   */
   name: string;
   kind: 'dicom' | 'volume';
   manifest: DicomJsonManifest;
@@ -49,6 +53,70 @@ export interface PrepareOptions {
 }
 
 const VOLUME_EXT = /\.(nii|nii\.gz|nrrd)$/i;
+
+/**
+ * DICOM objects that annotate an image series rather than being one: OHIF
+ * cannot show them without the series they reference.
+ */
+const DERIVED_MODALITIES = new Set(['SEG', 'RTSTRUCT', 'SR', 'KO', 'PR']);
+const DERIVED_NAMES: Record<string, string> = { SEG: 'DICOM-SEG', RTSTRUCT: 'RT Structure Set', SR: 'Structured Report' };
+
+export interface DerivedFile {
+  name: string;
+  modality: string;
+  /** SeriesInstanceUIDs the object refers to (ReferencedSeriesSequence). */
+  referencedSeriesUIDs: string[];
+}
+
+function referencedSeries(md: Record<string, unknown>): string[] {
+  const seq = md.ReferencedSeriesSequence;
+  const items = Array.isArray(seq) ? seq : seq && typeof seq === 'object' ? [seq] : [];
+  return items
+    .map((it) => (it as { SeriesInstanceUID?: unknown }).SeriesInstanceUID)
+    .filter((u): u is string => typeof u === 'string' && u.length > 0);
+}
+
+/**
+ * When every file of a selection is a DICOM SEG / RTSTRUCT / SR (nothing to
+ * display by itself), describe them; otherwise null.
+ */
+export function derivedOnlySelection(files: LocalStudyFile[]): DerivedFile[] | null {
+  if (files.length === 0) return null;
+  const out: DerivedFile[] = [];
+  for (const f of files) {
+    if (VOLUME_EXT.test(f.name)) return null;
+    let md;
+    try {
+      md = parseDicomPart10(f.bytes);
+    } catch {
+      return null;
+    }
+    const modality = String(md.Modality ?? '');
+    if (!DERIVED_MODALITIES.has(modality)) return null;
+    out.push({ name: f.name, modality, referencedSeriesUIDs: referencedSeries(md) });
+  }
+  return out;
+}
+
+/** What to tell the user who opened only SEG / RTSTRUCT files. */
+export function derivedOnlyMessage(files: DerivedFile[]): string {
+  const kinds = [...new Set(files.map((f) => DERIVED_NAMES[f.modality] ?? `DICOM ${f.modality}`))].join(' / ');
+  const names = files.map((f) => f.name).join(', ');
+  const one = files.length === 1;
+  return (
+    `${names} ${one ? 'is a' : 'are'} ${kinds}${one ? '' : ' files'} and the image series ${one ? 'it labels is' : 'they label is'} not loaded. ` +
+    'Open it together with that series: pick or drop the series files and the SEG at once.'
+  );
+}
+
+function studyName(manifest: DicomJsonManifest): string {
+  const series = manifest.studies.flatMap((st) => st.series);
+  const images = series.filter((s) => !DERIVED_MODALITIES.has(String(s.Modality ?? '')));
+  const main = [...images].sort((a, b) => b.instances.length - a.instances.length)[0];
+  if (!main) return 'DICOM study';
+  const others = series.length - 1;
+  return `${dicomSeriesLabel(main)}${others > 0 ? ` +${others} more series` : ''}`;
+}
 
 function defaultCreateUrl(bytes: Uint8Array): string {
   return URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/dicom' }));
@@ -106,12 +174,17 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
   if (entries.length === 0) {
     throw new Error(`No readable image in the selection${warnings.length ? ` (${warnings.join('; ')})` : ''}`);
   }
+  if (converted === 0) {
+    const derived = derivedOnlySelection(files.filter((f) => !warnings.some((w) => w.startsWith(`${f.name}: `))));
+    if (derived) throw new Error(derivedOnlyMessage(derived));
+  }
 
   const manifest = buildDicomJsonManifest(entries);
   const first = files[0]?.name ?? 'study';
+  const onlyVolumes = converted > 0 && converted === files.length - warnings.length;
   return {
-    name: files.length > 1 ? `${first} (+${files.length - 1} more)` : first,
-    kind: converted > 0 && converted === files.length - warnings.length ? 'volume' : 'dicom',
+    name: onlyVolumes ? (files.length > 1 ? `${first} (+${files.length - 1} more)` : first) : studyName(manifest),
+    kind: onlyVolumes ? 'volume' : 'dicom',
     manifest,
     studyInstanceUIDs: manifest.studies.map((s) => s.StudyInstanceUID),
     seriesInstanceUIDs: manifest.studies.flatMap((s) => s.series.map((x) => x.SeriesInstanceUID)),

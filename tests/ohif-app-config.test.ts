@@ -63,3 +63,32 @@ describe('ohif/app-config.js segmentation-mode customization', () => {
     expect(cfg.customizationUrlPrefixes).toBeUndefined();
   });
 });
+
+describe('ohif/app-config.js TAMIAS chrome', () => {
+  const config = loadConfig() as {
+    showStudyList?: boolean;
+    showPatientInfo?: string;
+    whiteLabeling?: { createLogoComponentFn?(react: unknown): unknown };
+  };
+
+  it('hides the study list and the patient button the shell already covers', () => {
+    expect(config.showStudyList).toBe(false);
+    expect(config.showPatientInfo).toBe('disabled');
+  });
+
+  it('replaces the OHIF logo with a plain TAMIAS wordmark', () => {
+    const react = { createElement: (type: string, props: unknown, ...children: unknown[]) => ({ type, props, children }) };
+    expect(config.whiteLabeling?.createLogoComponentFn?.(react)).toEqual({
+      type: 'span',
+      props: { className: 'tamias-wordmark' },
+      children: ['TAMIAS'],
+    });
+  });
+
+  it('themes OHIF with the TAMIAS accent rgb(47 111 214)', () => {
+    const css = readFileSync('ohif/tamias-theme.css', 'utf8');
+    expect(css).toMatch(/--primary: 217 67% 51%;/);
+    expect(css).toMatch(/--highlight: 217 67% 51%;/);
+    expect(css).toContain('.tamias-wordmark');
+  });
+});

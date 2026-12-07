@@ -18,6 +18,14 @@ window.config = {
   extensions: [],
   modes: [],
   showStudyList: false,
+  // The TAMIAS shell shows the open study; OHIF's patient button in the
+  // header would repeat it.
+  showPatientInfo: 'disabled',
+  // Plain "TAMIAS" wordmark instead of the OHIF logo (styled by
+  // tamias-theme.css; React is OHIF's, passed in).
+  whiteLabeling: {
+    createLogoComponentFn: (React) => React.createElement('span', { className: 'tamias-wordmark' }, 'TAMIAS'),
+  },
   // Research tool: TAMIAS shows its own RUO notice; OHIF's modal would block
   // the embedded viewer on first load.
   investigationalUseDialog: { option: 'never' },

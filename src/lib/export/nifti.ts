@@ -235,6 +235,12 @@ function inverseTranspose3(m: number[][]): number[][] {
   return [0, 1, 2].map((r) => [0, 1, 2].map((c) => cof(r, c)));
 }
 
+/** gzip (RFC 1952) with the platform CompressionStream: a `.nii` becomes a `.nii.gz`. */
+export async function gzipBytes(bytes: Uint8Array): Promise<Bytes> {
+  const stream = new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new CompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 /** Closest orthogonal matrix (polar decomposition by Newton iteration). */
 function polar(m: number[][]): number[][] {
   let x = m.map((r) => [...r]);

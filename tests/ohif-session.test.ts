@@ -11,23 +11,36 @@ const fake = vi.hoisted(() => {
     failOpen: false,
     modalities: [] as (string | undefined)[],
     nextUid: 1,
+    series: 'SE',
+    opening: false,
+    lastFiles: [] as { name: string }[],
+    idcOpens: [] as string[][],
+    annotations: [] as string[],
+    idcError: null as string | null,
   };
   const geometry = { dims: [2, 2, 2], spacing: [1, 1, 1], origin: [0, 0, 0], direction: [1, 0, 0, 0, 1, 0, 0, 0, 1] };
   const show = () => {
-    state.shown = { displaySetInstanceUID: `DS${state.nextUid++}`, StudyInstanceUID: 'ST', SeriesInstanceUID: 'SE' };
+    state.shown = { displaySetInstanceUID: `DS${state.nextUid++}`, StudyInstanceUID: 'ST', SeriesInstanceUID: state.series };
     return { ...state.shown, imageIds: ['a', 'b'] };
   };
   const bridge = {
     waitForReady: async () => undefined,
-    async openLocal(_files: unknown, opts: { modality?: string } = {}) {
+    isOpening: () => state.opening,
+    async openLocal(files: { name: string }[], opts: { modality?: string } = {}) {
       state.opens++;
+      state.lastFiles = files;
       state.modalities.push(opts.modality);
       if (state.failOpen) throw new Error('blob URL is gone');
       return { study: { name: 'ct.nii', kind: 'volume', warnings: [], sourceVolumes: {}, convertedSeries: {} }, displaySet: show() };
     },
-    async openIdcStudy() {
+    async openIdcStudy(_study: string, series: string[]) {
       state.opens++;
+      state.idcOpens.push(series);
+      if (state.idcError) throw new Error(state.idcError);
       return show();
+    },
+    async showAnnotationSeries(uid: string) {
+      state.annotations.push(uid);
     },
     tryActiveDisplaySet: () => (state.shown ? { ...state.shown, imageIds: ['a', 'b'] } : null),
     findDisplaySetForSeries: (se: string) =>
@@ -46,8 +59,26 @@ vi.mock('../src/lib/ohif/instance', () => ({ ohifBridge: fake.bridge }));
 
 const { useAppStore } = await import('../src/lib/state/store');
 const session = await import('../src/lib/ohif/session');
+const { segDatasetToPart10 } = await import('../src/lib/ohif/dicom-seg');
 
 const file = { name: 'ct.nii', bytes: new Uint8Array(8) } as never;
+
+/** A minimal DICOM-SEG Part-10 file labelling `seriesUID`. */
+function segFile(seriesUID: string): Uint8Array {
+  return segDatasetToPart10({
+    _vrMap: { PixelData: 'OB' },
+    SOPClassUID: '1.2.840.10008.5.1.4.1.1.66.4',
+    SOPInstanceUID: '2.25.71',
+    StudyInstanceUID: '2.25.72',
+    SeriesInstanceUID: '2.25.73',
+    Modality: 'SEG',
+    Rows: 2,
+    Columns: 2,
+    NumberOfFrames: 1,
+    ReferencedSeriesSequence: [{ SeriesInstanceUID: seriesUID, ReferencedInstanceSequence: [] }],
+    PixelData: new Uint8Array([0b1111]).buffer,
+  });
+}
 
 describe('OHIF session recovery', () => {
   beforeEach(async () => {
@@ -55,6 +86,8 @@ describe('OHIF session recovery', () => {
     fake.state.opens = 0;
     fake.state.failOpen = false;
     fake.state.modalities = [];
+    fake.state.series = 'SE';
+    fake.state.opening = false;
     session.closeStudy();
     await session.openLocalFiles([file]);
   });
@@ -98,6 +131,63 @@ describe('OHIF session recovery', () => {
     expect(msg).toMatch(/opened again/);
     expect(fake.state.opens).toBe(2);
     expect(useAppStore.getState().volume?.displaySetInstanceUID).toBe(fake.state.shown!.displaySetInstanceUID);
+  });
+
+  it('leaves the viewer alone after a reload while a study is being opened', async () => {
+    fake.state.shown = null;
+    fake.state.opening = true; // the bridge restarted the viewer for a new open
+    expect(await session.onViewerLoaded({ waitMs: 10 })).toBeNull();
+    expect(fake.state.opens).toBe(1);
+  });
+
+  it('adds a DICOM-SEG opened on its own to the open local study it labels', async () => {
+    fake.state.series = '1.2.826.0.1.5';
+    session.closeStudy();
+    await session.openLocalFiles([file]);
+    await session.openLocalFiles([{ name: 'm_seg.dcm', bytes: segFile('1.2.826.0.1.5') } as never]);
+    expect(fake.state.opens).toBe(3);
+    expect(fake.state.lastFiles.map((f) => f.name)).toEqual(['ct.nii', 'm_seg.dcm']);
+  });
+
+  it('refuses a DICOM-SEG whose series is not open, and says why', async () => {
+    await expect(session.openLocalFiles([{ name: 'm_seg.dcm', bytes: segFile('1.2.3.999') } as never])).rejects.toThrow(
+      /^m_seg\.dcm is a DICOM-SEG and the image series it labels is not loaded/
+    );
+    expect(fake.state.opens).toBe(1);
+  });
+
+  it('opens an IDC SEG on the image series of its study', async () => {
+    const studySeries = [
+      { SeriesInstanceUID: 'CT1', Modality: 'CT', name: 'CT (133 images)' },
+      { SeriesInstanceUID: 'SEG1', Modality: 'SEG', name: 'Nodule 1 (1 image)' },
+      { SeriesInstanceUID: 'SR1', Modality: 'SR', name: 'Nodule 1 evaluations' },
+    ];
+    fake.state.idcOpens = [];
+    fake.state.annotations = [];
+    fake.state.series = 'CT1';
+    await session.openIdcSeries('ST', 'SEG1', 'Nodule 1 (1 image)', studySeries);
+    expect(fake.state.idcOpens).toEqual([['CT1', 'SEG1']]);
+    expect(fake.state.annotations).toEqual(['SEG1']);
+    expect(useAppStore.getState().volume?.name).toBe('CT (133 images) + Nodule 1 (1 image)');
+    // Reopening (after OHIF lost the study) shows the SEG again.
+    fake.state.shown = null;
+    await session.ensureStudyDisplayed();
+    expect(fake.state.idcOpens).toEqual([['CT1', 'SEG1'], ['CT1', 'SEG1']]);
+    expect(fake.state.annotations).toEqual(['SEG1', 'SEG1']);
+    // An image series opens alone.
+    await session.openIdcSeries('ST', 'CT1', 'CT (133 images)', studySeries);
+    expect(fake.state.idcOpens.at(-1)).toEqual(['CT1']);
+    await expect(session.openIdcSeries('ST', 'SEG1', 'Nodule 1', [studySeries[1]!])).rejects.toThrow(
+      /Nodule 1 is a SEG series and its study has no image series to show it on/
+    );
+  });
+
+  it('passes on why the viewer did not show an IDC study', async () => {
+    fake.state.idcError = 'Timed out waiting for OHIF to display the study: the viewer failed while loading the study (EvalError: x).';
+    await expect(session.openIdcSeries('ST', 'CT1', 'CT')).rejects.toThrow(
+      /^the viewer did not show the study: the viewer failed while loading the study \(EvalError: x\)\.$/
+    );
+    fake.state.idcError = null;
   });
 
   it('does nothing after a reload when no study is open', async () => {

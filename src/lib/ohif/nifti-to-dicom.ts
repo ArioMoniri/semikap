@@ -139,17 +139,20 @@ export function volumeToDicomSeries(vol: ScalarVolume, opts: ConvertOptions): Co
   const sopClassUID = modality === 'CT' ? CT_IMAGE_STORAGE : MR_IMAGE_STORAGE;
   const sliceSize = nx * ny;
 
-  // Window from the data range (CT gets a soft-tissue default).
+  // Window from the data range. CT in Hounsfield units (air below zero)
+  // gets a soft-tissue window; a "CT" whose values are all >= 0 is scaled
+  // intensities (e.g. the CT_AVM example, 0 to 563), not HU, and a HU
+  // window would show it saturated.
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = 0; i < vol.voxels.length; i++) {
+    const v = vol.voxels[i]!;
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
   let wc = 40;
   let ww = 400;
-  if (modality !== 'CT') {
-    let lo = Infinity;
-    let hi = -Infinity;
-    for (let i = 0; i < vol.voxels.length; i++) {
-      const v = vol.voxels[i]!;
-      if (v < lo) lo = v;
-      if (v > hi) hi = v;
-    }
+  if ((modality !== 'CT' || lo >= 0) && Number.isFinite(lo)) {
     wc = (lo + hi) / 2;
     ww = Math.max(1, hi - lo);
   }

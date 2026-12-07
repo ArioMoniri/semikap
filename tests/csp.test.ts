@@ -51,6 +51,8 @@ const ALLOWED_CONNECT_HOSTS = [
   'https://*.cdn.hf.co',
   // Imaging Data Commons DICOMweb proxy (src/lib/idc/dicomweb.ts).
   'https://proxy.imaging.datacommons.cancer.gov',
+  // Imaging Data Commons API: collections and study / series search (src/lib/idc/dicomweb.ts).
+  'https://api.imaging.datacommons.cancer.gov',
 ].sort();
 
 const REMOVED_HOSTS = [

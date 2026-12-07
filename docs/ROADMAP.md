@@ -27,7 +27,7 @@ Concretely, v1 is done when all of these hold:
 ## Principles
 
 1. **Local only.** Patient bytes never leave the device. The only network calls are user-initiated
-   downloads (models, example data, IDC DICOMweb reads). `tests/onprem-invariant.test.ts` guards this.
+   downloads (models, example data, IDC searches and DICOMweb reads). `tests/onprem-invariant.test.ts` guards this.
 2. **Use the standard tools.** OHIF and Cornerstone3D for viewing and annotation, OpenSeadragon for
    non-DICOM slides, ONNX Runtime Web and transformers.js for inference, dcmjs for DICOM writing.
    We write glue and evaluation logic, not viewers.

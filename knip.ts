@@ -22,6 +22,7 @@ const config: KnipConfig = {
     // OHIF page, never imported.
     'ohif/app-config.js',
     'ohif/tamias-boot.js',
+    'ohif/tamias-theme.css',
     // Target of the onnxruntime-node / sharp overrides in package.json.
     'tools/stubs/empty/index.js',
   ],

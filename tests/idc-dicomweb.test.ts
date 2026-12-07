@@ -1,45 +1,155 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { listSeries, searchStudies, seriesLabel } from '../src/lib/idc/dicomweb';
+import { listCollections, listSeries, parseStudyDate, searchStudies, seriesLabel } from '../src/lib/idc/dicomweb';
 
 const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/dicom+json' } });
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-const seriesRow = (uid: string, count?: number) => ({
-  '0020000E': { vr: 'UI', Value: [uid] },
-  '00080060': { vr: 'CS', Value: ['CT'] },
-  '0008103E': { vr: 'LO', Value: ['Chest'] },
-  ...(count !== undefined ? { '00201209': { vr: 'IS', Value: [count] } } : {}),
+interface SqlCall {
+  url: string;
+  sql: string;
+  params: Array<string | number>;
+}
+
+/** Stub fetch with an IDC API that answers every /sql call with `rows`. */
+function stubSql(rows: Array<Record<string, unknown>>): SqlCall[] {
+  const calls: SqlCall[] = [];
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { sql: string; params: Array<string | number> };
+    calls.push({ url, sql: body.sql, params: body.params });
+    return json({ columns: [], rows, row_count: rows.length, truncated: false, max_rows: 50 });
+  });
+  return calls;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('IDC study-date filter', () => {
+  it.each([
+    ['', null],
+    ['2010', { from: '2010-01-01', to: '2010-12-31' }],
+    ['2010-2015', { from: '2010-01-01', to: '2015-12-31' }],
+    ['2012-02', { from: '2012-02-01', to: '2012-02-29' }],
+    ['2010-01-15', { from: '2010-01-15', to: '2010-01-15' }],
+    ['2010-01-15 to 2012-06', { from: '2010-01-15', to: '2012-06-30' }],
+    ['20100115-20120630', { from: '2010-01-15', to: '2012-06-30' }],
+    ['20100115', { from: '2010-01-15', to: '2010-01-15' }],
+    ['2010-', { from: '2010-01-01' }],
+    ['-2015', { to: '2015-12-31' }],
+  ])('reads %j', (input, range) => {
+    expect(parseStudyDate(input)).toEqual({ range, error: null });
+  });
+
+  it.each([
+    ['abc', /“abc” is not a date/],
+    ['2010-13', /no month 13/],
+    ['2010-02-30', /2010-02-30 is not a date/],
+    ['2015-2010', /ends before it starts/],
+    ['201', /not a date/],
+    ['-', /not a date/],
+  ])('explains why %j is not a date', (input, message) => {
+    const { range, error } = parseStudyDate(input);
+    expect(range).toBeNull();
+    expect(error).toMatch(message);
+    expect(error).toMatch(/Use a year \(2010\), a range \(2010-2015\)/);
+  });
+
+  it('refuses an invalid date before asking the server', async () => {
+    const calls = stubSql([]);
+    await expect(searchStudies({ StudyDate: '2010-13' })).rejects.toThrow(/no month 13/);
+    expect(calls).toHaveLength(0);
+  });
 });
 
-describe('IDC DICOMweb client', () => {
-  afterEach(() => vi.unstubAllGlobals());
+describe('IDC search', () => {
+  it('filters by collection, patient, modality, date and description with bound parameters', async () => {
+    const calls = stubSql([]);
+    await searchStudies({
+      collection: 'lidc_idri',
+      PatientID: ' LIDC-IDRI-0001 ',
+      ModalitiesInStudy: 'seg',
+      StudyDate: '2000',
+      StudyDescription: "chest'",
+      limit: 20,
+      offset: 40,
+    });
+    const [call] = calls;
+    expect(call!.url).toBe('https://api.imaging.datacommons.cancer.gov/v3/sql');
+    expect(call!.sql).toContain('collection_id = ?');
+    expect(call!.sql).toContain('HAVING list_contains(list(Modality), ?)');
+    // Values are bound, never spliced into the statement.
+    expect(call!.sql).not.toMatch(/lidc|chest|SEG'|2000/i);
+    expect(call!.params).toEqual(['lidc_idri', 'LIDC-IDRI-0001', "chest'", '2000-01-01', '2000-12-31', 'SEG', 20, 40]);
+  });
 
-  it('says what failed and how to retry when the proxy cannot be reached', async () => {
+  it('returns modalities without empty entries and the real series and image counts', async () => {
+    stubSql([
+      {
+        StudyInstanceUID: '1.2.3',
+        PatientID: 'LIDC-IDRI-0001',
+        collection_id: 'lidc_idri',
+        StudyDate: '2000-01-01',
+        StudyDescription: null,
+        Modalities: ['', 'CT', 'SEG', null],
+        series: 9,
+        instances: 141,
+      },
+    ]);
+    const [study] = await searchStudies({});
+    expect(study).toEqual({
+      StudyInstanceUID: '1.2.3',
+      StudyDate: '20000101',
+      StudyDescription: '',
+      PatientID: 'LIDC-IDRI-0001',
+      Collection: 'lidc_idri',
+      Modalities: ['CT', 'SEG'],
+      NumberOfSeries: 9,
+      NumberOfInstances: 141,
+    });
+  });
+
+  it('lists the series of a study by number with their image counts', async () => {
+    const calls = stubSql([
+      { SeriesInstanceUID: '2', SeriesNumber: '3000567', Modality: 'SEG', SeriesDescription: 'Nodule 1', BodyPartExamined: 'CHEST', instanceCount: 1 },
+      { SeriesInstanceUID: '1', SeriesNumber: '3000566', Modality: 'CT', SeriesDescription: null, BodyPartExamined: 'CHEST', instanceCount: 133 },
+    ]);
+    const series = await listSeries('1.2.3');
+    expect(calls[0]!.params).toEqual(['1.2.3']);
+    expect(series.map((s) => [s.SeriesInstanceUID, s.Modality, s.NumberOfInstances, s.StudyInstanceUID])).toEqual([
+      ['1', 'CT', 133, '1.2.3'],
+      ['2', 'SEG', 1, '1.2.3'],
+    ]);
+  });
+
+  it('lists IDC collections by name and fetches them once', async () => {
+    let n = 0;
+    vi.stubGlobal('fetch', async (url: string) => {
+      n += 1;
+      expect(url).toBe('https://api.imaging.datacommons.cancer.gov/v3/collections');
+      return json([
+        { collection_id: 'nsclc_radiomics', collection_name: 'NSCLC-Radiomics', cancer_types: 'Lung Cancer', subjects: 422 },
+        { collection_id: 'lidc_idri', collection_name: 'LIDC-IDRI', cancer_types: 'Lung Cancer', subjects: 1010 },
+      ]);
+    });
+    const list = await listCollections();
+    expect(list.map((c) => c.name)).toEqual(['LIDC-IDRI', 'NSCLC-Radiomics']);
+    expect(list[0]).toEqual({ id: 'lidc_idri', name: 'LIDC-IDRI', cancerTypes: 'Lung Cancer', subjects: 1010 });
+    await listCollections();
+    expect(n).toBe(1);
+  });
+
+  it('says what failed and how to retry when IDC cannot be reached', async () => {
     vi.stubGlobal('fetch', async () => {
       throw new TypeError('Failed to fetch');
     });
     await expect(searchStudies({ PatientID: 'LIDC-IDRI-0001' })).rejects.toThrow(
-      /Could not reach the IDC proxy .*searching studies.*connection.*try again/i
+      /Could not reach the IDC search service .*study search.*connection.*try again/i
     );
-    await expect(listSeries('1.2.3')).rejects.toThrow(/Could not reach the IDC proxy .*listing series/i);
+    await expect(listSeries('1.2.3')).rejects.toThrow(/Could not reach the IDC search service .*series list/i);
   });
 
-  it('explains the daily quota on 429', async () => {
-    vi.stubGlobal('fetch', async () => new Response('', { status: 429, statusText: 'Too Many Requests' }));
-    await expect(listSeries('1.2.3')).rejects.toThrow(/daily request quota/i);
-  });
-
-  it('counts instances when the proxy leaves NumberOfSeriesRelatedInstances out', async () => {
-    const urls: string[] = [];
-    vi.stubGlobal('fetch', async (url: string) => {
-      urls.push(url);
-      if (url.includes('/series?')) return json([seriesRow('1.1', 3), seriesRow('1.2')]);
-      if (url.includes('/series/1.2/instances')) return json([{}, {}, {}, {}, {}]);
-      return json([], 404);
-    });
-    const series = await listSeries('1.2.3');
-    expect(series.map((s) => s.NumberOfInstances)).toEqual([3, 5]);
-    expect(urls.filter((u) => u.includes('/instances'))).toHaveLength(1);
+  it('passes on the reason the service gives for a failed query', async () => {
+    vi.stubGlobal('fetch', async () => json({ error: { code: 'invalid_query', message: 'Binder Error' } }, 400));
+    await expect(searchStudies({})).rejects.toThrow('IDC study search failed: 400 — Binder Error');
   });
 
   it('labels a series without "(0)" when its size is unknown', () => {
