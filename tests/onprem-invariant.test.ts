@@ -25,6 +25,7 @@ const ROOTS = [
   'src/lib/registry',
   'src/lib/workspace',
   'src/lib/stats',
+  'src/lib/eval',
   'src/components/plots',
 ];
 const EXTRA_FILES = [
