@@ -1,12 +1,15 @@
-// TIFF / OME-TIFF / SVS / NDPI tile source, backed by geotiff.js.
+// TIFF / OME-TIFF / SVS / NDPI / Leica SCN tile source, backed by geotiff.js.
 //
 //   1. Open the file and collect every image: the top-level IFD chain plus
 //      any SubIFDs of IFD 0 (OME-TIFF 6 and raw2ometiff store reduced
 //      resolutions there, older exports chain them as top-level IFDs).
 //   2. Keep the chain of images whose width and height strictly decrease;
 //      that drops label / macro thumbnails stored alongside the pyramid.
-//   3. Read MPP from, in order: OME-XML PhysicalSizeX/Y, the Aperio
-//      "MPP = " token, TIFF XResolution/YResolution with ResolutionUnit.
+//      Leica SCN files say in their XML which directories form the main
+//      image's pyramid (leica-scn.ts); that list is used instead.
+//   3. Read MPP from, in order: the Leica SCN XML, OME-XML PhysicalSizeX/Y,
+//      the Aperio "MPP = " token, TIFF XResolution/YResolution with
+//      ResolutionUnit.
 //   4. readRegion picks the coarsest level that still satisfies the
 //      requested downsample, reads that window and resamples to the target
 //      size. Parts of the region outside the slide come back transparent.
@@ -30,6 +33,7 @@ import type {
 import { SlideFormatError } from './errors';
 import { decodeJp2kOffThread } from './jp2k-pool';
 import { withStandardHuffmanTables } from './jpeg-tables';
+import { isLeicaScn, parseLeicaScn, type ScnLayout } from './leica-scn';
 
 interface LevelInfo {
   image: GeoTIFFImage;
@@ -122,6 +126,7 @@ export async function createOmeTiffTileLoader(
     images.push(new GeoTIFFImage(ifd, tiff.littleEndian, tiff.cache, tiff.source));
   }
 
+  const scn = await readScnLayout(images[0]!, filename);
   const toLevel = (image: GeoTIFFImage): LevelInfo => {
     const fd = image.getFileDirectory();
     const photometric = Number(fd.getValue('PhotometricInterpretation') ?? 2);
@@ -139,7 +144,7 @@ export async function createOmeTiffTileLoader(
         (image.getBitsPerSample(0) > 8 || image.getSampleFormat(0) === 3),
     };
   };
-  const levels = pyramidLevels(images.map(toLevel));
+  const levels = scn ? scnLevels(scn, images, toLevel, filename) : pyramidLevels(images.map(toLevel));
   if (levels.length === 0) throw new Error(`${filename} contains no readable images.`);
   const base = levels[0]!;
   for (const lvl of levels) {
@@ -156,6 +161,7 @@ export async function createOmeTiffTileLoader(
   const fd = base.image.getFileDirectory();
   const desc = await loadString(fd, 'ImageDescription');
   const mpp =
+    scn?.mpp ??
     parseOmeMpp(desc) ??
     parseAperioMpp(desc) ??
     parseResolutionMpp(
@@ -163,7 +169,7 @@ export async function createOmeTiffTileLoader(
       await fd.loadValue('YResolution'),
       await fd.loadValue('ResolutionUnit')
     );
-  const vendor = parseVendor(desc, filename);
+  const vendor = scn ? 'Leica' : parseVendor(desc, filename);
 
   const meta: SlideMetadata = {
     width: base.width,
@@ -212,6 +218,40 @@ function pyramidLevels(all: LevelInfo[]): LevelInfo[] {
     const prev = levels[levels.length - 1];
     if (!prev) levels.push(lvl);
     else if (lvl.width < prev.width && lvl.height < prev.height && sameShape(lvl)) levels.push(lvl);
+  }
+  return levels;
+}
+
+/** Leica SCN layout from the first directory's XML, or null for other TIFFs. */
+async function readScnLayout(first: GeoTIFFImage, filename: string): Promise<ScnLayout | null> {
+  const desc = await loadString(first.getFileDirectory(), 'ImageDescription');
+  return isLeicaScn(desc) ? parseLeicaScn(desc!, filename) : null;
+}
+
+/** The directories the SCN XML names, checked against the TIFF itself. */
+function scnLevels(
+  scn: ScnLayout,
+  images: GeoTIFFImage[],
+  toLevel: (image: GeoTIFFImage) => LevelInfo,
+  filename: string
+): LevelInfo[] {
+  const levels: LevelInfo[] = [];
+  for (const l of scn.levels) {
+    const image = images[l.ifd];
+    if (!image) {
+      throw new SlideFormatError(
+        `Leica SCN file ${filename} could not be opened: its XML names TIFF directory ${l.ifd}, ` +
+          `but the file has ${images.length}.`
+      );
+    }
+    const lvl = toLevel(image);
+    if (lvl.width !== l.width || lvl.height !== l.height) {
+      throw new SlideFormatError(
+        `Leica SCN file ${filename} could not be opened: TIFF directory ${l.ifd} is ` +
+          `${lvl.width} × ${lvl.height} pixels, its XML says ${l.width} × ${l.height}.`
+      );
+    }
+    levels.push(lvl);
   }
   return levels;
 }

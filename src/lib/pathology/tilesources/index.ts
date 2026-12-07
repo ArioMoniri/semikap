@@ -1,6 +1,6 @@
 // Tile-source dispatcher. Routes on the file's magic bytes (the extension
 // is only used for error messages): TIFF-based slides (OME-TIFF, plain
-// pyramidal TIFF, Aperio SVS including JPEG 2000, Hamamatsu NDPI)
+// pyramidal TIFF, Aperio SVS including JPEG 2000, Hamamatsu NDPI, Leica SCN)
 // go through geotiff.js, stand-alone JPEG 2000 through OpenJPEG, PNG / JPEG
 // through the browser's image decoder.
 
@@ -52,8 +52,8 @@ export async function openSlide({
   }
   throw new Error(
     `${filename} is not a supported slide. TAMIAS opens OME-TIFF, pyramidal TIFF, ` +
-      `Aperio SVS, Hamamatsu NDPI, JPEG 2000, PNG and JPEG. DICOM whole-slide ` +
-      `images are not opened in this view. Other vendor formats (CZI, MRXS, SCN) need ` +
+      `Aperio SVS, Hamamatsu NDPI, Leica SCN, JPEG 2000, PNG and JPEG. DICOM whole-slide ` +
+      `images are not opened in this view. Other vendor formats (CZI, MRXS) need ` +
       `converting to OME-TIFF first, for example with bioformats2raw and raw2ometiff.`
   );
 }
@@ -74,7 +74,9 @@ function conversionError(filename: string, cause: string): Error {
       ? 'Aperio SVS file'
       : format === 'ndpi'
         ? 'Hamamatsu NDPI file'
-        : 'TIFF file';
+        : format === 'scn'
+          ? 'Leica SCN file'
+          : 'TIFF file';
   return new Error(
     `${vendor} ${filename} could not be opened: ${cause}\n\n` +
       `Common causes are NDPI files over 4 GB or a damaged file. ` +

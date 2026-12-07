@@ -23,6 +23,7 @@ export type PathologyFormat =
   | 'tiff'
   | 'svs'
   | 'ndpi'
+  | 'scn'
   | 'jp2'
   | 'unknown';
 
@@ -31,6 +32,7 @@ export function detectPathologyFormat(filename: string): PathologyFormat {
   if (f.endsWith('.ome.tif') || f.endsWith('.ome.tiff')) return 'ome-tiff';
   if (f.endsWith('.svs')) return 'svs';
   if (f.endsWith('.ndpi')) return 'ndpi';
+  if (f.endsWith('.scn')) return 'scn';
   if (f.endsWith('.jp2') || f.endsWith('.j2k') || f.endsWith('.j2c') || f.endsWith('.jpx')) return 'jp2';
   if (f.endsWith('.tif') || f.endsWith('.tiff')) return 'tiff';
   if (f.endsWith('.png')) return 'png';
