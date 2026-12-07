@@ -54,8 +54,17 @@ export interface ModelFile {
 export interface ImagePreprocess {
   /** ONNX input name. */
   name: string;
-  /** Model input size [height, width]; images are resized (bilinear) to it. */
+  /**
+   * Model input size [height, width]; images are resized (bilinear) to it, or, with
+   * `resize`, centre-cropped to it after a shortest-edge resize.
+   */
   size: [number, number];
+  /**
+   * Resize so the shorter side equals `shortestEdge` (keeping the aspect ratio), then
+   * centre-crop `size`, like Hugging Face processors with `size.shortest_edge` and
+   * `crop_size` (V-JEPA 2: 292 then 256).
+   */
+  resize?: { shortestEdge: number };
   channels: 1 | 3;
   /** Multiplier applied to 8-bit values before normalisation (usually 1/255). */
   rescale: number;
@@ -101,7 +110,13 @@ export interface OrtEmbeddingManifest extends Common {
   task: 'embedding';
   runtime: 'ort';
   files: ModelFile[];
-  input: ImageInputSpec;
+  /**
+   * `image-sequence`: a video encoder used on still images; each image is repeated over
+   * `frames` frames (V-JEPA 2 needs at least one tubelet of 2).
+   */
+  input: ImageInputSpec | ImageSequenceInputSpec;
+  /** Largest batch the graph accepts (exports with a fixed batch dimension need 1). */
+  maxBatch?: number;
   output: { name: string; pool: 'none' | 'cls' | 'mean'; dim: number; normalize: boolean };
 }
 
@@ -320,7 +335,7 @@ function requireRoles(files: ModelFile[], path: string, roles: readonly string[]
   for (const r of roles) if (!files.some((f) => f.role === r)) fail(path, `needs a file with role "${r}"`);
 }
 
-const PRE_KEYS = ['kind', 'name', 'size', 'channels', 'rescale', 'mean', 'std', 'window', 'layout'] as const;
+const PRE_KEYS = ['kind', 'name', 'size', 'resize', 'channels', 'rescale', 'mean', 'std', 'window', 'layout'] as const;
 
 function parsePreprocess(o: Obj, path: string): ImagePreprocess {
   const channels = num(o.channels, `${path}.channels`);
@@ -348,6 +363,15 @@ function parsePreprocess(o: Obj, path: string): ImagePreprocess {
     const width = num(w.width, `${path}.window.width`);
     if (!(width > 0)) fail(`${path}.window.width`, 'expected a positive width');
     pre.window = { level: num(w.level, `${path}.window.level`), width };
+  }
+  if (o.resize !== undefined) {
+    const r = obj(o.resize, `${path}.resize`);
+    allowOnly(r, `${path}.resize`, ['shortestEdge']);
+    const edge = posInt(r.shortestEdge, `${path}.resize.shortestEdge`);
+    if (edge < Math.max(pre.size[0], pre.size[1])) {
+      fail(`${path}.resize.shortestEdge`, `${edge} is smaller than the crop size ${pre.size.join(' × ')}`);
+    }
+    pre.resize = { shortestEdge: edge };
   }
   return pre;
 }
@@ -422,16 +446,17 @@ function parseEmbedding(o: Obj, c: Common): EmbeddingManifest {
   const runtime = oneOf(o.runtime, 'runtime', ['ort', 'transformers.js'] as const);
   const out = obj(o.output, 'output');
   if (runtime === 'ort') {
-    allowOnly(o, '(root)', [...COMMON_KEYS, 'files', 'input', 'output']);
+    allowOnly(o, '(root)', [...COMMON_KEYS, 'files', 'input', 'output', 'maxBatch']);
     const files = parseFiles(o.files, 'files');
     requireRoles(files, 'files', ['encoder']);
     allowOnly(out, 'output', ['name', 'pool', 'dim', 'normalize']);
-    return {
+    const kind = (o.input as Obj | undefined)?.kind;
+    const m: OrtEmbeddingManifest = {
       ...c,
       task: 'embedding',
       runtime,
       files,
-      input: parseImageInput(o.input, 'input'),
+      input: kind === 'image-sequence' ? parseSequenceInput(o.input, 'input') : parseImageInput(o.input, 'input'),
       output: {
         name: str(out.name, 'output.name'),
         pool: oneOf(out.pool, 'output.pool', ['none', 'cls', 'mean'] as const),
@@ -439,6 +464,8 @@ function parseEmbedding(o: Obj, c: Common): EmbeddingManifest {
         normalize: bool(out.normalize, 'output.normalize'),
       },
     };
+    if (o.maxBatch !== undefined) m.maxBatch = posInt(o.maxBatch, 'maxBatch');
+    return m;
   }
   allowOnly(o, '(root)', [...COMMON_KEYS, 'files', 'dtype', 'input', 'output']);
   const files = o.files === undefined ? undefined : parseFiles(o.files, 'files');
