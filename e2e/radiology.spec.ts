@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { expect, test, type Frame, type Locator, type Page } from '@playwright/test';
 
 /**
@@ -53,7 +54,7 @@ async function viewportInk(frame: Frame): Promise<number> {
       best = Math.max(best, n);
     }
     return best;
-  });
+  }).catch(() => 0); // the frame is navigating / reloading
 }
 
 /**
@@ -104,6 +105,119 @@ async function labelImageAgreement(frame: Frame, control: 'none' | 'reversed' | 
     }
     return out;
   }, control);
+}
+
+interface Nifti {
+  dims: [number, number, number];
+  /** srow_x, srow_y, srow_z as stored (float32). */
+  srow: number[][];
+  qformCode: number;
+  sformCode: number;
+  /** Voxel values with scl_slope / scl_inter applied, x fastest. */
+  values: Float64Array;
+}
+
+/** Minimal little-endian NIfTI-1 reader (uint8 / int16 / float32), for checking exports. */
+function readNiftiFile(bytes: Buffer): Nifti {
+  const raw = bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes;
+  const v = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  const dims = [v.getInt16(42, true), v.getInt16(44, true), v.getInt16(46, true)] as [number, number, number];
+  const datatype = v.getInt16(70, true);
+  const off = v.getFloat32(108, true);
+  const slope = v.getFloat32(112, true) || 1;
+  const inter = v.getFloat32(116, true);
+  const n = dims[0] * dims[1] * dims[2];
+  const values = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const x =
+      datatype === 2 ? v.getUint8(off + i) : datatype === 4 ? v.getInt16(off + 2 * i, true) : v.getFloat32(off + 4 * i, true);
+    values[i] = x * slope + inter;
+  }
+  const srow = [0, 1, 2].map((r) => [0, 1, 2, 3].map((c) => v.getFloat32(280 + 16 * r + 4 * c, true)));
+  return { dims, srow, qformCode: v.getInt16(252, true), sformCode: v.getInt16(254, true), values };
+}
+
+/** examples/threshold_seg.onnx on a file array: minmax 0..255, label 1 where > 0.5. */
+function thresholdReference(src: Nifti): Uint8Array {
+  return Uint8Array.from(src.values, (x) => (x / 255 > 0.5 ? 1 : 0));
+}
+
+function dice(a: ArrayLike<number>, b: ArrayLike<number>): number {
+  let inter = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]) na++;
+    if (b[i]) nb++;
+    if (a[i] && b[i]) inter++;
+  }
+  return (2 * inter) / (na + nb);
+}
+
+/** The same array with the slice order reversed (the bug the export must not have). */
+function reverseSlices(a: Uint8Array, dims: [number, number, number]): Uint8Array {
+  const per = dims[0] * dims[1];
+  const out = new Uint8Array(a.length);
+  for (let k = 0; k < dims[2]; k++) out.set(a.subarray(k * per, (k + 1) * per), (dims[2] - 1 - k) * per);
+  return out;
+}
+
+/**
+ * Capture files the app saves: a stand-in for the File System Access save
+ * dialog that keeps the written bytes on window.__tamiasSaved.
+ */
+async function captureSaves(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = window as any;
+    w.__tamiasSaved = {};
+    if (!('showOpenFilePicker' in w)) {
+      w.showOpenFilePicker = async () => {
+        throw new DOMException('cancelled', 'AbortError');
+      };
+    }
+    w.showSaveFilePicker = async (o: { suggestedName: string }) => ({
+      createWritable: async () => {
+        const parts: Uint8Array[] = [];
+        return {
+          write: async (b: Uint8Array) => void parts.push(new Uint8Array(b)),
+          close: async () => {
+            const n = parts.reduce((s, p) => s + p.length, 0);
+            const all = new Uint8Array(n);
+            let o2 = 0;
+            for (const p of parts) {
+              all.set(p, o2);
+              o2 += p.length;
+            }
+            let bin = '';
+            for (let i = 0; i < all.length; i += 0x8000) bin += String.fromCharCode(...all.subarray(i, i + 0x8000));
+            w.__tamiasSaved[o.suggestedName] = btoa(bin);
+          },
+        };
+      },
+    });
+  });
+}
+
+async function savedFile(page: Page, pattern: RegExp): Promise<Buffer> {
+  let name = '';
+  await expect
+    .poll(async () => {
+      const names: string[] = await page.evaluate(() => Object.keys((window as unknown as { __tamiasSaved: object }).__tamiasSaved));
+      name = names.find((n) => pattern.test(n)) ?? '';
+      return name;
+    })
+    .not.toBe('');
+  const b64: string = await page.evaluate(
+    (n) => {
+      const w = window as unknown as { __tamiasSaved: Record<string, string> };
+      const v = w.__tamiasSaved[n]!;
+      delete w.__tamiasSaved[n];
+      return v;
+    },
+    name
+  );
+  return Buffer.from(b64, 'base64');
 }
 
 async function waitForViewer(page: Page): Promise<void> {
@@ -203,6 +317,82 @@ test.describe('radiology viewer (OHIF)', () => {
     expect(requests.filter((u) => !u.startsWith('http://127.0.0.1') && !u.startsWith('blob:') && !u.startsWith('data:'))).toEqual([]);
     expect(requests.filter((u) => u.includes('/ohif/__tamias__/ai/'))).toEqual([]);
     expect((await page.request.get('/ohif/__tamias__/ai/sam-b/sam_vit_b_01ec64.decoder.onnx')).status()).toBe(404);
+    expect(errors).toEqual([]);
+  });
+
+  test('exports the mask on the source file grid, and runs again after the viewer reloads', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await captureSaves(page);
+    await page.goto('/');
+    await waitForViewer(page);
+    await dropFiles(page.locator('.border-dashed', { hasText: 'Medical image' }).first(), [example('CT_AVM.nii.gz')]);
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
+    const frame = await ohifFrame(page);
+    await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+    // The Studies panel starts collapsed, so the viewport gets the width.
+    const share = await frame.evaluate(
+      () => Math.max(...Array.from(document.querySelectorAll('canvas')).map((c) => c.getBoundingClientRect().width)) / innerWidth
+    );
+    expect(share).toBeGreaterThan(0.6);
+
+    // The example model with the file's own voxel size: resampling is then
+    // the identity, so the app output must equal the threshold on the file
+    // array exactly (RAS model; OHIF shows the series in its own LPS order).
+    const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8'));
+    manifest.spacing = [0.72, 0.721, 1];
+    await dropFiles(page.locator('.border-dashed', { hasText: 'ONNX model + manifest' }).first(), [
+      example('threshold_seg.onnx'),
+      { name: 'threshold_seg.json', base64: Buffer.from(JSON.stringify(manifest)).toString('base64') },
+    ]);
+    const run = page.getByRole('button', { name: /^Run$/ });
+    await expect(run).toBeEnabled({ timeout: 30_000 });
+    await run.click();
+    await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
+
+    const source = readNiftiFile(readFileSync('examples/CT_AVM.nii.gz'));
+    const reference = thresholdReference(source);
+    const checkExport = async () => {
+      const exportHeader = page.getByRole('button', { name: /^Export/ });
+      const save = page.getByRole('button', { name: /Save \.nii/ });
+      if (!(await save.isVisible())) await exportHeader.click();
+      await save.click();
+      const out = readNiftiFile(await savedFile(page, /__mask\.nii$/));
+      expect(out.dims).toEqual(source.dims);
+      expect(out.srow).toEqual(source.srow);
+      expect([out.qformCode, out.sformCode]).toEqual([1, 1]);
+      let mismatches = 0;
+      for (let i = 0; i < reference.length; i++) if ((out.values[i]! > 0 ? 1 : 0) !== reference[i]) mismatches++;
+      expect(mismatches).toBe(0);
+      const labels = Uint8Array.from(out.values);
+      expect(dice(labels, reference)).toBe(1);
+      expect(dice(reverseSlices(labels, out.dims), reference)).toBeLessThan(0.5);
+    };
+    await checkExport();
+
+    // Reload the OHIF iframe: OHIF rebuilds its display sets with new UIDs.
+    // Inference must find the series again (or reopen it) and succeed.
+    const activeDisplaySet = () =>
+      frame
+        .evaluate(() => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const s = (window as any).services;
+          return (s?.viewportGridService.getDisplaySetsUIDsForViewport(s.viewportGridService.getActiveViewportId())?.[0] as string) ?? '';
+        })
+        .catch(() => '');
+    const before = await activeDisplaySet();
+    const navigated = page.waitForEvent('framenavigated', { predicate: (f) => f === frame });
+    await frame.evaluate(() => location.reload());
+    await navigated;
+    await expect.poll(() => viewportInk(frame), { timeout: 90_000 }).toBeGreaterThan(2000);
+    // The stale-UID situation the shell has to recover from.
+    await expect.poll(activeDisplaySet).not.toBe('');
+    expect(await activeDisplaySet()).not.toBe(before);
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz');
+    await run.click();
+    await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByText(/No image series is displayed|no longer shows/)).toHaveCount(0);
+    await checkExport();
     expect(errors).toEqual([]);
   });
 
