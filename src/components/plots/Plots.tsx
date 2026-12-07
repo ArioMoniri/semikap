@@ -13,18 +13,34 @@ interface Series {
   label: string;
   points: Pt[];
   color: string;
+  /** Draw dashed (reference strategies such as treat-all). */
+  dash?: boolean;
 }
 
 const AXIS = '#94a3b8'; // slate-400
 const GRID = '#e2e8f0'; // slate-200
 
-/** Line chart in unit space (x,y in [0,1] by default) — used for ROC/PR/calibration. */
+/** Short tick label: up to 2 decimals, trailing zeros dropped. */
+function tickLabel(v: number): string {
+  if (Math.abs(v) < 1e-12) return '0';
+  return String(Number(v.toFixed(2)));
+}
+
+/**
+ * Line chart in unit space (x,y in [0,1] by default) — used for ROC/PR/calibration.
+ * Pass `xDomain`/`yDomain` for other ranges (decision curves); points are clipped to
+ * the y domain and a zero line is drawn when 0 lies inside it. Ticks: x at both ends
+ * and the middle; y at both ends and at 0 when 0 lies inside the domain.
+ */
 export function LineChart({
   series,
   xLabel,
   yLabel,
   diagonal = false,
   size = 180,
+  xDomain = [0, 1],
+  yDomain = [0, 1],
+  xTickLabel = tickLabel,
 }: {
   series: Series[];
   xLabel: string;
@@ -32,31 +48,62 @@ export function LineChart({
   /** Draw the y=x reference line (ROC / calibration). */
   diagonal?: boolean;
   size?: number;
+  xDomain?: [number, number];
+  yDomain?: [number, number];
+  /** Text for an x tick (default: the number). Return '' to leave a tick unlabelled. */
+  xTickLabel?: (v: number) => string;
 }) {
-  const pad = 26;
+  const padL = 40;
+  const padB = 30;
   const w = size;
   const h = size;
-  const sx = (x: number) => pad + x * (w - pad - 6);
-  const sy = (y: number) => h - pad - y * (h - pad - 6);
+  const [x0, x1] = xDomain;
+  const [y0, y1] = yDomain;
+  const sx = (x: number) => padL + ((x - x0) / (x1 - x0 || 1)) * (w - padL - 6);
+  const sy = (y: number) => h - padB - ((Math.min(y1, Math.max(y0, y)) - y0) / (y1 - y0 || 1)) * (h - padB - 6);
+  const xTicks = [x0, (x0 + x1) / 2, x1];
+  const yTicks = y0 < 0 && y1 > 0 ? [y0, 0, y1] : [y0, y1];
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="max-w-full" role="img" aria-label={`${yLabel} vs ${xLabel}`}>
-      <rect x={pad} y={6} width={w - pad - 6} height={h - pad - 6} fill="none" stroke={GRID} />
+      <rect x={padL} y={6} width={w - padL - 6} height={h - padB - 6} fill="none" stroke={GRID} />
       {diagonal && <line x1={sx(0)} y1={sy(0)} x2={sx(1)} y2={sy(1)} stroke={GRID} strokeDasharray="3 3" />}
+      {y0 < 0 && y1 > 0 && <line x1={sx(x0)} y1={sy(0)} x2={sx(x1)} y2={sy(0)} stroke={GRID} />}
       {series.map((s) => (
         <polyline
           key={s.label}
           fill="none"
           stroke={s.color}
           strokeWidth={1.5}
+          strokeDasharray={s.dash ? '3 3' : undefined}
           points={s.points.map((p) => `${sx(p.x)},${sy(p.y)}`).join(' ')}
-        />
+        >
+          <title>{s.label}</title>
+        </polyline>
       ))}
-      <line x1={pad} y1={h - pad} x2={w - 6} y2={h - pad} stroke={AXIS} />
-      <line x1={pad} y1={6} x2={pad} y2={h - pad} stroke={AXIS} />
-      <text x={(w + pad) / 2} y={h - 4} textAnchor="middle" fontSize={9} fill={AXIS}>
+      <line x1={padL} y1={h - padB} x2={w - 6} y2={h - padB} stroke={AXIS} />
+      <line x1={padL} y1={6} x2={padL} y2={h - padB} stroke={AXIS} />
+      <g fontSize={8} fill={AXIS}>
+        {xTicks.map((t, i) => (
+          <g key={`x${i}`}>
+            <line x1={sx(t)} y1={h - padB} x2={sx(t)} y2={h - padB + 3} stroke={AXIS} />
+            <text x={sx(t)} y={h - padB + 11} textAnchor={i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'}>
+              {xTickLabel(t)}
+            </text>
+          </g>
+        ))}
+        {yTicks.map((t, i) => (
+          <g key={`y${i}`}>
+            <line x1={padL - 3} y1={sy(t)} x2={padL} y2={sy(t)} stroke={AXIS} />
+            <text x={padL - 5} y={sy(t) + 3} textAnchor="end">
+              {tickLabel(t)}
+            </text>
+          </g>
+        ))}
+      </g>
+      <text x={(w + padL) / 2} y={h - 4} textAnchor="middle" fontSize={9} fill={AXIS}>
         {xLabel}
       </text>
-      <text x={10} y={(h - pad) / 2} textAnchor="middle" fontSize={9} fill={AXIS} transform={`rotate(-90 10 ${(h - pad) / 2})`}>
+      <text x={10} y={(h - padB) / 2} textAnchor="middle" fontSize={9} fill={AXIS} transform={`rotate(-90 10 ${(h - padB) / 2})`}>
         {yLabel}
       </text>
     </svg>

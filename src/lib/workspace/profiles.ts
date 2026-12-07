@@ -221,3 +221,35 @@ export function profileScope(id: string): {
     key: (base: string) => `${base}__${tag}`,
   };
 }
+
+const MONITOR_SALT_KEY = 'tamias.monitor.salt.v1';
+/** In-memory fallback when there is no persistent store (the salt lasts the session). */
+const sessionSalts = new Map<string, string>();
+
+/**
+ * The profile's pseudonymisation salt: 32 random bytes (64 hex characters)
+ * from `crypto.getRandomValues`, generated on first use and kept in the
+ * profile's own localStorage namespace. It is used to hash exam ids and
+ * patient keys locally and is never written to any export; without it the
+ * pseudonyms cannot be recomputed from accession numbers.
+ */
+export function profileSalt(id: string, store: KVStore | null = defaultStore()): string {
+  const key = profileScope(id).key(MONITOR_SALT_KEY);
+  const valid = (v: string | null | undefined): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
+  let stored: string | null | undefined;
+  try {
+    stored = store ? store.getItem(key) : sessionSalts.get(key);
+  } catch {
+    stored = sessionSalts.get(key);
+  }
+  if (valid(stored)) return stored;
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const salt = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  sessionSalts.set(key, salt);
+  try {
+    store?.setItem(key, salt);
+  } catch {
+    /* quota or sandbox: keep the in-memory salt for this session */
+  }
+  return salt;
+}

@@ -52,6 +52,9 @@ import { BenchmarkRocComparePanel } from './BenchmarkRocComparePanel';
 import { BenchmarkGuide } from './BenchmarkGuide';
 import { BenchmarkBatchPanel } from './BenchmarkBatchPanel';
 import { BenchmarkResultsImportPanel } from './BenchmarkResultsImportPanel';
+import { MonitoringPanel } from './MonitoringPanel';
+import { ModelComparePanel } from './ModelComparePanel';
+import { TraceEvalPanel } from './TraceEvalPanel';
 
 /**
  * Score off the main thread via the metrics worker (HD95/ASSD are O(surface²));
@@ -704,6 +707,10 @@ export function BenchmarkPanel() {
       {/* Statistical model comparison (corrected t-tests + non-parametric + Bayesian) */}
       <BenchmarkStatsPanel records={records} />
 
+      {/* Paired t leaderboard + decision-aware scoring, and step-level trace scoring */}
+      <ModelComparePanel records={records} />
+      <TraceEvalPanel />
+
       {/* AUROC comparison (DeLong) + paired classifier (McNemar) from imported scores */}
       <BenchmarkRocComparePanel />
 
@@ -722,6 +729,7 @@ export function BenchmarkPanel() {
         reference={reference}
         records={records}
       />
+      <MonitoringPanel records={records} profileId={profileId} />
 
       {busy && <div className="text-tamias-accent">{busy}</div>}
       {notice && <div className="text-emerald-600 dark:text-emerald-400">{notice}</div>}
