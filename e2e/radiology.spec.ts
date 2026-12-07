@@ -370,6 +370,23 @@ test.describe('radiology viewer (OHIF)', () => {
     };
     await checkExport();
 
+    // The converted DICOM series the viewer shows (and DICOM-SEG refers to)
+    // can be exported: one Part-10 file per slice, in a ZIP.
+    await page.getByRole('button', { name: /Converted DICOM series/ }).click();
+    const zip = await savedFile(page, /__dicom_series\.zip$/);
+    const eocd = zip.length - 22;
+    expect(zip.readUInt32LE(eocd)).toBe(0x06054b50);
+    expect(zip.readUInt16LE(eocd + 10)).toBe(source.dims[2]);
+    const firstName = zip.readUInt16LE(26);
+    expect(zip.subarray(30 + firstName + 128, 30 + firstName + 132).toString('latin1')).toBe('DICM');
+    const shownSeries = await frame.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const s = (window as any).services;
+      const uid = s.viewportGridService.getDisplaySetsUIDsForViewport(s.viewportGridService.getActiveViewportId())[0];
+      return s.displaySetService.getDisplaySetByUID(uid).SeriesInstanceUID as string;
+    });
+    expect(zip.includes(Buffer.from(shownSeries, 'latin1'))).toBe(true);
+
     // Reload the OHIF iframe: OHIF rebuilds its display sets with new UIDs.
     // Inference must find the series again (or reopen it) and succeed.
     const activeDisplaySet = () =>

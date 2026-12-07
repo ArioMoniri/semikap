@@ -8,7 +8,8 @@ import { appendAudit } from '../lib/fs/audit';
 import { ohifBridge } from '../lib/ohif/instance';
 import { maskForExport } from '../lib/export/mask-grid';
 import { affineSpacing } from '../lib/inference/orientation';
-import { ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
+import { convertedSeriesFor, ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
+import { zipStored } from '../lib/export/zip';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card';
 import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
@@ -86,6 +87,40 @@ export function ExportPanel() {
       setBusy(null);
     }
   }, [segmentationId, segLabel, segTag, baseName, model, pushError]);
+
+  // A NIfTI / NRRD source is shown as a DICOM series TAMIAS converted (UIDs
+  // derived from the file). DICOM-SEG references that series, so offer it
+  // for export next to the SEG.
+  const converted = volume ? convertedSeriesFor(volume.seriesInstanceUID) : null;
+  const handleExportSeries = useCallback(async () => {
+    if (!volume) return;
+    const conv = convertedSeriesFor(volume.seriesInstanceUID);
+    if (!conv) return;
+    setBusy('series');
+    try {
+      const folder = conv.name.replace(KNOWN_EXT, '').replace(/[^A-Za-z0-9._-]+/g, '_') || 'series';
+      const files = await Promise.all(
+        conv.urls.map(async (u, i) => ({
+          name: `${folder}/IM${String(i + 1).padStart(4, '0')}.dcm`,
+          data: new Uint8Array(await (await fetch(u)).arrayBuffer()),
+        }))
+      );
+      const bytes = zipStored(files);
+      const suggested = `${baseName}__dicom_series.zip`;
+      const ok = await saveBytes(bytes, suggested, 'DICOM series (ZIP)', '.zip');
+      if (ok) {
+        await appendAudit({
+          kind: 'export',
+          message: `Exported converted DICOM series ${suggested} (${files.length} instances)`,
+          details: { series: volume.seriesInstanceUID },
+        });
+      }
+    } catch (e) {
+      pushError(`DICOM series export failed: ${(e as Error).message}`);
+    } finally {
+      setBusy(null);
+    }
+  }, [volume, baseName, pushError]);
 
   const handleExportDicomSeg = useCallback(async () => {
     if (!segmentationId) return;
@@ -187,6 +222,18 @@ export function ExportPanel() {
       >
         <FileBox className="h-3.5 w-3.5" /> DICOM-SEG
       </Button>
+      {converted && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={handleExportSeries}
+          disabled={busy !== null}
+          className="gap-1.5"
+          title="The DICOM series the viewer shows, converted from your file on this device. The DICOM-SEG refers to it."
+        >
+          <FileBox className="h-3.5 w-3.5" /> {busy === 'series' ? 'Saving…' : 'Converted DICOM series (.zip)'}
+        </Button>
+      )}
     </div>
   );
 
