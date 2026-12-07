@@ -25,7 +25,7 @@ export const COMPARE_METRICS: readonly { key: CompareMetric; label: string; high
   { key: 'auroc', label: 'AUROC', higherIsBetter: true },
 ];
 
-export function recordModelKey(r: BenchmarkRecord): string {
+function recordModelKey(r: BenchmarkRecord): string {
   return `${r.model.name}@${r.model.version}`;
 }
 

@@ -11,7 +11,7 @@ declare global {
   }
 }
 
-export const ohifRegistry: TamiasOhifRegistry = { manifests: new Map() };
+const ohifRegistry: TamiasOhifRegistry = { manifests: new Map() };
 
 let frame: HTMLIFrameElement | null = null;
 

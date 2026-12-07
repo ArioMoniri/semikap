@@ -185,7 +185,7 @@ export function imageFiles<F extends PickedImage>(files: Iterable<F> | null | un
 }
 
 /** Decode a PNG/JPEG file to RGBA pixels without colour-space conversion. */
-export async function decodeImageFile(file: Blob, id: string, name: string): Promise<ImageItem> {
+async function decodeImageFile(file: Blob, id: string, name: string): Promise<ImageItem> {
   const bmp = await createImageBitmap(file, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const canvas = new OffscreenCanvas(bmp.width, bmp.height);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });

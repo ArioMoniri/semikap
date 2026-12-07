@@ -26,8 +26,8 @@ interface DcmjsWriter {
 }
 const dcmjs = dcmjsNs as unknown as DcmjsWriter;
 
-export const CT_IMAGE_STORAGE = '1.2.840.10008.5.1.4.1.1.2';
-export const MR_IMAGE_STORAGE = '1.2.840.10008.5.1.4.1.1.4';
+const CT_IMAGE_STORAGE = '1.2.840.10008.5.1.4.1.1.2';
+const MR_IMAGE_STORAGE = '1.2.840.10008.5.1.4.1.1.4';
 const EXPLICIT_VR_LE = '1.2.840.10008.1.2.1';
 const IMPLEMENTATION_CLASS_UID = '2.25.80302813137786398554742050926734630921';
 

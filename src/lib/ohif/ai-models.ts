@@ -39,7 +39,7 @@ function storage(given?: CacheStorageLike): CacheStorageLike {
 }
 
 /** Absolute URL OHIF requests a model file from. */
-export function ohifAiModelUrl(file: string, origin: string = globalThis.location?.origin ?? ''): string {
+function ohifAiModelUrl(file: string, origin: string = globalThis.location?.origin ?? ''): string {
   return `${origin}${OHIF_AI_MODEL_BASE}${file}`;
 }
 

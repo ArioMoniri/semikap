@@ -234,17 +234,6 @@ export const EXAMPLE_BUNDLES: ExampleBundle[] = [
   },
 ];
 
-/**
- * v0.10.1 — backwards-compat shim: the old single-bundle EXAMPLE_KIT
- * still exists and points at the FIRST bundle's files. Pre-v0.10.1
- * code paths in PathologyExamplesPanel etc. continue to work without
- * refactor. Will be removed in v0.11.x.
- */
-export const EXAMPLE_KIT = EXAMPLE_BUNDLES[0]!.files.map((f) => ({
-  name: f.name,
-  description: f.description,
-}));
-
 async function root(): Promise<FileSystemDirectoryHandle | null> {
   if (!('storage' in navigator) || !('getDirectory' in navigator.storage)) return null;
   const r = await navigator.storage.getDirectory();
@@ -271,11 +260,6 @@ export async function listBundleFiles(bundleId: string): Promise<ExampleFile[]> 
       return { name: f.name, description: f.description, bytes, url: f.url };
     })
   );
-}
-
-/** Backwards-compat shim — lists the default (first) bundle's files. */
-export async function listExamples(): Promise<ExampleFile[]> {
-  return listBundleFiles(EXAMPLE_BUNDLES[0]!.id);
 }
 
 export async function readExample(name: string): Promise<Bytes | null> {

@@ -21,7 +21,7 @@ export interface ExportMask {
 }
 
 /** VolumeGeometry (LPS) of a voxel→RAS affine. Columns keep their exact length. */
-export function geometryFromRasAffine(affineRas: Affine, dims: Vec3): VolumeGeometry {
+function geometryFromRasAffine(affineRas: Affine, dims: Vec3): VolumeGeometry {
   const lps = affineRasToLps(affineRas);
   const spacing = [0, 1, 2].map((c) => Math.hypot(lps[0]![c]!, lps[1]![c]!, lps[2]![c]!) || 1) as Vec3;
   const direction: number[] = [];

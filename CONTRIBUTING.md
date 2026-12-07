@@ -25,11 +25,17 @@ npm install
 npm run dev          # http://localhost:5173
 npm run typecheck
 npm run lint
+npm run knip         # unused files, exports and dependencies (must report nothing)
+npm test
 npm run build
 npm start            # serves dist/ via the production static server
 ```
 
-CI (GitHub Actions) runs `typecheck → lint → build` and uploads the `dist/` artifact. PRs must be green before review.
+CI (GitHub Actions) runs `typecheck → lint → knip → test → build` and uploads the `dist/` artifact. PRs must be green before review.
+
+`knip.ts` lists the entry points knip cannot find on its own (workers, scripts, files copied into
+the build). If you add one of those, add it there; otherwise delete what knip reports instead of
+ignoring it.
 
 ## Code style
 

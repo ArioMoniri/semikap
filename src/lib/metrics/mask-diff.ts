@@ -16,9 +16,6 @@
 
 import { binarizeLabel } from '../metrics/segmentation';
 
-/** Which two things a difference volume compares (for labelling the visual). */
-export type DiffMode = 'model-vs-model' | 'model-vs-reference';
-
 /** Result of comparing two masks voxel-by-voxel. */
 export interface DiffResult {
   /** Categorical map: 0 neither, 1 both, 2 A-only, 3 B-only (length = input length). */

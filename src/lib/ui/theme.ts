@@ -20,7 +20,7 @@ export function storeTheme(theme: Theme): void {
   window.localStorage.setItem(STORAGE_KEY, theme);
 }
 
-export function effectiveTheme(theme: Theme): 'light' | 'dark' {
+function effectiveTheme(theme: Theme): 'light' | 'dark' {
   if (theme !== 'system') return theme;
   if (typeof window === 'undefined') return 'light';
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';

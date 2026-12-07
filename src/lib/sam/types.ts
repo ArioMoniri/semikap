@@ -258,5 +258,3 @@ export interface SamDecodeRequest {
   width: number;
   height: number;
 }
-
-export type SamWorkerRequest = SamEncodeRequest | SamDecodeRequest;

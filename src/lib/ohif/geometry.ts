@@ -21,7 +21,7 @@ export function cross(a: readonly number[], b: readonly number[]): Vec3 {
   return [a[1]! * b[2]! - a[2]! * b[1]!, a[2]! * b[0]! - a[0]! * b[2]!, a[0]! * b[1]! - a[1]! * b[0]!];
 }
 
-export function norm(a: readonly number[]): number {
+function norm(a: readonly number[]): number {
   return Math.hypot(a[0]!, a[1]!, a[2]!);
 }
 
@@ -37,7 +37,7 @@ export function affineRasToLps(ras: Affine): Affine {
 }
 
 /** Column `c` (0..2) of the affine's 3×3 part. */
-export function affineColumn(a: Affine, c: number): Vec3 {
+function affineColumn(a: Affine, c: number): Vec3 {
   return [a[0]![c]!, a[1]![c]!, a[2]![c]!];
 }
 
