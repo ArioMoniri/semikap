@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Trash2, FolderOpen } from 'lucide-react';
-import { pickFile, readDroppedFiles } from '../lib/fs/filesystem';
-import { asBytes, type Bytes } from '../types';
+import { pickFiles, readDroppedFiles } from '../lib/fs/filesystem';
+import type { Bytes } from '../types';
 import { parseManifest } from '../lib/inference/manifest';
 import { cn } from '../lib/ui/cn';
 import {
@@ -16,6 +16,8 @@ import type { ModelManifest } from '../types';
 import type { ModelRecord } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { lastModelOffer, type LastModelOffer } from '../lib/state/profile-data';
+import { addProfileModel, removeProfileModel, visibleCachedModels } from '../lib/state/model-cache-index';
+import { MODEL_FILE_ACCEPT, splitModelFiles } from '../lib/inference/model-files';
 import { Button } from './ui/Button';
 import { SearchInput } from './ui/Input';
 import { InlineMessage, KeyValue, Section } from './ui/Panel';
@@ -29,10 +31,9 @@ export function ModelPicker({ onLoaded, current }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [cached, setCached] = useState<CachedModelMeta[]>([]);
   /**
-   * Drag-and-drop hover state for the visual outline. The user
-   * can drop one .onnx and one .json (in either order) and we route by
-   * extension; or drop just one and we hold it as "pending" the same way
-   * the two-click flow does.
+   * Drag-and-drop hover state for the visual outline. The model and its
+   * manifest are dropped (or chosen) together; when only the model comes,
+   * it is held as "pending" until its manifest follows.
    */
   const [dragOver, setDragOver] = useState(false);
   const [pendingOnnx, setPendingOnnx] = useState<{ name: string; bytes: Bytes } | null>(null);
@@ -43,23 +44,29 @@ export function ModelPicker({ onLoaded, current }: Props) {
    */
   const [search, setSearch] = useState('');
 
+  // The model bytes are shared by hash across profiles; the list is not: a
+  // profile sees only the models it loaded (lib/state/model-cache-index.ts).
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
+
   const refreshCache = useCallback(async () => {
     try {
-      setCached(await listCachedModels());
+      const all = await listCachedModels();
+      setCached(profileId ? visibleCachedModels(all, profileId) : []);
     } catch (e) {
       // OPFS unavailable; just hide the panel.
       setCached([]);
       console.warn('[TAMIAS] OPFS list failed:', e);
     }
-  }, []);
+  }, [profileId]);
 
   useEffect(() => {
+    setPendingOnnx(null);
+    setError(null);
     void refreshCache();
   }, [refreshCache]);
 
   // The profile's last model is offered with one click while it is still cached; it is never
   // loaded on its own (memory, GPU time, and the next result must come from a model the user chose).
-  const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const [offer, setOffer] = useState<LastModelOffer>({ kind: 'none' });
   useEffect(() => {
     let cancelled = false;
@@ -67,63 +74,13 @@ export function ModelPicker({ onLoaded, current }: Props) {
       void lastModelOffer(profileId, { cachedHashes: cached.map((c) => c.hash), loadedHash: current?.hash ?? null }).then(
         (o) => !cancelled && setOffer(o)
       );
+    } else {
+      setOffer({ kind: 'none' });
     }
     return () => {
       cancelled = true;
     };
   }, [profileId, cached, current]);
-
-  const handlePickModel = useCallback(async () => {
-    setError(null);
-    try {
-      // v0.8.17 — anyFile so the OS dialog defaults to "All files".
-      // Some research / hospital exports ship models with non-standard
-      // suffixes (.bin, .data, .model) and the .onnx/.ort filter was
-      // hiding them. Loader still verifies the bytes via ORT-Web's
-      // session-create, so an actually-broken file fails fast.
-      const onnx = await pickFile(
-        { 'application/octet-stream': ['.onnx', '.ort'] },
-        { anyFile: true }
-      );
-      if (!onnx) return;
-
-      const manifestFile = await pickFile(
-        { 'application/json': ['.json'] },
-        { anyFile: true }
-      );
-      if (!manifestFile) {
-        setError('A manifest JSON is required (one was not selected).');
-        return;
-      }
-
-      let manifest: ModelManifest;
-      try {
-        const parsed = JSON.parse(new TextDecoder().decode(manifestFile.bytes));
-        manifest = parseManifest(parsed);
-      } catch (e) {
-        setError(`Manifest invalid: ${(e as Error).message}`);
-        return;
-      }
-
-      const hash = await sha256Hex(onnx.bytes);
-      if (manifest.sha256 && manifest.sha256.toLowerCase() !== hash.toLowerCase()) {
-        setError(
-          `Manifest sha256 mismatch:\n  expected ${manifest.sha256}\n  actual   ${hash}`
-        );
-        return;
-      }
-
-      // Persist into OPFS for one-click re-load on subsequent visits.
-      await cacheModel(onnx.bytes, manifest).catch((e) => {
-        console.warn('[TAMIAS] Failed to cache model in OPFS:', e);
-      });
-      await refreshCache();
-
-      onLoaded({ source: onnx, bytes: onnx.bytes, hash, manifest });
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }, [onLoaded, refreshCache]);
 
   const handleLoadFromCache = useCallback(
     async (meta: CachedModelMeta) => {
@@ -135,6 +92,7 @@ export function ModelPicker({ onLoaded, current }: Props) {
           await refreshCache();
           return;
         }
+        if (profileId) addProfileModel(profileId, meta.hash);
         onLoaded({
           source: {
             name: `${meta.name} (cached)`,
@@ -149,37 +107,38 @@ export function ModelPicker({ onLoaded, current }: Props) {
         setError((e as Error).message);
       }
     },
-    [onLoaded, refreshCache]
+    [onLoaded, refreshCache, profileId]
   );
 
   /**
-   * Apply an ONNX + manifest pair (regardless of how we got them — drag,
-   * pick, or one-side-then-the-other). Splits out the validation +
-   * caching pipeline so the file-picker and DnD code paths share it.
+   * Apply an ONNX + manifest pair (chosen or dropped together, or one after
+   * the other). Validates the manifest and its checksum, caches the model
+   * for this profile and hands it to the viewer.
    */
   const finishLoad = useCallback(
     async (
       onnx: { name: string; bytes: Bytes },
-      manifestBytes: Bytes
+      manifestFile: { name: string; bytes: Bytes }
     ): Promise<void> => {
       let manifest: ModelManifest;
       try {
-        const parsed = JSON.parse(new TextDecoder().decode(manifestBytes));
+        const parsed = JSON.parse(new TextDecoder().decode(manifestFile.bytes));
         manifest = parseManifest(parsed);
       } catch (e) {
-        setError(`Manifest invalid: ${(e as Error).message}`);
+        setError(`${manifestFile.name} is not a valid model manifest: ${(e as Error).message}`);
         return;
       }
       const hash = await sha256Hex(onnx.bytes);
       if (manifest.sha256 && manifest.sha256.toLowerCase() !== hash.toLowerCase()) {
         setError(
-          `Manifest sha256 mismatch:\n  expected ${manifest.sha256}\n  actual   ${hash}`
+          `${manifestFile.name} does not belong to ${onnx.name} (SHA-256 mismatch):\n  expected ${manifest.sha256}\n  actual   ${hash}`
         );
         return;
       }
       await cacheModel(onnx.bytes, manifest).catch((e) => {
         console.warn('[TAMIAS] Failed to cache model in OPFS:', e);
       });
+      if (profileId) addProfileModel(profileId, hash);
       await refreshCache();
       onLoaded({
         source: { name: onnx.name, hint: onnx.name, bytes: onnx.bytes },
@@ -188,62 +147,68 @@ export function ModelPicker({ onLoaded, current }: Props) {
         manifest,
       });
     },
-    [onLoaded, refreshCache]
+    [onLoaded, refreshCache, profileId]
   );
 
   /**
-   * Drag-and-drop handler. Splits the dropped files by extension:
-   *   - .onnx / .ort → model bytes
-   *   - .json        → manifest bytes
-   * If the drop contains both we run the load pipeline immediately.
-   * If it only contains one we stash it (as `pendingOnnx` or hint via
-   * the existing two-click flow) so a subsequent drop or pick completes
-   * the pair. Mirrors the click flow without forcing the user through
-   * two file dialogs.
+   * Files chosen in the dialog or dropped: a .json is the manifest, anything
+   * else the model. Both at once load the model; the model alone waits for
+   * its manifest.
    */
-  const handleDrop = useCallback(
-    async (e: React.DragEvent) => {
-      setDragOver(false);
+  const handleFiles = useCallback(
+    async (files: { name: string; bytes: Bytes }[]) => {
       setError(null);
-      const dropped = await readDroppedFiles(e.nativeEvent);
-      if (dropped.length === 0) return;
-      let onnx: { name: string; bytes: Bytes } | null = pendingOnnx;
-      let manifestBytes: Bytes | null = null;
-      for (const f of dropped) {
-        const lower = f.name.toLowerCase();
-        if (lower.endsWith('.onnx') || lower.endsWith('.ort')) {
-          onnx = { name: f.name, bytes: f.bytes };
-        } else if (lower.endsWith('.json')) {
-          manifestBytes = f.bytes;
+      if (files.length === 0) return;
+      const sel = splitModelFiles(files);
+      if (sel.error) {
+        setError(sel.error);
+        return;
+      }
+      const model = sel.model ?? pendingOnnx;
+      try {
+        if (model && sel.manifest) {
+          setPendingOnnx(null);
+          await finishLoad(model, sel.manifest);
+        } else if (sel.model) {
+          setPendingOnnx(sel.model);
+        } else if (sel.manifest) {
+          setError(`${sel.manifest.name} is a manifest. Choose it together with its model file (.onnx or .ort).`);
         }
-      }
-      if (onnx && manifestBytes) {
-        setPendingOnnx(null);
-        await finishLoad(onnx, manifestBytes);
-        return;
-      }
-      if (onnx && !manifestBytes) {
-        setPendingOnnx(onnx);
-        setError('Got the .onnx — now drop or pick its manifest .json.');
-        return;
-      }
-      if (!onnx && manifestBytes) {
-        setError('Got a manifest — drop the matching .onnx (or click Pick .onnx first).');
+      } catch (e) {
+        setError((e as Error).message);
       }
     },
     [finishLoad, pendingOnnx]
   );
 
-  // Force the consume-bytes type to match exactly what asBytes produces; the
-  // utility re-export keeps this trivial.
-  void asBytes;
+  // One dialog for both files: a second dialog that opens without a click of
+  // its own is blocked by Safari and Firefox.
+  const handlePickModel = useCallback(async () => {
+    setError(null);
+    try {
+      await handleFiles(await pickFiles(MODEL_FILE_ACCEPT));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [handleFiles]);
+
+  const handleDrop = useCallback(
+    async (e: React.DragEvent) => {
+      setDragOver(false);
+      setError(null);
+      await handleFiles(await readDroppedFiles(e.nativeEvent));
+    },
+    [handleFiles]
+  );
 
   const handleDeleteFromCache = useCallback(
     async (hash: string) => {
-      await deleteCachedModel(hash);
+      // The bytes go only when no other profile still lists the model.
+      const usedElsewhere = profileId ? removeProfileModel(profileId, hash).usedElsewhere : false;
+      if (!usedElsewhere) await deleteCachedModel(hash);
       await refreshCache();
     },
-    [refreshCache]
+    [refreshCache, profileId]
   );
 
   const shown = cached.filter((m) => {
@@ -272,7 +237,7 @@ export function ModelPicker({ onLoaded, current }: Props) {
             dragOver ? 'border-accent bg-accent-soft' : 'border-line-strong'
           )}
         >
-          <p className="text-body text-muted">Drop the .onnx file and its manifest .json here.</p>
+          <p className="text-body text-muted">Drop the .onnx file and its manifest .json here, or choose both at once.</p>
           <Button onClick={() => void handlePickModel()}>
             <FolderOpen /> Choose model files
           </Button>
@@ -290,7 +255,7 @@ export function ModelPicker({ onLoaded, current }: Props) {
           </Button>
         )}
         {pendingOnnx && !error && (
-          <InlineMessage>{pendingOnnx.name} is ready. Now choose its manifest .json.</InlineMessage>
+          <InlineMessage>{pendingOnnx.name} is ready. Now choose or drop its manifest .json.</InlineMessage>
         )}
         {error && <InlineMessage tone="danger">{error}</InlineMessage>}
       </Section>

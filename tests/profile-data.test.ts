@@ -3,6 +3,7 @@ import {
   clearMonitoring,
   lastModelOffer,
   loadMonitoring,
+  loadLastIdcStudy,
   loadOpenStudy,
   loadTraceFiles,
   memoryKV,
@@ -51,8 +52,9 @@ describe('profile data persistence', () => {
     expect(open).toHaveBeenCalledWith('1.2', '1.2.3', 'LIDC');
     await saveOpenStudy('p', { origin: 'local', name: 'scan.nii.gz', openedAt: 't' }, kv);
     expect(await loadOpenStudy('p', kv)).toEqual({ origin: 'local', name: 'scan.nii.gz', openedAt: 't' });
-    expect(await reopenLastIdcStudy('p', open, kv)).toBeNull();
-    expect(open).toHaveBeenCalledTimes(1);
+    // A local file is never reopened; the IDC study before it still is.
+    expect((await reopenLastIdcStudy('p', open, kv))?.origin).toBe('idc');
+    expect(open).toHaveBeenCalledTimes(2);
     expect(await loadOpenStudy('other', kv)).toBeNull();
   });
 
@@ -66,5 +68,19 @@ describe('profile data persistence', () => {
     expect((await lastModelOffer('p', { cachedHashes: ['h1'], loadedHash: 'h1' }, kv)).kind).toBe('loaded');
     expect((await lastModelOffer('p', { cachedHashes: [] }, kv)).kind).toBe('evicted');
     expect((await lastModelOffer('q', { cachedHashes: ['h1'] }, kv)).kind).toBe('none');
+  });
+  it('the last open wins, and the last IDC study stays reopenable after a local file', async () => {
+    const kv = memoryKV();
+    const open = vi.fn(async () => {});
+    await saveOpenStudy('p', { origin: 'local', name: 'CT_AVM.nii.gz', openedAt: 't1' }, kv);
+    expect(await loadLastIdcStudy('p', kv)).toBeNull();
+    await saveOpenStudy('p', { origin: 'idc', name: 'LIDC CT', studyInstanceUID: '1.2', seriesInstanceUID: '1.2.3', openedAt: 't2' }, kv);
+    expect((await loadOpenStudy('p', kv))?.name).toBe('LIDC CT');
+    await saveOpenStudy('p', { origin: 'local', name: 'other.nii.gz', openedAt: 't3' }, kv);
+    expect((await loadOpenStudy('p', kv))?.name).toBe('other.nii.gz');
+    expect((await loadLastIdcStudy('p', kv))?.name).toBe('LIDC CT');
+    expect((await reopenLastIdcStudy('p', open, kv))?.name).toBe('LIDC CT');
+    expect(open).toHaveBeenCalledWith('1.2', '1.2.3', 'LIDC CT');
+    expect(await loadLastIdcStudy('q', kv)).toBeNull();
   });
 });

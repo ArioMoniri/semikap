@@ -149,6 +149,35 @@ describe('prepareLocalStudy', () => {
     expect(s.name).toBe('x (CT, series 1) +1 more series');
   });
 
+  it('names a SEG without a description after the model that made it', async () => {
+    const image = volumeToDicomSeries(tinyVolume(), { name: 'x', uid, modality: 'CT' });
+    const seg = segDatasetToPart10({
+      _vrMap: { PixelData: 'OB' },
+      SOPClassUID: '1.2.840.10008.5.1.4.1.1.66.4',
+      SOPInstanceUID: uid(),
+      StudyInstanceUID: image.studyInstanceUID,
+      SeriesInstanceUID: uid(),
+      Modality: 'SEG',
+      SeriesNumber: 99,
+      SeriesDescription: 'Research Derived series',
+      SegmentSequence: [{ SegmentNumber: 1, SegmentLabel: 'bright_voxels', SegmentAlgorithmType: 'AUTOMATIC', SegmentAlgorithmName: 'Threshold 1.0' }],
+      Rows: 2,
+      Columns: 2,
+      NumberOfFrames: 1,
+      ReferencedSeriesSequence: [{ SeriesInstanceUID: image.seriesInstanceUID, ReferencedInstanceSequence: [] }],
+      PixelData: new Uint8Array([0b1111]).buffer,
+    });
+    const s = await prepareLocalStudy(
+      [{ name: 'IM1.dcm', bytes: image.instances[0]!.bytes }, { name: 'out_seg.dcm', bytes: seg }],
+      { createUrl: urlFactory().createUrl }
+    );
+    const segSeries = s.manifest.studies[0]!.series.find((x) => x.Modality === 'SEG')!;
+    expect(segSeries.SeriesDescription).toBe('Threshold 1.0');
+    expect(segSeries.instances[0]!.metadata.SeriesDescription).toBe('Threshold 1.0');
+    // The image series keeps its own description.
+    expect(s.manifest.studies[0]!.series.find((x) => x.Modality === 'CT')!.SeriesDescription).toBe('x');
+  });
+
   it('fails when nothing is readable', async () => {
     await expect(
       prepareLocalStudy([{ name: 'a.txt', bytes: new Uint8Array([1, 2, 3]) }], { createUrl: () => 'blob:x' })

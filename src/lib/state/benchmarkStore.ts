@@ -25,6 +25,12 @@ export interface ReferenceSnapshot {
   mask: Uint8Array;
   dims: [number, number, number];
   spacing: [number, number, number];
+  /**
+   * Segment name per label value, when known: a model result's
+   * `RunResult.labelNames`, or a viewer segmentation's segments
+   * (`ohifBridge.readSegmentation(id).segments`).
+   */
+  labelNames?: Record<number, string>;
 }
 
 interface BenchmarkState {

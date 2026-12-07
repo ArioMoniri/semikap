@@ -116,6 +116,19 @@ describe('volumeToDicomSeries', () => {
     expect(md.ImagePositionPatient).toEqual([-0, -0, 0].map((v) => v + 0));
     expect(md.SeriesDescription).toBe('x.nrrd');
   });
+
+  it('leaves the study date empty: a NIfTI / NRRD file records none, and today is not when it was acquired', () => {
+    const one = vol(new Uint8Array([1, 2, 3, 4]), [2, 2, 1], [
+      [1, 0, 0, 0],
+      [0, 1, 0, 0],
+      [0, 0, 1, 0],
+    ]);
+    const md = volumeToDicomSeries(one, { name: 'x.nii', uid }).instances[0]!.metadata;
+    expect(md).toMatchObject({ StudyDate: '', SeriesDate: '', StudyTime: '' });
+    const back = readBack(volumeToDicomSeries(one, { name: 'x.nii', uid }).instances[0]!.bytes);
+    expect(back.StudyDate ?? '').toBe('');
+    expect(volumeToDicomSeries(one, { name: 'x.nii', uid, date: '20240102' }).instances[0]!.metadata.StudyDate).toBe('20240102');
+  });
 });
 
 describe('initial window of converted series', () => {

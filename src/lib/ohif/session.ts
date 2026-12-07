@@ -14,9 +14,10 @@ import { useAppStore, type VolumeRecord } from '../state/store';
 import { detectSourceFormat, type Modality, type SourceFormat } from '../../types';
 import type { PickedFile } from '../fs/filesystem';
 import { dicomSeriesLabel, volumeMetaFromGeometry } from './bridge-core';
-import { derivedOnlyMessage, derivedOnlySelection } from './local-study';
+import { derivedOnlyMessage, derivedOnlySelection, type LocalStudy } from './local-study';
 import { isSupersededOpen, type OhifDisplaySet } from './bridge';
 import { ohifBridge } from './instance';
+import { preflightIdcSeries } from '../idc/dicomweb';
 import type { ScalarVolume } from './volume-readers';
 import type { ConvertModality } from './nifti-to-dicom';
 
@@ -42,6 +43,8 @@ export interface IdcSeriesRef {
 
 /** Series OHIF shows on top of an image series (never by themselves). */
 const ANNOTATION_MODALITIES = new Set(['SEG', 'RTSTRUCT', 'SR']);
+/** Annotation series OHIF hydrates into segmentations on their image series. */
+const SHOWN_ON_IMAGES = new Set(['SEG', 'RTSTRUCT']);
 
 let current: OpenStudyInfo | null = null;
 let lastOpen: Reopen | null = null;
@@ -59,13 +62,63 @@ const MODALITIES: readonly Modality[] = ['CT', 'MR', 'PT', 'XR', 'US'];
  * segmentations with it. Ask first when there are any.
  */
 function confirmReplaceStudy(): boolean {
+  return confirmCloseStudy('Opening another study', 'Open the new study?');
+}
+
+/**
+ * Ask before closing a study that has segmentations (they are lost unless
+ * exported). True when there is nothing to lose or the user agrees.
+ */
+export function confirmCloseStudy(action: string, question: string): boolean {
   const n = useAppStore.getState().segmentations.length;
   if (n === 0 || typeof window === 'undefined' || typeof window.confirm !== 'function') return true;
   return window.confirm(
-    `The open study has ${n} segmentation${n === 1 ? '' : 's'}. Opening another study closes ${
+    `The open study has ${n} segmentation${n === 1 ? '' : 's'}. ${action} closes ${
       n === 1 ? 'it' : 'them'
-    }; export what you need first. Open the new study?`
+    }; export what you need first. ${question}`
   );
+}
+
+/** A new open makes earlier study-load errors stale. */
+function clearStudyErrors(): void {
+  useAppStore.getState().clearErrors('study');
+}
+
+/**
+ * Show every DICOM-SEG / RTSTRUCT of an opened local study on the image
+ * series it labels (what a double-click on its thumbnail in OHIF's Studies
+ * panel does). Returns a warning per annotation series that failed.
+ */
+/**
+ * Annotation series being shown. The viewport is replaced meanwhile; the
+ * viewer-reload handler must not scroll the one going away ("The stack
+ * viewport has been destroyed").
+ */
+let showingAnnotations = 0;
+
+async function showingAnnotation<T>(show: () => Promise<T>): Promise<T> {
+  showingAnnotations++;
+  try {
+    return await show();
+  } finally {
+    showingAnnotations--;
+  }
+}
+
+async function showAnnotations(study: LocalStudy): Promise<string[]> {
+  const annotations = (study.manifest?.studies ?? [])
+    .flatMap((st) => st.series)
+    .filter((s) => SHOWN_ON_IMAGES.has(String(s.Modality ?? '')));
+  const warnings: string[] = [];
+  for (const a of annotations) {
+    try {
+      await showingAnnotation(() => ohifBridge.showAnnotationSeries(a.SeriesInstanceUID));
+    } catch (e) {
+      const what = a.Modality === 'RTSTRUCT' ? 'The structure set' : 'The segmentation';
+      warnings.push(`${what} could not be shown: ${(e as Error).message}`);
+    }
+  }
+  return warnings;
 }
 
 async function openLocal(files: PickedFile[], modality?: ConvertModality): Promise<string[]> {
@@ -85,24 +138,30 @@ async function openLocal(files: PickedFile[], modality?: ConvertModality): Promi
     sourceFormat: study.kind === 'dicom' ? 'dicom' : fmt,
     origin: 'local',
   };
+  const shown = await showAnnotations(study);
   await syncActiveSeries(true);
-  return study.warnings;
+  return [...study.warnings.map((w) => `Skipped ${w}`), ...shown];
 }
 
 async function openIdc(
   studyInstanceUID: string,
   seriesInstanceUIDs: string[],
   annotation: string | null,
-  name: string
+  name: string,
+  onStage: (stage: string) => void = () => undefined
 ): Promise<void> {
-  await ohifBridge.openIdcStudy(studyInstanceUID, seriesInstanceUIDs);
-  // A DICOM-SEG / RTSTRUCT / SR opens on the image series it labels.
-  if (annotation) await ohifBridge.showAnnotationSeries(annotation);
+  onStage('Loading the images');
+  await ohifBridge.openIdcStudy(studyInstanceUID, seriesInstanceUIDs, annotation ? { jumpToMiddle: false } : {});
   current = { name, source: null, sourceFormat: 'dicom', origin: 'idc' };
   lastOpen = { kind: 'idc', studyInstanceUID, seriesInstanceUIDs, annotation, name };
   lastSeries = [];
   sourceVolumes = {};
   convertedSeries = {};
+  // A DICOM-SEG / RTSTRUCT / SR opens on the image series it labels.
+  if (annotation) {
+    onStage('Loading the segmentation');
+    await showingAnnotation(() => ohifBridge.showAnnotationSeries(annotation));
+  }
   await syncActiveSeries(true);
 }
 
@@ -124,13 +183,16 @@ function withDerivedOnly(files: PickedFile[]): { files: PickedFile[]; modality?:
   return { files: [...r.files.filter((f) => !names.has(f.name)), ...files], ...(r.modality ? { modality: r.modality } : {}) };
 }
 
-/** Open picked / dropped / example files in OHIF. Returns per-file warnings. */
+/** Open picked / dropped / example files in OHIF. Returns warnings to show (skipped files, annotations not shown). */
 export async function openLocalFiles(picked: PickedFile[]): Promise<string[]> {
   if (picked.length === 0) return [];
+  clearStudyErrors();
   const { files, modality } = withDerivedOnly(picked);
   if (!confirmReplaceStudy()) return [];
   try {
-    return await openLocal(files, modality);
+    const warnings = await openLocal(files, modality);
+    clearStudyErrors();
+    return warnings;
   } catch (e) {
     // A newer open replaced this one: nothing to report.
     if (isSupersededOpen(e)) return [];
@@ -147,6 +209,7 @@ export async function convertLocalStudyAs(modality: ConvertModality): Promise<vo
   const r = lastOpen;
   if (r?.kind !== 'local') return;
   if (!confirmReplaceStudy()) return;
+  clearStudyErrors();
   try {
     await openLocal(r.files, modality);
   } catch (e) {
@@ -165,8 +228,10 @@ export async function openIdcSeries(
   studyInstanceUID: string,
   seriesInstanceUID: string | null,
   name: string,
-  studySeries: IdcSeriesRef[] = []
+  studySeries: IdcSeriesRef[] = [],
+  opts: { onStage?: (stage: string) => void } = {}
 ): Promise<void> {
+  const onStage = opts.onStage ?? (() => undefined);
   const chosen = studySeries.find((s) => s.SeriesInstanceUID === seriesInstanceUID);
   let seriesUIDs = seriesInstanceUID ? [seriesInstanceUID] : [];
   let annotation: string | null = null;
@@ -181,8 +246,14 @@ export async function openIdcSeries(
     label = images.length === 1 ? `${images[0]!.name} + ${name}` : name;
   }
   if (!confirmReplaceStudy()) return;
+  clearStudyErrors();
+  // A refused, failing or unreachable image proxy is reported at once, with
+  // the reason, instead of after the viewer's two-minute wait.
+  onStage('Checking the image proxy');
+  await preflightIdcSeries(studyInstanceUID, seriesUIDs);
   try {
-    await openIdc(studyInstanceUID, seriesUIDs, annotation, label);
+    await openIdc(studyInstanceUID, seriesUIDs, annotation, label, onStage);
+    clearStudyErrors();
   } catch (e) {
     if (isSupersededOpen(e)) return;
     const m = /^Timed out waiting for OHIF to display the study: (.*)$/s.exec((e as Error).message);
@@ -212,6 +283,9 @@ function setVolumeFrom(ds: OhifDisplaySet, meta: VolumeRecord['meta']): void {
  */
 export async function syncActiveSeries(force = false): Promise<void> {
   if (!current) return;
+  // While a study opens, OHIF announces its display sets before `current`
+  // describes it: the open syncs once it has finished.
+  if (!force && ohifBridge.isOpening()) return;
   const ds = ohifBridge.tryActiveDisplaySet();
   if (!ds?.imageIds?.length) return;
   const store = useAppStore.getState();
@@ -277,13 +351,15 @@ export async function onViewerLoaded(opts: { waitMs?: number } = {}): Promise<st
   const v = useAppStore.getState().volume;
   if (!current || !v) return null;
   // The bridge restarts the viewer itself while it opens a study.
-  if (ohifBridge.isOpening()) return null;
+  const busy = () => ohifBridge.isOpening() || showingAnnotations > 0;
+  if (busy()) return null;
   const ds = await ohifBridge.waitForSeriesShown(v.seriesInstanceUID, opts.waitMs ?? 20_000);
   if (ds) {
     await syncActiveSeries(true);
     syncSegmentations();
-    // OHIF restores its route on slice 0; show the middle as on open.
-    await ohifBridge.jumpToMiddleSlice();
+    // OHIF restores its route on slice 0; show the middle as on open. Not
+    // while an open or an annotation series is replacing the viewport.
+    if (!busy()) await ohifBridge.jumpToMiddleSlice();
     return null;
   }
   try {
@@ -311,6 +387,16 @@ export function convertedSeriesFor(seriesInstanceUID: string): { name: string; u
 
 export function syncSegmentations(): void {
   useAppStore.getState().setSegmentations(ohifBridge.listSegmentations());
+}
+
+/**
+ * Close the open study and empty the viewer (OHIF restarts with nothing
+ * loaded; unsaved segmentations go with it). Used when the profile changes:
+ * the next user must not see the previous user's study.
+ */
+export function closeViewerStudy(): void {
+  closeStudy();
+  ohifBridge.clearViewer();
 }
 
 /** Forget the open study (the viewer keeps showing it until the next open). */

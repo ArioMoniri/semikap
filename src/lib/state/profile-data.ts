@@ -111,6 +111,7 @@ const KEYS = {
   monitoring: 'tamias.data.monitoring.v1',
   traces: 'tamias.data.traces.v1',
   study: 'tamias.data.openStudy.v1',
+  lastIdc: 'tamias.data.lastIdcStudy.v1',
   model: 'tamias.data.lastModel.v1',
 } as const;
 
@@ -173,27 +174,44 @@ export type OpenStudyRef =
 
 export async function saveOpenStudy(profileId: string, ref: OpenStudyRef, store?: AsyncKV): Promise<void> {
   await kv(store).set(keyFor(profileId, KEYS.study), ref);
+  // Kept on its own: a local file opened afterwards must not hide it.
+  if (ref.origin === 'idc') await kv(store).set(keyFor(profileId, KEYS.lastIdc), ref);
 }
 
-export async function loadOpenStudy(profileId: string, store?: AsyncKV): Promise<OpenStudyRef | null> {
-  const v = (await kv(store).get(keyFor(profileId, KEYS.study))) as OpenStudyRef | null;
+function validRef(v: OpenStudyRef | null): OpenStudyRef | null {
   if (!v || typeof v.name !== 'string') return null;
   if (v.origin === 'idc' && typeof v.studyInstanceUID === 'string') return v;
   if (v.origin === 'local') return { origin: 'local', name: v.name, openedAt: v.openedAt };
   return null;
 }
 
+/** The study opened last (IDC or local). */
+export async function loadOpenStudy(profileId: string, store?: AsyncKV): Promise<OpenStudyRef | null> {
+  return validRef((await kv(store).get(keyFor(profileId, KEYS.study))) as OpenStudyRef | null);
+}
+
+/**
+ * The IDC study opened last, even when a local file was opened after it.
+ * Records written before it was kept separately fall back to the last study.
+ */
+export async function loadLastIdcStudy(profileId: string, store?: AsyncKV): Promise<OpenStudyRef | null> {
+  const own = validRef((await kv(store).get(keyFor(profileId, KEYS.lastIdc))) as OpenStudyRef | null);
+  if (own?.origin === 'idc') return own;
+  const last = await loadOpenStudy(profileId, store);
+  return last?.origin === 'idc' ? last : null;
+}
+
 /**
  * Reopen the profile's last IDC study with the given opener (the viewer's
  * `openIdcSeries`). Returns the reference that was reopened, or null when the
- * last study was a local file or there is none.
+ * profile has not opened an IDC study.
  */
 export async function reopenLastIdcStudy(
   profileId: string,
   open: (studyInstanceUID: string, seriesInstanceUID: string | null, name: string) => Promise<void>,
   store?: AsyncKV,
 ): Promise<OpenStudyRef | null> {
-  const ref = await loadOpenStudy(profileId, store);
+  const ref = await loadLastIdcStudy(profileId, store);
   if (!ref || ref.origin !== 'idc') return null;
   await open(ref.studyInstanceUID, ref.seriesInstanceUID ?? null, ref.name);
   return ref;

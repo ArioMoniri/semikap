@@ -126,8 +126,9 @@ interface AppState {
   setProgress(p: Partial<ProgressState>): void;
 
   errors: AppError[];
-  pushError(message: string, opts?: { stack?: string }): void;
-  clearErrors(): void;
+  pushError(message: string, opts?: { stack?: string; kind?: AppError['kind'] }): void;
+  /** Clear every error, or only those of one kind (a new study open clears 'study'). */
+  clearErrors(kind?: AppError['kind']): void;
 
   /** SAM (Segment Anything) interactive-annotation state — see docs/SAM.md. */
   sam: SamState;
@@ -259,6 +260,11 @@ export interface UserPrefs {
 export interface AppError {
   message: string;
   stack?: string;
+  /**
+   * 'study': the study failed to open or load. Such errors are stale once
+   * another open starts, and the session clears them then.
+   */
+  kind?: 'study';
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -390,10 +396,15 @@ export const useAppStore = create<AppState>((set) => ({
     set((s) => ({
       errors: [
         ...s.errors.slice(-9),
-        { message, ...(opts?.stack !== undefined ? { stack: opts.stack } : {}) },
+        {
+          message,
+          ...(opts?.stack !== undefined ? { stack: opts.stack } : {}),
+          ...(opts?.kind !== undefined ? { kind: opts.kind } : {}),
+        },
       ],
     })),
-  clearErrors: () => set({ errors: [] }),
+  clearErrors: (kind) =>
+    set((s) => ({ errors: kind ? s.errors.filter((e) => e.kind !== kind) : [] })),
 
   sam: {
     modelLoaded: false,

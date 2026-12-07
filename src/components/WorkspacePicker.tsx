@@ -18,6 +18,7 @@ import {
 } from '../lib/workspace/profiles';
 import { listRecords } from '../lib/benchmark/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
+import { confirmCloseStudy } from '../lib/ohif/session';
 import { Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
@@ -64,7 +65,17 @@ export function WorkspacePicker() {
 
   const current = currentProfileId ? getProfile(currentProfileId) : null;
 
-  async function activate(id: string) {
+  /**
+   * Leaving the profile closes its study and unloads its model
+   * (lib/state/profile-switch.ts); ask first when segmentations would be lost.
+   */
+  function mayLeave(action: string): boolean {
+    return confirmCloseStudy(action, 'Continue?');
+  }
+
+  /** `asked`: the caller already had the user confirm leaving (no second question). */
+  async function activate(id: string, asked = false) {
+    if (!asked && id !== currentProfileId && !mayLeave('Switching profiles')) return;
     setActiveProfileId(id);
     setCurrentProfile(id);
     setRecords(await listRecords(id));
@@ -95,18 +106,20 @@ export function WorkspacePicker() {
 
   async function onCreate() {
     setError(null);
+    if (!mayLeave('Switching to a new profile')) return;
     try {
       const p = await createProfile(newName, newPass || undefined);
       setNewName('');
       setNewPass('');
       bump();
-      await activate(p.id);
+      await activate(p.id, true);
     } catch (e) {
       setError((e as Error).message);
     }
   }
 
   function onDelete(id: string) {
+    if (currentProfileId === id && !mayLeave('Deleting the active profile')) return;
     deleteProfile(id);
     if (currentProfileId === id) {
       setCurrentProfile(null);
@@ -116,6 +129,7 @@ export function WorkspacePicker() {
   }
 
   function signOut() {
+    if (!mayLeave('Signing out')) return;
     setCurrentProfile(null);
     setRecords([]);
     setOpen(false);

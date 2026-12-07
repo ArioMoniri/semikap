@@ -106,7 +106,9 @@ export function UpdatePrompt() {
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-auto fixed bottom-8 right-3 z-50 w-80 rounded-md border border-line-strong bg-raised p-3 text-body-sm shadow-overlay"
+      // Bottom-left, over the side panel: bottom-right is where the viewer shows
+      // its slice index and window/level.
+      className="pointer-events-auto fixed bottom-8 left-14 z-50 w-72 rounded-md border border-line-strong bg-raised p-3 text-body-sm shadow-overlay"
     >
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-1">

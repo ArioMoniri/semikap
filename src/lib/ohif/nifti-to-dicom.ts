@@ -92,7 +92,7 @@ export interface ConvertOptions {
   patientId?: string;
   /** UID generator (tests inject a deterministic one). */
   uid?: () => string;
-  /** DICOM DA (YYYYMMDD); defaults to today. */
+  /** DICOM DA (YYYYMMDD) of the acquisition, when known; empty by default. */
   date?: string;
 }
 
@@ -118,11 +118,6 @@ const ds6 = (v: number) => {
   return Object.is(r, -0) ? 0 : r;
 };
 
-function today(): string {
-  const d = new Date();
-  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-}
-
 export function volumeToDicomSeries(vol: ScalarVolume, opts: ConvertOptions): ConvertedSeries {
   const uid = opts.uid ?? (() => dcmjs.data.DicomMetaDictionary.uid());
   const [nx, ny, nz] = vol.dims;
@@ -135,7 +130,9 @@ export function volumeToDicomSeries(vol: ScalarVolume, opts: ConvertOptions): Co
   const studyInstanceUID = uid();
   const seriesInstanceUID = uid();
   const frameOfReferenceUID = uid();
-  const date = opts.date ?? today();
+  // NIfTI / NRRD record no acquisition date. Today's date would be shown as
+  // the study date in the viewer overlay; DICOM allows these empty (type 2).
+  const date = opts.date ?? '';
   const sopClassUID = modality === 'CT' ? CT_IMAGE_STORAGE : MR_IMAGE_STORAGE;
   const sliceSize = nx * ny;
 
@@ -171,7 +168,7 @@ export function volumeToDicomSeries(vol: ScalarVolume, opts: ConvertOptions): Co
       PatientID: opts.patientId ?? 'TAMIAS-LOCAL',
       StudyDate: date,
       SeriesDate: date,
-      StudyTime: '000000',
+      StudyTime: opts.date ? '000000' : '',
       StudyID: '1',
       AccessionNumber: '',
       StudyDescription: opts.name,

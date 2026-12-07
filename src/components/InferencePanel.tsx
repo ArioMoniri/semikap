@@ -111,11 +111,13 @@ export function InferencePanel({ onOpenData }: Props = {}) {
       setRunMeta({ provider: res.provider, attempted: res.attempted, startedAt });
       // Model grid → OHIF display grid (a permutation / flip: exact).
       const labels = resampleLabelsToGeometry({ labels: res.mask, dims: res.dims, affineRas: input.affineRas }, display);
+      const segments = segmentSpecsFromManifest(model.manifest, res.labelCounts);
       const segmentationId = await ohifBridge.writeLabelmap({
         labels,
         dims: display.dims,
         name: `${model.manifest.name} output`,
-        segments: segmentSpecsFromManifest(model.manifest, res.labelCounts),
+        algorithm: `${model.manifest.name} ${model.manifest.version}`,
+        segments,
         displaySetInstanceUID: shown.displaySetInstanceUID,
       });
       setResult({
@@ -124,6 +126,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         spacing: display.spacing,
         origin: shown.meta.origin,
         labelCounts: res.labelCounts,
+        labelNames: Object.fromEntries(segments.map((s) => [s.index, s.label])),
         elapsedMs: res.elapsedMs,
         segmentationId,
       });

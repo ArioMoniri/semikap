@@ -142,6 +142,11 @@ export interface RunResult {
   origin: [number, number, number];
   /** Map from label index to voxel count. */
   labelCounts: Record<number, number>;
+  /**
+   * Segment name per label index (from the manifest's output.labels, as
+   * shown in OHIF), for tables that list labels: "vessel", not "1".
+   */
+  labelNames?: Record<number, string>;
   /** Wall-clock time in ms. */
   elapsedMs: number;
   /** OHIF segmentation the result was written to, when shown in the viewer. */

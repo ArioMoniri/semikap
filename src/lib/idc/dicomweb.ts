@@ -21,6 +21,8 @@
  * allowlist (index.html, src-tauri/tauri.conf.json, tests/csp.test.ts).
  */
 
+import { proxyFailure } from './proxy-errors';
+
 const IDC_BASE =
   'https://proxy.imaging.datacommons.cancer.gov/current/viewer-only-no-downloads-see-tinyurl-dot-com-slash-3j3d9jyp/dicomWeb';
 
@@ -143,7 +145,10 @@ export function parseStudyDate(input: string): { range: StudyDateRange | null; e
   return { range, error: null };
 }
 
-/** POST / GET against the IDC API with errors a user can act on. */
+/**
+ * POST / GET against the IDC API with errors a user can act on. `what`
+ * names the request ("study search", "series list").
+ */
 async function idcApi<T>(path: string, what: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
@@ -154,11 +159,11 @@ async function idcApi<T>(path: string, what: string, body?: unknown): Promise<T>
     });
   } catch {
     throw new Error(
-      `Could not reach the IDC search service (api.imaging.datacommons.cancer.gov) while ${what}. Check the network connection and try again.`
+      `Could not reach the IDC search service (api.imaging.datacommons.cancer.gov) for the ${what}. Check the network connection and try again.`
     );
   }
   if (res.status === 429) {
-    throw new Error(`The IDC search service refused the request while ${what}: too many requests. Wait a minute and try again.`);
+    throw new Error(`The IDC search service refused the ${what}: too many requests. Wait a minute and try again.`);
   }
   if (!res.ok) {
     let detail = '';
@@ -190,11 +195,28 @@ export function seriesLabel(s: Pick<IdcSeries, 'SeriesDescription' | 'Modality' 
   return `${name} (${s.NumberOfInstances} image${s.NumberOfInstances === 1 ? '' : 's'})`;
 }
 
+/** Characters kept visible at the end of a long description. */
+const TAIL = 14;
+
+/**
+ * A description split for a narrow list: the head is cut with an ellipsis
+ * when it does not fit, the tail (its last word or two) stays visible.
+ * Series of one study often differ only at the end ("… Annotation Nodule
+ * 001", "… Nodule 002"). `head + tail` is the whole text.
+ */
+export function descriptionParts(text: string): { head: string; tail: string } {
+  if (text.length <= TAIL + 10) return { head: text, tail: '' };
+  const start = text.length - TAIL;
+  const space = text.indexOf(' ', start);
+  const cut = space >= 0 && space < text.length - 1 ? space : start;
+  return { head: text.slice(0, cut), tail: text.slice(cut) };
+}
+
 let collections: Promise<IdcCollection[]> | null = null;
 
 /** IDC's collections, sorted by name (fetched once per session). */
 export function listCollections(): Promise<IdcCollection[]> {
-  collections ??= idcApi<Array<Record<string, unknown>>>('/collections', 'listing collections')
+  collections ??= idcApi<Array<Record<string, unknown>>>('/collections', 'collection list')
     .then((rows) =>
       rows
         .map((r) => ({
@@ -361,6 +383,40 @@ export async function clearCache(): Promise<void> {
   } catch {
     /* nothing to clear */
   }
+}
+
+/**
+ * Check, before the viewer opens it, that the image proxy serves the study
+ * (and, for one series, that series): one small QIDO-RS request. Fails fast
+ * with an {@link IdcProxyError} that says why (refused / quota, server
+ * error, offline, timeout, not found) instead of the viewer waiting for
+ * images that never come.
+ */
+export async function preflightIdcSeries(
+  studyInstanceUID: string,
+  seriesInstanceUIDs: readonly string[],
+  opts: { fetchImpl?: typeof fetch; timeoutMs?: number; online?: boolean } = {}
+): Promise<void> {
+  const fetchImpl = opts.fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+  const timeoutMs = opts.timeoutMs ?? 20_000;
+  const online = opts.online ?? (typeof navigator === 'undefined' ? true : navigator.onLine);
+  const one = seriesInstanceUIDs.length === 1 ? `?SeriesInstanceUID=${encodeURIComponent(seriesInstanceUIDs[0]!)}` : '';
+  const url = `${IDC_BASE}/studies/${encodeURIComponent(studyInstanceUID)}/series${one}`;
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+  }, timeoutMs);
+  let res: Response;
+  try {
+    res = await fetchImpl(url, { headers: { Accept: 'application/dicom+json' }, signal: ctrl.signal });
+  } catch {
+    throw timedOut ? proxyFailure('timeout', { seconds: Math.round(timeoutMs / 1000) }) : proxyFailure('network', { online });
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!res.ok || res.status === 204) throw proxyFailure(res.status, { online });
 }
 
 /**
