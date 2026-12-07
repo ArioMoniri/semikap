@@ -13,18 +13,26 @@ interface Series {
   label: string;
   points: Pt[];
   color: string;
+  /** Draw dashed (reference strategies such as treat-all). */
+  dash?: boolean;
 }
 
 const AXIS = '#94a3b8'; // slate-400
 const GRID = '#e2e8f0'; // slate-200
 
-/** Line chart in unit space (x,y in [0,1] by default) — used for ROC/PR/calibration. */
+/**
+ * Line chart in unit space (x,y in [0,1] by default) — used for ROC/PR/calibration.
+ * Pass `xDomain`/`yDomain` for other ranges (decision curves); points are clipped to
+ * the y domain and a zero line is drawn when 0 lies inside it.
+ */
 export function LineChart({
   series,
   xLabel,
   yLabel,
   diagonal = false,
   size = 180,
+  xDomain = [0, 1],
+  yDomain = [0, 1],
 }: {
   series: Series[];
   xLabel: string;
@@ -32,24 +40,32 @@ export function LineChart({
   /** Draw the y=x reference line (ROC / calibration). */
   diagonal?: boolean;
   size?: number;
+  xDomain?: [number, number];
+  yDomain?: [number, number];
 }) {
   const pad = 26;
   const w = size;
   const h = size;
-  const sx = (x: number) => pad + x * (w - pad - 6);
-  const sy = (y: number) => h - pad - y * (h - pad - 6);
+  const [x0, x1] = xDomain;
+  const [y0, y1] = yDomain;
+  const sx = (x: number) => pad + ((x - x0) / (x1 - x0 || 1)) * (w - pad - 6);
+  const sy = (y: number) => h - pad - ((Math.min(y1, Math.max(y0, y)) - y0) / (y1 - y0 || 1)) * (h - pad - 6);
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="max-w-full" role="img" aria-label={`${yLabel} vs ${xLabel}`}>
       <rect x={pad} y={6} width={w - pad - 6} height={h - pad - 6} fill="none" stroke={GRID} />
       {diagonal && <line x1={sx(0)} y1={sy(0)} x2={sx(1)} y2={sy(1)} stroke={GRID} strokeDasharray="3 3" />}
+      {y0 < 0 && y1 > 0 && <line x1={sx(x0)} y1={sy(0)} x2={sx(x1)} y2={sy(0)} stroke={GRID} />}
       {series.map((s) => (
         <polyline
           key={s.label}
           fill="none"
           stroke={s.color}
           strokeWidth={1.5}
+          strokeDasharray={s.dash ? '3 3' : undefined}
           points={s.points.map((p) => `${sx(p.x)},${sy(p.y)}`).join(' ')}
-        />
+        >
+          <title>{s.label}</title>
+        </polyline>
       ))}
       <line x1={pad} y1={h - pad} x2={w - 6} y2={h - pad} stroke={AXIS} />
       <line x1={pad} y1={6} x2={pad} y2={h - pad} stroke={AXIS} />
