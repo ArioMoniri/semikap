@@ -25,6 +25,8 @@ import { cacheKey, deleteCachedModel } from '../lib/foundation/cache';
 import { cosineSimilarityMatrix, fromFlat, l2NormalizeRows } from '../lib/foundation/eval/linalg';
 import { traceFile, vlmResponseToTrace } from '../lib/foundation/eval/trace-export';
 import type { WorldModelReport } from '../lib/foundation/engines/ort-engine';
+import type { FlorenceResult } from '../lib/foundation/engines/tjs-engine';
+import { FLORENCE_TASKS, type FlorenceTask } from '../lib/foundation/florence';
 import { downloadText } from '../lib/ui/download';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -511,6 +513,9 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
   const [answer, setAnswer] = useState('');
   const [genInfo, setGenInfo] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [florenceTask, setFlorenceTask] = useState<FlorenceTask>('<DETAILED_CAPTION>');
+  const [florenceText, setFlorenceText] = useState('');
+  const [florence, setFlorence] = useState<{ result: FlorenceResult; image: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const model: LoadedFoundationModel | undefined = models.find((m) => m.id === modelId) ?? models[0];
@@ -588,6 +593,19 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
         `${r.cancelled ? 'Stopped after ' : ''}${r.tokens} tokens in ${s(r.ms)} s (preprocessing ${s(r.preprocessMs)} s, generation ${s(r.generateMs)} s) · ${r.decoding.doSample ? `sampling (T ${r.decoding.temperature ?? 1})` : 'greedy decoding'} · image ${item.id}`,
       );
     });
+
+  const runFlorence = () =>
+    guarded(async (signal) => {
+      if (!model || !source || model.manifest.task !== 'vlm') return;
+      setFlorence(null);
+      const idx = Math.min(Math.max(0, imageIndex), source.count - 1);
+      const item = await source.get(idx);
+      const result = await foundationRuntime().florence(model.id, { image: item, task: florenceTask, text: florenceText }, signal);
+      setFlorence({ result, image: item.id });
+    });
+
+  const isFlorence = model?.manifest.task === 'vlm' && model.manifest.architecture === 'florence-2';
+  const florenceInfo = FLORENCE_TASKS.find((t) => t.token === florenceTask);
 
   if (models.length === 0) return null;
 
@@ -674,7 +692,89 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
         </div>
       )}
 
-      {model?.manifest.task === 'vlm' && (
+      {isFlorence && (
+        <div className="space-y-1 text-body-sm" data-testid="foundation-florence">
+          <label className="flex items-center gap-2">
+            Image number
+            <input
+              type="number"
+              min={0}
+              className="h-7 w-20 rounded-sm border border-line-control bg-raised px-2 tabular-nums"
+              value={imageIndex}
+              onChange={(e) => setImageIndex(Number(e.target.value))}
+            />
+          </label>
+          <label className="flex items-center gap-2">
+            Task
+            <select
+              className="rounded-sm border border-line-control bg-raised h-7 px-2"
+              value={florenceTask}
+              onChange={(e) => setFlorenceTask(e.target.value as FlorenceTask)}
+              data-testid="foundation-florence-task"
+            >
+              {FLORENCE_TASKS.map((t) => (
+                <option key={t.token} value={t.token}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {florenceInfo?.needsText && (
+            <input
+              className="block h-7 w-full rounded-sm border border-line-control bg-raised px-2"
+              placeholder="Phrase or caption to locate, for example: a nodule in the left lung"
+              value={florenceText}
+              onChange={(e) => setFlorenceText(e.target.value)}
+              data-testid="foundation-florence-text"
+            />
+          )}
+          <Button
+            size="sm"
+            disabled={busy || !source || (florenceInfo?.needsText === true && florenceText.trim() === '')}
+            onClick={() => void runFlorence()}
+            data-testid="foundation-florence-run"
+          >
+            <Play className="h-3 w-3" /> Run task
+          </Button>
+          {florence && (
+            <div className="space-y-1">
+              {florence.result.output.kind === 'text' ? (
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-raised p-2 text-caption" data-testid="foundation-florence-text-output">
+                  {florence.result.output.text}
+                </pre>
+              ) : (
+                <table className="w-full text-caption" data-testid="foundation-florence-boxes">
+                  <thead className="text-left text-muted">
+                    <tr>
+                      <th>Label</th>
+                      <th>Box (x1, y1, x2, y2), pixels</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {florence.result.output.labels.map((l, i) => (
+                      <tr key={i} className="border-t border-line">
+                        <td>{l || '—'}</td>
+                        <td className="tabular-nums">
+                          {(florence.result.output.kind === 'boxes' ? florence.result.output.boxes[i]! : []).map((v) => v.toFixed(0)).join(', ')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              <div className="text-caption text-muted">
+                {florence.result.cancelled ? 'Stopped early · ' : ''}
+                {florence.result.tokens} tokens in {(florence.result.ms / 1000).toFixed(1)} s · greedy decoding · image {florence.image}
+              </div>
+            </div>
+          )}
+          <div className="text-caption text-muted">
+            Florence-2 is a general-purpose model, not trained on medical images. Its output is not a diagnosis.
+          </div>
+        </div>
+      )}
+
+      {model?.manifest.task === 'vlm' && !isFlorence && (
         <div className="space-y-1 text-body-sm">
           <label className="flex items-center gap-2">
             Image number
