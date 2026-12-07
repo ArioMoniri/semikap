@@ -7,14 +7,18 @@
  * hashed with the profile's salt, which stays in this browser profile.
  */
 
-import { useEffect, useMemo, useState } from 'react';
-import { clearMonitoring, loadMonitoring, saveMonitoring } from '../lib/state/profile-data';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { clearMonitoring, loadMonitorSettings, loadMonitoring, saveMonitorSettings, saveMonitoring } from '../lib/state/profile-data';
 import { AlertTriangle, Database, Download, FileJson, FileText, Info, Shield } from 'lucide-react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { generateHtmlReport } from '../lib/benchmark/report';
 import { checklistCounts, checklistToJson } from '../lib/monitor/checklist';
 import type { PeriodPoint, PeriodUnit, Proportion, ReferenceKind } from '../lib/monitor/concordance';
-import type { DriftAlarm, DriftLayer } from '../lib/monitor/drift';
+import { DRIFT_DEFAULTS, type DriftAlarm, type DriftLayer, type DriftParameters } from '../lib/monitor/drift';
+import { auditLogToNdjson, sha256Hex, type AuditEvent } from '../lib/monitor/audit-log';
+import { alarmRaisedEvents, decisionEvent, stopRuleTriggers, stopRulesFromLog, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
+import { useMonitorAudit } from '../lib/monitor/useMonitorAudit';
+import { monitorAuditStore } from '../lib/state/audit-store';
 import { buildMonitoringReport, type MonitoringReport } from '../lib/monitor/report';
 import {
   benchmarkToMonitorRecords,
@@ -36,11 +40,12 @@ import {
   type SubgroupTable,
 } from '../lib/monitor/subgroups';
 import { downloadText } from '../lib/ui/download';
-import { DEFAULT_PROFILE_ID, profileSalt } from '../lib/workspace/profiles';
+import { DEFAULT_PROFILE_ID, getProfile, profileSalt } from '../lib/workspace/profiles';
 import { LineChart } from './plots/Plots';
 import { ActionButton, Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count, fieldLabel } from '../lib/ui/format';
+import { AuditLogSection, StopRuleList } from './MonitoringAudit';
 
 const SELECT =
   'h-7 rounded-sm border border-line-control bg-raised px-2 text-body-sm text-fg hover:border-muted';
@@ -68,6 +73,57 @@ function withCi(e: { estimate: number; low: number; high: number }): string {
 
 function kappaCi(k: { kappa: number; low: number; high: number }): string {
   return withCi({ estimate: k.kappa, low: k.low, high: k.high });
+}
+
+/** Alarm limits the panel lets you change, with what counts as a valid value. */
+type LimitKey = 'cusumH' | 'psiAlarm' | 'alpha';
+const LIMITS: { key: LimitKey; label: string; valid: (v: number) => boolean; hint: string }[] = [
+  { key: 'cusumH', label: 'CUSUM h', valid: (v) => v > 0 && v <= 100, hint: 'above 0' },
+  { key: 'psiAlarm', label: 'PSI alarm', valid: (v) => v > 0 && v <= 10, hint: 'above 0' },
+  { key: 'alpha', label: 'alpha', valid: (v) => v > 0 && v < 0.5, hint: 'between 0 and 0.5' },
+];
+type Limits = Pick<DriftParameters, LimitKey>;
+const DEFAULT_LIMITS: Limits = { cusumH: DRIFT_DEFAULTS.cusumH, psiAlarm: DRIFT_DEFAULTS.psiAlarm, alpha: DRIFT_DEFAULTS.alpha };
+
+/** The settings that change which alarms fire; changes are written to the audit log. */
+interface MonitorSettings extends Limits {
+  reference: ReferenceKind;
+  baselineEnd: string;
+  minN: number;
+}
+
+function settingChanges(from: MonitorSettings, to: MonitorSettings): { setting: string; from: string | number; to: string | number }[] {
+  return (Object.keys(to) as (keyof MonitorSettings)[])
+    .filter((k) => from[k] !== to[k])
+    .map((k) => ({ setting: k, from: from[k], to: to[k] }));
+}
+
+/** A number field that only reports valid values; the text can be mid-edit. */
+function LimitField({ label, value, valid, hint, onChange }: { label: string; value: number; valid: (v: number) => boolean; hint: string; onChange: (v: number) => void }) {
+  const [text, setText] = useState(String(value));
+  const n = Number(text);
+  const ok = text.trim() !== '' && Number.isFinite(n) && valid(n);
+  return (
+    <label className="inline-flex items-center gap-1" title={ok ? undefined : `Must be ${hint}; ${value} is in force`}>
+      {label}
+      <input
+        inputMode="decimal"
+        aria-label={`Alarm limit: ${label}`}
+        aria-invalid={!ok}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          const v = Number(e.target.value);
+          if (e.target.value.trim() !== '' && Number.isFinite(v) && valid(v)) onChange(v);
+        }}
+        className={`${SELECT} w-16 tabular-nums`}
+      />
+    </label>
+  );
+}
+
+function recordsHash(recs: readonly MonitorRecord[]): Promise<string> {
+  return sha256Hex(monitorRecordsToNdjson([...recs]));
 }
 
 /** Whether an import error is the hash-like id check (fixable by pseudonymising). */
@@ -225,6 +281,81 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
   const [subField, setSubField] = useState<SubgroupField>('scanner');
   const [subMetric, setSubMetric] = useState<MonitorMetric>('agreement');
   const [minN, setMinN] = useState(DEFAULT_MIN_N);
+  const [limits, setLimits] = useState<Limits>(DEFAULT_LIMITS);
+  // Saved settings are applied once read; until then nothing is logged and no alarm is raised.
+  const [settingsReady, setSettingsReady] = useState(false);
+  const [restored, setRestored] = useState(0);
+  const pid = profileId ?? DEFAULT_PROFILE_ID;
+  const actor = getProfile(pid)?.name ?? 'Local profile';
+  const audit = useMonitorAudit(pid);
+  const { append: appendAudit } = audit;
+  const settings = useMemo<MonitorSettings>(
+    () => ({ reference, baselineEnd, minN, ...limits }),
+    [reference, baselineEnd, minN, limits],
+  );
+  // The settings last written to the audit log; alarms are raised only once
+  // the settings in force have been logged, so a half-typed limit raises nothing.
+  const [loggedSettings, setLoggedSettings] = useState<MonitorSettings | null>(null);
+  const loggedRef = useRef<MonitorSettings | null>(null);
+  const latestRef = useRef<MonitorSettings>(settings);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The records whose import is in the log (restored records were logged when imported).
+  const [loggedRecords, setLoggedRecords] = useState<MonitorRecord[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadMonitorSettings(pid).then((saved) => {
+      if (cancelled) return;
+      if (saved) {
+        const next = { ...DEFAULT_LIMITS };
+        for (const l of LIMITS) {
+          const v = saved[l.key];
+          if (typeof v === 'number' && l.valid(v)) next[l.key] = v;
+        }
+        setLimits(next);
+        if (saved.reference === 'read' || saved.reference === 'truth') setReference(saved.reference);
+        if (typeof saved.baselineEnd === 'string' && (saved.baselineEnd === '' || ISO_DATE.test(saved.baselineEnd))) setBaselineText(saved.baselineEnd);
+        if (typeof saved.minN === 'number' && Number.isInteger(saved.minN) && saved.minN >= 1) setMinN(saved.minN);
+        setRestored((n) => n + 1);
+      }
+      setSettingsReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pid]);
+
+  /** Log (and keep) the settings in force if they differ from the last logged ones. */
+  const flushSettings = useCallback(async () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+    const before = loggedRef.current;
+    const now = latestRef.current;
+    if (!before) return;
+    const changes = settingChanges(before, now);
+    loggedRef.current = now;
+    if (changes.length > 0) {
+      void saveMonitorSettings(pid, { ...now });
+      await appendAudit([{ kind: 'settings.change', actor, data: { changes } }]);
+    }
+    setLoggedSettings(now);
+  }, [pid, actor, appendAudit]);
+
+  // Log each change once typing has paused (not every keystroke); exports and decisions flush first.
+  useEffect(() => {
+    latestRef.current = settings;
+    if (!settingsReady) return;
+    if (loggedRef.current === null) {
+      loggedRef.current = settings;
+      setLoggedSettings(settings);
+      return;
+    }
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => void flushSettings(), 800);
+  }, [settings, settingsReady, flushSettings]);
+  const flushOnLeave = useRef(flushSettings);
+  flushOnLeave.current = flushSettings;
+  useEffect(() => () => void flushOnLeave.current(), []);
   // Restore this profile's last imported records (IndexedDB); an import made meanwhile wins.
   useEffect(() => {
     let cancelled = false;
@@ -233,6 +364,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
         if (cancelled || !saved || saved.records.length === 0) return;
         setMonitor((cur) => (cur.length ? cur : saved.records));
         setSource((cur) => cur ?? saved.source);
+        setLoggedRecords((cur) => cur ?? saved.records);
       });
     }
     return () => {
@@ -245,6 +377,13 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
   }
 
   function onForget() {
+    if (monitor.length) {
+      const gone = monitor;
+      setLoggedRecords(null);
+      void recordsHash(gone).then((h) =>
+        appendAudit([{ kind: 'records.clear', actor, data: { source: source ?? '', records: gone.length, recordsSha256: h } }]),
+      );
+    }
     setMonitor([]);
     setSource(null);
     setNotice(null);
@@ -261,6 +400,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
           stratifyBy: 'scannerModel',
           minN,
           benchmarkRecords: records,
+          params: limits,
           ...(baselineEnd ? { windows: { baseline: { to: baselineEnd } } } : {}),
         }),
         error: null,
@@ -268,8 +408,54 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     } catch (e) {
       return { report: null, error: (e as Error).message };
     }
-  }, [monitor, reference, period, minN, records, baselineEnd]);
+  }, [monitor, reference, period, minN, records, baselineEnd, limits]);
   const report = built.report;
+  const stopRules = useMemo(() => (audit.log ? stopRulesFromLog(audit.log) : []), [audit.log]);
+
+  // Every alarm opens a stop-rule event in the audit log, once, after the
+  // import and the settings that produced it are in the log.
+  useEffect(() => {
+    if (loggedSettings !== settings || loggedRecords !== monitor || !report?.drift || audit.log === null) return;
+    const triggers = stopRuleTriggers(monitor, report.drift);
+    const known = new Set(audit.log.filter((r) => r.kind === 'alarm.raised').map((r) => r.data.key));
+    if (triggers.every((t) => known.has(t.key))) return;
+    void appendAudit((log) => alarmRaisedEvents(log, triggers, actor));
+  }, [loggedSettings, settings, loggedRecords, report, monitor, audit.log, appendAudit, actor]);
+
+  async function logImport(recs: MonitorRecord[], name: string, previous: MonitorRecord[]) {
+    const event: AuditEvent = {
+      kind: 'records.import',
+      actor,
+      data: {
+        source: name,
+        records: recs.length,
+        recordsSha256: await recordsHash(recs),
+        replaced: previous.length ? { records: previous.length, recordsSha256: await recordsHash(previous) } : null,
+      },
+    };
+    await appendAudit([event]);
+    setLoggedRecords(recs);
+  }
+
+  /** Download a file and record the export (with the file's SHA-256) in the audit log. */
+  async function exportFile(file: string, what: string, text: string, mime: string) {
+    downloadText(file, text, mime);
+    await flushSettings();
+    await appendAudit([{ kind: 'export', actor, data: { what, file, sha256: await sha256Hex(text) } }]);
+  }
+
+  async function onExportAudit() {
+    const file = 'tamias-monitor-audit.ndjson';
+    await flushSettings();
+    await appendAudit([{ kind: 'export', actor, data: { what: 'audit-log', file } }]);
+    const log = await monitorAuditStore().load(pid);
+    downloadText(file, auditLogToNdjson(log, { profile: actor }), 'application/x-ndjson');
+  }
+
+  async function onDecide(rule: StopRuleEntry, decision: StopDecision, reason: string) {
+    await flushSettings();
+    await appendAudit([decisionEvent(rule, { decision, reason, decidedBy: actor })]);
+  }
   const subgroups = useMemo(
     () => (monitor.length === 0 ? null : monitorSubgroups(monitor, subField, subMetric, { reference, minN })),
     [monitor, subField, subMetric, reference, minN],
@@ -285,6 +471,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     }
     setErrors([]);
     setFailed(null);
+    void logImport(res.records, name, monitor);
     setMonitor(res.records);
     setSource(name);
     remember(res.records, name);
@@ -311,6 +498,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     const res = await benchmarkToMonitorRecords(records, { salt: profileSalt(profileId ?? DEFAULT_PROFILE_ID) });
     setErrors([]);
     setFailed(null);
+    void logImport(res.records, 'local benchmark runs', monitor);
     setMonitor(res.records);
     setSource('local benchmark runs');
     remember(res.records, 'local benchmark runs');
@@ -323,7 +511,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
 
   function onExportChecklist() {
     if (!report) return;
-    downloadText('tamias-checklist.json', checklistToJson(report.checklist), 'application/json');
+    void exportFile('tamias-checklist.json', 'checklist', checklistToJson(report.checklist), 'application/json');
   }
 
   function onExportHtml() {
@@ -333,9 +521,9 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
       generatedAt: report.generatedAt,
       records: [],
       summary: [],
-      monitoring: report,
+      monitoring: { ...report, stopRules, auditHead: audit.verification?.head ?? null },
     });
-    downloadText('tamias-monitoring-report.html', html, 'text/html');
+    void exportFile('tamias-monitoring-report.html', 'html-report', html, 'text/html');
   }
 
   const c = report?.concordance;
@@ -556,6 +744,16 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
                   className={`${SELECT} w-32 tabular-nums`}
                 />
               </label>
+              {LIMITS.map((l) => (
+                <LimitField
+                  key={`${l.key}-${restored}`}
+                  label={l.label}
+                  value={limits[l.key]}
+                  valid={l.valid}
+                  hint={l.hint}
+                  onChange={(v) => setLimits((cur) => (cur[l.key] === v ? cur : { ...cur, [l.key]: v }))}
+                />
+              ))}
             </div>
             {report.drift && (
               <div className="text-caption text-subtle">
@@ -572,6 +770,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
             ) : (
               <AlarmGroups alarms={report.drift.alarms} />
             )}
+            <StopRuleList rules={stopRules} decidedBy={actor} onDecide={onDecide} />
           </div>
 
           {/* Subgroups */}
@@ -633,12 +832,12 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => downloadText('tamias-monitor.ndjson', monitorRecordsToNdjson(monitor), 'application/x-ndjson')}
+                onClick={() => void exportFile('tamias-monitor.ndjson', 'records-ndjson', monitorRecordsToNdjson(monitor), 'application/x-ndjson')}
               >
                 <Download className="h-3 w-3" aria-hidden />
                 Export records (NDJSON)
               </Button>
-              <Button size="sm" variant="outline" onClick={() => downloadText('tamias-monitor.csv', monitorRecordsToCsv(monitor), 'text/csv')}>
+              <Button size="sm" variant="outline" onClick={() => void exportFile('tamias-monitor.csv', 'records-csv', monitorRecordsToCsv(monitor), 'text/csv')}>
                 <Download className="h-3 w-3" aria-hidden />
                 Export records (CSV)
               </Button>
@@ -646,6 +845,9 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
           </div>
         </>
       )}
+
+      {!report && stopRules.length > 0 && <StopRuleList rules={stopRules} decidedBy={actor} onDecide={onDecide} />}
+      <AuditLogSection log={audit.log} verification={audit.verification} persistent={audit.persistent} onExport={() => void onExportAudit()} />
     </section>
   );
 }

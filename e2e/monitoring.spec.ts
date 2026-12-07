@@ -72,6 +72,70 @@ test('monitoring panel imports records and shows concordance, drift, subgroups a
   expect(errors).toEqual([]);
 });
 
+test('alarms open stop-rule events that need a decision, and everything lands in a verified audit log', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/#/benchmark/monitoring');
+  const panel = page.getByTestId('monitoring-panel');
+  await expect(panel).toBeVisible();
+  await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles(SAMPLE);
+  await expect(panel).toContainText('200 exams');
+
+  // Each alarm of the fixture opens one stop-rule event, all waiting.
+  const stop = panel.getByTestId('monitoring-stop-rules');
+  await expect(stop.locator('summary')).toHaveText(/Stop rules: (\d+) events, \1 waiting for a decision/);
+  const first = stop.getByTestId('stop-rule').first();
+  await expect(first).toContainText('Waiting for a decision');
+  await expect(first).toContainText('ich-triage 3.1.0');
+
+  // Record a decision; the profile is the one who decided.
+  await first.getByRole('combobox').selectOption('pause');
+  const record = first.getByRole('button', { name: 'Record decision' });
+  await expect(record).toBeDisabled();
+  await first.getByRole('textbox').fill('Positive rate rose on one scanner; paused while 20 cases are reviewed.');
+  await record.click();
+  await expect(first).toContainText(/Pause the model by .+: Positive rate rose on one scanner/);
+  await expect(stop.locator('summary')).toHaveText(/(\d+) events, \d+ waiting/);
+
+  // A limit change is logged; the chain stays intact and the head is shown.
+  const audit = panel.getByTestId('monitoring-audit');
+  const status = audit.getByTestId('audit-status');
+  await expect(status).toContainText('hash chain intact');
+  const before = (await status.textContent())!;
+  await panel.getByLabel('Alarm limit: CUSUM h').fill('5');
+  await expect(status).not.toHaveText(before);
+  await expect(status).toContainText('hash chain intact');
+  const head = audit.getByTestId('audit-head-hash');
+  await expect(head).toHaveText(/^[0-9a-f]{64}$/);
+
+  // The head checks out against itself.
+  const recorded = (await head.textContent())!;
+  await audit.getByLabel('Recorded head hash').fill(recorded);
+  await audit.getByRole('button', { name: 'Check' }).click();
+  await expect(audit.getByTestId('audit-anchor-result')).toContainText('the log up to it is unchanged');
+
+  // The HTML report lists the stop rules and prints a head hash.
+  const [report] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Export HTML report' }).click()]);
+  const html = readFileSync((await report.path())!, 'utf8');
+  expect(html).toContain('Stop-rule decisions');
+  expect(html).toContain('Positive rate rose on one scanner');
+  expect(html).toMatch(/Audit log head: record \d+, SHA-256 <code>[0-9a-f]{64}<\/code>/);
+
+  // The audit export carries the head hash and every kind of event, including its own export.
+  const [file] = await Promise.all([page.waitForEvent('download'), audit.getByRole('button', { name: 'Export audit log (NDJSON)' }).click()]);
+  const lines = readFileSync((await file.path())!, 'utf8').trimEnd().split('\n').map((l) => JSON.parse(l));
+  const [header, ...records] = lines;
+  expect(header.schema).toBe('tamias.audit.v1');
+  expect(header.records).toBe(records.length);
+  expect(header.head.hash).toBe(records[records.length - 1].hash);
+  const kinds = new Set(records.map((r: { kind: string }) => r.kind));
+  for (const k of ['records.import', 'alarm.raised', 'alarm.acknowledged', 'settings.change', 'export']) expect(kinds).toContain(k);
+  expect(records[records.length - 1].data.what).toBe('audit-log');
+  await expect(head).toHaveText(header.head.hash);
+
+  expect(errors).toEqual([]);
+});
+
 test('monitoring panel rejects a file with identifier columns and says why', async ({ page }) => {
   await page.goto('/');
   const panel = page.getByTestId('monitoring-panel');
