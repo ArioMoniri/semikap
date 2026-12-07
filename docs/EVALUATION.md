@@ -10,7 +10,7 @@ of it runs on the device; nothing is uploaded.
 | Which of several models is best, with multiple testing handled? | Paired t leaderboard, Holm or Benjamini–Hochberg | `pairedLeaderboard` | same |
 | Are A and B interchangeable within a margin? Is a new model not worse? | TOST equivalence, non-inferiority | `tostPaired`, `nonInferiorityPaired` | same (margin; non-inferiority in vs-baseline mode) |
 | Several cases (lesions, studies) come from the same patient | Patient-level paired bootstrap | `pairedClusterBootstrap` | same, when a `patientId` column was imported |
-| Is classifier A's AUROC higher than B's on the same cases, and by how much? | DeLong ΔAUC with its CI, and each AUC with its CI | `deLongTest` (`src/lib/stats/roc-compare.ts`), `compareClassificationRuns` | Benchmark → Analysis (ROC comparison); Statistical comparison on two classification runs |
+| Is classifier A's AUROC higher than B's on the same cases, and by how much? | DeLong ΔAUC with its CI, and each AUC with its CI | `deLongTest` (`src/lib/stats/roc-compare.ts`), `compareClassificationRuns` | Benchmark → Leaderboard → AUROC comparison (one file with a score column per model, or one file per model); Statistical comparison on two classification runs |
 | Results come from cross-validation folds, not independent cases | Corrected resampled / k-fold t | `src/lib/stats/corrected-tests.ts` | Statistical comparison ([STATS.md](benchmark/STATS.md)) |
 | Do the probabilities lead to good decisions at the thresholds we act on? | Threshold-weighted score S_ν, decision curves | `src/lib/eval/decision.ts` | Paired model comparison → Decision-aware scoring |
 | Are the probabilities too extreme or systematically too low? | Calibration slope and intercept | `src/lib/eval/calibration.ts` | same, next to S_ν |
@@ -95,7 +95,11 @@ The metric a comparison starts on follows the records (`defaultCompareMetric`): 
 when any segmentation run is present; AUROC when only classification runs are (compared
 with DeLong); and, for a per-case paired test on classification-only records, the
 per-case Brier score, because AUROC has no per-case value. `compareMetricsFor` offers
-only the metrics the records can supply. The headline always states the unit and the
+only the metrics the records can supply, and marks AUROC `perCase: false`: picked in the
+paired model comparison, it runs no test and prints no ranking, and points to DeLong
+under Statistical comparison instead. When no two models share at least 2 cases
+(`Leaderboard.testedPairs` is 0), the comparison says that no test ran and shows no
+ranking. The headline always states the unit and the
 count and what was left out: "24 paired cases · Dice · 2 cases scored by only one
 model, not used", or "5 paired runs · AUROC" when the unit is the run (one AUROC per
 run, for example cross-validation folds). In the corrected-t form the training and
@@ -223,6 +227,12 @@ recomputed later. Runs are paired by case id; cases only one run has are left ou
 counted, and a case whose label differs between runs is an error. Older records
 without per-case scores are not offered. The CSV path takes
 `caseId,label,scoreA,scoreB` with an optional `patientId`.
+
+Every imported case needs a score. A labels file whose score column is not named like
+one (`score`, `prob`, `probability`, `p`, `pred`, `prediction`) is not read: the import
+lists its numeric columns (for example `scoreA`, `scoreB`) and asks which one holds the
+model's score, or, when there are none, names the columns it found. The label is never
+used in place of a missing score, and an empty score cell is an error.
 
 ### Calibration slope and intercept
 

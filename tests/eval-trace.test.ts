@@ -14,7 +14,15 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseTraceFile, parseTraces, TRACE_SCHEMA, TraceParseError, type Trace } from '../src/lib/eval/trace-schema';
+import {
+  parseTraceFile,
+  parseTraces,
+  stepKindLabel,
+  stepTypeLabel,
+  TRACE_SCHEMA,
+  TraceParseError,
+  type Trace,
+} from '../src/lib/eval/trace-schema';
 import {
   bayesPosterior,
   cheapestFix,
@@ -416,5 +424,25 @@ describe('cheapest fix and fix map', () => {
     expect(m.counts.localization).toMatchObject({ 'capability-bound': 1 });
     expect(m.stepTypes[0]).toBe('problem-representation');
     expect(m.encounters).toBe(2);
+  });
+});
+
+describe('step labels', () => {
+  it('names the documented step types in words', () => {
+    expect(stepTypeLabel('problem-representation')).toBe('Problem representation');
+    expect(stepTypeLabel('differential')).toBe('Differential diagnosis');
+    expect(stepTypeLabel('pretest-probability')).toBe('Pre-test probability');
+    expect(stepTypeLabel('test-choice')).toBe('Test choice');
+    expect(stepTypeLabel('test-interpretation')).toBe('Test interpretation');
+    expect(stepTypeLabel('localization')).toBe('Localization');
+    expect(stepTypeLabel('committed-diagnosis')).toBe('Committed diagnosis');
+  });
+  it('turns an unknown step type into words', () => {
+    expect(stepTypeLabel('report_draft')).toBe('Report draft');
+    expect(stepTypeLabel('lesion-measurement')).toBe('Lesion measurement');
+  });
+  it('names the step kinds', () => {
+    expect(stepKindLabel('inference')).toBe('Inference');
+    expect(stepKindLabel('acquisition')).toBe('Test selection');
   });
 });

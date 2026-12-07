@@ -27,6 +27,7 @@ import { binaryPairs, proportion, type Proportion, type ReferenceKind } from './
 import type { MonitorRecord } from './schema';
 // Holm step-down adjustment shared with the paired model comparison.
 import { holmAdjust } from '../stats/paired-t';
+import { fieldLabel } from '../ui/format';
 import {
   chiSquareHomogeneity,
   ksTwoSample,
@@ -415,6 +416,7 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
   for (const f of fields) {
     if (f.status !== 'tested') continue;
     const field = f.field;
+    const name = fieldLabel(field);
     const sig = f.pAdjusted !== undefined && f.pAdjusted < p.alpha;
     const pText = (raw: number) => `p ${fmtP(raw)}, Holm-adjusted p ${fmtP(f.pAdjusted!)}`;
     if (f.kind === 'numeric') {
@@ -428,7 +430,7 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
           field,
           statistic: sig ? f.ks!.d : f.psi,
           threshold: sig ? p.alpha : f.alarm ? p.psiAlarm : p.psiWarning,
-          message: `${field}: distribution changed between windows (KS D ${fmt(f.ks!.d)}, ${pText(f.ks!.p)}; PSI ${fmt(f.psi, 2)}).`,
+          message: `${name}: distribution changed between windows (KS D ${fmt(f.ks!.d)}, ${pText(f.ks!.p)}; PSI ${fmt(f.psi, 2)}).`,
         });
       }
       continue;
@@ -453,7 +455,7 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
         threshold: p.minNewCategory,
         examId: first.examId,
         at: first.examDateTime,
-        message: `${field}: new value "${v}" first seen ${first.examDateTime.slice(0, 10)} (${n} exam${n === 1 ? '' : 's'} in the monitoring window, none in baseline${n < p.minNewCategory ? `; fewer than ${p.minNewCategory}, so a warning` : ''}).`,
+        message: `${name}: new value "${v}" first seen ${first.examDateTime.slice(0, 10)} (${n} exam${n === 1 ? '' : 's'} in the monitoring window, none in baseline${n < p.minNewCategory ? `; fewer than ${p.minNewCategory}, so a warning` : ''}).`,
       });
     }
     if (sig) {
@@ -467,7 +469,7 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
         field,
         statistic: f.chi2!.chi2,
         threshold: p.alpha,
-        message: `${field}: distribution changed between windows (chi-square ${fmt(f.chi2!.chi2, 2)}, df ${f.chi2!.df}, ${pText(f.chi2!.p)}; PSI ${fmt(f.psi, 2)}).${pooledNote}${sparseNote}`,
+        message: `${name}: distribution changed between windows (chi-square ${fmt(f.chi2!.chi2, 2)}, df ${f.chi2!.df}, ${pText(f.chi2!.p)}; PSI ${fmt(f.psi, 2)}).${pooledNote}${sparseNote}`,
       });
     } else if (f.psi >= p.psiWarning) {
       const severity = f.psi >= p.psiAlarm && !f.sparse ? 'alarm' : 'warning';
@@ -480,7 +482,7 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
         field,
         statistic: f.psi,
         threshold: f.psi >= p.psiAlarm ? p.psiAlarm : p.psiWarning,
-        message: `${field}: population stability index ${fmt(f.psi, 2)} between windows.${pooledNote}${sparseNote}`,
+        message: `${name}: population stability index ${fmt(f.psi, 2)} between windows.${pooledNote}${sparseNote}`,
       });
     }
     f.alarm = alarm;

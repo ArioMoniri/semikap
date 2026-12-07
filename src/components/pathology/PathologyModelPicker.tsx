@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { Brain, FileJson, FolderOpen } from 'lucide-react';
 import { pickFile, readDroppedFiles, type PickedFile } from '../../lib/fs/filesystem';
 import { buildModelRecord, type PathologyModelRecord } from '../../lib/pathology/model-record';
-import { Button } from '../ui/Button';
+import { ActionButton, Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { cn } from '../../lib/ui/cn';
 
@@ -87,19 +87,20 @@ export function PathologyModelPicker({ onLoaded, current }: Props) {
         An ONNX patch model and its JSON manifest (resolution, patch size, output labels). Drop both
         here or pick them in turn.
       </p>
-      <div className="grid grid-cols-2 gap-1.5">
+      <div className="grid grid-cols-2 items-start gap-1.5">
         <Button size="sm" variant="outline" onClick={handlePickModel} className="gap-1.5">
           <FolderOpen className="h-3.5 w-3.5" /> Model .onnx
         </Button>
-        <Button
+        <ActionButton
           size="sm"
           variant="outline"
           onClick={handlePickManifest}
           disabled={!pendingModel}
+          reason="Pick the .onnx model first."
           className="gap-1.5"
         >
           <FileJson className="h-3.5 w-3.5" /> Manifest .json
-        </Button>
+        </ActionButton>
       </div>
       {pendingModel ? (
         <div className="rounded border border-line p-2 text-warning">

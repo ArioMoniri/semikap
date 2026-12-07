@@ -53,6 +53,10 @@ describe('the default metric follows the task', () => {
   it('an empty set falls back to Dice', () => {
     expect(defaultCompareMetric([])).toBe('dice');
   });
+  it('AUROC has no per-case values (one per run); Brier and the segmentation metrics do', () => {
+    const perCase = Object.fromEntries(compareMetricsFor([...seg, ...runs]).map((m) => [m.key, m.perCase]));
+    expect(perCase).toEqual({ dice: true, iou: true, hd95: true, assd: true, auroc: false, brier: true });
+  });
 });
 
 describe('per-case values and n for classification runs', () => {

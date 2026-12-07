@@ -5,7 +5,7 @@ import { saveBytes, pickDirectory } from '../lib/fs/filesystem';
 import { describeWritePath, listSamBlobs, deleteSamBlob } from '../lib/sam/cache';
 import { revealPath } from '../lib/fs/reveal';
 import { useAppStore } from '../lib/state/store';
-import { Button } from './ui/Button';
+import { ActionButton, Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
 import { StatusDot } from './ui/Tag';
@@ -191,12 +191,21 @@ export function HuggingFaceTokenSection({
         aria-label="Hugging Face access token"
       />
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="primary" onClick={() => onChange(draft.trim())} disabled={!dirty}>
+        <ActionButton
+          variant="primary"
+          onClick={() => onChange(draft.trim())}
+          disabled={!dirty}
+          reason={draft.trim() ? 'This token is already saved.' : 'Paste a token to save it.'}
+        >
           Save
-        </Button>
-        <Button onClick={() => void test()} disabled={!draft.trim() || testState.kind === 'testing'}>
+        </ActionButton>
+        <ActionButton
+          onClick={() => void test()}
+          disabled={!draft.trim() || testState.kind === 'testing'}
+          reason={testState.kind === 'testing' ? null : 'Paste a token to test it.'}
+        >
           {testState.kind === 'testing' ? 'Testing' : 'Test'}
-        </Button>
+        </ActionButton>
         {token.trim() && (
           <Button
             variant="ghost"

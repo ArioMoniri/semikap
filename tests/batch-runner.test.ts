@@ -3,6 +3,7 @@ import {
   runBatch,
   collectRecords,
   summarizeBatch,
+  batchDiceByModel,
   type BatchCaseOutcome,
 } from '../src/lib/benchmark/batch-runner';
 import type { BatchCase } from '../src/lib/benchmark/batch';
@@ -102,5 +103,43 @@ describe('runBatch', () => {
     // c1 (i=0) runs; before c3 (i=2) shouldCancel sees done>=1 → stop after c2.
     expect(outcomes.length).toBeLessThanOrEqual(2);
     expect(outcomes.map((o) => o.caseId)).not.toContain('c3');
+  });
+});
+
+describe('batchDiceByModel', () => {
+  function scored(caseId: string, model: string, dice: number[]): BenchmarkRecord {
+    const r = fakeRecord(caseId, model);
+    r.segmentation = dice.map((d, i) => ({ label: i + 1, dice: d } as NonNullable<BenchmarkRecord['segmentation']>[number]));
+    return r;
+  }
+  const outcomes: BatchCaseOutcome[] = [
+    { caseId: 'c1', imageName: 'c1', scored: true, records: [scored('c1', 'A', [0.8, 0.6]), scored('c1', 'B', [0.5])] },
+    { caseId: 'c2', imageName: 'c2', scored: false, records: [] },
+    { caseId: 'c3', imageName: 'c3', scored: true, records: [scored('c3', 'A', [0.9]), scored('c3', 'B', [0.7])] },
+    { caseId: 'c4', imageName: 'c4', scored: true, records: [scored('c4', 'A', [0.5]), scored('c4', 'B', [0.6])] },
+  ];
+
+  it('gives each model its mean Dice over the scored cases with a 95% t interval', () => {
+    const s = batchDiceByModel(outcomes);
+    expect(s.models.map((m) => m.model)).toEqual(['A v', 'B v']);
+    const a = s.models[0]!;
+    expect(a.n).toBe(3);
+    // Per-case Dice is the mean over labels: 0.7, 0.9, 0.5.
+    expect(a.mean).toBeCloseTo(0.7, 12);
+    // sd 0.2, t(0.975, 2) = 4.302652729911275, half-width 4.3027 · 0.2 / √3.
+    const half = (4.302652729911275 * 0.2) / Math.sqrt(3);
+    expect(a.ciLow).toBeCloseTo(0.7 - half, 9);
+    expect(a.ciHigh).toBeCloseTo(0.7 + half, 9);
+  });
+
+  it('keeps per-case Dice for each model, and no CI from a single case', () => {
+    const s = batchDiceByModel(outcomes.slice(0, 1));
+    expect(s.perCase.get('c1')).toEqual({ 'A v': 0.7, 'B v': 0.5 });
+    expect(s.models[0]!.n).toBe(1);
+    expect(Number.isNaN(s.models[0]!.ciLow)).toBe(true);
+  });
+
+  it('is empty when nothing was scored', () => {
+    expect(batchDiceByModel([{ caseId: 'c', imageName: 'c', scored: false, records: [] }]).models).toEqual([]);
   });
 });

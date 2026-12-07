@@ -43,6 +43,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **A classification file without a `score` column is no longer scored as a perfect
+  classifier.** `toLabelsAndScores` used the label when a row had no score, so importing
+  `examples/results/classification-results.csv` (scoreA, scoreB) gave every metric 1.000 and
+  Brier 0, and "Save as benchmark run" stored it. A score is now never taken from the label:
+  a file with several numeric columns asks which one is the score (Score column, then
+  "Import with scoreA"), a file with none says so and lists its columns, and an empty score
+  cell is an error. The same rule applies to JSON label files. Detection notes when no
+  predicted box has a score (every box then counts as fully confident).
+- **Paired model comparison on AUROC** no longer prints "Tied ranks … not significant after
+  Holm … Ordering uses the 0 cases" when no test ran. AUROC is one value per run, so the
+  panel says so and offers "Compare AUROCs with DeLong", which moves to Statistical
+  comparison. When no two models share 2 cases the panel says no test ran and shows no
+  ranking; "Only 0 case(s) shared" now reads "No cases are shared".
+- **AUROC comparison takes one file with two score columns** (choose which column is A and
+  which is B) and has "Load example", so the bundled two-score file runs DeLong and McNemar
+  in one step. One file per model still works.
+- **Monitoring CSV import** names every missing required column at once, and every empty
+  required cell of a row, by its CSV name (`ai_model_version`, `read_source`); other CSV
+  errors use the column name too. NDJSON names every missing field by its record path.
+- **Disabled buttons say why:** Run benchmark (foundation models), Use viewer segmentation,
+  Use current result and Show difference (Score cases), Save and Test (Hugging Face token)
+  and Manifest .json (pathology).
+- Drift alarms use field labels ("Software version: new value …", "Slice thickness (mm)").
+  Analysis completeness counts a classification run's labels as references and reads
+  "80 have an AI result, 80 have a reference and none have DICOM metadata". Trace steps and
+  the fix map show step types in words ("Problem representation"), and the trace settings
+  are labelled fields in a grid. The per-label score table names the segment
+  ("bright_voxels (1)") from the model manifest or the viewer segmentation; the reference
+  picker's "First segmentation" is now "Segmentation in the viewer (first)". A batch with
+  ground truth shows each model's Dice per case and a per-model summary (mean Dice, 95% t
+  interval, n). Import results reads "One row per case and model".
 - **DICOM-SEG loads in OHIF.** OHIF's SEG loader builds its views with ndarray, which
   compiles them with `new Function`; the OHIF page's CSP (`script-src 'self'
   'wasm-unsafe-eval'`) forbids that, so every SEG failed with an `EvalError` and a blank

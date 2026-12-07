@@ -423,6 +423,11 @@ export interface Leaderboard {
   higherIsBetter: boolean;
   /** Size of the all-pairs family that the ranks are based on (in either mode). */
   rankFamilySize: number;
+  /**
+   * All-pairs comparisons a paired test actually ran on (enough shared cases).
+   * With 0 no ranking or significance statement can be made.
+   */
+  testedPairs: number;
 }
 
 function finiteValues(m: LeaderboardModel): number[] {
@@ -461,7 +466,10 @@ function compare(x: LeaderboardModel, y: LeaderboardModel, orient: 'better-first
       test: null,
       pAdjusted: NaN,
       significant: false,
-      error: `Only ${al.caseIds.length} case(s) shared; need at least 2 paired cases.`,
+      error:
+        al.caseIds.length === 0
+          ? 'No cases are shared; at least 2 paired cases are needed.'
+          : 'Only 1 case is shared; at least 2 paired cases are needed.',
     };
   }
   const test = pairedTTest(al.a, al.b, { alpha });
@@ -585,5 +593,14 @@ export function pairedLeaderboard(models: readonly LeaderboardModel[], opts: Lea
     rows.push({ ...s, rank: groupRank });
   });
 
-  return { rows, comparisons, commonCases: common.length, adjust: method, alpha, higherIsBetter, rankFamilySize: allPairs.length };
+  return {
+    rows,
+    comparisons,
+    commonCases: common.length,
+    adjust: method,
+    alpha,
+    higherIsBetter,
+    rankFamilySize: allPairs.length,
+    testedPairs: allPairs.filter((c) => c.test !== null).length,
+  };
 }

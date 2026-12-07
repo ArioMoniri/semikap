@@ -68,6 +68,30 @@ export interface AcquisitionOption {
 
 export type StepOutput = string | number | string[];
 
+/** Readable names for the step types the schema documents (docs/EVALUATION.md). */
+const STEP_TYPE_LABELS: Record<string, string> = {
+  'problem-representation': 'Problem representation',
+  differential: 'Differential diagnosis',
+  'pretest-probability': 'Pre-test probability',
+  'test-choice': 'Test choice',
+  'test-interpretation': 'Test interpretation',
+  localization: 'Localization',
+  'committed-diagnosis': 'Committed diagnosis',
+};
+
+/** "problem-representation" → "Problem representation"; other types are split into words. */
+export function stepTypeLabel(type: string): string {
+  const known = STEP_TYPE_LABELS[type];
+  if (known) return known;
+  const words = type.replace(/[-_]+/g, ' ').trim().toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** "inference" → "Inference"; "acquisition" (choosing a test) → "Test selection". */
+export function stepKindLabel(kind: StepKind): string {
+  return kind === 'acquisition' ? 'Test selection' : 'Inference';
+}
+
 export interface TraceStep {
   id: string;
   kind: StepKind;

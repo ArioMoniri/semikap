@@ -72,7 +72,8 @@ function kappaCi(k: { kappa: number; low: number; high: number }): string {
 
 /** Whether an import error is the hash-like id check (fixable by pseudonymising). */
 function isIdError(e: MonitorImportError): boolean {
-  return /^(examId|patientKey): (must be a pseudonymised hash|looks like a DICOM UID)/.test(e.message);
+  // NDJSON names the record field, CSV its column.
+  return /^(examId|patientKey|exam_id|patient_key): (must be a pseudonymised hash|looks like a DICOM UID)/.test(e.message);
 }
 
 /** At most eight evenly spaced period indices for the x axis. */
@@ -183,7 +184,7 @@ function AlarmGroups({ alarms }: { alarms: DriftAlarm[] }) {
         return (
           <details key={key} open={nAlarm > 0} data-testid={`monitoring-alarms-${key}`}>
             <summary className="cursor-pointer">
-              {label}: {nAlarm} alarm{nAlarm === 1 ? '' : 's'}, {nWarn} warning{nWarn === 1 ? '' : 's'}
+              {label}: {count(nAlarm, 'alarm')}, {count(nWarn, 'warning')}
             </summary>
             {list.length === 0 ? (
               <div className="pl-3 text-subtle">None.</div>
@@ -374,7 +375,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
       {errors.length > 0 && failed && (
         <div role="alert" className="space-y-0.5 rounded border border-line p-2 text-danger">
           <div className="font-medium">
-            {failed.name} was not loaded: {errors.length} problem{errors.length === 1 ? '' : 's'}.
+            {failed.name} was not loaded: {count(errors.length, 'problem')}.
           </div>
           {errors.slice(0, 5).map((e, i) => (
             <div key={i} className="break-words">

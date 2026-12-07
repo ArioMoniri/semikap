@@ -128,6 +128,12 @@ describe('input drift on the fixture', () => {
     expect(res.alarms.find((a) => a.field === 'softwareVersion' && a.method === 'chi-square')!.message).toMatch(/Holm-adjusted p/);
   });
 
+  it('words alarms with field labels, not record field names', () => {
+    const msgs = res.alarms.filter((a) => a.layer === 'input').map((a) => a.message);
+    expect(msgs.some((m) => m.startsWith('Software version: '))).toBe(true);
+    for (const m of msgs) expect(m).not.toMatch(/^(softwareVersion|convolutionKernel|sliceThicknessMm|stationName|scannerModel|kvp):/);
+  });
+
   it('marks too-small windows as not tested instead of guessing', () => {
     const tiny = inputDrift(splitWindows(RECORDS.slice(0, 12)));
     expect(tiny.fields.every((f) => f.status === 'insufficient-data')).toBe(true);
