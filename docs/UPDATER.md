@@ -25,14 +25,14 @@ If you've only ever interacted with the repo through the GitHub web UI and have 
 | Tool | Why | macOS install | Windows install | Linux install |
 |---|---|---|---|---|
 | **Git** | clone the repo | `brew install git` | [git-scm.com](https://git-scm.com/download/win) | `sudo apt install git` |
-| **Node 20+** | run scripts, build app | `brew install node@20` | [nodejs.org LTS](https://nodejs.org/) | `nvm install 20` |
+| **Node 22.13+** | run scripts, build app | `brew install node@22` | [nodejs.org LTS](https://nodejs.org/) | `nvm install 22` |
 | **gh** (optional) | CLI for adding GitHub secrets | `brew install gh` | `winget install GitHub.cli` | `sudo apt install gh` |
 
 Verify:
 
 ```sh
 git --version    # 2.x
-node --version   # v20.x or newer
+node --version   # v22.13 or newer
 npm --version    # 10.x
 ```
 
