@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { readdirSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -88,6 +88,73 @@ test('toy JEPA: latent prediction error on a short clip', async ({ page }) => {
   const recs = (await lines).map((l) => JSON.parse(l) as { task: string; foundation: { kind: string; higherIsBetter: boolean } });
   expect(recs.length).toBeGreaterThan(0);
   expect(recs.every((r) => r.task === 'world-model' && r.foundation.kind === 'latent-prediction' && !r.foundation.higherIsBetter)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('object hallucination mode: settings and what Run still needs', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/#/foundation');
+  const bench = page.getByTestId('foundation-benchmark-panel');
+  await page.getByTestId('foundation-bench-mode-hallucination').click();
+  await expect(page.getByTestId('foundation-bench-hallucination-settings')).toBeVisible();
+  await expect(bench).toContainText('No vision-language model loaded');
+  // All three POPE sampling strategies are on by default; the medical vocabulary is the default.
+  for (const s of ['random', 'popular', 'adversarial']) await expect(page.getByTestId(`foundation-bench-pope-${s}`)).toBeChecked();
+  await expect(page.getByTestId('foundation-bench-vocabulary')).toHaveValue('medical');
+  await page.getByTestId('foundation-bench-vocabulary').selectOption('custom');
+  await expect(page.getByTestId('foundation-bench-vocabulary-file')).toBeAttached();
+  await expect(page.getByTestId('foundation-bench-run')).toBeDisabled();
+  expect(errors).toEqual([]);
+});
+
+/**
+ * Florence-2 end to end, skipped unless E2E_FLORENCE points at a folder with the files of
+ * onnx-community/Florence-2-base-ft (q8: config and tokenizer files plus
+ * onnx/{embed_tokens,vision_encoder,encoder_model,decoder_model_merged}_quantized.onnx) and a
+ * tamias-manifest.json (the catalogue entry's manifest). Checks the task runner and the
+ * hallucination benchmark on the toy images, not the quality of the output.
+ */
+const FLORENCE = process.env.E2E_FLORENCE;
+test('Florence-2: tasks and the hallucination benchmark (opt-in)', async ({ page }, info) => {
+  test.skip(!FLORENCE, 'set E2E_FLORENCE to a Florence-2 model folder to run');
+  test.setTimeout(1_800_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/#/foundation');
+  await page.getByTestId('foundation-manifest-input').setInputFiles(join(FLORENCE!, 'tamias-manifest.json'));
+  await page.getByTestId('foundation-model-folder').setInputFiles(FLORENCE!);
+  await page.getByTestId('foundation-load-files').click();
+  const loaded = page.getByTestId('foundation-load-notice');
+  const failed = page.getByTestId('foundation-panel').getByRole('alert');
+  await expect(loaded.or(failed)).toBeVisible({ timeout: 600_000 });
+  if (await failed.isVisible()) throw new Error(`Load failed: ${await failed.innerText()}`);
+
+  await page.getByTestId('foundation-run-images').setInputFiles(join(FX, 'images'));
+  await page.getByTestId('foundation-florence-run').click();
+  const text = page.getByTestId('foundation-florence-text-output');
+  await expect(text).not.toBeEmpty({ timeout: 600_000 });
+  console.log(`Florence-2 caption: ${await text.innerText()}`);
+  await page.getByTestId('foundation-florence-task').selectOption('<OD>');
+  await page.getByTestId('foundation-florence-run').click();
+  await expect(page.getByTestId('foundation-florence-boxes')).toBeVisible({ timeout: 600_000 });
+
+  // Two images with made-up object lists: the tables and records must come out.
+  const objects = info.outputPath('objects.csv');
+  writeFileSync(objects, 'image,objects\ncentral_00.png,person;dog\nleft_00.png,car\n');
+  const bench = page.getByTestId('foundation-benchmark-panel');
+  await page.getByTestId('foundation-bench-mode-hallucination').click();
+  for (const box of await bench.locator('[data-testid^="foundation-bench-model-"]').all()) await box.check();
+  await page.getByTestId('foundation-bench-vocabulary').selectOption('coco');
+  await page.getByTestId('foundation-bench-images').setInputFiles(join(FX, 'images'));
+  await page.getByTestId('foundation-bench-csv').setInputFiles(objects);
+  await page.getByTestId('foundation-bench-run').click();
+  const res = page.getByTestId('foundation-bench-hallucination-results');
+  await expect(res).toBeVisible({ timeout: 900_000 });
+  await expect(res).toContainText('2 images');
+  await expect(page.getByTestId('foundation-bench-pope').locator('tbody tr')).toHaveCount(3);
+  await expect(page.getByTestId('foundation-bench-pope')).toContainText('derived');
+  console.log(await res.innerText());
   expect(errors).toEqual([]);
 });
 

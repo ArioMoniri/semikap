@@ -34,7 +34,7 @@ export interface ObjectVocabulary {
 // --- tokens and plurals ------------------------------------------------------
 
 /** Lowercase word tokens: possessive "'s" dropped, everything but letters and digits splits. */
-export function tokenize(text: string): string[] {
+function tokenize(text: string): string[] {
   return text
     .toLowerCase()
     .replace(/['’]s\b/g, '')

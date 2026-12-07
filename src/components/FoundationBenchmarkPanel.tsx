@@ -10,6 +10,9 @@
  *    [,options] rows. Closed questions are scored by the option the answer commits to,
  *    open questions by normalised exact match and token F1; pairs by McNemar's test.
  *  - World models: a folder of frames, scored by latent prediction error.
+ *  - Object hallucination (VLMs): a folder of images plus a JSON or CSV list of the
+ *    objects in each image. Captions are scored with CHAIR (Rohrbach et al. 2018), yes/no
+ *    object questions with POPE (Li et al. 2023); per-image results pair across models.
  *
  * Images are identified by their path inside the picked folder. Embedding and generation
  * run in the foundation worker, the metrics in a separate evaluation worker; Cancel stops
@@ -30,9 +33,21 @@ import {
   pairImagesWithLabels,
   relativePath,
   parseImageLabels,
+  parseObjectAnnotations,
   parseVqaCsv,
   type VqaItem,
 } from '../lib/foundation/dataset';
+import {
+  DEFAULT_HALLUCINATION_SETTINGS,
+  hallucinationExport,
+  runHallucinationBenchmark,
+  type HallucinationBackend,
+  type HallucinationModelResult,
+  type HallucinationSettings,
+} from '../lib/foundation/eval/hallucination';
+import { BUILTIN_VOCABULARIES, objectMatcher, parseVocabulary } from '../lib/foundation/eval/vocabulary';
+import type { ImageItem } from '../lib/foundation/image-source';
+import { HallucinationResultsView, HallucinationSettingsForm } from './HallucinationBenchmark';
 import { arraySource } from '../lib/foundation/image-source';
 import { fromFlat } from '../lib/foundation/eval/linalg';
 import {
@@ -58,7 +73,7 @@ import { Checkbox, Input } from './ui/Input';
 import { count } from '../lib/ui/format';
 import { Progress } from './ui/Progress';
 
-type Mode = 'encoder' | 'vqa' | 'world-model';
+type Mode = 'encoder' | 'vqa' | 'world-model' | 'hallucination';
 
 function fmt(n: number | undefined, d = 3): string {
   return n !== undefined && Number.isFinite(n) ? n.toFixed(d) : '—';
@@ -134,9 +149,12 @@ export function FoundationBenchmarkPanel() {
   const [enc, setEnc] = useState<{ results: EncoderResult[]; pairs: { a: string; b: string; c: EncoderComparison }[]; classes: string[] } | null>(null);
   const [vqa, setVqa] = useState<{ results: VqaResult[]; pairs: { a: string; b: string; c: PairedRunComparison }[] } | null>(null);
   const [world, setWorld] = useState<WorldResult[] | null>(null);
+  const [hall, setHall] = useState<{ results: HallucinationModelResult[]; pairs: { a: string; b: string; metric: string; c: PairedRunComparison }[] } | null>(null);
+  const [hallSettings, setHallSettings] = useState<HallucinationSettings>(DEFAULT_HALLUCINATION_SETTINGS);
+  const [vocabFile, setVocabFile] = useState<File | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  const task = mode === 'encoder' ? 'embedding' : mode === 'vqa' ? 'vlm' : 'world-model';
+  const task = mode === 'encoder' ? 'embedding' : mode === 'vqa' || mode === 'hallucination' ? 'vlm' : 'world-model';
   const eligible = models.filter((m) => m.manifest.task === task);
   const chosen = eligible.filter((m) => selected.includes(m.id));
 
@@ -239,6 +257,9 @@ export function FoundationBenchmarkPanel() {
       const results: VqaResult[] = [];
       for (const [mi, m] of chosen.entries()) {
         if (m.manifest.task !== 'vlm') continue;
+        if (m.manifest.architecture === 'florence-2') {
+          throw new Error(`${m.label} answers task prompts, not questions: use the object hallucination benchmark for it.`);
+        }
         const responses = [];
         const traces: ExportedTrace[] = [];
         const itemMs: number[] = [];
@@ -332,10 +353,88 @@ export function FoundationBenchmarkPanel() {
       setWorld(out);
     });
 
+  const runHallucination = () =>
+    guarded(async (signal) => {
+      if (!csv) throw new Error('Pick the object annotations (JSON or CSV).');
+      setHall(null);
+      let vocabulary = hallSettings.vocabulary === 'custom' ? null : BUILTIN_VOCABULARIES[hallSettings.vocabulary];
+      if (!vocabulary) {
+        if (!vocabFile) throw new Error('Pick the custom vocabulary JSON.');
+        let raw: unknown;
+        try {
+          raw = JSON.parse(await vocabFile.text());
+        } catch (e) {
+          throw new Error(`The vocabulary file is not valid JSON: ${(e as Error).message}`);
+        }
+        vocabulary = parseVocabulary(raw);
+      }
+      const matcher = objectMatcher(vocabulary);
+      const annotations = parseObjectAnnotations(await csv.text(), csv.name);
+      const picked = images.map((f) => ({ id: relativePath(f), file: f }));
+      const found = annotations.map((a) => matchImage(picked, a.image));
+      const missing = annotations.filter((_, i) => !found[i]).map((a) => a.image);
+      if (missing.length > 0) throw new Error(`Images not found in the folder: ${missing.slice(0, 5).join(', ')}.`);
+      const set = annotations.map((a, i) => ({ itemId: found[i]!.id, file: found[i]!.file, groundTruth: a.objects }));
+      const src = fileImageSource('hallucination', set.map((x) => x.file));
+      const name = csv.name.replace(/\.(csv|json)$/i, '');
+      const results: HallucinationModelResult[] = [];
+      for (const [mi, m] of chosen.entries()) {
+        if (m.manifest.task !== 'vlm') continue;
+        // POPE asks several questions per image in a row: decode each image once.
+        let cached: { i: number; img: ImageItem } | null = null;
+        const image = async (i: number): Promise<ImageItem> => {
+          if (cached?.i !== i) cached = { i, img: await src.get(i) };
+          return cached.img;
+        };
+        const backend: HallucinationBackend =
+          m.manifest.architecture === 'florence-2'
+            ? {
+                architecture: 'florence-2',
+                florence: async (i, task) => {
+                  const r = await foundationRuntime().florence(m.id, { image: await image(i), task }, signal);
+                  if (r.cancelled) throw cancelled();
+                  return { output: r.output, ms: r.ms };
+                },
+              }
+            : {
+                architecture: 'chat',
+                generate: async (i, prompt) => {
+                  const g = await foundationRuntime().generate(m.id, { images: [await image(i)], prompt }, undefined, signal);
+                  if (g.cancelled) throw cancelled();
+                  return { text: g.text, ms: g.ms };
+                },
+              };
+        const report = await runHallucinationBenchmark(
+          backend,
+          set,
+          matcher,
+          hallSettings,
+          { model: modelRef(m), datasetName: name },
+          { signal, onProgress: (text, f) => setProgress({ text: `${m.label}: ${text}`, fraction: (mi + f) / chosen.length }) },
+        );
+        results.push({ label: m.label, report, msPerImage: report.ms / Math.max(1, set.length) });
+      }
+      const pairs: { a: string; b: string; metric: string; c: PairedRunComparison }[] = [];
+      for (let i = 0; i < results.length; i++) {
+        for (let j = i + 1; j < results.length; j++) {
+          for (const ra of results[i]!.report.runs) {
+            const rb = results[j]!.report.runs.find((x) => x.kind === ra.kind && x.metric === ra.metric);
+            if (!rb) continue;
+            pairs.push({ a: results[i]!.label, b: results[j]!.label, metric: ra.metric, c: comparePairedRuns(ra, rb) });
+          }
+        }
+      }
+      setDatasetName(name);
+      setHall({ results, pairs });
+      const unlisted = images.length - set.length;
+      if (unlisted > 0) setNotice(`Skipped ${count(unlisted, 'image')} of the folder that the annotations do not list.`);
+    });
+
   const allRuns = (): FoundationRun[] => [
     ...(mode === 'encoder' ? (enc?.results.flatMap((r) => r.runs) ?? []) : []),
     ...(mode === 'vqa' ? (vqa?.results.map((r) => r.run) ?? []) : []),
     ...(mode === 'world-model' ? (world?.flatMap((w) => (w.run ? [w.run] : [])) ?? []) : []),
+    ...(mode === 'hallucination' ? (hall?.results.flatMap((r) => r.report.runs) ?? []) : []),
   ];
 
   const recordsNow = () => {
@@ -354,7 +453,8 @@ export function FoundationBenchmarkPanel() {
     });
 
   const needsCsv = mode !== 'world-model';
-  const canRun = !busy && chosen.length >= 1 && images.length > 0 && (!needsCsv || csv !== null);
+  const needsVocabulary = mode === 'hallucination' && hallSettings.vocabulary === 'custom' && vocabFile === null;
+  const canRun = !busy && chosen.length >= 1 && images.length > 0 && (!needsCsv || csv !== null) && !needsVocabulary;
   // Why Run is unavailable, in the order the inputs appear.
   const runBlocked = busy
     ? null
@@ -369,8 +469,12 @@ export function FoundationBenchmarkPanel() {
           : needsCsv && csv === null
             ? mode === 'encoder'
               ? 'Choose the labels CSV.'
-              : 'Choose the questions CSV.'
-            : null;
+              : mode === 'hallucination'
+                ? 'Choose the object annotations.'
+                : 'Choose the questions CSV.'
+            : needsVocabulary
+              ? 'Choose the vocabulary JSON.'
+              : null;
 
   return (
     <div className="space-y-3 text-body" data-testid="foundation-benchmark-panel">
@@ -384,9 +488,16 @@ export function FoundationBenchmarkPanel() {
             ['encoder', 'Encoders: labelled images'],
             ['vqa', 'VLMs: question set'],
             ['world-model', 'World models: clip'],
+            ['hallucination', 'VLMs: object hallucination'],
           ] as const
         ).map(([m, label]) => (
-          <Button key={m} size="sm" variant={mode === m ? 'default' : 'outline'} onClick={() => setMode(m)}>
+          <Button
+            key={m}
+            size="sm"
+            variant={mode === m ? 'default' : 'outline'}
+            onClick={() => setMode(m)}
+            data-testid={`foundation-bench-mode-${m}`}
+          >
             {label}
           </Button>
         ))}
@@ -421,8 +532,14 @@ export function FoundationBenchmarkPanel() {
 
       {needsCsv && (
         <FilePicker
-          label={mode === 'encoder' ? 'Labels CSV (file, label)' : 'Questions CSV (image, question, answer, options)'}
-          accept=".csv,text/csv"
+          label={
+            mode === 'encoder'
+              ? 'Labels CSV (file, label)'
+              : mode === 'hallucination'
+                ? 'Objects in each image (JSON, or CSV with image, objects)'
+                : 'Questions CSV (image, question, answer, options)'
+          }
+          accept={mode === 'hallucination' ? '.json,.csv,application/json,text/csv' : '.csv,text/csv'}
           testId="foundation-bench-csv"
           onFiles={(f) => setCsv(f[0] ?? null)}
         />
@@ -453,12 +570,24 @@ export function FoundationBenchmarkPanel() {
         </div>
       )}
 
+      {mode === 'hallucination' && (
+        <HallucinationSettingsForm
+          value={hallSettings}
+          onChange={setHallSettings}
+          onVocabularyFile={setVocabFile}
+          hasFlorence={eligible.some((m) => m.manifest.task === 'vlm' && m.manifest.architecture === 'florence-2')}
+          hasChat={eligible.length === 0 || eligible.some((m) => m.manifest.task === 'vlm' && m.manifest.architecture !== 'florence-2')}
+        />
+      )}
+
       <div className="flex flex-wrap gap-2">
         <ActionButton
           size="sm"
           disabled={!canRun}
           reason={runBlocked}
-          onClick={() => void (mode === 'encoder' ? runEncoders() : mode === 'vqa' ? runVqa() : runWorld())}
+          onClick={() =>
+            void (mode === 'encoder' ? runEncoders() : mode === 'vqa' ? runVqa() : mode === 'hallucination' ? runHallucination() : runWorld())
+          }
           data-testid="foundation-bench-run"
         >
           <Play className="h-3 w-3" /> Run benchmark
@@ -649,7 +778,38 @@ export function FoundationBenchmarkPanel() {
         </table>
       )}
 
-      {((mode === 'encoder' && enc) || (mode === 'vqa' && vqa) || (mode === 'world-model' && world)) && (
+      {mode === 'hallucination' && hall && (
+        <div className="space-y-2">
+          <HallucinationResultsView results={hall.results} datasetName={datasetName} />
+          {hall.pairs.length > 0 && (
+            <div className="space-y-1" data-testid="foundation-bench-hallucination-pairs">
+              {hall.pairs.map((p) => (
+                <div key={`${p.a}|${p.b}|${p.metric}`} className="text-caption">
+                  {p.a} vs {p.b}: Δ {p.metric} <DiffCell c={p.c} />
+                </div>
+              ))}
+            </div>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              downloadText(
+                `hallucination-${datasetName || 'benchmark'}.json`,
+                hallucinationExport(hall.results, datasetName, hallSettings),
+                'application/json',
+              )
+            }
+          >
+            <Download className="h-3 w-3" /> Export captions and answers
+          </Button>
+        </div>
+      )}
+
+      {((mode === 'encoder' && enc) ||
+        (mode === 'vqa' && vqa) ||
+        (mode === 'world-model' && world) ||
+        (mode === 'hallucination' && hall)) && (
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" disabled={busy} onClick={() => void saveRecords()}>
             <Save className="h-3 w-3" /> Store as benchmark records

@@ -6,6 +6,8 @@
  *    classes; classes are indexed in sorted order.
  *  - VQA sets: a CSV with image, question, answer and an optional options column
  *    ("yes|no", "A|B|C|D").
+ *  - Object annotations for the hallucination benchmark (CHAIR, POPE): JSON or CSV
+ *    listing the objects present in each image (`parseObjectAnnotations`).
  *
  * Decoding of image files happens in the browser (`fileImageSource`); everything else
  * here is pure.
