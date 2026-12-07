@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import * as dcmjsNs from 'dcmjs';
 
 /**
  * Benchmarking-plan features (docs/benchmark/PLAN_STATUS.md): the model record and
@@ -119,5 +120,90 @@ test('the runtime log is summarised by model and environment, with failures', as
   await expect(chrome).toContainText('1 (33%)');
   await expect(chrome).toContainText('1100');
   await expect(page.getByText(/4 runs logged, 1 failed/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+interface Dcmjs {
+  data: {
+    DicomMetaDictionary: { denaturalizeDataset(ds: Record<string, unknown>): Record<string, unknown> };
+    DicomDict: new (meta: Record<string, unknown>) => { dict: Record<string, unknown>; write(): ArrayBuffer };
+  };
+}
+const dcmjs = dcmjsNs as unknown as Dcmjs;
+
+/** A small Part-10 file with the given attributes (no pixel data). */
+function dicomFile(name: string, attrs: Record<string, unknown>) {
+  const meta = {
+    FileMetaInformationVersion: new Uint8Array([0, 1]).buffer,
+    MediaStorageSOPClassUID: String(attrs.SOPClassUID),
+    MediaStorageSOPInstanceUID: `${String(attrs.SeriesInstanceUID)}.${name.length}`,
+    TransferSyntaxUID: '1.2.840.10008.1.2.1',
+    ImplementationClassUID: '1.2.3',
+  };
+  const dict = new dcmjs.data.DicomDict(dcmjs.data.DicomMetaDictionary.denaturalizeDataset(meta));
+  dict.dict = dcmjs.data.DicomMetaDictionary.denaturalizeDataset(attrs);
+  return { name, mimeType: 'application/dicom', buffer: Buffer.from(dict.write()) };
+}
+
+test('a DICOM folder becomes a case-level dataset manifest without identifying values', async ({ page }) => {
+  const errors = trackErrors(page);
+  const ct = {
+    SOPClassUID: '1.2.840.10008.5.1.4.1.1.2',
+    StudyInstanceUID: '1.2.826.0.1.1',
+    SeriesInstanceUID: '1.2.826.0.1.1.1',
+    Modality: 'CT',
+    BodyPartExamined: 'CHEST',
+    StudyDate: '20240311',
+    Manufacturer: 'Siemens',
+    ManufacturerModelName: 'Force',
+    SliceThickness: '1.5',
+    Rows: 64,
+    Columns: 64,
+    PatientIdentityRemoved: 'YES',
+  };
+  const mr = {
+    SOPClassUID: '1.2.840.10008.5.1.4.1.1.4',
+    StudyInstanceUID: '1.2.826.0.1.1',
+    SeriesInstanceUID: '1.2.826.0.1.1.2',
+    Modality: 'MR',
+    StudyDate: '20240312',
+    Rows: 32,
+    Columns: 32,
+    PatientName: 'Doe^Jane',
+    PatientID: 'MRN77',
+  };
+  const seg = {
+    SOPClassUID: '1.2.840.10008.5.1.4.1.1.66.4',
+    StudyInstanceUID: '1.2.826.0.1.1',
+    SeriesInstanceUID: '1.2.826.0.1.1.3',
+    Modality: 'SEG',
+    ReferencedSeriesSequence: [{ SeriesInstanceUID: '1.2.826.0.1.1.1', ReferencedInstanceSequence: [] }],
+  };
+  await page.goto('/');
+  await openWorkspace(page, 'Benchmark');
+  await openBenchmarkPage(page, 'Analysis and governance');
+  const block = page.getByRole('region', { name: 'Dataset manifest' });
+  await block.getByTestId('dicom-dataset-files').setInputFiles([
+    dicomFile('ct1.dcm', { ...ct, InstanceNumber: 1 }),
+    dicomFile('ct2.dcm', { ...ct, InstanceNumber: 2 }),
+    dicomFile('mr1.dcm', mr),
+    dicomFile('seg.dcm', seg),
+    { name: 'readme.txt', mimeType: 'text/plain', buffer: Buffer.from('not dicom') },
+  ]);
+  const table = block.getByRole('table', { name: 'Dataset manifest' });
+  await expect(table.getByRole('row')).toHaveCount(3);
+  const ctRow = table.getByRole('row', { name: /CT/ });
+  await expect(ctRow).toContainText('64 x 64 x 2');
+  await expect(ctRow).toContainText('SEG');
+  await expect(ctRow).toContainText('De-identified');
+  await expect(table.getByRole('row', { name: /MR/ })).toContainText('Identifiable (2)');
+  await expect(block.getByText(/2 cases, 1 with ground truth/)).toBeVisible();
+  await expect(block.getByText(/1 file skipped/)).toBeVisible();
+
+  const download = page.waitForEvent('download');
+  await block.getByRole('button', { name: 'JSON' }).click();
+  const text = readFileSync(await (await download).path(), 'utf8');
+  expect(text).toContain('"groundTruthAvailable": true');
+  for (const phi of ['Doe', 'MRN77', 'ct1.dcm', '1.2.826.0.1.1.1']) expect(text).not.toContain(phi);
   expect(errors).toEqual([]);
 });

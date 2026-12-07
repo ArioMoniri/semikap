@@ -51,6 +51,7 @@ import { EmptyState } from './ui/EmptyState';
 import { BenchmarkAnalysisPanel } from './BenchmarkAnalysisPanel';
 import { BenchmarkGovernancePanel } from './BenchmarkGovernancePanel';
 import { BenchmarkRuntimePanel } from './BenchmarkRuntimePanel';
+import { BenchmarkDatasetPanel } from './BenchmarkDatasetPanel';
 import { BenchmarkClassifyPanel } from './BenchmarkClassifyPanel';
 import { BenchmarkDetectionPanel } from './BenchmarkDetectionPanel';
 import { BenchmarkStatsPanel } from './BenchmarkStatsPanel';
@@ -803,6 +804,12 @@ export function BenchmarkWorkspace({
           title="Analysis and governance"
           description="Completeness, subgroups, concordance, case review and runtime; model cards, benchmark definitions and reference-set locking."
         >
+          <Block
+            title="Dataset manifest"
+            description="One case per DICOM series: modality, anatomy, study date, scanner, size, contrast, ground truth and de-identification, read from the headers on this device."
+          >
+            <BenchmarkDatasetPanel profileId={profileId} />
+          </Block>
           <Block title="Analysis">
             <BenchmarkAnalysisPanel records={records} profileId={profileId} />
           </Block>
