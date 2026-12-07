@@ -255,8 +255,11 @@ onnxruntime CPU in Python with independently written NumPy preprocessing, to 1e-
 values per embedding and 1e-2 on the norm (`tests/foundation-vjepa2.test.ts`, opt-in
 `VJEPA2_ONNX_DIR`); a local ViT-L export (below) against PyTorch, and through the app's
 world-model engine (opt-in `VJEPA2_EXPORT_DIR`: 4 frames, 2 as context, encoder about
-19 s and predictor 1.4 s on 4 WASM threads). Not run in a browser tab: loading copies the
-1.2 GB file into OPFS, and the test machine lacked the disk for it.
+19 s and predictor 1.4 s on 4 WASM threads). In headless Chromium (WASM, loaded as a
+folder with `FOUNDATION_REAL_MODEL_DIR`), the export loaded in about 45 s and ran as a world
+model on the 4-frame toy clip (encoder 10 s, predictor 0.8 s) and, exported encoder-only, as
+an embedding model on the 24 toy images (3.2 s per image). The catalogue mirror itself was
+checked in Node only, not in a browser tab.
 
 ### Export and validation scripts
 

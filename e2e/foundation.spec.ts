@@ -180,10 +180,17 @@ test('real model folder (manual)', async ({ page }) => {
   await expect(loaded.or(failed)).toBeVisible({ timeout: 600_000 });
   if (await failed.isVisible()) throw new Error(`Load failed: ${await failed.innerText()}`);
   console.log(await loaded.innerText());
-  await page.getByTestId('foundation-run-images').setInputFiles(join(FX, 'images'));
+  const world = page.getByTestId('foundation-run-world');
+  // A world model (for example a scripts/vjepa2 export) reads a clip; the others a folder of images.
+  await page.getByTestId('foundation-run-images').setInputFiles(join(FX, (await world.isVisible()) ? 'clip' : 'images'));
   const embed = page.getByTestId('foundation-run-embed');
   const ask = page.getByTestId('foundation-run-ask');
-  if (await embed.isVisible()) {
+  if (await world.isVisible()) {
+    await world.click();
+    const res = page.getByTestId('foundation-worldmodel-results');
+    await expect(res).toContainText('context-only', { timeout: 600_000 });
+    console.log(await res.innerText());
+  } else if (await embed.isVisible()) {
     await embed.click();
     await expect(page.getByTestId('foundation-embedding-results')).toContainText('24 images', { timeout: 600_000 });
     console.log(await page.getByTestId('foundation-embedding-results').locator('div').first().innerText());
