@@ -98,6 +98,20 @@ Swap the toy threshold model for a real medical AI:
 
 Pair any of these with a matching modality + spacing + normalisation in your manifest, and TAMIAS will run them. See **[Bring your own model](../README.md#-bring-your-own-model)** for the full manifest schema.
 
+## Benchmark result tables
+
+Synthetic tables for the Benchmark import and comparison panels; both open with **Load example**
+and need no model or images:
+
+- [`results/segmentation-results.csv`](results/segmentation-results.csv): two segmentation models
+  on 24 cases from 18 patients (Dice, IoU, HD95, ASSD, `patientId`). Benchmark → Import.
+- [`results/classification-results.csv`](results/classification-results.csv): two classifiers'
+  probabilities on 80 cases from 64 patients (`caseId, patientId, label, scoreA, scoreB`).
+  Benchmark → Leaderboard, Paired model comparison.
+
+Their reference statistics (paired t, DeLong ΔAUC and AUC CIs, per-case Brier) are listed in
+[docs/EVALUATION.md](../docs/EVALUATION.md#verification) and checked in `tests/example-results.test.ts`.
+
 ## License
 
 - `CT_AVM.nii.gz` — CC-BY-SA (from `niivue-demo-images`)

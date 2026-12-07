@@ -10,6 +10,7 @@ of it runs on the device; nothing is uploaded.
 | Which of several models is best, with multiple testing handled? | Paired t leaderboard, Holm or Benjamini–Hochberg | `pairedLeaderboard` | same |
 | Are A and B interchangeable within a margin? Is a new model not worse? | TOST equivalence, non-inferiority | `tostPaired`, `nonInferiorityPaired` | same (margin; non-inferiority in vs-baseline mode) |
 | Several cases (lesions, studies) come from the same patient | Patient-level paired bootstrap | `pairedClusterBootstrap` | same, when a `patientId` column was imported |
+| Is classifier A's AUROC higher than B's on the same cases, and by how much? | DeLong ΔAUC with its CI, and each AUC with its CI | `deLongTest` (`src/lib/stats/roc-compare.ts`), `compareClassificationRuns` | Benchmark → Analysis (ROC comparison); Statistical comparison on two classification runs |
 | Results come from cross-validation folds, not independent cases | Corrected resampled / k-fold t | `src/lib/stats/corrected-tests.ts` | Statistical comparison ([STATS.md](benchmark/STATS.md)) |
 | Do the probabilities lead to good decisions at the thresholds we act on? | Threshold-weighted score S_ν, decision curves | `src/lib/eval/decision.ts` | Paired model comparison → Decision-aware scoring |
 | Are the probabilities too extreme or systematically too low? | Calibration slope and intercept | `src/lib/eval/calibration.ts` | same, next to S_ν |
@@ -56,6 +57,79 @@ default), keep all of a resampled patient's cases, and recompute the mean differ
 patient. With every patient contributing one case this is the ordinary case bootstrap.
 With few patients (under about 10) the percentile interval is too narrow; treat it as
 descriptive.
+
+Every comparison that resamples says which resampling it used: `resampling` is
+`'patient-cluster'` when some patient has more than one paired case, and `'case'`
+otherwise (`compareThresholdWeightedScores`, `compareClassificationRuns`). The UI shows
+it next to the CI: "patient-level (cluster) bootstrap over 64 patients", "case bootstrap
+(every patient has one case)" or "case bootstrap (no patient IDs, so cases are treated
+as independent)". The classification CSV and the "Save as benchmark run" path both keep
+`patientId`.
+
+### Comparing two AUCs: DeLong with confidence intervals
+
+Two classifiers scored on the same cases have correlated AUCs. `deLongTest(labels,
+scoresA, scoresB, alpha)` computes both AUCs with the Sun–Xu midrank algorithm and the
+DeLong covariance `S = S10/m + S01/n` (m positives, n negatives), then reports
+
+```
+ΔAUC = AUC_A − AUC_B,   SE = sqrt(S11 + S22 − 2·S12)
+z    = ΔAUC / SE,        p = 2·(1 − Φ(|z|))
+CI   = ΔAUC ± z_{1−α/2} · SE                       (as pROC::roc.test)
+AUC_k CI = AUC_k ± z_{1−α/2} · sqrt(S_kk), clipped to [0, 1]   (as pROC::ci.auc, method "delong")
+```
+
+with `test: "DeLong (paired, two-sided)"`, `se`, `ciLow`, `ciHigh`, `confLevel`,
+`auc1Se`, `auc2Se`, `auc1Ci` and `auc2Ci`. The UI shows each AUC with its CI, then ΔAUC
+with its CI, then the test, z and p. The Wald interval can be poor for AUCs near 1 with
+few positives; the per-AUC CI is clipped rather than transformed.
+
+`compareClassificationRuns` compares two stored classification runs on their shared
+cases: DeLong for the AUROC difference and the per-case Brier score (squared error of
+each probability) as a paired difference with a bootstrap CI (patient-cluster when
+patient ids are stored) and a paired t for reference.
+
+### Which metric, and how n is reported
+
+The metric a comparison starts on follows the records (`defaultCompareMetric`): Dice
+when any segmentation run is present; AUROC when only classification runs are (compared
+with DeLong); and, for a per-case paired test on classification-only records, the
+per-case Brier score, because AUROC has no per-case value. `compareMetricsFor` offers
+only the metrics the records can supply. The headline always states the unit and the
+count and what was left out: "24 paired cases · Dice · 2 cases scored by only one
+model, not used", or "5 paired runs · AUROC" when the unit is the run (one AUROC per
+run, for example cross-validation folds). In the corrected-t form the training and
+test sizes n₁ and n₂ start empty and are required, rather than defaulting to a value
+that silently enters the correction. Completeness and subgroup tables count distinct
+cases, not records, and the per-model subgroup table (`subgroupByModel`) gives each
+model's n (distinct cases), mean and Student-t CI per group (clipped to [0, 1] for
+Dice and IoU); models are never pooled.
+
+### Importing result tables
+
+Segmentation results (`caseId, model, dice` and optional `iou, hd95, assd, patientId`),
+classification probabilities (`caseId, label, scoreA, scoreB` and optional `patientId`)
+and label files (`caseId, label` and optional `score`) are read by one importer
+(`src/lib/stats/table-import.ts`):
+
+- **Formats.** Comma-separated, semicolon-separated or TAB-separated text, and Excel
+  `.xlsx` (first worksheet, read on the device with the browser's own deflate; no
+  library, no upload). Legacy `.xls`, `.ods` and `.numbers` files are refused with a
+  message to save as `.xlsx` or CSV.
+- **Decimal commas.** With `;` or TAB as the separator, `0,87` is read as 0.87, as
+  spreadsheets in many locales export it. In a comma-separated file a decimal comma
+  cannot be told from a separator, and the error says to use a decimal point.
+- **Column names.** Headers are matched ignoring case, spaces and `_`, with aliases
+  (case ID: `caseId`, `case_id`, `case`, `id`, `accession`; patient ID: `patientId`,
+  `patient`, `subject`, `subject_id`; Dice: `dice`, `DSC`; HD95: `hd95`, `hd95_mm`,
+  `hausdorff95`; label: `label`, `truth`, `y`, `gt`, `outcome`; scores: `scoreA`,
+  `score_a`, `probA`, and so on).
+- **Errors.** A missing column names the accepted headers; a bad value names the row
+  and column; nothing is imported from a file with errors.
+- **Examples.** `examples/results/segmentation-results.csv` (two models on 24 cases from 18 patients) and
+  `examples/results/classification-results.csv` (80 cases from 64 patients) are bundled
+  and open with "Load example" in Import and in Paired model comparison. Their reference
+  values are listed under Verification.
 
 ### Equivalence and non-inferiority
 
@@ -381,6 +455,23 @@ Reference values are hardcoded in the unit tests:
   the same mulberry32 stream; `scipy.stats.norm.ppf` for the normal quantile.
 - `tests/eval-calibration.test.ts`: `statsmodels` `GLM(Binomial)` slope and offset
   models (estimates and Wald CIs).
+- `tests/delong-ci.test.ts`: the DeLong covariance, ΔAUC CI and per-AUC CIs computed in
+  NumPy with `scipy.stats.norm.ppf` (AUCs also checked as `mannwhitneyu` U/(m·n)). On the
+  60-case fixture: AUC 0.9502 and 0.8801, ΔAUC SE 0.048566, z 1.444128, 95 % CI
+  −0.025052 to 0.165324; at 90 % the CI is −0.009748 to 0.150020.
+- `tests/example-results.test.ts`, on the bundled examples:
+  - segmentation, paired Dice (`scipy.stats.ttest_rel`): means 0.876042 and 0.841292,
+    t 8.202012, p 2.79e−8, 95 % CI 0.025986 to 0.043514;
+  - classification, DeLong: AUC A 0.936470 (CI 0.885942 to 0.987000), AUC B 0.767514
+    (CI 0.659453 to 0.875575), ΔAUC 0.168956 (CI 0.076346 to 0.261566), z 3.575720,
+    p 0.000349;
+  - classification, per-case Brier: A 0.134049, B 0.204112, Δ −0.070062; paired t on the
+    squared errors t −3.806587, p 0.000277 (`ttest_rel`); the bootstrap resamples the 64
+    patients (`resampling: 'patient-cluster'`).
+- `tests/table-import.test.ts`: CSV, semicolon and TAB files with decimal commas, aliases,
+  error messages, and `.xlsx` fixtures written by openpyxl.
+- `tests/analysis-by-model.test.ts`: per-model subgroup means with Student-t CIs
+  (`scipy.stats.t.ppf`).
 
 ## References
 

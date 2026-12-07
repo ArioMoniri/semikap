@@ -42,8 +42,54 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Class merging (`cn`) knew only Tailwind's default font sizes, so a size from the type scale
   could silently drop a colour class on the same element; it now knows every custom theme key
   (including `shadow-overlay` and the bare `duration`), with one test per key.
+- Benchmark counts: completeness and subgroup tables count distinct cases instead of records,
+  the leaderboard and its empty state give counts per task ("2 classification runs (2 models,
+  80 cases); no segmentation runs yet."), and the "Segmentation runs" heading says
+  runs, cases and models. Paired comparisons state the unit and how many were left out
+  ("24 paired cases · Dice · 2 cases scored by only one model, not used"). In the corrected
+  t-test, n₁ and n₂ start empty and are required instead of silently defaulting.
+- The monitoring e2e test "pseudonymises raw accession numbers on request" failed about once in
+  200 runs under load: the click on "Pseudonymise IDs and import" was lost because the
+  monitoring panel sat at the bottom of a Benchmark column that was still growing while it
+  mounted, so the button moved between mouse down and mouse up. Monitoring is now its own page;
+  the test passed 300 of 300 runs under CPU load with no timeout changed. Details in
+  [docs/MONITORING.md](docs/MONITORING.md#8-verification).
 
 ### Added
+
+- **AUROC comparison with confidence intervals.** `deLongTest` now returns the CI of ΔAUC
+  (ΔAUC ± z·SE, as `pROC::roc.test`) and each model's AUC with its DeLong CI (clipped to [0, 1],
+  as `pROC::ci.auc`), plus the SEs, the confidence level and the test name. The ROC comparison
+  and the classification-run comparison show both AUCs with CIs, ΔAUC with its CI, then z and p.
+  Two stored classification runs can be compared directly (`compareClassificationRuns`): DeLong
+  for AUROC and the per-case Brier score with a paired bootstrap CI.
+- **Patient-level resampling for classification.** The classification CSV and "Save as benchmark
+  run" keep an optional `patientId`; when a patient has several cases, the bootstrap resamples
+  patients, and every result says which resampling was used ("patient-level (cluster)
+  bootstrap over 64 patients", "case bootstrap (no patient IDs, so cases are treated as
+  independent)").
+- **Task-aware comparisons.** The metric list and its default follow the records: Dice for
+  segmentation, AUROC (DeLong) for classification, and the per-case Brier score where a per-case
+  paired test is needed.
+- **Spreadsheet import.** Results, probabilities and label files can be `.csv`, semicolon- or
+  TAB-separated (decimal commas accepted) or Excel `.xlsx` (read on the device, no library).
+  Column names are matched with aliases (`case_id`, `DSC`, `hd95_mm`, `subject`, `probA` …),
+  and every error names the column or row and the accepted names. Example files in
+  `examples/results/` open with "Load example" (two segmentation models on 24 cases; two
+  classifiers on 80 cases from 64 patients).
+- **Per-model subgroups.** Analysis shows one subgroup table per model with n (distinct cases),
+  mean and a Student-t CI for Dice, with IoU and HD95; field names are shown as labels.
+- **One model list.** The profile registry records where each model came from (added with a
+  manifest, or loaded in Radiology); models loaded in the viewer join it automatically and the
+  Batch selects read it. `listModels` also lists loaded foundation models and curated
+  recommendations (DINOv2 small, RAD-DINO, DINOv2 X-ray, BiomedCLIP (vision), SigLIP 2 base,
+  I-JEPA ViT-H/14, SmolVLM 256M Instruct), each with licence tags from the licence gating rules; Models → Foundation
+  models offers them as "Recommended model".
+- **Work kept per profile.** Imported monitoring records and reasoning traces, the study open in
+  the viewer and the last model are saved in IndexedDB per profile. Monitoring has "Forget
+  records"; the IDC browser offers "Reopen last IDC study"; the model picker offers "Model
+  cached — Load" when the last model is still in the device cache. A model is never loaded
+  without a click, and a local file is remembered by name only.
 
 - Dead-code check (G8): `npm run knip` runs in CI and must report nothing. `knip.ts` lists the
   entry points knip cannot find (workers, `scripts/*.mjs`, `ohif/*.js`, the `tools/stubs`
