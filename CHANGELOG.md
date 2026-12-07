@@ -13,8 +13,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   each record holds the SHA-256 of the previous hash plus its own canonical JSON.
   `verifyAuditLog()` reports the first broken link; the panel shows the head hash to record
   outside TAMIAS, checks the log against a recorded head, and exports the log with its head.
+  Imports are logged with a generic label ("CSV import") and the SHA-256 of the file's bytes,
+  never the file name, which can carry an identifier. Storage errors are handled per profile and
+  retried on the next append; `deleteAuditLog(profileId)` removes a deleted profile's log.
 - **Stop rules.** Every drift or performance alarm opens a stop-rule event (rule, statistic,
-  threshold, window, model version) that waits for a decision (continue, pause the model, retrain
+  threshold, window, model version, and the encoder model for alarms computed on another model's
+  output, such as embedding drift) that waits for a decision (continue, pause the model, retrain
   or escalate) with a reason and the deciding profile. Listed in the Monitoring page and the HTML
   report, and kept in the audit log.
 - **Alarm limits in the panel.** CUSUM h, PSI alarm and alpha can be changed and are kept per

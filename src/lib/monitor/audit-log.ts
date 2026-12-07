@@ -105,10 +105,35 @@ export function canonicalJson(value: unknown): string {
   }
 }
 
-/** Lowercase hex SHA-256 of a string's UTF-8 bytes (WebCrypto). */
-export async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+/** Lowercase hex SHA-256 of some bytes (WebCrypto). */
+async function sha256HexBytes(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Lowercase hex SHA-256 of a string's UTF-8 bytes (WebCrypto). */
+export function sha256Hex(text: string): Promise<string> {
+  return sha256HexBytes(new TextEncoder().encode(text));
+}
+
+/** What an import event records about the file it came from. */
+export interface ImportFileAudit {
+  /** A generic label from the file type ("CSV import"), never the file name. */
+  source: string;
+  /** SHA-256 of the file's bytes as read, before any pseudonymisation. */
+  fileSha256: string;
+}
+
+/**
+ * The audit data for an imported file. The file name is left out on purpose:
+ * names like `MRN123_ICH.csv` carry identifiers, and the log is append-only,
+ * so Forget could not take them back out. The hash still ties the event to
+ * the exact file.
+ */
+export async function importFileAudit(fileName: string, bytes: Uint8Array<ArrayBuffer>): Promise<ImportFileAudit> {
+  const ext = /\.([a-z0-9]+)$/i.exec(fileName.trim())?.[1]?.toLowerCase();
+  const type = ext === 'ndjson' || ext === 'jsonl' ? 'NDJSON' : ext === 'json' ? 'JSON' : ext === 'csv' ? 'CSV' : 'File';
+  return { source: `${type} import`, fileSha256: await sha256HexBytes(bytes) };
 }
 
 function hashOf(body: Omit<AuditRecord, 'hash'>): Promise<string> {

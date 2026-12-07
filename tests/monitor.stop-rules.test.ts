@@ -9,6 +9,7 @@ import {
   decisionEvent,
   stopRuleTriggers,
   stopRulesFromLog,
+  type StopRuleAlarm,
 } from '../src/lib/monitor/stop-rules';
 
 const sample = parseMonitorNdjson(readFileSync('examples/monitoring/sample.ndjson', 'utf8')).records;
@@ -72,6 +73,36 @@ describe('stop-rule triggers', () => {
     };
     const [t] = stopRuleTriggers(sample, fake);
     expect(t!.statistic).toBeNull();
+  });
+
+  it('opens events for alarms of other detectors: no onset exam, a separate encoder model, an unlabelled method', async () => {
+    const embedding = (version: string): StopRuleAlarm => ({
+      layer: 'input',
+      severity: 'alarm',
+      method: 'mmd',
+      statistic: 0.042,
+      threshold: 0.02,
+      message: 'Image embeddings moved away from the baseline.',
+      encoder: { model: 'dinov2-vits14', swVersion: version },
+    });
+    const triggers = stopRuleTriggers(sample, { ...drift, alarms: [embedding('1'), embedding('2'), { ...embedding('1'), severity: 'warning' }] });
+    expect(triggers).toHaveLength(2);
+    const [t] = triggers;
+    expect(t!.rule).toBe('mmd');
+    expect(t!.ruleLabel).toBe('mmd');
+    expect(t!.onsetExamId).toBeUndefined();
+    expect(t!.onsetAt).toBeUndefined();
+    expect(t!.encoder).toEqual({ model: 'dinov2-vits14', swVersion: '1' });
+    // The AI model is still the one monitored, from the monitoring window.
+    expect(t!.models).toEqual([{ model: 'ich-triage', swVersion: '3.1.0' }]);
+    // A different encoder version is a different event.
+    expect(new Set(triggers.map((x) => x.key)).size).toBe(2);
+
+    const log = await appendAll([], alarmRaisedEvents([], triggers, 'Dr A'));
+    const rules = stopRulesFromLog(log);
+    expect(rules.map((r) => r.status)).toEqual(['pending', 'pending']);
+    expect(rules[0]!.trigger.encoder).toEqual({ model: 'dinov2-vits14', swVersion: '1' });
+    expect(alarmRaisedEvents(log, triggers, 'Dr A')).toEqual([]);
   });
 });
 

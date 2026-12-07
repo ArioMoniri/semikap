@@ -3,7 +3,10 @@
  * Page–Hinkley, PSI, chi-square, KS, a new category, or the agreement
  * z-test; warnings do not count) opens a stop-rule event that needs a
  * person's decision: continue, pause the model, or retrain / escalate, with a
- * reason and who decided.
+ * reason and who decided. Alarms of other detectors (embedding drift, for
+ * one) open events too: they need only the fields of {@link StopRuleAlarm},
+ * may have no onset exam, and can name the separate model (`encoder`) whose
+ * output they were computed on.
  *
  * The events live in the monitoring audit log (`alarm.raised` and
  * `alarm.acknowledged` records), so the list is read back from the hash
@@ -11,7 +14,7 @@
  */
 
 import type { AuditEvent, AuditRecord } from './audit-log';
-import { splitWindows, type DriftAlarm, type DriftLayer, type MonitorDriftResult, type WindowConfig } from './drift';
+import { splitWindows, type DriftAlarm, type DriftLayer, type WindowConfig } from './drift';
 import type { MonitorRecord } from './schema';
 
 export type StopDecision = 'continue' | 'pause' | 'retrain-escalate';
@@ -27,6 +30,28 @@ export interface ModelVersion {
   swVersion: string;
 }
 
+/**
+ * What a stop-rule event needs from an alarm. {@link DriftAlarm} has this
+ * shape; so can alarms of detectors added later.
+ */
+export interface StopRuleAlarm {
+  layer: DriftLayer;
+  severity: DriftAlarm['severity'];
+  /** The detector; one without a label below is shown by this name. */
+  method: string;
+  field?: string;
+  stratum?: string;
+  direction?: 'up' | 'down';
+  statistic: number;
+  threshold: number;
+  /** Exam at which a sequential detector crossed its limit; absent for window tests and embedding drift. */
+  accessionNumber?: string;
+  at?: string;
+  message: string;
+  /** The model whose output the alarm was computed on, when it is not the monitored AI model (an image encoder for embedding drift). */
+  encoder?: ModelVersion;
+}
+
 interface WindowSpan {
   n: number;
   /** First and last exam date-time in the window. */
@@ -39,7 +64,7 @@ export interface StopRuleTrigger {
   /** Identity of the alarm: one stop-rule event per key. */
   key: string;
   /** The detector, e.g. "bernoulli-cusum". */
-  rule: DriftAlarm['method'];
+  rule: string;
   ruleLabel: string;
   layer: DriftLayer;
   field?: string;
@@ -55,6 +80,8 @@ export interface StopRuleTrigger {
   window: { baseline: WindowSpan; monitoring: WindowSpan; config: WindowConfig };
   /** The model version at the onset exam, or every model version in the monitoring window. */
   models: ModelVersion[];
+  /** The separate model the alarm was computed with (see {@link StopRuleAlarm.encoder}). */
+  encoder?: ModelVersion;
 }
 
 export interface StopRuleDecision {
@@ -77,7 +104,7 @@ export interface StopRuleEntry {
   status: StopDecision | 'pending';
 }
 
-const METHOD_LABELS: Record<DriftAlarm['method'], string> = {
+const METHOD_LABELS: Readonly<Record<string, string>> = {
   'chi-square': 'Chi-square test',
   ks: 'Kolmogorov-Smirnov test',
   psi: 'PSI',
@@ -86,6 +113,10 @@ const METHOD_LABELS: Record<DriftAlarm['method'], string> = {
   'page-hinkley': 'Page-Hinkley',
   'two-proportion-z': 'Agreement z-test',
 };
+
+function methodLabel(method: string): string {
+  return Object.hasOwn(METHOD_LABELS, method) ? METHOD_LABELS[method]! : method;
+}
 
 export function decisionLabel(d: StopDecision | 'pending'): string {
   return d === 'pending' ? 'Waiting for a decision' : STOP_DECISIONS.find((x) => x.value === d)!.label;
@@ -108,9 +139,13 @@ function versions(rs: readonly MonitorRecord[]): ModelVersion[] {
 /**
  * One trigger per alarm (severity "alarm") of a drift result. `records` must
  * be the records the drift result was computed from, so the windows can be
- * described by their first and last exams.
+ * described by their first and last exams. Alarms from other detectors can be
+ * added to `alarms` (`{ ...drift, alarms: [...drift.alarms, ...more] }`).
  */
-export function stopRuleTriggers(records: readonly MonitorRecord[], drift: MonitorDriftResult): StopRuleTrigger[] {
+export function stopRuleTriggers(
+  records: readonly MonitorRecord[],
+  drift: { alarms: readonly StopRuleAlarm[]; windows: { config: WindowConfig } },
+): StopRuleTrigger[] {
   const w = splitWindows(records, drift.windows.config);
   const window = { baseline: span(w.baseline), monitoring: span(w.monitoring), config: drift.windows.config };
   const windowModels = versions(w.monitoring);
@@ -128,11 +163,12 @@ export function stopRuleTriggers(records: readonly MonitorRecord[], drift: Monit
         a.direction ?? '',
         a.accessionNumber ?? '',
         models.map((m) => `${m.model}@${m.swVersion}`).join(','),
+        ...(a.encoder ? [`encoder:${a.encoder.model}@${a.encoder.swVersion}`] : []),
       ].join('|');
       const t: StopRuleTrigger = {
         key,
         rule: a.method,
-        ruleLabel: METHOD_LABELS[a.method],
+        ruleLabel: methodLabel(a.method),
         layer: a.layer,
         ...(a.field !== undefined ? { field: a.field } : {}),
         ...(a.stratum !== undefined ? { stratum: a.stratum } : {}),
@@ -144,6 +180,7 @@ export function stopRuleTriggers(records: readonly MonitorRecord[], drift: Monit
         message: a.message,
         window,
         models,
+        ...(a.encoder ? { encoder: { model: a.encoder.model, swVersion: a.encoder.swVersion } } : {}),
       };
       return t;
     });

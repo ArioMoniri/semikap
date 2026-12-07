@@ -29,7 +29,7 @@ export function useMonitorAudit(profileId: string): MonitorAudit {
       const verification = await verifyAuditLog(log);
       if (!isCurrent()) return;
       setState({ profileId, log, verification });
-      setPersistent(store.persistent());
+      setPersistent(store.persistent(profileId));
     },
     [profileId, store],
   );

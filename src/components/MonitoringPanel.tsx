@@ -15,7 +15,7 @@ import { generateHtmlReport } from '../lib/benchmark/report';
 import { checklistCounts, checklistToJson } from '../lib/monitor/checklist';
 import type { PeriodPoint, PeriodUnit, Proportion, ReferenceKind } from '../lib/monitor/concordance';
 import { DRIFT_DEFAULTS, type DriftAlarm, type DriftLayer, type DriftParameters } from '../lib/monitor/drift';
-import { auditLogToNdjson, sha256Hex, type AuditEvent } from '../lib/monitor/audit-log';
+import { auditLogToNdjson, importFileAudit, sha256Hex, type AuditEvent, type ImportFileAudit } from '../lib/monitor/audit-log';
 import { alarmRaisedEvents, decisionEvent, stopRuleTriggers, stopRulesFromLog, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
 import { useMonitorAudit } from '../lib/monitor/useMonitorAudit';
 import { monitorAuditStore } from '../lib/state/audit-store';
@@ -271,7 +271,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
   const [monitor, setMonitor] = useState<MonitorRecord[]>([]);
   const [source, setSource] = useState<string | null>(null);
   const [errors, setErrors] = useState<MonitorImportError[]>([]);
-  const [failed, setFailed] = useState<{ name: string; text: string } | null>(null);
+  const [failed, setFailed] = useState<{ name: string; text: string; file: ImportFileAudit } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reference, setReference] = useState<ReferenceKind>('read');
   const [period, setPeriod] = useState<PeriodUnit>('month');
@@ -389,7 +389,8 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
       const gone = monitor;
       setLoggedRecords(null);
       void recordsHash(gone).then((h) =>
-        appendAudit([{ kind: 'records.clear', actor, data: { source: source ?? '', records: gone.length, recordsSha256: h } }]),
+        // No source: it may be a file name. The records hash ties this to its import.
+        appendAudit([{ kind: 'records.clear', actor, data: { records: gone.length, recordsSha256: h } }]),
       );
     }
     setMonitor([]);
@@ -430,12 +431,13 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     void appendAudit((log) => alarmRaisedEvents(log, triggers, actor));
   }, [loggedSettings, settings, loggedRecords, report, monitor, audit.log, appendAudit, actor]);
 
-  async function logImport(recs: MonitorRecord[], name: string, previous: MonitorRecord[]) {
+  /** Log an import. `from` is a generic label and a file hash, never the file name. */
+  async function logImport(recs: MonitorRecord[], from: ImportFileAudit | { source: string }, previous: MonitorRecord[]) {
     const event: AuditEvent = {
       kind: 'records.import',
       actor,
       data: {
-        source: name,
+        ...from,
         records: recs.length,
         recordsSha256: await recordsHash(recs),
         replaced: previous.length ? { records: previous.length, recordsSha256: await recordsHash(previous) } : null,
@@ -469,17 +471,22 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     [monitor, subField, subMetric, reference, minN],
   );
 
-  function load(res: { records: MonitorRecord[]; errors: MonitorImportError[] }, name: string, text: string): boolean {
+  function load(
+    res: { records: MonitorRecord[]; errors: MonitorImportError[] },
+    name: string,
+    text: string,
+    file: ImportFileAudit,
+  ): boolean {
     if (res.errors.length > 0) {
       // Strict: a file with any invalid row is not loaded, so results never
       // silently depend on which rows happened to parse.
       setErrors(res.errors);
-      setFailed({ name, text });
+      setFailed({ name, text, file });
       return false;
     }
     setErrors([]);
     setFailed(null);
-    void logImport(res.records, name, monitor);
+    void logImport(res.records, file, monitor);
     setMonitor(res.records);
     setSource(name);
     remember(res.records, name);
@@ -489,14 +496,15 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
   async function onFile(file: File | undefined) {
     if (!file) return;
     setNotice(null);
-    const text = await file.text();
-    load(parseMonitorImport(file.name, text), file.name, text);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const text = new TextDecoder().decode(bytes);
+    load(parseMonitorImport(file.name, text), file.name, text, await importFileAudit(file.name, bytes));
   }
 
   async function onPseudonymise() {
     if (!failed) return;
     const out = await pseudonymiseIdColumns(failed.name, failed.text, profileSalt(profileId ?? DEFAULT_PROFILE_ID));
-    if (load(parseMonitorImport(failed.name, out.text), failed.name, out.text)) {
+    if (load(parseMonitorImport(failed.name, out.text), failed.name, out.text, failed.file)) {
       setNotice(`${out.hashed} ids hashed with this profile's salt before import; the original ids were not kept.`);
     }
   }
@@ -506,7 +514,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     const res = await benchmarkToMonitorRecords(records, { salt: profileSalt(profileId ?? DEFAULT_PROFILE_ID) });
     setErrors([]);
     setFailed(null);
-    void logImport(res.records, 'local benchmark runs', monitor);
+    void logImport(res.records, { source: 'local benchmark runs' }, monitor);
     setMonitor(res.records);
     setSource('local benchmark runs');
     remember(res.records, 'local benchmark runs');

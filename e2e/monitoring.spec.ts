@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
@@ -163,7 +164,8 @@ test('monitoring panel pseudonymises raw accession numbers on request', async ({
     'ACC20240001,MRN0043,2024-02-02,m,1,negative,negative,manual',
   ].join('\n');
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles({
-    name: 'raw.csv',
+    // File names can carry identifiers; this one must not reach the audit log.
+    name: 'MRN123_ICH.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(csv),
   });
@@ -173,6 +175,18 @@ test('monitoring panel pseudonymises raw accession numbers on request', async ({
   await expect(panel).toContainText('2 exams');
   await expect(panel).toContainText("4 ids hashed with this profile's salt");
   await expect(panel).not.toContainText('12345678');
+
+  // The import is logged as "CSV import" with the file's hash; Forget logs no name either.
+  await panel.getByRole('button', { name: 'Forget records' }).click();
+  const audit = panel.getByTestId('monitoring-audit');
+  const [file] = await Promise.all([page.waitForEvent('download'), audit.getByRole('button', { name: 'Export audit log (NDJSON)' }).click()]);
+  const log = readFileSync((await file.path())!, 'utf8');
+  expect(log).not.toContain('MRN123');
+  const records = log.trimEnd().split('\n').slice(1).map((l) => JSON.parse(l));
+  const imported = records.find((r: { kind: string }) => r.kind === 'records.import');
+  expect(imported.data.source).toBe('CSV import');
+  expect(imported.data.fileSha256).toBe(createHash('sha256').update(csv).digest('hex'));
+  expect(records.some((r: { kind: string }) => r.kind === 'records.clear')).toBe(true);
 
   // An empty file is reported, not silently loaded.
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles({

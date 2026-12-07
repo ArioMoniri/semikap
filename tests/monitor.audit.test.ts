@@ -7,6 +7,7 @@ import {
   auditHead,
   auditLogToNdjson,
   canonicalJson,
+  importFileAudit,
   parseAuditNdjson,
   verifyAuditLog,
   type AuditRecord,
@@ -170,5 +171,26 @@ describe('export', () => {
     const back = parseAuditNdjson(text);
     const v = await verifyAuditLog(back.records, { anchor: back.header.head! });
     expect(v.ok).toBe(false);
+  });
+});
+
+describe('import events', () => {
+  it('never puts the file name in the log, only a generic label and the hash of the bytes', async () => {
+    const name = 'MRN123_ICH.csv';
+    const bytes = new TextEncoder().encode('accession_number,ai_result\nabc,positive\n');
+    const data = await importFileAudit(name, bytes);
+    expect(data).toEqual({ source: 'CSV import', fileSha256: createHash('sha256').update(bytes).digest('hex') });
+    const r = await appendAuditRecord([], { kind: 'records.import', actor: 'Dr A', data: { ...data, records: 1 } });
+    const exported = auditLogToNdjson([r], { profile: 'Dr A' });
+    expect(exported).not.toContain('MRN123');
+    expect(exported).not.toContain(name);
+  });
+
+  it('labels by file type only', async () => {
+    const b = new Uint8Array([1]);
+    expect((await importFileAudit('a.ndjson', b)).source).toBe('NDJSON import');
+    expect((await importFileAudit('a.JSONL', b)).source).toBe('NDJSON import');
+    expect((await importFileAudit('a.json', b)).source).toBe('JSON import');
+    expect((await importFileAudit('MRN9', b)).source).toBe('File import');
   });
 });

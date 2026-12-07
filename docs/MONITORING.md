@@ -257,7 +257,10 @@ PSI, chi-square, KS and a new scanner category. The event records:
 - the window: number of exams and first and last exam date of the baseline and the monitoring
   window, and how they were set (baseline end date or earliest third);
 - the model and version: the version at the onset exam, or every model version in the monitoring
-  window for a window-level alarm.
+  window for a window-level alarm;
+- for an alarm computed on another model's output (embedding drift, which has no onset exam and
+  uses an image encoder), that model and version as `encoder`. Detectors without a label here are
+  shown by their method name.
 
 The panel lists the events under **Stop rules**, newest first. Each one waiting for a decision
 has a form: **Continue**, **Pause the model** or **Retrain or escalate**, a reason (required) and
@@ -265,8 +268,8 @@ who decided, which is the name of the open profile. A decision can be changed la
 decision is kept, and the latest one is the event's status. TAMIAS does not stop the model
 itself: it records what the people responsible decided.
 
-An alarm with the same rule, layer, field, stratum, direction, onset exam and model version is
-recorded once, however often the report is rebuilt or the file re-imported. Changing a limit or
+An alarm with the same rule, layer, field, stratum, direction, onset exam, model version and
+encoder is recorded once, however often the report is rebuilt or the file re-imported. Changing a limit or
 the baseline can make new alarms fire, and those open new events. Alarms are only raised once the
 import and the settings in force are in the log: after a reload, not before the profile's saved
 limits are read (so nothing fires under the defaults), and while a limit is being typed, not
@@ -286,8 +289,8 @@ profile:
 
 | Event | When | Data |
 |---|---|---|
-| `records.import` | records imported from a file or built from benchmark runs | source, record count, SHA-256 of the records as NDJSON, and the count and SHA-256 of the set it replaced |
-| `records.clear` | **Forget records** | source, count, SHA-256 of the records removed |
+| `records.import` | records imported from a file or built from benchmark runs | a generic label ("CSV import", "NDJSON import", "local benchmark runs") and, for a file, the SHA-256 of its bytes as read; record count, SHA-256 of the records as NDJSON, and the count and SHA-256 of the set it replaced. Never the file name, which can carry an identifier (`MRN123_ICH.csv`) |
+| `records.clear` | **Forget records** | count, SHA-256 of the records removed |
 | `settings.change` | an alarm limit, the baseline end, the minimum subgroup n or the reference changed (logged 0.8 s after the last keystroke, or at once before an export or a decision) | each setting with its old and new value |
 | `alarm.raised` | an alarm fired | the stop-rule event (section 6) |
 | `alarm.acknowledged` | a stop-rule decision | sequence number of the event, decision, reason, who decided |
@@ -331,12 +334,16 @@ then one record per line. `parseAuditNdjson()` reads it back, and `verifyAuditLo
 **Storage.** The log is kept in the profile-data IndexedDB store under the profile's key
 (`tamias.data.monitorAudit.v1__u_<profile>`, through `profileScope`), next to the monitoring
 records, so profiles never see each other's log. **Forget records** does not touch it, and there
-is no button to clear it. Appends are serialised in the window by a queue and across windows of
+is no button to clear it; deleting the profile itself removes it (`deleteAuditLog(profileId)`). Appends are serialised in the window by a queue and across windows of
 the same profile by a Web Lock (where the browser has `navigator.locks`); each append reads the
 stored chain and adds to its end, so two windows extend one chain. When IndexedDB is missing or
-refuses (a private window, a sandboxed frame), or a write does not read back, the log lives in
-memory until the window closes, as the other session stores do (`src/lib/fs/storage-probe.ts`),
-and the panel says so. A stored log in a format this version does not know is never overwritten.
+refuses (a private window, a sandboxed frame, a busy database), or a write does not read back,
+new records are kept in memory, as the other session stores do (`src/lib/fs/storage-probe.ts`),
+and the panel says so. This is per profile: one profile's trouble does not move another's log.
+The next append tries storage again; once the stored chain can be read, the records kept in memory
+are added to its end with their original times and written. A chain is never written over a
+stored one that could not be read, and a stored log in a format this version does not know is
+never overwritten (that profile's log stays in memory for the session).
 
 The limits shown in the panel (CUSUM h, PSI alarm, alpha), the baseline end date, the minimum
 subgroup n and the reference are kept per profile too (`tamias.data.monitorSettings.v1`), so the
