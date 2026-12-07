@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Paired model comparison** in the Benchmark panel: paired t-test on per-case
+  differences matched by case id (mean difference, 95% CI, d_z, g_av), all-pairs or
+  vs-baseline leaderboard with Holm or Benjamini–Hochberg adjustment and tied ranks,
+  TOST equivalence and non-inferiority (`src/lib/stats/paired-t.ts`,
+  `src/components/ModelComparePanel.tsx`).
+- **Decision-aware scoring**: threshold-weighted proper score S_ν (uniform = Brier/2,
+  Beta, or kernels at clinical thresholds), decision curves with net benefit, and a
+  paired S_ν comparison with a bootstrap CI (`src/lib/eval/decision.ts`).
+- **Step-level trace scoring** for diagnostic agents and VLMs: `tamias.trace.v1`
+  schema with a strict parser, per-step losses against acceptable regions, value of
+  information for test choice, coherence checks, encounter loss, cheapest-fix verdicts
+  (prompt / retrieval / capability-bound, own vs inherited error) and a fix map
+  (`src/lib/eval/trace.ts`, `src/components/TraceEvalPanel.tsx`,
+  `examples/traces/pe-workup.json`). Methods: `docs/EVALUATION.md`.
+
 ## [0.15.0] — Batch benchmarking, Excel-results import & mask-difference visuals
 
 This release makes model comparison practical at scale and removes friction from
