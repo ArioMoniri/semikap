@@ -2,17 +2,19 @@
  * Detection benchmark sub-panel (doc §5 detection metrics). Import prediction +
  * reference bounding boxes (JSON), pick an IoU match threshold, and see
  * lesion-level sensitivity, false positives per image, mAP, localization error,
- * and an FROC curve — all local.
+ * the FROC curve and its summary score, an operating-point table and the
+ * missed lesions — all local.
  */
 
 import { useState } from 'react';
 import { Play } from 'lucide-react';
 import { parseBoxesJson, type Box } from '../lib/datasets/boxes';
-import { detectionMetrics, type DetectionResult } from '../lib/metrics/detection';
+import { detectionMetrics, frocSummary, type DetectionResult } from '../lib/metrics/detection';
 import { Scatter } from './plots/Plots';
 import { ActionButton } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { InlineMessage } from './ui/Panel';
+import { Table, THead, Td, Th, Tr } from './ui/Table';
 import { count } from '../lib/ui/format';
 
 function fmt(n: number, d = 3): string {
@@ -97,6 +99,9 @@ export function BenchmarkDetectionPanel() {
             <span>mAP <span className="tabular-nums text-fg">{fmt(result.meanAp)}</span></span>
             <span>Localisation error <span className="tabular-nums text-fg">{fmt(result.localizationErrorMean, 2)}</span></span>
             <span>TP / FP / FN <span className="tabular-nums text-fg">{result.tp} / {result.fp} / {result.fn}</span></span>
+            <span title="Mean lesion sensitivity at 1/8, 1/4, 1/2, 1, 2, 4 and 8 false positives per image">
+              FROC score (CPM) <span className="tabular-nums text-fg">{fmt(frocSummary(result.froc).cpm)}</span>
+            </span>
           </div>
           {preds.every((b) => b.score === undefined) && (
             <p className="text-body-sm text-warning">
@@ -113,6 +118,59 @@ export function BenchmarkDetectionPanel() {
                 yLabel="Lesion sensitivity"
               />
             </figure>
+          )}
+          {result.froc.length > 1 && (
+            <div className="max-h-56 overflow-auto">
+              <Table aria-label="Detection operating points">
+                <THead>
+                  <tr>
+                    <Th numeric>Score at least</Th>
+                    <Th numeric>Lesion sensitivity</Th>
+                    <Th numeric>False positives per image</Th>
+                  </tr>
+                </THead>
+                <tbody>
+                  {[...result.froc]
+                    .sort((a, b) => b.scoreThreshold - a.scoreThreshold)
+                    .map((p) => (
+                      <Tr key={p.scoreThreshold}>
+                        <Td numeric>{fmt(p.scoreThreshold, 2)}</Td>
+                        <Td numeric>{fmt(p.sensitivity)}</Td>
+                        <Td numeric>{fmt(p.fpPerImage, 2)}</Td>
+                      </Tr>
+                    ))}
+                </tbody>
+              </Table>
+            </div>
+          )}
+          {result.missed.length > 0 && (
+            <div className="space-y-1">
+              <div className="text-body-sm font-medium text-fg">Missed lesions ({result.missed.length})</div>
+              <div className="max-h-56 overflow-auto">
+                <Table aria-label="Missed lesions">
+                  <THead>
+                    <tr>
+                      <Th>Case</Th>
+                      <Th numeric>x</Th>
+                      <Th numeric>y</Th>
+                      <Th numeric>Width</Th>
+                      <Th numeric>Height</Th>
+                    </tr>
+                  </THead>
+                  <tbody>
+                    {result.missed.map((m, i) => (
+                      <Tr key={`${m.caseId}-${i}`}>
+                        <Td>{m.caseId}</Td>
+                        <Td numeric>{m.x}</Td>
+                        <Td numeric>{m.y}</Td>
+                        <Td numeric>{m.w}</Td>
+                        <Td numeric>{m.h}</Td>
+                      </Tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </div>
+            </div>
           )}
         </>
       )}

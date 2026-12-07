@@ -32,7 +32,16 @@ export interface DetectionResult {
   /** Mean center-to-center distance over matched pairs; 0 when there are no TPs. */
   localizationErrorMean: number;
   /** FROC operating points, ascending in `fpPerImage`. */
-  froc: { scoreThreshold: number; sensitivity: number; fpPerImage: number }[];
+  froc: FrocPoint[];
+  /** Reference boxes no prediction matched (missed lesions), in case order. */
+  missed: Box[];
+}
+
+/** One FROC operating point: keep predictions with score >= `scoreThreshold`. */
+export interface FrocPoint {
+  scoreThreshold: number;
+  sensitivity: number;
+  fpPerImage: number;
 }
 
 /** Confidence used for ordering/thresholding; ground-truth-less boxes count as 1. */
@@ -98,7 +107,7 @@ function matchCase(
   preds: Box[],
   refs: Box[],
   iouThreshold: number
-): { outcomes: MatchOutcome[]; fn: number } {
+): { outcomes: MatchOutcome[]; missed: Box[] } {
   const order = preds
     .map((b, i) => ({ b, i }))
     .sort((p, q) => scoreOf(q.b) - scoreOf(p.b));
@@ -122,8 +131,7 @@ function matchCase(
       outcomes.push({ score: scoreOf(b), isTp: false, locErr: 0 });
     }
   }
-  const fn = refUsed.reduce((acc, used) => acc + (used ? 0 : 1), 0);
-  return { outcomes, fn };
+  return { outcomes, missed: refs.filter((_, j) => !refUsed[j]) };
 }
 
 /** VOC all-points average precision from score-desc TP/FP outcomes. */
@@ -182,13 +190,13 @@ export function detectionMetrics(
   const outcomes: MatchOutcome[] = [];
   let tp = 0;
   let fp = 0;
-  let fn = 0;
+  const missed: Box[] = [];
   let locSum = 0;
   for (const caseId of caseIds) {
     const cp = predsByCase.get(caseId) ?? [];
     const cr = refsByCase.get(caseId) ?? [];
-    const { outcomes: cout, fn: cfn } = matchCase(cp, cr, iouThreshold);
-    fn += cfn;
+    const { outcomes: cout, missed: cmissed } = matchCase(cp, cr, iouThreshold);
+    missed.push(...cmissed);
     for (const o of cout) {
       outcomes.push(o);
       if (o.isTp) {
@@ -200,6 +208,7 @@ export function detectionMetrics(
     }
   }
 
+  const fn = missed.length;
   const totalRefs = tp + fn;
   const numImages = caseIds.length;
   const lesionSensitivity = totalRefs === 0 ? 0 : tp / totalRefs;
@@ -228,5 +237,34 @@ export function detectionMetrics(
     })
     .sort((a, b) => a.fpPerImage - b.fpPerImage);
 
-  return { tp, fp, fn, lesionSensitivity, fpPerImage, meanAp, localizationErrorMean, froc };
+  return { tp, fp, fn, lesionSensitivity, fpPerImage, meanAp, localizationErrorMean, froc, missed };
+}
+
+/** False-positive rates of the FROC summary score (LUNA16 CPM). */
+const CPM_RATES = [0.125, 0.25, 0.5, 1, 2, 4, 8];
+
+/**
+ * FROC summary score: the mean lesion sensitivity at 1/8, 1/4, 1/2, 1, 2, 4 and 8
+ * false positives per image (the LUNA16 competition performance metric). Each
+ * sensitivity is read off the FROC curve by linear interpolation, holding the
+ * end values beyond the curve, as `np.interp` does in the LUNA16 script; at a
+ * false-positive rate with several points the highest sensitivity is used.
+ * An empty curve gives NaN.
+ */
+export function frocSummary(froc: readonly FrocPoint[]): { rates: number[]; sensitivities: number[]; cpm: number } {
+  const best = new Map<number, number>();
+  for (const p of froc) best.set(p.fpPerImage, Math.max(best.get(p.fpPerImage) ?? -Infinity, p.sensitivity));
+  const xs = [...best.keys()].sort((a, b) => a - b);
+  const ys = xs.map((x) => best.get(x)!);
+  const interp = (r: number): number => {
+    if (xs.length === 0) return NaN;
+    if (r <= xs[0]!) return ys[0]!;
+    if (r >= xs[xs.length - 1]!) return ys[ys.length - 1]!;
+    let i = 1;
+    while (xs[i]! < r) i++;
+    const t = (r - xs[i - 1]!) / (xs[i]! - xs[i - 1]!);
+    return ys[i - 1]! + t * (ys[i]! - ys[i - 1]!);
+  };
+  const sensitivities = CPM_RATES.map(interp);
+  return { rates: [...CPM_RATES], sensitivities, cpm: sensitivities.reduce((s, v) => s + v, 0) / sensitivities.length };
 }

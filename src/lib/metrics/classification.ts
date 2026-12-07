@@ -173,6 +173,69 @@ export function expectedCalibrationError(
   return ece;
 }
 
+/** One row of a threshold table: the confusion metrics plus Youden's J = sensitivity + specificity − 1. */
+export interface ThresholdRow extends ThresholdMetrics {
+  youdenJ: number;
+}
+
+/** Thresholds the table uses when none are given. */
+const DEFAULT_TABLE_THRESHOLDS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
+
+function withYouden(m: ThresholdMetrics): ThresholdRow {
+  return { ...m, youdenJ: m.sensitivity + m.specificity - 1 };
+}
+
+/**
+ * Confusion metrics at each threshold, in the order given (default 0.1 to 0.9 in
+ * steps of 0.1). A case is positive when its score is at or above the threshold,
+ * as in {@link thresholdMetrics} and scikit-learn's `roc_curve`.
+ */
+export function thresholdTable(
+  labels: readonly number[],
+  scores: readonly number[],
+  thresholds: readonly number[] = DEFAULT_TABLE_THRESHOLDS
+): ThresholdRow[] {
+  for (const t of thresholds) {
+    if (!(t >= 0 && t <= 1)) throw new Error(`classification: threshold ${t} is outside [0, 1].`);
+  }
+  return thresholds.map((t) => withYouden(thresholdMetrics(labels, scores, t)));
+}
+
+/**
+ * The operating point that maximises Youden's J over the observed scores (each
+ * distinct score is a candidate threshold). Ties go to the highest threshold, as
+ * `argmax(tpr − fpr)` over scikit-learn's `roc_curve` does. When one class is
+ * absent J is undefined: the row at the highest score is returned with J = NaN.
+ */
+export function youdenOptimal(labels: readonly number[], scores: readonly number[]): ThresholdRow {
+  checkPair(labels, scores);
+  const order = Array.from({ length: labels.length }, (_, i) => i).sort((a, b) => scores[b]! - scores[a]!);
+  const pos = labels.reduce((s, v) => s + (v === 1 ? 1 : 0), 0);
+  const neg = labels.length - pos;
+  let best = scores[order[0]!]!;
+  let bestJ = -Infinity;
+  let tp = 0;
+  let fp = 0;
+  let k = 0;
+  // Sweep the scores from high to low; after consuming a run of equal scores,
+  // the cumulative counts are those of "score >= that value".
+  while (k < order.length) {
+    const s = scores[order[k]!]!;
+    while (k < order.length && scores[order[k]!]! === s) {
+      if (labels[order[k]!]! === 1) tp++;
+      else fp++;
+      k++;
+    }
+    if (pos === 0 || neg === 0) continue;
+    const j = tp / pos - fp / neg;
+    if (j > bestJ) {
+      bestJ = j;
+      best = s;
+    }
+  }
+  return withYouden(thresholdMetrics(labels, scores, best));
+}
+
 export interface ClassificationMetrics extends ThresholdMetrics {
   auroc: number;
   auprc: number;
