@@ -10,13 +10,13 @@
 
 import { sha256OfBlob } from './sha256';
 import type { FoundationManifest } from './manifest';
+import { opfsDir, warnStorage } from '../fs/storage-probe';
 
 const ROOT = 'tamias-foundation';
 
-async function root(): Promise<FileSystemDirectoryHandle | null> {
-  if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) return null;
-  const r = await navigator.storage.getDirectory();
-  return r.getDirectoryHandle(ROOT, { create: true });
+/** The cache folder, or null where OPFS is blocked (then downloads stay in memory). */
+function root(): Promise<FileSystemDirectoryHandle | null> {
+  return opfsDir(ROOT);
 }
 
 export function cacheKey(m: FoundationManifest): string {
@@ -44,10 +44,17 @@ export interface CacheWriter {
 
 /** A streaming writer for one cached file, or null when OPFS is unavailable. */
 export async function openCachedFile(key: string, path: string): Promise<CacheWriter | null> {
-  const loc = await dirFor(key, path, true);
-  if (!loc) return null;
-  const fh = await loc.dir.getFileHandle(loc.name, { create: true });
-  const w = await fh.createWritable();
+  let w: FileSystemWritableFileStream;
+  try {
+    const loc = await dirFor(key, path, true);
+    if (!loc) return null;
+    const fh = await loc.dir.getFileHandle(loc.name, { create: true });
+    w = await fh.createWritable();
+  } catch (e) {
+    // The download goes on in memory, uncached.
+    warnStorage('Foundation model cache', e);
+    return null;
+  }
   return {
     write: (chunk) => w.write(chunk as BufferSource),
     close: () => w.close(),

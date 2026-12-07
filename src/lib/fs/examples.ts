@@ -16,6 +16,7 @@
 
 import type { Bytes } from '../../types';
 import { asBytes } from '../../types';
+import { sessionStore } from './storage-probe';
 
 const ROOT_DIR = 'tamias-examples';
 
@@ -190,11 +191,9 @@ export const EXAMPLE_BUNDLES: ExampleBundle[] = [
   },
 ];
 
-async function root(): Promise<FileSystemDirectoryHandle | null> {
-  if (!('storage' in navigator) || !('getDirectory' in navigator.storage)) return null;
-  const r = await navigator.storage.getDirectory();
-  return r.getDirectoryHandle(ROOT_DIR, { create: true });
-}
+/** OPFS folder, or memory for the session where OPFS is blocked (private window). */
+const store = sessionStore(ROOT_DIR);
+const root = () => store.dir();
 
 /** List the files in one bundle with their cached-size lookups. */
 export async function listBundleFiles(bundleId: string): Promise<ExampleFile[]> {
@@ -204,14 +203,12 @@ export async function listBundleFiles(bundleId: string): Promise<ExampleFile[]> 
   return Promise.all(
     bundle.files.map(async (f) => {
       let bytes: number | null = null;
-      if (dir) {
-        try {
-          const fh = await dir.getFileHandle(f.name);
-          const file = await fh.getFile();
-          bytes = file.size;
-        } catch {
-          bytes = null;
-        }
+      try {
+        const fh = await dir.getFileHandle(f.name);
+        const file = await fh.getFile();
+        bytes = file.size;
+      } catch {
+        bytes = null;
       }
       return { name: f.name, description: f.description, bytes, url: f.url };
     })
@@ -220,7 +217,6 @@ export async function listBundleFiles(bundleId: string): Promise<ExampleFile[]> 
 
 export async function readExample(name: string): Promise<Bytes | null> {
   const dir = await root();
-  if (!dir) return null;
   try {
     const fh = await dir.getFileHandle(name);
     const f = await fh.getFile();
@@ -232,14 +228,12 @@ export async function readExample(name: string): Promise<Bytes | null> {
 
 export async function deleteExample(name: string): Promise<void> {
   const dir = await root();
-  if (!dir) return;
   await dir.removeEntry(name).catch(() => undefined);
 }
 
 /** Wipe every cached example file across all bundles. */
 export async function deleteAllExamples(): Promise<void> {
   const dir = await root();
-  if (!dir) return;
   const names = new Set<string>();
   for (const bundle of EXAMPLE_BUNDLES) {
     for (const f of bundle.files) names.add(f.name);
@@ -264,10 +258,6 @@ export async function downloadExampleKit(
 ): Promise<{ ok: number; total: number; errors: string[] }> {
   const bundle =
     EXAMPLE_BUNDLES.find((b) => b.id === bundleId) ?? EXAMPLE_BUNDLES[0]!;
-  const dir = await root();
-  if (!dir) {
-    return { ok: 0, total: bundle.files.length, errors: ['OPFS not available in this browser'] };
-  }
   const errors: string[] = [];
   let ok = 0;
   for (const f of bundle.files) {
@@ -276,10 +266,7 @@ export async function downloadExampleKit(
       if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
       const blob = await resp.blob();
       const buf = new Uint8Array(await blob.arrayBuffer());
-      const fh = await dir.getFileHandle(f.name, { create: true });
-      const w = await fh.createWritable();
-      await w.write(buf);
-      await w.close();
+      await store.write(f.name, buf);
       ok += 1;
       onProgress?.({ name: f.name, bytes: buf.byteLength });
     } catch (err) {

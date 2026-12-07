@@ -6,6 +6,7 @@
 
 import type { Bytes } from '../../types';
 import { asBytes } from '../../types';
+import { useAppStore } from '../state/store';
 
 export interface PickedFile {
   /** Display name (basename only). */
@@ -228,20 +229,19 @@ export async function pickDirectory(): Promise<FileSystemDirectoryHandle | null>
 }
 
 /**
- * Drag-and-drop adapter. Returns a callback that, when given a DragEvent,
- * resolves to the dropped file's bytes.
+ * Drag-and-drop adapter for a single file: the first readable file of the
+ * drop, or null. Never rejects; see {@link collectDroppedFiles}. The hint
+ * carries Tauri's `path` property (or webkitRelativePath) so the recent-files
+ * panel can show the user's actual path rather than just the basename.
  */
-export async function readDroppedFile(event: DragEvent): Promise<PickedFile | null> {
+export async function readDroppedFile(
+  event: DragEvent,
+  report: (message: string) => void = (m) => useAppStore.getState().pushError(m)
+): Promise<PickedFile | null> {
   event.preventDefault();
   const dt = event.dataTransfer;
   if (!dt) return null;
-  const file = dt.files?.[0];
-  if (!file) return null;
-  const bytes = asBytes(new Uint8Array(await file.arrayBuffer()));
-  // v0.8.16 — extract Tauri's `path` property (or webkitRelativePath in
-  // browser folder-pick mode) so the recent-files panel + LoadedImagesList
-  // can display the user's actual path rather than just the basename.
-  return { name: file.name, hint: filePathHint(file), bytes };
+  return (await collectDroppedFiles(dt, report))[0] ?? null;
 }
 
 /**
@@ -249,47 +249,120 @@ export async function readDroppedFile(event: DragEvent): Promise<PickedFile | nu
  * walks dropped folders via the webkitGetAsEntry tree). Used by the
  * radiology multi-DICOM input where the user drops a folder containing N
  * .dcm slices and the app loads them as a single series. Empty array
- * means "no usable files in the drop".
+ * means "no usable files in the drop". Never rejects: files that cannot be
+ * read are reported through `report` (default: the app's error toast).
  */
-export async function readDroppedFiles(event: DragEvent): Promise<PickedFile[]> {
+export async function readDroppedFiles(
+  event: DragEvent,
+  report: (message: string) => void = (m) => useAppStore.getState().pushError(m)
+): Promise<PickedFile[]> {
   event.preventDefault();
   const dt = event.dataTransfer;
   if (!dt) return [];
+  return collectDroppedFiles(dt, report);
+}
 
-  // Prefer the entries API (lets us walk into folders); fall back to
-  // dt.files for browsers that don't expose it (Firefox in some modes).
-  const entries: FileSystemEntry[] = [];
-  if (dt.items && dt.items.length > 0) {
-    for (let i = 0; i < dt.items.length; i++) {
-      const item = dt.items[i];
-      const entry = item?.webkitGetAsEntry?.();
-      if (entry) entries.push(entry);
+/** The parts of a DataTransfer the drop reader uses (a fake in tests). */
+export interface DataTransferLike {
+  items?: ArrayLike<{
+    kind: string;
+    webkitGetAsEntry?(): FileSystemEntry | null;
+    getAsFile?(): File | null;
+  }> | null;
+  files?: ArrayLike<File> | null;
+}
+
+async function toPicked(file: File): Promise<PickedFile> {
+  const bytes = asBytes(new Uint8Array(await file.arrayBuffer()));
+  return { name: file.name, hint: filePathHint(file), bytes };
+}
+
+/**
+ * Read every file of a drop. Never rejects: what cannot be read is counted
+ * and `report` is told (once) instead.
+ *
+ * Per item, the entries API comes first (it walks into folders); when it
+ * fails or yields nothing, `item.getAsFile()` is used. WebKit's entries can
+ * fail with `NotFoundError: Path does not exist` (seen for a synthetic
+ * DataTransfer). When no item gives a file, `dataTransfer.files` is read.
+ * Browsers empty a DataTransfer once the drop handler yields, so the entries
+ * and files are taken before the first await.
+ */
+export async function collectDroppedFiles(
+  dt: DataTransferLike,
+  report: (message: string) => void
+): Promise<PickedFile[]> {
+  const items = Array.from(dt.items ?? [])
+    .filter((it) => it.kind === 'file')
+    .map((it) => {
+      let entry: FileSystemEntry | null = null;
+      let file: File | null = null;
+      try {
+        entry = it.webkitGetAsEntry?.() ?? null;
+      } catch {
+        /* no entries API for this item */
+      }
+      try {
+        file = it.getAsFile?.() ?? null;
+      } catch {
+        /* no file for this item */
+      }
+      return { entry, file };
+    });
+  const listed = Array.from(dt.files ?? []);
+  if (items.length === 0 && listed.length === 0) return [];
+
+  const out: PickedFile[] = [];
+  const errors: unknown[] = [];
+  let failed = 0;
+  for (const it of items) {
+    const got: PickedFile[] = [];
+    let missed = 0;
+    if (it.entry) {
+      try {
+        missed = await walkEntry(it.entry, got, errors);
+      } catch (e) {
+        errors.push(e);
+      }
+    }
+    if (got.length === 0 && it.file) {
+      try {
+        got.push(await toPicked(it.file));
+        missed = 0;
+      } catch (e) {
+        errors.push(e);
+      }
+    }
+    out.push(...got);
+    failed += got.length === 0 ? 1 : missed;
+  }
+  if (out.length === 0 && listed.length > 0) {
+    failed = 0;
+    for (const file of listed) {
+      try {
+        out.push(await toPicked(file));
+      } catch (e) {
+        errors.push(e);
+        failed++;
+      }
     }
   }
-  if (entries.length > 0) {
-    const out: PickedFile[] = [];
-    for (const e of entries) await walkEntry(e, out);
-    return out;
-  }
-  // Fallback: flat file list.
-  const out: PickedFile[] = [];
-  const files = dt.files ? Array.from(dt.files) : [];
-  for (const file of files) {
-    const bytes = asBytes(new Uint8Array(await file.arrayBuffer()));
-    out.push({ name: file.name, hint: filePathHint(file), bytes });
-  }
+  if (errors.length) console.warn('[TAMIAS] Some dropped files could not be read:', errors);
+  if (out.length === 0) report('Could not read the dropped files. Use the file picker instead.');
+  else if (failed > 0) report(`Could not read ${failed} of the dropped files.`);
   return out;
 }
 
-async function walkEntry(entry: FileSystemEntry, out: PickedFile[]): Promise<void> {
+/** Read an entry (a file, or a folder recursively). Returns how many files in it failed. */
+async function walkEntry(entry: FileSystemEntry, out: PickedFile[], errors: unknown[]): Promise<number> {
   if (entry.isFile) {
     const file: File = await new Promise((resolve, reject) =>
       (entry as FileSystemFileEntry).file(resolve, reject)
     );
-    const bytes = asBytes(new Uint8Array(await file.arrayBuffer()));
-    out.push({ name: file.name, hint: filePathHint(file), bytes });
-    return;
+    out.push(await toPicked(file));
+    return 0;
   }
+  let failed = 0;
   if (entry.isDirectory) {
     const reader = (entry as FileSystemDirectoryEntry).createReader();
     // readEntries returns at most ~100 per call — loop until empty.
@@ -298,9 +371,17 @@ async function walkEntry(entry: FileSystemEntry, out: PickedFile[]): Promise<voi
         reader.readEntries(resolve, reject)
       );
       if (batch.length === 0) break;
-      for (const child of batch) await walkEntry(child, out);
+      for (const child of batch) {
+        try {
+          failed += await walkEntry(child, out, errors);
+        } catch (e) {
+          errors.push(e);
+          failed++;
+        }
+      }
     }
   }
+  return failed;
 }
 
 /**

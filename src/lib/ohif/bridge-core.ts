@@ -114,6 +114,32 @@ export function gatherLabelSlices(
   return out;
 }
 
+/**
+ * The segment index cornerstone's labelmap tools paint an unaccepted preview
+ * with (LabelmapBaseTool: `previewSegmentIndex = 255` when preview is on).
+ * OHIF's AI-assisted labelmap tools (Marker Guided Labelmap, Labelmap Assist;
+ * ONNXSegmentationController) write their SAM preview at it, and accepting
+ * the preview rewrites those voxels to the active segment's index.
+ */
+const CORNERSTONE_PREVIEW_SEGMENT_INDEX = 255;
+
+/**
+ * Clear the voxels of an unaccepted cornerstone preview from a label volume,
+ * in place, unless the segmentation really has a segment 255 (an imported
+ * mask can). Returns how many voxels were cleared.
+ */
+export function dropPreviewLabels(labels: Uint8Array | Uint16Array, segmentIndices: readonly number[]): number {
+  if (segmentIndices.includes(CORNERSTONE_PREVIEW_SEGMENT_INDEX)) return 0;
+  let cleared = 0;
+  for (let i = 0; i < labels.length; i++) {
+    if (labels[i] === CORNERSTONE_PREVIEW_SEGMENT_INDEX) {
+      labels[i] = 0;
+      cleared++;
+    }
+  }
+  return cleared;
+}
+
 /** Inverse of the voxel→LPS affine for a {@link VolumeGeometry}. */
 export function worldToVoxel(g: VolumeGeometry, p: readonly number[]): Vec3 {
   const d = g.direction;

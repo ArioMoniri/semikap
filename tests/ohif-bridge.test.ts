@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { OhifBridge, type OhifWindowLike, type TamiasOhifRegistry } from '../src/lib/ohif/bridge';
 import type { DicomJsonManifest } from '../src/lib/ohif/dicom-json';
 
@@ -538,5 +538,104 @@ describe('OhifBridge', () => {
     expect(seen).toEqual(['segmentations-changed']);
     off();
     expect(events.get('evt:SEGMENTATION_ADDED')).toEqual([]);
+  });
+
+  /**
+   * A stack viewport of `n` images. `jumpToSlice` moves it unless `ready` is
+   * false; `resetAfterJumps` puts it back on slice 0 after that many jumps (as
+   * OHIF did on WebKit once the open settled).
+   */
+  function sliceViewport(win: OhifWindowLike, n: number, opts: { ready?: () => boolean; resetAfterJumps?: number; jumpThrows?: boolean } = {}) {
+    const state = { index: 0, jumps: 0 };
+    const ids = Array.from({ length: n }, (_, k) => `img:${k}`);
+    const ready = opts.ready ?? (() => true);
+    win.services!.cornerstoneViewportService!.getCornerstoneViewport = () => ({
+      element: {} as HTMLElement,
+      getCurrentImageId: () => ids[state.index],
+      getCurrentImageIdIndex: () => state.index,
+      getImageIds: () => (ready() ? ids : []),
+      setImageIdIndex: (k: number) => {
+        if (ready()) state.index = k;
+      },
+    });
+    (win.cornerstone as unknown as { utilities: unknown }).utilities = {
+      jumpToSlice: async (_el: unknown, o: { imageIndex: number }) => {
+        if (opts.jumpThrows) throw new Error('jumpToSlice failed');
+        state.jumps++;
+        if (!ready()) return;
+        state.index = o.imageIndex;
+        if (opts.resetAfterJumps === state.jumps) setTimeout(() => (state.index = 0), 30);
+      },
+    };
+    return state;
+  }
+
+  it('shows the middle slice even when the viewer puts the viewport back on slice 1', async () => {
+    const { win } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const vp = sliceViewport(win, 154, { resetAfterJumps: 1 });
+    await bridge.jumpToMiddleSlice();
+    expect(vp.index).toBe(77);
+    await vi.waitFor(() => expect(vp.jumps).toBe(2), { timeout: 2000 });
+    expect(vp.index).toBe(77);
+  });
+
+  it('waits for the viewport to have its images before moving to the middle slice', async () => {
+    const { win } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    let polls = 0;
+    const vp = sliceViewport(win, 154, { ready: () => ++polls > 6 });
+    await bridge.jumpToMiddleSlice();
+    await vi.waitFor(() => expect(vp.index).toBe(77), { timeout: 2000 });
+  });
+
+  it('uses the viewport API when jumpToSlice fails', async () => {
+    const { win } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const vp = sliceViewport(win, 9, { jumpThrows: true });
+    await bridge.jumpToMiddleSlice();
+    expect(vp.index).toBe(4);
+  });
+
+  it('leaves the slice alone once the user has scrolled', async () => {
+    const { win } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const vp = sliceViewport(win, 10);
+    await bridge.jumpToMiddleSlice();
+    expect(vp.index).toBe(5);
+    vp.index = 8; // the user pages on
+    await new Promise((r) => setTimeout(r, 400));
+    expect(vp.index).toBe(8);
+    expect(vp.jumps).toBe(1);
+  });
+
+  it("leaves out the unaccepted preview of OHIF's AI labelmap tools (segment index 255) when reading a segmentation", async () => {
+    const { win, segImages } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const id = await bridge.writeLabelmap({
+      labels: new Uint8Array(12),
+      dims: [3, 2, 2],
+      name: 'ai',
+      segments: [{ index: 1, label: 'Lesion' }],
+    });
+    // cornerstone's LabelmapBaseTool paints its preview with index 255 until accepted.
+    segImages[`${id}:img:0`]!.set([1, 255, 255, 0, 0, 1]);
+    const back = await bridge.readSegmentation(id);
+    expect(Array.from(back.labels.slice(0, 6))).toEqual([1, 0, 0, 0, 0, 1]);
+    expect(back.segments).toEqual([{ index: 1, label: 'Lesion' }]);
+  });
+
+  it('keeps label 255 when it is a real segment of the segmentation', async () => {
+    const { win, segImages } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const id = await bridge.writeLabelmap({
+      labels: new Uint8Array(12),
+      dims: [3, 2, 2],
+      name: 'imported',
+      segments: [{ index: 255, label: 'Mask' }],
+    });
+    segImages[`${id}:img:0`]!.set([255, 0, 0, 0, 0, 255]);
+    const back = await bridge.readSegmentation(id);
+    expect(Array.from(back.labels.slice(0, 6))).toEqual([255, 0, 0, 0, 0, 255]);
   });
 });
