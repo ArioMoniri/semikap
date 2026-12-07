@@ -12,6 +12,7 @@
 import { buildDicomJsonManifest, parseDicomPart10, type DicomJsonManifest, type ManifestInstance } from './dicom-json';
 import { volumeToDicomSeries } from './nifti-to-dicom';
 import { readVolumeFile, type ScalarVolume } from './volume-readers';
+import { contentUids } from './uids';
 
 export interface LocalStudyFile {
   name: string;
@@ -35,11 +36,13 @@ export interface LocalStudy {
    * `orientation: "native"` run on these, not on OHIF's re-sorted slices.
    */
   sourceVolumes: Record<string, ScalarVolume>;
+  /** blob: URLs of the DICOM instances each NIfTI / NRRD file was converted to. */
+  convertedSeries: Record<string, { name: string; urls: string[] }>;
 }
 
 export interface PrepareOptions {
   createUrl?: (bytes: Uint8Array) => string;
-  /** UID generator (tests). */
+  /** UID generator (tests). Default: derived from each file's contents. */
   uid?: () => string;
 }
 
@@ -56,18 +59,29 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
   const warnings: string[] = [];
   let converted = 0;
   const sourceVolumes: Record<string, ScalarVolume> = {};
+  const convertedSeries: Record<string, { name: string; urls: string[] }> = {};
 
   for (const file of files) {
     if (VOLUME_EXT.test(file.name)) {
       try {
         const vol = await readVolumeFile(file.name, file.bytes);
-        const series = volumeToDicomSeries(vol, { name: file.name, ...(opts.uid ? { uid: opts.uid } : {}) });
+        // Study, series and frame-of-reference UIDs, then one per slice.
+        let uid = opts.uid;
+        if (!uid) {
+          const derived = await contentUids(file.bytes, 3 + vol.dims[2]);
+          let next = 0;
+          uid = () => derived[next++]!;
+        }
+        const series = volumeToDicomSeries(vol, { name: file.name, uid });
         sourceVolumes[series.seriesInstanceUID] = vol;
+        const seriesUrls: string[] = [];
         for (const inst of series.instances) {
           const url = createUrl(inst.bytes);
           urls.push(url);
+          seriesUrls.push(url);
           entries.push({ metadata: inst.metadata, url });
         }
+        convertedSeries[series.seriesInstanceUID] = { name: file.name, urls: seriesUrls };
         converted += 1;
       } catch (e) {
         warnings.push(`${file.name}: ${(e as Error).message}`);
@@ -101,5 +115,6 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
     urls,
     warnings,
     sourceVolumes,
+    convertedSeries,
   };
 }

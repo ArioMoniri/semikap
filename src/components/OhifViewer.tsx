@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { attachOhifFrame, ohifBridge } from '../lib/ohif/instance';
-import { syncActiveSeries, syncSegmentations } from '../lib/ohif/session';
+import { onViewerLoaded, syncActiveSeries, syncSegmentations } from '../lib/ohif/session';
 import { readDroppedFiles, type PickedFile } from '../lib/fs/filesystem';
 
 interface Props {
@@ -51,6 +51,11 @@ export function OhifViewer({ sidebarCollapsed, onToggleSidebar, onFilesDropped }
             void syncActiveSeries();
             syncSegmentations();
           }
+        });
+        // After a reload OHIF rebuilds its display sets (new UIDs) and may
+        // have shown them before we subscribed: re-sync, or reopen the study.
+        return onViewerLoaded().then((msg) => {
+          if (msg && !cancelled) pushError(msg);
         });
       })
       .catch((e: Error) => {

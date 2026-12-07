@@ -6,7 +6,12 @@ import type { DicomJsonManifest } from '../src/lib/ohif/dicom-json';
  * A fake of the OHIF window surface the bridge uses: two-slice 3×2 series,
  * services with the method names of OHIF 3.13, cornerstone cache/loader.
  */
+const registries = new WeakMap<OhifWindowLike, TamiasOhifRegistry>();
+
 function fakeOhif() {
+  const registry: TamiasOhifRegistry = { manifests: new Map() };
+  /** While true, navigation does not change what OHIF shows (a stuck or failed open). */
+  const state = { frozen: false };
   const imageIds = ['img:0', 'img:1'];
   const planes: Record<string, unknown> = {
     'img:0': { imagePositionPatient: [0, 0, 10], rowCosines: [1, 0, 0], columnCosines: [0, 1, 0], rowPixelSpacing: 1, columnPixelSpacing: 1, rows: 2, columns: 3 },
@@ -33,8 +38,16 @@ function fakeOhif() {
     history: {
       pushState: (_d, _u, url) => {
         pushed.push(url);
-        const study = new URL(url, 'http://app.test').searchParams.get('StudyInstanceUIDs');
+        if (state.frozen) return;
+        const q = new URL(url, 'http://app.test').searchParams;
+        const study = q.get('StudyInstanceUIDs');
         if (study) ds.StudyInstanceUID = study.split(',')[0]!;
+        const series = q.get('SeriesInstanceUIDs');
+        if (series) ds.SeriesInstanceUID = series.split(',')[0]!;
+        const manifestId = q.get('url')?.match(/__tamias__\/(.+)\.json$/)?.[1];
+        const manifest = manifestId ? registry.manifests.get(manifestId) : undefined;
+        const first = manifest ? (JSON.parse(manifest) as DicomJsonManifest).studies[0]?.series[0] : undefined;
+        if (first) ds.SeriesInstanceUID = first.SeriesInstanceUID;
       },
     },
     location: { origin: 'http://app.test', pathname: '/ohif/', search: '' },
@@ -42,11 +55,15 @@ function fakeOhif() {
     PopStateEvent: class extends Event {} as unknown as typeof PopStateEvent,
     commandsManager: { runCommand: (name, args) => calls.push(`${name}:${JSON.stringify(args)}`) },
     services: {
-      displaySetService: { ...pubsub(['DISPLAY_SETS_ADDED']), getDisplaySetByUID: (u) => (u === 'DS1' ? ds : undefined), getActiveDisplaySets: () => [ds] },
+      displaySetService: {
+        ...pubsub(['DISPLAY_SETS_ADDED']),
+        getDisplaySetByUID: (u) => (u === ds.displaySetInstanceUID ? ds : undefined),
+        getActiveDisplaySets: () => [ds],
+      },
       viewportGridService: {
         ...pubsub(['ACTIVE_VIEWPORT_ID_CHANGED']),
         getActiveViewportId: () => 'vp1',
-        getDisplaySetsUIDsForViewport: () => ['DS1'],
+        getDisplaySetsUIDsForViewport: () => [ds.displaySetInstanceUID],
       },
       segmentationService: {
         ...pubsub(['SEGMENTATION_ADDED', 'SEGMENTATION_MODIFIED']),
@@ -94,12 +111,26 @@ function fakeOhif() {
       },
     },
   };
-  return { win, calls, pushed, segImages, events };
+  registries.set(win, registry);
+  return { win, ds, state, calls, pushed, segImages, events };
 }
 
 function bridgeWith(win: OhifWindowLike) {
-  const registry: TamiasOhifRegistry = { manifests: new Map() };
+  const registry = registries.get(win)!;
   return { bridge: new OhifBridge(() => win, registry, 'http://app.test'), registry };
+}
+
+function localSeries(seed: number) {
+  return import('../src/lib/ohif/nifti-to-dicom').then(({ volumeToDicomSeries }) => {
+    const vol = {
+      voxels: new Int16Array([0, 1, 2, 3, 4, 5, 6, seed]),
+      dims: [2, 2, 2] as [number, number, number],
+      affineRas: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+    };
+    let n = 0;
+    const series = volumeToDicomSeries(vol, { name: 'x', modality: 'CT', uid: () => `2.25.${seed}${++n}` });
+    return { series, files: series.instances.map((inst, i) => ({ name: `IM${i}`, bytes: inst.bytes })) };
+  });
 }
 
 describe('OhifBridge', () => {
@@ -203,6 +234,76 @@ describe('OhifBridge', () => {
     expect(revoked).toEqual([]);
     await bridge.openLocal(files, io);
     expect(revoked).toEqual(['blob:http://app.test/1', 'blob:http://app.test/2']);
+  });
+
+  it('re-resolves a stale display-set UID by SeriesInstanceUID after OHIF rebuilt its display sets', async () => {
+    const { win, ds } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    expect((await bridge.getVolume('DS1')).displaySetInstanceUID).toBe('DS1');
+    // Iframe reload / OHIF navigation: same series, new display set.
+    ds.displaySetInstanceUID = 'DS7';
+    expect((await bridge.getVolume('DS1')).displaySetInstanceUID).toBe('DS7');
+    expect((await bridge.displaySetGeometry('DS1')).dims).toEqual([3, 2, 2]);
+    const id = await bridge.writeLabelmap({ labels: new Uint8Array(12), dims: [3, 2, 2], name: 'x', segments: [], displaySetInstanceUID: 'DS1' });
+    expect(bridge.listSegmentations()[0]!.segmentationId).toBe(id);
+    expect(bridge.findDisplaySetForSeries('SE')?.displaySetInstanceUID).toBe('DS7');
+  });
+
+  it('says the series is no longer shown when it cannot be re-resolved', async () => {
+    const { win, ds } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    await bridge.getVolume('DS1');
+    ds.displaySetInstanceUID = 'DS9';
+    ds.SeriesInstanceUID = 'OTHER';
+    await expect(bridge.getVolume('DS1')).rejects.toThrow(/no longer shows/);
+    await expect(bridge.getVolume('NEVER-SEEN')).rejects.toThrow(/No image series is displayed/);
+  });
+
+  it('treats services whose state is not mounted yet (right after a reload) as "nothing shown"', async () => {
+    const { win } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const grid = win.services!.viewportGridService;
+    const original = grid.getActiveViewportId;
+    grid.getActiveViewportId = () => {
+      throw new TypeError('this.serviceImplementation._getState is not a function');
+    };
+    expect(bridge.tryActiveDisplaySet()).toBeNull();
+    expect(await bridge.waitForSeriesShown('SE', 200)).toBeNull();
+    grid.getActiveViewportId = original;
+    expect((await bridge.waitForSeriesShown('SE', 200))?.displaySetInstanceUID).toBe('DS1');
+  });
+
+  it('waits for the requested series, not just the study', async () => {
+    const { win, ds, state } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    await bridge.openIdcStudy('ST', ['SE']);
+    state.frozen = true;
+    ds.SeriesInstanceUID = 'SE';
+    await expect(bridge.openIdcStudy('ST', ['SE2'], { timeoutMs: 300 })).rejects.toThrow(/Timed out/);
+  });
+
+  it('revokes blob URLs of an open that failed or was superseded, and of local studies replaced by IDC', async () => {
+    const { win, state } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const revoked: string[] = [];
+    let n = 0;
+    const io = { createUrl: () => `blob:http://app.test/${++n}`, revokeUrl: (u: string) => revoked.push(u) };
+    const a = await localSeries(1);
+    const b = await localSeries(2);
+    await bridge.openLocal(a.files, io); // blob 1, 2 shown
+    state.frozen = true;
+    await expect(bridge.openLocal(b.files, { ...io, timeoutMs: 300 })).rejects.toThrow(/Timed out/);
+    // The failed open's URLs go; the study still on screen keeps its URLs.
+    expect(revoked).toEqual(['blob:http://app.test/3', 'blob:http://app.test/4']);
+    state.frozen = false;
+    // Two opens racing: the first to start is superseded by the second.
+    const first = bridge.openLocal(a.files, io); // 5, 6
+    const second = bridge.openLocal(b.files, io); // 7, 8
+    await expect(first).rejects.toThrow(/superseded/);
+    await second;
+    expect(revoked.slice(2).sort()).toEqual(['blob:http://app.test/1', 'blob:http://app.test/2', 'blob:http://app.test/5', 'blob:http://app.test/6']);
+    await bridge.openIdcStudy('ST', ['SE']);
+    expect(revoked.slice(6).sort()).toEqual(['blob:http://app.test/7', 'blob:http://app.test/8']);
   });
 
   it('reports the slice index shown in the active viewport', () => {

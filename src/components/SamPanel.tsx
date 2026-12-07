@@ -33,6 +33,7 @@ import {
 import { pickFile } from '../lib/fs/filesystem';
 import { appendAudit } from '../lib/fs/audit';
 import { ohifBridge } from '../lib/ohif/instance';
+import { ensureStudyDisplayed } from '../lib/ohif/session';
 import type { OhifVolume } from '../lib/ohif/bridge-core';
 import {
   extractPlane,
@@ -113,8 +114,8 @@ export function SamPanel() {
   /** Pixel data of the displayed series, read once per series. */
   const volRef = useRef<OhifVolume | null>(null);
   const loadVolume = useCallback(async (): Promise<OhifVolume> => {
-    const v = useAppStore.getState().volume;
-    if (!v) throw new Error('No image is open in the viewer.');
+    // Re-resolves the series if OHIF reloaded, or reopens the study.
+    const v = await ensureStudyDisplayed();
     if (volRef.current?.displaySetInstanceUID !== v.displaySetInstanceUID) {
       volRef.current = await ohifBridge.getVolume(v.displaySetInstanceUID);
     }

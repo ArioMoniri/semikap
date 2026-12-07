@@ -92,4 +92,31 @@ describe('prepareLocalStudy', () => {
       prepareLocalStudy([{ name: 'a.txt', bytes: new Uint8Array([1, 2, 3]) }], { createUrl: () => 'blob:x' })
     ).rejects.toThrow(/No readable image/);
   });
+
+  it('derives DICOM UIDs from the file contents, so reopening a file gives the same series', async () => {
+    const uidsOf = async (bytes: Uint8Array) => {
+      const s = await prepareLocalStudy([{ name: 'head.nii', bytes }], { createUrl: urlFactory().createUrl });
+      const st = s.manifest.studies[0]!;
+      const se = st.series[0]!;
+      return [st.StudyInstanceUID, se.SeriesInstanceUID, ...se.instances.map((i) => i.metadata.SOPInstanceUID as string)];
+    };
+    const a = await uidsOf(tinyNifti());
+    expect(await uidsOf(tinyNifti())).toEqual(a);
+    expect(new Set(a).size).toBe(a.length);
+    for (const u of a) {
+      expect(u).toMatch(/^2\.25\.[1-9]\d*$/);
+      expect(u.length).toBeLessThanOrEqual(64);
+    }
+    const changed = tinyNifti();
+    changed[changed.length - 1] ^= 1;
+    const b = await uidsOf(changed);
+    expect(b.some((u) => a.includes(u))).toBe(false);
+  });
+
+  it('keeps the blob URLs of each converted series (for exporting it as DICOM)', async () => {
+    const f = urlFactory();
+    const s = await prepareLocalStudy([{ name: 'head.nii', bytes: tinyNifti() }], { createUrl: f.createUrl, uid });
+    const se = s.seriesInstanceUIDs[0]!;
+    expect(s.convertedSeries[se]).toEqual({ name: 'head.nii', urls: s.urls });
+  });
 });

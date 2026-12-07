@@ -12,7 +12,7 @@ import { useSmoothedProgress, useThrottledBusy } from '../lib/ui/useThrottledBus
 import { ohifBridge } from '../lib/ohif/instance';
 import { resampleLabelsToGeometry, segmentSpecsFromManifest } from '../lib/ohif/bridge-core';
 import { geometryToAffine } from '../lib/ohif/geometry';
-import { sourceVolumeFor } from '../lib/ohif/session';
+import { ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
 import { lpsAffineToRas, modelInput } from '../lib/inference/orientation';
 
 /**
@@ -83,9 +83,11 @@ export function InferencePanel() {
         setProgress(p);
       });
       setProgress({ active: true, stage: 'reading image', fraction: -1 });
-      const display = await ohifBridge.displaySetGeometry(volume.displaySetInstanceUID);
-      const local = sourceVolumeFor(volume.seriesInstanceUID);
-      const source = local ?? (await ohifBridge.getVolume(volume.displaySetInstanceUID));
+      // Re-resolves the series if OHIF reloaded, or reopens the study.
+      const shown = await ensureStudyDisplayed();
+      const display = await ohifBridge.displaySetGeometry(shown.displaySetInstanceUID);
+      const local = sourceVolumeFor(shown.seriesInstanceUID);
+      const source = local ?? (await ohifBridge.getVolume(shown.displaySetInstanceUID));
       const input = modelInput(
         { voxels: source.voxels, dims: source.dims, affineRas: local ? local.affineRas : lpsAffineToRas(geometryToAffine(display)) },
         model.manifest.orientation ?? 'native'
@@ -109,13 +111,13 @@ export function InferencePanel() {
         dims: display.dims,
         name: `${model.manifest.name} output`,
         segments: segmentSpecsFromManifest(model.manifest, res.labelCounts),
-        displaySetInstanceUID: volume.displaySetInstanceUID,
+        displaySetInstanceUID: shown.displaySetInstanceUID,
       });
       setResult({
         mask: Uint8Array.from(labels, (v) => Math.min(v, 255)),
         dims: display.dims,
         spacing: display.spacing,
-        origin: volume.meta.origin,
+        origin: shown.meta.origin,
         labelCounts: res.labelCounts,
         elapsedMs: res.elapsedMs,
         segmentationId,

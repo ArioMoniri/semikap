@@ -159,6 +159,7 @@ export interface ReadSegmentationResult extends VolumeGeometry {
   labels: Uint8Array | Uint16Array;
   segments: { index: number; label: string }[];
   displaySetInstanceUID: string;
+  seriesInstanceUID: string;
 }
 
 export type BridgeEvent =
@@ -169,13 +170,35 @@ export type BridgeEvent =
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** An open that a newer open replaced before it finished. */
+export class SupersededOpenError extends Error {
+  constructor() {
+    super('This open was superseded by a newer one');
+    this.name = 'SupersededOpenError';
+  }
+}
+
+export function isSupersededOpen(e: unknown): boolean {
+  return e instanceof SupersededOpenError;
+}
+
 /* --------------------------------- Bridge -------------------------------- */
 
 export class OhifBridge {
   private manifestCounter = 0;
   /** OHIF route TAMIAS opens studies in (see ohif/app-config.js). */
   private currentMode: OhifMode = 'segmentation';
-  private localUrls: string[] = [];
+  /** blob: URLs of the local study OHIF shows (revoked when it is replaced). */
+  private shownUrls: string[] = [];
+  /** Incremented by every open; an open that is no longer the latest gives up. */
+  private openSeq = 0;
+  /**
+   * SeriesInstanceUID of every display set handed out. OHIF rebuilds display
+   * sets (new UIDs) when its iframe reloads or its route changes; callers
+   * holding an old UID are re-pointed at the same series.
+   */
+  private seriesByDisplaySet = new Map<string, string>();
+  private revokeUrl: (url: string) => void = (u) => URL.revokeObjectURL(u);
 
   constructor(
     private readonly getWindow: () => OhifWindowLike | null,
@@ -215,12 +238,20 @@ export class OhifBridge {
     w.dispatchEvent(new Ctor('popstate', { state: {} }));
   }
 
-  /** Wait until OHIF shows a display set of `studyUID` in the active viewport. */
-  private async waitForStudy(studyUID: string, timeoutMs: number): Promise<OhifDisplaySet> {
+  private checkCurrent(seq: number | undefined): void {
+    if (seq !== undefined && seq !== this.openSeq) throw new SupersededOpenError();
+  }
+
+  /**
+   * Wait until OHIF shows a display set of `studyUID` (and, when given, one
+   * of `seriesUIDs`) in the active viewport.
+   */
+  private async waitForStudy(studyUID: string, seriesUIDs: string[], timeoutMs: number, seq?: number): Promise<OhifDisplaySet> {
     const t0 = Date.now();
     for (;;) {
+      this.checkCurrent(seq);
       const ds = this.tryActiveDisplaySet();
-      if (ds && ds.StudyInstanceUID === studyUID) {
+      if (ds && ds.StudyInstanceUID === studyUID && (seriesUIDs.length === 0 || seriesUIDs.includes(ds.SeriesInstanceUID))) {
         const s = this.win().services;
         const vpId = s?.viewportGridService.getActiveViewportId();
         const vp = vpId ? s?.cornerstoneViewportService?.getCornerstoneViewport(vpId) : undefined;
@@ -231,33 +262,71 @@ export class OhifBridge {
     }
   }
 
+  /**
+   * Wait until the active viewport shows an image of `seriesUID` (after an
+   * iframe reload OHIF restores its route on its own). Null on timeout.
+   */
+  async waitForSeriesShown(seriesUID: string, timeoutMs: number): Promise<OhifDisplaySet | null> {
+    const t0 = Date.now();
+    for (;;) {
+      const ds = this.tryActiveDisplaySet();
+      if (ds?.SeriesInstanceUID === seriesUID) {
+        try {
+          const s = this.getWindow()?.services;
+          const vpId = s?.viewportGridService.getActiveViewportId();
+          const vp = vpId ? s?.cornerstoneViewportService?.getCornerstoneViewport(vpId) : undefined;
+          if (!s?.cornerstoneViewportService || vp?.getCurrentImageId?.()) return ds;
+        } catch {
+          /* viewport not mounted yet */
+        }
+      }
+      if (Date.now() - t0 > timeoutMs) return null;
+      await sleep(150);
+    }
+  }
+
   private async openPath(
     studyUID: string,
+    seriesUIDs: string[],
     path: (mode: OhifMode) => string,
-    opts: { mode?: OhifMode; timeoutMs?: number }
+    opts: { mode?: OhifMode; timeoutMs?: number; seq?: number }
   ): Promise<OhifDisplaySet> {
     await this.waitForReady();
+    this.checkCurrent(opts.seq);
     if (opts.mode) this.currentMode = opts.mode;
     this.navigate(path(this.currentMode));
-    return this.waitForStudy(studyUID, opts.timeoutMs ?? 120_000);
+    return this.waitForStudy(studyUID, seriesUIDs, opts.timeoutMs ?? 120_000, opts.seq);
   }
 
   /**
    * Open a local study described by a DICOM-JSON manifest (instance URLs are
    * blob: URLs owned by the caller).
    */
-  async openManifest(manifest: DicomJsonManifest, opts: { mode?: OhifMode; timeoutMs?: number } = {}): Promise<OhifDisplaySet> {
+  async openManifest(
+    manifest: DicomJsonManifest,
+    opts: { mode?: OhifMode; timeoutMs?: number; seq?: number } = {}
+  ): Promise<OhifDisplaySet> {
     const study = manifest.studies[0];
     if (!study) throw new Error('Manifest has no studies');
     const id = `study-${Date.now().toString(36)}-${++this.manifestCounter}`;
     this.registry.manifests.set(id, JSON.stringify(manifest));
     const manifestUrl = `${this.origin}${MANIFEST_PREFIX}${id}.json`;
     const uids = manifest.studies.map((s) => s.StudyInstanceUID);
-    const ds = await this.openPath(
-      study.StudyInstanceUID,
-      (mode) => buildViewerPath({ mode, dataSource: 'dicomjson', studyInstanceUIDs: uids, manifestUrl }),
-      opts
-    );
+    let ds: OhifDisplaySet;
+    try {
+      ds = await this.openPath(
+        study.StudyInstanceUID,
+        study.series.map((s) => s.SeriesInstanceUID),
+        (mode) => buildViewerPath({ mode, dataSource: 'dicomjson', studyInstanceUIDs: uids, manifestUrl }),
+        opts
+      );
+    } catch (e) {
+      this.registry.manifests.delete(id);
+      throw e;
+    }
+    // Keep only the manifest of the study on screen: an iframe reload
+    // fetches it again.
+    for (const k of [...this.registry.manifests.keys()]) if (k !== id) this.registry.manifests.delete(k);
     await this.jumpToMiddleSlice();
     return ds;
   }
@@ -270,18 +339,36 @@ export class OhifBridge {
     files: LocalStudyFile[],
     opts: {
       mode?: OhifMode;
+      timeoutMs?: number;
       createUrl?: (bytes: Uint8Array) => string;
       revokeUrl?: (url: string) => void;
     } = {}
   ): Promise<{ study: LocalStudy; displaySet: OhifDisplaySet }> {
+    const seq = ++this.openSeq;
+    if (opts.revokeUrl) this.revokeUrl = opts.revokeUrl;
     const study = await prepareLocalStudy(files, opts.createUrl ? { createUrl: opts.createUrl } : {});
-    const revoke = opts.revokeUrl ?? ((u: string) => URL.revokeObjectURL(u));
-    const previous = this.localUrls;
-    this.localUrls = study.urls;
-    this.clearManifests();
-    const displaySet = await this.openManifest(study.manifest, opts.mode ? { mode: opts.mode } : {});
-    previous.forEach(revoke);
+    let displaySet: OhifDisplaySet;
+    try {
+      this.checkCurrent(seq);
+      displaySet = await this.openManifest(study.manifest, {
+        seq,
+        ...(opts.mode ? { mode: opts.mode } : {}),
+        ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+      });
+      this.checkCurrent(seq);
+    } catch (e) {
+      // Failed or superseded: the study on screen (if any) keeps its URLs.
+      study.urls.forEach((u) => this.revokeUrl(u));
+      throw e;
+    }
+    this.replaceShownUrls(study.urls);
     return { study, displaySet };
+  }
+
+  private replaceShownUrls(next: string[]): void {
+    const previous = this.shownUrls;
+    this.shownUrls = next;
+    previous.forEach((u) => this.revokeUrl(u));
   }
 
   /** Open a study (optionally one series) from the IDC DICOMweb proxy. */
@@ -290,12 +377,17 @@ export class OhifBridge {
     seriesInstanceUIDs: string[] = [],
     opts: { mode?: OhifMode; timeoutMs?: number } = {}
   ): Promise<OhifDisplaySet> {
+    const seq = ++this.openSeq;
     const ds = await this.openPath(
       studyInstanceUID,
+      seriesInstanceUIDs,
       (mode) =>
         buildViewerPath({ mode, dataSource: 'idc', studyInstanceUIDs: [studyInstanceUID], seriesInstanceUIDs }),
-      opts
+      { ...opts, seq }
     );
+    // The local study it replaced is gone from the viewer.
+    this.replaceShownUrls([]);
+    this.clearManifests();
     await this.jumpToMiddleSlice();
     return ds;
   }
@@ -305,19 +397,62 @@ export class OhifBridge {
     this.registry.manifests.clear();
   }
 
+  private remember(ds: OhifDisplaySet): OhifDisplaySet {
+    this.seriesByDisplaySet.set(ds.displaySetInstanceUID, ds.SeriesInstanceUID);
+    return ds;
+  }
+
   tryActiveDisplaySet(): OhifDisplaySet | null {
     const s = this.getWindow()?.services;
     if (!s) return null;
-    const vpId = s.viewportGridService.getActiveViewportId();
-    const uid = vpId ? s.viewportGridService.getDisplaySetsUIDsForViewport(vpId)?.[0] : undefined;
-    return (uid && s.displaySetService.getDisplaySetByUID(uid)) || null;
+    let ds: OhifDisplaySet | null = null;
+    try {
+      const vpId = s.viewportGridService.getActiveViewportId();
+      const uid = vpId ? s.viewportGridService.getDisplaySetsUIDsForViewport(vpId)?.[0] : undefined;
+      ds = (uid && s.displaySetService.getDisplaySetByUID(uid)) || null;
+    } catch {
+      // Services exist before OHIF's viewer has mounted their state
+      // (right after an iframe reload): nothing is shown yet.
+      return null;
+    }
+    return ds ? this.remember(ds) : null;
+  }
+
+  /**
+   * The image display set OHIF currently has for a series (the one in the
+   * active viewport when several), or null when the series is not loaded.
+   */
+  findDisplaySetForSeries(seriesInstanceUID: string): OhifDisplaySet | null {
+    const s = this.getWindow()?.services;
+    if (!s) return null;
+    let hits: OhifDisplaySet[];
+    try {
+      hits = s.displaySetService
+        .getActiveDisplaySets()
+        .filter((d) => d.SeriesInstanceUID === seriesInstanceUID && d.imageIds?.length);
+    } catch {
+      return null;
+    }
+    const active = this.tryActiveDisplaySet();
+    const ds = hits.find((d) => d.displaySetInstanceUID === active?.displaySetInstanceUID) ?? hits[0] ?? null;
+    return ds ? this.remember(ds) : null;
   }
 
   private displaySet(uid?: string): OhifDisplaySet {
-    const ds = uid ? this.services().displaySetService.getDisplaySetByUID(uid) : this.tryActiveDisplaySet();
+    let ds = uid ? this.services().displaySetService.getDisplaySetByUID(uid) : this.tryActiveDisplaySet();
+    if (!ds && uid) {
+      // A UID from before OHIF rebuilt its display sets: same series, new UID.
+      const series = this.seriesByDisplaySet.get(uid);
+      if (series) {
+        ds = this.findDisplaySetForSeries(series) ?? undefined;
+        if (!ds) {
+          throw new Error('The viewer no longer shows this series (it was reloaded or navigated away). Open the study again.');
+        }
+      }
+    }
     if (!ds) throw new Error('No image series is displayed in OHIF');
     if (!ds.imageIds?.length) throw new Error(`Series "${ds.SeriesDescription ?? ds.Modality ?? ''}" has no images`);
-    return ds;
+    return this.remember(ds);
   }
 
   /** Index (in display-set order) of the slice shown in the active viewport. */
@@ -520,6 +655,7 @@ export class OhifBridge {
         .filter(([, v]) => !!v)
         .map(([k, v]) => ({ index: Number(k), label: v!.label ?? `Segment ${k}` })),
       displaySetInstanceUID: ds.displaySetInstanceUID,
+      seriesInstanceUID: ds.SeriesInstanceUID,
     };
   }
 
