@@ -146,6 +146,37 @@ describe('V-JEPA 2 in the recommended catalogue', () => {
   });
 });
 
+describe('scripts/vjepa2/export_vjepa2_onnx.py manifests', () => {
+  // Written by build_manifest() in the export script (see the fixture's regeneration note in
+  // docs/FOUNDATION_MODELS.md), so a manifest the script emits loads in the app.
+  const fx = JSON.parse(readFileSync(new URL('./fixtures/vjepa2-export-manifests.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+
+  it('world-model manifest: encoder + predictor, grid matches the clip', () => {
+    const m = parseFoundationManifest(fx.worldModel);
+    expect(m.task).toBe('world-model');
+    if (m.task !== 'world-model') return;
+    expect(m.tokens.grid).toEqual([8, 16, 16]);
+    expect(m.predictor.contextLeak).toBe(true);
+    expect(m.input.resize).toEqual({ shortestEdge: 292 });
+    expect(m.license.nonCommercial).toBe(false);
+    expect(m.source?.revision).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('encoder-only manifest is an embedding model like the catalogue entry', () => {
+    const m = parseFoundationManifest(fx.embedding) as OrtEmbeddingManifest;
+    expect(m.task).toBe('embedding');
+    expect(m.output).toMatchObject({ pool: 'mean', dim: 1024 });
+    expect(m.input.kind).toBe('image-sequence');
+    expect(m.maxBatch).toBe(1);
+  });
+
+  it('self-test manifest is marked as not for clinical use', () => {
+    const m = parseFoundationManifest(fx.selfTest);
+    expect(m.license.clinicalUse).toBe('prohibited');
+    expect(m.source).toBeUndefined();
+  });
+});
+
 const REAL = process.env.VJEPA2_ONNX_DIR;
 describe.skipIf(!REAL)('V-JEPA 2 ViT-L encoder, real weights (opt-in)', () => {
   it('matches onnxruntime CPU on the same images', { timeout: 900_000 }, async () => {
