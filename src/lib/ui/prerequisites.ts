@@ -89,7 +89,7 @@ export function governancePrerequisites(s: {
   ];
 }
 
-export type FoundationBenchMode = 'encoder' | 'vqa' | 'world-model';
+export type FoundationBenchMode = 'encoder' | 'vqa' | 'hallucination' | 'world-model';
 
 /** Foundation models › Benchmark, once a model of the kind is loaded. */
 export function foundationBenchPrerequisites(s: {
@@ -97,6 +97,8 @@ export function foundationBenchPrerequisites(s: {
   images: number;
   csv: boolean;
   mode: FoundationBenchMode;
+  /** Set when a custom vocabulary is needed: whether its file is chosen. */
+  vocabulary?: boolean;
 }): Prerequisite[] {
   const items: Prerequisite[] = [
     { id: 'models', label: 'Tick at least one model', done: s.chosen > 0 },
@@ -109,9 +111,17 @@ export function foundationBenchPrerequisites(s: {
   if (s.mode !== 'world-model') {
     items.push({
       id: 'csv',
-      label: s.mode === 'encoder' ? 'Choose the labels CSV' : 'Choose the questions CSV',
+      label:
+        s.mode === 'encoder'
+          ? 'Choose the labels CSV'
+          : s.mode === 'hallucination'
+            ? 'Choose the object annotations'
+            : 'Choose the questions CSV',
       done: s.csv,
     });
+  }
+  if (s.vocabulary !== undefined) {
+    items.push({ id: 'vocabulary', label: 'Choose the vocabulary JSON', done: s.vocabulary });
   }
   return items;
 }

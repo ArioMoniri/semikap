@@ -39,6 +39,8 @@ const {
   storedFoundationModels,
 } = await import('../src/lib/foundation/profile-state');
 const { useAppStore } = await import('../src/lib/state/store');
+const { listLicenseAcks, setLicenseAck } = await import('../src/lib/foundation/license-ack');
+const { recommendedFoundationModels } = await import('../src/lib/registry/recommended');
 const { useBenchmarkStore } = await import('../src/lib/state/benchmarkStore');
 const { useFoundationStore } = await import('../src/lib/foundation/store');
 const { startProfileSwitchReset } = await import('../src/lib/state/profile-switch');
@@ -284,6 +286,9 @@ describe('deleting a profile', () => {
     addProfileModel(reader.id, 'seg-reader', ls);
     addProfileModel(reader.id, 'seg-shared', ls);
     addProfileModel(DEFAULT_PROFILE_ID, 'seg-shared', ls);
+    const nc = recommendedFoundationModels().find((r) => r.manifest.license.nonCommercial)!.manifest;
+    setLicenseAck(reader.id, nc, true);
+    setLicenseAck(DEFAULT_PROFILE_ID, nc, true);
     await saveOpenStudy(reader.id, { origin: 'local', name: 'r.nii', openedAt: 'now' }, data);
     await saveOpenStudy(DEFAULT_PROFILE_ID, { origin: 'local', name: 'l.nii', openedAt: 'now' }, data);
     useFoundationStore.getState().showProfile(reader.id);
@@ -306,6 +311,8 @@ describe('deleting a profile', () => {
     expect(loadRecentFiles(reader.id)).toEqual([]);
     expect(loadFoundationSettings(reader.id)).toEqual(loadFoundationSettings(null));
     expect(storedFoundationModels(reader.id)).toEqual([]);
+    expect(listLicenseAcks(reader.id)).toEqual([]);
+    expect(listLicenseAcks(DEFAULT_PROFILE_ID)).toHaveLength(1);
     expect(await loadOpenStudy(reader.id, data)).toBeNull();
     expect(removedFoundation).toEqual(['only-reader']);
     expect(removedModels).toEqual(['seg-reader']);

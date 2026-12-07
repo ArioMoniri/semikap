@@ -55,12 +55,14 @@ they are stored. See [docs/MONITORING.md](docs/MONITORING.md).
 
 ![Monitoring: agreement between the AI and the radiologist's read, by month](docs/assets/screenshots/readme-monitoring.png)
 
-**Foundation models.** Embedding models (DINOv2, RAD-DINO, BiomedCLIP, I-JEPA),
-JEPA world models (V-JEPA 2, exported to ONNX yourself; the steps are in the docs) and
-small vision-language models such as SmolVLM run locally through ONNX Runtime Web or
+**Foundation models.** Embedding models (DINOv2, RAD-DINO, BiomedCLIP, I-JEPA, the
+V-JEPA 2 encoder on still images), JEPA world models (V-JEPA 2 with its predictor,
+exported with `scripts/vjepa2`), small vision-language models such as SmolVLM, and
+Florence-2 for captions, detection and grounding run locally through ONNX Runtime Web or
 Transformers.js. Larger VLMs like MedGemma need a GPU with 8 GB or more and are untested. Benchmarks include kNN and
 linear-probe accuracy, retrieval, representation quality (RankMe, alignment and
-uniformity, CKA), latent prediction error for world models, and VQA accuracy for VLMs.
+uniformity, CKA), latent prediction error for world models, VQA accuracy for VLMs, and
+object hallucination (CHAIR, POPE) for captions and detections.
 Licences are shown and gated per model. See [docs/FOUNDATION_MODELS.md](docs/FOUNDATION_MODELS.md).
 
 ## What stays local
