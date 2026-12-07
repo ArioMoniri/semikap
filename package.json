@@ -52,7 +52,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "comlink": "^4.4.2",
-    "dcmjs": "^0.42.0",
+    "dcmjs": "^0.54.3",
     "geotiff": "^3.0.5",
     "lucide-react": "^0.468.0",
     "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
@@ -99,6 +99,8 @@
     "sharp": "file:../../../tools/stubs/empty",
     "onnxruntime-web": "$onnxruntime-web",
     "vite": "$vite",
-    "adm-zip": "^0.6.1"
+    "workbox-build": {
+      "glob": "^15.0.2"
+    }
   }
 }

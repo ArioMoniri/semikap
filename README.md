@@ -69,8 +69,9 @@ Licences are shown and gated per model. See [docs/FOUNDATION_MODELS.md](docs/FOU
   are ones you start: model and example downloads, and IDC reads.
 - The content security policy allows exactly those hosts, and a CI test
   (`tests/onprem-invariant.test.ts`, `tests/csp.test.ts`) fails if code adds another.
-- Profiles, model registry, benchmark runs and monitoring records are stored in the
-  browser (IndexedDB, OPFS) per profile. A profile can have a passphrase.
+- Profiles, model registry, recent files, foundation-model settings, benchmark runs and
+  monitoring records are stored in the browser (localStorage, IndexedDB, OPFS) per
+  profile. A profile can have a passphrase. Deleting a profile removes its data.
 
 ## Running it
 
