@@ -3,18 +3,34 @@ import * as Comlink from 'comlink';
 import { Play, Loader2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import type { InferenceApi, InferenceProgressEvent } from '../workers/inference.worker';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/Card';
 import { Button } from './ui/Button';
 import { Progress } from './ui/Progress';
-import { Badge } from './ui/Badge';
+import { EmptyState } from './ui/EmptyState';
+import { InlineMessage, Section } from './ui/Panel';
 import { appendAudit } from '../lib/fs/audit';
 import { useSmoothedProgress, useThrottledBusy } from '../lib/ui/useThrottledBusy';
+import { ohifBridge } from '../lib/ohif/instance';
+import { resampleLabelsToGeometry, segmentSpecsFromManifest } from '../lib/ohif/bridge-core';
+import { geometryToAffine } from '../lib/ohif/geometry';
+import { ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
+import { lpsAffineToRas, modelInput } from '../lib/inference/orientation';
+import { watchWorker } from '../lib/diagnostics/crash-log';
 
+/**
+ * Runs the loaded model on the series shown in OHIF and writes the label map
+ * back as an OHIF segmentation, where it can be edited with OHIF's tools.
+ *
+ * Input voxel order follows the manifest's `orientation`: `native` feeds a
+ * local NIfTI / NRRD in its own file order (DICOM / IDC: OHIF's order); an
+ * axis code such as RAS reorients first. The output is mapped back onto
+ * OHIF's display grid exactly (src/lib/inference/orientation.ts).
+ */
 interface Props {
-  onResultMask(mask: Uint8Array, dims: [number, number, number], spacing: [number, number, number]): Promise<void> | void;
+  /** Switches the left panel to the Data tab. */
+  onOpenData?(): void;
 }
 
-export function InferencePanel({ onResultMask }: Props) {
+export function InferencePanel({ onOpenData }: Props = {}) {
   const volume = useAppStore((s) => s.volume);
   const model = useAppStore((s) => s.model);
   const progress = useAppStore((s) => s.progress);
@@ -25,7 +41,7 @@ export function InferencePanel({ onResultMask }: Props) {
   const ready = !!volume && !!model && !progress.active;
 
   /**
-   * v0.8.1 — smooth out the progress bar so fast inferences (cached
+   * Smooth out the progress bar so fast inferences (cached
    * WebGPU encode, small model) don't flash the bar on screen for
    * <100 ms. The hook only renders the bar after `active` has stayed
    * true for 150 ms, and once shown keeps it on screen for 400 ms
@@ -40,7 +56,7 @@ export function InferencePanel({ onResultMask }: Props) {
    */
   const showBar = useThrottledBusy(progress.active);
   /**
-   * v0.8.3 — smooth the progress fraction so multi-stage inferences
+   * Smooth the progress fraction so multi-stage inferences
    * (preprocess → infer → postprocess) appear as a single monotonic
    * 0→100 fill instead of N separate fills. Also sticky-determinate
    * so an intermediate stage without a Content-Length doesn't yank
@@ -57,10 +73,7 @@ export function InferencePanel({ onResultMask }: Props) {
     const startedAt = new Date().toISOString();
     setRunMeta(null);
     setProgress({ active: true, stage: 'starting', fraction: 0 });
-    const worker = new Worker(
-      new URL('../workers/inference.worker.ts', import.meta.url),
-      { type: 'module' }
-    );
+    const worker = watchWorker(new Worker(new URL('../workers/inference.worker.ts', import.meta.url), { type: 'module' }), 'inference');
     const api = Comlink.wrap<InferenceApi>(worker);
     try {
       const onProgress = Comlink.proxy((e: InferenceProgressEvent) => {
@@ -72,32 +85,55 @@ export function InferencePanel({ onResultMask }: Props) {
         if (e.message !== undefined) p.message = e.message;
         setProgress(p);
       });
+      setProgress({ active: true, stage: 'reading image', fraction: -1 });
+      // Re-resolves the series if OHIF reloaded, or reopens the study.
+      const shown = await ensureStudyDisplayed();
+      const display = await ohifBridge.displaySetGeometry(shown.displaySetInstanceUID);
+      const local = sourceVolumeFor(shown.seriesInstanceUID);
+      const source = local ?? (await ohifBridge.getVolume(shown.displaySetInstanceUID));
+      const input = modelInput(
+        { voxels: source.voxels, dims: source.dims, affineRas: local ? local.affineRas : lpsAffineToRas(geometryToAffine(display)) },
+        model.manifest.orientation ?? 'native'
+      );
       const res = await api.run(
         {
-          voxels: volume.voxels,
-          dims: volume.meta.dims,
-          spacing: volume.meta.spacing,
-          origin: volume.meta.origin,
+          voxels: input.voxels,
+          dims: input.dims,
+          spacing: input.spacing,
+          origin: input.origin,
           modelBytes: model.bytes,
           manifest: model.manifest,
         },
         onProgress
       );
       setRunMeta({ provider: res.provider, attempted: res.attempted, startedAt });
+      // Model grid → OHIF display grid (a permutation / flip: exact).
+      const labels = resampleLabelsToGeometry({ labels: res.mask, dims: res.dims, affineRas: input.affineRas }, display);
+      const segments = segmentSpecsFromManifest(model.manifest, res.labelCounts);
+      const segmentationId = await ohifBridge.writeLabelmap({
+        labels,
+        dims: display.dims,
+        name: `${model.manifest.name} output`,
+        algorithm: `${model.manifest.name} ${model.manifest.version}`,
+        segments,
+        displaySetInstanceUID: shown.displaySetInstanceUID,
+      });
       setResult({
-        mask: res.mask,
-        dims: res.dims,
-        spacing: res.spacing,
-        origin: res.origin,
+        mask: Uint8Array.from(labels, (v) => Math.min(v, 255)),
+        dims: display.dims,
+        spacing: display.spacing,
+        origin: shown.meta.origin,
         labelCounts: res.labelCounts,
         elapsedMs: res.elapsedMs,
+        segmentationId,
       });
-      await onResultMask(res.mask, res.dims, res.spacing);
       setProgress({
         active: false,
         stage: 'done',
         fraction: 1,
-        message: `via ${res.provider} (${(res.elapsedMs / 1000).toFixed(1)}s)`,
+        message: `on ${res.provider} in ${(res.elapsedMs / 1000).toFixed(1)} s · input ${input.axes}${
+          model.manifest.orientation === 'native' || !model.manifest.orientation ? ' (native)' : ''
+        }`,
       });
     } catch (e) {
       const err = e as Error;
@@ -114,59 +150,68 @@ export function InferencePanel({ onResultMask }: Props) {
     } finally {
       worker.terminate();
     }
-  }, [volume, model, setProgress, setResult, setRunMeta, pushError, onResultMask]);
+  }, [volume, model, setProgress, setResult, setRunMeta, pushError]);
 
-  // v0.8.3 — render the SMOOTHED fraction (monotonic, sticky-determinate),
-  // not the raw per-stage value, so the bar can only fill upward across
-  // the run.
+  // Render the smoothed fraction (monotonic, sticky-determinate), not the
+  // raw per-stage value, so the bar only fills upward across the run.
   const pct = smoothed.fraction >= 0 ? Math.round(smoothed.fraction * 100) : 0;
+  const finished = !showBar && progress.stage === 'done' && !!progress.message;
 
   return (
-    <Card>
-      <CardHeader className="flex-row items-center justify-between space-y-0">
-        <CardTitle>Run inference</CardTitle>
-        <Button variant="ink" size="sm" disabled={!ready} onClick={handleRun} className="gap-1.5">
+    <Section title="Run">
+      {!volume || !model ? (
+        <EmptyState
+          compact
+          title={!volume ? 'No series open' : 'No model loaded'}
+          actions={
+            !volume && onOpenData ? (
+              <Button size="sm" onClick={onOpenData}>
+                Open data
+              </Button>
+            ) : undefined
+          }
+        >
+          {!volume
+            ? 'Open a series from the Data tab, then load a model below.'
+            : 'Load an ONNX model and its manifest below.'}
+        </EmptyState>
+      ) : (
+        <Button variant="primary" className="w-full" disabled={!ready} onClick={() => void handleRun()}>
           {progress.active ? (
             <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Running
+              <Loader2 className="animate-spin" /> Running
             </>
           ) : (
             <>
-              <Play className="h-3.5 w-3.5" /> Run
+              <Play /> Run model on this series
             </>
           )}
         </Button>
-      </CardHeader>
-      <CardContent className="space-y-2">
-        {/*
-          v0.8.1 — render the progress bar based on `showBar` (throttled),
-          not `progress.active` (raw). When the inference completes within
-          the show-delay window, the bar never mounts and the user sees
-          a clean transition straight to the success badge — no flash.
-          When the bar IS shown, it renders at the latest fraction (which
-          is 1.0 once active flips false with stage='done') so the user
-          watches the bar fill to 100% before the hide-delay fires.
-        */}
-        {showBar ? (
-          <>
-            <div className="text-xs text-slate-500">
-              {progress.stage}
-              {progress.message ? ` · ${progress.message}` : ''}
-            </div>
-            {smoothed.hasDeterminate ? (
-              <Progress value={pct} />
-            ) : (
-              <div className="h-2 w-full animate-pulse rounded-full bg-slate-200" />
-            )}
-          </>
-        ) : progress.message ? (
-          <Badge variant="ok">{progress.stage} · {progress.message}</Badge>
-        ) : (
-          <div className="text-xs text-slate-500">
-            Load an image and a model to enable.
+      )}
+      {/*
+        The bar mounts from `showBar` (throttled), not `progress.active`:
+        runs that finish inside the show delay never flash a bar.
+      */}
+      {showBar && (
+        <div className="space-y-1" role="status" aria-live="polite">
+          <div className="flex justify-between text-caption text-muted">
+            <span className="first-letter:uppercase">{progress.stage}</span>
+            {smoothed.hasDeterminate && <span className="tabular-nums">{pct}%</span>}
           </div>
-        )}
-      </CardContent>
-    </Card>
+          <Progress value={smoothed.hasDeterminate ? pct : undefined} />
+          {progress.message && <div className="truncate text-caption text-subtle">{progress.message}</div>}
+        </div>
+      )}
+      {finished && (
+        <InlineMessage tone="success" role="status">
+          Finished {progress.message}
+        </InlineMessage>
+      )}
+      {volume?.spacingWarning && (
+        <InlineMessage tone="warning" role="note">
+          {volume.spacingWarning}
+        </InlineMessage>
+      )}
+    </Section>
   );
 }

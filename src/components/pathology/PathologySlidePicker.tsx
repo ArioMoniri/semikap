@@ -1,15 +1,14 @@
 import { useCallback, useState } from 'react';
-import { Microscope, Upload } from 'lucide-react';
-import { pickFile, readDroppedFile } from '../../lib/fs/filesystem';
+import { FolderOpen } from 'lucide-react';
+import { pickFile, readDroppedFile, type PickedFile } from '../../lib/fs/filesystem';
 import { detectPathologyFormat } from '../../types';
 import type { PickedSlide } from '../../types';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { cn } from '../../lib/ui/cn';
 
 const SLIDE_ACCEPT: Record<string, string[]> = {
-  'image/tiff': ['.tif', '.tiff', '.ome.tif', '.ome.tiff'],
+  'image/tiff': ['.tif', '.tiff'],
   'image/png': ['.png'],
   'image/jpeg': ['.jpg', '.jpeg'],
   'application/octet-stream': ['.svs', '.ndpi'],
@@ -20,88 +19,79 @@ interface Props {
   current: PickedSlide | null;
 }
 
+function toSlide(file: PickedFile): PickedSlide {
+  return {
+    name: file.name,
+    bytes: file.bytes,
+    hint: file.hint,
+    format: detectPathologyFormat(file.name),
+  };
+}
+
 export function PathologySlidePicker({ onPicked, current }: Props) {
   const [dragOver, setDragOver] = useState(false);
 
   const handlePick = useCallback(async () => {
-    // v0.8.17 — anyFile so vendor exports (e.g. .czi, .scn variants) load
-    // without the user having to switch the dialog filter. openSlide()
-    // does its own header-based format detection.
+    // Any file: the loader detects the format from the file header.
     const file = await pickFile(SLIDE_ACCEPT, { anyFile: true });
-    if (file) {
-      onPicked({
-        name: file.name,
-        bytes: file.bytes,
-        hint: file.hint,
-        format: detectPathologyFormat(file.name),
-      });
-    }
+    if (file) onPicked(toSlide(file));
   }, [onPicked]);
 
   const handleDrop = useCallback(
     async (e: React.DragEvent) => {
+      e.preventDefault();
       setDragOver(false);
       const file = await readDroppedFile(e.nativeEvent);
-      if (file) {
-        onPicked({
-          name: file.name,
-          bytes: file.bytes,
-          hint: file.hint,
-          format: detectPathologyFormat(file.name),
-        });
-      }
+      if (file) onPicked(toSlide(file));
     },
     [onPicked]
   );
 
-  const sizeMb = current ? (current.bytes.length / (1024 * 1024)).toFixed(1) : null;
-
   return (
-    <Card
+    <div
       onDragOver={(e) => {
         e.preventDefault();
         setDragOver(true);
       }}
       onDragLeave={() => setDragOver(false)}
-      onDrop={handleDrop}
+      onDrop={(e) => void handleDrop(e)}
       className={cn(
-        'border-2 border-dashed transition-colors',
-        dragOver ? 'border-tamias-accent bg-blue-50' : 'border-slate-200'
+        'space-y-2 rounded-sm border border-dashed p-2 text-body-sm transition-colors',
+        dragOver
+          ? 'border-accent '
+          : 'border-line'
       )}
     >
-      <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
-        <div className="space-y-1">
-          <CardTitle className="flex items-center gap-2">
-            <Microscope className="h-4 w-4 text-tamias-accent" /> Whole-slide image
-          </CardTitle>
-          <CardDescription>OME-TIFF · TIFF · PNG · JPEG</CardDescription>
-        </div>
-        <Button size="sm" onClick={handlePick} className="gap-1.5">
-          <Upload className="h-3.5 w-3.5" /> Browse
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-muted">
+          OME-TIFF, TIFF, SVS, NDPI, PNG, JPEG
+        </span>
+        <Button size="sm" variant="outline" onClick={handlePick} className="shrink-0 gap-1.5">
+          <FolderOpen className="h-3.5 w-3.5" /> Open slide
         </Button>
-      </CardHeader>
-      <CardContent className="space-y-2">
-        {current ? (
-          <div className="space-y-1 text-xs text-slate-700 dark:text-slate-300">
-            <div className="flex items-center gap-2">
-              <Badge variant="ok" className="uppercase">
-                {current.format}
-              </Badge>
-              <span className="truncate font-medium" title={current.hint}>
-                {current.name}
-              </span>
-            </div>
-            <div className="text-slate-500 dark:text-slate-400">
-              {sizeMb} MB · loaded in browser memory
-            </div>
+      </div>
+      {current ? (
+        <div
+          className="space-y-0.5 text-fg"
+          data-testid="pathology-slide-current"
+        >
+          <div className="flex items-center gap-2">
+            <Badge variant="outline" className="">
+              {current.format === 'unknown' ? 'file' : current.format}
+            </Badge>
+            <span className="truncate font-medium" title={current.hint}>
+              {current.name}
+            </span>
           </div>
-        ) : (
-          <div className="text-xs text-slate-500 dark:text-slate-400">
-            Pick or drop a whole-slide image. SVS / NDPI need to be converted to
-            OME-TIFF for now (see error message for the conversion command).
+          <div className="text-muted">
+            {(current.bytes.length / (1024 * 1024)).toFixed(1)} MB, held in browser memory
           </div>
-        )}
-      </CardContent>
-    </Card>
+        </div>
+      ) : (
+        <div className="text-muted">
+          Pick or drop a slide. It is read in the browser and never uploaded.
+        </div>
+      )}
+    </div>
   );
 }

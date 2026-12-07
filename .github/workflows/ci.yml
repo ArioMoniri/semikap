@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
@@ -33,6 +32,9 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      - name: Dead code (knip)
+        run: npm run knip
 
       - name: Unit tests (vitest)
         run: npm test

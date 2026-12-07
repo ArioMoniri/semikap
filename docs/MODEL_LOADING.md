@@ -15,14 +15,13 @@ Last reviewed: **2026-05-11** for v0.7.9.
 
 | Model | Status | Action |
 |---|---|---|
-| **SAM 2.1 Tiny** | ✅ One-tap | Click "SAM 2.1 Tiny" in the SAM panel |
-| **SAM 2.1 Base+** | ✅ One-tap | Click "SAM 2.1 Base+" in the SAM panel |
-| **MedSAM** | ✅ One-tap | Click "MedSAM" in the SAM panel |
-| **SAM 3 (Meta, 2026)** | ⚠️ BYO URL or local zip | See §3 |
-| **TotalSegmentator** | ❌ Cannot run in-browser | Run upstream Docker, load `.nii.gz` overlay (§4) |
-| **nnUNet (any task)** | ❌ Cannot run in-browser | Same as TotalSegmentator (§4) |
-| **MONAI bundles** | ⚠️ Manual ONNX export needed | See §5 |
-| **Custom HF ONNX export** | ✅ BYO URL | Click "Custom URL…" in the SAM panel |
+| **SAM 2.1 Tiny** | Yes, one tap | Click "SAM 2.1 Tiny" in the SAM panel |
+| **SAM 2.1 Base+** | Yes, one tap | Click "SAM 2.1 Base+" in the SAM panel |
+| **MedSAM** | Yes, one tap | Click "MedSAM" in the SAM panel |
+| **SAM 3 (Meta, 2026)** | Partly: bring your own URL or local zip | See §3 |
+| **nnUNet (any task)** | No: not a single static ONNX graph | Run it elsewhere, load the mask (§4) |
+| **MONAI bundles** | Partly: manual ONNX export needed | See §5 |
+| **Custom HF ONNX export** | Yes, bring your own URL | Click "Custom URL…" in the SAM panel |
 
 ---
 
@@ -103,73 +102,12 @@ Quantization variants (smaller = faster, slightly lower quality):
 
 ---
 
-## 4. TotalSegmentator (and any nnUNet task) — cannot run in-browser
+## 4. nnU-Net-style ensembles
 
-### Why
-
-This is the most-requested feature and the hardest to deliver. The
-honest reason:
-
-1. **TotalSegmentator is a 5-fold nnUNet ensemble.** Each "model" is
-   actually 5 separate networks whose outputs get averaged.
-2. **nnUNet uses sliding-window inference with dynamic patching.**
-   The image is broken into overlapping 3D patches at runtime, each
-   patch is run through the network, and the outputs are stitched
-   back together with Gaussian weighting. This control flow can't
-   be expressed as a single static ONNX graph.
-3. **No community export exists** — confirmed via the v0.7.9
-   researcher pass. People have asked for years; no one has shipped
-   one because it's not a single file conversion, it's a code
-   rewrite.
-
-So there's no "ONNX URL" we could point you at, and no "license
-acceptance" UI that would unlock automated download — the upstream
-project simply doesn't ship the format we'd need.
-
-### What to do instead — the recommended workflow
-
-This is what professional radiology workstations actually do too:
-**run inference outside the viewer, load the result as an overlay.**
-
-#### Option A — Docker (easiest)
-
-```bash
-docker pull wasserth/totalsegmentator:latest
-docker run --gpus all --rm -it \
-  -v /path/to/your/dicom:/input \
-  -v /path/to/output:/output \
-  wasserth/totalsegmentator:latest \
-  TotalSegmentator -i /input -o /output
-```
-
-This produces a `segmentations.nii.gz` (or per-organ `.nii.gz` files).
-
-#### Option B — Python (if you have a CUDA box)
-
-```bash
-pip install totalsegmentator
-TotalSegmentator -i your_ct.nii.gz -o output_dir
-```
-
-#### Loading the result back into Tamias
-
-1. Open the original CT in Tamias as the primary volume.
-2. Sidebar → **Add overlay** (or drag `segmentations.nii.gz` onto the
-   viewer).
-3. Tamias renders the multi-label mask using its `roi_i256` colormap
-   (each anatomy gets a distinct colour).
-
-You now have the same result as if Tamias had run TotalSegmentator
-itself — the pixels never leave your device after the upstream
-inference completes.
-
-#### When this might change
-
-- If the nnUNet team ships ONNX export support upstream → we can ship
-  TotalSegmentator as a one-tap preset.
-- If MONAI's "wholebody_ct_segmentation" bundle gets an ONNX export →
-  that's a different (smaller, single-network) wholebody model we
-  could bundle. As of 2026-05-11, it's PyTorch only.
+nnU-Net models are multi-fold ensembles with dynamic sliding-window
+patching; they don't export to one static ONNX graph. Run them outside
+TAMIAS and load the resulting `.nii.gz` / DICOM-SEG as a segmentation
+overlay. The pixels still never leave your device.
 
 ---
 
@@ -228,8 +166,7 @@ The model has to follow the SAM-style two-network split:
 
 If the model is a single-network classifier or a U-Net that takes the
 full image directly, it won't fit the SAM panel — it needs a
-different runner. The TotalSegmentator section above is the canonical
-example of "doesn't fit."
+different runner (see §4).
 
 ---
 
@@ -282,3 +219,76 @@ If you need a gated repo:
 Direct OAuth/token support is on the v0.8.x roadmap — it needs a
 secure token storage flow that doesn't leak the token to logs or
 IPC.
+
+---
+
+## 10. Segmentation models: voxel orientation
+
+A segmentation model's manifest declares the voxel order the network
+was trained on in `orientation`:
+
+| Value | Input given to the network |
+|---|---|
+| `"native"` (default when the field is absent) | The image as stored. Local NIfTI / NRRD: the file's own voxel order (TAMIAS keeps the parsed source volume next to the copy it shows in OHIF). DICOM and IDC series: OHIF's order (columns, rows, slices sorted along the slice normal; usually L, P, I for an axial CT). |
+| `"RAS"`, `"LPS"`, or any three-letter code with one of R/L, A/P, S/I each (`"LAS"`, `"RAI"`, …) | The volume reoriented so voxel axes i, j, k point as close as possible to those anatomical directions (nibabel's `as_closest_canonical` for RAS). |
+
+Reorientation only permutes and flips voxel axes: no interpolation, and an
+oblique acquisition keeps its tilt in the affine. After resampling to the
+manifest `spacing` and running the network, the label map comes back on the
+model grid with its voxel→RAS affine and is mapped onto OHIF's display grid
+(`resampleLabelsToGeometry`). Every grid involved is a permutation / flip of
+the same voxel lattice, so this mapping is exact: each output voxel lands on
+exactly one displayed voxel. Unit tests check the round trip for plain,
+flipped, permuted and oblique affines, for NIfTI sources against the DICOM
+series OHIF displays, and for a DICOM series through an RAS model
+(`tests/inference-orientation.test.ts`); the end-to-end test checks that a
+threshold model's output lines up with the image in the viewer and that a
+reversed or mirrored overlay does not.
+
+Exports follow the same rule in reverse. For a NIfTI / NRRD source the
+NIfTI mask is written on the source file's grid: its shape, voxel order and
+affine are the file's, so `mask.get_fdata()` lines up voxel for voxel with
+`img.get_fdata()` in nibabel. The header's sform and qform are both set
+(the qform quaternion, qfac and offsets are derived from the same affine), so
+readers that use either agree. DICOM / IDC sources are exported on OHIF's
+grid. `tests/export-source-grid.test.ts` checks this on `CT_AVM.nii.gz`
+through the app path; `tests/export-nifti.test.ts` checks the header against
+nibabel for flipped and oblique affines.
+
+Code: `src/lib/inference/orientation.ts` (axis codes, reorientation,
+`modelInput`), `src/components/InferencePanel.tsx` (source selection and
+mapping back). The run status line shows the axis code the network saw, for
+example `input RAS` or `input LPI (native)`.
+
+---
+
+## 11. OHIF's own AI labelmap tools
+
+The OHIF viewer has two AI-assisted tools of its own in the segmentation
+toolbox, **Marker Guided Labelmap** and **Labelmap Assist**. They run SAM
+ViT-B (fp16) with the onnxruntime bundled in OHIF (1.17.1, compiled into
+OHIF's own JS; its WASM binary is served from `/ohif/ort/`). Of OHIF's `ort/`
+folder only `ort-wasm-simd.jsep.wasm` ships: it is the one file that runtime
+loads with one thread and WASM SIMD (`scripts/vendor-ohif.mjs`, `OHIF_ORT_WASM`).
+It cannot share the app's own onnxruntime-web, whose WASM binary belongs to a
+different version.
+Upstream OHIF downloads the weights from huggingface.co on first use;
+TAMIAS's viewer does not reach that host, so:
+
+1. Get the two files `sam_vit_b_01ec64.encoder-fp16.onnx` and
+   `sam_vit_b_01ec64.decoder.onnx` (repository `schmuell/sam-b-fp16` on
+   Hugging Face) on any machine.
+2. Settings → **OHIF AI tools** → **Load model files**. They are stored in
+   this browser's Cache Storage under the same-origin URLs the viewer asks
+   for (`/ohif/__tamias__/ai/sam-b/…`); no server serves that path.
+
+Limits, stated plainly:
+
+- The tools use the WebGPU execution provider, as upstream does. Without a
+  WebGPU adapter (some Linux and Firefox setups, headless browsers) they
+  report "no available backend". A CPU fallback does not work with the
+  WebGPU build of the runtime once GPU initialisation has failed.
+- The runtime runs single-threaded: its thread pool is started from blob:
+  URLs that call `importScripts(blob:)`, which the viewer's
+  `script-src 'self'` policy forbids. With WebGPU the heavy work is on the
+  GPU, so this costs little.

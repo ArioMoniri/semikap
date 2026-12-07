@@ -1,5 +1,9 @@
 # Corrected statistical tests for model comparison
 
+> See also [EVALUATION.md](../EVALUATION.md) for the paired t-test leaderboard
+> (independent test cases, Holm / Benjamini–Hochberg, TOST), decision-aware scoring
+> (threshold-weighted Brier, net benefit) and step-level scoring of diagnostic traces.
+
 Adapted from the [`correctR`](https://hendersontrent.github.io/correctR/) R package
 (Henderson & Trent). When two models are compared on **resampled** data (CV folds
 or repeated train/test splits), the per-fold performance differences are **not
@@ -78,4 +82,10 @@ values in `tests/`):
 - Benavoli, A., Corani, G., Demšar, J. & Zaffalon, M. (2017). *Time for a Change: a Tutorial for Comparing Multiple Classifiers Through Bayesian Analysis.* JMLR 18.
 - Henderson, T. (2023). *correctR.* https://hendersontrent.github.io/correctR/
 
-All local / on-device — the on-prem invariant guard covers `src/lib/stats/`.
+- **Paired t leaderboard, TOST, Holm / BH** (`paired-t.ts`) — for independent test
+  cases (one score per case per model). Not for CV folds: use the corrected tests above.
+  See [EVALUATION.md](../EVALUATION.md#1-paired-comparison-on-the-same-cases).
+- **Threshold-weighted score S_ν and decision curves** (`src/lib/eval/decision.ts`) —
+  see [EVALUATION.md](../EVALUATION.md#2-decision-aware-scoring).
+
+All local / on-device — the on-prem invariant guard covers `src/lib/stats/` and `src/lib/eval/`.

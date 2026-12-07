@@ -1,5 +1,8 @@
-import type { InferenceSession, Tensor } from 'onnxruntime-web';
+import type { ort as Ort } from './ort-runtime';
 import type { Bytes } from '../../types';
+
+type InferenceSession = Ort.InferenceSession;
+type Tensor = Ort.Tensor;
 
 /**
  * Sliding-window 3D inference. Mirrors the algorithm used by MONAI's
@@ -77,8 +80,8 @@ export async function slidingWindowInference(
   // Pre-compute the per-patch weighting kernel.
   const kernel = blend === 'gaussian' ? gaussian3D(PX, PY, PZ) : constant3D(PX, PY, PZ);
 
-  // Lazy-load the runtime so the worker bundle stays slim.
-  const ort = await import('onnxruntime-web');
+  // The runtime the session was created with (src/lib/inference/ort-runtime.ts).
+  const { ort } = await import('./ort-runtime');
 
   for (const z0 of zs) {
     for (const y0 of ys) {

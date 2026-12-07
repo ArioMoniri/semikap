@@ -5,7 +5,7 @@ import { preparePreprocessing } from '../lib/inference/preprocess';
 import { resampleNearest, labelCounts } from '../lib/inference/postprocess';
 import { slidingWindowInference } from '../lib/inference/sliding-window';
 import { createSession, type Provider } from '../lib/inference/ort';
-import type { Tensor } from 'onnxruntime-web';
+import type { ort as Ort } from '../lib/inference/ort-runtime';
 
 export interface InferenceInputs {
   /** Raw voxel data of the loaded volume. */
@@ -52,9 +52,9 @@ const api: InferenceApi = {
     let modelDims: [number, number, number];
 
     if (inputs.manifest.inference.type === 'whole') {
-      const ort = await import('onnxruntime-web');
+      const { ort } = await import('../lib/inference/ort-runtime');
       const inputName = session.inputNames[0]!;
-      const tensor: Tensor = new ort.Tensor(
+      const tensor: Ort.Tensor = new ort.Tensor(
         'float32',
         pre.data,
         [1, 1, pre.dims[2], pre.dims[1], pre.dims[0]]

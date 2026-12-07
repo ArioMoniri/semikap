@@ -25,6 +25,8 @@ export interface ReferenceSnapshot {
   mask: Uint8Array;
   dims: [number, number, number];
   spacing: [number, number, number];
+  /** Label value → name (from the model manifest or the viewer segmentation), when known. */
+  segmentNames?: Record<number, string>;
 }
 
 interface BenchmarkState {

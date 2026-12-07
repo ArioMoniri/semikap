@@ -11,22 +11,43 @@
 // the ToolsPanel screenshot button can save straight into that folder
 // after a single permission re-grant.
 
+import { warnStorage } from './storage-probe';
+
 const DB_NAME = 'tamias-prefs';
 const STORE = 'handles';
 const DB_VERSION = 1;
 
+// Every step can fail where the browser window keeps no data (WebKit private
+// window, sandboxed frame): open() may throw, a transaction may throw or
+// abort. Each failure resolves to null instead of rejecting; the folder is
+// then simply not remembered.
 function openDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   return new Promise((resolve) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    let req: IDBOpenDBRequest;
+    try {
+      req = indexedDB.open(DB_NAME, DB_VERSION);
+    } catch (e) {
+      warnStorage('Saved folders', e);
+      resolve(null);
+      return;
+    }
     req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE)) {
-        db.createObjectStore(STORE);
+      try {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE)) {
+          db.createObjectStore(STORE);
+        }
+      } catch {
+        /* onerror follows */
       }
     };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => resolve(null);
+    req.onerror = () => {
+      warnStorage('Saved folders', req.error);
+      resolve(null);
+    };
+    req.onblocked = () => resolve(null);
   });
 }
 
@@ -37,12 +58,22 @@ function tx<T>(
   return openDb().then((db) => {
     if (!db) return null;
     return new Promise<T | null>((resolve) => {
-      const transaction = db.transaction(STORE, mode);
-      const store = transaction.objectStore(STORE);
-      const req = fn(store);
-      req.onsuccess = () => resolve((req.result as T) ?? null);
-      req.onerror = () => resolve(null);
-      transaction.oncomplete = () => db.close();
+      try {
+        const transaction = db.transaction(STORE, mode);
+        const store = transaction.objectStore(STORE);
+        const req = fn(store);
+        req.onsuccess = () => resolve((req.result as T) ?? null);
+        req.onerror = () => resolve(null);
+        transaction.oncomplete = () => db.close();
+        transaction.onabort = () => {
+          db.close();
+          resolve(null);
+        };
+      } catch (e) {
+        warnStorage('Saved folders', e);
+        db.close();
+        resolve(null);
+      }
     });
   });
 }
@@ -94,7 +125,6 @@ export async function requestHandlePermission(
   return state === 'granted';
 }
 
-export const SCREENSHOT_DIR_KEY = 'screenshotDirHandle';
 /** v0.8.2 — model download directory chosen by the user in Settings.
  *  When set, SAM weights (graph + sidecar) go to <dir>/sam-cache/ instead
  *  of the invisible OPFS cache. Same IDB-backed persistence pattern as

@@ -1,4 +1,4 @@
-# 🧪 TAMIAS test kit
+# TAMIAS test kit
 
 A self-contained 3-file bundle that lets you verify your TAMIAS install end-to-end without hunting for medical imaging data or ML models elsewhere. Total size: **~470 KB**.
 
@@ -21,10 +21,10 @@ Logic:  fg_logit = voxels - 0.5    (after min-max normalisation to [0, 1])
 ```
 
 So you get a clean "everything bright is the segmentation" result on the CT image. Useful for confirming:
-- File loading works (DICOM/NIfTI/NRRD ingestion via NiiVue)
+- File loading works (DICOM/NIfTI/NRRD opened in the OHIF viewer)
 - Manifest parsing + SHA-256 verification
 - Sliding-window inference (it's set to 64×64×64 patches, 25% overlap)
-- Mask overlay rendering on the viewer
+- The result appearing as an OHIF segmentation
 - WebGPU vs WASM-SIMD backend selection
 - Mask export (NIfTI / DICOM-SEG)
 
@@ -91,13 +91,26 @@ For DICOM specifically, the smallest reliable source is **[3D Slicer's MR-head s
 Swap the toy threshold model for a real medical AI:
 
 - **[MONAI Model Zoo](https://monai.io/model-zoo.html)** — bundles for spleen, prostate, pancreas, liver, etc. Each can be exported to ONNX with the bundle's `convert_to_onnx.py` script.
-- **[TotalSegmentator](https://github.com/wasserth/TotalSegmentator)** — 104-class whole-body organ segmentation. PyTorch by default; community ONNX exports exist on Hugging Face.
 - **[MedSAM](https://github.com/bowang-lab/MedSAM)** — interactive medical Segment Anything. Has ONNX export instructions in their repo.
 - **[SAM-Med2D](https://github.com/OpenGVLab/SAM-Med2D)** — 2D medical SAM with smaller weights.
 - **[nnU-Net pre-trained models](https://github.com/MIC-DKFZ/nnUNet)** — DKFZ's task-specific models. Convert via `nnUNet_export_model_to_onnx`.
 - **[Hugging Face](https://huggingface.co/models?search=medical+onnx)** — search "medical onnx".
 
 Pair any of these with a matching modality + spacing + normalisation in your manifest, and TAMIAS will run them. See **[Bring your own model](../README.md#-bring-your-own-model)** for the full manifest schema.
+
+## Benchmark result tables
+
+Synthetic tables for the Benchmark import and comparison panels; both open with **Load example**
+and need no model or images:
+
+- [`results/segmentation-results.csv`](results/segmentation-results.csv): two segmentation models
+  on 24 cases from 18 patients (Dice, IoU, HD95, ASSD, `patientId`). Benchmark → Import.
+- [`results/classification-results.csv`](results/classification-results.csv): two classifiers'
+  probabilities on 80 cases from 64 patients (`caseId, patientId, label, scoreA, scoreB`).
+  Benchmark → Leaderboard, Paired model comparison.
+
+Their reference statistics (paired t, DeLong ΔAUC and AUC CIs, per-case Brier) are listed in
+[docs/EVALUATION.md](../docs/EVALUATION.md#verification) and checked in `tests/example-results.test.ts`.
 
 ## License
 

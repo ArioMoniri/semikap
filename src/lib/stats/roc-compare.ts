@@ -6,14 +6,29 @@
  * models on the same subjects. Pure, no dependencies.
  */
 
-import { normalTwoTailedP } from './normal';
+import { normalQuantile, normalTwoTailedP } from './normal';
 
 export interface DeLongResult {
+  /** Name of the test, for reports. */
+  test: 'DeLong (paired, two-sided)';
   auc1: number;
   auc2: number;
+  /** Effect size: auc1 − auc2. */
   aucDiff: number;
   /** Estimated variance of (auc1 − auc2). */
   variance: number;
+  /** Standard error of (auc1 − auc2) = √variance. */
+  se: number;
+  /** (1 − α) CI of auc1 − auc2: aucDiff ± z_{1−α/2}·se (as pROC roc.test). */
+  ciLow: number;
+  ciHigh: number;
+  /** 1 − α. */
+  confLevel: number;
+  /** DeLong standard error and (1 − α) CI of each AUC, clipped to [0, 1] (as pROC ci.auc). */
+  auc1Se: number;
+  auc2Se: number;
+  auc1Ci: [number, number];
+  auc2Ci: [number, number];
   z: number;
   pValue: number;
   significant: boolean;
@@ -114,13 +129,30 @@ export function deLongTest(
   const variance = s00 + s11 - 2 * s01;
 
   const aucDiff = aucs[0]! - aucs[1]!;
+  if (!(alpha > 0 && alpha < 1)) throw new Error('deLongTest: alpha must be in (0, 1).');
+  const q = normalQuantile(1 - alpha / 2);
+  const se = Math.sqrt(Math.max(0, variance));
+  const clip = (v: number) => Math.min(1, Math.max(0, v));
+  const aucCi = (auc: number, v: number): [number, number] => {
+    const s = Math.sqrt(Math.max(0, v));
+    return [clip(auc - q * s), clip(auc + q * s)];
+  };
   const z = variance > 0 ? aucDiff / Math.sqrt(variance) : aucDiff === 0 ? 0 : Infinity * Math.sign(aucDiff);
   const pValue = variance > 0 ? normalTwoTailedP(z) : aucDiff === 0 ? 1 : 0;
   return {
+    test: 'DeLong (paired, two-sided)',
     auc1: aucs[0]!,
     auc2: aucs[1]!,
     aucDiff,
     variance,
+    se,
+    ciLow: aucDiff - q * se,
+    ciHigh: aucDiff + q * se,
+    confLevel: 1 - alpha,
+    auc1Se: Math.sqrt(Math.max(0, s00)),
+    auc2Se: Math.sqrt(Math.max(0, s11)),
+    auc1Ci: aucCi(aucs[0]!, s00),
+    auc2Ci: aucCi(aucs[1]!, s11),
     z,
     pValue,
     significant: pValue < alpha,

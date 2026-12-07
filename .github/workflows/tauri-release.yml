@@ -103,7 +103,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('src-tauri/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ matrix.target }}-cargo-
 
@@ -197,7 +197,7 @@ jobs:
 
             ### 🧠 What you'll need to actually run inference
 
-            TAMIAS doesn't ship medical AI models — bring your own ONNX. Or click **Examples → Download** in the app to fetch a tiny smoke-test kit and run an end-to-end inference in seconds. See [`examples/README.md`](https://github.com/${{ github.repository }}/blob/main/examples/README.md) for sources of real medical models (MONAI Model Zoo, TotalSegmentator, MedSAM, …).
+            TAMIAS doesn't ship medical AI models — bring your own ONNX. Or click **Examples → Download** in the app to fetch a tiny smoke-test kit and run an end-to-end inference in seconds. See [`examples/README.md`](https://github.com/${{ github.repository }}/blob/main/examples/README.md) for sources of real medical models (MONAI Model Zoo, MedSAM, …).
 
             ### 📚 Learn more
 
@@ -216,7 +216,13 @@ jobs:
           # matrix. We reassemble it once in alias-assets after all builds are
           # done — see "Reassemble latest.json from all .sig files" below.
           includeUpdaterJson: false
-          args: --target ${{ matrix.target }}
+          # tauri.conf.json keeps `bundle.createUpdaterArtifacts` false so a
+          # local `tauri build` succeeds without TAURI_SIGNING_PRIVATE_KEY.
+          # Releases merge src-tauri/tauri.updater.conf.json, which turns it
+          # on: the .app.tar.gz / AppImage / setup.exe bundles get their
+          # .sig files for latest.json (the build fails if the key is
+          # missing, which is what a release wants).
+          args: --target ${{ matrix.target }} --config src-tauri/tauri.updater.conf.json
 
   # Republish each platform-specific bundle under a stable, version-less alias
   # so the README download buttons always point at

@@ -25,13 +25,18 @@ const ROOTS = [
   'src/lib/registry',
   'src/lib/workspace',
   'src/lib/stats',
+  'src/lib/monitor',
+  'src/lib/eval',
   'src/components/plots',
+  'src/lib/foundation/eval',
 ];
 const EXTRA_FILES = [
   'src/lib/state/benchmarkStore.ts',
   'src/lib/ui/download.ts',
   'src/workers/metrics.worker.ts',
-  'src/components/BenchmarkPanel.tsx',
+  'src/components/BenchmarkWorkspace.tsx',
+  'src/components/ModelRegistry.tsx',
+  'src/lib/ohif/series-source.ts',
   'src/components/BenchmarkAnalysisPanel.tsx',
   'src/components/BenchmarkGovernancePanel.tsx',
   'src/components/BenchmarkClassifyPanel.tsx',
@@ -41,8 +46,26 @@ const EXTRA_FILES = [
   'src/components/BenchmarkBatchPanel.tsx',
   'src/components/BenchmarkResultsImportPanel.tsx',
   'src/components/BenchmarkGuide.tsx',
+  'src/components/MonitoringPanel.tsx',
+  'src/components/ModelComparePanel.tsx',
+  'src/components/TraceEvalPanel.tsx',
   'src/components/MaskDiffCanvas.tsx',
   'src/components/WorkspacePicker.tsx',
+  // Foundation models: everything except runtime.ts (explicit Hugging Face download)
+  // and the Transformers.js engine's local-only fetch shim (engines/tjs-*.ts), which
+  // foundation-egress.test.ts checks instead.
+  'src/lib/foundation/store.ts',
+  'src/lib/foundation/dataset.ts',
+  'src/lib/foundation/image-source.ts',
+  'src/lib/foundation/preprocess.ts',
+  'src/lib/foundation/manifest.ts',
+  'src/lib/foundation/engines/ort-engine.ts',
+  'src/lib/foundation/hub.ts',
+  'src/lib/foundation/cache.ts',
+  'src/workers/foundation.worker.ts',
+  'src/components/FoundationPanel.tsx',
+  'src/components/FoundationBenchmarkPanel.tsx',
+  'src/components/ModelsWorkspace.tsx',
 ];
 
 // Egress / non-offline primitives. Written to match CALLS, not the word

@@ -4,10 +4,11 @@
  * never see each other's runs.
  *
  * The NDJSON (de)serialization core is pure and unit-tested; the OPFS I/O is a
- * thin wrapper that degrades to a no-op / empty list when OPFS is unavailable
- * (e.g. during SSR or in a locked-down context).
+ * thin wrapper. Where OPFS is unavailable or refuses writes (a private window,
+ * an insecure context) the records are kept in memory for the session.
  */
 
+import { sessionStore } from '../fs/storage-probe';
 import { profileScope } from '../workspace/profiles';
 import type { BenchmarkRecord } from './types';
 
@@ -34,12 +35,8 @@ export function parseNdjson(text: string): BenchmarkRecord[] {
   return out;
 }
 
-async function opfsRoot(): Promise<FileSystemDirectoryHandle | null> {
-  if (typeof navigator === 'undefined') return null;
-  if (!('storage' in navigator) || !('getDirectory' in navigator.storage)) return null;
-  const r = await navigator.storage.getDirectory();
-  return r.getDirectoryHandle(ROOT_DIR, { create: true });
-}
+/** OPFS folder, or memory for the session where OPFS is blocked (private window). */
+const store = sessionStore(ROOT_DIR);
 
 function fileName(profileId: string): string {
   return `${profileScope(profileId).key('runs')}.ndjson`;
@@ -47,21 +44,21 @@ function fileName(profileId: string): string {
 
 /** Append one record to a profile's benchmark file. */
 export async function appendRecord(profileId: string, record: BenchmarkRecord): Promise<void> {
-  const dir = await opfsRoot();
-  if (!dir) return;
+  await appendRecords(profileId, [record]);
+}
+
+/** Append several records with one read and one rewrite of the profile's file. */
+export async function appendRecords(profileId: string, records: readonly BenchmarkRecord[]): Promise<void> {
+  if (records.length === 0) return;
   const existing = await listRecords(profileId);
-  existing.push(record);
-  const handle = await dir.getFileHandle(fileName(profileId), { create: true });
-  const writable = await handle.createWritable();
-  await writable.write(new TextEncoder().encode(serializeNdjson(existing)));
-  await writable.close();
+  existing.push(...records);
+  await store.write(fileName(profileId), serializeNdjson(existing));
 }
 
 /** List all records for a profile (newest last, as appended). */
 export async function listRecords(profileId: string): Promise<BenchmarkRecord[]> {
-  const dir = await opfsRoot();
-  if (!dir) return [];
   try {
+    const dir = await store.dir();
     const handle = await dir.getFileHandle(fileName(profileId));
     const file = await handle.getFile();
     return parseNdjson(await file.text());
@@ -72,7 +69,6 @@ export async function listRecords(profileId: string): Promise<BenchmarkRecord[]>
 
 /** Delete all records for a profile. */
 export async function clearRecords(profileId: string): Promise<void> {
-  const dir = await opfsRoot();
-  if (!dir) return;
+  const dir = await store.dir();
   await dir.removeEntry(fileName(profileId)).catch(() => undefined);
 }

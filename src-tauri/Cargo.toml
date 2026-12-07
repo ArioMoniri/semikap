@@ -20,15 +20,26 @@ tauri-build = { version = "2", features = [] }
 # diagnose worker / ORT failures unless we ship a debug build. The flag is
 # already on in `tauri dev` regardless; this line just turns it on for `tauri
 # build` too. Cost: a few hundred KB of WebKit inspector glue per binary.
-tauri = { version = "2", features = ["devtools"] }
-tauri-plugin-updater = "2"
-tauri-plugin-process = "2"
-tauri-plugin-shell = "2"
+#
+# Versions: the Tauri CLI refuses to build when a crate and its npm package
+# (`@tauri-apps/api` for `tauri`, `@tauri-apps/plugin-<x>` for
+# `tauri-plugin-<x>`) differ in major.minor. Both sides use `~` (same minor)
+# and both lock files are committed; tests/tauri-versions.test.ts checks
+# they agree. Bump a crate and its npm package together.
+tauri = { version = "~2.13", features = ["devtools"] }
+tauri-plugin-updater = "~2.14"
+tauri-plugin-process = "~2.4"
+tauri-plugin-shell = "~2.6"
 # v0.8.5 — opener plugin for revealItemInDir (Settings → Files browser
 # "Show in Finder"). Replaces the old shell-API open helpers in Tauri 2.x.
-tauri-plugin-opener = "2"
-serde = { version = "1", features = ["derive"] }
+tauri-plugin-opener = "~2.7"
+# tauri::generate_context!() expands to code that names serde_json; also used
+# to build the localhost capability and the desktop-info script.
 serde_json = "1"
+# The http://127.0.0.1 asset server (src/localhost.rs). The same small HTTP
+# server the official tauri-plugin-localhost uses; see that file for why
+# TAMIAS serves the assets itself instead of using the plugin.
+tiny_http = "0.12"
 
 [features]
 default = ["custom-protocol"]

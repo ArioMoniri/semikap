@@ -19,3 +19,10 @@ tauri-signing.key.pub
 # claude-flow tooling state (ephemeral)
 .claude-flow/
 .claude/
+test-results/
+playwright-report/
+
+# Vendored OHIF viewer: verified @ohif/app tarball + extracted dist/ (.cache/ohif)
+# and the copy served at /ohif/ (public/ohif), both made by scripts/vendor-ohif.mjs
+public/ohif/
+.cache/ohif/

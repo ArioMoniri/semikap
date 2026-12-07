@@ -1,0 +1,154 @@
+/**
+ * TAMIAS boot shim for the embedded OHIF viewer (copied to
+ * /ohif/tamias-boot.js by scripts/vendor-ohif.mjs and loaded before
+ * app-config.js).
+ *
+ * 1. Replaces OHIF's two inline <script> blocks (PUBLIC_URL and
+ *    browserImportFunction) so the viewer runs under a CSP without
+ *    'unsafe-inline'.
+ * 2. Serves local-study manifests to OHIF's `dicomjson` data source. The
+ *    TAMIAS shell (the parent window, same origin) keeps DICOM-JSON manifests
+ *    in memory under `window.__TAMIAS_OHIF__.manifests`; OHIF fetches them at
+ *    /ohif/__tamias__/<id>.json and this wrapper answers from that map. The
+ *    request never reaches the network, and it survives viewer reloads.
+ *    When the page is not on http(s) (the desktop app's tauri://localhost
+ *    fallback) the shell uses LOCAL_ORIGIN instead, since OHIF only accepts
+ *    http(s) manifest URLs (src/lib/ohif/bridge-core.ts, manifestUrlFor).
+ * 3. Answers OHIF AI-tool model requests (/ohif/__tamias__/ai/…) that missed
+ *    Cache Storage with a 404 that says what to do. The models are installed
+ *    into Cache Storage by the shell (src/lib/ohif/ai-models.ts); OHIF reads
+ *    them from there and only falls back to fetch when they are missing.
+ * 4. Records failed requests to the IDC image proxy (fetch and XHR) on
+ *    `window.__tamiasHttpErrors`, so the shell can stop an IDC open at once
+ *    with the reason (HTTP 403 quota, 5xx, network down).
+ * 5. Makes a slice change on a destroyed cornerstone stack viewport a no-op.
+ *    OHIF scrolls with a 40 ms debounce; when the viewport is replaced inside
+ *    that window (a DICOM-SEG shown on its series, a resize during the swap)
+ *    the late call threw "The stack viewport has been destroyed" as an
+ *    uncaught page error. There is nothing left to render, so it is dropped.
+ */
+(function () {
+  window.PUBLIC_URL = '/ohif/';
+  window.browserImportFunction = function (n) {
+    return import(n);
+  };
+
+  var PREFIX = '/ohif/__tamias__/';
+  var LOCAL_ORIGIN = 'http://tamias-local.invalid';
+  var IDC_PROXY = 'https://proxy.imaging.datacommons.cancer.gov/';
+
+  // 4. Failed requests to the IDC image proxy (HTTP >= 400, or a network
+  //    error: status 0), newest last, for the shell's bridge: a refused or
+  //    unreachable proxy then fails the open at once with the reason instead
+  //    of the viewer waiting for images that never come. Aborted requests
+  //    (OHIF cancels prefetches) are not failures.
+  var httpErrors = [];
+  window.__tamiasHttpErrors = httpErrors;
+  function recordFailure(url, status) {
+    if (String(url).indexOf(IDC_PROXY) !== 0) return;
+    httpErrors.push({ status: status, at: Date.now() });
+    if (httpErrors.length > 50) httpErrors.shift();
+  }
+  var Xhr = window.XMLHttpRequest || (typeof XMLHttpRequest !== 'undefined' ? XMLHttpRequest : null);
+  if (Xhr && Xhr.prototype) {
+    var originalOpen = Xhr.prototype.open;
+    var originalSend = Xhr.prototype.send;
+    Xhr.prototype.open = function (method, url) {
+      this.__tamiasUrl = url;
+      return originalOpen.apply(this, arguments);
+    };
+    Xhr.prototype.send = function () {
+      var xhr = this;
+      var url = xhr.__tamiasUrl;
+      if (url && String(url).indexOf(IDC_PROXY) === 0) {
+        xhr.addEventListener('load', function () {
+          if (xhr.status >= 400) recordFailure(url, xhr.status);
+        });
+        xhr.addEventListener('error', function () {
+          recordFailure(url, 0);
+        });
+      }
+      return originalSend.apply(this, arguments);
+    };
+  }
+
+  // 5. Late slice changes on destroyed stack viewports. cornerstone is set
+  //    on window by OHIF's bundles after this script; poll for it a while.
+  function guardDestroyedStack() {
+    var cs = window.cornerstone;
+    var P = cs && cs.StackViewport && cs.StackViewport.prototype;
+    if (!P || typeof P.setImageIdIndex !== 'function') return false;
+    if (!P.setImageIdIndex.__tamiasGuard) {
+      var originalSetIndex = P.setImageIdIndex;
+      P.setImageIdIndex = function () {
+        if (this.isDisabled) return Promise.resolve(undefined);
+        return originalSetIndex.apply(this, arguments);
+      };
+      P.setImageIdIndex.__tamiasGuard = true;
+    }
+    return true;
+  }
+  if (!guardDestroyedStack() && typeof setInterval === 'function') {
+    var guardTries = 0;
+    var guardTimer = setInterval(function () {
+      if (guardDestroyedStack() || ++guardTries > 1200) clearInterval(guardTimer);
+    }, 50);
+  }
+
+  var originalFetch = window.fetch;
+  if (typeof originalFetch !== 'function') return;
+
+  function registry() {
+    try {
+      var host = window.parent && window.parent !== window ? window.parent : window;
+      return host.__TAMIAS_OHIF__ || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  window.fetch = function (input, init) {
+    var raw = typeof input === 'string' ? input : input && input.url;
+    if (raw) {
+      var url;
+      try {
+        url = new URL(raw, window.location.href);
+      } catch (e) {
+        url = null;
+      }
+      var ours = url && (url.origin === window.location.origin || url.origin === LOCAL_ORIGIN);
+      if (ours && url.pathname.indexOf(PREFIX) === 0) {
+        if (url.pathname.indexOf(PREFIX + 'ai/') === 0) {
+          return Promise.resolve(
+            new Response(
+              'OHIF AI model not installed. Load the SAM ViT-B files in TAMIAS Settings, OHIF AI tools.',
+              { status: 404 }
+            )
+          );
+        }
+        var id = url.pathname.slice(PREFIX.length).replace(/\.json$/, '');
+        var reg = registry();
+        var body = reg && reg.manifests && reg.manifests.get(id);
+        if (typeof body === 'string') {
+          return Promise.resolve(
+            new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } })
+          );
+        }
+        return Promise.resolve(new Response('Unknown local study', { status: 404 }));
+      }
+      if (url && url.href.indexOf(IDC_PROXY) === 0) {
+        return originalFetch.call(window, input, init).then(
+          function (res) {
+            if (res.status >= 400) recordFailure(url.href, res.status);
+            return res;
+          },
+          function (err) {
+            if (!err || err.name !== 'AbortError') recordFailure(url.href, 0);
+            throw err;
+          }
+        );
+      }
+    }
+    return originalFetch.call(window, input, init);
+  };
+})();

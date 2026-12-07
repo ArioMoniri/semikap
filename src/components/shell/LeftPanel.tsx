@@ -1,0 +1,89 @@
+import { useCallback, useRef, type ReactNode } from 'react';
+import { cn } from '../../lib/ui/cn';
+
+import { PANEL_MAX as MAX, PANEL_MIN as MIN, PANEL_DEFAULT as DEFAULT } from './usePanelWidth';
+
+/**
+ * The left panel of a workspace. With `onWidth` it has a resize handle: a
+ * focusable separator you drag, or move with the arrow keys (Home resets).
+ * Without it the panel is a fixed-width column (the Benchmark and Models
+ * page lists) with a plain border, so it never changes the width other
+ * workspaces share.
+ */
+export function LeftPanel({
+  width,
+  onWidth,
+  collapsed,
+  label,
+  children,
+  className,
+}: {
+  width: number;
+  onWidth?(w: number): void;
+  collapsed: boolean;
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  const dragging = useRef(false);
+  const onPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!onWidth) return;
+      e.preventDefault();
+      dragging.current = true;
+      const startX = e.clientX;
+      const startW = width;
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+      const onMove = (ev: PointerEvent) => {
+        if (dragging.current) onWidth(Math.max(MIN, Math.min(MAX, startW + ev.clientX - startX)));
+      };
+      const onUp = () => {
+        dragging.current = false;
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [width, onWidth]
+  );
+
+  if (collapsed) return null;
+  return (
+    <>
+      <aside
+        aria-label={label}
+        className={cn('flex min-h-0 shrink-0 flex-col overflow-hidden bg-panel', !onWidth && 'border-r border-line', className)}
+        style={{ width }}
+      >
+        {children}
+      </aside>
+      {onWidth && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={`Resize ${label.toLowerCase()}`}
+          aria-valuemin={MIN}
+          aria-valuemax={MAX}
+          aria-valuenow={width}
+          tabIndex={0}
+          onPointerDown={onPointerDown}
+          onDoubleClick={() => onWidth(DEFAULT)}
+          onKeyDown={(e) => {
+            const step = e.shiftKey ? 40 : 10;
+            if (e.key === 'ArrowLeft') onWidth(Math.max(MIN, width - step));
+            else if (e.key === 'ArrowRight') onWidth(Math.min(MAX, width + step));
+            else if (e.key === 'Home') onWidth(DEFAULT);
+            else return;
+            e.preventDefault();
+          }}
+          title="Drag to resize. Double-click to reset."
+          className="relative w-px shrink-0 cursor-col-resize bg-line after:absolute after:inset-y-0 after:-left-1 after:-right-1 after:content-[''] hover:bg-accent focus-visible:bg-accent"
+        />
+      )}
+    </>
+  );
+}

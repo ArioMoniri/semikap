@@ -1,4 +1,4 @@
-# 🔏 Code signing & macOS notarisation
+# Code signing & macOS notarisation
 
 This is **optional** but strongly recommended. Without it:
 - macOS shows "TAMIAS is damaged and can't be opened" (Gatekeeper quarantining an unsigned bundle)
@@ -11,7 +11,7 @@ This doc covers the **macOS** flow end-to-end. Windows code signing is similar i
 
 ---
 
-## 🚑 Right-now fix for end users with a "damaged" DMG
+## Right-now fix for end users with a "damaged" DMG
 
 Until you complete the signing setup, anyone who downloads the macOS `.dmg` can bypass Gatekeeper manually. Tell them this one-liner:
 
@@ -21,11 +21,11 @@ xattr -cr /Applications/TAMIAS.app
 
 That strips the `com.apple.quarantine` extended attribute Apple added on download. The app then launches normally. Run it once after dragging TAMIAS.app to Applications.
 
-> 📝 You can skip step "Move to Applications" entirely if you prefer — open the DMG, right-click TAMIAS.app → **Open** → confirm the dialog. macOS remembers the trust decision per-app.
+> You can skip step "Move to Applications" entirely if you prefer — open the DMG, right-click TAMIAS.app → **Open** → confirm the dialog. macOS remembers the trust decision per-app.
 
 ---
 
-## ☂️ macOS signing + notarisation, end-to-end
+## macOS signing + notarisation, end-to-end
 
 You need an **Apple Developer Program** account ($99/year). The certificate type is **Developer ID Application**, NOT a Mac App Store certificate.
 
@@ -121,7 +121,7 @@ If you see `accepted source=Notarized Developer ID`, end users will see no Gatek
 
 ---
 
-## 🖼️ Windows code signing (Authenticode)
+## Windows code signing (Authenticode)
 
 Windows users see a SmartScreen "unrecognised app" warning by default. To remove it you need an **Authenticode code-signing certificate** from a CA (DigiCert, Sectigo, etc., $250–600/year). EV certificates skip the SmartScreen reputation phase entirely.
 

@@ -1,9 +1,8 @@
 import { useCallback, useState } from 'react';
-import { Info, RefreshCw, ExternalLink as ExternalLinkIcon, CheckCircle2, AlertCircle } from 'lucide-react';
-import { checkDesktopUpdate, isTauri, type DesktopUpdateInfo } from '../lib/desktop/updater';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card';
+import { ExternalLink as ExternalLinkIcon, RefreshCw } from 'lucide-react';
+import { checkDesktopUpdate, desktopInfo, isTauri, type DesktopUpdateInfo } from '../lib/desktop/updater';
 import { Button } from './ui/Button';
-import { Badge } from './ui/Badge';
+import { InlineMessage, KeyValue } from './ui/Panel';
 import { ExternalLink } from './ExternalLink';
 
 const REPO_URL = 'https://github.com/ArioMoniri/semikap';
@@ -13,14 +12,15 @@ type CheckState =
   | { kind: 'idle' }
   | { kind: 'checking' }
   | { kind: 'up-to-date' }
+  | { kind: 'debug-build' }
   | { kind: 'available'; info: DesktopUpdateInfo }
   | { kind: 'browser' }
   | { kind: 'error'; message: string };
 
 /**
- * Visible app version + manual "Check for updates" button. Different copy on
- * the desktop app (uses Tauri's signed updater) vs the browser PWA (relies on
- * the service worker, but we link to the releases page so users can verify).
+ * Settings → About: what TAMIAS is, the installed version, the update check
+ * (Tauri's signed updater on desktop; the web app updates on reload) and the
+ * project links. Version numbers live here, not in the working UI.
  */
 export function AboutPanel() {
   const [state, setState] = useState<CheckState>({ kind: 'idle' });
@@ -34,6 +34,7 @@ export function AboutPanel() {
     setState({ kind: 'checking' });
     const info = await checkDesktopUpdate();
     if (info.available) setState({ kind: 'available', info });
+    else if (info.skipped === 'debug-build') setState({ kind: 'debug-build' });
     else setState({ kind: 'up-to-date' });
   }, []);
 
@@ -49,76 +50,64 @@ export function AboutPanel() {
   }, [state]);
 
   return (
-    <Card>
-      <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
-        <div className="space-y-1">
-          <CardTitle className="flex items-center gap-2">
-            <Info className="h-4 w-4 text-tamias-accent" /> About
-          </CardTitle>
-          <CardDescription>Installed version and update check.</CardDescription>
-        </div>
-        <Badge variant="outline" className="font-mono">v{__APP_VERSION__}</Badge>
-      </CardHeader>
-      <CardContent className="space-y-2 text-xs">
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleCheck}
-            disabled={state.kind === 'checking'}
-            className="gap-1.5"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${state.kind === 'checking' ? 'animate-spin' : ''}`} />
-            {state.kind === 'checking' ? 'Checking…' : 'Check for updates'}
-          </Button>
-          <ExternalLink
-            href={RELEASES_URL}
-            className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            Releases <ExternalLinkIcon className="h-3 w-3" />
+    <div className="space-y-4">
+      <div className="space-y-1">
+        <p className="text-body text-fg">Evaluate imaging AI on your own cases, on your own machine.</p>
+        <p className="text-body-sm text-muted">
+          TAMIAS (Transparent locAl Medical Image AnalysiS) is a research tool, not a diagnostic device. Studies,
+          models and results stay on this computer.
+        </p>
+      </div>
+      <KeyValue
+        className="max-w-sm"
+        rows={[
+          ['Version', <span className="font-mono">{__APP_VERSION__}</span>],
+          ['Build', isTauri() ? 'Desktop app' : 'Web app'],
+          ['Licence', 'Apache-2.0'],
+        ]}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button onClick={() => void handleCheck()} disabled={state.kind === 'checking'}>
+          <RefreshCw className={state.kind === 'checking' ? 'animate-spin' : undefined} />
+          {state.kind === 'checking' ? 'Checking…' : 'Check for updates'}
+        </Button>
+        <Button variant="ghost" asChild>
+          <ExternalLink href={RELEASES_URL}>
+            Release notes <ExternalLinkIcon />
           </ExternalLink>
+        </Button>
+        <Button variant="ghost" asChild>
+          <ExternalLink href={REPO_URL}>
+            Source code <ExternalLinkIcon />
+          </ExternalLink>
+        </Button>
+      </div>
+      {state.kind === 'idle' && (
+        <InlineMessage>
+          {!isTauri()
+            ? 'The web app picks up a new version the next time the page is reloaded.'
+            : desktopInfo()?.debugBuild
+              ? 'This is a debug build of the desktop app; it does not check for updates.'
+              : 'The desktop app checks for updates every 6 hours.'}
+        </InlineMessage>
+      )}
+      {state.kind === 'up-to-date' && <InlineMessage tone="success">This is the latest version.</InlineMessage>}
+      {state.kind === 'debug-build' && (
+        <InlineMessage>This is a debug build of the desktop app; it does not check for updates.</InlineMessage>
+      )}
+      {state.kind === 'browser' && (
+        <InlineMessage>Reload the page to pick up a new version of the web app.</InlineMessage>
+      )}
+      {state.kind === 'available' && (
+        <div className="space-y-2 rounded-sm border border-line p-3">
+          <div className="text-body font-medium text-fg">TAMIAS {state.info.version} is available.</div>
+          {state.info.notes && <p className="line-clamp-3 whitespace-pre-wrap text-body-sm text-muted">{state.info.notes}</p>}
+          <Button variant="primary" onClick={() => void handleInstall()} disabled={installing}>
+            {installing ? 'Installing…' : 'Restart to update'}
+          </Button>
         </div>
-
-        {state.kind === 'idle' && (
-          <div className="text-slate-500">
-            {isTauri()
-              ? 'Auto-checks every 6 hours after launch. Click to check now.'
-              : 'PWA updates apply on next refresh after a new build is detected.'}
-          </div>
-        )}
-        {state.kind === 'up-to-date' && (
-          <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
-            <CheckCircle2 className="h-3.5 w-3.5" /> You're on the latest version.
-          </div>
-        )}
-        {state.kind === 'browser' && (
-          <div className="text-slate-500">
-            In-app update check is a desktop-only feature. Refresh the tab to pick up new web builds.
-          </div>
-        )}
-        {state.kind === 'available' && (
-          <div className="space-y-2 rounded border border-tamias-accent/40 bg-blue-50 p-2 text-slate-700 dark:bg-blue-950 dark:text-slate-200">
-            <div className="font-semibold">Update {state.info.version} available</div>
-            {state.info.notes && (
-              <p className="line-clamp-3 whitespace-pre-wrap text-[11px]">{state.info.notes}</p>
-            )}
-            <Button
-              size="sm"
-              onClick={handleInstall}
-              disabled={installing}
-              className="gap-1.5"
-            >
-              {installing ? 'Installing…' : 'Install update'}
-            </Button>
-          </div>
-        )}
-        {state.kind === 'error' && (
-          <div className="flex items-start gap-1.5 rounded bg-red-50 p-2 text-red-700">
-            <AlertCircle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
-            <span>{state.message}</span>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+      )}
+      {state.kind === 'error' && <InlineMessage tone="danger">{state.message}</InlineMessage>}
+    </div>
   );
 }

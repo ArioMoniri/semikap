@@ -5,10 +5,9 @@
  */
 
 import { useState } from 'react';
-import { summarizeCompleteness } from '../lib/benchmark/completeness';
-import { subgroupSegmentation, type SubgroupKey } from '../lib/benchmark/subgroup';
+import { completenessSentence, summarizeCompleteness } from '../lib/benchmark/completeness';
+import { subgroupByModel, type SubgroupCell, type SubgroupKey } from '../lib/benchmark/subgroup';
 import { concordanceFromRecords } from '../lib/benchmark/concordance';
-import { buildPrivacyReport } from '../lib/benchmark/privacy';
 import { auditNetwork, type NetEntry } from '../lib/benchmark/network-log';
 import { caseReviewRows, sortRows, type SortKey } from '../lib/benchmark/case-review';
 import { summarizeFailures } from '../lib/benchmark/failure';
@@ -16,16 +15,40 @@ import { setAdjudication, getAdjudication, type AdjudicationStatus, type Discord
 import { blandAltman, pearson, type Pair } from '../lib/plots/agreement';
 import { histogram, forestFromGroups } from '../lib/plots/distributions';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
+import { count, fieldLabel } from '../lib/ui/format';
 import { Scatter, BarChart, ForestPlot } from './plots/Plots';
+import { EmptyState } from './ui/EmptyState';
+import { Field, Select } from './ui/Input';
+import { Table, THead, Th, Tr, Td } from './ui/Table';
 
 const ADJ_STATUSES: AdjudicationStatus[] = ['pending', 'agree-ai', 'agree-reference', 'indeterminate'];
 const ADJ_REASONS: DiscordanceReason[] = ['ai-false-positive', 'ai-false-negative', 'labeling-error', 'borderline', 'protocol-difference', 'other'];
 
 const SUBGROUP_KEYS: SubgroupKey[] = ['modality', 'bodyPart', 'contrast', 'manufacturer', 'sex', 'ageBand'];
 
+const SORT_KEYS: SortKey[] = ['dice', 'iou', 'hd95Mm', 'auroc', 'inferMs', 'caseId'];
+
+const STATUS_LABEL: Record<AdjudicationStatus, string> = {
+  pending: 'Pending',
+  'agree-ai': 'Agree with AI',
+  'agree-reference': 'Agree with reference',
+  indeterminate: 'Indeterminate',
+};
+
+const REASON_LABEL: Record<DiscordanceReason, string> = {
+  'ai-false-positive': 'AI false positive',
+  'ai-false-negative': 'AI false negative',
+  'labeling-error': 'Labelling error',
+  borderline: 'Borderline',
+  'protocol-difference': 'Protocol difference',
+  other: 'Other',
+};
+
 function fmt(n: number, digits = 3): string {
-  return Number.isFinite(n) ? n.toFixed(digits) : '—';
+  return Number.isFinite(n) ? n.toFixed(digits) : 'n/a';
 }
+
+const H3 = 'text-body font-medium text-fg';
 
 /** Group value for a record under the selected subgroup key (mirrors subgroup.ts). */
 function keyOf(r: BenchmarkRecord, key: SubgroupKey): string {
@@ -61,21 +84,30 @@ export function BenchmarkAnalysisPanel({
 
   if (records.length === 0) {
     return (
-      <section className="space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-        <div className="font-semibold text-tamias-ink dark:text-slate-100">Analysis</div>
-        <div className="text-slate-400">Score at least one run to see completeness, subgroups, and concordance.</div>
-      </section>
+      <EmptyState title="Nothing to analyse yet">
+        Score cases or import results first. Completeness, subgroups, concordance and case review appear here.
+      </EmptyState>
     );
   }
 
   const completeness = summarizeCompleteness(records);
-  const subgroups = subgroupSegmentation(records, subKey);
+  // Subgroups per model, then per group: models are never pooled, each case
+  // counts once per model (a re-run replaces the earlier record), and each
+  // cell has its n of distinct cases and a 95% CI.
+  const byMetric = {
+    dice: subgroupByModel(records, subKey, 'dice'),
+    iou: subgroupByModel(records, subKey, 'iou'),
+    hd95: subgroupByModel(records, subKey, 'hd95Mm'),
+  };
+  const cell = (m: keyof typeof byMetric, model: string, key: string): SubgroupCell | undefined =>
+    byMetric[m].find((g) => g.model === model)?.rows.find((r) => r.key === key);
+  const subgroupRows = byMetric.dice.flatMap((g) =>
+    g.rows.map((r) => ({ model: g.model, key: r.key, dice: r, iou: cell('iou', g.model, r.key), hd95: cell('hd95', g.model, r.key) }))
+  );
+  const severalModels = completeness.summary.models > 1;
   const concordance = concordanceFromRecords(records);
-  // No-upload confirmation: TAMIAS makes no external image requests during
-  // local scoring, so the privacy report is built from an empty event list.
+  // Network audit from the page's own resource timings (doc §4.10).
   const selfOrigin = typeof location !== 'undefined' ? location.origin : 'app://local';
-  const privacy = buildPrivacyReport([], selfOrigin);
-  // Real network audit from the page's actual resource timings (doc §4.10).
   const netEntries: NetEntry[] =
     typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function'
       ? performance.getEntriesByType('resource').map((e) => ({ url: (e as PerformanceResourceTiming).name, method: 'GET' }))
@@ -96,19 +128,18 @@ export function BenchmarkAnalysisPanel({
   const ba = volPairs.length >= 2 ? blandAltman(volPairs) : null;
   const corr = volPairs.length >= 2 ? pearson(volPairs) : NaN;
 
-  // Runtime distribution.
   const runtimeBins = histogram(
     records.map((r) => r.runtime.inferMs).filter((n) => Number.isFinite(n)),
     8
   );
 
-  // Subgroup forest (mean Dice ± 95% CI per group under the selected key).
+  // Subgroup forest (mean Dice and 95% CI per model and group).
   const groupMap = new Map<string, number[]>();
   for (const r of records) {
     if (r.task !== 'segmentation' || !r.segmentation) continue;
     const d = macroDice(r);
     if (!Number.isFinite(d)) continue;
-    const k = keyOf(r, subKey);
+    const k = severalModels ? `${r.model.name}: ${keyOf(r, subKey)}` : keyOf(r, subKey);
     groupMap.set(k, [...(groupMap.get(k) ?? []), d]);
   }
   const forestRows = forestFromGroups([...groupMap].map(([label, values]) => ({ label, values })));
@@ -116,6 +147,7 @@ export function BenchmarkAnalysisPanel({
   // Case-level review (doc §4.6) + failure-mode summary (doc §4.5).
   const reviewRows = sortRows(caseReviewRows(records), sortKey);
   const failures = summarizeFailures(records);
+  const failureKinds = Object.entries(failures.byKind).filter(([k, n]) => k !== 'none' && n > 0);
 
   function onAdjudicate(caseId: string, patch: { status?: AdjudicationStatus; reason?: DiscordanceReason }) {
     if (!profileId) return;
@@ -129,112 +161,117 @@ export function BenchmarkAnalysisPanel({
     setAdjTick((t) => t + 1);
   }
 
+  const { summary } = completeness;
   return (
-    <section className="space-y-3 border-t border-slate-100 pt-3 dark:border-slate-800">
-      <div className="font-semibold text-tamias-ink dark:text-slate-100">Analysis</div>
-
+    <section className="space-y-5 text-body">
       {/* Completeness (Assess-AI accrual) */}
-      <div>
-        <div className="mb-1 text-slate-500 dark:text-slate-400">Data completeness</div>
-        <div className="flex flex-wrap gap-x-3 gap-y-0.5">
-          <span>cases: {completeness.summary.total}</span>
-          <span>AI result: {completeness.summary.withAiResult}</span>
-          <span>DICOM meta: {completeness.summary.withDicomMeta}</span>
-          <span>reference: {completeness.summary.withReference}</span>
-          <span className="font-medium text-tamias-ink dark:text-slate-100">
-            complete: {(completeness.summary.completeFraction * 100).toFixed(0)}%
-          </span>
-        </div>
+      <div className="space-y-1">
+        <h3 className={H3}>Data completeness</h3>
+        <p className="text-muted">
+          {count(summary.cases, 'distinct case')} in {count(summary.records, 'record')}
+          {severalModels ? ` from ${count(summary.models, 'model')}` : ''}. Of the cases, {completenessSentence(summary)};{' '}
+          <span className="font-medium text-fg">{(summary.completeFraction * 100).toFixed(0)}% are complete</span>.
+        </p>
       </div>
 
       {/* Subgroup metrics */}
-      <div>
-        <div className="mb-1 flex items-center gap-2">
-          <span className="text-slate-500 dark:text-slate-400">Subgroups by</span>
-          <select
-            value={subKey}
-            onChange={(e) => setSubKey(e.target.value as SubgroupKey)}
-            className="h-6 rounded border border-slate-300 bg-white px-1 text-[11px] dark:border-slate-600 dark:bg-slate-800"
-          >
-            {SUBGROUP_KEYS.map((k) => (
-              <option key={k} value={k}>
-                {k}
-              </option>
-            ))}
-          </select>
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <h3 className={H3}>Subgroups</h3>
+          <Field label="Group by" className="w-44">
+            <Select value={subKey} onChange={(e) => setSubKey(e.target.value as SubgroupKey)}>
+              {SUBGROUP_KEYS.map((k) => (
+                <option key={k} value={k}>
+                  {fieldLabel(k)}
+                </option>
+              ))}
+            </Select>
+          </Field>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-[11px]">
-            <thead>
-              <tr className="text-slate-500 dark:text-slate-400">
-                <th className="py-1 pr-2">{subKey}</th>
-                <th className="py-1 pr-2">n</th>
-                <th className="py-1 pr-2">Dice</th>
-                <th className="py-1 pr-2">IoU</th>
-                <th className="py-1 pr-2">HD95</th>
+        {subgroupRows.length === 0 ? (
+          <p className="text-muted">Subgroups need scored segmentation runs.</p>
+        ) : (
+          <Table aria-label={`Segmentation metrics by ${fieldLabel(subKey).toLowerCase()}`}>
+            <THead>
+              <tr>
+                <Th>Model</Th>
+                <Th>{fieldLabel(subKey)}</Th>
+                <Th numeric>Cases</Th>
+                <Th numeric>Dice</Th>
+                <Th numeric>95% CI</Th>
+                <Th numeric>IoU</Th>
+                <Th numeric>HD95 (mm)</Th>
               </tr>
-            </thead>
+            </THead>
             <tbody>
-              {subgroups.map((g) => (
-                <tr key={g.key} className="border-t border-slate-100 dark:border-slate-800">
-                  <td className="py-1 pr-2">{g.key}</td>
-                  <td className="py-1 pr-2">{g.count}</td>
-                  <td className="py-1 pr-2">{fmt(g.meanDice)}</td>
-                  <td className="py-1 pr-2">{fmt(g.meanIou)}</td>
-                  <td className="py-1 pr-2">{fmt(g.meanHd95Mm, 2)}</td>
-                </tr>
+              {subgroupRows.map((g) => (
+                <Tr key={`${g.model}|${g.key}`}>
+                  <Td>{g.model}</Td>
+                  <Td>{g.key === 'unknown' ? 'Not recorded' : g.key}</Td>
+                  <Td numeric>{g.dice.n}</Td>
+                  <Td numeric>{fmt(g.dice.mean)}</Td>
+                  <Td numeric title={g.dice.ciMethod}>
+                    {g.dice.n < 2 ? 'n < 2' : `${fmt(g.dice.ciLow)} to ${fmt(g.dice.ciHigh)}`}
+                  </Td>
+                  <Td numeric>{fmt(g.iou?.mean ?? NaN)}</Td>
+                  <Td numeric>{fmt(g.hd95?.mean ?? NaN, 2)}</Td>
+                </Tr>
               ))}
             </tbody>
-          </table>
-        </div>
+          </Table>
+        )}
       </div>
 
       {/* Concordance (Assess-AI) */}
-      <div>
-        <div className="mb-1 text-slate-500 dark:text-slate-400">Concordance (AI vs reference)</div>
+      <div className="space-y-1">
+        <h3 className={H3}>Concordance with the reference</h3>
         {concordance.total === 0 ? (
-          <div className="text-slate-400">
-            No result-indicator data — populate <code>aiResult</code> / <code>referenceResult</code> on cases to score
-            concordance.
-          </div>
+          <p className="text-muted">
+            No AI or reference findings recorded. Import results with AI result and reference result columns to
+            measure concordance.
+          </p>
         ) : (
-          <div className="flex flex-wrap gap-x-3 gap-y-0.5">
-            <span>
-              rate: <span className="font-medium">{(concordance.rate * 100).toFixed(1)}%</span>
-            </span>
-            <span>
-              95% CI: {(concordance.ciLow * 100).toFixed(1)}–{(concordance.ciHigh * 100).toFixed(1)}%
-            </span>
-            <span>discordant: {concordance.discordant}</span>
-          </div>
+          <p className="text-muted">
+            <span className="font-medium text-fg">{(concordance.rate * 100).toFixed(1)}%</span> concordant (95% CI{' '}
+            {(concordance.ciLow * 100).toFixed(1)} to {(concordance.ciHigh * 100).toFixed(1)}%),{' '}
+            {count(concordance.discordant, 'discordant case')}.
+          </p>
         )}
         {concordance.discordant > 0 && (
-          <div className="mt-1 space-y-1" data-adj-tick={adjTick}>
-            <div className="text-slate-500 dark:text-slate-400">Discordant-case adjudication:</div>
+          <div className="space-y-1 pt-1" data-adj-tick={adjTick}>
+            <p className="text-body-sm text-muted">Adjudicate the discordant cases:</p>
             {concordance.discordantCaseIds.slice(0, 12).map((cid) => {
               const adj = profileId ? getAdjudication(profileId, cid) : null;
               return (
-                <div key={cid} className="flex flex-wrap items-center gap-1">
-                  <span className="w-24 shrink-0 truncate">{cid}</span>
-                  <select
+                <div key={cid} className="flex flex-wrap items-center gap-2">
+                  <span className="w-28 shrink-0 truncate" title={cid}>
+                    {cid}
+                  </span>
+                  <Select
+                    aria-label={`Decision for ${cid}`}
+                    className="w-48"
                     value={adj?.status ?? 'pending'}
                     onChange={(e) => onAdjudicate(cid, { status: e.target.value as AdjudicationStatus })}
-                    className="h-6 rounded border border-slate-300 bg-white px-1 text-[10px] dark:border-slate-600 dark:bg-slate-800"
                   >
-                    {ADJ_STATUSES.map((s) => (
-                      <option key={s} value={s}>{s}</option>
+                    {ADJ_STATUSES.map((st) => (
+                      <option key={st} value={st}>
+                        {STATUS_LABEL[st]}
+                      </option>
                     ))}
-                  </select>
-                  <select
+                  </Select>
+                  <Select
+                    aria-label={`Reason for ${cid}`}
+                    className="w-48"
                     value={adj?.reason ?? ''}
                     onChange={(e) => onAdjudicate(cid, { reason: e.target.value as DiscordanceReason })}
-                    className="h-6 rounded border border-slate-300 bg-white px-1 text-[10px] dark:border-slate-600 dark:bg-slate-800"
                   >
-                    <option value="">reason…</option>
+                    <option value="">Choose a reason</option>
                     {ADJ_REASONS.map((r) => (
-                      <option key={r} value={r}>{r}</option>
+                      <option key={r} value={r}>
+                        {REASON_LABEL[r]}
+                      </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               );
             })}
@@ -243,98 +280,107 @@ export function BenchmarkAnalysisPanel({
       </div>
 
       {/* Failure-mode summary (doc §4.5) */}
-      <div className="text-slate-500 dark:text-slate-400">
-        Failure rate: <span className="font-medium">{(failures.failureRate * 100).toFixed(0)}%</span>{' '}
-        ({failures.failed}/{failures.total})
-        {failures.failed > 0 && (
-          <span> · {Object.entries(failures.byKind).filter(([k]) => k !== 'none').map(([k, n]) => `${k}:${n}`).join(', ')}</span>
-        )}
+      <div className="space-y-1">
+        <h3 className={H3}>Failures</h3>
+        <p className="text-muted">
+          {failures.failed === 0
+            ? `No failed cases among ${count(failures.total, 'record')}.`
+            : `${count(failures.failed, 'record')} of ${failures.total} failed (${(failures.failureRate * 100).toFixed(0)}%)` +
+              (failureKinds.length
+                ? `: ${failureKinds.map(([k, n]) => `${n} ${fieldLabel(k).toLowerCase()}`).join(', ')}.`
+                : '.')}
+        </p>
       </div>
 
       {/* Case-level review (doc §4.6) */}
-      <div>
-        <div className="mb-1 flex items-center gap-2">
-          <span className="text-slate-500 dark:text-slate-400">Case-level review, sort by</span>
-          <select
-            value={sortKey}
-            onChange={(e) => setSortKey(e.target.value as SortKey)}
-            className="h-6 rounded border border-slate-300 bg-white px-1 text-[11px] dark:border-slate-600 dark:bg-slate-800"
-          >
-            {(['dice', 'iou', 'hd95Mm', 'auroc', 'inferMs', 'caseId'] as SortKey[]).map((k) => (
-              <option key={k} value={k}>{k}</option>
-            ))}
-          </select>
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <h3 className={H3}>Case review</h3>
+          <Field label="Sort by" className="w-44">
+            <Select value={sortKey} onChange={(e) => setSortKey(e.target.value as SortKey)}>
+              {SORT_KEYS.map((k) => (
+                <option key={k} value={k}>
+                  {fieldLabel(k)}
+                </option>
+              ))}
+            </Select>
+          </Field>
         </div>
-        <div className="max-h-40 overflow-auto">
-          <table className="w-full border-collapse text-left text-[11px]">
-            <thead>
-              <tr className="text-slate-500 dark:text-slate-400">
-                <th className="py-0.5 pr-2">case</th>
-                <th className="py-0.5 pr-2">model</th>
-                <th className="py-0.5 pr-2">Dice</th>
-                <th className="py-0.5 pr-2">HD95</th>
-                <th className="py-0.5 pr-2">AUROC</th>
-                <th className="py-0.5 pr-2">ms</th>
+        <div className="max-h-72 overflow-auto">
+          <Table aria-label="Case review">
+            <THead>
+              <tr>
+                <Th>Case</Th>
+                <Th>Model</Th>
+                <Th numeric>Dice</Th>
+                <Th numeric>HD95 (mm)</Th>
+                <Th numeric>AUROC</Th>
+                <Th numeric>Time (ms)</Th>
               </tr>
-            </thead>
+            </THead>
             <tbody>
               {reviewRows.slice(0, 100).map((r) => (
-                <tr key={r.recordId} className="border-t border-slate-100 dark:border-slate-800">
-                  <td className="py-0.5 pr-2 max-w-[7rem] truncate">{r.caseId}</td>
-                  <td className="py-0.5 pr-2 max-w-[7rem] truncate">{r.model}</td>
-                  <td className="py-0.5 pr-2">{r.dice === undefined ? '—' : fmt(r.dice)}</td>
-                  <td className="py-0.5 pr-2">{r.hd95Mm === undefined ? '—' : fmt(r.hd95Mm, 2)}</td>
-                  <td className="py-0.5 pr-2">{r.auroc === undefined ? '—' : fmt(r.auroc)}</td>
-                  <td className="py-0.5 pr-2">{fmt(r.inferMs, 0)}</td>
-                </tr>
+                <Tr key={r.recordId}>
+                  <Td className="max-w-[10rem] truncate" title={r.caseId}>
+                    {r.caseId}
+                  </Td>
+                  <Td className="max-w-[10rem] truncate" title={r.model}>
+                    {r.model}
+                  </Td>
+                  <Td numeric>{r.dice === undefined ? 'n/a' : fmt(r.dice)}</Td>
+                  <Td numeric>{r.hd95Mm === undefined ? 'n/a' : fmt(r.hd95Mm, 2)}</Td>
+                  <Td numeric>{r.auroc === undefined ? 'n/a' : fmt(r.auroc)}</Td>
+                  <Td numeric>{fmt(r.inferMs, 0)}</Td>
+                </Tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
+        {reviewRows.length > 100 && (
+          <p className="text-caption text-subtle">Showing the first 100 of {count(reviewRows.length, 'row')}.</p>
+        )}
       </div>
 
       {/* Plots (doc §5): volume agreement, runtime distribution, subgroup forest */}
-      <div className="flex flex-wrap gap-4">
+      <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]">
         {ba && (
-          <figure className="text-center">
+          <figure className="min-w-0 space-y-1">
+            <figcaption className="text-body-sm font-medium text-fg">
+              Volume agreement (Bland-Altman): bias {fmt(ba.bias, 0)} voxels, r = {fmt(corr, 2)}
+            </figcaption>
             <Scatter
               points={ba.points.map((p) => ({ x: p.mean, y: p.diff }))}
-              xLabel="mean voxels"
-              yLabel="pred − ref"
+              xLabel="Mean of model and reference (voxels)"
+              yLabel="Model minus reference (voxels)"
               refLines={[
-                { y: ba.bias, color: '#2563eb' },
-                { y: ba.loaLow, color: '#94a3b8', dash: true },
-                { y: ba.loaHigh, color: '#94a3b8', dash: true },
+                { y: ba.bias, color: 2, label: 'Bias' },
+                { y: ba.loaLow, color: 'ref', dash: true, label: '95% limits of agreement' },
+                { y: ba.loaHigh, color: 'ref', dash: true },
               ]}
             />
-            <figcaption className="text-[10px] text-slate-500">
-              Bland-Altman · bias {fmt(ba.bias, 0)} · r {fmt(corr, 2)}
-            </figcaption>
           </figure>
         )}
         {runtimeBins.length > 0 && (
-          <figure className="text-center">
-            <BarChart bars={runtimeBins.map((b) => ({ label: `${Math.round(b.x0)}ms`, value: b.count }))} />
-            <figcaption className="text-[10px] text-slate-500">Inference-time distribution</figcaption>
+          <figure className="min-w-0 space-y-1">
+            <figcaption className="text-body-sm font-medium text-fg">Inference time</figcaption>
+            <BarChart bars={runtimeBins.map((b) => ({ label: `${Math.round(b.x0)} ms`, value: b.count }))} />
           </figure>
         )}
         {forestRows.length > 0 && (
-          <figure className="text-center">
+          <figure className="min-w-0 space-y-1">
+            <figcaption className="text-body-sm font-medium text-fg">Dice by {fieldLabel(subKey)} (95% CI)</figcaption>
             <ForestPlot rows={forestRows} />
-            <figcaption className="text-[10px] text-slate-500">Dice by {subKey} (95% CI)</figcaption>
           </figure>
         )}
       </div>
 
-      {/* Privacy / no-upload confirmation + real network audit (doc §4.10) */}
-      <div className="text-[11px] text-emerald-600 dark:text-emerald-400">
-        🔒 {privacy.summary}
-        <div className="text-slate-500 dark:text-slate-400">
-          Network audit: {netAudit.total} request(s), {netAudit.external.length} external
-          {netAudit.uploadedExternally ? ' · ⚠️ external upload detected' : ' · no external uploads'}
-          {netAudit.externalHosts.length > 0 ? ` (${netAudit.externalHosts.slice(0, 5).join(', ')})` : ''}
-        </div>
-      </div>
+      {/* Network audit from this session's resource timings (doc §4.10). */}
+      <p className={netAudit.uploadedExternally ? 'text-body-sm text-danger' : 'text-body-sm text-muted'}>
+        Network this session: {count(netAudit.total, 'request')},{' '}
+        {netAudit.external.length === 0 ? 'none external' : `${netAudit.external.length} external`}.{' '}
+        {netAudit.uploadedExternally ? 'An external upload was detected.' : 'No images or results were uploaded.'}
+        {netAudit.externalHosts.length > 0 ? ` External hosts: ${netAudit.externalHosts.slice(0, 5).join(', ')}.` : ''}
+      </p>
     </section>
   );
 }

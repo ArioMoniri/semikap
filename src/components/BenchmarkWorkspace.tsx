@@ -1,0 +1,828 @@
+/**
+ * Benchmark workspace: full width, one page at a time from the left nav.
+ *
+ * Flow (all local, nothing uploaded):
+ *  1. Add ONNX models in Models (validated and checked before registration).
+ *  2. Set a reference: a ground-truth mask, a viewer segmentation, or the
+ *     current model output (to measure model-vs-model agreement).
+ *  3. Run a model in Radiology, then score the result against the reference
+ *     (Dice / IoU / HD95 / ASSD / volume difference), saved as a record.
+ *  4. Compare models on the leaderboard with paired statistics; export.
+ *
+ * Every page stays mounted while hidden, so imported files and results
+ * survive switching pages.
+ */
+
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import * as Comlink from 'comlink';
+import { Crosshair, Download, Play, Trash2, X } from 'lucide-react';
+import { useAppStore } from '../lib/state/store';
+import { useBenchmarkStore } from '../lib/state/benchmarkStore';
+import { ohifBridge } from '../lib/ohif/instance';
+import { resampleLabelsToGeometry } from '../lib/ohif/bridge-core';
+import { readVolumeFile } from '../lib/ohif/volume-readers';
+import { useRegistry } from '../lib/registry/useRegistry';
+import { scoreSegmentation, type ScoreInputs } from '../lib/metrics/score';
+import type { MultiLabelResult } from '../lib/metrics/segmentation';
+import type { MetricsApi } from '../workers/metrics.worker';
+import { captureEnv } from '../lib/benchmark/env';
+import { summarizeSegmentation, type BenchmarkRecord } from '../lib/benchmark/types';
+import { summarizeByTask } from '../lib/benchmark/task-summary';
+import { recordsToCsv, recordsToJson } from '../lib/benchmark/export';
+import { generateHtmlReport } from '../lib/benchmark/report';
+import { appendRecord, listRecords, clearRecords } from '../lib/benchmark/store';
+import { readNiftiMask } from '../lib/datasets/nifti-mask';
+import { alignToPrediction } from '../lib/metrics/align';
+import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../lib/metrics/mask-diff';
+import { readDicomSeg } from '../lib/datasets/dicom-seg-import';
+import { readRtStruct } from '../lib/datasets/rtstruct-import';
+import type { NavState, PanelId } from '../lib/ui/workspace';
+import { count } from '../lib/ui/format';
+import { labelName, segmentNameMap, type LabelNames } from '../lib/benchmark/label-names';
+import { MaskDiffCanvas } from './MaskDiffCanvas';
+import { ActionButton, Button } from './ui/Button';
+import { FilePicker } from './ui/FilePicker';
+import { Progress } from './ui/Progress';
+import { Checkbox, Field, Select } from './ui/Input';
+import { InlineMessage, PageHeader } from './ui/Panel';
+import { Table, THead, Td, Th, Tr } from './ui/Table';
+import { EmptyState } from './ui/EmptyState';
+import { BenchmarkAnalysisPanel } from './BenchmarkAnalysisPanel';
+import { BenchmarkGovernancePanel } from './BenchmarkGovernancePanel';
+import { BenchmarkClassifyPanel } from './BenchmarkClassifyPanel';
+import { BenchmarkDetectionPanel } from './BenchmarkDetectionPanel';
+import { BenchmarkStatsPanel } from './BenchmarkStatsPanel';
+import { BenchmarkRocComparePanel } from './BenchmarkRocComparePanel';
+import { BenchmarkGuide } from './BenchmarkGuide';
+import { BenchmarkBatchPanel } from './BenchmarkBatchPanel';
+import { BenchmarkResultsImportPanel } from './BenchmarkResultsImportPanel';
+import { MonitoringPanel } from './MonitoringPanel';
+import { ModelComparePanel } from './ModelComparePanel';
+import { TraceEvalPanel } from './TraceEvalPanel';
+import { LeftPanel } from './shell/LeftPanel';
+import { SideNav } from './shell/SideNav';
+import { watchWorker } from '../lib/diagnostics/crash-log';
+
+/** Thrown when the user cancels scoring. */
+class ScoringCancelled extends Error {}
+
+/**
+ * Score off the main thread via the metrics worker (HD95/ASSD are O(surface²));
+ * fall back to synchronous scoring if the worker can't be created. Aborting
+ * the signal terminates the worker, so Cancel stops the work at once.
+ */
+async function runScoring(input: ScoreInputs, signal: AbortSignal): Promise<MultiLabelResult> {
+  let worker: Worker;
+  try {
+    worker = watchWorker(new Worker(new URL('../workers/metrics.worker.ts', import.meta.url), { type: 'module' }), 'metrics');
+  } catch {
+    return scoreSegmentation(input);
+  }
+  const api = Comlink.wrap<MetricsApi>(worker);
+  try {
+    return await new Promise<MultiLabelResult>((resolve, reject) => {
+      const onAbort = () => reject(new ScoringCancelled('Scoring cancelled.'));
+      if (signal.aborted) return onAbort();
+      signal.addEventListener('abort', onAbort, { once: true });
+      api.computeSegmentation(input).then(resolve, reject);
+    });
+  } finally {
+    worker.terminate();
+  }
+}
+
+function uniqueLabels(mask: Uint8Array, cap = 64): number[] {
+  const set = new Set<number>();
+  for (let i = 0; i < mask.length; i++) {
+    const v = mask[i]!;
+    if (v !== 0) {
+      set.add(v);
+      if (set.size >= cap) break;
+    }
+  }
+  return [...set].sort((a, b) => a - b);
+}
+
+function download(name: string, text: string, type: string): void {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function fmt(n: number, digits = 3): string {
+  return Number.isFinite(n) ? n.toFixed(digits) : 'n/a';
+}
+
+/** Per-label scores of the last run, shown under the Score button. */
+function ScoreTable({ result, names }: { result: MultiLabelResult; names: readonly (LabelNames | undefined)[] }) {
+  return (
+    <Table aria-label="Scores per label">
+      <THead>
+        <tr>
+          <Th>Label</Th>
+          <Th numeric>Dice</Th>
+          <Th numeric>IoU</Th>
+          <Th numeric>HD95 (mm)</Th>
+          <Th numeric>ASSD (mm)</Th>
+          <Th numeric title="Model volume minus reference volume">Volume diff. (mL)</Th>
+        </tr>
+      </THead>
+      <tbody>
+        {result.perLabel.map((m) => (
+          <Tr key={m.label}>
+            <Td>
+              {labelName(m.label, names)}
+              <span className="ml-1 text-caption text-subtle tabular-nums">({m.label})</span>
+            </Td>
+            <Td numeric>{fmt(m.dice)}</Td>
+            <Td numeric>{fmt(m.iou)}</Td>
+            <Td numeric>{fmt(m.hd95Mm, 2)}</Td>
+            <Td numeric>{fmt(m.assdMm, 2)}</Td>
+            <Td numeric>{Number.isFinite(m.volumeDiffMl) ? `${m.volumeDiffMl > 0 ? '+' : ''}${m.volumeDiffMl.toFixed(2)}` : 'n/a'}</Td>
+          </Tr>
+        ))}
+        {result.perLabel.length > 1 && (
+          <Tr className="font-medium">
+            <Td>Mean</Td>
+            <Td numeric>{fmt(result.macroDice)}</Td>
+            <Td numeric>{fmt(result.macroIou)}</Td>
+            <Td numeric />
+            <Td numeric />
+            <Td numeric />
+          </Tr>
+        )}
+      </tbody>
+    </Table>
+  );
+}
+
+
+/** Id of the Statistical comparison block, where DeLong compares two runs' AUROCs. */
+const STATS_ANCHOR = 'benchmark-statistical-comparison';
+
+/** Scroll a block into view and move focus to it. */
+function showBlock(anchor: string): void {
+  const el = document.getElementById(anchor);
+  if (!el) return;
+  el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  el.focus({ preventScroll: true });
+}
+
+/** The page list is a fixed-width column; it has no resize handle. */
+const NAV_WIDTH = 240;
+
+const NAV: ReadonlyArray<{ id: PanelId<'benchmark'>; label: string; hint: string }> = [
+  { id: 'score', label: 'Score cases', hint: 'Reference, score, batch' },
+  { id: 'import', label: 'Import results', hint: 'From a spreadsheet' },
+  { id: 'leaderboard', label: 'Leaderboard', hint: 'Paired comparison' },
+  { id: 'tasks', label: 'Classification and detection', hint: 'ROC, FROC' },
+  { id: 'analysis', label: 'Analysis and governance', hint: 'Subgroups, model cards' },
+  { id: 'monitoring', label: 'Monitoring', hint: 'AI vs reader over time' },
+  { id: 'traces', label: 'Agent traces', hint: 'Step-level scoring' },
+];
+
+/** A titled block on a benchmark page. */
+function Block({
+  title,
+  description,
+  actions,
+  anchor,
+  children,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+  /** Element id, so another block can move focus here. */
+  anchor?: string;
+  children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <section
+      id={anchor}
+      tabIndex={anchor ? -1 : undefined}
+      aria-labelledby={id}
+      className="rounded-sm border border-line bg-panel outline-none"
+    >
+      <div className="flex min-h-10 items-center justify-between gap-3 border-b border-line px-3 py-2">
+        <div className="min-w-0">
+          <h2 id={id} className="text-title font-semibold text-fg">
+            {title}
+          </h2>
+          {description && <p className="text-body-sm text-muted">{description}</p>}
+        </div>
+        {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
+      </div>
+      <div className="space-y-3 p-3 text-body">{children}</div>
+    </section>
+  );
+}
+
+/** One page of the workspace; hidden pages stay mounted. */
+function Page({
+  active,
+  title,
+  description,
+  children,
+}: {
+  active: boolean;
+  title: string;
+  description?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div hidden={!active} className="mx-auto max-w-[1280px] space-y-4 px-6 py-5">
+      <PageHeader title={title} description={description} />
+      {children}
+    </div>
+  );
+}
+
+export function BenchmarkWorkspace({
+  nav,
+  hidden,
+  onOpenPanel,
+}: {
+  nav: NavState;
+  hidden: boolean;
+  onOpenPanel(p: PanelId<'benchmark'>): void;
+}) {
+  const page = nav.panel.benchmark ?? 'score';
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
+  const reference = useBenchmarkStore((s) => s.reference);
+  const setReference = useBenchmarkStore((s) => s.setReference);
+  const records = useBenchmarkStore((s) => s.records);
+  const setRecords = useBenchmarkStore((s) => s.setRecords);
+  const addRecord = useBenchmarkStore((s) => s.addRecord);
+
+  const result = useAppStore((s) => s.result);
+  const volume = useAppStore((s) => s.volume);
+  const model = useAppStore((s) => s.model);
+  const runMeta = useAppStore((s) => s.runMeta);
+  const backend = useAppStore((s) => s.backend);
+  const segmentations = useAppStore((s) => s.segmentations);
+  // Viewer segmentations used as reference / prediction ('' = none picked).
+  const [refSegId, setRefSegId] = useState('');
+  const [predSegId, setPredSegId] = useState('');
+
+  const entries = useRegistry();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [surface, setSurface] = useState(true);
+  const [diffSlice, setDiffSlice] = useState<DiffSlice | null>(null);
+  const [lastScore, setLastScore] = useState<{ result: MultiLabelResult; names: (LabelNames | undefined)[] } | null>(null);
+  const [scoring, setScoring] = useState<AbortController | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (profileId) {
+      void listRecords(profileId).then((r) => {
+        if (!cancelled) setRecords(r);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [profileId, setRecords]);
+
+  function captureResultReference() {
+    setError(null);
+    if (!result) {
+      setError('No inference result to capture. Run a model first.');
+      return;
+    }
+    setReference({
+      source: 'result',
+      label: `${model?.manifest.name ?? 'model'} output`,
+      mask: new Uint8Array(result.mask),
+      dims: result.dims,
+      spacing: result.spacing,
+      ...(model ? { segmentNames: { ...model.manifest.output.labels } } : {}),
+    });
+    setNotice('Captured current result as the reference.');
+  }
+
+  async function onImportReferenceFile(file: File | undefined) {
+    setError(null);
+    if (!file) return;
+    setBusy('Loading reference mask…');
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const name = file.name.toLowerCase();
+      const isDicom = name.endsWith('.dcm') || (bytes.length > 132 && bytes[128] === 0x44 && bytes[129] === 0x49 && bytes[130] === 0x43 && bytes[131] === 0x4d);
+      if (isDicom) {
+        // Try DICOM-SEG first (self-geometric); fall back to RTSTRUCT which needs
+        // the loaded reference image's grid (origin/spacing/dims) to rasterize.
+        let out: {
+          mask: Uint8Array;
+          dims: [number, number, number];
+          spacing?: [number, number, number];
+          segmentNames?: Record<number, string>;
+        };
+        try {
+          out = readDicomSeg(bytes);
+        } catch {
+          if (!volume) throw new Error('RTSTRUCT needs the reference image loaded first (for its grid).');
+          const rt = readRtStruct(bytes, {
+            origin: volume.meta.origin,
+            spacing: volume.meta.spacing,
+            dims: volume.meta.dims,
+          });
+          out = { mask: rt.mask, dims: rt.dims, spacing: volume.meta.spacing };
+        }
+        setReference({
+          source: 'volume',
+          label: file.name,
+          mask: out.mask,
+          dims: out.dims,
+          spacing: out.spacing ?? (volume?.meta.spacing ?? [1, 1, 1]),
+          ...(out.segmentNames && Object.keys(out.segmentNames).length ? { segmentNames: out.segmentNames } : {}),
+        });
+        setNotice(`Loaded DICOM reference "${file.name}" (${out.dims.join('×')}).`);
+        return;
+      }
+      if (volume) {
+        // Bring the file onto the grid of the series shown in the viewer
+        // (OHIF slice order), so it lines up voxel-for-voxel with masks read
+        // from the viewer.
+        const src = await readVolumeFile(file.name, bytes);
+        const labels = new Uint16Array(src.voxels.length);
+        for (let i = 0; i < labels.length; i++) labels[i] = Math.max(0, Math.round(src.voxels[i] as number));
+        const ds = ohifBridge.tryActiveDisplaySet();
+        if (!ds) throw new Error('No series is displayed in the viewer.');
+        const grid = await ohifBridge.geometryOf(ds);
+        const res = resampleLabelsToGeometry({ labels, dims: src.dims, affineRas: src.affineRas }, grid);
+        const mask = new Uint8Array(res.length);
+        for (let i = 0; i < res.length; i++) mask[i] = Math.min(255, res[i]!);
+        setReference({ source: 'volume', label: file.name, mask, dims: grid.dims, spacing: grid.spacing });
+        setNotice(`Loaded reference mask "${file.name}" on the viewer grid (${grid.dims.join('×')}).`);
+        return;
+      }
+      const nm = await readNiftiMask(bytes, file.name);
+      setReference({ source: 'volume', label: file.name, mask: nm.mask, dims: nm.dims, spacing: nm.spacing });
+      setNotice(`Loaded reference mask "${file.name}" (${nm.dims.join('×')}).`);
+    } catch (e) {
+      setError(`Could not read reference mask: ${(e as Error).message}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Read an OHIF segmentation as a uint8 mask on its series grid. */
+  async function readViewerMask(segmentationId: string) {
+    const seg = await ohifBridge.readSegmentation(segmentationId);
+    const mask = new Uint8Array(seg.labels.length);
+    for (let i = 0; i < mask.length; i++) mask[i] = Math.min(255, seg.labels[i]!);
+    const label = segmentations.find((x) => x.segmentationId === segmentationId)?.label ?? segmentationId;
+    return { mask, dims: seg.dims, spacing: seg.spacing, label, names: segmentNameMap(seg.segments) };
+  }
+
+  async function captureViewerReference() {
+    setError(null);
+    const id = refSegId || segmentations[0]?.segmentationId;
+    if (!id) {
+      setError('No segmentation in the viewer. Load or draw a ground-truth segmentation first.');
+      return;
+    }
+    try {
+      const m = await readViewerMask(id);
+      setReference({ source: 'volume', label: m.label, mask: m.mask, dims: m.dims, spacing: m.spacing, segmentNames: m.names });
+      setNotice(`Captured viewer segmentation "${m.label}" as the reference.`);
+    } catch (e) {
+      setError(`Could not read the segmentation: ${(e as Error).message}`);
+    }
+  }
+
+  async function onScore() {
+    setError(null);
+    setNotice(null);
+    if (!result && !predSegId) {
+      setError('No current inference result to score. Run a model in the viewer first.');
+      return;
+    }
+    if (!reference) {
+      setError('Capture a reference first (ground-truth volume or a prior model output).');
+      return;
+    }
+    setBusy(surface ? 'Scoring. Surface distances can take half a minute on large volumes.' : 'Scoring…');
+    const abort = new AbortController();
+    setScoring(abort);
+    try {
+      // Prediction: the latest model output, or a segmentation from the viewer
+      // (for example the model output after manual correction).
+      const pred = predSegId
+        ? { ...(await readViewerMask(predSegId)), elapsedMs: 0 }
+        : {
+            mask: result!.mask,
+            dims: result!.dims,
+            spacing: result!.spacing,
+            elapsedMs: result!.elapsedMs,
+            names: model?.manifest.output.labels,
+          };
+      const labelSet = new Set<number>([...uniqueLabels(reference.mask), ...uniqueLabels(pred.mask)]);
+      const labels = [...labelSet].sort((a, b) => a - b);
+      const t0 = performance.now();
+      const metrics = await runScoring({
+        refMask: reference.mask,
+        refGrid: { dims: reference.dims, spacing: reference.spacing },
+        predMask: pred.mask,
+        predGrid: { dims: pred.dims, spacing: pred.spacing },
+        labels,
+        options: { surface },
+      }, abort.signal);
+      const metricMs = performance.now() - t0;
+
+      const record: BenchmarkRecord = {
+        schema: 'tamias.benchmark.v1',
+        id: crypto.randomUUID(),
+        profileId: profileId!,
+        datasetName: reference.label,
+        task: 'segmentation',
+        model: {
+          name: model?.manifest.name ?? 'current-model',
+          version: model?.manifest.version ?? 'unknown',
+          sha256: model?.hash ?? '',
+        },
+        case: {
+          caseId: volume?.name ?? 'current-case',
+          imageName: volume?.name ?? 'current-case',
+          referenceName: reference.label,
+        },
+        runtime: {
+          provider: runMeta?.provider ?? 'wasm',
+          inferMs: pred.elapsedMs,
+          metricMs,
+          totalMs: pred.elapsedMs + metricMs,
+        },
+        segmentation: metrics.perLabel,
+        env: captureEnv(backend, __APP_VERSION__),
+        createdAt: new Date().toISOString(),
+        appVersion: __APP_VERSION__,
+      };
+      await appendRecord(profileId!, record);
+      addRecord(record);
+      setLastScore({ result: metrics, names: [pred.names, reference.segmentNames] });
+      setNotice(
+        `Scored ${count(labels.length, 'label')}: mean Dice ${fmt(metrics.macroDice)}. Saved to the leaderboard.`
+      );
+    } catch (e) {
+      if (e instanceof ScoringCancelled) setNotice('Scoring cancelled. Nothing was saved.');
+      else setError(`Scoring failed: ${(e as Error).message}`);
+    } finally {
+      setBusy(null);
+      setScoring(null);
+    }
+  }
+
+  function onShowDiff() {
+    setError(null);
+    if (!result || !reference) {
+      setError('Need both a current result and a captured reference to show the difference.');
+      return;
+    }
+    try {
+      // Bring the reference onto the result's grid, then build a categorical
+      // agreement map (green = both, blue = only result, pink = only reference).
+      const aligned = alignToPrediction(
+        reference.mask,
+        { dims: reference.dims, spacing: reference.spacing },
+        result.mask,
+        { dims: result.dims, spacing: result.spacing },
+      );
+      const d = diffVolume(result.mask, aligned.ref);
+      const dims: [number, number, number] = [aligned.dims[0], aligned.dims[1], aligned.dims[2]];
+      setDiffSlice(maxDisagreementSlice(d.diff, dims));
+      setNotice(
+        `Difference: IoU ${fmt(d.agreeFraction)}; ${d.aOnly.toLocaleString('en')} voxels only in the result, ${d.bOnly.toLocaleString('en')} only in the reference.`
+      );
+    } catch (e) {
+      setError(`Could not compute difference: ${(e as Error).message}`);
+    }
+  }
+
+  async function onClearRecords() {
+    await clearRecords(profileId!);
+    setRecords([]);
+  }
+
+  const summary = summarizeSegmentation(records);
+  // One set of counts per task, so every block describes the same records the same way.
+  const byTask = summarizeByTask(records);
+  const exportButtons = records.length > 0 && (
+    <>
+      <Button variant="ghost" size="xs" onClick={() => download('tamias-benchmark.csv', recordsToCsv(records), 'text/csv')}>
+        <Download /> CSV
+      </Button>
+      <Button
+        variant="ghost"
+        size="xs"
+        onClick={() => download('tamias-benchmark.json', recordsToJson(records), 'application/json')}
+      >
+        <Download /> JSON
+      </Button>
+      <Button
+        variant="ghost"
+        size="xs"
+        onClick={() =>
+          download(
+            'tamias-benchmark-report.html',
+            generateHtmlReport({ profileName: profileId!, generatedAt: new Date().toISOString(), records, summary }),
+            'text/html'
+          )
+        }
+      >
+        <Download /> Report
+      </Button>
+      <Button variant="ghost" size="xs" onClick={() => void onClearRecords()}>
+        Clear results
+      </Button>
+    </>
+  );
+
+  return (
+    <main hidden={hidden} data-view="benchmark" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none" aria-label="Benchmark">
+      <LeftPanel width={NAV_WIDTH} collapsed={nav.collapsed.benchmark} label="Benchmark navigation">
+        <SideNav title="Benchmark" items={NAV} value={page} onChange={onOpenPanel} />
+      </LeftPanel>
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">
+        <Page
+          active={page === 'score'}
+          title="Score cases"
+          description="Score a model's output against a reference on the series open in Radiology, or run two models over many cases."
+        >
+          <BenchmarkGuide />
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Block title="Reference" description="Ground truth, or another model's output to measure agreement.">
+              <div className="flex flex-wrap items-center gap-2">
+                {segmentations.length > 1 && (
+                  <Select
+                    value={refSegId}
+                    onChange={(e) => setRefSegId(e.target.value)}
+                    aria-label="Viewer segmentation to use as reference"
+                    className="w-auto"
+                  >
+                    <option value="">Segmentation in the viewer (first)</option>
+                    {segmentations.map((x) => (
+                      <option key={x.segmentationId} value={x.segmentationId}>
+                        {x.label}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+                <ActionButton
+                  onClick={() => void captureViewerReference()}
+                  disabled={segmentations.length === 0}
+                  reason="Load or draw a segmentation in the Radiology viewer first."
+                >
+                  <Crosshair /> Use viewer segmentation
+                </ActionButton>
+                <ActionButton
+                  onClick={captureResultReference}
+                  disabled={!result}
+                  reason="Run a model in Radiology first; its output becomes the reference."
+                >
+                  <Crosshair /> Use current result
+                </ActionButton>
+              </div>
+              <FilePicker
+                label="Or load a ground-truth mask"
+                inputLabel="Ground-truth mask file"
+                help="NIfTI (.nii, .nii.gz), DICOM-SEG or RTSTRUCT (.dcm)."
+                accept=".nii,.nii.gz,.gz,.dcm"
+                onFiles={(f) => void onImportReferenceFile(f[0])}
+              />
+              {reference ? (
+                <div className="flex items-center justify-between gap-2 rounded-sm border border-line bg-raised px-2 py-1">
+                  <span className="min-w-0 truncate">
+                    <span className="text-fg">{reference.label}</span>
+                    <span className="ml-2 text-body-sm text-muted tabular-nums">
+                      {reference.dims.join(' × ')} · {reference.source === 'result' ? 'model output' : 'mask'}
+                    </span>
+                  </span>
+                  <Button variant="ghost" size="icon-sm" onClick={() => setReference(null)} aria-label="Clear the reference">
+                    <Trash2 />
+                  </Button>
+                </div>
+              ) : (
+                <p className="text-body-sm text-muted">
+                  No reference set. Load a ground-truth mask or use another model's output as the reference.
+                </p>
+              )}
+            </Block>
+            <Block title="Score the current result" description="Dice, IoU, HD95, ASSD and volume difference per label.">
+              <Checkbox
+                checked={surface}
+                onChange={(e) => setSurface(e.target.checked)}
+                label="Compute surface distances (HD95, ASSD). Slower on large volumes."
+              />
+              {segmentations.length > 0 && (
+                <Field label="Prediction">
+                  <Select value={predSegId} onChange={(e) => setPredSegId(e.target.value)} aria-label="Prediction to score">
+                    <option value="">Latest model result</option>
+                    {segmentations.map((x) => (
+                      <option key={x.segmentationId} value={x.segmentationId}>
+                        Viewer: {x.label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+              <div className="flex flex-wrap items-start gap-2">
+                <ActionButton
+                  variant="primary"
+                  onClick={() => void onScore()}
+                  disabled={!!busy || (!result && !predSegId) || !reference}
+                  reason={
+                    busy
+                      ? null
+                      : !result && !predSegId
+                        ? 'Run a model in Radiology first; its output is scored here.'
+                        : !reference
+                          ? 'Set a reference first.'
+                          : null
+                  }
+                >
+                  <Play /> Score against reference
+                </ActionButton>
+                <ActionButton
+                  onClick={onShowDiff}
+                  disabled={!result || !reference || !!busy}
+                  reason={
+                    busy
+                      ? null
+                      : !result
+                        ? 'Needs a model result: run a model in Radiology first.'
+                        : !reference
+                          ? 'Set a reference first.'
+                          : null
+                  }
+                >
+                  <Crosshair /> Show difference
+                </ActionButton>
+              </div>
+              {busy && (
+                <div className="space-y-1.5" role="status" aria-live="polite">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-body-sm text-muted">{busy}</span>
+                    {scoring && (
+                      <Button size="xs" variant="ghost" onClick={() => scoring.abort()}>
+                        <X /> Cancel
+                      </Button>
+                    )}
+                  </div>
+                  <Progress aria-label="Scoring progress" />
+                </div>
+              )}
+              {notice && <InlineMessage tone="success" role="status">{notice}</InlineMessage>}
+              {error && <InlineMessage tone="danger">{error}</InlineMessage>}
+              {lastScore && !busy && <ScoreTable result={lastScore.result} names={lastScore.names} />}
+              {diffSlice && (
+                <div className="rounded-sm border border-line p-2">
+                  <MaskDiffCanvas slice={diffSlice} labelA="result" labelB="reference" />
+                </div>
+              )}
+            </Block>
+          </div>
+          <Block title="Batch" description="Two models over many cases. Step through cases to see where they disagree.">
+            <BenchmarkBatchPanel profileId={profileId!} entries={entries} />
+          </Block>
+        </Page>
+
+        <Page
+          active={page === 'import'}
+          title="Import results"
+          description="Bring in scores computed elsewhere: one row per case and model. No model runs, and nothing leaves this device."
+        >
+          <Block title="Results file">
+            <BenchmarkResultsImportPanel />
+          </Block>
+        </Page>
+
+        <Page
+          active={page === 'leaderboard'}
+          title="Leaderboard"
+          description="Models scored on the same cases, with paired tests, effect sizes and confidence intervals."
+        >
+          <Block
+            title="Segmentation runs"
+            description={
+              byTask.segmentation.runs > 0
+                ? `${count(byTask.segmentation.runs, 'run')} on ${count(byTask.segmentation.cases, 'case')} from ${count(byTask.segmentation.models, 'model')}`
+                : undefined
+            }
+            actions={exportButtons}
+          >
+            {summary.length === 0 ? (
+              records.length === 0 ? (
+                <EmptyState compact title="No scored runs yet">
+                  Score a model against a reference under Score cases, or import results from a spreadsheet.
+                </EmptyState>
+              ) : (
+                <EmptyState compact title="No segmentation runs yet">
+                  {byTask.sentence} Classification runs are compared under Paired model comparison and Statistical
+                  comparison below.
+                </EmptyState>
+              )
+            ) : (
+              <Table aria-label="Mean scores per model">
+                <THead>
+                  <tr>
+                    <Th>Model</Th>
+                    <Th numeric>n</Th>
+                    <Th numeric>Dice</Th>
+                    <Th numeric>IoU</Th>
+                    <Th numeric>HD95 (mm)</Th>
+                    <Th numeric>ASSD (mm)</Th>
+                    <Th numeric>Inference (ms)</Th>
+                  </tr>
+                </THead>
+                <tbody>
+                  {summary.map((m) => (
+                    <Tr key={`${m.modelName}@${m.modelVersion}`}>
+                      <Td className="font-medium">
+                        {m.modelName} <span className="font-normal text-muted">{m.modelVersion}</span>
+                      </Td>
+                      <Td numeric>{m.cases}</Td>
+                      <Td numeric>{fmt(m.meanDice)}</Td>
+                      <Td numeric>{fmt(m.meanIou)}</Td>
+                      <Td numeric>{fmt(m.meanHd95Mm, 1)}</Td>
+                      <Td numeric>{fmt(m.meanAssdMm, 1)}</Td>
+                      <Td numeric>{fmt(m.meanInferMs, 0)}</Td>
+                    </Tr>
+                  ))}
+                </tbody>
+              </Table>
+            )}
+          </Block>
+          <Block title="Paired model comparison">
+            <ModelComparePanel records={records} onShowDeLong={() => showBlock(STATS_ANCHOR)} />
+          </Block>
+          <Block
+            anchor={STATS_ANCHOR}
+            title="Statistical comparison"
+            description="DeLong for the AUROCs of two classification runs; corrected resampled t-test, Wilcoxon and Bayesian comparison of two models."
+          >
+            <BenchmarkStatsPanel records={records} />
+          </Block>
+          <Block title="AUROC comparison" description="DeLong test on imported per-case scores; McNemar for paired classifiers.">
+            <BenchmarkRocComparePanel />
+          </Block>
+        </Page>
+
+        <Page active={page === 'tasks'} title="Classification and detection">
+          <div className="grid gap-4 xl:grid-cols-2">
+            <Block title="Classification">
+              <BenchmarkClassifyPanel />
+            </Block>
+            <Block title="Detection">
+              <BenchmarkDetectionPanel />
+            </Block>
+          </div>
+        </Page>
+
+        <Page
+          active={page === 'analysis'}
+          title="Analysis and governance"
+          description="Completeness, subgroups, concordance and case review; model cards, benchmark definitions and reference-set locking."
+        >
+          <Block title="Analysis">
+            <BenchmarkAnalysisPanel records={records} profileId={profileId} />
+          </Block>
+          <Block title="Governance">
+            <BenchmarkGovernancePanel
+              profileId={profileId}
+              entries={entries}
+              loadedModel={model}
+              reference={reference}
+              records={records}
+            />
+          </Block>
+        </Page>
+
+        <Page
+          active={page === 'monitoring'}
+          title="Monitoring"
+          description="Agreement between the AI result and the reader over time, drift alarms and subgroups, from exported exam records."
+        >
+          {/* Keyed by profile: switching profile never shows another profile's records. */}
+          <MonitoringPanel key={`monitoring-${profileId ?? ''}`} records={records} profileId={profileId} />
+        </Page>
+
+        <Page
+          active={page === 'traces'}
+          title="Agent traces"
+          description="Score each step of a diagnostic agent's trace and find the cheapest fix for each failure."
+        >
+          <Block title="Traces">
+            <TraceEvalPanel key={`traces-${profileId ?? ''}`} />
+          </Block>
+        </Page>
+      </div>
+    </main>
+  );
+}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Brain, FileCheck2, History, Trash2, FolderOpen } from 'lucide-react';
-import { pickFile, readDroppedFiles } from '../lib/fs/filesystem';
-import { asBytes, type Bytes } from '../types';
+import { Trash2, FolderOpen } from 'lucide-react';
+import { pickFiles, readDroppedFiles } from '../lib/fs/filesystem';
+import type { Bytes } from '../types';
 import { parseManifest } from '../lib/inference/manifest';
 import { cn } from '../lib/ui/cn';
 import {
@@ -14,10 +14,13 @@ import {
 } from '../lib/fs/opfs';
 import type { ModelManifest } from '../types';
 import type { ModelRecord } from '../lib/state/store';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card';
+import { useBenchmarkStore } from '../lib/state/benchmarkStore';
+import { lastModelOffer, type LastModelOffer } from '../lib/state/profile-data';
+import { addProfileModel, removeProfileModel, visibleCachedModels } from '../lib/state/model-cache-index';
+import { MODEL_FILE_ACCEPT, splitModelFiles } from '../lib/inference/model-files';
 import { Button } from './ui/Button';
-import { Badge } from './ui/Badge';
-import { Separator } from './ui/Separator';
+import { SearchInput } from './ui/Input';
+import { InlineMessage, KeyValue, Section } from './ui/Panel';
 
 interface Props {
   onLoaded(model: ModelRecord): void;
@@ -28,10 +31,9 @@ export function ModelPicker({ onLoaded, current }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [cached, setCached] = useState<CachedModelMeta[]>([]);
   /**
-   * v0.7.4 — drag-and-drop hover state for the visual outline. The user
-   * can drop one .onnx and one .json (in either order) and we route by
-   * extension; or drop just one and we hold it as "pending" the same way
-   * the two-click flow does.
+   * Drag-and-drop hover state for the visual outline. The model and its
+   * manifest are dropped (or chosen) together; when only the model comes,
+   * it is held as "pending" until its manifest follows.
    */
   const [dragOver, setDragOver] = useState(false);
   const [pendingOnnx, setPendingOnnx] = useState<{ name: string; bytes: Bytes } | null>(null);
@@ -42,71 +44,43 @@ export function ModelPicker({ onLoaded, current }: Props) {
    */
   const [search, setSearch] = useState('');
 
+  // The model bytes are shared by hash across profiles; the list is not: a
+  // profile sees only the models it loaded (lib/state/model-cache-index.ts).
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
+
   const refreshCache = useCallback(async () => {
     try {
-      setCached(await listCachedModels());
+      const all = await listCachedModels();
+      setCached(profileId ? visibleCachedModels(all, profileId) : []);
     } catch (e) {
       // OPFS unavailable; just hide the panel.
       setCached([]);
       console.warn('[TAMIAS] OPFS list failed:', e);
     }
-  }, []);
+  }, [profileId]);
 
   useEffect(() => {
+    setPendingOnnx(null);
+    setError(null);
     void refreshCache();
   }, [refreshCache]);
 
-  const handlePickModel = useCallback(async () => {
-    setError(null);
-    try {
-      // v0.8.17 — anyFile so the OS dialog defaults to "All files".
-      // Some research / hospital exports ship models with non-standard
-      // suffixes (.bin, .data, .model) and the .onnx/.ort filter was
-      // hiding them. Loader still verifies the bytes via ORT-Web's
-      // session-create, so an actually-broken file fails fast.
-      const onnx = await pickFile(
-        { 'application/octet-stream': ['.onnx', '.ort'] },
-        { anyFile: true }
+  // The profile's last model is offered with one click while it is still cached; it is never
+  // loaded on its own (memory, GPU time, and the next result must come from a model the user chose).
+  const [offer, setOffer] = useState<LastModelOffer>({ kind: 'none' });
+  useEffect(() => {
+    let cancelled = false;
+    if (profileId) {
+      void lastModelOffer(profileId, { cachedHashes: cached.map((c) => c.hash), loadedHash: current?.hash ?? null }).then(
+        (o) => !cancelled && setOffer(o)
       );
-      if (!onnx) return;
-
-      const manifestFile = await pickFile(
-        { 'application/json': ['.json'] },
-        { anyFile: true }
-      );
-      if (!manifestFile) {
-        setError('A manifest JSON is required (one was not selected).');
-        return;
-      }
-
-      let manifest: ModelManifest;
-      try {
-        const parsed = JSON.parse(new TextDecoder().decode(manifestFile.bytes));
-        manifest = parseManifest(parsed);
-      } catch (e) {
-        setError(`Manifest invalid: ${(e as Error).message}`);
-        return;
-      }
-
-      const hash = await sha256Hex(onnx.bytes);
-      if (manifest.sha256 && manifest.sha256.toLowerCase() !== hash.toLowerCase()) {
-        setError(
-          `Manifest sha256 mismatch:\n  expected ${manifest.sha256}\n  actual   ${hash}`
-        );
-        return;
-      }
-
-      // Persist into OPFS for one-click re-load on subsequent visits.
-      await cacheModel(onnx.bytes, manifest).catch((e) => {
-        console.warn('[TAMIAS] Failed to cache model in OPFS:', e);
-      });
-      await refreshCache();
-
-      onLoaded({ source: onnx, bytes: onnx.bytes, hash, manifest });
-    } catch (e) {
-      setError((e as Error).message);
+    } else {
+      setOffer({ kind: 'none' });
     }
-  }, [onLoaded, refreshCache]);
+    return () => {
+      cancelled = true;
+    };
+  }, [profileId, cached, current]);
 
   const handleLoadFromCache = useCallback(
     async (meta: CachedModelMeta) => {
@@ -118,6 +92,7 @@ export function ModelPicker({ onLoaded, current }: Props) {
           await refreshCache();
           return;
         }
+        if (profileId) addProfileModel(profileId, meta.hash);
         onLoaded({
           source: {
             name: `${meta.name} (cached)`,
@@ -132,37 +107,38 @@ export function ModelPicker({ onLoaded, current }: Props) {
         setError((e as Error).message);
       }
     },
-    [onLoaded, refreshCache]
+    [onLoaded, refreshCache, profileId]
   );
 
   /**
-   * Apply an ONNX + manifest pair (regardless of how we got them — drag,
-   * pick, or one-side-then-the-other). Splits out the validation +
-   * caching pipeline so the file-picker and DnD code paths share it.
+   * Apply an ONNX + manifest pair (chosen or dropped together, or one after
+   * the other). Validates the manifest and its checksum, caches the model
+   * for this profile and hands it to the viewer.
    */
   const finishLoad = useCallback(
     async (
       onnx: { name: string; bytes: Bytes },
-      manifestBytes: Bytes
+      manifestFile: { name: string; bytes: Bytes }
     ): Promise<void> => {
       let manifest: ModelManifest;
       try {
-        const parsed = JSON.parse(new TextDecoder().decode(manifestBytes));
+        const parsed = JSON.parse(new TextDecoder().decode(manifestFile.bytes));
         manifest = parseManifest(parsed);
       } catch (e) {
-        setError(`Manifest invalid: ${(e as Error).message}`);
+        setError(`${manifestFile.name} is not a valid model manifest: ${(e as Error).message}`);
         return;
       }
       const hash = await sha256Hex(onnx.bytes);
       if (manifest.sha256 && manifest.sha256.toLowerCase() !== hash.toLowerCase()) {
         setError(
-          `Manifest sha256 mismatch:\n  expected ${manifest.sha256}\n  actual   ${hash}`
+          `${manifestFile.name} does not belong to ${onnx.name} (SHA-256 mismatch):\n  expected ${manifest.sha256}\n  actual   ${hash}`
         );
         return;
       }
       await cacheModel(onnx.bytes, manifest).catch((e) => {
         console.warn('[TAMIAS] Failed to cache model in OPFS:', e);
       });
+      if (profileId) addProfileModel(profileId, hash);
       await refreshCache();
       onLoaded({
         source: { name: onnx.name, hint: onnx.name, bytes: onnx.bytes },
@@ -171,183 +147,190 @@ export function ModelPicker({ onLoaded, current }: Props) {
         manifest,
       });
     },
-    [onLoaded, refreshCache]
+    [onLoaded, refreshCache, profileId]
   );
 
   /**
-   * Drag-and-drop handler. Splits the dropped files by extension:
-   *   - .onnx / .ort → model bytes
-   *   - .json        → manifest bytes
-   * If the drop contains both we run the load pipeline immediately.
-   * If it only contains one we stash it (as `pendingOnnx` or hint via
-   * the existing two-click flow) so a subsequent drop or pick completes
-   * the pair. Mirrors the click flow without forcing the user through
-   * two file dialogs.
+   * Files chosen in the dialog or dropped: a .json is the manifest, anything
+   * else the model. Both at once load the model; the model alone waits for
+   * its manifest.
    */
-  const handleDrop = useCallback(
-    async (e: React.DragEvent) => {
-      setDragOver(false);
+  const handleFiles = useCallback(
+    async (files: { name: string; bytes: Bytes }[]) => {
       setError(null);
-      const dropped = await readDroppedFiles(e.nativeEvent);
-      if (dropped.length === 0) return;
-      let onnx: { name: string; bytes: Bytes } | null = pendingOnnx;
-      let manifestBytes: Bytes | null = null;
-      for (const f of dropped) {
-        const lower = f.name.toLowerCase();
-        if (lower.endsWith('.onnx') || lower.endsWith('.ort')) {
-          onnx = { name: f.name, bytes: f.bytes };
-        } else if (lower.endsWith('.json')) {
-          manifestBytes = f.bytes;
+      if (files.length === 0) return;
+      const sel = splitModelFiles(files);
+      if (sel.error) {
+        setError(sel.error);
+        return;
+      }
+      const model = sel.model ?? pendingOnnx;
+      try {
+        if (model && sel.manifest) {
+          setPendingOnnx(null);
+          await finishLoad(model, sel.manifest);
+        } else if (sel.model) {
+          setPendingOnnx(sel.model);
+        } else if (sel.manifest) {
+          setError(`${sel.manifest.name} is a manifest. Choose it together with its model file (.onnx or .ort).`);
         }
-      }
-      if (onnx && manifestBytes) {
-        setPendingOnnx(null);
-        await finishLoad(onnx, manifestBytes);
-        return;
-      }
-      if (onnx && !manifestBytes) {
-        setPendingOnnx(onnx);
-        setError('Got the .onnx — now drop or pick its manifest .json.');
-        return;
-      }
-      if (!onnx && manifestBytes) {
-        setError('Got a manifest — drop the matching .onnx (or click Pick .onnx first).');
+      } catch (e) {
+        setError((e as Error).message);
       }
     },
     [finishLoad, pendingOnnx]
   );
 
-  // Force the consume-bytes type to match exactly what asBytes produces; the
-  // utility re-export keeps this trivial.
-  void asBytes;
+  // One dialog for both files: a second dialog that opens without a click of
+  // its own is blocked by Safari and Firefox.
+  const handlePickModel = useCallback(async () => {
+    setError(null);
+    try {
+      await handleFiles(await pickFiles(MODEL_FILE_ACCEPT));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [handleFiles]);
+
+  const handleDrop = useCallback(
+    async (e: React.DragEvent) => {
+      setDragOver(false);
+      setError(null);
+      await handleFiles(await readDroppedFiles(e.nativeEvent));
+    },
+    [handleFiles]
+  );
 
   const handleDeleteFromCache = useCallback(
     async (hash: string) => {
-      await deleteCachedModel(hash);
+      // The bytes go only when no other profile still lists the model.
+      const usedElsewhere = profileId ? removeProfileModel(profileId, hash).usedElsewhere : false;
+      if (!usedElsewhere) await deleteCachedModel(hash);
       await refreshCache();
     },
-    [refreshCache]
+    [refreshCache, profileId]
   );
 
+  const shown = cached.filter((m) => {
+    if (!search.trim()) return true;
+    const q = search.toLowerCase();
+    return (
+      m.name.toLowerCase().includes(q) ||
+      m.manifest.version.toLowerCase().includes(q) ||
+      m.manifest.modality.toLowerCase().includes(q)
+    );
+  });
+
   return (
-    <Card
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDragOver(true);
-      }}
-      onDragLeave={() => setDragOver(false)}
-      onDrop={(e) => void handleDrop(e)}
-      className={cn(
-        'border-2 border-dashed transition-colors',
-        dragOver ? 'border-tamias-accent bg-blue-50 dark:bg-blue-950/30' : 'border-slate-200'
-      )}
-    >
-      <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
-        <div className="space-y-1">
-          <CardTitle className="flex items-center gap-2">
-            <Brain className="h-4 w-4 text-tamias-accent" /> ONNX model + manifest
-          </CardTitle>
-          <CardDescription>
-            Drop the .onnx + .json together, or pick them in turn.
-          </CardDescription>
+    <>
+      <Section title="Load a model">
+        <div
+          data-testid="model-dropzone"
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => void handleDrop(e)}
+          className={cn(
+            'space-y-3 rounded-sm border border-dashed px-3 py-3 text-center transition-colors',
+            dragOver ? 'border-accent bg-accent-soft' : 'border-line-strong'
+          )}
+        >
+          <p className="text-body text-muted">Drop the .onnx file and its manifest .json here, or choose both at once.</p>
+          <Button onClick={() => void handlePickModel()}>
+            <FolderOpen /> Choose model files
+          </Button>
         </div>
-        <Button size="sm" onClick={handlePickModel} className="shrink-0 gap-1.5">
-          <FolderOpen className="h-3.5 w-3.5" /> Pick .onnx
-        </Button>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {current && (
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-xs">
-              <Badge variant="ok" className="gap-1">
-                <FileCheck2 className="h-3 w-3" /> {current.manifest.modality}
-              </Badge>
-              <span className="font-medium text-slate-800">{current.manifest.name}</span>
-              <span className="text-slate-400">v{current.manifest.version}</span>
-            </div>
-            <div className="text-[11px] text-slate-500">
-              Spacing [{current.manifest.spacing.join(', ')}] mm ·{' '}
-              {current.manifest.inference.type.replace('_', ' ')}
-            </div>
-            <div className="truncate text-[11px] text-slate-400">
-              SHA-256 {current.hash.slice(0, 16)}…
-            </div>
-          </div>
+        {offer.kind === 'cached' && !current && (
+          <Button
+            variant="secondary"
+            data-testid="load-last-model"
+            onClick={() => {
+              const m = cached.find((c) => c.hash === offer.ref.hash);
+              if (m) void handleLoadFromCache(m);
+            }}
+          >
+            {offer.label}
+          </Button>
         )}
-        {error && (
-          <pre className="whitespace-pre-wrap rounded bg-red-50 p-2 text-xs text-red-700">
-            {error}
-          </pre>
+        {pendingOnnx && !error && (
+          <InlineMessage>{pendingOnnx.name} is ready. Now choose or drop its manifest .json.</InlineMessage>
         )}
-        {cached.length > 0 && (
+        {error && <InlineMessage tone="danger">{error}</InlineMessage>}
+      </Section>
+      {current && (
+        <Section title="Loaded model">
+          <KeyValue
+            rows={[
+              ['Name', <span title={current.manifest.name}>{current.manifest.name}</span>],
+              ['Version', current.manifest.version],
+              ['Modality', current.manifest.modality],
+              ['Spacing', `${current.manifest.spacing.join(' × ')} mm`],
+              ['Inference', current.manifest.inference.type.replace('_', ' ')],
+              ['SHA-256', <span className="font-mono" title={current.hash}>{current.hash.slice(0, 12)}</span>],
+            ]}
+          />
+        </Section>
+      )}
+      <Section
+        title="Cached models"
+        actions={cached.length > 0 ? <span className="text-caption text-subtle tabular-nums">{cached.length}</span> : undefined}
+      >
+        {cached.length === 0 ? (
+          <p className="text-body-sm text-muted">Models you load are kept in this browser and listed here.</p>
+        ) : (
           <>
-            <Separator />
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                <History className="h-3 w-3" /> Cached models
-              </div>
-              {cached.length > 4 && (
-                <input
-                  type="search"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search cached models…"
-                  aria-label="Search cached models"
-                  className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs placeholder:text-slate-400 focus:border-tamias-accent focus:outline-none focus:ring-2 focus:ring-tamias-accent/20 dark:border-slate-700 dark:bg-slate-900"
-                />
-              )}
-              <ul className="space-y-1">
-                {cached
-                  .filter((m) => {
-                    if (!search.trim()) return true;
-                    const q = search.toLowerCase();
-                    return (
-                      m.name.toLowerCase().includes(q) ||
-                      m.manifest.version.toLowerCase().includes(q) ||
-                      m.manifest.modality.toLowerCase().includes(q)
-                    );
-                  })
-                  .map((m) => {
-                  const isCurrent = current?.hash === m.hash;
-                  return (
-                    <li
-                      key={m.hash}
-                      className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs"
+            {cached.length > 4 && (
+              <SearchInput
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search cached models"
+                aria-label="Search cached models"
+              />
+            )}
+            <ul className="-mx-1 space-y-px">
+              {shown.map((m) => {
+                const isCurrent = current?.hash === m.hash;
+                return (
+                  <li
+                    key={m.hash}
+                    className={cn(
+                      'group flex items-center gap-2 rounded-sm px-1 py-1',
+                      isCurrent ? 'bg-accent-soft' : 'hover:bg-hover'
+                    )}
+                  >
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 text-left disabled:cursor-default"
+                      onClick={() => void handleLoadFromCache(m)}
+                      disabled={isCurrent}
+                      title={`SHA-256 ${m.hash}`}
                     >
-                      <button
-                        type="button"
-                        className="flex-1 truncate text-left hover:underline disabled:cursor-default disabled:no-underline"
-                        onClick={() => handleLoadFromCache(m)}
-                        disabled={isCurrent}
-                        title={`SHA-256 ${m.hash}`}
-                      >
-                        <div className="truncate">
-                          <span className="font-medium text-slate-700">{m.name}</span>{' '}
-                          <span className="text-slate-400">
-                            v{m.manifest.version} · {m.manifest.modality} ·{' '}
-                            {(m.bytes / (1024 * 1024)).toFixed(1)} MB
-                          </span>
-                        </div>
-                        <div className="truncate text-[10px] text-slate-400">
-                          {m.hash.slice(0, 12)}…
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete cached model ${m.name}`}
-                        className="rounded p-1 text-slate-400 hover:bg-red-100 hover:text-red-600"
-                        onClick={() => handleDeleteFromCache(m.hash)}
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
+                      <div className="truncate text-body text-fg">
+                        {m.name} <span className="text-muted">{m.manifest.version}</span>
+                      </div>
+                      <div className="truncate text-caption text-subtle tabular-nums">
+                        {m.manifest.modality} · {(m.bytes / (1024 * 1024)).toFixed(1)} MB ·{' '}
+                        <span className="font-mono">{m.hash.slice(0, 8)}</span>
+                        {isCurrent ? ' · Loaded' : ''}
+                      </div>
+                    </button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Delete cached model ${m.name}`}
+                      onClick={() => void handleDeleteFromCache(m.hash)}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
           </>
         )}
-      </CardContent>
-    </Card>
+      </Section>
+    </>
   );
 }

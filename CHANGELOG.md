@@ -6,6 +6,494 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- **README rewritten (G9, #16).** Plain description of what each workspace does, what stays
+  local, how to run it and how to bring a model, with screenshots of the app in use
+  (`e2e/readme-screenshots.spec.ts`, opt-in with `UPDATE_README_SCREENSHOTS=1`). Emoji removed
+  from the README and the docs.
+- **Interface redesign (G9, #16).** One design system: dark and light palettes as CSS variables
+  (dark by default, light and System in Settings), one Inter type scale of six sizes, 4/6/8 px
+  radii and 1 px borders. The contrast pairs are checked against WCAG AA in
+  `tests/design-tokens.test.ts`, which also lints components for emoji, raw palette colours,
+  gradients and version strings. New primitives in `src/components/ui/`: Tabs, Segmented, Table,
+  Input/Select/Field, Panel sections, EmptyState, Tag/StatusDot and Toast. The shell is now an
+  icon rail with four workspaces (Radiology, Pathology, Benchmark, Models) and Settings, one left
+  panel at a time (resizable from the keyboard), OHIF in the centre, an optional inspector, and a
+  24 px status bar for compute backend, threads, profile, the no-upload state and version.
+  Workspaces are mirrored in the URL (`#/benchmark/leaderboard`; `#/foundation` and panel
+  aliases such as `#/benchmark/classification` still work), Back and Forward move between
+  workspaces and panels, and Alt+Shift+1 to Alt+Shift+4 open them (Alt+Shift+0 for Settings;
+  plain Alt+digit stays with the browser), also while the OHIF viewer has focus. Focus moves
+  into the workspace shown, and a "Skip to content" link is the first Tab stop. Benchmark is a full-width workspace with seven
+  pages; the model registry and the foundation-model panels live under Models, where the
+  foundation panels run on the series open in Radiology. Copy is rewritten throughout: no
+  emoji or status glyphs, no version numbers or debug strings, and every empty state says what
+  to do next. The pathology panels use the same tokens, and its viewer stays dark like OHIF.
+  One file picker (`ui/FilePicker`) and one checkbox replace the browser's native controls;
+  disabled buttons keep their tooltip and primary actions show why they are disabled. Charts
+  use theme-aware Okabe-Ito data colours, a fixed aspect ratio and the type scale. A finished
+  model run readies Radiology's Export panel without switching workspace. Scoring cases shows
+  the per-label table and can be cancelled while HD95 runs; a pathology run shows a summary
+  (area or count per class and the time taken). Dates are ISO (YYYY-MM-DD), counts use proper
+  plurals, and record field names are shown as labels. `e2e/navigation.spec.ts` checks mouse
+  and keyboard reach of every workspace, Back and Forward, focus, the skip link and that no
+  switch reloads OHIF, and regenerates the screenshots in `docs/assets/screenshots/` with
+  `UPDATE_SCREENSHOTS=1`.
+
+### Fixed
+
+- **Safari, including Private Browsing (WebKit).** Found on a real Mac (macOS 26.6, WebKit 26.6).
+  - Dropped files: when WebKit's entries API fails (`NotFoundError: Path does not exist`), the
+    drop is read through `item.getAsFile()` and then `dataTransfer.files`. A drop never ends in
+    an unhandled rejection; when nothing can be read, an error says so
+    (`collectDroppedFiles` in `src/lib/fs/filesystem.ts`).
+  - No or blocked browser storage: `navigator.storage.getDirectory()` throwing `UnknownError`
+    no longer surfaces as an uncaught error at start. Storage is probed once
+    (`src/lib/fs/storage-probe.ts`) and every OPFS and IndexedDB caller degrades: benchmark
+    results, the audit log and the example kits are kept in memory for the session, model, SAM
+    and foundation caches are skipped, and IndexedDB failures are logged to the console. A
+    notice under the top bar says the window does not allow local storage. Benchmark, Import
+    results and Pathology, "Load example slide and model" now work there.
+  - The viewer opens a series on its middle slice on every engine. The jump waits until the
+    viewport has its images and is made again if the viewer puts the viewport back on its first
+    slice; WebKit showed CT_AVM on slice 1 of 154.
+  - The unaccepted preview of OHIF's AI-assisted labelmap tools (segment index 255, which
+    cornerstone's labelmap tools paint until the preview is accepted) is left out when TAMIAS
+    reads a segmentation, so it no longer shows in Export, Result as "Label 255".
+  - `e2e/private-window.spec.ts` runs the app in Chromium with OPFS blocked and with failing
+    drop entries.
+- **The macOS desktop app works like the browser build: studies open, WebGPU and
+  multi-threaded WASM.** On macOS the app's `tauri://localhost` page was not cross-origin
+  isolated (status bar: "WASM · CPU 1 thread"), had no `navigator.gpu`, and OHIF refused the
+  local-study manifest ("Only HTTP(S) URLs are allowed for dynamic datasource configuration"),
+  so the CT_AVM example timed out. Release and debug builds now serve the frontend from
+  `http://127.0.0.1:26427`, a fixed loopback-only origin with COOP/COEP/CORP on every response
+  and the web build's CSP on HTML (`src-tauri/src/localhost.rs`). It answers only its own `Host`,
+  serves OHIF's own page for OHIF routes, and 404s `/ohif/__tamias__/`. The updater, restart,
+  GitHub-link and reveal-in-folder permissions keep working through a runtime capability
+  limited to that origin. When the port is taken the app falls back to `tauri://localhost`
+  and says what is limited, and local studies still open there: the manifest URL then uses an
+  `http://tamias-local.invalid` placeholder answered from memory. The desktop app registers no
+  service worker. Earlier desktop versions kept profiles, settings and cached models under the
+  old origin; they start empty once. See docs/DEPLOY.md, "Desktop app origin".
+- **Desktop builds are reproducible.** `src-tauri/Cargo.lock` is committed, the
+  `@tauri-apps/*` npm packages match their crates (`api` 2.13, `plugin-updater` 2.14,
+  `plugin-process` 2.4, `plugin-shell` 2.6, `plugin-opener` 2.7; a later build stopped with
+  "Found version mismatched Tauri packages"), both sides pin the minor, and
+  `tests/tauri-versions.test.ts` checks package.json, package-lock.json and Cargo.lock agree.
+  A local `tauri build` no longer exits 1 without `TAURI_SIGNING_PRIVATE_KEY`:
+  `createUpdaterArtifacts` is off in `tauri.conf.json` and the release workflow turns it on
+  with `--config src-tauri/tauri.updater.conf.json`. `scripts/release.mjs` bumps the app's
+  entry in Cargo.lock too.
+- **Debug desktop builds no longer offer an update.** They skip the update check (the
+  6-hourly one and Settings, About); a debug build is never the published version.
+- **Profiles no longer leak the viewer and the model (privacy on shared workstations).**
+  Switching, creating, deleting the active profile or signing out closes the open study and
+  unloads the model and its result (`src/lib/state/profile-switch.ts`). If the study has
+  segmentations, you are asked once before they are discarded. Each profile now lists only the
+  cached models it loaded (`src/lib/state/model-cache-index.ts`); the OPFS bytes are still
+  shared by hash, and deleting one removes the bytes only when no other profile uses them.
+  Models cached before this change are shown only in the default profile.
+  `e2e/radiology-sessions.spec.ts` covers this.
+- **A DICOM-SEG or RTSTRUCT opened with its series is shown at once.** You no longer need to
+  double-click its thumbnail, and the viewer moves to the first segment. It is labelled with
+  its SeriesDescription. When that is dcmjs's "Research Derived series", the label is the
+  algorithm or segment names instead. A SEG that TAMIAS exports now carries the result name as
+  its SeriesDescription and the model name and version as its SegmentAlgorithmName.
+- **Stale errors.** Study-load errors (for example a refused DICOM-SEG) are cleared when a new
+  open starts or succeeds.
+- **"Reopen last IDC study" works after a local study.** The last IDC study is now saved
+  separately from the last open. The IDC series could also be recorded under the local study's
+  name while it opened; that no longer happens.
+- **IDC opens fail fast and say why.** Before an open, the proxy is checked. The viewer's own
+  proxy requests (fetch and XHR, recorded by `ohif/tamias-boot.js`) also stop the open at
+  once. Each cause has its own message: HTTP 403 (quota used up or not public), 429, 5xx, not
+  found, offline, unreachable or timeout (`src/lib/idc/proxy-errors.ts`). The proxy indicator
+  follows the outcome. While a series loads, the panel shows the stage and the elapsed time.
+- **"Choose model files" opens one file chooser.** It accepts several files (`.onnx`/`.ort`
+  plus the manifest `.json`) and checks that you chose one model and one manifest.
+- **Smaller viewer fixes.**
+  - NIfTI and NRRD conversions no longer show today's date as the study date.
+  - A late slice change on a destroyed stack viewport is now dropped, instead of raising
+    "The stack viewport has been destroyed". This happened when a SEG replaced the viewport.
+  - IDC series rows keep the end of the description visible, which tells the LIDC SEG rows
+    apart. Study rows keep their counts visible, and the IDC search errors are reworded.
+  - The "Ready to work offline" notice sits bottom left, clear of the OHIF slice overlay.
+- **DICOM-SEG references carry their segment names.** `readDicomSeg` returns `segmentNames`
+  (SegmentNumber to SegmentLabel), so the scores can name a reference's labels.
+
+- **A classification file without a `score` column is no longer scored as a perfect
+  classifier.** `toLabelsAndScores` used the label when a row had no score, so importing
+  `examples/results/classification-results.csv` (scoreA, scoreB) gave every metric 1.000 and
+  Brier 0, and "Save as benchmark run" stored it. A score is now never taken from the label:
+  a file with several numeric columns asks which one is the score (Score column, then
+  "Import with scoreA"), a file with none says so and lists its columns, and an empty score
+  cell is an error. The same rule applies to JSON label files. Detection notes when no
+  predicted box has a score (every box then counts as fully confident).
+- **Paired model comparison on AUROC** no longer prints "Tied ranks … not significant after
+  Holm … Ordering uses the 0 cases" when no test ran. AUROC is one value per run, so the
+  panel says so and offers "Compare AUROCs with DeLong", which moves to Statistical
+  comparison. When no two models share 2 cases the panel says no test ran and shows no
+  ranking; "Only 0 case(s) shared" now reads "No cases are shared".
+- **AUROC comparison takes one file with two score columns** (choose which column is A and
+  which is B) and has "Load example", so the bundled two-score file runs DeLong and McNemar
+  in one step. One file per model still works.
+- **Monitoring CSV import** names every missing required column at once, and every empty
+  required cell of a row, by its CSV name (`ai_model_version`, `read_source`); other CSV
+  errors use the column name too. NDJSON names every missing field by its record path.
+- **Disabled buttons say why:** Run benchmark (foundation models), Use viewer segmentation,
+  Use current result and Show difference (Score cases), Save and Test (Hugging Face token)
+  and Manifest .json (pathology).
+- Drift alarms use field labels ("Software version: new value …", "Slice thickness (mm)").
+  Analysis completeness counts a classification run's labels as references and reads
+  "80 have an AI result, 80 have a reference and none have DICOM metadata". Trace steps and
+  the fix map show step types in words ("Problem representation"), and the trace settings
+  are labelled fields in a grid. The per-label score table names the segment
+  ("bright_voxels (1)") from the model manifest or the viewer segmentation; the reference
+  picker's "First segmentation" is now "Segmentation in the viewer (first)". A batch with
+  ground truth shows each model's Dice per case and a per-model summary (mean Dice, 95% t
+  interval, n). Import results reads "One row per case and model".
+- **DICOM-SEG loads in OHIF.** OHIF's SEG loader builds its views with ndarray, which
+  compiles them with `new Function`; the OHIF page's CSP (`script-src 'self'
+  'wasm-unsafe-eval'`) forbids that, so every SEG failed with an `EvalError` and a blank
+  viewport. `scripts/vendor-ohif.mjs` now replaces ndarray's `compileConstructor` in the
+  vendored bundles with an equivalent that needs no eval (`patchNdarrayNoEval`), and stops the
+  vendoring when the SEG loader would still need eval (`assertOhifNoEvalNdarray`). The CSP is
+  not weakened. `tests/vendor-ohif.test.ts` runs the patched and the original ndarray side by
+  side under a no-eval context; `e2e/radiology-seg.spec.ts` exports a SEG for CT_AVM, loads it
+  back with its series and checks the voxel count in OHIF's segmentation.
+- A DICOM-SEG / RTSTRUCT opened on its own joins the open local study it labels, or says
+  which series is missing, instead of a blank viewport. A local study opened again (the same
+  files, or the DICOM series exported from a converted NIfTI) used to show a blank slice 1:
+  OHIF's `dicomjson` source answered from the first manifest, whose blob: URLs were gone. The
+  bridge now restarts the viewer for it.
+- **IDC studies with a SEG.** Opening an IDC SEG series waited 2 minutes and blamed the network
+  or the quota. A SEG / RTSTRUCT / SR now opens on its study's image series and is shown as a
+  segmentation (checked on LIDC-IDRI-0001 in `e2e/radiology-seg.spec.ts`). When OHIF does not
+  show a study, the error gives the real cause the bridge saw: an error inside the viewer
+  (uncaught errors, CSP violations, errors OHIF logs), only an annotation series loaded (fails
+  at once), or nothing arriving from the proxy.
+- **IDC search.** The DICOMweb proxy's QIDO-RS ignores the modality filter, cannot filter by
+  collection and returns no modalities or counts (rows read "0 series · 0 instances", and a
+  modality list could read ", CT"). Search now uses the IDC API
+  (`api.imaging.datacommons.cancer.gov/v3`, added to both CSPs): a Collection filter from IDC's
+  collection list, working modality, patient, date and description filters, and real series and
+  image counts. The proxy still serves the images. The study date is checked as typed (year,
+  range, month, day, DICOM form, open ranges) with a message under the field instead of a server
+  400. The panel says when it is still checking the image proxy.
+- Local DICOM is named after its largest image series (description, modality, series number),
+  not "IM0027.dcm (+153 more)", and opens on its middle slice like converted volumes.
+- DICOM-SEG and NIfTI exports are named `<series>_<model>_seg.dcm` / `.nii.gz` (no spaces);
+  the NIfTI mask is gzipped.
+- The OHIF viewer uses the TAMIAS accent (rgb(47 111 214), `ohif/tamias-theme.css`), shows a
+  plain "TAMIAS" wordmark instead of the OHIF logo, drops its patient button (the shell shows
+  the study), and takes keyboard focus once a study opens, so the arrow keys page through
+  slices.
+- The CT_AVM example said its model labels voxels "above about 200 HU"; the image holds scaled
+  intensities (0 to 563), not HU. The copy says so, and a converted "CT" without negative values
+  opens with a window over its data range instead of a HU soft-tissue window.
+
+- Class merging (`cn`) knew only Tailwind's default font sizes, so a size from the type scale
+  could silently drop a colour class on the same element; it now knows every custom theme key
+  (including `shadow-overlay` and the bare `duration`), with one test per key.
+- Benchmark counts: completeness and subgroup tables count distinct cases instead of records,
+  the leaderboard and its empty state give counts per task ("2 classification runs (2 models,
+  80 cases); no segmentation runs yet."), and the "Segmentation runs" heading says
+  runs, cases and models. Paired comparisons state the unit and how many were left out
+  ("24 paired cases · Dice · 2 cases scored by only one model, not used"). In the corrected
+  t-test, n₁ and n₂ start empty and are required instead of silently defaulting.
+- The monitoring e2e test "pseudonymises raw accession numbers on request" failed about once in
+  200 runs under load: the click on "Pseudonymise IDs and import" was lost because the
+  monitoring panel sat at the bottom of a Benchmark column that was still growing while it
+  mounted, so the button moved between mouse down and mouse up. Monitoring is now its own page;
+  the test passed 300 of 300 runs under CPU load with no timeout changed. Details in
+  [docs/MONITORING.md](docs/MONITORING.md#8-verification).
+
+### Added
+
+- **Crash reports.** Errors the app did not handle are kept on this device:
+  - uncaught errors and rejected promises,
+  - render errors,
+  - errors inside the OHIF viewer and every inference worker,
+  - CSP violations,
+  - Rust panics of the desktop app.
+
+  Messages and stacks are scrubbed of UIDs, person names, data-file paths, e-mails, dates and long numbers before they are stored. A tab or window that crashed or ran out of memory is detected on the next start: the session sends a heartbeat, and a session that stopped without closing is reported with its last screen and JS heap. A notice says so on that start. **Settings → Privacy and audit → Crash reports** lists the entries with their stack traces, and can save the log as a JSON report, copy it or clear it. Nothing is sent anywhere (`src/lib/diagnostics/`, `SECURITY.md`).
+
+- **AUROC comparison with confidence intervals.** `deLongTest` now returns the CI of ΔAUC
+  (ΔAUC ± z·SE, as `pROC::roc.test`) and each model's AUC with its DeLong CI (clipped to [0, 1],
+  as `pROC::ci.auc`), plus the SEs, the confidence level and the test name. The ROC comparison
+  and the classification-run comparison show both AUCs with CIs, ΔAUC with its CI, then z and p.
+  Two stored classification runs can be compared directly (`compareClassificationRuns`): DeLong
+  for AUROC and the per-case Brier score with a paired bootstrap CI.
+- **Patient-level resampling for classification.** The classification CSV and "Save as benchmark
+  run" keep an optional `patientId`; when a patient has several cases, the bootstrap resamples
+  patients, and every result says which resampling was used ("patient-level (cluster)
+  bootstrap over 64 patients", "case bootstrap (no patient IDs, so cases are treated as
+  independent)").
+- **Task-aware comparisons.** The metric list and its default follow the records: Dice for
+  segmentation, AUROC (DeLong) for classification, and the per-case Brier score where a per-case
+  paired test is needed.
+- **Spreadsheet import.** Results, probabilities and label files can be `.csv`, semicolon- or
+  TAB-separated (decimal commas accepted) or Excel `.xlsx` (read on the device, no library).
+  Column names are matched with aliases (`case_id`, `DSC`, `hd95_mm`, `subject`, `probA` …),
+  and every error names the column or row and the accepted names. Example files in
+  `examples/results/` open with "Load example" (two segmentation models on 24 cases; two
+  classifiers on 80 cases from 64 patients).
+- **Per-model subgroups.** Analysis shows one subgroup table per model with n (distinct cases),
+  mean and a Student-t CI for Dice, with IoU and HD95; field names are shown as labels.
+- **One model list.** The profile registry records where each model came from (added with a
+  manifest, or loaded in Radiology); models loaded in the viewer join it automatically and the
+  Batch selects read it. `listModels` also lists loaded foundation models and curated
+  recommendations (DINOv2 small, RAD-DINO, DINOv2 X-ray, BiomedCLIP (vision), SigLIP 2 base,
+  I-JEPA ViT-H/14, SmolVLM 256M Instruct), each with licence tags from the licence gating rules; Models → Foundation
+  models offers them as "Recommended model".
+- **Work kept per profile.** Imported monitoring records and reasoning traces, the study open in
+  the viewer and the last model are saved in IndexedDB per profile. Monitoring has "Forget
+  records"; the IDC browser offers "Reopen last IDC study"; the model picker offers "Model
+  cached — Load" when the last model is still in the device cache. A model is never loaded
+  without a click, and a local file is remembered by name only.
+
+- Dead-code check (G8): `npm run knip` runs in CI and must report nothing. `knip.ts` lists the
+  entry points knip cannot find (workers, `scripts/*.mjs`, `ohif/*.js`, the `tools/stubs`
+  override target). Nothing is ignored.
+- `tests/csp.test.ts`: the web and desktop Content-Security-Policies allow the same hosts,
+  load no third-party script, and connect only to the download allowlist.
+
+- Radiology SAM end-to-end test (`e2e/radiology-sam.spec.ts`, runs with `E2E_SAM=1` because
+  it downloads SAM 2.1 Tiny from Hugging Face): CT_AVM in OHIF, encode the displayed slice, a
+  Probe as the point prompt, accept, and check the OHIF segment against the probed vessel
+  (covers it, stays on bright pixels, one slice) and that the SAM worker loaded the app's
+  self-hosted ONNX Runtime binary. Shared OHIF helpers moved to `e2e/fixtures/ohif.ts`.
+
+- **Foundation models (G6).** Run image encoders (DINOv2/v3, RAD-DINO, I-JEPA, SigLIP …), JEPA
+  world models (V-JEPA 2 encoder + predictor, exported to ONNX) and vision-language models
+  (SmolVLM, Qwen-VL, MedGemma …) in the browser. New `tamias.foundation.v1` manifest with
+  licence and gating fields; raw ONNX models run on the existing onnxruntime-web, Hugging Face
+  folders on Transformers.js (loaded lazily, local files only, WASM served from the app).
+  Models load from local files or folders, or from Hugging Face on an explicit button press
+  into OPFS. **Foundation models** and **Foundation benchmark** panels (stand-alone at
+  `#/foundation`): embeddings, latent prediction error (causal-future and tube masks, mean and
+  copy-last baselines, leakage flag), streamed VLM answers with greedy decoding; kNN, linear
+  probe, retrieval mAP/recall@k, RankMe, CKA, kNN overlap and per-image cosine across models or
+  quantisations with McNemar/bootstrap paired tests; closed/open VQA accuracy, EM, token F1,
+  BLEU-4, ROUGE-L; `tamias.benchmark.v1` records and `tamias.trace.v1` reasoning-trace export.
+  Toy ONNX fixtures in `examples/foundation/`. See [docs/FOUNDATION_MODELS.md](docs/FOUNDATION_MODELS.md).
+  (`src/lib/foundation/`, `src/workers/foundation.worker.ts`.)
+
+- **Real-world monitoring (G5).** A `tamias.monitor.v1` record (one row per exam: pseudonymised ids,
+  DICOM scanner and acquisition fields, age band and sex, AI output with an optional graded scale,
+  radiologist read, whether the AI was shown to the reader, adjudicated truth) with a strict
+  CSV/NDJSON parser that rejects direct identifiers, ids that do not look like hashes (raw
+  accession numbers, MRNs, DICOM UIDs), date-times without a time zone and empty files. Ids are
+  pseudonymised on this device with a salted SHA-256; the salt is random per local profile
+  (`profileSalt`) and never exported, and the panel offers **Pseudonymise IDs and import** for files
+  with raw ids. Agreement with the read or truth: Cohen's kappa, weighted kappa over the declared
+  grade scale, PABAK, PPA/NPA with Wilson CIs, discordance lists, per-month or per-week series with
+  x/n. Drift: chi-square (sparse categories pooled), PSI and new-category alerts on DICOM fields, KS
+  on numeric fields, Holm-adjusted across fields; Bernoulli CUSUM and Page-Hinkley on the AI positive
+  rate (overall and per scanner, one alarm per excursion); performance drift against delayed labels.
+  Subgroup tables with CIs, minimum-n suppression, flags and inline CI whiskers. A CLAIM 2024 /
+  STARD-AI / TRIPOD+AI checklist export (JSON) that quotes the report's own drift result, a
+  monitoring-only HTML report, and NDJSON/CSV record exports. New **Real-world monitoring** panel in
+  the Benchmark section; synthetic example in `examples/monitoring/sample.ndjson`. See
+  [docs/MONITORING.md](docs/MONITORING.md). (`src/lib/monitor/`, `src/components/MonitoringPanel.tsx`.)
+- `LineChart` takes an optional `xTickLabel` formatter (used for period labels).
+- **Paired model comparison** in the Benchmark panel: paired t-test on per-case
+  differences matched by case id (mean difference, 95% CI, d_z, g_av), all-pairs or
+  vs-baseline leaderboard with Holm or Benjamini–Hochberg adjustment and tied ranks,
+  TOST equivalence and non-inferiority (`src/lib/stats/paired-t.ts`,
+  `src/components/ModelComparePanel.tsx`).
+- **Decision-aware scoring**: threshold-weighted proper score S_ν (uniform = Brier/2,
+  Beta, or kernels at clinical thresholds), decision curves with net benefit, and a
+  paired S_ν comparison with a bootstrap CI (`src/lib/eval/decision.ts`).
+- **Step-level trace scoring** for diagnostic agents and VLMs: `tamias.trace.v1`
+  schema with a strict parser, per-step losses against acceptable regions, value of
+  information for test choice, coherence checks, encounter loss, cheapest-fix verdicts
+  (prompt / retrieval / capability-bound, own vs inherited error) and a fix map
+  (`src/lib/eval/trace.ts`, `src/components/TraceEvalPanel.tsx`,
+  `examples/traces/pe-workup.json`). Methods: `docs/EVALUATION.md`.
+- **Patient-level paired bootstrap**: an optional `patientId` column in imported
+  results; comparisons where a patient has several cases also report a CI from
+  resampling patients (`pairedClusterBootstrap`), and S_ν comparisons resample
+  patients when ids are known.
+- **Calibration slope and intercept** with Wald CIs, O/E and Spiegelhalter's z
+  (`src/lib/eval/calibration.ts`), shown next to S_ν.
+- **Stored classification runs**: "Save as benchmark run" in the classification panel
+  keeps per-case label and score in the record (`classificationCases`, optional and
+  backward compatible), so decision-aware scoring and calibration work from stored
+  runs as well as from a CSV.
+- Non-inferiority against the baseline in the vs-baseline leaderboard; tick labels on
+  line charts.
+
+### Changed
+
+- Test and build tooling: vitest 2 → 4.1 and vite 5 → 6.4, which clears the critical
+  `npm audit` findings (tinypool, cross-spawn) and the esbuild dev-server advisory. `adm-zip`
+  (listed by dcmjs, used only by its tests) is overridden to 0.6.1.
+- The PWA manifest icon is `favicon.svg`; it pointed at `icons/icon-192.png` and
+  `icons/icon-512.png`, which were never shipped.
+- One ONNX Runtime Web in the app. `onnxruntime-web` is pinned to the build Transformers.js
+  uses (1.31.0-dev.20260914) and deduplicated with a `package.json` `overrides` entry, so
+  `npm ls onnxruntime-web` shows one copy. All inference code imports it through
+  `src/lib/inference/ort-runtime.ts`: the `onnxruntime-web/webgpu` entry (WebGPU, WebNN and
+  WASM providers; each call site keeps its WebGPU → WASM fallback) with `env.wasm.wasmPaths`
+  set to the one self-hosted binary, `ort-wasm-simd-threaded.asyncify.wasm`, in every window
+  and worker, Transformers.js included (no CDN). The build drops the old
+  `ort-wasm-simd-threaded.jsep.wasm` (25.9 MB) and the empty `ort` manual chunk;
+  `dist/assets` goes from 70 MB to 42 MB.
+- OHIF's own onnxruntime folder (`/ohif/ort/`) ships only `ort-wasm-simd.jsep.wasm`, the
+  one file the runtime bundled in OHIF (1.17.1, WebGPU build) loads with one thread and WASM
+  SIMD; the JS builds, threaded, training, non-JSEP and non-SIMD binaries are pruned
+  (108 MB to 17 MB; `dist` 236 MB to 117 MB). `scripts/vendor-ohif.mjs` checks the OHIF
+  bundle against these assumptions on every vendoring and stops if an upgrade breaks them.
+- Foundation models: Hugging Face downloads follow redirects to its CDN (`*.cdn.hf.co`,
+  `*.xethub.hf.co`, now in the Content-Security-Policy as in the pathology change) and
+  name a blocked host in the error; files stream into OPFS with incremental SHA-256 and
+  are deleted on mismatch. WebGPU is used only when an adapter is granted, with WASM
+  fallback and the device shown. Cancel for embedding, generation and benchmark runs;
+  benchmark metrics run in their own worker. Encoders without a pooler fall back to the
+  CLS token and report the pooling. Images are identified by folder path, duplicates are
+  flagged. Benchmark records use tasks `embedding`, `vlm` and `world-model` (older
+  `classification` records still read), are written in one batch, and world-model runs
+  are recorded per target step. VLM timings show total, preprocessing and generation.
+  `targetNorm: "target"` scores the V-JEPA loss form. `onnxruntime-node` and `sharp` are
+  replaced by an empty local package (about 580 MB less in `node_modules`); foundation
+  chunks are no longer precached by the service worker.
+- **The radiology viewer is now OHIF.** The prebuilt OHIF viewer (`@ohif/app`
+  3.13.18) is vendored at build time into `/ohif/` by
+  `scripts/vendor-ohif.mjs` and embedded in a same-origin iframe. It is not an npm
+  dependency: the script fetches the published tarball with `npm pack` (or takes
+  it from `TAMIAS_OHIF_TARBALL` offline), checks it against the sha512 pinned in
+  `package.json` (`ohifViewer`) and extracts only `dist/` into `.cache/ohif/`, so
+  `npm ci` no longer installs ~420 viewer build packages. TAMIAS drives it
+  through a typed bridge (`src/lib/ohif/bridge.ts`): local DICOM series, NIfTI and
+  NRRD files open through OHIF's DICOM-JSON data source (NIfTI/NRRD are converted
+  to DICOM in the browser with geometry taken from the affine), IDC series open
+  through an `idc` DICOMweb data source, model output and accepted SAM masks are
+  written as OHIF labelmap segmentations, and exports read segmentations back from
+  the viewer (so manual edits are included). OHIF provides MPR, 3D, measurements,
+  segmentation editing (brush, eraser, threshold, scissors, interpolation),
+  DICOM-SEG / RTSTRUCT / SR, the tag browser and hotkeys.
+- OHIF stays in its segmentation mode; `ohif/app-config.js` adds the measurement
+  tools (Probe, Rectangle / Ellipse / Circle ROI, Arrow, Length, Bidirectional) to
+  that mode, so there is no mode switch that could drop segmentations. Opening
+  another study asks first when the viewer holds segmentations.
+- SAM runs on the plane of the active viewport (axial, coronal or sagittal; oblique
+  views are refused). Prompts are OHIF Probe / Arrow (point) and Rectangle /
+  Ellipse ROI (box) annotations on the encoded slice; propagation follows the
+  plane normal.
+- Model manifests: `orientation` is optional and defaults to `"native"` (local
+  NIfTI / NRRD run in their file voxel order, DICOM / IDC in OHIF's order); an
+  axis code such as `"RAS"` or `"LPS"` reorients the input first. The output is
+  mapped back onto the displayed series exactly. See docs/MODEL_LOADING.md §10.
+- OHIF's own AI labelmap tools (Marker Guided Labelmap, Labelmap Assist) keep the
+  bundled onnxruntime, load it from `/ohif/ort/`, run single-threaded under the
+  viewer CSP and read SAM ViT-B from files loaded in Settings → OHIF AI tools
+  instead of huggingface.co. See docs/MODEL_LOADING.md §11.
+- DICOM-SEG export is written by OHIF (any open study, not only DICOM sources).
+- NIfTI mask export from a NIfTI / NRRD source uses the source file's shape, voxel
+  order and affine, so the mask overlays the original file exactly; sform and
+  qform agree (the qform is derived from the affine, flips and oblique included).
+- A NIfTI / NRRD study can also be exported as the DICOM series it was converted to
+  (**Converted DICOM series (.zip)** in Export). Converted series get UIDs derived
+  from the file's contents (`2.25.` + SHA-256), so reopening a file gives the same
+  series; ImageType follows the slice orientation. The viewer header shows the
+  modality the file was converted as (CT or MR, guessed from Hounsfield-like values
+  or the file name) and lets the user change it.
+- When the OHIF iframe reloads or OHIF navigates away, TAMIAS waits for the study to
+  come back and re-syncs the active series and segmentations, or reopens the study
+  from the files still in memory and says so. Run, SAM and Export re-resolve the
+  series first, so they never act on a stale display set. Unexported segmentations
+  do not survive an OHIF reload.
+- The OHIF service worker routes: hashed OHIF bundles are cache-first, other OHIF
+  files stale-while-revalidate, the OHIF page network-first with an offline copy;
+  unhashed files and route pages are no longer cached forever.
+- OHIF's study list starts collapsed. Export opens after a run, and its label
+  volumes are re-read from the viewer when a segmentation is edited.
+- IDC: network failures and the proxy's daily quota give plain messages, and series
+  without an instance count in the index are counted (or show no count, not "0").
+- Inference warns (without stopping) when a series' slices are unevenly spaced.
+- Benchmark: the reference can be taken from a viewer segmentation, the prediction
+  can be the latest model result or a viewer segmentation, and NIfTI reference
+  masks are resampled onto the displayed series grid.
+- Cheapest fix: only a full repair counts as a fix by default (`improvementRatio` 0).
+  Partial improvement, when enabled, is reported separately as "improved by prompt /
+  retrieval (not fixed)".
+- Trace scoring: `L_C` stays in [0, 1] (each acquisition is one
+  acquisition-after-commitment check); only coherence issues up to the committed
+  diagnosis make a correct diagnosis a lucky hit; an acquisition output that is not
+  one of its options, and duplicate (case, model, condition, upstream) traces, are
+  errors.
+- Paired comparison: a case with a missing value for any label is reported as missing
+  rather than averaged over the other labels; the CI label follows α, and α outside
+  (0, 0.5) is refused; NaN p-values are rejected by Holm/BH; the comparison and trace
+  views use stacked layouts that fit the sidebar.
+- S_ν kernel weights are precomputed once per ν, so large comparisons stay fast.
+
+### Fixed — Pathology
+
+- Slide calibration: OME-TIFF, SVS and NDPI resolution is read again (geotiff 3 API); SubIFD
+  pyramids (OME-TIFF 6) and 4× level steps open at the right scale; SVS label and macro images
+  are no longer treated as pyramid levels; edge tiles are padded, not stretched.
+- Loading a second slide no longer leaves the previous viewer in the page, and a slide that fails
+  to open keeps the current one on screen.
+- Tile inference: edge patches are padded, overlapping heatmaps are averaged, detections map back
+  to slide coordinates and show on the overlay, classification scores are probabilities. The
+  example slide now carries its 0.5 µm/px calibration; slides without one ask for it.
+- The ruler line stays after release and across tool changes; Reset keeps the model overlay.
+- SAM in pathology mode works end to end: the click layer sits over the slide, prompts are mapped
+  into the encoded region, the region stays inside the slide, SAM 2.1 decoder weights and feature
+  maps are loaded, Hugging Face CDN downloads are allowed by the CSP, and errors are shown.
+- Exports: the result JSON carries the research-use-only stamp, slide calibration, model SHA-256
+  and labels; PNG colours match the screen; new label-mask, annotation and SAM-mask exports.
+- The manifest validator rejects non-hex colours, empty label sets, fractional patch sizes and
+  malformed sha256 values.
+- TIFF reading: `XResolution`/`YResolution` calibration is read from geotiff 3's typed arrays
+  (NDPI, plain TIFF); NDPI and other YCbCr, MinIsWhite and palette slides show true colour;
+  big-endian (Bio-Formats) OME-TIFFs and single-value `SampleFormat` tags open; JPEG tiles that
+  rely on the standard Huffman tables decode in any order (the intermittent "Huffman table not
+  found"), and OpenSeadragon retries a failed tile twice.
+- JPEG 2000 SVS files are refused when they open, with a `vips` command to re-save them.
+- 16-bit and float slides use one display window per slide (no tile seams), adjustable under
+  Display window; inference uses the same window.
+- Manifests: `activation` (`softmax`, `sigmoid`, `none`), `padColor` (edge patches default to
+  white, not black) and `output.transparentLabel` (classification class 0 is now painted).
+  Heatmaps read the last channel. Detection label masks use 255 for "no detection".
+- Result JSON records the slide SHA-256 (hashed in the background without copying the file) and
+  the calibration the run used.
+- The cursor readout works while placing SAM prompts; the overlay is sharp on HiDPI screens;
+  colours must start with `#`; the pathology and SAM workers check their inputs.
+
+### Removed
+
+- README banner, download-button images, badge wall, star-history chart, and the
+  repo-visualizer workflow with its generated SVG. Old "before" screenshots.
+- NiiVue (`@niivue/niivue`) and the bespoke viewer: `Viewer`, ROI / measurement /
+  slice-chip / crosshair / segment-label overlays, viewer toolbar, tool picker,
+  Tools, Layout, Annotate, Correction, Sync & overlays, Measurements, DICOM tags and
+  Hotkeys panels, the volume preview, the secondary-series picker and the loaded
+  images list. Direct `@cornerstonejs/*` dependencies and the unused Cornerstone
+  bridge. TAMIAS' own DICOM-SEG writer and IDC series downloader (OHIF covers both).
+- Viewer-only preferences (screenshot folder, pinch sensitivity, distance unit,
+  crosshair options, DPI calibration, clean-canvas toggles).
+- Leftovers found by knip and by hand: unused dependencies (`@radix-ui/react-dialog`,
+  `-scroll-area`, `-tabs`, `-tooltip`, `@tauri-apps/api` as a direct dependency, `dicom-parser`,
+  `@types/openseadragon`, `@typescript-eslint/eslint-plugin`, `@typescript-eslint/parser`,
+  `coi-serviceworker`); `listExamples`, `EXAMPLE_KIT`, `saveBytesToDirectory` and other exports
+  nothing called; unused types; the Tauri `about` command (never invoked) and the unused `serde`
+  crate; `examples/liver_vessel_threshold.json` (superseded by `liver_vessel_band.json`); the
+  vitest coverage block (its provider was never installed).
+
+### Security
+
+- Both Content-Security-Policies (`index.html`, `src-tauri/tauri.conf.json`) drop
+  `https://cdn.jsdelivr.net`, `https://pypi.org` and `https://files.pythonhosted.org`, left over
+  from TotalSegmentator's Pyodide runtime. The desktop policy also drops `https://github.com`
+  and `https://*.githubusercontent.com` in favour of `https://raw.githubusercontent.com`, the
+  only GitHub host the app fetches from (example kits).
+
 ## [0.15.0] — Batch benchmarking, Excel-results import & mask-difference visuals
 
 This release makes model comparison practical at scale and removes friction from

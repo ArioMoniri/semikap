@@ -1,0 +1,39 @@
+/*
+ * TAMIAS look for the embedded OHIF viewer. Copied to /ohif/tamias-theme.css
+ * by scripts/vendor-ohif.mjs and linked last in OHIF's <head>, so it wins
+ * over OHIF's own styles of the same specificity.
+ *
+ * OHIF's accent (cyan / bright blue) becomes the TAMIAS accent, rgb(47 111 214)
+ * (hsl 217 67% 51%; --accent-fill in src/index.css). OHIF's theme colours are
+ * HSL triplets in CSS variables (ui-next) plus a few legacy Tailwind classes
+ * with the cyan hard-coded.
+ */
+:root:root,
+:root .dark {
+  --primary: 217 67% 51%;
+  --ring: 217 67% 51%;
+  --highlight: 217 67% 51%;
+}
+
+html .text-primary-light {
+  color: rgb(47 111 214);
+}
+
+html .border-primary-light,
+html .focus\:border-inputfield-focus:focus {
+  border-color: rgb(47 111 214);
+}
+
+html .bg-primary-light,
+html .hover\:bg-primary-light:hover,
+html .focus\:bg-primary-light:focus {
+  background-color: rgb(47 111 214);
+}
+
+/* Plain wordmark in place of the OHIF logo (ohif/app-config.js whiteLabeling). */
+.tamias-wordmark {
+  font: 600 14px/1 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  letter-spacing: 0.08em;
+  color: hsl(var(--foreground));
+  user-select: none;
+}

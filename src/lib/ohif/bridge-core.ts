@@ -1,0 +1,390 @@
+/**
+ * Pure helpers behind the OHIF bridge (no DOM, unit-tested). The bridge
+ * itself (bridge.ts) is thin glue over OHIF's window globals.
+ */
+
+import type { VolumeMetadata } from '../../types';
+import {
+  affineRasToLps,
+  geometryFromImagePlanes,
+  geometryToAffine,
+  type Affine,
+  type ImagePlane,
+  type Vec3,
+  type VolumeGeometry,
+} from './geometry';
+
+/** OHIF route segments TAMIAS uses. */
+export type OhifMode = 'segmentation' | 'viewer';
+export type OhifDataSource = 'dicomjson' | 'idc' | 'dicomlocal';
+
+const OHIF_ROUTER_BASE = '/ohif';
+/** Same-origin path prefix the bridge answers manifest fetches on. */
+const MANIFEST_PREFIX = `${OHIF_ROUTER_BASE}/__tamias__/`;
+
+/**
+ * Origin used for local-study manifest URLs when the page itself is not on
+ * http(s). OHIF's `dicomjson` data source refuses any other scheme ("Only
+ * HTTP(S) URLs are allowed for dynamic datasource configuration"), and the
+ * desktop app falls back to `tauri://localhost` when its local port is
+ * taken. ohif/tamias-boot.js answers this origin from memory as well, and
+ * `.invalid` never resolves, so nothing can reach the network.
+ */
+const LOCAL_MANIFEST_ORIGIN = 'http://tamias-local.invalid';
+
+/** URL OHIF fetches the in-memory manifest `id` from. */
+export function manifestUrlFor(pageOrigin: string, id: string): string {
+  const base = /^https?:\/\/[^/]/i.test(pageOrigin) ? pageOrigin : LOCAL_MANIFEST_ORIGIN;
+  return `${base}${MANIFEST_PREFIX}${id}.json`;
+}
+
+export interface ViewerPathInput {
+  mode: OhifMode;
+  dataSource: OhifDataSource;
+  studyInstanceUIDs: string[];
+  seriesInstanceUIDs?: string[];
+  /** Absolute URL of a DICOM-JSON manifest (dicomjson only). */
+  manifestUrl?: string;
+}
+
+/** Router path (with query) that opens a study in OHIF. */
+export function buildViewerPath(input: ViewerPathInput): string {
+  const params = new URLSearchParams();
+  if (input.manifestUrl) params.set('url', input.manifestUrl);
+  params.set('StudyInstanceUIDs', input.studyInstanceUIDs.join(','));
+  if (input.seriesInstanceUIDs?.length) {
+    params.set('SeriesInstanceUIDs', input.seriesInstanceUIDs.join(','));
+    params.set('initialSeriesInstanceUID', input.seriesInstanceUIDs[0]!);
+  }
+  return `${OHIF_ROUTER_BASE}/${input.mode}/${input.dataSource}?${params.toString()}`;
+}
+
+/** A volume read back from OHIF: voxels in OHIF's slice order, LPS geometry. */
+export interface OhifVolume extends VolumeGeometry {
+  voxels: Float32Array | Int16Array | Uint16Array | Uint8Array | Int32Array;
+  displaySetInstanceUID: string;
+  imageIds: string[];
+  modality?: string;
+}
+
+export interface SliceInput {
+  plane: ImagePlane;
+  pixels: ArrayLike<number>;
+  /** True when the loader already applied the modality LUT (rescale). */
+  prescaled: boolean;
+  slope: number;
+  intercept: number;
+}
+
+/** Stack per-slice pixel data (already sorted) into one x-fastest volume. */
+export function assembleVolume(slices: SliceInput[]): VolumeGeometry & { voxels: Float32Array } {
+  const geometry = geometryFromImagePlanes(slices.map((s) => s.plane));
+  const [nx, ny, nz] = geometry.dims;
+  const per = nx * ny;
+  const voxels = new Float32Array(per * nz);
+  slices.forEach((s, k) => {
+    if (s.pixels.length < per) throw new Error(`Slice ${k} has ${s.pixels.length} pixels, expected ${per}`);
+    const base = k * per;
+    if (s.prescaled || (s.slope === 1 && s.intercept === 0)) {
+      for (let i = 0; i < per; i++) voxels[base + i] = s.pixels[i]!;
+    } else {
+      for (let i = 0; i < per; i++) voxels[base + i] = s.pixels[i]! * s.slope + s.intercept;
+    }
+  });
+  return { ...geometry, voxels };
+}
+
+/** Copy slice k of an x-fastest label volume into `target`. */
+export function copyLabelSlice(labels: ArrayLike<number>, dims: Vec3, k: number, target: { [i: number]: number; length: number }): number {
+  const per = dims[0] * dims[1];
+  if (target.length < per) throw new Error('Labelmap slice is smaller than the volume slice');
+  const base = k * per;
+  let count = 0;
+  for (let i = 0; i < per; i++) {
+    const v = labels[base + i]!;
+    target[i] = v;
+    if (v) count++;
+  }
+  return count;
+}
+
+/**
+ * Gather per-slice label arrays into one x-fastest volume. `sliceIndex[s]`
+ * gives the volume slice for labelmap slice `s` (-1 = not part of this volume).
+ */
+export function gatherLabelSlices(
+  slices: ArrayLike<number>[],
+  sliceIndex: number[],
+  dims: Vec3
+): Uint8Array | Uint16Array {
+  const per = dims[0] * dims[1];
+  let max = 0;
+  for (const s of slices) for (let i = 0; i < s.length; i++) if (s[i]! > max) max = s[i]!;
+  const out = max > 255 ? new Uint16Array(per * dims[2]) : new Uint8Array(per * dims[2]);
+  slices.forEach((s, idx) => {
+    const k = sliceIndex[idx]!;
+    if (k < 0 || k >= dims[2]) return;
+    const base = k * per;
+    for (let i = 0; i < per; i++) out[base + i] = s[i]!;
+  });
+  return out;
+}
+
+/**
+ * The segment index cornerstone's labelmap tools paint an unaccepted preview
+ * with (LabelmapBaseTool: `previewSegmentIndex = 255` when preview is on).
+ * OHIF's AI-assisted labelmap tools (Marker Guided Labelmap, Labelmap Assist;
+ * ONNXSegmentationController) write their SAM preview at it, and accepting
+ * the preview rewrites those voxels to the active segment's index.
+ */
+const CORNERSTONE_PREVIEW_SEGMENT_INDEX = 255;
+
+/**
+ * Clear the voxels of an unaccepted cornerstone preview from a label volume,
+ * in place, unless the segmentation really has a segment 255 (an imported
+ * mask can). Returns how many voxels were cleared.
+ */
+export function dropPreviewLabels(labels: Uint8Array | Uint16Array, segmentIndices: readonly number[]): number {
+  if (segmentIndices.includes(CORNERSTONE_PREVIEW_SEGMENT_INDEX)) return 0;
+  let cleared = 0;
+  for (let i = 0; i < labels.length; i++) {
+    if (labels[i] === CORNERSTONE_PREVIEW_SEGMENT_INDEX) {
+      labels[i] = 0;
+      cleared++;
+    }
+  }
+  return cleared;
+}
+
+/** Inverse of the voxel→LPS affine for a {@link VolumeGeometry}. */
+export function worldToVoxel(g: VolumeGeometry, p: readonly number[]): Vec3 {
+  const d = g.direction;
+  const rel = [p[0]! - g.origin[0], p[1]! - g.origin[1], p[2]! - g.origin[2]];
+  // Directions are orthonormal for DICOM stacks: project onto each axis.
+  const proj = (axis: number) => rel[0]! * d[axis * 3]! + rel[1]! * d[axis * 3 + 1]! + rel[2]! * d[axis * 3 + 2]!;
+  return [proj(0) / g.spacing[0], proj(1) / g.spacing[1], proj(2) / g.spacing[2]];
+}
+
+/**
+ * TAMIAS VolumeMetadata for an OHIF volume. srow rows carry the voxel→RAS
+ * affine (NIfTI convention) so mask exports line up with the source.
+ */
+export function volumeMetaFromGeometry(g: VolumeGeometry, dtype: VolumeMetadata['dtype'] = 'float32'): VolumeMetadata {
+  const lps = geometryToAffine(g);
+  const ras = lps.map((row, r) => (r < 2 ? row.map((v) => (v === 0 ? 0 : -v)) : row));
+  const fix = (v: number) => (Object.is(v, -0) ? 0 : v);
+  return {
+    dims: [...g.dims] as Vec3,
+    spacing: [...g.spacing] as Vec3,
+    origin: [fix(ras[0]![3]!), fix(ras[1]![3]!), fix(ras[2]![3]!)],
+    srowX: ras[0]!.map(fix) as [number, number, number, number],
+    srowY: ras[1]!.map(fix) as [number, number, number, number],
+    srowZ: ras[2]!.map(fix) as [number, number, number, number],
+    dtype,
+  };
+}
+
+/**
+ * Display name of a DICOM series from its metadata, e.g.
+ * "Recon 2: LUNG (CT, series 3)", "MR series 7", "DICOM series".
+ */
+export function dicomSeriesLabel(s: { SeriesDescription?: unknown; Modality?: unknown; SeriesNumber?: unknown }): string {
+  const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
+  const desc = text(s.SeriesDescription);
+  const modality = text(s.Modality);
+  const number = text(s.SeriesNumber);
+  const what = [modality, number ? `series ${number}` : modality ? 'series' : ''].filter(Boolean);
+  if (!desc) return what.join(' ') || 'DICOM series';
+  if (!modality && !number) return desc;
+  return `${desc} (${[modality, number ? `series ${number}` : ''].filter(Boolean).join(', ')})`;
+}
+
+/** What dcmjs writes when a derived series is given no description. */
+const GENERIC_DESCRIPTIONS = /^\s*research derived series\s*$/i;
+/** What OHIF writes for segments with no algorithm (drawn, or written through the bridge). */
+const GENERIC_ALGORITHMS = new Set(['', 'ohif brush']);
+
+/**
+ * A better name for a DICOM-SEG / RTSTRUCT series whose SeriesDescription
+ * says nothing (empty, or dcmjs's "Research Derived series"): the algorithm
+ * that made it (TAMIAS writes the model name), else its segment names. Null
+ * when the description is fine or nothing better is known. OHIF names the
+ * segmentation it loads from a SEG after the SeriesDescription.
+ */
+export function annotationSeriesLabel(md: Record<string, unknown>): string | null {
+  if (md.Modality !== 'SEG' && md.Modality !== 'RTSTRUCT') return null;
+  const desc = typeof md.SeriesDescription === 'string' ? md.SeriesDescription : '';
+  if (desc.trim() && !GENERIC_DESCRIPTIONS.test(desc)) return null;
+  const seq = md.SegmentSequence ?? md.StructureSetROISequence;
+  const items = (Array.isArray(seq) ? seq : seq && typeof seq === 'object' ? [seq] : []) as Record<string, unknown>[];
+  const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const unique = (xs: string[]) => [...new Set(xs.filter(Boolean))];
+  const algorithms = unique(items.map((s) => text(s.SegmentAlgorithmName))).filter((a) => !GENERIC_ALGORITHMS.has(a.toLowerCase()));
+  if (algorithms.length) return algorithms.join(', ');
+  const names = unique(items.map((s) => text(s.SegmentLabel) || text(s.ROIName)));
+  if (!names.length) return null;
+  return names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3} more` : names.join(', ');
+}
+
+export interface SegmentSpec {
+  /** Label value in the label array (== OHIF segment index). */
+  index: number;
+  label: string;
+  /** CSS hex colour. */
+  color?: string;
+}
+
+/**
+ * OHIF segment list for a model's output: every named foreground label from
+ * the manifest, plus any label value that occurs in the output unnamed.
+ */
+export function segmentSpecsFromManifest(
+  manifest: { output: { labels: Record<number, string>; colors?: Record<number, string> } },
+  labelCounts: Record<number, number> = {}
+): SegmentSpec[] {
+  const indices = new Set<number>();
+  for (const k of Object.keys(manifest.output.labels)) indices.add(Number(k));
+  for (const [k, n] of Object.entries(labelCounts)) if (n > 0) indices.add(Number(k));
+  return [...indices]
+    .filter((i) => Number.isInteger(i) && i > 0)
+    .sort((a, b) => a - b)
+    .map((index) => {
+      const color = manifest.output.colors?.[index];
+      return { index, label: manifest.output.labels[index] ?? `Label ${index}`, ...(color ? { color } : {}) };
+    });
+}
+
+/** '#rrggbb' → [r, g, b, 255]; falls back to a palette colour. */
+export function hexToRgba(hex: string | undefined, fallbackIndex = 0): [number, number, number, number] {
+  const m = hex?.trim().match(/^#?([0-9a-f]{6})$/i);
+  if (m) {
+    const n = parseInt(m[1]!, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 255];
+  }
+  const palette: [number, number, number][] = [
+    [230, 25, 75],
+    [60, 180, 75],
+    [0, 130, 200],
+    [245, 130, 48],
+    [145, 30, 180],
+    [70, 240, 240],
+    [240, 50, 230],
+    [210, 245, 60],
+  ];
+  const c = palette[fallbackIndex % palette.length]!;
+  return [c[0], c[1], c[2], 255];
+}
+
+/** Distinct non-zero label values of a label volume, ascending. */
+export function presentLabels(labels: ArrayLike<number>): number[] {
+  const seen = new Set<number>();
+  for (let i = 0; i < labels.length; i++) if (labels[i]) seen.add(labels[i]!);
+  return [...seen].sort((a, b) => a - b);
+}
+
+/** An OHIF/cornerstone annotation reduced to what SAM prompts need. */
+export interface AnnotationLike {
+  annotationUID?: string;
+  metadata?: { toolName?: string; referencedImageId?: string };
+  data?: { handles?: { points?: number[][] }; label?: string };
+}
+
+export type PromptKind = 'point' | 'box';
+
+export interface VoxelPrompt {
+  uid: string;
+  toolName: string;
+  kind: PromptKind;
+  /**
+   * Annotation handles in continuous voxel coordinates (i, j, k) of the
+   * series, in OHIF order. Points use the first handle (the ArrowAnnotate
+   * tip); boxes use the extent of all handles in the plane they lie on.
+   */
+  points: Vec3[];
+  label?: string;
+}
+
+const POINT_TOOLS = new Set(['Probe', 'DragProbe', 'ArrowAnnotate', 'CircleScissor']);
+const BOX_TOOLS = new Set(['RectangleROI', 'EllipticalROI', 'CircleROI', 'PlanarFreehandROI', 'SplineROI']);
+
+/**
+ * Convert point / box annotations to voxel-space prompts on `g`. Annotations
+ * with a handle outside the volume (other series, other study) are dropped.
+ * See planes.ts for projecting them onto the plane SAM runs on.
+ */
+export function annotationsToPrompts(annotations: AnnotationLike[], g: VolumeGeometry): VoxelPrompt[] {
+  const out: VoxelPrompt[] = [];
+  const inside = (v: Vec3) => v.every((c, a) => c > -0.5 && c < g.dims[a]! - 0.5);
+  for (const a of annotations) {
+    const toolName = a.metadata?.toolName ?? '';
+    const kind: PromptKind | null = POINT_TOOLS.has(toolName) ? 'point' : BOX_TOOLS.has(toolName) ? 'box' : null;
+    const handles = a.data?.handles?.points ?? [];
+    if (!kind || handles.length === 0 || (kind === 'box' && handles.length < 2)) continue;
+    const points = handles.map((p) => worldToVoxel(g, p).map((c) => Math.round(c * 1e6) / 1e6 + 0) as Vec3);
+    if (!points.every(inside)) continue;
+    out.push({
+      uid: a.annotationUID ?? `${toolName}-${out.length}`,
+      toolName,
+      kind,
+      points,
+      ...(a.data?.label ? { label: a.data.label } : {}),
+    });
+  }
+  return out;
+}
+
+/** Inverse of a 4×4 affine (Gauss-Jordan with partial pivoting). */
+function invertAffine(m: Affine): Affine {
+  const a = m.map((row, r) => [...row, ...[0, 1, 2, 3].map((c) => (c === r ? 1 : 0))]);
+  for (let c = 0; c < 4; c++) {
+    let piv = c;
+    for (let r = c + 1; r < 4; r++) if (Math.abs(a[r]![c]!) > Math.abs(a[piv]![c]!)) piv = r;
+    if (Math.abs(a[piv]![c]!) < 1e-12) throw new Error('Affine is not invertible');
+    [a[c], a[piv]] = [a[piv]!, a[c]!];
+    const d = a[c]![c]!;
+    for (let k = 0; k < 8; k++) a[c]![k]! /= d;
+    for (let r = 0; r < 4; r++) {
+      if (r === c) continue;
+      const f = a[r]![c]!;
+      if (f !== 0) for (let k = 0; k < 8; k++) a[r]![k]! -= f * a[c]![k]!;
+    }
+  }
+  return a.map((row) => row.slice(4));
+}
+
+/**
+ * Nearest-neighbour resample of a label volume (voxel→RAS affine, NIfTI
+ * convention) onto a viewer series grid. Used to bring reference masks read
+ * from files into the slice order and orientation OHIF uses.
+ */
+export function resampleLabelsToGeometry(
+  src: { labels: ArrayLike<number>; dims: Vec3; affineRas: Affine },
+  target: VolumeGeometry
+): Uint8Array | Uint16Array {
+  const m = multiply(invertAffine(affineRasToLps(src.affineRas)), geometryToAffine(target));
+  const [sx, sy, sz] = src.dims;
+  const [tx, ty, tz] = target.dims;
+  let wide = false;
+  for (let i = 0; i < src.labels.length; i++) if (src.labels[i]! > 255) wide = true;
+  const out = wide ? new Uint16Array(tx * ty * tz) : new Uint8Array(tx * ty * tz);
+  let o = 0;
+  for (let k = 0; k < tz; k++) {
+    for (let j = 0; j < ty; j++) {
+      const bx = m[0]![1]! * j + m[0]![2]! * k + m[0]![3]!;
+      const by = m[1]![1]! * j + m[1]![2]! * k + m[1]![3]!;
+      const bz = m[2]![1]! * j + m[2]![2]! * k + m[2]![3]!;
+      for (let i = 0; i < tx; i++, o++) {
+        const x = Math.round(bx + m[0]![0]! * i);
+        const y = Math.round(by + m[1]![0]! * i);
+        const z = Math.round(bz + m[2]![0]! * i);
+        if (x < 0 || y < 0 || z < 0 || x >= sx || y >= sy || z >= sz) continue;
+        out[o] = src.labels[x + sx * (y + sy * z)]!;
+      }
+    }
+  }
+  return out;
+}
+
+function multiply(a: Affine, b: Affine): Affine {
+  return a.map((row) => [0, 1, 2, 3].map((c) => row.reduce((s, v, k) => s + v * b[k]![c]!, 0)));
+}

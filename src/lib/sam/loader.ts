@@ -111,7 +111,7 @@ export const PRESET_SAM_MODELS: Array<{
     // v0.10.5 — encoder size now reflects .onnx_data sidecar (graph
     // is the small `_quantized.onnx`; weights live in the sidecar).
     approxBytesEncoder: 441_167 + 52_573_088,
-    approxBytesDecoder: 290_416,
+    approxBytesDecoder: 290_416 + 8_662_016,
     manifest: {
       kind: 'sam',
       name: 'SAM 2.1 Tiny',
@@ -136,6 +136,9 @@ export const PRESET_SAM_MODELS: Array<{
       },
       decoder: {
         url: 'https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/main/onnx/prompt_encoder_mask_decoder_quantized.onnx',
+        // The decoder weights also live in a sidecar (8.3 MB).
+        externalDataUrl:
+          'https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/main/onnx/prompt_encoder_mask_decoder_quantized.onnx_data',
         outputs: ['masks', 'iou_predictions'],
       },
       prompts: { supports: ['point', 'box'], expectsNegativePoints: true },
@@ -148,7 +151,7 @@ export const PRESET_SAM_MODELS: Array<{
     // v0.10.5 — encoder size now reflects .onnx_data sidecar (graph
     // is the small `_quantized.onnx`; weights live in the sidecar).
     approxBytesEncoder: 861_193 + 98_862_416,
-    approxBytesDecoder: 290_416,
+    approxBytesDecoder: 290_416 + 8_662_016,
     manifest: {
       kind: 'sam',
       name: 'SAM 2.1 Base+',
@@ -165,6 +168,9 @@ export const PRESET_SAM_MODELS: Array<{
       },
       decoder: {
         url: 'https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX/resolve/main/onnx/prompt_encoder_mask_decoder_quantized.onnx',
+        // The decoder weights also live in a sidecar (8.3 MB).
+        externalDataUrl:
+          'https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX/resolve/main/onnx/prompt_encoder_mask_decoder_quantized.onnx_data',
         outputs: ['masks', 'iou_predictions'],
       },
       prompts: { supports: ['point', 'box'], expectsNegativePoints: true },

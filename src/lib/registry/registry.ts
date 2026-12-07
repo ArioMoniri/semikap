@@ -12,9 +12,26 @@ import { profileScope, type KVStore } from '../workspace/profiles';
 import type { ModelManifest } from '../../types';
 import type { OnnxValidation } from './onnx-validate';
 
+/**
+ * Where a registered model came from. `added`: added with its manifest on the
+ * Models page. `viewer`: loaded in Radiology's model picker (registered
+ * automatically, see ./sync). Entries written before the tag existed read as
+ * `added`.
+ */
+export type ModelSource = 'added' | 'viewer';
+
+export const MODEL_SOURCE_LABELS: Readonly<Record<ModelSource | 'foundation' | 'recommended', string>> = {
+  added: 'Added with manifest',
+  viewer: 'Loaded in Radiology',
+  foundation: 'Loaded in Foundation models',
+  recommended: 'Recommended, not downloaded',
+};
+
 export interface RegistryEntry {
   /** SHA-256 of the .onnx bytes — key into the OPFS model cache. */
   hash: string;
+  /** How the model entered the registry (missing on older entries: read as `added`). */
+  source?: ModelSource;
   name: string;
   version: string;
   license: string;
@@ -84,6 +101,8 @@ export interface RegisterInput {
   sourceUrl?: string;
   intendedUse?: string;
   limitations?: string;
+  /** Default `added`. A re-registration keeps the first source. */
+  source?: ModelSource;
 }
 
 /**
@@ -95,8 +114,10 @@ export function registerModel(
   input: RegisterInput,
   store: KVStore | null = defaultStore()
 ): RegistryEntry {
+  const previous = getEntry(profileId, input.hash, store);
   const entry: RegistryEntry = {
     hash: input.hash,
+    source: previous?.source ?? input.source ?? 'added',
     name: input.manifest.name,
     version: input.manifest.version,
     license: input.manifest.license,
@@ -144,4 +165,9 @@ export function getEntry(
   store: KVStore | null = defaultStore()
 ): RegistryEntry | null {
   return listRegistry(profileId, store).find((e) => e.hash === hash) ?? null;
+}
+
+/** The source of an entry, reading untagged (older) entries as `added`. */
+export function entrySource(e: RegistryEntry): ModelSource {
+  return e.source ?? 'added';
 }

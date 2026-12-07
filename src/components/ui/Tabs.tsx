@@ -1,0 +1,143 @@
+import { useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { cn } from '../../lib/ui/cn';
+
+export interface TabItem<T extends string> {
+  id: T;
+  label: ReactNode;
+  /** Accessible name when the label is not plain text. */
+  ariaLabel?: string;
+}
+
+function moveFocus(e: KeyboardEvent<HTMLDivElement>, onSelect: (i: number) => void, count: number, current: number) {
+  const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+  let next = step ? (current + step + count) % count : -1;
+  if (e.key === 'Home') next = 0;
+  if (e.key === 'End') next = count - 1;
+  if (next < 0) return;
+  e.preventDefault();
+  onSelect(next);
+  const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+  buttons[next]?.focus();
+}
+
+/**
+ * Page tabs (spec 5.5): 13px text, 2px accent underline on the active tab,
+ * muted inactive. Arrow keys move between tabs (WAI-ARIA tabs pattern).
+ * The caller renders the matching tabpanel with `tabPanelProps`.
+ */
+export function Tabs<T extends string>({
+  items,
+  value,
+  onChange,
+  label,
+  idBase,
+  className,
+}: {
+  items: readonly TabItem<T>[];
+  value: T;
+  onChange(id: T): void;
+  label: string;
+  idBase: string;
+  className?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const current = Math.max(0, items.findIndex((t) => t.id === value));
+  return (
+    <div
+      ref={ref}
+      role="tablist"
+      aria-label={label}
+      className={cn('flex h-8 shrink-0 items-stretch gap-4 border-b border-line px-3', className)}
+      onKeyDown={(e) => moveFocus(e, (i) => onChange(items[i]!.id), items.length, current)}
+    >
+      {items.map((t) => {
+        const selected = t.id === value;
+        return (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            id={`${idBase}-tab-${t.id}`}
+            aria-selected={selected}
+            aria-controls={`${idBase}-panel-${t.id}`}
+            aria-label={t.ariaLabel}
+            tabIndex={selected ? 0 : -1}
+            onClick={() => onChange(t.id)}
+            className={cn(
+              '-mb-px inline-flex items-center gap-1.5 border-b-2 text-body transition-colors',
+              selected ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'
+            )}
+          >
+            {t.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function tabPanelProps(idBase: string, id: string, active: boolean) {
+  return {
+    role: 'tabpanel' as const,
+    id: `${idBase}-panel-${id}`,
+    'aria-labelledby': `${idBase}-tab-${id}`,
+    hidden: !active,
+  };
+}
+
+/**
+ * Segmented control (spec 5.5) for 2–4 mutually exclusive view options.
+ * A radio group: arrow keys move the selection.
+ */
+export function Segmented<T extends string>({
+  items,
+  value,
+  onChange,
+  label,
+  className,
+}: {
+  items: readonly TabItem<T>[];
+  value: T;
+  onChange(id: T): void;
+  label: string;
+  className?: string;
+}) {
+  const current = Math.max(0, items.findIndex((t) => t.id === value));
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className={cn('inline-flex h-7 shrink-0 items-stretch rounded-sm border border-line bg-raised p-0.5', className)}
+      onKeyDown={(e) => {
+        const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        const next = (current + step + items.length) % items.length;
+        onChange(items[next]!.id);
+        e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
+      }}
+    >
+      {items.map((t) => {
+        const selected = t.id === value;
+        return (
+          <button
+            key={t.id}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            aria-label={t.ariaLabel}
+            tabIndex={selected ? 0 : -1}
+            onClick={() => onChange(t.id)}
+            className={cn(
+              'rounded-[3px] px-2 text-body-sm transition-colors',
+              selected ? 'border border-line bg-panel text-fg' : 'border border-transparent text-muted hover:text-fg'
+            )}
+          >
+            {t.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

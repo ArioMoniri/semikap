@@ -1,48 +1,95 @@
 /**
- * Theme management. Persists the user's preference in localStorage and
- * applies it as a class on <html>. Defaults to "system" — track the OS
- * preference unless the user explicitly overrides.
+ * Theme management. The preference is persisted in localStorage and applied
+ * as a class on <html>: `dark` or `light`, never both. Dark is the default,
+ * because the shell frames the (dark) OHIF viewer; "system" follows the OS.
  */
 
 export type Theme = 'light' | 'dark' | 'system';
+export type ResolvedTheme = 'light' | 'dark';
 
-const STORAGE_KEY = 'tamias-theme';
+export const THEME_STORAGE_KEY = 'tamias-theme';
+export const DEFAULT_THEME: Theme = 'dark';
 
-export function readStoredTheme(): Theme {
-  if (typeof window === 'undefined') return 'system';
-  const v = window.localStorage.getItem(STORAGE_KEY);
-  if (v === 'light' || v === 'dark' || v === 'system') return v;
-  return 'system';
+interface ThemeStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
 }
 
-export function storeTheme(theme: Theme): void {
-  if (typeof window === 'undefined') return;
-  window.localStorage.setItem(STORAGE_KEY, theme);
+/** The part of <html> the theme touches. */
+interface ThemeRoot {
+  classList: { toggle(token: string, force?: boolean): boolean };
+  style: { colorScheme: string };
 }
 
-export function effectiveTheme(theme: Theme): 'light' | 'dark' {
+function defaultStore(): ThemeStore | null {
+  return typeof window === 'undefined' ? null : window.localStorage;
+}
+
+function systemPrefersDark(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return true;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+function isTheme(v: unknown): v is Theme {
+  return v === 'light' || v === 'dark' || v === 'system';
+}
+
+export function readStoredTheme(store: ThemeStore | null = defaultStore()): Theme {
+  const v = store?.getItem(THEME_STORAGE_KEY);
+  return isTheme(v) ? v : DEFAULT_THEME;
+}
+
+export function storeTheme(theme: Theme, store: ThemeStore | null = defaultStore()): void {
+  store?.setItem(THEME_STORAGE_KEY, theme);
+}
+
+export function resolveTheme(theme: Theme, prefersDark: () => boolean = systemPrefersDark): ResolvedTheme {
   if (theme !== 'system') return theme;
-  if (typeof window === 'undefined') return 'light';
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  return prefersDark() ? 'dark' : 'light';
 }
 
-export function applyTheme(theme: Theme): void {
-  if (typeof document === 'undefined') return;
-  const isDark = effectiveTheme(theme) === 'dark';
-  document.documentElement.classList.toggle('dark', isDark);
-  document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+/** The theme a one-click toggle switches to: the opposite of what is shown. */
+export function toggledTheme(theme: Theme, prefersDark: () => boolean = systemPrefersDark): ResolvedTheme {
+  return resolveTheme(theme, prefersDark) === 'dark' ? 'light' : 'dark';
+}
+
+export function applyTheme(
+  theme: Theme,
+  root: ThemeRoot | null = typeof document === 'undefined' ? null : document.documentElement,
+  prefersDark: () => boolean = systemPrefersDark
+): ResolvedTheme {
+  const resolved = resolveTheme(theme, prefersDark);
+  if (root) {
+    root.classList.toggle('dark', resolved === 'dark');
+    root.classList.toggle('light', resolved === 'light');
+    root.style.colorScheme = resolved;
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<ResolvedTheme>(THEME_EVENT, { detail: resolved }));
+  }
+  return resolved;
+}
+
+/** Fired on window whenever the applied theme changes. */
+export const THEME_EVENT = 'tamias-theme-change';
+
+/** Persist and apply in one step. */
+export function setTheme(theme: Theme): ResolvedTheme {
+  storeTheme(theme);
+  return applyTheme(theme);
 }
 
 /**
- * Run once at app boot to apply the persisted theme and start tracking the
- * system preference (when the choice is "system"). Returns a teardown function.
+ * Run once at app boot to apply the persisted theme and keep following the
+ * OS preference while the choice is "system". Returns a teardown function.
  */
 export function initTheme(): () => void {
-  const stored = readStoredTheme();
-  applyTheme(stored);
-  if (stored !== 'system' || typeof window === 'undefined') return () => undefined;
+  applyTheme(readStoredTheme());
+  if (typeof window === 'undefined' || !window.matchMedia) return () => undefined;
   const mql = window.matchMedia('(prefers-color-scheme: dark)');
-  const onChange = () => applyTheme('system');
+  const onChange = () => {
+    if (readStoredTheme() === 'system') applyTheme('system');
+  };
   mql.addEventListener('change', onChange);
   return () => mql.removeEventListener('change', onChange);
 }

@@ -32,6 +32,20 @@ function clamp01(x: number): number {
 }
 
 /**
+ * Wilson score interval for `successes` out of `n` (default 95%). Returns
+ * NaN bounds when n is 0. Shared by the monitoring analytics.
+ */
+export function wilsonInterval(successes: number, n: number, z = Z_95): { low: number; high: number } {
+  if (n <= 0) return { low: NaN, high: NaN };
+  const p = successes / n;
+  const z2 = z * z;
+  const denom = 1 + z2 / n;
+  const center = (p + z2 / (2 * n)) / denom;
+  const margin = (z / denom) * Math.sqrt((p * (1 - p)) / n + z2 / (4 * n * n));
+  return { low: clamp01(center - margin), high: clamp01(center + margin) };
+}
+
+/**
  * computeConcordance — count case-sensitive (trimmed) AI/reference agreement
  * and return the concordance rate with a Wilson score 95% CI (zeros if empty).
  */
@@ -52,21 +66,8 @@ export function computeConcordance(pairs: ConcordancePair[]): ConcordanceResult 
     return { total: 0, concordant: 0, discordant: 0, rate: 0, ciLow: 0, ciHigh: 0, discordantCaseIds };
   }
   const rate = concordant / total;
-  const z = Z_95;
-  const z2 = z * z;
-  const denom = 1 + z2 / total;
-  const center = (rate + z2 / (2 * total)) / denom;
-  const margin =
-    (z / denom) * Math.sqrt((rate * (1 - rate)) / total + z2 / (4 * total * total));
-  return {
-    total,
-    concordant,
-    discordant,
-    rate,
-    ciLow: clamp01(center - margin),
-    ciHigh: clamp01(center + margin),
-    discordantCaseIds,
-  };
+  const ci = wilsonInterval(concordant, total);
+  return { total, concordant, discordant, rate, ciLow: ci.low, ciHigh: ci.high, discordantCaseIds };
 }
 
 /**

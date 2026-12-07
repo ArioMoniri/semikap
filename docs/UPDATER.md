@@ -1,4 +1,4 @@
-# 🔄 Auto-updates
+# Auto-updates
 
 The TAMIAS desktop app self-updates. On launch (and every 6 hours after) it checks `https://github.com/ArioMoniri/semikap/releases/latest/download/latest.json`. When a newer **signed** bundle is published, the in-app toast offers a one-click "Install update" that downloads, verifies, and relaunches.
 
@@ -8,11 +8,11 @@ This is the same pattern Sparkle popularised on macOS, implemented via Tauri's o
 
 ```mermaid
 flowchart LR
-  App[🖥️ installed app<br/>Tauri WebView] -- /releases/latest/<br/>download/latest.json --> Releases[📦 GitHub Releases]
+  App[installed app<br/>Tauri WebView] -- /releases/latest/<br/>download/latest.json --> Releases[GitHub Releases]
   Releases -- TAMIAS_x64.dmg.sig<br/>TAMIAS_x64.msi.sig<br/>tamias_amd64.AppImage.sig<br/>latest.json (signed) --> App
-  App -- verify Ed25519 sig<br/>install + relaunch --> Done[✅ on the new version]
+  App -- verify Ed25519 sig<br/>install + relaunch --> Done[on the new version]
 
-  Tag[git push --tags<br/>v0.3.0] --> Action[🤖 tauri-release.yml]
+  Tag[git push --tags<br/>v0.3.0] --> Action[tauri-release.yml]
   Action -- build + sign + publish --> Releases
 ```
 
@@ -164,7 +164,7 @@ node scripts/release.mjs 1.0.0    # explicit version
 The script:
 
 1. Refuses to run if the working tree is dirty or if you're not on `main` (override with `--any-branch`).
-2. Bumps the semver in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`.
+2. Bumps the semver in `package.json`, `src-tauri/Cargo.toml` (and the app's entry in the committed `src-tauri/Cargo.lock`), `src-tauri/tauri.conf.json`.
 3. Commits `chore(release): vX.Y.Z`.
 4. Tags `vX.Y.Z`.
 5. Pushes (override with `--no-push`).
@@ -172,10 +172,17 @@ The script:
 The tag push triggers [`tauri-release.yml`](../.github/workflows/tauri-release.yml), which:
 
 1. Builds installers for macOS-arm64, macOS-x64, Linux-x64, Windows-x64.
-2. **Signs each bundle** with the private key from the GitHub secret.
+2. **Signs each bundle** with the private key from the GitHub secret. `tauri.conf.json` has `bundle.createUpdaterArtifacts: false`; the workflow passes `--config src-tauri/tauri.updater.conf.json`, which turns it on for the release build only.
 3. Publishes a draft GitHub Release with the installers + `latest.json` (the updater manifest).
 
 Promote the draft to "Latest" in the GitHub UI when you're ready and **every existing install picks the update up automatically** the next time it launches (or within 6 hours).
+
+## Local builds and debug builds
+
+- **No key needed locally.** With `createUpdaterArtifacts` off in `tauri.conf.json`, `npm run desktop:build` (or `npm run tauri -- build --debug`) produces the `.app` / installers and exits 0 without `TAURI_SIGNING_PRIVATE_KEY`. Earlier, a local build made the bundle and then failed with `A public key has been found, but no private key`.
+- **Signed updater bundles locally** (to test an update end to end): `TAURI_SIGNING_PRIVATE_KEY="$(cat tauri-signing.key)" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=… npm run tauri -- build --config src-tauri/tauri.updater.conf.json`.
+- **Debug builds never check for updates.** The shell tells the page it is a debug build (`window.__TAMIAS_DESKTOP__.debugBuild`); the 6-hourly check and **Settings → About → Check for updates** then make no request (About says so). A debug build is never the published version, so every check would otherwise offer the latest release, and installing it would replace the build under test.
+- **Versions.** The Tauri CLI stops with `Found version mismatched Tauri packages` when an npm `@tauri-apps/*` package and its crate differ in major.minor. Both lock files are committed and `tests/tauri-versions.test.ts` checks them; see [DEPLOY.md → Reproducible desktop builds](DEPLOY.md#reproducible-desktop-builds).
 
 ## Rotating the signing key
 

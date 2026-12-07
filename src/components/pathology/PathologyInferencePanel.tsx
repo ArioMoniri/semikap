@@ -1,254 +1,257 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import * as Comlink from 'comlink';
-import { Play, Loader2 } from 'lucide-react';
+import { Play, Loader2, ScanSearch } from 'lucide-react';
 import type {
   PathologyInferenceApi,
   PathologyInferenceProgress,
 } from '../../workers/pathology-inference.worker';
 import type {
-  PathologyManifest,
+  DisplayRange,
   PathologyROI,
   PathologyRunOutput,
   PickedSlide,
   SlideMetadata,
 } from '../../types';
-import type { PathologyModelRecord } from './PathologyModelPicker';
-import { Card, CardContent, CardHeader, CardTitle } from '../ui/Card';
-import { Button } from '../ui/Button';
+import type { PathologyModelRecord } from '../../lib/pathology/model-record';
+import type { SlideCalibration } from './PathologyShell';
+import { ActionButton, Button } from '../ui/Button';
 import { Progress } from '../ui/Progress';
+import { summarizePathologyRun, type PathologySummary } from '../../lib/ui/pathology-summary';
 import { appendAudit } from '../../lib/fs/audit';
+import { watchWorker } from '../../lib/diagnostics/crash-log';
 
 interface Props {
   slide: PickedSlide | null;
   meta: SlideMetadata | null;
+  mpp: SlideCalibration | null;
   model: PathologyModelRecord | null;
-  /** Optional ROI in level-0 source pixels. Null = full slide. */
-  roi: PathologyROI | null;
-  onResult(out: PathologyRunOutput, manifest: PathologyManifest): void;
+  onManualMpp(mpp: number): void;
+  /** Level-0 rectangle currently on screen. */
+  getVisibleRegion(): PathologyROI | null;
+  /** Display window on screen, for slides with more than 8 bits per sample. */
+  getDisplayRange(): DisplayRange | null;
+  onResult(out: PathologyRunOutput, model: PathologyModelRecord): void;
 }
+
+const STAGE_LABEL: Record<string, string> = {
+  'opening-slide': 'Opening slide',
+  'loading-model': 'Loading model',
+  inference: 'Running patches',
+  done: 'Done',
+};
 
 export function PathologyInferencePanel({
   slide,
   meta,
+  mpp,
   model,
-  roi,
+  onManualMpp,
+  getVisibleRegion,
+  getDisplayRange,
   onResult,
 }: Props) {
   const [active, setActive] = useState(false);
-  const [stage, setStage] = useState<string>('');
-  const [fraction, setFraction] = useState(0);
+  const [progress, setProgress] = useState<PathologyInferenceProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [missingMpp, setMissingMpp] = useState(false);
+  const [summary, setSummary] = useState<PathologySummary | null>(null);
 
-  useEffect(() => {
-    setMissingMpp(!!meta && (meta.mppX === null || meta.mppY === null));
-  }, [meta]);
+  const ready = !!slide && !!model && !!meta && !!mpp && !active;
+  const reason = !slide
+    ? 'Open a slide first.'
+    : !model
+      ? 'Load a model first.'
+      : !meta || !mpp
+        ? 'Set the scan resolution first.'
+        : undefined;
 
-  /*
-   * v0.8.8 — allow inference WITHOUT MPP.
-   *
-   * Pre-v0.8.8 the run button was hard-disabled when the slide
-   * lacked PhysicalSizeX/Y in its OME-TIFF header. The user
-   * reported this blocked them from running inference on any slide
-   * exported by older scanners or stripped by anonymisers.
-   *
-   * Reality: most pathology models DO want a known MPP for
-   * down-sampling, but the user can still get a useful result by
-   * running at the slide's native resolution and inspecting the
-   * output. The MPP becomes informational rather than blocking.
-   * The amber warning below stays so the user knows the spatial
-   * calibration is missing — they accept the limitation by clicking
-   * Run anyway.
-   */
-  const ready = !!slide && !!model && !!meta && !active;
+  const run = useCallback(
+    async (roi: PathologyROI) => {
+      if (!slide || !model || !mpp) return;
+      // Recorded with the result: the calibration may change later.
+      const calibration = { ...mpp };
+      const displayRange = getDisplayRange();
+      setError(null);
+      setSummary(null);
+      setActive(true);
+      setProgress(null);
+      const worker = watchWorker(new Worker(new URL('../../workers/pathology-inference.worker.ts', import.meta.url), { type: 'module' }), 'pathology-inference');
+      const api = Comlink.wrap<PathologyInferenceApi>(worker);
+      const startedAt = performance.now();
+      try {
+        const out = await api.run(
+          {
+            slideBytes: slide.bytes,
+            slideName: slide.name,
+            modelBytes: model.bytes,
+            manifest: model.manifest,
+            roi,
+            ...(calibration.source !== 'file' ? { mppOverride: calibration.x } : {}),
+            ...(displayRange ? { displayRange } : {}),
+          },
+          Comlink.proxy(setProgress)
+        );
+        onResult({ ...out, calibration }, model);
+        const o = model.manifest.output;
+        setSummary(summarizePathologyRun(out, o.type === 'heatmap' ? o.label : o.labels));
+        void appendAudit({
+          kind: 'inference',
+          message: `Pathology inference completed (${out.kind})`,
+          details: {
+            slide: slide.name,
+            model: model.manifest.name,
+            modelHash: model.hash,
+            roi,
+            slideMpp: calibration.x,
+            mppSource: calibration.source,
+            provider: out.provider,
+            durationMs: Math.round(performance.now() - startedAt),
+          },
+        });
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setActive(false);
+        worker.terminate();
+      }
+    },
+    [slide, model, mpp, onResult, getDisplayRange]
+  );
 
-  const handleRun = useCallback(async () => {
-    if (!slide || !model || !meta) return;
-    setError(null);
-    setActive(true);
-    setStage('starting');
-    setFraction(0);
+  const runFull = useCallback(() => {
+    if (meta) void run({ x: 0, y: 0, width: meta.width, height: meta.height });
+  }, [meta, run]);
 
-    const worker = new Worker(
-      new URL('../../workers/pathology-inference.worker.ts', import.meta.url),
-      { type: 'module' }
-    );
-    const api = Comlink.wrap<PathologyInferenceApi>(worker);
-
-    const fullRoi: PathologyROI = roi ?? {
-      x: 0,
-      y: 0,
-      width: meta.width,
-      height: meta.height,
-    };
-
-    try {
-      const onProgress = Comlink.proxy((e: PathologyInferenceProgress) => {
-        setStage(e.stage);
-        setFraction(e.fraction);
-      });
-      const startedAt = Date.now();
-      const out = await api.run(
-        {
-          slideBytes: slide.bytes,
-          slideName: slide.name,
-          modelBytes: model.bytes,
-          manifest: model.manifest,
-          roi: fullRoi,
-          /*
-           * v0.8.10 — pass the user's manual MPP through to the
-           * worker. The v0.8.9 "Use this MPP" button mutated
-           * `meta.mppX/Y` on the parent's local state, but the
-           * worker re-opens the slide bytes via openSlide() and
-           * reads its OWN parsed meta — silently dropping the
-           * override at the worker boundary. The user reported
-           * "even after I set up the suggested MPP" the "Set MPP
-           * on the slide…" error still surfaced.
-           *
-           * The worker prefers the loader-parsed value when present,
-           * so this is a true fallback — slides that DO carry
-           * PhysicalSizeX/Y still use the authoritative header
-           * value, not whatever was in `meta` at panel-render time.
-           */
-          ...(meta.mppX !== null
-            ? { mppOverride: meta.mppX }
-            : {}),
-        },
-        onProgress
-      );
-      onResult(out, model.manifest);
-      void appendAudit({
-        kind: 'inference',
-        message: `Pathology inference completed (${out.kind})`,
-        details: {
-          slide: slide.name,
-          model: model.manifest.name,
-          modelHash: model.hash,
-          mpp: out.mpp,
-          provider: out.provider,
-          attempted: out.attempted,
-          durationMs: Math.round(performance.now() - startedAt),
-        },
-      });
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setActive(false);
-      worker.terminate();
-    }
-  }, [slide, model, meta, roi, onResult]);
+  const runVisible = useCallback(() => {
+    const roi = getVisibleRegion();
+    if (roi) void run(roi);
+    else setError('The slide is not in view. Fit the slide and try again.');
+  }, [getVisibleRegion, run]);
 
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm">Inference</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-2">
-        {missingMpp ? (
-          <div className="space-y-1.5 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900/40 dark:bg-amber-900/20 dark:text-amber-200">
-            <div>
-              Slide is missing MPP (PhysicalSizeX/Y) metadata. Inference will
-              run at the slide&apos;s native resolution — output may be at
-              an unexpected magnification.
-            </div>
-            {/*
-              v0.8.9 — manual MPP override. The user enters a µm/px
-              value (typical scanner outputs: 0.25 for 40×, 0.5 for
-              20×, 1.0 for 10×). On click "Use this MPP" we mutate
-              the local meta — the model worker reads `meta.mppX/Y`
-              when down-sampling, so this calibrates the run.
-            */}
-            <MppOverrideInput
-              onApply={(mpp) => {
-                if (!meta) return;
-                // Mutate in-place so the worker reads the new value
-                // without a full re-load. Safe because meta is owned
-                // by the parent's state and the worker reads via
-                // structured-clone at run time.
-                (meta as { mppX: number | null; mppY: number | null }).mppX = mpp;
-                (meta as { mppX: number | null; mppY: number | null }).mppY = mpp;
-                setMissingMpp(false);
-              }}
-            />
-            <div className="text-[10px]">
-              Typical scanner outputs: <strong>0.25</strong> (40×),{' '}
-              <strong>0.5</strong> (20×), <strong>1.0</strong> (10×).
-              For calibrated results, convert the slide to OME-TIFF
-              with PhysicalSizeX/Y filled in.
-            </div>
-          </div>
-        ) : null}
+    <div className="space-y-2 text-body-sm">
+      {meta && !mpp ? <MppInput onApply={onManualMpp} /> : null}
 
-        <Button
-          onClick={handleRun}
+      <div className="grid grid-cols-1 gap-1.5">
+        <ActionButton
+          variant="primary"
+          onClick={runFull}
           disabled={!ready}
-          className="w-full gap-2"
+          reason={active ? undefined : reason}
+          className="w-full gap-1.5"
+          wrapperClassName="flex-col items-stretch"
         >
           {active ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
-            <Play className="h-4 w-4" />
+            <Play className="h-3.5 w-3.5" />
           )}
-          {active ? 'Running…' : 'Run on full slide'}
+          Run on whole slide
+        </ActionButton>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={runVisible}
+          disabled={!ready}
+          className="gap-1.5"
+        >
+          <ScanSearch className="h-3.5 w-3.5" />
+          Run on visible area
         </Button>
+      </div>
 
-        {active ? (
-          <div className="space-y-1">
-            <div className="text-[11px] text-slate-500">
-              {stage} · {(fraction * 100).toFixed(0)}%
-            </div>
-            <Progress value={Math.max(0, Math.min(100, fraction * 100))} />
+      {active ? (
+        <div className="space-y-1" role="status" aria-label="Inference progress">
+          <div className="text-caption text-muted">
+            {progress ? STAGE_LABEL[progress.stage] : 'Starting'}
+            {progress?.stage === 'inference' ? ` · ${(progress.fraction * 100).toFixed(0)}%` : ''}
           </div>
-        ) : null}
+          <Progress value={Math.max(0, Math.min(100, (progress?.fraction ?? 0) * 100))} />
+        </div>
+      ) : null}
 
-        {error ? (
-          <div className="rounded-md border border-red-200 bg-red-50 p-2 text-xs text-red-700">
-            {error}
-          </div>
-        ) : null}
-      </CardContent>
-    </Card>
+      {summary && !active ? <RunSummary summary={summary} /> : null}
+
+      {error ? (
+        <div role="alert" className="rounded-sm border border-line p-2 text-danger">
+          Inference failed: {error}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
-
-/**
- * v0.8.9 — manual MPP entry for slides that lack PhysicalSizeX/Y in
- * their OME-TIFF / SVS / NDPI header. The user types a µm/pixel value
- * and clicks "Use this MPP" — the parent mutates `meta.mppX/Y`
- * in-place so the inference worker sees the calibrated value at
- * run time.
- *
- * Range 0.05..10 µm/px covers electron-microscopy down to low-mag
- * brightfield. Step 0.01 lets the user dial in a precise value.
- */
-function MppOverrideInput({ onApply }: { onApply: (mpp: number) => void }) {
-  const [draft, setDraft] = useState('0.5');
+/** What the last run found, shown under the run buttons. */
+function RunSummary({ summary }: { summary: PathologySummary }) {
+  const shown = summary.rows.slice(0, 8);
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <label className="text-[11px] font-medium">Manual MPP:</label>
-      <input
-        type="number"
-        min={0.05}
-        max={10}
-        step={0.01}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        className="w-20 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-mono text-[11px] tabular-nums focus:border-tamias-accent focus:outline-none dark:border-amber-900/40 dark:bg-amber-900/20"
-        aria-label="Manual MPP value in micrometers per pixel"
-      />
-      <span className="text-[11px]">µm/px</span>
-      <Button
-        size="sm"
-        variant="outline"
-        onClick={() => {
-          const n = Number(draft);
-          if (n > 0.01 && n < 100) onApply(n);
-        }}
-        className="h-6 text-[11px]"
-      >
-        Use this MPP
-      </Button>
+    <section aria-label="Last run" className="space-y-1.5 rounded-sm border border-line p-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <h3 className="text-body-sm font-medium text-fg">Last run</h3>
+        <span className="text-caption text-muted tabular-nums">{summary.duration}</span>
+      </div>
+      <p className="text-caption text-muted">{summary.headline}</p>
+      <table className="w-full table-fixed text-body-sm">
+        <caption className="sr-only">Result by class</caption>
+        <tbody>
+          {shown.map((r) => (
+            <tr key={r.label} className="border-t border-line first:border-t-0">
+              <th scope="row" className="truncate py-1 pr-2 text-left font-normal text-fg" title={r.label}>
+                {r.label}
+              </th>
+              <td className="w-24 py-1 text-right font-mono text-caption tabular-nums text-fg">{r.value}</td>
+              <td className="w-10 py-1 text-right font-mono text-caption tabular-nums text-muted">
+                {summary.kind === 'heatmap' ? '' : `${Math.round(r.share * 100)}%`}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {summary.rows.length > shown.length ? (
+        <p className="text-caption text-muted">
+          {summary.rows.length - shown.length} more in the Result JSON export.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+/** Scan resolution entry for slides without calibration (PNG, JPEG,
+ *  stripped TIFFs). Applies to inference and the ruler. */
+function MppInput({ onApply }: { onApply(mpp: number): void }) {
+  const [draft, setDraft] = useState('0.5');
+  const value = Number(draft);
+  const valid = Number.isFinite(value) && value >= 0.05 && value <= 20;
+  return (
+    <div className="space-y-1.5 rounded-sm border border-line p-2 text-warning">
+      <div>
+        This slide has no scan resolution. Models and the ruler need it. Typical values: 0.25 µm/px
+        (40×), 0.5 (20×), 1.0 (10×).
+      </div>
+      <div className="flex items-center gap-1.5">
+        <label htmlFor="pathology-mpp" className="text-caption font-medium">
+          Resolution
+        </label>
+        <input
+          id="pathology-mpp"
+          type="number"
+          min={0.05}
+          max={20}
+          step={0.01}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          className="w-20 rounded-sm border border-line-control bg-raised px-1.5 py-0.5 font-mono text-caption tabular-nums focus:border-muted"
+        />
+        <span className="text-caption">µm/px</span>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!valid}
+          onClick={() => onApply(value)}
+          className="ml-auto h-6 text-caption"
+        >
+          Apply
+        </Button>
+      </div>
     </div>
   );
 }

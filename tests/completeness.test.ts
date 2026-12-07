@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  completenessSentence,
   recordCompleteness,
   summarizeCompleteness,
 } from '../src/lib/benchmark/completeness';
@@ -119,12 +120,32 @@ describe('summarizeCompleteness', () => {
     expect(rows).toEqual([]);
     expect(summary).toEqual({
       total: 0,
+      cases: 0,
+      records: 0,
+      models: 0,
       withAiResult: 0,
       withDicomMeta: 0,
       withReference: 0,
       complete: 0,
       completeFraction: 0,
     });
+  });
+
+  it('counts the labels of a classification run as its references', () => {
+    const run = makeRecord({
+      task: 'classification',
+      case: { caseId: 'cxr.csv', imageName: 'cxr.csv' },
+      classification: {} as BenchmarkRecord['classification'],
+      classificationCases: [
+        { caseId: 'cxr001', label: 0, score: 0.1 },
+        { caseId: 'cxr002', label: 1, score: 0.8 },
+      ],
+    });
+    expect(recordCompleteness(run).hasReference).toBe(true);
+    const { summary } = summarizeCompleteness([run]);
+    expect(summary.cases).toBe(2);
+    expect(summary.withAiResult).toBe(2);
+    expect(summary.withReference).toBe(2);
   });
 
   it('counts each axis and complete fraction across mixed records', () => {
@@ -160,11 +181,26 @@ describe('summarizeCompleteness', () => {
     expect(rows).toHaveLength(4);
     expect(summary).toEqual({
       total: 4,
+      cases: 4,
+      records: 4,
+      models: 1,
       withAiResult: 2,
       withDicomMeta: 2,
       withReference: 2,
       complete: 1,
       completeFraction: 0.25,
     });
+  });
+});
+
+describe('completenessSentence', () => {
+  const base = summarizeCompleteness([]).summary;
+  it('uses has/have and says none for zero', () => {
+    expect(completenessSentence({ ...base, withAiResult: 80, withReference: 80, withDicomMeta: 0 })).toBe(
+      '80 have an AI result, 80 have a reference and none have DICOM metadata',
+    );
+    expect(completenessSentence({ ...base, withAiResult: 1, withReference: 0, withDicomMeta: 1 })).toBe(
+      '1 has an AI result, none have a reference and 1 has DICOM metadata',
+    );
   });
 });

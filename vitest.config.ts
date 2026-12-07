@@ -13,18 +13,5 @@ export default defineConfig({
     include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx'],
     environment: 'node',
     globals: false,
-    coverage: {
-      provider: 'v8',
-      reporter: ['text'],
-      include: [
-        'src/lib/totalseg/**/*.ts',
-        'src/lib/sam/**/*.ts',
-        'src/lib/metrics/**/*.ts',
-        'src/lib/workspace/**/*.ts',
-        'src/lib/datasets/**/*.ts',
-        'src/lib/benchmark/**/*.ts',
-        'src/lib/registry/**/*.ts',
-      ],
-    },
   },
 });

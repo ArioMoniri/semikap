@@ -10,6 +10,27 @@ export function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+/**
+ * What the desktop shell tells the page before any script runs
+ * (`window.__TAMIAS_DESKTOP__`, set in src-tauri/src/lib.rs). Null in the
+ * browser and in desktop builds older than this field.
+ */
+export interface DesktopInfo {
+  /** A debug build (`tauri build --debug`, `tauri dev`): no update checks. */
+  debugBuild: boolean;
+  /** The http://127.0.0.1 origin the app is served from, null if it is not. */
+  origin: string | null;
+  /** The fixed local port was taken, so the page runs from tauri://localhost. */
+  portBusy: boolean;
+  port: number;
+}
+
+export function desktopInfo(): DesktopInfo | null {
+  if (typeof window === 'undefined') return null;
+  const info = (window as Window & { __TAMIAS_DESKTOP__?: DesktopInfo }).__TAMIAS_DESKTOP__;
+  return info && typeof info === 'object' ? info : null;
+}
+
 export interface DesktopUpdateInfo {
   available: boolean;
   /** Semver of the available update, when one exists. */
@@ -20,11 +41,13 @@ export interface DesktopUpdateInfo {
   pubDate?: string;
   /** Imperative: download + install + restart the app. */
   apply?: () => Promise<void>;
+  /** Set when no check was made: debug builds never offer updates. */
+  skipped?: 'debug-build';
 }
 
 /**
  * Check the configured update endpoint(s). Returns `{available: false}` in
- * the browser PWA. In the desktop build, when an update is published, the
+ * the browser PWA and in debug desktop builds (no request is made). In the desktop build, when an update is published, the
  * caller can present a UI and invoke `apply()` to download + install +
  * restart. Errors (network, missing manifest, signature mismatch) are
  * swallowed and surfaced as `available: false`; the caller decides whether
@@ -32,6 +55,10 @@ export interface DesktopUpdateInfo {
  */
 export async function checkDesktopUpdate(): Promise<DesktopUpdateInfo> {
   if (!isTauri()) return { available: false };
+  // A debug build is never the published version: every check would offer
+  // the latest release as an "update" (and installing it would replace the
+  // build under test).
+  if (desktopInfo()?.debugBuild) return { available: false, skipped: 'debug-build' };
   try {
     const updaterMod = await import('@tauri-apps/plugin-updater');
     const processMod = await import('@tauri-apps/plugin-process');
