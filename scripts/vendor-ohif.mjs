@@ -1,0 +1,384 @@
+#!/usr/bin/env node
+/**
+ * Vendor the prebuilt OHIF viewer into the TAMIAS build.
+ *
+ * TAMIAS embeds OHIF (the `@ohif/app` production `dist/`) in a same-origin
+ * iframe at `/ohif/`. The package is NOT an npm dependency: installing it
+ * pulls ~800 build-time packages into `npm ci`. Instead this script:
+ *   1. fetches the published tarball once with `npm pack` (registry, proxy
+ *      and cache settings of npm apply; `npm pack` goes through
+ *      ~/.npm/_cacache, so a warm npm cache works offline), or takes it from
+ *      the file named by TAMIAS_OHIF_TARBALL for air-gapped builds;
+ *   2. verifies it against the sha512 integrity pinned in package.json
+ *      (`ohifViewer`) and refuses anything else;
+ *   3. extracts only `package/dist/` into .cache/ohif/<version>/
+ *      (TAMIAS_OHIF_CACHE overrides the folder);
+ *   4. copies that `dist/` into `public/ohif/` so `vite dev` serves it and
+ *      `vite build` copies it to `dist/ohif/`.
+ * `public/ohif/` and `.cache/` are gitignored: the viewer is never committed.
+ *
+ * What it changes on the way:
+ *   - index.html: every root-absolute path is rebased to /ohif/, inline
+ *     scripts are replaced by ohif/tamias-boot.js (strict CSP, no
+ *     'unsafe-inline'; it also serves in-memory local-study manifests), OHIF's
+ *     own PWA manifest/icons are dropped, and a CSP meta tag is injected that
+ *     only allows self, blob:, data:, WASM and the IDC DICOMweb proxy.
+ *   - init-service-worker.js is dropped: it unregisters EVERY service worker
+ *     on the origin, which would kill the TAMIAS PWA worker.
+ *   - app-config.js is replaced by the TAMIAS-owned ohif/app-config.js.
+ *   - Payload TAMIAS never uses is pruned (see shouldPrune): source maps,
+ *     OHIF's service worker, OIDC client and Google adapter. OHIF's own
+ *     onnxruntime (ort/) is kept for its AI-assisted labelmap tools (Marker
+ *     Guided Labelmap, Labelmap Assist); see rewriteOhifAiAssets.
+ *
+ * Usage: node scripts/vendor-ohif.mjs [outDir]   (default: public/ohif)
+ * Idempotent: the copy is skipped when the stamp matches the pinned version
+ * and integrity; config + index.html are always rewritten (cheap).
+ */
+
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
+
+export const OHIF_BASE = '/ohif/';
+export const IDC_PROXY_ORIGIN = 'https://proxy.imaging.datacommons.cancer.gov';
+
+/**
+ * Content-Security-Policy for the OHIF document.
+ *
+ * - script-src 'self' 'wasm-unsafe-eval': OHIF's codecs (OpenJPEG, CharLS,
+ *   libjpeg-turbo, HTJ2K), VTK and onnxruntime compile WebAssembly; no
+ *   'unsafe-eval' and no 'unsafe-inline' — the two inline scripts in OHIF's
+ *   index.html are moved into tamias-boot.js.
+ * - style-src 'unsafe-inline': OHIF (React + Tailwind + VTK canvases) sets
+ *   style attributes and injects <style> elements at runtime; there is no
+ *   nonce mechanism in the prebuilt bundle. Styles cannot exfiltrate with
+ *   connect/img/font locked to self.
+ * - worker-src blob:: cornerstone and onnxruntime spin up workers, some via
+ *   blob URLs.
+ * - connect-src blob:: local studies are served to OHIF as same-origin blob:
+ *   URLs created by the TAMIAS shell (nothing leaves the device). The IDC
+ *   proxy is the only remote host (user-initiated DICOMweb reads).
+ */
+export function buildOhifCsp() {
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "worker-src 'self' blob:",
+    `connect-src 'self' blob: data: ${IDC_PROXY_ORIGIN}`,
+    "media-src 'self' blob: data:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'none'",
+  ].join('; ');
+}
+
+/** Files and folders of @ohif/app/dist that TAMIAS does not ship. */
+export function shouldPrune(relPath) {
+  const p = relPath.split(sep).join('/');
+  if (p.endsWith('.map')) return true;
+  return [
+    'sw.js',
+    'init-service-worker.js',
+    'oidc-client.min.js',
+    'silent-refresh.html',
+    'google.js',
+    'manifest.json',
+    '_headers',
+    '_redirects',
+    'serve.json',
+    // Replaced by ohif/app-config.js.
+    'app-config.js',
+  ].includes(p);
+}
+
+/**
+ * Rewrite OHIF's index.html for hosting under /ohif/ with a strict CSP.
+ * Pure string transform so it can be unit-tested.
+ */
+export function rewriteOhifIndexHtml(html, { csp }) {
+  let out = html;
+  // Inline scripts: PUBLIC_URL + browserImportFunction move to tamias-boot.js.
+  out = out.replace(/<script>[\s\S]*?<\/script>/g, '');
+  // OHIF's own service-worker bootstrap and PWA chrome.
+  out = out.replace(/<script[^>]*init-service-worker\.js[^>]*><\/script>/g, '');
+  out = out.replace(/<link[^>]+rel="(manifest|apple-touch-icon|apple-touch-startup-image|yandex-tableau-widget)"[^>]*>/g, '');
+  out = out.replace(/<meta[^>]+name="msapplication-[^"]*"[^>]*>/g, '');
+  // Rebase root-absolute src/href/content paths onto /ohif/.
+  out = out.replace(/(src|href)="\/(?!ohif\/)/g, `$1="${OHIF_BASE}`);
+  // Boot shim must run before app-config.js and the bundle.
+  const boot = `<script src="${OHIF_BASE}tamias-boot.js"></script>`;
+  out = out.replace(/<script[^>]*src="\/ohif\/app-config\.js"[^>]*><\/script>/, (m) => `${boot}${m}`);
+  if (!out.includes('tamias-boot.js')) {
+    out = out.replace('</head>', `${boot}</head>`);
+  }
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
+  out = out.replace(/<meta charset="UTF-8">/i, (m) => `${m}${meta}`);
+  out = out.replace('<title>OHIF Viewer</title>', '<title>TAMIAS viewer</title>');
+  return out;
+}
+
+/**
+ * The prebuilt bundles hard-code the webpack public path to "/"; chunks and
+ * worker bundles must load from /ohif/ instead.
+ */
+export function rebaseWebpackPublicPath(js) {
+  return js.split('__webpack_require__.p = "/";').join(`__webpack_require__.p = "${OHIF_BASE}";`);
+}
+
+/**
+ * Same-origin path OHIF's AI-assisted labelmap tools load their SAM ViT-B
+ * model from. The servers answer 404 there; the TAMIAS shell installs the two
+ * ONNX files into the browser's Cache Storage ("onnx") under these URLs
+ * (src/lib/ohif/ai-models.ts), which is where OHIF's ONNXSegmentationController
+ * looks first.
+ */
+export const OHIF_AI_MODEL_BASE = `${OHIF_BASE}__tamias__/ai/sam-b/`;
+const HF_SAM_B = 'https://huggingface.co/schmuell/sam-b-fp16/resolve/main/';
+
+/**
+ * OHIF's AI-assisted labelmap tools (@cornerstonejs/ai) hard-code
+ *   - `ort.env.wasm.wasmPaths = 'ort/'`, relative to the page, which under
+ *     /ohif/<mode>/<dataSource> resolves to the wrong folder;
+ *   - SAM ViT-B weights on huggingface.co, a host the CSP (and the on-prem
+ *     invariant) does not allow;
+ *   - 4 wasm threads (and a proxy worker for the wasm provider). onnxruntime
+ *     starts those workers from blob: URLs that call importScripts(blob:),
+ *     which `script-src 'self'` forbids; with threads the tool crashes the
+ *     OHIF route. One thread, no proxy: the WebGPU provider does the heavy
+ *     work and nothing needs a weaker CSP.
+ * Point the first two at same-origin locations and pin the runtime to one
+ * thread. Upstream also hard-codes the WebGPU execution provider: without a
+ * WebGPU adapter the tool reports "no available backend". Adding the wasm
+ * provider as a fallback does not help (the WebGPU build of the runtime
+ * cannot fall back once its GPU init failed), so that is left as upstream.
+ */
+export function rewriteOhifAiAssets(js) {
+  return js
+    .split("wasmPaths = 'ort/'")
+    .join(`wasmPaths = '${OHIF_BASE}ort/'`)
+    .split(HF_SAM_B)
+    .join(OHIF_AI_MODEL_BASE)
+    .replace(/(\.env\.wasm\.numThreads = )config\.threads;/g, (_, lhs) => `${lhs}1;`)
+    .replace(/(\.env\.wasm\.proxy = )config\.provider == 'wasm';/g, '$1false;');
+}
+
+/** Rebase root-absolute url(/…) references (fonts) in CSS onto /ohif/. */
+export function rebaseCss(css) {
+  return css.replace(/url\(\/(?!ohif\/)/g, `url(${OHIF_BASE}`);
+}
+
+/* ------------------------------ Tarball fetch ----------------------------- */
+
+/** True when `bytes` matches an npm `sha512-<base64>` integrity string. */
+export function verifyIntegrity(bytes, integrity) {
+  const m = /^sha512-([A-Za-z0-9+/=]+)$/.exec(String(integrity ?? '').trim());
+  if (!m) throw new Error(`Unsupported integrity "${integrity}" (expected sha512-…)`);
+  return createHash('sha512').update(bytes).digest('base64') === m[1];
+}
+
+function tarString(buf, start, len) {
+  const field = buf.subarray(start, start + len);
+  const nul = field.indexOf(0);
+  return Buffer.from(nul >= 0 ? field.subarray(0, nul) : field).toString('utf8');
+}
+
+function tarOctal(buf, start, len) {
+  const s = tarString(buf, start, len).trim();
+  return s ? parseInt(s, 8) : 0;
+}
+
+/**
+ * Minimal tar reader (ustar, pax and GNU long names), enough for npm
+ * tarballs. Calls `onFile(path, bytes)` for regular files whose path passes
+ * `filter`; links and other entry types are skipped.
+ */
+export function extractTar(tar, { filter = () => true, onFile }) {
+  let off = 0;
+  let longName = null;
+  let paxPath = null;
+  while (off + 512 <= tar.length) {
+    const header = tar.subarray(off, off + 512);
+    if (header.every((b) => b === 0)) break;
+    const size = tarOctal(header, 124, 12);
+    const type = header[156] === 0 ? '0' : String.fromCharCode(header[156]);
+    const prefix = tarString(header, 257, 6).startsWith('ustar') ? tarString(header, 345, 155) : '';
+    const name = tarString(header, 0, 100);
+    const body = tar.subarray(off + 512, off + 512 + size);
+    off += 512 + Math.ceil(size / 512) * 512;
+    if (type === 'x') {
+      const m = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(Buffer.from(body).toString('utf8'));
+      paxPath = m ? m[1] : null;
+      continue;
+    }
+    if (type === 'g') continue;
+    if (type === 'L') {
+      longName = Buffer.from(body).toString('utf8').replace(/\0+$/, '');
+      continue;
+    }
+    const path = paxPath ?? longName ?? (prefix ? `${prefix}/${name}` : name);
+    paxPath = null;
+    longName = null;
+    if ((type === '0' || type === '7') && filter(path)) onFile(path, body);
+  }
+}
+
+/** Where fetched viewer tarballs and extracted dist/ folders live. */
+export function ohifCacheDir(repoRoot) {
+  return resolve(process.env.TAMIAS_OHIF_CACHE || join(repoRoot, '.cache', 'ohif'));
+}
+
+function npmPack(spec, destDir) {
+  const out = execFileSync('npm', ['pack', spec, '--pack-destination', destDir, '--json', '--silent'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+    shell: process.platform === 'win32',
+  });
+  const info = JSON.parse(out);
+  return join(destDir, (Array.isArray(info) ? info[0] : info).filename);
+}
+
+/**
+ * Make sure `<cacheDir>/<version>/dist` holds the verified viewer; return it.
+ * Sources, in order: a copy already extracted for this integrity; the
+ * `tarballPath` file (TAMIAS_OHIF_TARBALL); a cached tarball; `npm pack`.
+ * Every tarball is checked against `pin.integrity` before extraction.
+ */
+export async function ensureOhifDist({
+  pin,
+  cacheDir,
+  log = console.log,
+  pack = npmPack,
+  tarballPath = process.env.TAMIAS_OHIF_TARBALL,
+}) {
+  const versionDir = join(cacheDir, pin.version);
+  const distDir = join(versionDir, 'dist');
+  const marker = join(versionDir, '.integrity');
+  if ((await exists(marker)) && (await readFile(marker, 'utf8')).trim() === pin.integrity && (await exists(distDir))) {
+    return distDir;
+  }
+  await mkdir(cacheDir, { recursive: true });
+  const cachedTgz = join(cacheDir, `${pin.package.replace(/^@/, '').replace('/', '-')}-${pin.version}.tgz`);
+  let tgzPath = tarballPath ? resolve(tarballPath) : cachedTgz;
+  if (!tarballPath && !(await exists(cachedTgz))) {
+    log(`vendor-ohif: fetching ${pin.package}@${pin.version} with npm pack`);
+    const packed = pack(`${pin.package}@${pin.version}`, cacheDir);
+    if (resolve(packed) !== cachedTgz) await rename(packed, cachedTgz);
+    tgzPath = cachedTgz;
+  }
+  const tgz = await readFile(tgzPath);
+  if (!verifyIntegrity(tgz, pin.integrity)) {
+    if (!tarballPath) await rm(cachedTgz, { force: true });
+    throw new Error(`${tgzPath} does not match the pinned integrity of ${pin.package}@${pin.version}`);
+  }
+  log(`vendor-ohif: extracting dist/ from ${tgzPath}`);
+  const staging = `${versionDir}.tmp-${process.pid}`;
+  await rm(staging, { recursive: true, force: true });
+  const files = [];
+  extractTar(gunzipSync(tgz), {
+    filter: (p) => p.startsWith('package/dist/') && !p.split('/').includes('..'),
+    onFile: (p, bytes) => files.push([p.slice('package/'.length), bytes]),
+  });
+  if (!files.some(([p]) => p === 'dist/index.html')) throw new Error('The viewer tarball has no dist/index.html');
+  for (const [p, bytes] of files) {
+    const dest = join(staging, p);
+    await mkdir(dirname(dest), { recursive: true });
+    await writeFile(dest, bytes);
+  }
+  await writeFile(join(staging, '.integrity'), pin.integrity);
+  await rm(versionDir, { recursive: true, force: true });
+  await rename(staging, versionDir);
+  return distDir;
+}
+
+/* -------------------------------- Vendoring ------------------------------- */
+
+async function walk(dir, root, out) {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const abs = join(dir, entry.name);
+    if (entry.isDirectory()) await walk(abs, root, out);
+    else out.push(relative(root, abs));
+  }
+  return out;
+}
+
+async function exists(p) {
+  try {
+    await stat(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The viewer pin from package.json: `{ package, version, integrity }`. */
+export async function readOhifPin(repoRoot) {
+  const pkg = JSON.parse(await readFile(join(repoRoot, 'package.json'), 'utf8'));
+  const pin = pkg.ohifViewer;
+  if (!pin?.package || !pin.version || !pin.integrity) throw new Error('package.json has no "ohifViewer" pin');
+  return pin;
+}
+
+export async function vendorOhif({ repoRoot, outDir, log = console.log, srcDir: givenSrcDir }) {
+  const pin = await readOhifPin(repoRoot);
+  const srcDir = givenSrcDir ?? (await ensureOhifDist({ pin, cacheDir: ohifCacheDir(repoRoot), log }));
+  const stampPath = join(outDir, '.tamias-vendor.json');
+  // The copy is redone whenever the pin or this script changes.
+  const scriptHash = createHash('sha256').update(await readFile(fileURLToPath(import.meta.url))).digest('hex').slice(0, 16);
+  const stamp = { ohifVersion: pin.version, integrity: pin.integrity, vendorScript: scriptHash };
+
+  let upToDate = false;
+  if (await exists(stampPath)) {
+    try {
+      const prev = JSON.parse(await readFile(stampPath, 'utf8'));
+      upToDate = ['ohifVersion', 'integrity', 'vendorScript'].every((k) => prev[k] === stamp[k]);
+    } catch {
+      upToDate = false;
+    }
+  }
+
+  if (!upToDate) {
+    log(`vendor-ohif: copying ${pin.package}@${pin.version} → ${relative(repoRoot, outDir)}/`);
+    await rm(outDir, { recursive: true, force: true });
+    await mkdir(outDir, { recursive: true });
+    const files = await walk(srcDir, srcDir, []);
+    let kept = 0;
+    for (const rel of files) {
+      if (shouldPrune(rel) || rel === 'index.html') continue;
+      const dest = join(outDir, rel);
+      await mkdir(dirname(dest), { recursive: true });
+      if (rel.endsWith('.js') && !rel.includes(sep)) {
+        const js = await readFile(join(srcDir, rel), 'utf8');
+        await writeFile(dest, rewriteOhifAiAssets(rebaseWebpackPublicPath(js)));
+      } else if (rel.endsWith('.css')) {
+        await writeFile(dest, rebaseCss(await readFile(join(srcDir, rel), 'utf8')));
+      } else {
+        await cp(join(srcDir, rel), dest);
+      }
+      kept++;
+    }
+    log(`vendor-ohif: ${kept} files kept, ${files.length - kept} pruned`);
+  }
+
+  const html = await readFile(join(srcDir, 'index.html'), 'utf8');
+  await writeFile(join(outDir, 'index.html'), rewriteOhifIndexHtml(html, { csp: buildOhifCsp() }));
+  await cp(join(repoRoot, 'ohif', 'tamias-boot.js'), join(outDir, 'tamias-boot.js'));
+  await cp(join(repoRoot, 'ohif', 'app-config.js'), join(outDir, 'app-config.js'));
+  await writeFile(stampPath, JSON.stringify(stamp, null, 2));
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const outDir = resolve(repoRoot, process.argv[2] ?? join('public', 'ohif'));
+  vendorOhif({ repoRoot, outDir }).catch((err) => {
+    process.stderr.write(`vendor-ohif: ${err.stack ?? err}\n`);
+    process.exit(1);
+  });
+}

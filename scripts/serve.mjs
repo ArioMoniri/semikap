@@ -46,6 +46,11 @@ const MIME = {
   '.wasm': 'application/wasm',
   '.map': 'application/json; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+  '.xml': 'application/xml; charset=utf-8',
+  '.jsonc': 'application/json; charset=utf-8',
 };
 
 function setBaseHeaders(res) {
@@ -108,8 +113,21 @@ const server = createServer(async (req, res) => {
   }
 
   // Try the exact file, then index.html for directories, then SPA fallback.
+  // The embedded OHIF viewer (/ohif/…, vendored by scripts/vendor-ohif.mjs)
+  // is its own SPA with its own index.html.
+  // /ohif/__tamias__/ is the shell's in-memory namespace (local-study
+  // manifests, OHIF AI model URLs held in Cache Storage): always 404 here, so
+  // a cache miss can never be filled with an HTML page.
+  if (requested.startsWith('/ohif/__tamias__/')) {
+    res.statusCode = 404;
+    res.end('Not found');
+    return;
+  }
   if (await tryServe(candidate, res)) return;
   if (await tryServe(join(candidate, 'index.html'), res)) return;
+  if (requested === '/ohif' || requested.startsWith('/ohif/')) {
+    if (await tryServe(join(ROOT, 'ohif', 'index.html'), res)) return;
+  }
   if (await tryServe(join(ROOT, 'index.html'), res)) return;
 
   res.statusCode = 404;

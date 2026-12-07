@@ -65,7 +65,7 @@ Clones the repo into `./tamias`, runs `npm ci && npm run build`, starts the stat
 
 ## 🎯 What it does
 
-A clinician opens a link, picks a local image, picks a local ONNX model, and gets an AI segmentation overlay rendered on a 3-plane MPR + 3D viewer. **Bytes never leave the device.** Inference runs in the browser via WebGPU (Metal / D3D12 / Vulkan), with WebNN and a multi-threaded WASM-SIMD fallback.
+A clinician opens a link, picks a local image, picks a local ONNX model, and gets an AI segmentation in the embedded [OHIF](https://ohif.org) viewer (MPR, 3D, measurements, segmentation editing, DICOM-SEG). **Bytes never leave the device.** Inference runs in the browser via WebGPU (Metal / D3D12 / Vulkan), with WebNN and a multi-threaded WASM-SIMD fallback.
 
 ```mermaid
 flowchart LR
@@ -89,8 +89,8 @@ flowchart LR
 |---|---|---|---|
 | 🛡️ Strict CSP — no upload | 🌐 PWA install | 🖥️ Tauri desktop builds | 🔄 Sparkle-style auto-updater |
 | 🚀 WebGPU + WebNN + WASM | 🌫️ Gaussian-blended tiling | 🧱 3D sliding-window inference | 🎚️ WW/WL CT presets |
-| 🛠️ Radiology toolbar (W-L · Pan · Distance) | 🩻 Outline mode for masks | 🔍 Zoom in / out · 📸 PNG screenshot | 🖼️ Layout: MPR / single-plane / 3D / grid |
-| 🎨 6-colour brush + per-colour mask export | 🖌️ Brush strokes visible in 3D | 🩻 Multi-series overlay | 🔬 Cursor probe (vox · mm · value) |
+| 🛠️ OHIF viewer (W/L · Pan · Zoom · Length · Probe · ROIs) | 🩻 Fill / outline segmentation display | 🔁 Recovers when the viewer reloads | 🖼️ OHIF layouts: MPR / 3D / grid |
+| 🎨 OHIF brush · eraser · threshold · interpolation | 💾 Masks exported on the source NIfTI / NRRD grid | 📦 Converted DICOM series export | 🏷️ DICOM tag browser |
 | 🩻 Sidebar volume preview (mid-axial thumb) | 🔎 Cached-models search | 🌗 Light / Dark / System theme | 🪪 Modality toggle (Radiology · Pathology) |
 | 🔬 Pathology mode (OpenSeadragon + OME-TIFF) | 🧠 Tile-based ONNX inference | 📏 Distance ruler in microns | 📤 Result PNG + sidecar JSON |
 | 🪄 SAM (Radiology + Pathology) | 🧠 Smart-brush single-click mask | 🧭 Cross-slice propagation (±5 / ±15) | 💾 Auto-save folder (IDB-persisted) |
@@ -101,14 +101,14 @@ flowchart LR
 
 > 🔬 **Pathology mode lands in v0.6.0.** Whole-slide image viewer (OpenSeadragon-based pyramidal viewer · OME-TIFF · Aperio SVS · Hamamatsu NDPI · TIFF · PNG · JPEG), tile-based ONNX inference (segmentation / classification / heatmap / detection), MPP-aware distance ruler, six-colour brush + eraser with per-colour PNG export. Bundled CC0 synthetic H&E sample for end-to-end testing. Full reference: [`docs/PATHOLOGY.md`](docs/PATHOLOGY.md). Roadmap: [`docs/ROADMAP.md#v060--pathology-mode`](docs/ROADMAP.md#v060--pathology-mode).
 >
-> 🪄 **SAM (Segment Anything) ships in v0.7.0** — click + box + text prompts → mask, in **both** Radiology and Pathology modes. One-click HuggingFace download (SAM 2 Tiny ~30 MB, SAM 2 Base+ ~80 MB, MedSAM ~360 MB) or bring your own ONNX export. Encoder runs once per slice / ROI on WebGPU; decoder is sub-100 ms per prompt revision so refinement is interactive. **Smart-brush** in the radiology Annotation panel (single click → mask straight into the brush layer, no Encode/Generate/Commit roundtrip). **Cross-slice propagation** (±5 / ±15 slices) walks neighbours using each previous mask's bbox as a prompt. **Auto-save folder** for screenshots persisted across sessions via IndexedDB. **No upload**, weights cached in OPFS, SAM 3 BYO URL slot ready for when a stable export ships. Full plan + status table: [`docs/SAM.md`](docs/SAM.md).
+> 🪄 **SAM (Segment Anything) ships in v0.7.0** — click + box + text prompts → mask, in **both** Radiology and Pathology modes. One-click HuggingFace download (SAM 2 Tiny ~30 MB, SAM 2 Base+ ~80 MB, MedSAM ~360 MB) or bring your own ONNX export. Encoder runs once per slice / ROI on WebGPU; decoder is sub-100 ms per prompt revision so refinement is interactive. Radiology prompts are OHIF point and box annotations on the active plane, and accepted masks become OHIF segmentations; **smart-brush** (single click → mask) is in Pathology mode. **Cross-slice propagation** (±5 / ±15 slices) walks neighbours using each previous mask's bbox as a prompt. **No upload**, weights cached in OPFS, SAM 3 BYO URL slot ready for when a stable export ships. Full plan + status table: [`docs/SAM.md`](docs/SAM.md).
 >
 >
 > 🧪 **Radiology benchmarking (per-user, local) lands in v0.11.0** under the new **Benchmark** sidebar section + a header profile control (`👤`). Log into a **local profile** (name + optional passphrase — no backend, no upload, no accounts; benchmarks are isolated per profile on your device), register your own ONNX models (the manifest + ONNX graph are validated — opset / IO / loadability), capture a reference (a loaded ground-truth mask or a prior model's output), and **score the current inference result**: Dice, IoU/Jaccard, HD95, ASSD, precision/recall, volume difference — spacing-aware and grid-aligned. Compare models side-by-side and export CSV/JSON. A task-agnostic classification metric set (AUROC/AUPRC/sensitivity/specificity/Brier/ECE) ships in the engine for the CXR fast-follow. Adapts the ACR **Assess-AI** field schemas. Roadmap (Phases 2–4: DICOM-SEG/RTSTRUCT import, completeness/concordance dashboards, cohorts, governance): [`docs/benchmark/ROADMAP.md`](docs/benchmark/ROADMAP.md).
 >
 > 🧪 **v0.12 completes the benchmarking roadmap + full source-doc coverage.** Three tasks — **segmentation** (Dice/IoU/HD95/ASSD), **classification** (import a labels CSV/JSON → threshold slider → ROC/PR/calibration/confusion) and **detection** (import boxes → IoU threshold → lesion sensitivity/FP-per-image/mAP/**FROC**). Reference-label import from **NIfTI masks, DICOM-SEG, RTSTRUCT, CSV/JSON labels, bounding boxes**. Assess-AI-style **completeness + concordance** (Wilson 95% CI) with discordant-case **adjudication**, **subgroup** metrics + forest plots, **Bland-Altman** volume agreement, **model registry** with ONNX shape/precision/operator extraction, **model cards**, versioned **benchmark definitions**, and **reference-set locking** (content fingerprint). HD95/ASSD run in a Web Worker. Everything stays on-device: a **CI-enforced [on-premise invariant](docs/benchmark/loop.md)** fails the build if any benchmarking module ever introduces a network call. Full doc→feature map: [`docs/benchmark/GAP-ANALYSIS.md`](docs/benchmark/GAP-ANALYSIS.md).
 >
-> 📐 **Persistent measurements + per-pane slice chips ship in v0.7.8.** Multi-distance + multi-color angle (yellow vertex / red arm 1 / blue arm 2), each with a click-to-delete handle. Per-pane slice number chips (e.g. `A 47/154`) overlay the top-left of each MPR viewport, plus a `3D` label on the render tile. SVG overlay re-projects on every animation frame so pan / zoom / slice scroll all keep the markers anchored to source-mm coordinates.
+> 🩻 **The radiology viewer is OHIF.** Local DICOM / NIfTI / NRRD and IDC series open in an embedded OHIF viewer; model output and SAM masks become OHIF segmentations you can edit, measure and export (NIfTI or DICOM-SEG). The bespoke NiiVue viewer and its overlays were removed.
 
 ---
 

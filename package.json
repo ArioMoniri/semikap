@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.15.0",
   "type": "module",
-  "description": "Transparent locAl Medical Image AnalysiS Tool \u2014 browser-only PWA for ONNX medical imaging models",
+  "description": "Transparent locAl Medical Image AnalysiS Tool — browser-only PWA for ONNX medical imaging models",
   "license": "Apache-2.0",
   "author": "Ariorad Moniri",
   "homepage": "https://github.com/ArioMoniri/semikap#readme",
@@ -15,8 +15,8 @@
     "url": "https://github.com/ArioMoniri/semikap.git"
   },
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev": "node scripts/vendor-ohif.mjs && vite",
+    "build": "node scripts/vendor-ohif.mjs && tsc -b && vite build",
     "preview": "vite preview --host",
     "start": "node scripts/serve.mjs",
     "setup": "npm ci && npm run build && npm start",
@@ -28,13 +28,16 @@
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
     "tauri": "tauri",
-    "e2e": "playwright test --trace off"
+    "e2e": "playwright test --trace off",
+    "vendor:ohif": "node scripts/vendor-ohif.mjs"
+  },
+  "ohifViewer": {
+    "package": "@ohif/app",
+    "version": "3.13.18",
+    "integrity": "sha512-jk3QWZeYnwuv38wXZfjhJ2NZrhNU23ESZ3TeBvCWRwGmsEkt6VUTHG6Nz8ELS+910Ls2RbaPCfWq2vUmHLO5EQ=="
   },
   "dependencies": {
-    "@cornerstonejs/core": "^3.33.5",
-    "@cornerstonejs/tools": "^3.33.5",
     "@huggingface/transformers": "^4.3.2",
-    "@niivue/niivue": "^0.44.2",
     "@radix-ui/react-collapsible": "^1.1.2",
     "@radix-ui/react-dialog": "^1.1.4",
     "@radix-ui/react-progress": "^1.1.1",

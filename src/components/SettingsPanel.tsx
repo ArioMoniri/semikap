@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Settings, FileDown, Trash2, Camera, FolderOpen, KeyRound, CheckCircle2, XCircle, Cpu, HardDrive, ZoomIn, Ruler, FileSearch, ExternalLink as ExternalLinkIcon, Maximize2 } from 'lucide-react';
+import { Settings, FileDown, Trash2, FolderOpen, KeyRound, CheckCircle2, XCircle, Cpu, HardDrive, FileSearch, ExternalLink as ExternalLinkIcon } from 'lucide-react';
 import { clearAuditLog, exportAuditLog, readAuditLog, type AuditEntry } from '../lib/fs/audit';
 import { saveBytes, pickDirectory } from '../lib/fs/filesystem';
 import {
   writeStoredHandle,
   deleteStoredHandle,
-  SCREENSHOT_DIR_KEY,
   MODEL_DIR_KEY,
 } from '../lib/fs/idb-handle';
 import { describeWritePath, listSamBlobs, deleteSamBlob } from '../lib/sam/cache';
@@ -13,6 +12,7 @@ import { revealPath } from '../lib/fs/reveal';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card';
 import { Button } from './ui/Button';
 import { useAppStore } from '../lib/state/store';
+import { OhifAiModelSection } from './OhifAiModelSection';
 
 const PREVIEW_LIMIT = 8;
 
@@ -57,92 +57,6 @@ export function SettingsPanel() {
       </CardHeader>
       {open && (
         <CardContent className="space-y-3 text-xs">
-          {/* Screenshot save preference. Mirrors how OS-level screenshot
-              tools work: either prompt for a path each time, or stream
-              everything to a chosen "Screenshots" folder. The auto-path
-              folder picker uses the File System Access API; on browsers
-              without it (Safari) the toggle is disabled. */}
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              <Camera className="h-3 w-3" /> Screenshots
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              <Button
-                size="sm"
-                variant={prefs.screenshotMode === 'ask' ? 'ink' : 'outline'}
-                onClick={() => setPrefs({ screenshotMode: 'ask' })}
-                className="gap-1"
-                title="Prompt for a save location for every screenshot"
-              >
-                Ask each time
-              </Button>
-              <Button
-                size="sm"
-                variant={prefs.screenshotMode === 'auto' ? 'ink' : 'outline'}
-                onClick={() => setPrefs({ screenshotMode: 'auto' })}
-                className="gap-1"
-                title="Stream every screenshot to a chosen folder without a dialog"
-              >
-                Auto-save to folder
-              </Button>
-            </div>
-            {prefs.screenshotMode === 'auto' && (
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="gap-1"
-                    onClick={async () => {
-                      const handle = await pickDirectory();
-                      if (handle) {
-                        // Persist the handle to IDB (Phase E.2). FSA
-                        // handles are structured-cloneable but not JSON-
-                        // serialisable, so localStorage isn't an option.
-                        // The browser still re-prompts for permission on
-                        // first use after a reload, but the handle itself
-                        // persists.
-                        void writeStoredHandle(SCREENSHOT_DIR_KEY, handle);
-                        setPrefs({
-                          screenshotDirHandle: handle,
-                          screenshotDirName: handle.name,
-                        });
-                      }
-                    }}
-                  >
-                    <FolderOpen className="h-3.5 w-3.5" /> Pick folder
-                  </Button>
-                  {prefs.screenshotDirHandle && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="gap-1 text-red-700 hover:bg-red-50"
-                      onClick={() => {
-                        void deleteStoredHandle(SCREENSHOT_DIR_KEY);
-                        setPrefs({ screenshotDirHandle: null, screenshotDirName: null });
-                      }}
-                      title="Forget the saved folder"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" /> Forget
-                    </Button>
-                  )}
-                  <span className="text-[11px] text-slate-500">
-                    {prefs.screenshotDirHandle
-                      ? `Active: ${prefs.screenshotDirName ?? '(unnamed)'}`
-                      : prefs.screenshotDirName
-                      ? `Last used: ${prefs.screenshotDirName} — re-pick to grant access this session`
-                      : 'No folder selected yet.'}
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  The folder choice is per session — the browser doesn't let
-                  us hold onto the directory handle across reloads in this
-                  build. Persistence via IndexedDB lands in the next iteration.
-                </div>
-              </div>
-            )}
-          </div>
-
           {/*
             v0.8.0 — HuggingFace personal access token. Optional;
             only required for **gated** repos (Meta SAM 3 mirrors,
@@ -169,8 +83,7 @@ export function SettingsPanel() {
             stays "no folder picked" so first-time users get a one-
             tap download with no permission prompts.
 
-            Same persistence pattern as the screenshot folder: live
-            handle in IDB, display name in localStorage so the panel
+            Persistence: live handle in IDB, display name in localStorage so the panel
             shows "Last used: <name>" before the post-reload
             permission re-prompt clears.
           */}
@@ -212,74 +125,7 @@ export function SettingsPanel() {
           */}
           <WasmIsolationStatus />
 
-          {/*
-            v0.8.4 — pinch / wheel zoom sensitivity. The wheel handler
-            in Viewer.tsx reads these prefs every event so adjustments
-            apply immediately without a remount. Sensitivity is a
-            multiplier on the base 0.0015 (mouse wheel) / 0.003
-            (trackpad pinch) factors. Inverted flips zoom direction.
-          */}
-          <PinchSensitivitySection
-            sensitivity={prefs.pinchSensitivity}
-            inverted={prefs.pinchInverted}
-            onChange={(patch) => setPrefs(patch)}
-          />
-
-          {/*
-            v0.8.5 — distance unit chooser. Stored measurements are
-            always in mm (NIfTI/DICOM convention); the unit only
-            affects the SVG overlay's text labels.
-          */}
-          <DistanceUnitSection
-            unit={prefs.distanceUnit}
-            onChange={(distanceUnit) => setPrefs({ distanceUnit })}
-          />
-
-          {/*
-            v0.8.5 — axis-coloured crosshair. Replaces NiiVue's
-            single-color yellow line with per-axis lines (X=red,
-            Y=green, Z=blue) matching the orientation cube
-            convention.
-          */}
-          <label className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300">
-            <input
-              type="checkbox"
-              checked={prefs.axisColoredCrosshair}
-              onChange={(e) => setPrefs({ axisColoredCrosshair: e.target.checked })}
-              className="h-3.5 w-3.5 rounded border-slate-300 text-tamias-accent focus:ring-2 focus:ring-tamias-accent/20"
-            />
-            Axis-coloured crosshair (X=red · Y=green · Z=blue)
-          </label>
-
-          {/*
-            v0.8.6 — per-pane crosshair lock. When ON, clicking on
-            the axial pane only changes Z; coronal click only Y;
-            sagittal only X. Implementation snapshots crosshairPos
-            on pointerdown + restores the OTHER two axes via
-            microtask in pointerup so NiiVue's click handler runs
-            first.
-          */}
-          <label className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300">
-            <input
-              type="checkbox"
-              checked={prefs.perPaneCrosshairLock}
-              onChange={(e) => setPrefs({ perPaneCrosshairLock: e.target.checked })}
-              className="h-3.5 w-3.5 rounded border-slate-300 text-tamias-accent focus:ring-2 focus:ring-tamias-accent/20"
-            />
-            Per-pane crosshair lock (click axial → only Z changes)
-          </label>
-
-          {/*
-            v0.8.6 — DPI calibration. Drives the Tools panel
-            "Fit 1:1 (real size)" button so 1 mm in the volume ≈
-            1 mm on the user's screen. Default 3.78 ≈ the 96 DPI
-            CSS-pixel convention; recalibrate by measuring a
-            known-length on screen.
-          */}
-          <DpiCalibrationSection
-            pxPerMm={prefs.pxPerMm}
-            onChange={(pxPerMm) => setPrefs({ pxPerMm })}
-          />
+          <OhifAiModelSection />
 
           {/*
             v0.8.5 — Files browser. Lists every cached SAM blob the
@@ -567,68 +413,6 @@ function HuggingFaceTokenSection({
  * Policy: credentialless`. On the PWA path under Chrome/Firefox/Edge
  * with proper COOP/COEP headers it's true.
  */
-/**
- * v0.8.4 — pinch / wheel zoom sensitivity + direction toggle.
- *
- * The Viewer.tsx wheel handler reads `prefs.pinchSensitivity` and
- * `prefs.pinchInverted` synchronously on every wheel event so changes
- * here apply immediately. Default 1.0 ≈ the v0.7.5 base behaviour.
- * Range 0.25..3 is wide enough to cover the typical "I have a 4K
- * trackpad and it's too aggressive" → "I'm using a Logitech mouse and
- * it barely zooms" spread.
- */
-function PinchSensitivitySection({
-  sensitivity,
-  inverted,
-  onChange,
-}: {
-  sensitivity: number;
-  inverted: boolean;
-  onChange: (patch: { pinchSensitivity?: number; pinchInverted?: boolean }) => void;
-}) {
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-        <ZoomIn className="h-3 w-3" /> Pinch / wheel zoom
-      </div>
-      <div className="space-y-1">
-        <label className="block text-[11px] text-slate-600 dark:text-slate-300">
-          Sensitivity:{' '}
-          <span className="font-mono tabular-nums">{sensitivity.toFixed(2)}×</span>
-        </label>
-        <input
-          type="range"
-          min={0.25}
-          max={3}
-          step={0.05}
-          value={sensitivity}
-          onChange={(e) => onChange({ pinchSensitivity: Number(e.target.value) })}
-          className="w-full"
-          aria-label="Pinch / wheel zoom sensitivity multiplier"
-        />
-        <div className="flex justify-between text-[10px] text-slate-500">
-          <span>0.25× (slow)</span>
-          <span>1× (default)</span>
-          <span>3× (fast)</span>
-        </div>
-      </div>
-      <label className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300">
-        <input
-          type="checkbox"
-          checked={inverted}
-          onChange={(e) => onChange({ pinchInverted: e.target.checked })}
-          className="h-3.5 w-3.5 rounded border-slate-300 text-tamias-accent focus:ring-2 focus:ring-tamias-accent/20"
-        />
-        Reverse zoom direction (pinch-out → zoom out)
-      </label>
-      <div className="text-[11px] text-slate-500">
-        Applies to mouse wheel + trackpad pinch. Trackpad gesture
-        always uses 2× the wheel multiplier.
-      </div>
-    </div>
-  );
-}
-
 function WasmIsolationStatus() {
   const isolated =
     typeof window !== 'undefined' && (window as Window & { crossOriginIsolated?: boolean }).crossOriginIsolated === true;
@@ -680,52 +464,6 @@ function WasmIsolationStatus() {
   );
 }
 
-
-/**
- * v0.8.5 — distance unit selector. Mirror of the screenshot mode
- * picker pattern (segment of three small buttons). Stored values
- * stay in mm internally; this only changes display formatting.
- */
-function DistanceUnitSection({
-  unit,
-  onChange,
-}: {
-  unit: 'mm' | 'cm' | 'px';
-  onChange: (next: 'mm' | 'cm' | 'px') => void;
-}) {
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-        <Ruler className="h-3 w-3" /> Distance unit
-      </div>
-      <div className="flex flex-wrap gap-1.5">
-        {(['mm', 'cm', 'px'] as const).map((u) => (
-          <Button
-            key={u}
-            size="sm"
-            variant={unit === u ? 'ink' : 'outline'}
-            onClick={() => onChange(u)}
-            className="gap-1"
-            title={
-              u === 'mm'
-                ? 'Millimeters (default; standard radiology unit)'
-                : u === 'cm'
-                ? 'Centimeters (good for soft-tissue work)'
-                : 'Pixels (uses the smallest voxel spacing of the active volume)'
-            }
-          >
-            {u}
-          </Button>
-        ))}
-      </div>
-      <div className="text-[11px] text-slate-500">
-        Affects the distance ruler labels in the viewer overlay.
-        Stored measurements stay in mm internally — switch unit any
-        time without losing precision.
-      </div>
-    </div>
-  );
-}
 
 /**
  * v0.8.5 — Files browser. Lists every cached SAM blob the app holds
@@ -1017,80 +755,6 @@ function FilesBrowserSection() {
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-
-/**
- * v0.8.6 — DPI calibration. Drives the Tools panel "Fit 1:1
- * (real size)" button so 1 mm in the volume ≈ 1 mm on the screen.
- *
- * Default 3.78 ≈ the 96 DPI CSS-pixel convention; user can
- * recalibrate by:
- *   1. Open a system ruler app or hold up a physical ruler.
- *   2. In TAMIAS, click "Fit 1:1" with the default 3.78.
- *   3. Measure how many millimeters a known-length object occupies
- *      on screen vs in the volume header. The ratio is the new
- *      pxPerMm.
- *
- * Range 1..20 covers laptop retina down to typical non-HiDPI
- * desktop monitors. Step 0.01 lets the user dial in a precise
- * calibration.
- */
-function DpiCalibrationSection({
-  pxPerMm,
-  onChange,
-}: {
-  pxPerMm: number;
-  onChange: (next: number) => void;
-}) {
-  const [draft, setDraft] = useState(String(pxPerMm));
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-        <Maximize2 className="h-3 w-3" /> Screen calibration (px/mm)
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <input
-          type="number"
-          min={1}
-          max={20}
-          step={0.01}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          className="w-24 rounded border border-slate-300 bg-white px-2 py-1 text-xs tabular-nums focus:border-tamias-accent focus:outline-none focus:ring-2 focus:ring-tamias-accent/20 dark:border-slate-700 dark:bg-slate-950"
-          aria-label="Screen pixels per millimeter"
-        />
-        <Button
-          size="sm"
-          variant="ink"
-          onClick={() => {
-            const n = Number(draft);
-            if (n >= 1 && n <= 20) onChange(n);
-          }}
-        >
-          Save
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            setDraft('3.78');
-            onChange(3.78);
-          }}
-          className="text-slate-700"
-        >
-          Reset (3.78)
-        </Button>
-      </div>
-      <div className="text-[11px] text-slate-500">
-        Drives the Tools panel <strong>Fit 1:1 (real size)</strong> button.
-        Default 3.78 = the 96 DPI CSS-pixel convention. Recalibrate by
-        measuring a known length (e.g. a physical ruler held to your
-        screen vs the same length in your volume) — divide screen-pixels
-        by mm to get the new value.
-      </div>
     </div>
   );
 }

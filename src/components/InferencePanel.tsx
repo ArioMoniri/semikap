@@ -9,12 +9,22 @@ import { Progress } from './ui/Progress';
 import { Badge } from './ui/Badge';
 import { appendAudit } from '../lib/fs/audit';
 import { useSmoothedProgress, useThrottledBusy } from '../lib/ui/useThrottledBusy';
+import { ohifBridge } from '../lib/ohif/instance';
+import { resampleLabelsToGeometry, segmentSpecsFromManifest } from '../lib/ohif/bridge-core';
+import { geometryToAffine } from '../lib/ohif/geometry';
+import { ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
+import { lpsAffineToRas, modelInput } from '../lib/inference/orientation';
 
-interface Props {
-  onResultMask(mask: Uint8Array, dims: [number, number, number], spacing: [number, number, number]): Promise<void> | void;
-}
-
-export function InferencePanel({ onResultMask }: Props) {
+/**
+ * Runs the loaded model on the series shown in OHIF and writes the label map
+ * back as an OHIF segmentation, where it can be edited with OHIF's tools.
+ *
+ * Input voxel order follows the manifest's `orientation`: `native` feeds a
+ * local NIfTI / NRRD in its own file order (DICOM / IDC: OHIF's order); an
+ * axis code such as RAS reorients first. The output is mapped back onto
+ * OHIF's display grid exactly (src/lib/inference/orientation.ts).
+ */
+export function InferencePanel() {
   const volume = useAppStore((s) => s.volume);
   const model = useAppStore((s) => s.model);
   const progress = useAppStore((s) => s.progress);
@@ -72,32 +82,53 @@ export function InferencePanel({ onResultMask }: Props) {
         if (e.message !== undefined) p.message = e.message;
         setProgress(p);
       });
+      setProgress({ active: true, stage: 'reading image', fraction: -1 });
+      // Re-resolves the series if OHIF reloaded, or reopens the study.
+      const shown = await ensureStudyDisplayed();
+      const display = await ohifBridge.displaySetGeometry(shown.displaySetInstanceUID);
+      const local = sourceVolumeFor(shown.seriesInstanceUID);
+      const source = local ?? (await ohifBridge.getVolume(shown.displaySetInstanceUID));
+      const input = modelInput(
+        { voxels: source.voxels, dims: source.dims, affineRas: local ? local.affineRas : lpsAffineToRas(geometryToAffine(display)) },
+        model.manifest.orientation ?? 'native'
+      );
       const res = await api.run(
         {
-          voxels: volume.voxels,
-          dims: volume.meta.dims,
-          spacing: volume.meta.spacing,
-          origin: volume.meta.origin,
+          voxels: input.voxels,
+          dims: input.dims,
+          spacing: input.spacing,
+          origin: input.origin,
           modelBytes: model.bytes,
           manifest: model.manifest,
         },
         onProgress
       );
       setRunMeta({ provider: res.provider, attempted: res.attempted, startedAt });
+      // Model grid → OHIF display grid (a permutation / flip: exact).
+      const labels = resampleLabelsToGeometry({ labels: res.mask, dims: res.dims, affineRas: input.affineRas }, display);
+      const segmentationId = await ohifBridge.writeLabelmap({
+        labels,
+        dims: display.dims,
+        name: `${model.manifest.name} output`,
+        segments: segmentSpecsFromManifest(model.manifest, res.labelCounts),
+        displaySetInstanceUID: shown.displaySetInstanceUID,
+      });
       setResult({
-        mask: res.mask,
-        dims: res.dims,
-        spacing: res.spacing,
-        origin: res.origin,
+        mask: Uint8Array.from(labels, (v) => Math.min(v, 255)),
+        dims: display.dims,
+        spacing: display.spacing,
+        origin: shown.meta.origin,
         labelCounts: res.labelCounts,
         elapsedMs: res.elapsedMs,
+        segmentationId,
       });
-      await onResultMask(res.mask, res.dims, res.spacing);
       setProgress({
         active: false,
         stage: 'done',
         fraction: 1,
-        message: `via ${res.provider} (${(res.elapsedMs / 1000).toFixed(1)}s)`,
+        message: `via ${res.provider} (${(res.elapsedMs / 1000).toFixed(1)}s), input ${input.axes}${
+          model.manifest.orientation === 'native' || !model.manifest.orientation ? ' (native)' : ''
+        }`,
       });
     } catch (e) {
       const err = e as Error;
@@ -114,7 +145,7 @@ export function InferencePanel({ onResultMask }: Props) {
     } finally {
       worker.terminate();
     }
-  }, [volume, model, setProgress, setResult, setRunMeta, pushError, onResultMask]);
+  }, [volume, model, setProgress, setResult, setRunMeta, pushError]);
 
   // v0.8.3 — render the SMOOTHED fraction (monotonic, sticky-determinate),
   // not the raw per-stage value, so the bar can only fill upward across
@@ -165,6 +196,11 @@ export function InferencePanel({ onResultMask }: Props) {
           <div className="text-xs text-slate-500">
             Load an image and a model to enable.
           </div>
+        )}
+        {volume?.spacingWarning && (
+          <p role="note" className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900">
+            {volume.spacingWarning}
+          </p>
         )}
       </CardContent>
     </Card>

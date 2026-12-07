@@ -29,6 +29,14 @@ npm run setup            # = npm ci && npm run build && npm start
 
 `npm run setup` prints `TAMIAS_PORT=<port>`. Point a reverse proxy at that port. Examples:
 
+> The build fetches the OHIF viewer (`@ohif/app`, version and sha512 pinned in
+> `package.json` → `ohifViewer`) with `npm pack` on first run and keeps the
+> verified tarball and its `dist/` in `.cache/ohif/`. `npm pack` goes through
+> npm's cache, so a machine with a warm npm cache builds offline. For an
+> air-gapped build, copy the tarball over and point `TAMIAS_OHIF_TARBALL` at it
+> (it is still checked against the pinned integrity); `TAMIAS_OHIF_CACHE` moves
+> the cache folder.
+
 **Caddy:**
 
 ```caddy
