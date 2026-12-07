@@ -26,6 +26,8 @@ const config: KnipConfig = {
     // Target of the onnxruntime-node / sharp overrides in package.json.
     'tools/stubs/empty/index.js',
   ],
+  // Static design mockups (docs/design/mockups/*.html link their own CSS).
+  ignore: ['docs/**'],
   // Exported types that are used in their own file are part of a module's
   // public signature (parameter and return types); only flag types nobody uses.
   ignoreExportsUsedInFile: { interface: true, type: true },
