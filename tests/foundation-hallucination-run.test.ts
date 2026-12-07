@@ -156,7 +156,7 @@ describe('runHallucinationBenchmark with Florence-2', () => {
         expect(p.answers[i]).toBe(said ? 'yes' : 'no');
       });
     }
-    expect(r.runs.map((x) => x.metric)).toEqual(['CHAIRi', 'CHAIRs', 'CHAIRi (objects)', 'CHAIRs (objects)', 'accuracy (random)', 'accuracy (adversarial)']);
+    expect(r.runs.map((x) => x.metric)).toEqual(['CHAIRi', 'CHAIRs', 'CHAIRi (objects)', 'CHAIRs (objects)', 'accuracy (random, derived)', 'accuracy (adversarial, derived)']);
   });
 
   it('rejects a backend that cannot run the model kind', async () => {

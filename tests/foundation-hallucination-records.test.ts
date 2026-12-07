@@ -90,6 +90,7 @@ describe('POPE runs as benchmark records', () => {
       model: model('A'),
       datasetName: 'toy',
       inferMs: 100,
+      derived: false,
     });
     expect(run.kind).toBe('pope');
     expect(run.metric).toBe('accuracy (adversarial)');
@@ -98,6 +99,43 @@ describe('POPE runs as benchmark records', () => {
       ['a.png', 0.5],
       ['b.png', 1],
     ]);
+  });
+});
+
+describe('derived POPE (Florence-2) kept apart from answered POPE', () => {
+  const qs: PopeQuestion[] = [
+    { id: 'a#dog', itemId: 'a.png', object: 'dog', label: 'yes', strategy: 'random' },
+    { id: 'a#cat', itemId: 'a.png', object: 'cat', label: 'no', strategy: 'random' },
+    { id: 'b#car', itemId: 'b.png', object: 'car', label: 'yes', strategy: 'random' },
+    { id: 'b#bus', itemId: 'b.png', object: 'bus', label: 'no', strategy: 'random' },
+  ];
+  const meta = { profileId: 'p', appVersion: 'test', createdAt: '2026-12-07T00:00:00.000Z' };
+  const answered = popeRun(scorePope(qs, ['yes', 'no', 'yes', 'yes']), 'random', {
+    model: model('A'),
+    datasetName: 'toy',
+    inferMs: 100,
+    derived: false,
+  });
+  const derived = popeRun(scorePope(qs, ['yes', 'no', 'no', 'no']), 'random', {
+    model: model('F'),
+    datasetName: 'toy',
+    inferMs: 100,
+    derived: true,
+  });
+
+  it('names derived POPE metrics distinctly', () => {
+    expect(answered.metric).toBe('accuracy (random)');
+    expect(derived.metric).toBe('accuracy (random, derived)');
+  });
+
+  it('gives derived and answered runs different metric keys, so they are not paired', () => {
+    const records = [...toBenchmarkRecords(answered, meta), ...toBenchmarkRecords(derived, meta)];
+    const keys = compareMetricsFor(records).map((m) => m.key);
+    expect(keys).toEqual(expect.arrayContaining(['fm:pope:accuracy (random)', 'fm:pope:accuracy (random, derived)']));
+    for (const key of ['fm:pope:accuracy (random)', 'fm:pope:accuracy (random, derived)'] as const) {
+      const p = pairedMetricValues(records, 'A@q8', 'F@q8', key);
+      expect(p.n).toBe(0);
+    }
   });
 });
 

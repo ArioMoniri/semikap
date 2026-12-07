@@ -270,12 +270,24 @@ export function chairRuns(r: ChairResult, ctx: RunContext & { source: 'caption' 
   ];
 }
 
-/** POPE accuracy per image for one sampling strategy, as a run (higher is better). */
-export function popeRun(s: PopeScores, strategy: PopeStrategy, ctx: RunContext): FoundationRun {
+/**
+ * Name of a POPE metric for a sampling strategy. Answers derived from detections and a
+ * caption (Florence-2) get their own name, e.g. "accuracy (random, derived)", so they are
+ * never paired with, or averaged into, answered POPE ("accuracy (random)").
+ */
+function popeMetricName(stat: string, strategy: PopeStrategy, derived: boolean): string {
+  return `${stat} (${strategy}${derived ? ', derived' : ''})`;
+}
+
+/**
+ * POPE accuracy per image for one sampling strategy, as a run (higher is better).
+ * `derived` marks answers inferred from detections and a caption, not asked.
+ */
+export function popeRun(s: PopeScores, strategy: PopeStrategy, ctx: RunContext & { derived: boolean }): FoundationRun {
   return {
     model: ctx.model,
     kind: 'pope',
-    metric: `accuracy (${strategy})`,
+    metric: popeMetricName('accuracy', strategy, ctx.derived),
     higherIsBetter: true,
     datasetName: ctx.datasetName,
     items: s.perImage.map((p) => ({ itemId: p.itemId, imageName: p.itemId, value: p.accuracy })),

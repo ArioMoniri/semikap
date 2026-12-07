@@ -219,7 +219,7 @@ export async function runHallucinationBenchmark(
   const runs = [
     ...chairRuns(chair, { ...rc, source: 'caption' }),
     ...(chairObjects ? chairRuns(chairObjects, { ...rc, source: 'objects' }) : []),
-    ...pope.map((p) => popeRun(p.scores, p.strategy, rc)),
+    ...pope.map((p) => popeRun(p.scores, p.strategy, { ...rc, derived: p.derived })),
   ];
   return { captions, chair, chairObjects, pope, unknownGroundTruth: [...unknown].sort(), ms, runs };
 }
