@@ -82,6 +82,7 @@ export function PathologyInferencePanel({
           {
             slideBytes: slide.bytes,
             slideName: slide.name,
+            ...(slide.files ? { slideFiles: slide.files } : {}),
             modelBytes: model.bytes,
             manifest: model.manifest,
             roi,

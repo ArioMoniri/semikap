@@ -321,3 +321,8 @@ export function foundationRuntime(): FoundationRuntime {
   shared ??= new FoundationRuntime();
   return shared;
 }
+
+/** The worker if it was started (models can only be loaded once it is); never starts one. */
+export function startedFoundationRuntime(): FoundationRuntime | null {
+  return shared;
+}

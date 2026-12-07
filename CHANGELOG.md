@@ -43,6 +43,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Recent files and foundation-model state are per profile.** They were shared by every
+  profile on the computer.
+  - Recent files (Settings, Files) are kept in the profile's namespace
+    (`src/lib/state/recent-files.ts`); signed out, nothing is kept.
+  - Foundation models: switching profile unloads every loaded model, like the radiology model.
+    The model picked under Run, the load device and the benchmark mode, models, k and folds are
+    saved per profile; the last embeddings are kept in memory per profile for the session. Each
+    profile lists the Hugging Face downloads it stored, and **Use stored copy** offers only
+    those (`src/lib/foundation/profile-state.ts`). A model still loading, or embeddings still
+    running, when the profile changes are not kept. A Hugging Face download belongs to the
+    profile that started it; when the profile changes before it finishes, it is stored for that
+    profile and not loaded.
+  - The old shared recent-files list, the foundation models stored before this change and the
+    cached models no profile lists move to the Local profile once
+    (`src/lib/state/profile-migration.ts`). Running it again adds nothing; the old list stays
+    while the browser refuses to store Local's copy. A model Local had before profiles kept
+    their own lists stays Local's when another profile loads it, so deleting that profile keeps
+    it.
+  - Deleting a profile (after a confirmation) removes its data: every key in its namespace,
+    every IndexedDB entry in its namespace (also keys added later), its benchmark runs, its embeddings in memory, and the cached and
+    stored model files no other profile uses (`src/lib/state/profile-delete.ts`). Before, only
+    the profile entry was removed, and its cached models then showed up in the Local profile.
+  - Where localStorage is missing or full, these values live in memory for the session
+    (`sessionKV` in `src/lib/fs/storage-probe.ts`).
 - **Safari, including Private Browsing (WebKit).** Found on a real Mac (macOS 26.6, WebKit 26.6).
   - Dropped files: when WebKit's entries API fails (`NotFoundError: Path does not exist`), the
     drop is read through `item.getAsFile()` and then `dataTransfer.files`. A drop never ends in
@@ -211,6 +235,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   [docs/MONITORING.md](docs/MONITORING.md#8-verification).
 
 ### Added
+
+- **More slide formats in Pathology, decoded on the device.** JPEG 2000 (Aperio SVS
+  compression 33003 and 33005, other JPEG 2000 TIFFs, and stand-alone `.jp2` images up to
+  64 megapixels) through OpenJPEG compiled to WebAssembly, in workers. Leica SCN (the first
+  brightfield image, from the XML description). 3DHISTECH MRXS from **Open folder** or a
+  dropped folder, with camera positions as OpenSlide reads them. Zeiss CZI with
+  uncompressed, JPEG and Zstandard subblocks and their pyramid. Unsupported variants (CZI
+  with JPEG XR, subsampled JPEG 2000, and others) are refused with a message that names the
+  format, what is not supported and the conversion to use. Support table in
+  [docs/PATHOLOGY.md](docs/PATHOLOGY.md#support-by-format).
 
 - **Crash reports.** Errors the app did not handle are kept on this device:
   - uncaught errors and rejected promises,
@@ -488,6 +522,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Security
 
+- `npm audit` is clean. dcmjs is upgraded from 0.42 to 0.54 (GHSA-px68-xx5g-48q5, low): the app
+  uses it at run time to read DICOM-SEG and RTSTRUCT references and DICOM headers, and a crafted
+  decimal string such as `1e999` used to read as Infinity; it now reads as no value
+  (`tests/rtstruct-import.test.ts`). The vendored OHIF viewer bundles its own dcmjs 0.52, which
+  is already patched. workbox-build, a build-time dependency of vite-plugin-pwa, is moved from
+  glob 11 to glob 15 with a scoped npm override (GHSA-3g3m-2fjr-6pw4, GHSA-c6wh-w8c3-cv3g and two
+  minimatch advisories, moderate); it only lists the files to precache, which are unchanged. The
+  adm-zip override is dropped: dcmjs 0.54 no longer depends on it.
 - Both Content-Security-Policies (`index.html`, `src-tauri/tauri.conf.json`) drop
   `https://cdn.jsdelivr.net`, `https://pypi.org` and `https://files.pythonhosted.org`, left over
   from TotalSegmentator's Pyodide runtime. The desktop policy also drops `https://github.com`

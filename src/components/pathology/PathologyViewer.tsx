@@ -27,7 +27,11 @@ export const PathologyViewer = forwardRef<PathologyViewerHandle>(function Pathol
     (): PathologyViewerHandle => ({
       async loadSlide(slide) {
         if (!hostRef.current) throw new Error('Viewer not mounted');
-        const loader = await openSlide({ bytes: slide.bytes, filename: slide.name });
+        const loader = await openSlide({
+          bytes: slide.bytes,
+          filename: slide.name,
+          ...(slide.files ? { files: slide.files } : {}),
+        });
         // OSD cannot swap our custom tile source in place: rebuild.
         viewerRef.current?.destroy();
         viewerRef.current = createOsdViewer({ element: hostRef.current, loader });

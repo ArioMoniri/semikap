@@ -1,8 +1,13 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { zstdCompressSync } from 'node:zlib';
 import { expect, test, type Download, type Page } from '@playwright/test';
+import { buildCzi, cziSamples } from './fixtures/czi';
+import { loadJ2kEncoder, samplesOf, wrapJp2 } from './fixtures/jp2k';
+import { buildMrxs } from './fixtures/mrxs';
 import { buildPyramidalOmeTiff } from './fixtures/ome-tiff';
+import { solidJpeg } from './fixtures/raster';
 
 // Pathology mode end to end, against the production build. Example files are
 // served from the repository checkout instead of raw.githubusercontent.com so
@@ -473,20 +478,128 @@ test('16-bit slides: one display window for the whole slide, adjustable', async 
   expect(errors).toEqual([]);
 });
 
-test('JPEG 2000 slides are refused with a conversion command', async ({ page }) => {
-  await openPathology(page);
-  const jp2k = buildPyramidalOmeTiff({
-    width: 256,
-    height: 256,
-    levels: 1,
-    layout: 'ifd-chain',
-    compressionTag: 33005,
+test('JPEG 2000 slides open: Aperio 33003 tiles and a .jp2 image', async ({ page }) => {
+  const encode = await loadJ2kEncoder();
+  const tileErrors: string[] = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error' && /Tile .* failed/.test(m.text())) tileErrors.push(m.text());
   });
-  await pickFileVia(page, 'Open slide', { name: 'aperio-jp2k.svs', buffer: Buffer.from(jp2k) });
-  const alert = page.getByRole('alert').first();
-  await expect(alert).toContainText('JPEG 2000');
-  await expect(alert).toContainText('vips tiffsave');
-  await expect(alert).not.toContainText('raw2ometiff');
+  const errors = await openPathology(page);
+  const pink = () => [236, 190, 214] as [number, number, number];
+  // YCbCr JPEG 2000 tiles, decoded by OpenJPEG in the jp2k worker.
+  const svs = buildPyramidalOmeTiff({
+    width: 1024,
+    height: 768,
+    levels: 3,
+    tileSize: 256,
+    layout: 'ifd-chain',
+    photometric: 'ycbcr',
+    pixel: pink,
+    compressionTag: 33003,
+    tileCodec: (t, size, spp) => encode(t, size, size, spp),
+  });
+  await pickFileVia(page, 'Open slide', { name: 'aperio-jp2k.svs', buffer: Buffer.from(svs) });
+  const meta = page.getByRole('status', { name: 'Slide metadata' });
+  await expect(meta).toContainText('aperio-jp2k.svs');
+  await expect(meta).toContainText('0.250 µm/px');
+  await expect.poll(async () => (await viewerShot(page)).left).toBeGreaterThan(200);
+  expect((await viewerShot(page)).teal).toBeLessThan(0.05);
+
+  const jp2 = wrapJp2(encode(samplesOf(640, 480, pink), 640, 480, 3, 2), {
+    width: 640,
+    height: 480,
+    components: 3,
+    colourSpace: 16,
+    pixelsPerMetre: 2_000_000,
+  });
+  await pickFileVia(page, 'Open slide', { name: 'image.jp2', buffer: Buffer.from(jp2) });
+  await expect(meta).toContainText('image.jp2');
+  await expect(meta).toContainText('0.500 µm/px');
+  await expect.poll(async () => (await viewerShot(page)).left).toBeGreaterThan(200);
+  expect(tileErrors).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('MRXS slides open from a folder: JPEG camera images and their index', async ({ page }, info) => {
+  const errors = await openPathology(page);
+  const pink: [number, number, number] = [236, 190, 214];
+  const files = buildMrxs({
+    imagesX: 4,
+    imagesY: 3,
+    imageW: 256,
+    imageH: 192,
+    levels: 3,
+    mpp: 0.25,
+    pixel: () => pink,
+    format: 'JPEG',
+    encode: (w, h) => solidJpeg(w, h, pink),
+  });
+  // The layout a scanner writes: scan/CMU-1.mrxs next to scan/CMU-1/.
+  const root = info.outputPath('scan');
+  mkdirSync(join(root, 'CMU-1'), { recursive: true });
+  writeFileSync(join(root, 'CMU-1.mrxs'), files.mrxs);
+  writeFileSync(join(root, 'CMU-1', 'Slidedat.ini'), files.slidedat);
+  writeFileSync(join(root, 'CMU-1', 'Index.dat'), files.index);
+  writeFileSync(join(root, 'CMU-1', 'Data0000.dat'), files.data);
+
+  // The .mrxs file alone is refused with directions.
+  await pickFileVia(page, 'Open slide', { name: 'CMU-1.mrxs', buffer: Buffer.from(files.mrxs) });
+  await expect(page.getByRole('alert').first()).toContainText(/only the index file/);
+
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open folder' }).click();
+  await (await chooser).setFiles(root);
+  const meta = page.getByRole('status', { name: 'Slide metadata' });
+  await expect(meta).toContainText('CMU-1.mrxs');
+  await expect(meta).toContainText('1,024 × 576 px · 3 levels');
+  await expect(meta).toContainText('0.250 µm/px');
+  await expect.poll(async () => (await viewerShot(page)).left).toBeGreaterThan(200);
+  expect((await viewerShot(page)).teal).toBeLessThan(0.05);
+  expect(errors).toEqual([]);
+});
+
+test('CZI slides open: Zstandard and JPEG subblocks with a pyramid', async ({ page }) => {
+  const errors = await openPathology(page);
+  const pink = () => [236, 190, 214];
+  const subblocks = [];
+  for (let ty = 0; ty < 3; ty++) {
+    for (let tx = 0; tx < 4; tx++) {
+      const raw = cziSamples(256, 256, 3, pink);
+      // Zstandard (Zeiss "zstd1" with an empty header) and JPEG, alternating.
+      const jpeg = (tx + ty) % 2 === 1;
+      subblocks.push({
+        x: tx * 256,
+        y: ty * 256,
+        w: 256,
+        h: 256,
+        pixelType: 3,
+        compression: jpeg ? 1 : 6,
+        data: jpeg ? solidJpeg(256, 256, [236, 190, 214]) : new Uint8Array([1, ...zstdCompressSync(raw)]),
+        dims: { C: 0, M: ty * 4 + tx },
+      });
+    }
+  }
+  subblocks.push({
+    x: 0,
+    y: 0,
+    w: 1024,
+    h: 768,
+    storedW: 256,
+    storedH: 192,
+    pixelType: 3,
+    compression: 5,
+    data: zstdCompressSync(cziSamples(256, 192, 3, pink)),
+    dims: { C: 0 },
+  });
+  const czi = buildCzi({ mpp: 0.345, subblocks });
+  await pickFileVia(page, 'Open slide', { name: 'zeiss.czi', buffer: Buffer.from(czi) });
+  const meta = page.getByRole('status', { name: 'Slide metadata' });
+  await expect(meta).toContainText('zeiss.czi');
+  await expect(meta).toContainText('1,024 × 768 px · 2 levels');
+  await expect(meta).toContainText('0.345 µm/px');
+  await expect.poll(async () => (await viewerShot(page)).left).toBeGreaterThan(200);
+  expect((await viewerShot(page)).teal).toBeLessThan(0.05);
+  expect(errors).toEqual([]);
 });
 
 test.describe('HiDPI', () => {
@@ -520,6 +633,8 @@ test.describe('real slides', () => {
     ['CMU-1-Small-Region-Pyramid.ome.tif', '0.499 µm/px'],
     ['bioformatspull2759.ndpi', '0.228 µm/px'],
     ['CMU-1-Small-Region.svs', '0.499 µm/px'],
+    ['CMU-1-JP2K-33005.svs', '0.499 µm/px'],
+    ['Leica-1.scn', 'µm/px'],
   ] as const) {
     test(`${file} opens, is calibrated and every tile decodes`, async ({ page }) => {
       test.skip(!existsSync(join(dir, file)), `${file} not in E2E_WSI_DIR`);
@@ -538,6 +653,36 @@ test.describe('real slides', () => {
       expect(tileErrors).toEqual([]);
       // No YCbCr left unconverted: H&E and dark backgrounds are not teal.
       expect((await viewerShot(page)).teal).toBeLessThan(0.05);
+    });
+  }
+
+  // MRXS slides (the .mrxs file with its data folder) and CZI files found in
+  // the folder. A CZI with JPEG XR subblocks must be refused by name.
+  const found = dir && existsSync(dir) ? readdirSync(dir) : [];
+  for (const file of found.filter((f) => /\.(mrxs|czi)$/i.test(f))) {
+    test(`${file} opens or is refused with a reason`, async ({ page }) => {
+      const tileErrors: string[] = [];
+      page.on('console', (m) => {
+        if (m.type() === 'error' && /Tile .* failed/.test(m.text())) tileErrors.push(m.text());
+      });
+      await openPathology(page);
+      const meta = page.getByRole('status', { name: 'Slide metadata' });
+      if (file.toLowerCase().endsWith('.mrxs')) {
+        const chooser = page.waitForEvent('filechooser');
+        await page.getByRole('button', { name: 'Open folder' }).click();
+        await (await chooser).setFiles(join(dir, file.replace(/\.mrxs$/i, '')));
+      } else {
+        await pickFileVia(page, 'Open slide', { name: file, buffer: readFileSync(join(dir, file)) });
+      }
+      await expect(meta.or(page.getByRole('alert').first())).toBeVisible({ timeout: 60_000 });
+      if (await page.getByRole('alert').first().isVisible()) {
+        await expect(page.getByRole('alert').first()).toContainText(/JPEG XR/);
+        return;
+      }
+      await expect(meta).toContainText('µm/px');
+      for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
+      await page.waitForTimeout(2500);
+      expect(tileErrors).toEqual([]);
     });
   }
 });

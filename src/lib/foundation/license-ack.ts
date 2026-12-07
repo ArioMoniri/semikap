@@ -5,10 +5,12 @@
  * BY-NC 4.0) can only be loaded after the user states that they will use it for
  * non-commercial research. The gate covers every load path: download from Hugging Face,
  * local files and the copy stored in this browser. The acknowledgement is kept per
- * profile (in that profile's localStorage namespace, see `profileScope`) and per model
- * and revision, so a new revision of the weights asks again.
+ * profile (in that profile's localStorage namespace, see `profileScope`, so deleting the
+ * profile removes it; in memory for the session where localStorage refuses) and per
+ * model and revision, so a new revision of the weights asks again.
  */
 
+import { sessionKV } from '../fs/storage-probe';
 import { profileScope, type KVStore } from '../workspace/profiles';
 import type { FoundationManifest, LicenseInfo } from './manifest';
 
@@ -53,17 +55,8 @@ export function licenseGate(m: FoundationManifest, acknowledged: readonly string
   };
 }
 
-function defaultStore(): KVStore | null {
-  try {
-    if (typeof localStorage !== 'undefined') return localStorage;
-  } catch {
-    /* sandboxed */
-  }
-  return null;
-}
-
 /** The model/revision keys acknowledged in a profile. */
-export function listLicenseAcks(profileId: string, store: KVStore | null = defaultStore()): string[] {
+export function listLicenseAcks(profileId: string, store: KVStore | null = sessionKV()): string[] {
   if (!store) return [];
   try {
     const parsed: unknown = JSON.parse(store.getItem(profileScope(profileId).key(ACK_KEY)) ?? '[]');
@@ -81,7 +74,7 @@ export function setLicenseAck(
   profileId: string,
   m: FoundationManifest,
   acknowledged: boolean,
-  store: KVStore | null = defaultStore(),
+  store: KVStore | null = sessionKV(),
 ): string[] {
   const key = licenseAckKey(m);
   const acks = listLicenseAcks(profileId, store);

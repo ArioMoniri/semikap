@@ -92,7 +92,12 @@ export default defineConfig({
         // Precache only the small, always-needed shell. WASM (25+ MB ORT
         // bundle) and large model files are deliberately fetched on demand
         // via runtimeCaching, so the first install pays only ~1 MB.
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,json,webmanifest}'],
+        // The JPEG 2000 decoder (OpenJPEG, about 260 KB) is the one WASM file
+        // precached, so JPEG 2000 slides open offline from the first visit.
+        globPatterns: [
+          '**/*.{js,css,html,ico,png,svg,json,webmanifest}',
+          '**/openjpegwasm_decode-*.wasm',
+        ],
         // Not precached, cached at runtime on first use (see runtimeCaching below) so
         // the shell install stays small and both still work offline afterwards:
         //  - the vendored OHIF viewer (~30 MB);
