@@ -3,7 +3,6 @@
  * itself (bridge.ts) is thin glue over OHIF's window globals.
  */
 
-import type { SamPrompt } from '../sam/types';
 import type { VolumeMetadata } from '../../types';
 import {
   affineRasToLps,
@@ -212,65 +211,40 @@ export interface VoxelPrompt {
   uid: string;
   toolName: string;
   kind: PromptKind;
-  /** Slice index in the volume (OHIF order). */
-  slice: number;
-  /** Point: [i, j]. Box: [iMin, jMin, iMax, jMax]. */
-  coords: number[];
+  /**
+   * Annotation handles in continuous voxel coordinates (i, j, k) of the
+   * series, in OHIF order. Points use the first handle (the ArrowAnnotate
+   * tip); boxes use the extent of all handles in the plane they lie on.
+   */
+  points: Vec3[];
   label?: string;
 }
 
 const POINT_TOOLS = new Set(['Probe', 'DragProbe', 'ArrowAnnotate', 'CircleScissor']);
 const BOX_TOOLS = new Set(['RectangleROI', 'EllipticalROI', 'CircleROI', 'PlanarFreehandROI', 'SplineROI']);
 
-/** Convert point / box annotations to voxel-space prompts on `g`. */
+/**
+ * Convert point / box annotations to voxel-space prompts on `g`. Annotations
+ * with a handle outside the volume (other series, other study) are dropped.
+ * See planes.ts for projecting them onto the plane SAM runs on.
+ */
 export function annotationsToPrompts(annotations: AnnotationLike[], g: VolumeGeometry): VoxelPrompt[] {
   const out: VoxelPrompt[] = [];
+  const inside = (v: Vec3) => v.every((c, a) => c > -0.5 && c < g.dims[a]! - 0.5);
   for (const a of annotations) {
     const toolName = a.metadata?.toolName ?? '';
-    const pts = a.data?.handles?.points ?? [];
-    if (pts.length === 0) continue;
-    const vox = pts.map((p) => worldToVoxel(g, p));
-    const slice = Math.round(vox.reduce((s, v) => s + v[2], 0) / vox.length);
-    if (slice < 0 || slice >= g.dims[2]) continue;
-    const base = { uid: a.annotationUID ?? `${toolName}-${out.length}`, toolName, slice, ...(a.data?.label ? { label: a.data.label } : {}) };
-    if (POINT_TOOLS.has(toolName)) {
-      // ArrowAnnotate: the arrow tip is the first handle.
-      out.push({ ...base, kind: 'point', coords: [Math.round(vox[0]![0]), Math.round(vox[0]![1])] });
-    } else if (BOX_TOOLS.has(toolName) && vox.length >= 2) {
-      const is = vox.map((v) => v[0]);
-      const js = vox.map((v) => v[1]);
-      out.push({
-        ...base,
-        kind: 'box',
-        coords: [Math.round(Math.min(...is)), Math.round(Math.min(...js)), Math.round(Math.max(...is)), Math.round(Math.max(...js))],
-      });
-    }
-  }
-  return out;
-}
-
-/** Annotation labels that mark a point prompt as negative (exclude). */
-const NEGATIVE_LABEL = /^\s*(-|neg|negative|exclude|background|bg)\b/i;
-
-/**
- * SAM prompts for one axial slice, in slice pixel coordinates. Point
- * annotations whose label starts with "-", "neg", "exclude" or "background"
- * become negative points.
- */
-export function samPromptsForSlice(prompts: VoxelPrompt[], slice: number): SamPrompt[] {
-  const out: SamPrompt[] = [];
-  for (const p of prompts) {
-    if (p.slice !== slice) continue;
-    if (p.kind === 'point') {
-      out.push({
-        kind: 'point',
-        xy: [p.coords[0]!, p.coords[1]!],
-        label: NEGATIVE_LABEL.test(p.label ?? '') ? 0 : 1,
-        axis: 'axial',
-      });
-    } else {
-      out.push({ kind: 'box', xyxy: [p.coords[0]!, p.coords[1]!, p.coords[2]!, p.coords[3]!], axis: 'axial' });
-    }
+    const kind: PromptKind | null = POINT_TOOLS.has(toolName) ? 'point' : BOX_TOOLS.has(toolName) ? 'box' : null;
+    const handles = a.data?.handles?.points ?? [];
+    if (!kind || handles.length === 0 || (kind === 'box' && handles.length < 2)) continue;
+    const points = handles.map((p) => worldToVoxel(g, p).map((c) => Math.round(c * 1e6) / 1e6 + 0) as Vec3);
+    if (!points.every(inside)) continue;
+    out.push({
+      uid: a.annotationUID ?? `${toolName}-${out.length}`,
+      toolName,
+      kind,
+      points,
+      ...(a.data?.label ? { label: a.data.label } : {}),
+    });
   }
   return out;
 }

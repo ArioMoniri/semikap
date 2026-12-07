@@ -120,14 +120,14 @@ describe('OhifBridge', () => {
     expect(url.searchParams.get('url')).toBe(`http://app.test/ohif/__tamias__/${id}.json`);
   });
 
-  it('opens IDC studies through the idc data source and switches modes', async () => {
+  it('opens IDC studies in segmentation mode through the idc data source', async () => {
     const { win, pushed } = fakeOhif();
     const { bridge } = bridgeWith(win);
     await bridge.openIdcStudy('ST', ['SE']);
-    expect(pushed[0]).toMatch(/^\/ohif\/segmentation\/idc\?/);
-    await bridge.switchMode('viewer');
-    expect(pushed[1]).toMatch(/^\/ohif\/viewer\/idc\?.*SeriesInstanceUIDs=SE/);
-    expect(bridge.mode).toBe('viewer');
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]).toMatch(/^\/ohif\/segmentation\/idc\?.*SeriesInstanceUIDs=SE/);
+    // No mode switching: a re-navigation would drop unsaved labelmaps.
+    expect((bridge as unknown as Record<string, unknown>).switchMode).toBeUndefined();
   });
 
   it('reads the active display set as a volume in OHIF slice order', async () => {
@@ -178,7 +178,7 @@ describe('OhifBridge', () => {
     const { win } = fakeOhif();
     const { bridge } = bridgeWith(win);
     const prompts = await bridge.listPrompts();
-    expect(prompts).toEqual([{ uid: 'a1', toolName: 'Probe', kind: 'point', slice: 1, coords: [2, 1] }]);
+    expect(prompts).toEqual([{ uid: 'a1', toolName: 'Probe', kind: 'point', points: [[2, 1, 1]] }]);
   });
 
   it('opens local files as an in-memory study and revokes the previous one', async () => {
@@ -209,6 +209,28 @@ describe('OhifBridge', () => {
     const { win } = fakeOhif();
     const { bridge } = bridgeWith(win);
     expect(bridge.getCurrentSliceIndex()).toBe(1);
+  });
+
+  it('reports the viewport plane from the camera (sagittal / coronal / axial) and refuses oblique views', async () => {
+    const { win } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    let camera = { viewPlaneNormal: [1, 0, 0], focalPoint: [2, 0.4, 9.2] };
+    win.services!.cornerstoneViewportService = {
+      getCornerstoneViewport: () => ({ getCurrentImageIdIndex: () => 0, getCamera: () => camera }),
+    };
+    expect(await bridge.getViewPlane()).toEqual({ axis: 0, index: 2, orientation: 'sagittal' });
+    camera = { viewPlaneNormal: [0, -1, 0], focalPoint: [1, 1, 10] };
+    expect(await bridge.getViewPlane()).toEqual({ axis: 1, index: 1, orientation: 'coronal' });
+    camera = { viewPlaneNormal: [0, 0, 1], focalPoint: [1, 1, 8] };
+    expect(await bridge.getViewPlane()).toEqual({ axis: 2, index: 1, orientation: 'axial' });
+    camera = { viewPlaneNormal: [0.6, 0, 0.8], focalPoint: [1, 1, 8] };
+    await expect(bridge.getViewPlane()).rejects.toThrow(/oblique/);
+  });
+
+  it('falls back to the displayed image index for stack viewports without a camera', async () => {
+    const { win } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    expect(await bridge.getViewPlane()).toEqual({ axis: 2, index: 1, orientation: 'axial' });
   });
 
   it('runs OHIF’s DICOM-SEG download command and forwards events', () => {

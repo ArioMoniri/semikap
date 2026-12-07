@@ -3,7 +3,6 @@ import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { attachOhifFrame, ohifBridge } from '../lib/ohif/instance';
 import { syncActiveSeries, syncSegmentations } from '../lib/ohif/session';
-import type { OhifMode } from '../lib/ohif/bridge-core';
 import { readDroppedFiles, type PickedFile } from '../lib/fs/filesystem';
 
 interface Props {
@@ -13,24 +12,13 @@ interface Props {
   onFilesDropped(files: PickedFile[]): void;
 }
 
-const MODES: { id: OhifMode; label: string; title: string }[] = [
-  {
-    id: 'segmentation',
-    label: 'Segmentation',
-    title: 'Edit segmentations: brush, eraser, threshold, scissors, interpolation',
-  },
-  {
-    id: 'viewer',
-    label: 'Measurements',
-    title: 'Measurement and annotation tools (length, probe, rectangle, ellipse, angle); use these for SAM prompts',
-  },
-];
-
 /**
  * The radiology viewer: OHIF, embedded from /ohif/ in a same-origin iframe.
  * The shell drives it through `ohifBridge`; this component owns the iframe,
  * keeps the store in sync with OHIF events, and adds a slim header with the
- * study name and the OHIF mode switch.
+ * study name. OHIF stays in its segmentation mode: the measurement tools
+ * TAMIAS uses for SAM prompts are added to that mode by ohif/app-config.js,
+ * so there is no mode switch that could drop unsaved labelmaps.
  */
 export function OhifViewer({ sidebarCollapsed, onToggleSidebar, onFilesDropped }: Props) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
@@ -38,7 +26,6 @@ export function OhifViewer({ sidebarCollapsed, onToggleSidebar, onFilesDropped }
   const ready = useAppStore((s) => s.viewerReady);
   const setViewerReady = useAppStore((s) => s.setViewerReady);
   const pushError = useAppStore((s) => s.pushError);
-  const [mode, setMode] = useState<OhifMode>(ohifBridge.mode);
   const [dragging, setDragging] = useState(false);
   const [loadKey, setLoadKey] = useState(0);
 
@@ -89,18 +76,6 @@ export function OhifViewer({ sidebarCollapsed, onToggleSidebar, onFilesDropped }
     }
   }, []);
 
-  const switchMode = useCallback(
-    async (m: OhifMode) => {
-      setMode(m);
-      try {
-        await ohifBridge.switchMode(m);
-      } catch (e) {
-        pushError(`Viewer: ${(e as Error).message}`);
-      }
-    },
-    [pushError]
-  );
-
   const meta = volume?.meta;
   return (
     <section
@@ -134,22 +109,6 @@ export function OhifViewer({ sidebarCollapsed, onToggleSidebar, onFilesDropped }
           ) : (
             <span className="text-white/50">{ready ? 'No study open' : 'Starting viewer…'}</span>
           )}
-        </div>
-        <div className="inline-flex overflow-hidden rounded border border-white/15" role="group" aria-label="Viewer mode">
-          {MODES.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              title={m.title}
-              aria-pressed={mode === m.id}
-              onClick={() => void switchMode(m.id)}
-              className={`px-2 py-0.5 transition ${
-                mode === m.id ? 'bg-white/15 text-white' : 'text-white/60 hover:bg-white/10 hover:text-white/85'
-              }`}
-            >
-              {m.label}
-            </button>
-          ))}
         </div>
       </div>
       <div className="relative min-h-0 flex-1">

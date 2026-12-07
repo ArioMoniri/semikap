@@ -3,7 +3,7 @@
 This document describes how SAM is integrated into Tamias as an in-browser, no-upload assisted-annotation tool. The same architecture applies to MedSAM (medical-imaging fine-tune of SAM), SAM 2 (video / multi-mask propagation), and SAM 3 (text-promptable, broader concepts) — every prompt-based interactive segmentation backbone fits the same pipeline.
 
 **Tamias ships SAM in BOTH viewer modes:**
-- **Radiology** — SAM operates on the active axial slice (256² .. 512² typical). Prompts are voxel coords. Mask commits through the existing `addMaskOverlay` so it inherits the v0.5.5 RAS-alignment fix.
+- **Radiology** — SAM operates on the slice shown in OHIF's active viewport: axial, coronal or sagittal (oblique MPR views are refused). Prompts are OHIF annotations, projected into that plane's voxel coordinates. The mask goes back into the series' voxel grid with no resampling and is added as an OHIF segmentation.
 - **Pathology** — SAM operates on a user-picked level-0 ROI (configurable 1024..8192 px square). Prompts are level-0 slide coords. Mask commits through OSD's `setMaskOverlay` so it composites correctly across pyramid levels.
 
 Both modes share the same `src/lib/sam/` infrastructure (manifest, loader, OPFS cache, session wrappers) and the same `src/workers/sam.worker.ts`. The worker branches on `inputMode: 'gray' | 'rgb'` to pick the radiology (auto-window grayscale) vs pathology (RGB) preprocessor.
@@ -105,10 +105,10 @@ Loaded the same way as a regular Tamias model: pick `manifest.json` from disk, o
 
 ## Prompt types
 
-| Prompt | In the OHIF viewer (Measurements mode) | Wire format |
+| Prompt | In the OHIF viewer (Measurement tools, segmentation mode) | Wire format |
 |---|---|---|
-| **Positive point** | Probe on the encoded slice | `{kind: 'point', xy: [x, y], label: 1}` |
-| **Negative point** | Probe labelled "exclude" | `{kind: 'point', xy: [x, y], label: 0}` |
+| **Positive point** | Probe (or Arrow) on the encoded slice | `{kind: 'point', xy: [x, y], label: 1}` |
+| **Negative point** | Probe / Arrow labelled "exclude" | `{kind: 'point', xy: [x, y], label: 0}` |
 | **Bounding box** | Rectangle or Ellipse ROI | `{kind: 'box', xyxy: [x0, y0, x1, y1]}` |
 | **Text** (SAM 3+) | not available yet | `{kind: 'text', value: 'left kidney'}` |
 
@@ -152,11 +152,11 @@ Once loaded, the model is treated identically to a regular Tamias inference mode
 
 ### 2. Per-slice encoding
 
-SAM works on the axial slice shown in the OHIF viewer. **Encode current slice** reads the displayed series through the OHIF bridge (`src/lib/ohif/bridge.ts`, OHIF slice order) and runs the encoder on the slice the active viewport shows. The embedding is kept in memory until the next encode.
+SAM works on the slice shown in OHIF's active viewport. **Encode current slice** reads the displayed series through the OHIF bridge (`src/lib/ohif/bridge.ts`, OHIF voxel order), asks the viewport camera which plane it shows (`bridge.getViewPlane`: the voxel axis the view normal is aligned with, within cos > 0.99, and the slice index at the focal point; `src/lib/ohif/planes.ts`) and runs the encoder on that plane: axial, coronal or sagittal, whatever the acquisition plane of the series. Oblique MPR views are refused with a message. Stack viewports without a camera fall back to the displayed image. The embedding is kept in memory until the next encode.
 
 ### 3. Prompt → mask
 
-Prompts are OHIF annotations on the encoded slice. Switch the viewer to **Measurements** mode and place a **Probe** (point prompt) or a **Rectangle / Ellipse ROI** (box prompt). A probe labelled "exclude" (or "-", "negative", "background") becomes a negative point. **Generate mask** reads the annotations on that slice (`bridge.listPrompts` → `samPromptsForSlice`) and runs the decoder.
+Prompts are OHIF annotations on the encoded slice. OHIF stays in its segmentation mode: `ohif/app-config.js` adds OHIF's measurement tools to that mode (a **Measurement tools** group first on the toolbar, and the `cornerstone.annotationTools` pack in the `default` and `mpr` tool groups, through OHIF 3.13's `customizationService.mode` phase). There is no mode switch, so segmentations in the viewer are never dropped. Place a **Probe** or **Arrow** (point prompt) or a **Rectangle / Ellipse ROI** (box prompt). A point labelled "exclude" (or "-", "negative", "background") becomes a negative point. **Generate mask** reads the annotations whose handles all lie within half a voxel of the encoded plane (`bridge.listPrompts` → `samPromptsForPlane`) and runs the decoder.
 
 ### 4. Accept
 
@@ -166,7 +166,7 @@ Prompts are OHIF annotations on the encoded slice. Switch the viewer to **Measur
 
 ## Cross-slice propagation
 
-Phase D adds **±5** and **±15** propagate buttons in the SamPanel preview block. Once the user has produced a preview mask on the active slice, propagation walks neighbour slices outward (alternating ±1, ±2, …, ±N), re-encodes each slice, and decodes with the previous slice's mask bounding box as a box prompt. The bbox is re-tightened from each new mask so the tracker drifts with the structure. The full multi-slice volume is then stitched and added to the viewer as one OHIF segmentation.
+Phase D adds **±5** and **±15** propagate buttons in the SamPanel preview block. Once the user has produced a preview mask on the active slice, propagation walks neighbour slices of the same plane (along its normal) outward (alternating ±1, ±2, …, ±N), re-encodes each slice, and decodes with the previous slice's mask bounding box as a box prompt. The bbox is re-tightened from each new mask so the tracker drifts with the structure. The full multi-slice volume is then stitched and added to the viewer as one OHIF segmentation.
 
 This is intentionally simpler than SAM 2's video tracker (no temporal embeddings) — it keeps the worker pipeline on a single `decode` call per slice and works with any backbone, not just SAM 2. Quality holds well for ~10–20 slices on coherent anatomy; beyond that the bbox tends to drift and the user is better served by hand-correcting a few keyframes.
 

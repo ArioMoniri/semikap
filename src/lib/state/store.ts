@@ -173,10 +173,24 @@ export interface SamState {
   decoderExternalData: { filename: string; data: Uint8Array } | null;
   /** Cache of the most recently encoded slice, keyed by axis+index, so
    *  re-running the decoder with new prompts skips the encoder. */
-  embedding: { axis: 'axial' | 'coronal' | 'sagittal'; index: number; bytes: Bytes } | null;
+  embedding: {
+    axis: 'axial' | 'coronal' | 'sagittal';
+    /** Voxel axis normal to the encoded plane (OHIF voxel order); 2 when absent. */
+    voxelAxis?: 0 | 1 | 2;
+    index: number;
+    bytes: Bytes;
+  } | null;
   /** Most recent decoder output — drives the live overlay before the user
    *  decides to commit. */
-  preview: { mask: Uint8Array; width: number; height: number; score: number; sliceIndex: number } | null;
+  preview: {
+    mask: Uint8Array;
+    width: number;
+    height: number;
+    score: number;
+    sliceIndex: number;
+    voxelAxis?: 0 | 1 | 2;
+    orientation?: 'axial' | 'coronal' | 'sagittal';
+  } | null;
   /** Stage of the user-visible long-running task. `null` means idle. */
   busy: SamBusy | null;
 }

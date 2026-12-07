@@ -33,7 +33,15 @@ import {
 import { pickFile } from '../lib/fs/filesystem';
 import { appendAudit } from '../lib/fs/audit';
 import { ohifBridge } from '../lib/ohif/instance';
-import { samPromptsForSlice, type OhifVolume } from '../lib/ohif/bridge-core';
+import type { OhifVolume } from '../lib/ohif/bridge-core';
+import {
+  extractPlane,
+  insertPlane,
+  neighbourPlanes,
+  planeSize,
+  samPromptsForPlane,
+  type ViewPlane,
+} from '../lib/ohif/planes';
 
 const SAM_DOC_URL = 'https://github.com/ArioMoniri/semikap/blob/main/docs/SAM.md';
 
@@ -44,13 +52,18 @@ const MASK_COLORS: { id: string; label: string }[] = [
   { id: '#eab308', label: 'yellow' },
 ];
 
-/** One axial slice of a volume in OHIF slice order. */
-function axialSlice(vol: OhifVolume, k: number) {
-  const [nx, ny, nz] = vol.dims;
-  if (k < 0 || k >= nz) return null;
-  const n = nx * ny;
-  return { pixels: vol.voxels.subarray(k * n, (k + 1) * n), width: nx, height: ny, index: k };
+/** One plane of a volume (voxel order), or null when it is outside the volume. */
+function planeSlice(vol: OhifVolume, plane: ViewPlane) {
+  if (plane.index < 0 || plane.index >= vol.dims[plane.axis]) return null;
+  return { ...extractPlane(vol, plane), index: plane.index };
 }
+
+/** The plane an embedding / preview was computed on. */
+function planeOf(p: { axis: ViewPlane['orientation']; voxelAxis?: ViewPlane['axis'] }, index: number): ViewPlane {
+  return { axis: p.voxelAxis ?? 2, index, orientation: p.axis };
+}
+
+const PLANE_NAME: Record<ViewPlane['orientation'], string> = { axial: 'Axial', coronal: 'Coronal', sagittal: 'Sagittal' };
 
 /**
  * SAM (Segment Anything) panel.
@@ -62,10 +75,11 @@ function axialSlice(vol: OhifVolume, k: number) {
  *   3. Ready → prompt mode chooser, prompt list, encode/decode buttons,
  *      preview-mask commit.
  *
- * Works on the axial slice shown in the OHIF viewer. Prompts are OHIF
- * annotations on that slice: Probe (point) and Rectangle / Ellipse ROI
- * (box), placed in the viewer's Measurements mode. Accepted masks become
- * OHIF segmentations.
+ * Works on the plane shown in OHIF's active viewport: axial, coronal or
+ * sagittal (oblique views are refused). Prompts are OHIF annotations on that
+ * plane, drawn with the Measurement tools in OHIF's segmentation mode: Probe
+ * or Arrow (point), Rectangle / Ellipse ROI (box). Accepted masks become
+ * OHIF segmentations; no mode switch is involved, so existing labelmaps stay.
  */
 export function SamPanel() {
   const sam = useAppStore((s) => s.sam);
@@ -391,10 +405,12 @@ export function SamPanel() {
 
   const handleEncode = useCallback(async () => {
     if (!sam.modelLoaded || !sam.manifest || !sam.encoderBytes) return;
-    let slice: ReturnType<typeof axialSlice> = null;
+    let slice: ReturnType<typeof planeSlice> = null;
+    let plane: ViewPlane;
     try {
       const vol = await loadVolume();
-      slice = axialSlice(vol, ohifBridge.getCurrentSliceIndex());
+      plane = await ohifBridge.getViewPlane(vol.displaySetInstanceUID);
+      slice = planeSlice(vol, plane);
     } catch (e) {
       pushError(`SAM: ${(e as Error).message}`);
       return;
@@ -403,7 +419,7 @@ export function SamPanel() {
       pushError('No slice is displayed in the viewer.');
       return;
     }
-    const activeAxis = 'axial' as const;
+    const activeAxis = plane.orientation;
     setSam({
       busy: {
         stage: 'encoding',
@@ -439,7 +455,7 @@ export function SamPanel() {
       })) as SamSliceEmbedding;
       worker.terminate();
       setSam({
-        embedding: { axis: activeAxis, index: slice.index, bytes: res.embedding },
+        embedding: { axis: activeAxis, voxelAxis: plane.axis, index: slice.index, bytes: res.embedding },
         busy: null,
       });
       void appendAudit({
@@ -458,12 +474,13 @@ export function SamPanel() {
       pushError('Encode the slice first.');
       return;
     }
-    let slice: ReturnType<typeof axialSlice> = null;
+    let slice: ReturnType<typeof planeSlice> = null;
     let prompts: SamPrompt[] = [];
+    const plane = planeOf(sam.embedding, sam.embedding.index);
     try {
       const vol = await loadVolume();
-      slice = axialSlice(vol, sam.embedding.index);
-      prompts = samPromptsForSlice(await ohifBridge.listPrompts(vol.displaySetInstanceUID), sam.embedding.index);
+      slice = planeSlice(vol, plane);
+      prompts = samPromptsForPlane(await ohifBridge.listPrompts(vol.displaySetInstanceUID), plane);
     } catch (e) {
       pushError(`SAM: ${(e as Error).message}`);
       return;
@@ -472,7 +489,7 @@ export function SamPanel() {
     setSam({ prompts });
     if (prompts.length === 0) {
       pushError(
-        `No prompts on slice ${sam.embedding.index + 1}. In the viewer's Measurements mode, place a Probe (point) or a Rectangle ROI (box) on that slice.`
+        `No prompts on ${plane.orientation} slice ${plane.index + 1}. With the viewer's Measurement tools, place a Probe (point) or a Rectangle ROI (box) on that slice.`
       );
       return;
     }
@@ -502,6 +519,8 @@ export function SamPanel() {
           height: res.height,
           score: res.score,
           sliceIndex: slice.index,
+          voxelAxis: plane.axis,
+          orientation: plane.orientation,
         },
         busy: null,
       });
@@ -528,22 +547,21 @@ export function SamPanel() {
       pushError(`SAM: ${(e as Error).message}`);
       return;
     }
-    const [X, Y, Z] = vol.dims;
-    if (sam.preview.width !== X || sam.preview.height !== Y) {
+    const plane = planeOf({ axis: sam.preview.orientation ?? 'axial', voxelAxis: sam.preview.voxelAxis ?? 2 }, sam.preview.sliceIndex);
+    const { width: W, height: H } = planeSize(vol.dims, plane.axis);
+    if (sam.preview.width !== W || sam.preview.height !== H) {
       pushError(
-        `Preview mask size (${sam.preview.width}×${sam.preview.height}) does not match the slice (${X}×${Y}). Encode the slice again.`
+        `Preview mask size (${sam.preview.width}×${sam.preview.height}) does not match the slice (${W}×${H}). Encode the slice again.`
       );
       return;
     }
-    const full = new Uint8Array(X * Y * Z);
-    const slab = X * Y;
-    const off = sam.preview.sliceIndex * slab;
-    for (let i = 0; i < slab; i++) full[off + i] = sam.preview.mask[i] ? 1 : 0;
+    const full = new Uint8Array(vol.dims[0] * vol.dims[1] * vol.dims[2]);
     try {
+      insertPlane(full, vol.dims, plane, sam.preview.mask);
       await ohifBridge.writeLabelmap({
         labels: full,
         dims: vol.dims,
-        name: `SAM slice ${sam.preview.sliceIndex + 1}`,
+        name: `SAM ${plane.orientation} slice ${plane.index + 1}`,
         segments: [{ index: 1, label: 'SAM mask', color: maskColor }],
         displaySetInstanceUID: vol.displaySetInstanceUID,
       });
@@ -584,6 +602,10 @@ export function SamPanel() {
         return;
       }
       const startZ = sam.preview.sliceIndex;
+      const startPlane = planeOf(
+        { axis: sam.preview.orientation ?? 'axial', voxelAxis: sam.preview.voxelAxis ?? 2 },
+        startZ
+      );
       let vol: OhifVolume;
       try {
         vol = await loadVolume();
@@ -601,15 +623,10 @@ export function SamPanel() {
       // 2) Build the multi-slice mask volume. Start with the existing
       //    preview slice copied in.
       const multi = new Uint8Array(X * Y * Z);
-      const slab = X * Y;
-      for (let i = 0; i < slab; i++) multi[startZ * slab + i] = sam.preview.mask[i] ? 1 : 0;
+      insertPlane(multi, vol.dims, startPlane, sam.preview.mask);
 
-      // Walk outwards: 1, -1, 2, -2, ... up to radius.
-      const sliceOrder: number[] = [];
-      for (let r = 1; r <= radius; r++) {
-        if (startZ + r < Z) sliceOrder.push(startZ + r);
-        if (startZ - r >= 0) sliceOrder.push(startZ - r);
-      }
+      // Walk outwards along the plane normal: 1, -1, 2, -2, ... up to radius.
+      const sliceOrder = neighbourPlanes(vol.dims, startPlane, radius);
 
       const worker = new Worker(new URL('../workers/sam.worker.ts', import.meta.url), {
         type: 'module',
@@ -623,7 +640,7 @@ export function SamPanel() {
           setSam({
             busy: { stage: 'encoding', label: `Propagating ${i + 1}/${sliceOrder.length} (z=${z})…` },
           });
-          const slice = axialSlice(vol, z);
+          const slice = planeSlice(vol, { ...startPlane, index: z });
           if (!slice) continue;
           // Re-encode + decode with the prior bbox as a box prompt. Each
           // iteration spawns its own session inside the (cached) worker
@@ -655,7 +672,7 @@ export function SamPanel() {
             height: slice.height,
           });
           // Stitch into the multi-slice volume.
-          for (let j = 0; j < slab; j++) multi[z * slab + j] = dec.mask[j] ? 1 : 0;
+          insertPlane(multi, vol.dims, { axis: startPlane.axis, index: z }, dec.mask);
           // Re-tighten the box from the new mask. If the mask is empty
           // the object's gone (we've walked past the boundary) — stop
           // propagating in this direction.
@@ -674,7 +691,7 @@ export function SamPanel() {
         await ohifBridge.writeLabelmap({
           labels: multi,
           dims: vol.dims,
-          name: `SAM propagated (slice ${startZ + 1} ±${radius})`,
+          name: `SAM propagated (${startPlane.orientation} slice ${startZ + 1} ±${radius})`,
           segments: [{ index: 1, label: 'SAM mask', color: maskColor }],
           displaySetInstanceUID: vol.displaySetInstanceUID,
         });
@@ -786,6 +803,7 @@ export function SamPanel() {
             <ReadyView
               prompts={sam.prompts}
               encodedSlice={sam.embedding?.index ?? null}
+              encodedPlane={sam.embedding ? PLANE_NAME[sam.embedding.axis] : null}
               removePrompt={removePrompt}
               clearPrompts={clearPrompts}
               modelName={sam.modelName}
@@ -978,6 +996,8 @@ function ReadyView(props: {
   prompts: SamPrompt[];
   /** Slice index the embedding was computed on (null before encoding). */
   encodedSlice: number | null;
+  /** Plane the embedding was computed on (Axial / Coronal / Sagittal). */
+  encodedPlane: string | null;
   removePrompt: (idx: number) => void;
   clearPrompts: () => void;
   modelName: string | null;
@@ -1009,6 +1029,7 @@ function ReadyView(props: {
   const {
     prompts,
     encodedSlice,
+    encodedPlane,
     removePrompt,
     clearPrompts,
     modelName,
@@ -1083,7 +1104,7 @@ function ReadyView(props: {
             disabled={!volumeLoaded}
             title={
               volumeLoaded
-                ? 'Encode the active axial slice through the SAM encoder'
+                ? 'Encode the slice shown in the active viewport (axial, coronal or sagittal) through the SAM encoder'
                 : 'Load a primary volume first (Image picker on the left)'
             }
             className="w-full gap-1.5"
@@ -1102,12 +1123,13 @@ function ReadyView(props: {
       {encoded && (
         <>
           <div className="space-y-1 rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] leading-snug text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-            Encoded slice {encodedSlice !== null ? encodedSlice + 1 : '—'}. Switch the viewer to{' '}
-            <span className="font-semibold">Measurements</span> and, on this slice, place a{' '}
+            Encoded {encodedPlane ? encodedPlane.toLowerCase() : ''} slice{' '}
+            {encodedSlice !== null ? encodedSlice + 1 : '—'}. With the viewer&apos;s{' '}
+            <span className="font-semibold">Measurement tools</span>, on this slice place a{' '}
             <span className="font-semibold">Probe</span> for a point prompt or a{' '}
             <span className="font-semibold">Rectangle ROI</span> for a box prompt. Label a probe
-            &quot;exclude&quot; to make it a negative point. Text prompts are not supported by the
-            registered models.
+            &quot;exclude&quot; to make it a negative point. Oblique views are not supported. Text
+            prompts are not supported by the registered models.
           </div>
 
           {/* Colour of the segment added to the viewer on commit. */}
@@ -1225,9 +1247,9 @@ function ReadyView(props: {
                   Propagate to neighbours
                 </div>
                 <div className="text-[10px] text-emerald-900/60 dark:text-emerald-300/60">
-                  SAM is 2D — encodes one slice. Commit + propagate
-                  to grow the mask across the volume; each new slice
-                  reuses the prior mask&apos;s bbox as a prompt.
+                  SAM is 2D — encodes one slice. Propagate to grow the
+                  mask through neighbouring slices of the same plane; each
+                  new slice reuses the prior mask&apos;s bbox as a prompt.
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
                   <Button
@@ -1253,7 +1275,7 @@ function ReadyView(props: {
                     variant="ink"
                     onClick={() => onPropagate(200)}
                     className="gap-1.5"
-                    title="Encode every slice in the Z range (capped at ±200; ~400 total). Stops automatically when the mask becomes empty."
+                    title="Encode every slice along the plane normal (capped at ±200; ~400 total). Stops automatically when the mask becomes empty."
                   >
                     <Sparkles className="h-3.5 w-3.5" /> Whole volume
                   </Button>

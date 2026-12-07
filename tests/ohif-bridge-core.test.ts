@@ -8,7 +8,6 @@ import {
   hexToRgba,
   presentLabels,
   resampleLabelsToGeometry,
-  samPromptsForSlice,
   segmentSpecsFromManifest,
   volumeMetaFromGeometry,
   worldToVoxel,
@@ -139,8 +138,18 @@ describe('annotationsToPrompts', () => {
       geom
     );
     expect(prompts).toEqual([
-      { uid: 'p', toolName: 'Probe', kind: 'point', slice: 2, coords: [2, 2] },
-      { uid: 'r', toolName: 'RectangleROI', kind: 'box', slice: 1, coords: [1, 2, 4, 6] },
+      { uid: 'p', toolName: 'Probe', kind: 'point', points: [[2, 2, 2]] },
+      {
+        uid: 'r',
+        toolName: 'RectangleROI',
+        kind: 'box',
+        points: [
+          [1, 2, 1],
+          [4, 2, 1],
+          [1, 6, 1],
+          [4, 6, 1],
+        ],
+      },
     ]);
   });
 });
@@ -155,25 +164,6 @@ describe('segmentSpecsFromManifest', () => {
       { index: 1, label: 'Vessel', color: '#ff0000' },
       { index: 2, label: 'Nidus' },
       { index: 3, label: 'Label 3' },
-    ]);
-  });
-});
-
-describe('samPromptsForSlice', () => {
-  it('keeps prompts on the encoded slice and reads negative points from the annotation label', () => {
-    const out = samPromptsForSlice(
-      [
-        { uid: 'a', toolName: 'Probe', kind: 'point', slice: 4, coords: [10, 12] },
-        { uid: 'b', toolName: 'Probe', kind: 'point', slice: 4, coords: [3, 3], label: 'exclude' },
-        { uid: 'c', toolName: 'RectangleROI', kind: 'box', slice: 4, coords: [1, 2, 8, 9] },
-        { uid: 'd', toolName: 'Probe', kind: 'point', slice: 5, coords: [1, 1] },
-      ],
-      4
-    );
-    expect(out).toEqual([
-      { kind: 'point', xy: [10, 12], label: 1, axis: 'axial' },
-      { kind: 'point', xy: [3, 3], label: 0, axis: 'axial' },
-      { kind: 'box', xyxy: [1, 2, 8, 9], axis: 'axial' },
     ]);
   });
 });

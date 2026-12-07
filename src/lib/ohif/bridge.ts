@@ -24,7 +24,6 @@ import {
   gatherLabelSlices,
   hexToRgba,
   type AnnotationLike,
-  type OhifDataSource,
   type OhifMode,
   type OhifVolume,
   type SegmentSpec,
@@ -32,6 +31,7 @@ import {
 } from './bridge-core';
 import type { DicomJsonManifest } from './dicom-json';
 import { prepareLocalStudy, type LocalStudy, type LocalStudyFile } from './local-study';
+import { planeFromCamera, type ViewPlane } from './planes';
 import { geometryFromImagePlanes, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
 
 /* ----------------------------- OHIF surface ------------------------------ */
@@ -98,7 +98,14 @@ export interface OhifWindowLike {
     cornerstoneViewportService?: {
       getCornerstoneViewport(
         viewportId: string
-      ): { element?: HTMLElement; getCurrentImageId?(): string | undefined; getCurrentImageIdIndex?(): number } | undefined;
+      ):
+        | {
+            element?: HTMLElement;
+            getCurrentImageId?(): string | undefined;
+            getCurrentImageIdIndex?(): number;
+            getCamera?(): { viewPlaneNormal?: number[]; focalPoint?: number[] };
+          }
+        | undefined;
     };
     uiNotificationService?: { show(opts: { title: string; message: string; type?: string }): void };
   };
@@ -166,8 +173,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class OhifBridge {
   private manifestCounter = 0;
+  /** OHIF route TAMIAS opens studies in (see ohif/app-config.js). */
   private currentMode: OhifMode = 'segmentation';
-  private lastOpen: { dataSource: OhifDataSource; path: (mode: OhifMode) => string } | null = null;
   private localUrls: string[] = [];
 
   constructor(
@@ -175,10 +182,6 @@ export class OhifBridge {
     private readonly registry: TamiasOhifRegistry,
     private readonly origin: string
   ) {}
-
-  get mode(): OhifMode {
-    return this.currentMode;
-  }
 
   private win(): OhifWindowLike {
     const w = this.getWindow();
@@ -229,14 +232,12 @@ export class OhifBridge {
   }
 
   private async openPath(
-    dataSource: OhifDataSource,
     studyUID: string,
     path: (mode: OhifMode) => string,
     opts: { mode?: OhifMode; timeoutMs?: number }
   ): Promise<OhifDisplaySet> {
     await this.waitForReady();
     if (opts.mode) this.currentMode = opts.mode;
-    this.lastOpen = { dataSource, path };
     this.navigate(path(this.currentMode));
     return this.waitForStudy(studyUID, opts.timeoutMs ?? 120_000);
   }
@@ -253,7 +254,6 @@ export class OhifBridge {
     const manifestUrl = `${this.origin}${MANIFEST_PREFIX}${id}.json`;
     const uids = manifest.studies.map((s) => s.StudyInstanceUID);
     const ds = await this.openPath(
-      'dicomjson',
       study.StudyInstanceUID,
       (mode) => buildViewerPath({ mode, dataSource: 'dicomjson', studyInstanceUIDs: uids, manifestUrl }),
       opts
@@ -291,7 +291,6 @@ export class OhifBridge {
     opts: { mode?: OhifMode; timeoutMs?: number } = {}
   ): Promise<OhifDisplaySet> {
     const ds = await this.openPath(
-      'idc',
       studyInstanceUID,
       (mode) =>
         buildViewerPath({ mode, dataSource: 'idc', studyInstanceUIDs: [studyInstanceUID], seriesInstanceUIDs }),
@@ -299,13 +298,6 @@ export class OhifBridge {
     );
     await this.jumpToMiddleSlice();
     return ds;
-  }
-
-  /** Re-open the current study in another OHIF mode (segmentation / viewer). */
-  async switchMode(mode: OhifMode): Promise<void> {
-    this.currentMode = mode;
-    if (!this.lastOpen || !this.isReady()) return;
-    this.navigate(this.lastOpen.path(mode));
   }
 
   /** Forget in-memory manifests (local studies) the viewer no longer needs. */
@@ -335,6 +327,32 @@ export class OhifBridge {
     const k = vp?.getCurrentImageIdIndex?.();
     if (typeof k !== 'number') throw new Error('No slice is displayed');
     return k;
+  }
+
+  /**
+   * The plane shown in the active viewport, as a plane of the display set's
+   * voxel grid (axial, coronal or sagittal). Throws for oblique views.
+   */
+  async getViewPlane(displaySetInstanceUID?: string): Promise<ViewPlane> {
+    const s = this.services();
+    const ds = this.displaySet(displaySetInstanceUID);
+    const vpId = s.viewportGridService.getActiveViewportId();
+    if (!s.viewportGridService.getDisplaySetsUIDsForViewport(vpId)?.includes(ds.displaySetInstanceUID)) {
+      throw new Error('The active viewport does not show this series');
+    }
+    const g = await this.geometryOf(ds);
+    const vp = s.cornerstoneViewportService?.getCornerstoneViewport(vpId);
+    const cam = vp?.getCamera?.();
+    if (cam?.viewPlaneNormal && cam.focalPoint) {
+      const plane = planeFromCamera(g, cam.viewPlaneNormal, cam.focalPoint);
+      if (!plane) throw new Error('The viewport shows an oblique plane; SAM runs on axial, coronal or sagittal planes only');
+      return plane;
+    }
+    // Stack viewport without a camera API: the displayed image is the plane.
+    const k = this.getCurrentSliceIndex();
+    const n = g.direction.slice(6, 9).map(Math.abs);
+    const major = n.indexOf(Math.max(...n));
+    return { axis: 2, index: k, orientation: major === 0 ? 'sagittal' : major === 1 ? 'coronal' : 'axial' };
   }
 
   /** Scroll the active viewport to its middle slice. */
@@ -503,6 +521,11 @@ export class OhifBridge {
         .map(([k, v]) => ({ index: Number(k), label: v!.label ?? `Segment ${k}` })),
       displaySetInstanceUID: ds.displaySetInstanceUID,
     };
+  }
+
+  /** Geometry of a display set (default: active viewport) without loading pixel data. */
+  async displaySetGeometry(displaySetInstanceUID?: string): Promise<VolumeGeometry> {
+    return this.geometryOf(this.displaySet(displaySetInstanceUID));
   }
 
   /** Geometry of a display set without loading pixel data. */

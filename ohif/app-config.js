@@ -82,6 +82,51 @@ window.config = {
       },
     },
   ],
+  // Measurement tools inside segmentation mode (OHIF 3.13 `mode` phase
+  // customization, applied on every enter of the segmentation route). TAMIAS
+  // reads Probe / ArrowAnnotate points and RectangleROI / EllipticalROI boxes
+  // as SAM prompts, so they must be usable without switching modes (a mode
+  // switch re-creates the viewer and drops unsaved labelmaps).
+  //   - toolGroupAdditions: add the `cornerstone.annotationTools` pack to the
+  //     2D tool groups the segmentation mode creates;
+  //   - toolbarSections: put a "Measurement tools" group first on the primary
+  //     bar (the remaining ids are the mode's own primary bar, unchanged).
+  customizationService: {
+    mode: {
+      segmentation: {
+        toolGroupAdditions: {
+          default: { $push: [{ $reference: 'cornerstone.annotationTools' }] },
+          mpr: { $push: [{ $reference: 'cornerstone.annotationTools' }] },
+        },
+        toolbarSections: {
+          $push: [
+            {
+              primary: [
+                'MeasurementTools',
+                'WindowLevel',
+                'Pan',
+                'Zoom',
+                'TrackballRotate',
+                'Capture',
+                'Layout',
+                'Crosshairs',
+                'MoreTools',
+              ],
+              MeasurementTools: [
+                'Probe',
+                'RectangleROI',
+                'EllipticalROI',
+                'ArrowAnnotate',
+                'Length',
+                'Bidirectional',
+                'CircleROI',
+              ],
+            },
+          ],
+        },
+      },
+    },
+  },
   httpErrorHandler: (error) => {
     // 429 = IDC proxy daily quota. Surface it in the console; the TAMIAS shell
     // shows its own message. Never navigate away.
