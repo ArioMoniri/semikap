@@ -159,6 +159,14 @@ panel shows the licence as a badge and spells out every restriction: gated (acce
 on the hub first; the Download button is disabled), non-commercial, no derivatives (do
 not share converted or quantised copies), research only, not for clinical use.
 
+A non-commercial model (`nonCommercial: true`, for example the V-JEPA 2 ONNX mirror)
+cannot be loaded by any path (Download from Hugging Face, Load from files, Use stored
+copy) until the user ticks "I will use this model only for non-commercial research
+(licence: <SPDX>)". The answer is kept per profile (in the profile's localStorage
+namespace) and per model and revision (`<hf repo>@<revision>`, else `<name>@<version>`),
+so a new revision asks again; unticking withdraws it. The decision is
+`licenseGate` in `src/lib/foundation/license-ack.ts`.
+
 Raw-ONNX encoder:
 
 ```json

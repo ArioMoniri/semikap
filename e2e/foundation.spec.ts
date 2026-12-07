@@ -91,6 +91,38 @@ test('toy JEPA: latent prediction error on a short clip', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('non-commercial licence: every load path waits for the acknowledgement', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  // Nothing may be fetched from the hub: this test only checks the buttons.
+  await page.route('**/huggingface.co/**', (r) => r.abort());
+  await page.goto('/#/foundation');
+  await page.getByTestId('foundation-recommended').selectOption('vjepa2-vitl-encoder');
+  await expect(page.getByTestId('foundation-license')).toContainText('CC-BY-NC-4.0');
+  await page.getByTestId('foundation-model-files').setInputFiles(join(FX, 'toy_encoder.onnx'));
+  const ack = page.getByTestId('foundation-license-ack');
+  const buttons = ['foundation-load-files', 'foundation-load-hub', 'foundation-load-cache'].map((id) => page.getByTestId(id));
+  await expect(ack).not.toBeChecked();
+  await expect(page.getByTestId('foundation-manifest-summary')).toContainText(
+    'I will use this model only for non-commercial research (licence: CC-BY-NC-4.0)',
+  );
+  for (const b of buttons) await expect(b).toBeDisabled();
+  await ack.check();
+  for (const b of buttons) await expect(b).toBeEnabled();
+  // Kept for the profile across a reload.
+  await page.reload();
+  await page.getByTestId('foundation-recommended').selectOption('vjepa2-vitl-encoder');
+  await expect(page.getByTestId('foundation-license-ack')).toBeChecked();
+  await expect(page.getByTestId('foundation-load-hub')).toBeEnabled();
+  // Withdrawing it closes the paths again; a model under a permissive licence asks nothing.
+  await page.getByTestId('foundation-license-ack').uncheck();
+  await expect(page.getByTestId('foundation-load-cache')).toBeDisabled();
+  await page.getByTestId('foundation-manifest-input').setInputFiles(join(FX, 'toy_encoder.json'));
+  await expect(page.getByTestId('foundation-license')).toContainText('Apache-2.0');
+  await expect(page.getByTestId('foundation-license-ack')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('object hallucination mode: settings and what Run still needs', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -174,6 +206,9 @@ test('real model folder (manual)', async ({ page }) => {
   // A folder pick keeps sub-folder paths (onnx/…), which Transformers.js folders need.
   await page.getByTestId('foundation-model-folder').setInputFiles(REAL!);
   page.on('console', (m) => console.log(`[browser ${m.type()}] ${m.text()}`));
+  // A non-commercial model (e.g. the V-JEPA 2 ONNX mirror) loads only after the acknowledgement.
+  const ack = page.getByTestId('foundation-license-ack');
+  if (await ack.isVisible()) await ack.check();
   await page.getByTestId('foundation-load-files').click();
   const loaded = page.getByTestId('foundation-load-notice');
   const failed = page.getByTestId('foundation-panel').getByRole('alert');

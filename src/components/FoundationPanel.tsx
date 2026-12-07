@@ -5,7 +5,10 @@
  *
  * Model files come from the user's disk, or from Hugging Face only when the user presses
  * "Download"; downloads are kept in this browser's private storage (OPFS). Every model
- * shows its licence, with warnings for gated, non-commercial and research-only terms.
+ * shows its licence, with warnings for gated, non-commercial and research-only terms. A
+ * non-commercial model cannot be loaded by any path until the user ticks that they will
+ * use it only for non-commercial research (kept per profile, model and revision; see
+ * lib/foundation/license-ack).
  */
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
@@ -22,6 +25,8 @@ import { modelLabel, newModelId, useFoundationStore, type LoadedFoundationModel 
 import type { ImageSource } from '../lib/foundation/image-source';
 import { fileImageSource, imageFiles } from '../lib/foundation/dataset';
 import { cacheKey, deleteCachedModel } from '../lib/foundation/cache';
+import { licenseAckKey, licenseAckLabel, licenseGate, listLicenseAcks, setLicenseAck, type LoadPath } from '../lib/foundation/license-ack';
+import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { cosineSimilarityMatrix, fromFlat, l2NormalizeRows } from '../lib/foundation/eval/linalg';
 import { traceFile, vlmResponseToTrace } from '../lib/foundation/eval/trace-export';
 import type { WorldModelReport } from '../lib/foundation/engines/ort-engine';
@@ -86,6 +91,23 @@ function ModelLoader() {
   const abort = useRef<AbortController | null>(null);
   const recommended = useMemo(() => recommendedFoundationModels(), []);
   const [recommendedId, setRecommendedId] = useState('');
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
+  // Acknowledgements as last written (also covers storage that refuses writes).
+  const [ackOverride, setAckOverride] = useState<{ profile: string | null; keys: string[] } | null>(null);
+  const ackKeys =
+    ackOverride && ackOverride.profile === profileId ? ackOverride.keys : profileId ? listLicenseAcks(profileId) : [];
+  const gate = manifest ? licenseGate(manifest, ackKeys) : null;
+
+  function onAck(on: boolean) {
+    if (!manifest) return;
+    const key = licenseAckKey(manifest);
+    const keys = profileId
+      ? setLicenseAck(profileId, manifest, on)
+      : on
+        ? [...ackKeys.filter((k) => k !== key), key]
+        : ackKeys.filter((k) => k !== key);
+    setAckOverride({ profile: profileId, keys });
+  }
 
   function onRecommended(id: string) {
     setRecommendedId(id);
@@ -117,8 +139,16 @@ function ModelLoader() {
     setNotice(`${modelLabel(m)} loaded on ${info.provider}${fellBack} in ${(info.loadMs / 1000).toFixed(1)} s.`);
   }
 
-  async function run(action: (m: FoundationManifest) => Promise<void>) {
+  async function run(path: LoadPath, action: (m: FoundationManifest) => Promise<void>) {
     if (!manifest) return;
+    if (!licenseGate(manifest, ackKeys).allowed[path]) {
+      setError(
+        manifest.license.nonCommercial
+          ? 'Confirm non-commercial research use of this model before loading it.'
+          : 'This model cannot be downloaded here.',
+      );
+      return;
+    }
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -134,14 +164,14 @@ function ModelLoader() {
   }
 
   const fromFiles = () =>
-    run(async (m) => {
+    run('files', async (m) => {
       const r = collectLocalFiles(m, picked);
       if (r.missing.length > 0) throw new Error(`Missing model files: ${r.missing.join(', ')}.`);
       await loadWith(m, r.files);
     });
 
   const fromHub = () =>
-    run(async (m) => {
+    run('hub', async (m) => {
       abort.current = new AbortController();
       const files = await downloadFromHub(m, {
         signal: abort.current.signal,
@@ -155,7 +185,7 @@ function ModelLoader() {
     });
 
   const fromCache = () =>
-    run(async (m) => {
+    run('cache', async (m) => {
       const files = await loadFromCache(m);
       if (!files) throw new Error('No complete copy of this model is stored in this browser.');
       await loadWith(m, files);
@@ -198,6 +228,19 @@ function ModelLoader() {
           </div>
           {manifest.description && <div className="text-caption text-muted">{manifest.description}</div>}
           <LicenseBadge license={manifest.license} />
+          {gate?.needsAck && (
+            <div className="space-y-1">
+              <Checkbox
+                checked={gate.acknowledged}
+                onChange={(e) => onAck(e.target.checked)}
+                label={licenseAckLabel(manifest.license)}
+                data-testid="foundation-license-ack"
+              />
+              {!gate.acknowledged && (
+                <div className="text-caption text-muted">Loading stays off until you confirm. Your answer is kept for this profile and this model revision.</div>
+              )}
+            </div>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <FilePicker label="Model files" multiple testId="foundation-model-files" onFiles={setPicked} />
@@ -219,7 +262,7 @@ function ModelLoader() {
           </label>
 
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={busy || picked.length === 0} onClick={() => void fromFiles()} data-testid="foundation-load-files">
+            <Button size="sm" disabled={busy || picked.length === 0 || !gate?.allowed.files} onClick={() => void fromFiles()} data-testid="foundation-load-files">
               <HardDrive className="h-3 w-3" /> Load from files
             </Button>
             {manifest.source && (
@@ -227,13 +270,20 @@ function ModelLoader() {
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={busy || manifest.license.gated}
+                  disabled={busy || !gate?.allowed.hub}
                   onClick={() => void fromHub()}
+                  data-testid="foundation-load-hub"
                   title={`Fetch ${manifest.source.hfRepo} from huggingface.co and keep it in this browser`}
                 >
                   <Download className="h-3 w-3" /> Download from Hugging Face
                 </Button>
-                <Button size="sm" variant="ghost" disabled={busy} onClick={() => void fromCache()}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy || !gate?.allowed.cache}
+                  onClick={() => void fromCache()}
+                  data-testid="foundation-load-cache"
+                >
                   Use stored copy
                 </Button>
                 <Button
