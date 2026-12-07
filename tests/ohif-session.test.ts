@@ -11,16 +11,21 @@ const fake = vi.hoisted(() => {
     failOpen: false,
     modalities: [] as (string | undefined)[],
     nextUid: 1,
+    series: 'SE',
+    opening: false,
+    lastFiles: [] as { name: string }[],
   };
   const geometry = { dims: [2, 2, 2], spacing: [1, 1, 1], origin: [0, 0, 0], direction: [1, 0, 0, 0, 1, 0, 0, 0, 1] };
   const show = () => {
-    state.shown = { displaySetInstanceUID: `DS${state.nextUid++}`, StudyInstanceUID: 'ST', SeriesInstanceUID: 'SE' };
+    state.shown = { displaySetInstanceUID: `DS${state.nextUid++}`, StudyInstanceUID: 'ST', SeriesInstanceUID: state.series };
     return { ...state.shown, imageIds: ['a', 'b'] };
   };
   const bridge = {
     waitForReady: async () => undefined,
-    async openLocal(_files: unknown, opts: { modality?: string } = {}) {
+    isOpening: () => state.opening,
+    async openLocal(files: { name: string }[], opts: { modality?: string } = {}) {
       state.opens++;
+      state.lastFiles = files;
       state.modalities.push(opts.modality);
       if (state.failOpen) throw new Error('blob URL is gone');
       return { study: { name: 'ct.nii', kind: 'volume', warnings: [], sourceVolumes: {}, convertedSeries: {} }, displaySet: show() };
@@ -46,8 +51,26 @@ vi.mock('../src/lib/ohif/instance', () => ({ ohifBridge: fake.bridge }));
 
 const { useAppStore } = await import('../src/lib/state/store');
 const session = await import('../src/lib/ohif/session');
+const { segDatasetToPart10 } = await import('../src/lib/ohif/dicom-seg');
 
 const file = { name: 'ct.nii', bytes: new Uint8Array(8) } as never;
+
+/** A minimal DICOM-SEG Part-10 file labelling `seriesUID`. */
+function segFile(seriesUID: string): Uint8Array {
+  return segDatasetToPart10({
+    _vrMap: { PixelData: 'OB' },
+    SOPClassUID: '1.2.840.10008.5.1.4.1.1.66.4',
+    SOPInstanceUID: '2.25.71',
+    StudyInstanceUID: '2.25.72',
+    SeriesInstanceUID: '2.25.73',
+    Modality: 'SEG',
+    Rows: 2,
+    Columns: 2,
+    NumberOfFrames: 1,
+    ReferencedSeriesSequence: [{ SeriesInstanceUID: seriesUID, ReferencedInstanceSequence: [] }],
+    PixelData: new Uint8Array([0b1111]).buffer,
+  });
+}
 
 describe('OHIF session recovery', () => {
   beforeEach(async () => {
@@ -55,6 +78,8 @@ describe('OHIF session recovery', () => {
     fake.state.opens = 0;
     fake.state.failOpen = false;
     fake.state.modalities = [];
+    fake.state.series = 'SE';
+    fake.state.opening = false;
     session.closeStudy();
     await session.openLocalFiles([file]);
   });
@@ -98,6 +123,29 @@ describe('OHIF session recovery', () => {
     expect(msg).toMatch(/opened again/);
     expect(fake.state.opens).toBe(2);
     expect(useAppStore.getState().volume?.displaySetInstanceUID).toBe(fake.state.shown!.displaySetInstanceUID);
+  });
+
+  it('leaves the viewer alone after a reload while a study is being opened', async () => {
+    fake.state.shown = null;
+    fake.state.opening = true; // the bridge restarted the viewer for a new open
+    expect(await session.onViewerLoaded({ waitMs: 10 })).toBeNull();
+    expect(fake.state.opens).toBe(1);
+  });
+
+  it('adds a DICOM-SEG opened on its own to the open local study it labels', async () => {
+    fake.state.series = '1.2.826.0.1.5';
+    session.closeStudy();
+    await session.openLocalFiles([file]);
+    await session.openLocalFiles([{ name: 'm_seg.dcm', bytes: segFile('1.2.826.0.1.5') } as never]);
+    expect(fake.state.opens).toBe(3);
+    expect(fake.state.lastFiles.map((f) => f.name)).toEqual(['ct.nii', 'm_seg.dcm']);
+  });
+
+  it('refuses a DICOM-SEG whose series is not open, and says why', async () => {
+    await expect(session.openLocalFiles([{ name: 'm_seg.dcm', bytes: segFile('1.2.3.999') } as never])).rejects.toThrow(
+      /^m_seg\.dcm is a DICOM-SEG and the image series it labels is not loaded/
+    );
+    expect(fake.state.opens).toBe(1);
   });
 
   it('does nothing after a reload when no study is open', async () => {

@@ -13,7 +13,8 @@
 import { useAppStore, type VolumeRecord } from '../state/store';
 import { detectSourceFormat, type Modality, type SourceFormat } from '../../types';
 import type { PickedFile } from '../fs/filesystem';
-import { volumeMetaFromGeometry } from './bridge-core';
+import { dicomSeriesLabel, volumeMetaFromGeometry } from './bridge-core';
+import { derivedOnlyMessage, derivedOnlySelection } from './local-study';
 import { isSupersededOpen, type OhifDisplaySet } from './bridge';
 import { ohifBridge } from './instance';
 import type { ScalarVolume } from './volume-readers';
@@ -33,6 +34,8 @@ type Reopen =
 
 let current: OpenStudyInfo | null = null;
 let lastOpen: Reopen | null = null;
+/** SeriesInstanceUIDs of the open local study. */
+let lastSeries: string[] = [];
 /** Parsed NIfTI / NRRD sources of the open local study, by SeriesInstanceUID. */
 let sourceVolumes: Record<string, ScalarVolume> = {};
 /** blob: URLs of converted (NIfTI / NRRD → DICOM) instances, by SeriesInstanceUID. */
@@ -64,6 +67,7 @@ async function openLocal(files: PickedFile[], modality?: ConvertModality): Promi
   sourceVolumes = study.sourceVolumes;
   convertedSeries = study.convertedSeries;
   lastOpen = { kind: 'local', files, ...(modality ? { modality } : {}) };
+  lastSeries = study.seriesInstanceUIDs ?? [];
   current = {
     name: study.name,
     source: first,
@@ -78,17 +82,37 @@ async function openIdc(studyInstanceUID: string, seriesInstanceUID: string | nul
   await ohifBridge.openIdcStudy(studyInstanceUID, seriesInstanceUID ? [seriesInstanceUID] : []);
   current = { name, source: null, sourceFormat: 'dicom', origin: 'idc' };
   lastOpen = { kind: 'idc', studyInstanceUID, seriesInstanceUID, name };
+  lastSeries = [];
   sourceVolumes = {};
   convertedSeries = {};
   await syncActiveSeries(true);
 }
 
+/**
+ * DICOM-SEG / RTSTRUCT files opened on their own: added to the open local
+ * study when they label one of its series (it is reopened with them), else
+ * refused with a message that says what is missing. OHIF cannot show them
+ * without their image series; opened alone they used to leave a blank
+ * viewport and no message.
+ */
+function withDerivedOnly(files: PickedFile[]): { files: PickedFile[]; modality?: ConvertModality } {
+  const derived = derivedOnlySelection(files);
+  if (!derived) return { files };
+  const r = lastOpen;
+  const shown = new Set([...lastSeries, useAppStore.getState().volume?.seriesInstanceUID ?? '']);
+  const labelsOpenStudy = derived.every((d) => d.referencedSeriesUIDs.some((u) => shown.has(u)));
+  if (r?.kind !== 'local' || !labelsOpenStudy) throw new Error(derivedOnlyMessage(derived));
+  const names = new Set(files.map((f) => f.name));
+  return { files: [...r.files.filter((f) => !names.has(f.name)), ...files], ...(r.modality ? { modality: r.modality } : {}) };
+}
+
 /** Open picked / dropped / example files in OHIF. Returns per-file warnings. */
-export async function openLocalFiles(files: PickedFile[]): Promise<string[]> {
-  if (files.length === 0) return [];
+export async function openLocalFiles(picked: PickedFile[]): Promise<string[]> {
+  if (picked.length === 0) return [];
+  const { files, modality } = withDerivedOnly(picked);
   if (!confirmReplaceStudy()) return [];
   try {
-    return await openLocal(files);
+    return await openLocal(files, modality);
   } catch (e) {
     // A newer open replaced this one: nothing to report.
     if (isSupersededOpen(e)) return [];
@@ -134,6 +158,8 @@ function setVolumeFrom(ds: OhifDisplaySet, meta: VolumeRecord['meta']): void {
   const spacingWarning = ohifBridge.spacingWarningOf(ds);
   useAppStore.getState().setVolume({
     ...current,
+    // Local DICOM: name the series on screen from its metadata.
+    ...(current.origin === 'local' && current.sourceFormat === 'dicom' ? { name: dicomSeriesLabel(ds) } : {}),
     studyInstanceUID: ds.StudyInstanceUID,
     seriesInstanceUID: ds.SeriesInstanceUID,
     displaySetInstanceUID: ds.displaySetInstanceUID,
@@ -212,6 +238,8 @@ export async function ensureStudyDisplayed(): Promise<VolumeRecord> {
 export async function onViewerLoaded(opts: { waitMs?: number } = {}): Promise<string | null> {
   const v = useAppStore.getState().volume;
   if (!current || !v) return null;
+  // The bridge restarts the viewer itself while it opens a study.
+  if (ohifBridge.isOpening()) return null;
   const ds = await ohifBridge.waitForSeriesShown(v.seriesInstanceUID, opts.waitMs ?? 20_000);
   if (ds) {
     await syncActiveSeries(true);
@@ -251,6 +279,7 @@ export function syncSegmentations(): void {
 export function closeStudy(): void {
   current = null;
   lastOpen = null;
+  lastSeries = [];
   sourceVolumes = {};
   convertedSeries = {};
   useAppStore.getState().setVolume(null);

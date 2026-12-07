@@ -65,3 +65,62 @@ export async function openCtAvm(page: Page): Promise<Frame> {
   await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
   return frame;
 }
+
+/**
+ * Capture files the app saves: a stand-in for the File System Access save
+ * dialog that keeps the written bytes on window.__tamiasSaved.
+ */
+export async function captureSaves(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = window as any;
+    w.__tamiasSaved = {};
+    if (!('showOpenFilePicker' in w)) {
+      w.showOpenFilePicker = async () => {
+        throw new DOMException('cancelled', 'AbortError');
+      };
+    }
+    w.showSaveFilePicker = async (o: { suggestedName: string }) => ({
+      createWritable: async () => {
+        const parts: Uint8Array[] = [];
+        return {
+          write: async (b: Uint8Array) => void parts.push(new Uint8Array(b)),
+          close: async () => {
+            const n = parts.reduce((s, p) => s + p.length, 0);
+            const all = new Uint8Array(n);
+            let o2 = 0;
+            for (const p of parts) {
+              all.set(p, o2);
+              o2 += p.length;
+            }
+            let bin = '';
+            for (let i = 0; i < all.length; i += 0x8000) bin += String.fromCharCode(...all.subarray(i, i + 0x8000));
+            w.__tamiasSaved[o.suggestedName] = btoa(bin);
+            w.__tamiasLastSaved = o.suggestedName;
+          },
+        };
+      },
+    });
+  });
+}
+
+export async function savedFile(page: Page, pattern: RegExp): Promise<Buffer> {
+  let name = '';
+  await expect
+    .poll(async () => {
+      const names: string[] = await page.evaluate(() => Object.keys((window as unknown as { __tamiasSaved: object }).__tamiasSaved));
+      name = names.find((n) => pattern.test(n)) ?? '';
+      return name;
+    })
+    .not.toBe('');
+  const b64: string = await page.evaluate(
+    (n) => {
+      const w = window as unknown as { __tamiasSaved: Record<string, string> };
+      const v = w.__tamiasSaved[n]!;
+      delete w.__tamiasSaved[n];
+      return v;
+    },
+    name
+  );
+  return Buffer.from(b64, 'base64');
+}

@@ -1,0 +1,181 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type Frame, type Page } from '@playwright/test';
+import { captureSaves, dropFiles, example, ohifFrame, openCtAvm, savedFile, viewportInk, waitForViewer, type DropFile } from './fixtures/ohif';
+
+/**
+ * DICOM-SEG round trip in OHIF: a model result on CT_AVM is exported as a
+ * DICOM-SEG, then loaded back together with the series it references (the
+ * converted DICOM series TAMIAS exports). OHIF must hydrate it (the OHIF CSP
+ * forbids eval; the SEG loader used to die on ndarray's `new Function`) and
+ * show the segment with the voxel count it was exported with.
+ */
+
+/** Entries of a ZIP written with stored (uncompressed) entries, as TAMIAS writes them. */
+function unzipStored(zip: Buffer): DropFile[] {
+  const out: DropFile[] = [];
+  let off = 0;
+  while (zip.readUInt32LE(off) === 0x04034b50) {
+    const size = zip.readUInt32LE(off + 18);
+    const nameLen = zip.readUInt16LE(off + 26);
+    const extra = zip.readUInt16LE(off + 28);
+    const name = zip.subarray(off + 30, off + 30 + nameLen).toString('utf8');
+    const start = off + 30 + nameLen + extra;
+    out.push({ name: name.split('/').pop()!, base64: zip.subarray(start, start + size).toString('base64') });
+    off = start + size;
+  }
+  return out;
+}
+
+/** Labelled voxels per segmentation OHIF holds, by segmentation label (null while OHIF starts). */
+async function segmentationVoxels(frame: Frame): Promise<Record<string, number> | null> {
+  return frame.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = window as any;
+    if (!w.services || !w.cornerstone) return null;
+    const out: Record<string, number> = {};
+    for (const seg of w.services.segmentationService.getSegmentations()) {
+      const lm = seg.representationData.Labelmap;
+      let n = 0;
+      for (const id of lm?.imageIds ?? []) {
+        const img = w.cornerstone.cache.getImage(id);
+        if (!img) continue;
+        const px: ArrayLike<number> = img.voxelManager ? img.voxelManager.getScalarData() : img.getPixelData();
+        for (let i = 0; i < px.length; i++) if (px[i]) n++;
+      }
+      out[seg.label] = n;
+    }
+    return out;
+  }).catch(() => null); // the frame is navigating (the viewer restarts)
+}
+
+async function runThresholdModel(page: Page, frame: Frame): Promise<void> {
+  const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8'));
+  manifest.spacing = [0.72, 0.721, 1];
+  await dropFiles(page.locator('.border-dashed', { hasText: 'ONNX model + manifest' }).first(), [
+    example('threshold_seg.onnx'),
+    { name: 'threshold_seg.json', base64: Buffer.from(JSON.stringify(manifest)).toString('base64') },
+  ]);
+  const run = page.getByRole('button', { name: /^Run$/ });
+  await expect(run).toBeEnabled({ timeout: 30_000 });
+  await run.click();
+  await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
+}
+
+test.describe('DICOM-SEG in OHIF', () => {
+  test.setTimeout(300_000);
+
+  test('a DICOM-SEG exported for CT_AVM loads back with its series', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => {
+      if (m.type() === 'error' && /EvalError|unsafe-eval|Content Security Policy/i.test(m.text())) errors.push(m.text());
+    });
+    // Opening the series again replaces the study with the model result.
+    page.on('dialog', (d) => void d.accept());
+    await captureSaves(page);
+    await page.goto('/');
+    await waitForViewer(page);
+    let frame = await openCtAvm(page);
+    await runThresholdModel(page, frame);
+    const exported = (await segmentationVoxels(frame))?.['Intensity-Threshold-Test output'];
+    expect(exported).toBeGreaterThan(1000);
+
+    // Export: the SEG and the converted series it references.
+    const exportHeader = page.getByRole('button', { name: /^Export/ });
+    const segButton = page.getByRole('button', { name: /DICOM-SEG/ });
+    if (!(await segButton.isVisible())) await exportHeader.click();
+    await segButton.click();
+    const seg = await savedFile(page, /_seg\.dcm$/);
+    const segName = await page.evaluate(() => (window as unknown as { __tamiasLastSaved?: string }).__tamiasLastSaved ?? '');
+    expect(segName).toBe('CT_AVM_Intensity-Threshold-Test_seg.dcm');
+    expect(seg.subarray(128, 132).toString('latin1')).toBe('DICM');
+    await page.getByRole('button', { name: /Converted DICOM series/ }).click();
+    const series = unzipStored(await savedFile(page, /__dicom_series\.zip$/));
+    expect(series).toHaveLength(154);
+
+    // Load the series and the SEG together.
+    await dropFiles(page.locator('.border-dashed', { hasText: 'Medical image' }).first(), [
+      ...series,
+      { name: segName, base64: seg.toString('base64') },
+    ]);
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz (CT, series 1)', {
+      timeout: 120_000,
+    });
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText('256 × 242 × 154');
+    frame = await ohifFrame(page);
+    await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+    await expect.poll(() => segmentationVoxels(frame)).toEqual({});
+
+    // OHIF's Studies panel (collapsed: open it), then double-click the SEG
+    // thumbnail as a user does. The collapsed header is mostly off-canvas, so
+    // its click is dispatched.
+    await frame.locator('[data-cy="side-panel-header-left"]').dispatchEvent('click');
+    const segThumb = frame.getByRole('button', { name: /^SEG / }).first();
+    await expect(segThumb).toBeVisible({ timeout: 30_000 });
+    await segThumb.dblclick();
+    await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
+    await expect
+      .poll(async () => Object.values((await segmentationVoxels(frame)) ?? {}), { timeout: 60_000 })
+      .toEqual([exported]);
+    expect(errors).toEqual([]);
+  });
+
+  test('a DICOM-SEG opened on its own joins the study it labels, or says what is missing', async ({ page }) => {
+    page.on('dialog', (d) => void d.accept());
+    await captureSaves(page);
+    await page.goto('/');
+    await waitForViewer(page);
+    const frame = await openCtAvm(page);
+    await runThresholdModel(page, frame);
+    const exportHeader = page.getByRole('button', { name: /^Export/ });
+    const segButton = page.getByRole('button', { name: /DICOM-SEG/ });
+    if (!(await segButton.isVisible())) await exportHeader.click();
+    await segButton.click();
+    const seg = { name: 'only_seg.dcm', base64: (await savedFile(page, /_seg\.dcm$/)).toString('base64') };
+
+    // CT_AVM is open and the SEG labels it: the study is reopened with it.
+    await dropFiles(page.locator('.border-dashed', { hasText: 'Medical image' }).first(), [seg]);
+    const modalities = () =>
+      frame
+        .evaluate(() =>
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          ((window as any).services?.displaySetService.getActiveDisplaySets() ?? []).map((d: { Modality: string }) => d.Modality).sort()
+        )
+        .catch(() => []);
+    await expect.poll(modalities, { timeout: 120_000 }).toEqual(['CT', 'SEG']);
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz');
+    await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+
+    // Nothing open: the SEG alone is refused with the reason.
+    await page.reload();
+    await waitForViewer(page);
+    await dropFiles(page.locator('.border-dashed', { hasText: 'Medical image' }).first(), [seg]);
+    await expect(page.getByText(/only_seg\.dcm is a DICOM-SEG and the image series it labels is not loaded/)).toBeVisible();
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open');
+  });
+
+  test('a local DICOM series opened again after its NIfTI shows its middle slice', async ({ page }) => {
+    page.on('dialog', (d) => void d.accept());
+    await captureSaves(page);
+    await page.goto('/');
+    await waitForViewer(page);
+    let frame = await openCtAvm(page);
+    await runThresholdModel(page, frame);
+    const exportHeader = page.getByRole('button', { name: /^Export/ });
+    const zipButton = page.getByRole('button', { name: /Converted DICOM series/ });
+    if (!(await zipButton.isVisible())) await exportHeader.click();
+    await zipButton.click();
+    const series = unzipStored(await savedFile(page, /__dicom_series\.zip$/));
+    // Same UIDs as the NIfTI conversion on screen (OHIF has cached them).
+    await dropFiles(page.locator('.border-dashed', { hasText: 'Medical image' }).first(), series);
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz (CT, series 1)', { timeout: 120_000 });
+    frame = await ohifFrame(page);
+    await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+    const slice = await frame.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const s = (window as any).services;
+      return s.cornerstoneViewportService.getCornerstoneViewport(s.viewportGridService.getActiveViewportId()).getCurrentImageIdIndex();
+    });
+    expect(slice).toBe(77);
+  });
+});

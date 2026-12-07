@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { niftiQuaternion, writeNifti1Uint8 } from '../src/lib/export/nifti';
+import { gunzipSync } from 'node:zlib';
+import { gzipBytes, niftiQuaternion, writeNifti1Uint8 } from '../src/lib/export/nifti';
 import { readNifti } from '../src/lib/ohif/volume-readers';
 import { quaternionAffine, type Affine } from '../src/lib/ohif/geometry';
 
@@ -130,5 +131,15 @@ describe('writeNifti1Uint8 qform', () => {
     expect(a).toBeGreaterThanOrEqual(0);
     expect(q.d).toBeCloseTo(Math.SQRT1_2, 6);
     expect(q.qfac).toBe(1);
+  });
+});
+
+describe('gzipBytes', () => {
+  it('writes a gzip stream any reader can inflate (.nii.gz)', async () => {
+    const nii = writeNifti1Uint8({ mask: new Uint8Array(24).fill(1), dims: [2, 3, 4], spacing: [1, 1, 1] });
+    const gz = await gzipBytes(nii);
+    expect([gz[0], gz[1]]).toEqual([0x1f, 0x8b]);
+    expect(new Uint8Array(gunzipSync(gz))).toEqual(nii);
+    expect((await readNifti(gz)).dims).toEqual([2, 3, 4]);
   });
 });

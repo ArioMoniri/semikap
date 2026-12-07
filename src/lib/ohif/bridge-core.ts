@@ -142,6 +142,21 @@ export function volumeMetaFromGeometry(g: VolumeGeometry, dtype: VolumeMetadata[
   };
 }
 
+/**
+ * Display name of a DICOM series from its metadata, e.g.
+ * "Recon 2: LUNG (CT, series 3)", "MR series 7", "DICOM series".
+ */
+export function dicomSeriesLabel(s: { SeriesDescription?: unknown; Modality?: unknown; SeriesNumber?: unknown }): string {
+  const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
+  const desc = text(s.SeriesDescription);
+  const modality = text(s.Modality);
+  const number = text(s.SeriesNumber);
+  const what = [modality, number ? `series ${number}` : modality ? 'series' : ''].filter(Boolean);
+  if (!desc) return what.join(' ') || 'DICOM series';
+  if (!modality && !number) return desc;
+  return `${desc} (${[modality, number ? `series ${number}` : ''].filter(Boolean).join(', ')})`;
+}
+
 export interface SegmentSpec {
   /** Label value in the label array (== OHIF segment index). */
   index: number;

@@ -236,6 +236,37 @@ describe('OhifBridge', () => {
     expect(revoked).toEqual(['blob:http://app.test/1', 'blob:http://app.test/2']);
   });
 
+  it('restarts the viewer before showing a local study it has loaded before (OHIF would reuse revoked URLs)', async () => {
+    const { win, pushed } = fakeOhif();
+    const { bridge, registry } = bridgeWith(win);
+    const restarts: string[] = [];
+    win.location.replace = (url) => {
+      restarts.push(url);
+      // A new document: the bridge's bookkeeping on the old one is gone.
+      delete win.__tamiasStudies;
+    };
+    let n = 0;
+    const io = { createUrl: () => `blob:http://app.test/${++n}`, revokeUrl: () => undefined };
+    const a = await localSeries(1);
+    const b = await localSeries(2);
+    let opening = false;
+    const open = (files: typeof a.files) => {
+      const p = bridge.openLocal(files, io);
+      opening = bridge.isOpening();
+      return p;
+    };
+    await open(a.files);
+    expect(opening).toBe(true);
+    expect(bridge.isOpening()).toBe(false);
+    await open(b.files);
+    expect(restarts).toEqual([]);
+    await open(a.files);
+    expect(restarts).toEqual(['http://app.test/ohif/']);
+    expect(win.__tamiasStudies).toEqual([a.series.studyInstanceUID]);
+    expect(registry.manifests.size).toBe(1);
+    expect(pushed).toHaveLength(3);
+  });
+
   it('re-resolves a stale display-set UID by SeriesInstanceUID after OHIF rebuilt its display sets', async () => {
     const { win, ds } = fakeOhif();
     const { bridge } = bridgeWith(win);
@@ -334,11 +365,44 @@ describe('OhifBridge', () => {
     expect(await bridge.getViewPlane()).toEqual({ axis: 2, index: 1, orientation: 'axial' });
   });
 
-  it('runs OHIF’s DICOM-SEG download command and forwards events', () => {
-    const { win, calls, events } = fakeOhif();
+  it('writes the DICOM-SEG OHIF generates as a Part-10 file', async () => {
+    const { win, calls } = fakeOhif();
     const { bridge } = bridgeWith(win);
-    bridge.downloadDicomSeg('seg1');
-    expect(calls).toContain('downloadSegmentation:{"segmentationId":"seg1"}');
+    const segId = await bridge.writeLabelmap({ labels: new Uint8Array(12).fill(1), dims: [3, 2, 2], segments: [], name: 'x' });
+    const dataset = {
+      _meta: { TransferSyntaxUID: { Value: ['1.2.840.10008.1.2.1'] } },
+      _vrMap: { PixelData: 'OB' },
+      SOPClassUID: '1.2.840.10008.5.1.4.1.1.66.4',
+      SOPInstanceUID: '2.25.1234',
+      StudyInstanceUID: '1.2.3',
+      SeriesInstanceUID: '2.25.99',
+      Modality: 'SEG',
+      SeriesDescription: 'x',
+      Rows: 2,
+      Columns: 3,
+      NumberOfFrames: 1,
+      PixelData: new Uint8Array([0b111111]).buffer,
+    };
+    win.commandsManager = {
+      runCommand: (name, args) => {
+        calls.push(`${name}:${JSON.stringify(args)}`);
+        return name === 'generateSegmentation' ? { dataset } : undefined;
+      },
+    };
+    const bytes = await bridge.dicomSegBytes(segId);
+    expect(calls).toContain(`generateSegmentation:{"segmentationId":"${segId}"}`);
+    expect(new TextDecoder().decode(bytes.subarray(128, 132))).toBe('DICM');
+    const { parseDicomPart10 } = await import('../src/lib/ohif/dicom-json');
+    const md = parseDicomPart10(bytes);
+    expect(md).toMatchObject({ Modality: 'SEG', SOPInstanceUID: '2.25.1234', StudyInstanceUID: '1.2.3', Rows: 2, Columns: 3 });
+    await expect(bridge.dicomSegBytes('nope')).rejects.toThrow(/not found/);
+    win.commandsManager = { runCommand: () => ({ dataset: { ...dataset, Modality: 'CT' } }) };
+    await expect(bridge.dicomSegBytes(segId)).rejects.toThrow(/DICOM-SEG/);
+  });
+
+  it('forwards OHIF events', () => {
+    const { win, events } = fakeOhif();
+    const { bridge } = bridgeWith(win);
     const seen: string[] = [];
     const off = bridge.subscribe((e) => seen.push(e.type));
     events.get('evt:SEGMENTATION_ADDED')![0]!();

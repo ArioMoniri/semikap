@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { prepareLocalStudy } from '../src/lib/ohif/local-study';
+import { derivedOnlyMessage, derivedOnlySelection, prepareLocalStudy } from '../src/lib/ohif/local-study';
+import { segDatasetToPart10 } from '../src/lib/ohif/dicom-seg';
 import { volumeToDicomSeries } from '../src/lib/ohif/nifti-to-dicom';
 
 let n = 0;
@@ -23,6 +24,37 @@ function tinyNifti(): Uint8Array {
   buf.set([0x6e, 0x2b, 0x31, 0], 344);
   for (let i = 0; i < 12; i++) v.setInt16(off + 2 * i, i * 10 - 1000, true);
   return buf;
+}
+
+function tinyVolume() {
+  return {
+    voxels: new Int16Array([0, 1, 2, 3, 4, 5, 6, 7]),
+    dims: [2, 2, 2] as [number, number, number],
+    affineRas: [
+      [1, 0, 0, 0],
+      [0, 1, 0, 0],
+      [0, 0, 1, 0],
+      [0, 0, 0, 1],
+    ],
+  };
+}
+
+/** A minimal DICOM-SEG Part-10 file labelling `seriesUID`. */
+function segFile(seriesUID: string): Uint8Array {
+  return segDatasetToPart10({
+    _vrMap: { PixelData: 'OB' },
+    SOPClassUID: '1.2.840.10008.5.1.4.1.1.66.4',
+    SOPInstanceUID: uid(),
+    StudyInstanceUID: uid(),
+    SeriesInstanceUID: uid(),
+    Modality: 'SEG',
+    SeriesNumber: 2,
+    Rows: 2,
+    Columns: 2,
+    NumberOfFrames: 1,
+    ReferencedSeriesSequence: [{ SeriesInstanceUID: seriesUID, ReferencedInstanceSequence: [] }],
+    PixelData: new Uint8Array([0b1111]).buffer,
+  });
 }
 
 function urlFactory() {
@@ -85,6 +117,36 @@ describe('prepareLocalStudy', () => {
     expect(s.studyInstanceUIDs).toEqual([series.studyInstanceUID]);
     expect(s.manifest.studies[0]!.series[0]!.instances).toHaveLength(2);
     expect(s.warnings).toEqual(['notes.txt: not a DICOM, NIfTI or NRRD file']);
+    // Named after the series metadata, not the first file name.
+    expect(s.name).toBe('x (CT, series 1)');
+  });
+
+  it('names a multi-series DICOM selection after its largest image series', async () => {
+    const a = volumeToDicomSeries(tinyVolume(), { name: 'axial', uid, modality: 'CT' });
+    const b = volumeToDicomSeries({ ...tinyVolume(), dims: [2, 2, 1], voxels: new Int16Array(4) }, { name: 'scout', uid, modality: 'CT' });
+    const files = [...b.instances, ...a.instances].map((inst, i) => ({ name: `IM${i}.dcm`, bytes: inst.bytes }));
+    const s = await prepareLocalStudy(files, { createUrl: urlFactory().createUrl });
+    expect(s.name).toBe('axial (CT, series 1) +1 more series');
+  });
+
+  it('recognises a selection of DICOM-SEG files only, and refuses to open it on its own', async () => {
+    const image = volumeToDicomSeries(tinyVolume(), { name: 'x', uid, modality: 'CT' });
+    const seg = segFile(image.seriesInstanceUID);
+    expect(derivedOnlySelection([{ name: 'mask_seg.dcm', bytes: seg }])).toEqual([
+      { name: 'mask_seg.dcm', modality: 'SEG', referencedSeriesUIDs: [image.seriesInstanceUID] },
+    ]);
+    const withImage = [{ name: 'IM1.dcm', bytes: image.instances[0]!.bytes }, { name: 'mask_seg.dcm', bytes: seg }];
+    expect(derivedOnlySelection(withImage)).toBeNull();
+    expect(derivedOnlySelection([{ name: 'head.nii', bytes: tinyNifti() }])).toBeNull();
+    const msg = derivedOnlyMessage([{ name: 'mask_seg.dcm', modality: 'SEG', referencedSeriesUIDs: [] }]);
+    expect(msg).toMatch(/^mask_seg\.dcm is a DICOM-SEG and the image series it labels is not loaded\./);
+    await expect(prepareLocalStudy([{ name: 'mask_seg.dcm', bytes: seg }], { createUrl: urlFactory().createUrl })).rejects.toThrow(
+      msg
+    );
+    // With its series it opens: two series, named after the image series.
+    const s = await prepareLocalStudy(withImage, { createUrl: urlFactory().createUrl });
+    expect(s.seriesInstanceUIDs).toHaveLength(2);
+    expect(s.name).toBe('x (CT, series 1) +1 more series');
   });
 
   it('fails when nothing is readable', async () => {

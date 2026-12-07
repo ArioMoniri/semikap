@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, FileJson, ShieldAlert, Image as ImageIcon, FileBox } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
-import { writeNifti1Uint8 } from '../lib/export/nifti';
+import { gzipBytes, writeNifti1Uint8 } from '../lib/export/nifti';
+import { maskExportName } from '../lib/export/filenames';
 import { buildReproducibilityBundle, bundleToBytes } from '../lib/export/repro';
 import { saveBytes } from '../lib/fs/filesystem';
 import { appendAudit } from '../lib/fs/audit';
@@ -72,7 +73,11 @@ export function ExportPanel() {
     const v = volume?.name ?? 'tamias';
     return v.replace(/ \(\+\d+ more\)$/, '').replace(KNOWN_EXT, '');
   }, [volume]);
-  const segTag = useMemo(() => segLabel.replace(/[^A-Za-z0-9._-]+/g, '_'), [segLabel]);
+  // Export names carry the model when the mask is the latest model output.
+  const modelOf = useCallback(
+    (id: string) => (result?.segmentationId === id ? model?.manifest.name ?? null : null),
+    [result, model]
+  );
   const modelTag = useMemo(() => {
     return model?.manifest.name.replace(/[^A-Za-z0-9._-]+/g, '_') ?? 'model';
   }, [model]);
@@ -91,9 +96,9 @@ export function ExportPanel() {
       }
       const [srowX, srowY, srowZ] = out.affineRas.map((r) => [r[0]!, r[1]!, r[2]!, r[3]!] as [number, number, number, number]);
       const meta = { dims: out.dims, spacing: affineSpacing(out.affineRas) };
-      const bytes = writeNifti1Uint8({ mask: out.labels, dims: out.dims, spacing: meta.spacing, srowX: srowX!, srowY: srowY!, srowZ: srowZ! });
-      const suggested = `${baseName}__${segTag}__mask.nii`;
-      const ok = await saveBytes(bytes, suggested, 'NIfTI label mask', '.nii');
+      const bytes = await gzipBytes(writeNifti1Uint8({ mask: out.labels, dims: out.dims, spacing: meta.spacing, srowX: srowX!, srowY: srowY!, srowZ: srowZ! }));
+      const suggested = maskExportName({ series: volume?.name ?? baseName, model: modelOf(segmentationId), segmentation: segLabel, kind: 'nifti' });
+      const ok = await saveBytes(bytes, suggested, 'NIfTI label mask', '.gz');
       if (ok) {
         await appendAudit({
           kind: 'export',
@@ -112,7 +117,7 @@ export function ExportPanel() {
     } finally {
       setBusy(null);
     }
-  }, [segmentationId, segLabel, segTag, baseName, model, pushError]);
+  }, [segmentationId, segLabel, baseName, volume, modelOf, model, pushError]);
 
   // A NIfTI / NRRD source is shown as a DICOM series TAMIAS converted (UIDs
   // derived from the file). DICOM-SEG references that series, so offer it
@@ -151,16 +156,20 @@ export function ExportPanel() {
   const handleExportDicomSeg = useCallback(async () => {
     if (!segmentationId) return;
     try {
-      ohifBridge.downloadDicomSeg(segmentationId);
-      await appendAudit({
-        kind: 'export',
-        message: `Exported DICOM-SEG for "${segLabel}"`,
-        details: { segmentation: segLabel, model: model?.manifest.name, modelHash: model?.hash },
-      });
+      await ensureStudyDisplayed();
+      const bytes = await ohifBridge.dicomSegBytes(segmentationId);
+      const suggested = maskExportName({ series: volume?.name ?? baseName, model: modelOf(segmentationId), segmentation: segLabel, kind: 'dicom-seg' });
+      if (await saveBytes(bytes, suggested, 'DICOM Segmentation', '.dcm')) {
+        await appendAudit({
+          kind: 'export',
+          message: `Exported DICOM-SEG ${suggested} for "${segLabel}"`,
+          details: { segmentation: segLabel, model: model?.manifest.name, modelHash: model?.hash },
+        });
+      }
     } catch (e) {
       pushError(`DICOM-SEG export failed: ${(e as Error).message}`);
     }
-  }, [segmentationId, segLabel, model, pushError]);
+  }, [segmentationId, segLabel, baseName, volume, modelOf, model, pushError]);
 
   const handleExportRepro = useCallback(async () => {
     if (!result || !volume || !model) return;

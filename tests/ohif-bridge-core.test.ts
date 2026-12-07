@@ -4,6 +4,7 @@ import {
   assembleVolume,
   buildViewerPath,
   copyLabelSlice,
+  dicomSeriesLabel,
   gatherLabelSlices,
   hexToRgba,
   presentLabels,
@@ -199,5 +200,15 @@ describe('resampleLabelsToGeometry', () => {
     ];
     const target: VolumeGeometry = { dims: [2, 1, 1], spacing: [1, 1, 1], origin: [0, 0, 0], direction: [-1, 0, 0, 0, -1, 0, 0, 0, 1] };
     expect(Array.from(resampleLabelsToGeometry({ labels, dims: [1, 1, 1], affineRas }, target))).toEqual([5, 0]);
+  });
+});
+
+describe('dicomSeriesLabel', () => {
+  it('names a series from its description, modality and number', () => {
+    expect(dicomSeriesLabel({ SeriesDescription: 'Recon 2: LUNG', Modality: 'CT', SeriesNumber: 3 })).toBe('Recon 2: LUNG (CT, series 3)');
+    expect(dicomSeriesLabel({ SeriesDescription: ' ', Modality: 'MR', SeriesNumber: '7' })).toBe('MR series 7');
+    expect(dicomSeriesLabel({ Modality: 'CT' })).toBe('CT series');
+    expect(dicomSeriesLabel({ SeriesDescription: 'T1 post' })).toBe('T1 post');
+    expect(dicomSeriesLabel({})).toBe('DICOM series');
   });
 });

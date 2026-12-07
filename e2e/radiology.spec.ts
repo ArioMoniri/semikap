@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { expect, test, type Frame, type Page } from '@playwright/test';
-import { dropFiles, example, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohif';
+import { expect, test, type Frame } from '@playwright/test';
+import { captureSaves, dropFiles, example, ohifFrame, savedFile, viewportInk, waitForViewer } from './fixtures/ohif';
 
 /**
  * Radiology viewer (OHIF) end to end: local NIfTI → OHIF viewport, model
@@ -113,65 +113,6 @@ function reverseSlices(a: Uint8Array, dims: [number, number, number]): Uint8Arra
   for (let k = 0; k < dims[2]; k++) out.set(a.subarray(k * per, (k + 1) * per), (dims[2] - 1 - k) * per);
   return out;
 }
-
-/**
- * Capture files the app saves: a stand-in for the File System Access save
- * dialog that keeps the written bytes on window.__tamiasSaved.
- */
-async function captureSaves(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const w = window as any;
-    w.__tamiasSaved = {};
-    if (!('showOpenFilePicker' in w)) {
-      w.showOpenFilePicker = async () => {
-        throw new DOMException('cancelled', 'AbortError');
-      };
-    }
-    w.showSaveFilePicker = async (o: { suggestedName: string }) => ({
-      createWritable: async () => {
-        const parts: Uint8Array[] = [];
-        return {
-          write: async (b: Uint8Array) => void parts.push(new Uint8Array(b)),
-          close: async () => {
-            const n = parts.reduce((s, p) => s + p.length, 0);
-            const all = new Uint8Array(n);
-            let o2 = 0;
-            for (const p of parts) {
-              all.set(p, o2);
-              o2 += p.length;
-            }
-            let bin = '';
-            for (let i = 0; i < all.length; i += 0x8000) bin += String.fromCharCode(...all.subarray(i, i + 0x8000));
-            w.__tamiasSaved[o.suggestedName] = btoa(bin);
-          },
-        };
-      },
-    });
-  });
-}
-
-async function savedFile(page: Page, pattern: RegExp): Promise<Buffer> {
-  let name = '';
-  await expect
-    .poll(async () => {
-      const names: string[] = await page.evaluate(() => Object.keys((window as unknown as { __tamiasSaved: object }).__tamiasSaved));
-      name = names.find((n) => pattern.test(n)) ?? '';
-      return name;
-    })
-    .not.toBe('');
-  const b64: string = await page.evaluate(
-    (n) => {
-      const w = window as unknown as { __tamiasSaved: Record<string, string> };
-      const v = w.__tamiasSaved[n]!;
-      delete w.__tamiasSaved[n];
-      return v;
-    },
-    name
-  );
-  return Buffer.from(b64, 'base64');
-}
-
 
 test.describe('radiology viewer (OHIF)', () => {
   test('opens a local NIfTI in OHIF and shows a model result as a segmentation', async ({ page }) => {
@@ -306,7 +247,7 @@ test.describe('radiology viewer (OHIF)', () => {
       const save = page.getByRole('button', { name: /Save \.nii/ });
       if (!(await save.isVisible())) await exportHeader.click();
       await save.click();
-      const out = readNiftiFile(await savedFile(page, /__mask\.nii$/));
+      const out = readNiftiFile(await savedFile(page, /^CT_AVM_Intensity-Threshold-Test_seg\.nii\.gz$/));
       expect(out.dims).toEqual(source.dims);
       expect(out.srow).toEqual(source.srow);
       expect([out.qformCode, out.sformCode]).toEqual([1, 1]);

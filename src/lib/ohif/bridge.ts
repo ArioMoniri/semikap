@@ -30,6 +30,7 @@ import {
   type VoxelPrompt,
 } from './bridge-core';
 import type { DicomJsonManifest } from './dicom-json';
+import { segDatasetToPart10 } from './dicom-seg';
 import { prepareLocalStudy, type LocalStudy, type LocalStudyFile } from './local-study';
 import type { ConvertModality } from './nifti-to-dicom';
 import { planeFromCamera, type ViewPlane } from './planes';
@@ -47,6 +48,7 @@ export interface OhifDisplaySet {
   StudyInstanceUID: string;
   SeriesInstanceUID: string;
   SeriesDescription?: string;
+  SeriesNumber?: number | string;
   Modality?: string;
   imageIds?: string[];
   isReconstructable?: boolean;
@@ -125,9 +127,14 @@ export interface OhifWindowLike {
     annotation: { state: { getAllAnnotations(): AnnotationLike[] } };
   };
   history: { pushState(data: unknown, unused: string, url: string): void };
-  location: { origin: string; pathname: string; search: string; assign?(url: string): void };
+  location: { origin: string; pathname: string; search: string; replace?(url: string): void };
   dispatchEvent(e: Event): boolean;
   PopStateEvent?: typeof PopStateEvent;
+  /**
+   * StudyInstanceUIDs this OHIF document has loaded from local manifests
+   * (set by the bridge; a new document starts without it).
+   */
+  __tamiasStudies?: string[];
 }
 
 /** Registry the boot shim reads manifests from (lives on the shell window). */
@@ -171,6 +178,9 @@ export type BridgeEvent =
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Where the viewer document lives (ohif/app-config.js routerBasename). */
+const OHIF_ROOT = '/ohif/';
+
 /** An open that a newer open replaced before it finished. */
 class SupersededOpenError extends Error {
   constructor() {
@@ -193,6 +203,8 @@ export class OhifBridge {
   private shownUrls: string[] = [];
   /** Incremented by every open; an open that is no longer the latest gives up. */
   private openSeq = 0;
+  /** Opens in progress (the shell leaves the viewer alone while one runs). */
+  private opening = 0;
   /**
    * SeriesInstanceUID of every display set handed out. OHIF rebuilds display
    * sets (new UIDs) when its iframe reloads or its route changes; callers
@@ -237,6 +249,33 @@ export class OhifBridge {
     w.history.pushState({}, '', path);
     const Ctor = w.PopStateEvent ?? PopStateEvent;
     w.dispatchEvent(new Ctor('popstate', { state: {} }));
+  }
+
+  /** True while a study is being opened (the viewer may restart meanwhile). */
+  isOpening(): boolean {
+    return this.opening > 0;
+  }
+
+  /**
+   * Start a fresh OHIF document at /ohif/ and wait for it. OHIF's
+   * `dicomjson` data source caches every manifest it was given and always
+   * answers a StudyInstanceUID from the first one; a local study opened again
+   * (the same files, or a DICOM series exported from a converted NIfTI) would
+   * be shown from the earlier manifest, whose blob: URLs are revoked: a
+   * blank viewport on slice 1.
+   */
+  private async restartViewer(seq?: number): Promise<void> {
+    const w = this.win();
+    if (!w.location.replace) return;
+    w.location.replace(`${this.origin}${OHIF_ROOT}`);
+    const t0 = Date.now();
+    for (;;) {
+      const cur = this.getWindow();
+      if (cur && cur.__tamiasStudies === undefined && this.isReady()) break;
+      if (Date.now() - t0 > 60_000) throw new Error('Timed out waiting for the OHIF viewer to restart');
+      await sleep(100);
+    }
+    this.checkCurrent(seq);
   }
 
   private checkCurrent(seq: number | undefined): void {
@@ -315,6 +354,14 @@ export class OhifBridge {
     const uids = manifest.studies.map((s) => s.StudyInstanceUID);
     let ds: OhifDisplaySet;
     try {
+      await this.waitForReady();
+      if (uids.some((u) => this.win().__tamiasStudies?.includes(u))) {
+        // Earlier manifests must not be served to the fresh document.
+        for (const k of [...this.registry.manifests.keys()]) if (k !== id) this.registry.manifests.delete(k);
+        await this.restartViewer(opts.seq);
+      }
+      const w = this.win();
+      w.__tamiasStudies = [...(w.__tamiasStudies ?? []), ...uids];
       ds = await this.openPath(
         study.StudyInstanceUID,
         study.series.map((s) => s.SeriesInstanceUID),
@@ -346,6 +393,18 @@ export class OhifBridge {
       /** Modality NIfTI / NRRD files are converted as (default: guessed). */
       modality?: ConvertModality;
     } = {}
+  ): Promise<{ study: LocalStudy; displaySet: OhifDisplaySet }> {
+    this.opening++;
+    try {
+      return await this.openLocalStudy(files, opts);
+    } finally {
+      this.opening--;
+    }
+  }
+
+  private async openLocalStudy(
+    files: LocalStudyFile[],
+    opts: NonNullable<Parameters<OhifBridge['openLocal']>[1]>
   ): Promise<{ study: LocalStudy; displaySet: OhifDisplaySet }> {
     const seq = ++this.openSeq;
     if (opts.revokeUrl) this.revokeUrl = opts.revokeUrl;
@@ -384,13 +443,19 @@ export class OhifBridge {
     opts: { mode?: OhifMode; timeoutMs?: number } = {}
   ): Promise<OhifDisplaySet> {
     const seq = ++this.openSeq;
-    const ds = await this.openPath(
-      studyInstanceUID,
-      seriesInstanceUIDs,
-      (mode) =>
-        buildViewerPath({ mode, dataSource: 'idc', studyInstanceUIDs: [studyInstanceUID], seriesInstanceUIDs }),
-      { ...opts, seq }
-    );
+    this.opening++;
+    let ds: OhifDisplaySet;
+    try {
+      ds = await this.openPath(
+        studyInstanceUID,
+        seriesInstanceUIDs,
+        (mode) =>
+          buildViewerPath({ mode, dataSource: 'idc', studyInstanceUIDs: [studyInstanceUID], seriesInstanceUIDs }),
+        { ...opts, seq }
+      );
+    } finally {
+      this.opening--;
+    }
     // The local study it replaced is gone from the viewer.
     this.replaceShownUrls([]);
     this.clearManifests();
@@ -713,11 +778,19 @@ export class OhifBridge {
     }));
   }
 
-  /** OHIF's own DICOM-SEG export (downloads a .dcm from the viewer). */
-  downloadDicomSeg(segmentationId: string): void {
+  /**
+   * A segmentation as a DICOM-SEG file (Part-10 bytes), built by OHIF's
+   * `generateSegmentation` command against the series it labels.
+   */
+  async dicomSegBytes(segmentationId: string): Promise<Uint8Array<ArrayBuffer>> {
     const cm = this.win().commandsManager;
     if (!cm) throw new Error('OHIF commands are not available');
-    cm.runCommand('downloadSegmentation', { segmentationId });
+    if (!this.services().segmentationService.getSegmentation(segmentationId)) throw new Error('Segmentation not found');
+    const out = (await cm.runCommand('generateSegmentation', { segmentationId })) as { dataset?: Record<string, unknown> } | undefined;
+    if (!out?.dataset) throw new Error('The viewer did not produce a DICOM-SEG for this segmentation');
+    // Copy into this window's realm: dcmjs tests ArrayBuffer / typed arrays
+    // with instanceof, which fails for objects made in the viewer iframe.
+    return segDatasetToPart10(structuredClone(out.dataset));
   }
 
   /** Subscribe to the OHIF events the shell cares about. */

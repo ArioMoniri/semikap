@@ -4,13 +4,17 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, exist
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import vm from 'node:vm';
 // The vendor script is plain Node ESM so it can run before `tsc`; its pure
 // helpers are exported for these tests.
 import {
   OHIF_AI_MODEL_BASE,
   OHIF_BASE,
   OHIF_ORT_WASM,
+  NDARRAY_NO_EVAL_MARKER,
+  assertOhifNoEvalNdarray,
   assertOhifOrtRuntime,
+  patchNdarrayNoEval,
   buildOhifCsp,
   ensureOhifDist,
   extractTar,
@@ -191,6 +195,167 @@ describe('assertOhifOrtRuntime', () => {
   });
 });
 
+/* ------------------------- ndarray without eval -------------------------- */
+
+// ndarray 1.0.19 as published (a dcmjs dependency); OHIF bundles the same
+// module three times (webpack in the SEG adapters chunk, rollup inside dcmjs).
+const NDARRAY_SRC = readFileSync(
+  join(dirname(new URL(import.meta.url).pathname), '..', 'node_modules', 'ndarray', 'ndarray.js'),
+  'utf8'
+);
+/** The rollup shape found in OHIF's dcmjs copies: tab indent, semicolons. */
+const NDARRAY_ROLLUP = NDARRAY_SRC.split('\n')
+  .map((l) => (l ? `\t${l}` : l))
+  .join('\n')
+  .replace('return procedure(CACHED_CONSTRUCTORS[dtype], order)', 'return procedure(CACHED_CONSTRUCTORS[dtype], order);');
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type View = any;
+type NdFactory = (data?: unknown, shape?: number[], stride?: number[], offset?: number) => View;
+
+/** Evaluate ndarray.js in a fresh realm; `allowEval: false` is what the OHIF CSP enforces. */
+function loadNdarray(src: string, allowEval: boolean): NdFactory {
+  const ctx = vm.createContext({}, { codeGeneration: { strings: allowEval, wasm: true } });
+  const wrapper = vm.runInContext(`(function (module, require) {\n${src}\n})`, ctx) as (
+    m: { exports: unknown },
+    r: (n: string) => unknown
+  ) => void;
+  const mod: { exports: unknown } = { exports: {} };
+  wrapper(mod, (name) => (name === 'iota-array' ? (n: number) => Array.from({ length: n }, (_, i) => i) : () => false));
+  return mod.exports as NdFactory;
+}
+
+/** Everything observable about a view, recursively through hi/lo/step/transpose/pick. */
+function trace(v: View, depth = 0): unknown {
+  if (v === null || v === undefined) return v;
+  const shape: number[] = Array.from(v.shape ?? []);
+  const out: Record<string, unknown> = {
+    dtype: v.dtype,
+    dimension: v.dimension,
+    size: v.size,
+    shape,
+    stride: Array.from(v.stride ?? []),
+    offset: v.offset,
+    order: Array.from(v.order ?? []),
+  };
+  const n = shape.length;
+  if (v.dimension === 0) out.value = [v.get(), v.valueOf(), v.index(), trace(v.pick(), depth + 1)];
+  if (n > 0) {
+    const values: unknown[] = [];
+    const idx: number[] = new Array(n).fill(0);
+    for (let c = 0; c < Math.min(v.size, 200); c++) {
+      values.push([v.index(...idx), v.get(...idx)]);
+      for (let k = n - 1; k >= 0; k--) {
+        idx[k] = idx[k]! + 1;
+        if (idx[k]! < shape[k]!) break;
+        idx[k] = 0;
+      }
+    }
+    out.values = values;
+  }
+  if (depth < 2 && v.dimension >= 1) {
+    const args = (f: (k: number) => number | undefined) => Array.from({ length: n }, (_, k) => f(k));
+    out.hi = trace(v.hi(...args((k) => (k % 2 ? undefined : Math.max(1, shape[k]! - 1)))), depth + 1);
+    out.lo = trace(v.lo(...args((k) => (k % 2 ? -1 : 1))), depth + 1);
+    out.step = trace(v.step(...args((k) => (k % 2 ? -1 : 2))), depth + 1);
+    out.transpose = trace(v.transpose(...args((k) => n - 1 - k)), depth + 1);
+    out.pick = trace(v.pick(...args((k) => (k === 0 ? 1 : undefined))), depth + 1);
+    out.pickAll = trace(v.pick(...args(() => 0)), depth + 1);
+  }
+  return out;
+}
+
+function exercise(ndarray: NdFactory): unknown[] {
+  const results: unknown[] = [];
+  const shapes = [[6], [3, 4], [2, 3, 4], [2, 2, 3, 2], [2, 1, 2, 2, 2]];
+  const makers: Array<[string, (n: number) => unknown]> = [
+    ['uint8', (n) => Uint8Array.from({ length: n }, (_, i) => (i * 7) % 256)],
+    ['float32', (n) => Float32Array.from({ length: n }, (_, i) => i / 3)],
+    ['int16', (n) => Int16Array.from({ length: n }, (_, i) => -i)],
+    ['array', (n) => Array.from({ length: n }, (_, i) => i * i)],
+    [
+      'generic',
+      (n) => {
+        const store = Array.from({ length: n }, (_, i) => i + 100);
+        return { length: n, get: (i: number) => store[i], set: (i: number, x: number) => (store[i] = x) };
+      },
+    ],
+  ];
+  for (const [name, make] of makers) {
+    results.push([name, 'scalar', trace(ndarray(5))]);
+    for (const shape of shapes) {
+      const size = shape.reduce((a, b) => a * b, 1);
+      const data = make(size + 3);
+      results.push([name, shape, trace(ndarray(data, shape))]);
+      // Explicit strides with a negative one (a flipped view, offset derived).
+      const stride = shape.map((_, k) => (k === 0 ? -1 : 1) * shape.slice(k + 1).reduce((x, y) => x * y, 1));
+      const b = ndarray(data, shape, stride);
+      results.push([name, shape, 'flipped', trace(b)]);
+      // set() writes through to the data.
+      const idx = shape.map((s) => s - 1);
+      const written = b.set(...idx, 42);
+      results.push([name, shape, 'set', written, b.get(...idx), b.index(...idx)]);
+    }
+    const zero = ndarray(make(4), [2, 2]).pick(1, 1);
+    zero.set(9);
+    results.push([name, 'zero-d set', trace(zero)]);
+  }
+  return results;
+}
+
+describe('patchNdarrayNoEval', () => {
+  it('upstream ndarray throws where eval is not allowed (the OHIF CSP): the SEG loader bug', () => {
+    const upstream = loadNdarray(NDARRAY_SRC, false);
+    expect(() => upstream(new Uint8Array(4), [2, 2])).toThrow(/Code generation from strings disallowed/);
+  });
+
+  it('builds the same views as upstream without compiling code', () => {
+    const reference = exercise(loadNdarray(NDARRAY_SRC, true));
+    for (const src of [NDARRAY_SRC, NDARRAY_ROLLUP]) {
+      const patched = patchNdarrayNoEval(src);
+      expect(patched).toContain(NDARRAY_NO_EVAL_MARKER);
+      expect(patched).not.toMatch(/new Function/);
+      expect(exercise(loadNdarray(patched, false))).toEqual(reference);
+    }
+  });
+
+  it('patches every copy in a bundle and leaves other code alone', () => {
+    const bundle = `var a = 1;\n${NDARRAY_SRC}\nvar b = 2;\n${NDARRAY_ROLLUP}\nvar c = new Function("return 3");`;
+    const out = patchNdarrayNoEval(bundle);
+    expect(out.split(NDARRAY_NO_EVAL_MARKER)).toHaveLength(3);
+    expect(out).not.toMatch(/new Function\("(CTOR_LIST|TrivialArray)"/);
+    expect(out).toContain('var b = 2;');
+    expect(out).toContain('var c = new Function("return 3");');
+    expect(patchNdarrayNoEval('var x = 1;')).toBe('var x = 1;');
+  });
+
+  it('stops the build when ndarray changed shape', () => {
+    expect(() => patchNdarrayNoEval('function compileConstructor(dtype, dimension) {\n  return null\n}')).toThrow(
+      /patchNdarrayNoEval/
+    );
+  });
+});
+
+describe('assertOhifNoEvalNdarray', () => {
+  const segLoader = (nd: string) => `${nd}\nfunction alignPixelDataWithSourceData(a) {}\nconst px = ndarray(view, [Rows, Columns]);`;
+
+  it('accepts patched bundles', () => {
+    expect(() => assertOhifNoEvalNdarray([patchNdarrayNoEval(segLoader(NDARRAY_SRC)), 'other'])).not.toThrow();
+  });
+
+  it('refuses an unpatched ndarray, a missing ndarray or a SEG loader that moved', () => {
+    expect(() => assertOhifNoEvalNdarray([segLoader(NDARRAY_SRC)])).toThrow(/not patched/);
+    expect(() => assertOhifNoEvalNdarray(['other'])).toThrow(/no bundled ndarray/);
+    expect(() => assertOhifNoEvalNdarray([patchNdarrayNoEval(NDARRAY_SRC)])).toThrow(/DICOM-SEG loader/);
+    expect(() =>
+      assertOhifNoEvalNdarray([
+        patchNdarrayNoEval(NDARRAY_SRC),
+        'function alignPixelDataWithSourceData() {}\nndarray(view, [1, 2])',
+      ])
+    ).toThrow(/unpatched/);
+  });
+});
+
 describe('vendorOhif', () => {
   const repoRoot = join(dirname(new URL(import.meta.url).pathname), '..');
   const write = (root: string, rel: string, body: string) => {
@@ -218,15 +383,29 @@ describe('vendorOhif', () => {
     'ort/cjs/package.json',
   ];
 
+  const SEG_CHUNK = `${NDARRAY_SRC}\nfunction alignPixelDataWithSourceData(a) {}\nconst px = ndarray(view, [Rows, Columns]);`;
+
   it('ships ort/ with only the binary the AI tools load', async () => {
     const src = mkdtempSync(join(tmpdir(), 'ohif-src-'));
     const out = join(mkdtempSync(join(tmpdir(), 'ohif-out-')), 'ohif');
     write(src, 'index.html', '<html><head><meta charset="UTF-8"></head></html>');
     write(src, '2169.bundle.abc.js', OHIF_ORT_CHUNK);
+    write(src, '4104.bundle.abc.js', SEG_CHUNK);
     for (const f of ORT_FILES) write(src, f, f);
     await vendorOhif({ repoRoot, outDir: out, srcDir: src, log: () => {} });
     expect(list(out).filter((f) => f.startsWith('ort/'))).toEqual(['ort/ort-wasm-simd.jsep.wasm']);
     expect(readFileSync(join(out, '2169.bundle.abc.js'), 'utf8')).toContain("wasmPaths = '/ohif/ort/'");
+    expect(readFileSync(join(out, '4104.bundle.abc.js'), 'utf8')).toContain(NDARRAY_NO_EVAL_MARKER);
+  });
+
+  it('stops when the DICOM-SEG loader would need eval', async () => {
+    const src = mkdtempSync(join(tmpdir(), 'ohif-src-'));
+    const out = join(mkdtempSync(join(tmpdir(), 'ohif-out-')), 'ohif');
+    write(src, 'index.html', '<html><head><meta charset="UTF-8"></head></html>');
+    write(src, '2169.bundle.abc.js', OHIF_ORT_CHUNK);
+    write(src, '4104.bundle.abc.js', 'function alignPixelDataWithSourceData(a) {}\nconst px = ndarray(view, [Rows, Columns]);');
+    for (const f of ORT_FILES) write(src, f, f);
+    await expect(vendorOhif({ repoRoot, outDir: out, srcDir: src, log: () => {} })).rejects.toThrow(/patchNdarrayNoEval/);
   });
 
   it('stops when OHIF\'s onnxruntime would need a pruned file', async () => {
@@ -234,6 +413,7 @@ describe('vendorOhif', () => {
     const out = join(mkdtempSync(join(tmpdir(), 'ohif-out-')), 'ohif');
     write(src, 'index.html', '<html><head><meta charset="UTF-8"></head></html>');
     write(src, '2169.bundle.abc.js', OHIF_ORT_CHUNK.replace('"ort-wasm-simd.jsep.wasm"', '"ort-wasm-simd.jsep2.wasm"'));
+    write(src, '4104.bundle.abc.js', SEG_CHUNK);
     for (const f of ORT_FILES) write(src, f, f);
     await expect(vendorOhif({ repoRoot, outDir: out, srcDir: src, log: () => {} })).rejects.toThrow(/shouldPrune/);
   });
