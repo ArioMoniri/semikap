@@ -49,6 +49,15 @@ describe('ohif/app-config.js segmentation-mode customization', () => {
     expect(Object.keys(merged).sort()).toEqual(['MeasurementTools', 'primary']);
   });
 
+  it('starts the segmentation mode with the Studies (thumbnail) panel collapsed', () => {
+    const cfg = loadConfig() as { modesConfiguration?: Record<string, unknown> };
+    // modeFactory applies these immutability-helper commands to the mode
+    // instance (modes/basic modeFactory, OHIF v3.13.18).
+    expect(cfg.modesConfiguration?.['@ohif/mode-segmentation']).toEqual({
+      routes: { 0: { layoutInstance: { props: { leftPanelClosed: { $set: true } } } } },
+    });
+  });
+
   it('keeps dynamic customization loading off', () => {
     const cfg = loadConfig() as Record<string, unknown>;
     expect(cfg.customizationUrlPrefixes).toBeUndefined();

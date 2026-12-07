@@ -91,6 +91,14 @@ window.config = {
   //     2D tool groups the segmentation mode creates;
   //   - toolbarSections: put a "Measurement tools" group first on the primary
   //     bar (the remaining ids are the mode's own primary bar, unchanged).
+  // Start with the Studies (thumbnail) panel collapsed: TAMIAS opens one
+  // series at a time and the viewport needs the width (immutability-helper
+  // commands applied to the mode instance by modeFactory).
+  modesConfiguration: {
+    '@ohif/mode-segmentation': {
+      routes: { 0: { layoutInstance: { props: { leftPanelClosed: { $set: true } } } } },
+    },
+  },
   customizationService: {
     mode: {
       segmentation: {
