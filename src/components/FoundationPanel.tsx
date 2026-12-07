@@ -5,7 +5,10 @@
  *
  * Model files come from the user's disk, or from Hugging Face only when the user presses
  * "Download"; downloads are kept in this browser's private storage (OPFS). Every model
- * shows its licence, with warnings for gated, non-commercial and research-only terms.
+ * shows its licence, with warnings for gated, non-commercial and research-only terms. A
+ * non-commercial model cannot be loaded by any path until the user ticks that they will
+ * use it only for non-commercial research (kept per profile, model and revision; see
+ * lib/foundation/license-ack).
  *
  * Loaded models, settings, stored copies and embeddings belong to the active profile
  * (lib/foundation/store.ts, lib/foundation/profile-state.ts).
@@ -31,9 +34,12 @@ import {
 import type { ImageSource } from '../lib/foundation/image-source';
 import { fileImageSource, imageFiles } from '../lib/foundation/dataset';
 import { cacheKey, deleteCachedModel } from '../lib/foundation/cache';
+import { licenseAckLabel, licenseGate, listLicenseAcks, setLicenseAck, type LoadPath } from '../lib/foundation/license-ack';
 import { cosineSimilarityMatrix, fromFlat, l2NormalizeRows } from '../lib/foundation/eval/linalg';
 import { traceFile, vlmResponseToTrace } from '../lib/foundation/eval/trace-export';
 import type { WorldModelReport } from '../lib/foundation/engines/ort-engine';
+import type { FlorenceResult } from '../lib/foundation/engines/tjs-engine';
+import { FLORENCE_TASKS, type FlorenceTask } from '../lib/foundation/florence';
 import { downloadText } from '../lib/ui/download';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -94,6 +100,17 @@ function ModelLoader() {
   const abort = useRef<AbortController | null>(null);
   const recommended = useMemo(() => recommendedFoundationModels(), []);
   const [recommendedId, setRecommendedId] = useState('');
+  const profileId = useFoundationStore((s) => s.profileId);
+  // Bumped after each answer so the profile's acknowledgements are read again.
+  const [, setAckVersion] = useState(0);
+  const ackKeys = profileId ? listLicenseAcks(profileId) : [];
+  const gate = manifest ? licenseGate(manifest, ackKeys) : null;
+
+  function onAck(on: boolean) {
+    if (!manifest || !profileId) return;
+    setLicenseAck(profileId, manifest, on);
+    setAckVersion((v) => v + 1);
+  }
 
   function onRecommended(id: string) {
     setRecommendedId(id);
@@ -131,8 +148,16 @@ function ModelLoader() {
     setNotice(`${modelLabel(m)} loaded on ${info.provider}${fellBack} in ${(info.loadMs / 1000).toFixed(1)} s.`);
   }
 
-  async function run(action: (m: FoundationManifest) => Promise<void>) {
+  async function run(path: LoadPath, action: (m: FoundationManifest) => Promise<void>) {
     if (!manifest) return;
+    if (!licenseGate(manifest, ackKeys).allowed[path]) {
+      setError(
+        manifest.license.nonCommercial
+          ? 'Confirm non-commercial research use of this model before loading it.'
+          : 'This model cannot be downloaded here.',
+      );
+      return;
+    }
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -148,14 +173,14 @@ function ModelLoader() {
   }
 
   const fromFiles = () =>
-    run(async (m) => {
+    run('files', async (m) => {
       const r = collectLocalFiles(m, picked);
       if (r.missing.length > 0) throw new Error(`Missing model files: ${r.missing.join(', ')}.`);
       await loadWith(m, r.files);
     });
 
   const fromHub = () =>
-    run(async (m) => {
+    run('hub', async (m) => {
       const controller = new AbortController();
       abort.current = controller;
       // The profile that starts the download owns the stored copy, even if the user switches meanwhile.
@@ -177,7 +202,7 @@ function ModelLoader() {
 
   // Stored copies are shared bytes, but a profile only uses the ones it downloaded.
   const fromCache = () =>
-    run(async (m) => {
+    run('cache', async (m) => {
       const profileId = useFoundationStore.getState().profileId;
       const files = profileId && storedFoundationModels(profileId).includes(cacheKey(m)) ? await loadFromCache(m) : null;
       if (!files) throw new Error('No complete copy of this model is stored for this profile.');
@@ -229,6 +254,20 @@ function ModelLoader() {
           </div>
           {manifest.description && <div className="text-caption text-muted">{manifest.description}</div>}
           <LicenseBadge license={manifest.license} />
+          {gate?.needsAck && (
+            <div className="space-y-1">
+              <Checkbox
+                checked={gate.acknowledged}
+                disabled={!profileId}
+                onChange={(e) => onAck(e.target.checked)}
+                label={licenseAckLabel(manifest.license)}
+                data-testid="foundation-license-ack"
+              />
+              {!gate.acknowledged && (
+                <div className="text-caption text-muted">Loading stays off until you confirm. Your answer is kept for this profile and this model revision.</div>
+              )}
+            </div>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <FilePicker label="Model files" multiple testId="foundation-model-files" onFiles={setPicked} />
@@ -250,7 +289,7 @@ function ModelLoader() {
           </label>
 
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={busy || picked.length === 0} onClick={() => void fromFiles()} data-testid="foundation-load-files">
+            <Button size="sm" disabled={busy || picked.length === 0 || !gate?.allowed.files} onClick={() => void fromFiles()} data-testid="foundation-load-files">
               <HardDrive className="h-3 w-3" /> Load from files
             </Button>
             {manifest.source && (
@@ -258,13 +297,20 @@ function ModelLoader() {
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={busy || manifest.license.gated}
+                  disabled={busy || !gate?.allowed.hub}
                   onClick={() => void fromHub()}
+                  data-testid="foundation-load-hub"
                   title={`Fetch ${manifest.source.hfRepo} from huggingface.co and keep it in this browser`}
                 >
                   <Download className="h-3 w-3" /> Download from Hugging Face
                 </Button>
-                <Button size="sm" variant="ghost" disabled={busy} onClick={() => void fromCache()}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy || !gate?.allowed.cache}
+                  onClick={() => void fromCache()}
+                  data-testid="foundation-load-cache"
+                >
                   Use stored copy
                 </Button>
                 <Button
@@ -533,6 +579,9 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
   const [answer, setAnswer] = useState('');
   const [genInfo, setGenInfo] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [florenceTask, setFlorenceTask] = useState<FlorenceTask>('<DETAILED_CAPTION>');
+  const [florenceText, setFlorenceText] = useState('');
+  const [florence, setFlorence] = useState<{ result: FlorenceResult; image: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const model: LoadedFoundationModel | undefined = models.find((m) => m.info.sha256 === runModel) ?? models[0];
@@ -613,6 +662,19 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
         `${r.cancelled ? 'Stopped after ' : ''}${r.tokens} tokens in ${s(r.ms)} s (preprocessing ${s(r.preprocessMs)} s, generation ${s(r.generateMs)} s) · ${r.decoding.doSample ? `sampling (T ${r.decoding.temperature ?? 1})` : 'greedy decoding'} · image ${item.id}`,
       );
     });
+
+  const runFlorence = () =>
+    guarded(async (signal) => {
+      if (!model || !source || model.manifest.task !== 'vlm') return;
+      setFlorence(null);
+      const idx = Math.min(Math.max(0, imageIndex), source.count - 1);
+      const item = await source.get(idx);
+      const result = await foundationRuntime().florence(model.id, { image: item, task: florenceTask, text: florenceText }, signal);
+      setFlorence({ result, image: item.id });
+    });
+
+  const isFlorence = model?.manifest.task === 'vlm' && model.manifest.architecture === 'florence-2';
+  const florenceInfo = FLORENCE_TASKS.find((t) => t.token === florenceTask);
 
   if (models.length === 0) {
     // The profile's last embeddings stay readable after its models were unloaded.
@@ -707,7 +769,89 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
         </div>
       )}
 
-      {model?.manifest.task === 'vlm' && (
+      {isFlorence && (
+        <div className="space-y-1 text-body-sm" data-testid="foundation-florence">
+          <label className="flex items-center gap-2">
+            Image number
+            <input
+              type="number"
+              min={0}
+              className="h-7 w-20 rounded-sm border border-line-control bg-raised px-2 tabular-nums"
+              value={imageIndex}
+              onChange={(e) => setImageIndex(Number(e.target.value))}
+            />
+          </label>
+          <label className="flex items-center gap-2">
+            Task
+            <select
+              className="rounded-sm border border-line-control bg-raised h-7 px-2"
+              value={florenceTask}
+              onChange={(e) => setFlorenceTask(e.target.value as FlorenceTask)}
+              data-testid="foundation-florence-task"
+            >
+              {FLORENCE_TASKS.map((t) => (
+                <option key={t.token} value={t.token}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {florenceInfo?.needsText && (
+            <input
+              className="block h-7 w-full rounded-sm border border-line-control bg-raised px-2"
+              placeholder="Phrase or caption to locate, for example: a nodule in the left lung"
+              value={florenceText}
+              onChange={(e) => setFlorenceText(e.target.value)}
+              data-testid="foundation-florence-text"
+            />
+          )}
+          <Button
+            size="sm"
+            disabled={busy || !source || (florenceInfo?.needsText === true && florenceText.trim() === '')}
+            onClick={() => void runFlorence()}
+            data-testid="foundation-florence-run"
+          >
+            <Play className="h-3 w-3" /> Run task
+          </Button>
+          {florence && (
+            <div className="space-y-1">
+              {florence.result.output.kind === 'text' ? (
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-raised p-2 text-caption" data-testid="foundation-florence-text-output">
+                  {florence.result.output.text}
+                </pre>
+              ) : (
+                <table className="w-full text-caption" data-testid="foundation-florence-boxes">
+                  <thead className="text-left text-muted">
+                    <tr>
+                      <th>Label</th>
+                      <th>Box (x1, y1, x2, y2), pixels</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {florence.result.output.labels.map((l, i) => (
+                      <tr key={i} className="border-t border-line">
+                        <td>{l || '—'}</td>
+                        <td className="tabular-nums">
+                          {(florence.result.output.kind === 'boxes' ? florence.result.output.boxes[i]! : []).map((v) => v.toFixed(0)).join(', ')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              <div className="text-caption text-muted">
+                {florence.result.cancelled ? 'Stopped early · ' : ''}
+                {florence.result.tokens} tokens in {(florence.result.ms / 1000).toFixed(1)} s · greedy decoding · image {florence.image}
+              </div>
+            </div>
+          )}
+          <div className="text-caption text-muted">
+            Florence-2 is a general-purpose model, not trained on medical images. Its output is not a diagnosis.
+          </div>
+        </div>
+      )}
+
+      {model?.manifest.task === 'vlm' && !isFlorence && (
         <div className="space-y-1 text-body-sm">
           <label className="flex items-center gap-2">
             Image number

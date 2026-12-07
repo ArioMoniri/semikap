@@ -1,0 +1,222 @@
+{
+  "worldModel": {
+    "schema": "tamias.foundation.v1",
+    "task": "world-model",
+    "runtime": "ort",
+    "name": "V-JEPA 2 vjepa2-vitl-fpc64-256 (local export)",
+    "version": "b3c1679b7c34-fp32",
+    "family": "jepa",
+    "license": {
+      "spdx": "MIT",
+      "name": "MIT",
+      "url": "https://huggingface.co/facebook/vjepa2-vitl-fpc64-256",
+      "nonCommercial": false,
+      "noDerivatives": false,
+      "gated": false,
+      "clinicalUse": "research-only",
+      "notice": "Exported locally from Meta's MIT-licensed weights with scripts/vjepa2."
+    },
+    "source": {
+      "hfRepo": "facebook/vjepa2-vitl-fpc64-256",
+      "revision": "b3c1679b7c34d3255ef3547f27c7b226aefab26f"
+    },
+    "files": [
+      {
+        "role": "encoder",
+        "path": "encoder.onnx",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "dtype": "fp32"
+      },
+      {
+        "role": "predictor",
+        "path": "predictor.onnx",
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "dtype": "fp32"
+      }
+    ],
+    "input": {
+      "kind": "image-sequence",
+      "name": "pixel_values_videos",
+      "layout": "NTCHW",
+      "frames": 16,
+      "tubeletSize": 2,
+      "size": [
+        256,
+        256
+      ],
+      "resize": {
+        "shortestEdge": 292
+      },
+      "channels": 3,
+      "rescale": 0.00392156862745098,
+      "mean": [
+        0.485,
+        0.456,
+        0.406
+      ],
+      "std": [
+        0.229,
+        0.224,
+        0.225
+      ]
+    },
+    "tokens": {
+      "output": "last_hidden_state",
+      "grid": [
+        8,
+        16,
+        16
+      ],
+      "dim": 1024,
+      "dynamicFrames": true
+    },
+    "predictor": {
+      "tokens": "encoder_tokens",
+      "contextIdx": "context_idx",
+      "targetIdx": "target_idx",
+      "output": "predicted_tokens",
+      "contextLeak": true
+    },
+    "targetNorm": "layernorm",
+    "preferredEP": "auto"
+  },
+  "embedding": {
+    "schema": "tamias.foundation.v1",
+    "task": "embedding",
+    "runtime": "ort",
+    "name": "V-JEPA 2 vjepa2-vitl-fpc64-256 encoder (local export)",
+    "version": "b3c1679b7c34-fp32",
+    "family": "jepa",
+    "license": {
+      "spdx": "MIT",
+      "name": "MIT",
+      "url": "https://huggingface.co/facebook/vjepa2-vitl-fpc64-256",
+      "nonCommercial": false,
+      "noDerivatives": false,
+      "gated": false,
+      "clinicalUse": "research-only",
+      "notice": "Exported locally from Meta's MIT-licensed weights with scripts/vjepa2."
+    },
+    "source": {
+      "hfRepo": "facebook/vjepa2-vitl-fpc64-256",
+      "revision": "b3c1679b7c34d3255ef3547f27c7b226aefab26f"
+    },
+    "files": [
+      {
+        "role": "encoder",
+        "path": "encoder.onnx",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "dtype": "fp32"
+      }
+    ],
+    "input": {
+      "kind": "image-sequence",
+      "name": "pixel_values_videos",
+      "layout": "NTCHW",
+      "frames": 2,
+      "tubeletSize": 2,
+      "size": [
+        256,
+        256
+      ],
+      "resize": {
+        "shortestEdge": 292
+      },
+      "channels": 3,
+      "rescale": 0.00392156862745098,
+      "mean": [
+        0.485,
+        0.456,
+        0.406
+      ],
+      "std": [
+        0.229,
+        0.224,
+        0.225
+      ]
+    },
+    "output": {
+      "name": "last_hidden_state",
+      "pool": "mean",
+      "dim": 1024,
+      "normalize": false
+    },
+    "maxBatch": 1,
+    "preferredEP": "auto"
+  },
+  "selfTest": {
+    "schema": "tamias.foundation.v1",
+    "task": "world-model",
+    "runtime": "ort",
+    "name": "V-JEPA 2 tiny (self-test)",
+    "version": "b3c1679b7c34-fp16",
+    "family": "jepa",
+    "license": {
+      "spdx": "MIT",
+      "name": "MIT (random weights, toolchain self-test)",
+      "nonCommercial": false,
+      "noDerivatives": false,
+      "gated": false,
+      "clinicalUse": "prohibited"
+    },
+    "files": [
+      {
+        "role": "encoder",
+        "path": "encoder.onnx",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "dtype": "fp32"
+      },
+      {
+        "role": "predictor",
+        "path": "predictor.onnx",
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "dtype": "fp32"
+      }
+    ],
+    "input": {
+      "kind": "image-sequence",
+      "name": "pixel_values_videos",
+      "layout": "NTCHW",
+      "frames": 4,
+      "tubeletSize": 2,
+      "size": [
+        64,
+        64
+      ],
+      "resize": {
+        "shortestEdge": 73
+      },
+      "channels": 3,
+      "rescale": 0.00392156862745098,
+      "mean": [
+        0.485,
+        0.456,
+        0.406
+      ],
+      "std": [
+        0.229,
+        0.224,
+        0.225
+      ]
+    },
+    "tokens": {
+      "output": "last_hidden_state",
+      "grid": [
+        2,
+        4,
+        4
+      ],
+      "dim": 64,
+      "dynamicFrames": true
+    },
+    "predictor": {
+      "tokens": "encoder_tokens",
+      "contextIdx": "context_idx",
+      "targetIdx": "target_idx",
+      "output": "predicted_tokens",
+      "contextLeak": true
+    },
+    "targetNorm": "layernorm",
+    "preferredEP": "auto"
+  }
+}

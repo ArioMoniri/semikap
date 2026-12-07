@@ -6,7 +6,9 @@
  *  2. channels: grey → replicated RGB; RGB → luminance (0.299, 0.587, 0.114) for
  *     one-channel models; alpha dropped;
  *  3. bilinear resize to `size` with half-pixel centres (PyTorch align_corners=False,
- *     no antialiasing);
+ *     no antialiasing); with `resize.shortestEdge`, the image is first scaled so its
+ *     shorter side has that length (longer side int(edge · long / short)) and `size` is
+ *     cropped from the centre (offset floor((resized − size) / 2)), in one resampling pass;
  *  4. v · rescale, then (v − mean_c) / std_c;
  *  5. NCHW planes or NHWC interleaved.
  */
@@ -66,18 +68,37 @@ function toPlanes(item: ImageItem, pre: ImagePreprocess): Float32Array[] {
   return [g];
 }
 
-function resizePlane(p: Float32Array, w: number, h: number, ow: number, oh: number): Float32Array {
-  if (w === ow && h === oh) return p;
+/** Output geometry: the image is resized to rw × rh and the window (left, top, ow × oh) is kept. */
+interface Resample {
+  rw: number;
+  rh: number;
+  left: number;
+  top: number;
+  ow: number;
+  oh: number;
+}
+
+function geometry(w: number, h: number, pre: ImagePreprocess): Resample {
+  const [oh, ow] = pre.size;
+  const edge = pre.resize?.shortestEdge;
+  if (!edge) return { rw: ow, rh: oh, left: 0, top: 0, ow, oh };
+  const [rh, rw] = h <= w ? [edge, Math.trunc((edge * w) / h)] : [Math.trunc((edge * h) / w), edge];
+  return { rw, rh, left: Math.floor((rw - ow) / 2), top: Math.floor((rh - oh) / 2), ow, oh };
+}
+
+function resizePlane(p: Float32Array, w: number, h: number, g: Resample): Float32Array {
+  const { rw, rh, left, top, ow, oh } = g;
+  if (w === ow && h === oh && rw === ow && rh === oh) return p;
   const out = new Float32Array(ow * oh);
-  const sx = w / ow;
-  const sy = h / oh;
+  const sx = w / rw;
+  const sy = h / rh;
   for (let y = 0; y < oh; y++) {
-    const fy = Math.min(h - 1, Math.max(0, (y + 0.5) * sy - 0.5));
+    const fy = Math.min(h - 1, Math.max(0, (y + top + 0.5) * sy - 0.5));
     const y0 = Math.floor(fy);
     const y1 = Math.min(h - 1, y0 + 1);
     const wy = fy - y0;
     for (let x = 0; x < ow; x++) {
-      const fx = Math.min(w - 1, Math.max(0, (x + 0.5) * sx - 0.5));
+      const fx = Math.min(w - 1, Math.max(0, (x + left + 0.5) * sx - 0.5));
       const x0 = Math.floor(fx);
       const x1 = Math.min(w - 1, x0 + 1);
       const wx = fx - x0;
@@ -90,9 +111,10 @@ function resizePlane(p: Float32Array, w: number, h: number, ow: number, oh: numb
 }
 
 function normalisedPlanes(item: ImageItem, pre: ImagePreprocess): Float32Array[] {
-  const [oh, ow] = pre.size;
+  const g = geometry(item.width, item.height, pre);
+  const { ow, oh } = g;
   return toPlanes(item, pre).map((p, c) => {
-    const r = resizePlane(p, item.width, item.height, ow, oh);
+    const r = resizePlane(p, item.width, item.height, g);
     const out = new Float32Array(ow * oh);
     for (let i = 0; i < out.length; i++) out[i] = (r[i]! * pre.rescale - pre.mean[c]!) / pre.std[c]!;
     return out;
@@ -125,6 +147,21 @@ export function batchTensor(items: readonly ImageItem[], spec: ImageInputSpec): 
   items.forEach((it, i) => data.set(imageToTensor(it, spec), i * per));
   const dims = spec.layout === 'NHWC' ? [items.length, h, w, spec.channels] : [items.length, spec.channels, h, w];
   return { data, dims };
+}
+
+/**
+ * Still images for a video encoder, [N, T, C, H, W]: each image repeated over the
+ * `frames` frames of the input spec.
+ */
+export function repeatedFrameBatch(items: readonly ImageItem[], spec: ImageSequenceInputSpec): TensorData {
+  const [h, w] = spec.size;
+  const per = spec.channels * h * w;
+  const data = new Float32Array(items.length * spec.frames * per);
+  items.forEach((it, i) => {
+    const frame = imageToTensor(it, spec);
+    for (let f = 0; f < spec.frames; f++) data.set(frame, (i * spec.frames + f) * per);
+  });
+  return { data, dims: [items.length, spec.frames, spec.channels, h, w] };
 }
 
 /** A clip of frames, [1, T, C, H, W]. T must be a multiple of the tubelet size. */
