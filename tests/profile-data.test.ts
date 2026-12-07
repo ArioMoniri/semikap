@@ -4,11 +4,13 @@ import {
   lastModelOffer,
   loadMonitoring,
   loadLastIdcStudy,
+  loadMonitorSettings,
   loadOpenStudy,
   loadTraceFiles,
   memoryKV,
   reopenLastIdcStudy,
   saveLastModel,
+  saveMonitorSettings,
   saveMonitoring,
   saveOpenStudy,
   saveTraceFiles,
@@ -24,6 +26,14 @@ describe('profile data persistence', () => {
     expect(await loadMonitoring('bob', kv)).toBeNull();
     await clearMonitoring('alice', kv);
     expect(await loadMonitoring('alice', kv)).toBeNull();
+  });
+
+  it('monitoring settings round-trip per profile', async () => {
+    const kv = memoryKV();
+    expect(await loadMonitorSettings('alice', kv)).toBeNull();
+    await saveMonitorSettings('alice', { cusumH: 5, psiAlarm: 0.3 }, kv);
+    expect(await loadMonitorSettings('alice', kv)).toEqual({ cusumH: 5, psiAlarm: 0.3 });
+    expect(await loadMonitorSettings('bob', kv)).toBeNull();
   });
 
   it('keys are profile-scoped', async () => {

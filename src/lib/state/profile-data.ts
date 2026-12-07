@@ -110,10 +110,13 @@ export function memoryKV(): AsyncKV & { readonly size: number; keys(): string[] 
 }
 
 let defaultKV: AsyncKV | null = null;
-function kv(store?: AsyncKV): AsyncKV {
-  if (store) return store;
+/** The shared IndexedDB store behind every function here (for other per-profile stores). */
+export function profileDataKV(): AsyncKV {
   defaultKV ??= indexedDbKV();
   return defaultKV;
+}
+function kv(store?: AsyncKV): AsyncKV {
+  return store ?? profileDataKV();
 }
 
 const KEYS = {
@@ -122,6 +125,7 @@ const KEYS = {
   study: 'tamias.data.openStudy.v1',
   lastIdc: 'tamias.data.lastIdcStudy.v1',
   model: 'tamias.data.lastModel.v1',
+  monitorSettings: 'tamias.data.monitorSettings.v1',
 } as const;
 
 const keyFor = (profileId: string, base: string) => profileScope(profileId).key(base);
@@ -148,6 +152,20 @@ export async function loadMonitoring<R>(profileId: string, store?: AsyncKV): Pro
 
 export async function clearMonitoring(profileId: string, store?: AsyncKV): Promise<void> {
   await kv(store).delete(keyFor(profileId, KEYS.monitoring));
+}
+
+/**
+ * The monitoring panel's alarm limits and analysis settings, so the limits in
+ * force (and recorded in the audit log) survive a reload. The panel checks
+ * each value before using it.
+ */
+export async function saveMonitorSettings(profileId: string, settings: Record<string, unknown>, store?: AsyncKV): Promise<void> {
+  await kv(store).set(keyFor(profileId, KEYS.monitorSettings), { ...settings });
+}
+
+export async function loadMonitorSettings(profileId: string, store?: AsyncKV): Promise<Record<string, unknown> | null> {
+  const v = await kv(store).get(keyFor(profileId, KEYS.monitorSettings));
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 }
 
 // --- Reasoning traces -----------------------------------------------------------
