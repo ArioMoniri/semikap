@@ -46,6 +46,7 @@ import { ActionButton, Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count, fieldLabel } from '../lib/ui/format';
 import { AuditLogSection, StopRuleList } from './MonitoringAudit';
+import { MonitoringRegistry } from './MonitoringRegistry';
 import { parseMonitorImport } from '../lib/monitor/assess-ai-io';
 
 const SELECT =
@@ -818,6 +819,8 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
               <SubgroupRows table={subgroups} field={subField} />
             </div>
           )}
+
+          <MonitoringRegistry records={monitor} onExport={(file, what, text, mime) => void exportFile(file, what, text, mime)} />
 
           {/* Exports */}
           <div className="space-y-1">

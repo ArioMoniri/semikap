@@ -183,3 +183,54 @@ test('monitoring panel pseudonymises raw accession numbers on request', async ({
   await expect(panel.getByRole('alert')).toContainText('file contains no records');
 });
 
+test('Assess-AI reports, exports and import of an Assess-AI AI Results CSV', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/#/benchmark/monitoring');
+  const panel = page.getByTestId('monitoring-panel');
+  await expect(panel).toBeVisible();
+  await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles(SAMPLE);
+  await expect(panel).toContainText('200 exams');
+
+  // Accrual and completeness.
+  const accrual = panel.getByTestId('monitoring-accrual');
+  await expect(accrual).toContainText('200 accessions');
+  await expect(accrual).toContainText('AI results 200');
+
+  // Concordance by use case and algorithm, by month, with intervals.
+  const conc = panel.getByTestId('monitoring-concordance');
+  await expect(conc.getByLabel('Use case and algorithm')).toContainText('ICH');
+  await expect(conc.getByRole('row', { name: /^2024-01/ })).toContainText(/%\s\(\d/);
+
+  // Discordant cases download with the DART column names.
+  const cases = panel.getByTestId('monitoring-cases');
+  const [casesFile] = await Promise.all([page.waitForEvent('download'), cases.getByRole('button', { name: 'Download cases (CSV)' }).click()]);
+  const caseLines = readFileSync((await casesFile.path())!, 'utf8').split('\n');
+  expect(caseLines[0]).toMatch(/^Accession #,Patient Id,Physician Id,Study Date,Scanner Manufacturer,/);
+  expect(caseLines.slice(1).every((l) => l.includes(',Discordant,'))).toBe(true);
+
+  // Assess-AI AI Results CSV: the specification's columns, one row per record, gaps listed first.
+  const exp = panel.getByTestId('monitoring-assess-ai-export');
+  await expect(exp.getByTestId('assess-ai-gaps')).toContainText('Manufacturer');
+  const [aiCsv] = await Promise.all([page.waitForEvent('download'), exp.getByRole('button', { name: 'Export AI Results CSV (Assess-AI)' }).click()]);
+  const lines = readFileSync((await aiCsv.path())!, 'utf8').split('\n');
+  expect(lines[0]).toBe(
+    'Patient Identifier,Accession Number,Study Date,Result Indicator,AI Result,Manufacturer,Model,Software Version,Platform,Inference Date,Age,Sex,Race,Ethnicity,Exam Name,Modality,Body Part Examined,Contrast Indication',
+  );
+  expect(lines).toHaveLength(201);
+
+  // An Assess-AI file with raw ids is refused, then pseudonymised and read.
+  const raw = [
+    lines[0],
+    'PID-123-ABC,AN123456,20240624,ICH,Present,Company B,ICH Triage,3.1.0,PlatformXYZ,20240624,67,F,2106-3,N,CT HEAD,CT,HEAD,no',
+    'PID-124-ABC,AN123457,20240625,ICH,Absent,Company B,ICH Triage,3.1.0,PlatformXYZ,20240625,45,M,,,CT HEAD,CT,HEAD,no',
+  ].join('\n');
+  await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles({ name: 'assess-ai.csv', mimeType: 'text/csv', buffer: Buffer.from(raw) });
+  const alert = panel.getByRole('alert');
+  await expect(alert).toContainText('Accession Number: must be a pseudonymised hash');
+  await alert.getByRole('button', { name: 'Pseudonymise IDs and import' }).click();
+  await expect(panel).toContainText('2 exams');
+  await expect(panel).not.toContainText('AN123456');
+
+  expect(errors).toEqual([]);
+});
