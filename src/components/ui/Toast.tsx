@@ -72,7 +72,7 @@ export function Toaster() {
               ))}
               {errors.length > 3 && <div className="text-body-sm text-muted">{errors.length - 3} earlier errors</div>}
             </div>
-            <Button variant="ghost" size="icon-sm" aria-label="Clear errors" onClick={clearErrors}>
+            <Button variant="ghost" size="icon-sm" aria-label="Dismiss errors" onClick={clearErrors}>
               <X />
             </Button>
           </div>
