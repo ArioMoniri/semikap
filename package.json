@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.15.0",
   "type": "module",
-  "description": "Transparent locAl Medical Image AnalysiS Tool — browser-only PWA for ONNX medical imaging models",
+  "description": "Transparent locAl Medical Image AnalysiS Tool \u2014 browser-only PWA for ONNX medical imaging models",
   "license": "Apache-2.0",
   "author": "Ariorad Moniri",
   "homepage": "https://github.com/ArioMoniri/semikap#readme",
@@ -27,7 +27,8 @@
     "format": "prettier --write .",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "e2e": "playwright test --trace off"
   },
   "dependencies": {
     "@cornerstonejs/core": "^3.33.5",
@@ -63,6 +64,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",
+    "@playwright/test": "^1.63.0",
     "@tauri-apps/cli": "^2.1.0",
     "@types/openseadragon": "^5.0.2",
     "@types/react": "^18.3.12",

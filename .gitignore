@@ -19,3 +19,5 @@ tauri-signing.key.pub
 # claude-flow tooling state (ephemeral)
 .claude-flow/
 .claude/
+test-results/
+playwright-report/
