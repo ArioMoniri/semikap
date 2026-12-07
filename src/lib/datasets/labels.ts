@@ -5,121 +5,85 @@
  * matching is case-insensitive and a small set of synonyms is accepted.
  */
 
-/** A single per-case label row: caseId, binary label (0/1), optional score in [0,1]. */
+import { CASE_ID_ALIASES, PATIENT_ID_ALIASES, coerceBinaryLabel } from '../stats/results-import';
+import {
+  asTable,
+  notANumber,
+  parseNumberCell,
+  readTableFile,
+  resolveColumns,
+  TableImportError,
+  type ColumnSpec,
+  type Table,
+} from '../stats/table-import';
+
+/**
+ * A single per-case label row: caseId, binary label (0/1), optional score in [0,1]
+ * and optional pseudonymous patient id (several cases of one patient are resampled
+ * together by the patient-level bootstrap).
+ */
 export interface CaseLabel {
   caseId: string;
   label: number;
   score?: number;
+  patientId?: string;
 }
 
-const CASE_ID_ALIASES = ['caseid', 'case', 'id', 'accession'] as const;
-const LABEL_ALIASES = ['label', 'class', 'truth', 'y'] as const;
-const SCORE_ALIASES = ['score', 'prob', 'probability', 'p'] as const;
+const LABEL_COLUMNS: readonly ColumnSpec[] = [
+  { key: 'caseId', label: 'case ID', aliases: CASE_ID_ALIASES, required: true },
+  { key: 'label', label: 'label', aliases: ['label', 'class', 'truth', 'y', 'gt', 'ground_truth', 'outcome'], required: true },
+  { key: 'score', label: 'score', aliases: ['score', 'prob', 'probability', 'p', 'pred', 'prediction'], required: false },
+  { key: 'patientId', label: 'patient ID', aliases: PATIENT_ID_ALIASES, required: false },
+];
 
 /**
  * Coerce a raw cell value to a binary label (0 or 1), or throw if unparseable.
  * @param raw the raw string cell for the label column
  * @returns 0 or 1
  */
-function coerceLabel(raw: string): number {
-  const v = raw.trim().toLowerCase();
-  if (v === '1' || v === 'true' || v === 'positive' || v === 'present') return 1;
-  if (v === '0' || v === 'false' || v === 'negative' || v === 'absent') return 0;
-  throw new Error(`Unparseable label value: ${JSON.stringify(raw)}`);
+function coerceLabel(raw: string, where = ''): number {
+  const v = coerceBinaryLabel(raw);
+  if (v === undefined) {
+    throw new TableImportError(
+      `${where}label "${raw.trim()}" is not a binary outcome. Use 1/0, positive/negative, true/false or yes/no.`,
+    );
+  }
+  return v;
 }
 
 /**
- * Split a single CSV line into fields, honoring simple double-quoted fields.
- * @param line one physical CSV line
- * @returns array of unescaped field strings
+ * Parse a label table (CSV, semicolon or TAB text, or a sheet from .xlsx) into
+ * CaseLabel rows. Headers are matched by alias, ignoring case, spaces and `_`
+ * (caseId / case_id / CaseID / case, label / truth / class, score / prob,
+ * patientId / patient_id / PatientID). Decimal commas are accepted with ; or TAB.
+ * @returns parsed rows in file order; throws a user-facing TableImportError
  */
-function splitCsvLine(line: string): string[] {
-  const out: string[] = [];
-  let cur = '';
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i]!;
-    if (inQuotes) {
-      if (ch === '"') {
-        if (line[i + 1] === '"') {
-          cur += '"';
-          i++;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        cur += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ',') {
-      out.push(cur);
-      cur = '';
-    } else {
-      cur += ch;
-    }
-  }
-  out.push(cur);
-  return out;
-}
-
-/**
- * Find the index of the first header column matching any alias, or -1 if none.
- * @param header lowercased, trimmed header field names
- * @param aliases accepted alias names
- * @returns matching column index or -1
- */
-function findColumn(header: string[], aliases: readonly string[]): number {
-  for (let i = 0; i < header.length; i++) {
-    if (aliases.includes(header[i]!)) return i;
-  }
-  return -1;
-}
-
-/**
- * Parse CSV label text into CaseLabel rows; first non-empty line is the header.
- * @param text CSV document; column names are case-insensitive with synonyms
- * @returns parsed rows in file order; throws on missing required columns or bad label
- */
-export function parseLabelCsv(text: string): CaseLabel[] {
-  const lines = text.split(/\r?\n/);
-  let headerIdx = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i]!.trim() !== '') {
-      headerIdx = i;
-      break;
-    }
-  }
-  if (headerIdx === -1) throw new Error('Empty CSV: no header row found');
-
-  const header = splitCsvLine(lines[headerIdx]!).map((h) => h.trim().toLowerCase());
-  const idIdx = findColumn(header, CASE_ID_ALIASES);
-  const labelIdx = findColumn(header, LABEL_ALIASES);
-  const scoreIdx = findColumn(header, SCORE_ALIASES);
-  if (idIdx === -1) throw new Error('Missing required caseId column');
-  if (labelIdx === -1) throw new Error('Missing required label column');
-
-  const rows: CaseLabel[] = [];
-  for (let i = headerIdx + 1; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (line.trim() === '') continue;
-    const fields = splitCsvLine(line);
-    const caseId = (fields[idIdx] ?? '').trim();
-    const label = coerceLabel(fields[labelIdx] ?? '');
-    const row: CaseLabel = { caseId, label };
-    if (scoreIdx !== -1) {
-      const rawScore = (fields[scoreIdx] ?? '').trim();
-      if (rawScore !== '') {
-        const score = Number(rawScore);
-        if (!Number.isFinite(score)) {
-          throw new Error(`Unparseable score value: ${JSON.stringify(rawScore)}`);
-        }
+export function parseLabelCsv(input: string | Table): CaseLabel[] {
+  const table = asTable(input);
+  const cols = resolveColumns(table, LABEL_COLUMNS);
+  return table.rows.map((cells, i) => {
+    const rowNo = table.rowNumbers[i]!;
+    const caseId = (cells[cols.caseId!] ?? '').trim();
+    if (!caseId) throw new TableImportError(`Row ${rowNo}: the case ID is empty.`, rowNo);
+    const row: CaseLabel = { caseId, label: coerceLabel(cells[cols.label!] ?? '', `Row ${rowNo}: `) };
+    if (cols.score !== undefined) {
+      const raw = cells[cols.score] ?? '';
+      const score = parseNumberCell(raw, table.decimalComma);
+      if (score !== undefined) {
+        if (!Number.isFinite(score)) throw notANumber(rowNo, 'score', raw, table.decimalComma);
         row.score = score;
       }
     }
-    rows.push(row);
-  }
-  return rows;
+    const pid = cols.patientId === undefined ? '' : (cells[cols.patientId] ?? '').trim();
+    if (pid) row.patientId = pid;
+    return row;
+  });
+}
+
+/** Read a label file chosen by the user: .json, .csv / .tsv / .txt or .xlsx. */
+export async function parseLabelFile(name: string, bytes: Uint8Array): Promise<CaseLabel[]> {
+  if (name.toLowerCase().endsWith('.json')) return parseLabelJson(new TextDecoder().decode(bytes));
+  return parseLabelCsv(await readTableFile(name, bytes));
 }
 
 /**
@@ -153,6 +117,8 @@ export function parseLabelJson(text: string): CaseLabel[] {
       throw new Error(`Row ${i} has missing or invalid label`);
     }
     const row: CaseLabel = { caseId: caseIdRaw, label };
+    const pid = rec['patientId'] ?? rec['patient_id'];
+    if (typeof pid === 'string' && pid.trim() !== '') row.patientId = pid.trim();
     const scoreRaw = rec['score'];
     if (scoreRaw !== undefined && scoreRaw !== null) {
       if (typeof scoreRaw !== 'number' || !Number.isFinite(scoreRaw)) {

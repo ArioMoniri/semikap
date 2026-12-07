@@ -14,6 +14,8 @@ import {
 } from '../lib/fs/opfs';
 import type { ModelManifest } from '../types';
 import type { ModelRecord } from '../lib/state/store';
+import { useBenchmarkStore } from '../lib/state/benchmarkStore';
+import { lastModelOffer, type LastModelOffer } from '../lib/state/profile-data';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card';
 import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
@@ -55,6 +57,17 @@ export function ModelPicker({ onLoaded, current }: Props) {
   useEffect(() => {
     void refreshCache();
   }, [refreshCache]);
+
+  // The profile's last model: offered with one click when still cached, never loaded on its own.
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
+  const [offer, setOffer] = useState<LastModelOffer>({ kind: 'none' });
+  useEffect(() => {
+    let cancelled = false;
+    if (profileId) void lastModelOffer(profileId, { cachedHashes: cached.map((c) => c.hash), loadedHash: current?.hash ?? null }).then((o) => !cancelled && setOffer(o));
+    return () => {
+      cancelled = true;
+    };
+  }, [profileId, cached, current]);
 
   const handlePickModel = useCallback(async () => {
     setError(null);
@@ -256,6 +269,11 @@ export function ModelPicker({ onLoaded, current }: Props) {
         </Button>
       </CardHeader>
       <CardContent className="space-y-3">
+        {offer.kind === 'cached' && !current && (
+          <Button size="sm" variant="outline" onClick={() => { const m = cached.find((c) => c.hash === offer.ref.hash); if (m) void handleLoadFromCache(m); }}>
+            {offer.label}
+          </Button>
+        )}
         {current && (
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 text-xs">

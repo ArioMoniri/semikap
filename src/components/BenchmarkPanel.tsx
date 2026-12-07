@@ -31,6 +31,7 @@ import type { MultiLabelResult } from '../lib/metrics/segmentation';
 import type { MetricsApi } from '../workers/metrics.worker';
 import { captureEnv } from '../lib/benchmark/env';
 import { summarizeSegmentation, type BenchmarkRecord } from '../lib/benchmark/types';
+import { summarizeByTask } from '../lib/benchmark/task-summary';
 import { recordsToCsv, recordsToJson } from '../lib/benchmark/export';
 import { generateHtmlReport } from '../lib/benchmark/report';
 import { appendRecord, listRecords, clearRecords } from '../lib/benchmark/store';
@@ -627,7 +628,7 @@ export function BenchmarkPanel() {
       {/* Comparison */}
       <section className="space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
         <div className="flex items-center justify-between">
-          <div className="font-semibold text-tamias-ink dark:text-slate-100">Comparison ({records.length} runs)</div>
+          <div className="font-semibold text-tamias-ink dark:text-slate-100">Comparison</div>
           {records.length > 0 && (
             <div className="flex gap-1">
               <Button
@@ -668,8 +669,9 @@ export function BenchmarkPanel() {
             </div>
           )}
         </div>
+        <div className="text-slate-500 dark:text-slate-400" data-testid="benchmark-task-summary">{summarizeByTask(records).sentence}</div>
         {summary.length === 0 ? (
-          <div className="text-slate-400">No scored runs yet.</div>
+          <div className="text-slate-400">No segmentation runs to tabulate yet; classification runs are compared in the panels below.</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-[11px]">
@@ -709,7 +711,7 @@ export function BenchmarkPanel() {
 
       {/* Paired t leaderboard + decision-aware scoring, and step-level trace scoring */}
       <ModelComparePanel records={records} />
-      <TraceEvalPanel />
+      <TraceEvalPanel key={`traces-${profileId ?? ''}`} />
 
       {/* AUROC comparison (DeLong) + paired classifier (McNemar) from imported scores */}
       <BenchmarkRocComparePanel />
@@ -729,7 +731,7 @@ export function BenchmarkPanel() {
         reference={reference}
         records={records}
       />
-      <MonitoringPanel records={records} profileId={profileId} />
+      <MonitoringPanel key={`monitoring-${profileId ?? ''}`} records={records} profileId={profileId} />
 
       {busy && <div className="text-tamias-accent">{busy}</div>}
       {notice && <div className="text-emerald-600 dark:text-emerald-400">{notice}</div>}

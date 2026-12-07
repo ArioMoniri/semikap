@@ -8,8 +8,21 @@
  *  - Classification: one row per case with a truth label and two model scores
  *    (for DeLong / McNemar).
  *
- * Pure + deterministic. No I/O, no network — only string → typed rows.
+ * Input may be comma, semicolon or TAB separated text, or an .xlsx sheet read
+ * by `readTableFile` (./table-import). Errors are user-facing
+ * `TableImportError`s. No network.
  */
+
+import {
+  asTable,
+  notANumber,
+  parseNumberCell,
+  readTableFile,
+  resolveColumns,
+  TableImportError,
+  type ColumnSpec,
+  type Table,
+} from './table-import';
 
 /** A single already-computed segmentation result for one case and one model. */
 export interface SegResultRow {
@@ -43,151 +56,81 @@ export interface ClsResultRow {
   patientId?: string;
 }
 
-const PATIENT_ALIASES = ['patientid', 'patient_id', 'patient', 'subject', 'subjectid', 'subject_id'];
+/** Accepted header names for a pseudonymous patient id (matched ignoring case, spaces and `_`). */
+export const PATIENT_ID_ALIASES = ['patientId', 'patient_id', 'PatientID', 'patient', 'subject', 'subject_id', 'subjectId'];
+/** Accepted header names for the case id. */
+export const CASE_ID_ALIASES = ['caseId', 'case_id', 'CaseID', 'case', 'id', 'accession'];
 
-/** Case-insensitive header aliases for each logical column. */
-const SEG_ALIASES: Readonly<Record<string, readonly string[]>> = {
-  caseId: ['caseid', 'case', 'id', 'accession', 'case_id'],
-  model: ['model', 'algorithm', 'method', 'system'],
-  dice: ['dice', 'dsc'],
-  iou: ['iou', 'jaccard'],
-  hd95Mm: ['hd95', 'hd95mm', 'hd95_mm', 'hausdorff95'],
-  assd: ['assd', 'asd', 'msd'],
-  patientId: PATIENT_ALIASES,
-};
+const SEG_COLUMNS: readonly ColumnSpec[] = [
+  { key: 'caseId', label: 'case ID', aliases: CASE_ID_ALIASES, required: true },
+  { key: 'model', label: 'model', aliases: ['model', 'model_name', 'algorithm', 'method', 'system'], required: true },
+  { key: 'dice', label: 'Dice', aliases: ['dice', 'DSC', 'dice_score'], required: true },
+  { key: 'iou', label: 'IoU', aliases: ['iou', 'jaccard'], required: false },
+  { key: 'hd95Mm', label: 'HD95 (mm)', aliases: ['hd95', 'hd95_mm', 'HD95 (mm)', 'hausdorff95'], required: false },
+  { key: 'assd', label: 'ASSD (mm)', aliases: ['assd', 'assd_mm', 'asd', 'msd'], required: false },
+  { key: 'patientId', label: 'patient ID', aliases: PATIENT_ID_ALIASES, required: false },
+];
 
-const CLS_ALIASES: Readonly<Record<string, readonly string[]>> = {
-  caseId: ['caseid', 'case', 'id', 'accession', 'case_id'],
-  label: ['label', 'truth', 'y', 'gt', 'class'],
-  scoreA: ['scorea', 'score_a', 'a', 'modela', 'model_a', 'proba'],
-  scoreB: ['scoreb', 'score_b', 'b', 'modelb', 'model_b', 'probb'],
-  patientId: PATIENT_ALIASES,
-};
+const CLS_COLUMNS: readonly ColumnSpec[] = [
+  { key: 'caseId', label: 'case ID', aliases: CASE_ID_ALIASES, required: true },
+  { key: 'label', label: 'label', aliases: ['label', 'truth', 'y', 'gt', 'ground_truth', 'class', 'outcome'], required: true },
+  { key: 'scoreA', label: 'model A score', aliases: ['scoreA', 'score_a', 'a', 'modelA', 'model_a', 'probA', 'prob_a'], required: true },
+  { key: 'scoreB', label: 'model B score', aliases: ['scoreB', 'score_b', 'b', 'modelB', 'model_b', 'probB', 'prob_b'], required: true },
+  { key: 'patientId', label: 'patient ID', aliases: PATIENT_ID_ALIASES, required: false },
+];
 
-/** Auto-detect the delimiter: TAB if the first line has more tabs than commas. */
-function detectDelimiter(firstLine: string): string {
-  const tabs = (firstLine.match(/\t/g) ?? []).length;
-  const commas = (firstLine.match(/,/g) ?? []).length;
-  return tabs > commas ? '\t' : ',';
-}
-
-/** Split raw text into non-blank logical lines (handles \r\n / \r / \n). */
-function splitLines(text: string): string[] {
-  return text
-    .split(/\r\n|\r|\n/)
-    .filter((line) => line.trim().length > 0);
-}
-
-/** Normalise a header cell to its alias key (lower-cased, trimmed). */
-function normHeader(cell: string): string {
-  return cell.trim().toLowerCase();
+function cellOf(row: readonly string[], idx: number | undefined): string {
+  return idx === undefined ? '' : (row[idx] ?? '').trim();
 }
 
 /**
- * Build a map from logical column name → column index using the alias table.
- * Returns undefined index for columns not present.
- */
-function resolveColumns(
-  headerCells: string[],
-  aliases: Readonly<Record<string, readonly string[]>>,
-): Record<string, number | undefined> {
-  const normalized = headerCells.map(normHeader);
-  const out: Record<string, number | undefined> = {};
-  for (const key of Object.keys(aliases)) {
-    const candidates = aliases[key]!;
-    let found: number | undefined;
-    for (let i = 0; i < normalized.length; i++) {
-      if (candidates.includes(normalized[i]!)) {
-        found = i;
-        break;
-      }
-    }
-    out[key] = found;
-  }
-  return out;
-}
-
-/** Parse a numeric cell; returns undefined when blank, NaN when unparseable. */
-function parseNum(cell: string | undefined): number | undefined {
-  if (cell === undefined) return undefined;
-  const t = cell.trim();
-  if (t.length === 0) return undefined;
-  return Number(t);
-}
-
-/**
- * Parse a segmentation results CSV/TSV into typed rows.
+ * Parse a segmentation results table (one row per case and model) into typed rows.
  *
- * The delimiter (comma or TAB) is auto-detected from the header line. The first
- * non-blank line is the header; column names are matched case-insensitively via
- * aliases. `caseId`, `model` and `dice` are required; `iou`, `hd95Mm` and
- * `assd` are optional and only set when present and non-blank.
+ * Accepts comma, semicolon or TAB separated text (decimal commas allowed with ;
+ * or TAB) or a {@link Table} read from .xlsx by {@link readTableFile}. Headers
+ * are matched by alias, ignoring case, spaces and underscores. `caseId`,
+ * `model` and `dice` are required; `iou`, `hd95`, `assd` and `patientId` are
+ * optional.
  *
- * @param text - Raw CSV/TSV file contents.
- * @returns One {@link SegResultRow} per non-blank data line.
- * @throws Error with a precise message when a required column is missing, a
- *   required cell is blank, or the dice value cannot be parsed.
+ * @throws TableImportError with a message for the user: the missing column and
+ *   its accepted names, or the row and value that could not be read.
  */
-export function parseSegResultsCsv(text: string): SegResultRow[] {
-  const lines = splitLines(text);
-  if (lines.length === 0) {
-    throw new Error('parseSegResultsCsv: input is empty (no header line found).');
-  }
-  const delim = detectDelimiter(lines[0]!);
-  const cols = resolveColumns(lines[0]!.split(delim), SEG_ALIASES);
-
-  for (const req of ['caseId', 'model', 'dice'] as const) {
-    if (cols[req] === undefined) {
-      throw new Error(
-        `parseSegResultsCsv: required column '${req}' not found in header. ` +
-          `Expected one of: ${SEG_ALIASES[req]!.join(', ')}.`,
-      );
-    }
-  }
-
+export function parseSegResultsCsv(input: string | Table): SegResultRow[] {
+  const table = asTable(input);
+  const cols = resolveColumns(table, SEG_COLUMNS);
+  const label = (k: string) => SEG_COLUMNS.find((c) => c.key === k)!.label;
   const rows: SegResultRow[] = [];
-  for (let li = 1; li < lines.length; li++) {
-    const cells = lines[li]!.split(delim);
-    const caseId = (cells[cols.caseId!] ?? '').trim();
-    const model = (cells[cols.model!] ?? '').trim();
-    if (caseId.length === 0) {
-      throw new Error(`parseSegResultsCsv: blank caseId on data line ${li + 1}.`);
-    }
-    if (model.length === 0) {
-      throw new Error(`parseSegResultsCsv: blank model on data line ${li + 1}.`);
-    }
-
-    const dice = parseNum(cells[cols.dice!]);
-    if (dice === undefined || Number.isNaN(dice)) {
-      throw new Error(
-        `parseSegResultsCsv: unparseable dice value '${
-          cells[cols.dice!] ?? ''
-        }' on data line ${li + 1}.`,
-      );
-    }
-
+  table.rows.forEach((cells, i) => {
+    const rowNo = table.rowNumbers[i]!;
+    const caseId = cellOf(cells, cols.caseId);
+    const model = cellOf(cells, cols.model);
+    if (!caseId) throw new TableImportError(`Row ${rowNo}: the case ID is empty.`, rowNo);
+    if (!model) throw new TableImportError(`Row ${rowNo}: the model name is empty.`, rowNo);
+    const rawDice = cells[cols.dice!] ?? '';
+    const dice = parseNumberCell(rawDice, table.decimalComma);
+    if (dice === undefined) throw new TableImportError(`Row ${rowNo}: the Dice value is empty.`, rowNo);
+    if (Number.isNaN(dice)) throw notANumber(rowNo, 'Dice', rawDice, table.decimalComma);
     const row: SegResultRow = { caseId, model, dice };
-    const pid = cols.patientId === undefined ? '' : (cells[cols.patientId] ?? '').trim();
+    const pid = cellOf(cells, cols.patientId);
     if (pid) row.patientId = pid;
-
     for (const opt of ['iou', 'hd95Mm', 'assd'] as const) {
       const idx = cols[opt];
       if (idx === undefined) continue;
-      const val = parseNum(cells[idx]);
+      const raw = cells[idx] ?? '';
+      const val = parseNumberCell(raw, table.decimalComma);
       if (val === undefined) continue;
-      if (Number.isNaN(val)) {
-        throw new Error(
-          `parseSegResultsCsv: unparseable ${opt} value '${
-            cells[idx] ?? ''
-          }' on data line ${li + 1}.`,
-        );
-      }
+      if (Number.isNaN(val)) throw notANumber(rowNo, label(opt), raw, table.decimalComma);
       row[opt] = val;
     }
-
     rows.push(row);
-  }
+  });
+  return rows;
+}
 
+/** Read a segmentation results file (.csv, .tsv, .txt or .xlsx) chosen by the user. */
+export async function parseSegResultsFile(name: string, bytes: Uint8Array): Promise<SegResultRow[]> {
+  const rows = parseSegResultsCsv(await readTableFile(name, bytes));
+  if (rows.length === 0) throw new TableImportError(`${name}: the header was read but there are no data rows.`);
   return rows;
 }
 
@@ -249,88 +192,57 @@ export function pairSegResults(
 }
 
 /** Coerce a raw label cell to 0 / 1; returns undefined when unrecognised. */
-function coerceLabel(cell: string | undefined): number | undefined {
+export function coerceBinaryLabel(cell: string | undefined): number | undefined {
   if (cell === undefined) return undefined;
   const t = cell.trim().toLowerCase();
   if (t.length === 0) return undefined;
-  if (['1', 'true', 'positive', 'present', 'pos', 'yes'].includes(t)) return 1;
-  if (['0', 'false', 'negative', 'absent', 'neg', 'no'].includes(t)) return 0;
-  const n = Number(t);
-  if (n === 1) return 1;
-  if (n === 0) return 0;
+  if (['1', '1.0', 'true', 'positive', 'present', 'pos', 'yes'].includes(t)) return 1;
+  if (['0', '0.0', 'false', 'negative', 'absent', 'neg', 'no'].includes(t)) return 0;
   return undefined;
 }
 
 /**
- * Parse a classification results CSV/TSV into typed rows (for DeLong / McNemar).
+ * Parse a classification results table (one row per case: label and two model
+ * scores, for DeLong / McNemar / decision-aware scoring). Same input rules as
+ * {@link parseSegResultsCsv}. The label is coerced to 0/1 (1/0, true/false,
+ * positive/negative, present/absent, yes/no). `patientId` is optional.
  *
- * The delimiter (comma or TAB) is auto-detected from the header line. The first
- * non-blank line is the header; column names are matched case-insensitively via
- * aliases. `caseId`, `label`, `scoreA` and `scoreB` are all required. The label
- * is coerced to 0/1 (accepts 1/0, true/false, positive/negative, present/absent).
- *
- * @param text - Raw CSV/TSV file contents.
- * @returns One {@link ClsResultRow} per non-blank data line.
- * @throws Error with a precise message when a required column is missing, a
- *   label cannot be coerced, or a score cannot be parsed.
+ * @throws TableImportError with a message for the user.
  */
-export function parseClsResultsCsv(text: string): ClsResultRow[] {
-  const lines = splitLines(text);
-  if (lines.length === 0) {
-    throw new Error('parseClsResultsCsv: input is empty (no header line found).');
-  }
-  const delim = detectDelimiter(lines[0]!);
-  const cols = resolveColumns(lines[0]!.split(delim), CLS_ALIASES);
-
-  for (const req of ['caseId', 'label', 'scoreA', 'scoreB'] as const) {
-    if (cols[req] === undefined) {
-      throw new Error(
-        `parseClsResultsCsv: required column '${req}' not found in header. ` +
-          `Expected one of: ${CLS_ALIASES[req]!.join(', ')}.`,
-      );
-    }
-  }
-
+export function parseClsResultsCsv(input: string | Table): ClsResultRow[] {
+  const table = asTable(input);
+  const cols = resolveColumns(table, CLS_COLUMNS);
   const rows: ClsResultRow[] = [];
-  for (let li = 1; li < lines.length; li++) {
-    const cells = lines[li]!.split(delim);
-    const caseId = (cells[cols.caseId!] ?? '').trim();
-    if (caseId.length === 0) {
-      throw new Error(`parseClsResultsCsv: blank caseId on data line ${li + 1}.`);
-    }
-
-    const label = coerceLabel(cells[cols.label!]);
+  table.rows.forEach((cells, i) => {
+    const rowNo = table.rowNumbers[i]!;
+    const caseId = cellOf(cells, cols.caseId);
+    if (!caseId) throw new TableImportError(`Row ${rowNo}: the case ID is empty.`, rowNo);
+    const rawLabel = cells[cols.label!] ?? '';
+    const label = coerceBinaryLabel(rawLabel);
     if (label === undefined) {
-      throw new Error(
-        `parseClsResultsCsv: unparseable label '${
-          cells[cols.label!] ?? ''
-        }' on data line ${li + 1}.`,
+      throw new TableImportError(
+        `Row ${rowNo}: label "${rawLabel.trim()}" is not a binary outcome. Use 1/0, positive/negative, true/false or yes/no.`,
+        rowNo,
       );
     }
-
-    const scoreA = parseNum(cells[cols.scoreA!]);
-    if (scoreA === undefined || Number.isNaN(scoreA)) {
-      throw new Error(
-        `parseClsResultsCsv: unparseable scoreA '${
-          cells[cols.scoreA!] ?? ''
-        }' on data line ${li + 1}.`,
-      );
-    }
-
-    const scoreB = parseNum(cells[cols.scoreB!]);
-    if (scoreB === undefined || Number.isNaN(scoreB)) {
-      throw new Error(
-        `parseClsResultsCsv: unparseable scoreB '${
-          cells[cols.scoreB!] ?? ''
-        }' on data line ${li + 1}.`,
-      );
-    }
-
-    const row: ClsResultRow = { caseId, label, scoreA, scoreB };
-    const pid = cols.patientId === undefined ? '' : (cells[cols.patientId] ?? '').trim();
+    const score = (key: 'scoreA' | 'scoreB', what: string): number => {
+      const raw = cells[cols[key]!] ?? '';
+      const v = parseNumberCell(raw, table.decimalComma);
+      if (v === undefined) throw new TableImportError(`Row ${rowNo}: the ${what} is empty.`, rowNo);
+      if (!Number.isFinite(v)) throw notANumber(rowNo, what, raw, table.decimalComma);
+      return v;
+    };
+    const row: ClsResultRow = { caseId, label, scoreA: score('scoreA', 'model A score'), scoreB: score('scoreB', 'model B score') };
+    const pid = cellOf(cells, cols.patientId);
     if (pid) row.patientId = pid;
     rows.push(row);
-  }
+  });
+  return rows;
+}
 
+/** Read a classification results file (.csv, .tsv, .txt or .xlsx) chosen by the user. */
+export async function parseClsResultsFile(name: string, bytes: Uint8Array): Promise<ClsResultRow[]> {
+  const rows = parseClsResultsCsv(await readTableFile(name, bytes));
+  if (rows.length === 0) throw new TableImportError(`${name}: the header was read but there are no data rows.`);
   return rows;
 }

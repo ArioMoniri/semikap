@@ -16,17 +16,19 @@ import { resampledTtest, kfoldTtest, repeatedKfoldTtest, pairedDifferences } fro
 import { wilcoxonSignedRank, permutationTest, bootstrapDiffCI } from '../lib/stats/paired-tests';
 import { bayesianCorrelatedTtest, rhoFromSizes } from '../lib/stats/bayesian';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
+import {
+  compareClassificationRuns,
+  compareMetricsFor,
+  defaultCompareMetric,
+  describeClassificationComparison,
+  describePairs,
+  pairedMetricValues,
+  type CompareMetric,
+} from '../lib/eval/compare-records';
 import { Button } from './ui/Button';
 
-type Metric = 'dice' | 'iou' | 'hd95' | 'auroc';
 type UITest = 'resampled' | 'kfold' | 'repeated-kfold' | 'wilcoxon' | 'permutation' | 'bootstrap' | 'bayesian';
 
-const METRICS: { key: Metric; label: string }[] = [
-  { key: 'dice', label: 'Dice' },
-  { key: 'iou', label: 'IoU' },
-  { key: 'hd95', label: 'HD95' },
-  { key: 'auroc', label: 'AUROC' },
-];
 const TESTS: { key: UITest; label: string }[] = [
   { key: 'resampled', label: 'Corrected t-test — resampled' },
   { key: 'kfold', label: 'Corrected t-test — k-fold CV' },
@@ -40,22 +42,6 @@ const TESTS: { key: UITest; label: string }[] = [
 function modelKey(r: BenchmarkRecord): string {
   return `${r.model.name}@${r.model.version}`;
 }
-function metricValue(r: BenchmarkRecord, m: Metric): number | undefined {
-  if (m === 'auroc') return r.classification?.auroc;
-  const seg = r.segmentation;
-  if (!seg || seg.length === 0) return undefined;
-  const vals = seg.map((s) => (m === 'dice' ? s.dice : m === 'iou' ? s.iou : s.hd95Mm)).filter((v) => Number.isFinite(v));
-  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : undefined;
-}
-function caseMap(records: BenchmarkRecord[], model: string, m: Metric): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const r of records) {
-    if (modelKey(r) !== model) continue;
-    const v = metricValue(r, m);
-    if (v !== undefined) out.set(r.case.caseId, v);
-  }
-  return out;
-}
 function fmt(n: number, d = 4): string {
   return Number.isFinite(n) ? n.toFixed(d) : '—';
 }
@@ -64,10 +50,13 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
   const models = useMemo(() => [...new Set(records.map(modelKey))].sort(), [records]);
   const [modelA, setModelA] = useState('');
   const [modelB, setModelB] = useState('');
-  const [metric, setMetric] = useState<Metric>('dice');
+  const metricOptions = useMemo(() => compareMetricsFor(records), [records]);
+  const [picked, setMetric] = useState<CompareMetric | null>(null);
+  const metric = picked && metricOptions.some((m) => m.key === picked) ? picked : defaultCompareMetric(records);
   const [test, setTest] = useState<UITest>('resampled');
-  const [n1, setN1] = useState(90);
-  const [n2, setN2] = useState(10);
+  // No default resample sizes: they set the variance correction and must describe the user's own design.
+  const [n1, setN1] = useState<number | ''>('');
+  const [n2, setN2] = useState<number | ''>('');
   const [k, setK] = useState(10);
   const [r, setR] = useState(2);
   const [rope, setRope] = useState(0.01);
@@ -97,11 +86,25 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
       setError('Pick two different models.');
       return;
     }
-    const { diffs } = pairedDifferences(caseMap(records, a, metric), caseMap(records, b, metric));
-    const head = `${diffs.length} paired case(s) · metric ${metric}`;
     try {
+      const pairs = pairedMetricValues(records, a, b, metric);
+      if (pairs.unit === 'run') {
+        // AUROC of stored classification runs: one value per run, so compare the runs' cases with DeLong.
+        setLines(describeClassificationComparison(compareClassificationRuns(records, a, b)));
+        return;
+      }
+      const head = describePairs(pairs);
+      const { diffs } = pairedDifferences(
+        new Map(pairs.caseIds.map((id, i) => [id, pairs.a[i]!])),
+        new Map(pairs.caseIds.map((id, i) => [id, pairs.b[i]!])),
+      );
+      if ((test === 'resampled' || test === 'repeated-kfold' || test === 'bayesian') && (n1 === '' || n2 === '' || n1 < 1 || n2 < 1)) {
+        setLines([head]);
+        setError('Enter n₁ and n₂, the training and test set sizes of each resample: the correction depends on them.');
+        return;
+      }
       if (test === 'resampled') {
-        const x = resampledTtest(diffs, n1, n2);
+        const x = resampledTtest(diffs, Number(n1), Number(n2));
         setLines([head, `t ${fmt(x.t, 3)} · df ${x.df} · corrected p ${fmt(x.pValue)} · mean(A−B) ${fmt(x.meanDiff)}`]);
         setSig(x.significant);
       } else if (test === 'kfold') {
@@ -109,7 +112,7 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
         setLines([head, `t ${fmt(x.t, 3)} · df ${x.df} · corrected p ${fmt(x.pValue)} · mean(A−B) ${fmt(x.meanDiff)}`]);
         setSig(x.significant);
       } else if (test === 'repeated-kfold') {
-        const x = repeatedKfoldTtest(diffs, k, r, n1, n2);
+        const x = repeatedKfoldTtest(diffs, k, r, Number(n1), Number(n2));
         setLines([head, `t ${fmt(x.t, 3)} · df ${x.df} · corrected p ${fmt(x.pValue)} · mean(A−B) ${fmt(x.meanDiff)}`]);
         setSig(x.significant);
       } else if (test === 'wilcoxon') {
@@ -125,7 +128,7 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
         setLines([head, `mean(A−B) ${fmt(x.meanDiff)} · 95% CI [${fmt(x.ciLow)}, ${fmt(x.ciHigh)}] · p ${fmt(x.pValue)}`]);
         setSig(x.significant);
       } else {
-        const x = bayesianCorrelatedTtest(diffs, rhoFromSizes(n1, n2), rope);
+        const x = bayesianCorrelatedTtest(diffs, rhoFromSizes(Number(n1), Number(n2)), rope);
         setLines([
           head,
           `mean(A−B) ${fmt(x.meanDiff)} · ROPE ±${rope}`,
@@ -157,8 +160,8 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
           </select>
         </label>
         <label className="text-slate-500 dark:text-slate-400">Metric
-          <select value={metric} onChange={(e) => setMetric(e.target.value as Metric)} className="mt-0.5 block w-full rounded border border-slate-300 px-1 py-0.5 dark:border-slate-600 dark:bg-slate-800">
-            {METRICS.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+          <select value={metric} onChange={(e) => setMetric(e.target.value as CompareMetric)} className="mt-0.5 block w-full rounded border border-slate-300 px-1 py-0.5 dark:border-slate-600 dark:bg-slate-800">
+            {metricOptions.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
           </select>
         </label>
         <label className="text-slate-500 dark:text-slate-400">Test
@@ -172,10 +175,10 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
         {needsSizes && (
           <>
             <label className="text-slate-500 dark:text-slate-400">n₁ (train)
-              <input type="number" min={1} value={n1} onChange={(e) => setN1(Number(e.target.value))} className="mt-0.5 block w-16 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800" />
+              <input type="number" min={1} value={n1} placeholder="e.g. 90" onChange={(e) => setN1(e.target.value === '' ? '' : Number(e.target.value))} className="mt-0.5 block w-16 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800" />
             </label>
             <label className="text-slate-500 dark:text-slate-400">n₂ (test)
-              <input type="number" min={0} value={n2} onChange={(e) => setN2(Number(e.target.value))} className="mt-0.5 block w-16 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800" />
+              <input type="number" min={1} value={n2} placeholder="e.g. 10" onChange={(e) => setN2(e.target.value === '' ? '' : Number(e.target.value))} className="mt-0.5 block w-16 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800" />
             </label>
           </>
         )}

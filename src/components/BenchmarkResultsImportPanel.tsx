@@ -11,7 +11,8 @@
 import { useRef, useState } from 'react';
 import { FileSpreadsheet, Trash2 } from 'lucide-react';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
-import { parseSegResultsCsv } from '../lib/stats/results-import';
+import { parseSegResultsFile } from '../lib/stats/results-import';
+import { exampleResultsFile } from '../lib/benchmark/example-results';
 import { segRowsToRecords } from '../lib/benchmark/import-records';
 import { appendRecord } from '../lib/benchmark/store';
 import { Button } from './ui/Button';
@@ -38,13 +39,12 @@ export function BenchmarkResultsImportPanel() {
 
   const importedCount = records.filter((r) => r.model.version === 'imported').length;
 
-  async function onFile(file: File | undefined) {
+  async function onFile(file: { name: string; arrayBuffer(): Promise<ArrayBuffer> } | undefined) {
     setNotice(null);
     setError(null);
     if (!file || !profileId) return;
     try {
-      const text = await file.text();
-      const rows = parseSegResultsCsv(text);
+      const rows = await parseSegResultsFile(file.name, new Uint8Array(await file.arrayBuffer()));
       if (rows.length === 0) {
         setError('No data rows found in that file.');
         return;
@@ -84,14 +84,14 @@ export function BenchmarkResultsImportPanel() {
       </div>
       <div className="text-slate-500 dark:text-slate-400">
         One row per <em>case, model</em> with a <code>dice</code> column (optionally{' '}
-        <code>iou</code>, <code>hd95</code>, <code>assd</code>). Comma or TAB. No inference, no upload.
+        <code>iou</code>, <code>hd95</code>, <code>assd</code>, <code>patientId</code>). CSV (comma, semicolon or TAB; decimal commas with ; or TAB) or .xlsx. No inference, no upload.
       </div>
       <label className="block text-slate-500 dark:text-slate-400">
-        Results file (.csv / .tsv)
+        Results file (.csv / .tsv / .xlsx)
         <input
           ref={inputRef}
           type="file"
-          accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values"
+          accept=".csv,.tsv,.txt,.xlsx,text/csv,text/tab-separated-values"
           className="mt-0.5 block w-full text-xs"
           onChange={(e) => void onFile(e.target.files?.[0])}
         />
@@ -103,6 +103,9 @@ export function BenchmarkResultsImportPanel() {
           onClick={() => download('tamias-results-template.csv', TEMPLATE, 'text/csv')}
         >
           <FileSpreadsheet className="h-3 w-3" /> Download template
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => { const f = exampleResultsFile('segmentation'); void onFile({ name: f.name, arrayBuffer: async () => f.bytes.slice().buffer }); }}>
+          Load example
         </Button>
         {importedCount > 0 && (
           <Button size="sm" variant="ghost" onClick={clearImported}>

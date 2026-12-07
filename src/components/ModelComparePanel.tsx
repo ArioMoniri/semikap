@@ -20,7 +20,8 @@ import { useMemo, useState } from 'react';
 import { Scale, FileUp } from 'lucide-react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import {
-  COMPARE_METRICS,
+  compareMetricsFor,
+  defaultCompareMetric,
   classificationRunModels,
   metricMapsByModel,
   pairClassificationRuns,
@@ -28,7 +29,8 @@ import {
   type CompareMetric,
 } from '../lib/eval/compare-records';
 import { pairedLeaderboard, type Adjustment, type Leaderboard, type PairComparison } from '../lib/stats/paired-t';
-import { parseClsResultsCsv, type ClsResultRow } from '../lib/stats/results-import';
+import { parseClsResultsFile, type ClsResultRow } from '../lib/stats/results-import';
+import { exampleResultsFile } from '../lib/benchmark/example-results';
 import {
   compareThresholdWeightedScores,
   decisionCurve,
@@ -227,11 +229,11 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
   const [centers, setCenters] = useState('0.1, 0.3');
   const [width, setWidth] = useState(0.03);
 
-  async function onFile(file: File | undefined) {
+  async function onFile(file: { name: string; arrayBuffer(): Promise<ArrayBuffer> } | undefined) {
     setFileError(null);
     if (!file) return;
     try {
-      const parsed = parseClsResultsCsv(await file.text());
+      const parsed = await parseClsResultsFile(file.name, new Uint8Array(await file.arrayBuffer()));
       const bad = parsed.find((r) => r.scoreA < 0 || r.scoreA > 1 || r.scoreB < 0 || r.scoreB > 1);
       if (bad) throw new Error(`case ${bad.caseId}: scores must be probabilities in [0, 1].`);
       if (parsed.length < 2) throw new Error('need at least 2 cases.');
@@ -374,10 +376,13 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
         )
       ) : (
         <label className={`block ${MUTED}`}>
-          Probabilities file (.csv / .tsv)
+          Probabilities file (.csv / .tsv / .xlsx)
+          <button type="button" className="ml-2 underline" onClick={() => { const f = exampleResultsFile('classification'); void onFile({ name: f.name, arrayBuffer: async () => f.bytes.slice().buffer }); }}>
+            Load example
+          </button>
           <input
             type="file"
-            accept=".csv,.tsv,.txt,text/csv"
+            accept=".csv,.tsv,.txt,.xlsx,text/csv"
             aria-label="Per-case probabilities file"
             className="mt-0.5 block w-full text-xs"
             onChange={(e) => void onFile(e.target.files?.[0])}
@@ -488,7 +493,9 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
 }
 
 export function ModelComparePanel({ records }: { records: BenchmarkRecord[] }) {
-  const [metric, setMetric] = useState<CompareMetric>('dice');
+  const [picked, setMetric] = useState<CompareMetric | null>(null);
+  const metricOptions = useMemo(() => compareMetricsFor(records), [records]);
+  const metric = picked && metricOptions.some((m) => m.key === picked) ? picked : defaultCompareMetric(records, { perCase: true });
   const [mode, setMode] = useState<'all-pairs' | 'vs-baseline'>('all-pairs');
   const [baseline, setBaseline] = useState('');
   const [adjust, setAdjust] = useState<Adjustment>('holm');
@@ -496,7 +503,7 @@ export function ModelComparePanel({ records }: { records: BenchmarkRecord[] }) {
   const [margin, setMargin] = useState(0);
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
 
-  const meta = COMPARE_METRICS.find((m) => m.key === metric)!;
+  const meta = metricOptions.find((m) => m.key === metric)!;
   const maps = useMemo(() => metricMapsByModel(records, metric), [records, metric]);
   const clusterOf = useMemo(() => patientOfCase(records), [records]);
   const allModels = useMemo(() => [...maps.keys()].sort(), [maps]);
@@ -549,7 +556,7 @@ export function ModelComparePanel({ records }: { records: BenchmarkRecord[] }) {
         <label className={MUTED}>
           Metric
           <select value={metric} onChange={(e) => setMetric(e.target.value as CompareMetric)} className={SELECT}>
-            {COMPARE_METRICS.map((m) => (
+            {metricOptions.map((m) => (
               <option key={m.key} value={m.key}>
                 {m.label} ({m.higherIsBetter ? 'higher' : 'lower'} is better)
               </option>

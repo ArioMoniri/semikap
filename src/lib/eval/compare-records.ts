@@ -14,16 +14,58 @@
 
 import { classificationMetrics } from '../metrics/classification';
 import type { BenchmarkRecord, ClassificationCase } from '../benchmark/types';
+import { deLongTest, type DeLongResult } from '../stats/roc-compare';
+import { alignByCase, pairedTTest, type PairedTResult } from '../stats/paired-t';
+import { bootstrapDiffCI, pairedClusterBootstrap } from '../stats/paired-tests';
 
-export type CompareMetric = 'dice' | 'iou' | 'hd95' | 'assd' | 'auroc';
+export type CompareMetric = 'dice' | 'iou' | 'hd95' | 'assd' | 'auroc' | 'brier';
 
-export const COMPARE_METRICS: readonly { key: CompareMetric; label: string; higherIsBetter: boolean }[] = [
-  { key: 'dice', label: 'Dice', higherIsBetter: true },
-  { key: 'iou', label: 'IoU', higherIsBetter: true },
-  { key: 'hd95', label: 'HD95 (mm)', higherIsBetter: false },
-  { key: 'assd', label: 'ASSD (mm)', higherIsBetter: false },
-  { key: 'auroc', label: 'AUROC', higherIsBetter: true },
+export interface CompareMetricInfo {
+  key: CompareMetric;
+  label: string;
+  higherIsBetter: boolean;
+  task: 'segmentation' | 'classification';
+}
+
+export const COMPARE_METRICS: readonly CompareMetricInfo[] = [
+  { key: 'dice', label: 'Dice', higherIsBetter: true, task: 'segmentation' },
+  { key: 'iou', label: 'IoU', higherIsBetter: true, task: 'segmentation' },
+  { key: 'hd95', label: 'HD95 (mm)', higherIsBetter: false, task: 'segmentation' },
+  { key: 'assd', label: 'ASSD (mm)', higherIsBetter: false, task: 'segmentation' },
+  { key: 'auroc', label: 'AUROC', higherIsBetter: true, task: 'classification' },
+  { key: 'brier', label: 'Brier score (per case)', higherIsBetter: false, task: 'classification' },
 ];
+
+function hasSegmentation(records: readonly BenchmarkRecord[]): boolean {
+  return records.some((r) => r.task === 'segmentation' && (r.segmentation?.length ?? 0) > 0);
+}
+function hasClassification(records: readonly BenchmarkRecord[]): boolean {
+  return records.some((r) => r.task === 'classification' && (r.classification || r.classificationCases?.length));
+}
+
+/**
+ * Metrics that make sense for the records present: segmentation metrics when
+ * there are segmentation runs, AUROC and per-case Brier when there are
+ * classification runs (both when mixed; all when there are none yet).
+ */
+export function compareMetricsFor(records: readonly BenchmarkRecord[]): CompareMetricInfo[] {
+  const seg = hasSegmentation(records);
+  const cls = hasClassification(records);
+  if (!seg && !cls) return [...COMPARE_METRICS];
+  return COMPARE_METRICS.filter((m) => (m.task === 'segmentation' ? seg : cls));
+}
+
+/**
+ * The metric a comparison should start on: Dice when any segmentation run is
+ * present (or nothing is), AUROC for classification-only records (compared with
+ * DeLong). With `perCase`, classification-only records start on the per-case
+ * Brier score, the metric a paired per-case test can use.
+ */
+export function defaultCompareMetric(records: readonly BenchmarkRecord[], opts: { perCase?: boolean } = {}): CompareMetric {
+  const first = compareMetricsFor(records)[0]!.key;
+  // A per-case paired test needs a per-case value: for classification that is the Brier score.
+  return opts.perCase && first === 'auroc' ? 'brier' : first;
+}
 
 function recordModelKey(r: BenchmarkRecord): string {
   return `${r.model.name}@${r.model.version}`;
@@ -34,6 +76,10 @@ function recordModelKey(r: BenchmarkRecord): string {
  * has no such metric at all; NaN when some label's value is missing.
  */
 export function recordMetric(r: BenchmarkRecord, m: CompareMetric): number | undefined {
+  if (m === 'brier') {
+    const v = r.classification?.brier;
+    return v !== undefined && Number.isFinite(v) ? v : undefined;
+  }
   if (m === 'auroc') {
     const v = r.classification?.auroc;
     return v !== undefined && Number.isFinite(v) ? v : undefined;
@@ -47,7 +93,9 @@ export function recordMetric(r: BenchmarkRecord, m: CompareMetric): number | und
 
 /**
  * model key → (case id → metric value), in record order. Models with no finite value
- * for this metric (e.g. HD95 was never computed or imported) are left out.
+ * for this metric (e.g. HD95 was never computed or imported) are left out. For
+ * 'brier', stored classification runs contribute one value per case,
+ * (score − label)²; for 'auroc' each run contributes one value (its AUROC).
  */
 export function metricMapsByModel(
   records: readonly BenchmarkRecord[],
@@ -55,6 +103,13 @@ export function metricMapsByModel(
 ): Map<string, Map<string, number>> {
   const out = new Map<string, Map<string, number>>();
   for (const r of records) {
+    if (metric === 'brier' && r.classificationCases?.length) {
+      // Per-case squared error: the paired unit is the case, not the run.
+      const k = recordModelKey(r);
+      if (!out.has(k)) out.set(k, new Map());
+      for (const c of r.classificationCases) out.get(k)!.set(c.caseId, (c.score - c.label) ** 2);
+      continue;
+    }
     const v = recordMetric(r, metric);
     if (v === undefined) continue;
     const k = recordModelKey(r);
@@ -127,7 +182,10 @@ export interface PairedClassification {
   labels: number[];
   scoresA: number[];
   scoresB: number[];
-  /** Patient id per paired case, when every paired case has one. */
+  /**
+   * Patient id per paired case, when at least one paired case has one; a case without
+   * an id gets a unique id of its own (it counts as its own patient).
+   */
   patients?: string[];
   onlyA: string[];
   onlyB: string[];
@@ -169,6 +227,197 @@ export function pairClassificationRuns(
     patients.push(ca.patientId ?? cb.patientId);
   }
   for (const id of b.keys()) if (!a.has(id)) out.onlyB.push(id);
-  if (patients.length > 0 && patients.every((p) => p !== undefined)) out.patients = patients as string[];
+  // Cases without a patient id count as their own patient (docs/EVALUATION.md).
+  if (patients.some((p) => p !== undefined)) {
+    out.patients = patients.map((p, i) => p ?? `${OWN_UNIT}${out.caseIds[i]}`);
+  }
   return out;
 }
+
+/** Prefix for the cluster id of a case without a patient id (cannot collide with a typed id). */
+const OWN_UNIT = '\u0000case:';
+
+// --- Pairing per metric, with the unit stated ----------------------------------
+
+export interface PairedMetricValues {
+  metric: CompareMetric;
+  caseIds: string[];
+  a: number[];
+  b: number[];
+  /** Number of paired units. */
+  n: number;
+  /**
+   * What one pair is: a case, or a whole run (AUROC from stored classification runs,
+   * whose cases are compared with DeLong by {@link compareClassificationRuns}).
+   */
+  unit: 'case' | 'run';
+  onlyA: string[];
+  onlyB: string[];
+  nonFinite: string[];
+}
+
+/** Paired values of one metric for two models, with the number and kind of units. */
+export function pairedMetricValues(
+  records: readonly BenchmarkRecord[],
+  modelA: string,
+  modelB: string,
+  metric: CompareMetric,
+): PairedMetricValues {
+  const maps = metricMapsByModel(records, metric);
+  const al = alignByCase(maps.get(modelA) ?? new Map(), maps.get(modelB) ?? new Map());
+  const perRun =
+    metric === 'auroc' &&
+    records.some((r) => recordModelKey(r) === modelA && r.task === 'classification' && r.classificationCases?.length);
+  return {
+    metric,
+    caseIds: al.caseIds,
+    a: al.a,
+    b: al.b,
+    n: al.caseIds.length,
+    unit: perRun ? 'run' : 'case',
+    onlyA: al.onlyA,
+    onlyB: al.onlyB,
+    nonFinite: al.nonFinite,
+  };
+}
+
+// --- Full comparison of two stored classification runs --------------------------
+
+export interface BrierComparison {
+  test: 'Paired per-case Brier score (bootstrap CI, paired t)';
+  /** Mean Brier score of A and B (lower is better). */
+  scoreA: number;
+  scoreB: number;
+  /** mean(Brier_A − Brier_B): negative means A is better. */
+  meanDiff: number;
+  /** Bootstrap percentile CI at 1 − α (patient-level when `resampling` says so). */
+  ciLow: number;
+  ciHigh: number;
+  bootstrapP: number;
+  resampling: 'patient-cluster' | 'case';
+  /** Units resampled (patients or cases). */
+  clusters: number;
+  /** Paired t on the per-case squared errors, for reference. */
+  t: PairedTResult;
+}
+
+export interface ClassificationRunComparison {
+  modelA: string;
+  modelB: string;
+  /** Paired cases (both runs scored them). */
+  n: number;
+  nPos: number;
+  nNeg: number;
+  onlyA: string[];
+  onlyB: string[];
+  /** Distinct patients among the paired cases (a case without an id counts once); undefined when no ids. */
+  patients?: number;
+  /** Resampling used for the bootstrap CI. */
+  resampling: 'patient-cluster' | 'case';
+  /** ΔAUC (A − B) with the DeLong CI, plus each AUC with its CI. */
+  auc: DeLongResult;
+  brier: BrierComparison;
+  /** Plain-language caveats to show next to the numbers. */
+  notes: string[];
+}
+
+/**
+ * Compare two stored classification runs on their shared cases: DeLong for the
+ * AUROC difference (with its CI), and the paired per-case Brier score with a
+ * bootstrap CI. When patient ids are stored and some patient has several cases,
+ * the Brier CI resamples patients (cluster bootstrap); `resampling` says which.
+ */
+export function compareClassificationRuns(
+  records: readonly BenchmarkRecord[],
+  modelA: string,
+  modelB: string,
+  opts: { alpha?: number; samples?: number; seed?: number } = {},
+): ClassificationRunComparison {
+  const alpha = opts.alpha ?? 0.05;
+  const p = pairClassificationRuns(records, modelA, modelB);
+  if (p.caseIds.length < 2) throw new Error(`Only ${p.caseIds.length} case(s) are scored by both runs; need at least 2.`);
+  const auc = deLongTest(p.labels, p.scoresA, p.scoresB, alpha);
+  const sqA = p.labels.map((y, i) => (p.scoresA[i]! - y) ** 2);
+  const sqB = p.labels.map((y, i) => (p.scoresB[i]! - y) ** 2);
+  const d = sqA.map((v, i) => v - sqB[i]!);
+  const nUnits = p.patients ? new Set(p.patients).size : p.caseIds.length;
+  const grouped = p.patients !== undefined && nUnits < p.caseIds.length;
+  const bo = { samples: opts.samples ?? 2000, seed: opts.seed ?? 20240501 };
+  const boot = grouped ? pairedClusterBootstrap(d, p.patients!, alpha, bo) : bootstrapDiffCI(d, alpha, bo);
+  const mean = (x: number[]) => x.reduce((s, v) => s + v, 0) / x.length;
+  const notes: string[] = [];
+  if (!p.patients) {
+    notes.push('No patient ids are stored with these runs, so every case is treated as an independent unit (case bootstrap).');
+  } else if (grouped) {
+    notes.push(
+      `${p.caseIds.length} cases come from ${nUnits} patients: the Brier CI resamples patients. DeLong treats cases as independent, so its CI may be too narrow when patients contribute several cases.`,
+    );
+  }
+  if (p.onlyA.length + p.onlyB.length > 0) {
+    notes.push(`Left out ${p.onlyA.length} case(s) only in ${modelA} and ${p.onlyB.length} only in ${modelB}.`);
+  }
+  const resampling = grouped ? 'patient-cluster' : 'case';
+  return {
+    modelA,
+    modelB,
+    n: p.caseIds.length,
+    nPos: auc.nPos,
+    nNeg: auc.nNeg,
+    onlyA: p.onlyA,
+    onlyB: p.onlyB,
+    ...(p.patients ? { patients: nUnits } : {}),
+    resampling,
+    auc,
+    brier: {
+      test: 'Paired per-case Brier score (bootstrap CI, paired t)',
+      scoreA: mean(sqA),
+      scoreB: mean(sqB),
+      meanDiff: boot.meanDiff,
+      ciLow: boot.ciLow,
+      ciHigh: boot.ciHigh,
+      bootstrapP: boot.pValue,
+      resampling,
+      clusters: grouped ? nUnits : p.caseIds.length,
+      t: pairedTTest(sqA, sqB, { alpha }),
+    },
+    notes,
+  };
+}
+
+// --- Plain-language summaries ---------------------------------------------------
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/**
+ * Headline for a paired comparison: how many units were paired and what a unit
+ * is ("24 paired cases", "1 paired run"), plus what was left unpaired.
+ */
+export function describePairs(p: PairedMetricValues): string {
+  const label = COMPARE_METRICS.find((m) => m.key === p.metric)?.label ?? p.metric;
+  const parts = [`${plural(p.n, `paired ${p.unit}`)} · ${label}`];
+  const unpaired = p.onlyA.length + p.onlyB.length;
+  if (unpaired > 0) parts.push(`${plural(unpaired, p.unit)} scored by only one model, not used`);
+  if (p.nonFinite.length > 0) parts.push(`${plural(p.nonFinite.length, p.unit)} with a missing value, not used`);
+  return parts.join(' · ');
+}
+
+const f3 = (x: number) => (Number.isFinite(x) ? x.toFixed(3) : '—');
+const fp = (p: number) => (!Number.isFinite(p) ? '—' : p < 0.0001 ? '< 0.0001' : p.toFixed(4));
+
+/** Result lines for a classification-run comparison: test, effect size, CI, p, resampling. */
+export function describeClassificationComparison(c: ClassificationRunComparison): string[] {
+  const d = c.auc;
+  const lvl = Math.round(d.confLevel * 100);
+  const units =
+    c.resampling === 'patient-cluster' ? `patient-level bootstrap over ${c.patients} patients` : `case bootstrap over ${c.n} cases`;
+  return [
+    `${plural(c.n, 'paired case')} (${c.nPos} positive, ${c.nNeg} negative)${c.patients !== undefined ? ` from ${plural(c.patients, 'patient')}` : ''}`,
+    `AUROC A ${f3(d.auc1)} (${lvl}% CI ${f3(d.auc1Ci[0])} to ${f3(d.auc1Ci[1])}) · B ${f3(d.auc2)} (${lvl}% CI ${f3(d.auc2Ci[0])} to ${f3(d.auc2Ci[1])})`,
+    `ΔAUC (A − B) ${f3(d.aucDiff)}, ${lvl}% CI ${f3(d.ciLow)} to ${f3(d.ciHigh)} · ${d.test}: z ${f3(d.z)}, p ${fp(d.pValue)}`,
+    `Brier A ${f3(c.brier.scoreA)} · B ${f3(c.brier.scoreB)} · Δ ${f3(c.brier.meanDiff)}, ${lvl}% CI ${f3(c.brier.ciLow)} to ${f3(c.brier.ciHigh)} (${units})`,
+    ...c.notes,
+  ];
+}
+

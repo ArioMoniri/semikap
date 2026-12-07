@@ -42,7 +42,7 @@ async function openBenchmark(page: Page): Promise<void> {
 test('paired comparison leaderboard renders for imported records', async ({ page }) => {
   await openBenchmark(page);
   await page.getByRole('button', { name: 'Import results (Excel)' }).click();
-  await page.getByLabel('Results file (.csv / .tsv)').setInputFiles({
+  await page.getByLabel('Results file (.csv / .tsv / .xlsx)').setInputFiles({
     name: 'three-models.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(RESULTS),

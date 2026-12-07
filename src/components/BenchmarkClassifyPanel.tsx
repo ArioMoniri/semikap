@@ -9,7 +9,7 @@
 
 import { useRef, useState } from 'react';
 import { Upload, Play, Save } from 'lucide-react';
-import { parseLabelCsv, parseLabelJson, toLabelsAndScores, type CaseLabel } from '../lib/datasets/labels';
+import { parseLabelFile, toLabelsAndScores, type CaseLabel } from '../lib/datasets/labels';
 import { classificationMetrics, type ClassificationMetrics } from '../lib/metrics/classification';
 import { rocCurve, prCurve, calibrationCurve, confusionCounts } from '../lib/plots/curves';
 import { LineChart, ConfusionMatrix } from './plots/Plots';
@@ -55,7 +55,7 @@ export function BenchmarkClassifyPanel() {
         appVersion: __APP_VERSION__,
         modelName: name,
         datasetName: sourceName,
-        cases: rows.map((r) => ({ caseId: r.caseId, label: r.label, score: r.score! })),
+        cases: rows.map((r) => ({ caseId: r.caseId, label: r.label, score: r.score!, ...(r.patientId ? { patientId: r.patientId } : {}) })),
         threshold,
         id: crypto.randomUUID(),
         createdAt: new Date().toISOString(),
@@ -76,8 +76,7 @@ export function BenchmarkClassifyPanel() {
       return;
     }
     try {
-      const text = await f.text();
-      const parsed = f.name.toLowerCase().endsWith('.json') ? parseLabelJson(text) : parseLabelCsv(text);
+      const parsed = await parseLabelFile(f.name, new Uint8Array(await f.arrayBuffer()));
       setRows(parsed);
       setSourceName(f.name);
       setSaved(null);
@@ -127,7 +126,7 @@ export function BenchmarkClassifyPanel() {
       <div className="text-slate-500 dark:text-slate-400">
         Import a CSV/JSON of <code>caseId,label,score</code> to score a classifier locally.
       </div>
-      <input ref={fileRef} type="file" accept=".csv,.json,text/csv,application/json" className="block w-full text-xs" />
+      <input ref={fileRef} type="file" accept=".csv,.tsv,.txt,.xlsx,.json,text/csv,application/json" className="block w-full text-xs" />
       <Button size="sm" onClick={() => void onImport()}>
         <Upload className="h-3 w-3" /> Import labels
       </Button>

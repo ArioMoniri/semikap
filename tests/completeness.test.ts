@@ -119,6 +119,9 @@ describe('summarizeCompleteness', () => {
     expect(rows).toEqual([]);
     expect(summary).toEqual({
       total: 0,
+      cases: 0,
+      records: 0,
+      models: 0,
       withAiResult: 0,
       withDicomMeta: 0,
       withReference: 0,
@@ -160,6 +163,9 @@ describe('summarizeCompleteness', () => {
     expect(rows).toHaveLength(4);
     expect(summary).toEqual({
       total: 4,
+      cases: 4,
+      records: 4,
+      models: 1,
       withAiResult: 2,
       withDicomMeta: 2,
       withReference: 2,

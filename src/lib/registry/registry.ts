@@ -12,9 +12,26 @@ import { profileScope, type KVStore } from '../workspace/profiles';
 import type { ModelManifest } from '../../types';
 import type { OnnxValidation } from './onnx-validate';
 
+/**
+ * Where a registered model came from. `benchmark`: added with a manifest in the
+ * Benchmark panel. `viewer`: loaded in the Model picker (registered
+ * automatically, see ./sync). Entries written before the tag existed read as
+ * `benchmark`.
+ */
+export type ModelSource = 'benchmark' | 'viewer';
+
+export const MODEL_SOURCE_LABELS: Readonly<Record<ModelSource | 'foundation' | 'recommended', string>> = {
+  benchmark: 'Added in Benchmark',
+  viewer: 'Loaded in the viewer',
+  foundation: 'Loaded in Foundation models',
+  recommended: 'Recommended (not downloaded)',
+};
+
 export interface RegistryEntry {
   /** SHA-256 of the .onnx bytes — key into the OPFS model cache. */
   hash: string;
+  /** How the model entered the registry (missing on entries from before v0.16: read as `benchmark`). */
+  source?: ModelSource;
   name: string;
   version: string;
   license: string;
@@ -84,6 +101,8 @@ export interface RegisterInput {
   sourceUrl?: string;
   intendedUse?: string;
   limitations?: string;
+  /** Default `benchmark`. A re-registration keeps the first source. */
+  source?: ModelSource;
 }
 
 /**
@@ -95,8 +114,10 @@ export function registerModel(
   input: RegisterInput,
   store: KVStore | null = defaultStore()
 ): RegistryEntry {
+  const previous = getEntry(profileId, input.hash, store);
   const entry: RegistryEntry = {
     hash: input.hash,
+    source: previous?.source ?? input.source ?? 'benchmark',
     name: input.manifest.name,
     version: input.manifest.version,
     license: input.manifest.license,
@@ -144,4 +165,9 @@ export function getEntry(
   store: KVStore | null = defaultStore()
 ): RegistryEntry | null {
   return listRegistry(profileId, store).find((e) => e.hash === hash) ?? null;
+}
+
+/** The source of an entry, reading untagged (older) entries as `benchmark`. */
+export function entrySource(e: RegistryEntry): ModelSource {
+  return e.source ?? 'benchmark';
 }

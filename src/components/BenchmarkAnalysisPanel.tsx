@@ -6,7 +6,8 @@
 
 import { useState } from 'react';
 import { summarizeCompleteness } from '../lib/benchmark/completeness';
-import { subgroupSegmentation, type SubgroupKey } from '../lib/benchmark/subgroup';
+import { subgroupByModel, type SubgroupKey } from '../lib/benchmark/subgroup';
+import { fieldLabel } from '../lib/benchmark/field-labels';
 import { concordanceFromRecords } from '../lib/benchmark/concordance';
 import { buildPrivacyReport } from '../lib/benchmark/privacy';
 import { auditNetwork, type NetEntry } from '../lib/benchmark/network-log';
@@ -69,7 +70,7 @@ export function BenchmarkAnalysisPanel({
   }
 
   const completeness = summarizeCompleteness(records);
-  const subgroups = subgroupSegmentation(records, subKey);
+  const subgroups = subgroupByModel(records, subKey, 'dice');
   const concordance = concordanceFromRecords(records);
   // No-upload confirmation: TAMIAS makes no external image requests during
   // local scoring, so the privacy report is built from an empty event list.
@@ -108,7 +109,7 @@ export function BenchmarkAnalysisPanel({
     if (r.task !== 'segmentation' || !r.segmentation) continue;
     const d = macroDice(r);
     if (!Number.isFinite(d)) continue;
-    const k = keyOf(r, subKey);
+    const k = `${r.model.name}@${r.model.version} · ${keyOf(r, subKey)}`; // never pool models
     groupMap.set(k, [...(groupMap.get(k) ?? []), d]);
   }
   const forestRows = forestFromGroups([...groupMap].map(([label, values]) => ({ label, values })));
@@ -137,7 +138,7 @@ export function BenchmarkAnalysisPanel({
       <div>
         <div className="mb-1 text-slate-500 dark:text-slate-400">Data completeness</div>
         <div className="flex flex-wrap gap-x-3 gap-y-0.5">
-          <span>cases: {completeness.summary.total}</span>
+          <span>cases: {completeness.summary.cases} (distinct) · runs: {completeness.summary.records} · models: {completeness.summary.models}</span>
           <span>AI result: {completeness.summary.withAiResult}</span>
           <span>DICOM meta: {completeness.summary.withDicomMeta}</span>
           <span>reference: {completeness.summary.withReference}</span>
@@ -158,7 +159,7 @@ export function BenchmarkAnalysisPanel({
           >
             {SUBGROUP_KEYS.map((k) => (
               <option key={k} value={k}>
-                {k}
+                {fieldLabel(k)}
               </option>
             ))}
           </select>
@@ -167,23 +168,25 @@ export function BenchmarkAnalysisPanel({
           <table className="w-full border-collapse text-left text-[11px]">
             <thead>
               <tr className="text-slate-500 dark:text-slate-400">
-                <th className="py-1 pr-2">{subKey}</th>
-                <th className="py-1 pr-2">n</th>
+                <th className="py-1 pr-2">Model</th>
+                <th className="py-1 pr-2">{fieldLabel(subKey)}</th>
+                <th className="py-1 pr-2">n cases</th>
                 <th className="py-1 pr-2">Dice</th>
-                <th className="py-1 pr-2">IoU</th>
-                <th className="py-1 pr-2">HD95</th>
+                <th className="py-1 pr-2">95% CI</th>
               </tr>
             </thead>
             <tbody>
-              {subgroups.map((g) => (
-                <tr key={g.key} className="border-t border-slate-100 dark:border-slate-800">
-                  <td className="py-1 pr-2">{g.key}</td>
-                  <td className="py-1 pr-2">{g.count}</td>
-                  <td className="py-1 pr-2">{fmt(g.meanDice)}</td>
-                  <td className="py-1 pr-2">{fmt(g.meanIou)}</td>
-                  <td className="py-1 pr-2">{fmt(g.meanHd95Mm, 2)}</td>
-                </tr>
-              ))}
+              {subgroups.flatMap((m) =>
+                m.rows.map((g) => (
+                  <tr key={`${m.model}|${g.key}`} className="border-t border-slate-100 dark:border-slate-800">
+                    <td className="py-1 pr-2">{m.model}</td>
+                    <td className="py-1 pr-2">{g.key}</td>
+                    <td className="py-1 pr-2">{g.n}</td>
+                    <td className="py-1 pr-2">{fmt(g.mean)}</td>
+                    <td className="py-1 pr-2" title={g.ciMethod}>{g.n < 2 ? 'n < 2' : `${fmt(g.ciLow)} to ${fmt(g.ciHigh)}`}</td>
+                  </tr>
+                )),
+              )}
             </tbody>
           </table>
         </div>
@@ -261,7 +264,7 @@ export function BenchmarkAnalysisPanel({
             className="h-6 rounded border border-slate-300 bg-white px-1 text-[11px] dark:border-slate-600 dark:bg-slate-800"
           >
             {(['dice', 'iou', 'hd95Mm', 'auroc', 'inferMs', 'caseId'] as SortKey[]).map((k) => (
-              <option key={k} value={k}>{k}</option>
+              <option key={k} value={k}>{fieldLabel(k)}</option>
             ))}
           </select>
         </div>

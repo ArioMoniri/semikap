@@ -7,7 +7,8 @@
  * hashed with the profile's salt, which stays in this browser profile.
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { loadMonitoring, saveMonitoring } from '../lib/state/profile-data';
 import { Activity, AlertTriangle, Database, Download, FileJson, FileText, Info, Shield, Upload } from 'lucide-react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { generateHtmlReport } from '../lib/benchmark/report';
@@ -206,6 +207,20 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
   const [subField, setSubField] = useState<SubgroupField>('scanner');
   const [subMetric, setSubMetric] = useState<MonitorMetric>('agreement');
   const [minN, setMinN] = useState(DEFAULT_MIN_N);
+  // Restore this profile's last imported records; an import made meanwhile wins.
+  useEffect(() => {
+    let cancelled = false;
+    if (profileId) {
+      void loadMonitoring<MonitorRecord>(profileId).then((saved) => {
+        if (cancelled || !saved || saved.records.length === 0) return;
+        setMonitor((cur) => (cur.length ? cur : saved.records));
+        setSource((cur) => cur ?? saved.source);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [profileId]);
 
   const built = useMemo((): { report: MonitoringReport | null; error: string | null } => {
     if (monitor.length === 0) return { report: null, error: null };
@@ -243,6 +258,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     setFailed(null);
     setMonitor(res.records);
     setSource(name);
+    if (profileId) void saveMonitoring(profileId, res.records, name);
     return true;
   }
 
@@ -268,6 +284,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     setFailed(null);
     setMonitor(res.records);
     setSource('local benchmark runs');
+    if (profileId) void saveMonitoring(profileId, res.records, 'local benchmark runs');
     if (res.skipped.length > 0) {
       setNotice(`${res.records.length} runs converted; ${res.skipped.length} skipped (no binary AI result).`);
     }

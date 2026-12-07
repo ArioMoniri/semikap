@@ -110,17 +110,17 @@ describe('pairSegResults — unpaired / missing-metric cases dropped', () => {
 describe('parseSegResultsCsv — error cases', () => {
   it('throws when the dice column is missing', () => {
     const csv = ['caseId,model,iou', 'c1,A,0.8'].join('\n');
-    expect(() => parseSegResultsCsv(csv)).toThrow(/required column 'dice'/);
+    expect(() => parseSegResultsCsv(csv)).toThrow(/Column "Dice" not found\. Accepted names: dice, DSC/);
   });
 
   it('throws when caseId column is missing', () => {
     const csv = ['model,dice', 'A,0.8'].join('\n');
-    expect(() => parseSegResultsCsv(csv)).toThrow(/required column 'caseId'/);
+    expect(() => parseSegResultsCsv(csv)).toThrow(/Column "case ID" not found\. Accepted names: caseId, case_id, CaseID, case/);
   });
 
   it('throws on unparseable dice', () => {
     const csv = ['caseId,model,dice', 'c1,A,notanumber'].join('\n');
-    expect(() => parseSegResultsCsv(csv)).toThrow(/unparseable dice/);
+    expect(() => parseSegResultsCsv(csv)).toThrow(/Row 2: Dice value "notanumber" is not a number/);
   });
 
   it('skips blank lines', () => {
@@ -154,16 +154,16 @@ describe('parseClsResultsCsv', () => {
 
   it('throws when scoreB is missing', () => {
     const csv = ['caseId,label,scoreA', 'c1,1,0.9'].join('\n');
-    expect(() => parseClsResultsCsv(csv)).toThrow(/required column 'scoreB'/);
+    expect(() => parseClsResultsCsv(csv)).toThrow(/Column "model B score" not found/);
   });
 
   it('throws on an uncoercible label', () => {
     const csv = ['caseId,label,scoreA,scoreB', 'c1,maybe,0.9,0.7'].join('\n');
-    expect(() => parseClsResultsCsv(csv)).toThrow(/unparseable label/);
+    expect(() => parseClsResultsCsv(csv)).toThrow(/Row 2: label .* is not a binary outcome/);
   });
 
   it('throws on unparseable score', () => {
     const csv = ['caseId,label,scoreA,scoreB', 'c1,1,foo,0.7'].join('\n');
-    expect(() => parseClsResultsCsv(csv)).toThrow(/unparseable scoreA/);
+    expect(() => parseClsResultsCsv(csv)).toThrow(/Row 2: model A score value .* is not a number/);
   });
 });
