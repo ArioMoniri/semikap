@@ -38,6 +38,7 @@ import { readDicomSeg } from '../lib/datasets/dicom-seg-import';
 import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import type { NavState, PanelId } from '../lib/ui/workspace';
 import { count } from '../lib/ui/format';
+import { labelName, segmentNameMap, type LabelNames } from '../lib/benchmark/label-names';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
 import { ActionButton, Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
@@ -116,7 +117,7 @@ function fmt(n: number, digits = 3): string {
 }
 
 /** Per-label scores of the last run, shown under the Score button. */
-function ScoreTable({ result }: { result: MultiLabelResult }) {
+function ScoreTable({ result, names }: { result: MultiLabelResult; names: readonly (LabelNames | undefined)[] }) {
   return (
     <Table aria-label="Scores per label">
       <THead>
@@ -132,7 +133,10 @@ function ScoreTable({ result }: { result: MultiLabelResult }) {
       <tbody>
         {result.perLabel.map((m) => (
           <Tr key={m.label}>
-            <Td>{m.label}</Td>
+            <Td>
+              {labelName(m.label, names)}
+              <span className="ml-1 text-caption text-subtle tabular-nums">({m.label})</span>
+            </Td>
             <Td numeric>{fmt(m.dice)}</Td>
             <Td numeric>{fmt(m.iou)}</Td>
             <Td numeric>{fmt(m.hd95Mm, 2)}</Td>
@@ -156,6 +160,17 @@ function ScoreTable({ result }: { result: MultiLabelResult }) {
 }
 
 
+/** Id of the Statistical comparison block, where DeLong compares two runs' AUROCs. */
+const STATS_ANCHOR = 'benchmark-statistical-comparison';
+
+/** Scroll a block into view and move focus to it. */
+function showBlock(anchor: string): void {
+  const el = document.getElementById(anchor);
+  if (!el) return;
+  el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  el.focus({ preventScroll: true });
+}
+
 /** The page list is a fixed-width column; it has no resize handle. */
 const NAV_WIDTH = 240;
 
@@ -174,16 +189,24 @@ function Block({
   title,
   description,
   actions,
+  anchor,
   children,
 }: {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
+  /** Element id, so another block can move focus here. */
+  anchor?: string;
   children: ReactNode;
 }) {
   const id = useId();
   return (
-    <section aria-labelledby={id} className="rounded-sm border border-line bg-panel">
+    <section
+      id={anchor}
+      tabIndex={anchor ? -1 : undefined}
+      aria-labelledby={id}
+      className="rounded-sm border border-line bg-panel outline-none"
+    >
       <div className="flex min-h-10 items-center justify-between gap-3 border-b border-line px-3 py-2">
         <div className="min-w-0">
           <h2 id={id} className="text-title font-semibold text-fg">
@@ -251,7 +274,7 @@ export function BenchmarkWorkspace({
   const [notice, setNotice] = useState<string | null>(null);
   const [surface, setSurface] = useState(true);
   const [diffSlice, setDiffSlice] = useState<DiffSlice | null>(null);
-  const [lastScore, setLastScore] = useState<MultiLabelResult | null>(null);
+  const [lastScore, setLastScore] = useState<{ result: MultiLabelResult; names: (LabelNames | undefined)[] } | null>(null);
   const [scoring, setScoring] = useState<AbortController | null>(null);
 
   useEffect(() => {
@@ -278,6 +301,7 @@ export function BenchmarkWorkspace({
       mask: new Uint8Array(result.mask),
       dims: result.dims,
       spacing: result.spacing,
+      ...(model ? { segmentNames: { ...model.manifest.output.labels } } : {}),
     });
     setNotice('Captured current result as the reference.');
   }
@@ -348,7 +372,7 @@ export function BenchmarkWorkspace({
     const mask = new Uint8Array(seg.labels.length);
     for (let i = 0; i < mask.length; i++) mask[i] = Math.min(255, seg.labels[i]!);
     const label = segmentations.find((x) => x.segmentationId === segmentationId)?.label ?? segmentationId;
-    return { mask, dims: seg.dims, spacing: seg.spacing, label };
+    return { mask, dims: seg.dims, spacing: seg.spacing, label, names: segmentNameMap(seg.segments) };
   }
 
   async function captureViewerReference() {
@@ -360,7 +384,7 @@ export function BenchmarkWorkspace({
     }
     try {
       const m = await readViewerMask(id);
-      setReference({ source: 'volume', label: m.label, mask: m.mask, dims: m.dims, spacing: m.spacing });
+      setReference({ source: 'volume', label: m.label, mask: m.mask, dims: m.dims, spacing: m.spacing, segmentNames: m.names });
       setNotice(`Captured viewer segmentation "${m.label}" as the reference.`);
     } catch (e) {
       setError(`Could not read the segmentation: ${(e as Error).message}`);
@@ -386,7 +410,13 @@ export function BenchmarkWorkspace({
       // (for example the model output after manual correction).
       const pred = predSegId
         ? { ...(await readViewerMask(predSegId)), elapsedMs: 0 }
-        : { mask: result!.mask, dims: result!.dims, spacing: result!.spacing, elapsedMs: result!.elapsedMs };
+        : {
+            mask: result!.mask,
+            dims: result!.dims,
+            spacing: result!.spacing,
+            elapsedMs: result!.elapsedMs,
+            names: model?.manifest.output.labels,
+          };
       const labelSet = new Set<number>([...uniqueLabels(reference.mask), ...uniqueLabels(pred.mask)]);
       const labels = [...labelSet].sort((a, b) => a - b);
       const t0 = performance.now();
@@ -429,7 +459,7 @@ export function BenchmarkWorkspace({
       };
       await appendRecord(profileId!, record);
       addRecord(record);
-      setLastScore(metrics);
+      setLastScore({ result: metrics, names: [pred.names, reference.segmentNames] });
       setNotice(
         `Scored ${count(labels.length, 'label')}: mean Dice ${fmt(metrics.macroDice)}. Saved to the leaderboard.`
       );
@@ -529,7 +559,7 @@ export function BenchmarkWorkspace({
                     aria-label="Viewer segmentation to use as reference"
                     className="w-auto"
                   >
-                    <option value="">First segmentation</option>
+                    <option value="">Segmentation in the viewer (first)</option>
                     {segmentations.map((x) => (
                       <option key={x.segmentationId} value={x.segmentationId}>
                         {x.label}
@@ -537,12 +567,20 @@ export function BenchmarkWorkspace({
                     ))}
                   </Select>
                 )}
-                <Button onClick={() => void captureViewerReference()} disabled={segmentations.length === 0}>
+                <ActionButton
+                  onClick={() => void captureViewerReference()}
+                  disabled={segmentations.length === 0}
+                  reason="Load or draw a segmentation in the Radiology viewer first."
+                >
                   <Crosshair /> Use viewer segmentation
-                </Button>
-                <Button onClick={captureResultReference} disabled={!result}>
+                </ActionButton>
+                <ActionButton
+                  onClick={captureResultReference}
+                  disabled={!result}
+                  reason="Run a model in Radiology first; its output becomes the reference."
+                >
                   <Crosshair /> Use current result
-                </Button>
+                </ActionButton>
               </div>
               <FilePicker
                 label="Or load a ground-truth mask"
@@ -604,9 +642,21 @@ export function BenchmarkWorkspace({
                 >
                   <Play /> Score against reference
                 </ActionButton>
-                <Button onClick={onShowDiff} disabled={!result || !reference || !!busy}>
+                <ActionButton
+                  onClick={onShowDiff}
+                  disabled={!result || !reference || !!busy}
+                  reason={
+                    busy
+                      ? null
+                      : !result
+                        ? 'Needs a model result: run a model in Radiology first.'
+                        : !reference
+                          ? 'Set a reference first.'
+                          : null
+                  }
+                >
                   <Crosshair /> Show difference
-                </Button>
+                </ActionButton>
               </div>
               {busy && (
                 <div className="space-y-1.5" role="status" aria-live="polite">
@@ -623,7 +673,7 @@ export function BenchmarkWorkspace({
               )}
               {notice && <InlineMessage tone="success" role="status">{notice}</InlineMessage>}
               {error && <InlineMessage tone="danger">{error}</InlineMessage>}
-              {lastScore && !busy && <ScoreTable result={lastScore} />}
+              {lastScore && !busy && <ScoreTable result={lastScore.result} names={lastScore.names} />}
               {diffSlice && (
                 <div className="rounded-sm border border-line p-2">
                   <MaskDiffCanvas slice={diffSlice} labelA="result" labelB="reference" />
@@ -703,9 +753,13 @@ export function BenchmarkWorkspace({
             )}
           </Block>
           <Block title="Paired model comparison">
-            <ModelComparePanel records={records} />
+            <ModelComparePanel records={records} onShowDeLong={() => showBlock(STATS_ANCHOR)} />
           </Block>
-          <Block title="Statistical comparison" description="Corrected resampled t-test, Wilcoxon and Bayesian comparison of two models.">
+          <Block
+            anchor={STATS_ANCHOR}
+            title="Statistical comparison"
+            description="DeLong for the AUROCs of two classification runs; corrected resampled t-test, Wilcoxon and Bayesian comparison of two models."
+          >
             <BenchmarkStatsPanel records={records} />
           </Block>
           <Block title="AUROC comparison" description="DeLong test on imported per-case scores; McNemar for paired classifiers.">

@@ -98,6 +98,12 @@ export function BenchmarkDetectionPanel() {
             <span>Localisation error <span className="tabular-nums text-fg">{fmt(result.localizationErrorMean, 2)}</span></span>
             <span>TP / FP / FN <span className="tabular-nums text-fg">{result.tp} / {result.fp} / {result.fn}</span></span>
           </div>
+          {preds.every((b) => b.score === undefined) && (
+            <p className="text-body-sm text-warning">
+              No predicted box has a score, so every box counts as fully confident: FROC is a single operating point
+              and mAP cannot rank the boxes. Add a score to each prediction for a full curve.
+            </p>
+          )}
           {result.froc.length > 0 && (
             <figure className="min-w-0 space-y-1">
               <figcaption className="text-body-sm font-medium text-fg">FROC</figcaption>

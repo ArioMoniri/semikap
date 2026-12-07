@@ -49,6 +49,14 @@ describe('fieldLabel', () => {
     expect(fieldLabel('dice')).toBe('Dice');
   });
 
+  it('labels the DICOM fields monitoring watches for drift', () => {
+    expect(fieldLabel('softwareVersion')).toBe('Software version');
+    expect(fieldLabel('convolutionKernel')).toBe('Convolution kernel');
+    expect(fieldLabel('sliceThicknessMm')).toBe('Slice thickness (mm)');
+    expect(fieldLabel('kvp')).toBe('kVp');
+    expect(fieldLabel('stationName')).toBe('Station name');
+  });
+
   it('splits an unknown camelCase or snake_case name into words', () => {
     expect(fieldLabel('scannerModel')).toBe('Scanner model');
     expect(fieldLabel('site_name')).toBe('Site name');

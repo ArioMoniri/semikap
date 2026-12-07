@@ -53,7 +53,7 @@ describe('pseudonymiseIdColumns', () => {
       '12345678,P-0042,2024-02-01,m,1,positive',
       '"ACC20240001",,2024-02-02,m,1,negative',
     ].join('\n');
-    expect(parseMonitorFile('x.csv', csv).errors[0]!.message).toMatch(/examId: must be a pseudonymised hash/);
+    expect(parseMonitorFile('x.csv', csv).errors[0]!.message).toMatch(/^exam_id: must be a pseudonymised hash/);
     const out = await pseudonymiseIdColumns('x.csv', csv, SALT);
     expect(out.hashed).toBe(3);
     const res = parseMonitorFile('x.csv', out.text);

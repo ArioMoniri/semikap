@@ -34,11 +34,14 @@ export interface CompletenessSummary {
   completeFraction: number;
 }
 
-/** Assess a single benchmark record's AI-result / metadata / reference presence. */
+/**
+ * Assess a single benchmark record's AI-result / metadata / reference presence.
+ * The per-case labels of a classification run are its reference.
+ */
 export function recordCompleteness(r: BenchmarkRecord): CaseCompleteness {
   const hasAiResult = !!(r.segmentation?.length || r.classification || r.foundation || r.case.aiResult);
   const hasDicomMeta = !!r.case.meta;
-  const hasReference = !!(r.case.referenceName || r.case.referenceResult);
+  const hasReference = !!(r.case.referenceName || r.case.referenceResult || r.classificationCases?.length);
   return {
     caseId: r.case.caseId,
     hasAiResult,
@@ -91,4 +94,14 @@ export function summarizeCompleteness(
     completeFraction: total === 0 ? 0 : complete / total,
   };
   return { rows, summary };
+}
+
+/** "80 have an AI result", "1 has …", "none have …". */
+function haveCount(n: number, what: string): string {
+  return `${n === 0 ? 'none' : n.toLocaleString('en')} ${n === 1 ? 'has' : 'have'} ${what}`;
+}
+
+/** How many cases carry each part: "80 have an AI result, 80 have a reference and none have DICOM metadata". */
+export function completenessSentence(s: CompletenessSummary): string {
+  return `${haveCount(s.withAiResult, 'an AI result')}, ${haveCount(s.withReference, 'a reference')} and ${haveCount(s.withDicomMeta, 'DICOM metadata')}`;
 }

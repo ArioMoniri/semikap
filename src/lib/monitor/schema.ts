@@ -111,14 +111,54 @@ export interface MonitorRecord {
   truth?: MonitorTruth;
 }
 
-/** Error thrown by {@link parseMonitorRecord}; `path` names the bad field. */
+/** Error thrown by {@link parseMonitorRecord}; `path` names the bad field and `detail` what is wrong. */
 export class MonitorParseError extends Error {
   readonly path: string;
-  constructor(path: string, message: string) {
-    super(`${path}: ${message}`);
+  readonly detail: string;
+  constructor(path: string, detail: string, message = `${path}: ${detail}`) {
+    super(message);
     this.name = 'MonitorParseError';
     this.path = path;
+    this.detail = detail;
   }
+}
+
+/** Required fields that are absent, all of them at once (`paths` in schema order). */
+class MonitorMissingFieldsError extends MonitorParseError {
+  readonly paths: readonly string[];
+  constructor(paths: readonly string[]) {
+    super(paths[0]!, 'required', `missing required field${paths.length === 1 ? '' : 's'}: ${paths.join(', ')}`);
+    this.paths = paths;
+  }
+}
+
+function isBlank(v: unknown): boolean {
+  return v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
+}
+
+/**
+ * Every required field the raw record lacks: the exam id and date, the AI
+ * model, version and result, and the result and source of a read or a truth
+ * label when one is given.
+ */
+function missingRequired(raw: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const k of ['examId', 'examDateTime']) if (isBlank(raw[k])) out.push(k);
+  const groups: [string, readonly string[], boolean][] = [
+    ['ai', ['modelId', 'modelVersion', 'result'], true],
+    ['read', ['result', 'source'], false],
+    ['truth', ['result', 'source'], false],
+  ];
+  for (const [key, fields, required] of groups) {
+    const obj = raw[key];
+    if (obj === undefined || obj === null) {
+      if (required) out.push(...fields.map((f) => `${key}.${f}`));
+      continue;
+    }
+    if (!isObject(obj)) continue; // reported as "must be an object"
+    for (const f of fields) if (isBlank(obj[f])) out.push(`${key}.${f}`);
+  }
+  return out;
 }
 
 export interface MonitorImportError {
@@ -411,6 +451,8 @@ export function parseMonitorRecord(raw: unknown): MonitorRecord {
     throw new MonitorParseError('schema', `expected "${MONITOR_SCHEMA}" (got ${describe(raw.schema)})`);
   }
   checkKeys(raw, TOP_KEYS, '');
+  const missing = missingRequired(raw);
+  if (missing.length > 0) throw new MonitorMissingFieldsError(missing);
   const rec: MonitorRecord = {
     schema: MONITOR_SCHEMA,
     examId: checkPseudonym(reqString(raw, 'examId', 'examId'), 'examId'),
@@ -628,6 +670,46 @@ function setPath(obj: Record<string, unknown>, path: readonly string[], value: u
   setPath(child, path.slice(1), value);
 }
 
+/** The CSV column for a record path ("ai.modelVersion" → "ai_model_version"). */
+function columnOfPath(path: string): string | undefined {
+  return COLUMNS.find((c) => c.path.join('.') === path)?.column;
+}
+
+/** Record paths inside a message, rewritten as CSV column names. */
+function pathsToColumns(text: string): string {
+  return text.replace(/\b(ai|read|truth)\.[A-Za-z]+\b/g, (p) => columnOfPath(p) ?? p);
+}
+
+/** A row error worded with the CSV's own column names. */
+function csvRowMessage(e: unknown): string {
+  if (e instanceof MonitorMissingFieldsError) {
+    const cols = e.paths.map((p) => columnOfPath(p) ?? p);
+    return `missing required value${cols.length === 1 ? '' : 's'}: ${cols.join(', ')}`;
+  }
+  if (e instanceof MonitorParseError) {
+    const col = columnOfPath(e.path);
+    return col ? `${col}: ${pathsToColumns(e.detail)}` : pathsToColumns(e.message);
+  }
+  return (e as Error).message;
+}
+
+const REQUIRED_COLUMNS = ['exam_id', 'exam_datetime', 'ai_model_id', 'ai_model_version', 'ai_result'];
+
+/**
+ * Required columns the header lacks: the exam and AI columns always, and the
+ * result and source of a read (or truth) when any read_ (truth_) column is present.
+ */
+function missingColumns(present: ReadonlySet<string>): string[] {
+  const need = new Set(REQUIRED_COLUMNS);
+  for (const group of ['read', 'truth']) {
+    if ([...present].some((c) => c.startsWith(`${group}_`))) {
+      need.add(`${group}_result`);
+      need.add(`${group}_source`);
+    }
+  }
+  return MONITOR_CSV_COLUMNS.filter((c) => need.has(c) && !present.has(c));
+}
+
 function headerError(column: string): string {
   const hint = identifierHint(column);
   if (hint) return `column "${column}" looks like a direct identifier and is not allowed in ${MONITOR_SCHEMA}; ${hint}`;
@@ -651,6 +733,13 @@ export function parseMonitorCsv(text: string): MonitorImportResult {
     if (!spec) errors.push({ line: header.line, message: headerError(raw.trim()) });
     else specs.push(spec);
   }
+  const absent = missingColumns(new Set(specs.map((s) => s.column)));
+  if (absent.length > 0) {
+    errors.push({
+      line: header.line,
+      message: `missing required column${absent.length === 1 ? '' : 's'}: ${absent.join(', ')}`,
+    });
+  }
   if (errors.length > 0) return { records: [], errors };
 
   const records: MonitorRecord[] = [];
@@ -670,7 +759,7 @@ export function parseMonitorCsv(text: string): MonitorImportResult {
       if (d) errors.push({ line: row.line, message: d });
       else records.push(rec);
     } catch (e) {
-      errors.push({ line: row.line, message: (e as Error).message });
+      errors.push({ line: row.line, message: csvRowMessage(e) });
     }
   }
   return { records, errors };
