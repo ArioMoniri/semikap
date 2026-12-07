@@ -12,9 +12,11 @@
  * is fast and memory-cheap. Any parse failure degrades to `ok:false` with a
  * clear error rather than throwing.
  *
- * ModelProto field numbers (onnx.proto): ir_version=1, graph=7, opset_import=8.
- * GraphProto: node=1, input=11, output=12. ValueInfoProto: name=1.
- * OperatorSetIdProto: domain=1, version=2.
+ * ModelProto field numbers (onnx.proto): ir_version=1, producer_name=2, graph=7,
+ * opset_import=8, metadata_props=14. GraphProto: node=1, initializer=5, input=11,
+ * output=12. NodeProto: input=1, op_type=4, domain=7. TensorProto: dims=1,
+ * data_type=2, name=8, external_data=13, data_location=14. ValueInfoProto: name=1.
+ * OperatorSetIdProto: domain=1, version=2. StringStringEntryProto: key=1, value=2.
  */
 
 /** onnxruntime-web 1.20 supports the ONNX default-domain opset up to ~21. */
@@ -65,6 +67,19 @@ export interface OnnxValidation {
   outputTensors: TensorInfo[];
   /** Distinct operator types present in the graph (for eyeballing unsupported ops). */
   opTypes: string[];
+  /** Distinct (domain, operator) pairs; the default domain is reported as `ai.onnx`. */
+  nodeOps: { domain: string; opType: string }[];
+  /** Operator types of the nodes that read a graph input directly, in graph order. */
+  inputConsumers: string[];
+  /** Initializer (weight) count per element type, e.g. `{ float32: 12, int8: 4 }`. */
+  initializerTypes: Record<string, number>;
+  /** True when some initializer keeps its data in a separate file. */
+  externalData: boolean;
+  /** True when a Conv node has a 5-D kernel or a 5-D input (a 3-D convolution). */
+  conv3d: boolean;
+  /** ModelProto.metadata_props as a plain map. */
+  metadata: Record<string, string>;
+  producer?: string;
   nodeCount?: number;
   errors: string[];
   warnings: string[];
@@ -185,27 +200,117 @@ function parseValueInfo(buf: Uint8Array, start: number, end: number): TensorInfo
   return { name, elemType, elemTypeName: ELEM_TYPE_NAMES[elemType] ?? `type${elemType}`, shape };
 }
 
-function parseGraph(
-  buf: Uint8Array,
-  start: number,
-  end: number
-): { inputTensors: TensorInfo[]; outputTensors: TensorInfo[]; opTypes: string[]; nodeCount: number } {
-  const inputTensors: TensorInfo[] = [];
-  const outputTensors: TensorInfo[] = [];
-  const ops = new Set<string>();
-  let nodeCount = 0;
+interface GraphNode {
+  opType: string;
+  domain: string;
+  inputs: string[];
+}
+
+interface Initializer {
+  name: string;
+  dims: number[];
+  elemType: number;
+  external: boolean;
+}
+
+/** TensorProto → name, dims, element type and whether its data lives outside the file. */
+function parseInitializer(buf: Uint8Array, start: number, end: number): Initializer {
+  const init: Initializer = { name: '', dims: [], elemType: 0, external: false };
+  for (const f of scanFields(buf, start, end)) {
+    if (f.field === 1 && f.wire === 0) init.dims.push(f.varint);
+    else if (f.field === 1 && f.wire === 2) {
+      // packed repeated int64
+      let p = f.start;
+      while (p < f.end) {
+        const v = readVarint(buf, p);
+        init.dims.push(v.value);
+        p = v.next;
+      }
+    } else if (f.field === 2 && f.wire === 0) init.elemType = f.varint;
+    else if (f.field === 8 && f.wire === 2) init.name = readString(buf, f.start, f.end);
+    else if (f.field === 13 && f.wire === 2) init.external = true;
+    else if (f.field === 14 && f.wire === 0 && f.varint === 1) init.external = true;
+  }
+  return init;
+}
+
+/** NodeProto → op type, domain and input names. */
+function parseNode(buf: Uint8Array, start: number, end: number): GraphNode {
+  const node: GraphNode = { opType: '', domain: '', inputs: [] };
   for (const f of scanFields(buf, start, end)) {
     if (f.wire !== 2) continue;
-    if (f.field === 1) {
-      // NodeProto — op_type is field 4 (string).
-      nodeCount++;
-      for (const n of scanFields(buf, f.start, f.end)) {
-        if (n.field === 4 && n.wire === 2) ops.add(readString(buf, n.start, n.end));
-      }
-    } else if (f.field === 11) inputTensors.push(parseValueInfo(buf, f.start, f.end));
-    else if (f.field === 12) outputTensors.push(parseValueInfo(buf, f.start, f.end));
+    if (f.field === 1) node.inputs.push(readString(buf, f.start, f.end));
+    else if (f.field === 4) node.opType = readString(buf, f.start, f.end);
+    else if (f.field === 7) node.domain = readString(buf, f.start, f.end);
   }
-  return { inputTensors, outputTensors, opTypes: [...ops].sort(), nodeCount };
+  return node;
+}
+
+interface ParsedGraph {
+  inputTensors: TensorInfo[];
+  outputTensors: TensorInfo[];
+  nodes: GraphNode[];
+  initializers: Initializer[];
+}
+
+function parseGraph(buf: Uint8Array, start: number, end: number): ParsedGraph {
+  const g: ParsedGraph = { inputTensors: [], outputTensors: [], nodes: [], initializers: [] };
+  for (const f of scanFields(buf, start, end)) {
+    if (f.wire !== 2) continue;
+    if (f.field === 1) g.nodes.push(parseNode(buf, f.start, f.end));
+    else if (f.field === 5) g.initializers.push(parseInitializer(buf, f.start, f.end));
+    else if (f.field === 11) g.inputTensors.push(parseValueInfo(buf, f.start, f.end));
+    else if (f.field === 12) g.outputTensors.push(parseValueInfo(buf, f.start, f.end));
+  }
+  // Before IR 4 every initializer was also listed as a graph input; those are weights, not inputs.
+  const weights = new Set(g.initializers.map((i) => i.name));
+  g.inputTensors = g.inputTensors.filter((t) => !weights.has(t.name));
+  return g;
+}
+
+/** Fill the graph-derived fields of a validation result. */
+function describeGraph(result: OnnxValidation, g: ParsedGraph): void {
+  result.inputTensors = g.inputTensors;
+  result.outputTensors = g.outputTensors;
+  result.inputs = g.inputTensors.map((t) => t.name);
+  result.outputs = g.outputTensors.map((t) => t.name);
+  result.nodeCount = g.nodes.length;
+  result.opTypes = [...new Set(g.nodes.map((n) => n.opType))].sort();
+  const pairs = new Map<string, { domain: string; opType: string }>();
+  for (const n of g.nodes) {
+    const domain = n.domain === '' ? 'ai.onnx' : n.domain;
+    pairs.set(`${domain}\u0000${n.opType}`, { domain, opType: n.opType });
+  }
+  result.nodeOps = [...pairs.values()].sort((a, b) =>
+    a.domain === b.domain ? a.opType.localeCompare(b.opType) : a.domain.localeCompare(b.domain)
+  );
+  const inputNames = new Set(result.inputs);
+  result.inputConsumers = g.nodes.filter((n) => n.inputs.some((i) => inputNames.has(i))).map((n) => n.opType);
+  const byName = new Map(g.initializers.map((i) => [i.name, i]));
+  const inputRank = new Map(g.inputTensors.map((t) => [t.name, t.shape.length]));
+  result.conv3d = g.nodes.some(
+    (n) =>
+      n.opType === 'Conv' &&
+      (byName.get(n.inputs[1] ?? '')?.dims.length === 5 || inputRank.get(n.inputs[0] ?? '') === 5)
+  );
+  result.externalData = g.initializers.some((i) => i.external);
+  const types: Record<string, number> = {};
+  for (const i of g.initializers) {
+    const name = ELEM_TYPE_NAMES[i.elemType] ?? `type${i.elemType}`;
+    types[name] = (types[name] ?? 0) + 1;
+  }
+  result.initializerTypes = types;
+}
+
+/** StringStringEntryProto → [key, value]. */
+function parseEntry(buf: Uint8Array, start: number, end: number): [string, string] {
+  let key = '';
+  let value = '';
+  for (const f of scanFields(buf, start, end)) {
+    if (f.field === 1 && f.wire === 2) key = readString(buf, f.start, f.end);
+    else if (f.field === 2 && f.wire === 2) value = readString(buf, f.start, f.end);
+  }
+  return [key, value];
 }
 
 /** Parse and sanity-check an ONNX model buffer. Never throws. */
@@ -218,6 +323,12 @@ export function validateOnnx(bytes: Uint8Array): OnnxValidation {
     inputTensors: [],
     outputTensors: [],
     opTypes: [],
+    nodeOps: [],
+    inputConsumers: [],
+    initializerTypes: {},
+    externalData: false,
+    conv3d: false,
+    metadata: {},
     errors: [],
     warnings: [],
   };
@@ -225,14 +336,11 @@ export function validateOnnx(bytes: Uint8Array): OnnxValidation {
     for (const f of scanFields(bytes, 0, bytes.length)) {
       if (f.field === 1 && f.wire === 0) result.irVersion = f.varint;
       else if (f.field === 8 && f.wire === 2) result.opsets.push(parseOpset(bytes, f.start, f.end));
-      else if (f.field === 7 && f.wire === 2) {
-        const g = parseGraph(bytes, f.start, f.end);
-        result.inputTensors = g.inputTensors;
-        result.outputTensors = g.outputTensors;
-        result.inputs = g.inputTensors.map((t) => t.name);
-        result.outputs = g.outputTensors.map((t) => t.name);
-        result.opTypes = g.opTypes;
-        result.nodeCount = g.nodeCount;
+      else if (f.field === 2 && f.wire === 2) result.producer = readString(bytes, f.start, f.end);
+      else if (f.field === 7 && f.wire === 2) describeGraph(result, parseGraph(bytes, f.start, f.end));
+      else if (f.field === 14 && f.wire === 2) {
+        const [k, v] = parseEntry(bytes, f.start, f.end);
+        if (k) result.metadata[k] = v;
       }
     }
   } catch (e) {
