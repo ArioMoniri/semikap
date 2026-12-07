@@ -317,7 +317,12 @@ export function BenchmarkWorkspace({
       if (isDicom) {
         // Try DICOM-SEG first (self-geometric); fall back to RTSTRUCT which needs
         // the loaded reference image's grid (origin/spacing/dims) to rasterize.
-        let out: { mask: Uint8Array; dims: [number, number, number]; spacing?: [number, number, number] };
+        let out: {
+          mask: Uint8Array;
+          dims: [number, number, number];
+          spacing?: [number, number, number];
+          segmentNames?: Record<number, string>;
+        };
         try {
           out = readDicomSeg(bytes);
         } catch {
@@ -335,6 +340,7 @@ export function BenchmarkWorkspace({
           mask: out.mask,
           dims: out.dims,
           spacing: out.spacing ?? (volume?.meta.spacing ?? [1, 1, 1]),
+          ...(out.segmentNames && Object.keys(out.segmentNames).length ? { segmentNames: out.segmentNames } : {}),
         });
         setNotice(`Loaded DICOM reference "${file.name}" (${out.dims.join('×')}).`);
         return;
