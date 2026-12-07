@@ -61,6 +61,17 @@ describe('ohif/tamias-boot.js', () => {
     expect(calls).toEqual([]);
   });
 
+  it('answers manifests on the non-http fallback origin (desktop tauri://) from memory too', async () => {
+    const reg = new Map([['abc', '{"studies":[1]}']]);
+    const { win, calls } = boot(reg);
+    const f = win.fetch as (u: string) => Promise<Response>;
+    const res = await f('http://tamias-local.invalid/ohif/__tamias__/abc.json');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ studies: [1] });
+    expect((await f('http://tamias-local.invalid/ohif/__tamias__/nope.json')).status).toBe(404);
+    expect(calls).toEqual([]);
+  });
+
   it('404s unknown manifest ids and passes everything else through', async () => {
     const { win, calls } = boot(new Map());
     const f = win.fetch as (u: string) => Promise<Response>;

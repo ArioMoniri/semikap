@@ -109,11 +109,34 @@ cd semikap
 npm ci
 npm run desktop:dev          # opens a Tauri dev window with HMR
 npm run desktop:build        # produces a distributable .dmg / .msi / .AppImage
+npm run tauri -- build --debug   # a debug build (Web Inspector, no update checks)
 ```
 
-> Requires the [Rust toolchain](https://www.rust-lang.org/tools/install) (≥ 1.77) and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform.
+> Requires the [Rust toolchain](https://www.rust-lang.org/tools/install) (≥ 1.92, what Tauri 2.13 needs) and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform.
 >
 > You usually **don't need to build locally** — the [`.github/workflows/tauri-release.yml`](../.github/workflows/tauri-release.yml) workflow builds and publishes installers automatically when you push a `v*` git tag. Use the download buttons at the top of the README.
+
+### Reproducible desktop builds
+
+- `src-tauri/Cargo.lock` and `package-lock.json` are both committed: `npm ci` plus `tauri build` uses exactly the versions CI used.
+- The Tauri CLI refuses to build when a crate and its npm package differ in major.minor (`Found version mismatched Tauri packages`): `tauri` ↔ `@tauri-apps/api`, `tauri-plugin-<x>` ↔ `@tauri-apps/plugin-<x>`. Both sides pin the minor (`~` in `package.json` and `Cargo.toml`), and `tests/tauri-versions.test.ts` fails when `package.json`, `package-lock.json` and `Cargo.lock` disagree. Bump a crate and its npm package in the same change (`cargo update -p tauri-plugin-x` and `npm install @tauri-apps/plugin-x@~2.N`).
+- A local `tauri build` needs no signing key: `bundle.createUpdaterArtifacts` is `false` in `tauri.conf.json`. The release workflow merges [`src-tauri/tauri.updater.conf.json`](../src-tauri/tauri.updater.conf.json) (`--config`), which turns it on, so releases still produce the signed updater bundles. To build them locally: `TAURI_SIGNING_PRIVATE_KEY=… npm run tauri -- build --config src-tauri/tauri.updater.conf.json`.
+
+### Desktop app origin (`http://127.0.0.1:26427`)
+
+Release and debug builds serve the frontend from `http://127.0.0.1:26427` (a small server inside the app, [`src-tauri/src/localhost.rs`](../src-tauri/src/localhost.rs)), not from Tauri's default `tauri://localhost`. `tauri dev` keeps the Vite dev server.
+
+**Why.** On macOS, WKWebView does not treat the `tauri://` custom scheme like an http(s) origin. Pages loaded from it were not cross-origin isolated even with COOP/COEP set in `app.security.headers` (so ONNX Runtime ran WASM on one CPU thread), had no `navigator.gpu` (no WebGPU), and OHIF refused the local-study manifest URL (`Only HTTP(S) URLs are allowed for dynamic datasource configuration`), so no local study opened. `http://127.0.0.1` is a potentially trustworthy (secure) origin in WebKit, Chromium and Firefox; served from it with COOP/COEP, the app behaves like the browser build. No Tauri setting makes the custom scheme count as http(s) on macOS (`useHttpsScheme` only affects Windows and Android).
+
+**How.** The app binds the port before it opens its window, then serves the files embedded in the binary: the configured `app.security.headers` (COOP/COEP/CORP) on every response and the configured CSP on HTML documents (the same host list as the web build; `tests/csp.test.ts`). It follows the official `tauri-plugin-localhost` but is TAMIAS's own ~150 lines, because the plugin (2.4) panics on a taken port and on cancelled requests, and serves the TAMIAS page for OHIF routes. The desktop app registers no service worker (its files ship in the app). On macOS, `src-tauri/Info.plist` (merged into the bundle's) sets `NSAppTransportSecurity.NSAllowsLocalNetworking`, so App Transport Security allows the plain-http loopback load explicitly; remote hosts stay HTTPS-only.
+
+**Trade-offs.**
+
+- *Fixed port.* The origin keys localStorage, IndexedDB and OPFS (profiles, settings, crash log). A port chosen at random each launch would lose them, so the port is fixed: 26427, below every OS's ephemeral range.
+- *Port taken.* The app retries for about 3 s (an update restart: the old process may still hold it), then falls back to `tauri://localhost` and says so once: one CPU thread, no WebGPU, and profiles saved under the normal origin are not shown in that window. Local studies still open (the manifest URL then uses the placeholder `http://tamias-local.invalid`, answered from memory). The app never loads a page from a port it does not own.
+- *Local access.* The server listens on 127.0.0.1 only and answers only requests whose `Host` is `127.0.0.1:26427` or `localhost:26427` (no DNS rebinding from a web page). Any program on the same computer can still read what it serves: the app's own static files, which are public anyway (they are in every release download). Studies, models and results never go through it; they stay in the WebView.
+- *IPC.* Tauri treats an http page other than its own `tauri://` / dev URL as remote and refuses its IPC calls. Once the app owns the port it adds, at runtime, a copy of `capabilities/default.json` limited to `http://127.0.0.1:26427` (`remote.urls`), so the updater, process (restart), shell open (GitHub links only) and opener (reveal in folder) permissions keep working; the app's own command (`take_native_crashes`) has a permission in `src-tauri/permissions/`.
+- *Upgrading from 0.16 or earlier.* Earlier desktop versions kept browser storage (profiles, settings, cached models, crash log) under `tauri://localhost`. The new origin starts with empty storage: profiles are recreated and cached models downloaded or loaded again. Files on disk are not affected.
 
 ## Option E — systemd service
 

@@ -4,7 +4,8 @@
  *
  * What it does:
  *   1. Validates the working tree is clean and you're on `main` (or you pass --any-branch).
- *   2. Bumps `package.json` and `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` to a new semver.
+ *   2. Bumps `package.json`, `src-tauri/Cargo.toml` (and the app entry in
+ *      `src-tauri/Cargo.lock`) and `src-tauri/tauri.conf.json` to a new semver.
  *   3. Commits the bump.
  *   4. Tags `v<version>`.
  *   5. (Optional) Pushes commit + tag.
@@ -113,13 +114,27 @@ const cargo = readFileSync(cargoPath, 'utf-8').replace(
 );
 writeFileSync(cargoPath, cargo);
 
+// 4b. Patch the app's own entry in the committed src-tauri/Cargo.lock, so the
+//     lock file matches Cargo.toml and `cargo build --locked` keeps working.
+const cargoLockPath = resolve(REPO, 'src-tauri/Cargo.lock');
+const cargoLock = readFileSync(cargoLockPath, 'utf-8');
+const patchedLock = cargoLock.replace(
+  /(\[\[package\]\]\nname = "tamias"\nversion = )"[^"]+"/,
+  `$1"${next}"`
+);
+if (patchedLock === cargoLock && !cargoLock.includes(`name = "tamias"\nversion = "${next}"`)) {
+  process.stderr.write('✗ Could not find the tamias package in src-tauri/Cargo.lock\n');
+  process.exit(2);
+}
+writeFileSync(cargoLockPath, patchedLock);
+
 // 5. Patch src-tauri/tauri.conf.json
 const tauriConf = readJson('src-tauri/tauri.conf.json');
 tauriConf.version = next;
 writeJson('src-tauri/tauri.conf.json', tauriConf);
 
 // 6. Commit + tag.
-sh(`git add package.json src-tauri/Cargo.toml src-tauri/tauri.conf.json`);
+sh(`git add package.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json`);
 sh(`git commit -m "chore(release): v${next}"`, { stdio: 'inherit' });
 sh(`git tag -a v${next} -m "TAMIAS v${next}"`, { stdio: 'inherit' });
 process.stdout.write(`✓ Tagged v${next}\n`);

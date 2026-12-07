@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { ExternalLink as ExternalLinkIcon, RefreshCw } from 'lucide-react';
-import { checkDesktopUpdate, isTauri, type DesktopUpdateInfo } from '../lib/desktop/updater';
+import { checkDesktopUpdate, desktopInfo, isTauri, type DesktopUpdateInfo } from '../lib/desktop/updater';
 import { Button } from './ui/Button';
 import { InlineMessage, KeyValue } from './ui/Panel';
 import { ExternalLink } from './ExternalLink';
@@ -12,6 +12,7 @@ type CheckState =
   | { kind: 'idle' }
   | { kind: 'checking' }
   | { kind: 'up-to-date' }
+  | { kind: 'debug-build' }
   | { kind: 'available'; info: DesktopUpdateInfo }
   | { kind: 'browser' }
   | { kind: 'error'; message: string };
@@ -33,6 +34,7 @@ export function AboutPanel() {
     setState({ kind: 'checking' });
     const info = await checkDesktopUpdate();
     if (info.available) setState({ kind: 'available', info });
+    else if (info.skipped === 'debug-build') setState({ kind: 'debug-build' });
     else setState({ kind: 'up-to-date' });
   }, []);
 
@@ -82,12 +84,17 @@ export function AboutPanel() {
       </div>
       {state.kind === 'idle' && (
         <InlineMessage>
-          {isTauri()
-            ? 'The desktop app checks for updates every 6 hours.'
-            : 'The web app picks up a new version the next time the page is reloaded.'}
+          {!isTauri()
+            ? 'The web app picks up a new version the next time the page is reloaded.'
+            : desktopInfo()?.debugBuild
+              ? 'This is a debug build of the desktop app; it does not check for updates.'
+              : 'The desktop app checks for updates every 6 hours.'}
         </InlineMessage>
       )}
       {state.kind === 'up-to-date' && <InlineMessage tone="success">This is the latest version.</InlineMessage>}
+      {state.kind === 'debug-build' && (
+        <InlineMessage>This is a debug build of the desktop app; it does not check for updates.</InlineMessage>
+      )}
       {state.kind === 'browser' && (
         <InlineMessage>Reload the page to pick up a new version of the web app.</InlineMessage>
       )}

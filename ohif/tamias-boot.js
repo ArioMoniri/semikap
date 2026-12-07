@@ -11,6 +11,9 @@
  *    in memory under `window.__TAMIAS_OHIF__.manifests`; OHIF fetches them at
  *    /ohif/__tamias__/<id>.json and this wrapper answers from that map. The
  *    request never reaches the network, and it survives viewer reloads.
+ *    When the page is not on http(s) (the desktop app's tauri://localhost
+ *    fallback) the shell uses LOCAL_ORIGIN instead, since OHIF only accepts
+ *    http(s) manifest URLs (src/lib/ohif/bridge-core.ts, manifestUrlFor).
  * 3. Answers OHIF AI-tool model requests (/ohif/__tamias__/ai/…) that missed
  *    Cache Storage with a 404 that says what to do. The models are installed
  *    into Cache Storage by the shell (src/lib/ohif/ai-models.ts); OHIF reads
@@ -31,6 +34,7 @@
   };
 
   var PREFIX = '/ohif/__tamias__/';
+  var LOCAL_ORIGIN = 'http://tamias-local.invalid';
   var IDC_PROXY = 'https://proxy.imaging.datacommons.cancer.gov/';
 
   // 4. Failed requests to the IDC image proxy (HTTP >= 400, or a network
@@ -112,7 +116,8 @@
       } catch (e) {
         url = null;
       }
-      if (url && url.origin === window.location.origin && url.pathname.indexOf(PREFIX) === 0) {
+      var ours = url && (url.origin === window.location.origin || url.origin === LOCAL_ORIGIN);
+      if (ours && url.pathname.indexOf(PREFIX) === 0) {
         if (url.pathname.indexOf(PREFIX + 'ai/') === 0) {
           return Promise.resolve(
             new Response(

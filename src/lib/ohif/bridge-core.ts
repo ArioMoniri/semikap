@@ -20,7 +20,23 @@ export type OhifDataSource = 'dicomjson' | 'idc' | 'dicomlocal';
 
 const OHIF_ROUTER_BASE = '/ohif';
 /** Same-origin path prefix the bridge answers manifest fetches on. */
-export const MANIFEST_PREFIX = `${OHIF_ROUTER_BASE}/__tamias__/`;
+const MANIFEST_PREFIX = `${OHIF_ROUTER_BASE}/__tamias__/`;
+
+/**
+ * Origin used for local-study manifest URLs when the page itself is not on
+ * http(s). OHIF's `dicomjson` data source refuses any other scheme ("Only
+ * HTTP(S) URLs are allowed for dynamic datasource configuration"), and the
+ * desktop app falls back to `tauri://localhost` when its local port is
+ * taken. ohif/tamias-boot.js answers this origin from memory as well, and
+ * `.invalid` never resolves, so nothing can reach the network.
+ */
+const LOCAL_MANIFEST_ORIGIN = 'http://tamias-local.invalid';
+
+/** URL OHIF fetches the in-memory manifest `id` from. */
+export function manifestUrlFor(pageOrigin: string, id: string): string {
+  const base = /^https?:\/\/[^/]/i.test(pageOrigin) ? pageOrigin : LOCAL_MANIFEST_ORIGIN;
+  return `${base}${MANIFEST_PREFIX}${id}.json`;
+}
 
 export interface ViewerPathInput {
   mode: OhifMode;

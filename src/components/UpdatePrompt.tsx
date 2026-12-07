@@ -6,6 +6,23 @@ import { checkDesktopUpdate, isTauri, type DesktopUpdateInfo } from '../lib/desk
 
 const DESKTOP_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6h
 
+/** The service-worker state the banner shows (always idle on desktop). */
+interface SwState {
+  needRefresh: boolean;
+  setNeedRefresh: (v: boolean) => void;
+  offlineReady: boolean;
+  setOfflineReady: (v: boolean) => void;
+  updateServiceWorker: (reload?: boolean) => Promise<void>;
+}
+
+const NO_SERVICE_WORKER: SwState = {
+  needRefresh: false,
+  setNeedRefresh: () => undefined,
+  offlineReady: false,
+  setOfflineReady: () => undefined,
+  updateServiceWorker: () => Promise.resolve(),
+};
+
 /**
  * Update notifier. Handles two distinct cases:
  *
@@ -15,9 +32,16 @@ const DESKTOP_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6h
  *
  *   2. Tauri desktop app: the bundled updater plugin polls a remote
  *      `latest.json` manifest, and when a signed bundle is available, the
- *      "Install update" button downloads and applies it.
+ *      "Install update" button downloads and applies it. The desktop app
+ *      registers no service worker: its files ship inside the app (served
+ *      from http://127.0.0.1 since the localhost origin), and a worker would
+ *      keep serving the previous version's files after an update.
  */
 export function UpdatePrompt() {
+  return isTauri() ? <UpdateBanner sw={NO_SERVICE_WORKER} /> : <PwaUpdatePrompt />;
+}
+
+function PwaUpdatePrompt() {
   const {
     needRefresh: [needRefresh, setNeedRefresh],
     offlineReady: [offlineReady, setOfflineReady],
@@ -34,7 +58,11 @@ export function UpdatePrompt() {
       console.warn('[TAMIAS] SW registration error:', error);
     },
   });
+  return <UpdateBanner sw={{ needRefresh, setNeedRefresh, offlineReady, setOfflineReady, updateServiceWorker }} />;
+}
 
+function UpdateBanner({ sw }: { sw: SwState }) {
+  const { needRefresh, setNeedRefresh, offlineReady, setOfflineReady, updateServiceWorker } = sw;
   const [hidden, setHidden] = useState(false);
   const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateInfo | null>(null);
   const [installing, setInstalling] = useState(false);

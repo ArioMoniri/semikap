@@ -1,0 +1,8 @@
+# App command permissions (Tauri ACL). An app command needs one as soon as
+# the page is served from an http origin (src/localhost.rs): Tauri treats
+# that page as remote and refuses commands that no capability allows.
+
+[[permission]]
+identifier = "allow-take-native-crashes"
+description = "Read (and delete) the panic reports of earlier runs for the crash log in Settings."
+commands.allow = ["take_native_crashes"]

@@ -370,9 +370,10 @@ export function HuggingFaceTokenSection({
 }
 
 /**
- * Multi-threaded WASM needs `crossOriginIsolated` (SharedArrayBuffer). The
- * macOS desktop app (WKWebView) does not honour COEP: credentialless yet,
- * so it runs single-threaded; Chrome, Edge and Firefox get threads.
+ * Multi-threaded WASM needs `crossOriginIsolated` (SharedArrayBuffer): the
+ * page must be served with COOP/COEP. The desktop app serves itself that way
+ * from http://127.0.0.1 (src-tauri/src/localhost.rs) unless another program
+ * holds its port; web hosts send the headers or rely on coi-serviceworker.
  */
 export function WasmIsolationStatus() {
   const isolated =
@@ -385,8 +386,9 @@ export function WasmIsolationStatus() {
       </div>
       {!isolated && (
         <p className="text-body-sm text-muted">
-          This page is not cross-origin isolated, so WASM runs on one thread. The macOS desktop app cannot isolate
-          yet (WebKit bug 230550). Open TAMIAS in Chrome, Edge or Firefox for 4 to 8 times faster SAM encoding.
+          This page is not cross-origin isolated, so WASM runs on one thread. On the web, the host must send the
+          COOP and COEP headers (see the deployment guide). In the desktop app, this happens only when another
+          program holds the app&apos;s local port; quit it and restart TAMIAS for 4 to 8 times faster SAM encoding.
         </p>
       )}
     </div>
