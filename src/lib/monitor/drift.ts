@@ -215,12 +215,23 @@ export function splitWindows(records: readonly MonitorRecord[], cfg: WindowConfi
 // Alarms
 // ---------------------------------------------------------------------------
 
-export type DriftLayer = 'input' | 'output' | 'performance';
+/** `embedding`: image-embedding drift from `embedding-drift.ts`, merged in by the report. */
+export type DriftLayer = 'input' | 'output' | 'performance' | 'embedding';
 
 export interface DriftAlarm {
   layer: DriftLayer;
   severity: 'alarm' | 'warning';
-  method: 'chi-square' | 'ks' | 'psi' | 'new-category' | 'bernoulli-cusum' | 'page-hinkley' | 'two-proportion-z';
+  method:
+    | 'chi-square'
+    | 'ks'
+    | 'psi'
+    | 'new-category'
+    | 'bernoulli-cusum'
+    | 'page-hinkley'
+    | 'two-proportion-z'
+    | 'mmd'
+    | 'domain-classifier'
+    | 'ks-pca';
   field?: string;
   stratum?: string;
   direction?: 'up' | 'down';

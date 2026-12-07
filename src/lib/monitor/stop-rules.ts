@@ -15,6 +15,7 @@
 
 import type { AuditEvent, AuditRecord } from './audit-log';
 import { splitWindows, type DriftAlarm, type DriftLayer, type WindowConfig } from './drift';
+import type { EmbeddingDriftResult } from './embedding-drift';
 import type { MonitorRecord } from './schema';
 
 export type StopDecision = 'continue' | 'pause' | 'retrain-escalate';
@@ -112,6 +113,9 @@ const METHOD_LABELS: Readonly<Record<string, string>> = {
   'bernoulli-cusum': 'Bernoulli CUSUM',
   'page-hinkley': 'Page-Hinkley',
   'two-proportion-z': 'Agreement z-test',
+  mmd: 'Input change: MMD',
+  'domain-classifier': 'Input change: domain classifier AUC',
+  'ks-pca': 'Input change: KS on PCA',
 };
 
 function methodLabel(method: string): string {
@@ -184,6 +188,44 @@ export function stopRuleTriggers(
       };
       return t;
     });
+}
+
+/**
+ * Embedding-drift alarms (layer "embedding") as stop-rule alarms naming the
+ * image encoder they were computed with, so an alarm from another encoder or
+ * revision opens its own event. They have no onset exam. Pass them to
+ * {@link stopRuleTriggers} next to the drift alarms.
+ */
+export function embeddingStopRuleAlarms(alarms: readonly DriftAlarm[], encoder: ModelVersion): StopRuleAlarm[] {
+  return alarms.filter((a) => a.layer === 'embedding').map((a) => ({ ...a, encoder }));
+}
+
+/**
+ * The audit event for one embedding-drift run: the encoder, set sizes and the
+ * results of the three tests. Set names are left out (they are the user's to
+ * choose and could have been typed from a file name); the alarms themselves
+ * are logged as stop-rule events.
+ */
+export function embeddingDriftRunEvent(r: EmbeddingDriftResult, encoder: ModelVersion, actor: string): AuditEvent {
+  const count = (sev: DriftAlarm['severity']) => r.alarms.filter((a) => a.severity === sev).length;
+  return {
+    kind: 'embedding-drift.run',
+    actor,
+    data: {
+      encoder: { model: encoder.model, swVersion: encoder.swVersion },
+      nReference: r.nReference,
+      nCurrent: r.nCurrent,
+      totalReference: r.totalReference,
+      totalCurrent: r.totalCurrent,
+      d: r.d,
+      parameters: Object.fromEntries(Object.entries(r.parameters).map(([k, v]) => [k, finite(v)])),
+      mmd: { mmd2: finite(r.mmd.mmd2), pValue: finite(r.mmd.pValue), permutations: r.mmd.permutations, sigma: finite(r.mmd.sigma) },
+      classifier: { auc: finite(r.classifier.auc), low: finite(r.classifier.low), high: finite(r.classifier.high), pValue: finite(r.classifier.pValue) },
+      ks: { components: r.ks.components.length, minPAdjusted: finite(r.ks.minPAdjusted) },
+      alarms: count('alarm'),
+      warnings: count('warning'),
+    },
+  };
 }
 
 function raisedKeys(log: readonly AuditRecord[]): Set<string> {

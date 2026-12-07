@@ -208,6 +208,34 @@ function monitoringHtml(m: MonitoringReport): string {
     out.push('</tbody></table>');
   }
 
+  const e = m.embeddingDrift;
+  if (e) {
+    const p = e.parameters;
+    const pv = (x: number) => (x < 0.001 ? '&lt; 0.001' : x.toFixed(3));
+    out.push(
+      '<h3>Embedding drift</h3>',
+      `<p class="meta">${escapeHtml(e.model ?? 'Image encoder')}: ${escapeHtml(e.current)} (${e.nCurrent} of ${e.totalCurrent} images) against ` +
+        `${escapeHtml(e.reference)} (${e.nReference} of ${e.totalReference}), embedding width ${e.d}. Seed ${p.seed}, alpha ${p.alpha}.</p>`,
+      '<table>',
+      thead(['Test', 'Statistic', 'p-value', 'Settings']),
+      '<tbody>',
+      tr(['MMD² (RBF kernel)', fmt(e.mmd.mmd2, 4), pv(e.mmd.pValue), `median-heuristic bandwidth ${fmt(e.mmd.sigma, 4)}; ${e.mmd.permutations} permutations`]),
+      tr([
+        'Domain classifier AUC (95% CI)',
+        `${fmt(e.classifier.auc, 3)} (${fmt(e.classifier.low, 3)}–${fmt(e.classifier.high, 3)})`,
+        pv(e.classifier.pValue),
+        `logistic regression on ${e.classifier.components} principal components, ${e.classifier.folds}-fold cross-validation`,
+      ]),
+      tr([
+        'KS per principal component (smallest adjusted p)',
+        fmt(Math.max(...e.ks.components.map((c) => c.d)), 3),
+        pv(e.ks.minPAdjusted),
+        `${e.ks.components.length} components, Bonferroni`,
+      ]),
+      '</tbody></table>',
+    );
+  }
+
   if (m.stopRules) out.push(stopRulesHtml(m.stopRules, m.auditHead ?? null));
 
   out.push('<h3>Subgroups</h3>');

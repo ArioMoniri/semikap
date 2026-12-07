@@ -17,6 +17,7 @@ import {
   type ReferenceKind,
 } from './concordance';
 import { monitorDrift, type DriftParameters, type MonitorDriftResult, type WindowConfig } from './drift';
+import type { EmbeddingDriftResult } from './embedding-drift';
 import type { AuditHead } from './audit-log';
 import type { StopRuleEntry } from './stop-rules';
 import type { MonitorRecord } from './schema';
@@ -41,6 +42,8 @@ export interface MonitoringReport {
   ordinal: OrdinalAgreement | null;
   series: PeriodPoint[];
   drift: MonitorDriftResult | null;
+  /** Image-embedding drift run in the panel; its alarms are also in `drift.alarms`. */
+  embeddingDrift: EmbeddingDriftResult | null;
   subgroups: SubgroupSection[];
   checklist: Checklist;
   /**
@@ -63,6 +66,8 @@ export interface MonitoringReportOptions {
   subgroups?: { field: SubgroupField; metric: MonitorMetric }[];
   minN?: number;
   benchmarkRecords?: readonly BenchmarkRecord[];
+  /** Embedding drift result to include; its alarms join the other drift alarms. */
+  embeddingDrift?: EmbeddingDriftResult | null;
   /** Alarm limits that replace the defaults in `DRIFT_DEFAULTS` (CUSUM h, PSI alarm, alpha, ...). */
   params?: Partial<DriftParameters>;
 }
@@ -82,7 +87,8 @@ export function buildMonitoringReport(records: readonly MonitorRecord[], opts: M
   const generatedAt = opts.generatedAt ?? new Date().toISOString();
   const times = records.map((r) => r.examDate).sort((a, b) => Date.parse(a) - Date.parse(b));
   const ordinal = ordinalAgreement(records);
-  const drift =
+  const embeddingDrift = opts.embeddingDrift ?? null;
+  const base =
     records.length >= 2
       ? monitorDrift(records, {
           reference,
@@ -91,6 +97,16 @@ export function buildMonitoringReport(records: readonly MonitorRecord[], opts: M
           ...(opts.params ? { params: opts.params } : {}),
         })
       : null;
+  // Embedding alarms join the same list, alarms before warnings as in monitorDrift.
+  const drift =
+    base && embeddingDrift && embeddingDrift.alarms.length > 0
+      ? {
+          ...base,
+          alarms: [...base.alarms, ...embeddingDrift.alarms].sort((a, b) =>
+            a.severity === b.severity ? 0 : a.severity === 'alarm' ? -1 : 1,
+          ),
+        }
+      : base;
   return {
     generatedAt,
     nRecords: records.length,
@@ -103,6 +119,7 @@ export function buildMonitoringReport(records: readonly MonitorRecord[], opts: M
     ordinal: ordinal.n > 0 ? ordinal : null,
     series: concordanceSeries(records, { period, reference }),
     drift,
+    embeddingDrift,
     subgroups: (opts.subgroups ?? DEFAULT_REPORT_SUBGROUPS).map(({ field, metric }) => ({
       field,
       metric,

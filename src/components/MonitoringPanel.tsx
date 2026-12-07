@@ -16,10 +16,23 @@ import { checklistCounts, checklistToJson } from '../lib/monitor/checklist';
 import type { PeriodPoint, PeriodUnit, Proportion, ReferenceKind } from '../lib/monitor/concordance';
 import { DRIFT_DEFAULTS, type DriftAlarm, type DriftLayer, type DriftParameters } from '../lib/monitor/drift';
 import { auditLogToNdjson, importFileAudit, sha256Hex, type AuditEvent, type ImportFileAudit } from '../lib/monitor/audit-log';
-import { alarmRaisedEvents, decisionEvent, stopRuleTriggers, stopRulesFromLog, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
+import {
+  alarmRaisedEvents,
+  decisionEvent,
+  embeddingDriftRunEvent,
+  embeddingStopRuleAlarms,
+  stopRuleTriggers,
+  stopRulesFromLog,
+  type ModelVersion,
+  type StopDecision,
+  type StopRuleEntry,
+  type StopRuleTrigger,
+} from '../lib/monitor/stop-rules';
 import { useMonitorAudit } from '../lib/monitor/useMonitorAudit';
 import { monitorAuditStore } from '../lib/state/audit-store';
+import type { EmbeddingDriftResult } from '../lib/monitor/embedding-drift';
 import { buildMonitoringReport, type MonitoringReport } from '../lib/monitor/report';
+import { applyLabelsToMonitorRecords, type ApplyOptions, type LabelRow } from '../lib/monitor/report-labels';
 import {
   MONITOR_SCHEMA,
   benchmarkToMonitorRecords,
@@ -41,7 +54,9 @@ import {
 } from '../lib/monitor/subgroups';
 import { downloadText } from '../lib/ui/download';
 import { DEFAULT_PROFILE_ID, getProfile, profileSalt } from '../lib/workspace/profiles';
+import { EmbeddingDriftPanel } from './EmbeddingDriftPanel';
 import { LineChart } from './plots/Plots';
+import { ReportLabelsPanel } from './ReportLabelsPanel';
 import { ActionButton, Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count, fieldLabel } from '../lib/ui/format';
@@ -63,6 +78,7 @@ const LAYERS: { key: DriftLayer; label: string }[] = [
   { key: 'input', label: 'Input (DICOM fields)' },
   { key: 'output', label: 'Output (AI positive rate, scores)' },
   { key: 'performance', label: 'Performance (agreement with labels)' },
+  { key: 'embedding', label: 'Embedding (image distribution)' },
 ];
 
 function f3(n: number): string {
@@ -232,10 +248,10 @@ function SubgroupRows({ table, field }: { table: SubgroupTable; field: string })
   );
 }
 
-function AlarmGroups({ alarms }: { alarms: DriftAlarm[] }) {
+function AlarmGroups({ alarms, embedding }: { alarms: DriftAlarm[]; embedding: boolean }) {
   return (
     <div className="space-y-1">
-      {LAYERS.map(({ key, label }) => {
+      {LAYERS.filter((l) => embedding || l.key !== 'embedding').map(({ key, label }) => {
         const list = alarms.filter((a) => a.layer === key);
         const nAlarm = list.filter((a) => a.severity === 'alarm').length;
         const nWarn = list.length - nAlarm;
@@ -283,6 +299,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
   const [subField, setSubField] = useState<SubgroupField>('scanner');
   const [subMetric, setSubMetric] = useState<MonitorMetric>('agreement');
   const [minN, setMinN] = useState(DEFAULT_MIN_N);
+  const [embedding, setEmbedding] = useState<{ result: EmbeddingDriftResult; encoder: ModelVersion } | null>(null);
   const [limits, setLimits] = useState<Limits>(DEFAULT_LIMITS);
   // Saved settings are applied once read; until then nothing is logged and no alarm is raised.
   const [settingsReady, setSettingsReady] = useState(false);
@@ -409,6 +426,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
           stratifyBy: 'modelName',
           minN,
           benchmarkRecords: records,
+          embeddingDrift: embedding?.result ?? null,
           params: limits,
           ...(baselineEnd ? { windows: { baseline: { to: baselineEnd } } } : {}),
         }),
@@ -417,19 +435,43 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     } catch (e) {
       return { report: null, error: (e as Error).message };
     }
-  }, [monitor, reference, period, minN, records, baselineEnd, limits]);
+  }, [monitor, reference, period, minN, records, baselineEnd, limits, embedding]);
   const report = built.report;
   const stopRules = useMemo(() => (audit.log ? stopRulesFromLog(audit.log) : []), [audit.log]);
 
   // Every alarm opens a stop-rule event in the audit log, once, after the
-  // import and the settings that produced it are in the log.
+  // import and the settings that produced it are in the log. Embedding-drift
+  // alarms do too, naming the encoder, with or without monitoring records.
   useEffect(() => {
-    if (loggedSettings !== settings || loggedRecords !== monitor || !report?.drift || audit.log === null) return;
-    const triggers = stopRuleTriggers(monitor, report.drift);
+    if (loggedSettings !== settings || audit.log === null) return;
+    if (monitor.length > 0 && loggedRecords !== monitor) return;
+    const emb = embedding ? embeddingStopRuleAlarms(embedding.result.alarms, embedding.encoder) : [];
+    let triggers: StopRuleTrigger[];
+    if (report?.drift) {
+      const own = report.drift.alarms.filter((a) => a.layer !== 'embedding');
+      triggers = stopRuleTriggers(monitor, { ...report.drift, alarms: [...own, ...emb] });
+    } else if (emb.length > 0) {
+      triggers = stopRuleTriggers(monitor, { alarms: emb, windows: { config: {} } });
+    } else {
+      return;
+    }
     const known = new Set(audit.log.filter((r) => r.kind === 'alarm.raised').map((r) => r.data.key));
     if (triggers.every((t) => known.has(t.key))) return;
     void appendAudit((log) => alarmRaisedEvents(log, triggers, actor));
-  }, [loggedSettings, settings, loggedRecords, report, monitor, audit.log, appendAudit, actor]);
+  }, [loggedSettings, settings, loggedRecords, report, monitor, embedding, audit.log, appendAudit, actor]);
+
+  /** A finished embedding-drift run: shown, merged into the report, and logged (without set names). */
+  const onEmbedding = useCallback(
+    (result: EmbeddingDriftResult | null, encoder?: ModelVersion) => {
+      if (!result || !encoder) {
+        setEmbedding(null);
+        return;
+      }
+      setEmbedding({ result, encoder });
+      void appendAudit([embeddingDriftRunEvent(result, encoder, actor)]);
+    },
+    [appendAudit, actor],
+  );
 
   /** Log an import. `from` is a generic label and a file hash, never the file name. */
   async function logImport(recs: MonitorRecord[], from: ImportFileAudit | { source: string }, previous: MonitorRecord[]) {
@@ -524,6 +566,20 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
       );
     }
   }
+
+  async function onApplyLabels(rows: LabelRow[], opts: Omit<ApplyOptions, 'salt'>) {
+    const res = await applyLabelsToMonitorRecords(monitor, rows, { ...opts, salt: profileSalt(profileId ?? DEFAULT_PROFILE_ID) });
+    if (res.matched > 0) {
+      setMonitor(res.records);
+      remember(res.records, source ?? 'monitoring records');
+    }
+    return res;
+  }
+
+  const resultIndicators = useMemo(
+    () => [...new Set(monitor.flatMap((r) => (r.aiResult.resultIndicator ? [r.aiResult.resultIndicator] : [])))],
+    [monitor],
+  );
 
   function onExportChecklist() {
     if (!report) return;
@@ -784,10 +840,18 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
             {!report.drift ? (
               <div className="text-subtle">Not enough exams to compare a baseline with a monitoring window.</div>
             ) : (
-              <AlarmGroups alarms={report.drift.alarms} />
+              <AlarmGroups alarms={report.drift.alarms} embedding={embedding !== null} />
             )}
             <StopRuleList rules={stopRules} decidedBy={actor} onDecide={onDecide} />
           </div>
+        </>
+      )}
+
+      {/* Embedding drift sits next to the drift alarms and stays mounted when records change. */}
+      <EmbeddingDriftPanel profileId={profileId} onResult={onEmbedding} showAlarms={!report?.drift} />
+
+      {report && (
+        <>
 
           {/* Subgroups */}
           {subgroups && (
@@ -864,6 +928,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
         </>
       )}
 
+      <ReportLabelsPanel recordCount={monitor.length} resultIndicators={resultIndicators} onApply={onApplyLabels} />
       {!report && stopRules.length > 0 && <StopRuleList rules={stopRules} decidedBy={actor} onDecide={onDecide} />}
       <AuditLogSection log={audit.log} verification={audit.verification} persistent={audit.persistent} onExport={() => void onExportAudit()} />
     </section>
