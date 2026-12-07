@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  annotationSeriesLabel,
   annotationsToPrompts,
   assembleVolume,
   buildViewerPath,
@@ -210,5 +211,30 @@ describe('dicomSeriesLabel', () => {
     expect(dicomSeriesLabel({ Modality: 'CT' })).toBe('CT series');
     expect(dicomSeriesLabel({ SeriesDescription: 'T1 post' })).toBe('T1 post');
     expect(dicomSeriesLabel({})).toBe('DICOM series');
+  });
+});
+
+describe('annotationSeriesLabel', () => {
+  const seg = (extra: Record<string, unknown>) => ({ Modality: 'SEG', ...extra });
+  it('keeps a real series description', () => {
+    expect(annotationSeriesLabel(seg({ SeriesDescription: 'Segmentation of Nodule 1' }))).toBeNull();
+  });
+  it('replaces the generic "Research Derived series" with the algorithm that made it', () => {
+    const segments = [
+      { SegmentLabel: 'bright_voxels', SegmentAlgorithmName: 'Intensity-Threshold-Test 1.0', SegmentAlgorithmType: 'AUTOMATIC' },
+    ];
+    expect(annotationSeriesLabel(seg({ SeriesDescription: 'Research Derived series', SegmentSequence: segments }))).toBe(
+      'Intensity-Threshold-Test 1.0'
+    );
+  });
+  it('falls back to the segment names when the algorithm is only the brush', () => {
+    const segments = [
+      { SegmentLabel: 'bright_voxels', SegmentAlgorithmName: 'OHIF Brush' },
+      { SegmentLabel: 'vessel', SegmentAlgorithmName: 'OHIF Brush' },
+    ];
+    expect(annotationSeriesLabel(seg({ SeriesDescription: '', SegmentSequence: segments }))).toBe('bright_voxels, vessel');
+    expect(annotationSeriesLabel(seg({ SegmentSequence: { SegmentLabel: 'liver' } }))).toBe('liver');
+    expect(annotationSeriesLabel(seg({}))).toBeNull();
+    expect(annotationSeriesLabel({ Modality: 'CT', SeriesDescription: 'Research Derived series' })).toBeNull();
   });
 });

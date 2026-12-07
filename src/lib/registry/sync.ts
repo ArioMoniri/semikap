@@ -79,7 +79,9 @@ export function startModelRegistrySync(opts: { kv?: AsyncKV; store?: KVStore | n
   const offStudy = useAppStore.subscribe((s, prev) => {
     const id = profile();
     if (!s.volume || !id || s.volume === prev.volume) return;
-    if (prev.volume && prev.volume.studyInstanceUID === s.volume.studyInstanceUID && prev.volume.seriesInstanceUID === s.volume.seriesInstanceUID) return;
+    const v = s.volume;
+    const p = prev.volume;
+    if (p && p.origin === v.origin && p.name === v.name && p.studyInstanceUID === v.studyInstanceUID && p.seriesInstanceUID === v.seriesInstanceUID) return;
     void saveOpenStudy(id, studyRef(s.volume), opts.kv);
   });
 

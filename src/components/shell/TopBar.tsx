@@ -52,7 +52,7 @@ export function StudyContext() {
             aria-label="Modality of the converted series"
             value={convertedAs}
             onChange={(e) => {
-              convertLocalStudyAs(e.target.value as 'CT' | 'MR').catch((err: Error) => pushError(`Viewer: ${err.message}`));
+              convertLocalStudyAs(e.target.value as 'CT' | 'MR').catch((err: Error) => pushError(`Viewer: ${err.message}`, { kind: 'study' }));
             }}
             className="h-6 rounded-sm border border-line-control bg-raised px-1 text-body-sm text-fg"
           >

@@ -13,7 +13,7 @@ import { buildDicomJsonManifest, parseDicomPart10, type DicomJsonManifest, type 
 import { guessModality, volumeToDicomSeries, type ConvertModality } from './nifti-to-dicom';
 import { readVolumeFile, type ScalarVolume } from './volume-readers';
 import { contentUids } from './uids';
-import { dicomSeriesLabel } from './bridge-core';
+import { annotationSeriesLabel, dicomSeriesLabel } from './bridge-core';
 
 export interface LocalStudyFile {
   name: string;
@@ -118,6 +118,21 @@ function studyName(manifest: DicomJsonManifest): string {
   return `${dicomSeriesLabel(main)}${others > 0 ? ` +${others} more series` : ''}`;
 }
 
+/**
+ * Give SEG / RTSTRUCT series without a real description ("Research Derived
+ * series") the name of the model that made them, or of their segments.
+ * OHIF names the segmentation it loads after the SeriesDescription.
+ */
+function nameAnnotationSeries(manifest: DicomJsonManifest): void {
+  for (const series of manifest.studies.flatMap((st) => st.series)) {
+    const md = series.instances[0]?.metadata;
+    const label = md ? annotationSeriesLabel(md) : null;
+    if (!label) continue;
+    series.SeriesDescription = label;
+    for (const inst of series.instances) inst.metadata.SeriesDescription = label;
+  }
+}
+
 function defaultCreateUrl(bytes: Uint8Array): string {
   return URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/dicom' }));
 }
@@ -180,6 +195,7 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
   }
 
   const manifest = buildDicomJsonManifest(entries);
+  nameAnnotationSeries(manifest);
   const first = files[0]?.name ?? 'study';
   const onlyVolumes = converted > 0 && converted === files.length - warnings.length;
   return {

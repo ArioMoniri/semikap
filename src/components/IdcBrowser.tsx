@@ -4,6 +4,7 @@ import {
   searchStudies,
   listSeries,
   listCollections,
+  descriptionParts,
   parseStudyDate,
   pingProxy,
   seriesLabel,
@@ -22,7 +23,8 @@ import { StatusDot } from './ui/Tag';
 import { cn } from '../lib/ui/cn';
 import { openIdcSeries } from '../lib/ohif/session';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
-import { loadOpenStudy, reopenLastIdcStudy, type OpenStudyRef } from '../lib/state/profile-data';
+import { loadLastIdcStudy, reopenLastIdcStudy, type OpenStudyRef } from '../lib/state/profile-data';
+import { isIdcProxyError } from '../lib/idc/proxy-errors';
 
 /**
  * IDC (Imaging Data Commons) browser panel.
@@ -74,6 +76,37 @@ export function IdcBrowser() {
   const [seriesByStudy, setSeriesByStudy] = useState<Record<string, IdcSeries[]>>({});
 
   const [downloading, setDownloading] = useState<string | null>(null); // SeriesUID being opened
+  /** The open in progress: what, which stage, since when (shown with the elapsed time). */
+  const [opening, setOpening] = useState<{ label: string; stage: string; since: number } | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!opening) return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [opening]);
+
+  /**
+   * Open through the session with progress, and keep the proxy indicator
+   * honest: a refused or unreachable proxy turns it off, a study that opened
+   * turns it on.
+   */
+  const openWithProgress = useCallback(
+    async (label: string, open: (onStage: (stage: string) => void) => Promise<unknown>) => {
+      const since = Date.now();
+      setNow(since);
+      setOpening({ label, stage: 'Starting', since });
+      try {
+        await open((stage) => setOpening({ label, stage, since }));
+        setProxyOk(true);
+      } catch (e) {
+        if (isIdcProxyError(e)) setProxyOk(false);
+        throw e;
+      } finally {
+        setOpening(null);
+      }
+    },
+    []
+  );
 
   // Check the proxy and the cache when the panel mounts. Cheap calls (HEAD
   // ping + OPFS dir-walk) that keep the panel honest about whether opening
@@ -145,14 +178,16 @@ export function IdcBrowser() {
           Modality: x.Modality,
           name: seriesLabel(x),
         }));
-        await openIdcSeries(series.StudyInstanceUID, series.SeriesInstanceUID, name, studySeries);
+        await openWithProgress(name, (onStage) =>
+          openIdcSeries(series.StudyInstanceUID, series.SeriesInstanceUID, name, studySeries, { onStage })
+        );
       } catch (e) {
-        pushError(`Could not open the IDC series: ${(e as Error).message}`);
+        pushError(`Could not open the IDC series: ${(e as Error).message}`, { kind: 'study' });
       } finally {
         setDownloading(null);
       }
     },
-    [pushError, seriesByStudy]
+    [pushError, seriesByStudy, openWithProgress]
   );
 
   // The profile's last IDC study (UIDs only), offered after a reload. Local files are not
@@ -162,7 +197,8 @@ export function IdcBrowser() {
   const [lastStudy, setLastStudy] = useState<OpenStudyRef | null>(null);
   useEffect(() => {
     let cancelled = false;
-    if (profileId) void loadOpenStudy(profileId).then((r) => !cancelled && setLastStudy(r?.origin === 'idc' ? r : null));
+    if (profileId) void loadLastIdcStudy(profileId).then((r) => !cancelled && setLastStudy(r));
+    else setLastStudy(null);
     return () => {
       cancelled = true;
     };
@@ -171,13 +207,15 @@ export function IdcBrowser() {
     if (!profileId) return;
     setDownloading(lastStudy && lastStudy.origin === 'idc' ? (lastStudy.seriesInstanceUID ?? lastStudy.studyInstanceUID) : null);
     try {
-      await reopenLastIdcStudy(profileId, openIdcSeries);
+      await openWithProgress(lastStudy?.name ?? 'the last IDC study', (onStage) =>
+        reopenLastIdcStudy(profileId, (study, series, name) => openIdcSeries(study, series, name, [], { onStage }))
+      );
     } catch (e) {
-      pushError(`Could not reopen the IDC study: ${(e as Error).message}`);
+      pushError(`Could not reopen the IDC study: ${(e as Error).message}`, { kind: 'study' });
     } finally {
       setDownloading(null);
     }
-  }, [profileId, lastStudy, pushError]);
+  }, [profileId, lastStudy, pushError, openWithProgress]);
 
   const handleClearCache = useCallback(async () => {
     await clearCache();
@@ -291,6 +329,17 @@ export function IdcBrowser() {
           </div>
         </form>
         {error && <InlineMessage tone={error.startsWith('No studies') ? 'neutral' : 'danger'}>{error}</InlineMessage>}
+        {opening && (
+          <InlineMessage role="status">
+            <span className="flex items-center gap-1.5">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+              <span className="min-w-0 flex-1 truncate" title={opening.label}>
+                {opening.stage}: {opening.label}
+              </span>
+              <span className="shrink-0 tabular-nums text-muted">{Math.max(0, Math.round((now - opening.since) / 1000))} s</span>
+            </span>
+          </InlineMessage>
+        )}
       </Section>
       {results.length > 0 && (
         <Section
@@ -324,15 +373,14 @@ export function IdcBrowser() {
                           {formatDicomDate(s.StudyDate)}
                         </span>
                       </span>
-                      <span className="block truncate text-caption text-muted" title={s.StudyDescription}>
-                        {[
-                          collectionName(s.Collection),
-                          s.StudyDescription,
-                          count(s.NumberOfSeries, 'series', 'series'),
-                          count(s.NumberOfInstances, 'image'),
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
+                      {/* The counts stay visible; a long description is cut instead. */}
+                      <span className="flex min-w-0 gap-1 text-caption text-muted">
+                        <span className="min-w-0 truncate" title={s.StudyDescription || undefined}>
+                          {[collectionName(s.Collection), s.StudyDescription].filter(Boolean).join(' · ')}
+                        </span>
+                        <span className="shrink-0 tabular-nums">
+                          · {count(s.NumberOfSeries, 'series', 'series')} · {count(s.NumberOfInstances, 'image')}
+                        </span>
                       </span>
                     </span>
                   </button>
@@ -350,10 +398,9 @@ export function IdcBrowser() {
                             <li key={sr.SeriesInstanceUID} className="flex items-center gap-2 py-1 pl-8 pr-3">
                               <span className="w-10 shrink-0 text-caption font-medium text-muted">{sr.Modality}</span>
                               <span className="min-w-0 flex-1">
-                                <span className="block truncate text-body-sm text-fg" title={sr.SeriesDescription}>
-                                  {sr.SeriesDescription || `Series ${sr.SeriesNumber}`}
-                                </span>
-                                <span className="block text-caption text-subtle tabular-nums">
+                                <SeriesTitle text={sr.SeriesDescription || `Series ${sr.SeriesNumber}`} />
+                                <span className="block truncate text-caption text-subtle tabular-nums">
+                                  {sr.SeriesDescription && sr.SeriesNumber ? `Series ${sr.SeriesNumber} · ` : ''}
                                   {count(sr.NumberOfInstances, 'image')}
                                   {sr.BodyPart && ` · ${sr.BodyPart}`}
                                 </span>
@@ -389,6 +436,20 @@ export function IdcBrowser() {
         </Section>
       )}
     </>
+  );
+}
+
+/**
+ * A series description that keeps its end visible when cut: several series
+ * of a study often differ only there ("… Annotation Nodule 001").
+ */
+function SeriesTitle({ text }: { text: string }) {
+  const { head, tail } = descriptionParts(text);
+  return (
+    <span className="flex min-w-0 text-body-sm text-fg" title={text}>
+      <span className="min-w-0 truncate">{head}</span>
+      {tail && <span className="shrink-0 whitespace-pre">{tail}</span>}
+    </span>
   );
 }
 

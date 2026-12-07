@@ -106,19 +106,16 @@ test.describe('DICOM-SEG in OHIF', () => {
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('256 × 242 × 154');
     frame = await ohifFrame(page);
     await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
-    await expect.poll(() => segmentationVoxels(frame)).toEqual({});
 
-    // OHIF's Studies panel (collapsed: open it), then double-click the SEG
-    // thumbnail as a user does. The collapsed header is mostly off-canvas, so
-    // its click is dispatched.
-    await frame.locator('[data-cy="side-panel-header-left"]').dispatchEvent('click');
-    const segThumb = frame.getByRole('button', { name: /^SEG / }).first();
-    await expect(segThumb).toBeVisible({ timeout: 30_000 });
-    await segThumb.dblclick();
+    // The SEG opened with its series is shown at once (no double-click on its
+    // thumbnail), under the name TAMIAS wrote: the model's output, not
+    // dcmjs's "Research Derived series".
     await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
     await expect
-      .poll(async () => Object.values((await segmentationVoxels(frame)) ?? {}), { timeout: 60_000 })
-      .toEqual([exported]);
+      .poll(async () => (await segmentationVoxels(frame)) ?? {}, { timeout: 60_000 })
+      .toEqual({ 'Intensity-Threshold-Test output': exported });
+    await expect(frame.getByText('Research Derived series')).toHaveCount(0);
+    await expect(page.getByText(/segmentation could not be shown/)).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
@@ -156,6 +153,10 @@ test.describe('DICOM-SEG in OHIF', () => {
     await dropFiles(page.getByTestId('image-dropzone'), [seg]);
     await expect(page.getByText(/only_seg\.dcm is a DICOM-SEG and the image series it labels is not loaded/)).toBeVisible();
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open');
+
+    // The next open that works clears that error.
+    await openCtAvm(page);
+    await expect(page.getByText(/only_seg\.dcm/)).toHaveCount(0);
   });
 
   test('a local DICOM series opened again after its NIfTI shows its middle slice', async ({ page }) => {
@@ -186,6 +187,9 @@ test.describe('DICOM-SEG in OHIF', () => {
 
   test('an IDC DICOM-SEG opens on its CT with its segment (LIDC-IDRI-0001)', async ({ page }) => {
     const errors: string[] = [];
+    // e.g. "The stack viewport has been destroyed" when the SEG replaced the
+    // viewport while it was still scrolling.
+    page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => {
       if (m.type() === 'error' && /EvalError|Content Security Policy/.test(m.text())) errors.push(m.text());
     });
@@ -206,6 +210,13 @@ test.describe('DICOM-SEG in OHIF', () => {
       .locator('li li') // series rows sit inside the study row
       .filter({ has: page.getByRole('button', { name: 'Open' }) })
       .filter({ hasText: 'Segmentation of Nodule 1 - Annotation Nodule 001' });
+    // The four SEG rows differ only at the end of their description: that
+    // end stays on screen however narrow the panel is.
+    const tail = segRow.getByText('Nodule 001', { exact: true });
+    await expect(tail).toBeVisible({ timeout: 60_000 });
+    const [tailBox, rowBox] = [await tail.boundingBox(), await segRow.boundingBox()];
+    expect(tailBox!.x + tailBox!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width);
+    await expect(study).toContainText('9 series · 141 images');
     await segRow.getByRole('button', { name: 'Open' }).click({ timeout: 60_000 });
     await expect(page.getByRole('status', { name: 'Study' })).toContainText(/512 × 512/, { timeout: 180_000 });
     const frame = await ohifFrame(page);

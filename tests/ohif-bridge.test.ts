@@ -331,6 +331,25 @@ describe('OhifBridge', () => {
     );
   });
 
+  it('stops an IDC open at once when the image proxy refuses or cannot be reached, and says which', async () => {
+    const { win, state } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    state.frozen = true;
+    // A failure recorded before this open does not count.
+    win.__tamiasHttpErrors = [{ status: 500, at: Date.now() - 60_000 }];
+    const t0 = Date.now();
+    const open = bridge.openIdcStudy('ST2', ['SE2'], { timeoutMs: 60_000 });
+    await new Promise((r) => setTimeout(r, 200));
+    win.__tamiasHttpErrors.push({ status: 403, at: Date.now() });
+    await expect(open).rejects.toMatchObject({ kind: 'refused' });
+    await expect(open).rejects.toThrow(/HTTP 403.*daily quota/);
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    const again = bridge.openIdcStudy('ST3', ['SE3'], { timeoutMs: 60_000 });
+    await new Promise((r) => setTimeout(r, 200));
+    win.__tamiasHttpErrors.push({ status: 0, at: Date.now() });
+    await expect(again).rejects.toMatchObject({ kind: expect.stringMatching(/^(offline|unreachable)$/) });
+  }, 15_000);
+
   it('gives the viewer keyboard focus once a study is shown', async () => {
     const { win } = fakeOhif();
     let focused = 0;
@@ -367,7 +386,50 @@ describe('OhifBridge', () => {
     await bridge.showAnnotationSeries('SEG1');
     expect(set).toEqual([['DS9']]);
     expect(bridge.listSegmentations().map((x) => x.label)).toEqual(['Nodule 1']);
+    // A SEG described only as "Research Derived series" is named after its model.
+    const generic = {
+      displaySetInstanceUID: 'DS10',
+      StudyInstanceUID: 'ST',
+      SeriesInstanceUID: 'SEG2',
+      Modality: 'SEG',
+      SeriesDescription: 'Research Derived series',
+      instance: { Modality: 'SEG', SegmentSequence: [{ SegmentLabel: 'a', SegmentAlgorithmName: 'Threshold 1.0' }] },
+    };
+    win.services!.displaySetService.getActiveDisplaySets = () => [ds, seg, generic];
+    await bridge.showAnnotationSeries('SEG2');
+    expect(generic.SeriesDescription).toBe('Threshold 1.0');
     await expect(bridge.showAnnotationSeries('NOT-LOADED')).rejects.toThrow(/did not load the annotation series/);
+  });
+
+  it('moves to the shown segment once the SEG viewport is in place, else to the middle slice', async () => {
+    const { win, ds } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const seg = { displaySetInstanceUID: 'DS9', StudyInstanceUID: 'ST', SeriesInstanceUID: 'SEG1', Modality: 'SEG' };
+    win.services!.displaySetService.getActiveDisplaySets = () => [ds, seg];
+    const jumps: string[] = [];
+    let center = true;
+    win.services!.viewportGridService.setDisplaySetsForViewport = () => {
+      void win.services!.segmentationService.createLabelmapForDisplaySet(ds, { label: 'Nodule', segments: { 1: { label: 'n' } } }).then((id) => {
+        const s = win.services!.segmentationService.getSegmentation(id)!;
+        if (center) s.segments['1'] = { ...s.segments['1'], segmentIndex: 1, cachedStats: { center: { world: [0, 0, 5] } } };
+      });
+    };
+    win.services!.segmentationService.jumpToSegmentCenter = (id, index, vp) => void jumps.push(`center:${id}:${index}:${vp}`);
+    win.services!.cornerstoneViewportService!.getCornerstoneViewport = () => ({
+      element: {} as HTMLElement,
+      getCurrentImageId: () => 'img:0',
+      getCurrentImageIdIndex: () => 0,
+      getImageIds: () => ['a', 'b', 'c', 'd', 'e'],
+    });
+    (win.cornerstone as unknown as { utilities: unknown }).utilities = {
+      jumpToSlice: async (_el: unknown, o: { imageIndex: number }) => void jumps.push(`slice:${o.imageIndex}`),
+    };
+    await bridge.showAnnotationSeries('SEG1');
+    expect(jumps).toEqual(['center:seg1:1:vp1']);
+    // No segment center known (OHIF has no stats for it): the middle slice.
+    center = false;
+    await bridge.showAnnotationSeries('SEG1');
+    expect(jumps).toEqual(['center:seg1:1:vp1', 'slice:2']);
   });
 
   it('revokes blob URLs of an open that failed or was superseded, and of local studies replaced by IDC', async () => {
@@ -425,7 +487,13 @@ describe('OhifBridge', () => {
   it('writes the DICOM-SEG OHIF generates as a Part-10 file', async () => {
     const { win, calls } = fakeOhif();
     const { bridge } = bridgeWith(win);
-    const segId = await bridge.writeLabelmap({ labels: new Uint8Array(12).fill(1), dims: [3, 2, 2], segments: [], name: 'x' });
+    const segId = await bridge.writeLabelmap({
+      labels: new Uint8Array(12).fill(1),
+      dims: [3, 2, 2],
+      segments: [],
+      name: 'Threshold output',
+      algorithm: 'Threshold 1.0',
+    });
     const dataset = {
       _meta: { TransferSyntaxUID: { Value: ['1.2.840.10008.1.2.1'] } },
       _vrMap: { PixelData: 'OB' },
@@ -434,7 +502,8 @@ describe('OhifBridge', () => {
       StudyInstanceUID: '1.2.3',
       SeriesInstanceUID: '2.25.99',
       Modality: 'SEG',
-      SeriesDescription: 'x',
+      SeriesDescription: 'Research Derived series',
+      SegmentSequence: [{ SegmentNumber: 1, SegmentLabel: 'Segment 1', SegmentAlgorithmType: 'MANUAL', SegmentAlgorithmName: 'OHIF Brush' }],
       Rows: 2,
       Columns: 3,
       NumberOfFrames: 1,
@@ -452,6 +521,9 @@ describe('OhifBridge', () => {
     const { parseDicomPart10 } = await import('../src/lib/ohif/dicom-json');
     const md = parseDicomPart10(bytes);
     expect(md).toMatchObject({ Modality: 'SEG', SOPInstanceUID: '2.25.1234', StudyInstanceUID: '1.2.3', Rows: 2, Columns: 3 });
+    // Named after the segmentation, and the segments after the model that made them.
+    expect(md.SeriesDescription).toBe('Threshold output');
+    expect(md.SegmentSequence).toMatchObject([{ SegmentAlgorithmName: 'Threshold 1.0', SegmentAlgorithmType: 'AUTOMATIC' }]);
     await expect(bridge.dicomSegBytes('nope')).rejects.toThrow(/not found/);
     win.commandsManager = { runCommand: () => ({ dataset: { ...dataset, Modality: 'CT' } }) };
     await expect(bridge.dicomSegBytes(segId)).rejects.toThrow(/DICOM-SEG/);

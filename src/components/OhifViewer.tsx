@@ -61,7 +61,7 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
         // After a reload OHIF rebuilds its display sets (new UIDs) and may
         // have shown them before we subscribed: re-sync, or reopen the study.
         return onViewerLoaded().then((msg) => {
-          if (msg && !cancelled) pushError(msg);
+          if (msg && !cancelled) pushError(msg, { kind: 'study' });
         });
       })
       .catch((e: Error) => {

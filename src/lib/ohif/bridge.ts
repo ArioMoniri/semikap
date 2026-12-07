@@ -17,6 +17,7 @@
 
 import {
   MANIFEST_PREFIX,
+  annotationSeriesLabel,
   annotationsToPrompts,
   assembleVolume,
   buildViewerPath,
@@ -31,6 +32,7 @@ import {
 } from './bridge-core';
 import type { DicomJsonManifest } from './dicom-json';
 import { segDatasetToPart10 } from './dicom-seg';
+import { proxyFailure, type IdcProxyError } from '../idc/proxy-errors';
 import { prepareLocalStudy, type LocalStudy, type LocalStudyFile } from './local-study';
 import type { ConvertModality } from './nifti-to-dicom';
 import { planeFromCamera, type ViewPlane } from './planes';
@@ -52,11 +54,15 @@ export interface OhifDisplaySet {
   Modality?: string;
   imageIds?: string[];
   isReconstructable?: boolean;
+  /** Metadata of the series' first instance (SEG: its SegmentSequence). */
+  instance?: Record<string, unknown>;
 }
 
 interface OhifSegment {
   segmentIndex?: number;
   label?: string;
+  /** OHIF's statistics of the segment; `center` once it has computed one. */
+  cachedStats?: { center?: unknown; namedStats?: { center?: unknown } };
 }
 
 export interface OhifSegmentation {
@@ -97,6 +103,13 @@ export interface OhifWindowLike {
       getSegmentations(): OhifSegmentation[];
       setSegmentColor(viewportId: string, segmentationId: string, index: number, color: number[]): void;
       setActiveSegmentation?(viewportId: string, segmentationId: string): void;
+      jumpToSegmentCenter?(
+        segmentationId: string,
+        segmentIndex: number,
+        viewportId?: string,
+        highlightAlpha?: number,
+        highlightSegment?: boolean
+      ): void;
     };
     measurementService?: PubSub & { getMeasurements(): Array<Record<string, unknown>> };
     cornerstoneViewportService?: {
@@ -107,6 +120,7 @@ export interface OhifWindowLike {
             element?: HTMLElement;
             getCurrentImageId?(): string | undefined;
             getCurrentImageIdIndex?(): number;
+            getImageIds?(): string[];
             getCamera?(): { viewPlaneNormal?: number[]; focalPoint?: number[] };
           }
         | undefined;
@@ -139,6 +153,8 @@ export interface OhifWindowLike {
    * (set by the bridge; a new document starts without it).
    */
   __tamiasStudies?: string[];
+  /** Failed requests to the IDC image proxy (ohif/tamias-boot.js): HTTP status, 0 = network error. */
+  __tamiasHttpErrors?: Array<{ status: number; at: number }>;
 }
 
 /** Registry the boot shim reads manifests from (lives on the shell window). */
@@ -154,8 +170,10 @@ export interface WriteLabelmapInput {
   labels: ArrayLike<number>;
   dims: Vec3;
   segments: SegmentSpec[];
-  /** Segmentation name shown in OHIF's panel. */
+  /** Segmentation name shown in OHIF's panel (and the DICOM-SEG's SeriesDescription). */
   name: string;
+  /** What made it, e.g. "<model> <version>": the DICOM-SEG's SegmentAlgorithmName. */
+  algorithm?: string;
   /** Defaults to the active viewport's display set. */
   displaySetInstanceUID?: string;
 }
@@ -184,6 +202,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Modalities OHIF shows on top of an image series, never by themselves. */
 const OVERLAY_MODALITIES = new Set(['SEG', 'RTSTRUCT', 'SR', 'KO', 'PR']);
+/** Annotation series TAMIAS shows on their image series right after an open. */
+const SHOWN_ON_IMAGES = new Set(['SEG', 'RTSTRUCT']);
 
 /** `Name: message` of an error from any realm (iframe errors fail instanceof). */
 function errorText(x: unknown): string {
@@ -193,6 +213,27 @@ function errorText(x: unknown): string {
     return `${typeof e.name === 'string' ? e.name : 'Error'}: ${String(e.message)}`;
   }
   return '';
+}
+
+/** LO values (SeriesDescription, SegmentAlgorithmName) hold at most 64 characters. */
+const lo = (v: string) => v.trim().slice(0, 64);
+
+/**
+ * Name a DICOM-SEG OHIF generated: SeriesDescription from the segmentation
+ * label (dcmjs writes "Research Derived series"), and for a segmentation a
+ * model wrote, the model as the algorithm of segments OHIF calls "OHIF Brush".
+ */
+function nameSegDataset(dataset: Record<string, unknown>, label: string | undefined, algorithm: string | undefined): void {
+  if (label?.trim()) dataset.SeriesDescription = lo(label);
+  if (!algorithm?.trim()) return;
+  const seq = dataset.SegmentSequence;
+  const items = (Array.isArray(seq) ? seq : seq && typeof seq === 'object' ? [seq] : []) as Record<string, unknown>[];
+  for (const item of items) {
+    const name = typeof item.SegmentAlgorithmName === 'string' ? item.SegmentAlgorithmName : '';
+    if (name && name !== 'OHIF Brush') continue;
+    item.SegmentAlgorithmName = lo(algorithm);
+    item.SegmentAlgorithmType = 'AUTOMATIC';
+  }
 }
 
 /** Where the viewer document lives (ohif/app-config.js routerBasename). */
@@ -233,6 +274,8 @@ export class OhifBridge {
   private watched = new WeakSet<object>();
   /** Errors the OHIF document reported since the current open started. */
   private viewerErrors: string[] = [];
+  /** Algorithm (model) behind segmentations written through the bridge. */
+  private algorithms = new Map<string, string>();
 
   constructor(
     private readonly getWindow: () => OhifWindowLike | null,
@@ -356,6 +399,23 @@ export class OhifBridge {
     return `the series information arrived but no image was displayed within ${waited}. The image server may be slow or refusing requests; try again.`;
   }
 
+  /**
+   * The first request to the IDC image proxy since `t0` that means the
+   * study will not load (refused, rate-limited, server error, network
+   * down), as an error that says which; null when there is none.
+   */
+  private proxyFailureSince(t0: number): IdcProxyError | null {
+    let list: Array<{ status: number; at: number }> | undefined;
+    try {
+      list = this.getWindow()?.__tamiasHttpErrors;
+    } catch {
+      return null;
+    }
+    const hit = list?.find((e) => e.at >= t0 && (e.status === 0 || e.status === 403 || e.status === 429 || e.status >= 500));
+    if (!hit) return null;
+    return proxyFailure(hit.status, { online: typeof navigator === 'undefined' ? true : navigator.onLine });
+  }
+
   private checkCurrent(seq: number | undefined): void {
     if (seq !== undefined && seq !== this.openSeq) throw new SupersededOpenError();
   }
@@ -376,6 +436,8 @@ export class OhifBridge {
         const vp = vpId ? s?.cornerstoneViewportService?.getCornerstoneViewport(vpId) : undefined;
         if (!s?.cornerstoneViewportService || vp?.getCurrentImageId?.()) return ds;
       }
+      const failure = this.proxyFailureSince(t0);
+      if (failure) throw failure;
       const waited = Date.now() - t0;
       if (waited > timeoutMs) {
         throw new Error(`Timed out waiting for OHIF to display the study: ${this.stallReason(studyUID, seriesUIDs, waited)}`);
@@ -463,7 +525,11 @@ export class OhifBridge {
     // Keep only the manifest of the study on screen: an iframe reload
     // fetches it again.
     for (const k of [...this.registry.manifests.keys()]) if (k !== id) this.registry.manifests.delete(k);
-    await this.jumpToMiddleSlice();
+    // A SEG / RTSTRUCT is shown next and replaces the viewport: scrolling
+    // this one now races its teardown ("The stack viewport has been
+    // destroyed"), and OHIF jumps to the first segmented slice anyway.
+    const annotated = manifest.studies.some((st) => st.series.some((x) => SHOWN_ON_IMAGES.has(String(x.Modality ?? ''))));
+    if (!annotated) await this.jumpToMiddleSlice();
     this.focusViewer();
     return ds;
   }
@@ -529,7 +595,7 @@ export class OhifBridge {
   async openIdcStudy(
     studyInstanceUID: string,
     seriesInstanceUIDs: string[] = [],
-    opts: { mode?: OhifMode; timeoutMs?: number } = {}
+    opts: { mode?: OhifMode; timeoutMs?: number; jumpToMiddle?: boolean } = {}
   ): Promise<OhifDisplaySet> {
     const seq = ++this.openSeq;
     this.opening++;
@@ -548,9 +614,26 @@ export class OhifBridge {
     // The local study it replaced is gone from the viewer.
     this.replaceShownUrls([]);
     this.clearManifests();
-    await this.jumpToMiddleSlice();
+    // Not when an annotation series is shown next (see openManifest).
+    if (opts.jumpToMiddle !== false) await this.jumpToMiddleSlice();
     this.focusViewer();
     return ds;
+  }
+
+  /**
+   * Empty the viewer: opens in progress give up, the local study's blob:
+   * URLs and manifests are dropped and OHIF restarts at /ohif/ with nothing
+   * loaded (its segmentations go with it).
+   */
+  clearViewer(): void {
+    this.openSeq++;
+    this.replaceShownUrls([]);
+    this.clearManifests();
+    try {
+      this.getWindow()?.location.replace?.(`${this.origin}${OHIF_ROOT}`);
+    } catch {
+      /* the viewer is not loaded */
+    }
   }
 
   /** Forget in-memory manifests (local studies) the viewer no longer needs. */
@@ -662,7 +745,12 @@ export class OhifBridge {
     const s = this.services();
     const ds = s.displaySetService.getActiveDisplaySets().find((d) => d.SeriesInstanceUID === seriesUID);
     if (!ds) throw new Error('The viewer did not load the annotation series.');
-    const before = s.segmentationService.getSegmentations().length;
+    // OHIF names the segmentation after the SeriesDescription; dcmjs's
+    // "Research Derived series" says nothing.
+    const better = annotationSeriesLabel({ ...(ds.instance ?? {}), Modality: ds.Modality, SeriesDescription: ds.SeriesDescription });
+    if (better) ds.SeriesDescription = better;
+    const known = new Set(s.segmentationService.getSegmentations().map((x) => x.segmentationId));
+    const before = known.size;
     this.viewerErrors = [];
     s.viewportGridService.setDisplaySetsForViewport?.({
       viewportId: s.viewportGridService.getActiveViewportId(),
@@ -671,7 +759,10 @@ export class OhifBridge {
     if (ds.Modality !== 'SEG' && ds.Modality !== 'RTSTRUCT') return;
     const t0 = Date.now();
     for (;;) {
-      if (this.services().segmentationService.getSegmentations().length > before) return;
+      if (this.services().segmentationService.getSegmentations().length > before) {
+        await this.showNewSegment(known);
+        return;
+      }
       const errors = [...new Set(this.viewerErrors)].slice(-3).join('; ');
       if (errors && Date.now() - t0 > 2_000) throw new Error(`The viewer could not load the ${ds.Modality} series (${errors}).`);
       if (Date.now() - t0 > timeoutMs) {
@@ -691,6 +782,38 @@ export class OhifBridge {
       this.getWindow()?.focus?.();
     } catch {
       /* the iframe is navigating */
+    }
+  }
+
+  /**
+   * Bring the segmentation just shown into view: its first segment's centre
+   * when OHIF knows it, else the middle slice. Only now, with the SEG
+   * viewport in place: scrolling the image viewport it replaced raced its
+   * teardown ("The stack viewport has been destroyed").
+   */
+  private async showNewSegment(known: ReadonlySet<string>): Promise<void> {
+    try {
+      const s = this.services();
+      const vpId = s.viewportGridService.getActiveViewportId();
+      const viewport = () => s.cornerstoneViewportService?.getCornerstoneViewport(vpId);
+      for (let t0 = Date.now(); !viewport()?.getCurrentImageId?.() && Date.now() - t0 < 5_000; ) await sleep(100);
+      // OHIF may compute the segment's centre just after the segmentation appears.
+      for (let t0 = Date.now(); Date.now() - t0 < 1_500; await sleep(100)) {
+        const seg = s.segmentationService.getSegmentations().find((x) => !known.has(x.segmentationId));
+        const first = Object.entries(seg?.segments ?? {})
+          .map(([k, v]) => ({ index: v?.segmentIndex ?? Number(k), stats: v?.cachedStats }))
+          .find((x) => x.index > 0);
+        if (!seg || !first || !s.segmentationService.jumpToSegmentCenter) break;
+        if (first.stats?.center || first.stats?.namedStats?.center) {
+          s.segmentationService.jumpToSegmentCenter(seg.segmentationId, first.index, vpId, 0.9, false);
+          return;
+        }
+      }
+      const vp = viewport();
+      const n = vp?.getImageIds?.().length ?? 0;
+      if (vp?.element && n > 1) await this.win().cornerstone?.utilities?.jumpToSlice?.(vp.element, { imageIndex: Math.floor(n / 2) });
+    } catch {
+      /* cosmetic only */
     }
   }
 
@@ -763,6 +886,7 @@ export class OhifBridge {
       label: input.name,
       segments,
     });
+    if (input.algorithm) this.algorithms.set(segmentationId, input.algorithm);
     const seg = s.segmentationService.getSegmentation(segmentationId);
     const lm = seg?.representationData.Labelmap;
     if (!lm?.imageIds) throw new Error('OHIF did not create a labelmap for this series');
@@ -922,7 +1046,9 @@ export class OhifBridge {
     if (!out?.dataset) throw new Error('The viewer did not produce a DICOM-SEG for this segmentation');
     // Copy into this window's realm: dcmjs tests ArrayBuffer / typed arrays
     // with instanceof, which fails for objects made in the viewer iframe.
-    return segDatasetToPart10(structuredClone(out.dataset));
+    const dataset = structuredClone(out.dataset);
+    nameSegDataset(dataset, this.services().segmentationService.getSegmentation(segmentationId)?.label, this.algorithms.get(segmentationId));
+    return segDatasetToPart10(dataset);
   }
 
   /** Subscribe to the OHIF events the shell cares about. */

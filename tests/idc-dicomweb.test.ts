@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { listCollections, listSeries, parseStudyDate, searchStudies, seriesLabel } from '../src/lib/idc/dicomweb';
+import { descriptionParts, listCollections, listSeries, parseStudyDate, preflightIdcSeries, searchStudies, seriesLabel } from '../src/lib/idc/dicomweb';
+import { IdcProxyError, proxyFailure } from '../src/lib/idc/proxy-errors';
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -142,9 +143,13 @@ describe('IDC search', () => {
       throw new TypeError('Failed to fetch');
     });
     await expect(searchStudies({ PatientID: 'LIDC-IDRI-0001' })).rejects.toThrow(
-      /Could not reach the IDC search service .*study search.*connection.*try again/i
+      /^Could not reach the IDC search service \(api\.imaging\.datacommons\.cancer\.gov\) for the study search\. Check the network connection and try again\.$/
     );
-    await expect(listSeries('1.2.3')).rejects.toThrow(/Could not reach the IDC search service .*series list/i);
+    await expect(listSeries('1.2.3')).rejects.toThrow(/Could not reach the IDC search service .* for the series list\./);
+    vi.stubGlobal('fetch', async () => json({}, 429));
+    await expect(searchStudies({})).rejects.toThrow(
+      /^The IDC search service refused the study search: too many requests\. Wait a minute and try again\.$/
+    );
   });
 
   it('passes on the reason the service gives for a failed query', async () => {
@@ -156,5 +161,56 @@ describe('IDC search', () => {
     expect(seriesLabel({ SeriesDescription: 'Chest', Modality: 'CT', NumberOfInstances: 133 })).toBe('Chest (133 images)');
     expect(seriesLabel({ SeriesDescription: '', Modality: 'CT', NumberOfInstances: 0 })).toBe('CT');
     expect(seriesLabel({ SeriesDescription: '', Modality: '', NumberOfInstances: 1 })).toBe('IDC series (1 image)');
+  });
+});
+
+describe('IDC image proxy failures', () => {
+  it('names each failure so the user knows what to do', () => {
+    expect(proxyFailure(403)).toMatchObject({ kind: 'refused', status: 403 });
+    expect(proxyFailure(403).message).toMatch(/refused .*HTTP 403.*daily quota.*not public/);
+    expect(proxyFailure(429).kind).toBe('rate-limited');
+    expect(proxyFailure(503)).toMatchObject({ kind: 'server', status: 503 });
+    expect(proxyFailure(503).message).toMatch(/server error \(HTTP 503\)/);
+    expect(proxyFailure('network', { online: false }).kind).toBe('offline');
+    expect(proxyFailure('network', { online: false }).message).toMatch(/offline/);
+    expect(proxyFailure('network', { online: true }).kind).toBe('unreachable');
+    expect(proxyFailure('timeout', { seconds: 20 }).message).toMatch(/did not answer within 20 s/);
+    expect(proxyFailure(403)).toBeInstanceOf(IdcProxyError);
+  });
+
+  it('checks the series on the proxy before the viewer waits for it', async () => {
+    const urls: string[] = [];
+    const ok = async (url: string) => {
+      urls.push(url);
+      return json([{ '0020000E': { vr: 'UI', Value: ['1.2.3.4'] } }]);
+    };
+    await preflightIdcSeries('1.2.3', ['1.2.3.4'], { fetchImpl: ok as typeof fetch });
+    expect(urls[0]).toMatch(/\/dicomWeb\/studies\/1\.2\.3\/series\?SeriesInstanceUID=1\.2\.3\.4$/);
+    const status = (code: number) => (async () => new Response(null, { status: code })) as unknown as typeof fetch;
+    await expect(preflightIdcSeries('1.2.3', ['x'], { fetchImpl: status(403) })).rejects.toMatchObject({ kind: 'refused' });
+    await expect(preflightIdcSeries('1.2.3', ['x'], { fetchImpl: status(502) })).rejects.toMatchObject({ kind: 'server' });
+    await expect(preflightIdcSeries('1.2.3', ['x'], { fetchImpl: status(204) })).rejects.toMatchObject({ kind: 'not-found' });
+    const down = (async () => {
+      throw new TypeError('Failed to fetch');
+    }) as unknown as typeof fetch;
+    await expect(preflightIdcSeries('1.2.3', [], { fetchImpl: down, online: false })).rejects.toMatchObject({ kind: 'offline' });
+    await expect(preflightIdcSeries('1.2.3', [], { fetchImpl: down, online: true })).rejects.toMatchObject({ kind: 'unreachable' });
+    const hang = ((_u: string, init?: RequestInit) =>
+      new Promise((_r, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))) as unknown as typeof fetch;
+    await expect(preflightIdcSeries('1.2.3', [], { fetchImpl: hang, timeoutMs: 30 })).rejects.toMatchObject({ kind: 'timeout' });
+  });
+});
+
+describe('series descriptions in a narrow list', () => {
+  it('keeps the distinguishing end visible when the start is cut', () => {
+    expect(descriptionParts('Segmentation of Nodule 1 - Annotation Nodule 001')).toEqual({
+      head: 'Segmentation of Nodule 1 - Annotation',
+      tail: ' Nodule 001',
+    });
+    expect(descriptionParts('Nodule 1 - Annotation IL057_127364')).toEqual({ head: 'Nodule 1 - Annotation', tail: ' IL057_127364' });
+    expect(descriptionParts('Series 3000566')).toEqual({ head: 'Series 3000566', tail: '' });
+    const noSpace = descriptionParts('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij');
+    expect(noSpace.head + noSpace.tail).toBe('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij');
+    expect(noSpace.tail).toHaveLength(14);
   });
 });

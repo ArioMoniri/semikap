@@ -43,6 +43,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Profiles no longer leak the viewer and the model (privacy on shared workstations).**
+  Switching, creating, deleting the active profile or signing out closes the open study and
+  unloads the model and its result (`src/lib/state/profile-switch.ts`). If the study has
+  segmentations, you are asked once before they are discarded. Each profile now lists only the
+  cached models it loaded (`src/lib/state/model-cache-index.ts`); the OPFS bytes are still
+  shared by hash, and deleting one removes the bytes only when no other profile uses them.
+  Models cached before this change are shown only in the default profile.
+  `e2e/radiology-sessions.spec.ts` covers this.
+- **A DICOM-SEG or RTSTRUCT opened with its series is shown at once.** You no longer need to
+  double-click its thumbnail, and the viewer moves to the first segment. It is labelled with
+  its SeriesDescription. When that is dcmjs's "Research Derived series", the label is the
+  algorithm or segment names instead. A SEG that TAMIAS exports now carries the result name as
+  its SeriesDescription and the model name and version as its SegmentAlgorithmName.
+- **Stale errors.** Study-load errors (for example a refused DICOM-SEG) are cleared when a new
+  open starts or succeeds.
+- **"Reopen last IDC study" works after a local study.** The last IDC study is now saved
+  separately from the last open. The IDC series could also be recorded under the local study's
+  name while it opened; that no longer happens.
+- **IDC opens fail fast and say why.** Before an open, the proxy is checked. The viewer's own
+  proxy requests (fetch and XHR, recorded by `ohif/tamias-boot.js`) also stop the open at
+  once. Each cause has its own message: HTTP 403 (quota used up or not public), 429, 5xx, not
+  found, offline, unreachable or timeout (`src/lib/idc/proxy-errors.ts`). The proxy indicator
+  follows the outcome. While a series loads, the panel shows the stage and the elapsed time.
+- **"Choose model files" opens one file chooser.** It accepts several files (`.onnx`/`.ort`
+  plus the manifest `.json`) and checks that you chose one model and one manifest.
+- **Smaller viewer fixes.**
+  - NIfTI and NRRD conversions no longer show today's date as the study date.
+  - A late slice change on a destroyed stack viewport is now dropped, instead of raising
+    "The stack viewport has been destroyed". This happened when a SEG replaced the viewport.
+  - IDC series rows keep the end of the description visible, which tells the LIDC SEG rows
+    apart. Study rows keep their counts visible, and the IDC search errors are reworded.
+  - The "Ready to work offline" notice sits bottom left, clear of the OHIF slice overlay.
+- **DICOM-SEG references carry their segment names.** `readDicomSeg` returns `segmentNames`
+  (SegmentNumber to SegmentLabel), so the scores can name a reference's labels.
+
 - **A classification file without a `score` column is no longer scored as a perfect
   classifier.** `toLabelsAndScores` used the label when a row had no score, so importing
   `examples/results/classification-results.csv` (scoreA, scoreB) gave every metric 1.000 and

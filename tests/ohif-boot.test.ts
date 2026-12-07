@@ -4,18 +4,44 @@ import { runInNewContext } from 'node:vm';
 
 const SRC = readFileSync('ohif/tamias-boot.js', 'utf8');
 
-function boot(registry: Map<string, string> | null) {
+/** Minimal XMLHttpRequest: `respond` decides what each request gets. */
+class FakeXhr {
+  static respond: (url: string) => number | 'error' | 'abort' = () => 200;
+  status = 0;
+  private url = '';
+  private listeners = new Map<string, Array<() => void>>();
+  open(_method: string, url: string) {
+    this.url = url;
+  }
+  addEventListener(type: string, fn: () => void) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
+  }
+  send() {
+    const r = FakeXhr.respond(this.url);
+    const fire = (t: string) => (this.listeners.get(t) ?? []).forEach((f) => f());
+    if (r === 'error' || r === 'abort') fire(r);
+    else {
+      this.status = r;
+      fire('load');
+    }
+    fire('loadend');
+  }
+}
+
+const PROXY = 'https://proxy.imaging.datacommons.cancer.gov/current/x/dicomWeb';
+
+function boot(registry: Map<string, string> | null, respond: (url: string) => Promise<Response> = () => Promise.resolve(new Response('network'))) {
   const calls: string[] = [];
   const parent: Record<string, unknown> = registry ? { __TAMIAS_OHIF__: { manifests: registry } } : {};
   const win: Record<string, unknown> = {
     location: { href: 'http://app.test/ohif/segmentation', origin: 'http://app.test' },
     fetch: (input: string) => {
       calls.push(input);
-      return Promise.resolve(new Response('network'));
+      return respond(input);
     },
   };
   win.parent = parent;
-  runInNewContext(SRC, { window: win, URL, Response, Promise });
+  runInNewContext(SRC, { window: win, URL, Response, Promise, Date, XMLHttpRequest: FakeXhr, setInterval, clearInterval });
   return { win, calls };
 }
 
@@ -52,5 +78,50 @@ describe('ohif/tamias-boot.js', () => {
     expect(res.status).toBe(404);
     expect(await res.text()).toMatch(/not installed/i);
     expect(calls).toEqual([]);
+  });
+
+  it('makes a late slice change on a destroyed stack viewport a no-op instead of an uncaught error', async () => {
+    const { win } = boot(null);
+    // OHIF scrolls with a 40 ms debounce; the viewport can be destroyed (a
+    // SEG replaced it) before the timer fires.
+    class StackViewport {
+      isDisabled = false;
+      index = 0;
+      setImageIdIndex(i: number) {
+        if (this.isDisabled) throw new Error('The stack viewport has been destroyed and is no longer usable.');
+        this.index = i;
+        return Promise.resolve(`img:${i}`);
+      }
+    }
+    win.cornerstone = { StackViewport };
+    await new Promise((r) => setTimeout(r, 150));
+    const live = new StackViewport();
+    expect(await live.setImageIdIndex(3)).toBe('img:3');
+    expect(live.index).toBe(3);
+    const dead = new StackViewport();
+    dead.isDisabled = true;
+    await expect(dead.setImageIdIndex(5)).resolves.toBeUndefined();
+    expect(dead.index).toBe(0);
+  });
+
+  it('records failed requests to the IDC image proxy for the shell (fetch and XHR)', async () => {
+    const { win } = boot(new Map(), (url) =>
+      url.includes('/forbidden') ? Promise.resolve(new Response('quota', { status: 403 })) : url.includes('/down') ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve(new Response('ok'))
+    );
+    const f = win.fetch as (u: string) => Promise<Response>;
+    expect((await f(`${PROXY}/studies/1/series/2/metadata/forbidden`)).status).toBe(403);
+    await expect(f(`${PROXY}/down`)).rejects.toThrow('Failed to fetch');
+    await f(`${PROXY}/studies`);
+    await f('https://example.org/forbidden'); // not the proxy
+    const XHR = (win as { XMLHttpRequest?: typeof FakeXhr }).XMLHttpRequest ?? FakeXhr;
+    FakeXhr.respond = (url) => (url.endsWith('/frames/1') ? 503 : url.endsWith('/frames/2') ? 'error' : url.endsWith('/frames/3') ? 'abort' : 200);
+    for (const n of [1, 2, 3, 4]) {
+      const x = new XHR();
+      x.open('GET', `${PROXY}/studies/1/frames/${n}`);
+      x.send();
+    }
+    const errors = (win as { __tamiasHttpErrors?: Array<{ status: number; at: number }> }).__tamiasHttpErrors ?? [];
+    expect(errors.map((e) => e.status)).toEqual([403, 0, 503, 0]);
+    expect(errors.every((e) => typeof e.at === 'number')).toBe(true);
   });
 });

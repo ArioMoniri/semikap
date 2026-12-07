@@ -1,0 +1,71 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * Switching profiles must not leak the previous user's study, model or
+ * results to the next one (shared workstations). The OHIF bridge is faked.
+ */
+const fake = vi.hoisted(() => ({ cleared: 0 }));
+vi.mock('../src/lib/ohif/instance', () => ({
+  ohifBridge: {
+    clearViewer: () => void fake.cleared++,
+    isOpening: () => false,
+  },
+}));
+
+const { useAppStore } = await import('../src/lib/state/store');
+const { useBenchmarkStore } = await import('../src/lib/state/benchmarkStore');
+const { startProfileSwitchReset, resetForProfileSwitch } = await import('../src/lib/state/profile-switch');
+
+const volume = {
+  name: 'CT_AVM.nii.gz',
+  source: null,
+  sourceFormat: 'nifti',
+  origin: 'local',
+  studyInstanceUID: 'ST',
+  seriesInstanceUID: 'SE',
+  displaySetInstanceUID: 'DS',
+  meta: { dims: [1, 1, 1], spacing: [1, 1, 1], origin: [0, 0, 0], dtype: 'int16' },
+} as never;
+const model = { source: { name: 'm.onnx', bytes: new Uint8Array(1) }, bytes: new Uint8Array(1), hash: 'h', manifest: { name: 'Intensity-Threshold-Test' } } as never;
+
+function loadEverything() {
+  const s = useAppStore.getState();
+  s.setVolume(volume);
+  s.setModel(model);
+  s.setResult({ mask: new Uint8Array(1), dims: [1, 1, 1], spacing: [1, 1, 1], origin: [0, 0, 0], labelCounts: {}, elapsedMs: 1 } as never);
+  s.setSegmentations([{ segmentationId: 'seg1', label: 'x', segments: [], displaySetInstanceUID: 'DS' }]);
+  s.pushError('Could not open the image: CT_AVM.nii.gz');
+  s.setProgress({ active: false, stage: 'done', fraction: 1, message: 'on wasm in 1 s' });
+}
+
+describe('profile switch', () => {
+  beforeEach(() => {
+    fake.cleared = 0;
+  });
+
+  it('closes the study, empties the viewer and unloads the model', () => {
+    loadEverything();
+    resetForProfileSwitch();
+    const s = useAppStore.getState();
+    expect(s.volume).toBeNull();
+    expect(s.model).toBeNull();
+    expect(s.result).toBeNull();
+    expect(s.segmentations).toEqual([]);
+    expect(s.errors).toEqual([]);
+    expect(s.progress.message).toBeUndefined();
+    expect(fake.cleared).toBe(1);
+  });
+
+  it('runs whenever the active profile changes, and only then', () => {
+    const off = startProfileSwitchReset();
+    useBenchmarkStore.getState().setCurrentProfile('local-default');
+    loadEverything();
+    useBenchmarkStore.getState().bump();
+    expect(useAppStore.getState().model).not.toBeNull();
+    useBenchmarkStore.getState().setCurrentProfile('reader2-abc');
+    expect(useAppStore.getState().model).toBeNull();
+    expect(useAppStore.getState().volume).toBeNull();
+    expect(fake.cleared).toBe(1);
+    off();
+  });
+});

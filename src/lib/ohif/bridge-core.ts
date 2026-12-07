@@ -157,6 +157,33 @@ export function dicomSeriesLabel(s: { SeriesDescription?: unknown; Modality?: un
   return `${desc} (${[modality, number ? `series ${number}` : ''].filter(Boolean).join(', ')})`;
 }
 
+/** What dcmjs writes when a derived series is given no description. */
+const GENERIC_DESCRIPTIONS = /^\s*research derived series\s*$/i;
+/** What OHIF writes for segments with no algorithm (drawn, or written through the bridge). */
+const GENERIC_ALGORITHMS = new Set(['', 'ohif brush']);
+
+/**
+ * A better name for a DICOM-SEG / RTSTRUCT series whose SeriesDescription
+ * says nothing (empty, or dcmjs's "Research Derived series"): the algorithm
+ * that made it (TAMIAS writes the model name), else its segment names. Null
+ * when the description is fine or nothing better is known. OHIF names the
+ * segmentation it loads from a SEG after the SeriesDescription.
+ */
+export function annotationSeriesLabel(md: Record<string, unknown>): string | null {
+  if (md.Modality !== 'SEG' && md.Modality !== 'RTSTRUCT') return null;
+  const desc = typeof md.SeriesDescription === 'string' ? md.SeriesDescription : '';
+  if (desc.trim() && !GENERIC_DESCRIPTIONS.test(desc)) return null;
+  const seq = md.SegmentSequence ?? md.StructureSetROISequence;
+  const items = (Array.isArray(seq) ? seq : seq && typeof seq === 'object' ? [seq] : []) as Record<string, unknown>[];
+  const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const unique = (xs: string[]) => [...new Set(xs.filter(Boolean))];
+  const algorithms = unique(items.map((s) => text(s.SegmentAlgorithmName))).filter((a) => !GENERIC_ALGORITHMS.has(a.toLowerCase()));
+  if (algorithms.length) return algorithms.join(', ');
+  const names = unique(items.map((s) => text(s.SegmentLabel) || text(s.ROIName)));
+  if (!names.length) return null;
+  return names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3} more` : names.join(', ');
+}
+
 export interface SegmentSpec {
   /** Label value in the label array (== OHIF segment index). */
   index: number;

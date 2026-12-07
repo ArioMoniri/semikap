@@ -60,9 +60,9 @@ export function RadiologyWorkspace({
     async (files: PickedFile[]) => {
       try {
         const warnings = await openLocalFiles(files);
-        for (const w of warnings) pushError(`Skipped ${w}`);
+        for (const w of warnings) pushError(w, { kind: 'study' });
       } catch (e) {
-        pushError(`Could not open the image: ${(e as Error).message}`);
+        pushError(`Could not open the image: ${(e as Error).message}`, { kind: 'study' });
       }
     },
     [pushError]

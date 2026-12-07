@@ -30,8 +30,12 @@ function num(v: unknown, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-/** Parse a DICOM-SEG file to a label mask. Throws with a clear reason on failure. */
-export function readDicomSeg(bytes: Uint8Array): ImportedMask {
+/**
+ * Parse a DICOM-SEG file to a label mask (label = segment number), with the
+ * SegmentLabel of each segment that has one, so scores can name the labels.
+ * Throws with a clear reason on failure.
+ */
+export function readDicomSeg(bytes: Uint8Array): ImportedMask & { segmentNames: Record<number, string> } {
   let ds: Record<string, unknown>;
   try {
     const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
@@ -69,7 +73,19 @@ export function readDicomSeg(bytes: Uint8Array): ImportedMask {
     if (z > maxZ) maxZ = z;
   }
   const depth = Math.max(maxZ + 1, 1);
-  return reconstructSegVolume({ rows, columns, depth, bitsAllocated, pixelData, frames });
+  return { ...reconstructSegVolume({ rows, columns, depth, bitsAllocated, pixelData, frames }), segmentNames: segmentNames(ds) };
+}
+
+/** SegmentNumber → SegmentLabel from the SegmentSequence; unlabelled segments are left out. */
+function segmentNames(ds: Record<string, unknown>): Record<number, string> {
+  const out: Record<number, string> = {};
+  for (const item of asArray(ds.SegmentSequence)) {
+    const seg = item as Record<string, unknown> | undefined;
+    const n = num(seg?.SegmentNumber);
+    const label = typeof seg?.SegmentLabel === 'string' ? seg.SegmentLabel.trim() : '';
+    if (n > 0 && label) out[n] = label;
+  }
+  return out;
 }
 
 function toUint8(v: unknown): Uint8Array | null {
