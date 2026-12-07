@@ -17,7 +17,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { FileUp } from 'lucide-react';
+import { ArrowDown, FileUp } from 'lucide-react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import {
   compareMetricsFor,
@@ -139,6 +139,22 @@ function ComparisonItem({ c, lb, margin }: { c: PairComparison; lb: Leaderboard;
 function LeaderboardView({ lb, margin, vsBaseline }: { lb: Leaderboard; margin: number; vsBaseline: boolean }) {
   const method = lb.adjust === 'holm' ? 'Holm' : lb.adjust === 'bh' ? 'Benjamini–Hochberg' : 'no';
   const hasTies = new Set(lb.rows.map((r) => r.rank)).size < lb.rows.length;
+  if (lb.testedPairs === 0) {
+    // No test ran, so there is no ranking and nothing is or is not significant.
+    return (
+      <div className="space-y-2">
+        <div className="text-warning" role="status">
+          No paired test ran: no two models share at least 2 cases, so there is no ranking. Score the models on the
+          same cases (matched by case ID).
+        </div>
+        <ul className="space-y-1" aria-label="Paired comparisons">
+          {lb.comparisons.map((c) => (
+            <ComparisonItem key={`${c.a}|${c.b}`} c={c} lb={lb} margin={margin} />
+          ))}
+        </ul>
+      </div>
+    );
+  }
   return (
     <div className="space-y-2">
       <table className="w-full border-collapse text-left text-caption" aria-label="Model ranking">
@@ -166,7 +182,9 @@ function LeaderboardView({ lb, margin, vsBaseline }: { lb: Leaderboard; margin: 
       <div className={MUTED}>
         {hasTies &&
           `Tied ranks: the difference from the higher-ranked model is not significant after ${method} adjustment over all ${count(lb.rankFamilySize, 'pairwise comparison')} at α = ${lb.alpha}. `}
-        Ordering uses the {count(lb.commonCases, 'case')} scored by every model.
+        {lb.commonCases > 0
+          ? `Ordering uses the ${count(lb.commonCases, 'case')} scored by every model.`
+          : 'No case was scored by every model, so the order uses each model’s own mean.'}
         {vsBaseline &&
           ` Ranks use the all-pairs family because comparisons against the baseline alone cannot order two other models; the ${count(lb.comparisons.length, 'comparison')} below ${lb.comparisons.length === 1 ? 'is' : 'are'} against the baseline and adjusted as their own family.`}
       </div>
@@ -289,7 +307,12 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
               ? `Left out ${count(p.onlyA.length, 'case')} only in ${pickA} and ${p.onlyB.length} only in ${pickB}.`
               : undefined,
         },
-        error: p.caseIds.length < 2 ? `Only ${count(p.caseIds.length, 'case')} shared; at least 2 are needed.` : null,
+        error:
+          p.caseIds.length === 0
+            ? 'The two runs share no case IDs; at least 2 shared cases are needed.'
+            : p.caseIds.length === 1
+              ? 'The two runs share only 1 case; at least 2 shared cases are needed.'
+              : null,
       };
     } catch (e) {
       return { data: null, error: (e as Error).message };
@@ -501,7 +524,11 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
   );
 }
 
-export function ModelComparePanel({ records }: { records: BenchmarkRecord[] }) {
+/**
+ * Paired comparison on the leaderboard. `onShowDeLong` moves to the DeLong
+ * comparison, offered when the metric (AUROC) has no per-case values.
+ */
+export function ModelComparePanel({ records, onShowDeLong }: { records: BenchmarkRecord[]; onShowDeLong?: () => void }) {
   // Starts on the task's metric (Dice for segmentation, per-case Brier for classification runs).
   const metricOptions = useMemo(() => compareMetricsFor(records), [records]);
   const [picked, setMetric] = useState<CompareMetric | null>(null);
@@ -522,7 +549,7 @@ export function ModelComparePanel({ records }: { records: BenchmarkRecord[] }) {
   const alphaOk = alphaValid(alpha);
 
   const { lb, error } = useMemo(() => {
-    if (models.length < 2 || !alphaOk) return { lb: null, error: null };
+    if (models.length < 2 || !alphaOk || !meta.perCase) return { lb: null, error: null };
     try {
       return {
         lb: pairedLeaderboard(
@@ -543,7 +570,7 @@ export function ModelComparePanel({ records }: { records: BenchmarkRecord[] }) {
     } catch (e) {
       return { lb: null, error: (e as Error).message };
     }
-  }, [maps, models, mode, base, meta.higherIsBetter, alpha, alphaOk, adjust, margin, clusterOf]);
+  }, [maps, models, mode, base, meta.higherIsBetter, meta.perCase, alpha, alphaOk, adjust, margin, clusterOf]);
 
   function toggle(m: string) {
     const next = new Set(excluded);
@@ -627,7 +654,23 @@ export function ModelComparePanel({ records }: { records: BenchmarkRecord[] }) {
         </div>
       )}
 
-      {models.length < 2 ? (
+      {!meta.perCase ? (
+        <div className="space-y-2 rounded-sm border border-line bg-raised px-2 py-1.5" role="status">
+          <div className="text-fg">
+            {meta.label} is one value per run, not per case, so this paired per-case test has nothing to pair and no
+            test ran.
+          </div>
+          <div className={MUTED}>
+            Compare two runs&apos; AUROCs with DeLong&apos;s test under Statistical comparison (metric AUROC), or load
+            per-case scores under AUROC comparison. For a per-case test here, choose Brier score (per case).
+          </div>
+          {onShowDeLong && (
+            <Button size="sm" variant="outline" onClick={onShowDeLong}>
+              <ArrowDown /> Compare AUROCs with DeLong
+            </Button>
+          )}
+        </div>
+      ) : models.length < 2 ? (
         <div className="text-subtle">
           Score or import at least two models on the same cases to compare them on {meta.label}.
         </div>

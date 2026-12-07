@@ -126,7 +126,6 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         spacing: display.spacing,
         origin: shown.meta.origin,
         labelCounts: res.labelCounts,
-        labelNames: Object.fromEntries(segments.map((s) => [s.index, s.label])),
         elapsedMs: res.elapsedMs,
         segmentationId,
       });

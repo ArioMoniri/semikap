@@ -119,7 +119,7 @@ describe('parseMonitorRecord', () => {
   });
 
   it('requires the read source when a read is present', () => {
-    expectError({ ...valid(), read: { result: 'positive' } }, /read\.source: required/);
+    expectError({ ...valid(), read: { result: 'positive' } }, /missing required field: read\.source/);
   });
 
   it('validates ordinal grades against the declared scale', () => {
@@ -141,7 +141,7 @@ describe('NDJSON import/export', () => {
     expect(res.records).toHaveLength(2);
     expect(res.records[1]!.examId).toBe('e000000000000002');
     expect(res.errors.map((e) => e.line)).toEqual([4, 5]);
-    expect(res.errors[0]!.message).toMatch(/examId: required/);
+    expect(res.errors[0]!.message).toBe('missing required fields: examId, examDateTime, ai.modelId, ai.modelVersion, ai.result');
     expect(res.errors[1]!.message).toMatch(/not valid JSON/);
   });
 
@@ -215,6 +215,45 @@ describe('CSV import/export', () => {
     const res = parseMonitorCsv(csv);
     expect(res.records).toHaveLength(1);
     expect(res.errors).toEqual([{ line: 3, message: 'kvp: must be a finite number (got "high")' }]);
+  });
+
+  it('names every missing required column at once, by its CSV name', () => {
+    const res = parseMonitorCsv(['exam_id,exam_datetime,ai_model_id,read_result', 'e000000000000010,2024-02-01,m,positive'].join('\n'));
+    expect(res.records).toEqual([]);
+    expect(res.errors).toEqual([
+      { line: 1, message: 'missing required columns: ai_model_version, ai_result, read_source' },
+    ]);
+  });
+
+  it('names every empty required cell of a row at once, by its CSV name', () => {
+    const csv = [
+      'exam_id,exam_datetime,ai_model_id,ai_model_version,ai_result,read_result,read_source',
+      'e000000000000010,2024-02-01,m,,positive,negative,',
+      'e000000000000011,2024-02-01,m,1,positive,negative,manual',
+    ].join('\n');
+    const res = parseMonitorCsv(csv);
+    expect(res.records).toHaveLength(1);
+    expect(res.errors).toEqual([{ line: 2, message: 'missing required values: ai_model_version, read_source' }]);
+  });
+
+  it('names a bad value by its CSV column, not the record path', () => {
+    const csv = [
+      'exam_id,exam_datetime,ai_model_id,ai_model_version,ai_result,read_result,read_source',
+      'e000000000000010,2024-02-01,m,1,maybe,negative,manual',
+      'e000000000000011,2024-02-01,m,1,positive,negative,guess',
+    ].join('\n');
+    const msgs = parseMonitorCsv(csv).errors.map((e) => e.message);
+    expect(msgs[0]).toMatch(/^ai_result: must be one of/);
+    expect(msgs[1]).toMatch(/^read_source: must be one of/);
+    expect(msgs.join(' ')).not.toMatch(/ai\.result|read\.source/);
+  });
+
+  it('NDJSON names every missing field at once, by its record path', () => {
+    const rec = valid();
+    delete (rec.ai as Record<string, unknown>).modelVersion;
+    rec.read = { result: 'negative' };
+    const res = parseMonitorNdjson(JSON.stringify(rec));
+    expect(res.errors).toEqual([{ line: 1, message: 'missing required fields: ai.modelVersion, read.source' }]);
   });
 
   it('dispatches by file extension', () => {

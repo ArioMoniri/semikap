@@ -5,7 +5,7 @@
  */
 
 import { useState } from 'react';
-import { summarizeCompleteness } from '../lib/benchmark/completeness';
+import { completenessSentence, summarizeCompleteness } from '../lib/benchmark/completeness';
 import { subgroupByModel, type SubgroupCell, type SubgroupKey } from '../lib/benchmark/subgroup';
 import { concordanceFromRecords } from '../lib/benchmark/concordance';
 import { auditNetwork, type NetEntry } from '../lib/benchmark/network-log';
@@ -169,8 +169,7 @@ export function BenchmarkAnalysisPanel({
         <h3 className={H3}>Data completeness</h3>
         <p className="text-muted">
           {count(summary.cases, 'distinct case')} in {count(summary.records, 'record')}
-          {severalModels ? ` from ${count(summary.models, 'model')}` : ''}. Of the cases, {summary.withAiResult} have
-          an AI result, {summary.withReference} a reference and {summary.withDicomMeta} DICOM metadata;{' '}
+          {severalModels ? ` from ${count(summary.models, 'model')}` : ''}. Of the cases, {completenessSentence(summary)};{' '}
           <span className="font-medium text-fg">{(summary.completeFraction * 100).toFixed(0)}% are complete</span>.
         </p>
       </div>

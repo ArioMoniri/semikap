@@ -23,7 +23,13 @@ import { loadCachedModel } from '../lib/fs/opfs';
 import { readNiftiVolume, type VolumeVoxels } from '../lib/datasets/nifti-volume';
 import { readNiftiMask } from '../lib/datasets/nifti-mask';
 import { pairImagesAndMasks, type BatchCase } from '../lib/benchmark/batch';
-import { runBatch, summarizeBatch, type BatchCaseOutcome, type BatchProgress } from '../lib/benchmark/batch-runner';
+import {
+  batchDiceByModel,
+  runBatch,
+  summarizeBatch,
+  type BatchCaseOutcome,
+  type BatchProgress,
+} from '../lib/benchmark/batch-runner';
 import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../lib/metrics/mask-diff';
 import { scoreSegmentation } from '../lib/metrics/score';
 import { appendRecord } from '../lib/benchmark/store';
@@ -228,6 +234,9 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
   }
 
   const selectedOutcome = outcomes.find((o) => o.caseId === selected);
+  // Per-model Dice against ground truth (mean, 95% CI, n) and per case.
+  const dice = useMemo(() => batchDiceByModel(outcomes), [outcomes]);
+  const diceCell = (v: number | undefined) => (v === undefined ? '—' : v.toFixed(3));
   const selectedSlice = selected ? previews[selected] ?? null : null;
 
   return (
@@ -315,12 +324,51 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
 
       {outcomes.length > 0 && (
         <div className="space-y-2">
+          {dice.models.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-caption" aria-label="Dice against ground truth per model">
+                <caption className="pb-1 text-left text-body-sm font-medium text-fg">Dice against ground truth</caption>
+                <thead>
+                  <tr className="text-muted">
+                    <th className="py-1 pr-2">Model</th>
+                    <th className="py-1 pr-2 text-right">Cases</th>
+                    <th className="py-1 pr-2 text-right">Mean Dice</th>
+                    <th className="py-1 pr-2 text-right">95% CI</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dice.models.map((m) => (
+                    <tr key={m.model} className="border-t border-line">
+                      <td className="py-1 pr-2 font-medium text-fg">{m.model}</td>
+                      <td className="py-1 pr-2 text-right tabular-nums">{m.n}</td>
+                      <td className="py-1 pr-2 text-right tabular-nums">{m.mean.toFixed(3)}</td>
+                      <td className="py-1 pr-2 text-right tabular-nums">
+                        {Number.isFinite(m.ciLow) ? `${m.ciLow.toFixed(3)} to ${m.ciHigh.toFixed(3)}` : 'needs 2 or more cases'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="pt-1 text-caption text-subtle">
+                Per-case Dice is the mean over labels; the interval is a t interval of the mean. Compare the models with
+                paired tests under Leaderboard.
+              </p>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-caption">
               <thead>
                 <tr className="text-muted">
                   <th className="py-1 pr-2">Case</th>
-                  <th className="py-1 pr-2">GT</th>
+                  {dice.models.length > 0 ? (
+                    dice.models.map((m) => (
+                      <th key={m.model} className="py-1 pr-2">
+                        Dice, {m.model}
+                      </th>
+                    ))
+                  ) : (
+                    <th className="py-1 pr-2">Ground truth</th>
+                  )}
                   <th className="py-1 pr-2">A∩B / A∪B</th>
                   <th className="py-1 pr-2">only A</th>
                   <th className="py-1 pr-2">only B</th>
@@ -336,7 +384,15 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
                     <td className="py-1 pr-2 font-medium text-fg">
                       {o.error ? <span className="text-danger" title={o.error}>{o.caseId} (failed)</span> : o.caseId}
                     </td>
-                    <td className="py-1 pr-2">{o.scored ? 'Scored' : '—'}</td>
+                    {dice.models.length > 0 ? (
+                      dice.models.map((m) => (
+                        <td key={m.model} className="py-1 pr-2 tabular-nums" title={o.scored ? undefined : 'No ground-truth mask for this case'}>
+                          {diceCell(dice.perCase.get(o.caseId)?.[m.model])}
+                        </td>
+                      ))
+                    ) : (
+                      <td className="py-1 pr-2">None</td>
+                    )}
                     <td className="py-1 pr-2">{o.diff ? o.diff.agreeFraction.toFixed(3) : '—'}</td>
                     <td className="py-1 pr-2">{o.diff ? o.diff.aOnly : '—'}</td>
                     <td className="py-1 pr-2">{o.diff ? o.diff.bOnly : '—'}</td>

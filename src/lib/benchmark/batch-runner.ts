@@ -17,6 +17,7 @@
 
 import type { BatchCase } from './batch';
 import type { BenchmarkRecord } from './types';
+import { studentTQuantile } from '../stats/paired-t';
 
 /** Compact agreement summary for one case's two model masks. */
 export interface CaseDiffSummary {
@@ -120,4 +121,49 @@ export function summarizeBatch(outcomes: readonly BatchCaseOutcome[]): {
     if (o.scored) scored++;
   }
   return { total: outcomes.length, ok, failed, scored };
+}
+
+/** One model's Dice over the scored cases of a batch. */
+export interface BatchModelDice {
+  /** "name version", as the batch table labels it. */
+  model: string;
+  /** Scored cases. */
+  n: number;
+  mean: number;
+  /** 95% t interval of the mean; NaN with fewer than 2 cases. */
+  ciLow: number;
+  ciHigh: number;
+}
+
+/**
+ * Mean Dice per model over the cases scored against ground truth, with a 95%
+ * t interval, plus each case's Dice per model. A case's Dice is the mean over
+ * its labels (the leaderboard's per-case value).
+ */
+export function batchDiceByModel(outcomes: readonly BatchCaseOutcome[]): {
+  models: BatchModelDice[];
+  perCase: Map<string, Record<string, number>>;
+} {
+  const perCase = new Map<string, Record<string, number>>();
+  const byModel = new Map<string, number[]>();
+  for (const o of outcomes) {
+    for (const r of o.records) {
+      const seg = r.segmentation ?? [];
+      if (seg.length === 0) continue;
+      const dice = seg.reduce((s, x) => s + x.dice, 0) / seg.length;
+      if (!Number.isFinite(dice)) continue;
+      const model = `${r.model.name} ${r.model.version}`;
+      perCase.set(o.caseId, { ...perCase.get(o.caseId), [model]: dice });
+      byModel.set(model, [...(byModel.get(model) ?? []), dice]);
+    }
+  }
+  const models = [...byModel].map(([model, xs]): BatchModelDice => {
+    const n = xs.length;
+    const mean = xs.reduce((s, x) => s + x, 0) / n;
+    if (n < 2) return { model, n, mean, ciLow: NaN, ciHigh: NaN };
+    const sd = Math.sqrt(xs.reduce((s, x) => s + (x - mean) ** 2, 0) / (n - 1));
+    const half = (studentTQuantile(0.975, n - 1) * sd) / Math.sqrt(n);
+    return { model, n, mean, ciLow: mean - half, ciHigh: mean + half };
+  });
+  return { models, perCase };
 }

@@ -81,7 +81,7 @@ export function BenchmarkResultsImportPanel() {
   return (
     <section className="space-y-2 text-body-sm">
       <div className="text-muted">
-        One row per <em>case, model</em> with a <code>dice</code> column (optionally{' '}
+        One row per case and model, with a <code>dice</code> column (optionally{' '}
         <code>iou</code>, <code>hd95</code>, <code>assd</code>, <code>patientId</code>). CSV with commas, semicolons or
         tabs (decimal commas are read in semicolon and tab files) or an .xlsx workbook (first sheet). No inference, no upload.
       </div>

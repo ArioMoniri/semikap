@@ -242,7 +242,22 @@ describe('pairedLeaderboard', () => {
       { id: 'Y', values: new Map([['a', 2], ['b', 3]]) },
     ]);
     expect(lb.comparisons[0]!.test).toBeNull();
-    expect(lb.comparisons[0]!.error).toMatch(/2 paired cases/);
+    expect(lb.comparisons[0]!.error).toBe('Only 1 case is shared; at least 2 paired cases are needed.');
+    expect(lb.testedPairs).toBe(0);
+  });
+
+  it('says plainly when no case is shared, and counts no tested pair', () => {
+    const lb = pairedLeaderboard([
+      { id: 'X', values: new Map([['ds-a', 0.8]]) },
+      { id: 'Y', values: new Map([['ds-b', 0.7]]) },
+    ]);
+    expect(lb.comparisons[0]!.error).toBe('No cases are shared; at least 2 paired cases are needed.');
+    expect(lb.testedPairs).toBe(0);
+    expect(lb.commonCases).toBe(0);
+  });
+
+  it('counts the pairs a test ran on', () => {
+    expect(pairedLeaderboard(models).testedPairs).toBe(pairedLeaderboard(models).comparisons.length);
   });
 
   it('rejects an unknown baseline', () => {

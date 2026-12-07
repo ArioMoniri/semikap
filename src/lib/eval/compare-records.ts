@@ -26,15 +26,20 @@ export interface CompareMetricInfo {
   label: string;
   higherIsBetter: boolean;
   task: 'segmentation' | 'classification';
+  /**
+   * Whether the metric has one value per case. AUROC does not: it is one value
+   * per run, so a paired per-case test cannot use it (DeLong compares the runs).
+   */
+  perCase: boolean;
 }
 
 const COMPARE_METRICS: readonly CompareMetricInfo[] = [
-  { key: 'dice', label: 'Dice', higherIsBetter: true, task: 'segmentation' },
-  { key: 'iou', label: 'IoU', higherIsBetter: true, task: 'segmentation' },
-  { key: 'hd95', label: 'HD95 (mm)', higherIsBetter: false, task: 'segmentation' },
-  { key: 'assd', label: 'ASSD (mm)', higherIsBetter: false, task: 'segmentation' },
-  { key: 'auroc', label: 'AUROC', higherIsBetter: true, task: 'classification' },
-  { key: 'brier', label: 'Brier score (per case)', higherIsBetter: false, task: 'classification' },
+  { key: 'dice', label: 'Dice', higherIsBetter: true, task: 'segmentation', perCase: true },
+  { key: 'iou', label: 'IoU', higherIsBetter: true, task: 'segmentation', perCase: true },
+  { key: 'hd95', label: 'HD95 (mm)', higherIsBetter: false, task: 'segmentation', perCase: true },
+  { key: 'assd', label: 'ASSD (mm)', higherIsBetter: false, task: 'segmentation', perCase: true },
+  { key: 'auroc', label: 'AUROC', higherIsBetter: true, task: 'classification', perCase: false },
+  { key: 'brier', label: 'Brier score (per case)', higherIsBetter: false, task: 'classification', perCase: true },
 ];
 
 function hasSegmentation(records: readonly BenchmarkRecord[]): boolean {

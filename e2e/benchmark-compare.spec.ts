@@ -129,8 +129,15 @@ test('importing the example trace shows cheapest-fix verdicts and the fix map', 
     .setInputFiles(resolve('examples', 'traces', 'pe-workup.json'));
   await expect(page.getByText('8 traces from 1 file')).toBeVisible();
   const fixMap = page.getByRole('list', { name: 'Fix map' });
-  await expect(fixMap).toContainText('test-choice');
-  await expect(fixMap).toContainText('committed-diagnosis');
+  // Step types read as words, not schema ids.
+  await expect(fixMap).toContainText('Test choice');
+  await expect(fixMap).toContainText('Committed diagnosis');
+  await expect(fixMap).toContainText('Problem representation');
+  await expect(fixMap).not.toContainText('problem-representation');
+  // The scoring settings are labelled fields.
+  const settings = page.getByRole('group', { name: 'Trace scoring settings' });
+  await expect(settings.getByLabel('β coherence')).toHaveValue('0.25');
+  await expect(settings.getByLabel('Partial improvement')).toHaveValue('0');
   const encounters = page.getByTestId('trace-encounter');
   await expect(encounters).toHaveCount(2);
   await expect(encounters.first()).toContainText('Prompt-fixable (prompt-variant-1)');

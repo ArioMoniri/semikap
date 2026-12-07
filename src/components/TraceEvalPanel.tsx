@@ -15,7 +15,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { loadTraceFiles, saveTraceFiles } from '../lib/state/profile-data';
 import { Trash2 } from 'lucide-react';
-import { parseTraceFile, TraceParseError, type Trace } from '../lib/eval/trace-schema';
+import { parseTraceFile, stepKindLabel, stepTypeLabel, TraceParseError, type Trace } from '../lib/eval/trace-schema';
 import {
   cheapestFix,
   fixMap,
@@ -27,6 +27,7 @@ import {
 } from '../lib/eval/trace';
 import { Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
+import { Field, Input, Select } from './ui/Input';
 import { count } from '../lib/ui/format';
 
 const VERDICT_LABEL: Record<Verdict, string> = {
@@ -72,8 +73,6 @@ interface FileError {
   detail: string;
 }
 
-const NUM = 'mt-0.5 block w-14 rounded border border-line px-1';
-
 function fmt(n: number, d = 3): string {
   return Number.isFinite(n) ? n.toFixed(d) : '—';
 }
@@ -106,9 +105,11 @@ function EncounterCard({ fix }: { fix: EncounterFix }) {
           return (
             <li key={st.stepId} className="border-t border-line pt-1">
               <div className="flex flex-wrap gap-x-2 text-muted">
-                <span className="font-medium text-fg">{st.stepId}</span>
-                <span>{st.type}</span>
-                <span className="text-subtle">{sc?.kind}</span>
+                <span className="font-medium text-fg" title={`Step type ${st.type}`}>
+                  {stepTypeLabel(st.type)}
+                </span>
+                <span className="text-subtle">step {st.stepId}</span>
+                {sc && <span className="text-subtle">{stepKindLabel(sc.kind)}</span>}
                 <span className="tabular-nums">loss {fmt(st.baselineLoss)}</span>
                 <span className="tabular-nums text-subtle">λ {fmt(sc?.weight ?? NaN, 2)}</span>
               </div>
@@ -247,63 +248,65 @@ export function TraceEvalPanel() {
               <Trash2 className="h-3 w-3" /> Clear
             </Button>
           </div>
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="text-muted">
-              Model
-              <select
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                className="mt-0.5 block rounded border border-line px-1 py-0.5"
-              >
+          <div
+            className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(10rem,1fr))]"
+            role="group"
+            aria-label="Trace scoring settings"
+          >
+            <Field label="Model">
+              <Select value={model} onChange={(e) => setModel(e.target.value)}>
                 <option value="">All models</option>
                 {models.map((m) => (
                   <option key={m} value={m}>
                     {m}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label className="text-muted" title="Weight of the coherence loss">
-              β coherence
-              <input type="number" min={0} step={0.05} value={beta} onChange={(e) => setBeta(Number(e.target.value))} className={NUM} />
-            </label>
-            <label className="text-muted" title="Weight of the calibration loss">
-              γ calibration
-              <input type="number" min={0} step={0.05} value={gamma} onChange={(e) => setGamma(Number(e.target.value))} className={NUM} />
-            </label>
-            <label className="text-muted" title="Weight of the acquisition cost">
-              η cost
-              <input type="number" min={0} step={0.05} value={eta} onChange={(e) => setEta(Number(e.target.value))} className={NUM} />
-            </label>
-            <label className="text-muted" title="Each later step weighs this fraction of the one before">
-              Step decay
-              <input type="number" min={0.1} max={1} step={0.05} value={decay} onChange={(e) => setDecay(Number(e.target.value))} className={NUM} />
-            </label>
-            <label
-              className="text-muted"
-              title="0 = only full repairs count. Above 0, an intervention that cuts a step's loss to at most this fraction of the baseline loss is listed as improved (not fixed)."
+              </Select>
+            </Field>
+            <Field label="β coherence" help="Weight of the coherence loss.">
+              <Input type="number" min={0} step={0.05} value={beta} onChange={(e) => setBeta(Number(e.target.value))} className="tabular-nums" />
+            </Field>
+            <Field label="γ calibration" help="Weight of the calibration loss.">
+              <Input type="number" min={0} step={0.05} value={gamma} onChange={(e) => setGamma(Number(e.target.value))} className="tabular-nums" />
+            </Field>
+            <Field label="η cost" help="Weight of the test cost.">
+              <Input type="number" min={0} step={0.05} value={eta} onChange={(e) => setEta(Number(e.target.value))} className="tabular-nums" />
+            </Field>
+            <Field label="Step decay" help="Each later step weighs this fraction of the one before.">
+              <Input
+                type="number"
+                min={0.1}
+                max={1}
+                step={0.05}
+                value={decay}
+                onChange={(e) => setDecay(Number(e.target.value))}
+                className="tabular-nums"
+              />
+            </Field>
+            <Field
+              label="Partial improvement"
+              help="0: only full repairs count. Above 0, a fix that cuts a step's loss to at most this fraction is listed as improved."
             >
-              Partial improvement
-              <input
+              <Input
                 type="number"
                 min={0}
                 max={0.99}
                 step={0.05}
                 value={ratio}
                 onChange={(e) => setRatio(Math.min(0.99, Math.max(0, Number(e.target.value) || 0)))}
-                className={NUM}
+                className="tabular-nums"
               />
-            </label>
+            </Field>
           </div>
 
           <div className="space-y-1">
-            <div className="font-medium text-fg">
-              Fix map ({map.encounters} encounter{map.encounters === 1 ? '' : 's'})
-            </div>
+            <div className="font-medium text-fg">Fix map ({count(map.encounters, 'encounter')})</div>
             <ul className="space-y-1" aria-label="Fix map">
               {map.stepTypes.map((t) => (
                 <li key={t} className="border-t border-line pt-1">
-                  <div className="font-medium text-fg">{t}</div>
+                  <div className="font-medium text-fg" title={`Step type ${t}`}>
+                    {stepTypeLabel(t)}
+                  </div>
                   <div className="flex flex-wrap gap-1">
                     {VERDICTS.filter((v) => map.counts[t]![v] > 0).map((v) => (
                       <span
