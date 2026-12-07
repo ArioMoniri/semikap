@@ -1,5 +1,5 @@
 # --- build stage --------------------------------------------------------------
-FROM node:20-alpine AS build
+FROM node:22-alpine AS build
 WORKDIR /app
 
 # Install only what's needed for npm ci first; this layer caches across builds.
@@ -11,7 +11,7 @@ COPY . .
 RUN npm run build
 
 # --- runtime stage ------------------------------------------------------------
-FROM node:20-alpine AS runtime
+FROM node:22-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=5180
