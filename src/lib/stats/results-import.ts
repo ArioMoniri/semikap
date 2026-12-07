@@ -25,6 +25,8 @@ export interface SegResultRow {
   hd95Mm?: number;
   /** Average symmetric surface distance (optional). */
   assd?: number;
+  /** Pseudonymous patient id (optional; groups several cases of one patient). */
+  patientId?: string;
 }
 
 /** A single already-computed classification result for one case (two models). */
@@ -37,7 +39,11 @@ export interface ClsResultRow {
   scoreA: number;
   /** Model B score / probability. */
   scoreB: number;
+  /** Pseudonymous patient id (optional). */
+  patientId?: string;
 }
+
+const PATIENT_ALIASES = ['patientid', 'patient_id', 'patient', 'subject', 'subjectid', 'subject_id'];
 
 /** Case-insensitive header aliases for each logical column. */
 const SEG_ALIASES: Readonly<Record<string, readonly string[]>> = {
@@ -47,6 +53,7 @@ const SEG_ALIASES: Readonly<Record<string, readonly string[]>> = {
   iou: ['iou', 'jaccard'],
   hd95Mm: ['hd95', 'hd95mm', 'hd95_mm', 'hausdorff95'],
   assd: ['assd', 'asd', 'msd'],
+  patientId: PATIENT_ALIASES,
 };
 
 const CLS_ALIASES: Readonly<Record<string, readonly string[]>> = {
@@ -54,6 +61,7 @@ const CLS_ALIASES: Readonly<Record<string, readonly string[]>> = {
   label: ['label', 'truth', 'y', 'gt', 'class'],
   scoreA: ['scorea', 'score_a', 'a', 'modela', 'model_a', 'proba'],
   scoreB: ['scoreb', 'score_b', 'b', 'modelb', 'model_b', 'probb'],
+  patientId: PATIENT_ALIASES,
 };
 
 /** Auto-detect the delimiter: TAB if the first line has more tabs than commas. */
@@ -159,6 +167,8 @@ export function parseSegResultsCsv(text: string): SegResultRow[] {
     }
 
     const row: SegResultRow = { caseId, model, dice };
+    const pid = cols.patientId === undefined ? '' : (cells[cols.patientId] ?? '').trim();
+    if (pid) row.patientId = pid;
 
     for (const opt of ['iou', 'hd95Mm', 'assd'] as const) {
       const idx = cols[opt];
@@ -316,7 +326,10 @@ export function parseClsResultsCsv(text: string): ClsResultRow[] {
       );
     }
 
-    rows.push({ caseId, label, scoreA, scoreB });
+    const row: ClsResultRow = { caseId, label, scoreA, scoreB };
+    const pid = cols.patientId === undefined ? '' : (cells[cols.patientId] ?? '').trim();
+    if (pid) row.patientId = pid;
+    rows.push(row);
   }
 
   return rows;

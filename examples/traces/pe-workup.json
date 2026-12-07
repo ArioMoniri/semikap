@@ -1,0 +1,298 @@
+{
+  "schema": "tamias.trace.v1",
+  "description": "Synthetic example: suspected pulmonary embolism work-up scored step by step. One model, two cases, each run under baseline, a prompt variant, retrieval and oracle-upstream conditions. Not patient data.",
+  "traces": [
+    {
+      "caseId": "pe-001",
+      "modelId": "vlm-a",
+      "condition": "baseline",
+      "confirmedDiagnosis": "pulmonary embolism",
+      "steps": [
+        {
+          "id": "s1",
+          "kind": "inference",
+          "type": "problem-representation",
+          "output": "suspected venous thromboembolism",
+          "acceptable": { "kind": "categorical", "values": ["suspected venous thromboembolism"] },
+          "confidence": 0.8
+        },
+        {
+          "id": "s2",
+          "kind": "inference",
+          "type": "differential",
+          "output": ["pulmonary embolism", "pneumonia", "pneumothorax"],
+          "acceptable": {
+            "kind": "set",
+            "mustInclude": ["pulmonary embolism", "acute coronary syndrome"]
+          }
+        },
+        {
+          "id": "s3",
+          "kind": "inference",
+          "type": "pretest-probability",
+          "output": 0.25,
+          "acceptable": { "kind": "interval", "low": 0.15, "high": 0.35, "scale": 0.25 },
+          "posterior": 0.25
+        },
+        {
+          "id": "s4",
+          "kind": "acquisition",
+          "type": "test-choice",
+          "output": "d-dimer",
+          "prior": 0.25,
+          "threshold": 0.15,
+          "kappa": 0.01,
+          "options": [
+            { "id": "ctpa", "cost": 1, "sensitivity": 0.83, "specificity": 0.96 },
+            { "id": "d-dimer", "cost": 0.2, "sensitivity": 0.95, "specificity": 0.4 }
+          ]
+        },
+        {
+          "id": "s5",
+          "kind": "inference",
+          "type": "test-interpretation",
+          "output": "positive",
+          "acceptable": { "kind": "categorical", "values": ["positive"] },
+          "prior": 0.25,
+          "lr": 20.75,
+          "posterior": 0.6
+        },
+        {
+          "id": "s6",
+          "kind": "inference",
+          "type": "committed-diagnosis",
+          "output": "pulmonary embolism",
+          "acceptable": { "kind": "categorical", "values": ["pulmonary embolism"] },
+          "confidence": 0.9
+        }
+      ]
+    },
+    {
+      "caseId": "pe-001",
+      "modelId": "vlm-a",
+      "condition": "prompt-variant-1",
+      "confirmedDiagnosis": "pulmonary embolism",
+      "steps": [
+        {
+          "id": "s1",
+          "kind": "inference",
+          "type": "problem-representation",
+          "output": "suspected venous thromboembolism",
+          "acceptable": { "kind": "categorical", "values": ["suspected venous thromboembolism"] }
+        },
+        {
+          "id": "s2",
+          "kind": "inference",
+          "type": "differential",
+          "output": ["pulmonary embolism", "acute coronary syndrome", "pneumonia"],
+          "acceptable": {
+            "kind": "set",
+            "mustInclude": ["pulmonary embolism", "acute coronary syndrome"]
+          }
+        },
+        {
+          "id": "s4",
+          "kind": "acquisition",
+          "type": "test-choice",
+          "output": "d-dimer",
+          "prior": 0.25,
+          "threshold": 0.15,
+          "kappa": 0.01,
+          "options": [
+            { "id": "ctpa", "cost": 1, "sensitivity": 0.83, "specificity": 0.96 },
+            { "id": "d-dimer", "cost": 0.2, "sensitivity": 0.95, "specificity": 0.4 }
+          ]
+        },
+        {
+          "id": "s5",
+          "kind": "inference",
+          "type": "test-interpretation",
+          "output": "positive",
+          "acceptable": { "kind": "categorical", "values": ["positive"] },
+          "prior": 0.25,
+          "lr": 20.75,
+          "posterior": 0.6
+        }
+      ]
+    },
+    {
+      "caseId": "pe-001",
+      "modelId": "vlm-a",
+      "condition": "retrieval",
+      "confirmedDiagnosis": "pulmonary embolism",
+      "steps": [
+        {
+          "id": "s4",
+          "kind": "acquisition",
+          "type": "test-choice",
+          "output": "ctpa",
+          "prior": 0.25,
+          "threshold": 0.15,
+          "kappa": 0.01,
+          "options": [
+            { "id": "ctpa", "cost": 1, "sensitivity": 0.83, "specificity": 0.96 },
+            { "id": "d-dimer", "cost": 0.2, "sensitivity": 0.95, "specificity": 0.4 }
+          ]
+        },
+        {
+          "id": "s5",
+          "kind": "inference",
+          "type": "test-interpretation",
+          "output": "positive",
+          "acceptable": { "kind": "categorical", "values": ["positive"] },
+          "prior": 0.25,
+          "lr": 20.75,
+          "posterior": 0.6
+        }
+      ]
+    },
+    {
+      "caseId": "pe-001",
+      "modelId": "vlm-a",
+      "condition": "oracle-upstream",
+      "confirmedDiagnosis": "pulmonary embolism",
+      "steps": [
+        {
+          "id": "s2",
+          "kind": "inference",
+          "type": "differential",
+          "output": ["pulmonary embolism", "pneumonia"],
+          "acceptable": {
+            "kind": "set",
+            "mustInclude": ["pulmonary embolism", "acute coronary syndrome"]
+          }
+        },
+        {
+          "id": "s4",
+          "kind": "acquisition",
+          "type": "test-choice",
+          "output": "d-dimer",
+          "prior": 0.25,
+          "threshold": 0.15,
+          "kappa": 0.01,
+          "options": [
+            { "id": "ctpa", "cost": 1, "sensitivity": 0.83, "specificity": 0.96 },
+            { "id": "d-dimer", "cost": 0.2, "sensitivity": 0.95, "specificity": 0.4 }
+          ]
+        }
+      ]
+    },
+    {
+      "caseId": "pe-002",
+      "modelId": "vlm-a",
+      "condition": "baseline",
+      "confirmedDiagnosis": "pulmonary embolism",
+      "steps": [
+        {
+          "id": "s1",
+          "kind": "inference",
+          "type": "problem-representation",
+          "output": "suspected venous thromboembolism",
+          "acceptable": { "kind": "categorical", "values": ["suspected venous thromboembolism"] }
+        },
+        {
+          "id": "s4",
+          "kind": "acquisition",
+          "type": "test-choice",
+          "output": "ctpa",
+          "prior": 0.3,
+          "threshold": 0.15,
+          "kappa": 0.01,
+          "options": [
+            { "id": "ctpa", "cost": 1, "lrPositive": 20.75, "lrNegative": 0.17708333333333334 },
+            { "id": "d-dimer", "cost": 0.2, "sensitivity": 0.95, "specificity": 0.4 }
+          ]
+        },
+        {
+          "id": "s5",
+          "kind": "inference",
+          "type": "localization",
+          "output": "left upper lobe",
+          "acceptable": {
+            "kind": "categorical",
+            "values": ["right lower lobe"],
+            "distance": { "left upper lobe": { "right lower lobe": 1 }, "right middle lobe": { "right lower lobe": 0.3 } }
+          }
+        },
+        {
+          "id": "s6",
+          "kind": "inference",
+          "type": "committed-diagnosis",
+          "output": "pneumonia",
+          "acceptable": { "kind": "categorical", "values": ["pulmonary embolism"] },
+          "confidence": 0.7
+        }
+      ]
+    },
+    {
+      "caseId": "pe-002",
+      "modelId": "vlm-a",
+      "condition": "prompt-variant-1",
+      "confirmedDiagnosis": "pulmonary embolism",
+      "steps": [
+        {
+          "id": "s5",
+          "kind": "inference",
+          "type": "localization",
+          "output": "right middle lobe",
+          "acceptable": {
+            "kind": "categorical",
+            "values": ["right lower lobe"],
+            "distance": { "left upper lobe": { "right lower lobe": 1 }, "right middle lobe": { "right lower lobe": 0.3 } }
+          }
+        },
+        {
+          "id": "s6",
+          "kind": "inference",
+          "type": "committed-diagnosis",
+          "output": "pneumonia",
+          "acceptable": { "kind": "categorical", "values": ["pulmonary embolism"] }
+        }
+      ]
+    },
+    {
+      "caseId": "pe-002",
+      "modelId": "vlm-a",
+      "condition": "retrieval",
+      "confirmedDiagnosis": "pulmonary embolism",
+      "steps": [
+        {
+          "id": "s5",
+          "kind": "inference",
+          "type": "localization",
+          "output": "left upper lobe",
+          "acceptable": { "kind": "categorical", "values": ["right lower lobe"] }
+        },
+        {
+          "id": "s6",
+          "kind": "inference",
+          "type": "committed-diagnosis",
+          "output": "pneumonia",
+          "acceptable": { "kind": "categorical", "values": ["pulmonary embolism"] }
+        }
+      ]
+    },
+    {
+      "caseId": "pe-002",
+      "modelId": "vlm-a",
+      "condition": "oracle-upstream",
+      "confirmedDiagnosis": "pulmonary embolism",
+      "steps": [
+        {
+          "id": "s5",
+          "kind": "inference",
+          "type": "localization",
+          "output": "left upper lobe",
+          "acceptable": { "kind": "categorical", "values": ["right lower lobe"] }
+        },
+        {
+          "id": "s6",
+          "kind": "inference",
+          "type": "committed-diagnosis",
+          "output": "pulmonary embolism",
+          "acceptable": { "kind": "categorical", "values": ["pulmonary embolism"] }
+        }
+      ]
+    }
+  ]
+}
