@@ -246,7 +246,7 @@ test.describe('radiology viewer (OHIF)', () => {
     const reference = thresholdReference(source);
     const checkExport = async () => {
       const exportTab = page.getByRole('tab', { name: 'Export' });
-      const save = page.getByRole('button', { name: /Save \.nii/ });
+      const save = page.getByRole('button', { name: /Save NIfTI/ });
       if (!(await save.isVisible())) await exportTab.click();
       await save.click();
       const out = readNiftiFile(await savedFile(page, /^CT_AVM_Intensity-Threshold-Test_seg\.nii\.gz$/));

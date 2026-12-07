@@ -241,7 +241,7 @@ export function ExportPanel() {
   const segButtons = (
     <div className="flex flex-wrap gap-2">
       <Button variant="primary" onClick={handleExportMask} disabled={busy !== null || !segmentationId}>
-        <Download /> {busy === 'mask' ? 'Saving' : 'Save .nii'}
+        <Download /> {busy === 'mask' ? 'Saving' : 'Save NIfTI (.nii.gz)'}
       </Button>
       <Button
         onClick={handleExportDicomSeg}
