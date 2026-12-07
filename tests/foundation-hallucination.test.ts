@@ -57,6 +57,57 @@ describe('object vocabulary', () => {
     ]);
   });
 
+  it('ends a negation at a comma that starts a new clause', () => {
+    const m = objectMatcher(MEDICAL_VOCABULARY);
+    const neg = (t: string) => m.mentions(t).map((x) => [x.object, x.negated]);
+    expect(neg('No fracture, large right pneumothorax.')).toEqual([
+      ['fracture', true],
+      ['pneumothorax', false],
+    ]);
+    expect(neg('No effusion, there is a small pneumothorax.')).toEqual([
+      ['pleural effusion', true],
+      ['pneumothorax', false],
+    ]);
+    // a post-negation cue does not reach back across a clause either
+    expect(neg('Large pneumothorax, fracture excluded.')).toEqual([
+      ['pneumothorax', false],
+      ['fracture', true],
+    ]);
+  });
+
+  it('keeps a negation across a comma-separated list of findings', () => {
+    const m = objectMatcher(MEDICAL_VOCABULARY);
+    const neg = (t: string) => m.mentions(t).map((x) => [x.object, x.negated]);
+    expect(neg('No fracture, effusion or pneumothorax.')).toEqual([
+      ['fracture', true],
+      ['pleural effusion', true],
+      ['pneumothorax', true],
+    ]);
+    expect(neg('No fracture, effusion, or pneumothorax.')).toEqual([
+      ['fracture', true],
+      ['pleural effusion', true],
+      ['pneumothorax', true],
+    ]);
+    expect(neg('No pneumothorax, pleural effusion, consolidation, or cardiomegaly.').every(([, n]) => n)).toBe(true);
+  });
+
+  it('ends a negation at a period, semicolon, or a contrast word', () => {
+    const m = objectMatcher(MEDICAL_VOCABULARY);
+    const neg = (t: string) => m.mentions(t).map((x) => [x.object, x.negated]);
+    for (const t of [
+      'No fracture. Pneumothorax.',
+      'No fracture; pneumothorax.',
+      'No fracture but pneumothorax.',
+      'No fracture, however pneumothorax.',
+      'No fracture although pneumothorax.',
+    ]) {
+      expect(neg(t), t).toEqual([
+        ['fracture', true],
+        ['pneumothorax', false],
+      ]);
+    }
+  });
+
   it('parses a custom vocabulary and rejects malformed ones', () => {
     const v = parseVocabulary({ name: 'mine', negation: true, objects: [{ name: 'Polyp', synonyms: ['adenoma'] }, 'stent'] });
     expect(v.objects.map((o) => o.name)).toEqual(['polyp', 'stent']);

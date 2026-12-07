@@ -156,6 +156,8 @@ const PRE_NEGATION = [['no'], ['not'], ['without'], ['negative', 'for'], ['free'
 const POST_NEGATION = [['absent'], ['excluded'], ['ruled', 'out'], ['not', 'seen'], ['not', 'present'], ['not', 'identified'], ['not', 'visible']];
 /** Words that end a negation's scope inside a sentence. */
 const SCOPE_BREAK = new Set(['but', 'however', 'although', 'though', 'except', 'yet', 'whereas', 'with']);
+/** Words a list of findings may hold besides the findings ("effusion, or a pneumothorax"). */
+const LIST_FILLER = new Set(['and', 'or', 'nor', 'a', 'an', 'any', 'the']);
 const NEG_WINDOW = 6;
 
 interface Phrase {
@@ -163,11 +165,27 @@ interface Phrase {
   object: string;
 }
 
-function sentenceTokens(text: string): string[][] {
+/** A sentence's tokens, with the comma-separated part each token is in. */
+interface Sentence {
+  toks: string[];
+  part: number[];
+}
+
+function sentences(text: string): Sentence[] {
   return text
     .split(/[.;:!?\n]+/)
-    .map(tokenize)
-    .filter((t) => t.length > 0);
+    .map((s) => {
+      const toks: string[] = [];
+      const part: number[] = [];
+      s.split(',').forEach((p, k) => {
+        for (const t of tokenize(p)) {
+          toks.push(t);
+          part.push(k);
+        }
+      });
+      return { toks, part };
+    })
+    .filter((s) => s.toks.length > 0);
 }
 
 function startsWith(toks: readonly string[], at: number, cue: readonly string[]): boolean {
@@ -201,12 +219,43 @@ export function objectMatcher(vocabulary: ObjectVocabulary): ObjectMatcher {
   }
   for (const list of byFirst.values()) list.sort((a, b) => b.tokens.length - a.tokens.length);
 
-  function negatedAt(toks: readonly string[], start: number, end: number): boolean {
-    for (let i = start - 1; i >= Math.max(0, start - NEG_WINDOW); i--) {
+  /** Object phrases in reading order, longest first at each position. */
+  function phrases(toks: readonly string[]): { at: number; end: number; object: string; text: string }[] {
+    const out: { at: number; end: number; object: string; text: string }[] = [];
+    let i = 0;
+    while (i < toks.length) {
+      const hit = (byFirst.get(toks[i]!) ?? []).find((p) => startsWith(toks, i, p.tokens));
+      if (!hit) {
+        i++;
+        continue;
+      }
+      out.push({ at: i, end: i + hit.tokens.length, object: hit.object, text: hit.tokens.join(' ') });
+      i += hit.tokens.length;
+    }
+    return out;
+  }
+
+  /**
+   * Whether a negation cue applies to the phrase toks[start, end). A cue reaches across
+   * words within its clause: it stops at a contrast word ("but", "however", ...), at a
+   * sentence or semicolon break (sentences() splits there), and at a comma that starts a
+   * new clause. A comma-separated part made only of findings and list words ("effusion",
+   * "or pneumothorax") continues the list, so "No fracture, effusion or pneumothorax"
+   * negates all three, while "No fracture, large right pneumothorax" negates only the
+   * fracture.
+   */
+  function negatedAt(s: Sentence, listPart: readonly boolean[], start: number, end: number): boolean {
+    const { toks, part } = s;
+    let budget = NEG_WINDOW;
+    for (let i = start - 1; i >= 0 && budget > 0; i--) {
+      if (part[i] !== part[i + 1] && !listPart[part[i + 1]!]) break;
       if (SCOPE_BREAK.has(toks[i]!)) break;
       if (PRE_NEGATION.some((c) => startsWith(toks, i, c) && i + c.length <= start)) return true;
+      // Words of an earlier part of the list do not use up the window.
+      if (part[i] === part[start] || !listPart[part[i]!]) budget--;
     }
     for (let i = end; i < Math.min(toks.length, end + 3); i++) {
+      if (part[i] !== part[i - 1] && !listPart[part[i - 1]!]) break;
       if (SCOPE_BREAK.has(toks[i]!)) break;
       if (POST_NEGATION.some((c) => startsWith(toks, i, c))) return true;
     }
@@ -216,19 +265,20 @@ export function objectMatcher(vocabulary: ObjectVocabulary): ObjectMatcher {
   function mentions(text: string): ObjectMention[] {
     const out: ObjectMention[] = [];
     let offset = 0;
-    for (const toks of sentenceTokens(text)) {
-      let i = 0;
-      while (i < toks.length) {
-        const hit = (byFirst.get(toks[i]!) ?? []).find((p) => startsWith(toks, i, p.tokens));
-        if (!hit) {
-          i++;
-          continue;
-        }
-        const end = i + hit.tokens.length;
-        out.push({ object: hit.object, text: hit.tokens.join(' '), index: offset + i, negated: negatedAt(toks, i, end) });
-        i = end;
+    for (const s of sentences(text)) {
+      const found = phrases(s.toks);
+      // A part is a list item when every word is a finding or a list word.
+      const covered = new Array<boolean>(s.toks.length).fill(false);
+      for (const f of found) for (let k = f.at; k < f.end; k++) covered[k] = true;
+      const listPart: boolean[] = [];
+      s.toks.forEach((t, k) => {
+        const p = s.part[k]!;
+        listPart[p] = (listPart[p] ?? true) && (covered[k]! || LIST_FILLER.has(t));
+      });
+      for (const f of found) {
+        out.push({ object: f.object, text: f.text, index: offset + f.at, negated: negatedAt(s, listPart, f.at, f.end) });
       }
-      offset += toks.length;
+      offset += s.toks.length;
     }
     return out;
   }
