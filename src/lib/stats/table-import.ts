@@ -51,7 +51,7 @@ export interface ColumnSpec {
 /** Header normalisation used for alias matching: "Case ID", "case_id" and "CaseID" are the same. */
 export function normalizeHeader(cell: string): string {
   return cell
-    .replace(/^﻿/, '')
+    .replace(/^\uFEFF/, '')
     .trim()
     .replace(/^"(.*)"$/, '$1')
     .toLowerCase()
@@ -133,7 +133,7 @@ function toTable(records: { cells: string[]; line: number }[], format: 'csv' | '
   if (nonBlank.length === 0) throw new TableImportError('The file is empty: no header row was found.');
   const [head, ...rest] = nonBlank;
   return {
-    header: head!.cells.map((c) => c.replace(/^﻿/, '').trim()),
+    header: head!.cells.map((c) => c.replace(/^\uFEFF/, '').trim()),
     rows: rest.map((r) => r.cells),
     rowNumbers: rest.map((r) => r.line),
     format,
@@ -144,7 +144,7 @@ function toTable(records: { cells: string[]; line: number }[], format: 'csv' | '
 
 /** Parse delimited text (comma, semicolon or TAB, detected from the header row). */
 export function parseDelimited(text: string): Table {
-  const body = text.replace(/^﻿/, '');
+  const body = text.replace(/^\uFEFF/, '');
   const firstLine = body.split(/\r\n|\r|\n/).find((l) => l.trim() !== '') ?? '';
   const delim = detectDelimiter(firstLine);
   return toTable(splitRecords(body, delim), 'csv', delim);

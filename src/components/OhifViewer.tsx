@@ -1,26 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { attachOhifFrame, ohifBridge } from '../lib/ohif/instance';
-import { convertLocalStudyAs, onViewerLoaded, syncActiveSeries, syncSegmentations } from '../lib/ohif/session';
-import { readDroppedFiles, type PickedFile } from '../lib/fs/filesystem';
+import { onViewerLoaded, syncActiveSeries, syncSegmentations } from '../lib/ohif/session';
+import { pickFiles, readDroppedFiles, type PickedFile } from '../lib/fs/filesystem';
+import { Button } from './ui/Button';
+import { EmptyState } from './ui/EmptyState';
 
 interface Props {
-  sidebarCollapsed: boolean;
-  onToggleSidebar(): void;
-  /** Files dropped anywhere on the viewer. */
+  /** Files dropped anywhere on the viewer, or chosen from the empty state. */
   onFilesDropped(files: PickedFile[]): void;
+  onOpenExamples(): void;
+  onSearchIdc(): void;
 }
+
+const IMAGE_ACCEPT: Record<string, string[]> = {
+  'application/dicom': ['.dcm', '.dicom'],
+  'application/octet-stream': ['.nii', '.nii.gz', '.nrrd', '.gz'],
+};
 
 /**
  * The radiology viewer: OHIF, embedded from /ohif/ in a same-origin iframe.
- * The shell drives it through `ohifBridge`; this component owns the iframe,
- * keeps the store in sync with OHIF events, and adds a slim header with the
- * study name. OHIF stays in its segmentation mode: the measurement tools
- * TAMIAS uses for SAM prompts are added to that mode by ohif/app-config.js,
- * so there is no mode switch that could drop unsaved labelmaps.
+ * The shell drives it through `ohifBridge`; this component owns the iframe
+ * and keeps the store in sync with OHIF events. The study name lives in the
+ * top bar. OHIF stays in its segmentation mode: the measurement tools TAMIAS
+ * uses for SAM prompts are added to that mode by ohif/app-config.js, so there
+ * is no mode switch that could drop unsaved labelmaps.
  */
-export function OhifViewer({ sidebarCollapsed, onToggleSidebar, onFilesDropped }: Props) {
+export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Props) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const volume = useAppStore((s) => s.volume);
   const ready = useAppStore((s) => s.viewerReady);
@@ -81,61 +87,20 @@ export function OhifViewer({ sidebarCollapsed, onToggleSidebar, onFilesDropped }
     }
   }, []);
 
-  const meta = volume?.meta;
-  // NIfTI / NRRD files carry no modality: the converter guesses CT or MR
-  // (window, storage class). Let the user correct the guess.
-  const converted = volume?.origin === 'local' && volume.sourceFormat !== 'dicom';
-  const convertedAs = meta?.modality === 'CT' || meta?.modality === 'MR' ? meta.modality : null;
+  const chooseFiles = useCallback(async () => {
+    const files = await pickFiles(IMAGE_ACCEPT, { anyFile: true });
+    if (files.length) onFilesDropped(files);
+  }, [onFilesDropped]);
+
   return (
     <section
       id="viewer"
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-black"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-viewer"
       aria-label="Image viewer"
       onDragEnter={(e) => {
         if (e.dataTransfer.types.includes('Files')) setDragging(true);
       }}
     >
-      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-white/10 bg-slate-950 px-2 text-[11px] text-white/75">
-        <button
-          type="button"
-          onClick={onToggleSidebar}
-          aria-label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
-          title={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
-          className="inline-flex h-6 w-6 items-center justify-center rounded border border-white/15 bg-white/5 hover:bg-white/15"
-        >
-          {sidebarCollapsed ? <PanelLeftOpen className="h-3.5 w-3.5" /> : <PanelLeftClose className="h-3.5 w-3.5" />}
-        </button>
-        <div className="min-w-0 flex-1 truncate" role="status" aria-label="Study">
-          {volume ? (
-            <>
-              <span className="font-medium text-white/90">{volume.name}</span>
-              {meta && (
-                <span className="ml-2 tabular-nums text-white/50">
-                  {meta.dims.join(' × ')} · {meta.spacing.map((s) => s.toFixed(2)).join(' × ')} mm
-                </span>
-              )}
-            </>
-          ) : (
-            <span className="text-white/50">{ready ? 'No study open' : 'Starting viewer…'}</span>
-          )}
-        </div>
-        {converted && convertedAs && (
-          <label className="flex shrink-0 items-center gap-1 text-white/60" title="NIfTI and NRRD files do not record the modality. Change it if the guess is wrong; the study is reopened.">
-            Converted as
-            <select
-              aria-label="Modality of the converted series"
-              value={convertedAs}
-              onChange={(e) => {
-                convertLocalStudyAs(e.target.value as 'CT' | 'MR').catch((err: Error) => pushError(`Viewer: ${err.message}`));
-              }}
-              className="rounded border border-white/15 bg-slate-900 px-1 py-0.5 text-[11px] text-white/85"
-            >
-              <option value="CT">CT</option>
-              <option value="MR">MR</option>
-            </select>
-          </label>
-        )}
-      </div>
       <div className="relative min-h-0 flex-1">
         <iframe
           ref={setFrame}
@@ -146,17 +111,31 @@ export function OhifViewer({ sidebarCollapsed, onToggleSidebar, onFilesDropped }
           allow="fullscreen; clipboard-write"
         />
         {!volume && (
-          <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black text-sm text-white/55">
-            <div className="space-y-2 text-center">
-              <div className="text-base font-semibold text-white/75">{ready ? 'No image loaded' : 'Starting viewer…'}</div>
-              <div>Open a DICOM series, NIfTI or NRRD file on the left, or drop files here.</div>
-              <div className="text-xs text-white/40">Images are processed on this device and are not uploaded.</div>
-            </div>
+          // The viewer area stays dark in both themes, so this uses the dark tokens.
+          <div className="dark absolute inset-0 grid place-items-center bg-viewer">
+            {ready ? (
+              <EmptyState
+                title="No series open"
+                actions={
+                  <>
+                    <Button variant="primary" onClick={() => void chooseFiles()}>
+                      Choose files
+                    </Button>
+                    <Button onClick={onOpenExamples}>Open an example</Button>
+                    <Button onClick={onSearchIdc}>Search IDC</Button>
+                  </>
+                }
+              >
+                Drop DICOM, NIfTI or NRRD files here, or open one from the Data panel.
+              </EmptyState>
+            ) : (
+              <p className="text-body text-muted">Starting viewer…</p>
+            )}
           </div>
         )}
         {dragging && (
           <div
-            className="absolute inset-0 z-10 grid place-items-center border-2 border-dashed border-tamias-accent bg-black/60 text-sm text-white"
+            className="absolute inset-0 z-10 grid place-items-center border-2 border-dashed border-accent bg-viewer/70 text-body text-fg"
             onDragOver={(e) => e.preventDefault()}
             onDragLeave={() => setDragging(false)}
             onDrop={async (e) => {

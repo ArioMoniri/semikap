@@ -26,13 +26,14 @@ import {
   type CompareMetric,
 } from '../lib/eval/compare-records';
 import { Button } from './ui/Button';
+import { Field, Input, Select } from './ui/Input';
 
 type UITest = 'resampled' | 'kfold' | 'repeated-kfold' | 'wilcoxon' | 'permutation' | 'bootstrap' | 'bayesian';
 
 const TESTS: { key: UITest; label: string }[] = [
-  { key: 'resampled', label: 'Corrected t-test — resampled' },
-  { key: 'kfold', label: 'Corrected t-test — k-fold CV' },
-  { key: 'repeated-kfold', label: 'Corrected t-test — repeated k-fold' },
+  { key: 'resampled', label: 'Corrected t-test, resampled' },
+  { key: 'kfold', label: 'Corrected t-test, k-fold cross-validation' },
+  { key: 'repeated-kfold', label: 'Corrected t-test, repeated k-fold' },
   { key: 'wilcoxon', label: 'Wilcoxon signed-rank' },
   { key: 'permutation', label: 'Permutation (sign-flip)' },
   { key: 'bootstrap', label: 'Bootstrap CI' },
@@ -50,6 +51,7 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
   const models = useMemo(() => [...new Set(records.map(modelKey))].sort(), [records]);
   const [modelA, setModelA] = useState('');
   const [modelB, setModelB] = useState('');
+  // Starts on the task's metric: Dice for segmentation, AUROC (DeLong) for classification runs.
   const metricOptions = useMemo(() => compareMetricsFor(records), [records]);
   const [picked, setMetric] = useState<CompareMetric | null>(null);
   const metric = picked && metricOptions.some((m) => m.key === picked) ? picked : defaultCompareMetric(records);
@@ -66,9 +68,9 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
 
   if (models.length < 2) {
     return (
-      <section className="space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-        <div className="font-semibold text-tamias-ink dark:text-slate-100">Statistical comparison</div>
-        <div className="text-slate-400">Score at least two different models to run a significance test.</div>
+      <section className="space-y-2 border-t border-line pt-3">
+        <div className="font-semibold text-fg">Statistical comparison</div>
+        <div className="text-subtle">Score at least two different models to run a significance test.</div>
       </section>
     );
   }
@@ -89,7 +91,7 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
     try {
       const pairs = pairedMetricValues(records, a, b, metric);
       if (pairs.unit === 'run') {
-        // AUROC of stored classification runs: one value per run, so compare the runs' cases with DeLong.
+        // AUROC of stored classification runs is one value per run: compare the runs' cases with DeLong.
         setLines(describeClassificationComparison(compareClassificationRuns(records, a, b)));
         return;
       }
@@ -98,7 +100,7 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
         new Map(pairs.caseIds.map((id, i) => [id, pairs.a[i]!])),
         new Map(pairs.caseIds.map((id, i) => [id, pairs.b[i]!])),
       );
-      if ((test === 'resampled' || test === 'repeated-kfold' || test === 'bayesian') && (n1 === '' || n2 === '' || n1 < 1 || n2 < 1)) {
+      if (needsSizes && (n1 === '' || n2 === '' || n1 < 1 || n2 < 1)) {
         setLines([head]);
         setError('Enter n₁ and n₂, the training and test set sizes of each resample: the correction depends on them.');
         return;
@@ -142,71 +144,70 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
   }
 
   return (
-    <section className="space-y-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
-      <div className="font-semibold text-tamias-ink dark:text-slate-100">Statistical comparison</div>
-      <div className="text-slate-500 dark:text-slate-400">
-        Corrected / non-parametric / Bayesian tests valid for CV / resampled data. Paired by case.
+    <section className="space-y-2 text-body-sm">
+      <div className="text-muted">
+        Corrected, non-parametric and Bayesian tests that stay valid on cross-validated or resampled data. Cases are paired by case ID.
       </div>
 
-      <div className="grid grid-cols-2 gap-1">
-        <label className="text-slate-500 dark:text-slate-400">Model A
-          <select value={modelA || models[0]} onChange={(e) => setModelA(e.target.value)} className="mt-0.5 block w-full rounded border border-slate-300 px-1 py-0.5 dark:border-slate-600 dark:bg-slate-800">
+      <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+        <Field label="Model A">
+          <Select value={modelA || models[0]} onChange={(e) => setModelA(e.target.value)}>
             {models.map((m) => <option key={m} value={m}>{m}</option>)}
-          </select>
-        </label>
-        <label className="text-slate-500 dark:text-slate-400">Model B
-          <select value={modelB || models[1]} onChange={(e) => setModelB(e.target.value)} className="mt-0.5 block w-full rounded border border-slate-300 px-1 py-0.5 dark:border-slate-600 dark:bg-slate-800">
+          </Select>
+        </Field>
+        <Field label="Model B">
+          <Select value={modelB || models[1]} onChange={(e) => setModelB(e.target.value)}>
             {models.map((m) => <option key={m} value={m}>{m}</option>)}
-          </select>
-        </label>
-        <label className="text-slate-500 dark:text-slate-400">Metric
-          <select value={metric} onChange={(e) => setMetric(e.target.value as CompareMetric)} className="mt-0.5 block w-full rounded border border-slate-300 px-1 py-0.5 dark:border-slate-600 dark:bg-slate-800">
+          </Select>
+        </Field>
+        <Field label="Metric">
+          <Select value={metric} onChange={(e) => setMetric(e.target.value as CompareMetric)}>
             {metricOptions.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
-          </select>
-        </label>
-        <label className="text-slate-500 dark:text-slate-400">Test
-          <select value={test} onChange={(e) => setTest(e.target.value as UITest)} className="mt-0.5 block w-full rounded border border-slate-300 px-1 py-0.5 dark:border-slate-600 dark:bg-slate-800">
+          </Select>
+        </Field>
+        <Field label="Test">
+          <Select value={test} onChange={(e) => setTest(e.target.value as UITest)}>
             {TESTS.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
-          </select>
-        </label>
+          </Select>
+        </Field>
       </div>
 
       <div className="flex flex-wrap items-end gap-2">
         {needsSizes && (
           <>
-            <label className="text-slate-500 dark:text-slate-400">n₁ (train)
-              <input type="number" min={1} value={n1} placeholder="e.g. 90" onChange={(e) => setN1(e.target.value === '' ? '' : Number(e.target.value))} className="mt-0.5 block w-16 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800" />
-            </label>
-            <label className="text-slate-500 dark:text-slate-400">n₂ (test)
-              <input type="number" min={1} value={n2} placeholder="e.g. 10" onChange={(e) => setN2(e.target.value === '' ? '' : Number(e.target.value))} className="mt-0.5 block w-16 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800" />
-            </label>
+            <Field label="n₁ (train)">
+              <Input type="number" min={1} value={n1} placeholder="e.g. 90" onChange={(e) => setN1(e.target.value === '' ? '' : Number(e.target.value))} className="w-20 font-mono tabular-nums" />
+            </Field>
+            <Field label="n₂ (test)">
+              <Input type="number" min={1} value={n2} placeholder="e.g. 10" onChange={(e) => setN2(e.target.value === '' ? '' : Number(e.target.value))} className="w-20 font-mono tabular-nums" />
+            </Field>
           </>
         )}
         {needsK && (
-          <label className="text-slate-500 dark:text-slate-400">k (folds)
-            <input type="number" min={2} value={k} onChange={(e) => setK(Number(e.target.value))} className="mt-0.5 block w-14 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800" />
-          </label>
+          <Field label="k (folds)">
+            <Input type="number" min={2} value={k} onChange={(e) => setK(Number(e.target.value))} className="w-16 font-mono tabular-nums" />
+          </Field>
         )}
         {test === 'repeated-kfold' && (
-          <label className="text-slate-500 dark:text-slate-400">r (repeats)
-            <input type="number" min={1} value={r} onChange={(e) => setR(Number(e.target.value))} className="mt-0.5 block w-14 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800" />
-          </label>
+          <Field label="r (repeats)">
+            <Input type="number" min={1} value={r} onChange={(e) => setR(Number(e.target.value))} className="w-16 font-mono tabular-nums" />
+          </Field>
         )}
         {test === 'bayesian' && (
-          <label className="text-slate-500 dark:text-slate-400">ROPE ±
-            <input type="number" step={0.005} min={0} value={rope} onChange={(e) => setRope(Number(e.target.value))} className="mt-0.5 block w-16 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800" />
-          </label>
+          <Field label="ROPE ±">
+            <Input type="number" step={0.005} min={0} value={rope} onChange={(e) => setRope(Number(e.target.value))} className="w-20 font-mono tabular-nums" />
+          </Field>
         )}
-        <Button size="sm" onClick={run}><Sigma className="h-3 w-3" /> Run test</Button>
+        <Button onClick={run}><Sigma /> Run test</Button>
       </div>
 
       {lines && (
-        <div className={`space-y-0.5 rounded border px-2 py-1 ${sig === true ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300' : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}`}>
+        <div className={`space-y-0.5 rounded border px-2 py-1 ${sig === true ? 'border-line  text-success' : 'border-line bg-raised text-fg'}`}>
           {lines.map((l, i) => <div key={i}>{l}</div>)}
-          {sig !== null && <div className="font-semibold">{sig ? '✓ significant at α=0.05' : '✗ not significant at α=0.05'}</div>}
+          {sig !== null && <div className="font-semibold">{sig ? 'Significant at α = 0.05' : 'Not significant at α = 0.05'}</div>}
         </div>
       )}
-      {error && <div className="text-red-500">{error}</div>}
+      {error && <div className="text-danger">{error}</div>}
     </section>
   );
 }

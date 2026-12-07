@@ -70,7 +70,7 @@ function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest)
 }
 
 /** IndexedDB-backed store (values are structured-cloned, not JSON). */
-export function indexedDbKV(): AsyncKV {
+function indexedDbKV(): AsyncKV {
   return {
     get: (key) => run('readonly', (s) => s.get(key)),
     set: async (key, value) => {
@@ -212,7 +212,7 @@ export async function saveLastModel(profileId: string, ref: Omit<LastModelRef, '
   await kv(store).set(keyFor(profileId, KEYS.model), { ...ref, usedAt: new Date().toISOString() });
 }
 
-export async function loadLastModel(profileId: string, store?: AsyncKV): Promise<LastModelRef | null> {
+async function loadLastModel(profileId: string, store?: AsyncKV): Promise<LastModelRef | null> {
   const v = (await kv(store).get(keyFor(profileId, KEYS.model))) as LastModelRef | null;
   return v && typeof v.hash === 'string' ? v : null;
 }

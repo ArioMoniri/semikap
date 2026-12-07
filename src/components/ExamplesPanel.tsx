@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Sparkles, Download, Trash2, Loader2, FileImage, Brain, FileJson, Play } from 'lucide-react';
+import { Download, Trash2, Loader2, Play } from 'lucide-react';
 import {
   EXAMPLE_BUNDLES,
   deleteAllExamples,
@@ -14,26 +14,20 @@ import { sha256Hex } from '../lib/fs/opfs';
 import { useAppStore } from '../lib/state/store';
 import type { ModelManifest } from '../types';
 import { openLocalFiles } from '../lib/ohif/session';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card';
 import { Button } from './ui/Button';
-import { Badge } from './ui/Badge';
+import { Field, Select } from './ui/Input';
+import { InlineMessage, Section } from './ui/Panel';
 
 /**
- * v0.10.1 — bundle-aware Examples panel. The user picks which example
+ * Bundle-aware Examples panel. The user picks which example
  * workflow to download via a dropdown, then sees that bundle's files,
- * cache status, and a one-click "Load into app" button.
+ * cache status, and a one-click "Open example" button.
  *
  * Files cached in OPFS are SHARED across bundles by filename, so two
  * bundles that include the same image won't re-download it. The
  * cache-status check is per-bundle though, so the "Cached / Download"
  * indicator reflects the active bundle's completeness.
  */
-
-function iconFor(name: string): JSX.Element {
-  if (name.endsWith('.onnx')) return <Brain className="h-3.5 w-3.5" />;
-  if (name.endsWith('.json')) return <FileJson className="h-3.5 w-3.5" />;
-  return <FileImage className="h-3.5 w-3.5" />;
-}
 
 export function ExamplesPanel() {
   const [bundleId, setBundleId] = useState<string>(EXAMPLE_BUNDLES[0]!.id);
@@ -73,7 +67,7 @@ export function ExamplesPanel() {
     setBusy('apply');
     setError(null);
     try {
-      // 1) Load the image, IF this bundle ships one. v0.10.20 — bundles
+      // 1) Load the image, IF this bundle ships one. Bundles
       //    with `imageName === null` are model-only kits (the new
       //    `liver-vessel-band-model` bundle) that the user wants to
       //    apply to whatever volume is already loaded. Skip the image
@@ -81,7 +75,7 @@ export function ExamplesPanel() {
       if (bundle.imageName) {
         const imgBytes = await readExample(bundle.imageName);
         if (!imgBytes) {
-          throw new Error('Cached example files missing — click Download first.');
+          throw new Error('Cached example files missing — choose Download first.');
         }
         await openLocalFiles([{ name: bundle.imageName, hint: `example:${bundle.id}`, bytes: imgBytes }]);
       }
@@ -92,7 +86,7 @@ export function ExamplesPanel() {
         const onnxBytes = await readExample(bundle.modelName);
         const manifestBytes = await readExample(bundle.manifestName);
         if (!onnxBytes || !manifestBytes) {
-          throw new Error('Cached model files missing — click Download first.');
+          throw new Error('Cached model files missing — choose Download first.');
         }
         const manifest: ModelManifest = parseManifest(JSON.parse(new TextDecoder().decode(manifestBytes)));
         const hash = await sha256Hex(onnxBytes);
@@ -131,130 +125,75 @@ export function ExamplesPanel() {
   }, [refresh]);
 
   return (
-    <Card>
-      <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
-        <div className="space-y-1">
-          <CardTitle className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-tamias-accent" /> Example test kit
-          </CardTitle>
-          <CardDescription>
-            Pick a bundle, download, then load into the app.
-          </CardDescription>
-        </div>
-        <div className="flex flex-col items-end gap-1.5">
-          <Button
-            size="sm"
-            onClick={handleDownload}
-            disabled={busy !== null || allCached}
-            className="gap-1.5"
-          >
-            {busy === 'download' ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Downloading…
-              </>
-            ) : allCached ? (
-              <>
-                <Download className="h-3.5 w-3.5" /> Cached
-              </>
-            ) : (
-              <>
-                <Download className="h-3.5 w-3.5" /> Download
-              </>
-            )}
-          </Button>
-          {allCached && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleApply}
-              disabled={busy !== null}
-              className="gap-1.5"
-            >
-              {busy === 'apply' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Play className="h-3.5 w-3.5" />
-              )}
-              Load into app
-            </Button>
-          )}
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-2 text-xs">
-        {/* v0.10.1 — bundle picker. Persists per-page session via React
-            state; deliberately NOT in zustand because the user typically
-            picks once per session and the choice doesn't affect any
-            other component's render. */}
-        <label className="block space-y-0.5">
-          <span className="text-slate-500">Bundle</span>
-          <select
-            value={bundleId}
-            onChange={(e) => setBundleId(e.currentTarget.value)}
-            className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
-          >
+    <>
+      <Section title="Example">
+        <Field label="Bundle">
+          <Select value={bundleId} onChange={(e) => setBundleId(e.currentTarget.value)}>
             {EXAMPLE_BUNDLES.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name}
               </option>
             ))}
-          </select>
-          {bundle.longDescription && (
-            <p className="mt-1 text-[10px] leading-tight text-slate-500">{bundle.longDescription}</p>
+          </Select>
+        </Field>
+        {bundle.longDescription && <p className="text-body-sm text-muted">{bundle.longDescription}</p>}
+        <div className="flex gap-2">
+          {allCached ? (
+            <Button variant="primary" onClick={() => void handleApply()} disabled={busy !== null}>
+              {busy === 'apply' ? <Loader2 className="animate-spin" /> : <Play />}
+              Open example
+            </Button>
+          ) : (
+            <Button variant="primary" onClick={() => void handleDownload()} disabled={busy !== null}>
+              {busy === 'download' ? <Loader2 className="animate-spin" /> : <Download />}
+              {busy === 'download' ? 'Downloading' : 'Download'}
+            </Button>
           )}
-        </label>
-        <ul className="space-y-1">
+        </div>
+        {error && <InlineMessage tone="danger">{error}</InlineMessage>}
+      </Section>
+      <Section title="Files">
+        <ul className="space-y-px">
           {files.map((f) => (
-            <li
-              key={f.name}
-              className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2 py-1"
-            >
-              <span className="flex min-w-0 flex-1 items-center gap-2 text-slate-700">
-                <span className="shrink-0">{iconFor(f.name)}</span>
-                <span className="truncate font-medium">{f.name}</span>
-                <span className="hidden truncate text-[11px] text-slate-400 lg:inline">
-                  {f.description}
+            <li key={f.name} className="flex items-center gap-2 py-0.5 text-body-sm">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-fg" title={f.name}>
+                  {f.name}
                 </span>
+                {f.description && <span className="block truncate text-caption text-subtle">{f.description}</span>}
               </span>
               {f.bytes !== null ? (
-                <span className="flex shrink-0 items-center gap-1.5">
-                  <Badge variant="ok" className="text-[10px]">
-                    {(f.bytes / 1024).toFixed(0)} KB
-                  </Badge>
-                  <button
-                    type="button"
+                <>
+                  <span className="shrink-0 text-caption text-muted tabular-nums">{formatBytes(f.bytes)}</span>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
                     aria-label={`Delete ${f.name}`}
-                    onClick={() => handleDeleteOne(f.name)}
-                    className="rounded p-1 text-slate-400 hover:bg-red-100 hover:text-red-600"
+                    onClick={() => void handleDeleteOne(f.name)}
                   >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </span>
+                    <Trash2 />
+                  </Button>
+                </>
               ) : (
-                <Badge variant="outline" className="shrink-0 text-[10px]">not cached</Badge>
+                <span className="shrink-0 text-caption text-subtle">Not downloaded</span>
               )}
             </li>
           ))}
         </ul>
-        {allCached && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={handleClearAll}
-            disabled={busy !== null}
-            className="gap-1.5 text-red-700 hover:bg-red-50"
-          >
-            <Trash2 className="h-3.5 w-3.5" /> Remove all examples (every bundle)
+        {files.some((f) => f.bytes !== null) && (
+          <Button size="sm" variant="ghost" onClick={() => void handleClearAll()} disabled={busy !== null}>
+            Remove all downloaded examples
           </Button>
         )}
-        {error && (
-          <pre className="whitespace-pre-wrap rounded bg-red-50 p-2 text-[11px] text-red-700">
-            {error}
-          </pre>
-        )}
-        <div className="text-[11px] text-slate-500">
-          Sources: <span className="font-mono">github.com/ArioMoniri/semikap/examples</span> · <span className="font-mono">github.com/niivue/niivue-demo-images</span>
-        </div>
-      </CardContent>
-    </Card>
+        <p className="text-caption text-subtle">
+          Sources: github.com/ArioMoniri/semikap/examples and github.com/niivue/niivue-demo-images
+        </p>
+      </Section>
+    </>
   );
+}
+
+function formatBytes(n: number): string {
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(n / 1024))} KB`;
 }

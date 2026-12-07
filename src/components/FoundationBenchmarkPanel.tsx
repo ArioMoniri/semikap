@@ -19,7 +19,7 @@
 
 import { useRef, useState } from 'react';
 import * as Comlink from 'comlink';
-import { BarChart3, CircleStop, Download, FileSpreadsheet, FolderOpen, Play, Save } from 'lucide-react';
+import { BarChart3, CircleStop, Download, Play, Save } from 'lucide-react';
 import { foundationRuntime } from '../lib/foundation/runtime';
 import { modelRef, sameEmbeddingSpace, useFoundationStore, type LoadedFoundationModel } from '../lib/foundation/store';
 import {
@@ -53,6 +53,9 @@ import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { downloadText } from '../lib/ui/download';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
+import { FilePicker } from './ui/FilePicker';
+import { Checkbox, Input } from './ui/Input';
+import { count } from '../lib/ui/format';
 import { Progress } from './ui/Progress';
 
 type Mode = 'encoder' | 'vqa' | 'world-model';
@@ -63,10 +66,6 @@ function fmt(n: number | undefined, d = 3): string {
 
 function pfmt(p: number): string {
   return !Number.isFinite(p) ? '—' : p < 0.001 ? '<0.001' : p.toFixed(3);
-}
-
-function folderRef(el: HTMLInputElement | null): void {
-  el?.setAttribute('webkitdirectory', '');
 }
 
 interface EncoderResult {
@@ -106,14 +105,14 @@ function cancelled(): DOMException {
 function duplicateNotice(groups: string[][]): string | null {
   if (groups.length === 0) return null;
   const ex = groups[0]!.slice(0, 3).join(', ');
-  return `${groups.length} group(s) of identical images (e.g. ${ex}). Duplicates inflate kNN and retrieval scores; remove them for a fair benchmark.`;
+  return `${count(groups.length, 'group')} of identical images (for example ${ex}). Duplicates inflate kNN and retrieval scores; remove them for a fair benchmark.`;
 }
 
 function DiffCell({ c }: { c: PairedRunComparison }) {
   return (
     <span title={`${c.test}; 95% CI ${fmt(c.ciLow)} to ${fmt(c.ciHigh)}; n = ${c.n}`}>
       {c.diff >= 0 ? '+' : ''}
-      {fmt(c.diff)} <span className="text-slate-500">[{fmt(c.ciLow)}, {fmt(c.ciHigh)}]</span> p {pfmt(c.pValue)}
+      {fmt(c.diff)} <span className="text-muted">[{fmt(c.ciLow)}, {fmt(c.ciHigh)}]</span> p {pfmt(c.pValue)}
     </span>
   );
 }
@@ -219,7 +218,9 @@ export function FoundationBenchmarkPanel() {
       const notes: string[] = [];
       const skipped = set.unlabelled.length + set.missingImages.length;
       if (skipped > 0) {
-        notes.push(`${set.unlabelled.length} image(s) without a label and ${set.missingImages.length} listed file(s) not found were skipped.`);
+        notes.push(
+          `Skipped ${count(set.unlabelled.length, 'image')} without a label and ${count(set.missingImages.length, 'listed file')} not found.`
+        );
       }
       if (dupes) notes.push(dupes);
       if (notes.length > 0) setNotice(notes.join(' '));
@@ -356,8 +357,8 @@ export function FoundationBenchmarkPanel() {
   const canRun = !busy && chosen.length >= 1 && images.length > 0 && (!needsCsv || csv !== null);
 
   return (
-    <div className="space-y-3 text-sm" data-testid="foundation-benchmark-panel">
-      <div className="text-xs text-slate-500 dark:text-slate-400">
+    <div className="space-y-3 text-body" data-testid="foundation-benchmark-panel">
+      <div className="text-body-sm text-muted">
         Compare loaded foundation models, or quantisations of one model, on the same images. Results stay on this device.
       </div>
 
@@ -376,68 +377,59 @@ export function FoundationBenchmarkPanel() {
       </div>
 
       <div className="space-y-1">
-        <div className="text-xs font-medium">Models (pick two or more to compare)</div>
-        {eligible.length === 0 && <div className="text-xs text-slate-500">Load a {task} model in the Foundation models panel first.</div>}
+        <div className="text-body-sm font-medium">Models (pick two or more to compare)</div>
+        {eligible.length === 0 && <div className="text-body-sm text-muted">No {task === 'vlm' ? 'vision-language' : task === 'embedding' ? 'embedding' : 'world'} model loaded. Load one under Models and runs.</div>}
         {eligible.map((m) => (
-          <label key={m.id} className="flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
-              checked={selected.includes(m.id)}
-              onChange={() => toggle(m.id)}
-              data-testid={`foundation-bench-model-${m.id}`}
-            />
-            {m.label}
-            <span className="text-slate-500">{m.info.provider}</span>
-          </label>
+          <Checkbox
+            key={m.id}
+            className="flex"
+            checked={selected.includes(m.id)}
+            onChange={() => toggle(m.id)}
+            data-testid={`foundation-bench-model-${m.id}`}
+            label={
+              <>
+                {m.label} <span className="text-muted">{m.info.provider}</span>
+              </>
+            }
+          />
         ))}
       </div>
 
-      <label className="block text-xs text-slate-600 dark:text-slate-300">
-        <FolderOpen className="mr-1 inline h-3 w-3" />
-        {mode === 'world-model' ? 'Frames of one clip (read in path order)' : 'Image folder'}
-        <input
-          ref={folderRef}
-          type="file"
-          multiple
-          className="mt-1 block w-full text-xs"
-          data-testid="foundation-bench-images"
-          onChange={(e) => setImages(imageFiles(e.target.files))}
-        />
-      </label>
-      {images.length > 0 && <div className="text-[11px] text-slate-500">{images.length} images.</div>}
+      <FilePicker
+        label={mode === 'world-model' ? 'Frames of one clip (read in path order)' : 'Image folder'}
+        directory
+        testId="foundation-bench-images"
+        help={images.length > 0 ? `${count(images.length, 'image')} found.` : undefined}
+        onFiles={(f) => setImages(imageFiles(f))}
+      />
 
       {needsCsv && (
-        <label className="block text-xs text-slate-600 dark:text-slate-300">
-          <FileSpreadsheet className="mr-1 inline h-3 w-3" />
-          {mode === 'encoder' ? 'Labels CSV (file,label)' : 'Questions CSV (image,question,answer,options)'}
-          <input
-            type="file"
-            accept=".csv,text/csv"
-            className="mt-1 block w-full text-xs"
-            data-testid="foundation-bench-csv"
-            onChange={(e) => setCsv(e.target.files?.[0] ?? null)}
-          />
-        </label>
+        <FilePicker
+          label={mode === 'encoder' ? 'Labels CSV (file, label)' : 'Questions CSV (image, question, answer, options)'}
+          accept=".csv,text/csv"
+          testId="foundation-bench-csv"
+          onFiles={(f) => setCsv(f[0] ?? null)}
+        />
       )}
 
       {mode === 'encoder' && (
-        <div className="flex flex-wrap gap-3 text-xs">
-          <label className="flex items-center gap-1">
+        <div className="flex flex-wrap gap-3 text-body-sm">
+          <label className="flex items-center gap-2 text-muted">
             k (kNN)
-            <input
+            <Input
               type="number"
               min={1}
-              className="w-14 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800"
+              className="w-16 tabular-nums"
               value={k}
               onChange={(e) => setK(Math.max(1, Number(e.target.value)))}
             />
           </label>
-          <label className="flex items-center gap-1">
+          <label className="flex items-center gap-2 text-muted">
             Probe folds
-            <input
+            <Input
               type="number"
               min={2}
-              className="w-14 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800"
+              className="w-16 tabular-nums"
               value={folds}
               onChange={(e) => setFolds(Math.max(2, Number(e.target.value)))}
             />
@@ -463,22 +455,22 @@ export function FoundationBenchmarkPanel() {
 
       {progress && (
         <div className="space-y-1">
-          <div className="text-[11px] text-slate-500">{progress.text}</div>
+          <div className="text-caption text-muted">{progress.text}</div>
           <Progress value={Math.round(progress.fraction * 100)} />
         </div>
       )}
-      {error && <div className="text-xs text-red-600" role="alert">{error}</div>}
-      {notice && <div className="text-xs text-slate-600 dark:text-slate-300">{notice}</div>}
+      {error && <div className="text-body-sm text-danger" role="alert">{error}</div>}
+      {notice && <div className="text-body-sm text-muted">{notice}</div>}
 
       {mode === 'encoder' && enc && (
         <div className="space-y-2" data-testid="foundation-bench-encoder-results">
-          <div className="text-xs text-slate-600 dark:text-slate-300">
+          <div className="text-body-sm text-muted">
             <BarChart3 className="mr-1 inline h-3 w-3" />
-            {datasetName}: {enc.results[0]?.metrics.n ?? 0} images, {enc.classes.length} classes ({enc.classes.join(', ')})
+            {datasetName}: {count(enc.results[0]?.metrics.n ?? 0, 'image')}, {count(enc.classes.length, 'class', 'classes')} ({enc.classes.join(', ')})
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-[11px]">
-              <thead className="text-left text-slate-500">
+            <table className="w-full text-caption">
+              <thead className="text-left text-muted">
                 <tr>
                   <th>Model</th>
                   <th>Dim</th>
@@ -494,7 +486,7 @@ export function FoundationBenchmarkPanel() {
               </thead>
               <tbody>
                 {enc.results.map((r) => (
-                  <tr key={r.model.id} className="border-t border-slate-100 dark:border-slate-800">
+                  <tr key={r.model.id} className="border-t border-line">
                     <td>{r.model.label}</td>
                     <td>{r.metrics.d}</td>
                     <td data-testid="foundation-bench-knn">{fmt(r.metrics.knn.accuracy)}</td>
@@ -512,8 +504,8 @@ export function FoundationBenchmarkPanel() {
           </div>
           {enc.pairs.length > 0 && (
             <div className="overflow-x-auto">
-              <table className="w-full text-[11px]" data-testid="foundation-bench-pairs">
-                <thead className="text-left text-slate-500">
+              <table className="w-full text-caption" data-testid="foundation-bench-pairs">
+                <thead className="text-left text-muted">
                   <tr>
                     <th>A vs B</th>
                     <th title="Linear centred kernel alignment">CKA</th>
@@ -526,7 +518,7 @@ export function FoundationBenchmarkPanel() {
                 </thead>
                 <tbody>
                   {enc.pairs.map((p) => (
-                    <tr key={`${p.a}|${p.b}`} className="border-t border-slate-100 dark:border-slate-800">
+                    <tr key={`${p.a}|${p.b}`} className="border-t border-line">
                       <td>
                         {p.a} vs {p.b}
                       </td>
@@ -546,7 +538,7 @@ export function FoundationBenchmarkPanel() {
                   ))}
                 </tbody>
               </table>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-caption text-muted">
                 Accuracy differences use McNemar&apos;s test on the per-image results; AP differences a paired bootstrap.
               </div>
             </div>
@@ -556,8 +548,8 @@ export function FoundationBenchmarkPanel() {
 
       {mode === 'vqa' && vqa && (
         <div className="space-y-2" data-testid="foundation-bench-vqa-results">
-          <table className="w-full text-[11px]">
-            <thead className="text-left text-slate-500">
+          <table className="w-full text-caption">
+            <thead className="text-left text-muted">
               <tr>
                 <th>Model</th>
                 <th>Accuracy</th>
@@ -573,7 +565,7 @@ export function FoundationBenchmarkPanel() {
             </thead>
             <tbody>
               {vqa.results.map((r) => (
-                <tr key={r.model.id} className="border-t border-slate-100 dark:border-slate-800">
+                <tr key={r.model.id} className="border-t border-line">
                   <td>{r.model.label}</td>
                   <td>{fmt(r.scores.accuracy)}</td>
                   <td>{fmt(r.scores.closedAccuracy)}</td>
@@ -589,7 +581,7 @@ export function FoundationBenchmarkPanel() {
             </tbody>
           </table>
           {vqa.pairs.map((p) => (
-            <div key={`${p.a}|${p.b}`} className="text-[11px]">
+            <div key={`${p.a}|${p.b}`} className="text-caption">
               {p.a} vs {p.b}: Δ accuracy <DiffCell c={p.c} />
             </div>
           ))}
@@ -610,8 +602,8 @@ export function FoundationBenchmarkPanel() {
       )}
 
       {mode === 'world-model' && world && (
-        <table className="w-full text-[11px]" data-testid="foundation-bench-world-results">
-          <thead className="text-left text-slate-500">
+        <table className="w-full text-caption" data-testid="foundation-bench-world-results">
+          <thead className="text-left text-muted">
             <tr>
               <th>Model</th>
               <th title="Target steps are token frames (one per tubelet)">Context frames / target steps</th>
@@ -624,7 +616,7 @@ export function FoundationBenchmarkPanel() {
           </thead>
           <tbody>
             {world.map((w) => (
-              <tr key={w.model.id} className="border-t border-slate-100 dark:border-slate-800">
+              <tr key={w.model.id} className="border-t border-line">
                 <td>{w.model.label}</td>
                 <td>
                   {w.report.causal?.contextFrames} / {w.report.causal?.perTargetFrameL1.length}

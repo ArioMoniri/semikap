@@ -5,6 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { UpdatePrompt } from './components/UpdatePrompt';
 import { initTheme } from './lib/ui/theme';
 import { startModelRegistrySync } from './lib/registry/sync';
+import '@fontsource-variable/inter/wght.css';
 import './index.css';
 
 initTheme();

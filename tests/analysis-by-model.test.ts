@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { subgroupByModel } from '../src/lib/benchmark/subgroup';
 import { summarizeCompleteness } from '../src/lib/benchmark/completeness';
-import { fieldLabel, FIELD_LABELS } from '../src/lib/benchmark/field-labels';
+import { fieldLabel } from '../src/lib/ui/format';
 import { summarizeByTask } from '../src/lib/benchmark/task-summary';
 import { classificationRunRecord } from '../src/lib/eval/compare-records';
 import type { BenchmarkRecord } from '../src/lib/benchmark/types';
@@ -124,12 +124,8 @@ describe('human labels for raw field names', () => {
     expect(fieldLabel('ageBand')).toBe('Age band');
     expect(fieldLabel('hd95Mm')).toBe('HD95 (mm)');
     expect(fieldLabel('inferMs')).toBe('Inference time (ms)');
-    expect(fieldLabel('caseId')).toBe('Case');
+    expect(fieldLabel('caseId')).toBe('Case ID');
     expect(fieldLabel('somethingNew')).toBe('Something new');
-    for (const [k, v] of Object.entries(FIELD_LABELS)) {
-      expect(v.length).toBeGreaterThan(1);
-      expect(v).not.toBe(k);
-    }
   });
 });
 

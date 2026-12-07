@@ -18,7 +18,7 @@ import { useMemo, useRef, useState } from 'react';
 import * as Comlink from 'comlink';
 import { Play, Square, Layers } from 'lucide-react';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
-import type { RegistryEntry } from '../lib/registry/registry';
+import { entrySource, MODEL_SOURCE_LABELS, type RegistryEntry } from '../lib/registry/registry';
 import { loadCachedModel } from '../lib/fs/opfs';
 import { readNiftiVolume, type VolumeVoxels } from '../lib/datasets/nifti-volume';
 import { readNiftiMask } from '../lib/datasets/nifti-mask';
@@ -30,7 +30,10 @@ import { appendRecord } from '../lib/benchmark/store';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import type { InferenceApi, InferenceProgressEvent } from '../workers/inference.worker';
 import type { Bytes, ModelManifest } from '../types';
-import { Button } from './ui/Button';
+import { ActionButton, Button } from './ui/Button';
+import { FilePicker } from './ui/FilePicker';
+import { count } from '../lib/ui/format';
+import { Checkbox, Field, Select } from './ui/Input';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
 
 interface Props {
@@ -79,8 +82,6 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
   const records = useBenchmarkStore((s) => s.records);
   const setRecords = useBenchmarkStore((s) => s.setRecords);
 
-  const imageRef = useRef<HTMLInputElement>(null);
-  const maskRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef(false);
 
   const [imageFiles, setImageFiles] = useState<File[]>([]);
@@ -170,7 +171,7 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
                 schema: 'tamias.benchmark.v1',
                 id: `batch:${model.name}:${bc.caseId}:${res.provider}`,
                 profileId,
-                datasetName: `batch (${imageFiles.length} images)`,
+                datasetName: `batch (${count(imageFiles.length, 'image')})`,
                 task: 'segmentation',
                 model: { name: model.name, version: model.version, sha256: model.hash },
                 case: { caseId: bc.caseId, imageName: bc.imageName, referenceName: bc.referenceName },
@@ -209,10 +210,13 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
       const firstWithPreview = result.find((o) => newPreviews[o.caseId]);
       if (firstWithPreview) setSelected(firstWithPreview.caseId);
       setNotice(
-        `Done: ${s.ok}/${s.total} cases ran` +
+        `Done: ${s.ok} of ${count(s.total, 'case')} ran` +
           (s.failed ? `, ${s.failed} failed` : '') +
-          (s.scored ? `, ${s.scored} scored vs ground truth` : ' — no ground-truth masks, showing model-vs-model agreement') +
-          '. ' + (collected.length ? `${collected.length} records added to the comparison.` : ''),
+          (s.scored
+            ? `, ${s.scored} scored against ground truth`
+            : '. No ground-truth masks, so the two models are compared with each other') +
+          '. ' +
+          (collected.length ? `${count(collected.length, 'record')} added to the comparison.` : ''),
       );
     } catch (e) {
       setError(`Batch failed: ${(e as Error).message}`);
@@ -227,81 +231,84 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
   const selectedSlice = selected ? previews[selected] ?? null : null;
 
   return (
-    <section className="space-y-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
-      <div className="font-semibold text-tamias-ink dark:text-slate-100">
-        Batch — two models over many images
-      </div>
-      <div className="text-slate-500 dark:text-slate-400">
-        Load many images (view one), run two models on all of them, compare. Ground-truth masks
-        (paired by file-name stem) enable Dice/IoU/HD95; without them you still see model-vs-model
-        agreement. Streamed one volume at a time — nothing is uploaded.
-      </div>
+    <section className="space-y-3 text-body-sm">
+      <p className="text-muted">
+        Ground-truth masks are paired with images by file name and give Dice, IoU and HD95; without them you still
+        see how the two models agree. Volumes are read one at a time and nothing is uploaded.
+      </p>
 
-      <div className="grid grid-cols-1 gap-1">
-        <label className="text-slate-500 dark:text-slate-400">
-          Images (.nii / .nii.gz) — select many
-          <input
-            ref={imageRef}
-            type="file"
-            multiple
-            accept=".nii,.nii.gz,.gz"
-            className="mt-0.5 block w-full text-xs"
-            onChange={(e) => setImageFiles([...(e.target.files ?? [])])}
-          />
-        </label>
-        <label className="text-slate-500 dark:text-slate-400">
-          Ground-truth masks (optional) — paired by name
-          <input
-            ref={maskRef}
-            type="file"
-            multiple
-            accept=".nii,.nii.gz,.gz"
-            className="mt-0.5 block w-full text-xs"
-            onChange={(e) => setMaskFiles([...(e.target.files ?? [])])}
-          />
-        </label>
+      <div className="grid gap-3 md:grid-cols-2">
+        <FilePicker
+          label="Images"
+          help="NIfTI (.nii, .nii.gz). Choose several."
+          multiple
+          accept=".nii,.nii.gz,.gz"
+          onFiles={setImageFiles}
+        />
+        <FilePicker
+          label="Ground-truth masks (optional)"
+          help="Paired with images by file name."
+          multiple
+          accept=".nii,.nii.gz,.gz"
+          onFiles={setMaskFiles}
+        />
+        <Field label="Model A">
+          <Select value={modelA || entries[0]?.hash || ''} onChange={(e) => setModelA(e.target.value)}>
+            {entries.length === 0 && <option value="">No models. Add them in Models or load one in Radiology.</option>}
+            {entries.map((e) => (
+              <option key={e.hash} value={e.hash}>
+                {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Model B">
+          <Select value={modelB || entries[1]?.hash || ''} onChange={(e) => setModelB(e.target.value)}>
+            {entries.length === 0 && <option value="">No models. Add them in Models or load one in Radiology.</option>}
+            {entries.map((e) => (
+              <option key={e.hash} value={e.hash}>
+                {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
+              </option>
+            ))}
+          </Select>
+        </Field>
       </div>
 
       {cases.length > 0 && (
-        <div className="text-slate-500 dark:text-slate-400">
-          {cases.length} case(s) · {pairedRefs} with ground truth
+        <div className="text-muted tabular-nums">
+          {cases.length} {cases.length === 1 ? 'case' : 'cases'}, {pairedRefs} with ground truth
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-1">
-        <label className="text-slate-500 dark:text-slate-400">Model A
-          <select value={modelA || entries[0]?.hash || ''} onChange={(e) => setModelA(e.target.value)} className="mt-0.5 block w-full rounded border border-slate-300 px-1 py-0.5 dark:border-slate-600 dark:bg-slate-800">
-            {entries.length === 0 && <option value="">No models registered</option>}
-            {entries.map((e) => <option key={e.hash} value={e.hash}>{e.name} v{e.version}</option>)}
-          </select>
-        </label>
-        <label className="text-slate-500 dark:text-slate-400">Model B
-          <select value={modelB || entries[1]?.hash || ''} onChange={(e) => setModelB(e.target.value)} className="mt-0.5 block w-full rounded border border-slate-300 px-1 py-0.5 dark:border-slate-600 dark:bg-slate-800">
-            {entries.length === 0 && <option value="">No models registered</option>}
-            {entries.map((e) => <option key={e.hash} value={e.hash}>{e.name} v{e.version}</option>)}
-          </select>
-        </label>
-      </div>
-
-      <label className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-        <input type="checkbox" checked={surface} onChange={(e) => setSurface(e.target.checked)} />
-        Compute surface metrics (HD95 / ASSD) — slower across a batch
-      </label>
+      <Checkbox
+        checked={surface}
+        onChange={(e) => setSurface(e.target.checked)}
+        label="Compute surface distances (HD95, ASSD). Slower across a batch."
+      />
 
       <div className="flex items-center gap-2">
         {!running ? (
-          <Button size="sm" onClick={() => void onRun()} disabled={cases.length === 0 || entries.length < 2}>
-            <Play className="h-3 w-3" /> Run batch
-          </Button>
+          <ActionButton
+            variant="primary"
+            onClick={() => void onRun()}
+            disabled={cases.length === 0 || entries.length < 2}
+            reason={
+              entries.length < 2
+                ? 'Add at least two models under Models first.'
+                : 'Choose the images to run on.'
+            }
+          >
+            <Play /> Run batch
+          </ActionButton>
         ) : (
-          <Button size="sm" variant="outline" onClick={() => { cancelRef.current = true; }}>
-            <Square className="h-3 w-3" /> Stop after current
+          <Button onClick={() => { cancelRef.current = true; }}>
+            <Square /> Stop after current
           </Button>
         )}
         {progress && (
-          <span className="text-tamias-accent">
-            {progress.phase === 'error' ? '⚠ ' : ''}
-            {progress.index + 1}/{progress.total} · {progress.caseId}
+          <span className={progress.phase === 'error' ? 'text-danger' : 'text-muted'} role="status">
+            Case {progress.index + 1} of {progress.total} · {progress.caseId}
+            {progress.phase === 'error' ? ' · failed' : ''}
           </span>
         )}
       </div>
@@ -309,9 +316,9 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
       {outcomes.length > 0 && (
         <div className="space-y-2">
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-[11px]">
+            <table className="w-full border-collapse text-left text-caption">
               <thead>
-                <tr className="text-slate-500 dark:text-slate-400">
+                <tr className="text-muted">
                   <th className="py-1 pr-2">Case</th>
                   <th className="py-1 pr-2">GT</th>
                   <th className="py-1 pr-2">A∩B / A∪B</th>
@@ -324,12 +331,12 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
                 {outcomes.map((o) => (
                   <tr
                     key={o.caseId}
-                    className={`border-t border-slate-100 dark:border-slate-800 ${selected === o.caseId ? 'bg-slate-50 dark:bg-slate-800/50' : ''}`}
+                    className={`border-t border-line ${selected === o.caseId ? 'bg-raised' : ''}`}
                   >
-                    <td className="py-1 pr-2 font-medium text-tamias-ink dark:text-slate-100">
-                      {o.error ? <span className="text-red-500" title={o.error}>⚠ {o.caseId}</span> : o.caseId}
+                    <td className="py-1 pr-2 font-medium text-fg">
+                      {o.error ? <span className="text-danger" title={o.error}>{o.caseId} (failed)</span> : o.caseId}
                     </td>
-                    <td className="py-1 pr-2">{o.scored ? '✓' : '—'}</td>
+                    <td className="py-1 pr-2">{o.scored ? 'Scored' : '—'}</td>
                     <td className="py-1 pr-2">{o.diff ? o.diff.agreeFraction.toFixed(3) : '—'}</td>
                     <td className="py-1 pr-2">{o.diff ? o.diff.aOnly : '—'}</td>
                     <td className="py-1 pr-2">{o.diff ? o.diff.bOnly : '—'}</td>
@@ -337,7 +344,7 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
                       {previews[o.caseId] && (
                         <button
                           type="button"
-                          className="text-tamias-accent hover:underline"
+                          className="text-accent hover:underline"
                           onClick={() => setSelected(o.caseId)}
                         >
                           <Layers className="inline h-3 w-3" /> view
@@ -351,11 +358,11 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
           </div>
 
           {selectedSlice && (
-            <div className="rounded border border-slate-100 p-2 dark:border-slate-800">
-              <div className="mb-1 font-medium text-tamias-ink dark:text-slate-100">
+            <div className="rounded border border-line p-2">
+              <div className="mb-1 font-medium text-fg">
                 Disagreement — case {selected}
                 {selectedOutcome?.diff && (
-                  <span className="ml-1 text-slate-400">(IoU {selectedOutcome.diff.agreeFraction.toFixed(3)})</span>
+                  <span className="ml-1 text-subtle">(IoU {selectedOutcome.diff.agreeFraction.toFixed(3)})</span>
                 )}
               </div>
               <MaskDiffCanvas slice={selectedSlice} labelA={modelAEntry?.name} labelB={modelBEntry?.name} />
@@ -364,8 +371,8 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
         </div>
       )}
 
-      {notice && <div className="text-emerald-600 dark:text-emerald-400">{notice}</div>}
-      {error && <div className="text-red-500">{error}</div>}
+      {notice && <div className="text-success">{notice}</div>}
+      {error && <div className="text-danger">{error}</div>}
     </section>
   );
 }

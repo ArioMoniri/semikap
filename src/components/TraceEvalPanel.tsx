@@ -11,10 +11,10 @@
  * Files are parsed on this device. Schema and formulas: docs/EVALUATION.md.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { loadTraceFiles, saveTraceFiles } from '../lib/state/profile-data';
-import { ListChecks, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { parseTraceFile, TraceParseError, type Trace } from '../lib/eval/trace-schema';
 import {
   cheapestFix,
@@ -26,6 +26,8 @@ import {
   type Verdict,
 } from '../lib/eval/trace';
 import { Button } from './ui/Button';
+import { FilePicker } from './ui/FilePicker';
+import { count } from '../lib/ui/format';
 
 const VERDICT_LABEL: Record<Verdict, string> = {
   ok: 'Acceptable',
@@ -37,13 +39,13 @@ const VERDICT_LABEL: Record<Verdict, string> = {
   untested: 'Not enough runs',
 };
 const VERDICT_CLASS: Record<Verdict, string> = {
-  ok: 'text-emerald-700 dark:text-emerald-400',
-  'prompt-fixable': 'text-sky-700 dark:text-sky-400',
-  'retrieval-fixable': 'text-amber-700 dark:text-amber-400',
-  'improved-by-prompt': 'italic text-sky-700 dark:text-sky-400',
-  'improved-by-retrieval': 'italic text-amber-700 dark:text-amber-400',
-  'capability-bound': 'text-red-700 dark:text-red-400',
-  untested: 'text-slate-500 dark:text-slate-400',
+  ok: 'text-success',
+  'prompt-fixable': 'text-accent',
+  'retrieval-fixable': 'text-warning',
+  'improved-by-prompt': 'italic text-accent',
+  'improved-by-retrieval': 'italic text-warning',
+  'capability-bound': 'text-danger',
+  untested: 'text-muted',
 };
 const ORIGIN_LABEL: Record<Origin, string> = {
   none: '',
@@ -70,7 +72,7 @@ interface FileError {
   detail: string;
 }
 
-const NUM = 'mt-0.5 block w-14 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800';
+const NUM = 'mt-0.5 block w-14 rounded border border-line px-1';
 
 function fmt(n: number, d = 3): string {
   return Number.isFinite(n) ? n.toFixed(d) : '—';
@@ -79,7 +81,7 @@ function fmt(n: number, d = 3): string {
 function EncounterCard({ fix }: { fix: EncounterFix }) {
   if (fix.error || !fix.baseline) {
     return (
-      <div className="rounded border border-amber-200 px-2 py-1 text-amber-700 dark:border-amber-900 dark:text-amber-400">
+      <div className="rounded border border-line px-2 py-1 text-warning">
         {fix.caseId} · {fix.modelId}: {fix.error}
       </div>
     );
@@ -87,52 +89,52 @@ function EncounterCard({ fix }: { fix: EncounterFix }) {
   const s = fix.baseline;
   const weightById = new Map(s.steps.map((x) => [x.id, x]));
   return (
-    <div className="space-y-1 rounded border border-slate-100 p-2 dark:border-slate-800" data-testid="trace-encounter">
+    <div className="space-y-1 rounded border border-line p-2" data-testid="trace-encounter">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div className="font-medium text-tamias-ink dark:text-slate-100">
+        <div className="font-medium text-fg">
           {fix.caseId} · {fix.modelId}
         </div>
-        <div className="tabular-nums text-slate-600 dark:text-slate-300">
+        <div className="tabular-nums text-muted">
           L(τ) {fmt(s.loss)} = steps {fmt(s.components.steps)} · coherence {fmt(s.components.coherence)} · calibration{' '}
           {fmt(s.components.calibration)} · cost {fmt(s.components.cost)}
         </div>
       </div>
-      <div className="text-slate-500 dark:text-slate-400">Final diagnosis: {OUTCOME_LABEL[s.final.outcome]}</div>
+      <div className="text-muted">Final diagnosis: {OUTCOME_LABEL[s.final.outcome]}</div>
       <ol className="space-y-1" aria-label={`Steps of ${fix.caseId}`}>
         {fix.steps.map((st) => {
           const sc = weightById.get(st.stepId);
           return (
-            <li key={st.stepId} className="border-t border-slate-100 pt-1 dark:border-slate-800">
-              <div className="flex flex-wrap gap-x-2 text-slate-600 dark:text-slate-300">
-                <span className="font-medium text-tamias-ink dark:text-slate-100">{st.stepId}</span>
+            <li key={st.stepId} className="border-t border-line pt-1">
+              <div className="flex flex-wrap gap-x-2 text-muted">
+                <span className="font-medium text-fg">{st.stepId}</span>
                 <span>{st.type}</span>
-                <span className="text-slate-400">{sc?.kind}</span>
+                <span className="text-subtle">{sc?.kind}</span>
                 <span className="tabular-nums">loss {fmt(st.baselineLoss)}</span>
-                <span className="tabular-nums text-slate-400">λ {fmt(sc?.weight ?? NaN, 2)}</span>
+                <span className="tabular-nums text-subtle">λ {fmt(sc?.weight ?? NaN, 2)}</span>
               </div>
               {sc?.bestOption && sc.kind === 'acquisition' && (
-                <div className="text-slate-400">Highest VOI: {sc.bestOption}</div>
+                <div className="text-subtle">Highest VOI: {sc.bestOption}</div>
               )}
               <div className={VERDICT_CLASS[st.verdict]}>
                 {VERDICT_LABEL[st.verdict]}
                 {st.fixedBy ? ` (${st.fixedBy})` : ''}
-                {ORIGIN_LABEL[st.origin] && <span className="text-slate-400"> · {ORIGIN_LABEL[st.origin]}</span>}
+                {ORIGIN_LABEL[st.origin] && <span className="text-subtle"> · {ORIGIN_LABEL[st.origin]}</span>}
               </div>
               {st.oracleVerdict && (
-                <div className="text-slate-400">With correct upstream: {VERDICT_LABEL[st.oracleVerdict]}</div>
+                <div className="text-subtle">With correct upstream: {VERDICT_LABEL[st.oracleVerdict]}</div>
               )}
             </li>
           );
         })}
       </ol>
       {s.coherence.issues.length > 0 ? (
-        <ul className="list-disc space-y-0.5 pl-4 text-amber-700 dark:text-amber-400">
+        <ul className="list-disc space-y-0.5 pl-4 text-warning">
           {s.coherence.issues.map((i, k) => (
             <li key={k}>{i.message}</li>
           ))}
         </ul>
       ) : (
-        <div className="text-slate-400">No coherence issues in {s.coherence.checks} check(s).</div>
+        <div className="text-subtle">No coherence issues in {count(s.coherence.checks, 'check')}.</div>
       )}
     </div>
   );
@@ -147,19 +149,22 @@ export function TraceEvalPanel() {
   const [eta, setEta] = useState(0.1);
   const [decay, setDecay] = useState(0.85);
   const [ratio, setRatio] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
-  // Restore this profile's imported traces; an import made meanwhile wins.
+  // Restore this profile's imported traces (IndexedDB); an import made meanwhile wins.
   useEffect(() => {
     let cancelled = false;
-    if (profileId) void loadTraceFiles<Trace>(profileId).then((saved) => !cancelled && saved.length > 0 && setFiles((cur) => (cur.length ? cur : saved)));
+    if (profileId) {
+      void loadTraceFiles<Trace>(profileId).then((saved) => {
+        if (!cancelled && saved.length > 0) setFiles((cur) => (cur.length ? cur : saved));
+      });
+    }
     return () => {
       cancelled = true;
     };
   }, [profileId]);
 
-  async function onFiles(list: FileList | null) {
-    if (!list) return;
+  async function onFiles(list: File[]) {
+    if (list.length === 0) return;
     const errs: FileError[] = [];
     const next = new Map(files.map((f) => [f.key, f]));
     for (const file of Array.from(list)) {
@@ -178,7 +183,6 @@ export function TraceEvalPanel() {
     setFiles([...next.values()]);
     if (profileId) void saveTraceFiles(profileId, [...next.values()]);
     setErrors(errs);
-    if (inputRef.current) inputRef.current.value = '';
   }
 
   const traces = useMemo(() => files.flatMap((f) => f.traces), [files]);
@@ -191,36 +195,28 @@ export function TraceEvalPanel() {
   const map = useMemo(() => fixMap(fixes, model ? { modelId: model } : {}), [fixes, model]);
 
   return (
-    <section className="space-y-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800" aria-label="Diagnostic trace evaluation">
-      <div className="flex items-center gap-1 font-semibold text-tamias-ink dark:text-slate-100">
-        <ListChecks className="h-3.5 w-3.5" /> Diagnostic reasoning traces
-      </div>
-      <div className="text-slate-500 dark:text-slate-400">
+    <section className="space-y-2 text-body-sm" aria-label="Diagnostic trace evaluation">
+      <div className="text-muted">
         Score a model&apos;s work-up step by step (tamias.trace.v1 JSON): each step against its acceptable answer,
         test choices by value of information, plus coherence and calibration. Runs under prompt variants, retrieval
         and correct upstream inputs show the cheapest fix for each failing step.
       </div>
-      <label className="block text-slate-500 dark:text-slate-400">
-        Trace files (.json)
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          accept=".json,application/json"
-          aria-label="Trace files"
-          className="mt-0.5 block w-full text-xs"
-          onChange={(e) => void onFiles(e.target.files)}
-        />
-      </label>
+      <FilePicker
+        label="Trace files (.json)"
+        inputLabel="Trace files"
+        multiple
+        accept=".json,application/json"
+        onFiles={(f) => void onFiles(f)}
+      />
       {errors.length > 0 && (
-        <ul className="space-y-0.5 text-red-600 dark:text-red-400" aria-label="Trace import errors">
+        <ul className="space-y-0.5 text-danger" aria-label="Trace import errors">
           {errors.map((e, i) => (
             <li key={i}>
               {e.file}
               {e.path && (
                 <>
                   {' '}
-                  at <code className="rounded bg-red-50 px-0.5 dark:bg-red-950">{e.path}</code>
+                  at <code className="rounded px-0.5">{e.path}</code>
                 </>
               )}
               : {e.detail}
@@ -230,14 +226,14 @@ export function TraceEvalPanel() {
       )}
 
       {files.length === 0 ? (
-        <div className="text-slate-400">
+        <div className="text-subtle">
           No traces loaded. Import a trace file; examples/traces/pe-workup.json in the repository shows the format.
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2 text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-2 text-muted">
             <span>
-              {traces.length} trace(s) from {files.length} file(s)
+              {count(traces.length, 'trace')} from {count(files.length, 'file')}
             </span>
             <Button
               size="sm"
@@ -252,12 +248,12 @@ export function TraceEvalPanel() {
             </Button>
           </div>
           <div className="flex flex-wrap items-end gap-2">
-            <label className="text-slate-500 dark:text-slate-400">
+            <label className="text-muted">
               Model
               <select
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                className="mt-0.5 block rounded border border-slate-300 px-1 py-0.5 dark:border-slate-600 dark:bg-slate-800"
+                className="mt-0.5 block rounded border border-line px-1 py-0.5"
               >
                 <option value="">All models</option>
                 {models.map((m) => (
@@ -267,24 +263,24 @@ export function TraceEvalPanel() {
                 ))}
               </select>
             </label>
-            <label className="text-slate-500 dark:text-slate-400" title="Weight of the coherence loss">
+            <label className="text-muted" title="Weight of the coherence loss">
               β coherence
               <input type="number" min={0} step={0.05} value={beta} onChange={(e) => setBeta(Number(e.target.value))} className={NUM} />
             </label>
-            <label className="text-slate-500 dark:text-slate-400" title="Weight of the calibration loss">
+            <label className="text-muted" title="Weight of the calibration loss">
               γ calibration
               <input type="number" min={0} step={0.05} value={gamma} onChange={(e) => setGamma(Number(e.target.value))} className={NUM} />
             </label>
-            <label className="text-slate-500 dark:text-slate-400" title="Weight of the acquisition cost">
+            <label className="text-muted" title="Weight of the acquisition cost">
               η cost
               <input type="number" min={0} step={0.05} value={eta} onChange={(e) => setEta(Number(e.target.value))} className={NUM} />
             </label>
-            <label className="text-slate-500 dark:text-slate-400" title="Each later step weighs this fraction of the one before">
+            <label className="text-muted" title="Each later step weighs this fraction of the one before">
               Step decay
               <input type="number" min={0.1} max={1} step={0.05} value={decay} onChange={(e) => setDecay(Number(e.target.value))} className={NUM} />
             </label>
             <label
-              className="text-slate-500 dark:text-slate-400"
+              className="text-muted"
               title="0 = only full repairs count. Above 0, an intervention that cuts a step's loss to at most this fraction of the baseline loss is listed as improved (not fixed)."
             >
               Partial improvement
@@ -301,24 +297,24 @@ export function TraceEvalPanel() {
           </div>
 
           <div className="space-y-1">
-            <div className="font-medium text-tamias-ink dark:text-slate-100">
+            <div className="font-medium text-fg">
               Fix map ({map.encounters} encounter{map.encounters === 1 ? '' : 's'})
             </div>
             <ul className="space-y-1" aria-label="Fix map">
               {map.stepTypes.map((t) => (
-                <li key={t} className="border-t border-slate-100 pt-1 dark:border-slate-800">
-                  <div className="font-medium text-tamias-ink dark:text-slate-100">{t}</div>
+                <li key={t} className="border-t border-line pt-1">
+                  <div className="font-medium text-fg">{t}</div>
                   <div className="flex flex-wrap gap-1">
                     {VERDICTS.filter((v) => map.counts[t]![v] > 0).map((v) => (
                       <span
                         key={v}
-                        className={`rounded border border-slate-200 px-1 tabular-nums dark:border-slate-700 ${VERDICT_CLASS[v]}`}
+                        className={`rounded border border-line px-1 tabular-nums ${VERDICT_CLASS[v]}`}
                       >
                         {VERDICT_LABEL[v]} {map.counts[t]![v]}
                       </span>
                     ))}
                     {map.origins[t]!.inherited > 0 && (
-                      <span className="rounded border border-slate-200 px-1 tabular-nums text-slate-500 dark:border-slate-700">
+                      <span className="rounded border border-line px-1 tabular-nums text-muted">
                         Inherited {map.origins[t]!.inherited}
                       </span>
                     )}

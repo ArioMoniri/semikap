@@ -1,4 +1,4 @@
-# 🤝 Contributing to TAMIAS
+# Contributing to TAMIAS
 
 Thanks for considering a contribution. TAMIAS is a small, opinionated codebase — please read this short guide before opening a PR.
 
@@ -8,15 +8,15 @@ Thanks for considering a contribution. TAMIAS is a small, opinionated codebase �
 - New file-format support (image or model) that doesn't pull in heavy native deps
 - Performance improvements with before/after numbers
 - Documentation improvements
-- Phase-2/3/4 features listed in [docs/ROADMAP.md](docs/ROADMAP.md)
+- Open phases in [docs/ROADMAP.md](docs/ROADMAP.md)
 
 ## What we don't accept (without prior discussion)
 
-- ❌ Hardcoded model URLs, demo data, or test fixtures shipped in the bundle
-- ❌ Telemetry, analytics, or any phone-home code
-- ❌ Anything that introduces a network egress path bypassing the CSP
-- ❌ Vendor-specific GPU paths that break the WebGPU + WASM fallback chain
-- ❌ Heavy native deps in the runtime container (the static server uses Node built-ins only on purpose)
+- Hardcoded model URLs, demo data, or test fixtures shipped in the bundle
+- Telemetry, analytics, or any phone-home code
+- Anything that introduces a network egress path bypassing the CSP
+- Vendor-specific GPU paths that break the WebGPU + WASM fallback chain
+- Heavy native deps in the runtime container (the static server uses Node built-ins only on purpose)
 
 ## Local development
 
@@ -68,4 +68,4 @@ When filing a bug, include:
 - Steps to reproduce
 - Expected vs. actual
 
-Thank you. 🐿️
+Thank you.

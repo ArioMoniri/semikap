@@ -44,20 +44,20 @@ const validation: OnnxValidation = {
 };
 
 describe('registry source tag', () => {
-  it('defaults to benchmark, keeps the first source on re-registration', () => {
+  it('defaults to added, keeps the first source on re-registration', () => {
     const s = memStore();
     registerModel('p', { hash: 'h1', manifest: manifest('A'), validation }, s);
-    expect(getEntry('p', 'h1', s)!.source).toBe('benchmark');
+    expect(getEntry('p', 'h1', s)!.source).toBe('added');
     registerModel('p', { hash: 'h2', manifest: manifest('B'), validation, source: 'viewer' }, s);
-    registerModel('p', { hash: 'h2', manifest: manifest('B'), validation, source: 'benchmark' }, s);
+    registerModel('p', { hash: 'h2', manifest: manifest('B'), validation, source: 'added' }, s);
     expect(getEntry('p', 'h2', s)!.source).toBe('viewer');
   });
 
-  it('reads entries written before the tag as benchmark', () => {
+  it('reads entries written before the tag as added', () => {
     const s = memStore();
     const e = registerModel('p', { hash: 'h1', manifest: manifest('A'), validation }, s);
     const { source: _drop, ...old } = e;
-    expect(entrySource(old)).toBe('benchmark');
+    expect(entrySource(old)).toBe('added');
   });
 });
 
@@ -75,11 +75,11 @@ describe('models loaded in the viewer join the profile registry', () => {
     expect(listRegistry('bob', s)).toEqual([]);
   });
 
-  it('a model added in Benchmark keeps its source when later loaded in the viewer', () => {
+  it('a model added with a manifest keeps its source when later loaded in the viewer', () => {
     const s = memStore();
     registerModel('p', { hash: 'hb', manifest: manifest('Spleen'), validation }, s);
     expect(registerLoadedModel('p', model('hb', 'Spleen'), s)).toBeNull();
-    expect(getEntry('p', 'hb', s)!.source).toBe('benchmark');
+    expect(getEntry('p', 'hb', s)!.source).toBe('added');
   });
 });
 
@@ -124,7 +124,7 @@ describe('listModels: one list with source tags', () => {
     const rows = listModels('p', { store: s });
     expect(rows.slice(0, 3).map((r) => [r.name, r.source, r.task])).toEqual([
       ['Spleen', 'viewer', 'segmentation'],
-      ['Liver', 'benchmark', 'segmentation'],
+      ['Liver', 'added', 'segmentation'],
       ['RAD-DINO', 'foundation', 'embedding'],
     ]);
     expect(rows[1]!.licenseFlags).toEqual(['non-commercial']);

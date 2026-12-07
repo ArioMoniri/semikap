@@ -8,6 +8,7 @@
  */
 
 import type { BenchmarkRecord } from './types';
+import { count } from '../ui/format';
 
 export interface TaskCounts {
   /** Records of this task. */
@@ -40,12 +41,8 @@ function bucketOf(r: BenchmarkRecord): Bucket {
   return 'other';
 }
 
-function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
-
 function phrase(c: TaskCounts, task: string): string {
-  return `${plural(c.runs, `${task} run`)} (${plural(c.models, 'model')}, ${plural(c.cases, 'case')})`;
+  return `${count(c.runs, `${task} run`)} (${count(c.models, 'model')}, ${count(c.cases, 'case')})`;
 }
 
 /** Per-task counts and a sentence describing them. */

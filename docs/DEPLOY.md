@@ -1,4 +1,4 @@
-# 🚀 Deploy TAMIAS
+# Deploy TAMIAS
 
 TAMIAS is a static PWA — once built, any HTTP server that can set `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers can host it. The bundled Node static server (`scripts/serve.mjs`) does this out of the box, picks a default port (`5180`), auto-shifts upward when busy, and prints `TAMIAS_PORT=<port>` to stdout.
 
@@ -95,7 +95,7 @@ helm install tamias deploy/helm/tamias \
   --set ingress.hosts[0].paths[0].pathType=Prefix
 ```
 
-> 💡 The ingress controller must **preserve `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy`** from the upstream. See the comment in [`deploy/helm/tamias/values.yaml`](../deploy/helm/tamias/values.yaml) for the nginx-ingress snippet.
+> The ingress controller must **preserve `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy`** from the upstream. See the comment in [`deploy/helm/tamias/values.yaml`](../deploy/helm/tamias/values.yaml) for the nginx-ingress snippet.
 
 The chart deploys a non-root pod with a read-only root FS, drops every Linux capability, and probes `/healthz` for liveness + readiness. HPA on CPU is opt-in via `--set autoscaling.enabled=true`.
 
@@ -111,9 +111,9 @@ npm run desktop:dev          # opens a Tauri dev window with HMR
 npm run desktop:build        # produces a distributable .dmg / .msi / .AppImage
 ```
 
-> ⚙️ Requires the [Rust toolchain](https://www.rust-lang.org/tools/install) (≥ 1.77) and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform.
+> Requires the [Rust toolchain](https://www.rust-lang.org/tools/install) (≥ 1.77) and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform.
 >
-> 🚚 You usually **don't need to build locally** — the [`.github/workflows/tauri-release.yml`](../.github/workflows/tauri-release.yml) workflow builds and publishes installers automatically when you push a `v*` git tag. Use the download buttons at the top of the README.
+> You usually **don't need to build locally** — the [`.github/workflows/tauri-release.yml`](../.github/workflows/tauri-release.yml) workflow builds and publishes installers automatically when you push a `v*` git tag. Use the download buttons at the top of the README.
 
 ## Option E — systemd service
 
@@ -161,11 +161,11 @@ For Node / Docker / systemd deploys, copy [`.env.example`](../.env.example) → 
 
 ```mermaid
 flowchart LR
-  Domain[🌐 tamias.example.com] -- DNS --> Server[🖥️ your server IP]
-  Server -- :443 --> Proxy[🔁 Caddy / Nginx / Ingress]
-  Proxy -- :5180 --> TAMIAS[🐿️ TAMIAS Node server]
-  TAMIAS -- serves --> Browser[🧑‍⚕️ Clinician browser]
-  Browser -. local files .- Disk[(💽 user disk)]
+  Domain[tamias.example.com] -- DNS --> Server[your server IP]
+  Server -- :443 --> Proxy[Caddy / Nginx / Ingress]
+  Proxy -- :5180 --> TAMIAS[TAMIAS Node server]
+  TAMIAS -- serves --> Browser[Clinician browser]
+  Browser -. local files .- Disk[(user disk)]
   Browser -. local model .- Disk
 ```
 

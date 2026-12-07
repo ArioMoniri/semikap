@@ -12,6 +12,7 @@
  *    label and score) and their pairing by case id.
  */
 
+import { count } from '../ui/format';
 import { classificationMetrics } from '../metrics/classification';
 import type { BenchmarkRecord, ClassificationCase } from '../benchmark/types';
 import { deLongTest, type DeLongResult } from '../stats/roc-compare';
@@ -27,7 +28,7 @@ export interface CompareMetricInfo {
   task: 'segmentation' | 'classification';
 }
 
-export const COMPARE_METRICS: readonly CompareMetricInfo[] = [
+const COMPARE_METRICS: readonly CompareMetricInfo[] = [
   { key: 'dice', label: 'Dice', higherIsBetter: true, task: 'segmentation' },
   { key: 'iou', label: 'IoU', higherIsBetter: true, task: 'segmentation' },
   { key: 'hd95', label: 'HD95 (mm)', higherIsBetter: false, task: 'segmentation' },
@@ -386,20 +387,16 @@ export function compareClassificationRuns(
 
 // --- Plain-language summaries ---------------------------------------------------
 
-function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
-
 /**
  * Headline for a paired comparison: how many units were paired and what a unit
  * is ("24 paired cases", "1 paired run"), plus what was left unpaired.
  */
 export function describePairs(p: PairedMetricValues): string {
   const label = COMPARE_METRICS.find((m) => m.key === p.metric)?.label ?? p.metric;
-  const parts = [`${plural(p.n, `paired ${p.unit}`)} · ${label}`];
+  const parts = [`${count(p.n, `paired ${p.unit}`)} · ${label}`];
   const unpaired = p.onlyA.length + p.onlyB.length;
-  if (unpaired > 0) parts.push(`${plural(unpaired, p.unit)} scored by only one model, not used`);
-  if (p.nonFinite.length > 0) parts.push(`${plural(p.nonFinite.length, p.unit)} with a missing value, not used`);
+  if (unpaired > 0) parts.push(`${count(unpaired, p.unit)} scored by only one model, not used`);
+  if (p.nonFinite.length > 0) parts.push(`${count(p.nonFinite.length, p.unit)} with a missing value, not used`);
   return parts.join(' · ');
 }
 
@@ -413,7 +410,7 @@ export function describeClassificationComparison(c: ClassificationRunComparison)
   const units =
     c.resampling === 'patient-cluster' ? `patient-level bootstrap over ${c.patients} patients` : `case bootstrap over ${c.n} cases`;
   return [
-    `${plural(c.n, 'paired case')} (${c.nPos} positive, ${c.nNeg} negative)${c.patients !== undefined ? ` from ${plural(c.patients, 'patient')}` : ''}`,
+    `${count(c.n, 'paired case')} (${c.nPos} positive, ${c.nNeg} negative)${c.patients !== undefined ? ` from ${count(c.patients, 'patient')}` : ''}`,
     `AUROC A ${f3(d.auc1)} (${lvl}% CI ${f3(d.auc1Ci[0])} to ${f3(d.auc1Ci[1])}) · B ${f3(d.auc2)} (${lvl}% CI ${f3(d.auc2Ci[0])} to ${f3(d.auc2Ci[1])})`,
     `ΔAUC (A − B) ${f3(d.aucDiff)}, ${lvl}% CI ${f3(d.ciLow)} to ${f3(d.ciHigh)} · ${d.test}: z ${f3(d.z)}, p ${fp(d.pValue)}`,
     `Brier A ${f3(c.brier.scoreA)} · B ${f3(c.brier.scoreB)} · Δ ${f3(c.brier.meanDiff)}, ${lvl}% CI ${f3(c.brier.ciLow)} to ${f3(c.brier.ciHigh)} (${units})`,

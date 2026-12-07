@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, FileJson, ShieldAlert, Image as ImageIcon, FileBox } from 'lucide-react';
+import { Download, FileJson } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { writeNifti1Uint8 } from '../lib/export/nifti';
 import { buildReproducibilityBundle, bundleToBytes } from '../lib/export/repro';
@@ -11,9 +11,11 @@ import { affineSpacing } from '../lib/inference/orientation';
 import { convertedSeriesFor, ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
 import { zipStored } from '../lib/export/zip';
 import { labelStats, type LabelStat } from '../lib/export/stats';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card';
+import { EmptyState } from './ui/EmptyState';
+import { Field, Select } from './ui/Input';
+import { Section } from './ui/Panel';
+import { Table, THead, Td, Th, Tr } from './ui/Table';
 import { Button } from './ui/Button';
-import { Badge } from './ui/Badge';
 
 const KNOWN_EXT = /\.(nii\.gz|nii|nrrd|dcm|dicom)$/i;
 
@@ -216,48 +218,36 @@ export function ExportPanel() {
   }, [result]);
 
   const segmentPicker =
-    segmentations.length > 0 ? (
-      <label className="flex items-center gap-2 text-xs">
-        <span className="shrink-0 text-slate-500">Segmentation</span>
-        <select
-          value={segmentationId}
-          onChange={(e) => setPicked(e.target.value)}
-          className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
-          aria-label="Segmentation to export"
-        >
+    segmentations.length > 1 ? (
+      <Field label="Segmentation">
+        <Select value={segmentationId} onChange={(e) => setPicked(e.target.value)} aria-label="Segmentation to export">
           {segmentations.map((s) => (
             <option key={s.segmentationId} value={s.segmentationId}>
               {s.label}
             </option>
           ))}
-        </select>
-      </label>
+        </Select>
+      </Field>
     ) : null;
   const segButtons = (
-    <div className="flex flex-wrap gap-1.5">
-      <Button size="sm" onClick={handleExportMask} disabled={busy !== null || !segmentationId} className="gap-1.5">
-        <Download className="h-3.5 w-3.5" /> {busy === 'mask' ? 'Saving…' : 'Save .nii'}
+    <div className="flex flex-wrap gap-2">
+      <Button variant="primary" onClick={handleExportMask} disabled={busy !== null || !segmentationId}>
+        <Download /> {busy === 'mask' ? 'Saving' : 'Save .nii'}
       </Button>
       <Button
-        size="sm"
-        variant="outline"
         onClick={handleExportDicomSeg}
         disabled={busy !== null || !segmentationId}
-        className="gap-1.5"
         title="DICOM Segmentation written by the viewer, referencing the displayed series."
       >
-        <FileBox className="h-3.5 w-3.5" /> DICOM-SEG
+        DICOM-SEG
       </Button>
       {converted && (
         <Button
-          size="sm"
-          variant="outline"
           onClick={handleExportSeries}
           disabled={busy !== null}
-          className="gap-1.5"
           title="The DICOM series the viewer shows, converted from your file on this device. The DICOM-SEG refers to it."
         >
-          <FileBox className="h-3.5 w-3.5" /> {busy === 'series' ? 'Saving…' : 'Converted DICOM series (.zip)'}
+          {busy === 'series' ? 'Saving' : 'Converted DICOM series (.zip)'}
         </Button>
       )}
     </div>
@@ -265,18 +255,18 @@ export function ExportPanel() {
 
   if (!result) {
     return (
-      <Card>
-        <CardContent className="space-y-2 pt-4 text-xs text-slate-500">
-          {segmentPicker ? (
-            <>
-              {segmentPicker}
-              {segButtons}
-            </>
-          ) : (
-            'Run inference or create a segmentation in the viewer to enable export.'
-          )}
-        </CardContent>
-      </Card>
+      <Section title="Export">
+        {segmentations.length > 0 ? (
+          <>
+            {segmentPicker}
+            {segButtons}
+          </>
+        ) : (
+          <EmptyState compact title="Nothing to export yet">
+            Run a model in the Model tab, or draw a segmentation in the viewer.
+          </EmptyState>
+        )}
+      </Section>
     );
   }
 
@@ -284,7 +274,6 @@ export function ExportPanel() {
   const colors = model?.manifest.output.colors ?? {};
   const spacing = stats?.id === segmentationId ? stats.spacing : result.spacing;
   const voxToMl = (spacing[0] * spacing[1] * spacing[2]) / 1000;
-  const voxToMm2Surface = (spacing[0] + spacing[1] + spacing[2]) / 3;
   const rows: { index: number; label: string; voxels: number; ml: number }[] =
     stats?.id === segmentationId
       ? stats.rows
@@ -293,75 +282,57 @@ export function ExportPanel() {
           .map(([k, voxels]) => ({ index: Number(k), label: labels[Number(k)] ?? `class ${k}`, voxels, ml: voxels * voxToMl }));
 
   return (
-    <Card>
-      <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
-        <div className="space-y-1">
-          <CardTitle>Result</CardTitle>
-          <CardDescription>
-            Inference completed in {(result.elapsedMs / 1000).toFixed(1)}s
-            {runMeta ? ` · ${runMeta.provider.toUpperCase()}` : ''}
-          </CardDescription>
-        </div>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={handleExportRepro}
-          disabled={busy !== null}
-          className="gap-1.5"
-          title="Input and model hashes, run settings and per-label counts"
-        >
-          <FileJson className="h-3.5 w-3.5" /> {busy === 'repro' ? 'Saving…' : 'Repro JSON'}
-        </Button>
-      </CardHeader>
-      <CardContent className="space-y-3">
+    <>
+      <Section title="Export">
         {segmentPicker}
         {segButtons}
-        <table className="w-full text-xs">
-          <thead className="text-slate-500">
+        <Button variant="ghost" size="sm" onClick={handleExportRepro} disabled={busy !== null} title="Input and model hashes, run settings and per-label counts">
+          <FileJson /> {busy === 'repro' ? 'Saving' : 'Reproducibility record (.json)'}
+        </Button>
+      </Section>
+      <Section title="Result">
+        <p className="text-body-sm text-muted">
+          Finished in {(result.elapsedMs / 1000).toFixed(1)} s{runMeta ? ` on ${runMeta.provider.toUpperCase()}` : ''}.
+        </p>
+        <Table aria-label="Labels" className="table-fixed">
+          <colgroup>
+            <col />
+            <col className="w-[72px]" />
+            <col className="w-[84px]" />
+          </colgroup>
+          <THead>
             <tr>
-              <th className="py-0.5 text-left font-normal">Label</th>
-              <th className="py-0.5 text-right font-normal">Voxels</th>
-              <th className="py-0.5 text-right font-normal">Volume</th>
-              <th className="py-0.5 text-right font-normal" title="Voxel-perimeter approximation; for indicative comparisons only.">
-                Surface≈
-              </th>
+              <Th>Label</Th>
+              <Th numeric>Voxels</Th>
+              <Th numeric>Volume (mL)</Th>
             </tr>
-          </thead>
+          </THead>
           <tbody>
             {rows.map(({ index: idx, label: name, voxels: count, ml }) => {
-              const k = String(idx);
-              const color = colors[idx] ?? '#22c55e';
-              // Crude surface approximation: cube-root proxy of the voxel
-              // count multiplied by mean spacing; explicitly indicative.
-              const surfaceMm2 = Math.pow(count, 2 / 3) * 6 * voxToMm2Surface * voxToMm2Surface;
+              const color = colors[idx];
               return (
-                <tr key={k} className="border-t border-slate-100">
-                  <td className="flex items-center gap-2 py-0.5">
-                    <span
-                      className="inline-block h-2.5 w-2.5 rounded-sm"
-                      style={{ background: color }}
-                    />
-                    {name}
-                  </td>
-                  <td className="py-0.5 text-right tabular-nums">{count.toLocaleString()}</td>
-                  <td className="py-0.5 text-right tabular-nums">{ml.toFixed(2)} mL</td>
-                  <td className="py-0.5 text-right tabular-nums">
-                    {surfaceMm2.toLocaleString(undefined, { maximumFractionDigits: 0 })}
-                  </td>
-                </tr>
+                <Tr key={idx}>
+                  <Td>
+                    <span className="flex min-w-0 items-center gap-2" title={name}>
+                      <span
+                        aria-hidden
+                        className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm bg-data-1"
+                        style={color ? { background: color } : undefined}
+                      />
+                      <span className="truncate">{name}</span>
+                    </span>
+                  </Td>
+                  <Td numeric>{count.toLocaleString('en')}</Td>
+                  <Td numeric>{ml.toFixed(2)}</Td>
+                </Tr>
               );
             })}
           </tbody>
-        </table>
-        <div className="flex items-center gap-2 text-[11px] text-slate-500">
-          <ImageIcon className="h-3 w-3" />
-          Read from the viewer, so edits are included. Surface area is a marching-cubes-free voxel
-          approximation, not a true mesh measurement.
-        </div>
-        <Badge variant="warn" className="gap-1">
-          <ShieldAlert className="h-3 w-3" /> Research Use Only — not for clinical decision-making.
-        </Badge>
-      </CardContent>
-    </Card>
+        </Table>
+        <p className="text-caption text-subtle">
+          Read from the viewer, so your edits are included. Research use only; not for clinical decisions.
+        </p>
+      </Section>
+    </>
   );
 }

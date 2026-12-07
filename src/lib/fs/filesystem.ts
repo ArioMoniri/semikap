@@ -24,10 +24,6 @@ export interface PickedFile {
 
 const FSA_AVAILABLE = typeof window !== 'undefined' && 'showOpenFilePicker' in window;
 
-export function isFileSystemAccessSupported(): boolean {
-  return FSA_AVAILABLE;
-}
-
 /**
  * v0.8.16 — sanitize an accept-extension list so the FSA picker accepts it.
  *
@@ -366,6 +362,34 @@ export async function pickFiles(
         for (const file of files) {
           const bytes = asBytes(new Uint8Array(await file.arrayBuffer()));
           out.push({ name: file.name, hint: filePathHint(file), bytes });
+        }
+        resolve(out);
+      } catch (e) {
+        reject(e);
+      }
+    };
+    input.oncancel = () => resolve([]);
+    input.click();
+  });
+}
+
+/**
+ * Pick a folder and read every file in it (recursively), e.g. one DICOM
+ * series. Uses `<input webkitdirectory>`, which every current browser
+ * supports; resolves to an empty array on cancel.
+ */
+export async function pickDirectoryFiles(): Promise<PickedFile[]> {
+  return new Promise<PickedFile[]>((resolve, reject) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.webkitdirectory = true;
+    input.onchange = async () => {
+      try {
+        const out: PickedFile[] = [];
+        for (const file of input.files ? Array.from(input.files) : []) {
+          const bytes = asBytes(new Uint8Array(await file.arrayBuffer()));
+          out.push({ name: file.name, hint: file.webkitRelativePath || filePathHint(file), bytes });
         }
         resolve(out);
       } catch (e) {

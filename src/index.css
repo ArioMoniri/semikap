@@ -2,35 +2,171 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Design tokens. Values are space-separated RGB so Tailwind can apply
+ * opacity (`bg-panel/80`). Dark is the default and reference theme: it is
+ * matched to OHIF's chrome (bkg-low #050615, primary.dark #090C29,
+ * primary.active #348CFD). `html.light` overrides the shell only; the
+ * viewer area stays black in both themes. tests/design-tokens.test.ts
+ * keeps the token pairs at WCAG AA contrast.
+ */
+:root,
+.dark {
+  --bg-canvas: 5 6 21; /* #050615 */
+  --bg-viewer: 0 0 0; /* #000000 */
+  --bg-panel: 9 12 41; /* #090C29 */
+  --bg-raised: 16 21 58; /* #10153A */
+  --bg-hover: 23 29 71; /* #171D47 */
+  --border: 31 38 80; /* #1F2650 */
+  --border-strong: 46 55 104; /* #2E3768 */
+  --border-control: 102 112 160; /* #6670A0: input and control edges, 3:1 on every surface */
+  --text: 230 231 236; /* #E6E7EC */
+  --text-muted: 163 161 176; /* #A3A1B0 */
+  --text-subtle: 139 136 154; /* #8B889A */
+  --accent: 75 155 255; /* #4B9BFF */
+  --accent-fill: 47 111 214; /* #2F6FD6 */
+  --accent-fill-hover: 38 94 188; /* #265EBC */
+  --accent-contrast: 255 255 255;
+  --accent-soft: rgba(75, 155, 255, 0.14);
+  --success: 60 196 138; /* #3CC48A */
+  --warning: 232 176 74; /* #E8B04A */
+  --danger: 242 107 107; /* #F26B6B */
+  --focus: 75 155 255; /* #4B9BFF */
+  /* Chart series (Okabe-Ito, colour-blind safe), assigned in registry order. */
+  --data-1: 86 180 233; /* #56B4E9 */
+  --data-2: 230 159 0; /* #E69F00 */
+  --data-3: 76 197 164; /* #4CC5A4 */
+  --data-4: 204 121 167; /* #CC79A7 */
+  --data-5: 240 228 66; /* #F0E442 */
+  --data-6: 224 112 58; /* #E0703A */
+  --data-ref: 163 161 176; /* #A3A1B0: reference lines, treat-all, limits */
+  --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
+}
+
+html.light {
+  --bg-canvas: 245 246 248; /* #F5F6F8 */
+  --bg-viewer: 0 0 0;
+  --bg-panel: 255 255 255; /* #FFFFFF */
+  --bg-raised: 238 240 243; /* #EEF0F3 */
+  --bg-hover: 230 233 238; /* #E6E9EE */
+  --border: 216 220 227; /* #D8DCE3 */
+  --border-strong: 185 192 203; /* #B9C0CB */
+  --border-control: 122 131 148; /* #7A8394 */
+  --text: 20 22 31; /* #14161F */
+  --text-muted: 84 91 107; /* #545B6B */
+  --text-subtle: 92 99 115; /* #5C6373: 4.5:1 on bg-hover too */
+  --accent: 31 98 208; /* #1F62D0 */
+  --accent-fill: 31 98 208; /* #1F62D0 */
+  --accent-fill-hover: 26 85 184; /* #1A55B8 */
+  --accent-contrast: 255 255 255;
+  --accent-soft: rgba(31, 98, 208, 0.1);
+  --success: 26 127 78; /* #1A7F4E */
+  --warning: 154 98 0; /* #9A6200 */
+  --danger: 196 43 43; /* #C42B2B */
+  --focus: 31 98 208;
+  /* The same hues, darkened to 3:1 on white. */
+  --data-1: 0 114 178; /* #0072B2 */
+  --data-2: 179 92 0; /* #B35C00 */
+  --data-3: 0 128 106; /* #00806A */
+  --data-4: 176 66 138; /* #B0428A */
+  --data-5: 122 106 0; /* #7A6A00 */
+  --data-6: 196 68 27; /* #C4441B */
+  --data-ref: 107 114 128; /* #6B7280 */
+  --shadow-overlay: 0 8px 24px rgba(20, 22, 31, 0.12);
+  color-scheme: light;
+}
+
 html,
 body,
 #root {
   height: 100%;
 }
 
-html {
-  color-scheme: light;
-}
-html.dark {
-  color-scheme: dark;
-}
-
 body {
   margin: 0;
-  font-family:
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    Roboto,
-    Oxygen,
-    Ubuntu,
-    Cantarell,
-    sans-serif;
-  background-color: #f1f5f9; /* slate-100 */
-  color: #0f172a; /* slate-900 */
+  font-family: theme('fontFamily.sans');
+  font-size: 13px;
+  line-height: 20px;
+  font-feature-settings: 'cv11', 'ss01';
+  background-color: rgb(var(--bg-canvas));
+  color: rgb(var(--text));
+  -webkit-font-smoothing: antialiased;
 }
 
-html.dark body {
-  background-color: #020617; /* slate-950 */
-  color: #e2e8f0; /* slate-200 */
+@layer base {
+  /* `hidden` always wins over display utilities (workspaces stay mounted while hidden). */
+  [hidden] {
+    display: none !important;
+  }
+  /* Numbers line up in every table, metric and status item. */
+  table,
+  output,
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+  ::placeholder {
+    color: rgb(var(--text-subtle));
+    opacity: 1;
+  }
+  /* One focus style: 2px ring, 1px offset, no glow. */
+  :focus-visible {
+    outline: 2px solid rgb(var(--focus));
+    outline-offset: 1px;
+  }
+  /* Native controls follow the theme. */
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+  select,
+  textarea {
+    background-color: rgb(var(--bg-raised));
+    color: rgb(var(--text));
+    border-color: rgb(var(--border-control));
+  }
+  input[type='checkbox'],
+  input[type='radio'],
+  input[type='range'],
+  progress {
+    accent-color: rgb(var(--accent-fill));
+  }
+  input[type='file'] {
+    color: rgb(var(--text-muted));
+    font-size: 12px;
+  }
+  input[type='file']::file-selector-button {
+    margin-right: 8px;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid rgb(var(--border));
+    border-radius: 4px;
+    background: rgb(var(--bg-raised));
+    color: rgb(var(--text));
+    font: inherit;
+    cursor: pointer;
+  }
+  input[type='file']::file-selector-button:hover {
+    background: rgb(var(--bg-hover));
+  }
+  hr {
+    border-color: rgb(var(--border));
+  }
+  a {
+    color: rgb(var(--accent));
+  }
+  ::selection {
+    background: rgb(var(--accent) / 0.35);
+  }
+  /* Thin, quiet scrollbars. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--border-strong)) transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
 }
