@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 /**
@@ -51,8 +52,9 @@ test('paired comparison leaderboard renders for imported records', async ({ page
   const ranking = page.getByRole('table', { name: 'Model ranking' });
   await expect(ranking).toContainText('Alpha@imported');
   await expect(ranking).toContainText('Gamma@imported');
-  const comparisons = page.getByRole('table', { name: 'Paired comparisons' });
-  await expect(comparisons.locator('tbody tr')).toHaveCount(3);
+  const comparisons = page.getByRole('list', { name: 'Paired comparisons' });
+  await expect(comparisons.getByRole('listitem')).toHaveCount(3);
+  await expect(comparisons).toContainText('95% CI');
   // Beta has a case (c9) the others lack: reported, not silently dropped.
   await expect(comparisons).toContainText('Unpaired, dropped');
   // Alpha and Gamma are tied (rank 1); Beta is ranked third.
@@ -61,8 +63,19 @@ test('paired comparison leaderboard renders for imported records', async ({ page
   expect(await rankOf('Alpha@imported')).toBe('1');
   expect(await rankOf('Gamma@imported')).toBe('1');
   expect(await rankOf('Beta@imported')).toBe('3');
+  await expect(page.getByText(/over all 3 pairwise comparison/)).toBeVisible();
+
+  // The CI level follows α, and an out-of-range α is refused with a message.
+  const alpha = page.getByLabel('Significance level α');
+  await alpha.fill('0.1');
+  await expect(comparisons).toContainText('90% CI');
+  await alpha.fill('0.6');
+  await expect(page.getByText('α must be greater than 0 and less than 0.5.')).toBeVisible();
+  await alpha.fill('0.05');
+  await expect(comparisons).toContainText('95% CI');
 
   // Decision-aware scoring from per-case probabilities.
+  await expect(page.getByLabel('Probability source')).toHaveValue('file');
   await page.getByLabel('Per-case probabilities file').setInputFiles({
     name: 'probs.csv',
     mimeType: 'text/csv',
@@ -71,6 +84,32 @@ test('paired comparison leaderboard renders for imported records', async ({ page
   await expect(page.getByText(/S_ν A .* S_ν B/)).toBeVisible();
   await expect(page.getByText('Model A has the lower decision loss.')).toBeVisible();
   await expect(page.getByRole('img', { name: 'net benefit vs threshold probability' })).toBeVisible();
+  // A separates the outcomes perfectly (slope not estimable); B gets a slope with its CI.
+  await expect(page.getByText(/A: calibration slope not estimable/)).toBeVisible();
+  await expect(page.getByText(/B: calibration slope -?\d+\.\d\d \(95% CI/)).toBeVisible();
+});
+
+test('saved classification runs feed decision-aware scoring', async ({ page }) => {
+  await openBenchmark(page);
+  const classify = page.locator('section', { hasText: 'Classification (CXR-style)' });
+  const rows = PROBS.split('\n').slice(1).map((l) => l.split(','));
+  for (const [name, col] of [
+    ['Alpha', 2],
+    ['Beta', 3],
+  ] as const) {
+    await classify.locator('input[type=file]').setInputFiles({
+      name: 'cxr.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(['caseId,label,score', ...rows.map((r) => `${r[0]},${r[1]},${r[col]}`)].join('\n')),
+    });
+    await classify.getByRole('button', { name: 'Import labels' }).click();
+    await classify.getByLabel('Model name for saved run').fill(name);
+    await classify.getByRole('button', { name: 'Save as benchmark run' }).click();
+    await expect(classify.getByText(`as ${name}@run`)).toBeVisible();
+  }
+  await expect(page.getByLabel('Probability source')).toHaveValue('stored');
+  await expect(page.getByText('A = Alpha@run, B = Beta@run')).toBeVisible();
+  await expect(page.getByText('Model A has the lower decision loss.')).toBeVisible();
 });
 
 test('importing the example trace shows cheapest-fix verdicts and the fix map', async ({ page }) => {
@@ -79,7 +118,7 @@ test('importing the example trace shows cheapest-fix verdicts and the fix map', 
     .getByLabel('Trace files')
     .setInputFiles(resolve('examples', 'traces', 'pe-workup.json'));
   await expect(page.getByText('8 trace(s) from 1 file(s)')).toBeVisible();
-  const fixMap = page.getByRole('table', { name: 'Fix map' });
+  const fixMap = page.getByRole('list', { name: 'Fix map' });
   await expect(fixMap).toContainText('test-choice');
   await expect(fixMap).toContainText('committed-diagnosis');
   const encounters = page.getByTestId('trace-encounter');
@@ -89,4 +128,24 @@ test('importing the example trace shows cheapest-fix verdicts and the fix map', 
   await expect(encounters.first()).toContainText('stated posterior 0.600 but prior 0.250');
   await expect(encounters.nth(1)).toContainText('Capability-bound');
   await expect(encounters.nth(1)).toContainText('inherited from upstream');
+});
+
+test('trace import errors show the field path, and Clear removes them', async ({ page }) => {
+  await openBenchmark(page);
+  const bad = {
+    schema: 'tamias.trace.v1',
+    traces: [
+      { caseId: 'x', modelId: 'm', condition: 'baseline', steps: [{ id: 's1', kind: 'guess', type: 't', output: 'x' }] },
+    ],
+  };
+  await page.getByLabel('Trace files').setInputFiles([
+    { name: 'pe-workup.json', mimeType: 'application/json', buffer: readFileSync(resolve('examples', 'traces', 'pe-workup.json')) },
+    { name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(bad)) },
+  ]);
+  const errors = page.getByRole('list', { name: 'Trace import errors' });
+  await expect(errors).toContainText('bad.json at trace[0].steps[0].kind');
+  await expect(page.getByText('8 trace(s) from 1 file(s)')).toBeVisible();
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await expect(errors).toHaveCount(0);
+  await expect(page.getByText(/No traces loaded/)).toBeVisible();
 });
