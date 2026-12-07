@@ -1,7 +1,9 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { Term } from '../src/components/ui/Term';
+import { Term, termOpenReducer } from '../src/components/ui/Term';
+import { RankingMetricHeader } from '../src/components/ModelComparePanel';
+import { isBuiltinMetric } from '../src/lib/eval/compare-records';
 import { term } from '../src/lib/ui/glossary';
 
 /** Term (UX spec 9.1.6): dotted underline, popover on hover and focus. */
@@ -39,5 +41,42 @@ describe('Term', () => {
     const custom = renderToStaticMarkup(createElement(Term, { id: 'dice' }, 'Mean Dice'));
     expect(custom).toContain('Mean Dice');
     expect(custom).toContain(term('dice').definition);
+  });
+});
+
+describe('Term open state', () => {
+  it('click toggles, so aria-expanded tells the truth', () => {
+    expect(termOpenReducer(false, 'click')).toBe(true);
+    expect(termOpenReducer(true, 'click')).toBe(false);
+  });
+  it('hover and focus open; leave, blur and Esc close', () => {
+    expect(termOpenReducer(false, 'enter')).toBe(true);
+    expect(termOpenReducer(false, 'focus')).toBe(true);
+    expect(termOpenReducer(true, 'leave')).toBe(false);
+    expect(termOpenReducer(true, 'blur')).toBe(false);
+    expect(termOpenReducer(true, 'escape')).toBe(false);
+  });
+  it('shows when to use the term', () => {
+    const dice = renderToStaticMarkup(createElement(Term, { id: 'dice' }));
+    expect(dice).toContain(term('dice').whenToUse!);
+  });
+});
+
+describe('ranking metric header', () => {
+  it('knows the built-in metrics', () => {
+    expect(isBuiltinMetric('dice')).toBe(true);
+    expect(isBuiltinMetric('brier')).toBe(true);
+    expect(isBuiltinMetric('fm:knn:accuracy')).toBe(false);
+  });
+  it('explains a built-in metric with a Term', () => {
+    const html = renderToStaticMarkup(createElement(RankingMetricHeader, { metric: 'dice', label: 'Dice' }));
+    expect(html).toMatch(/<button/);
+    expect(html).toContain('Overlap (Dice)');
+    expect(html).toContain('mean (SD)');
+  });
+  it('shows a foundation-model metric by its label, without a Term', () => {
+    const html = renderToStaticMarkup(createElement(RankingMetricHeader, { metric: 'fm:knn:accuracy', label: 'kNN accuracy' }));
+    expect(html).not.toMatch(/<button/);
+    expect(html).toContain('kNN accuracy, mean (SD)');
   });
 });

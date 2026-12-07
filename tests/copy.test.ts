@@ -3,8 +3,15 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
- * Copy rules (UX spec 9.1.5, 9.1.7, 10.6): helper text is one line, and
- * metric headers explain themselves with a Term instead of a bare acronym.
+ * Copy rules (UX spec 9.1.5, 9.1.7, 10.6): helper text is one line (at most
+ * 120 characters), and metric headers explain themselves with a Term instead
+ * of a bare acronym. Scans every .tsx file under src/.
+ *
+ * What this lint cannot see, so reviews still have to:
+ *  - template literals with `${…}` (their length depends on the values);
+ *  - props split over several lines, or set from a variable or a function call;
+ *  - helper paragraphs written as JSX children (<p>, <div>, EmptyState bodies),
+ *    which are checked one by one below where they were shortened.
  */
 
 function walk(dir: string): string[] {
@@ -14,15 +21,15 @@ function walk(dir: string): string[] {
   });
 }
 
-/** Files owned by in-flight work elsewhere; their copy is fixed in that work. */
-const EXEMPT = [/FoundationPanel\.tsx$/, /FoundationBenchmarkPanel\.tsx$/, /MonitoringPanel\.tsx$/];
+/** Files exempt from the scan (none today). */
+const EXEMPT: RegExp[] = [];
 
 /** Helper-text props with a literal string: description="…", help="…", hint: '…'. */
 const HELPER = /\b(description|help|hint)(?:=\{?|:\s*)(["'`])((?:(?!\2).)*)\2/g;
 const MAX = 120;
 
 describe('helper text is at most one line', () => {
-  const files = walk('src/components').filter((f) => !EXEMPT.some((re) => re.test(f)));
+  const files = walk('src').filter((f) => !EXEMPT.some((re) => re.test(f)));
   for (const file of files) {
     it(file, () => {
       const long: string[] = [];
@@ -41,7 +48,7 @@ describe('helper text is at most one line', () => {
 });
 
 describe('visible copy has no internal names (rule 9.1.5)', () => {
-  const files = walk('src/components').filter((f) => !EXEMPT.some((re) => re.test(f)));
+  const files = walk('src').filter((f) => !EXEMPT.some((re) => re.test(f)));
   for (const file of files) {
     it(file, () => {
       const hits: string[] = [];
@@ -89,4 +96,14 @@ describe('IoU comes last in metric tables (UX spec 5.7)', () => {
       }
     });
   }
+});
+
+/** JSX helper paragraphs the scan above cannot see, shortened by hand. */
+describe('hand-checked helper paragraphs stay one line', () => {
+  it('the trace panel intro', () => {
+    const src = readFileSync('src/components/TraceEvalPanel.tsx', 'utf8');
+    const intro = /<div className="text-muted">\s*([^<{]+)/.exec(src)?.[1]?.replace(/\s+/g, ' ').trim() ?? '';
+    expect(intro).toMatch(/^Score /);
+    expect(intro.replace(/&apos;/g, "'").length).toBeLessThanOrEqual(MAX);
+  });
 });
