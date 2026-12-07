@@ -1,7 +1,9 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Connect, Plugin } from 'vite';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8')) as {
   version: string;
@@ -17,11 +19,41 @@ const crossOriginIsolationHeaders = {
   'Cross-Origin-Resource-Policy': 'same-origin',
 };
 
+/**
+ * The embedded OHIF viewer (public/ohif/, vendored by scripts/vendor-ohif.mjs)
+ * is its own single-page app: any /ohif/<route> that is not a file must serve
+ * /ohif/index.html instead of the TAMIAS index.html.
+ */
+function ohifSpaFallback(): Plugin {
+  const publicOhif = join(process.cwd(), 'public', 'ohif');
+  const middleware: Connect.NextHandleFunction = (req, _res, next) => {
+    const url = req.url ?? '';
+    const path = url.split('?')[0] ?? '';
+    if (path === '/ohif' || path.startsWith('/ohif/')) {
+      const rel = decodeURIComponent(path.slice('/ohif'.length)).replace(/^\/+/, '');
+      const file = join(publicOhif, rel);
+      const isFile = rel !== '' && file.startsWith(publicOhif) && existsSync(file) && statSync(file).isFile();
+      if (!isFile) req.url = '/ohif/index.html';
+    }
+    next();
+  };
+  return {
+    name: 'tamias-ohif-spa-fallback',
+    configureServer(server) {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(middleware);
+    },
+  };
+}
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
   plugins: [
+    ohifSpaFallback(),
     react(),
     VitePWA({
       registerType: 'autoUpdate',
@@ -58,11 +90,42 @@ export default defineConfig({
         // bundle) and large model files are deliberately fetched on demand
         // via runtimeCaching, so the first install pays only ~1 MB.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,json,webmanifest}'],
+        // The vendored OHIF viewer (~30 MB) is not precached; it is cached at
+        // runtime on first use (see runtimeCaching below) so the shell install
+        // stays small and the viewer still works offline afterwards.
+        globIgnores: ['ohif/**'],
+        navigateFallbackDenylist: [/^\/ohif(\/|$)/],
         // Some shell assets (sourcemaps in dev builds, large JS chunks) can
         // breach the default 2 MB cap; lift it to 8 MB so precache succeeds.
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         navigateFallback: 'index.html',
         runtimeCaching: [
+          {
+            // OHIF entry points (index.html, config, boot shim): prefer the
+            // network so an update is picked up, fall back to cache offline.
+            urlPattern: ({ url }) =>
+              url.pathname === '/ohif' ||
+              url.pathname === '/ohif/' ||
+              /^\/ohif\/(index\.html|app-config\.js|tamias-boot\.js)$/.test(url.pathname),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'ohif-shell',
+              networkTimeoutSeconds: 3,
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            // OHIF bundles, codecs and assets are content-hashed or static.
+            urlPattern: ({ url }) =>
+              url.pathname.startsWith('/ohif/') &&
+              !/^\/ohif\/(index\.html|app-config\.js|tamias-boot\.js)?$/.test(url.pathname),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'ohif-assets',
+              expiration: { maxEntries: 400, maxAgeSeconds: 60 * 60 * 24 * 90 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
           {
             // Lazily cache ORT WASM/JSEP on first inference run.
             urlPattern: ({ url }) => url.pathname.endsWith('.wasm'),

@@ -21,3 +21,6 @@ tauri-signing.key.pub
 .claude/
 test-results/
 playwright-report/
+
+# Vendored OHIF viewer (copied from node_modules/@ohif/app by scripts/vendor-ohif.mjs)
+public/ohif/
