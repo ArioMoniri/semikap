@@ -8,6 +8,7 @@ import {
   dicomSeriesLabel,
   gatherLabelSlices,
   hexToRgba,
+  manifestUrlFor,
   presentLabels,
   resampleLabelsToGeometry,
   segmentSpecsFromManifest,
@@ -45,6 +46,22 @@ describe('buildViewerPath', () => {
     expect(p.startsWith('/ohif/viewer/idc?')).toBe(true);
     expect(q.get('SeriesInstanceUIDs')).toBe('A');
     expect(q.get('initialSeriesInstanceUID')).toBe('A');
+  });
+});
+
+describe('manifestUrlFor', () => {
+  it('uses the page origin when it is http(s)', () => {
+    expect(manifestUrlFor('http://127.0.0.1:26427', 'study-1')).toBe('http://127.0.0.1:26427/ohif/__tamias__/study-1.json');
+    expect(manifestUrlFor('https://tamias.example', 'x')).toBe('https://tamias.example/ohif/__tamias__/x.json');
+  });
+  it('falls back to an http placeholder OHIF accepts on any other scheme', () => {
+    // OHIF: "Only HTTP(S) URLs are allowed for dynamic datasource configuration".
+    for (const origin of ['tauri://localhost', 'null', '']) {
+      const url = new URL(manifestUrlFor(origin, 'study-2'));
+      expect(url.protocol).toBe('http:');
+      expect(url.hostname.endsWith('.invalid')).toBe(true);
+      expect(url.pathname).toBe('/ohif/__tamias__/study-2.json');
+    }
   });
 });
 

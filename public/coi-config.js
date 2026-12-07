@@ -20,10 +20,18 @@
 // credentialless` or the Tauri runtime gains a way to inject CORP
 // headers from Rust.
 //
+// Since then the desktop release build is served from http://127.0.0.1:26427
+// with COOP/COEP/CORP on every response (src-tauri/src/localhost.rs): the
+// page is cross-origin isolated without this worker. The desktop app never
+// registers it (on any origin): a worker there would also keep serving the
+// previous version's files after an app update. `__TAURI_INTERNALS__` is
+// injected before any page script runs.
+//
 // Externalised from index.html because our strict CSP forbids inline
 // scripts (`script-src 'self'` with no `'unsafe-inline'`).
 window.coi = {
   shouldRegister: function () {
+    if ('__TAURI_INTERNALS__' in window) return false;
     return location.protocol === 'http:' || location.protocol === 'https:';
   },
   // Keep coep mode at "require-corp" — when the SW does register (on

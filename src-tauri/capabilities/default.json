@@ -1,17 +1,24 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability set for the TAMIAS desktop window. Keeps the surface minimal — the app does its work entirely inside the embedded WebView, plus the updater plugin so the app can self-update.",
-  "windows": ["main"],
+  "description": "Default capability set for the TAMIAS desktop window. Keeps the surface minimal — the app does its work entirely inside the embedded WebView, plus the updater plugin so the app can self-update. Release builds load the page from http://127.0.0.1:26427; src/localhost.rs adds this same set for that origin at runtime (as a remote capability) once the app owns the port.",
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "updater:default",
     "process:allow-restart",
+    "allow-take-native-crashes",
     {
       "identifier": "shell:allow-open",
       "allow": [
-        { "url": "https://github.com/ArioMoniri/semikap" },
-        { "url": "https://github.com/ArioMoniri/semikap/**" }
+        {
+          "url": "https://github.com/ArioMoniri/semikap"
+        },
+        {
+          "url": "https://github.com/ArioMoniri/semikap/**"
+        }
       ]
     },
     "opener:allow-reveal-item-in-dir"

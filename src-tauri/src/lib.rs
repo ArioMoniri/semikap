@@ -10,13 +10,21 @@
 // verifies any new bundle against the public key embedded at compile time,
 // downloads it, and offers the user a one-click install. See README → Auto
 // updates.
+//
+// Origin: release builds serve the frontend from http://127.0.0.1:26427
+// (src/localhost.rs) instead of tauri://localhost, so WKWebView gives the
+// page cross-origin isolation, WebGPU and http(s) URLs like the browser
+// build. `tauri dev` keeps the Vite dev server (devUrl). See docs/DEPLOY.md,
+// "Desktop app origin".
+
+mod localhost;
 
 use std::fs;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tauri::Manager;
+use tauri::{App, Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// Where Rust panics are written: <app log dir>/crashes. The frontend reads
 /// and deletes them on the next start (`take_native_crashes`) and adds them,
@@ -81,6 +89,53 @@ fn take_native_crashes() -> Vec<String> {
     reports
 }
 
+/// What the frontend needs to know about the shell, as
+/// `window.__TAMIAS_DESKTOP__` (set before any page script runs).
+fn desktop_info_script(origin: Option<&str>, port_busy: bool) -> String {
+    let info = serde_json::json!({
+        // Debug builds skip the update check: they are never the version
+        // that is published, so every check would offer an "update".
+        "debugBuild": cfg!(debug_assertions),
+        "origin": origin,
+        // The fixed port was taken: the page runs from tauri://localhost
+        // with a different origin (and storage) and no isolation.
+        "portBusy": port_busy,
+        "port": localhost::PORT,
+    });
+    format!(
+        "Object.defineProperty(window, '__TAMIAS_DESKTOP__', {{ value: Object.freeze({info}), configurable: false }});"
+    )
+}
+
+/// Create the main window (tauri.conf.json has it with `create: false`),
+/// pointed at the localhost origin when this process could bind it.
+fn create_main_window(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    let mut config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+        .ok_or("tauri.conf.json has no window labelled \"main\"")?;
+    // `tauri dev` loads the Vite dev server, which already sends the
+    // cross-origin isolation headers.
+    let served = if tauri::is_dev() {
+        None
+    } else {
+        localhost::start(app.handle())
+    };
+    if let Some(origin) = &served {
+        app.add_capability(localhost::remote_capability(origin)?)?;
+        config.url = WebviewUrl::External(format!("{origin}/").parse()?);
+    }
+    let port_busy = !tauri::is_dev() && served.is_none();
+    WebviewWindowBuilder::from_config(app.handle(), &config)?
+        .initialization_script(desktop_info_script(served.as_deref(), port_busy))
+        .build()?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_panic_hook();
@@ -89,6 +144,7 @@ pub fn run() {
             if let Ok(dir) = app.path().app_log_dir() {
                 let _ = CRASH_DIR.set(dir.join("crashes"));
             }
+            create_main_window(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![take_native_crashes])

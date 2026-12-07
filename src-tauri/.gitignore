@@ -1,6 +1,8 @@
 # Rust
+# Cargo.lock is committed (an app, not a library): builds use the locked
+# crate versions, which must match the @tauri-apps npm packages
+# (tests/tauri-versions.test.ts).
 target/
-Cargo.lock
 
 # Tauri-generated
 gen/schemas/

@@ -63,6 +63,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
     reads a segmentation, so it no longer shows in Export, Result as "Label 255".
   - `e2e/private-window.spec.ts` runs the app in Chromium with OPFS blocked and with failing
     drop entries.
+- **The macOS desktop app works like the browser build: studies open, WebGPU and
+  multi-threaded WASM.** On macOS the app's `tauri://localhost` page was not cross-origin
+  isolated (status bar: "WASM · CPU 1 thread"), had no `navigator.gpu`, and OHIF refused the
+  local-study manifest ("Only HTTP(S) URLs are allowed for dynamic datasource configuration"),
+  so the CT_AVM example timed out. Release and debug builds now serve the frontend from
+  `http://127.0.0.1:26427`, a fixed loopback-only origin with COOP/COEP/CORP on every response
+  and the web build's CSP on HTML (`src-tauri/src/localhost.rs`). It answers only its own `Host`,
+  serves OHIF's own page for OHIF routes, and 404s `/ohif/__tamias__/`. The updater, restart,
+  GitHub-link and reveal-in-folder permissions keep working through a runtime capability
+  limited to that origin. When the port is taken the app falls back to `tauri://localhost`
+  and says what is limited, and local studies still open there: the manifest URL then uses an
+  `http://tamias-local.invalid` placeholder answered from memory. The desktop app registers no
+  service worker. Earlier desktop versions kept profiles, settings and cached models under the
+  old origin; they start empty once. See docs/DEPLOY.md, "Desktop app origin".
+- **Desktop builds are reproducible.** `src-tauri/Cargo.lock` is committed, the
+  `@tauri-apps/*` npm packages match their crates (`api` 2.13, `plugin-updater` 2.14,
+  `plugin-process` 2.4, `plugin-shell` 2.6, `plugin-opener` 2.7; a later build stopped with
+  "Found version mismatched Tauri packages"), both sides pin the minor, and
+  `tests/tauri-versions.test.ts` checks package.json, package-lock.json and Cargo.lock agree.
+  A local `tauri build` no longer exits 1 without `TAURI_SIGNING_PRIVATE_KEY`:
+  `createUpdaterArtifacts` is off in `tauri.conf.json` and the release workflow turns it on
+  with `--config src-tauri/tauri.updater.conf.json`. `scripts/release.mjs` bumps the app's
+  entry in Cargo.lock too.
+- **Debug desktop builds no longer offer an update.** They skip the update check (the
+  6-hourly one and Settings, About); a debug build is never the published version.
 - **Profiles no longer leak the viewer and the model (privacy on shared workstations).**
   Switching, creating, deleting the active profile or signing out closes the open study and
   unloads the model and its result (`src/lib/state/profile-switch.ts`). If the study has

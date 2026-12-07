@@ -16,7 +16,7 @@
  */
 
 import {
-  MANIFEST_PREFIX,
+  manifestUrlFor,
   annotationSeriesLabel,
   annotationsToPrompts,
   assembleVolume,
@@ -505,7 +505,7 @@ export class OhifBridge {
     if (!study) throw new Error('Manifest has no studies');
     const id = `study-${Date.now().toString(36)}-${++this.manifestCounter}`;
     this.registry.manifests.set(id, JSON.stringify(manifest));
-    const manifestUrl = `${this.origin}${MANIFEST_PREFIX}${id}.json`;
+    const manifestUrl = manifestUrlFor(this.origin, id);
     const uids = manifest.studies.map((s) => s.StudyInstanceUID);
     let ds: OhifDisplaySet;
     try {
