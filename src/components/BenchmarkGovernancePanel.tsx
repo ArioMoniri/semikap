@@ -17,6 +17,7 @@ import { buildClaimChecklist, claimChecklistToMarkdown } from '../lib/benchmark/
 import { buildModelRecord } from '../lib/registry/model-record';
 import { environmentRows, runtimeEnvironment } from '../lib/benchmark/runtime-log';
 import { useAppStore } from '../lib/state/store';
+import { auditNetwork } from '../lib/benchmark/network-log';
 import type { RegistryEntry } from '../lib/registry/registry';
 import type { ModelRecord } from '../lib/state/store';
 import type { ReferenceSnapshot } from '../lib/state/benchmarkStore';
@@ -29,6 +30,15 @@ import { ActionButton } from './ui/Button';
 import { InlineMessage } from './ui/Panel';
 import { count } from '../lib/ui/format';
 
+const PHI_KIND = {
+  mrn: 'record numbers',
+  ssn: 'social security numbers',
+  date: 'dates',
+  'name-like': 'names',
+  phone: 'phone numbers',
+  email: 'email addresses',
+} as const;
+
 interface Props {
   profileId: string | null;
   entries: RegistryEntry[];
@@ -39,6 +49,7 @@ interface Props {
 
 export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, reference, records }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const backend = useAppStore((st) => st.backend);
 
   if (!profileId) return null;
@@ -122,6 +133,10 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
       generatedAt: now.toISOString(),
       definitionId: crypto.randomUUID(),
       surface: true,
+      network: auditNetwork(
+        performance.getEntriesByType('resource').map((e) => ({ url: e.name, method: 'GET' })),
+        location.origin
+      ),
     });
     const zip = bundleZip(bundle, now);
     const url = URL.createObjectURL(new Blob([zip as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
@@ -131,6 +146,12 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     a.click();
     URL.revokeObjectURL(url);
     setNotice(`Bundle written: ${count(bundle.files.length, 'file')}, reference set ${bundle.lock.fingerprint.slice(0, 12)}…`);
+    setWarning(
+      bundle.identifierWarnings.length
+        ? `Some case or file names look like ${[...new Set(bundle.identifierWarnings.map((w) => PHI_KIND[w.kind]))].join(', ')}` +
+            ' (see privacy-check.json). Rename them before sharing the bundle.'
+        : null
+    );
   }
 
   async function onClaim() {
@@ -252,6 +273,11 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
           </li>
         ))}
       </ul>
+      {warning && (
+        <InlineMessage tone="warning" role="alert">
+          {warning}
+        </InlineMessage>
+      )}
       {notice && (
         <InlineMessage tone="success" role="status">
           {notice}

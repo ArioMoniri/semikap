@@ -21,6 +21,7 @@ import type { StoredDicomDataset } from '../datasets/dicom-manifest';
 import type { RegistryEntry } from '../registry/registry';
 import { buildModelRecord } from '../registry/model-record';
 import { zipStored } from '../export/zip';
+import { scanForPhi, type NetworkAudit, type PhiWarning } from './network-log';
 
 /** The scored cases as a dataset manifest, with the image hashes the records carry. */
 export function scoredCasesDataset(records: readonly BenchmarkRecord[]): {
@@ -75,12 +76,34 @@ export interface BundleInput {
   definitionId: string;
   /** Whether surface distances (HD95, ASSD) were computed. */
   surface: boolean;
+  /** Network audit of this session (requests the page made), for the privacy check. */
+  network?: NetworkAudit;
 }
 
 export interface BenchmarkBundle {
   files: { name: string; data: Uint8Array }[];
   definition: BenchmarkDefinition;
   lock: DatasetLockV2;
+  /**
+   * Case, image, reference and dataset names that look like PHI (dates, record
+   * numbers, names). They come from file names, so they are checked before sharing.
+   */
+  identifierWarnings: PhiWarning[];
+}
+
+/** PHI-like strings among the names a bundle carries (redacted samples). */
+export function scanIdentifiers(records: readonly BenchmarkRecord[]): PhiWarning[] {
+  const names = new Set<string>();
+  for (const r of records) {
+    names.add(r.datasetName);
+    names.add(r.case.caseId);
+    names.add(r.case.imageName);
+    if (r.case.referenceName) names.add(r.case.referenceName);
+    if (r.case.patientId) names.add(r.case.patientId);
+    for (const c of r.classificationCases ?? []) names.add(c.caseId);
+  }
+  // File names separate words with underscores, which regex word boundaries do not.
+  return scanForPhi([...names].map((n) => n.replace(/_/g, ' ')).join('\n')).map((w) => ({ ...w, field: 'case, image or dataset name' }));
 }
 
 async function sha256Hex(data: Uint8Array): Promise<string> {
@@ -132,6 +155,23 @@ export async function buildBenchmarkBundle(input: BundleInput): Promise<Benchmar
   if (input.runtimeSamples.length) {
     text.push(['runtime-log.json', json(input.runtimeSamples)], ['runtime-log.csv', runtimeSamplesToCsv(input.runtimeSamples)]);
   }
+  const identifierWarnings = scanIdentifiers(records);
+  text.push([
+    'privacy-check.json',
+    json({
+      imagesIncluded: false,
+      identifierWarnings,
+      ...(input.network
+        ? {
+            network: {
+              requests: input.network.total,
+              externalHosts: input.network.externalHosts,
+              uploadedExternally: input.network.uploadedExternally,
+            },
+          }
+        : {}),
+    }),
+  ]);
   text.push([
     'environment.json',
     json({ appVersion: input.appVersion, generatedAt: input.generatedAt, ...Object.fromEntries(input.environment) }),
@@ -156,7 +196,7 @@ export async function buildBenchmarkBundle(input: BundleInput): Promise<Benchmar
   const files = text.map(([name, s]) => ({ name, data: enc.encode(s) }));
   const sums = await Promise.all(files.map(async (f) => `${await sha256Hex(f.data)}  ${f.name}`));
   files.push({ name: 'SHA256SUMS', data: enc.encode(sums.join('\n') + '\n') });
-  return { files, definition, lock };
+  return { files, definition, lock, identifierWarnings };
 }
 
 function readme(input: BundleInput, def: BenchmarkDefinition, lock: DatasetLockV2, names: string[]): string {
@@ -176,6 +216,7 @@ function readme(input: BundleInput, def: BenchmarkDefinition, lock: DatasetLockV
     '  SHA256SUMS',
     '',
     'Check the files with: sha256sum -c SHA256SUMS',
+    'privacy-check.json lists case or file names that look like dates, record numbers or names: check them before sharing.',
     'No image data is included: cases are named and hashed, never copied.',
     'For research use only. Not for diagnostic or clinical use.',
     '',

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { buildBenchmarkBundle, bundleZip, scoredCasesDataset } from '../src/lib/benchmark/bundle';
+import { buildBenchmarkBundle, bundleZip, scanIdentifiers, scoredCasesDataset } from '../src/lib/benchmark/bundle';
 import { parseBenchmarkDefinition, definitionMatchesLock } from '../src/lib/benchmark/definition';
 import { verifyDatasetLock } from '../src/lib/datasets/lock';
 import type { BenchmarkRecord } from '../src/lib/benchmark/types';
@@ -92,7 +92,7 @@ describe('buildBenchmarkBundle', () => {
     expect([...files.keys()].sort()).toEqual(
       [
         'README.txt', 'SHA256SUMS', 'benchmark-definition.json', 'case-level.csv', 'classification-cases.csv',
-        'environment.json', 'models.json', 'records.json', 'reference-lock.json', 'report.html', 'scored-cases.json',
+        'environment.json', 'models.json', 'privacy-check.json', 'records.json', 'reference-lock.json', 'report.html', 'scored-cases.json',
       ].sort()
     );
     const sums = files.get('SHA256SUMS')!.trim().split('\n');
@@ -119,5 +119,15 @@ describe('buildBenchmarkBundle', () => {
     expect(await verifyDatasetLock(dataset, fileHashes, lock)).toBe(true);
     dataset.cases[2].referenceClass = 0;
     expect(await verifyDatasetLock(dataset, fileHashes, lock)).toBe(false);
+  });
+});
+
+describe('scanIdentifiers', () => {
+  it('flags case names that look like a record number or a date, with redacted samples', () => {
+    expect(scanIdentifiers(records)).toEqual([]);
+    const leaky = { ...seg('A:c1', 'A', 0.9), case: { caseId: 'MRN_123456789', imageName: 'scan_20240311.nii' } };
+    const w = scanIdentifiers([leaky]);
+    expect(w.map((x) => x.kind).sort()).toEqual(['date', 'mrn']);
+    expect(JSON.stringify(w)).not.toContain('123456789');
   });
 });

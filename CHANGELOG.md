@@ -212,6 +212,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Benchmarking plan, phases 1, 2 and 4** (status in
+  [docs/benchmark/PLAN_STATUS.md](docs/benchmark/PLAN_STATUS.md)):
+  - Model record (`tamias.modelrecord.v1`) and a browser runtime check of every registered
+    ONNX model: custom domains, external data, opset, operators without a WebGPU kernel,
+    Conv3D, precision, quantisation, layout and normalisation hints.
+  - Threshold table with the Youden point, FROC score, missed-lesion list, volumes in mL for
+    Bland-Altman. Metrics checked against scikit-learn, SimpleITK and MONAI's surface-distance
+    algorithm (`tests/metrics.reference.test.ts`).
+  - Runtime log of every model run, failed ones included: stage times, memory, browser, OS,
+    execution provider and GPU; grouped under **Benchmark → Analysis and governance → Runtime
+    and environments**.
+  - Dataset manifest from DICOM headers, one case per series, with ground truth from SEG or
+    RTSTRUCT and the de-identification status; nothing identifying is kept.
+  - Full HTML report with print to PDF; model card addendum with each model's local results.
+  - Reference-set lock v2 (case list, labels and files), benchmark definitions bound to it, a
+    reproducibility bundle ZIP with SHA256SUMS, and a CLAIM 2024 checklist draft.
+
 - **Crash reports.** Errors the app did not handle are kept on this device:
   - uncaught errors and rejected promises,
   - render errors,
