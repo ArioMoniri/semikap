@@ -33,6 +33,7 @@
   "dependencies": {
     "@cornerstonejs/core": "^3.33.5",
     "@cornerstonejs/tools": "^3.33.5",
+    "@huggingface/transformers": "^4.3.2",
     "@niivue/niivue": "^0.44.2",
     "@radix-ui/react-collapsible": "^1.1.2",
     "@radix-ui/react-dialog": "^1.1.4",

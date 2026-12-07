@@ -1,0 +1,52 @@
+{
+  "schema": "tamias.foundation.v1",
+  "task": "embedding",
+  "runtime": "ort",
+  "name": "Toy encoder A",
+  "version": "1.0.0-int8",
+  "family": "other",
+  "license": {
+    "spdx": "Apache-2.0",
+    "name": "Apache-2.0 (synthetic test fixture)",
+    "nonCommercial": false,
+    "noDerivatives": false,
+    "gated": false,
+    "clinicalUse": "prohibited"
+  },
+  "files": [
+    {
+      "role": "encoder",
+      "path": "toy_encoder_int8.onnx",
+      "sha256": "49fe4b68e57c3ceb960c760313a90ff971bd44bf56d9dced743f20b0b6ea6ed2",
+      "dtype": "int8"
+    }
+  ],
+  "input": {
+    "kind": "image",
+    "name": "pixel_values",
+    "size": [
+      32,
+      32
+    ],
+    "channels": 3,
+    "rescale": 0.00392156862745098,
+    "mean": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "std": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "layout": "NCHW"
+  },
+  "output": {
+    "name": "embeddings",
+    "pool": "none",
+    "dim": 16,
+    "normalize": false
+  },
+  "preferredEP": "wasm"
+}

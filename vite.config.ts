@@ -89,7 +89,9 @@ export default defineConfig({
   },
   optimizeDeps: {
     // ORT ships its own WASM/glue; pre-bundling breaks the worker imports.
-    exclude: ['onnxruntime-web'],
+    // Transformers.js carries its own (newer) onnxruntime-web; keep it un-prebundled
+    // too so its `new URL('*.wasm', import.meta.url)` resolves to a same-origin asset.
+    exclude: ['onnxruntime-web', '@huggingface/transformers'],
   },
   build: {
     target: 'es2022',
