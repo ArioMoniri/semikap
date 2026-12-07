@@ -11,6 +11,7 @@ import { useLabelSchemaStore } from '../lib/labels/store';
 import {
   activeLabels,
   addLabel,
+  nextLabelColor,
   codesToCheck,
   labelSchemaToJson,
   parseLabelSchema,
@@ -142,8 +143,7 @@ export function LabelSchemaSection() {
   function add() {
     if (!schema || !newName.trim()) return;
     try {
-      const palette = ['#0072b2', '#d55e00', '#009e73', '#cc79a7', '#e69f00', '#56b4e9', '#f0e442'];
-      const next = addLabel(schema, { name: newName.trim(), color: palette[schema.labels.length % palette.length]! });
+      const next = addLabel(schema, { name: newName.trim(), color: nextLabelColor(schema) });
       adopt(next, `Added "${newName.trim()}" as value ${next.labels.at(-1)!.value}.`);
       setNewName('');
     } catch (e) {

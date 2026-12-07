@@ -8,6 +8,7 @@ import {
   findLabel,
   labelSchemaToJson,
   LabelSchemaError,
+  nextLabelColor,
   nextLabelValue,
   normalizeLabelName,
   parseLabelSchema,
@@ -76,6 +77,8 @@ describe('label schema parser', () => {
   it('never gives a retired value to a new label', () => {
     const retired = retireLabel(organs, 4);
     expect(nextLabelValue(retired)).toBe(5);
+    expect(nextLabelColor(retired)).toMatch(/^#[0-9a-f]{6}$/);
+    expect(nextLabelColor(retired)).not.toBe(nextLabelColor(addLabel(retired, { name: 'X', color: '#000000' })));
     const added = addLabel(retired, { name: 'Pancreas', color: '#e69f00' });
     expect(added.labels.map((l) => [l.value, l.name, !!l.retired])).toEqual([
       [1, 'Liver', false],

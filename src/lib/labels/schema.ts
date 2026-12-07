@@ -208,6 +208,14 @@ export function nextLabelValue(schema: LabelSchema): number {
   return schema.labels.reduce((m, l) => Math.max(m, l.value), 0) + 1;
 }
 
+/** Okabe-Ito colours (colour-blind safe), cycled for labels added in the editor. */
+const NEW_LABEL_COLORS = ['#0072b2', '#d55e00', '#009e73', '#cc79a7', '#e69f00', '#56b4e9', '#f0e442'] as const;
+
+/** A colour for the next label added to the schema. */
+export function nextLabelColor(schema: LabelSchema): string {
+  return NEW_LABEL_COLORS[schema.labels.length % NEW_LABEL_COLORS.length]!;
+}
+
 /** A copy of the schema with a new label at {@link nextLabelValue}. */
 export function addLabel(schema: LabelSchema, label: Omit<SchemaLabel, 'value'>): LabelSchema {
   const value = nextLabelValue(schema);
