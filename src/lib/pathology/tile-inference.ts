@@ -3,14 +3,24 @@
 // worker, a stub in tests).
 //
 // The ROI is walked in `stride` steps at the manifest's MPP. Each patch is
-// read as the full `patch` footprint (edge patches are padded by the
-// loader rather than stretched), run through the model and stitched back:
+// read as the full `patch` footprint (the part outside the slide is filled
+// with the manifest's padColor, white by default, rather than stretched),
+// run through the model and stitched back:
 //   segmentation   per-pixel argmax, later patches overwrite overlaps
-//   heatmap        per-pixel probability, averaged where patches overlap
-//   classification one softmax (label, score) per patch, also painted
+//   heatmap        positive-class (last channel) probability per pixel,
+//                  averaged where patches overlap
+//   classification one (label, probability) per patch, also painted
 //   detection      (x, y, score, class) rows, collected as points
+// Probabilities come from the manifest's `activation` (see activationFor).
 
-import type { PathologyManifest, PathologyROI, PathologyRunOutput, TileLoader } from '../../types';
+import type {
+  PathologyActivation,
+  PathologyManifest,
+  PathologyROI,
+  PathologyRunOutput,
+  TileLoader,
+} from '../../types';
+import { DETECTION_EMPTY, parseHex, transparentLabelFor } from './overlay';
 
 /** Largest result buffer on either axis. */
 export const MAX_RESULT_SIDE = 16384;
@@ -32,8 +42,23 @@ export interface TileInferenceArgs {
 
 export type TileInferenceResult = Pick<
   PathologyRunOutput,
-  'kind' | 'roi' | 'mpp' | 'resultWidth' | 'resultHeight' | 'buffer' | 'patches'
+  | 'kind'
+  | 'roi'
+  | 'mpp'
+  | 'resultWidth'
+  | 'resultHeight'
+  | 'buffer'
+  | 'patches'
+  | 'transparentLabel'
 >;
+
+/** The manifest's activation, or the default for its output kind:
+ *  softmax for classification, none (already probabilities) otherwise. */
+export function activationFor(
+  manifest: Pick<PathologyManifest, 'activation' | 'output'>
+): PathologyActivation {
+  return manifest.activation ?? (manifest.output.type === 'classification' ? 'softmax' : 'none');
+}
 
 export async function runTileInference(args: TileInferenceArgs): Promise<TileInferenceResult> {
   const { manifest, roi, loader } = args;
@@ -54,8 +79,11 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
   const total = cols * rows;
 
   const kind = manifest.output.type;
+  const activation = activationFor(manifest);
+  const pad = parseHex(manifest.padColor ?? '#ffffff');
   // Detections are also painted as small markers so they show on the overlay.
   const buffer = new Uint8Array(resultW * resultH);
+  if (kind === 'detection') buffer.fill(DETECTION_EMPTY);
   const heatSum = kind === 'heatmap' ? new Float32Array(resultW * resultH) : null;
   const heatCount = kind === 'heatmap' ? new Uint16Array(resultW * resultH) : null;
   const patches: NonNullable<PathologyRunOutput['patches']> = [];
@@ -69,14 +97,15 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
       const srcX = roi.x + dstX / scale;
       const srcY = roi.y + dstY / scale;
       const tile = await loader.readRegion(srcX, srcY, pw / scale, ph / scale, pw, ph);
+      flattenOnto(tile.rgba, pad);
       const out = await args.runPatch(preprocessPatch(tile.rgba, pw, ph, manifest), [1, 3, ph, pw]);
 
       if (kind === 'segmentation') {
         stitchArgmax(out, buffer, resultW, resultH, dstX, dstY, pw, ph);
       } else if (kind === 'heatmap') {
-        stitchHeatmap(out, heatSum!, heatCount!, resultW, resultH, dstX, dstY, pw, ph);
+        stitchHeatmap(out, activation, heatSum!, heatCount!, resultW, resultH, dstX, dstY, pw, ph);
       } else if (kind === 'classification') {
-        const { label, score } = softmaxArgmax(out.data);
+        const { label, score } = classify(out.data, activation);
         patches.push({ x: srcX, y: srcY, width: pw / scale, height: ph / scale, label, score });
         fillRect(buffer, resultW, resultH, dstX, dstY, pw, ph, label);
       } else {
@@ -86,6 +115,7 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
             const px = out.data[i] as number;
             const py = out.data[i + 1] as number;
             const label = stride >= 4 ? Math.round(out.data[i + 3] as number) : -1;
+            // Unlabelled detections paint as class 0; 255 means empty.
             patches.push({
               x: srcX + px / scale,
               y: srcY + py / scale,
@@ -94,7 +124,7 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
               label,
               score: out.data[i + 2] as number,
             });
-            const mark = Math.min(255, Math.max(1, label));
+            const mark = Math.min(DETECTION_EMPTY - 1, Math.max(0, label));
             fillRect(
               buffer,
               resultW,
@@ -127,8 +157,23 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
     resultWidth: resultW,
     resultHeight: resultH,
     buffer,
+    transparentLabel: transparentLabelFor(manifest.output),
     ...(patches.length > 0 ? { patches } : {}),
   };
+}
+
+/** Composite RGBA over an opaque colour in place: pixels the loader left
+ *  transparent (outside the slide) take the pad colour. */
+function flattenOnto(rgba: Uint8ClampedArray, [r, g, b]: [number, number, number]): void {
+  for (let i = 0; i < rgba.length; i += 4) {
+    const a = rgba[i + 3] as number;
+    if (a === 255) continue;
+    const f = a / 255;
+    rgba[i] = (rgba[i] as number) * f + r * (1 - f);
+    rgba[i + 1] = (rgba[i + 1] as number) * f + g * (1 - f);
+    rgba[i + 2] = (rgba[i + 2] as number) * f + b * (1 - f);
+    rgba[i + 3] = 255;
+  }
 }
 
 /** RGBA HWC uint8 → CHW float32 in the manifest's channel order and
@@ -204,8 +249,11 @@ function stitchArgmax(
   }
 }
 
+/** Heatmap: the probability of the last channel (the positive class) at
+ *  each output pixel, [1, C, H, W]; or one value per patch, [1, C]. */
 function stitchHeatmap(
   out: PatchOutput,
+  activation: PathologyActivation,
   sum: Float32Array,
   count: Uint16Array,
   outW: number,
@@ -216,10 +264,19 @@ function stitchHeatmap(
   ph: number
 ): void {
   const spatial = out.dims.length === 4 ? out.dims : null;
+  const C = spatial ? (spatial[1] as number) : out.data.length;
   const H = spatial ? (spatial[2] as number) : 1;
   const W = spatial ? (spatial[3] as number) : 1;
-  // A non-spatial output is one probability for the whole patch.
-  const patchScore = spatial ? 0 : (out.data[out.data.length - 1] as number);
+  if (activation === 'softmax' && C < 2) {
+    throw new Error(SINGLE_SOFTMAX);
+  }
+  const plane = H * W;
+  const probs = new Float32Array(plane);
+  const channel = new Float32Array(C);
+  for (let p = 0; p < plane; p++) {
+    for (let c = 0; c < C; c++) channel[c] = out.data[c * plane + p] as number;
+    probs[p] = positiveProbability(channel, activation);
+  }
   for (let yy = 0; yy < ph; yy++) {
     const oy = dstY + yy;
     if (oy >= outH) break;
@@ -227,7 +284,7 @@ function stitchHeatmap(
     for (let xx = 0; xx < pw; xx++) {
       const ox = dstX + xx;
       if (ox >= outW) break;
-      const v = spatial ? (out.data[sy * W + Math.floor((xx * W) / pw)] as number) : patchScore;
+      const v = probs[sy * W + Math.floor((xx * W) / pw)] as number;
       const i = oy * outW + ox;
       sum[i] = (sum[i] as number) + v;
       count[i] = (count[i] as number) + 1;
@@ -248,6 +305,47 @@ function fillRect(
   for (let y = dstY; y < Math.min(outH, dstY + h); y++) {
     buf.fill(value, y * outW + dstX, y * outW + Math.min(outW, dstX + w));
   }
+}
+
+const SINGLE_SOFTMAX =
+  'The model has a single output, and softmax over one value is always 1. ' +
+  'Set "activation": "sigmoid" (logit) or "none" (probability) in the manifest.';
+
+function sigmoid(v: number): number {
+  return 1 / (1 + Math.exp(-v));
+}
+
+/** Probability of the last channel under the activation. */
+function positiveProbability(values: Float32Array, activation: PathologyActivation): number {
+  const last = values[values.length - 1] as number;
+  if (activation === 'sigmoid') return sigmoid(last);
+  if (activation === 'none') return last;
+  let max = -Infinity;
+  for (const v of values) max = Math.max(max, v);
+  let denom = 0;
+  for (const v of values) denom += Math.exp(v - max);
+  return Math.exp(last - max) / denom;
+}
+
+/** Patch label and its probability. A single sigmoid / probability output
+ *  is binary: label 1 when p >= 0.5, else label 0 with 1 - p. */
+export function classify(
+  values: Float32Array,
+  activation: PathologyActivation
+): { label: number; score: number } {
+  if (values.length === 1) {
+    if (activation === 'softmax') throw new Error(SINGLE_SOFTMAX);
+    const v = values[0] as number;
+    const p = activation === 'sigmoid' ? sigmoid(v) : v;
+    return p >= 0.5 ? { label: 1, score: p } : { label: 0, score: 1 - p };
+  }
+  if (activation === 'softmax') return softmaxArgmax(values);
+  let best = 0;
+  for (let i = 1; i < values.length; i++) {
+    if ((values[i] as number) > (values[best] as number)) best = i;
+  }
+  const v = values[best] as number;
+  return { label: best, score: activation === 'sigmoid' ? sigmoid(v) : v };
 }
 
 /** Index and softmax probability of the largest logit. */

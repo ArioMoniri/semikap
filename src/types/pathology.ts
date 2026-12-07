@@ -16,14 +16,7 @@ export type Mpp = number;
 
 /** Pathology-mode source format. Drives which tile-source loader runs
  *  and what error message to show when the file is unsupported. */
-export type PathologyFormat =
-  | 'ome-tiff'
-  | 'png'
-  | 'jpeg'
-  | 'tiff'
-  | 'svs'
-  | 'ndpi'
-  | 'unknown';
+export type PathologyFormat = 'ome-tiff' | 'png' | 'jpeg' | 'tiff' | 'svs' | 'ndpi' | 'unknown';
 
 export function detectPathologyFormat(filename: string): PathologyFormat {
   const f = filename.toLowerCase();
@@ -69,10 +62,29 @@ export interface TileBitmap {
   rgba: Uint8ClampedArray;
 }
 
+/** Intensity window, in stored sample values, mapped to display 0..255. */
+export interface DisplayRange {
+  low: number;
+  high: number;
+}
+
+/** Display window of a slide stored with more than 8 bits per sample
+ *  (fluorescence, float exports). One window applies to the whole slide
+ *  so neighbouring tiles match. */
+export interface SlideDisplayWindow {
+  /** Computed once per slide from the coarsest pyramid level. */
+  readonly auto: DisplayRange;
+  current(): DisplayRange;
+  /** Tiles read after this call use the new window. */
+  set(range: DisplayRange): void;
+}
+
 /** Tile-source contract. The OpenSeadragon tile source, the inference
  *  worker and SAM all read pixels through `readRegion`. */
 export interface TileLoader {
   meta: SlideMetadata;
+  /** Present only for slides with more than 8 bits per sample. */
+  display?: SlideDisplayWindow;
   /** Read a level-0 rectangle resampled to `targetW × targetH`. The loader
    *  picks the stored pyramid level that best matches the downsample.
    *  Parts of the rectangle outside the slide come back transparent. */
@@ -101,11 +113,7 @@ export interface TileLoader {
  *    as points/boxes; not exported as a mask.
  *  - `heatmap`: continuous 0..1 score per patch (e.g. tumor probability).
  *    Stitched into a coarse heatmap. */
-export type PathologyOutputKind =
-  | 'segmentation'
-  | 'classification'
-  | 'detection'
-  | 'heatmap';
+export type PathologyOutputKind = 'segmentation' | 'classification' | 'detection' | 'heatmap';
 
 export type PathologyNormalization =
   | { type: 'none' }
@@ -114,6 +122,8 @@ export type PathologyNormalization =
   | { type: 'imagenet'; mean: [number, number, number]; std: [number, number, number] }
   /** Min-max scaling to [0, 1] then optional centring on 0.5. */
   | { type: 'minmax'; min: number; max: number };
+
+export type PathologyActivation = 'softmax' | 'sigmoid' | 'none';
 
 export interface PathologyManifest {
   /** Human-readable name. */
@@ -139,8 +149,16 @@ export interface PathologyManifest {
   channelOrder: 'rgb' | 'bgr';
   /** Normalisation applied to each channel after dividing by 255. */
   normalization: PathologyNormalization;
+  /** Colour given to the part of an edge patch that lies outside the
+   *  slide, before normalisation. Default '#ffffff' (empty glass). */
+  padColor?: string;
 
   // Output ----------------------------------------------------------------
+  /** How raw outputs become probabilities, for classification and heatmap
+   *  models: `softmax` over the class axis, `sigmoid` per value, or `none`
+   *  when the model already outputs probabilities. Default: `softmax` for
+   *  classification, `none` for heatmap (TAMIAS 0.x behaviour). */
+  activation?: PathologyActivation;
   output:
     | {
         type: 'segmentation';
@@ -148,11 +166,16 @@ export interface PathologyManifest {
         labels: Record<number, string>;
         /** Optional CSS hex per label. */
         colors?: Record<number, string>;
+        /** Label drawn transparent on the overlay. Default 0 (background);
+         *  null paints every label. */
+        transparentLabel?: number | null;
       }
     | {
         type: 'classification';
         labels: Record<number, string>;
         colors?: Record<number, string>;
+        /** Default null: every class, including 0, is painted. */
+        transparentLabel?: number | null;
       }
     | {
         type: 'heatmap';
@@ -210,6 +233,10 @@ export interface PathologyRunOutput {
   /** For segmentation: per-pixel label index (0 .. numClasses-1).
    *  For heatmap: per-pixel score, scaled 0..255 for compact transfer. */
   buffer: Uint8Array;
+  /** Buffer value drawn transparent on the overlay: the manifest's
+   *  background label for segmentation (default 0), 255 for detection
+   *  (no detection), null when every value is a class. */
+  transparentLabel: number | null;
   /** For classification / detection: structured per-patch results. */
   patches?: Array<{
     /** Top-left of the patch at level 0. */
@@ -222,6 +249,9 @@ export interface PathologyRunOutput {
     label: number;
     score: number;
   }>;
+  /** Slide calibration the run used (µm/px at level 0), added by the UI
+   *  so exports record it even if the calibration changes later. */
+  calibration?: { x: number; y: number; source: 'file' | 'sidecar' | 'manual' };
   /** ONNX provider that serviced the run. */
   provider: 'webgpu' | 'webnn' | 'wasm';
   attempted: string[];

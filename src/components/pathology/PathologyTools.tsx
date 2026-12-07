@@ -25,8 +25,9 @@ interface Props {
   onBrushRadius(r: number): void;
 }
 
-/** Navigation, ruler and annotation brush. There is no window/level on a
- *  slide (RGB, already rendered) and no MPR plane. */
+/** Navigation, ruler and annotation brush. RGB slides have no
+ *  window/level; slides with more than 8 bits per sample get a display
+ *  window in the Slide section. */
 export function PathologyTools({
   viewer,
   enabled,

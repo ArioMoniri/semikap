@@ -35,6 +35,14 @@ export function parsePathologyManifest(raw: unknown): PathologyManifest {
 
   const channelOrder = expectEnum(m, 'channelOrder', ['rgb', 'bgr'] as const);
   const normalization = parseNormalization(m.normalization);
+  const activation =
+    m.activation === undefined
+      ? undefined
+      : expectEnum(m, 'activation', ['softmax', 'sigmoid', 'none'] as const);
+  if (m.padColor !== undefined && !(typeof m.padColor === 'string' && isHexColor(m.padColor))) {
+    throw new Error('Manifest "padColor" must be a #rrggbb colour.');
+  }
+  const padColor = typeof m.padColor === 'string' ? m.padColor : undefined;
 
   const out = m.output;
   if (typeof out !== 'object' || out === null) {
@@ -43,9 +51,33 @@ export function parsePathologyManifest(raw: unknown): PathologyManifest {
   const outObj = out as Record<string, unknown>;
   const outType = outObj.type;
   let output: PathologyManifest['output'];
+  if (
+    outObj.transparentLabel !== undefined &&
+    outType !== 'segmentation' &&
+    outType !== 'classification'
+  ) {
+    throw new Error(
+      'Manifest "output.transparentLabel" applies to segmentation or classification outputs only.'
+    );
+  }
   switch (outType) {
     case 'segmentation':
-    case 'classification':
+    case 'classification': {
+      const labels = parseLabels(outObj.labels, 'output.labels');
+      const t = outObj.transparentLabel;
+      if (t !== undefined && t !== null && !(typeof t === 'number' && t in labels)) {
+        throw new Error(
+          'Manifest "output.transparentLabel" must be a declared label index or null.'
+        );
+      }
+      output = {
+        type: outType,
+        labels,
+        ...(outObj.colors ? { colors: parseColors(outObj.colors, 'output.colors') } : {}),
+        ...(t !== undefined ? { transparentLabel: t as number | null } : {}),
+      };
+      break;
+    }
     case 'detection':
       output = {
         type: outType,
@@ -104,6 +136,8 @@ export function parsePathologyManifest(raw: unknown): PathologyManifest {
     stride,
     channelOrder,
     normalization,
+    ...(padColor ? { padColor } : {}),
+    ...(activation ? { activation } : {}),
     output,
     preferredEP,
     ...(sha256 ? { sha256 } : {}),

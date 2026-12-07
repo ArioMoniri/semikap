@@ -5,7 +5,7 @@
 
 import { detectPathologyFormat } from '../../../types';
 import type { TileLoader } from '../../../types';
-import { createOmeTiffTileLoader } from './ome-tiff';
+import { createOmeTiffTileLoader, SlideFormatError } from './ome-tiff';
 import { createSingleFileTileLoader } from './single-file';
 
 export type SlideContainer = 'tiff' | 'png' | 'jpeg' | 'unknown';
@@ -40,6 +40,7 @@ export async function openSlide({
     try {
       return await createOmeTiffTileLoader(bytes, filename);
     } catch (e) {
+      if (e instanceof SlideFormatError) throw e;
       throw conversionError(filename, (e as Error).message);
     }
   }
@@ -53,11 +54,20 @@ export async function openSlide({
 
 function conversionError(filename: string, cause: string): Error {
   const format = detectPathologyFormat(filename);
+  if (format === 'ome-tiff') {
+    // Already the target format: re-exporting is the only useful advice.
+    return new Error(
+      `OME-TIFF file ${filename} could not be opened: ${cause}\n\n` +
+        `The file may be damaged or use a TIFF feature TAMIAS does not read. ` +
+        `Re-export it, for example in QuPath (File > Export > OME-TIFF) or with ` +
+        `bfconvert -pyramid-resolutions 4 -compression JPEG "${filename}" out.ome.tif.`
+    );
+  }
   const vendor =
     format === 'svs' ? 'Aperio SVS file' : format === 'ndpi' ? 'Hamamatsu NDPI file' : 'TIFF file';
   return new Error(
     `${vendor} ${filename} could not be opened: ${cause}\n\n` +
-      `Common causes are JPEG 2000 compression, NDPI files over 4 GB, or a damaged file. ` +
+      `Common causes are NDPI files over 4 GB or a damaged file. ` +
       `Convert it to OME-TIFF offline:\n\n` +
       `  bioformats2raw "${filename}" out.zarr && raw2ometiff out.zarr out.ome.tif\n\n` +
       `or in QuPath: File > Export > OME-TIFF.`

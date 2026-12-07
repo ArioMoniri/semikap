@@ -40,6 +40,8 @@ interface Props {
   mpp: SlideCalibration | null;
   measurement: DistanceMeasurement | null;
   samMask: SamMaskRecord | null;
+  /** SHA-256 of the slide file, computed in the background on open. */
+  slideHash: Promise<string> | null;
   viewer(): OsdViewer | null;
 }
 
@@ -52,6 +54,7 @@ export function PathologyExportPanel({
   mpp,
   measurement,
   samMask,
+  slideHash,
   viewer,
 }: Props) {
   const [note, setNote] = useState<string | null>(null);
@@ -62,18 +65,20 @@ export function PathologyExportPanel({
     [result, slide]
   );
 
-  const slideInfo = useCallback((): SidecarInputs['slide'] | null => {
+  const slideInfo = useCallback(async (): Promise<SidecarInputs['slide'] | null> => {
     if (!slide || !meta) return null;
+    const sha256 = slideHash ? await slideHash.catch(() => null) : null;
     return {
       name: slide.name,
       bytes: slide.bytes.byteLength,
+      sha256,
       width: meta.width,
       height: meta.height,
       mppX: mpp?.x ?? null,
       mppY: mpp?.y ?? null,
       mppSource: mpp?.source ?? null,
     };
-  }, [slide, meta, mpp]);
+  }, [slide, meta, mpp, slideHash]);
 
   const resultFiles = useCallback(() => {
     if (!resultStem || !result) return null;
@@ -91,7 +96,9 @@ export function PathologyExportPanel({
     const rgba = labelBufferToRgba(
       output.buffer,
       resolveLabelColors(model.manifest.output),
-      output.kind === 'heatmap' ? 'heatmap' : 'labels'
+      output.kind === 'heatmap' ? 'heatmap' : 'labels',
+      200,
+      output.transparentLabel
     );
     const png = await rgbaToPng(rgba, output.resultWidth, output.resultHeight);
     if (png) await saveBytes(png, files.overlay, 'PNG image', '.png');
@@ -108,7 +115,7 @@ export function PathologyExportPanel({
 
   const saveResultJson = useCallback(async () => {
     const files = resultFiles();
-    const s = slideInfo();
+    const s = await slideInfo();
     if (!result || !files || !s || !resultStem) return;
     const sidecar = buildResultSidecar({
       appVersion: __APP_VERSION__,
@@ -127,7 +134,7 @@ export function PathologyExportPanel({
 
   const saveAnnotations = useCallback(async () => {
     const v = viewer();
-    const s = slideInfo();
+    const s = await slideInfo();
     if (!v || !s || !slide) return;
     const brush = v.getBrushBuffer();
     const painted = brush.buffer.some((x) => x > 0);
@@ -160,7 +167,7 @@ export function PathologyExportPanel({
   }, [viewer, slideInfo, slide, measurement]);
 
   const saveSam = useCallback(async () => {
-    const s = slideInfo();
+    const s = await slideInfo();
     if (!samMask || !s || !slide) return;
     const stem = exportStem([slide.name, 'sam']);
     const binary = new Uint8Array(samMask.mask.length);

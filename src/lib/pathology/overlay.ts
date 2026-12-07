@@ -13,7 +13,7 @@ export const DEFAULT_LABEL_PALETTE = [
   '#d946ef',
 ] as const;
 
-const HEX = /^#?([0-9a-f]{6})$/i;
+const HEX = /^#([0-9a-f]{6})$/i;
 
 export function isHexColor(value: string): boolean {
   return HEX.test(value);
@@ -26,30 +26,55 @@ export function parseHex(hex: string): [number, number, number] {
   return [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
 }
 
-/** Label → colour for every non-background label the manifest declares.
- *  For heatmaps, key 1 is the colour of a score of 1.0. */
+/** Overlay value drawn transparent for a manifest output: the background
+ *  label for segmentation (default 0), "no detection" (255) for
+ *  detection, none for classification unless the manifest names one. */
+export function transparentLabelFor(output: PathologyManifest['output']): number | null {
+  switch (output.type) {
+    case 'segmentation':
+      return output.transparentLabel === undefined ? 0 : output.transparentLabel;
+    case 'classification':
+      return output.transparentLabel ?? null;
+    case 'detection':
+      return DETECTION_EMPTY;
+    default:
+      return null;
+  }
+}
+
+/** Buffer value for "no detection here" in detection results. */
+export const DETECTION_EMPTY = 255;
+
+function paletteColor(label: number): string {
+  const n = DEFAULT_LABEL_PALETTE.length;
+  return DEFAULT_LABEL_PALETTE[(((label - 1) % n) + n) % n]!;
+}
+
+/** Label → colour for every label the manifest declares except the
+ *  transparent one. For heatmaps, key 1 is the colour of a score of 1.0. */
 export function resolveLabelColors(output: PathologyManifest['output']): Record<number, string> {
   if (output.type === 'heatmap') return { 1: output.color ?? '#ef4444' };
+  const transparent = transparentLabelFor(output);
   const colors: Record<number, string> = {};
   for (const key of Object.keys(output.labels)) {
     const label = Number(key);
-    if (label === 0) continue;
-    colors[label] =
-      output.colors?.[label] ?? DEFAULT_LABEL_PALETTE[(label - 1) % DEFAULT_LABEL_PALETTE.length]!;
+    if (label === transparent) continue;
+    colors[label] = output.colors?.[label] ?? paletteColor(label);
   }
   return colors;
 }
 
 /**
- * Paint a one-byte-per-pixel result into RGBA. Label maps: label 0 is
- * transparent, other labels use `colors` at `alpha`. Heatmaps: every pixel
- * uses colours[1] with alpha = score (0..255).
+ * Paint a one-byte-per-pixel result into RGBA. Label maps: `transparent`
+ * (if not null) stays clear, other labels use `colors` at `alpha`.
+ * Heatmaps: every pixel uses colours[1] with alpha = score (0..255).
  */
 export function labelBufferToRgba(
   buffer: Uint8Array,
   colors: Record<number, string>,
   kind: 'labels' | 'heatmap',
-  alpha = 200
+  alpha = 200,
+  transparent: number | null = 0
 ): Uint8ClampedArray {
   const out = new Uint8ClampedArray(buffer.length * 4);
   if (kind === 'heatmap') {
@@ -66,10 +91,12 @@ export function labelBufferToRgba(
   for (const [k, v] of Object.entries(colors)) palette.set(Number(k), parseHex(v));
   for (let i = 0; i < buffer.length; i++) {
     const label = buffer[i] as number;
-    if (label === 0) continue;
-    const c =
-      palette.get(label) ??
-      parseHex(DEFAULT_LABEL_PALETTE[(label - 1) % DEFAULT_LABEL_PALETTE.length]!);
+    if (label === transparent) continue;
+    let c = palette.get(label);
+    if (!c) {
+      c = parseHex(paletteColor(label));
+      palette.set(label, c);
+    }
     out[i * 4] = c[0];
     out[i * 4 + 1] = c[1];
     out[i * 4 + 2] = c[2];

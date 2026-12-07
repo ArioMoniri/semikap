@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Crosshair, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { CollapsibleSection } from '../ui/Collapsible';
@@ -21,7 +21,9 @@ import {
 } from '../../lib/pathology/osd-viewer';
 import { labelBufferToRgba, resolveLabelColors } from '../../lib/pathology/overlay';
 import { roiAround } from '../../lib/pathology/sam-roi';
-import type { PathologyRunOutput, PickedSlide, SlideMetadata } from '../../types';
+import { sha256Streamed } from '../../lib/pathology/sha256';
+import type { DisplayRange, PathologyRunOutput, PickedSlide, SlideMetadata } from '../../types';
+import { DisplayWindowControls } from './DisplayWindowControls';
 
 export interface SlideCalibration {
   x: number;
@@ -59,6 +61,13 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
   const [samMask, setSamMask] = useState<SamMaskRecord | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [slideHash, setSlideHash] = useState<Promise<string> | null>(null);
+  /** Display window of a slide with more than 8 bits per sample. */
+  const [display, setDisplay] = useState<{ auto: DisplayRange; current: DisplayRange } | null>(
+    null
+  );
+  const hashAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => hashAbort.current?.abort(), []);
 
   const storeErrors = useAppStore((s) => s.errors);
   const clearStoreErrors = useAppStore((s) => s.clearErrors);
@@ -82,6 +91,14 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
       }
       setSlide(s);
       setMeta({ ...v.meta });
+      setDisplay(v.display ? { auto: v.display.auto, current: v.display.current() } : null);
+      // Slide checksum for export provenance, hashed in the background.
+      hashAbort.current?.abort();
+      const ctrl = new AbortController();
+      hashAbort.current = ctrl;
+      const hash = sha256Streamed(s.bytes, { signal: ctrl.signal });
+      hash.catch(() => undefined);
+      setSlideHash(hash);
       if (v.meta.mppX !== null && v.meta.mppY !== null) {
         setMpp({ x: v.meta.mppX, y: v.meta.mppY, source: 'file' });
       } else if (s.mpp !== undefined) {
@@ -114,6 +131,17 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
       });
     },
     [dragMode, brushLabel, brushRadius]
+  );
+
+  const handleDisplayRange = useCallback(
+    (range: DisplayRange) => {
+      const v = viewer();
+      if (!v?.display) return;
+      v.display.set(range);
+      v.refreshTiles();
+      setDisplay({ auto: v.display.auto, current: v.display.current() });
+    },
+    [viewer]
   );
 
   const handleManualMpp = useCallback(
@@ -170,7 +198,9 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
         rgba: labelBufferToRgba(
           output.buffer,
           colors,
-          output.kind === 'heatmap' ? 'heatmap' : 'labels'
+          output.kind === 'heatmap' ? 'heatmap' : 'labels',
+          200,
+          output.transparentLabel
         ),
         width: output.resultWidth,
         height: output.resultHeight,
@@ -246,6 +276,13 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
 
         <CollapsibleSection title="Slide" defaultOpen>
           <PathologySlidePicker onPicked={handleSlide} current={slide} />
+          {display ? (
+            <DisplayWindowControls
+              auto={display.auto}
+              current={display.current}
+              onApply={handleDisplayRange}
+            />
+          ) : null}
         </CollapsibleSection>
 
         <CollapsibleSection title="Examples" defaultOpen={!slide}>
@@ -268,6 +305,7 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
             model={model}
             onManualMpp={handleManualMpp}
             getVisibleRegion={() => viewer()?.getVisibleRegion() ?? null}
+            getDisplayRange={() => viewer()?.display?.current() ?? null}
             onResult={handleResult}
           />
         </CollapsibleSection>
@@ -306,6 +344,7 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
             mpp={mpp}
             measurement={measurement}
             samMask={samMask}
+            slideHash={slideHash}
             viewer={viewer}
           />
         </CollapsibleSection>

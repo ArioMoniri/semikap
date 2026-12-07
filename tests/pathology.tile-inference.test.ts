@@ -149,7 +149,159 @@ describe('runTileInference', () => {
     // The overlay needs a full-size buffer: detections become small markers.
     expect(res.buffer.length).toBe(res.resultWidth * res.resultHeight);
     expect(res.buffer[20 * res.resultWidth + 10]).toBe(1);
-    expect(res.buffer[0]).toBe(0);
+    expect(res.buffer[0]).toBe(255);
+  });
+
+  it('pads the part of an edge patch outside the slide with white by default', async () => {
+    const inputs: Float32Array[] = [];
+    await runTileInference({
+      loader: fakeLoader(4, 4),
+      manifest: manifest({ patch: [8, 8], stride: [8, 8] }),
+      roi: { x: 0, y: 0, width: 4, height: 4 },
+      slideMpp: 1,
+      runPatch: async (input, dims) => {
+        inputs.push(input.slice());
+        return thresholdModel(0)(input, dims);
+      },
+    });
+    const n = 64;
+    // Pixel (6, 6) is outside the 4 x 4 slide: R, G and B are 1.0 (white).
+    const i = 6 * 8 + 6;
+    expect([inputs[0]![i], inputs[0]![n + i], inputs[0]![2 * n + i]]).toEqual([1, 1, 1]);
+    // Pixel (1, 1) is inside: R = floor(1 / 2) = 0, G = B = 0.
+    expect(inputs[0]![9]).toBe(0);
+  });
+
+  it('pads with the manifest padColor', async () => {
+    const inputs: Float32Array[] = [];
+    await runTileInference({
+      loader: fakeLoader(4, 4),
+      manifest: manifest({ patch: [8, 8], stride: [8, 8], padColor: '#000000' }),
+      roi: { x: 0, y: 0, width: 4, height: 4 },
+      slideMpp: 1,
+      runPatch: async (input, dims) => {
+        inputs.push(input.slice());
+        return thresholdModel(0)(input, dims);
+      },
+    });
+    expect(inputs[0]![6 * 8 + 6]).toBe(0);
+  });
+
+  it.each([
+    ['softmax', [0, Math.log(3)], 1, 0.75],
+    ['none', [0.2, 0.7], 1, 0.7],
+    ['sigmoid', [-2, 1], 1, 1 / (1 + Math.exp(-1))],
+  ] as const)('classification applies activation %s', async (activation, logits, label, score) => {
+    const res = await runTileInference({
+      loader: fakeLoader(256, 256),
+      manifest: manifest({
+        activation,
+        output: { type: 'classification', labels: { 0: 'normal', 1: 'tumour' } },
+      }),
+      roi: { x: 0, y: 0, width: 256, height: 256 },
+      slideMpp: 1,
+      runPatch: async () => ({ data: new Float32Array(logits), dims: [1, 2] }),
+    });
+    expect(res.patches![0]!.label).toBe(label);
+    expect(res.patches![0]!.score).toBeCloseTo(score);
+  });
+
+  it('treats a single sigmoid output as the positive class probability', async () => {
+    const res = await runTileInference({
+      loader: fakeLoader(256, 256),
+      manifest: manifest({
+        activation: 'sigmoid',
+        output: { type: 'classification', labels: { 0: 'normal', 1: 'tumour' } },
+      }),
+      roi: { x: 0, y: 0, width: 256, height: 256 },
+      slideMpp: 1,
+      runPatch: async () => ({ data: new Float32Array([-Math.log(3)]), dims: [1, 1] }),
+    });
+    // sigmoid(-ln 3) = 0.25 → class 0 with probability 0.75.
+    expect(res.patches![0]!.label).toBe(0);
+    expect(res.patches![0]!.score).toBeCloseTo(0.75);
+    expect(res.transparentLabel).toBeNull();
+  });
+
+  it('rejects softmax over a single output channel', async () => {
+    await expect(
+      runTileInference({
+        loader: fakeLoader(256, 256),
+        manifest: manifest({
+          activation: 'softmax',
+          output: { type: 'classification', labels: { 0: 'normal', 1: 'tumour' } },
+        }),
+        roi: { x: 0, y: 0, width: 256, height: 256 },
+        slideMpp: 1,
+        runPatch: async () => ({ data: new Float32Array([0.3]), dims: [1, 1] }),
+      })
+    ).rejects.toThrow(/single output.*sigmoid/);
+  });
+
+  it('reads the heatmap from the last channel (the positive class)', async () => {
+    const res = await runTileInference({
+      loader: fakeLoader(2, 1),
+      manifest: manifest({
+        patch: [2, 1],
+        stride: [2, 1],
+        activation: 'softmax',
+        output: { type: 'heatmap', label: 'tumour' },
+      }),
+      roi: { x: 0, y: 0, width: 2, height: 1 },
+      slideMpp: 1,
+      // Two channels, two pixels: logits (0, ln 3) and (ln 3, 0).
+      runPatch: async () => ({
+        data: new Float32Array([0, Math.log(3), Math.log(3), 0]),
+        dims: [1, 2, 1, 2],
+      }),
+    });
+    expect(Array.from(res.buffer)).toEqual([Math.round(0.75 * 255), Math.round(0.25 * 255)]);
+  });
+
+  it('keeps class 0 visible for classification and segmentation background transparent', async () => {
+    const cls = await runTileInference({
+      loader: fakeLoader(256, 256),
+      manifest: manifest({ output: { type: 'classification', labels: { 0: 'a', 1: 'b' } } }),
+      roi: { x: 0, y: 0, width: 256, height: 256 },
+      slideMpp: 1,
+      runPatch: async () => ({ data: new Float32Array([1, 0]), dims: [1, 2] }),
+    });
+    expect(cls.transparentLabel).toBeNull();
+    const seg = await runTileInference({
+      loader: fakeLoader(256, 256),
+      manifest: manifest(),
+      roi: { x: 0, y: 0, width: 256, height: 256 },
+      slideMpp: 1,
+      runPatch: thresholdModel(0),
+    });
+    expect(seg.transparentLabel).toBe(0);
+    const custom = await runTileInference({
+      loader: fakeLoader(256, 256),
+      manifest: manifest({
+        output: { type: 'segmentation', labels: { 0: 'x', 1: 'y', 2: 'z' }, transparentLabel: 2 },
+      }),
+      roi: { x: 0, y: 0, width: 256, height: 256 },
+      slideMpp: 1,
+      runPatch: thresholdModel(0),
+    });
+    expect(custom.transparentLabel).toBe(2);
+  });
+
+  it('marks class 0 detections distinctly from empty space', async () => {
+    const res = await runTileInference({
+      loader: fakeLoader(1000, 1000),
+      manifest: manifest({
+        patch: [100, 100],
+        stride: [100, 100],
+        output: { type: 'detection', labels: { 0: 'lymphocyte', 1: 'mitosis' } },
+      }),
+      roi: { x: 0, y: 0, width: 100, height: 100 },
+      slideMpp: 1,
+      runPatch: async () => ({ data: new Float32Array([10, 20, 0.9, 0]), dims: [1, 1, 4] }),
+    });
+    expect(res.transparentLabel).toBe(255);
+    expect(res.buffer[20 * res.resultWidth + 10]).toBe(0);
+    expect(res.buffer[0]).toBe(255);
   });
 
   it('refuses results larger than the buffer limit with an actionable message', async () => {

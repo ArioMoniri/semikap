@@ -6,7 +6,7 @@
 // Every byte stays in memory.
 
 import OpenSeadragon from 'openseadragon';
-import type { TileLoader, SlideMetadata } from '../../types';
+import type { SlideDisplayWindow, SlideMetadata, TileLoader } from '../../types';
 import { osdMaxLevel, osdTileRegion } from './tile-geometry';
 import { parseHex } from './overlay';
 
@@ -70,6 +70,9 @@ export interface BrushBuffer {
 
 export interface OsdViewer {
   meta: SlideMetadata;
+  /** Display window, for slides with more than 8 bits per sample. Call
+   *  refreshTiles() after changing it. */
+  display?: SlideDisplayWindow;
   setDragMode(mode: DragMode): void;
   /** Measurement events: a finished line, or null when cleared. */
   onMeasure(listener: (m: DistanceMeasurement | null) => void): () => void;
@@ -104,6 +107,12 @@ export interface OsdViewer {
   canvasToLevel0(canvasX: number, canvasY: number): { x: number; y: number } | null;
   /** Level-0 pixel → viewer-element CSS pixel. */
   level0ToCanvas(slideX: number, slideY: number): { x: number; y: number } | null;
+  /** Report the cursor at a viewer-element CSS pixel to the probe
+   *  listeners (null: cursor left). For layers that sit above the viewer
+   *  and take the pointer, such as the SAM prompt layer. */
+  probeAt(canvasX: number | null, canvasY?: number): void;
+  /** Re-read every tile, e.g. after the display window changed. */
+  refreshTiles(): void;
   destroy(): void;
 }
 
@@ -131,8 +140,12 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     blendTime: 0.1,
     smoothTileEdgesMinZoom: Infinity,
     showFullPageControl: false,
-    tileSources: buildTileSource(loader, meta) as unknown as OpenSeadragon.TileSourceOptions,
-  });
+    // A failed decode is retried before the tile is given up.
+    tileRetryMax: 2,
+    tileRetryDelay: 300,
+    tileSources: buildTileSource(loader, meta, 0) as unknown as OpenSeadragon.TileSourceOptions,
+  } as OpenSeadragon.Options);
+  let tileGeneration = 0;
 
   const measureListeners = new Set<(m: DistanceMeasurement | null) => void>();
   const probeListeners = new Set<(p: ProbeReading | null) => void>();
@@ -186,13 +199,20 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     const rect = viewer.canvas.getBoundingClientRect();
     const w = Math.max(1, Math.floor(rect.width));
     const h = Math.max(1, Math.floor(rect.height));
-    if (overlayCanvas.width !== w || overlayCanvas.height !== h) {
-      overlayCanvas.width = w;
-      overlayCanvas.height = h;
+    // Back the overlay with device pixels so masks and lines stay sharp on
+    // HiDPI screens; drawing below is in CSS pixels.
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const bw = Math.round(w * dpr);
+    const bh = Math.round(h * dpr);
+    if (overlayCanvas.width !== bw || overlayCanvas.height !== bh) {
+      overlayCanvas.width = bw;
+      overlayCanvas.height = bh;
     }
     const ctx = overlayCanvas.getContext('2d');
     if (!ctx) return;
-    ctx.clearRect(0, 0, w, h);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, bw, bh);
+    ctx.setTransform(bw / w, 0, 0, bh / h, 0, 0);
     for (const layer of ['model', 'sam'] as const) {
       const entry = overlays[layer];
       if (entry) drawImageOverSlide(ctx, entry.canvas, entry.overlay.level0, entry.overlay.opacity);
@@ -220,15 +240,19 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     };
   };
 
+  const emitProbe = (px: [number, number] | null) => {
+    const mpp: [number, number] | null =
+      meta.mppX !== null && meta.mppY !== null ? [meta.mppX, meta.mppY] : null;
+    probeListeners.forEach((fn) => fn(px ? { px, mpp } : null));
+  };
+
   const tracker = new OpenSeadragon.MouseTracker({
     element: viewer.element,
     moveHandler: (event) => {
       const pos = (event as { position?: OpenSeadragon.Point }).position;
       if (!pos) return;
       const px = toImage(pos);
-      const mpp: [number, number] | null =
-        meta.mppX !== null && meta.mppY !== null ? [meta.mppX, meta.mppY] : null;
-      probeListeners.forEach((fn) => fn({ px, mpp }));
+      emitProbe(px);
       if (dragMode === 'distance' && measureStart) {
         measureLine = [measureStart, px];
         repaint();
@@ -265,9 +289,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       measureListeners.forEach((fn) => fn(m));
       repaint();
     },
-    leaveHandler: () => {
-      probeListeners.forEach((fn) => fn(null));
-    },
+    leaveHandler: () => emitProbe(null),
   });
   tracker.setTracking(true);
 
@@ -286,6 +308,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
 
   return {
     meta,
+    ...(loader.display ? { display: loader.display } : {}),
     setDragMode(mode) {
       dragMode = mode;
       // Tool modes own the mouse; OSD keeps drag-to-pan and wheel zoom
@@ -339,6 +362,22 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       ctx.drawImage(tileCanvas, 0, 0);
       ctx.drawImage(overlayCanvas, 0, 0, out.width, out.height);
       return new Promise<Blob | null>((res) => out.toBlob((b) => res(b), 'image/png'));
+    },
+    probeAt(canvasX, canvasY) {
+      if (canvasX === null || canvasY === undefined) {
+        emitProbe(null);
+        return;
+      }
+      emitProbe(toImage(new OpenSeadragon.Point(canvasX, canvasY)));
+    },
+    refreshTiles() {
+      // New tile URLs, so OSD's tile cache cannot serve the old pixels.
+      tileGeneration++;
+      viewer.addTiledImage({
+        tileSource: buildTileSource(loader, meta, tileGeneration),
+        index: 0,
+        replace: true,
+      } as unknown as Parameters<OpenSeadragon.Viewer['addTiledImage']>[0]);
     },
     setOverlay(layer, overlay) {
       overlays[layer] = overlay ? { overlay, canvas: rgbaToCanvas(overlay) } : null;
@@ -516,7 +555,11 @@ export function formatLength(m: Pick<DistanceMeasurement, 'microns' | 'pixels'>)
   return m.microns >= 1000 ? `${(m.microns / 1000).toFixed(2)} mm` : `${m.microns.toFixed(1)} µm`;
 }
 
-function buildTileSource(loader: TileLoader, meta: SlideMetadata): OpenSeadragon.TileSource {
+function buildTileSource(
+  loader: TileLoader,
+  meta: SlideMetadata,
+  generation: number
+): OpenSeadragon.TileSource {
   const source = new OpenSeadragon.TileSource({
     width: meta.width,
     height: meta.height,
@@ -525,11 +568,11 @@ function buildTileSource(loader: TileLoader, meta: SlideMetadata): OpenSeadragon
     minLevel: 0,
     maxLevel: osdMaxLevel(meta.width, meta.height),
     // Required by OSD's contract; never fetched (downloadTileStart below).
-    getTileUrl: (level: number, x: number, y: number) => `tile://${level}/${x}/${y}`,
+    getTileUrl: (level: number, x: number, y: number) => `tile://${generation}/${level}/${x}/${y}`,
   } as unknown as OpenSeadragon.TileSourceOptions);
 
   source.downloadTileStart = (job) => {
-    const m = /^tile:\/\/(\d+)\/(\d+)\/(\d+)$/.exec(String(job.src));
+    const m = /^tile:\/\/\d+\/(\d+)\/(\d+)\/(\d+)$/.exec(String(job.src));
     const region = m
       ? osdTileRegion(Number(m[1]), Number(m[2]), Number(m[3]), TILE_SIZE, meta.width, meta.height)
       : null;

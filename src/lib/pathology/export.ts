@@ -4,6 +4,7 @@
 import type { PathologyManifest, PathologyRunOutput } from '../../types';
 import type { DistanceMeasurement } from './osd-viewer';
 import { resolveLabelColors } from './overlay';
+import { activationFor } from './tile-inference';
 
 export const RUO_STATEMENT =
   'Research use only. Not for diagnostic use. Generated locally by TAMIAS; no image data left the device.';
@@ -26,6 +27,8 @@ export interface SidecarInputs {
   slide: {
     name: string;
     bytes: number;
+    /** SHA-256 of the slide file; null while it is still being computed. */
+    sha256?: string | null;
     width: number;
     height: number;
     mppX: number | null;
@@ -37,6 +40,24 @@ export interface SidecarInputs {
   /** Names of the image files written alongside this sidecar. */
   files: Record<string, string>;
   measurement?: DistanceMeasurement | null;
+}
+
+function slideRecord(
+  slide: SidecarInputs['slide'],
+  calibration?: PathologyRunOutput['calibration']
+) {
+  return {
+    name: slide.name,
+    bytes: slide.bytes,
+    sha256: slide.sha256 ?? null,
+    width: slide.width,
+    height: slide.height,
+    mpp: calibration
+      ? { x: calibration.x, y: calibration.y, source: calibration.source }
+      : slide.mppX === null
+        ? null
+        : { x: slide.mppX, y: slide.mppY, source: slide.mppSource },
+  };
 }
 
 export function buildResultSidecar(i: SidecarInputs) {
@@ -52,16 +73,9 @@ export function buildResultSidecar(i: SidecarInputs) {
     statement: RUO_STATEMENT,
     createdAt: new Date().toISOString(),
     tamiasVersion: i.appVersion,
-    slide: {
-      name: i.slide.name,
-      bytes: i.slide.bytes,
-      width: i.slide.width,
-      height: i.slide.height,
-      mpp:
-        i.slide.mppX === null
-          ? null
-          : { x: i.slide.mppX, y: i.slide.mppY, source: i.slide.mppSource },
-    },
+    /** `mpp` is the calibration the run used, which may differ from the one
+     *  on screen at export time. */
+    slide: slideRecord(i.slide, i.result.calibration),
     model: {
       name: manifest.name,
       version: manifest.version,
@@ -76,6 +90,8 @@ export function buildResultSidecar(i: SidecarInputs) {
         ? { label: manifest.output.label }
         : { labels: manifest.output.labels }),
       colors: resolveLabelColors(manifest.output),
+      activation: activationFor(manifest),
+      padColor: manifest.padColor ?? '#ffffff',
     },
     result: {
       kind: i.result.kind,
@@ -85,6 +101,8 @@ export function buildResultSidecar(i: SidecarInputs) {
       mpp: i.result.mpp,
       width: i.result.resultWidth,
       height: i.result.resultHeight,
+      /** Label-mask value drawn transparent on the overlay (null: none). */
+      transparentLabel: i.result.transparentLabel,
       provider: i.result.provider,
       attempted: i.result.attempted,
       durationMs: Math.round(i.result.durationMs),
@@ -124,16 +142,7 @@ export function buildMaskSidecar(i: MaskSidecarInputs) {
     statement: RUO_STATEMENT,
     createdAt: new Date().toISOString(),
     tamiasVersion: i.appVersion,
-    slide: {
-      name: i.slide.name,
-      bytes: i.slide.bytes,
-      width: i.slide.width,
-      height: i.slide.height,
-      mpp:
-        i.slide.mppX === null
-          ? null
-          : { x: i.slide.mppX, y: i.slide.mppY, source: i.slide.mppSource },
-    },
+    slide: slideRecord(i.slide),
     mask: {
       level0: i.level0,
       width: i.width,

@@ -5,7 +5,13 @@ import type {
   PathologyInferenceApi,
   PathologyInferenceProgress,
 } from '../../workers/pathology-inference.worker';
-import type { PathologyROI, PathologyRunOutput, PickedSlide, SlideMetadata } from '../../types';
+import type {
+  DisplayRange,
+  PathologyROI,
+  PathologyRunOutput,
+  PickedSlide,
+  SlideMetadata,
+} from '../../types';
 import type { PathologyModelRecord } from '../../lib/pathology/model-record';
 import type { SlideCalibration } from './PathologyShell';
 import { Button } from '../ui/Button';
@@ -20,6 +26,8 @@ interface Props {
   onManualMpp(mpp: number): void;
   /** Level-0 rectangle currently on screen. */
   getVisibleRegion(): PathologyROI | null;
+  /** Display window on screen, for slides with more than 8 bits per sample. */
+  getDisplayRange(): DisplayRange | null;
   onResult(out: PathologyRunOutput, model: PathologyModelRecord): void;
 }
 
@@ -37,6 +45,7 @@ export function PathologyInferencePanel({
   model,
   onManualMpp,
   getVisibleRegion,
+  getDisplayRange,
   onResult,
 }: Props) {
   const [active, setActive] = useState(false);
@@ -48,6 +57,9 @@ export function PathologyInferencePanel({
   const run = useCallback(
     async (roi: PathologyROI) => {
       if (!slide || !model || !mpp) return;
+      // Recorded with the result: the calibration may change later.
+      const calibration = { ...mpp };
+      const displayRange = getDisplayRange();
       setError(null);
       setActive(true);
       setProgress(null);
@@ -65,11 +77,12 @@ export function PathologyInferencePanel({
             modelBytes: model.bytes,
             manifest: model.manifest,
             roi,
-            ...(mpp.source !== 'file' ? { mppOverride: mpp.x } : {}),
+            ...(calibration.source !== 'file' ? { mppOverride: calibration.x } : {}),
+            ...(displayRange ? { displayRange } : {}),
           },
           Comlink.proxy(setProgress)
         );
-        onResult(out, model);
+        onResult({ ...out, calibration }, model);
         void appendAudit({
           kind: 'inference',
           message: `Pathology inference completed (${out.kind})`,
@@ -78,8 +91,8 @@ export function PathologyInferencePanel({
             model: model.manifest.name,
             modelHash: model.hash,
             roi,
-            slideMpp: mpp.x,
-            mppSource: mpp.source,
+            slideMpp: calibration.x,
+            mppSource: calibration.source,
             provider: out.provider,
             durationMs: Math.round(performance.now() - startedAt),
           },
@@ -91,7 +104,7 @@ export function PathologyInferencePanel({
         worker.terminate();
       }
     },
-    [slide, model, mpp, onResult]
+    [slide, model, mpp, onResult, getDisplayRange]
   );
 
   const runFull = useCallback(() => {

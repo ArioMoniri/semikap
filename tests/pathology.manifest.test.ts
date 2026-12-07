@@ -37,8 +37,40 @@ describe('parsePathologyManifest', () => {
     [{ output: { type: 'mask' } }, /output.type/],
     [{ preferredEP: 'cuda' }, /preferredEP/],
     [{ sha256: 'abc' }, /sha256/],
+    [{ activation: 'relu' }, /"activation" must be one of softmax\|sigmoid\|none/],
+    [{ padColor: 'white' }, /"padColor" must be a #rrggbb colour/],
+    [{ padColor: 'ffffff' }, /"padColor" must be a #rrggbb colour/],
+    [
+      { output: { type: 'segmentation', labels: { 0: 'a' }, transparentLabel: 3 } },
+      /transparentLabel.*declared label/,
+    ],
+    [
+      { output: { type: 'heatmap', label: 'x', transparentLabel: 0 } },
+      /transparentLabel.*segmentation or classification/,
+    ],
   ])('rejects %j', (patch, message) => {
     expect(() => parsePathologyManifest(withChanges(patch))).toThrow(message);
+  });
+
+  it('accepts activation, padColor and transparentLabel', () => {
+    const m = parsePathologyManifest(
+      withChanges({
+        activation: 'sigmoid',
+        padColor: '#f0f0f0',
+        output: {
+          type: 'classification',
+          labels: { 0: 'normal', 1: 'tumour' },
+          transparentLabel: null,
+        },
+      })
+    );
+    expect(m.activation).toBe('sigmoid');
+    expect(m.padColor).toBe('#f0f0f0');
+    expect(m.output).toEqual({
+      type: 'classification',
+      labels: { 0: 'normal', 1: 'tumour' },
+      transparentLabel: null,
+    });
   });
 
   it('rejects non-objects', () => {

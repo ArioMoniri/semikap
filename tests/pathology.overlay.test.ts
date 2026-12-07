@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_LABEL_PALETTE,
+  isHexColor,
   labelBufferToRgba,
   parseHex,
   resolveLabelColors,
@@ -22,13 +23,39 @@ describe('pathology overlay colours', () => {
     });
   });
 
-  it('paints labels with alpha and leaves background transparent', () => {
+  it('paints labels with alpha and leaves the transparent label clear', () => {
     const rgba = labelBufferToRgba(
       new Uint8Array([0, 1, 2]),
       { 1: '#ff0000', 2: '#0000ff' },
-      'labels'
+      'labels',
+      200,
+      0
     );
     expect(Array.from(rgba)).toEqual([0, 0, 0, 0, 255, 0, 0, 200, 0, 0, 255, 200]);
+  });
+
+  it('paints label 0 when no label is transparent (classification)', () => {
+    const rgba = labelBufferToRgba(new Uint8Array([0, 1]), { 0: '#00ff00' }, 'labels', 200, null);
+    expect(Array.from(rgba.subarray(0, 4))).toEqual([0, 255, 0, 200]);
+    expect(rgba[7]).toBe(200);
+  });
+
+  it('colours every classification label, including 0', () => {
+    const colors = resolveLabelColors({
+      type: 'classification',
+      labels: { 0: 'normal', 1: 'tumour' },
+    });
+    expect(Object.keys(colors).sort()).toEqual(['0', '1']);
+    expect(colors[0]).not.toBe(colors[1]);
+  });
+
+  it('skips only the transparent label when resolving colours', () => {
+    const colors = resolveLabelColors({
+      type: 'segmentation',
+      labels: { 0: 'a', 1: 'b', 2: 'c' },
+      transparentLabel: 2,
+    });
+    expect(Object.keys(colors).sort()).toEqual(['0', '1']);
   });
 
   it('uses the score as alpha for heatmaps', () => {
@@ -39,5 +66,8 @@ describe('pathology overlay colours', () => {
   it('parses #rrggbb and rejects anything else', () => {
     expect(parseHex('#22c55e')).toEqual([0x22, 0xc5, 0x5e]);
     expect(() => parseHex('green')).toThrow();
+    expect(() => parseHex('22c55e')).toThrow();
+    expect(isHexColor('#22c55e')).toBe(true);
+    expect(isHexColor('22c55e')).toBe(false);
   });
 });

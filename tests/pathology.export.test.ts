@@ -29,6 +29,7 @@ const result: PathologyRunOutput = {
   resultWidth: 256,
   resultHeight: 256,
   buffer: new Uint8Array(256 * 256),
+  transparentLabel: 0,
   provider: 'wasm',
   attempted: ['wasm'],
   durationMs: 12.6,
@@ -76,6 +77,31 @@ describe('buildResultSidecar', () => {
     expect(sidecar.result.labelCounts).toEqual({ 0: 256 * 256 });
     expect(sidecar.files).toEqual({ overlay: 'a.png', labelMask: 'a__labels.png' });
     expect(sidecar.measurement).toEqual({ pixels: 100, microns: 50, start: [0, 0], end: [100, 0] });
+  });
+
+  it('records the slide checksum and the calibration the run used', () => {
+    const sidecar = buildResultSidecar({
+      appVersion: '0.15.0',
+      slide: {
+        name: 's.tif',
+        bytes: 10,
+        sha256: 'cd'.repeat(32),
+        width: 512,
+        height: 512,
+        // Calibration now on screen: changed after the run.
+        mppX: 0.5,
+        mppY: 0.5,
+        mppSource: 'manual',
+      },
+      model: { manifest, sha256: 'ab'.repeat(32), fileName: 'm.onnx' },
+      result: { ...result, calibration: { x: 0.25, y: 0.25, source: 'manual' } },
+      files: {},
+    });
+    expect(sidecar.slide.sha256).toBe('cd'.repeat(32));
+    expect(sidecar.slide.mpp).toEqual({ x: 0.25, y: 0.25, source: 'manual' });
+    expect(sidecar.result.transparentLabel).toBe(0);
+    expect(sidecar.model.activation).toBe('none');
+    expect(sidecar.model.padColor).toBe('#ffffff');
   });
 });
 

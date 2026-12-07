@@ -83,12 +83,20 @@ export function PathologySamOverlay({ viewerRef, mode, onSetRoi, roi }: Props) {
 
   const onPointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      // This layer takes the pointer from the viewer: keep the cursor
+      // readout going.
+      const rect = overlayRef.current?.getBoundingClientRect();
+      if (rect) viewerRef.current?.viewer()?.probeAt(e.clientX - rect.left, e.clientY - rect.top);
       if (!drag) return;
       const p = toLevel0(e.clientX, e.clientY);
       if (p) setDrag({ start: drag.start, end: p });
     },
-    [drag, toLevel0]
+    [drag, toLevel0, viewerRef]
   );
+
+  const onPointerLeave = useCallback(() => {
+    viewerRef.current?.viewer()?.probeAt(null);
+  }, [viewerRef]);
 
   const onPointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -131,6 +139,7 @@ export function PathologySamOverlay({ viewerRef, mode, onSetRoi, roi }: Props) {
       onPointerMove={interactive ? onPointerMove : undefined}
       onPointerUp={interactive ? onPointerUp : undefined}
       onPointerCancel={interactive ? onPointerUp : undefined}
+      onPointerLeave={interactive ? onPointerLeave : undefined}
       title={
         mode === 'roi'
           ? 'Click to centre the region here'

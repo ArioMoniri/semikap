@@ -152,7 +152,9 @@ export interface RunResult {
 // Pathology types live in their own file so the radiology bundle never
 // imports geotiff/openseadragon transitively.
 export type {
+  DisplayRange,
   Mpp,
+  PathologyActivation,
   PathologyFormat,
   PathologyManifest,
   PathologyNormalization,
@@ -160,6 +162,7 @@ export type {
   PathologyROI,
   PathologyRunOutput,
   PickedSlide,
+  SlideDisplayWindow,
   SlideMetadata,
   TileBitmap,
   TileLoader,
