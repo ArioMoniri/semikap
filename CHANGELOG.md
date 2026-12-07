@@ -87,6 +87,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   viewer CSP and read SAM ViT-B from files loaded in Settings → OHIF AI tools
   instead of huggingface.co. See docs/MODEL_LOADING.md §11.
 - DICOM-SEG export is written by OHIF (any open study, not only DICOM sources).
+- NIfTI mask export from a NIfTI / NRRD source uses the source file's shape, voxel
+  order and affine, so the mask overlays the original file exactly; sform and
+  qform agree (the qform is derived from the affine, flips and oblique included).
+- A NIfTI / NRRD study can also be exported as the DICOM series it was converted to
+  (**Converted DICOM series (.zip)** in Export). Converted series get UIDs derived
+  from the file's contents (`2.25.` + SHA-256), so reopening a file gives the same
+  series; ImageType follows the slice orientation. The viewer header shows the
+  modality the file was converted as (CT or MR, guessed from Hounsfield-like values
+  or the file name) and lets the user change it.
+- When the OHIF iframe reloads or OHIF navigates away, TAMIAS waits for the study to
+  come back and re-syncs the active series and segmentations, or reopens the study
+  from the files still in memory and says so. Run, SAM and Export re-resolve the
+  series first, so they never act on a stale display set. Unexported segmentations
+  do not survive an OHIF reload.
+- The OHIF service worker routes: hashed OHIF bundles are cache-first, other OHIF
+  files stale-while-revalidate, the OHIF page network-first with an offline copy;
+  unhashed files and route pages are no longer cached forever.
+- OHIF's study list starts collapsed. Export opens after a run, and its label
+  volumes are re-read from the viewer when a segmentation is edited.
+- IDC: network failures and the proxy's daily quota give plain messages, and series
+  without an instance count in the index are counted (or show no count, not "0").
+- Inference warns (without stopping) when a series' slices are unevenly spaced.
 - Benchmark: the reference can be taken from a viewer segmentation, the prediction
   can be the latest model result or a viewer segmentation, and NIfTI reference
   masks are resampled onto the displayed series grid.

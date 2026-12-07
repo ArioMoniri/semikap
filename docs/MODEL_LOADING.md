@@ -245,6 +245,16 @@ series OHIF displays, and for a DICOM series through an RAS model
 threshold model's output lines up with the image in the viewer and that a
 reversed or mirrored overlay does not.
 
+Exports follow the same rule in reverse. For a NIfTI / NRRD source the
+NIfTI mask is written on the source file's grid: its shape, voxel order and
+affine are the file's, so `mask.get_fdata()` lines up voxel for voxel with
+`img.get_fdata()` in nibabel. The header's sform and qform are both set
+(the qform quaternion, qfac and offsets are derived from the same affine), so
+readers that use either agree. DICOM / IDC sources are exported on OHIF's
+grid. `tests/export-source-grid.test.ts` checks this on `CT_AVM.nii.gz`
+through the app path; `tests/export-nifti.test.ts` checks the header against
+nibabel for flipped and oblique affines.
+
 Code: `src/lib/inference/orientation.ts` (axis codes, reorientation,
 `modelInput`), `src/components/InferencePanel.tsx` (source selection and
 mapping back). The run status line shows the axis code the network saw, for

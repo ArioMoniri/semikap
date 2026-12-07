@@ -119,9 +119,9 @@ Prompts are read from the viewer each time **Generate mask** runs (`state.sam.pr
 | **Negative point** | Shift + left-click | `{type: 'point', xy: [x, y], label: 0}` |
 | **Bounding box** | Drag rectangle | `{type: 'box', xyxy: [x0, y0, x1, y1]}` |
 | **Text** (SAM 3+) | Text input | `{type: 'text', value: 'left kidney'}` |
-| **Smart brush** | Brush stroke + click | Sampled to one positive point at the brush centroid; merged into mask |
+| **Smart brush** (Pathology only) | Brush stroke + click | Sampled to one positive point at the brush centroid; merged into mask |
 
-Prompts accumulate in `state.sam.prompts`. Re-running the decoder with the full prompt list refines the mask. The user can clear, undo individual prompts, or commit the current mask to the AI-mask layer (replacing or merging).
+Prompts accumulate in `state.sam.prompts`. Re-running the decoder with the full prompt list refines the mask. In Radiology the prompts are OHIF annotations, so they are edited or deleted in the viewer, and an accepted mask is added as an OHIF segmentation.
 
 ---
 
@@ -187,7 +187,7 @@ This is intentionally simpler than SAM 2's video tracker (no temporal embeddings
 - [ ] Same flow on WASM fallback — encoder < 30 s, decoder < 500 ms
 - [ ] Negative point subtracts a region from the mask
 - [ ] Box prompt produces a tight bounding mask
-- [ ] Smart brush creates a clean organ contour from a sloppy stroke
+- [ ] Pathology smart brush creates a clean contour from a sloppy stroke
 - [ ] Switching slices encodes lazily; switching back to an already-encoded slice is instant
 - [ ] Cancel encoder mid-run leaves the UI clean (no half-applied mask)
 - [ ] Memory: a 256³ uint8 volume + cached embeddings + active session stays under 2 GB
