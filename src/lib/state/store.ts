@@ -388,6 +388,10 @@ export interface SamPathologyState {
   manifest: SamManifest | null;
   encoderBytes: Bytes | null;
   decoderBytes: Bytes | null;
+  /** External-data sidecars (.onnx_data) for exports that split graph and
+   *  weights, e.g. SAM 2.1. Same shape as SamState. */
+  encoderExternalData: { filename: string; data: Uint8Array } | null;
+  decoderExternalData: { filename: string; data: Uint8Array } | null;
   /** Cache of the most recently encoded ROI tile, keyed by ROI rect. */
   embedding:
     | { axis: 'axial' | 'coronal' | 'sagittal'; index: number; bytes: Bytes }
@@ -808,6 +812,8 @@ export const useAppStore = create<AppState>((set) => ({
     manifest: null,
     encoderBytes: null,
     decoderBytes: null,
+    encoderExternalData: null,
+    decoderExternalData: null,
     embedding: null,
     preview: null,
     roi: null,
