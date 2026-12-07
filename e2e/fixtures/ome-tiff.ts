@@ -40,9 +40,14 @@ export interface OmeTiffOptions {
   photometric?: 'rgb' | 'ycbcr' | 'gray16';
   /** 16-bit sample for 'gray16' (defaults to red channel × 100). */
   gray16?: (x: number, y: number) => number;
-  /** Compression tag to write. The pixel data stays uncompressed, so only
-   *  use this to test how unsupported codecs are reported. */
+  /** Compression tag to write. The pixel data stays uncompressed unless
+   *  `tileCodec` compresses it. */
   compressionTag?: number;
+  /** Compress each tile (full tile size, interleaved samples). */
+  tileCodec?: (tile: Uint8Array, tileSize: number, samplesPerPixel: number) => Uint8Array;
+  /** ImageDescription for level 0 instead of the OME-XML. */
+  description?: string;
+
   /** SampleFormat (339) values to write, e.g. [1]: Bio-Formats writes one
    *  value even for RGB. Omitted by default. */
   sampleFormat?: number[];
@@ -127,7 +132,7 @@ export function buildPyramidalOmeTiff(opts: OmeTiffOptions): Uint8Array {
             t[o + 2] = c;
           }
         }
-        tiles.push(t);
+        tiles.push(opts.tileCodec ? opts.tileCodec(t, tileSize, spp) : t);
       }
     }
     levels.push({ width: w, height: h, tiles });
@@ -148,7 +153,9 @@ export function buildPyramidalOmeTiff(opts: OmeTiffOptions): Uint8Array {
   }
 
   const description =
-    mpp === null
+    opts.description !== undefined
+      ? new TextEncoder().encode(`${opts.description}\0`)
+      : mpp === null
       ? null
       : new TextEncoder().encode(
           '<?xml version="1.0" encoding="UTF-8"?>' +

@@ -16,13 +16,28 @@ export type Mpp = number;
 
 /** Pathology-mode source format. Drives which tile-source loader runs
  *  and what error message to show when the file is unsupported. */
-export type PathologyFormat = 'ome-tiff' | 'png' | 'jpeg' | 'tiff' | 'svs' | 'ndpi' | 'unknown';
+export type PathologyFormat =
+  | 'ome-tiff'
+  | 'png'
+  | 'jpeg'
+  | 'tiff'
+  | 'svs'
+  | 'ndpi'
+  | 'scn'
+  | 'mrxs'
+  | 'czi'
+  | 'jp2'
+  | 'unknown';
 
 export function detectPathologyFormat(filename: string): PathologyFormat {
   const f = filename.toLowerCase();
   if (f.endsWith('.ome.tif') || f.endsWith('.ome.tiff')) return 'ome-tiff';
   if (f.endsWith('.svs')) return 'svs';
   if (f.endsWith('.ndpi')) return 'ndpi';
+  if (f.endsWith('.scn')) return 'scn';
+  if (f.endsWith('.mrxs')) return 'mrxs';
+  if (f.endsWith('.czi')) return 'czi';
+  if (f.endsWith('.jp2') || f.endsWith('.j2k') || f.endsWith('.j2c') || f.endsWith('.jpx')) return 'jp2';
   if (f.endsWith('.tif') || f.endsWith('.tiff')) return 'tiff';
   if (f.endsWith('.png')) return 'png';
   if (f.endsWith('.jpg') || f.endsWith('.jpeg')) return 'jpeg';
@@ -199,8 +214,17 @@ export interface PathologyManifest {
 // ── Picked file (mirrors radiology PickedFile, kept separate so the
 //    pathology code never depends on the radiology FS layer) ─────────────
 
+/** One file of a slide stored as several files (the MRXS data folder). */
+export interface SlideFile {
+  /** Path relative to the picked or dropped folder, '/'-separated. */
+  path: string;
+  bytes: Uint8Array;
+}
+
 export interface PickedSlide {
   name: string;
+  /** The slide file. For MRXS: Slidedat.ini, which carries the scan's
+   *  unique SLIDE_ID, so the slide SHA-256 identifies the scan. */
   bytes: Bytes;
   format: PathologyFormat;
   /** Display-only path hint (browsers don't expose absolute paths). */
@@ -208,6 +232,8 @@ export interface PickedSlide {
   /** Microns per pixel from a sidecar file (e.g. the example kit). Used
    *  only when the slide itself carries no calibration. */
   mpp?: number;
+  /** The other files of a multi-file slide (MRXS: Index.dat, Data*.dat). */
+  files?: SlideFile[];
 }
 
 // ── Inference outputs ──────────────────────────────────────────────────

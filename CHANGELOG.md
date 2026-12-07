@@ -212,6 +212,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **More slide formats in Pathology, decoded on the device.** JPEG 2000 (Aperio SVS
+  compression 33003 and 33005, other JPEG 2000 TIFFs, and stand-alone `.jp2` images up to
+  64 megapixels) through OpenJPEG compiled to WebAssembly, in workers. Leica SCN (the first
+  brightfield image, from the XML description). 3DHISTECH MRXS from **Open folder** or a
+  dropped folder, with camera positions as OpenSlide reads them. Zeiss CZI with
+  uncompressed, JPEG and Zstandard subblocks and their pyramid. Unsupported variants (CZI
+  with JPEG XR, subsampled JPEG 2000, and others) are refused with a message that names the
+  format, what is not supported and the conversion to use. Support table in
+  [docs/PATHOLOGY.md](docs/PATHOLOGY.md#support-by-format).
+
 - **Crash reports.** Errors the app did not handle are kept on this device:
   - uncaught errors and rejected promises,
   - render errors,

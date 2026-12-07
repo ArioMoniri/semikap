@@ -94,6 +94,17 @@ describe('collectDroppedFiles', () => {
     expect(out.map((x) => x.name)).toEqual(['1.dcm', '2.dcm']);
   });
 
+  it('records where each file sat inside a dropped folder', async () => {
+    const out = await collectDroppedFiles(
+      transfer([
+        { entry: workingEntry(file('slide.mrxs')) },
+        { entry: dirEntry('slide', [workingEntry(file('Slidedat.ini')), dirEntry('sub', [workingEntry(file('x.dat'))])]) },
+      ]),
+      vi.fn()
+    );
+    expect(out.map((x) => x.relativePath)).toEqual(['slide.mrxs', 'slide/Slidedat.ini', 'slide/sub/x.dat']);
+  });
+
   it('keeps the readable files of a mixed drop', async () => {
     const report = vi.fn();
     const good = file('b.dcm');
