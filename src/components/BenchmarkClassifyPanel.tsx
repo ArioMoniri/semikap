@@ -2,16 +2,21 @@
  * Classification benchmark sub-panel (doc §5 classification metrics + plots).
  * Import per-case labels + scores (CSV/JSON), pick a decision threshold, and see
  * AUROC/AUPRC/sens/spec/PPV/NPV/F1/Brier/ECE plus ROC, PR, calibration, and a
- * confusion matrix — all computed locally.
+ * confusion matrix — all computed locally. "Save as benchmark run" stores the
+ * per-case labels and scores under a model name, so paired comparisons
+ * (decision-aware scoring, calibration) can use them later.
  */
 
 import { useRef, useState } from 'react';
-import { Upload, Play } from 'lucide-react';
+import { Upload, Play, Save } from 'lucide-react';
 import { parseLabelCsv, parseLabelJson, toLabelsAndScores, type CaseLabel } from '../lib/datasets/labels';
 import { classificationMetrics, type ClassificationMetrics } from '../lib/metrics/classification';
 import { rocCurve, prCurve, calibrationCurve, confusionCounts } from '../lib/plots/curves';
 import { LineChart, ConfusionMatrix } from './plots/Plots';
 import { Button } from './ui/Button';
+import { useBenchmarkStore } from '../lib/state/benchmarkStore';
+import { appendRecord } from '../lib/benchmark/store';
+import { classificationRunRecord } from '../lib/eval/compare-records';
 
 function fmt(n: number, d = 3): string {
   return Number.isFinite(n) ? n.toFixed(d) : '—';
@@ -24,6 +29,44 @@ export function BenchmarkClassifyPanel() {
   const [metrics, setMetrics] = useState<ClassificationMetrics | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sourceName, setSourceName] = useState<string>('');
+  const [runName, setRunName] = useState('');
+  const [saved, setSaved] = useState<string | null>(null);
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
+  const records = useBenchmarkStore((s) => s.records);
+  const setRecords = useBenchmarkStore((s) => s.setRecords);
+
+  async function onSave() {
+    setError(null);
+    setSaved(null);
+    const name = runName.trim();
+    if (!profileId) return;
+    if (!name) {
+      setError('Enter a model name to save this run.');
+      return;
+    }
+    const missing = rows.filter((r) => r.score === undefined).length;
+    if (missing > 0) {
+      setError(`${missing} case(s) have no score; a saved run needs a score for every case.`);
+      return;
+    }
+    try {
+      const record = classificationRunRecord({
+        profileId,
+        appVersion: __APP_VERSION__,
+        modelName: name,
+        datasetName: sourceName,
+        cases: rows.map((r) => ({ caseId: r.caseId, label: r.label, score: r.score! })),
+        threshold,
+        id: crypto.randomUUID(),
+        createdAt: new Date().toISOString(),
+      });
+      await appendRecord(profileId, record);
+      setRecords([...records, record]);
+      setSaved(`Saved ${rows.length} case(s) as ${name}@run. It is now available under Decision-aware scoring.`);
+    } catch (e) {
+      setError(`Could not save run: ${(e as Error).message}`);
+    }
+  }
 
   async function onImport() {
     setError(null);
@@ -37,6 +80,7 @@ export function BenchmarkClassifyPanel() {
       const parsed = f.name.toLowerCase().endsWith('.json') ? parseLabelJson(text) : parseLabelCsv(text);
       setRows(parsed);
       setSourceName(f.name);
+      setSaved(null);
       recompute(parsed, threshold);
     } catch (e) {
       setError(`Could not parse labels: ${(e as Error).message}`);
@@ -106,6 +150,24 @@ export function BenchmarkClassifyPanel() {
               className="flex-1"
             />
           </label>
+          {profileId && (
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-slate-500 dark:text-slate-400">
+                Model name
+                <input
+                  type="text"
+                  value={runName}
+                  onChange={(e) => setRunName(e.target.value)}
+                  aria-label="Model name for saved run"
+                  className="mt-0.5 block w-32 rounded border border-slate-300 px-1 dark:border-slate-600 dark:bg-slate-800"
+                />
+              </label>
+              <Button size="sm" variant="ghost" onClick={() => void onSave()}>
+                <Save className="h-3 w-3" /> Save as benchmark run
+              </Button>
+            </div>
+          )}
+          {saved && <div className="text-emerald-700 dark:text-emerald-400">{saved}</div>}
         </>
       )}
 

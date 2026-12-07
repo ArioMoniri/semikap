@@ -40,6 +40,8 @@ export interface BenchmarkCaseRef {
   imageSha256?: string;
   /** Reference/ground-truth file name (segmentation). */
   referenceName?: string;
+  /** Pseudonymous patient id, when several cases (lesions, images) share a patient. */
+  patientId?: string;
   /** DICOM/exam metadata for subgroup + completeness analysis (Phase 2-3). */
   meta?: CaseMeta;
   /**
@@ -50,6 +52,14 @@ export interface BenchmarkCaseRef {
   aiResult?: string;
   /** Reference/report value for the same indicator (for concordance). */
   referenceResult?: string;
+}
+
+/** One case of a stored classification run. */
+export interface ClassificationCase {
+  caseId: string;
+  label: number;
+  score: number;
+  patientId?: string;
 }
 
 export interface BenchmarkRuntime {
@@ -80,6 +90,11 @@ export interface BenchmarkRecord {
   segmentation?: SegMetrics[];
   /** Classification metrics (task === "classification"). */
   classification?: ClassificationMetrics;
+  /**
+   * Per-case labels and scores behind `classification` (one record = one model on a
+   * dataset). Optional so older records stay valid.
+   */
+  classificationCases?: ClassificationCase[];
   /** Reproducibility environment (Phase 3). */
   env?: ReproEnv;
   createdAt: string;

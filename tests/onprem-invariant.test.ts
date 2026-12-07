@@ -26,6 +26,7 @@ const ROOTS = [
   'src/lib/workspace',
   'src/lib/stats',
   'src/lib/monitor',
+  'src/lib/eval',
   'src/components/plots',
 ];
 const EXTRA_FILES = [
@@ -43,6 +44,8 @@ const EXTRA_FILES = [
   'src/components/BenchmarkResultsImportPanel.tsx',
   'src/components/BenchmarkGuide.tsx',
   'src/components/MonitoringPanel.tsx',
+  'src/components/ModelComparePanel.tsx',
+  'src/components/TraceEvalPanel.tsx',
   'src/components/MaskDiffCanvas.tsx',
   'src/components/WorkspacePicker.tsx',
 ];
