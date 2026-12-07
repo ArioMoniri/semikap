@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Segment provenance in DICOM-SEG exports.** Each segment's Segment Algorithm Type now says
+  where it came from: AUTOMATIC for model output nobody changed, SEMIAUTOMATIC for model output a
+  person edited (and for SAM masks, which a person prompts), MANUAL for segments drawn by hand.
+  The bridge fingerprints the labels a model wrote, marks the segmentation as possibly edited
+  when OHIF reports a data change (`SEGMENTATION_DATA_MODIFIED`), and at export compares the
+  segments again, so an edit that is undone exactly reads as untouched. Non-manual segments carry
+  the Segmentation Algorithm Identification Sequence (family, name and version)
+  (`src/lib/ohif/seg-provenance.ts`).
+
 ### Changed
 
 - **README rewritten (G9, #16).** Plain description of what each workspace does, what stays

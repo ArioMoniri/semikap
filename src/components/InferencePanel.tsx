@@ -114,7 +114,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         labels,
         dims: display.dims,
         name: `${model.manifest.name} output`,
-        algorithm: `${model.manifest.name} ${model.manifest.version}`,
+        algorithm: { name: model.manifest.name, version: model.manifest.version },
         segments,
         displaySetInstanceUID: shown.displaySetInstanceUID,
       });

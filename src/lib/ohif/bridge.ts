@@ -39,6 +39,7 @@ import { prepareLocalStudy, type LocalStudy, type LocalStudyFile } from './local
 import type { ConvertModality } from './nifti-to-dicom';
 import { planeFromCamera, type ViewPlane } from './planes';
 import { geometryFromImagePlanes, sliceSpacingWarning, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
+import { applySegmentOrigins, lo, SegmentProvenance, type SegmentAlgorithm, type SegmentOrigin } from './seg-provenance';
 
 /* ----------------------------- OHIF surface ------------------------------ */
 
@@ -175,8 +176,12 @@ export interface WriteLabelmapInput {
   segments: SegmentSpec[];
   /** Segmentation name shown in OHIF's panel (and the DICOM-SEG's SeriesDescription). */
   name: string;
-  /** What made it, e.g. "<model> <version>": the DICOM-SEG's SegmentAlgorithmName. */
-  algorithm?: string;
+  /**
+   * What made it (a model, an interactive tool): written into the
+   * DICOM-SEG's Segment Algorithm Name and Identification Sequence. Leave it
+   * out for masks a person drew; those export as MANUAL.
+   */
+  algorithm?: SegmentAlgorithm;
   /** Defaults to the active viewport's display set. */
   displaySetInstanceUID?: string;
 }
@@ -218,25 +223,14 @@ function errorText(x: unknown): string {
   return '';
 }
 
-/** LO values (SeriesDescription, SegmentAlgorithmName) hold at most 64 characters. */
-const lo = (v: string) => v.trim().slice(0, 64);
-
 /**
  * Name a DICOM-SEG OHIF generated: SeriesDescription from the segmentation
- * label (dcmjs writes "Research Derived series"), and for a segmentation a
- * model wrote, the model as the algorithm of segments OHIF calls "OHIF Brush".
+ * label (dcmjs writes "Research Derived series"), and each segment's origin
+ * (AUTOMATIC, SEMIAUTOMATIC or MANUAL, with the algorithm's name and version).
  */
-function nameSegDataset(dataset: Record<string, unknown>, label: string | undefined, algorithm: string | undefined): void {
+function nameSegDataset(dataset: Record<string, unknown>, label: string | undefined, origins: ReadonlyMap<number, SegmentOrigin>): void {
   if (label?.trim()) dataset.SeriesDescription = lo(label);
-  if (!algorithm?.trim()) return;
-  const seq = dataset.SegmentSequence;
-  const items = (Array.isArray(seq) ? seq : seq && typeof seq === 'object' ? [seq] : []) as Record<string, unknown>[];
-  for (const item of items) {
-    const name = typeof item.SegmentAlgorithmName === 'string' ? item.SegmentAlgorithmName : '';
-    if (name && name !== 'OHIF Brush') continue;
-    item.SegmentAlgorithmName = lo(algorithm);
-    item.SegmentAlgorithmType = 'AUTOMATIC';
-  }
+  applySegmentOrigins(dataset, origins);
 }
 
 /** Where the viewer document lives (ohif/app-config.js routerBasename). */
@@ -277,8 +271,10 @@ export class OhifBridge {
   private watched = new WeakSet<object>();
   /** Errors the OHIF document reported since the current open started. */
   private viewerErrors: string[] = [];
-  /** Algorithm (model) behind segmentations written through the bridge. */
-  private algorithms = new Map<string, string>();
+  /** What wrote each segmentation the bridge created, and whether a person may have edited it since. */
+  private provenance = new SegmentProvenance();
+  /** OHIF documents whose segmentation edits are tracked. */
+  private editWatched = new WeakSet<object>();
 
   constructor(
     private readonly getWindow: () => OhifWindowLike | null,
@@ -947,7 +943,8 @@ export class OhifBridge {
       label: input.name,
       segments,
     });
-    if (input.algorithm) this.algorithms.set(segmentationId, input.algorithm);
+    this.trackEdits();
+    if (input.algorithm) this.provenance.recordWrite(segmentationId, input.algorithm, input.labels, specs.map((x) => x.index));
     const seg = s.segmentationService.getSegmentation(segmentationId);
     const lm = seg?.representationData.Labelmap;
     if (!lm?.imageIds) throw new Error('OHIF did not create a labelmap for this series');
@@ -977,6 +974,54 @@ export class OhifBridge {
       });
     }
     return segmentationId;
+  }
+
+  /**
+   * Follow OHIF's segmentation events in the current viewer document: a data
+   * change marks the segmentation as possibly edited (the export then checks
+   * which segments really changed); a removed segmentation is forgotten.
+   */
+  private trackEdits(): void {
+    const w = this.getWindow();
+    const svc = w?.services?.segmentationService;
+    if (!w || !svc || this.editWatched.has(w)) return;
+    this.editWatched.add(w);
+    const idOf = (payload: unknown): string | undefined => {
+      const id = (payload as { segmentationId?: unknown } | null)?.segmentationId;
+      return typeof id === 'string' ? id : undefined;
+    };
+    const modified = svc.EVENTS?.SEGMENTATION_DATA_MODIFIED;
+    if (modified) svc.subscribe(modified, (p) => this.provenance.markModified(idOf(p)));
+    const removed = svc.EVENTS?.SEGMENTATION_REMOVED;
+    if (removed) {
+      svc.subscribe(removed, (p) => {
+        const id = idOf(p);
+        if (id) this.provenance.forget(id);
+      });
+    }
+  }
+
+  /**
+   * Origin of each segment of a segmentation: AUTOMATIC (model output as
+   * written), SEMIAUTOMATIC (edited model output, or an interactive tool's)
+   * or MANUAL (drawn by hand). Empty for segmentations the bridge did not
+   * write. Reads the labels back only when OHIF reported a change.
+   */
+  async segmentOrigins(segmentationId: string): Promise<Map<number, SegmentOrigin>> {
+    const seg = this.services().segmentationService.getSegmentation(segmentationId);
+    if (!seg) throw new Error('Segmentation not found');
+    const indices = Object.entries(seg.segments)
+      .filter(([, v]) => !!v)
+      .map(([k]) => Number(k));
+    let current: ArrayLike<number> | undefined;
+    if (this.provenance.needsLabels(segmentationId)) {
+      try {
+        current = (await this.readSegmentation(segmentationId)).labels;
+      } catch {
+        // Unreadable: the segments count as edited rather than as untouched.
+      }
+    }
+    return this.provenance.origins(segmentationId, indices, current);
   }
 
   private displaySetForSegmentation(seg: OhifSegmentation): OhifDisplaySet | null {
@@ -1111,7 +1156,8 @@ export class OhifBridge {
     // Copy into this window's realm: dcmjs tests ArrayBuffer / typed arrays
     // with instanceof, which fails for objects made in the viewer iframe.
     const dataset = structuredClone(out.dataset);
-    nameSegDataset(dataset, this.services().segmentationService.getSegmentation(segmentationId)?.label, this.algorithms.get(segmentationId));
+    const origins = await this.segmentOrigins(segmentationId);
+    nameSegDataset(dataset, this.services().segmentationService.getSegmentation(segmentationId)?.label, origins);
     return segDatasetToPart10(dataset);
   }
 
