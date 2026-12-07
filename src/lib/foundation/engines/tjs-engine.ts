@@ -7,7 +7,7 @@
  * the 450 KB library and its ONNX Runtime build are only fetched when needed. It runs
  * with remote models disabled and a local-only `env.fetch` (./tjs-local.ts). Its ONNX
  * Runtime WASM binary is emitted by Vite as a same-origin asset (see loadTjs) instead
- * of the jsDelivr default.
+ * of the library's public-CDN default.
  *
  * Florence-2 (encoder-decoder with task tokens) needs its own prompt handling and is not
  * wired yet.
@@ -16,7 +16,7 @@
 import type { ImageItem } from '../image-source';
 import type { Dtype, TjsEmbeddingManifest, VlmManifest } from '../manifest';
 import { toRgb8 } from '../preprocess';
-import { buildChatMessages, createLocalFetch, LOCAL_MODEL_PREFIX } from './tjs-local';
+import { buildChatMessages, createLocalFetch, LOCAL_MODEL_PREFIX, localModelId } from './tjs-local';
 import type { Device, EmbedResult } from './ort-engine';
 import type * as TjsModule from '@huggingface/transformers';
 
@@ -43,7 +43,7 @@ function loadTjs(baseUrl: string): Promise<Tjs> {
     });
     const wasm = env.backends.onnx.wasm;
     if (wasm) {
-      // Transformers.js points wasmPaths at jsDelivr when it is unset. Clearing it makes
+      // Transformers.js points wasmPaths at a public CDN when it is unset. Clearing it makes
       // its ONNX Runtime bundle (onnxruntime-web/webgpu, *.bundle.min.mjs: glue code
       // inlined) load the WASM binary from `new URL(<file>, import.meta.url)`, which Vite
       // emits as a same-origin asset at build time.
@@ -78,6 +78,8 @@ interface GenerativeLike {
 
 export interface TjsModel {
   id: string;
+  /** Model id under the local model prefix ("local/…"). */
+  hubId: string;
   kind: 'embedding' | 'vlm';
   device: 'webgpu' | 'wasm';
   loadMs: number;
@@ -101,22 +103,24 @@ export async function createTjsModel(
 ): Promise<TjsModel> {
   const t0 = performance.now();
   const t = await loadTjs(baseUrl);
-  registry.set(id, new Map(files));
+  // Transformers.js resolves "owner/name" ids under env.localModelPath; the fetch shim serves them from the registry.
+  const hubId = localModelId('tamias', id);
+  registry.set(hubId, new Map(files));
   const dev = tjsDevice(manifest.preferredEP === 'wasm' ? 'wasm' : device);
   const progress_callback = (p: { status?: string; file?: string; progress?: number }) => {
     if (p.status === 'progress' && p.file) onProgress?.(p.file, (p.progress ?? 0) / 100);
   };
   const opts: Record<string, unknown> = { device: dev, local_files_only: true, progress_callback };
   if (manifest.dtype) opts.dtype = manifest.dtype as Dtype | Record<string, Dtype>;
-  const processor = (await t.AutoProcessor.from_pretrained(id, { local_files_only: true })) as unknown as ProcessorLike;
+  const processor = (await t.AutoProcessor.from_pretrained(hubId, { local_files_only: true })) as unknown as ProcessorLike;
   const Auto = manifest.task === 'vlm' ? t.AutoModelForImageTextToText : t.AutoModel;
-  const model = (await Auto.from_pretrained(id, opts)) as unknown as Callable & GenerativeLike;
-  return { id, kind: manifest.task, device: dev, loadMs: performance.now() - t0, processor, model, manifest };
+  const model = (await Auto.from_pretrained(hubId, opts)) as unknown as Callable & GenerativeLike;
+  return { id, hubId, kind: manifest.task, device: dev, loadMs: performance.now() - t0, processor, model, manifest };
 }
 
 export async function releaseTjsModel(m: TjsModel): Promise<void> {
   await m.model.dispose().catch(() => undefined);
-  registry.delete(m.id);
+  registry.delete(m.hubId);
 }
 
 async function rawImage(item: ImageItem): Promise<unknown> {

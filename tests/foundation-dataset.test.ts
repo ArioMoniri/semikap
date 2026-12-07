@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { pairImagesWithLabels, parseImageLabels, parseVqaCsv } from '../src/lib/foundation/dataset';
+import { imageFiles, pairImagesWithLabels, parseImageLabels, parseVqaCsv } from '../src/lib/foundation/dataset';
 
 describe('image label CSV', () => {
   it('reads the committed toy labels', () => {
@@ -40,6 +40,14 @@ describe('pairing images with labels', () => {
     expect(r.classes).toEqual(['effusion', 'normal']);
     expect(r.unlabelled).toEqual(['z.png']);
     expect(r.missingImages).toEqual(['b.png']);
+  });
+});
+
+describe('image file picks', () => {
+  it('keeps image files only, sorted by name', () => {
+    const picked = ['b.PNG', 'labels.csv', 'a.jpg', 'c.jpeg', '.DS_Store', 'd.webp'].map((name) => ({ name }));
+    expect(imageFiles(picked).map((f) => f.name)).toEqual(['a.jpg', 'b.PNG', 'c.jpeg', 'd.webp']);
+    expect(imageFiles(null)).toEqual([]);
   });
 });
 

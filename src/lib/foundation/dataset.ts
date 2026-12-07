@@ -120,6 +120,13 @@ export function parseVqaCsv(text: string): VqaItem[] {
   });
 }
 
+const IMAGE_EXT = /\.(png|jpe?g|webp|bmp)$/i;
+
+/** The image files of a pick (single files or a folder), sorted by name. */
+export function imageFiles<F extends { name: string }>(files: Iterable<F> | null | undefined): F[] {
+  return [...(files ?? [])].filter((f) => IMAGE_EXT.test(f.name)).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** Decode a PNG/JPEG file to RGBA pixels without colour-space conversion. */
 export async function decodeImageFile(file: Blob, id: string, name: string): Promise<ImageItem> {
   const bmp = await createImageBitmap(file, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
