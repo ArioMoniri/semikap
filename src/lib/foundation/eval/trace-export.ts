@@ -10,33 +10,15 @@
  *    reference answer is known it carries a categorical acceptable region, and the
  *    trace's `confirmedDiagnosis` is set to it.
  *
- * The interfaces below are the subset of the schema this exporter writes. They mirror
- * src/lib/eval/trace-schema.ts; once that module is on the integration branch these
- * should be replaced by imports from it.
+ * Types come from src/lib/eval/trace-schema.ts; the file written by `traceFile` parses
+ * with its `parseTraceFile`.
  */
 
+import { TRACE_SCHEMA, type Trace, type TraceStep } from '../../eval/trace-schema';
 import { extractClosedAnswer } from './text';
 
-export interface ExportedTraceStep {
-  id: string;
-  kind: 'inference';
-  type: 'reasoning' | 'committed-diagnosis';
-  output: string;
-  acceptable?: { kind: 'categorical'; values: string[] };
-  confidence?: number;
-  note?: string;
-}
-
-export interface ExportedTrace {
-  schema: 'tamias.trace.v1';
-  caseId: string;
-  modelId: string;
-  condition: 'baseline' | `prompt-variant-${number}`;
-  upstream: 'own';
-  confirmedDiagnosis?: string;
-  description?: string;
-  steps: ExportedTraceStep[];
-}
+/** A trace as exported here: inference steps only, produced by the model itself. */
+export type ExportedTrace = Trace;
 
 export interface VlmTraceInput {
   caseId: string;
@@ -71,7 +53,7 @@ export function splitReasoningSteps(response: string): string[] {
 export function vlmResponseToTrace(input: VlmTraceInput): ExportedTrace {
   const parts = splitReasoningSteps(input.response);
   if (parts.length === 0) throw new Error(`Response for case "${input.caseId}" is empty.`);
-  const steps: ExportedTraceStep[] = parts.slice(0, -1).map((text, i) => ({
+  const steps: TraceStep[] = parts.slice(0, -1).map((text, i) => ({
     id: `s${i + 1}`,
     kind: 'inference',
     type: 'reasoning',
@@ -79,7 +61,7 @@ export function vlmResponseToTrace(input: VlmTraceInput): ExportedTrace {
   }));
   const finalText = parts[parts.length - 1]!;
   const extracted = input.options ? extractClosedAnswer(finalText, input.options) ?? extractClosedAnswer(input.response, input.options) : null;
-  const final: ExportedTraceStep = {
+  const final: TraceStep = {
     id: `s${parts.length}`,
     kind: 'inference',
     type: 'committed-diagnosis',
@@ -92,7 +74,7 @@ export function vlmResponseToTrace(input: VlmTraceInput): ExportedTrace {
   if (input.confidence !== undefined) final.confidence = input.confidence;
   steps.push(final);
   const trace: ExportedTrace = {
-    schema: 'tamias.trace.v1',
+    schema: TRACE_SCHEMA,
     caseId: input.caseId,
     modelId: input.modelId,
     condition: input.promptVariant ? `prompt-variant-${input.promptVariant}` : 'baseline',
@@ -106,7 +88,7 @@ export function vlmResponseToTrace(input: VlmTraceInput): ExportedTrace {
 
 /** Wrap traces in the `{schema, traces}` file form. */
 export function traceFile(traces: readonly ExportedTrace[], description?: string): string {
-  const body: Record<string, unknown> = { schema: 'tamias.trace.v1' };
+  const body: Record<string, unknown> = { schema: TRACE_SCHEMA };
   if (description) body.description = description;
   body.traces = traces.map((t) => {
     const { schema: _schema, ...rest } = t;

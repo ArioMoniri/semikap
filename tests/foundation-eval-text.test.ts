@@ -13,7 +13,9 @@ import {
   tokenF1,
   tokenRecall,
 } from '../src/lib/foundation/eval/text';
-import { splitReasoningSteps, vlmResponseToTrace } from '../src/lib/foundation/eval/trace-export';
+import { splitReasoningSteps, traceFile, vlmResponseToTrace } from '../src/lib/foundation/eval/trace-export';
+import { parseTraceFile } from '../src/lib/eval/trace-schema';
+import { scoreTrace } from '../src/lib/eval/trace';
 
 describe('open-ended answers', () => {
   it('normalisation drops case, punctuation and articles', () => {
@@ -142,5 +144,16 @@ describe('VLM response → tamias.trace.v1', () => {
 
   it('rejects an empty response', () => {
     expect(() => vlmResponseToTrace({ caseId: 'c', modelId: 'm', question: 'q', response: '   ' })).toThrow(/empty/);
+  });
+
+  it('exported files parse with the trace schema and score with the trace scorer', () => {
+    const right = vlmResponseToTrace({ caseId: 'a', modelId: 'm', question: 'Pneumothorax?', response, options: ['yes', 'no'], answer: 'yes' });
+    const wrong = vlmResponseToTrace({ caseId: 'b', modelId: 'm', question: 'Effusion?', response: 'No.', options: ['yes', 'no'], answer: 'yes' });
+    const parsed = parseTraceFile(traceFile([right, wrong], 'VQA answers'));
+    expect(parsed.map((t) => t.caseId)).toEqual(['a', 'b']);
+    const [sa, sb] = parsed.map((t) => scoreTrace(t));
+    expect(sa!.final).toMatchObject({ stepId: 's4', output: 'yes', reasonable: true, confirmed: true });
+    expect(sb!.final).toMatchObject({ output: 'no', reasonable: false, confirmed: false });
+    expect(sb!.loss).toBeGreaterThan(sa!.loss);
   });
 });
