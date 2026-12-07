@@ -50,6 +50,12 @@ describe('prepareLocalStudy', () => {
     expect(s.seriesInstanceUIDs).toEqual([series.SeriesInstanceUID]);
     expect(s.urls).toHaveLength(3);
     expect(s.name).toBe('head.nii');
+    // The parsed source volume is kept (file voxel order) for models that
+    // expect native orientation.
+    const src = s.sourceVolumes[series.SeriesInstanceUID]!;
+    expect(src.dims).toEqual([2, 2, 3]);
+    expect(Array.from(src.voxels.slice(0, 3))).toEqual([-1000, -990, -980]);
+    expect(src.affineRas[2]![2]).toBe(2);
   });
 
   it('passes DICOM files through unchanged and skips unreadable files with a warning', async () => {
@@ -74,6 +80,7 @@ describe('prepareLocalStudy', () => {
       { createUrl: f.createUrl, uid }
     );
     expect(s.kind).toBe('dicom');
+    expect(s.sourceVolumes).toEqual({});
     expect(f.made[0]).toBe(series.instances[1]!.bytes);
     expect(s.studyInstanceUIDs).toEqual([series.studyInstanceUID]);
     expect(s.manifest.studies[0]!.series[0]!.instances).toHaveLength(2);

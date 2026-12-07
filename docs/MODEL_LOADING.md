@@ -219,3 +219,61 @@ If you need a gated repo:
 Direct OAuth/token support is on the v0.8.x roadmap — it needs a
 secure token storage flow that doesn't leak the token to logs or
 IPC.
+
+---
+
+## 10. Segmentation models: voxel orientation
+
+A segmentation model's manifest declares the voxel order the network
+was trained on in `orientation`:
+
+| Value | Input given to the network |
+|---|---|
+| `"native"` (default when the field is absent) | The image as stored. Local NIfTI / NRRD: the file's own voxel order (TAMIAS keeps the parsed source volume next to the copy it shows in OHIF). DICOM and IDC series: OHIF's order (columns, rows, slices sorted along the slice normal; usually L, P, I for an axial CT). |
+| `"RAS"`, `"LPS"`, or any three-letter code with one of R/L, A/P, S/I each (`"LAS"`, `"RAI"`, …) | The volume reoriented so voxel axes i, j, k point as close as possible to those anatomical directions (nibabel's `as_closest_canonical` for RAS). |
+
+Reorientation only permutes and flips voxel axes: no interpolation, and an
+oblique acquisition keeps its tilt in the affine. After resampling to the
+manifest `spacing` and running the network, the label map comes back on the
+model grid with its voxel→RAS affine and is mapped onto OHIF's display grid
+(`resampleLabelsToGeometry`). Every grid involved is a permutation / flip of
+the same voxel lattice, so this mapping is exact: each output voxel lands on
+exactly one displayed voxel. Unit tests check the round trip for plain,
+flipped, permuted and oblique affines, for NIfTI sources against the DICOM
+series OHIF displays, and for a DICOM series through an RAS model
+(`tests/inference-orientation.test.ts`); the end-to-end test checks that a
+threshold model's output lines up with the image in the viewer and that a
+reversed or mirrored overlay does not.
+
+Code: `src/lib/inference/orientation.ts` (axis codes, reorientation,
+`modelInput`), `src/components/InferencePanel.tsx` (source selection and
+mapping back). The run status line shows the axis code the network saw, for
+example `input RAS` or `input LPI (native)`.
+
+---
+
+## 11. OHIF's own AI labelmap tools
+
+The OHIF viewer has two AI-assisted tools of its own in the segmentation
+toolbox, **Marker Guided Labelmap** and **Labelmap Assist**. They run SAM
+ViT-B (fp16) with the onnxruntime bundled in OHIF (served from `/ohif/ort/`).
+Upstream OHIF downloads the weights from huggingface.co on first use;
+TAMIAS's viewer does not reach that host, so:
+
+1. Get the two files `sam_vit_b_01ec64.encoder-fp16.onnx` and
+   `sam_vit_b_01ec64.decoder.onnx` (repository `schmuell/sam-b-fp16` on
+   Hugging Face) on any machine.
+2. Settings → **OHIF AI tools** → **Load model files**. They are stored in
+   this browser's Cache Storage under the same-origin URLs the viewer asks
+   for (`/ohif/__tamias__/ai/sam-b/…`); no server serves that path.
+
+Limits, stated plainly:
+
+- The tools use the WebGPU execution provider, as upstream does. Without a
+  WebGPU adapter (some Linux and Firefox setups, headless browsers) they
+  report "no available backend". A CPU fallback does not work with the
+  WebGPU build of the runtime once GPU initialisation has failed.
+- The runtime runs single-threaded: its thread pool is started from blob:
+  URLs that call `importScripts(blob:)`, which the viewer's
+  `script-src 'self'` policy forbids. With WebGPU the heavy work is on the
+  GPU, so this costs little.

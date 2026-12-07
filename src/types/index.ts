@@ -39,7 +39,12 @@ export function detectSourceFormat(filename: string): SourceFormat {
 
 export type Modality = 'CT' | 'MR' | 'PT' | 'XR' | 'US' | 'Other';
 
-export type Orientation = 'RAS' | 'LPS' | 'LAS' | 'RAI';
+/**
+ * Voxel order a model expects: "native" (the image as stored; default) or a
+ * three-letter anatomical axis code such as "RAS" or "LPS". See
+ * src/lib/inference/orientation.ts and docs/MODEL_LOADING.md.
+ */
+export type Orientation = 'native' | 'RAS' | 'LPS' | (string & {});
 
 export type NormalizationSpec =
   | { type: 'window'; level: number; width: number }
@@ -71,7 +76,7 @@ export interface ModelManifest {
   modality: Modality;
   /** Target voxel spacing the input will be resampled to (mm). */
   spacing: [number, number, number];
-  /** Anatomical orientation the input will be reoriented to. */
+  /** Voxel order the input is given to the network in (default "native"). */
   orientation: Orientation;
   /** Intensity normalization applied after resampling. */
   normalization: NormalizationSpec;

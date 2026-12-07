@@ -11,7 +11,7 @@
  */
 import { buildDicomJsonManifest, parseDicomPart10, type DicomJsonManifest, type ManifestInstance } from './dicom-json';
 import { volumeToDicomSeries } from './nifti-to-dicom';
-import { readVolumeFile } from './volume-readers';
+import { readVolumeFile, type ScalarVolume } from './volume-readers';
 
 export interface LocalStudyFile {
   name: string;
@@ -29,6 +29,12 @@ export interface LocalStudy {
   urls: string[];
   /** Per-file problems for files that were skipped. */
   warnings: string[];
+  /**
+   * NIfTI / NRRD sources as parsed (file voxel order, voxel→RAS affine), by
+   * the SeriesInstanceUID they were converted to. Models with
+   * `orientation: "native"` run on these, not on OHIF's re-sorted slices.
+   */
+  sourceVolumes: Record<string, ScalarVolume>;
 }
 
 export interface PrepareOptions {
@@ -49,12 +55,14 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
   const urls: string[] = [];
   const warnings: string[] = [];
   let converted = 0;
+  const sourceVolumes: Record<string, ScalarVolume> = {};
 
   for (const file of files) {
     if (VOLUME_EXT.test(file.name)) {
       try {
         const vol = await readVolumeFile(file.name, file.bytes);
         const series = volumeToDicomSeries(vol, { name: file.name, ...(opts.uid ? { uid: opts.uid } : {}) });
+        sourceVolumes[series.seriesInstanceUID] = vol;
         for (const inst of series.instances) {
           const url = createUrl(inst.bytes);
           urls.push(url);
@@ -92,5 +100,6 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
     seriesInstanceUIDs: manifest.studies.flatMap((s) => s.series.map((x) => x.SeriesInstanceUID)),
     urls,
     warnings,
+    sourceVolumes,
   };
 }

@@ -10,12 +10,19 @@ import { Badge } from './ui/Badge';
 import { appendAudit } from '../lib/fs/audit';
 import { useSmoothedProgress, useThrottledBusy } from '../lib/ui/useThrottledBusy';
 import { ohifBridge } from '../lib/ohif/instance';
-import { segmentSpecsFromManifest } from '../lib/ohif/bridge-core';
+import { resampleLabelsToGeometry, segmentSpecsFromManifest } from '../lib/ohif/bridge-core';
+import { geometryToAffine } from '../lib/ohif/geometry';
+import { sourceVolumeFor } from '../lib/ohif/session';
+import { lpsAffineToRas, modelInput } from '../lib/inference/orientation';
 
 /**
- * Runs the loaded model on the series shown in OHIF. The input volume is
- * read from the viewer (OHIF slice order); the label map is written back as
- * an OHIF segmentation, where it can be edited with OHIF's tools.
+ * Runs the loaded model on the series shown in OHIF and writes the label map
+ * back as an OHIF segmentation, where it can be edited with OHIF's tools.
+ *
+ * Input voxel order follows the manifest's `orientation`: `native` feeds a
+ * local NIfTI / NRRD in its own file order (DICOM / IDC: OHIF's order); an
+ * axis code such as RAS reorients first. The output is mapped back onto
+ * OHIF's display grid exactly (src/lib/inference/orientation.ts).
  */
 export function InferencePanel() {
   const volume = useAppStore((s) => s.volume);
@@ -76,31 +83,39 @@ export function InferencePanel() {
         setProgress(p);
       });
       setProgress({ active: true, stage: 'reading image', fraction: -1 });
-      const input = await ohifBridge.getVolume(volume.displaySetInstanceUID);
+      const display = await ohifBridge.displaySetGeometry(volume.displaySetInstanceUID);
+      const local = sourceVolumeFor(volume.seriesInstanceUID);
+      const source = local ?? (await ohifBridge.getVolume(volume.displaySetInstanceUID));
+      const input = modelInput(
+        { voxels: source.voxels, dims: source.dims, affineRas: local ? local.affineRas : lpsAffineToRas(geometryToAffine(display)) },
+        model.manifest.orientation ?? 'native'
+      );
       const res = await api.run(
         {
           voxels: input.voxels,
           dims: input.dims,
           spacing: input.spacing,
-          origin: volume.meta.origin,
+          origin: input.origin,
           modelBytes: model.bytes,
           manifest: model.manifest,
         },
         onProgress
       );
       setRunMeta({ provider: res.provider, attempted: res.attempted, startedAt });
+      // Model grid → OHIF display grid (a permutation / flip: exact).
+      const labels = resampleLabelsToGeometry({ labels: res.mask, dims: res.dims, affineRas: input.affineRas }, display);
       const segmentationId = await ohifBridge.writeLabelmap({
-        labels: res.mask,
-        dims: res.dims,
+        labels,
+        dims: display.dims,
         name: `${model.manifest.name} output`,
         segments: segmentSpecsFromManifest(model.manifest, res.labelCounts),
-        displaySetInstanceUID: input.displaySetInstanceUID,
+        displaySetInstanceUID: volume.displaySetInstanceUID,
       });
       setResult({
-        mask: res.mask,
-        dims: res.dims,
-        spacing: res.spacing,
-        origin: res.origin,
+        mask: Uint8Array.from(labels, (v) => Math.min(v, 255)),
+        dims: display.dims,
+        spacing: display.spacing,
+        origin: volume.meta.origin,
         labelCounts: res.labelCounts,
         elapsedMs: res.elapsedMs,
         segmentationId,
@@ -109,7 +124,9 @@ export function InferencePanel() {
         active: false,
         stage: 'done',
         fraction: 1,
-        message: `via ${res.provider} (${(res.elapsedMs / 1000).toFixed(1)}s)`,
+        message: `via ${res.provider} (${(res.elapsedMs / 1000).toFixed(1)}s), input ${input.axes}${
+          model.manifest.orientation === 'native' || !model.manifest.orientation ? ' (native)' : ''
+        }`,
       });
     } catch (e) {
       const err = e as Error;
