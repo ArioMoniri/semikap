@@ -11,6 +11,7 @@ const SLIDE_ACCEPT: Record<string, string[]> = {
   'image/tiff': ['.tif', '.tiff'],
   'image/png': ['.png'],
   'image/jpeg': ['.jpg', '.jpeg'],
+  'image/jp2': ['.jp2', '.j2k'],
   'application/octet-stream': ['.svs', '.ndpi'],
 };
 
@@ -64,7 +65,7 @@ export function PathologySlidePicker({ onPicked, current }: Props) {
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-muted">
-          OME-TIFF, TIFF, SVS, NDPI, PNG, JPEG
+          OME-TIFF, TIFF, SVS, NDPI, JPEG 2000, PNG, JPEG
         </span>
         <Button size="sm" variant="outline" onClick={handlePick} className="shrink-0 gap-1.5">
           <FolderOpen className="h-3.5 w-3.5" /> Open slide

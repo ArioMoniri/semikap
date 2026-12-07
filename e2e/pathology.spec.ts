@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Download, type Page } from '@playwright/test';
+import { loadJ2kEncoder, samplesOf, wrapJp2 } from './fixtures/jp2k';
 import { buildPyramidalOmeTiff } from './fixtures/ome-tiff';
 
 // Pathology mode end to end, against the production build. Example files are
@@ -473,20 +474,46 @@ test('16-bit slides: one display window for the whole slide, adjustable', async 
   expect(errors).toEqual([]);
 });
 
-test('JPEG 2000 slides are refused with a conversion command', async ({ page }) => {
-  await openPathology(page);
-  const jp2k = buildPyramidalOmeTiff({
-    width: 256,
-    height: 256,
-    levels: 1,
-    layout: 'ifd-chain',
-    compressionTag: 33005,
+test('JPEG 2000 slides open: Aperio 33003 tiles and a .jp2 image', async ({ page }) => {
+  const encode = await loadJ2kEncoder();
+  const tileErrors: string[] = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error' && /Tile .* failed/.test(m.text())) tileErrors.push(m.text());
   });
-  await pickFileVia(page, 'Open slide', { name: 'aperio-jp2k.svs', buffer: Buffer.from(jp2k) });
-  const alert = page.getByRole('alert').first();
-  await expect(alert).toContainText('JPEG 2000');
-  await expect(alert).toContainText('vips tiffsave');
-  await expect(alert).not.toContainText('raw2ometiff');
+  const errors = await openPathology(page);
+  const pink = () => [236, 190, 214] as [number, number, number];
+  // YCbCr JPEG 2000 tiles, decoded by OpenJPEG in the jp2k worker.
+  const svs = buildPyramidalOmeTiff({
+    width: 1024,
+    height: 768,
+    levels: 3,
+    tileSize: 256,
+    layout: 'ifd-chain',
+    photometric: 'ycbcr',
+    pixel: pink,
+    compressionTag: 33003,
+    tileCodec: (t, size, spp) => encode(t, size, size, spp),
+  });
+  await pickFileVia(page, 'Open slide', { name: 'aperio-jp2k.svs', buffer: Buffer.from(svs) });
+  const meta = page.getByRole('status', { name: 'Slide metadata' });
+  await expect(meta).toContainText('aperio-jp2k.svs');
+  await expect(meta).toContainText('0.250 µm/px');
+  await expect.poll(async () => (await viewerShot(page)).left).toBeGreaterThan(200);
+  expect((await viewerShot(page)).teal).toBeLessThan(0.05);
+
+  const jp2 = wrapJp2(encode(samplesOf(640, 480, pink), 640, 480, 3, 2), {
+    width: 640,
+    height: 480,
+    components: 3,
+    colourSpace: 16,
+    pixelsPerMetre: 2_000_000,
+  });
+  await pickFileVia(page, 'Open slide', { name: 'image.jp2', buffer: Buffer.from(jp2) });
+  await expect(meta).toContainText('image.jp2');
+  await expect(meta).toContainText('0.500 µm/px');
+  await expect.poll(async () => (await viewerShot(page)).left).toBeGreaterThan(200);
+  expect(tileErrors).toEqual([]);
+  expect(errors).toEqual([]);
 });
 
 test.describe('HiDPI', () => {

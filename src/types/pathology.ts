@@ -16,13 +16,22 @@ export type Mpp = number;
 
 /** Pathology-mode source format. Drives which tile-source loader runs
  *  and what error message to show when the file is unsupported. */
-export type PathologyFormat = 'ome-tiff' | 'png' | 'jpeg' | 'tiff' | 'svs' | 'ndpi' | 'unknown';
+export type PathologyFormat =
+  | 'ome-tiff'
+  | 'png'
+  | 'jpeg'
+  | 'tiff'
+  | 'svs'
+  | 'ndpi'
+  | 'jp2'
+  | 'unknown';
 
 export function detectPathologyFormat(filename: string): PathologyFormat {
   const f = filename.toLowerCase();
   if (f.endsWith('.ome.tif') || f.endsWith('.ome.tiff')) return 'ome-tiff';
   if (f.endsWith('.svs')) return 'svs';
   if (f.endsWith('.ndpi')) return 'ndpi';
+  if (f.endsWith('.jp2') || f.endsWith('.j2k') || f.endsWith('.j2c') || f.endsWith('.jpx')) return 'jp2';
   if (f.endsWith('.tif') || f.endsWith('.tiff')) return 'tiff';
   if (f.endsWith('.png')) return 'png';
   if (f.endsWith('.jpg') || f.endsWith('.jpeg')) return 'jpeg';
