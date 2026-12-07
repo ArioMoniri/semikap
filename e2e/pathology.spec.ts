@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import { expect, test, type Download, type Page } from '@playwright/test';
@@ -633,6 +633,8 @@ test.describe('real slides', () => {
     ['CMU-1-Small-Region-Pyramid.ome.tif', '0.499 µm/px'],
     ['bioformatspull2759.ndpi', '0.228 µm/px'],
     ['CMU-1-Small-Region.svs', '0.499 µm/px'],
+    ['CMU-1-JP2K-33005.svs', '0.499 µm/px'],
+    ['Leica-1.scn', 'µm/px'],
   ] as const) {
     test(`${file} opens, is calibrated and every tile decodes`, async ({ page }) => {
       test.skip(!existsSync(join(dir, file)), `${file} not in E2E_WSI_DIR`);
@@ -651,6 +653,36 @@ test.describe('real slides', () => {
       expect(tileErrors).toEqual([]);
       // No YCbCr left unconverted: H&E and dark backgrounds are not teal.
       expect((await viewerShot(page)).teal).toBeLessThan(0.05);
+    });
+  }
+
+  // MRXS slides (the .mrxs file with its data folder) and CZI files found in
+  // the folder. A CZI with JPEG XR subblocks must be refused by name.
+  const found = dir && existsSync(dir) ? readdirSync(dir) : [];
+  for (const file of found.filter((f) => /\.(mrxs|czi)$/i.test(f))) {
+    test(`${file} opens or is refused with a reason`, async ({ page }) => {
+      const tileErrors: string[] = [];
+      page.on('console', (m) => {
+        if (m.type() === 'error' && /Tile .* failed/.test(m.text())) tileErrors.push(m.text());
+      });
+      await openPathology(page);
+      const meta = page.getByRole('status', { name: 'Slide metadata' });
+      if (file.toLowerCase().endsWith('.mrxs')) {
+        const chooser = page.waitForEvent('filechooser');
+        await page.getByRole('button', { name: 'Open folder' }).click();
+        await (await chooser).setFiles(join(dir, file.replace(/\.mrxs$/i, '')));
+      } else {
+        await pickFileVia(page, 'Open slide', { name: file, buffer: readFileSync(join(dir, file)) });
+      }
+      await expect(meta.or(page.getByRole('alert').first())).toBeVisible({ timeout: 60_000 });
+      if (await page.getByRole('alert').first().isVisible()) {
+        await expect(page.getByRole('alert').first()).toContainText(/JPEG XR/);
+        return;
+      }
+      await expect(meta).toContainText('µm/px');
+      for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
+      await page.waitForTimeout(2500);
+      expect(tileErrors).toEqual([]);
     });
   }
 });

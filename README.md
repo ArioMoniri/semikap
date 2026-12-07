@@ -19,10 +19,12 @@ tools are OHIF's own. Public studies can be searched and opened from the NCI
 A model's output becomes an OHIF segmentation you can edit with brush, eraser and
 threshold tools, then export as DICOM-SEG or as NIfTI on the source grid.
 
-**Pathology.** Whole-slide images (OME-TIFF, Aperio SVS, Hamamatsu NDPI, TIFF, PNG,
-JPEG) open in OpenSeadragon. Tile models run for segmentation, classification,
-detection or heatmaps; measurements use the slide's microns per pixel. JPEG 2000
-slides are not decoded in the browser; TAMIAS tells you how to convert them.
+**Pathology.** Whole-slide images (OME-TIFF, Aperio SVS including JPEG 2000, Hamamatsu
+NDPI, Leica SCN, 3DHISTECH MRXS, Zeiss CZI, TIFF, JPEG 2000, PNG, JPEG) open in
+OpenSeadragon, decoded on the device. Tile models run for segmentation, classification,
+detection or heatmaps; measurements use the slide's microns per pixel. Files TAMIAS cannot
+decode (for example CZI with JPEG XR) are refused with the conversion to use; see
+[docs/PATHOLOGY.md](docs/PATHOLOGY.md#support-by-format).
 
 **Segment Anything.** SAM 2.1 (Tiny, Base+) and MedSAM run in both modes with point
 and box prompts. Weights are downloaded once from Hugging Face and cached locally.
