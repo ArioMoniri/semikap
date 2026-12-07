@@ -322,7 +322,7 @@ Precedent: Braintrust's collapsed "Advanced" row in the experiment form; Dialpad
 4. **Optional groups collapse to a header with "+"**. This covers Notes, Tags and Subgroup filters. Precedent: the Framer, Rive and Jitter inspectors.
 5. **Disclosure state is remembered** per section and profile, using the same storage as `tamias.nav.v1`.
 6. **No global "expert mode" switch.** It hides features from people who need one of them and doubles the support surface. Disclosure is per section; a palette command, "Show all statistics", opens Level 3 directly.
-7. **Redundant numbers are Level 3.** IoU is a monotonic function of Dice, so it ranks models identically. Show Dice; IoU goes in the Statistics tab and exports.
+7. **Secondary numbers are Level 3.** For one case IoU is a monotonic function of Dice, but mean IoU and mean Dice over cases can rank models differently, so IoU is not redundant. Show Dice first; IoU goes last in tables, and in the Statistics tab and exports.
 
 **Defaults** (all already in the code; they move from visible to summarised):
 
@@ -478,7 +478,7 @@ After each finished task, show **"Next steps"**: at most 3 rows, each a link or 
 4. **Verbs on buttons, nouns on pages:** "Compare two models" (button), "Comparisons" (page).
 5. **No internal names in the UI**: format IDs, file paths in the repo, store names (OPFS), opset numbers. These go in Details › Checks or the docs.
 6. **Explain on hover or focus, not in paragraphs.** A `<Term>` component renders a dotted underline. Its popover holds: what it is (one line), the direction and range, when to use it, and a docs link. Every term comes from one glossary file, `src/lib/ui/glossary.ts`, shared with the palette's Help group.
-7. **Helper text is at most one line** (about 90 characters). Longer goes behind "Learn more" (popover or docs).
+7. **Helper text is at most one line** (aim for about 90 characters; the copy lint in `tests/copy.test.ts` enforces at most 120). Longer goes behind "Learn more" (popover or docs).
 
 ### 9.2 Renames
 
@@ -504,7 +504,7 @@ After each finished task, show **"Next steps"**: at most 3 rows, each a link or 
 | IDC archive | Public archive (IDC) | NCI Imaging Data Commons: public cancer imaging, streamed, nothing uploaded. |
 | OPFS:/sam/ (browser private storage) | Browser storage | |
 | Dice | Overlap with reference (Dice) | 0–1, higher is better. 1 = masks match exactly. |
-| IoU | (Statistics tab only) Overlap, strict (IoU) | 0–1, higher is better. Ranks models the same as Dice. |
+| IoU | (last column; Statistics tab) Overlap, strict (IoU) | 0–1, higher is better. Shared area divided by combined area. Always lower than Dice for the same case; usually tells the same story. |
 | HD95 | Boundary error (HD95, mm) | Lower is better. 95% of the edge lies within this distance of the reference edge. |
 | ASSD | Average boundary error (ASSD, mm) | Lower is better. Mean distance between the two edges. |
 | Volume diff. | Volume error (mL) | Model minus reference. Closer to 0 is better. |
@@ -688,7 +688,7 @@ The plan rules:
 | 1 | **Evaluate becomes one list + "Compare two models" guided setup + a result page whose Summary leads with a plain verdict.** The 7 method-named Benchmark pages disappear into types and tabs. | C, D, F | OpenAI Platform evaluation flow; Braintrust experiment; Tripadvisor; Klaviyo |
 | 2 | **No configuration before data; defaults summarised in one collapsed "Options" row; expert statistics in their own tab.** | D | Braintrust "Advanced"; Dialpad; PlanetScale |
 | 3 | **Home: "What do you want to do?"** with 4 task cards, Continue where you left off, and a 5-step example-driven checklist. | A | Obvious, Productboard, Linear, Dash; Plane, Uxcel, Langdock checklists |
-| 4 | **Plain-language names, units and direction on every metric; a `<Term>` popover glossary; IoU hidden as redundant.** | F, J | Tripadvisor, Searchable chips, Semrush, Contra explainer |
+| 4 | **Plain-language names, units and direction on every metric; a `<Term>` popover glossary; IoU kept, but last.** | F, J | Tripadvisor, Searchable chips, Semrush, Contra explainer |
 | 5 | **One prerequisite checklist instead of walls of disabled buttons.** | E | Plane and Google Workspace checklists (local form) |
 | 6 | **Labelled rail by job: Home, Review, Evaluate, Monitor, Library.** Monitor promoted; the 10 incoming features add no top-level items. | B, I | Plane and Productboard labelled rails; LangChain Monitoring/Alerts |
 | 7 | **One model library**, with automatic ONNX check on add; Review › Run picks from it; SAM shows one recommended model. Six entry points become one. | G | Snowflake Models list; Framer/Rive inspector groups |

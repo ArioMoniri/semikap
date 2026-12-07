@@ -27,6 +27,11 @@ type BuiltinMetric = 'dice' | 'iou' | 'hd95' | 'assd' | 'auroc' | 'brier';
 /** A built-in metric, or a stored foundation-model metric "fm:<kind>:<metric>". */
 export type CompareMetric = BuiltinMetric | `fm:${string}`;
 
+/** Whether `m` is a built-in metric rather than a foundation-model "fm:…" key. */
+export function isBuiltinMetric(m: CompareMetric): m is BuiltinMetric {
+  return !m.startsWith('fm:');
+}
+
 export interface CompareMetricInfo {
   key: CompareMetric;
   label: string;

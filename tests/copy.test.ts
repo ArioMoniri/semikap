@@ -39,7 +39,8 @@ describe('helper text is at most one line', () => {
           for (const m of line.matchAll(HELPER)) {
             const text = m[3]!;
             if (text.includes('${')) continue;
-            if (text.length > MAX) long.push(`${i + 1}: ${m[1]} (${text.length} chars): ${text.slice(0, 60)}…`);
+            if (text.length > MAX)
+              long.push(`${i + 1}: ${m[1]} (${text.length} chars): ${text.slice(0, 60)}…`);
           }
         });
       expect(long).toEqual([]);
@@ -56,7 +57,13 @@ describe('visible copy has no internal names (rule 9.1.5)', () => {
         .split('\n')
         .forEach((line, i) => {
           const code = line.trim();
-          if (code.startsWith('//') || code.startsWith('*') || code.startsWith('/*') || /console\.\w+\(/.test(code)) return;
+          if (
+            code.startsWith('//') ||
+            code.startsWith('*') ||
+            code.startsWith('/*') ||
+            /console\.\w+\(/.test(code)
+          )
+            return;
           if (/OPFS[:\s]|to OPFS/.test(code)) hits.push(`${i + 1}: ${code.slice(0, 100)}`);
           if (/\btamias\.trace\.v1 JSON\b/.test(code)) hits.push(`${i + 1}: ${code.slice(0, 100)}`);
         });
@@ -66,7 +73,8 @@ describe('visible copy has no internal names (rule 9.1.5)', () => {
 });
 
 /** Metric acronyms that must not stand alone in a table header. */
-const ACRONYM_HEADER = /<(?:Th|th)\b[^>]*>\s*(?:Mean )?(?:Dice|IoU|HD95(?: \(mm\))?|ASSD(?: \(mm\))?|AUROC|Volume diff\. \(mL\))\s*<\/(?:Th|th)>/;
+const ACRONYM_HEADER =
+  /<(?:Th|th)\b[^>]*>\s*(?:Mean )?(?:Dice|IoU|HD95(?: \(mm\))?|ASSD(?: \(mm\))?|AUROC|Volume diff\. \(mL\))\s*<\/(?:Th|th)>/;
 
 describe('metric headers use Term (UX spec 9.1.6)', () => {
   for (const file of [
@@ -86,7 +94,10 @@ describe('metric headers use Term (UX spec 9.1.6)', () => {
 });
 
 describe('IoU comes last in metric tables (UX spec 5.7)', () => {
-  for (const file of ['src/components/BenchmarkWorkspace.tsx', 'src/components/BenchmarkAnalysisPanel.tsx']) {
+  for (const file of [
+    'src/components/BenchmarkWorkspace.tsx',
+    'src/components/BenchmarkAnalysisPanel.tsx',
+  ]) {
     it(file, () => {
       const src = readFileSync(file, 'utf8');
       for (const head of src.matchAll(/<THead>([\s\S]*?)<\/THead>/g)) {
@@ -102,7 +113,9 @@ describe('IoU comes last in metric tables (UX spec 5.7)', () => {
 describe('hand-checked helper paragraphs stay one line', () => {
   it('the trace panel intro', () => {
     const src = readFileSync('src/components/TraceEvalPanel.tsx', 'utf8');
-    const intro = /<div className="text-muted">\s*([^<{]+)/.exec(src)?.[1]?.replace(/\s+/g, ' ').trim() ?? '';
+    const intro =
+      /<div className="text-muted">\s*(Score [^<{]+)/.exec(src)?.[1]?.replace(/\s+/g, ' ').trim() ??
+      '';
     expect(intro).toMatch(/^Score /);
     expect(intro.replace(/&apos;/g, "'").length).toBeLessThanOrEqual(MAX);
   });

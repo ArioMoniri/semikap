@@ -81,7 +81,16 @@ describe('glossary', () => {
   }
 
   it('says when to use the main metrics and tests (spec 9.1.6)', () => {
-    for (const id of ['dice', 'hd95', 'auroc', 'delong', 'mcnemar', 'decision-curve', 'froc', 'holm'] as const) {
+    for (const id of [
+      'dice',
+      'hd95',
+      'auroc',
+      'delong',
+      'mcnemar',
+      'decision-curve',
+      'froc',
+      'holm',
+    ] as const) {
       expect(term(id).whenToUse, id).toBeTruthy();
     }
   });
@@ -141,12 +150,11 @@ function headingSlugs(md: string): string[] {
 
 describe('headingSlugs', () => {
   it('follows GitHub rules', () => {
-    expect(headingSlugs('## 1. Paired comparison\n### Input drift: has it changed?\n## A\n## A')).toEqual([
-      '1-paired-comparison',
-      'input-drift-has-it-changed',
-      'a',
-      'a-1',
+    expect(
+      headingSlugs('## 1. Paired comparison\n### Input drift: has it changed?\n## A\n## A')
+    ).toEqual(['1-paired-comparison', 'input-drift-has-it-changed', 'a', 'a-1']);
+    expect(headingSlugs('### World models (a clip, read as frames)')).toEqual([
+      'world-models-a-clip-read-as-frames',
     ]);
-    expect(headingSlugs('### World models (a clip, read as frames)')).toEqual(['world-models-a-clip-read-as-frames']);
   });
 });

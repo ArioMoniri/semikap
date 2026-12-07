@@ -1,5 +1,16 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { DOCS_BASE, directionText, term, termLabel, type TermId } from '../../lib/ui/glossary';
+import { termOpenReducer } from '../../lib/ui/term-open';
 import { cn } from '../../lib/ui/cn';
 import { ExternalLink } from '../ExternalLink';
 
@@ -9,8 +20,8 @@ const MARGIN = 8;
 
 /**
  * A term with a dotted underline that explains itself (UX spec 9.1.6). The
- * popover opens on hover and on keyboard focus, closes on Esc, on blur and
- * when the pointer leaves. Its text comes from the glossary and is the
+ * popover opens on hover and on keyboard focus; a click pins it open or
+ * closes it (see termOpenReducer). Esc and blur close it. Its text comes from the glossary and is the
  * button's accessible description even while closed.
  *
  * The popover is fixed-positioned so table scroll containers do not clip it,
@@ -31,7 +42,7 @@ export function Term({
 }) {
   const t = term(id);
   const tipId = useId();
-  const [open, setOpen] = useState(false);
+  const [{ open }, dispatch] = useReducer(termOpenReducer, { open: false, pinned: false });
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const wrapRef = useRef<HTMLSpanElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -48,7 +59,8 @@ export function Term({
     if (!b) return;
     const h = popRef.current?.offsetHeight ?? 0;
     const below = b.bottom + GAP;
-    const top = below + h > window.innerHeight - MARGIN && b.top - GAP - h > MARGIN ? b.top - GAP - h : below;
+    const top =
+      below + h > window.innerHeight - MARGIN && b.top - GAP - h > MARGIN ? b.top - GAP - h : below;
     const left = Math.max(MARGIN, Math.min(b.left, window.innerWidth - POPOVER_WIDTH - MARGIN));
     setPos({ top, left });
   }, []);
@@ -68,7 +80,7 @@ export function Term({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') dispatch('escape');
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -79,7 +91,7 @@ export function Term({
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === 'Escape' && open) {
       e.stopPropagation();
-      setOpen(false);
+      dispatch('escape');
       buttonRef.current?.focus();
     }
   }
@@ -92,20 +104,20 @@ export function Term({
       className={cn('inline', className)}
       onMouseEnter={() => {
         cancelClose();
-        setOpen(true);
+        dispatch('enter');
       }}
       onMouseLeave={() => {
         cancelClose();
         closeTimer.current = window.setTimeout(() => {
-          if (!wrapRef.current?.contains(document.activeElement)) setOpen(false);
+          if (!wrapRef.current?.contains(document.activeElement)) dispatch('leave');
         }, 120);
       }}
       onFocus={() => {
         cancelClose();
-        setOpen(true);
+        dispatch('focus');
       }}
       onBlur={(e) => {
-        if (!wrapRef.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
+        if (!wrapRef.current?.contains(e.relatedTarget as Node | null)) dispatch('blur');
       }}
       onKeyDown={onKeyDown}
     >
@@ -114,7 +126,7 @@ export function Term({
         type="button"
         aria-describedby={tipId}
         aria-expanded={open}
-        onClick={() => setOpen(true)}
+        onClick={() => dispatch('click')}
         className="cursor-help rounded-sm underline decoration-muted decoration-dotted decoration-1 underline-offset-[3px] hover:text-fg"
       >
         {children ?? termLabel(t, variant)}
@@ -122,16 +134,22 @@ export function Term({
       <span
         ref={popRef}
         hidden={!open}
-        style={pos ? { top: pos.top, left: pos.left, width: POPOVER_WIDTH } : { width: POPOVER_WIDTH }}
+        style={
+          pos ? { top: pos.top, left: pos.left, width: POPOVER_WIDTH } : { width: POPOVER_WIDTH }
+        }
         className="fixed z-50 whitespace-normal rounded-md border border-line bg-panel p-2 text-left text-body-sm font-normal text-fg shadow-overlay"
       >
         <span role="tooltip" id={tipId}>
           <span className="block font-medium">{termLabel(t)}</span>
           <span className="block text-muted">{t.definition}</span>
           {meta && <span className="block text-muted">{meta}.</span>}
+          {t.whenToUse && <span className="mt-1 block text-muted">{t.whenToUse}</span>}
         </span>
         {t.docs && (
-          <ExternalLink href={`${DOCS_BASE}${t.docs}`} className="mt-1 inline-block text-accent hover:underline">
+          <ExternalLink
+            href={`${DOCS_BASE}${t.docs}`}
+            className="mt-1 inline-block text-accent hover:underline"
+          >
             Learn more
           </ExternalLink>
         )}

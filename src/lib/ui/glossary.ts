@@ -20,6 +20,8 @@ export interface GlossaryEntry {
   technical: string;
   /** One line: what it is. */
   definition: string;
+  /** Optional one line: when to use it (spec 9.1.6). */
+  whenToUse?: string;
   direction: Direction;
   /** Range of values, e.g. "0 to 1". */
   range?: string;
@@ -38,7 +40,10 @@ const ENTRIES = [
     label: 'Overlap with reference',
     short: 'Overlap',
     technical: 'Dice',
-    definition: 'How much the model mask and the reference mask overlap. 1 means the masks match exactly.',
+    definition:
+      'How much the model mask and the reference mask overlap. 1 means the masks match exactly.',
+    whenToUse:
+      'The headline score for segmentation; read it with the boundary error for thin or small structures.',
     direction: 'higher',
     range: '0 to 1',
     docs: 'EVALUATION.md#which-metric-and-how-n-is-reported',
@@ -48,7 +53,8 @@ const ENTRIES = [
     label: 'Overlap, strict',
     short: 'Strict overlap',
     technical: 'IoU',
-    definition: 'Shared area divided by combined area. Ranks models the same as Dice, so Dice is shown first.',
+    definition:
+      'Shared area divided by combined area. Always lower than Dice for the same case; usually tells the same story.',
     direction: 'higher',
     range: '0 to 1',
   },
@@ -57,7 +63,10 @@ const ENTRIES = [
     label: 'Boundary error',
     technical: 'HD95',
     unit: 'mm',
-    definition: '95% of the model edge lies within this distance of the reference edge.',
+    definition:
+      "Distance within which 95% of each mask's edge lies from the other mask's edge (the worse of the two directions).",
+    whenToUse:
+      'When the outline matters, e.g. margins for surgery or radiotherapy; Dice can hide a stray blob far away.',
     direction: 'lower',
     range: '0 mm and up',
   },
@@ -96,7 +105,10 @@ const ENTRIES = [
     id: 'auroc',
     label: 'Ranking quality',
     technical: 'AUROC',
-    definition: 'How well the scores separate positive from negative cases. 0.5 is chance, 1 is perfect.',
+    definition:
+      'How well the scores separate positive from negative cases. 0.5 is chance, 1 is perfect.',
+    whenToUse:
+      'To compare classifiers before a threshold is chosen; it says nothing about calibration.',
     direction: 'higher',
     range: '0 to 1',
     docs: 'EVALUATION.md#comparing-two-aucs-delong-with-confidence-intervals',
@@ -115,7 +127,10 @@ const ENTRIES = [
     label: 'Detection: sensitivity vs false positives',
     short: 'Detection curve',
     technical: 'FROC',
-    definition: 'Share of lesions found against false positives per image, as the score threshold changes.',
+    definition:
+      'Share of lesions found against false positives per image, as the score threshold changes.',
+    whenToUse:
+      'For detectors that mark several findings per image, where one AUROC per image is not enough.',
     direction: 'n/a',
   },
   {
@@ -131,9 +146,12 @@ const ENTRIES = [
     id: 'decision-curve',
     label: 'Net benefit',
     technical: 'decision curve',
-    definition: 'Benefit of acting on the model compared with treating everyone or no one, at each threshold.',
+    definition:
+      'True positives minus weighted false positives per patient, per threshold, vs treat-all and treat-none. Can be negative.',
+    whenToUse:
+      'To ask whether acting on the model beats treating everyone or no one at the thresholds you would use.',
     direction: 'higher',
-    range: 'Up to the prevalence',
+    range: 'Below 0 up to the prevalence',
     docs: 'EVALUATION.md#decision-curves',
   },
   // Statistical methods
@@ -150,6 +168,7 @@ const ENTRIES = [
     label: 'Compare AUROC',
     technical: 'DeLong',
     definition: 'Tests whether two AUROCs measured on the same cases differ.',
+    whenToUse: 'Two classifiers scored on the same cases, compared before a threshold is fixed.',
     direction: 'n/a',
     docs: 'EVALUATION.md#comparing-two-aucs-delong-with-confidence-intervals',
   },
@@ -157,14 +176,19 @@ const ENTRIES = [
     id: 'mcnemar',
     label: 'Compare accuracy at a threshold',
     technical: 'McNemar',
-    definition: 'Tests whether two classifiers get different cases right at one threshold, on the same cases.',
+    definition:
+      "Tests whether two classifiers' accuracy differs at one threshold, using the cases where only one of them is right.",
+    whenToUse:
+      'Once an operating threshold is fixed and both models made yes/no calls on the same cases.',
     direction: 'n/a',
   },
   {
     id: 'holm',
     label: 'Correction for several comparisons',
     technical: 'Holm',
-    definition: 'Adjusts p-values when several pairs are tested, so one lucky result is not read as real.',
+    definition:
+      'Adjusts p-values when several pairs are tested, so one lucky result is not read as real.',
+    whenToUse: 'Whenever more than two models, or more than one label, are compared at once.',
     direction: 'n/a',
     docs: 'EVALUATION.md#leaderboard',
   },
@@ -172,7 +196,8 @@ const ENTRIES = [
     id: 'alpha',
     label: 'Significance level',
     technical: 'α',
-    definition: 'How unlikely a difference must be by chance before it is called clear. 0.05 by default.',
+    definition:
+      'How unlikely a difference must be by chance before it is called clear. 0.05 by default.',
     direction: 'n/a',
   },
   // Monitoring
@@ -182,7 +207,7 @@ const ENTRIES = [
     technical: 'embedding drift',
     definition: 'How different recent images look to the model compared with its reference period.',
     direction: 'lower',
-    range: '0 and up',
+    range: 'About 0 and up',
     docs: 'MONITORING.md#input-drift-has-what-the-model-sees-changed',
   },
   {
@@ -199,7 +224,8 @@ const ENTRIES = [
     label: 'Stop rule',
     technical: 'stop rule',
     showTechnical: false,
-    definition: 'A condition that pauses trust in a model, for example agreement below 0.85 for 2 weeks.',
+    definition:
+      'A condition that pauses trust in a model, for example agreement below 0.85 for 2 weeks.',
     direction: 'n/a',
     docs: 'MONITORING.md#3-drift-alarms',
   },
@@ -208,7 +234,8 @@ const ENTRIES = [
     id: 'encoders-vlms',
     label: 'Encoders and vision-language models',
     technical: 'foundation models',
-    definition: 'Models that turn images into features (encoders) or answer questions about them (VLMs).',
+    definition:
+      'Models that turn images into features (encoders) or answer questions about them (VLMs).',
     direction: 'n/a',
     docs: 'FOUNDATION_MODELS.md',
   },
@@ -232,7 +259,7 @@ const ENTRIES = [
     id: 'jepa',
     label: 'World model',
     technical: 'JEPA',
-    definition: 'Predicts how a scan changes over a clip.',
+    definition: 'Predicts the features (not pixels) of hidden or future parts of a scan or clip.',
     direction: 'n/a',
     docs: 'FOUNDATION_MODELS.md#world-models-a-clip-read-as-frames-in-path-order',
   },
@@ -240,7 +267,8 @@ const ENTRIES = [
     id: 'opset',
     label: 'ONNX version',
     technical: 'opset',
-    definition: 'The set of ONNX operations the model file uses. The app checks it when a model is added.',
+    definition:
+      'The set of ONNX operations the model file uses. The app checks it when a model is added.',
     direction: 'n/a',
     docs: 'MODEL_LOADING.md',
   },
@@ -273,7 +301,8 @@ const ENTRIES = [
     label: 'Browser storage',
     technical: 'OPFS',
     showTechnical: false,
-    definition: 'Private storage inside this browser. Files stay on this device and clear with site data.',
+    definition:
+      'Private storage inside this browser. Files stay on this device and clear with site data.',
     direction: 'n/a',
   },
 ] as const satisfies readonly GlossaryEntry[];
@@ -297,7 +326,9 @@ export function term(id: TermId): GlossaryEntry {
  */
 export function termLabel(t: GlossaryEntry, variant: 'full' | 'short' = 'full'): string {
   const plain = variant === 'short' ? (t.short ?? t.label) : t.label;
-  const paren = [t.showTechnical === false ? undefined : t.technical, t.unit].filter(Boolean).join(', ');
+  const paren = [t.showTechnical === false ? undefined : t.technical, t.unit]
+    .filter(Boolean)
+    .join(', ');
   return paren ? `${plain} (${paren})` : plain;
 }
 
