@@ -25,7 +25,6 @@ import {
   benchmarkToMonitorRecords,
   monitorRecordsToCsv,
   monitorRecordsToNdjson,
-  parseMonitorFile,
   pseudonymiseIdColumns,
   type MonitorImportError,
   type MonitorRecord,
@@ -47,6 +46,7 @@ import { ActionButton, Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count, fieldLabel } from '../lib/ui/format';
 import { AuditLogSection, StopRuleList } from './MonitoringAudit';
+import { parseMonitorImport } from '../lib/monitor/assess-ai-io';
 
 const SELECT =
   'h-7 rounded-sm border border-line-control bg-raised px-2 text-body-sm text-fg hover:border-muted';
@@ -130,7 +130,7 @@ function recordsHash(recs: readonly MonitorRecord[]): Promise<string> {
 /** Whether an import error is the hash-like id check (fixable by pseudonymising). */
 function isIdError(e: MonitorImportError): boolean {
   // NDJSON names the record field, CSV its column.
-  return /^(accessionNumber|acrId|read\.physicianId|accession_number|acr_id|read_physician_id): (must be a pseudonymised hash|looks like a DICOM UID)/.test(e.message);
+  return /^(accessionNumber|acrId|read\.physicianId|accession_number|acr_id|read_physician_id|Accession Number|Patient Identifier|Physician ID): (must be a pseudonymised hash|looks like a DICOM UID)/.test(e.message);
 }
 
 /** At most eight evenly spaced period indices for the x axis. */
@@ -489,13 +489,13 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     if (!file) return;
     setNotice(null);
     const text = await file.text();
-    load(parseMonitorFile(file.name, text), file.name, text);
+    load(parseMonitorImport(file.name, text), file.name, text);
   }
 
   async function onPseudonymise() {
     if (!failed) return;
     const out = await pseudonymiseIdColumns(failed.name, failed.text, profileSalt(profileId ?? DEFAULT_PROFILE_ID));
-    if (load(parseMonitorFile(failed.name, out.text), failed.name, out.text)) {
+    if (load(parseMonitorImport(failed.name, out.text), failed.name, out.text)) {
       setNotice(`${out.hashed} ids hashed with this profile's salt before import; the original ids were not kept.`);
     }
   }
@@ -553,7 +553,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
         <FilePicker
           label="Import monitoring records"
           inputLabel="Import monitoring records (CSV or NDJSON)"
-          help="CSV or NDJSON, one exam per row."
+          help="CSV or NDJSON, one exam per row. Assess-AI AI Results CSV files are read too."
           accept=".csv,.tsv,.txt,.ndjson,.jsonl,.json"
           onFiles={(f) => void onFile(f[0])}
         />
