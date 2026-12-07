@@ -3,10 +3,13 @@ import { Cloud, Search, Eye, Loader2, Trash2, ChevronRight, ChevronDown } from '
 import {
   searchStudies,
   listSeries,
+  listCollections,
+  parseStudyDate,
   pingProxy,
   seriesLabel,
   getCacheUsage,
   clearCache,
+  type IdcCollection,
   type IdcStudy,
   type IdcSeries,
 } from '../lib/idc/dicomweb';
@@ -20,18 +23,19 @@ import { openIdcSeries } from '../lib/ohif/session';
  * v0.9.0 — IDC (Imaging Data Commons) browser panel.
  *
  * Talks to the public IDC DICOMweb proxy (no auth, no Pyodide, no backend)
- * to give the radiology tab a "search and download a public cancer-imaging
- * dataset" affordance. Workflow:
- *   1. User picks filters (PatientID, modality, date, free-text desc).
- *   2. searchStudies() runs QIDO-RS — returns up to `limit` matching
- *      studies, each with their series count + modality list.
+ * and the IDC API to give the radiology tab a "search and open a public
+ * cancer-imaging dataset" affordance. Workflow:
+ *   1. User picks filters (collection, patient ID, modality, date, description).
+ *      The date is checked here (parseStudyDate) and explained inline.
+ *   2. searchStudies() queries the IDC index — returns up to 50 matching
+ *      studies, each with its modalities and series / image counts.
  *   3. User expands a study → listSeries() runs (one round-trip per click).
  *   4. User picks a series → it opens in the OHIF viewer through OHIF's
  *      `idc` DICOMweb data source (ohif/app-config.js), which streams the
  *      instances from the same proxy.
  *
- * Privacy model: every query + download hits ONE host (the IDC public
- * proxy). The host is allowlisted in the strict CSP. We don't send any
+ * Privacy model: queries go to the IDC API, images come from the IDC public
+ * proxy. Both hosts are allowlisted in the strict CSP. We don't send any
  * cookies, identifiers, or telemetry — these are read-only public data
  * requests. The "no upload" promise of the app is preserved: nothing
  * the user picks/loads ever leaves the device, and IDC downloads are
@@ -47,10 +51,13 @@ export function IdcBrowser() {
   });
 
   // Filter state — kept simple. Power users can use the IDC web portal.
+  const [collection, setCollection] = useState('');
+  const [collections, setCollections] = useState<IdcCollection[] | null>(null);
   const [patientId, setPatientId] = useState('');
   const [modality, setModality] = useState('');
   const [studyDescription, setStudyDescription] = useState('');
   const [studyDate, setStudyDate] = useState('');
+  const dateError = useMemo(() => parseStudyDate(studyDate).error, [studyDate]);
 
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<IdcStudy[]>([]);
@@ -70,44 +77,35 @@ export function IdcBrowser() {
     if (!open) return;
     void pingProxy().then(setProxyOk);
     void getCacheUsage().then(setCacheUsage);
-  }, [open]);
+    if (!collections) void listCollections().then(setCollections, () => setCollections([]));
+  }, [open, collections]);
 
   const handleSearch = useCallback(async () => {
+    if (dateError) return;
     setSearching(true);
     setError(null);
     setResults([]);
     setExpanded(new Set());
     setSeriesByStudy({});
     try {
-      // v0.9.9 — when StudyDescription is set we post-filter the
-      // results on the client (the IDC proxy doesn't accept that filter
-      // server-side). With the default limit=50 the client-side filter
-      // would frequently return 0 even when matches existed deeper in
-      // the result set. Bump the server-side cap to 500 specifically
-      // for that path so the description filter actually narrows from
-      // a useful sample. Plain searches (no description) keep limit=50.
-      const wantsClientFilter = Boolean(studyDescription.trim());
       const studies = await searchStudies({
+        ...(collection && { collection }),
         ...(patientId && { PatientID: patientId.trim() }),
         ...(modality && { ModalitiesInStudy: modality.trim() }),
         ...(studyDescription && { StudyDescription: studyDescription.trim() }),
-        ...(studyDate && { StudyDate: normalizeStudyDate(studyDate) }),
-        limit: wantsClientFilter ? 500 : 50,
+        ...(studyDate && { StudyDate: studyDate }),
+        limit: 50,
       });
       setResults(studies);
       if (studies.length === 0) {
-        setError(
-          wantsClientFilter
-            ? `No studies match — the IDC proxy doesn't filter on Study description server-side, so we scanned the first 500 results post-filtering against "${studyDescription.trim()}". Try a different keyword, combine with a Modality or date, or omit the description and browse.`
-            : 'No studies match those filters. Try removing one (e.g. Patient ID) or widening the date range.'
-        );
+        setError('No studies match those filters. Try removing one (e.g. Patient ID) or widening the date range.');
       }
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setSearching(false);
     }
-  }, [patientId, modality, studyDescription, studyDate]);
+  }, [collection, patientId, modality, studyDescription, studyDate, dateError]);
 
   const toggleStudy = useCallback(
     async (study: IdcStudy) => {
@@ -156,6 +154,11 @@ export function IdcBrowser() {
     setCacheUsage({ bytes: 0, series: 0 });
   }, []);
 
+  const collectionName = useMemo(() => {
+    const names = new Map((collections ?? []).map((c) => [c.id, c.name]));
+    return (id: string) => names.get(id) ?? id;
+  }, [collections]);
+
   const cacheLabel = useMemo(() => {
     if (cacheUsage.series === 0) return 'cache empty';
     const mb = cacheUsage.bytes / (1024 * 1024);
@@ -178,6 +181,9 @@ export function IdcBrowser() {
         <div className="flex shrink-0 items-center gap-1">
           {proxyOk === false && <Badge variant="warn">offline</Badge>}
           {proxyOk === true && <Badge variant="ok">online</Badge>}
+          {proxyOk === null && !open && (
+            <span className="text-[10px] text-slate-500">Checks the IDC proxy when opened</span>
+          )}
           <Button size="sm" variant="outline" onClick={() => setOpen((o) => !o)}>
             {open ? 'Hide' : 'Browse'}
           </Button>
@@ -186,6 +192,22 @@ export function IdcBrowser() {
       {open && (
         <CardContent className="space-y-3">
           <div className="grid grid-cols-2 gap-2 text-xs">
+            <label className="col-span-2 space-y-0.5">
+              <span className="text-slate-500">Collection</span>
+              <select
+                value={collection}
+                onChange={(e) => setCollection(e.target.value)}
+                className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+              >
+                <option value="">{collections === null ? 'Any collection (loading list…)' : 'Any collection'}</option>
+                {(collections ?? []).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                    {c.cancerTypes ? ` — ${c.cancerTypes}` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="space-y-0.5">
               <span className="text-slate-500">Patient ID</span>
               <input
@@ -249,12 +271,19 @@ export function IdcBrowser() {
                 value={studyDate}
                 onChange={(e) => setStudyDate(e.target.value)}
                 placeholder="2010 · 2010-2015 · 2010-01 · 2010-01-15"
+                aria-invalid={dateError ? true : undefined}
+                aria-describedby={dateError ? 'idc-date-error' : undefined}
                 className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
               />
+              {dateError && (
+                <span id="idc-date-error" role="alert" className="block text-[10px] text-red-600 dark:text-red-400">
+                  {dateError}
+                </span>
+              )}
             </label>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <Button size="sm" onClick={handleSearch} disabled={searching} className="gap-1.5">
+            <Button size="sm" onClick={handleSearch} disabled={searching || Boolean(dateError)} className="gap-1.5">
               {searching ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
@@ -314,7 +343,7 @@ export function IdcBrowser() {
                             </Badge>
                           ))}
                           <span className="text-[10px] text-slate-500">
-                            {s.NumberOfSeries} series · {s.NumberOfInstances} instances
+                            {collectionName(s.Collection)} · {s.NumberOfSeries} series · {s.NumberOfInstances} images
                           </span>
                         </div>
                         {s.StudyDescription && (
@@ -353,7 +382,7 @@ export function IdcBrowser() {
                                     {sr.SeriesDescription || `Series ${sr.SeriesNumber}`}
                                   </div>
                                   <div className="text-[10px] text-slate-500">
-                                    {sr.NumberOfInstances} instances
+                                    {sr.NumberOfInstances} image{sr.NumberOfInstances === 1 ? '' : 's'}
                                     {sr.BodyPart && ` · ${sr.BodyPart}`}
                                   </div>
                                 </div>
@@ -386,85 +415,4 @@ export function IdcBrowser() {
       )}
     </Card>
   );
-}
-
-/**
- * v0.9.4 — coerce loose user date input into a DICOMweb-compliant
- * StudyDate filter value. The IDC proxy (Google Healthcare DICOM
- * store) only accepts:
- *   - YYYYMMDD            (single day)
- *   - YYYYMMDD-YYYYMMDD   (closed range)
- *   - -YYYYMMDD           (everything up to that day)
- *   - YYYYMMDD-           (everything from that day)
- *
- * Pre-v0.9.4 we just stripped dashes, so "2010" became "2010" (server
- * 400 "cannot be parsed as a date") and "2010-2015" became "20102015"
- * (same error). User report:
- *   "IDC search failed: 400 — 2010 cannot be parsed as a date"
- *
- * Now we expand each shorthand into a proper YYYYMMDD or
- * YYYYMMDD-YYYYMMDD range using sensible defaults:
- *   "2010"          → 20100101-20101231
- *   "2010-2015"     → 20100101-20151231
- *   "2010-01"       → 20100101-20100131
- *   "2010-01-15"    → 20100115
- *   "20100115"      → 20100115        (already valid)
- *   "2010-01-2015"  → 20100101-20151231 (interpreted as Y-M / Y range)
- *
- * Anything that doesn't match a known shape passes through as-is and
- * lets the server error so the user sees the raw message.
- */
-function normalizeStudyDate(input: string): string {
-  const raw = input.trim();
-  if (!raw) return '';
-  // Already in DICOM YYYYMMDD-YYYYMMDD shape (with optional open ends).
-  if (/^\d{8}(-\d{8})?$/.test(raw) || /^-\d{8}$/.test(raw) || /^\d{8}-$/.test(raw)) {
-    return raw;
-  }
-  // Range with a hyphen between two parts (each part = year, year-month, or year-month-day).
-  const rangeMatch = raw.split(/\s*-\s*/);
-  if (rangeMatch.length === 2 && rangeMatch[0] && rangeMatch[1]) {
-    const start = expandDatePart(rangeMatch[0], 'start');
-    const end = expandDatePart(rangeMatch[1], 'end');
-    if (start && end) return `${start}-${end}`;
-  }
-  // Single year / year-month / year-month-day → expand to a single-day
-  // or full-range filter as appropriate.
-  if (/^\d{4}$/.test(raw)) {
-    return `${raw}0101-${raw}1231`;
-  }
-  if (/^\d{4}-?\d{2}$/.test(raw)) {
-    const y = raw.slice(0, 4);
-    const m = raw.slice(-2);
-    return `${y}${m}01-${y}${m}${lastDayOfMonth(+y, +m)}`;
-  }
-  if (/^\d{4}-?\d{2}-?\d{2}$/.test(raw)) {
-    return raw.replace(/-/g, '');
-  }
-  // Unknown shape — let the server complain so the user sees a clear error.
-  return raw;
-}
-
-function expandDatePart(part: string, edge: 'start' | 'end'): string | null {
-  const t = part.trim();
-  if (/^\d{4}$/.test(t)) {
-    return edge === 'start' ? `${t}0101` : `${t}1231`;
-  }
-  if (/^\d{4}-?\d{2}$/.test(t)) {
-    const y = t.slice(0, 4);
-    const m = t.slice(-2);
-    return edge === 'start' ? `${y}${m}01` : `${y}${m}${lastDayOfMonth(+y, +m)}`;
-  }
-  if (/^\d{4}-?\d{2}-?\d{2}$/.test(t)) {
-    return t.replace(/-/g, '');
-  }
-  if (/^\d{8}$/.test(t)) return t;
-  return null;
-}
-
-function lastDayOfMonth(year: number, monthIndex1: number): string {
-  // monthIndex1 is 1-12; Date(y, m, 0).getDate() returns the last day
-  // of month (m-1), which is exactly what we need.
-  const d = new Date(year, monthIndex1, 0).getDate();
-  return d.toString().padStart(2, '0');
 }
