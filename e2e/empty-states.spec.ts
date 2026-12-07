@@ -36,7 +36,7 @@ test('Monitoring and Agent traces offer their bundled examples', async ({ page }
   await page.goto('/#/benchmark/monitoring');
   const monitoring = page.getByTestId('monitoring-panel');
   await expect(monitoring).not.toContainText('examples/');
-  await expect(monitoring).not.toContainText('tamias.monitor.v1');
+  await expect(monitoring).not.toContainText(/tamias\.monitor\.v\d/);
   await monitoring.getByRole('button', { name: 'Use the sample records' }).click();
   await expect(monitoring).toContainText('200 exams');
 

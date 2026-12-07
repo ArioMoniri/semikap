@@ -1,19 +1,25 @@
 /**
- * Monitoring record — `tamias.monitor.v1`.
+ * Monitoring record — `tamias.monitor.v2`.
  *
- * One row per exam on which a deployed imaging AI produced an output. The
- * record follows the four data categories that registry-style monitoring
- * programmes (for example the ACR Assess-AI registry) describe: image-study
- * metadata from the DICOM header, the AI result, patient demographics, and
- * the radiologist's read. The field names are TAMIAS's own, chosen to be
- * descriptive. They are NOT the Assess-AI data dictionary, which we have not
- * been able to verify.
+ * One row per exam and AI result indicator on which a deployed imaging AI
+ * produced an output. Field names follow the ACR Assess-AI data dictionary
+ * (Ingest Specification v2.1, Appendix B "Data Dictionary Mappings"): the
+ * Patient, Exam, AI Result and DICOM Series Index groups are flattened into
+ * one record and keep their element keys (`accessionNumber`, `acrId`,
+ * `bodyPartExamined`, `modelName`, `aiResult.swVersion`, ...). Fields that
+ * Assess-AI does not define (the read label, adjudicated truth, score,
+ * threshold, ordinal grades) are TAMIAS's own. `src/lib/monitor/assess-ai.ts`
+ * maps every field to its Assess-AI element.
  *
- * The record carries no direct identifiers. `examId` and `patientKey` must be
- * local pseudonyms that look like hashes (see {@link HASH_ID_RULE}); raw
- * accession numbers, MRNs and DICOM UIDs are rejected. Age is stored as a
- * band. The strict parser rejects unknown fields and any field whose name
- * looks like a direct identifier.
+ * The record carries no direct identifiers. `accessionNumber`, `acrId` and
+ * `read.physicianId` must be local pseudonyms that look like hashes (see
+ * {@link HASH_ID_RULE}); raw accession numbers, MRNs, physician IDs and DICOM
+ * UIDs are rejected. Age is stored as a band, never in years. Report text is
+ * never stored. The strict parser rejects unknown fields and any field whose
+ * name looks like a direct identifier.
+ *
+ * Version 1 records (`tamias.monitor.v1`, TAMIAS's earlier field names) are
+ * accepted and converted with {@link migrateMonitorRecord}.
  *
  * Pure module: no DOM, no network. `crypto.subtle` is used only to hash ids
  * locally with a per-profile salt ({@link pseudonymise}).
@@ -22,7 +28,9 @@
 import type { BenchmarkRecord } from '../benchmark/types';
 import { csvCell, parseCsvLines } from './csv';
 
-export const MONITOR_SCHEMA = 'tamias.monitor.v1' as const;
+export const MONITOR_SCHEMA = 'tamias.monitor.v2' as const;
+/** The earlier record format, still accepted on import and in saved data. */
+const MONITOR_SCHEMA_V1 = 'tamias.monitor.v1' as const;
 
 export type AiResult = 'positive' | 'negative' | 'indeterminate' | 'failed';
 export type ReadResult = 'positive' | 'negative' | 'uncertain';
@@ -31,16 +39,41 @@ export type TruthResult = 'positive' | 'negative';
 export type ReadSource = 'report-rules' | 'report-llm' | 'manual' | 'unknown';
 /** Where the adjudicated truth came from. */
 export type TruthSource = 'adjudication' | 'pathology' | 'follow-up' | 'consensus' | 'other';
+/** Assess-AI patient.sex is M, F or O; TAMIAS adds U for unknown. */
 export type Sex = 'M' | 'F' | 'O' | 'U';
+/** Assess-AI patient.race value set (data dictionary). */
+export const RACES = [
+  'American Indian',
+  'Alaska Native',
+  'Asian',
+  'Black or African American',
+  'Native Hawaiian or Pacific Islander',
+  'White',
+  'Not reported',
+  'Unknown',
+] as const;
+export type Race = (typeof RACES)[number];
+/** Assess-AI patient.ethnicity value set (data dictionary). */
+export const ETHNICITIES = ['Not Hispanic or Latino', 'Hispanic or Latino', 'Not reported', 'Unknown'] as const;
+export type Ethnicity = (typeof ETHNICITIES)[number];
+export type Contrast = 'yes' | 'no';
 
+/** Assess-AI `aiResult` group, plus TAMIAS's binarised result and score fields. */
 export interface MonitorAi {
-  /** Local identifier of the AI product or model. */
-  modelId: string;
-  modelVersion: string;
-  /** Finding the output is about, e.g. "ICH", "PE". */
-  useCase?: string;
-  /** Binarised result at the operating threshold in force. */
+  /** aiResult.model: the algorithm's name, preferably the FDA-cleared name. */
+  model: string;
+  /** aiResult.swVersion: algorithm software version. */
+  swVersion: string;
+  /** aiResult.manufacturer: the algorithm's manufacturer (required by Assess-AI). */
+  manufacturer?: string;
+  /** aiResult.platform: the system hosting the algorithm, if not the manufacturer. */
+  platform?: string;
+  /** aiResult.resultIndicator: what the result is about, e.g. "ICH", "PE" or a RadElement id. */
+  resultIndicator?: string;
+  /** Binarised result at the operating threshold in force (TAMIAS). */
   result: AiResult;
+  /** aiResult.result as the product reported it ("Present", "RDE421.0", "6.2x5.6mm"), when kept. */
+  rawResult?: string;
   /** Raw score or probability, when the product exposes one. */
   score?: number;
   /** Operating threshold in force when the result was produced. */
@@ -54,13 +87,16 @@ export interface MonitorAi {
    * Declaring it keeps unobserved grades in the weighted-kappa table.
    */
   ordinalLevels?: number;
-  resultDateTime?: string;
+  /** aiResult.inferenceDate: when inference ran, ISO 8601. */
+  inferenceDate?: string;
 }
 
 export interface MonitorRead {
   /** Whether the radiologist reported the finding. */
   result: ReadResult;
   source: ReadSource;
+  /** radiologyReport.physicianId, pseudonymised locally like the accession number. */
+  physicianId?: string;
   /** Version of the report-label extractor (rules or local LLM prompt). */
   extractorVersion?: string;
   /** When the label was obtained (for label-lag and delayed-label analysis). */
@@ -76,35 +112,47 @@ export interface MonitorTruth {
 
 export interface MonitorRecord {
   schema: typeof MONITOR_SCHEMA;
-  /** Pseudonymised exam key (hash), never an accession number or UID. */
-  examId: string;
-  /** Pseudonymised patient key, for patient-level resampling. */
-  patientKey?: string;
-  /** Exam date or date-time, ISO 8601. */
-  examDateTime: string;
+  /** exam.accessionNumber, pseudonymised: a local hash, never the accession number itself. */
+  accessionNumber: string;
+  /** patient.acrId, pseudonymised locally (Assess-AI assigns it with the ACR Connect MPI service). */
+  acrId?: string;
+  /** exam.date: study date or date-time, ISO 8601. */
+  examDate: string;
+  /** Local site label (TAMIAS); Assess-AI's organization ids are set by ACR Connect. */
   site?: string;
-  /** DICOM (0008,0060). */
+  /** exam.name: study description, DICOM (0008,1030). */
+  examName?: string;
+  /** exam.modalitiesInStudy, DICOM (0008,0061). */
+  modalitiesInStudy?: string;
+  /** dicomSeriesIndex.modality, DICOM (0008,0060). */
   modality?: string;
-  /** DICOM (0018,0015). */
-  bodyPart?: string;
-  /** DICOM (0008,0070). */
+  /** exam.bodyPartExamined, DICOM (0018,0015). */
+  bodyPartExamined?: string;
+  /** exam.contrast: whether contrast was given. */
+  contrast?: Contrast;
+  /** dicomSeriesIndex.manufacturer, DICOM (0008,0070). */
   manufacturer?: string;
-  /** DICOM (0008,1090) Manufacturer's Model Name. */
-  scannerModel?: string;
-  /** DICOM (0008,1010). */
+  /** dicomSeriesIndex.modelName, DICOM (0008,1090). */
+  modelName?: string;
+  /** dicomSeriesIndex.stationName, DICOM (0008,1010). */
   stationName?: string;
-  /** DICOM (0018,1020). */
+  /** dicomSeriesIndex.softwareVersion, DICOM (0018,1020). */
   softwareVersion?: string;
-  /** DICOM (0018,0060). */
+  /** DICOM (0018,0060) KVP (TAMIAS; not in the Assess-AI dictionary). */
   kvp?: number;
-  /** DICOM (0018,0050). */
-  sliceThicknessMm?: number;
-  /** DICOM (0018,1210), multiple values joined with a backslash. */
+  /** dicomSeriesIndex.sliceThickness in mm, DICOM (0018,0050). */
+  sliceThickness?: number;
+  /** dicomSeriesIndex.convolutionKernel, DICOM (0018,1210), multiple values joined with a backslash. */
   convolutionKernel?: string;
-  /** Age band such as "40-64" or "80+"; never an exact age. */
+  /** Age band such as "40-49" or "70+"; never an exact age (Assess-AI patient.age is in years). */
   ageBand?: string;
+  /** patient.sex. */
   sex?: Sex;
-  ai: MonitorAi;
+  /** patient.race. */
+  race?: Race;
+  /** patient.ethnicity. */
+  ethnicity?: Ethnicity;
+  aiResult: MonitorAi;
   read?: MonitorRead;
   /** Whether the AI output was visible to the reader before the read; absent = unknown. */
   aiShownToReader?: boolean;
@@ -137,15 +185,15 @@ function isBlank(v: unknown): boolean {
 }
 
 /**
- * Every required field the raw record lacks: the exam id and date, the AI
- * model, version and result, and the result and source of a read or a truth
- * label when one is given.
+ * Every required field the raw record lacks: the accession number and exam
+ * date, the AI model, version and result, and the result and source of a read
+ * or a truth label when one is given.
  */
 function missingRequired(raw: Record<string, unknown>): string[] {
   const out: string[] = [];
-  for (const k of ['examId', 'examDateTime']) if (isBlank(raw[k])) out.push(k);
+  for (const k of ['accessionNumber', 'examDate']) if (isBlank(raw[k])) out.push(k);
   const groups: [string, readonly string[], boolean][] = [
-    ['ai', ['modelId', 'modelVersion', 'result'], true],
+    ['aiResult', ['model', 'swVersion', 'result'], true],
     ['read', ['result', 'source'], false],
     ['truth', ['result', 'source'], false],
   ];
@@ -180,49 +228,71 @@ const TRUTH_SOURCES: readonly TruthSource[] = ['adjudication', 'pathology', 'fol
 const SEXES: readonly Sex[] = ['M', 'F', 'O', 'U'];
 
 const TOP_STRINGS = [
-  'patientKey',
+  'acrId',
   'site',
+  'examName',
+  'modalitiesInStudy',
   'modality',
-  'bodyPart',
+  'bodyPartExamined',
   'manufacturer',
-  'scannerModel',
+  'modelName',
   'stationName',
   'softwareVersion',
   'convolutionKernel',
 ] as const;
 const TOP_KEYS = new Set<string>([
   'schema',
-  'examId',
-  'examDateTime',
+  'accessionNumber',
+  'examDate',
   ...TOP_STRINGS,
+  'contrast',
   'kvp',
-  'sliceThicknessMm',
+  'sliceThickness',
   'ageBand',
   'sex',
-  'ai',
+  'race',
+  'ethnicity',
+  'aiResult',
   'read',
   'aiShownToReader',
   'truth',
 ]);
-const AI_KEYS = new Set(['modelId', 'modelVersion', 'useCase', 'result', 'score', 'threshold', 'outputClass', 'ordinal', 'ordinalLevels', 'resultDateTime']);
-const READ_KEYS = new Set(['result', 'source', 'extractorVersion', 'labelDateTime', 'ordinal']);
+const AI_KEYS = new Set([
+  'model',
+  'swVersion',
+  'manufacturer',
+  'platform',
+  'resultIndicator',
+  'result',
+  'rawResult',
+  'score',
+  'threshold',
+  'outputClass',
+  'ordinal',
+  'ordinalLevels',
+  'inferenceDate',
+]);
+const READ_KEYS = new Set(['result', 'source', 'physicianId', 'extractorVersion', 'labelDateTime', 'ordinal']);
 const TRUTH_KEYS = new Set(['result', 'source', 'labelDateTime']);
 
 /**
  * Field names (normalised: lower case, no separators) that would carry a
- * direct identifier or an exact age. Rejected with a pointer to the
- * pseudonymised field to use instead.
+ * direct identifier, an exact age or report text. Rejected with a pointer to
+ * the pseudonymised field to use instead.
  */
 const IDENTIFIER_HINTS: Record<string, string> = {
-  patientname: 'use patientKey (pseudonymised) instead',
-  patientid: 'use patientKey (pseudonymised) instead',
-  mrn: 'use patientKey (pseudonymised) instead',
+  patientname: 'remove it; use acrId (pseudonymised) to link exams of one patient',
+  patientid: 'use acrId (pseudonymised) instead',
+  patientidentifier: 'use acrId (pseudonymised) instead',
+  mrn: 'use acrId (pseudonymised) instead',
   name: 'remove it',
-  accession: 'use examId (pseudonymised) instead',
-  accessionnumber: 'use examId (pseudonymised) instead',
-  studyinstanceuid: 'use examId (pseudonymised) instead',
-  seriesinstanceuid: 'use examId (pseudonymised) instead',
-  sopinstanceuid: 'use examId (pseudonymised) instead',
+  accession: 'use accessionNumber (pseudonymised) instead',
+  studyinstanceuid: 'use accessionNumber (pseudonymised) instead',
+  seriesinstanceuid: 'use accessionNumber (pseudonymised) instead',
+  sopinstanceuid: 'use accessionNumber (pseudonymised) instead',
+  datavantid: 'not collected: privacy-preserving tokens are added by ACR Connect, not by TAMIAS',
+  physician: 'use read.physicianId (pseudonymised) instead',
+  physicianname: 'use read.physicianId (pseudonymised) instead',
   birthdate: 'use ageBand instead',
   dateofbirth: 'use ageBand instead',
   patientbirthdate: 'use ageBand instead',
@@ -234,7 +304,8 @@ const IDENTIFIER_HINTS: Record<string, string> = {
   phone: 'remove it',
   email: 'remove it',
   ssn: 'remove it',
-  reporttext: 'store a hash or the extracted label, not the report text',
+  deviceserialnumber: 'not collected: it identifies one device; stationName and modelName are enough to follow a scanner',
+  reporttext: 'store the extracted label (read.result), not the report text',
 };
 
 function normKey(k: string): string {
@@ -340,7 +411,7 @@ function optIso(obj: Record<string, unknown>, key: string, path: string): string
 }
 
 /**
- * What an `examId` or `patientKey` must look like: 16-128 lowercase hex
+ * What an `accessionNumber` or `acrId` must look like: 16-128 lowercase hex
  * characters, optionally after a short prefix such as `pt-` or `ex-`. Below 32
  * hex characters at least one must be a letter a-f, so an all-digit accession
  * number or MRN cannot pass as a hash. This is a heuristic guard against raw
@@ -384,34 +455,70 @@ function setIf<T extends object, K extends keyof T>(target: T, key: K, value: T[
   if (value !== undefined) target[key] = value;
 }
 
+/** Match a value against a value set, ignoring case; returns the canonical spelling. */
+function optValueSet<T extends string>(
+  obj: Record<string, unknown>,
+  key: string,
+  path: string,
+  allowed: readonly T[],
+  codes: Readonly<Record<string, T>> = {},
+): T | undefined {
+  const v = optString(obj, key, path);
+  if (v === undefined) return undefined;
+  const hit = allowed.find((a) => a.toLowerCase() === v.toLowerCase()) ?? codes[v.toUpperCase()];
+  if (!hit) throw new MonitorParseError(path, `must be one of ${allowed.join(', ')} (got ${describe(v)})`);
+  return hit;
+}
+
+/**
+ * HL7 Race table 0005 codes that map to one Assess-AI race value. 1002-5
+ * (American Indian or Alaska Native) is left out: the data dictionary lists
+ * the two as separate values, so the code cannot be placed.
+ */
+const RACE_CODES: Readonly<Record<string, Race>> = {
+  '2028-9': 'Asian',
+  '2054-5': 'Black or African American',
+  '2076-8': 'Native Hawaiian or Pacific Islander',
+  '2106-3': 'White',
+};
+/** HL7 Ethnic Group table 0189 codes. */
+const ETHNICITY_CODES: Readonly<Record<string, Ethnicity>> = {
+  H: 'Hispanic or Latino',
+  N: 'Not Hispanic or Latino',
+  U: 'Unknown',
+};
+
 function parseAi(raw: unknown): MonitorAi {
-  if (!isObject(raw)) throw new MonitorParseError('ai', raw === undefined ? 'required' : 'must be an object');
-  checkKeys(raw, AI_KEYS, 'ai.');
+  if (!isObject(raw)) throw new MonitorParseError('aiResult', raw === undefined ? 'required' : 'must be an object');
+  checkKeys(raw, AI_KEYS, 'aiResult.');
   const ai: MonitorAi = {
-    modelId: reqString(raw, 'modelId', 'ai.modelId'),
-    modelVersion: reqString(raw, 'modelVersion', 'ai.modelVersion'),
-    result: reqEnum(raw, 'result', 'ai.result', AI_RESULTS),
+    model: reqString(raw, 'model', 'aiResult.model'),
+    swVersion: reqString(raw, 'swVersion', 'aiResult.swVersion'),
+    result: reqEnum(raw, 'result', 'aiResult.result', AI_RESULTS),
   };
-  setIf(ai, 'useCase', optString(raw, 'useCase', 'ai.useCase'));
-  setIf(ai, 'score', optNumber(raw, 'score', 'ai.score'));
-  setIf(ai, 'threshold', optNumber(raw, 'threshold', 'ai.threshold'));
-  setIf(ai, 'outputClass', optString(raw, 'outputClass', 'ai.outputClass'));
-  setIf(ai, 'ordinal', optOrdinal(raw, 'ordinal', 'ai.ordinal'));
-  const levels = optNumber(raw, 'ordinalLevels', 'ai.ordinalLevels');
+  setIf(ai, 'manufacturer', optString(raw, 'manufacturer', 'aiResult.manufacturer'));
+  setIf(ai, 'platform', optString(raw, 'platform', 'aiResult.platform'));
+  setIf(ai, 'resultIndicator', optString(raw, 'resultIndicator', 'aiResult.resultIndicator'));
+  setIf(ai, 'rawResult', optString(raw, 'rawResult', 'aiResult.rawResult'));
+  setIf(ai, 'score', optNumber(raw, 'score', 'aiResult.score'));
+  setIf(ai, 'threshold', optNumber(raw, 'threshold', 'aiResult.threshold'));
+  setIf(ai, 'outputClass', optString(raw, 'outputClass', 'aiResult.outputClass'));
+  setIf(ai, 'ordinal', optOrdinal(raw, 'ordinal', 'aiResult.ordinal'));
+  const levels = optNumber(raw, 'ordinalLevels', 'aiResult.ordinalLevels');
   if (levels !== undefined) {
     if (!Number.isInteger(levels) || levels < 2 || levels > 20) {
-      throw new MonitorParseError('ai.ordinalLevels', `must be an integer from 2 to 20 (got ${levels})`);
+      throw new MonitorParseError('aiResult.ordinalLevels', `must be an integer from 2 to 20 (got ${levels})`);
     }
     ai.ordinalLevels = levels;
-    checkGrade(ai.ordinal, levels, 'ai.ordinal');
+    checkGrade(ai.ordinal, levels, 'aiResult.ordinal');
   }
-  setIf(ai, 'resultDateTime', optIso(raw, 'resultDateTime', 'ai.resultDateTime'));
+  setIf(ai, 'inferenceDate', optIso(raw, 'inferenceDate', 'aiResult.inferenceDate'));
   return ai;
 }
 
 function checkGrade(grade: number | undefined, levels: number | undefined, path: string): void {
   if (grade !== undefined && levels !== undefined && grade >= levels) {
-    throw new MonitorParseError(path, `must be below ai.ordinalLevels (${levels}) (got ${grade})`);
+    throw new MonitorParseError(path, `must be below aiResult.ordinalLevels (${levels}) (got ${grade})`);
   }
 }
 
@@ -423,6 +530,8 @@ function parseRead(raw: unknown): MonitorRead | undefined {
     result: reqEnum(raw, 'result', 'read.result', READ_RESULTS),
     source: reqEnum(raw, 'source', 'read.source', READ_SOURCES),
   };
+  const physician = optString(raw, 'physicianId', 'read.physicianId');
+  if (physician !== undefined) read.physicianId = checkPseudonym(physician, 'read.physicianId');
   setIf(read, 'extractorVersion', optString(raw, 'extractorVersion', 'read.extractorVersion'));
   setIf(read, 'labelDateTime', optIso(raw, 'labelDateTime', 'read.labelDateTime'));
   setIf(read, 'ordinal', optOrdinal(raw, 'ordinal', 'read.ordinal'));
@@ -441,34 +550,81 @@ function parseTruth(raw: unknown): MonitorTruth | undefined {
   return truth;
 }
 
+/** v1 top-level field → v2 field. */
+const V1_TOP: Readonly<Record<string, string>> = {
+  examId: 'accessionNumber',
+  patientKey: 'acrId',
+  examDateTime: 'examDate',
+  bodyPart: 'bodyPartExamined',
+  scannerModel: 'modelName',
+  sliceThicknessMm: 'sliceThickness',
+  ai: 'aiResult',
+};
+/** v1 `ai` field → v2 `aiResult` field. */
+const V1_AI: Readonly<Record<string, string>> = {
+  modelId: 'model',
+  modelVersion: 'swVersion',
+  useCase: 'resultIndicator',
+  resultDateTime: 'inferenceDate',
+};
+
+function renameKeys(obj: Record<string, unknown>, map: Readonly<Record<string, string>>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) out[map[k] ?? k] = v;
+  return out;
+}
+
+/**
+ * Convert a `tamias.monitor.v1` record to the v2 field names. Values are not
+ * changed and nothing is validated here; anything that is not a v1 record
+ * (v2 records included) is returned as it is, so running it twice is the same
+ * as running it once.
+ */
+export function migrateMonitorRecord(raw: unknown): unknown {
+  if (!isObject(raw) || raw.schema !== MONITOR_SCHEMA_V1) return raw;
+  const out = renameKeys(raw, V1_TOP);
+  out.schema = MONITOR_SCHEMA;
+  if (isObject(out.aiResult)) out.aiResult = renameKeys(out.aiResult, V1_AI);
+  return out;
+}
+
 /**
  * Strictly validate one record. Throws {@link MonitorParseError} naming the
  * first offending field; unknown and identifier-like fields are rejected.
+ * Version 1 records are migrated first.
  */
-export function parseMonitorRecord(raw: unknown): MonitorRecord {
+export function parseMonitorRecord(input: unknown): MonitorRecord {
+  const raw = migrateMonitorRecord(input);
   if (!isObject(raw)) throw new MonitorParseError('record', 'must be a JSON object');
   if (raw.schema !== MONITOR_SCHEMA) {
-    throw new MonitorParseError('schema', `expected "${MONITOR_SCHEMA}" (got ${describe(raw.schema)})`);
+    throw new MonitorParseError(
+      'schema',
+      `expected "${MONITOR_SCHEMA}" (or "${MONITOR_SCHEMA_V1}") (got ${describe(raw.schema)})`,
+    );
   }
   checkKeys(raw, TOP_KEYS, '');
   const missing = missingRequired(raw);
   if (missing.length > 0) throw new MonitorMissingFieldsError(missing);
   const rec: MonitorRecord = {
     schema: MONITOR_SCHEMA,
-    examId: checkPseudonym(reqString(raw, 'examId', 'examId'), 'examId'),
-    examDateTime: checkIso(reqString(raw, 'examDateTime', 'examDateTime'), 'examDateTime'),
-    ai: { modelId: '', modelVersion: '', result: 'failed' },
+    accessionNumber: checkPseudonym(reqString(raw, 'accessionNumber', 'accessionNumber'), 'accessionNumber'),
+    examDate: checkIso(reqString(raw, 'examDate', 'examDate'), 'examDate'),
+    aiResult: { model: '', swVersion: '', result: 'failed' },
   };
   for (const key of TOP_STRINGS) setIf(rec, key, optString(raw, key, key));
-  if (rec.patientKey !== undefined) checkPseudonym(rec.patientKey, 'patientKey');
+  if (rec.acrId !== undefined) checkPseudonym(rec.acrId, 'acrId');
+  const contrast = optString(raw, 'contrast', 'contrast');
+  if (contrast !== undefined) rec.contrast = checkContrast(contrast, 'contrast');
   setIf(rec, 'kvp', optNumber(raw, 'kvp', 'kvp', true));
-  setIf(rec, 'sliceThicknessMm', optNumber(raw, 'sliceThicknessMm', 'sliceThicknessMm', true));
+  setIf(rec, 'sliceThickness', optNumber(raw, 'sliceThickness', 'sliceThickness', true));
   const band = optString(raw, 'ageBand', 'ageBand');
   if (band !== undefined) rec.ageBand = checkAgeBand(band, 'ageBand');
   if (raw.sex !== undefined && raw.sex !== null && raw.sex !== '') rec.sex = reqEnum(raw, 'sex', 'sex', SEXES);
-  rec.ai = parseAi(raw.ai);
+  setIf(rec, 'race', optValueSet(raw, 'race', 'race', RACES, RACE_CODES));
+  setIf(rec, 'ethnicity', optValueSet(raw, 'ethnicity', 'ethnicity', ETHNICITIES, ETHNICITY_CODES));
+  rec.aiResult = parseAi(raw.aiResult);
   setIf(rec, 'read', parseRead(raw.read));
-  checkGrade(rec.read?.ordinal, rec.ai.ordinalLevels, 'read.ordinal');
+  checkGrade(rec.read?.ordinal, rec.aiResult.ordinalLevels, 'read.ordinal');
   const shown = raw.aiShownToReader;
   if (shown !== undefined && shown !== null) {
     if (typeof shown !== 'boolean') {
@@ -480,54 +636,88 @@ export function parseMonitorRecord(raw: unknown): MonitorRecord {
   return canonical(rec);
 }
 
+function checkContrast(v: string, path: string): Contrast {
+  const t = v.trim().toLowerCase();
+  if (t === 'yes' || t === 'y' || t === 'true') return 'yes';
+  if (t === 'no' || t === 'n' || t === 'false') return 'no';
+  throw new MonitorParseError(path, `must be yes or no (got ${describe(v)})`);
+}
+
+/** Copy the keys of `src` that are set, in the order given. */
+function pick<T extends object>(src: T, keys: readonly (keyof T)[]): Partial<T> {
+  const out: Partial<T> = {};
+  for (const k of keys) if (src[k] !== undefined) out[k] = src[k];
+  return out;
+}
+
+const AI_ORDER: readonly (keyof MonitorAi)[] = [
+  'model',
+  'swVersion',
+  'manufacturer',
+  'platform',
+  'resultIndicator',
+  'result',
+  'rawResult',
+  'score',
+  'threshold',
+  'outputClass',
+  'ordinal',
+  'ordinalLevels',
+  'inferenceDate',
+];
+const READ_ORDER: readonly (keyof MonitorRead)[] = ['result', 'source', 'physicianId', 'extractorVersion', 'labelDateTime', 'ordinal'];
+const RECORD_ORDER: readonly (keyof MonitorRecord)[] = [
+  'schema',
+  'accessionNumber',
+  'acrId',
+  'examDate',
+  'site',
+  'examName',
+  'modalitiesInStudy',
+  'modality',
+  'bodyPartExamined',
+  'contrast',
+  'manufacturer',
+  'modelName',
+  'stationName',
+  'softwareVersion',
+  'kvp',
+  'sliceThickness',
+  'convolutionKernel',
+  'ageBand',
+  'sex',
+  'race',
+  'ethnicity',
+  'aiResult',
+  'read',
+  'aiShownToReader',
+  'truth',
+];
+
 /** Re-create the record with a fixed key order so exports are stable. */
 function canonical(r: MonitorRecord): MonitorRecord {
-  const ai: MonitorAi = {
-    modelId: r.ai.modelId,
-    modelVersion: r.ai.modelVersion,
-    ...(r.ai.useCase !== undefined ? { useCase: r.ai.useCase } : {}),
-    result: r.ai.result,
-    ...(r.ai.score !== undefined ? { score: r.ai.score } : {}),
-    ...(r.ai.threshold !== undefined ? { threshold: r.ai.threshold } : {}),
-    ...(r.ai.outputClass !== undefined ? { outputClass: r.ai.outputClass } : {}),
-    ...(r.ai.ordinal !== undefined ? { ordinal: r.ai.ordinal } : {}),
-    ...(r.ai.ordinalLevels !== undefined ? { ordinalLevels: r.ai.ordinalLevels } : {}),
-    ...(r.ai.resultDateTime !== undefined ? { resultDateTime: r.ai.resultDateTime } : {}),
-  };
-  return {
-    schema: MONITOR_SCHEMA,
-    examId: r.examId,
-    ...(r.patientKey !== undefined ? { patientKey: r.patientKey } : {}),
-    examDateTime: r.examDateTime,
-    ...(r.site !== undefined ? { site: r.site } : {}),
-    ...(r.modality !== undefined ? { modality: r.modality } : {}),
-    ...(r.bodyPart !== undefined ? { bodyPart: r.bodyPart } : {}),
-    ...(r.manufacturer !== undefined ? { manufacturer: r.manufacturer } : {}),
-    ...(r.scannerModel !== undefined ? { scannerModel: r.scannerModel } : {}),
-    ...(r.stationName !== undefined ? { stationName: r.stationName } : {}),
-    ...(r.softwareVersion !== undefined ? { softwareVersion: r.softwareVersion } : {}),
-    ...(r.kvp !== undefined ? { kvp: r.kvp } : {}),
-    ...(r.sliceThicknessMm !== undefined ? { sliceThicknessMm: r.sliceThicknessMm } : {}),
-    ...(r.convolutionKernel !== undefined ? { convolutionKernel: r.convolutionKernel } : {}),
-    ...(r.ageBand !== undefined ? { ageBand: r.ageBand } : {}),
-    ...(r.sex !== undefined ? { sex: r.sex } : {}),
-    ai,
-    ...(r.read !== undefined ? { read: r.read } : {}),
-    ...(r.aiShownToReader !== undefined ? { aiShownToReader: r.aiShownToReader } : {}),
-    ...(r.truth !== undefined ? { truth: r.truth } : {}),
-  };
+  const out = pick(r, RECORD_ORDER) as MonitorRecord;
+  out.aiResult = pick(r.aiResult, AI_ORDER) as MonitorAi;
+  if (r.read) out.read = pick(r.read, READ_ORDER) as MonitorRead;
+  return out;
 }
 
 const EMPTY_FILE: MonitorImportError = { line: 1, message: 'file contains no records' };
 
-/** Track duplicate exam/model rows across an import. */
-class DuplicateGuard {
+/**
+ * Track duplicate rows across an import: one record per accession number,
+ * AI model, version and result indicator (Assess-AI has one row per result
+ * indicator when a model reports several findings for one exam).
+ */
+export class DuplicateGuard {
   private seen = new Map<string, number>();
   check(r: MonitorRecord, line: number): string | null {
-    const key = `${r.examId}\u0000${r.ai.modelId}\u0000${r.ai.modelVersion}`;
+    const ind = r.aiResult.resultIndicator ?? '';
+    const key = `${r.accessionNumber}\u0000${r.aiResult.model}\u0000${r.aiResult.swVersion}\u0000${ind}`;
     const first = this.seen.get(key);
     if (first !== undefined) {
-      return `duplicate examId "${r.examId}" for model ${r.ai.modelId}@${r.ai.modelVersion} (first seen on line ${first})`;
+      const what = ind ? ` and result indicator "${ind}"` : '';
+      return `duplicate accessionNumber "${r.accessionNumber}" for model ${r.aiResult.model}@${r.aiResult.swVersion}${what} (first seen on line ${first})`;
     }
     this.seen.set(key, line);
     return null;
@@ -581,34 +771,43 @@ interface ColumnSpec {
 }
 
 const COLUMNS: readonly ColumnSpec[] = [
-  { column: 'exam_id', path: ['examId'], kind: 'string' },
-  { column: 'patient_key', path: ['patientKey'], kind: 'string' },
-  { column: 'exam_datetime', path: ['examDateTime'], kind: 'string' },
+  { column: 'accession_number', path: ['accessionNumber'], kind: 'string' },
+  { column: 'acr_id', path: ['acrId'], kind: 'string' },
+  { column: 'exam_date', path: ['examDate'], kind: 'string' },
   { column: 'site', path: ['site'], kind: 'string' },
+  { column: 'exam_name', path: ['examName'], kind: 'string' },
+  { column: 'modalities_in_study', path: ['modalitiesInStudy'], kind: 'string' },
   { column: 'modality', path: ['modality'], kind: 'string' },
-  { column: 'body_part', path: ['bodyPart'], kind: 'string' },
+  { column: 'body_part_examined', path: ['bodyPartExamined'], kind: 'string' },
+  { column: 'contrast', path: ['contrast'], kind: 'string' },
   { column: 'manufacturer', path: ['manufacturer'], kind: 'string' },
-  { column: 'scanner_model', path: ['scannerModel'], kind: 'string' },
+  { column: 'model_name', path: ['modelName'], kind: 'string' },
   { column: 'station_name', path: ['stationName'], kind: 'string' },
   { column: 'software_version', path: ['softwareVersion'], kind: 'string' },
   { column: 'kvp', path: ['kvp'], kind: 'number' },
-  { column: 'slice_thickness_mm', path: ['sliceThicknessMm'], kind: 'number' },
+  { column: 'slice_thickness', path: ['sliceThickness'], kind: 'number' },
   { column: 'convolution_kernel', path: ['convolutionKernel'], kind: 'string' },
   { column: 'age_band', path: ['ageBand'], kind: 'string' },
   { column: 'sex', path: ['sex'], kind: 'string' },
-  { column: 'ai_model_id', path: ['ai', 'modelId'], kind: 'string' },
-  { column: 'ai_model_version', path: ['ai', 'modelVersion'], kind: 'string' },
-  { column: 'use_case', path: ['ai', 'useCase'], kind: 'string' },
-  { column: 'ai_result', path: ['ai', 'result'], kind: 'binary-ai' },
-  { column: 'ai_score', path: ['ai', 'score'], kind: 'number' },
-  { column: 'ai_threshold', path: ['ai', 'threshold'], kind: 'number' },
-  { column: 'ai_class', path: ['ai', 'outputClass'], kind: 'string' },
-  { column: 'ai_ordinal', path: ['ai', 'ordinal'], kind: 'int' },
-  { column: 'ai_ordinal_levels', path: ['ai', 'ordinalLevels'], kind: 'int' },
-  { column: 'ai_result_datetime', path: ['ai', 'resultDateTime'], kind: 'string' },
+  { column: 'race', path: ['race'], kind: 'string' },
+  { column: 'ethnicity', path: ['ethnicity'], kind: 'string' },
+  { column: 'ai_model', path: ['aiResult', 'model'], kind: 'string' },
+  { column: 'ai_sw_version', path: ['aiResult', 'swVersion'], kind: 'string' },
+  { column: 'ai_manufacturer', path: ['aiResult', 'manufacturer'], kind: 'string' },
+  { column: 'ai_platform', path: ['aiResult', 'platform'], kind: 'string' },
+  { column: 'ai_result_indicator', path: ['aiResult', 'resultIndicator'], kind: 'string' },
+  { column: 'ai_result', path: ['aiResult', 'result'], kind: 'binary-ai' },
+  { column: 'ai_raw_result', path: ['aiResult', 'rawResult'], kind: 'string' },
+  { column: 'ai_score', path: ['aiResult', 'score'], kind: 'number' },
+  { column: 'ai_threshold', path: ['aiResult', 'threshold'], kind: 'number' },
+  { column: 'ai_class', path: ['aiResult', 'outputClass'], kind: 'string' },
+  { column: 'ai_ordinal', path: ['aiResult', 'ordinal'], kind: 'int' },
+  { column: 'ai_ordinal_levels', path: ['aiResult', 'ordinalLevels'], kind: 'int' },
+  { column: 'ai_inference_date', path: ['aiResult', 'inferenceDate'], kind: 'string' },
   { column: 'ai_shown_to_reader', path: ['aiShownToReader'], kind: 'bool' },
   { column: 'read_result', path: ['read', 'result'], kind: 'binary-read' },
   { column: 'read_source', path: ['read', 'source'], kind: 'string' },
+  { column: 'read_physician_id', path: ['read', 'physicianId'], kind: 'string' },
   { column: 'read_extractor_version', path: ['read', 'extractorVersion'], kind: 'string' },
   { column: 'read_label_datetime', path: ['read', 'labelDateTime'], kind: 'string' },
   { column: 'read_ordinal', path: ['read', 'ordinal'], kind: 'int' },
@@ -617,7 +816,27 @@ const COLUMNS: readonly ColumnSpec[] = [
   { column: 'truth_label_datetime', path: ['truth', 'labelDateTime'], kind: 'string' },
 ];
 
-/** Every column `tamias.monitor.v1` CSV accepts, in export order. */
+/** Version 1 CSV column names, still read on import. */
+const V1_COLUMNS: Readonly<Record<string, string>> = {
+  exam_id: 'accession_number',
+  patient_key: 'acr_id',
+  exam_datetime: 'exam_date',
+  body_part: 'body_part_examined',
+  scanner_model: 'model_name',
+  slice_thickness_mm: 'slice_thickness',
+  ai_model_id: 'ai_model',
+  ai_model_version: 'ai_sw_version',
+  use_case: 'ai_result_indicator',
+  ai_result_datetime: 'ai_inference_date',
+};
+
+/** The v2 column for a header cell, accepting v1 names. */
+function columnName(header: string): string {
+  const name = header.trim().toLowerCase();
+  return V1_COLUMNS[name] ?? name;
+}
+
+/** Every column `tamias.monitor.v2` CSV accepts, in export order. */
 export const MONITOR_CSV_COLUMNS: readonly string[] = COLUMNS.map((c) => c.column);
 
 const POSITIVE_WORDS = new Set(['positive', 'pos', '1', 'true', 'yes', 'y', 'present', 'detected']);
@@ -628,7 +847,7 @@ const NEGATIVE_WORDS = new Set(['negative', 'neg', '0', 'false', 'no', 'n', 'abs
  * trimmed input unchanged when it is not a recognised synonym (the strict
  * parser then rejects or accepts it as an enum value).
  */
-function normaliseBinary(raw: string): string {
+export function normaliseBinary(raw: string): string {
   const t = raw.trim().toLowerCase();
   if (POSITIVE_WORDS.has(t)) return 'positive';
   if (NEGATIVE_WORDS.has(t)) return 'negative';
@@ -670,14 +889,14 @@ function setPath(obj: Record<string, unknown>, path: readonly string[], value: u
   setPath(child, path.slice(1), value);
 }
 
-/** The CSV column for a record path ("ai.modelVersion" → "ai_model_version"). */
+/** The CSV column for a record path ("ai.swVersion" → "ai_sw_version"). */
 function columnOfPath(path: string): string | undefined {
   return COLUMNS.find((c) => c.path.join('.') === path)?.column;
 }
 
 /** Record paths inside a message, rewritten as CSV column names. */
 function pathsToColumns(text: string): string {
-  return text.replace(/\b(ai|read|truth)\.[A-Za-z]+\b/g, (p) => columnOfPath(p) ?? p);
+  return text.replace(/\b(aiResult|read|truth)\.[A-Za-z]+\b/g, (p) => columnOfPath(p) ?? p);
 }
 
 /** A row error worded with the CSV's own column names. */
@@ -693,7 +912,7 @@ function csvRowMessage(e: unknown): string {
   return (e as Error).message;
 }
 
-const REQUIRED_COLUMNS = ['exam_id', 'exam_datetime', 'ai_model_id', 'ai_model_version', 'ai_result'];
+const REQUIRED_COLUMNS = ['accession_number', 'exam_date', 'ai_model', 'ai_sw_version', 'ai_result'];
 
 /**
  * Required columns the header lacks: the exam and AI columns always, and the
@@ -728,7 +947,7 @@ export function parseMonitorCsv(text: string): MonitorImportResult {
   const specs: ColumnSpec[] = [];
   const errors: MonitorImportError[] = [];
   for (const raw of header.cells) {
-    const name = raw.trim().toLowerCase();
+    const name = columnName(raw);
     const spec = COLUMNS.find((c) => c.column === name);
     if (!spec) errors.push({ line: header.line, message: headerError(raw.trim()) });
     else specs.push(spec);
@@ -803,21 +1022,27 @@ export function parseMonitorFile(fileName: string, text: string): MonitorImportR
 // Mappers
 // ---------------------------------------------------------------------------
 
+/**
+ * The age groups of the Assess-AI National Registry dashboard (Report User
+ * Guide v1.0): <18, 18-29, then ten-year bands to 70+.
+ */
 const DEFAULT_AGE_BANDS: readonly [number, number, string][] = [
-  [0, 17, '0-17'],
-  [18, 39, '18-39'],
-  [40, 64, '40-64'],
-  [65, 79, '65-79'],
+  [0, 17, '<18'],
+  [18, 29, '18-29'],
+  [30, 39, '30-39'],
+  [40, 49, '40-49'],
+  [50, 59, '50-59'],
+  [60, 69, '60-69'],
 ];
 
-/** Bucket an age in years into the default monitoring bands (completed years). */
-function ageBandFromYears(years: number | undefined): string {
+/** Bucket an age in years into the Assess-AI dashboard bands (completed years). */
+export function ageBandFromYears(years: number | undefined): string {
   if (years === undefined || !Number.isFinite(years) || years < 0) return 'unknown';
   const whole = Math.floor(years);
   for (const [lo, hi, label] of DEFAULT_AGE_BANDS) {
     if (whole >= lo && whole <= hi) return label;
   }
-  return '80+';
+  return '70+';
 }
 
 async function sha256Hex(text: string): Promise<string> {
@@ -842,13 +1067,25 @@ export async function pseudonymise(id: string, salt: string): Promise<string> {
   return (await sha256Hex(salt + id)).slice(0, 32);
 }
 
-const ID_COLUMNS = new Set(['exam_id', 'patient_key']);
-const ID_FIELDS = ['examId', 'patientKey'] as const;
+/**
+ * Identifier columns, in TAMIAS CSV (v2 and v1 names) and in the Assess-AI
+ * AI Results and Radiology Report CSV layouts.
+ */
+const ID_COLUMNS = new Set([
+  'accession_number',
+  'acr_id',
+  'read_physician_id',
+  'patient identifier',
+  'accession number',
+  'physician id',
+]);
+const ID_FIELDS = ['accessionNumber', 'acrId', 'examId', 'patientKey'] as const;
 
 /**
- * Replace every exam id and patient key in an import file with its salted
- * hash, before validation. CSV/TSV: the `exam_id` and `patient_key` columns.
- * NDJSON: the `examId` and `patientKey` fields. Lines that are not JSON are
+ * Replace every identifier in an import file with its salted hash, before
+ * validation. CSV/TSV: the accession number, patient (ACR ID) and physician
+ * ID columns, under TAMIAS or Assess-AI names. NDJSON: `accessionNumber`,
+ * `acrId` and `read.physicianId` (and the v1 `examId` and `patientKey`). Lines that are not JSON are
  * left as they are, for the parser to report. Returns the rewritten text and
  * the number of values hashed. Every value is hashed, including ones that
  * already look like hashes, so mixing hashed and raw files gives different
@@ -868,7 +1105,7 @@ export async function pseudonymiseIdColumns(
   if (lower.endsWith('.csv') || lower.endsWith('.tsv') || lower.endsWith('.txt')) {
     const rows = parseCsvLines(text);
     if (rows.length === 0) return { text, hashed };
-    const idCols = rows[0]!.cells.map((c) => ID_COLUMNS.has(c.trim().toLowerCase()));
+    const idCols = rows[0]!.cells.map((c) => ID_COLUMNS.has(columnName(c)));
     const out: string[] = [rows[0]!.cells.map(csvCell).join(',')];
     for (const row of rows.slice(1)) {
       const cells: string[] = [];
@@ -896,6 +1133,10 @@ export async function pseudonymiseIdColumns(
     for (const f of ID_FIELDS) {
       const v = obj[f];
       if (typeof v === 'string' && v.trim() !== '') obj[f] = await hash(v);
+    }
+    const read = obj.read;
+    if (isObject(read) && typeof read.physicianId === 'string' && read.physicianId.trim() !== '') {
+      read.physicianId = await hash(read.physicianId);
     }
     out.push(JSON.stringify(obj));
   }
@@ -932,30 +1173,30 @@ export async function benchmarkToMonitorRecords(
     }
     const meta = r.case.meta;
     const studyDate = meta?.studyDate;
-    const examDateTime =
+    const examDate =
       studyDate && /^\d{8}$/.test(studyDate)
         ? `${studyDate.slice(0, 4)}-${studyDate.slice(4, 6)}-${studyDate.slice(6, 8)}`
         : r.createdAt;
     const rec: MonitorRecord = {
       schema: MONITOR_SCHEMA,
-      examId: await pseudonymise(r.case.caseId, opts.salt),
-      examDateTime,
-      ai: {
-        modelId: r.model.name,
-        modelVersion: r.model.version,
-        ...(r.case.resultIndicator ? { useCase: r.case.resultIndicator } : {}),
+      accessionNumber: await pseudonymise(r.case.caseId, opts.salt),
+      examDate,
+      aiResult: {
+        model: r.model.name,
+        swVersion: r.model.version,
+        ...(r.case.resultIndicator ? { resultIndicator: r.case.resultIndicator } : {}),
         result: ai as AiResult,
       },
     };
     if (opts.site) rec.site = opts.site;
     if (meta) {
       setIf(rec, 'modality', meta.modality);
-      setIf(rec, 'bodyPart', meta.bodyPart);
+      setIf(rec, 'bodyPartExamined', meta.bodyPart);
       setIf(rec, 'manufacturer', meta.manufacturer);
-      setIf(rec, 'scannerModel', meta.modelName);
+      setIf(rec, 'modelName', meta.modelName);
       setIf(rec, 'stationName', meta.stationName);
       setIf(rec, 'softwareVersion', meta.softwareVersion);
-      if (meta.sliceThicknessMm !== undefined && meta.sliceThicknessMm > 0) rec.sliceThicknessMm = meta.sliceThicknessMm;
+      if (meta.sliceThicknessMm !== undefined && meta.sliceThicknessMm > 0) rec.sliceThickness = meta.sliceThicknessMm;
       setIf(rec, 'sex', meta.sex);
       if (meta.ageYears !== undefined) rec.ageBand = ageBandFromYears(meta.ageYears);
     }

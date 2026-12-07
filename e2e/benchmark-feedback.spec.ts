@@ -110,8 +110,8 @@ test('a monitoring CSV with several missing columns names them all, as CSV colum
   });
   const alert = panel.getByRole('alert');
   await expect(alert).toContainText('export.csv was not loaded: 1 problem.');
-  await expect(alert).toContainText('line 1: missing required columns: ai_model_version, read_source');
-  await expect(alert).not.toContainText('ai.modelVersion');
+  await expect(alert).toContainText('line 1: missing required columns: ai_sw_version, read_source');
+  await expect(alert).not.toContainText('aiResult.swVersion');
 
   // Drift alarms name DICOM fields in words.
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles('examples/monitoring/sample.ndjson');

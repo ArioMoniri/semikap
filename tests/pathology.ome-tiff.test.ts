@@ -170,7 +170,7 @@ describe('OME-TIFF tile loader', () => {
     }
   );
 
-  it.each([33003, 33005])('rejects JPEG 2000 (compression %i) when the slide opens', async (c) => {
+  it.each([33003, 33005])('reports JPEG 2000 tiles that do not decode (compression %i) when the slide opens', async (c) => {
     const bytes = buildPyramidalOmeTiff({ width: 256, height: 256, levels: 1, compressionTag: c });
     await expect(createOmeTiffTileLoader(bytes, 'aperio.svs')).rejects.toThrow(/JPEG 2000/);
   });

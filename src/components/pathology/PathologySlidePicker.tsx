@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
-import { FolderOpen } from 'lucide-react';
-import { pickFile, readDroppedFile, type PickedFile } from '../../lib/fs/filesystem';
-import { detectPathologyFormat } from '../../types';
+import { FileImage, FolderOpen } from 'lucide-react';
+import { pickDirectoryFiles, pickFile, readDroppedFiles, type PickedFile } from '../../lib/fs/filesystem';
+import { slideFromFiles } from '../../lib/pathology/slide-files';
 import type { PickedSlide } from '../../types';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
@@ -11,40 +11,52 @@ const SLIDE_ACCEPT: Record<string, string[]> = {
   'image/tiff': ['.tif', '.tiff'],
   'image/png': ['.png'],
   'image/jpeg': ['.jpg', '.jpeg'],
-  'application/octet-stream': ['.svs', '.ndpi'],
+  'image/jp2': ['.jp2', '.j2k'],
+  'application/octet-stream': ['.svs', '.ndpi', '.scn', '.mrxs', '.czi'],
 };
 
 interface Props {
   onPicked(slide: PickedSlide): void;
+  /** A selection that is not one slide (several MRXS slides at once). */
+  onError(message: string): void;
   current: PickedSlide | null;
 }
 
-function toSlide(file: PickedFile): PickedSlide {
-  return {
-    name: file.name,
-    bytes: file.bytes,
-    hint: file.hint,
-    format: detectPathologyFormat(file.name),
-  };
-}
-
-export function PathologySlidePicker({ onPicked, current }: Props) {
+export function PathologySlidePicker({ onPicked, onError, current }: Props) {
   const [dragOver, setDragOver] = useState(false);
+
+  const choose = useCallback(
+    (files: PickedFile[]) => {
+      let slide: PickedSlide | null;
+      try {
+        slide = slideFromFiles(files);
+      } catch (e) {
+        onError((e as Error).message);
+        return;
+      }
+      if (slide) onPicked(slide);
+    },
+    [onPicked, onError]
+  );
 
   const handlePick = useCallback(async () => {
     // Any file: the loader detects the format from the file header.
     const file = await pickFile(SLIDE_ACCEPT, { anyFile: true });
-    if (file) onPicked(toSlide(file));
-  }, [onPicked]);
+    if (file) choose([file]);
+  }, [choose]);
+
+  // MRXS slides are a .mrxs file and a folder: pick the folder holding both.
+  const handlePickFolder = useCallback(async () => {
+    choose(await pickDirectoryFiles());
+  }, [choose]);
 
   const handleDrop = useCallback(
     async (e: React.DragEvent) => {
       e.preventDefault();
       setDragOver(false);
-      const file = await readDroppedFile(e.nativeEvent);
-      if (file) onPicked(toSlide(file));
+      choose(await readDroppedFiles(e.nativeEvent));
     },
-    [onPicked]
+    [choose]
   );
 
   return (
@@ -64,11 +76,22 @@ export function PathologySlidePicker({ onPicked, current }: Props) {
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-muted">
-          OME-TIFF, TIFF, SVS, NDPI, PNG, JPEG
+          OME-TIFF, TIFF, SVS, NDPI, SCN, MRXS, CZI, JPEG 2000, PNG, JPEG
         </span>
-        <Button size="sm" variant="outline" onClick={handlePick} className="shrink-0 gap-1.5">
-          <FolderOpen className="h-3.5 w-3.5" /> Open slide
-        </Button>
+        <div className="flex shrink-0 gap-1">
+          <Button size="sm" variant="outline" onClick={handlePick} className="gap-1.5">
+            <FileImage className="h-3.5 w-3.5" /> Open slide
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void handlePickFolder()}
+            className="gap-1.5"
+            title="For MRXS: choose the folder that holds the .mrxs file and its data folder"
+          >
+            <FolderOpen className="h-3.5 w-3.5" /> Open folder
+          </Button>
+        </div>
       </div>
       {current ? (
         <div
@@ -84,12 +107,19 @@ export function PathologySlidePicker({ onPicked, current }: Props) {
             </span>
           </div>
           <div className="text-muted">
-            {(current.bytes.length / (1024 * 1024)).toFixed(1)} MB, held in browser memory
+            {(
+              (current.bytes.length +
+                (current.files ?? []).reduce((n, f) => n + f.bytes.length, 0)) /
+              (1024 * 1024)
+            ).toFixed(1)}{' '}
+            MB{current.files?.length ? ` in ${current.files.length + 1} files` : ''}, held in
+            browser memory
           </div>
         </div>
       ) : (
         <div className="text-muted">
-          Pick or drop a slide. It is read in the browser and never uploaded.
+          Pick or drop a slide. For MRXS, drop the .mrxs file with its folder. Slides are read
+          in the browser and never uploaded.
         </div>
       )}
     </div>

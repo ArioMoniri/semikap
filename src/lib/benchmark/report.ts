@@ -10,6 +10,7 @@
 import type { BenchmarkRecord } from './types';
 import type { MonitoringReport } from '../monitor/report';
 import { METRIC_LABELS } from '../monitor/subgroups';
+import { decisionLabel, type StopRuleEntry } from '../monitor/stop-rules';
 
 /** One row of the model-comparison table, pre-aggregated by the caller. */
 export interface ReportSummaryRow {
@@ -79,6 +80,56 @@ function est(e: { estimate: number; low: number; high: number }): string {
 /** "15/20: 0.750 (0.531–0.888)" — numerator and denominator first. */
 function estN(p: { x: number; n: number; estimate: number; low: number; high: number }): string {
   return p.n > 0 ? `${p.x}/${p.n}: ${est(p)}` : '—';
+}
+
+/**
+ * Stop-rule events from the audit log: what fired (rule, statistic,
+ * threshold, window, model version) and each decision with its reason and
+ * who decided, followed by the audit log head hash.
+ */
+function stopRulesHtml(rules: readonly StopRuleEntry[], head: { seq: number; hash: string } | null): string {
+  const out: string[] = ['<h3>Stop-rule decisions</h3>'];
+  const num = (n: number | null) => (n === null ? '—' : fmt(n, 3));
+  const day = (s: string | undefined) => (s ? s.slice(0, 10) : '?');
+  if (rules.length === 0) {
+    out.push('<p>No stop rule has fired.</p>');
+  } else {
+    out.push('<table>', thead(['Fired', 'Rule', 'Statistic / threshold', 'Window', 'Model', 'Decision', 'Reason', 'Decided by']), '<tbody>');
+    for (const r of rules) {
+      const t = r.trigger;
+      const where = [t.field, t.stratum, t.direction].filter(Boolean).join(', ');
+      const w = t.window;
+      const window =
+        `baseline ${w.baseline.n} exams (${day(w.baseline.from)} to ${day(w.baseline.to)}); ` +
+        `monitoring ${w.monitoring.n} exams (${day(w.monitoring.from)} to ${day(w.monitoring.to)})`;
+      const models =
+        t.models.map((x) => `${x.model} ${x.swVersion}`).join(', ') + (t.encoder ? `; computed with ${t.encoder.model} ${t.encoder.swVersion}` : '');
+      const rule = `${t.ruleLabel} (${t.layer}${where ? `: ${where}` : ''})${t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}`;
+      const decisions = r.decisions.length ? r.decisions : [null];
+      decisions.forEach((d, i) => {
+        out.push(
+          tr([
+            i === 0 ? escapeHtml(r.raisedAt.slice(0, 16).replace('T', ' ')) : '',
+            i === 0 ? escapeHtml(rule) : '',
+            i === 0 ? `${num(t.statistic)} / ${num(t.threshold)}` : '',
+            i === 0 ? escapeHtml(window) : '',
+            i === 0 ? escapeHtml(models) : '',
+            d ? `${escapeHtml(decisionLabel(d.decision))} (${escapeHtml(d.at.slice(0, 16).replace('T', ' '))})` : decisionLabel('pending'),
+            d ? escapeHtml(d.reason) : '—',
+            d ? escapeHtml(d.decidedBy) : '—',
+          ]),
+        );
+      });
+    }
+    out.push('</tbody></table>');
+  }
+  out.push(
+    head
+      ? `<p class="meta">Audit log head: record ${head.seq}, SHA-256 <code>${escapeHtml(head.hash)}</code>. ` +
+          'Keep this hash outside TAMIAS to detect a log rewritten later.</p>'
+      : '<p class="meta">The audit log is empty.</p>',
+  );
+  return out.join('\n');
 }
 
 /**
@@ -156,6 +207,36 @@ function monitoringHtml(m: MonitoringReport): string {
     if (d.alarms.length === 0) out.push('<tr><td colspan="6">No drift alarms with the current parameters.</td></tr>');
     out.push('</tbody></table>');
   }
+
+  const e = m.embeddingDrift;
+  if (e) {
+    const p = e.parameters;
+    const pv = (x: number) => (x < 0.001 ? '&lt; 0.001' : x.toFixed(3));
+    out.push(
+      '<h3>Embedding drift</h3>',
+      `<p class="meta">${escapeHtml(e.model ?? 'Image encoder')}: ${escapeHtml(e.current)} (${e.nCurrent} of ${e.totalCurrent} images) against ` +
+        `${escapeHtml(e.reference)} (${e.nReference} of ${e.totalReference}), embedding width ${e.d}. Seed ${p.seed}, alpha ${p.alpha}.</p>`,
+      '<table>',
+      thead(['Test', 'Statistic', 'p-value', 'Settings']),
+      '<tbody>',
+      tr(['MMD² (RBF kernel)', fmt(e.mmd.mmd2, 4), pv(e.mmd.pValue), `median-heuristic bandwidth ${fmt(e.mmd.sigma, 4)}; ${e.mmd.permutations} permutations`]),
+      tr([
+        'Domain classifier AUC (95% CI)',
+        `${fmt(e.classifier.auc, 3)} (${fmt(e.classifier.low, 3)}–${fmt(e.classifier.high, 3)})`,
+        pv(e.classifier.pValue),
+        `logistic regression on ${e.classifier.components} principal components, ${e.classifier.folds}-fold cross-validation`,
+      ]),
+      tr([
+        'KS per principal component (smallest adjusted p)',
+        fmt(Math.max(...e.ks.components.map((c) => c.d)), 3),
+        pv(e.ks.minPAdjusted),
+        `${e.ks.components.length} components, Bonferroni`,
+      ]),
+      '</tbody></table>',
+    );
+  }
+
+  if (m.stopRules) out.push(stopRulesHtml(m.stopRules, m.auditHead ?? null));
 
   out.push('<h3>Subgroups</h3>');
   for (const s of m.subgroups) {

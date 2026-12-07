@@ -1,10 +1,7 @@
-import { useMemo, useState } from 'react';
-import { useAppStore } from '../lib/state/store';
-import { ohifBridge } from '../lib/ohif/instance';
-import { sourceVolumeFor } from '../lib/ohif/session';
-import { lazySeriesSource } from '../lib/ohif/series-source';
+import { useState } from 'react';
+import { useFoundationStore } from '../lib/foundation/store';
+import { useCurrentSeriesSource } from '../lib/ohif/use-current-series';
 import { useRegistry } from '../lib/registry/useRegistry';
-import type { ImageSource } from '../lib/foundation/image-source';
 import type { NavState, PanelId } from '../lib/ui/workspace';
 import { FoundationPanel } from './FoundationPanel';
 import { FoundationBenchmarkPanel } from './FoundationBenchmarkPanel';
@@ -18,21 +15,6 @@ const NAV = [
   { id: 'registry', label: 'Task models', hint: 'ONNX segmentation models' },
   { id: 'foundation', label: 'Foundation models', hint: 'Encoders, JEPA, VLMs' },
 ] as const;
-
-/** The series open in Radiology, as axial slices for the foundation models. */
-function useCurrentSeriesSource(): ImageSource | null {
-  const volume = useAppStore((s) => s.volume);
-  return useMemo(() => {
-    if (!volume) return null;
-    const { seriesInstanceUID, displaySetInstanceUID } = volume;
-    return lazySeriesSource(volume.name, volume.meta.dims[2], async () => {
-      const local = sourceVolumeFor(seriesInstanceUID);
-      if (local) return { voxels: local.voxels, dims: local.dims };
-      const v = await ohifBridge.getVolume(displaySetInstanceUID);
-      return { voxels: v.voxels, dims: v.dims };
-    });
-  }, [volume]);
-}
 
 /**
  * Models workspace: the task-model registry (with the selected model's card in
@@ -50,6 +32,7 @@ export function ModelsWorkspace({
   onOpenPanel(p: PanelId<'models'>): void;
 }) {
   const panel = nav.panel.models ?? 'registry';
+  const foundationProfile = useFoundationStore((s) => s.profileId);
   const entries = useRegistry();
   const [selected, setSelected] = useState<string | null>(null);
   const entry = entries.find((e) => e.hash === selected) ?? null;
@@ -68,7 +51,9 @@ export function ModelsWorkspace({
           />
           <ModelRegistry entries={entries} selected={selected} onSelect={setSelected} />
         </div>
-        {/* Foundation models stay mounted so loaded models and results survive tab switches. */}
+        {/* Foundation models stay mounted so loaded models and results survive tab switches.
+            Keyed by profile: a profile change starts both panels afresh (no file picks,
+            answers or results of the previous profile). */}
         <div hidden={panel !== 'foundation'} className="mx-auto max-w-[1400px] px-6 py-5">
           <PageHeader
             title="Foundation models"
@@ -80,7 +65,7 @@ export function ModelsWorkspace({
                 Models and runs
               </h2>
               <div className="p-3">
-                <FoundationPanel imageSource={imageSource} />
+                <FoundationPanel key={foundationProfile ?? ''} imageSource={imageSource} />
               </div>
             </section>
             <section aria-labelledby="fm-bench" className="min-w-0 rounded-sm border border-line bg-panel">
@@ -88,7 +73,7 @@ export function ModelsWorkspace({
                 Benchmark
               </h2>
               <div className="p-3">
-                <FoundationBenchmarkPanel />
+                <FoundationBenchmarkPanel key={foundationProfile ?? ''} />
               </div>
             </section>
           </div>

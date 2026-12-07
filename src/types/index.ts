@@ -159,6 +159,7 @@ export type {
   PathologyRunOutput,
   PickedSlide,
   SlideDisplayWindow,
+  SlideFile,
   SlideMetadata,
   TileBitmap,
   TileLoader,
