@@ -117,3 +117,31 @@ describe('volumeToDicomSeries', () => {
     expect(md.SeriesDescription).toBe('x.nrrd');
   });
 });
+
+describe('modality and image type of converted series', () => {
+  it('guesses CT from Hounsfield-like data or a CT file name, MR otherwise', async () => {
+    const { guessModality } = await import('../src/lib/ohif/nifti-to-dicom');
+    const hu = Float32Array.from({ length: 1000 }, (_, i) => i - 1000);
+    const positive = Uint8Array.from({ length: 1000 }, (_, i) => i % 256);
+    expect(guessModality(hu)).toBe('CT');
+    // uint8 CT exports (no negative values) are recognised by name.
+    expect(guessModality(positive, 'CT_AVM.nii.gz')).toBe('CT');
+    expect(guessModality(positive, 'patient3_ct-chest.nrrd')).toBe('CT');
+    expect(guessModality(positive, 'sub-01_T1w.nii.gz')).toBe('MR');
+    expect(guessModality(positive, 'scan.nii')).toBe('MR');
+    // The name does not override clearly Hounsfield data.
+    expect(guessModality(hu, 'brain_mri.nii')).toBe('CT');
+  });
+
+  it('sets ImageType value 3 from the slice orientation', () => {
+    const typeOf = (affineRas: number[][]) =>
+      volumeToDicomSeries(vol(new Int16Array(8), [2, 2, 2], affineRas), { name: 'x.nii', modality: 'MR', uid }).instances[0]!
+        .metadata.ImageType;
+    expect(typeOf([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]])).toEqual(['DERIVED', 'SECONDARY', 'AXIAL']);
+    // Slices stacked along y: coronal; along x: sagittal.
+    expect(typeOf([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0]])).toEqual(['DERIVED', 'SECONDARY', 'CORONAL']);
+    expect(typeOf([[0, 0, 1, 0], [1, 0, 0, 0], [0, 1, 0, 0]])).toEqual(['DERIVED', 'SECONDARY', 'SAGITTAL']);
+    const c = Math.SQRT1_2;
+    expect(typeOf([[1, 0, 0, 0], [0, c, c, 0], [0, -c, c, 0]])).toEqual(['DERIVED', 'SECONDARY', 'OBLIQUE']);
+  });
+});

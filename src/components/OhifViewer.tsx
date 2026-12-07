@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { attachOhifFrame, ohifBridge } from '../lib/ohif/instance';
-import { onViewerLoaded, syncActiveSeries, syncSegmentations } from '../lib/ohif/session';
+import { convertLocalStudyAs, onViewerLoaded, syncActiveSeries, syncSegmentations } from '../lib/ohif/session';
 import { readDroppedFiles, type PickedFile } from '../lib/fs/filesystem';
 
 interface Props {
@@ -82,6 +82,10 @@ export function OhifViewer({ sidebarCollapsed, onToggleSidebar, onFilesDropped }
   }, []);
 
   const meta = volume?.meta;
+  // NIfTI / NRRD files carry no modality: the converter guesses CT or MR
+  // (window, storage class). Let the user correct the guess.
+  const converted = volume?.origin === 'local' && volume.sourceFormat !== 'dicom';
+  const convertedAs = meta?.modality === 'CT' || meta?.modality === 'MR' ? meta.modality : null;
   return (
     <section
       id="viewer"
@@ -115,6 +119,22 @@ export function OhifViewer({ sidebarCollapsed, onToggleSidebar, onFilesDropped }
             <span className="text-white/50">{ready ? 'No study open' : 'Starting viewer…'}</span>
           )}
         </div>
+        {converted && convertedAs && (
+          <label className="flex shrink-0 items-center gap-1 text-white/60" title="NIfTI and NRRD files do not record the modality. Change it if the guess is wrong; the study is reopened.">
+            Converted as
+            <select
+              aria-label="Modality of the converted series"
+              value={convertedAs}
+              onChange={(e) => {
+                convertLocalStudyAs(e.target.value as 'CT' | 'MR').catch((err: Error) => pushError(`Viewer: ${err.message}`));
+              }}
+              className="rounded border border-white/15 bg-slate-900 px-1 py-0.5 text-[11px] text-white/85"
+            >
+              <option value="CT">CT</option>
+              <option value="MR">MR</option>
+            </select>
+          </label>
+        )}
       </div>
       <div className="relative min-h-0 flex-1">
         <iframe

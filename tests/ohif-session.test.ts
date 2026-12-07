@@ -9,6 +9,7 @@ const fake = vi.hoisted(() => {
     shown: null as null | { displaySetInstanceUID: string; StudyInstanceUID: string; SeriesInstanceUID: string },
     opens: 0,
     failOpen: false,
+    modalities: [] as (string | undefined)[],
     nextUid: 1,
   };
   const geometry = { dims: [2, 2, 2], spacing: [1, 1, 1], origin: [0, 0, 0], direction: [1, 0, 0, 0, 1, 0, 0, 0, 1] };
@@ -18,8 +19,9 @@ const fake = vi.hoisted(() => {
   };
   const bridge = {
     waitForReady: async () => undefined,
-    async openLocal() {
+    async openLocal(_files: unknown, opts: { modality?: string } = {}) {
       state.opens++;
+      state.modalities.push(opts.modality);
       if (state.failOpen) throw new Error('blob URL is gone');
       return { study: { name: 'ct.nii', kind: 'volume', warnings: [], sourceVolumes: {}, convertedSeries: {} }, displaySet: show() };
     },
@@ -33,6 +35,7 @@ const fake = vi.hoisted(() => {
     geometryOf: async () => geometry,
     listSegmentations: () => [],
     jumpToMiddleSlice: async () => undefined,
+    spacingWarningOf: () => null,
     waitForSeriesShown: async (se: string) =>
       state.shown && state.shown.SeriesInstanceUID === se ? { ...state.shown, imageIds: ['a', 'b'] } : null,
   };
@@ -51,6 +54,7 @@ describe('OHIF session recovery', () => {
     fake.state.shown = null;
     fake.state.opens = 0;
     fake.state.failOpen = false;
+    fake.state.modalities = [];
     session.closeStudy();
     await session.openLocalFiles([file]);
   });
@@ -70,6 +74,13 @@ describe('OHIF session recovery', () => {
     expect(fake.state.opens).toBe(2);
     expect(v.seriesInstanceUID).toBe('SE');
     expect(v.displaySetInstanceUID).toBe(fake.state.shown!.displaySetInstanceUID);
+  });
+
+  it('reconverts as the chosen modality, and keeps that choice when reopening', async () => {
+    await session.convertLocalStudyAs('CT');
+    fake.state.shown = null;
+    await session.ensureStudyDisplayed();
+    expect(fake.state.modalities).toEqual([undefined, 'CT', 'CT']);
   });
 
   it('fails with a plain message, not silently, when the study cannot be reopened', async () => {

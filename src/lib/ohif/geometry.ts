@@ -161,6 +161,30 @@ export function geometryFromImagePlanes(planes: ImagePlane[]): VolumeGeometry {
   };
 }
 
+/**
+ * A plain-language warning when the slices of a sorted stack are not evenly
+ * spaced (missing slices, mixed acquisitions, variable-pitch stacks), or null.
+ * The volume geometry assumes one step from the first to the last slice, so
+ * models and masks are misplaced between slices of such a series.
+ */
+export function sliceSpacingWarning(positions: readonly (readonly number[])[], toleranceMm = 0.05): string | null {
+  if (positions.length < 3) return null;
+  let min = Infinity;
+  let max = 0;
+  for (let k = 1; k < positions.length; k++) {
+    const a = positions[k - 1]!;
+    const b = positions[k]!;
+    const d = Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!, b[2]! - a[2]!);
+    if (d < min) min = d;
+    if (d > max) max = d;
+  }
+  if (max - min <= Math.max(toleranceMm, 0.01 * max)) return null;
+  return (
+    `Slice spacing in this series is not uniform (${min.toFixed(2)} to ${max.toFixed(2)} mm; ` +
+    'missing or overlapping slices?). Models and exports assume even spacing, so results can be misplaced between slices.'
+  );
+}
+
 /** Voxel-to-LPS affine of a {@link VolumeGeometry}. */
 export function geometryToAffine(g: VolumeGeometry): Affine {
   const d = g.direction;

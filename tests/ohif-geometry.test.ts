@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  sliceSpacingWarning,
   affineRasToLps,
   geometryFromImagePlanes,
   quaternionAffine,
@@ -161,5 +162,17 @@ describe('geometryFromImagePlanes', () => {
     ]);
     close(g.direction.slice(6), [0, 0, 1]);
     expect(g.spacing[2]).toBe(1);
+  });
+});
+
+describe('sliceSpacingWarning', () => {
+  const stack = (zs: number[]) => zs.map((z) => [10, -20, z]);
+  it('is null for evenly spaced slices (within rounding) and short stacks', () => {
+    expect(sliceSpacingWarning(stack([0, 2.5, 5, 7.5, 10]))).toBeNull();
+    expect(sliceSpacingWarning(stack([0, 2.5001, 4.9999, 7.5]))).toBeNull();
+    expect(sliceSpacingWarning(stack([0, 7]))).toBeNull();
+  });
+  it('warns, with the range, when a slice is missing', () => {
+    expect(sliceSpacingWarning(stack([0, 2.5, 5, 10, 12.5]))).toMatch(/not uniform \(2\.50 to 5\.00 mm/);
   });
 });

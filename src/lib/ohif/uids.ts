@@ -22,9 +22,12 @@ function uuidOid(hash: Uint8Array): string {
   return `2.25.${n.toString()}`;
 }
 
-/** `count` UIDs derived from `content`, in a fixed order. */
-export async function contentUids(content: Uint8Array, count: number): Promise<string[]> {
-  const seed = Array.from(await sha256(content), (x) => x.toString(16).padStart(2, '0')).join('');
+/**
+ * `count` UIDs derived from `content` (and `salt`, e.g. the modality the file
+ * was converted as), in a fixed order.
+ */
+export async function contentUids(content: Uint8Array, count: number, salt = ''): Promise<string[]> {
+  const seed = Array.from(await sha256(content), (x) => x.toString(16).padStart(2, '0')).join('') + salt;
   const enc = new TextEncoder();
   const out: string[] = [];
   for (let i = 0; i < count; i++) out.push(uuidOid(await sha256(enc.encode(`tamias-dicom-uid:${seed}:${i}`))));

@@ -113,6 +113,25 @@ describe('prepareLocalStudy', () => {
     expect(b.some((u) => a.includes(u))).toBe(false);
   });
 
+  it('converts as the modality the user chose, with UIDs distinct per modality', async () => {
+    const open = async (modality?: 'CT' | 'MR') => {
+      const s = await prepareLocalStudy([{ name: 'head.nii', bytes: tinyNifti() }], {
+        createUrl: urlFactory().createUrl,
+        ...(modality ? { modality } : {}),
+      });
+      const se = s.manifest.studies[0]!.series[0]!;
+      return { modality: se.instances[0]!.metadata.Modality, uid: se.SeriesInstanceUID };
+    };
+    const guessed = await open();
+    const ct = await open('CT');
+    const mr = await open('MR');
+    expect(ct.modality).toBe('CT');
+    expect(mr.modality).toBe('MR');
+    // Same file as another modality is another series (OHIF caches by UID).
+    expect(ct.uid).not.toBe(mr.uid);
+    expect([ct.uid, mr.uid]).toContain(guessed.uid);
+  });
+
   it('keeps the blob URLs of each converted series (for exporting it as DICOM)', async () => {
     const f = urlFactory();
     const s = await prepareLocalStudy([{ name: 'head.nii', bytes: tinyNifti() }], { createUrl: f.createUrl, uid });

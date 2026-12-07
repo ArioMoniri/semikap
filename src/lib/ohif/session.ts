@@ -17,6 +17,7 @@ import { volumeMetaFromGeometry } from './bridge-core';
 import { isSupersededOpen, type OhifDisplaySet } from './bridge';
 import { ohifBridge } from './instance';
 import type { ScalarVolume } from './volume-readers';
+import type { ConvertModality } from './nifti-to-dicom';
 
 interface OpenStudyInfo {
   name: string;
@@ -27,7 +28,7 @@ interface OpenStudyInfo {
 
 /** What is needed to open the current study again. */
 type Reopen =
-  | { kind: 'local'; files: PickedFile[] }
+  | { kind: 'local'; files: PickedFile[]; modality?: ConvertModality }
   | { kind: 'idc'; studyInstanceUID: string; seriesInstanceUID: string | null; name: string };
 
 let current: OpenStudyInfo | null = null;
@@ -53,13 +54,16 @@ function confirmReplaceStudy(): boolean {
   );
 }
 
-async function openLocal(files: PickedFile[]): Promise<string[]> {
-  const { study } = await ohifBridge.openLocal(files.map((f) => ({ name: f.name, bytes: f.bytes })));
+async function openLocal(files: PickedFile[], modality?: ConvertModality): Promise<string[]> {
+  const { study } = await ohifBridge.openLocal(
+    files.map((f) => ({ name: f.name, bytes: f.bytes })),
+    modality ? { modality } : {}
+  );
   const first = files[0]!;
   const fmt = detectSourceFormat(first.name);
   sourceVolumes = study.sourceVolumes;
   convertedSeries = study.convertedSeries;
-  lastOpen = { kind: 'local', files };
+  lastOpen = { kind: 'local', files, ...(modality ? { modality } : {}) };
   current = {
     name: study.name,
     source: first,
@@ -92,6 +96,23 @@ export async function openLocalFiles(files: PickedFile[]): Promise<string[]> {
   }
 }
 
+/**
+ * Reopen the current NIfTI / NRRD study converted as another modality (CT
+ * or MR: storage class, window and rescale type follow it). Asks first when
+ * segmentations would be lost.
+ */
+export async function convertLocalStudyAs(modality: ConvertModality): Promise<void> {
+  const r = lastOpen;
+  if (r?.kind !== 'local') return;
+  if (!confirmReplaceStudy()) return;
+  try {
+    await openLocal(r.files, modality);
+  } catch (e) {
+    if (isSupersededOpen(e)) return;
+    throw e;
+  }
+}
+
 /** Open an IDC study (optionally one series) through OHIF's IDC data source. */
 export async function openIdcSeries(studyInstanceUID: string, seriesInstanceUID: string | null, name: string): Promise<void> {
   if (!confirmReplaceStudy()) return;
@@ -110,12 +131,14 @@ export async function openIdcSeries(studyInstanceUID: string, seriesInstanceUID:
 
 function setVolumeFrom(ds: OhifDisplaySet, meta: VolumeRecord['meta']): void {
   if (!current) return;
+  const spacingWarning = ohifBridge.spacingWarningOf(ds);
   useAppStore.getState().setVolume({
     ...current,
     studyInstanceUID: ds.StudyInstanceUID,
     seriesInstanceUID: ds.SeriesInstanceUID,
     displaySetInstanceUID: ds.displaySetInstanceUID,
     meta,
+    ...(spacingWarning ? { spacingWarning } : {}),
   });
 }
 
@@ -145,7 +168,7 @@ export async function syncActiveSeries(force = false): Promise<void> {
 async function reopen(): Promise<void> {
   const r = lastOpen;
   if (!r) throw new Error('The study is no longer in the viewer. Open it again.');
-  if (r.kind === 'local') await openLocal(r.files);
+  if (r.kind === 'local') await openLocal(r.files, r.modality);
   else await openIdc(r.studyInstanceUID, r.seriesInstanceUID, r.name);
 }
 

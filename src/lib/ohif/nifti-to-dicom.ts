@@ -12,7 +12,7 @@
  */
 
 import * as dcmjsNs from 'dcmjs';
-import { affineRasToLps, cross, dot, sliceGeometry } from './geometry';
+import { affineRasToLps, cross, dot, normalize, sliceGeometry } from './geometry';
 import type { ScalarVolume, ScalarVoxels } from './volume-readers';
 
 interface DcmjsWriter {
@@ -61,11 +61,27 @@ export function chooseStorage(voxels: ScalarVoxels): StorageChoice {
   return { signed: true, slope, intercept };
 }
 
-/** CT if the intensity range looks like Hounsfield units, otherwise MR. */
-export function guessModality(voxels: ScalarVoxels): ConvertModality {
+/**
+ * CT when the intensities look like Hounsfield units (air near -1000), or
+ * when the file name says CT (8-bit or shifted CT exports have no negative
+ * values); MR otherwise. The user can override it when opening the file.
+ */
+export function guessModality(voxels: ScalarVoxels, name = ''): ConvertModality {
   let min = Infinity;
-  for (let i = 0; i < voxels.length; i += 97) if (voxels[i]! < min) min = voxels[i]!;
-  return min <= -500 ? 'CT' : 'MR';
+  const step = Math.max(1, Math.floor(voxels.length / 20_000));
+  for (let i = 0; i < voxels.length; i += step) if (voxels[i]! < min) min = voxels[i]!;
+  if (min <= -500) return 'CT';
+  const words = name.toLowerCase().replace(/\.(nii|nii\.gz|nrrd|nhdr|gz)$/g, '').split(/[^a-z0-9]+/);
+  if (words.some((w) => w === 'ct' || w === 'cta' || w === 'cect' || w === 'ncct')) return 'CT';
+  return 'MR';
+}
+
+/** DICOM ImageType value 3 from the slice normal (unit vector, LPS). */
+function sliceOrientationType(normal: readonly number[]): 'AXIAL' | 'CORONAL' | 'SAGITTAL' | 'OBLIQUE' {
+  const a = normal.map(Math.abs);
+  const m = Math.max(a[0]!, a[1]!, a[2]!);
+  if (m < 0.9) return 'OBLIQUE';
+  return m === a[2] ? 'AXIAL' : m === a[1] ? 'CORONAL' : 'SAGITTAL';
 }
 
 export interface ConvertOptions {
@@ -113,7 +129,8 @@ export function volumeToDicomSeries(vol: ScalarVolume, opts: ConvertOptions): Co
   const lps = affineRasToLps(vol.affineRas);
   const geo = sliceGeometry(lps, nz);
   const normal = cross(geo.rowCosines, geo.columnCosines);
-  const modality = opts.modality ?? guessModality(vol.voxels);
+  const modality = opts.modality ?? guessModality(vol.voxels, opts.name);
+  const imageType = ['DERIVED', 'SECONDARY', sliceOrientationType(normalize(normal))];
   const storage = chooseStorage(vol.voxels);
   const studyInstanceUID = uid();
   const seriesInstanceUID = uid();
@@ -160,7 +177,7 @@ export function volumeToDicomSeries(vol: ScalarVolume, opts: ConvertOptions): Co
       InstanceNumber: k + 1,
       Modality: modality,
       Manufacturer: 'TAMIAS',
-      ImageType: ['DERIVED', 'SECONDARY', 'AXIAL'],
+      ImageType: imageType,
       DerivationDescription: `Converted locally from ${opts.name} by TAMIAS`,
       BurnedInAnnotation: 'NO',
       ImagePositionPatient: pos,

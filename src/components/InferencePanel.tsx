@@ -197,6 +197,11 @@ export function InferencePanel() {
             Load an image and a model to enable.
           </div>
         )}
+        {volume?.spacingWarning && (
+          <p role="note" className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900">
+            {volume.spacingWarning}
+          </p>
+        )}
       </CardContent>
     </Card>
   );

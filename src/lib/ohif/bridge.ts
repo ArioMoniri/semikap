@@ -31,8 +31,9 @@ import {
 } from './bridge-core';
 import type { DicomJsonManifest } from './dicom-json';
 import { prepareLocalStudy, type LocalStudy, type LocalStudyFile } from './local-study';
+import type { ConvertModality } from './nifti-to-dicom';
 import { planeFromCamera, type ViewPlane } from './planes';
-import { geometryFromImagePlanes, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
+import { geometryFromImagePlanes, sliceSpacingWarning, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
 
 /* ----------------------------- OHIF surface ------------------------------ */
 
@@ -342,11 +343,16 @@ export class OhifBridge {
       timeoutMs?: number;
       createUrl?: (bytes: Uint8Array) => string;
       revokeUrl?: (url: string) => void;
+      /** Modality NIfTI / NRRD files are converted as (default: guessed). */
+      modality?: ConvertModality;
     } = {}
   ): Promise<{ study: LocalStudy; displaySet: OhifDisplaySet }> {
     const seq = ++this.openSeq;
     if (opts.revokeUrl) this.revokeUrl = opts.revokeUrl;
-    const study = await prepareLocalStudy(files, opts.createUrl ? { createUrl: opts.createUrl } : {});
+    const study = await prepareLocalStudy(files, {
+      ...(opts.createUrl ? { createUrl: opts.createUrl } : {}),
+      ...(opts.modality ? { modality: opts.modality } : {}),
+    });
     let displaySet: OhifDisplaySet;
     try {
       this.checkCurrent(seq);
@@ -670,6 +676,18 @@ export class OhifBridge {
     const planes = ds.imageIds!.map((id) => cs.metaData.get('imagePlaneModule', id) as ImagePlane);
     if (planes.some((p) => !p?.imagePositionPatient)) throw new Error('Series has no patient geometry');
     return geometryFromImagePlanes(planes);
+  }
+
+  /** Warning text when the display set's slices are unevenly spaced, else null. */
+  spacingWarningOf(ds: OhifDisplaySet): string | null {
+    try {
+      const cs = this.win().cornerstone!;
+      const pos = ds.imageIds!.map((id) => (cs.metaData.get('imagePlaneModule', id) as ImagePlane | undefined)?.imagePositionPatient);
+      if (pos.some((p) => !p)) return null;
+      return sliceSpacingWarning(pos as Vec3[]);
+    } catch {
+      return null;
+    }
   }
 
   /** Point / box annotations on a display set, as voxel prompts (for SAM). */

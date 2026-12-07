@@ -10,7 +10,7 @@
  * Nothing leaves the device: every instance URL is a same-origin blob: URL.
  */
 import { buildDicomJsonManifest, parseDicomPart10, type DicomJsonManifest, type ManifestInstance } from './dicom-json';
-import { volumeToDicomSeries } from './nifti-to-dicom';
+import { guessModality, volumeToDicomSeries, type ConvertModality } from './nifti-to-dicom';
 import { readVolumeFile, type ScalarVolume } from './volume-readers';
 import { contentUids } from './uids';
 
@@ -44,6 +44,8 @@ export interface PrepareOptions {
   createUrl?: (bytes: Uint8Array) => string;
   /** UID generator (tests). Default: derived from each file's contents. */
   uid?: () => string;
+  /** Modality NIfTI / NRRD files are converted as (default: guessed). */
+  modality?: ConvertModality;
 }
 
 const VOLUME_EXT = /\.(nii|nii\.gz|nrrd)$/i;
@@ -65,14 +67,15 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
     if (VOLUME_EXT.test(file.name)) {
       try {
         const vol = await readVolumeFile(file.name, file.bytes);
+        const modality = opts.modality ?? guessModality(vol.voxels, file.name);
         // Study, series and frame-of-reference UIDs, then one per slice.
         let uid = opts.uid;
         if (!uid) {
-          const derived = await contentUids(file.bytes, 3 + vol.dims[2]);
+          const derived = await contentUids(file.bytes, 3 + vol.dims[2], modality);
           let next = 0;
           uid = () => derived[next++]!;
         }
-        const series = volumeToDicomSeries(vol, { name: file.name, uid });
+        const series = volumeToDicomSeries(vol, { name: file.name, uid, modality });
         sourceVolumes[series.seriesInstanceUID] = vol;
         const seriesUrls: string[] = [];
         for (const inst of series.instances) {

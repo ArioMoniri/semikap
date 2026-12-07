@@ -28,6 +28,8 @@ export interface VolumeRecord {
   seriesInstanceUID: string;
   displaySetInstanceUID: string;
   meta: VolumeMetadata;
+  /** Set when the series' slices are unevenly spaced (shown, not fatal). */
+  spacingWarning?: string;
 }
 
 export interface ModelRecord {
