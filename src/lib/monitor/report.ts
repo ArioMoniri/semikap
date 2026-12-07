@@ -16,7 +16,9 @@ import {
   type PeriodUnit,
   type ReferenceKind,
 } from './concordance';
-import { monitorDrift, type MonitorDriftResult, type WindowConfig } from './drift';
+import { monitorDrift, type DriftParameters, type MonitorDriftResult, type WindowConfig } from './drift';
+import type { AuditHead } from './audit-log';
+import type { StopRuleEntry } from './stop-rules';
 import type { MonitorRecord } from './schema';
 import { monitorSubgroups, type MonitorMetric, type SubgroupField, type SubgroupTable } from './subgroups';
 
@@ -41,6 +43,13 @@ export interface MonitoringReport {
   drift: MonitorDriftResult | null;
   subgroups: SubgroupSection[];
   checklist: Checklist;
+  /**
+   * Stop-rule events from the profile's audit log, added by the caller at
+   * export time. Absent: the report has no stop-rule section.
+   */
+  stopRules?: StopRuleEntry[];
+  /** Head of the profile's audit log when the report was made. */
+  auditHead?: AuditHead | null;
 }
 
 export interface MonitoringReportOptions {
@@ -54,6 +63,8 @@ export interface MonitoringReportOptions {
   subgroups?: { field: SubgroupField; metric: MonitorMetric }[];
   minN?: number;
   benchmarkRecords?: readonly BenchmarkRecord[];
+  /** Alarm limits that replace the defaults in `DRIFT_DEFAULTS` (CUSUM h, PSI alarm, alpha, ...). */
+  params?: Partial<DriftParameters>;
 }
 
 const DEFAULT_REPORT_SUBGROUPS: { field: SubgroupField; metric: MonitorMetric }[] = [
@@ -77,6 +88,7 @@ export function buildMonitoringReport(records: readonly MonitorRecord[], opts: M
           reference,
           ...(opts.windows ? { windows: opts.windows } : {}),
           ...(opts.stratifyBy ? { stratifyBy: opts.stratifyBy } : {}),
+          ...(opts.params ? { params: opts.params } : {}),
         })
       : null;
   return {

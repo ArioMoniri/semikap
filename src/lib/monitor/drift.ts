@@ -64,7 +64,8 @@ export const DRIFT_DEFAULTS = {
   phLambdaSigmas: 20,
 } as const;
 
-export type DriftParameters = typeof DRIFT_DEFAULTS;
+/** The parameters as numbers (DRIFT_DEFAULTS holds literal types). */
+export type DriftParameters = { -readonly [K in keyof typeof DRIFT_DEFAULTS]: number };
 
 // ---------------------------------------------------------------------------
 // SPC primitives

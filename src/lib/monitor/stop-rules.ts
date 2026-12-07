@@ -1,0 +1,221 @@
+/**
+ * Stop-rule log: every drift or performance alarm (Bernoulli CUSUM,
+ * Page–Hinkley, PSI, chi-square, KS, a new category, or the agreement
+ * z-test; warnings do not count) opens a stop-rule event that needs a
+ * person's decision: continue, pause the model, or retrain / escalate, with a
+ * reason and who decided.
+ *
+ * The events live in the monitoring audit log (`alarm.raised` and
+ * `alarm.acknowledged` records), so the list is read back from the hash
+ * chain and cannot be edited without breaking it. Pure module.
+ */
+
+import type { AuditEvent, AuditRecord } from './audit-log';
+import { splitWindows, type DriftAlarm, type DriftLayer, type MonitorDriftResult, type WindowConfig } from './drift';
+import type { MonitorRecord } from './schema';
+
+export type StopDecision = 'continue' | 'pause' | 'retrain-escalate';
+
+export const STOP_DECISIONS: readonly { value: StopDecision; label: string }[] = [
+  { value: 'continue', label: 'Continue' },
+  { value: 'pause', label: 'Pause the model' },
+  { value: 'retrain-escalate', label: 'Retrain or escalate' },
+];
+
+export interface ModelVersion {
+  modelId: string;
+  modelVersion: string;
+}
+
+interface WindowSpan {
+  n: number;
+  /** First and last exam date-time in the window. */
+  from?: string;
+  to?: string;
+}
+
+/** What fired: everything a reviewer needs to judge the alarm later. */
+export interface StopRuleTrigger {
+  /** Identity of the alarm: one stop-rule event per key. */
+  key: string;
+  /** The detector, e.g. "bernoulli-cusum". */
+  rule: DriftAlarm['method'];
+  ruleLabel: string;
+  layer: DriftLayer;
+  field?: string;
+  stratum?: string;
+  direction?: 'up' | 'down';
+  /** Null when the statistic was not a finite number. */
+  statistic: number | null;
+  threshold: number | null;
+  /** Exam (pseudonymised id) and date at which a sequential detector crossed its limit. */
+  onsetExamId?: string;
+  onsetAt?: string;
+  message: string;
+  window: { baseline: WindowSpan; monitoring: WindowSpan; config: WindowConfig };
+  /** The model version at the onset exam, or every model version in the monitoring window. */
+  models: ModelVersion[];
+}
+
+export interface StopRuleDecision {
+  seq: number;
+  at: string;
+  decision: StopDecision;
+  reason: string;
+  decidedBy: string;
+}
+
+export interface StopRuleEntry {
+  /** Sequence number of the `alarm.raised` record. */
+  seq: number;
+  key: string;
+  raisedAt: string;
+  raisedBy: string;
+  trigger: StopRuleTrigger;
+  decisions: StopRuleDecision[];
+  /** The latest decision, or pending. */
+  status: StopDecision | 'pending';
+}
+
+const METHOD_LABELS: Record<DriftAlarm['method'], string> = {
+  'chi-square': 'Chi-square test',
+  ks: 'Kolmogorov-Smirnov test',
+  psi: 'PSI',
+  'new-category': 'New category',
+  'bernoulli-cusum': 'Bernoulli CUSUM',
+  'page-hinkley': 'Page-Hinkley',
+  'two-proportion-z': 'Agreement z-test',
+};
+
+export function decisionLabel(d: StopDecision | 'pending'): string {
+  return d === 'pending' ? 'Waiting for a decision' : STOP_DECISIONS.find((x) => x.value === d)!.label;
+}
+
+function finite(n: number): number | null {
+  return Number.isFinite(n) ? n : null;
+}
+
+function span(rs: readonly MonitorRecord[]): WindowSpan {
+  return { n: rs.length, ...(rs.length ? { from: rs[0]!.examDateTime, to: rs[rs.length - 1]!.examDateTime } : {}) };
+}
+
+function versions(rs: readonly MonitorRecord[]): ModelVersion[] {
+  const seen = new Map<string, ModelVersion>();
+  for (const r of rs) seen.set(`${r.ai.modelId}\u0000${r.ai.modelVersion}`, { modelId: r.ai.modelId, modelVersion: r.ai.modelVersion });
+  return [...seen.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, v]) => v);
+}
+
+/**
+ * One trigger per alarm (severity "alarm") of a drift result. `records` must
+ * be the records the drift result was computed from, so the windows can be
+ * described by their first and last exams.
+ */
+export function stopRuleTriggers(records: readonly MonitorRecord[], drift: MonitorDriftResult): StopRuleTrigger[] {
+  const w = splitWindows(records, drift.windows.config);
+  const window = { baseline: span(w.baseline), monitoring: span(w.monitoring), config: drift.windows.config };
+  const windowModels = versions(w.monitoring);
+  const byId = new Map(records.map((r) => [r.examId, r]));
+  return drift.alarms
+    .filter((a) => a.severity === 'alarm')
+    .map((a) => {
+      const onset = a.examId !== undefined ? byId.get(a.examId) : undefined;
+      const models = onset ? versions([onset]) : windowModels;
+      const key = [
+        a.layer,
+        a.method,
+        a.field ?? '',
+        a.stratum ?? '',
+        a.direction ?? '',
+        a.examId ?? '',
+        models.map((m) => `${m.modelId}@${m.modelVersion}`).join(','),
+      ].join('|');
+      const t: StopRuleTrigger = {
+        key,
+        rule: a.method,
+        ruleLabel: METHOD_LABELS[a.method],
+        layer: a.layer,
+        ...(a.field !== undefined ? { field: a.field } : {}),
+        ...(a.stratum !== undefined ? { stratum: a.stratum } : {}),
+        ...(a.direction !== undefined ? { direction: a.direction } : {}),
+        statistic: finite(a.statistic),
+        threshold: finite(a.threshold),
+        ...(a.examId !== undefined ? { onsetExamId: a.examId } : {}),
+        ...(a.at !== undefined ? { onsetAt: a.at } : {}),
+        message: a.message,
+        window,
+        models,
+      };
+      return t;
+    });
+}
+
+function raisedKeys(log: readonly AuditRecord[]): Set<string> {
+  const keys = new Set<string>();
+  for (const r of log) if (r.kind === 'alarm.raised' && typeof r.data.key === 'string') keys.add(r.data.key);
+  return keys;
+}
+
+/**
+ * `alarm.raised` events for the triggers the log has not seen yet. An alarm
+ * with the same rule, layer, field, stratum, direction, onset exam and model
+ * version is recorded once, however often the report is rebuilt.
+ */
+export function alarmRaisedEvents(log: readonly AuditRecord[], triggers: readonly StopRuleTrigger[], actor: string): AuditEvent[] {
+  const seen = raisedKeys(log);
+  const out: AuditEvent[] = [];
+  for (const t of triggers) {
+    if (seen.has(t.key)) continue;
+    seen.add(t.key);
+    out.push({ kind: 'alarm.raised', actor, data: { key: t.key, trigger: t as unknown as Record<string, unknown> } });
+  }
+  return out;
+}
+
+/**
+ * The `alarm.acknowledged` event that records a person's decision on a
+ * stop-rule event. Throws when the decision is not one of
+ * {@link STOP_DECISIONS}, or the reason or the decider is blank.
+ */
+export function decisionEvent(
+  rule: Pick<StopRuleEntry, 'seq' | 'key'>,
+  input: { decision: StopDecision; reason: string; decidedBy: string },
+): AuditEvent {
+  if (!STOP_DECISIONS.some((d) => d.value === input.decision)) throw new Error(`unknown decision "${String(input.decision)}"`);
+  const reason = input.reason.trim();
+  const decidedBy = input.decidedBy.trim();
+  if (!reason) throw new Error('a reason is required');
+  if (!decidedBy) throw new Error('who decided is required');
+  return {
+    kind: 'alarm.acknowledged',
+    actor: decidedBy,
+    data: { stopRuleSeq: rule.seq, key: rule.key, decision: input.decision, reason, decidedBy },
+  };
+}
+
+/** Stop-rule events in the order they fired, each with its decisions. */
+export function stopRulesFromLog(log: readonly AuditRecord[]): StopRuleEntry[] {
+  const bySeq = new Map<number, StopRuleEntry>();
+  const out: StopRuleEntry[] = [];
+  for (const r of log) {
+    if (r.kind === 'alarm.raised' && typeof r.data.key === 'string' && r.data.trigger && typeof r.data.trigger === 'object') {
+      const e: StopRuleEntry = {
+        seq: r.seq,
+        key: r.data.key,
+        raisedAt: r.ts,
+        raisedBy: r.actor,
+        trigger: r.data.trigger as StopRuleTrigger,
+        decisions: [],
+        status: 'pending',
+      };
+      bySeq.set(r.seq, e);
+      out.push(e);
+    } else if (r.kind === 'alarm.acknowledged') {
+      const e = bySeq.get(r.data.stopRuleSeq as number);
+      const decision = r.data.decision as StopDecision;
+      if (!e || !STOP_DECISIONS.some((d) => d.value === decision)) continue;
+      e.decisions.push({ seq: r.seq, at: r.ts, decision, reason: String(r.data.reason ?? ''), decidedBy: String(r.data.decidedBy ?? r.actor) });
+      e.status = decision;
+    }
+  }
+  return out;
+}
