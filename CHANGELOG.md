@@ -33,7 +33,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Agreement between readers.** Benchmark, Score cases, *Readers: agreement and consensus*
   (closed by default) compares two or more readers' segmentations of a case: pairwise Dice per
   label with its range and each reader's volume (`src/lib/agreement/segmentation.ts`; the
-  per-pair metric list is open for more metrics). A table of case-level reads, one column per
+  per-pair metric list is open for more metrics). Readers are named "Reader 1", "Reader 2", …
+  or as typed; file and segmentation names are never kept. A table of case-level reads, one column per
   reader, gives Fleiss' kappa, Gwet's AC1 and Krippendorff's alpha for categories, and ICC(2,1),
   ICC(3,1) and Krippendorff's alpha for numbers, with confidence intervals
   (`src/lib/agreement/`). Every statistic is checked against published worked examples and
@@ -50,7 +51,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the HTML report show each model's mean Dice with the reference next to the readers' pairwise
   Dice range and mean, with one sentence saying whether the model is below, within or above
   reader variability, and a note on why agreeing with a consensus is easier than agreeing with
-  one reader (`src/lib/agreement/reader-band.ts`).
+  one reader (`src/lib/agreement/reader-band.ts`). The reader range and the active label schema
+  are kept per profile and removed with the profile.
 
 - **Monitoring audit log.** Imports, Forget, alarm-limit and setting changes, alarms, stop-rule
   decisions and exports are written to a per-profile, append-only log (`tamias.audit.v1`) in which

@@ -485,21 +485,27 @@ Readers and models often number the same structure differently. A label schema
 (`tamias.labelschema.v1`, Settings → Labels) fixes one value, colour and coded concept
 per label, with synonyms. When one is active, every reader mask, the reference and the
 model output are mapped onto it by label name or synonym before anything is compared,
-so labels pair by meaning; without one, labels pair by value. Four example schemas are
-in `examples/label-schemas/`.
+so labels pair by meaning; without one, labels pair by value. Each profile has its own
+active schema, removed with the profile. Four example schemas are in
+`examples/label-schemas/`.
 
 ### Agreement between readers' segmentations
 
 Choose two or more segmentations of the same series in the viewer, or add mask files
 (placed on the series grid). For each label and each pair of readers, Dice and IoU are
 computed; pairs where neither reader drew the label are left out of the spread. The
-per-label table shows Dice (IoU is a monotonic function of Dice and goes to the JSON).
+per-label table shows Dice (IoU, a monotonic function of Dice, is computed but not shown).
 The metric list is open (`PairMetric`), so surface distances can be added without
 changing the callers.
 
 Each comparison adds the case to the *reader range*: one value per pair of readers,
 the mean Dice over the labels either reader drew (the same macro average the
-leaderboard uses for models).
+leaderboard uses for models). The range is kept per profile and removed with it.
+
+Readers are named "Reader 1", "Reader 2", … in the order chosen, or by a name typed
+next to each. File names and viewer segmentation names, which often carry a patient or
+reader identifier, are shown while choosing and never kept: the reader range, the
+consensus record and the report hold only these names and each mask's SHA-256.
 
 ### Chance-corrected agreement on case-level reads
 

@@ -9,9 +9,10 @@
  * state is cleared. The menu asks first when segmentations would be lost
  * (`confirmCloseStudy`).
  *
- * The next profile's own state is then shown: its recent files, and its
- * foundation-model settings and last embeddings. Foundation models loaded in
- * the worker are unloaded, like the radiology model.
+ * The next profile's own state is then shown: its recent files, its label
+ * schema and reader range, and its foundation-model settings and last
+ * embeddings. Foundation models loaded in the worker are unloaded, like the
+ * radiology model.
  *
  * Started once from main.tsx.
  */
@@ -20,6 +21,7 @@ import { closeViewerStudy } from '../ohif/session';
 import { startedFoundationRuntime } from '../foundation/runtime';
 import { useFoundationStore } from '../foundation/store';
 import { useBenchmarkStore } from './benchmarkStore';
+import { useLabelSchemaStore } from '../labels/store';
 import { useAppStore } from './store';
 
 /** Close the study, empty the viewer and unload the model and its results. */
@@ -37,6 +39,8 @@ export function resetForProfileSwitch(): void {
 /** Show a profile's recent files and foundation state; unload the foundation models of the previous one. */
 function showProfileState(profileId: string | null): void {
   useAppStore.getState().showRecentFilesOf(profileId);
+  useLabelSchemaStore.getState().showProfile(profileId);
+  void useBenchmarkStore.getState().showReaderCasesOf(profileId);
   const dropped = useFoundationStore.getState().showProfile(profileId);
   const runtime = dropped.length > 0 ? startedFoundationRuntime() : null;
   for (const m of dropped) {

@@ -18,6 +18,7 @@ import { watchWorker } from '../lib/diagnostics/crash-log';
 import type { ConsensusSummary, MetricsApi } from '../workers/metrics.worker';
 import { pairMacro, segmentationAgreement, type SegmentationAgreement } from '../lib/agreement/segmentation';
 import { readerBand } from '../lib/agreement/reader-band';
+import { readerLabels } from '../lib/agreement/reader-names';
 import { caseAgreement, caseReadsFromTable, type CaseAgreement, type ReadKind } from '../lib/agreement/case-reads';
 import { buildConsensus, CONSENSUS_METHODS, type ConsensusMethod } from '../lib/consensus/fusion';
 import { consensusRecord, shortFingerprint, type ConsensusRecord } from '../lib/consensus/record';
@@ -28,7 +29,7 @@ import { downloadText } from '../lib/ui/download';
 import { count } from '../lib/ui/format';
 import { ActionButton, Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
-import { Checkbox, Field, Select } from './ui/Input';
+import { Checkbox, Field, Input, Select } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
 import { Table, THead, Td, Th, Tr } from './ui/Table';
 
@@ -66,12 +67,13 @@ async function inWorker<T>(run: (api: Comlink.Remote<MetricsApi>) => Promise<T>,
   }
 }
 
-/** A name not yet taken: "Reader", "Reader (2)", … */
-function distinct(name: string, taken: readonly string[]): string {
-  if (!taken.includes(name)) return name;
-  let i = 2;
-  while (taken.includes(`${name} (${i})`)) i++;
-  return `${name} (${i})`;
+/** A reader mask loaded from a file. The file name is shown here only, never kept. */
+interface ReaderFile {
+  key: string;
+  fileName: string;
+  mask: Uint8Array;
+  dims: [number, number, number];
+  spacing: [number, number, number];
 }
 
 export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r: ReferenceSnapshot, message: string): void }) {
@@ -83,7 +85,9 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
   const clearReaderCases = useBenchmarkStore((s) => s.clearReaderCases);
 
   const [picked, setPicked] = useState<string[]>([]);
-  const [files, setFiles] = useState<ReaderInput[]>([]);
+  const [files, setFiles] = useState<ReaderFile[]>([]);
+  // Names typed for chosen readers, by segmentation id or file key.
+  const [typed, setTyped] = useState<Record<string, string>>({});
   const [agreement, setAgreement] = useState<{ result: SegmentationAgreement; names: Array<LabelNames | undefined> } | null>(null);
   const [method, setMethod] = useState<ConsensusMethod>('majority');
   const [built, setBuilt] = useState<Built | null>(null);
@@ -97,7 +101,13 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
   const [readsError, setReadsError] = useState<string | null>(null);
 
   const caseId = volume?.name ?? 'current-case';
-  const readerCount = picked.length + files.length;
+  // Chosen readers in order: viewer segmentations, then files.
+  const chosen = [
+    ...picked.map((id) => ({ key: id, source: segmentations.find((x) => x.segmentationId === id)?.label ?? id, file: false })),
+    ...files.map((f) => ({ key: f.key, source: f.fileName, file: true })),
+  ];
+  const labels = readerLabels(chosen.map((c) => typed[c.key]));
+  const readerCount = chosen.length;
   const band = readerBand(readerCases);
 
   function toggle(id: string, on: boolean) {
@@ -114,7 +124,7 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
     setBusy('Loading reader masks…');
     try {
       const grid = await ohifBridge.geometryOf(ds);
-      const added: ReaderInput[] = [];
+      const added: ReaderFile[] = [];
       for (const file of list) {
         const src = await readVolumeFile(file.name, new Uint8Array(await file.arrayBuffer()));
         const labels = new Uint16Array(src.voxels.length);
@@ -122,14 +132,9 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
         const res = resampleLabelsToGeometry({ labels, dims: src.dims, affineRas: src.affineRas }, grid);
         const mask = new Uint8Array(res.length);
         for (let i = 0; i < res.length; i++) mask[i] = Math.min(255, res[i]!);
-        const base = file.name.replace(/\.(nii\.gz|nii|nrrd)$/i, '');
-        added.push({ reader: base, mask, dims: grid.dims, spacing: grid.spacing });
+        added.push({ key: crypto.randomUUID(), fileName: file.name, mask, dims: grid.dims, spacing: grid.spacing });
       }
-      setFiles((f) => {
-        const out = [...f];
-        for (const a of added) out.push({ ...a, reader: distinct(a.reader, out.map((x) => x.reader)) });
-        return out;
-      });
+      setFiles((f) => [...f, ...added]);
     } catch (e) {
       setError(`Could not read the reader mask: ${(e as Error).message}`);
     } finally {
@@ -144,13 +149,10 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
       const seg = await ohifBridge.readSegmentation(id);
       const mask = new Uint8Array(seg.labels.length);
       for (let i = 0; i < mask.length; i++) mask[i] = Math.min(255, seg.labels[i]!);
-      const label = segmentations.find((x) => x.segmentationId === id)?.label ?? id;
-      out.push({ reader: label, mask, dims: seg.dims, spacing: seg.spacing, names: segmentNameMap(seg.segments) });
+      out.push({ reader: labels[out.length]!, mask, dims: seg.dims, spacing: seg.spacing, names: segmentNameMap(seg.segments) });
     }
-    out.push(...files.map((f) => ({ ...f })));
+    for (const f of files) out.push({ reader: labels[out.length]!, mask: f.mask, dims: f.dims, spacing: f.spacing });
     if (out.length < 2) throw new Error('Choose at least two readers.');
-    const taken: string[] = [];
-    for (const r of out) taken.push((r.reader = distinct(r.reader, taken)));
     const [d0, d1, d2] = out[0]!.dims;
     const off = out.find((r) => r.dims[0] !== d0 || r.dims[1] !== d1 || r.dims[2] !== d2);
     if (off) throw new Error(`"${off.reader}" is on a different grid (${off.dims.join('×')}, not ${out[0]!.dims.join('×')}). Use segmentations of the same series.`);
@@ -310,22 +312,38 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
           buttonLabel="Add files"
           onFiles={(f) => void onAddReaderFiles(f)}
         />
-        {files.length > 0 && (
-          <ul className="space-y-1">
-            {files.map((f) => (
-              <li key={f.reader} className="flex items-center justify-between gap-2 rounded-sm border border-line bg-raised px-2 py-1">
-                <span className="truncate">{f.reader}</span>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`Remove ${f.reader}`}
-                  onClick={() => setFiles((x) => x.filter((y) => y.reader !== f.reader))}
-                >
-                  <Trash2 />
-                </Button>
+        {chosen.length > 0 && (
+          <ul className="space-y-1" aria-label="Chosen readers">
+            {chosen.map((c, i) => (
+              <li key={c.key} className="flex items-center gap-2 rounded-sm border border-line bg-raised px-2 py-1">
+                <Input
+                  value={typed[c.key] ?? ''}
+                  placeholder={`Reader ${i + 1}`}
+                  aria-label={`Name of reader ${i + 1}`}
+                  onChange={(e) => setTyped((t) => ({ ...t, [c.key]: e.target.value }))}
+                  className="w-40"
+                />
+                <span className="min-w-0 flex-1 truncate text-body-sm text-muted" title={c.source}>
+                  {c.source}
+                </span>
+                {c.file && (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Remove ${labels[i]}`}
+                    onClick={() => setFiles((x) => x.filter((y) => y.key !== c.key))}
+                  >
+                    <Trash2 />
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
+        )}
+        {chosen.length > 0 && (
+          <p className="text-body-sm text-muted">
+            Results and records name readers as shown in the boxes; file and segmentation names are not kept.
+          </p>
         )}
         <div className="flex flex-wrap items-center gap-2">
           <ActionButton
