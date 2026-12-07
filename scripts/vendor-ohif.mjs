@@ -27,9 +27,10 @@
  *     on the origin, which would kill the TAMIAS PWA worker.
  *   - app-config.js is replaced by the TAMIAS-owned ohif/app-config.js.
  *   - Payload TAMIAS never uses is pruned (see shouldPrune): source maps,
- *     OHIF's service worker, OIDC client and Google adapter. OHIF's own
- *     onnxruntime (ort/) is kept for its AI-assisted labelmap tools (Marker
- *     Guided Labelmap, Labelmap Assist); see rewriteOhifAiAssets.
+ *     OHIF's service worker, OIDC client and Google adapter, and every file of
+ *     OHIF's onnxruntime folder (ort/) except the one WASM binary its
+ *     AI-assisted labelmap tools (Marker Guided Labelmap, Labelmap Assist)
+ *     load; see OHIF_ORT_WASM, rewriteOhifAiAssets and assertOhifOrtRuntime.
  *
  * Usage: node scripts/vendor-ohif.mjs [outDir]   (default: public/ohif)
  * Idempotent: the copy is skipped when the stamp matches the pinned version
@@ -79,10 +80,33 @@ export function buildOhifCsp() {
   ].join('; ');
 }
 
+/**
+ * The only file of OHIF's ort/ folder the viewer loads.
+ *
+ * OHIF compiles onnxruntime-web 1.17.1 (its WebGPU build, ort.webgpu.min.js)
+ * into the chunk of @cornerstonejs/ai's ONNXSegmentationController; nothing
+ * loads the JS builds in ort/ (ort*.js, esm/, cjs/). From ort/ the runtime
+ * fetches one WASM binary, chosen by its locateFile from wasmPaths, threads
+ * and SIMD:
+ *   - threads: off. rewriteOhifAiAssets pins numThreads to 1 (and the proxy
+ *     worker off), so no *-threaded binary is requested;
+ *   - SIMD on (every browser with WebGPU has WASM SIMD): the runtime picks
+ *     ort-wasm-simd.wasm and the WebGPU build maps that to
+ *     ort-wasm-simd.jsep.wasm;
+ *   - SIMD off: it asks for ort-wasm.wasm, which the WebGPU build's glue
+ *     cannot run ("RuntimeError: null function", checked in Chromium with
+ *     env.wasm.simd = false), so that file is of no use either;
+ *   - the training binary is never selected by the inference build.
+ * assertOhifOrtRuntime checks these assumptions against the bundle each time
+ * the viewer is vendored.
+ */
+export const OHIF_ORT_WASM = 'ort-wasm-simd.jsep.wasm';
+
 /** Files and folders of @ohif/app/dist that TAMIAS does not ship. */
 export function shouldPrune(relPath) {
   const p = relPath.split(sep).join('/');
   if (p.endsWith('.map')) return true;
+  if (p.startsWith('ort/')) return p !== `ort/${OHIF_ORT_WASM}`;
   return [
     'sw.js',
     'init-service-worker.js',
@@ -167,6 +191,27 @@ export function rewriteOhifAiAssets(js) {
     .join(OHIF_AI_MODEL_BASE)
     .replace(/(\.env\.wasm\.numThreads = )config\.threads;/g, (_, lhs) => `${lhs}1;`)
     .replace(/(\.env\.wasm\.proxy = )config\.provider == 'wasm';/g, '$1false;');
+}
+
+/**
+ * Check the vendored (rewritten) OHIF bundles against what shouldPrune keeps
+ * in ort/: a bundle that sets wasmPaths to /ohif/ort/, pins one thread and no
+ * proxy worker, and whose onnxruntime maps its SIMD binary to OHIF_ORT_WASM.
+ * Throws when an OHIF upgrade breaks one of them, so the pruning is revisited
+ * instead of silently breaking the AI tools.
+ */
+export function assertOhifOrtRuntime(bundles) {
+  const fail = (why) => {
+    throw new Error(`vendor-ohif: OHIF's onnxruntime ${why}; revisit OHIF_ORT_WASM / shouldPrune before shipping ort/.`);
+  };
+  const ai = bundles.filter((js) => js.includes(`.env.wasm.wasmPaths = '${OHIF_BASE}ort/'`));
+  if (ai.length === 0) fail(`is no longer configured with wasmPaths = '${OHIF_BASE}ort/'`);
+  for (const js of ai) {
+    if (!/\.env\.wasm\.numThreads = 1;/.test(js)) fail('is not pinned to numThreads = 1 (threaded binaries would load)');
+    if (!/\.env\.wasm\.proxy = false;/.test(js)) fail('runs with a proxy worker');
+    const simd = new RegExp(`"ort-wasm-simd\\.wasm"\\?\\w+\\+"${OHIF_ORT_WASM.replace(/\./g, '\\.')}"`);
+    if (!simd.test(js)) fail(`no longer loads ${OHIF_ORT_WASM} for its SIMD build`);
+  }
 }
 
 /** Rebase root-absolute url(/…) references (fonts) in CSS onto /ohif/. */
@@ -348,14 +393,16 @@ export async function vendorOhif({ repoRoot, outDir, log = console.log, srcDir: 
     await rm(outDir, { recursive: true, force: true });
     await mkdir(outDir, { recursive: true });
     const files = await walk(srcDir, srcDir, []);
+    const bundles = [];
     let kept = 0;
     for (const rel of files) {
       if (shouldPrune(rel) || rel === 'index.html') continue;
       const dest = join(outDir, rel);
       await mkdir(dirname(dest), { recursive: true });
       if (rel.endsWith('.js') && !rel.includes(sep)) {
-        const js = await readFile(join(srcDir, rel), 'utf8');
-        await writeFile(dest, rewriteOhifAiAssets(rebaseWebpackPublicPath(js)));
+        const js = rewriteOhifAiAssets(rebaseWebpackPublicPath(await readFile(join(srcDir, rel), 'utf8')));
+        bundles.push(js);
+        await writeFile(dest, js);
       } else if (rel.endsWith('.css')) {
         await writeFile(dest, rebaseCss(await readFile(join(srcDir, rel), 'utf8')));
       } else {
@@ -363,6 +410,7 @@ export async function vendorOhif({ repoRoot, outDir, log = console.log, srcDir: 
       }
       kept++;
     }
+    assertOhifOrtRuntime(bundles);
     log(`vendor-ohif: ${kept} files kept, ${files.length - kept} pruned`);
   }
 

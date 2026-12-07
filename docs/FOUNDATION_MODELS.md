@@ -68,7 +68,7 @@ Both panels share loaded models through `useFoundationStore` (`src/lib/foundatio
 ### ONNX Runtime Web (raw ONNX)
 
 Encoders and world models with a full manifest (file list, input name, preprocessing,
-output name) run on the same `onnxruntime-web` (1.25.x) as the task models. Device
+output name) run on the same `onnxruntime-web` as the task models (see "One ONNX Runtime" below). Device
 `auto` (and `webgpu`) tries WebGPU only when `navigator.gpu.requestAdapter()` returns an
 adapter, then falls back to WASM; WASM only when the manifest says `"preferredEP": "wasm"`.
 The loaded-models table shows the device used, with the devices tried in its tooltip. Files listed
@@ -90,20 +90,20 @@ is configured for local-only use:
 - browser and file caches off (OPFS is the cache);
 - `env.useWasmCache = false`, because that path turns the runtime's `.mjs` into a `blob:`
   script, which the Content-Security-Policy blocks;
-- the default `wasmPaths` (a public CDN) is deleted after import. Its ONNX Runtime bundle
-  (`onnxruntime-web/webgpu` → `ort.webgpu.bundle.min.mjs`, glue code inlined) then loads
-  `ort-wasm-simd-threaded.asyncify.wasm` from `new URL(…, import.meta.url)`, which Vite
-  emits as a same-origin asset.
+- `wasmPaths` is set to the app's self-hosted binary instead of the library's default
+  (a public CDN).
 
-**Two ONNX Runtime builds.** Transformers.js 4.3.2 pins its own `onnxruntime-web`
-(1.31.0-dev, nested under `node_modules/@huggingface/transformers/node_modules`). The app
-keeps 1.25.x for task models and raw-ONNX foundation models. The production build
-therefore contains two WASM binaries: `ort-wasm-simd-threaded.jsep.wasm` (25.9 MB) and
-`ort-wasm-simd-threaded.asyncify.wasm` (26.9 MB). The second is fetched only when a
-Transformers.js model is loaded. Unifying on one runtime means moving the task-model
-code to onnxruntime-web ≥ 1.31.1 and adding an `overrides` entry so Transformers.js uses
-the same copy; that is a change to the task-model inference code and is left to its
-owners.
+**One ONNX Runtime.** Transformers.js 4.3.2 pins `onnxruntime-web`
+1.31.0-dev.20260914-8d85527a0. The app depends on that exact version, and a
+`package.json` `overrides` entry (`"onnxruntime-web": "$onnxruntime-web"`) keeps npm
+from installing a second copy (`npm ls onnxruntime-web` shows one, `deduped`). Every
+model in the app (task models, SAM, pathology tiles, raw-ONNX foundation models and
+Transformers.js) imports it through `src/lib/inference/ort-runtime.ts`, which uses the
+`onnxruntime-web/webgpu` entry (the one Transformers.js imports: WebGPU, WebNN and WASM
+providers in one runtime) and sets `env.wasm.wasmPaths` to the one binary that entry
+loads, `ort-wasm-simd-threaded.asyncify.wasm` (26.9 MB), emitted by Vite as a
+same-origin asset. Each call site keeps its WebGPU → WASM fallback.
+`tests/ort-runtime.test.ts` checks all of this.
 
 Transformers.js also declares `onnxruntime-node` and `sharp` as dependencies. They are
 Node-only and never bundled for the browser, so `package.json` `overrides` replace both

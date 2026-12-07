@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Radiology SAM end-to-end test (`e2e/radiology-sam.spec.ts`, runs with `E2E_SAM=1` because
+  it downloads SAM 2.1 Tiny from Hugging Face): CT_AVM in OHIF, encode the displayed slice, a
+  Probe as the point prompt, accept, and check the OHIF segment against the probed vessel
+  (covers it, stays on bright pixels, one slice) and that the SAM worker loaded the app's
+  self-hosted ONNX Runtime binary. Shared OHIF helpers moved to `e2e/fixtures/ohif.ts`.
+
 - **Foundation models (G6).** Run image encoders (DINOv2/v3, RAD-DINO, I-JEPA, SigLIP …), JEPA
   world models (V-JEPA 2 encoder + predictor, exported to ONNX) and vision-language models
   (SmolVLM, Qwen-VL, MedGemma …) in the browser. New `tamias.foundation.v1` manifest with
@@ -70,6 +76,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- One ONNX Runtime Web in the app. `onnxruntime-web` is pinned to the build Transformers.js
+  uses (1.31.0-dev.20260914) and deduplicated with a `package.json` `overrides` entry, so
+  `npm ls onnxruntime-web` shows one copy. All inference code imports it through
+  `src/lib/inference/ort-runtime.ts`: the `onnxruntime-web/webgpu` entry (WebGPU, WebNN and
+  WASM providers; each call site keeps its WebGPU → WASM fallback) with `env.wasm.wasmPaths`
+  set to the one self-hosted binary, `ort-wasm-simd-threaded.asyncify.wasm`, in every window
+  and worker, Transformers.js included (no CDN). The build drops the old
+  `ort-wasm-simd-threaded.jsep.wasm` (25.9 MB) and the empty `ort` manual chunk;
+  `dist/assets` goes from 70 MB to 42 MB.
+- OHIF's own onnxruntime folder (`/ohif/ort/`) ships only `ort-wasm-simd.jsep.wasm`, the
+  one file the runtime bundled in OHIF (1.17.1, WebGPU build) loads with one thread and WASM
+  SIMD; the JS builds, threaded, training, non-JSEP and non-SIMD binaries are pruned
+  (108 MB to 17 MB; `dist` 236 MB to 117 MB). `scripts/vendor-ohif.mjs` checks the OHIF
+  bundle against these assumptions on every vendoring and stops if an upgrade breaks them.
 - Foundation models: Hugging Face downloads follow redirects to its CDN (`*.cdn.hf.co`,
   `*.xethub.hf.co`, now in the Content-Security-Policy as in the pathology change) and
   name a blocked host in the error; files stream into OPFS with incremental SHA-256 and

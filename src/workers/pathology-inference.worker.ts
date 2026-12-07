@@ -5,7 +5,7 @@
 // patch walk to `runTileInference` in src/lib/pathology/tile-inference.ts.
 
 import * as Comlink from 'comlink';
-import * as ort from 'onnxruntime-web';
+import { ort } from '../lib/inference/ort-runtime';
 import type { PathologyRunOutput } from '../types';
 import { createSession, type Provider } from '../lib/inference/ort';
 import { openSlide } from '../lib/pathology/tilesources/index';
