@@ -2,11 +2,12 @@
 // is only used for error messages): TIFF-based slides (OME-TIFF, plain
 // pyramidal TIFF, Aperio SVS including JPEG 2000, Hamamatsu NDPI, Leica SCN)
 // go through geotiff.js, stand-alone JPEG 2000 through OpenJPEG, 3DHISTECH
-// MRXS (Slidedat.ini plus its folder) through mrxs.ts, PNG / JPEG through the
-// browser's image decoder.
+// MRXS (Slidedat.ini plus its folder) through mrxs.ts, Zeiss CZI through
+// czi.ts, PNG / JPEG through the browser's image decoder.
 
 import { detectPathologyFormat } from '../../../types';
 import type { SlideFile, TileLoader } from '../../../types';
+import { createCziTileLoader, isCziFile } from './czi';
 import { SlideFormatError } from './errors';
 import { createJp2TileLoader } from './jp2-image';
 import { isJ2kCodestream, isJp2File } from './jp2k';
@@ -14,7 +15,7 @@ import { createMrxsTileLoader, isMrxsSlidedat } from './mrxs';
 import { createOmeTiffTileLoader } from './ome-tiff';
 import { createSingleFileTileLoader } from './single-file';
 
-export type SlideContainer = 'tiff' | 'png' | 'jpeg' | 'jp2' | 'mrxs' | 'unknown';
+export type SlideContainer = 'tiff' | 'png' | 'jpeg' | 'jp2' | 'mrxs' | 'czi' | 'unknown';
 
 /** Identify the container from the first bytes of the file. */
 export function sniffSlideContainer(bytes: Uint8Array): SlideContainer {
@@ -30,6 +31,7 @@ export function sniffSlideContainer(bytes: Uint8Array): SlideContainer {
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpeg';
   if (isJp2File(b) || isJ2kCodestream(b)) return 'jp2';
   if (isMrxsSlidedat(b)) return 'mrxs';
+  if (isCziFile(b)) return 'czi';
   return 'unknown';
 }
 
@@ -56,6 +58,7 @@ export async function openSlide({
     return createSingleFileTileLoader(bytes, filename);
   }
   if (container === 'jp2') return createJp2TileLoader(bytes, filename);
+  if (container === 'czi') return createCziTileLoader(bytes, filename);
   if (container === 'tiff') {
     try {
       return await createOmeTiffTileLoader(bytes, filename);
@@ -66,8 +69,8 @@ export async function openSlide({
   }
   throw new Error(
     `${filename} is not a supported slide. TAMIAS opens OME-TIFF, pyramidal TIFF, ` +
-      `Aperio SVS, Hamamatsu NDPI, Leica SCN, 3DHISTECH MRXS, JPEG 2000, PNG and JPEG. DICOM ` +
-      `whole-slide images are not opened in this view. Other vendor formats (CZI) need ` +
+      `Aperio SVS, Hamamatsu NDPI, Leica SCN, 3DHISTECH MRXS, Zeiss CZI, JPEG 2000, PNG and ` +
+      `JPEG. DICOM whole-slide images are not opened in this view. Other vendor formats need ` +
       `converting to OME-TIFF first, for example with bioformats2raw and raw2ometiff.`
   );
 }

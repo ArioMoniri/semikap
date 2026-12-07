@@ -25,6 +25,7 @@ export type PathologyFormat =
   | 'ndpi'
   | 'scn'
   | 'mrxs'
+  | 'czi'
   | 'jp2'
   | 'unknown';
 
@@ -35,6 +36,7 @@ export function detectPathologyFormat(filename: string): PathologyFormat {
   if (f.endsWith('.ndpi')) return 'ndpi';
   if (f.endsWith('.scn')) return 'scn';
   if (f.endsWith('.mrxs')) return 'mrxs';
+  if (f.endsWith('.czi')) return 'czi';
   if (f.endsWith('.jp2') || f.endsWith('.j2k') || f.endsWith('.j2c') || f.endsWith('.jpx')) return 'jp2';
   if (f.endsWith('.tif') || f.endsWith('.tiff')) return 'tiff';
   if (f.endsWith('.png')) return 'png';

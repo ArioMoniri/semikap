@@ -12,7 +12,7 @@ const SLIDE_ACCEPT: Record<string, string[]> = {
   'image/png': ['.png'],
   'image/jpeg': ['.jpg', '.jpeg'],
   'image/jp2': ['.jp2', '.j2k'],
-  'application/octet-stream': ['.svs', '.ndpi', '.scn'],
+  'application/octet-stream': ['.svs', '.ndpi', '.scn', '.mrxs', '.czi'],
 };
 
 interface Props {
@@ -76,7 +76,7 @@ export function PathologySlidePicker({ onPicked, onError, current }: Props) {
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-muted">
-          OME-TIFF, TIFF, SVS, NDPI, SCN, MRXS, JPEG 2000, PNG, JPEG
+          OME-TIFF, TIFF, SVS, NDPI, SCN, MRXS, CZI, JPEG 2000, PNG, JPEG
         </span>
         <div className="flex shrink-0 gap-1">
           <Button size="sm" variant="outline" onClick={handlePick} className="gap-1.5">

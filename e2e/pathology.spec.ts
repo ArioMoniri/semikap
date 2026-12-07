@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { zstdCompressSync } from 'node:zlib';
 import { expect, test, type Download, type Page } from '@playwright/test';
+import { buildCzi, cziSamples } from './fixtures/czi';
 import { loadJ2kEncoder, samplesOf, wrapJp2 } from './fixtures/jp2k';
 import { buildMrxs } from './fixtures/mrxs';
 import { buildPyramidalOmeTiff } from './fixtures/ome-tiff';
@@ -551,6 +553,50 @@ test('MRXS slides open from a folder: JPEG camera images and their index', async
   await expect(meta).toContainText('CMU-1.mrxs');
   await expect(meta).toContainText('1,024 × 576 px · 3 levels');
   await expect(meta).toContainText('0.250 µm/px');
+  await expect.poll(async () => (await viewerShot(page)).left).toBeGreaterThan(200);
+  expect((await viewerShot(page)).teal).toBeLessThan(0.05);
+  expect(errors).toEqual([]);
+});
+
+test('CZI slides open: Zstandard and JPEG subblocks with a pyramid', async ({ page }) => {
+  const errors = await openPathology(page);
+  const pink = () => [236, 190, 214];
+  const subblocks = [];
+  for (let ty = 0; ty < 3; ty++) {
+    for (let tx = 0; tx < 4; tx++) {
+      const raw = cziSamples(256, 256, 3, pink);
+      // Zstandard (Zeiss "zstd1" with an empty header) and JPEG, alternating.
+      const jpeg = (tx + ty) % 2 === 1;
+      subblocks.push({
+        x: tx * 256,
+        y: ty * 256,
+        w: 256,
+        h: 256,
+        pixelType: 3,
+        compression: jpeg ? 1 : 6,
+        data: jpeg ? solidJpeg(256, 256, [236, 190, 214]) : new Uint8Array([1, ...zstdCompressSync(raw)]),
+        dims: { C: 0, M: ty * 4 + tx },
+      });
+    }
+  }
+  subblocks.push({
+    x: 0,
+    y: 0,
+    w: 1024,
+    h: 768,
+    storedW: 256,
+    storedH: 192,
+    pixelType: 3,
+    compression: 5,
+    data: zstdCompressSync(cziSamples(256, 192, 3, pink)),
+    dims: { C: 0 },
+  });
+  const czi = buildCzi({ mpp: 0.345, subblocks });
+  await pickFileVia(page, 'Open slide', { name: 'zeiss.czi', buffer: Buffer.from(czi) });
+  const meta = page.getByRole('status', { name: 'Slide metadata' });
+  await expect(meta).toContainText('zeiss.czi');
+  await expect(meta).toContainText('1,024 × 768 px · 2 levels');
+  await expect(meta).toContainText('0.345 µm/px');
   await expect.poll(async () => (await viewerShot(page)).left).toBeGreaterThan(200);
   expect((await viewerShot(page)).teal).toBeLessThan(0.05);
   expect(errors).toEqual([]);
