@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 // The vendor script is plain Node ESM so it can run before `tsc`; its pure
 // helpers are exported for these tests.
 import {
+  OHIF_AI_MODEL_BASE,
   OHIF_BASE,
   buildOhifCsp,
+  ensureOhifDist,
+  extractTar,
+  readOhifPin,
+  rewriteOhifAiAssets,
+  verifyIntegrity,
   rebaseCss,
   rebaseWebpackPublicPath,
   rewriteOhifIndexHtml,
@@ -73,7 +84,7 @@ describe('buildOhifCsp', () => {
 });
 
 describe('shouldPrune', () => {
-  it('drops source maps, OHIF service worker, OIDC and its bundled ORT', () => {
+  it('drops source maps, OHIF service worker and OIDC', () => {
     for (const p of [
       'app.bundle.js.map',
       'dicom-microscopy-viewer/dicomMicroscopyViewer.min.js.map',
@@ -82,8 +93,7 @@ describe('shouldPrune', () => {
       'oidc-client.min.js',
       'silent-refresh.html',
       'google.js',
-      'ort/ort-wasm.wasm',
-      'ort/esm/ort.min.js',
+      'ort/ort.min.js.map',
       'manifest.json',
       '_headers',
       '_redirects',
@@ -102,6 +112,10 @@ describe('shouldPrune', () => {
       'dicom-microscopy-viewer/dicomMicroscopyViewer.min.js',
       'index.html',
       'polySeg.bundle.bb830462c629693e.js',
+      // OHIF's onnxruntime, used by its AI-assisted labelmap tools.
+      'ort/ort-wasm-simd-threaded.jsep.wasm',
+      'ort/ort-wasm.wasm',
+      'ort/esm/ort.min.js',
     ]) {
       expect(shouldPrune(p), p).toBe(false);
     }
@@ -118,5 +132,152 @@ describe('rebasing compiled assets', () => {
     expect(rebaseCss('a{src:url(/a34f.woff2)} b{background:url(data:x)}')).toBe(
       'a{src:url(/ohif/a34f.woff2)} b{background:url(data:x)}'
     );
+  });
+});
+
+describe('rewriteOhifAiAssets', () => {
+  it('serves onnxruntime from /ohif/ort/ and the SAM weights from a same-origin path', () => {
+    const js =
+      "Vw.env.wasm.wasmPaths = 'ort/';x={url:'https://huggingface.co/schmuell/sam-b-fp16/resolve/main/sam_vit_b_01ec64.encoder-fp16.onnx'}";
+    const out = rewriteOhifAiAssets(js);
+    expect(out).toContain("wasmPaths = '/ohif/ort/'");
+    expect(out).toContain(`url:'${OHIF_AI_MODEL_BASE}sam_vit_b_01ec64.encoder-fp16.onnx'`);
+    expect(out).not.toContain('huggingface.co');
+    expect(OHIF_AI_MODEL_BASE.startsWith('/ohif/__tamias__/')).toBe(true);
+  });
+
+  it('runs onnxruntime single-threaded without a proxy worker (no importScripts(blob:) under the CSP)', () => {
+    const js = "Vw.env.wasm.wasmPaths = 'ort/';\nVw.env.wasm.numThreads = config.threads;\nVw.env.wasm.proxy = config.provider == 'wasm';";
+    const out = rewriteOhifAiAssets(js);
+    expect(out).toContain('Vw.env.wasm.numThreads = 1;');
+    expect(out).toContain('Vw.env.wasm.proxy = false;');
+  });
+});
+
+/** Build a tar archive: ustar entries, a pax long path and a GNU long name. */
+function tar(entries: Array<{ name: string; body: string; mode?: 'pax' | 'gnu' | 'prefix' }>): Buffer {
+  const blocks: Buffer[] = [];
+  const header = (name: string, size: number, type: string, prefix = '') => {
+    const h = Buffer.alloc(512);
+    h.write(name.slice(0, 100), 0);
+    h.write('0000644\0', 100);
+    h.write(size.toString(8).padStart(11, '0') + '\0', 124);
+    h.write(type, 156);
+    h.write('ustar\0', 257);
+    h.write('00', 263);
+    h.write(prefix, 345);
+    h.write('        ', 148);
+    let sum = 0;
+    for (const b of h) sum += b;
+    h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+    return h;
+  };
+  const pad = (b: Buffer) => Buffer.concat([b, Buffer.alloc((512 - (b.length % 512)) % 512)]);
+  for (const e of entries) {
+    const body = Buffer.from(e.body);
+    if (e.mode === 'pax') {
+      const rec = ` path=${e.name}\n`;
+      const len = rec.length + String(rec.length + 3).length;
+      const pax = Buffer.from(`${len}${rec}`);
+      blocks.push(header('PaxHeader/x', pax.length, 'x'), pad(pax));
+      blocks.push(header('short', body.length, '0'), pad(body));
+    } else if (e.mode === 'gnu') {
+      const ln = Buffer.from(e.name + '\0');
+      blocks.push(header('././@LongLink', ln.length, 'L'), pad(ln));
+      blocks.push(header('short', body.length, '0'), pad(body));
+    } else if (e.mode === 'prefix') {
+      const cut = e.name.lastIndexOf('/');
+      blocks.push(header(e.name.slice(cut + 1), body.length, '0', e.name.slice(0, cut)), pad(body));
+    } else {
+      blocks.push(header(e.name, body.length, '0'), pad(body));
+    }
+  }
+  blocks.push(Buffer.alloc(1024));
+  return Buffer.concat(blocks);
+}
+
+const integrityOf = (b: Buffer) => `sha512-${createHash('sha512').update(b).digest('base64')}`;
+const LONG = `package/dist/${'deep/'.repeat(30)}chunk.js`;
+const TGZ = gzipSync(
+  tar([
+    { name: 'package/package.json', body: '{"name":"@ohif/app"}' },
+    { name: 'package/dist/index.html', body: '<html></html>' },
+    { name: 'package/dist/ort/ort-wasm.wasm', body: 'wasm', mode: 'prefix' },
+    { name: LONG, body: 'long', mode: 'pax' },
+    { name: 'package/dist/assets/a-very-long-file-name.svg', body: '<svg/>', mode: 'gnu' },
+    { name: 'package/dist/../../escape.js', body: 'x' },
+  ])
+);
+
+describe('viewer tarball', () => {
+  it('pins the viewer in package.json with an npm sha512 integrity', async () => {
+    const pin = await readOhifPin(process.cwd());
+    expect(pin).toEqual({ package: '@ohif/app', version: '3.13.18', integrity: expect.stringMatching(/^sha512-/) });
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+    expect(pkg.devDependencies['@ohif/app']).toBeUndefined();
+    expect(pkg.dependencies['@ohif/app']).toBeUndefined();
+  });
+
+  it('verifies npm integrity strings', () => {
+    expect(verifyIntegrity(TGZ, integrityOf(TGZ))).toBe(true);
+    expect(verifyIntegrity(Buffer.from('other'), integrityOf(TGZ))).toBe(false);
+    expect(() => verifyIntegrity(TGZ, 'sha1-abc')).toThrow(/sha512/);
+  });
+
+  it('reads ustar, pax and GNU long names', () => {
+    const seen: Record<string, string> = {};
+    extractTar(gunzipSync(TGZ), {
+      onFile: (p: string, b: Uint8Array) => (seen[p] = Buffer.from(b).toString()),
+    });
+    expect(seen['package/dist/index.html']).toBe('<html></html>');
+    expect(seen['package/dist/ort/ort-wasm.wasm']).toBe('wasm');
+    expect(seen[LONG]).toBe('long');
+    expect(seen['package/dist/assets/a-very-long-file-name.svg']).toBe('<svg/>');
+  });
+
+  it('extracts only dist/ from a verified tarball, then reuses the extraction', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ohif-'));
+    const pin = { package: '@ohif/app', version: '9.9.9', integrity: integrityOf(TGZ) };
+    let packs = 0;
+    const pack = (spec: string, dest: string) => {
+      packs++;
+      expect(spec).toBe('@ohif/app@9.9.9');
+      const f = join(dest, 'ohif-app-9.9.9.tgz');
+      writeFileSync(f, TGZ);
+      return f;
+    };
+    const dist = await ensureOhifDist({ pin, cacheDir: dir, pack, log: () => {}, tarballPath: undefined });
+    expect(readFileSync(join(dist, 'index.html'), 'utf8')).toBe('<html></html>');
+    expect(readFileSync(join(dist, 'ort', 'ort-wasm.wasm'), 'utf8')).toBe('wasm');
+    expect(existsSync(join(dist, '..', 'package.json'))).toBe(false);
+    expect(existsSync(join(dir, 'escape.js'))).toBe(false);
+    await ensureOhifDist({ pin, cacheDir: dir, pack, log: () => {}, tarballPath: undefined });
+    expect(packs).toBe(1);
+  });
+
+  it('refuses a tarball that does not match the pin (and drops the cached copy)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ohif-'));
+    const pin = { package: '@ohif/app', version: '9.9.9', integrity: integrityOf(Buffer.from('something else')) };
+    const pack = (_s: string, dest: string) => {
+      const f = join(dest, 'ohif-app-9.9.9.tgz');
+      writeFileSync(f, TGZ);
+      return f;
+    };
+    await expect(ensureOhifDist({ pin, cacheDir: dir, pack, log: () => {}, tarballPath: undefined })).rejects.toThrow(
+      /integrity/
+    );
+    expect(existsSync(join(dir, 'ohif-app-9.9.9.tgz'))).toBe(false);
+  });
+
+  it('takes an offline tarball from TAMIAS_OHIF_TARBALL without running npm', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ohif-'));
+    const file = join(dir, 'offline.tgz');
+    writeFileSync(file, TGZ);
+    const pin = { package: '@ohif/app', version: '9.9.9', integrity: integrityOf(TGZ) };
+    const pack = () => {
+      throw new Error('must not pack');
+    };
+    const dist = await ensureOhifDist({ pin, cacheDir: join(dir, 'cache'), pack, log: () => {}, tarballPath: file });
+    expect(readFileSync(join(dist, 'index.html'), 'utf8')).toBe('<html></html>');
   });
 });

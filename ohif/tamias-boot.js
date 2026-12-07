@@ -11,6 +11,10 @@
  *    in memory under `window.__TAMIAS_OHIF__.manifests`; OHIF fetches them at
  *    /ohif/__tamias__/<id>.json and this wrapper answers from that map. The
  *    request never reaches the network, and it survives viewer reloads.
+ * 3. Answers OHIF AI-tool model requests (/ohif/__tamias__/ai/…) that missed
+ *    Cache Storage with a 404 that says what to do. The models are installed
+ *    into Cache Storage by the shell (src/lib/ohif/ai-models.ts); OHIF reads
+ *    them from there and only falls back to fetch when they are missing.
  */
 (function () {
   window.PUBLIC_URL = '/ohif/';
@@ -41,6 +45,14 @@
         url = null;
       }
       if (url && url.origin === window.location.origin && url.pathname.indexOf(PREFIX) === 0) {
+        if (url.pathname.indexOf(PREFIX + 'ai/') === 0) {
+          return Promise.resolve(
+            new Response(
+              'OHIF AI model not installed. Load the SAM ViT-B files in TAMIAS Settings, OHIF AI tools.',
+              { status: 404 }
+            )
+          );
+        }
         var id = url.pathname.slice(PREFIX.length).replace(/\.json$/, '');
         var reg = registry();
         var body = reg && reg.manifests && reg.manifests.get(id);

@@ -44,4 +44,13 @@ describe('ohif/tamias-boot.js', () => {
     await f('https://proxy.imaging.datacommons.cancer.gov/ohif/__tamias__/x.json');
     expect(calls).toEqual(['/ohif/app-config.js', 'https://proxy.imaging.datacommons.cancer.gov/ohif/__tamias__/x.json']);
   });
+
+  it('answers OHIF AI model requests that missed Cache Storage with a clear 404, offline', async () => {
+    const { win, calls } = boot(new Map());
+    const f = win.fetch as (u: string) => Promise<Response>;
+    const res = await f('/ohif/__tamias__/ai/sam-b/sam_vit_b_01ec64.decoder.onnx');
+    expect(res.status).toBe(404);
+    expect(await res.text()).toMatch(/not installed/i);
+    expect(calls).toEqual([]);
+  });
 });

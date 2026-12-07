@@ -22,5 +22,7 @@ tauri-signing.key.pub
 test-results/
 playwright-report/
 
-# Vendored OHIF viewer (copied from node_modules/@ohif/app by scripts/vendor-ohif.mjs)
+# Vendored OHIF viewer: verified @ohif/app tarball + extracted dist/ (.cache/ohif)
+# and the copy served at /ohif/ (public/ohif), both made by scripts/vendor-ohif.mjs
 public/ohif/
+.cache/ohif/

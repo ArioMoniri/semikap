@@ -31,6 +31,11 @@
     "e2e": "playwright test --trace off",
     "vendor:ohif": "node scripts/vendor-ohif.mjs"
   },
+  "ohifViewer": {
+    "package": "@ohif/app",
+    "version": "3.13.18",
+    "integrity": "sha512-jk3QWZeYnwuv38wXZfjhJ2NZrhNU23ESZ3TeBvCWRwGmsEkt6VUTHG6Nz8ELS+910Ls2RbaPCfWq2vUmHLO5EQ=="
+  },
   "dependencies": {
     "@radix-ui/react-collapsible": "^1.1.2",
     "@radix-ui/react-dialog": "^1.1.4",
@@ -62,7 +67,6 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",
-    "@ohif/app": "3.13.18",
     "@playwright/test": "^1.63.0",
     "@tauri-apps/cli": "^2.1.0",
     "@types/openseadragon": "^5.0.2",

@@ -22,13 +22,20 @@ const crossOriginIsolationHeaders = {
 /**
  * The embedded OHIF viewer (public/ohif/, vendored by scripts/vendor-ohif.mjs)
  * is its own single-page app: any /ohif/<route> that is not a file must serve
- * /ohif/index.html instead of the TAMIAS index.html.
+ * /ohif/index.html instead of the TAMIAS index.html. /ohif/__tamias__/ is the
+ * shell's in-memory namespace (local-study manifests, OHIF AI model URLs in
+ * Cache Storage): never a file, never the SPA page, always 404 on the wire.
  */
 function ohifSpaFallback(): Plugin {
   const publicOhif = join(process.cwd(), 'public', 'ohif');
-  const middleware: Connect.NextHandleFunction = (req, _res, next) => {
+  const middleware: Connect.NextHandleFunction = (req, res, next) => {
     const url = req.url ?? '';
     const path = url.split('?')[0] ?? '';
+    if (path.startsWith('/ohif/__tamias__/')) {
+      res.statusCode = 404;
+      res.end('Not found');
+      return;
+    }
     if (path === '/ohif' || path.startsWith('/ohif/')) {
       const rel = decodeURIComponent(path.slice('/ohif'.length)).replace(/^\/+/, '');
       const file = join(publicOhif, rel);
@@ -118,6 +125,7 @@ export default defineConfig({
             // OHIF bundles, codecs and assets are content-hashed or static.
             urlPattern: ({ url }) =>
               url.pathname.startsWith('/ohif/') &&
+              !url.pathname.startsWith('/ohif/__tamias__/') &&
               !/^\/ohif\/(index\.html|app-config\.js|tamias-boot\.js)?$/.test(url.pathname),
             handler: 'CacheFirst',
             options: {

@@ -115,6 +115,14 @@ const server = createServer(async (req, res) => {
   // Try the exact file, then index.html for directories, then SPA fallback.
   // The embedded OHIF viewer (/ohif/…, vendored by scripts/vendor-ohif.mjs)
   // is its own SPA with its own index.html.
+  // /ohif/__tamias__/ is the shell's in-memory namespace (local-study
+  // manifests, OHIF AI model URLs held in Cache Storage): always 404 here, so
+  // a cache miss can never be filled with an HTML page.
+  if (requested.startsWith('/ohif/__tamias__/')) {
+    res.statusCode = 404;
+    res.end('Not found');
+    return;
+  }
   if (await tryServe(candidate, res)) return;
   if (await tryServe(join(candidate, 'index.html'), res)) return;
   if (requested === '/ohif' || requested.startsWith('/ohif/')) {

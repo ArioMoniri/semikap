@@ -12,6 +12,7 @@ import { revealPath } from '../lib/fs/reveal';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card';
 import { Button } from './ui/Button';
 import { useAppStore } from '../lib/state/store';
+import { OhifAiModelSection } from './OhifAiModelSection';
 
 const PREVIEW_LIMIT = 8;
 
@@ -123,6 +124,8 @@ export function SettingsPanel() {
             they're in the slow path.
           */}
           <WasmIsolationStatus />
+
+          <OhifAiModelSection />
 
           {/*
             v0.8.5 — Files browser. Lists every cached SAM blob the
