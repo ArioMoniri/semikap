@@ -27,7 +27,7 @@ export interface OnnxOpset {
 }
 
 /** ONNX tensor element-type enum → human name (subset used by imaging models). */
-export const ELEM_TYPE_NAMES: Record<number, string> = {
+const ELEM_TYPE_NAMES: Record<number, string> = {
   1: 'float32',
   2: 'uint8',
   3: 'int8',

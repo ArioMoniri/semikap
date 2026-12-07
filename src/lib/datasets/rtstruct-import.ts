@@ -15,8 +15,7 @@
 import * as dcmjsDefault from 'dcmjs';
 import { patientToVoxel, rasterizeContours, type Grid, type VoxelContour, type ImportedMask } from './dicom-reconstruct';
 
-export type { Grid, VoxelContour, ImportedMask } from './dicom-reconstruct';
-export { patientToVoxel, rasterizeContours } from './dicom-reconstruct';
+export type { Grid, ImportedMask } from './dicom-reconstruct';
 
 interface DcmjsRead {
   data: {

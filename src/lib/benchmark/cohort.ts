@@ -28,12 +28,6 @@ export interface CohortFilter {
   ageMax?: number;
 }
 
-/** A named cohort: a human-readable label paired with its filter predicate. */
-export interface Cohort {
-  name: string;
-  filter: CohortFilter;
-}
-
 /**
  * Returns true when record `r` satisfies every constraint defined in `f`; a
  * constraint on a field the record's meta lacks fails the match.

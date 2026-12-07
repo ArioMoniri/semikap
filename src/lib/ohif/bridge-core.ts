@@ -18,7 +18,7 @@ import {
 export type OhifMode = 'segmentation' | 'viewer';
 export type OhifDataSource = 'dicomjson' | 'idc' | 'dicomlocal';
 
-export const OHIF_ROUTER_BASE = '/ohif';
+const OHIF_ROUTER_BASE = '/ohif';
 /** Same-origin path prefix the bridge answers manifest fetches on. */
 export const MANIFEST_PREFIX = `${OHIF_ROUTER_BASE}/__tamias__/`;
 

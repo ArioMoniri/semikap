@@ -107,7 +107,7 @@ const num = (v: unknown): number => {
   return Number.isFinite(n) ? n : 0;
 };
 
-export function withDicomwebScheme(url: string): string {
+function withDicomwebScheme(url: string): string {
   return url.startsWith('dicomweb:') ? url : `dicomweb:${url}`;
 }
 

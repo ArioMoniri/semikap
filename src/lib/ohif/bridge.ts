@@ -172,7 +172,7 @@ export type BridgeEvent =
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** An open that a newer open replaced before it finished. */
-export class SupersededOpenError extends Error {
+class SupersededOpenError extends Error {
   constructor() {
     super('This open was superseded by a newer one');
     this.name = 'SupersededOpenError';

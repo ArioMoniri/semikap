@@ -13,7 +13,7 @@ export interface ResampleResult {
   spacing: [number, number, number];
 }
 
-export function resampleTrilinear(
+function resampleTrilinear(
   src: Float32Array,
   srcDims: readonly [number, number, number],
   srcSpacing: readonly [number, number, number],
@@ -78,7 +78,7 @@ export function resampleTrilinear(
  *  - minmax:  (x - min) / (max - min)
  *  - none:    no-op
  */
-export function normalize(data: Float32Array, spec: NormalizationSpec): void {
+function normalize(data: Float32Array, spec: NormalizationSpec): void {
   switch (spec.type) {
     case 'window': {
       const lo = spec.level - spec.width / 2;
@@ -109,7 +109,7 @@ export function normalize(data: Float32Array, spec: NormalizationSpec): void {
  * Convert any input typed array to Float32Array. Used at the boundary
  * between viewer-loaded volumes (often int16/uint16) and model input.
  */
-export function toFloat32(
+function toFloat32(
   src: Int16Array | Uint16Array | Int32Array | Uint8Array | Float32Array
 ): Float32Array {
   if (src instanceof Float32Array) return src;
