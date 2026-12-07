@@ -6,6 +6,39 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Monitoring audit log.** Imports, Forget, alarm-limit and setting changes, alarms, stop-rule
+  decisions and exports are written to a per-profile, append-only log (`tamias.audit.v1`) in which
+  each record holds the SHA-256 of the previous hash plus its own canonical JSON.
+  `verifyAuditLog()` reports the first broken link; the panel shows the head hash to record
+  outside TAMIAS, checks the log against a recorded head, and exports the log with its head.
+  Imports are logged with a generic label ("CSV import") and the SHA-256 of the file's bytes,
+  never the file name, which can carry an identifier. Storage errors are handled per profile and
+  retried on the next append; `deleteAuditLog(profileId)` removes a deleted profile's log.
+- **Stop rules.** Every drift or performance alarm opens a stop-rule event (rule, statistic,
+  threshold, window, model version, and the encoder model for alarms computed on another model's
+  output, such as embedding drift) that waits for a decision (continue, pause the model, retrain
+  or escalate) with a reason and the deciding profile. Listed in the Monitoring page and the HTML
+  report, and kept in the audit log.
+- **Alarm limits in the panel.** CUSUM h, PSI alarm and alpha can be changed and are kept per
+  profile with the baseline date, minimum subgroup n and reference.
+- **Assess-AI names, files and reports.** Checked against the Assess-AI Ingest Specification v2.1,
+  the Assess-AI Data Dictionary (2025-05-28) and the Assess-AI Report User Guide v1.0; see
+  [docs/MONITORING.md](docs/MONITORING.md#8-assess-ai-field-names-files-and-reports).
+  - Monitoring records are now `tamias.monitor.v2`, with the dictionary's element names
+    (`accessionNumber`, `acrId`, `examDate`, `bodyPartExamined`, `modelName`, `sliceThickness`,
+    `aiResult.model`, `aiResult.swVersion`, `aiResult.resultIndicator`, `aiResult.inferenceDate`).
+    v1 files and saved v1 records are converted on load; the conversion is idempotent.
+  - New fields: exam name, modalities in study, contrast, race, ethnicity, AI manufacturer and
+    platform, the raw AI result, and the reading physician (pseudonymised like the accession
+    number). Device serial numbers, exact ages and report text are refused.
+  - Import and export of the Assess-AI AI Results CSV layout, and export as data dictionary
+    objects (JSON). Local files only.
+  - Accrual and completeness, concordance by use case and algorithm per month with Wilson 95%
+    intervals, and a concordant/discordant case list with CSV download, on the Monitoring page.
+  - Ages built from years now use the dashboard age groups (<18, 18-29, ..., 70+).
+
 ### Changed
 
 - **README rewritten (G9, #16).** Plain description of what each workspace does, what stays
@@ -232,7 +265,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   monitoring panel sat at the bottom of a Benchmark column that was still growing while it
   mounted, so the button moved between mouse down and mouse up. Monitoring is now its own page;
   the test passed 300 of 300 runs under CPU load with no timeout changed. Details in
-  [docs/MONITORING.md](docs/MONITORING.md#8-verification).
+  [docs/MONITORING.md](docs/MONITORING.md#11-verification).
 
 ### Added
 

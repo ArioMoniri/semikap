@@ -19,10 +19,10 @@ const REP = [1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1];
 
 function rec(i: number, ai: string, read: string | undefined, date = '2024-01-10', extra: Partial<MonitorRecord> = {}): MonitorRecord {
   return {
-    schema: 'tamias.monitor.v1',
-    examId: `e${String(i).padStart(15, '0')}`,
-    examDateTime: date,
-    ai: { modelId: 'm', modelVersion: '1', result: ai as MonitorRecord['ai']['result'] },
+    schema: 'tamias.monitor.v2',
+    accessionNumber: `e${String(i).padStart(15, '0')}`,
+    examDate: date,
+    aiResult: { model: 'm', swVersion: '1', result: ai as MonitorRecord['ai']['result'] },
     ...(read !== undefined ? { read: { result: read as 'positive', source: 'report-rules' as const } } : {}),
     ...extra,
   };
@@ -62,7 +62,7 @@ describe('kappa family', () => {
     const r2 = [0, 1, 1, 3, 0, 2, 2, 2, 1, 2, 1, 3, 3, 1, 0, 1, 3, 2, 1, 0];
     const recs = r1.map((g, i) => {
       const r = rec(i, 'positive', 'positive');
-      return { ...r, ai: { ...r.ai, ordinal: g }, read: { ...r.read!, ordinal: r2[i]! } };
+      return { ...r, aiResult: { ...r.aiResult, ordinal: g }, read: { ...r.read!, ordinal: r2[i]! } };
     });
     const o = ordinalAgreement(recs);
     expect(o.n).toBe(20);
@@ -81,7 +81,7 @@ describe('kappa family', () => {
     const make = (levels?: number) =>
       r1.map((g, i) => {
         const r = rec(i, 'positive', 'positive');
-        return { ...r, ai: { ...r.ai, ordinal: g, ...(levels ? { ordinalLevels: levels } : {}) }, read: { ...r.read!, ordinal: r2[i]! } };
+        return { ...r, aiResult: { ...r.aiResult, ordinal: g, ...(levels ? { ordinalLevels: levels } : {}) }, read: { ...r.read!, ordinal: r2[i]! } };
       });
     const o = ordinalAgreement(make(4));
     expect(o.grades).toEqual([0, 1, 2, 3]);
@@ -166,8 +166,8 @@ describe('periods', () => {
   });
 
   it('builds a time series ordered by period with per-period CIs', () => {
-    const jan = VEC.slice(0, 10).map((r) => ({ ...r, examDateTime: '2024-01-15' }));
-    const feb = VEC.slice(10).map((r) => ({ ...r, examDateTime: '2024-02-15' }));
+    const jan = VEC.slice(0, 10).map((r) => ({ ...r, examDate: '2024-01-15' }));
+    const feb = VEC.slice(10).map((r) => ({ ...r, examDate: '2024-02-15' }));
     const series = concordanceSeries([...feb, ...jan], { period: 'month' });
     expect(series.map((p) => p.period)).toEqual(['2024-01', '2024-02']);
     expect(series[0]!.n).toBe(10);
