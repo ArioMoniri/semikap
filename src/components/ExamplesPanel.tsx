@@ -12,15 +12,11 @@ import {
 import { parseManifest } from '../lib/inference/manifest';
 import { sha256Hex } from '../lib/fs/opfs';
 import { useAppStore } from '../lib/state/store';
-import { detectSourceFormat, type ModelManifest } from '../types';
+import type { ModelManifest } from '../types';
+import { openLocalFiles } from '../lib/ohif/session';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card';
 import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
-import type { ViewerHandle } from './Viewer';
-
-interface Props {
-  viewerRef: React.MutableRefObject<ViewerHandle | null>;
-}
 
 /**
  * v0.10.1 — bundle-aware Examples panel. The user picks which example
@@ -39,13 +35,12 @@ function iconFor(name: string): JSX.Element {
   return <FileImage className="h-3.5 w-3.5" />;
 }
 
-export function ExamplesPanel({ viewerRef }: Props) {
+export function ExamplesPanel() {
   const [bundleId, setBundleId] = useState<string>(EXAMPLE_BUNDLES[0]!.id);
   const [files, setFiles] = useState<ExampleFile[]>([]);
   const [busy, setBusy] = useState<'download' | 'apply' | 'clear' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const setVolume = useAppStore((s) => s.setVolume);
   const setModel = useAppStore((s) => s.setModel);
   const pushError = useAppStore((s) => s.pushError);
 
@@ -75,7 +70,6 @@ export function ExamplesPanel({ viewerRef }: Props) {
   }, [bundle.id, refresh]);
 
   const handleApply = useCallback(async () => {
-    if (!viewerRef.current) return;
     setBusy('apply');
     setError(null);
     try {
@@ -89,13 +83,7 @@ export function ExamplesPanel({ viewerRef }: Props) {
         if (!imgBytes) {
           throw new Error('Cached example files missing — click Download first.');
         }
-        const loaded = await viewerRef.current.loadPrimary(bundle.imageName, imgBytes);
-        setVolume({
-          source: { name: bundle.imageName, hint: `example:${bundle.id}`, bytes: imgBytes },
-          voxels: loaded.voxels,
-          meta: loaded.meta,
-          sourceFormat: detectSourceFormat(bundle.imageName),
-        });
+        await openLocalFiles([{ name: bundle.imageName, hint: `example:${bundle.id}`, bytes: imgBytes }]);
       }
       // 2) Load the model, if this bundle ships one. Image-only bundles
       //    (e.g. brain-mr-mni) skip this step — the user pairs them with
@@ -125,7 +113,7 @@ export function ExamplesPanel({ viewerRef }: Props) {
     } finally {
       setBusy(null);
     }
-  }, [bundle, viewerRef, setVolume, setModel, pushError]);
+  }, [bundle, setModel, pushError]);
 
   const handleDeleteOne = useCallback(
     async (name: string) => {

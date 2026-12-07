@@ -11,9 +11,8 @@
  * DuckDB + s5cmd + a 200 MB metadata parquet, none of which run in a
  * browser without Pyodide (5+ MB cold load) or a backend service. The
  * DICOMweb proxy gives us the same query + download capability via plain
- * HTTPS + JSON, so the radiology tab can pull a CT/MR series from IDC and
- * hand the bytes to NiiVue's existing multi-DICOM loader without any
- * Python or backend.
+ * HTTPS + JSON. TAMIAS uses it for search; series are then opened by the
+ * OHIF viewer through its own `idc` DICOMweb data source (same proxy).
  *
  * Network surface: EVERY request hits the public proxy and ONLY the public
  * proxy. No tracking, no auth, no cookies. The CSP `connect-src` allowlist
@@ -58,11 +57,6 @@ const SERIES_TAGS = {
   NumberOfSeriesRelatedInstances: '00201209',
 } as const;
 
-const INSTANCE_TAGS = {
-  SOPInstanceUID: '00080018',
-  InstanceNumber: '00200013',
-} as const;
-
 export interface IdcStudy {
   StudyInstanceUID: string;
   StudyDate: string;
@@ -84,11 +78,6 @@ export interface IdcSeries {
   SeriesDescription: string;
   BodyPart: string;
   NumberOfInstances: number;
-}
-
-export interface IdcInstance {
-  SOPInstanceUID: string;
-  InstanceNumber: number;
 }
 
 export interface SearchFilters {
@@ -252,169 +241,8 @@ export async function listSeries(StudyInstanceUID: string): Promise<IdcSeries[]>
   }));
 }
 
-/** QIDO-RS instances-in-series list, used by the downloader to enumerate
- *  which SOPInstanceUIDs to WADO. */
-async function listInstances(
-  StudyInstanceUID: string,
-  SeriesInstanceUID: string
-): Promise<IdcInstance[]> {
-  const params = new URLSearchParams();
-  params.set('includefield', INSTANCE_TAGS.InstanceNumber);
-  const url = `${IDC_BASE}/studies/${StudyInstanceUID}/series/${SeriesInstanceUID}/instances?${params}`;
-  const res = await fetch(url, { headers: { Accept: 'application/dicom+json' } });
-  if (res.status === 204) return [];
-  if (!res.ok) {
-    throw new Error(`IDC instance list failed: ${res.status} ${res.statusText}`);
-  }
-  const rows = (await res.json()) as Array<Record<string, unknown>>;
-  return rows
-    .map((r) => ({
-      SOPInstanceUID: readTag(r, INSTANCE_TAGS.SOPInstanceUID),
-      InstanceNumber: readTagInt(r, INSTANCE_TAGS.InstanceNumber),
-    }))
-    .sort((a, b) => a.InstanceNumber - b.InstanceNumber);
-}
-
-/**
- * WADO-RS single-instance download. Asks for `application/dicom` so the
- * proxy returns the raw DICOM file (not part of a multipart envelope).
- */
-async function downloadInstance(
-  StudyInstanceUID: string,
-  SeriesInstanceUID: string,
-  SOPInstanceUID: string
-): Promise<Uint8Array> {
-  // v0.9.5 — DROPPED the `?accept=...` query parameter. The IDC public
-  // proxy (Google Healthcare DICOM store) rejects WADO-RS requests
-  // that carry the Accept-spec as a query param with HTTP 400 — even
-  // when the Accept header itself is correct. Header-only is the
-  // standard DICOMweb form and the only one the proxy accepts.
-  // User report: "IDC download failed for instance ...: 400". Live
-  // smoke-test confirmed: same UID returns 200 with `?accept=`
-  // removed, 400 with it present.
-  //
-  // 'transfer-syntax=*' tells the server we accept the bytes in their
-  // stored transfer syntax (most IDC files are Explicit VR Little
-  // Endian or JPEG Baseline — dcmjs/NiiVue handle both, no transcoding
-  // needed).
-  const url = `${IDC_BASE}/studies/${StudyInstanceUID}/series/${SeriesInstanceUID}/instances/${SOPInstanceUID}`;
-  const res = await fetch(url, {
-    headers: { Accept: 'application/dicom; transfer-syntax=*' },
-  });
-  if (!res.ok) {
-    throw new Error(
-      `IDC download failed for instance ${SOPInstanceUID}: ${res.status} ${res.statusText}`
-    );
-  }
-  const buf = await res.arrayBuffer();
-  // Some proxies still wrap single-part WADO responses in multipart even
-  // with the application/dicom Accept hint. Strip the boundary if present.
-  return stripMultipart(new Uint8Array(buf), res.headers.get('content-type') ?? '');
-}
-
-/**
- * If the response came back as `multipart/related`, peel off the part
- * boundary + headers so the caller gets just the DICOM bytes. Pass-through
- * when the body is already a single DICOM file. Conservative — only acts
- * when the Content-Type explicitly says multipart.
- */
-function stripMultipart(bytes: Uint8Array, contentType: string): Uint8Array {
-  if (!contentType.toLowerCase().includes('multipart/')) return bytes;
-  const text = new TextDecoder('latin1').decode(bytes.subarray(0, 4096));
-  const headerEnd = text.indexOf('\r\n\r\n');
-  if (headerEnd < 0) return bytes;
-  // Find the trailing boundary so we don't keep the boundary terminator.
-  const tailIdx = bytes.byteLength - 4;
-  // Skip the 2-byte CRLF that precedes the closing boundary in well-formed
-  // multipart responses.
-  return bytes.subarray(headerEnd + 4, tailIdx);
-}
-
-export interface DownloadProgress {
-  loaded: number;
-  total: number;
-  /** Byte total accumulated so far across all downloaded instances. */
-  bytesLoaded: number;
-}
-
-export interface DownloadedInstance {
-  name: string;
-  bytes: Uint8Array;
-}
-
-/**
- * Download every instance in a series, returning them in InstanceNumber
- * order. Concurrency cap of 6 keeps the proxy happy (its per-IP quota is
- * generous but not unlimited) and saturates a typical home connection
- * without head-of-line blocking the UI.
- *
- * Reads from + writes to OPFS at `idc/<seriesUID>/<sopUID>.dcm` so a
- * second load of the same series is instant and offline-capable. Cache
- * is content-addressed by the SOPInstanceUID — these never change once
- * a study is published — so there's no invalidation logic needed.
- */
-export async function downloadSeries(
-  StudyInstanceUID: string,
-  SeriesInstanceUID: string,
-  onProgress?: (p: DownloadProgress) => void
-): Promise<DownloadedInstance[]> {
-  const instances = await listInstances(StudyInstanceUID, SeriesInstanceUID);
-  if (instances.length === 0) return [];
-  const cacheDir = await openCacheDir(SeriesInstanceUID);
-  const out: Array<{ idx: number; data: DownloadedInstance }> = [];
-  let loaded = 0;
-  let bytesLoaded = 0;
-  const total = instances.length;
-  const CONCURRENCY = 6;
-
-  async function fetchOne(idx: number): Promise<void> {
-    const inst = instances[idx]!;
-    const filename = `${inst.SOPInstanceUID}.dcm`;
-    let bytes: Uint8Array | null = null;
-    if (cacheDir) bytes = await readCachedFile(cacheDir, filename);
-    if (!bytes) {
-      bytes = await downloadInstance(
-        StudyInstanceUID,
-        SeriesInstanceUID,
-        inst.SOPInstanceUID
-      );
-      if (cacheDir) await writeCachedFile(cacheDir, filename, bytes);
-    }
-    bytesLoaded += bytes.byteLength;
-    loaded += 1;
-    onProgress?.({ loaded, total, bytesLoaded });
-    out.push({ idx, data: { name: filename, bytes } });
-  }
-
-  // Worker-pool via N rolling promises rather than a flat Promise.all —
-  // limits in-flight requests so the proxy doesn't 429.
-  const queue = instances.map((_, i) => i);
-  const workers: Array<Promise<void>> = [];
-  for (let w = 0; w < Math.min(CONCURRENCY, queue.length); w++) {
-    workers.push(
-      (async () => {
-        while (queue.length > 0) {
-          const idx = queue.shift();
-          if (idx === undefined) return;
-          await fetchOne(idx);
-        }
-      })()
-    );
-  }
-  await Promise.all(workers);
-  out.sort((a, b) => a.idx - b.idx);
-  return out.map((o) => o.data);
-}
-
-/* ───────────── OPFS cache (pure browser, no Tauri) ─────────────
- *
- * OPFS is the Origin Private File System — same API used by SAM model
- * cache. Each series gets its own directory keyed by SeriesInstanceUID
- * so we can later show a "Cached series" list with a clear-button per
- * series. Returns null (gracefully degrading to no cache) on browsers
- * without OPFS support (Safari before 15.2, in-private modes).
- */
-
+/** OPFS root, or null where OPFS is unavailable. The `idc/` directory holds
+ *  series cached by earlier versions (before series opened through OHIF). */
 async function getOPFSRoot(): Promise<FileSystemDirectoryHandle | null> {
   try {
     const nav = navigator as Navigator & {
@@ -424,51 +252,6 @@ async function getOPFSRoot(): Promise<FileSystemDirectoryHandle | null> {
     return await nav.storage.getDirectory();
   } catch {
     return null;
-  }
-}
-
-async function openCacheDir(
-  SeriesInstanceUID: string
-): Promise<FileSystemDirectoryHandle | null> {
-  const root = await getOPFSRoot();
-  if (!root) return null;
-  try {
-    const idcDir = await root.getDirectoryHandle('idc', { create: true });
-    return await idcDir.getDirectoryHandle(SeriesInstanceUID, { create: true });
-  } catch {
-    return null;
-  }
-}
-
-async function readCachedFile(
-  dir: FileSystemDirectoryHandle,
-  filename: string
-): Promise<Uint8Array | null> {
-  try {
-    const handle = await dir.getFileHandle(filename, { create: false });
-    const file = await handle.getFile();
-    return new Uint8Array(await file.arrayBuffer());
-  } catch {
-    return null;
-  }
-}
-
-async function writeCachedFile(
-  dir: FileSystemDirectoryHandle,
-  filename: string,
-  bytes: Uint8Array
-): Promise<void> {
-  try {
-    const handle = await dir.getFileHandle(filename, { create: true });
-    const writable = await (handle as FileSystemFileHandle & {
-      createWritable(): Promise<FileSystemWritableFileStream>;
-    }).createWritable();
-    // Cast to BufferSource — TS' lib.dom requires `ArrayBufferView<ArrayBuffer>`
-    // (not the generic ArrayBufferLike from raw fetch responses).
-    await writable.write(bytes as unknown as BufferSource);
-    await writable.close();
-  } catch {
-    /* quota / permission — fall through, cache is best-effort */
   }
 }
 

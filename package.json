@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.15.0",
   "type": "module",
-  "description": "Transparent locAl Medical Image AnalysiS Tool \u2014 browser-only PWA for ONNX medical imaging models",
+  "description": "Transparent locAl Medical Image AnalysiS Tool — browser-only PWA for ONNX medical imaging models",
   "license": "Apache-2.0",
   "author": "Ariorad Moniri",
   "homepage": "https://github.com/ArioMoniri/semikap#readme",
@@ -32,9 +32,6 @@
     "vendor:ohif": "node scripts/vendor-ohif.mjs"
   },
   "dependencies": {
-    "@cornerstonejs/core": "^3.33.5",
-    "@cornerstonejs/tools": "^3.33.5",
-    "@niivue/niivue": "^0.44.2",
     "@radix-ui/react-collapsible": "^1.1.2",
     "@radix-ui/react-dialog": "^1.1.4",
     "@radix-ui/react-progress": "^1.1.1",

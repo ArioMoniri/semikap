@@ -9,12 +9,15 @@ import { Progress } from './ui/Progress';
 import { Badge } from './ui/Badge';
 import { appendAudit } from '../lib/fs/audit';
 import { useSmoothedProgress, useThrottledBusy } from '../lib/ui/useThrottledBusy';
+import { ohifBridge } from '../lib/ohif/instance';
+import { segmentSpecsFromManifest } from '../lib/ohif/bridge-core';
 
-interface Props {
-  onResultMask(mask: Uint8Array, dims: [number, number, number], spacing: [number, number, number]): Promise<void> | void;
-}
-
-export function InferencePanel({ onResultMask }: Props) {
+/**
+ * Runs the loaded model on the series shown in OHIF. The input volume is
+ * read from the viewer (OHIF slice order); the label map is written back as
+ * an OHIF segmentation, where it can be edited with OHIF's tools.
+ */
+export function InferencePanel() {
   const volume = useAppStore((s) => s.volume);
   const model = useAppStore((s) => s.model);
   const progress = useAppStore((s) => s.progress);
@@ -72,11 +75,13 @@ export function InferencePanel({ onResultMask }: Props) {
         if (e.message !== undefined) p.message = e.message;
         setProgress(p);
       });
+      setProgress({ active: true, stage: 'reading image', fraction: -1 });
+      const input = await ohifBridge.getVolume(volume.displaySetInstanceUID);
       const res = await api.run(
         {
-          voxels: volume.voxels,
-          dims: volume.meta.dims,
-          spacing: volume.meta.spacing,
+          voxels: input.voxels,
+          dims: input.dims,
+          spacing: input.spacing,
           origin: volume.meta.origin,
           modelBytes: model.bytes,
           manifest: model.manifest,
@@ -84,6 +89,13 @@ export function InferencePanel({ onResultMask }: Props) {
         onProgress
       );
       setRunMeta({ provider: res.provider, attempted: res.attempted, startedAt });
+      const segmentationId = await ohifBridge.writeLabelmap({
+        labels: res.mask,
+        dims: res.dims,
+        name: `${model.manifest.name} output`,
+        segments: segmentSpecsFromManifest(model.manifest, res.labelCounts),
+        displaySetInstanceUID: input.displaySetInstanceUID,
+      });
       setResult({
         mask: res.mask,
         dims: res.dims,
@@ -91,8 +103,8 @@ export function InferencePanel({ onResultMask }: Props) {
         origin: res.origin,
         labelCounts: res.labelCounts,
         elapsedMs: res.elapsedMs,
+        segmentationId,
       });
-      await onResultMask(res.mask, res.dims, res.spacing);
       setProgress({
         active: false,
         stage: 'done',
@@ -114,7 +126,7 @@ export function InferencePanel({ onResultMask }: Props) {
     } finally {
       worker.terminate();
     }
-  }, [volume, model, setProgress, setResult, setRunMeta, pushError, onResultMask]);
+  }, [volume, model, setProgress, setResult, setRunMeta, pushError]);
 
   // v0.8.3 — render the SMOOTHED fraction (monotonic, sticky-determinate),
   // not the raw per-stage value, so the bar can only fill upward across

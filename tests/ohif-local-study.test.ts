@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { prepareLocalStudy } from '../src/lib/ohif/local-study';
+import { volumeToDicomSeries } from '../src/lib/ohif/nifti-to-dicom';
+
+let n = 0;
+const uid = () => `2.25.${++n}`;
+
+/** Minimal little-endian NIfTI-1 (int16, pixdim-only affine). */
+function tinyNifti(): Uint8Array {
+  const dims = [2, 2, 3];
+  const off = 352;
+  const buf = new Uint8Array(off + 12 * 2);
+  const v = new DataView(buf.buffer);
+  v.setInt32(0, 348, true);
+  v.setInt16(40, 3, true);
+  dims.forEach((d, i) => v.setInt16(42 + 2 * i, d, true));
+  v.setInt16(70, 4, true);
+  v.setInt16(72, 16, true);
+  v.setFloat32(76, 1, true);
+  [1, 1, 2].forEach((p, i) => v.setFloat32(80 + 4 * i, p, true));
+  v.setFloat32(108, off, true);
+  v.setFloat32(112, 1, true);
+  buf.set([0x6e, 0x2b, 0x31, 0], 344);
+  for (let i = 0; i < 12; i++) v.setInt16(off + 2 * i, i * 10 - 1000, true);
+  return buf;
+}
+
+function urlFactory() {
+  const made: Uint8Array[] = [];
+  return {
+    made,
+    createUrl: (b: Uint8Array) => {
+      made.push(b);
+      return `blob:http://app.test/${made.length}`;
+    },
+  };
+}
+
+describe('prepareLocalStudy', () => {
+  it('converts a NIfTI volume into a one-series DICOM-JSON study', async () => {
+    const f = urlFactory();
+    const s = await prepareLocalStudy([{ name: 'head.nii', bytes: tinyNifti() }], { createUrl: f.createUrl, uid });
+    expect(s.kind).toBe('volume');
+    expect(s.manifest.studies).toHaveLength(1);
+    const series = s.manifest.studies[0]!.series[0]!;
+    expect(series.instances).toHaveLength(3);
+    expect(series.instances[0]!.url).toBe('dicomweb:blob:http://app.test/1');
+    expect(f.made).toHaveLength(3);
+    expect(s.studyInstanceUIDs).toEqual([s.manifest.studies[0]!.StudyInstanceUID]);
+    expect(s.seriesInstanceUIDs).toEqual([series.SeriesInstanceUID]);
+    expect(s.urls).toHaveLength(3);
+    expect(s.name).toBe('head.nii');
+  });
+
+  it('passes DICOM files through unchanged and skips unreadable files with a warning', async () => {
+    const vol = {
+      voxels: new Int16Array([0, 1, 2, 3, 4, 5, 6, 7]),
+      dims: [2, 2, 2] as [number, number, number],
+      affineRas: [
+        [1, 0, 0, 0],
+        [0, 1, 0, 0],
+        [0, 0, 1, 0],
+        [0, 0, 0, 1],
+      ],
+    };
+    const series = volumeToDicomSeries(vol, { name: 'x', uid, modality: 'CT' });
+    const f = urlFactory();
+    const s = await prepareLocalStudy(
+      [
+        { name: 'IM0002', bytes: series.instances[1]!.bytes },
+        { name: 'IM0001.dcm', bytes: series.instances[0]!.bytes },
+        { name: 'notes.txt', bytes: new TextEncoder().encode('hello') },
+      ],
+      { createUrl: f.createUrl, uid }
+    );
+    expect(s.kind).toBe('dicom');
+    expect(f.made[0]).toBe(series.instances[1]!.bytes);
+    expect(s.studyInstanceUIDs).toEqual([series.studyInstanceUID]);
+    expect(s.manifest.studies[0]!.series[0]!.instances).toHaveLength(2);
+    expect(s.warnings).toEqual(['notes.txt: not a DICOM, NIfTI or NRRD file']);
+  });
+
+  it('fails when nothing is readable', async () => {
+    await expect(
+      prepareLocalStudy([{ name: 'a.txt', bytes: new Uint8Array([1, 2, 3]) }], { createUrl: () => 'blob:x' })
+    ).rejects.toThrow(/No readable image/);
+  });
+});

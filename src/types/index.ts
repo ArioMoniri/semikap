@@ -147,6 +147,8 @@ export interface RunResult {
   labelCounts: Record<number, number>;
   /** Wall-clock time in ms. */
   elapsedMs: number;
+  /** OHIF segmentation the result was written to, when shown in the viewer. */
+  segmentationId?: string;
 }
 
 // Pathology types live in their own file so the radiology bundle never

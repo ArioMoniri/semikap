@@ -160,7 +160,6 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          niivue: ['@niivue/niivue'],
           ort: ['onnxruntime-web'],
         },
       },

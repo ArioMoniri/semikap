@@ -14,7 +14,7 @@ Both modes share the same `src/lib/sam/` infrastructure (manifest, loader, OPFS 
 
 1. **No upload, ever.** Source image stays on the user's device. The model runs on the user's GPU via WebGPU (with a WASM-SIMD fallback for non-WebGPU machines).
 2. **Bring-your-own-weights or one-click download.** Either pick `encoder.onnx` + `decoder.onnx` from disk (same pattern as the existing `Model picker`) or fetch the public weights from HuggingFace once and cache in OPFS.
-3. **Multiple prompt modalities** — positive points, negative points, bounding boxes, free-text (SAM 3+), and "Smart brush" (auto-mask from a single click on the brush stroke).
+3. **Multiple prompt modalities** — positive points, negative points and bounding boxes, placed as OHIF annotations. Free-text prompts need a text encoder that no registered model ships yet.
 4. **Fast iteration** — encoder runs once per slice (~1-3 s on WebGPU); decoder is sub-100 ms per prompt revision so the user can refine the mask interactively.
 5. **Round-trips cleanly** — generated masks merge into the existing AI mask + brush layer pipeline. Saved through the existing Export panel.
 
@@ -42,8 +42,8 @@ Both modes share the same `src/lib/sam/` infrastructure (manifest, loader, OPFS 
                                │ Uint8Array mask
                                ▼
                   ┌────────────────────────┐
-                  │  niivue overlay        │  same path as the existing
-                  │  + brush layer merge   │  AI-inference mask flow
+                  │  OHIF segmentation     │  same path as the existing
+                  │  (labelmap, editable)  │  AI-inference mask flow
                   └────────────────────────┘
 ```
 
@@ -105,8 +105,16 @@ Loaded the same way as a regular Tamias model: pick `manifest.json` from disk, o
 
 ## Prompt types
 
-| Prompt | UI gesture | Wire format |
+| Prompt | In the OHIF viewer (Measurements mode) | Wire format |
 |---|---|---|
+| **Positive point** | Probe on the encoded slice | `{kind: 'point', xy: [x, y], label: 1}` |
+| **Negative point** | Probe labelled "exclude" | `{kind: 'point', xy: [x, y], label: 0}` |
+| **Bounding box** | Rectangle or Ellipse ROI | `{kind: 'box', xyxy: [x0, y0, x1, y1]}` |
+| **Text** (SAM 3+) | not available yet | `{kind: 'text', value: 'left kidney'}` |
+
+Prompts are read from the viewer each time **Generate mask** runs (`state.sam.prompts` mirrors the last read). Edit or delete them in the viewer; accept the mask to add it as an OHIF segmentation.
+
+---|---|---|
 | **Positive point** | Left-click on slice | `{type: 'point', xy: [x, y], label: 1}` |
 | **Negative point** | Shift + left-click | `{type: 'point', xy: [x, y], label: 0}` |
 | **Bounding box** | Drag rectangle | `{type: 'box', xyxy: [x0, y0, x1, y1]}` |
@@ -144,37 +152,21 @@ Once loaded, the model is treated identically to a regular Tamias inference mode
 
 ### 2. Per-slice encoding
 
-The encoder runs lazily — only when the user opens SAM mode and the current slice has not been encoded yet. Embeddings are kept in memory (and optionally OPFS) keyed by `(sourceVolumeHash, sliceIndex, axis)`. Switching to a previously-encoded slice is instant.
+SAM works on the axial slice shown in the OHIF viewer. **Encode current slice** reads the displayed series through the OHIF bridge (`src/lib/ohif/bridge.ts`, OHIF slice order) and runs the encoder on the slice the active viewport shows. The embedding is kept in memory until the next encode.
 
 ### 3. Prompt → mask
 
-User clicks → prompt added → decoder runs with all current prompts → mask returned → drawn as a translucent overlay over the source slice. The mask is interactive: clicking again refines, shift-clicking subtracts, dragging a box adds a region.
+Prompts are OHIF annotations on the encoded slice. Switch the viewer to **Measurements** mode and place a **Probe** (point prompt) or a **Rectangle / Ellipse ROI** (box prompt). A probe labelled "exclude" (or "-", "negative", "background") becomes a negative point. **Generate mask** reads the annotations on that slice (`bridge.listPrompts` → `samPromptsForSlice`) and runs the decoder.
 
-### 4. Commit
+### 4. Accept
 
-When the user is happy:
-
-- **Replace AI mask** — overwrites the active inference mask with the SAM result (1 voxel deep on the current slice; the rest stays from inference if any).
-- **Merge into AI mask** — adds the SAM mask to the active inference mask non-destructively (one additional label).
-- **Add to brush layer** — turns the SAM result into one of the six brush-colour labels. Useful for hybrid AI+SAM+manual workflows.
-
-In every case, the existing Export panel handles the actual file write — no separate SAM export path. Saves to NIfTI, DICOM-SEG (when source is DICOM), per-colour brush masks, and the reproducibility bundle.
+**Accept** adds the mask to the viewer as an OHIF segmentation (one segment, colour chosen in the panel). It can then be edited with OHIF's segmentation tools (brush, eraser, threshold, scissors, interpolation) and exported from the Export panel (NIfTI mask or DICOM-SEG written by OHIF) like any other segmentation.
 
 ---
 
-## Smart brush
-
-A new **Smart** mode in the **Correction** panel (alongside Brush and Eraser): when the user clicks anywhere on a 2D slice, the click coordinate is fed to the SAM decoder as a single positive point and the resulting mask is committed straight to the brush layer at the active label. One click → snapped contour, with no separate Encode / Generate / Commit buttons.
-
-Implementation notes:
-- Capture happens at the document level in capture-phase, so the click is intercepted before NiiVue's own canvas handlers fire — drawing is also disabled on the viewer to prevent a stray voxel-paint.
-- The slice is re-encoded per click (≈1–3 s on WebGPU). We chose not to share the SamPanel's cached embedding because cross-component cache invalidation is fragile; the latency is acceptable for a single-click flow.
-- The Smart button is disabled until a SAM model is loaded via the **SAM (assisted)** panel above, so the UI stays useful when SAM is offline.
-- The mask is merged into a single-slice volume and handed to `addMaskOverlay('smart-brush', …)`, which inherits the v0.5.5 RAS-alignment fix.
-
 ## Cross-slice propagation
 
-Phase D adds **±5** and **±15** propagate buttons in the SamPanel preview block. Once the user has produced a preview mask on the active slice, propagation walks neighbour slices outward (alternating ±1, ±2, …, ±N), re-encodes each slice, and decodes with the previous slice's mask bounding box as a box prompt. The bbox is re-tightened from each new mask so the tracker drifts with the structure. The full multi-slice volume is then stitched and committed as a single overlay.
+Phase D adds **±5** and **±15** propagate buttons in the SamPanel preview block. Once the user has produced a preview mask on the active slice, propagation walks neighbour slices outward (alternating ±1, ±2, …, ±N), re-encodes each slice, and decodes with the previous slice's mask bounding box as a box prompt. The bbox is re-tightened from each new mask so the tracker drifts with the structure. The full multi-slice volume is then stitched and added to the viewer as one OHIF segmentation.
 
 This is intentionally simpler than SAM 2's video tracker (no temporal embeddings) — it keeps the worker pipeline on a single `decode` call per slice and works with any backbone, not just SAM 2. Quality holds well for ~10–20 slices on coherent anatomy; beyond that the bbox tends to drift and the user is better served by hand-correcting a few keyframes.
 
@@ -226,8 +218,9 @@ src/
   workers/
     sam.worker.ts       — encoder once-per-slice + decoder per-prompt (live)
   components/
-    SamPanel.tsx        — onboarding + prompt UI + commit
-    SamPromptOverlay.tsx — click-capture surface over the viewer
+    SamPanel.tsx        — onboarding, encode / generate / accept, propagation
+  lib/ohif/
+    bridge.ts           — reads the slice + OHIF annotations, writes segmentations
 docs/
   SAM.md                — this document
 ```
@@ -238,11 +231,9 @@ docs/
 |---|---|
 | **A** — Scaffolding (types, cache, manifest schema) | ✅ shipped on `feat/sam-radiology` |
 | **B** — Runtime ONNX wiring (real encode + decode) | ✅ shipped on `feat/sam-radiology` |
-| **C.1** — Smart brush handoff (AnnotationPanel → SAM panel) | ✅ shipped |
-| **C.2** — Single-stroke smart-brush mode (brush stroke = positive point, immediate commit) | ✅ shipped on `feat/sam-radiology` |
+| **C** — Smart brush | removed with the NiiVue viewer; OHIF's own segmentation tools replace it |
 | **D** — Cross-slice propagation (bbox carry-forward over neighbour slices) | ✅ shipped on `feat/sam-radiology` |
-| **E** — Screenshot auto-save folder | ✅ shipped (in-memory handle) |
-| **E.2** — IndexedDB-backed handle persistence across reloads | ✅ shipped on `feat/sam-radiology` |
+| **E** — Screenshot auto-save folder | removed with the NiiVue viewer (OHIF has its own image capture) |
 | **F** — Pathology-mode SAM (plumbed through OpenSeadragon) | v0.6.0 |
 | **F.2** — SAM 3 placeholder + Custom-URL onboarding for BYO ONNX exports | ✅ shipped on `feat/sam-radiology` |
 

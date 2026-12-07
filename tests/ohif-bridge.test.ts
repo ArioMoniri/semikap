@@ -30,7 +30,13 @@ function fakeOhif() {
   });
   const pushed: string[] = [];
   const win: OhifWindowLike = {
-    history: { pushState: (_d, _u, url) => pushed.push(url) },
+    history: {
+      pushState: (_d, _u, url) => {
+        pushed.push(url);
+        const study = new URL(url, 'http://app.test').searchParams.get('StudyInstanceUIDs');
+        if (study) ds.StudyInstanceUID = study.split(',')[0]!;
+      },
+    },
     location: { origin: 'http://app.test', pathname: '/ohif/', search: '' },
     dispatchEvent: () => true,
     PopStateEvent: class extends Event {} as unknown as typeof PopStateEvent,
@@ -64,7 +70,9 @@ function fakeOhif() {
         getSegmentations: () => [...segs.values()],
         setSegmentColor: (_vp, id, idx, c) => calls.push(`color:${id}:${idx}:${c.join(',')}`),
       },
-      cornerstoneViewportService: { getCornerstoneViewport: () => ({ getCurrentImageId: () => 'img:0' }) },
+      cornerstoneViewportService: {
+        getCornerstoneViewport: () => ({ getCurrentImageId: () => 'img:0', getCurrentImageIdIndex: () => 1 }),
+      },
     },
     cornerstone: {
       metaData: { get: (_t, id) => planes[id] },
@@ -171,6 +179,36 @@ describe('OhifBridge', () => {
     const { bridge } = bridgeWith(win);
     const prompts = await bridge.listPrompts();
     expect(prompts).toEqual([{ uid: 'a1', toolName: 'Probe', kind: 'point', slice: 1, coords: [2, 1] }]);
+  });
+
+  it('opens local files as an in-memory study and revokes the previous one', async () => {
+    const { win, pushed } = fakeOhif();
+    const { bridge, registry } = bridgeWith(win);
+    const revoked: string[] = [];
+    let n = 0;
+    const io = { createUrl: () => `blob:http://app.test/${++n}`, revokeUrl: (u: string) => revoked.push(u) };
+    const vol = {
+      voxels: new Int16Array([0, 1, 2, 3, 4, 5, 6, 7]),
+      dims: [2, 2, 2] as [number, number, number],
+      affineRas: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+    };
+    const { volumeToDicomSeries } = await import('../src/lib/ohif/nifti-to-dicom');
+    const series = volumeToDicomSeries(vol, { name: 'x', modality: 'CT' });
+    const files = series.instances.map((inst, i) => ({ name: `IM${i}`, bytes: inst.bytes }));
+    const first = await bridge.openLocal(files, io);
+    expect(first.study.studyInstanceUIDs).toEqual([series.studyInstanceUID]);
+    expect(first.displaySet.displaySetInstanceUID).toBe('DS1');
+    expect(registry.manifests.size).toBe(1);
+    expect(pushed[0]).toMatch(/^\/ohif\/segmentation\/dicomjson\?/);
+    expect(revoked).toEqual([]);
+    await bridge.openLocal(files, io);
+    expect(revoked).toEqual(['blob:http://app.test/1', 'blob:http://app.test/2']);
+  });
+
+  it('reports the slice index shown in the active viewport', () => {
+    const { win } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    expect(bridge.getCurrentSliceIndex()).toBe(1);
   });
 
   it('runs OHIF’s DICOM-SEG download command and forwards events', () => {

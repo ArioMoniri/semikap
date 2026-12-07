@@ -19,6 +19,9 @@ import * as Comlink from 'comlink';
 import { Plus, Trash2, Crosshair, Download, Play, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
+import { ohifBridge } from '../lib/ohif/instance';
+import { resampleLabelsToGeometry } from '../lib/ohif/bridge-core';
+import { readVolumeFile } from '../lib/ohif/volume-readers';
 import { listRegistry, registerModel, removeModel, type RegistryEntry } from '../lib/registry/registry';
 import { validateOnnx } from '../lib/registry/onnx-validate';
 import { parseManifest } from '../lib/inference/manifest';
@@ -110,6 +113,10 @@ export function BenchmarkPanel() {
   const model = useAppStore((s) => s.model);
   const runMeta = useAppStore((s) => s.runMeta);
   const backend = useAppStore((s) => s.backend);
+  const segmentations = useAppStore((s) => s.segmentations);
+  // Viewer segmentations used as reference / prediction ('' = none picked).
+  const [refSegId, setRefSegId] = useState('');
+  const [predSegId, setPredSegId] = useState('');
 
   const [entries, setEntries] = useState<RegistryEntry[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -249,6 +256,23 @@ export function BenchmarkPanel() {
         setNotice(`Loaded DICOM reference "${file.name}" (${out.dims.join('×')}).`);
         return;
       }
+      if (volume) {
+        // Bring the file onto the grid of the series shown in the viewer
+        // (OHIF slice order), so it lines up voxel-for-voxel with masks read
+        // from the viewer.
+        const src = await readVolumeFile(file.name, bytes);
+        const labels = new Uint16Array(src.voxels.length);
+        for (let i = 0; i < labels.length; i++) labels[i] = Math.max(0, Math.round(src.voxels[i] as number));
+        const ds = ohifBridge.tryActiveDisplaySet();
+        if (!ds) throw new Error('No series is displayed in the viewer.');
+        const grid = await ohifBridge.geometryOf(ds);
+        const res = resampleLabelsToGeometry({ labels, dims: src.dims, affineRas: src.affineRas }, grid);
+        const mask = new Uint8Array(res.length);
+        for (let i = 0; i < res.length; i++) mask[i] = Math.min(255, res[i]!);
+        setReference({ source: 'volume', label: file.name, mask, dims: grid.dims, spacing: grid.spacing });
+        setNotice(`Loaded reference mask "${file.name}" on the viewer grid (${grid.dims.join('×')}).`);
+        return;
+      }
       const nm = await readNiftiMask(bytes, file.name);
       setReference({ source: 'volume', label: file.name, mask: nm.mask, dims: nm.dims, spacing: nm.spacing });
       setNotice(`Loaded reference mask "${file.name}" (${nm.dims.join('×')}).`);
@@ -259,32 +283,35 @@ export function BenchmarkPanel() {
     }
   }
 
-  function captureVolumeReference() {
+  /** Read an OHIF segmentation as a uint8 mask on its series grid. */
+  async function readViewerMask(segmentationId: string) {
+    const seg = await ohifBridge.readSegmentation(segmentationId);
+    const mask = new Uint8Array(seg.labels.length);
+    for (let i = 0; i < mask.length; i++) mask[i] = Math.min(255, seg.labels[i]!);
+    const label = segmentations.find((x) => x.segmentationId === segmentationId)?.label ?? segmentationId;
+    return { mask, dims: seg.dims, spacing: seg.spacing, label };
+  }
+
+  async function captureViewerReference() {
     setError(null);
-    if (!volume) {
-      setError('No volume loaded. Load a ground-truth mask as a volume, then capture it.');
+    const id = refSegId || segmentations[0]?.segmentationId;
+    if (!id) {
+      setError('No segmentation in the viewer. Load or draw a ground-truth segmentation first.');
       return;
     }
-    const v = volume.voxels;
-    const mask = new Uint8Array(v.length);
-    for (let i = 0; i < v.length; i++) {
-      const x = Math.round(v[i] as number);
-      mask[i] = x < 0 ? 0 : x > 255 ? 255 : x;
+    try {
+      const m = await readViewerMask(id);
+      setReference({ source: 'volume', label: m.label, mask: m.mask, dims: m.dims, spacing: m.spacing });
+      setNotice(`Captured viewer segmentation "${m.label}" as the reference.`);
+    } catch (e) {
+      setError(`Could not read the segmentation: ${(e as Error).message}`);
     }
-    setReference({
-      source: 'volume',
-      label: volume.source.name,
-      mask,
-      dims: volume.meta.dims,
-      spacing: volume.meta.spacing,
-    });
-    setNotice(`Captured "${volume.source.name}" as the reference.`);
   }
 
   async function onScore() {
     setError(null);
     setNotice(null);
-    if (!result) {
+    if (!result && !predSegId) {
       setError('No current inference result to score. Run a model in the viewer first.');
       return;
     }
@@ -294,14 +321,19 @@ export function BenchmarkPanel() {
     }
     setBusy('Scoring against reference…');
     try {
-      const labelSet = new Set<number>([...uniqueLabels(reference.mask), ...uniqueLabels(result.mask)]);
+      // Prediction: the latest model output, or a segmentation from the viewer
+      // (for example the model output after manual correction).
+      const pred = predSegId
+        ? { ...(await readViewerMask(predSegId)), elapsedMs: 0 }
+        : { mask: result!.mask, dims: result!.dims, spacing: result!.spacing, elapsedMs: result!.elapsedMs };
+      const labelSet = new Set<number>([...uniqueLabels(reference.mask), ...uniqueLabels(pred.mask)]);
       const labels = [...labelSet].sort((a, b) => a - b);
       const t0 = performance.now();
       const metrics = await runScoring({
         refMask: reference.mask,
         refGrid: { dims: reference.dims, spacing: reference.spacing },
-        predMask: result.mask,
-        predGrid: { dims: result.dims, spacing: result.spacing },
+        predMask: pred.mask,
+        predGrid: { dims: pred.dims, spacing: pred.spacing },
         labels,
         options: { surface },
       });
@@ -319,15 +351,15 @@ export function BenchmarkPanel() {
           sha256: model?.hash ?? '',
         },
         case: {
-          caseId: volume?.source.name ?? 'current-case',
-          imageName: volume?.source.name ?? 'current-case',
+          caseId: volume?.name ?? 'current-case',
+          imageName: volume?.name ?? 'current-case',
           referenceName: reference.label,
         },
         runtime: {
           provider: runMeta?.provider ?? 'wasm',
-          inferMs: result.elapsedMs,
+          inferMs: pred.elapsedMs,
           metricMs,
-          totalMs: result.elapsedMs + metricMs,
+          totalMs: pred.elapsedMs + metricMs,
         },
         segmentation: metrics.perLabel,
         env: captureEnv(backend, __APP_VERSION__),
@@ -495,8 +527,23 @@ export function BenchmarkPanel() {
       <section className="space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
         <div className="font-semibold text-tamias-ink dark:text-slate-100">Reference (ground truth)</div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={captureVolumeReference} disabled={!volume}>
-            <Crosshair className="h-3 w-3" /> Use loaded volume
+          {segmentations.length > 1 && (
+            <select
+              value={refSegId}
+              onChange={(e) => setRefSegId(e.target.value)}
+              aria-label="Viewer segmentation to use as reference"
+              className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+            >
+              <option value="">First segmentation</option>
+              {segmentations.map((x) => (
+                <option key={x.segmentationId} value={x.segmentationId}>
+                  {x.label}
+                </option>
+              ))}
+            </select>
+          )}
+          <Button size="sm" variant="outline" onClick={() => void captureViewerReference()} disabled={segmentations.length === 0}>
+            <Crosshair className="h-3 w-3" /> Use viewer segmentation
           </Button>
           <Button size="sm" variant="outline" onClick={captureResultReference} disabled={!result}>
             <Crosshair className="h-3 w-3" /> Use current result
@@ -532,8 +579,26 @@ export function BenchmarkPanel() {
           <input type="checkbox" checked={surface} onChange={(e) => setSurface(e.target.checked)} />
           Compute surface metrics (HD95 / ASSD) — slower on large volumes
         </label>
+        {segmentations.length > 0 && (
+          <label className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
+            Prediction
+            <select
+              value={predSegId}
+              onChange={(e) => setPredSegId(e.target.value)}
+              aria-label="Prediction to score"
+              className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+            >
+              <option value="">Latest model result</option>
+              {segmentations.map((x) => (
+                <option key={x.segmentationId} value={x.segmentationId}>
+                  Viewer: {x.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => void onScore()} disabled={!!busy || !result || !reference}>
+          <Button size="sm" onClick={() => void onScore()} disabled={!!busy || (!result && !predSegId) || !reference}>
             <Play className="h-3 w-3" /> Score vs reference
           </Button>
           <Button size="sm" variant="outline" onClick={onShowDiff} disabled={!result || !reference}>

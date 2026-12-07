@@ -6,6 +6,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- **The radiology viewer is now OHIF.** The prebuilt OHIF viewer (`@ohif/app`
+  3.13.18, pinned) is vendored at build time into `/ohif/` by
+  `scripts/vendor-ohif.mjs` and embedded in a same-origin iframe. TAMIAS drives it
+  through a typed bridge (`src/lib/ohif/bridge.ts`): local DICOM series, NIfTI and
+  NRRD files open through OHIF's DICOM-JSON data source (NIfTI/NRRD are converted
+  to DICOM in the browser with geometry taken from the affine), IDC series open
+  through an `idc` DICOMweb data source, model output and accepted SAM masks are
+  written as OHIF labelmap segmentations, and exports read segmentations back from
+  the viewer (so manual edits are included). OHIF provides MPR, 3D, measurements,
+  segmentation editing (brush, eraser, threshold, scissors, interpolation),
+  DICOM-SEG / RTSTRUCT / SR, the tag browser and hotkeys.
+- The viewer header has a **Segmentation / Measurements** switch (OHIF
+  `segmentation` and `viewer` modes). SAM prompts are OHIF Probe (point) and
+  Rectangle / Ellipse ROI (box) annotations on the encoded slice.
+- DICOM-SEG export is written by OHIF (any open study, not only DICOM sources).
+- Benchmark: the reference can be taken from a viewer segmentation, the prediction
+  can be the latest model result or a viewer segmentation, and NIfTI reference
+  masks are resampled onto the displayed series grid.
+
+### Removed
+
+- NiiVue (`@niivue/niivue`) and the bespoke viewer: `Viewer`, ROI / measurement /
+  slice-chip / crosshair / segment-label overlays, viewer toolbar, tool picker,
+  Tools, Layout, Annotate, Correction, Sync & overlays, Measurements, DICOM tags and
+  Hotkeys panels, the volume preview, the secondary-series picker and the loaded
+  images list. Direct `@cornerstonejs/*` dependencies and the unused Cornerstone
+  bridge. TAMIAS' own DICOM-SEG writer and IDC series downloader (OHIF covers both).
+- Viewer-only preferences (screenshot folder, pinch sensitivity, distance unit,
+  crosshair options, DPI calibration, clean-canvas toggles).
+
 ## [0.15.0] — Batch benchmarking, Excel-results import & mask-difference visuals
 
 This release makes model comparison practical at scale and removes friction from

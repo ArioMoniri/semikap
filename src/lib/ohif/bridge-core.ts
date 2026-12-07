@@ -3,8 +3,17 @@
  * itself (bridge.ts) is thin glue over OHIF's window globals.
  */
 
+import type { SamPrompt } from '../sam/types';
 import type { VolumeMetadata } from '../../types';
-import { geometryFromImagePlanes, geometryToAffine, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
+import {
+  affineRasToLps,
+  geometryFromImagePlanes,
+  geometryToAffine,
+  type Affine,
+  type ImagePlane,
+  type Vec3,
+  type VolumeGeometry,
+} from './geometry';
 
 /** OHIF route segments TAMIAS uses. */
 export type OhifMode = 'segmentation' | 'viewer';
@@ -134,6 +143,34 @@ export function volumeMetaFromGeometry(g: VolumeGeometry, dtype: VolumeMetadata[
   };
 }
 
+export interface SegmentSpec {
+  /** Label value in the label array (== OHIF segment index). */
+  index: number;
+  label: string;
+  /** CSS hex colour. */
+  color?: string;
+}
+
+/**
+ * OHIF segment list for a model's output: every named foreground label from
+ * the manifest, plus any label value that occurs in the output unnamed.
+ */
+export function segmentSpecsFromManifest(
+  manifest: { output: { labels: Record<number, string>; colors?: Record<number, string> } },
+  labelCounts: Record<number, number> = {}
+): SegmentSpec[] {
+  const indices = new Set<number>();
+  for (const k of Object.keys(manifest.output.labels)) indices.add(Number(k));
+  for (const [k, n] of Object.entries(labelCounts)) if (n > 0) indices.add(Number(k));
+  return [...indices]
+    .filter((i) => Number.isInteger(i) && i > 0)
+    .sort((a, b) => a - b)
+    .map((index) => {
+      const color = manifest.output.colors?.[index];
+      return { index, label: manifest.output.labels[index] ?? `Label ${index}`, ...(color ? { color } : {}) };
+    });
+}
+
 /** '#rrggbb' → [r, g, b, 255]; falls back to a palette colour. */
 export function hexToRgba(hex: string | undefined, fallbackIndex = 0): [number, number, number, number] {
   const m = hex?.trim().match(/^#?([0-9a-f]{6})$/i);
@@ -210,4 +247,86 @@ export function annotationsToPrompts(annotations: AnnotationLike[], g: VolumeGeo
     }
   }
   return out;
+}
+
+/** Annotation labels that mark a point prompt as negative (exclude). */
+const NEGATIVE_LABEL = /^\s*(-|neg|negative|exclude|background|bg)\b/i;
+
+/**
+ * SAM prompts for one axial slice, in slice pixel coordinates. Point
+ * annotations whose label starts with "-", "neg", "exclude" or "background"
+ * become negative points.
+ */
+export function samPromptsForSlice(prompts: VoxelPrompt[], slice: number): SamPrompt[] {
+  const out: SamPrompt[] = [];
+  for (const p of prompts) {
+    if (p.slice !== slice) continue;
+    if (p.kind === 'point') {
+      out.push({
+        kind: 'point',
+        xy: [p.coords[0]!, p.coords[1]!],
+        label: NEGATIVE_LABEL.test(p.label ?? '') ? 0 : 1,
+        axis: 'axial',
+      });
+    } else {
+      out.push({ kind: 'box', xyxy: [p.coords[0]!, p.coords[1]!, p.coords[2]!, p.coords[3]!], axis: 'axial' });
+    }
+  }
+  return out;
+}
+
+/** Inverse of a 4×4 affine (Gauss-Jordan with partial pivoting). */
+function invertAffine(m: Affine): Affine {
+  const a = m.map((row, r) => [...row, ...[0, 1, 2, 3].map((c) => (c === r ? 1 : 0))]);
+  for (let c = 0; c < 4; c++) {
+    let piv = c;
+    for (let r = c + 1; r < 4; r++) if (Math.abs(a[r]![c]!) > Math.abs(a[piv]![c]!)) piv = r;
+    if (Math.abs(a[piv]![c]!) < 1e-12) throw new Error('Affine is not invertible');
+    [a[c], a[piv]] = [a[piv]!, a[c]!];
+    const d = a[c]![c]!;
+    for (let k = 0; k < 8; k++) a[c]![k]! /= d;
+    for (let r = 0; r < 4; r++) {
+      if (r === c) continue;
+      const f = a[r]![c]!;
+      if (f !== 0) for (let k = 0; k < 8; k++) a[r]![k]! -= f * a[c]![k]!;
+    }
+  }
+  return a.map((row) => row.slice(4));
+}
+
+/**
+ * Nearest-neighbour resample of a label volume (voxel→RAS affine, NIfTI
+ * convention) onto a viewer series grid. Used to bring reference masks read
+ * from files into the slice order and orientation OHIF uses.
+ */
+export function resampleLabelsToGeometry(
+  src: { labels: ArrayLike<number>; dims: Vec3; affineRas: Affine },
+  target: VolumeGeometry
+): Uint8Array | Uint16Array {
+  const m = multiply(invertAffine(affineRasToLps(src.affineRas)), geometryToAffine(target));
+  const [sx, sy, sz] = src.dims;
+  const [tx, ty, tz] = target.dims;
+  let wide = false;
+  for (let i = 0; i < src.labels.length; i++) if (src.labels[i]! > 255) wide = true;
+  const out = wide ? new Uint16Array(tx * ty * tz) : new Uint8Array(tx * ty * tz);
+  let o = 0;
+  for (let k = 0; k < tz; k++) {
+    for (let j = 0; j < ty; j++) {
+      const bx = m[0]![1]! * j + m[0]![2]! * k + m[0]![3]!;
+      const by = m[1]![1]! * j + m[1]![2]! * k + m[1]![3]!;
+      const bz = m[2]![1]! * j + m[2]![2]! * k + m[2]![3]!;
+      for (let i = 0; i < tx; i++, o++) {
+        const x = Math.round(bx + m[0]![0]! * i);
+        const y = Math.round(by + m[1]![0]! * i);
+        const z = Math.round(bz + m[2]![0]! * i);
+        if (x < 0 || y < 0 || z < 0 || x >= sx || y >= sy || z >= sz) continue;
+        out[o] = src.labels[x + sx * (y + sy * z)]!;
+      }
+    }
+  }
+  return out;
+}
+
+function multiply(a: Affine, b: Affine): Affine {
+  return a.map((row) => [0, 1, 2, 3].map((c) => row.reduce((s, v, k) => s + v * b[k]![c]!, 0)));
 }

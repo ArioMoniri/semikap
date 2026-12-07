@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Cloud, Search, Download, Loader2, Trash2, ChevronRight, ChevronDown } from 'lucide-react';
+import { Cloud, Search, Eye, Loader2, Trash2, ChevronRight, ChevronDown } from 'lucide-react';
 import {
   searchStudies,
   listSeries,
-  downloadSeries,
   pingProxy,
   getCacheUsage,
   clearCache,
@@ -14,8 +13,7 @@ import { useAppStore } from '../lib/state/store';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/Card';
 import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
-import type { ViewerHandle } from './Viewer';
-import { asBytes, detectSourceFormat } from '../types';
+import { openIdcSeries } from '../lib/ohif/session';
 
 /**
  * v0.9.0 — IDC (Imaging Data Commons) browser panel.
@@ -27,10 +25,9 @@ import { asBytes, detectSourceFormat } from '../types';
  *   2. searchStudies() runs QIDO-RS — returns up to `limit` matching
  *      studies, each with their series count + modality list.
  *   3. User expands a study → listSeries() runs (one round-trip per click).
- *   4. User picks a series → downloadSeries() pulls every instance with
- *      6-way concurrency, caches them in OPFS, and hands them to NiiVue's
- *      existing multi-DICOM loader (loadPrimaryFromFiles) — same code
- *      path as a local series drag-drop.
+ *   4. User picks a series → it opens in the OHIF viewer through OHIF's
+ *      `idc` DICOMweb data source (ohif/app-config.js), which streams the
+ *      instances from the same proxy.
  *
  * Privacy model: every query + download hits ONE host (the IDC public
  * proxy). The host is allowlisted in the strict CSP. We don't send any
@@ -39,12 +36,7 @@ import { asBytes, detectSourceFormat } from '../types';
  * the user picks/loads ever leaves the device, and IDC downloads are
  * one-way INTO the device.
  */
-export function IdcBrowser({
-  viewerRef,
-}: {
-  viewerRef: React.MutableRefObject<ViewerHandle | null>;
-}) {
-  const setVolume = useAppStore((s) => s.setVolume);
+export function IdcBrowser() {
   const pushError = useAppStore((s) => s.pushError);
   const [open, setOpen] = useState(false);
   const [proxyOk, setProxyOk] = useState<boolean | null>(null);
@@ -68,10 +60,7 @@ export function IdcBrowser({
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [seriesByStudy, setSeriesByStudy] = useState<Record<string, IdcSeries[]>>({});
 
-  const [downloading, setDownloading] = useState<string | null>(null); // SeriesUID
-  const [progress, setProgress] = useState<{ loaded: number; total: number; mb: number } | null>(
-    null
-  );
+  const [downloading, setDownloading] = useState<string | null>(null); // SeriesUID being opened
 
   // Re-check proxy + cache usage when the panel opens. Cheap calls (HEAD
   // ping + OPFS dir-walk) so doing them on each open keeps the UI honest
@@ -146,55 +135,19 @@ export function IdcBrowser({
 
   const handleDownload = useCallback(
     async (series: IdcSeries) => {
-      if (!viewerRef.current) {
-        pushError('Viewer not ready — wait a moment and try again.');
-        return;
-      }
       setDownloading(series.SeriesInstanceUID);
-      setProgress({ loaded: 0, total: series.NumberOfInstances || 1, mb: 0 });
       try {
-        const instances = await downloadSeries(
-          series.StudyInstanceUID,
-          series.SeriesInstanceUID,
-          (p) =>
-            setProgress({
-              loaded: p.loaded,
-              total: p.total,
-              mb: p.bytesLoaded / (1024 * 1024),
-            })
-        );
-        if (instances.length === 0) {
-          throw new Error('Series returned 0 instances from the proxy.');
-        }
-        // Hand off to the SAME loadPrimaryFromFiles path used by local
-        // multi-DICOM drag-drop — NiiVue sorts by ImagePositionPatient
-        // and produces a single 3D volume.
-        const items = instances.map((i) => ({ name: i.name, bytes: asBytes(i.bytes) }));
-        const loaded = await viewerRef.current.loadPrimaryFromFiles(items);
-        const first = items[0]!;
-        setVolume({
-          source: {
-            name: `${series.SeriesDescription || series.Modality || 'IDC series'} (${series.NumberOfInstances})`,
-            bytes: first.bytes,
-            hint: `idc://${series.StudyInstanceUID}/${series.SeriesInstanceUID}`,
-          },
-          voxels: loaded.voxels,
-          meta: loaded.meta,
-          sourceFormat: detectSourceFormat(first.name),
-        });
-        // Refresh the cache-size pill so the user sees the new bytes
-        // landed on disk.
-        void getCacheUsage().then(setCacheUsage);
-        // Auto-collapse the panel so the viewer is unobstructed.
+        const name = `${series.SeriesDescription || series.Modality || 'IDC series'} (${series.NumberOfInstances})`;
+        await openIdcSeries(series.StudyInstanceUID, series.SeriesInstanceUID, name);
+        // Collapse the panel so the viewer is unobstructed.
         setOpen(false);
       } catch (e) {
-        pushError(`IDC download failed: ${(e as Error).message}`);
+        pushError(`Could not open the IDC series: ${(e as Error).message}`);
       } finally {
         setDownloading(null);
-        setProgress(null);
       }
     },
-    [viewerRef, setVolume, pushError]
+    [pushError]
   );
 
   const handleClearCache = useCallback(async () => {
@@ -218,7 +171,7 @@ export function IdcBrowser({
             <Cloud className="h-4 w-4 text-tamias-accent" /> IDC + TCIA public data
           </CardTitle>
           <CardDescription>
-            NCI Imaging Data Commons (mirrors every TCIA collection + extras) — search + download. No login needed.
+            NCI Imaging Data Commons (mirrors every TCIA collection). Search and open in the viewer. No login needed.
           </CardDescription>
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -314,7 +267,7 @@ export function IdcBrowser({
                 <button
                   type="button"
                   onClick={handleClearCache}
-                  title="Clear OPFS-cached IDC files"
+                  title="Clear IDC files cached by earlier versions"
                   className="rounded p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
                 >
                   <Trash2 className="h-3 w-3" />
@@ -326,21 +279,6 @@ export function IdcBrowser({
           {error && (
             <div className="rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-400">
               {error}
-            </div>
-          )}
-
-          {downloading && progress && (
-            <div className="rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex items-center justify-between gap-2">
-                <span>Downloading {progress.loaded}/{progress.total} instances</span>
-                <span className="tabular-nums text-slate-500">{progress.mb.toFixed(1)} MB</span>
-              </div>
-              <div className="mt-1 h-1 overflow-hidden rounded bg-slate-200 dark:bg-slate-800">
-                <div
-                  className="h-full bg-tamias-accent transition-all"
-                  style={{ width: `${(progress.loaded / Math.max(1, progress.total)) * 100}%` }}
-                />
-              </div>
             </div>
           )}
 
@@ -424,14 +362,14 @@ export function IdcBrowser({
                                   onClick={() => void handleDownload(sr)}
                                   disabled={downloading !== null}
                                   className="h-6 gap-1 px-1.5 text-[10px]"
-                                  title="Download this series + load it in the viewer"
+                                  title="Open this series in the viewer (streamed from IDC)"
                                 >
                                   {downloading === sr.SeriesInstanceUID ? (
                                     <Loader2 className="h-3 w-3 animate-spin" />
                                   ) : (
-                                    <Download className="h-3 w-3" />
+                                    <Eye className="h-3 w-3" />
                                   )}
-                                  Load
+                                  Open
                                 </Button>
                               </li>
                             ))

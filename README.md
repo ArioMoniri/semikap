@@ -65,7 +65,7 @@ Clones the repo into `./tamias`, runs `npm ci && npm run build`, starts the stat
 
 ## 🎯 What it does
 
-A clinician opens a link, picks a local image, picks a local ONNX model, and gets an AI segmentation overlay rendered on a 3-plane MPR + 3D viewer. **Bytes never leave the device.** Inference runs in the browser via WebGPU (Metal / D3D12 / Vulkan), with WebNN and a multi-threaded WASM-SIMD fallback.
+A clinician opens a link, picks a local image, picks a local ONNX model, and gets an AI segmentation in the embedded [OHIF](https://ohif.org) viewer (MPR, 3D, measurements, segmentation editing, DICOM-SEG). **Bytes never leave the device.** Inference runs in the browser via WebGPU (Metal / D3D12 / Vulkan), with WebNN and a multi-threaded WASM-SIMD fallback.
 
 ```mermaid
 flowchart LR
@@ -108,7 +108,7 @@ flowchart LR
 >
 > 🧪 **v0.12 completes the benchmarking roadmap + full source-doc coverage.** Three tasks — **segmentation** (Dice/IoU/HD95/ASSD), **classification** (import a labels CSV/JSON → threshold slider → ROC/PR/calibration/confusion) and **detection** (import boxes → IoU threshold → lesion sensitivity/FP-per-image/mAP/**FROC**). Reference-label import from **NIfTI masks, DICOM-SEG, RTSTRUCT, CSV/JSON labels, bounding boxes**. Assess-AI-style **completeness + concordance** (Wilson 95% CI) with discordant-case **adjudication**, **subgroup** metrics + forest plots, **Bland-Altman** volume agreement, **model registry** with ONNX shape/precision/operator extraction, **model cards**, versioned **benchmark definitions**, and **reference-set locking** (content fingerprint). HD95/ASSD run in a Web Worker. Everything stays on-device: a **CI-enforced [on-premise invariant](docs/benchmark/loop.md)** fails the build if any benchmarking module ever introduces a network call. Full doc→feature map: [`docs/benchmark/GAP-ANALYSIS.md`](docs/benchmark/GAP-ANALYSIS.md).
 >
-> 📐 **Persistent measurements + per-pane slice chips ship in v0.7.8.** Multi-distance + multi-color angle (yellow vertex / red arm 1 / blue arm 2), each with a click-to-delete handle. Per-pane slice number chips (e.g. `A 47/154`) overlay the top-left of each MPR viewport, plus a `3D` label on the render tile. SVG overlay re-projects on every animation frame so pan / zoom / slice scroll all keep the markers anchored to source-mm coordinates.
+> 🩻 **The radiology viewer is OHIF.** Local DICOM / NIfTI / NRRD and IDC series open in an embedded OHIF viewer; model output and SAM masks become OHIF segmentations you can edit, measure and export (NIfTI or DICOM-SEG). The bespoke NiiVue viewer and its overlays were removed.
 
 ---
 

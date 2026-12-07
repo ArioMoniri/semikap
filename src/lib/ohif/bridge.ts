@@ -27,9 +27,11 @@ import {
   type OhifDataSource,
   type OhifMode,
   type OhifVolume,
+  type SegmentSpec,
   type VoxelPrompt,
 } from './bridge-core';
 import type { DicomJsonManifest } from './dicom-json';
+import { prepareLocalStudy, type LocalStudy, type LocalStudyFile } from './local-study';
 import { geometryFromImagePlanes, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
 
 /* ----------------------------- OHIF surface ------------------------------ */
@@ -94,7 +96,9 @@ export interface OhifWindowLike {
     };
     measurementService?: PubSub & { getMeasurements(): Array<Record<string, unknown>> };
     cornerstoneViewportService?: {
-      getCornerstoneViewport(viewportId: string): { element?: HTMLElement; getCurrentImageId?(): string | undefined } | undefined;
+      getCornerstoneViewport(
+        viewportId: string
+      ): { element?: HTMLElement; getCurrentImageId?(): string | undefined; getCurrentImageIdIndex?(): number } | undefined;
     };
     uiNotificationService?: { show(opts: { title: string; message: string; type?: string }): void };
   };
@@ -125,13 +129,7 @@ export interface TamiasOhifRegistry {
 
 /* ------------------------------ Bridge types ----------------------------- */
 
-export interface SegmentSpec {
-  /** Label value in the label array (== OHIF segment index). */
-  index: number;
-  label: string;
-  /** CSS hex colour. */
-  color?: string;
-}
+export type { SegmentSpec };
 
 export interface WriteLabelmapInput {
   labels: ArrayLike<number>;
@@ -170,6 +168,7 @@ export class OhifBridge {
   private manifestCounter = 0;
   private currentMode: OhifMode = 'segmentation';
   private lastOpen: { dataSource: OhifDataSource; path: (mode: OhifMode) => string } | null = null;
+  private localUrls: string[] = [];
 
   constructor(
     private readonly getWindow: () => OhifWindowLike | null,
@@ -263,6 +262,28 @@ export class OhifBridge {
     return ds;
   }
 
+  /**
+   * Open local files (DICOM, NIfTI, NRRD) in OHIF. Instances are served from
+   * blob: URLs; the previous local study's URLs are revoked.
+   */
+  async openLocal(
+    files: LocalStudyFile[],
+    opts: {
+      mode?: OhifMode;
+      createUrl?: (bytes: Uint8Array) => string;
+      revokeUrl?: (url: string) => void;
+    } = {}
+  ): Promise<{ study: LocalStudy; displaySet: OhifDisplaySet }> {
+    const study = await prepareLocalStudy(files, opts.createUrl ? { createUrl: opts.createUrl } : {});
+    const revoke = opts.revokeUrl ?? ((u: string) => URL.revokeObjectURL(u));
+    const previous = this.localUrls;
+    this.localUrls = study.urls;
+    this.clearManifests();
+    const displaySet = await this.openManifest(study.manifest, opts.mode ? { mode: opts.mode } : {});
+    previous.forEach(revoke);
+    return { study, displaySet };
+  }
+
   /** Open a study (optionally one series) from the IDC DICOMweb proxy. */
   async openIdcStudy(
     studyInstanceUID: string,
@@ -305,6 +326,15 @@ export class OhifBridge {
     if (!ds) throw new Error('No image series is displayed in OHIF');
     if (!ds.imageIds?.length) throw new Error(`Series "${ds.SeriesDescription ?? ds.Modality ?? ''}" has no images`);
     return ds;
+  }
+
+  /** Index (in display-set order) of the slice shown in the active viewport. */
+  getCurrentSliceIndex(): number {
+    const s = this.services();
+    const vp = s.cornerstoneViewportService?.getCornerstoneViewport(s.viewportGridService.getActiveViewportId());
+    const k = vp?.getCurrentImageIdIndex?.();
+    if (typeof k !== 'number') throw new Error('No slice is displayed');
+    return k;
   }
 
   /** Scroll the active viewport to its middle slice. */

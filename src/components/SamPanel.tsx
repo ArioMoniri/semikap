@@ -1,17 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Comlink from 'comlink';
 import {
   Sparkles,
   Download,
   FolderOpen,
   Trash2,
-  Plus,
   X as XIcon,
-  Square,
-  Type as TypeIcon,
   Wand2,
   Check,
+  RefreshCw,
 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { useSmoothedProgress, useThrottledBusy } from '../lib/ui/useThrottledBusy';
@@ -35,13 +32,24 @@ import {
 } from '../lib/sam/loader';
 import { pickFile } from '../lib/fs/filesystem';
 import { appendAudit } from '../lib/fs/audit';
-import type { ViewerHandle } from './Viewer';
-import { SamPromptOverlay } from './SamPromptOverlay';
+import { ohifBridge } from '../lib/ohif/instance';
+import { samPromptsForSlice, type OhifVolume } from '../lib/ohif/bridge-core';
 
 const SAM_DOC_URL = 'https://github.com/ArioMoniri/semikap/blob/main/docs/SAM.md';
 
-interface Props {
-  viewerRef: React.MutableRefObject<ViewerHandle | null>;
+const MASK_COLORS: { id: string; label: string }[] = [
+  { id: '#22c55e', label: 'green' },
+  { id: '#ef4444', label: 'red' },
+  { id: '#3b82f6', label: 'blue' },
+  { id: '#eab308', label: 'yellow' },
+];
+
+/** One axial slice of a volume in OHIF slice order. */
+function axialSlice(vol: OhifVolume, k: number) {
+  const [nx, ny, nz] = vol.dims;
+  if (k < 0 || k >= nz) return null;
+  const n = nx * ny;
+  return { pixels: vol.voxels.subarray(k * n, (k + 1) * n), width: nx, height: ny, index: k };
 }
 
 /**
@@ -54,12 +62,12 @@ interface Props {
  *   3. Ready → prompt mode chooser, prompt list, encode/decode buttons,
  *      preview-mask commit.
  *
- * The panel ALSO renders the SamPromptOverlay back into the viewer pane
- * when in an active prompt mode. The overlay listens for clicks and
- * pushes prompts directly into store state via addSamPrompt; the panel
- * just displays the resulting list.
+ * Works on the axial slice shown in the OHIF viewer. Prompts are OHIF
+ * annotations on that slice: Probe (point) and Rectangle / Ellipse ROI
+ * (box), placed in the viewer's Measurements mode. Accepted masks become
+ * OHIF segmentations.
  */
-export function SamPanel({ viewerRef }: Props) {
+export function SamPanel() {
   const sam = useAppStore((s) => s.sam);
   /** v0.8.11 — reactively read whether a primary volume is loaded.
    *  Used to disable the SAM "Encode current slice" button when
@@ -87,17 +95,17 @@ export function SamPanel({ viewerRef }: Props) {
     { path: string; backend: 'user-folder' | 'opfs' }[]
   >([]);
 
-  const [activeMode, setActiveMode] = useState<'point' | 'box' | 'text' | 'off'>('off');
-  const [textValue, setTextValue] = useState('');
-  /**
-   * v0.7.5 — user-selectable mask colormap. Defaults to green (the prior
-   * hard-coded value) so existing committed masks keep their colour.
-   * Honoured by handleCommit + handlePropagate when adding the overlay
-   * via addMaskOverlay.
-   */
-  const [maskColor, setMaskColor] = useState<'red' | 'green' | 'blue' | 'roi_i256'>(
-    'green'
-  );
+  const [maskColor, setMaskColor] = useState<string>(MASK_COLORS[0]!.id);
+  /** Pixel data of the displayed series, read once per series. */
+  const volRef = useRef<OhifVolume | null>(null);
+  const loadVolume = useCallback(async (): Promise<OhifVolume> => {
+    const v = useAppStore.getState().volume;
+    if (!v) throw new Error('No image is open in the viewer.');
+    if (volRef.current?.displaySetInstanceUID !== v.displaySetInstanceUID) {
+      volRef.current = await ohifBridge.getVolume(v.displaySetInstanceUID);
+    }
+    return volRef.current;
+  }, []);
   /**
    * v0.7.9 — capture the last download attempt so we can surface a
    * one-tap "Retry" button when the fetch fails. The user reported
@@ -127,12 +135,6 @@ export function SamPanel({ viewerRef }: Props) {
     encoderUrl: string;
     decoderUrl: string;
   }>({ open: false, name: '', encoderUrl: '', decoderUrl: '' });
-
-  const handleAddText = useCallback(() => {
-    if (!textValue.trim()) return;
-    useAppStore.getState().addSamPrompt({ kind: 'text', value: textValue.trim() });
-    setTextValue('');
-  }, [textValue]);
 
   const handleDownloadPreset = useCallback(
     async (presetId: string) => {
@@ -389,36 +391,19 @@ export function SamPanel({ viewerRef }: Props) {
 
   const handleEncode = useCallback(async () => {
     if (!sam.modelLoaded || !sam.manifest || !sam.encoderBytes) return;
-    // v0.10.9 — axis-aware encode. Pick the slice extractor based on
-    // the user's dominant prompt axis. Pre-v0.10.9 we always called
-    // getCurrentAxialSlice() regardless of whether the user clicked
-    // on coronal or sagittal. Now: tally each prompt's axis, the
-    // winner picks the extractor. If there are no prompts yet, default
-    // to axial (the historical behaviour — user encodes empty first
-    // then clicks prompts).
-    const tally: Record<'axial' | 'coronal' | 'sagittal', number> = {
-      axial: 0, coronal: 0, sagittal: 0,
-    };
-    for (const p of sam.prompts) {
-      if (p.kind === 'text') continue;
-      tally[p.axis ?? 'axial'] += 1;
-    }
-    const activeAxis: 'axial' | 'coronal' | 'sagittal' =
-      tally.coronal > tally.axial && tally.coronal >= tally.sagittal
-        ? 'coronal'
-        : tally.sagittal > tally.axial && tally.sagittal > tally.coronal
-          ? 'sagittal'
-          : 'axial';
-    const slice =
-      activeAxis === 'coronal'
-        ? viewerRef.current?.getCurrentCoronalSlice()
-        : activeAxis === 'sagittal'
-          ? viewerRef.current?.getCurrentSagittalSlice()
-          : viewerRef.current?.getCurrentAxialSlice();
-    if (!slice) {
-      pushError('No slice loaded — pick a primary volume first.');
+    let slice: ReturnType<typeof axialSlice> = null;
+    try {
+      const vol = await loadVolume();
+      slice = axialSlice(vol, ohifBridge.getCurrentSliceIndex());
+    } catch (e) {
+      pushError(`SAM: ${(e as Error).message}`);
       return;
     }
+    if (!slice) {
+      pushError('No slice is displayed in the viewer.');
+      return;
+    }
+    const activeAxis = 'axial' as const;
     setSam({
       busy: {
         stage: 'encoding',
@@ -466,29 +451,31 @@ export function SamPanel({ viewerRef }: Props) {
       pushError(`SAM encode failed: ${err.message}`, err.stack ? { stack: err.stack } : undefined);
       setSam({ busy: null });
     }
-  }, [sam, viewerRef, setSam, pushError]);
+  }, [sam, setSam, pushError, loadVolume]);
 
   const handleGenerate = useCallback(async () => {
     if (!sam.modelLoaded || !sam.manifest || !sam.decoderBytes || !sam.embedding) {
       pushError('Encode the slice first.');
       return;
     }
-    if (sam.prompts.length === 0) {
-      pushError('Add at least one prompt (click on the slice).');
+    let slice: ReturnType<typeof axialSlice> = null;
+    let prompts: SamPrompt[] = [];
+    try {
+      const vol = await loadVolume();
+      slice = axialSlice(vol, sam.embedding.index);
+      prompts = samPromptsForSlice(await ohifBridge.listPrompts(vol.displaySetInstanceUID), sam.embedding.index);
+    } catch (e) {
+      pushError(`SAM: ${(e as Error).message}`);
       return;
     }
-    // v0.10.9 — pick the slice extractor matching the embedding's axis
-    // so the decoder gets pixels in the same plane the encoder ran on.
-    // Pre-v0.10.9 we always read axial; now we read whatever the user
-    // encoded.
-    const encAxis = sam.embedding.axis;
-    const slice =
-      encAxis === 'coronal'
-        ? viewerRef.current?.getCurrentCoronalSlice()
-        : encAxis === 'sagittal'
-          ? viewerRef.current?.getCurrentSagittalSlice()
-          : viewerRef.current?.getCurrentAxialSlice();
     if (!slice) return;
+    setSam({ prompts });
+    if (prompts.length === 0) {
+      pushError(
+        `No prompts on slice ${sam.embedding.index + 1}. In the viewer's Measurements mode, place a Probe (point) or a Rectangle ROI (box) on that slice.`
+      );
+      return;
+    }
     setSam({ busy: { stage: 'decoding', label: 'Generating mask…' } });
     try {
       const worker = new Worker(new URL('../workers/sam.worker.ts', import.meta.url), {
@@ -503,7 +490,7 @@ export function SamPanel({ viewerRef }: Props) {
           ? { decoderExternalData: sam.decoderExternalData }
           : {}),
         embedding: sam.embedding.bytes,
-        prompts: sam.prompts,
+        prompts,
         width: slice.width,
         height: slice.height,
       })) as SamMaskResult;
@@ -527,77 +514,46 @@ export function SamPanel({ viewerRef }: Props) {
       pushError(`SAM decode failed: ${err.message}`, err.stack ? { stack: err.stack } : undefined);
       setSam({ busy: null });
     }
-  }, [sam, viewerRef, setSam, pushError]);
+  }, [sam, setSam, pushError, loadVolume]);
 
   // handleCommit + handlePropagate read maskColor from closure; the
   // useCallback deps include `maskColor` so a colour switch immediately
   // affects the next mask commit / propagation without a re-mount.
   const handleCommit = useCallback(async () => {
     if (!sam.preview) return;
-    const volume = useAppStore.getState().volume;
-    if (!volume || !viewerRef.current) return;
-    const [X, Y, Z] = volume.meta.dims;
-    // v0.10.9 — axis-aware mask projection. The 2D mask's expected
-    // (width, height) and the way we write it back to the 3D volume
-    // change per axis:
-    //   axial    → mask is X×Y; write to vol[sliceZ*X*Y + y*X + x]
-    //   coronal  → mask is X×Z; write to vol[z*X*Y + sliceY*X + x]
-    //   sagittal → mask is Y×Z; write to vol[z*X*Y + y*X + sliceX]
-    // The embedding's `axis` field tells us which one applies.
-    const encAxis = sam.embedding?.axis ?? 'axial';
-    const expectedW = encAxis === 'sagittal' ? Y : X;
-    const expectedH = encAxis === 'axial' ? Y : Z;
-    if (sam.preview.width !== expectedW || sam.preview.height !== expectedH) {
+    let vol: OhifVolume;
+    try {
+      vol = await loadVolume();
+    } catch (e) {
+      pushError(`SAM: ${(e as Error).message}`);
+      return;
+    }
+    const [X, Y, Z] = vol.dims;
+    if (sam.preview.width !== X || sam.preview.height !== Y) {
       pushError(
-        `Preview mask size (${sam.preview.width}×${sam.preview.height}) does not match the ${encAxis} plane (${expectedW}×${expectedH}) — re-encode the slice.`
+        `Preview mask size (${sam.preview.width}×${sam.preview.height}) does not match the slice (${X}×${Y}). Encode the slice again.`
       );
       return;
     }
-    // Materialise the slice mask into a full-volume Uint8Array (zero
-    // everywhere except the encoded slice, where we copy the SAM mask
-    // into the correct voxel positions per axis).
     const full = new Uint8Array(X * Y * Z);
-    const sliceIdx = sam.preview.sliceIndex;
-    if (encAxis === 'axial') {
-      const slab = X * Y;
-      const off = sliceIdx * slab;
-      for (let i = 0; i < slab; i++) full[off + i] = sam.preview.mask[i] ?? 0;
-    } else if (encAxis === 'coronal') {
-      // mask[z*X + x] → vol[z*X*Y + sliceIdx*X + x]
-      for (let z = 0; z < Z; z++) {
-        const maskRow = z * X;
-        const volRow = z * X * Y + sliceIdx * X;
-        for (let x = 0; x < X; x++) {
-          full[volRow + x] = sam.preview.mask[maskRow + x] ?? 0;
-        }
-      }
-    } else {
-      // sagittal: mask[z*Y + y] → vol[z*X*Y + y*X + sliceIdx]
-      for (let z = 0; z < Z; z++) {
-        const maskRow = z * Y;
-        const zBase = z * X * Y;
-        for (let y = 0; y < Y; y++) {
-          full[zBase + y * X + sliceIdx] = sam.preview.mask[maskRow + y] ?? 0;
-        }
-      }
+    const slab = X * Y;
+    const off = sam.preview.sliceIndex * slab;
+    for (let i = 0; i < slab; i++) full[off + i] = sam.preview.mask[i] ? 1 : 0;
+    try {
+      await ohifBridge.writeLabelmap({
+        labels: full,
+        dims: vol.dims,
+        name: `SAM slice ${sam.preview.sliceIndex + 1}`,
+        segments: [{ index: 1, label: 'SAM mask', color: maskColor }],
+        displaySetInstanceUID: vol.displaySetInstanceUID,
+      });
+    } catch (e) {
+      pushError(`SAM: ${(e as Error).message}`);
+      return;
     }
-    await viewerRef.current.addMaskOverlay(
-      'sam',
-      full,
-      [X, Y, Z],
-      volume.meta.spacing,
-      maskColor,
-      0.5,
-      {
-        ...(volume.meta.srowX ? { srowX: volume.meta.srowX } : {}),
-        ...(volume.meta.srowY ? { srowY: volume.meta.srowY } : {}),
-        ...(volume.meta.srowZ ? { srowZ: volume.meta.srowZ } : {}),
-        origin: volume.meta.origin,
-      }
-    );
     setSam({ preview: null });
-    void appendAudit({ kind: 'export', message: 'SAM mask committed to viewer' });
-  }, [sam, viewerRef, setSam, pushError, maskColor]);
+    void appendAudit({ kind: 'export', message: 'SAM mask added to the viewer as a segmentation' });
+  }, [sam, setSam, pushError, maskColor, loadVolume]);
 
   /**
    * Phase D — cross-slice propagation. Given the user has a committed
@@ -628,9 +584,14 @@ export function SamPanel({ viewerRef }: Props) {
         return;
       }
       const startZ = sam.preview.sliceIndex;
-      const volume = useAppStore.getState().volume;
-      if (!volume || !viewerRef.current) return;
-      const [X, Y, Z] = volume.meta.dims;
+      let vol: OhifVolume;
+      try {
+        vol = await loadVolume();
+      } catch (e) {
+        pushError(`SAM: ${(e as Error).message}`);
+        return;
+      }
+      const [X, Y, Z] = vol.dims;
       // 1) Initial bbox from the preview mask.
       const initialBox = bboxOfMask(sam.preview.mask, sam.preview.width, sam.preview.height);
       if (!initialBox) {
@@ -641,7 +602,7 @@ export function SamPanel({ viewerRef }: Props) {
       //    preview slice copied in.
       const multi = new Uint8Array(X * Y * Z);
       const slab = X * Y;
-      for (let i = 0; i < slab; i++) multi[startZ * slab + i] = sam.preview.mask[i] ?? 0;
+      for (let i = 0; i < slab; i++) multi[startZ * slab + i] = sam.preview.mask[i] ? 1 : 0;
 
       // Walk outwards: 1, -1, 2, -2, ... up to radius.
       const sliceOrder: number[] = [];
@@ -662,7 +623,7 @@ export function SamPanel({ viewerRef }: Props) {
           setSam({
             busy: { stage: 'encoding', label: `Propagating ${i + 1}/${sliceOrder.length} (z=${z})…` },
           });
-          const slice = viewerRef.current.getAxialSliceAt(z);
+          const slice = axialSlice(vol, z);
           if (!slice) continue;
           // Re-encode + decode with the prior bbox as a box prompt. Each
           // iteration spawns its own session inside the (cached) worker
@@ -694,7 +655,7 @@ export function SamPanel({ viewerRef }: Props) {
             height: slice.height,
           });
           // Stitch into the multi-slice volume.
-          for (let j = 0; j < slab; j++) multi[z * slab + j] = dec.mask[j] ?? 0;
+          for (let j = 0; j < slab; j++) multi[z * slab + j] = dec.mask[j] ? 1 : 0;
           // Re-tighten the box from the new mask. If the mask is empty
           // the object's gone (we've walked past the boundary) — stop
           // propagating in this direction.
@@ -708,28 +669,25 @@ export function SamPanel({ viewerRef }: Props) {
         worker.terminate();
       }
 
-      // 3) Commit the full multi-slice mask volume.
-      await viewerRef.current.addMaskOverlay(
-        'sam-propagated',
-        multi,
-        [X, Y, Z],
-        volume.meta.spacing,
-        maskColor,
-        0.55,
-        {
-          ...(volume.meta.srowX ? { srowX: volume.meta.srowX } : {}),
-          ...(volume.meta.srowY ? { srowY: volume.meta.srowY } : {}),
-          ...(volume.meta.srowZ ? { srowZ: volume.meta.srowZ } : {}),
-          origin: volume.meta.origin,
-        }
-      );
+      // 3) Add the multi-slice mask to the viewer as one segmentation.
+      try {
+        await ohifBridge.writeLabelmap({
+          labels: multi,
+          dims: vol.dims,
+          name: `SAM propagated (slice ${startZ + 1} ±${radius})`,
+          segments: [{ index: 1, label: 'SAM mask', color: maskColor }],
+          displaySetInstanceUID: vol.displaySetInstanceUID,
+        });
+      } catch (e) {
+        pushError(`SAM: ${(e as Error).message}`);
+      }
       setSam({ preview: null, busy: null });
       void appendAudit({
         kind: 'export',
         message: `SAM propagated mask across ${sliceOrder.length + 1} slices (z=${startZ} ±${radius})`,
       });
     },
-    [sam, viewerRef, setSam, pushError, maskColor]
+    [sam, setSam, pushError, maskColor, loadVolume]
   );
 
   const handleForget = useCallback(() => {
@@ -751,36 +709,8 @@ export function SamPanel({ viewerRef }: Props) {
     setLastWritePaths([]);
   }, [setSam]);
 
-  /**
-   * v0.7.5 — portal target. The SAM overlay was previously rendered as
-   * a sibling of `<Card>` inside the SamPanel — which lives in the
-   * sidebar `<aside>`. `absolute inset-0` then walked up the DOM
-   * looking for a positioned ancestor and ended up covering the
-   * viewport, which (a) blocked clicks on the SAM mode buttons in the
-   * sidebar (the user-reported "Box/Point won't activate" regression)
-   * and (b) put the click-capture box in the wrong place so even when
-   * Box mode did activate, drags in the viewer never landed on the
-   * overlay. Mounting the overlay into `#viewer` (the relative-
-   * positioned <section> wrapping the <Viewer> canvas) puts the
-   * overlay exactly where the user expects it.
-   */
-  const [viewerEl, setViewerEl] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    setViewerEl(document.getElementById('viewer'));
-  }, []);
-
   return (
     <>
-      {/* Click-capture overlay over the viewer. Only fires when the user
-          is actively in a point/box prompt mode. */}
-      {sam.modelLoaded &&
-        viewerEl &&
-        createPortal(
-          <SamPromptOverlay viewerRef={viewerRef} mode={activeMode} />,
-          viewerEl
-        )}
-
       <Card>
         <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
           <div className="space-y-1">
@@ -788,7 +718,7 @@ export function SamPanel({ viewerRef }: Props) {
               <Sparkles className="h-4 w-4 text-tamias-accent" /> SAM (assisted)
             </CardTitle>
             <CardDescription>
-              Click + box + text prompts → mask. Runs in your browser via WebGPU.
+              Point and box prompts from the viewer → mask. Runs on this device (WebGPU or WASM).
             </CardDescription>
           </div>
         </CardHeader>
@@ -854,12 +784,8 @@ export function SamPanel({ viewerRef }: Props) {
 
           {sam.modelLoaded && !sam.busy && (
             <ReadyView
-              activeMode={activeMode}
-              setActiveMode={setActiveMode}
-              textValue={textValue}
-              setTextValue={setTextValue}
-              handleAddText={handleAddText}
               prompts={sam.prompts}
+              encodedSlice={sam.embedding?.index ?? null}
               removePrompt={removePrompt}
               clearPrompts={clearPrompts}
               modelName={sam.modelName}
@@ -1049,12 +975,9 @@ function OnboardingView({
 }
 
 function ReadyView(props: {
-  activeMode: 'point' | 'box' | 'text' | 'off';
-  setActiveMode: (m: 'point' | 'box' | 'text' | 'off') => void;
-  textValue: string;
-  setTextValue: (s: string) => void;
-  handleAddText: () => void;
   prompts: SamPrompt[];
+  /** Slice index the embedding was computed on (null before encoding). */
+  encodedSlice: number | null;
   removePrompt: (idx: number) => void;
   clearPrompts: () => void;
   modelName: string | null;
@@ -1068,9 +991,9 @@ function ReadyView(props: {
   onCancelPreview: () => void;
   /** Phase D — runs cross-slice propagation for ±radius slices. */
   onPropagate: (radius: number) => void;
-  /** v0.7.5 — user-selectable mask colormap (matches NiiVue overlay names). */
-  maskColor: 'red' | 'green' | 'blue' | 'roi_i256';
-  setMaskColor: (c: 'red' | 'green' | 'blue' | 'roi_i256') => void;
+  /** Colour of the OHIF segment created on commit (CSS hex). */
+  maskColor: string;
+  setMaskColor: (c: string) => void;
   /** v0.8.2 — every cache path the loader wrote (or hit) for the
    *  currently loaded model. Surfaced as a small "Saved to:" chip so
    *  the user knows where the bytes live. Empty when the model came
@@ -1084,12 +1007,8 @@ function ReadyView(props: {
   volumeLoaded: boolean;
 }) {
   const {
-    activeMode,
-    setActiveMode,
-    textValue,
-    setTextValue,
-    handleAddText,
     prompts,
+    encodedSlice,
     removePrompt,
     clearPrompts,
     modelName,
@@ -1182,77 +1101,16 @@ function ReadyView(props: {
 
       {encoded && (
         <>
-          <div className="space-y-1">
-            <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
-              Prompt mode
-            </div>
-            <div className="grid grid-cols-4 gap-1">
-              <ModeBtn
-                label="Off"
-                icon={<XIcon className="h-3.5 w-3.5" />}
-                active={activeMode === 'off'}
-                onClick={() => setActiveMode('off')}
-              />
-              <ModeBtn
-                label="Point"
-                icon={<Plus className="h-3.5 w-3.5" />}
-                active={activeMode === 'point'}
-                onClick={() => setActiveMode('point')}
-              />
-              <ModeBtn
-                label="Box"
-                icon={<Square className="h-3.5 w-3.5" />}
-                active={activeMode === 'box'}
-                onClick={() => setActiveMode('box')}
-              />
-              {/* v0.10.7 — Text mode is structurally disabled (not "coming
-                  soon" hand-wave; concrete reason explained below).
-                  Pre-v0.10.7 the button looked nearly identical to Point/
-                  Box and users kept clicking it expecting it to work
-                  (the user reported "cant give sam text input" against
-                  v0.10.6). Now: explicit "not yet" labelling on the
-                  button itself + an inline status row below the mode
-                  picker spelling out what's required to ship it. */}
-              <ModeBtn
-                label="Text*"
-                icon={<TypeIcon className="h-3.5 w-3.5" />}
-                active={false}
-                disabled
-                onClick={() => {
-                  /* no-op while text encoder is missing */
-                }}
-                title="* Text prompts require a CLIP-style text encoder ONNX (~50MB) — see status row below."
-              />
-            </div>
-            {/* v0.10.7 — explicit "why disabled" status. None of the SAM
-                models in the registry today natively accept text prompts:
-                  - SAM 2.1 Tiny / Base+: image-only, no text-embedding
-                    input on the decoder.
-                  - MedSAM: box-prompt-only by design.
-                  - SAM 3: HAS native text input but the public ONNX export
-                    from onnx-community (sam3-tracker-ONNX) doesn't expose
-                    the text-embedding slot.
-                Two real paths forward, NOT shipped yet:
-                  (1) Lang-SAM-style: CLIP text encoder → cosine-similarity
-                      against SAM patch embeddings → derive a positive point
-                      → re-run decoder with that point. ~50 MB extra
-                      download for the quantized CLIP text encoder.
-                  (2) GroundingDINO + SAM: text → bbox → SAM. ~700 MB extra
-                      (rejected for browser deployment).
-                Path (1) is in scope for v0.11.0. */}
-            <p className="mt-1 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
-              <span className="font-semibold">Text*</span> is structurally disabled. None of the
-              currently registered SAM models accept text natively. v0.11.0 ships text via a CLIP
-              text-encoder (~50&nbsp;MB extra download) that maps your phrase to a positive point
-              over the SAM patch embeddings. Use <span className="font-semibold">Point</span> or{' '}
-              <span className="font-semibold">Box</span> for now.
-            </p>
+          <div className="space-y-1 rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] leading-snug text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+            Encoded slice {encodedSlice !== null ? encodedSlice + 1 : '—'}. Switch the viewer to{' '}
+            <span className="font-semibold">Measurements</span> and, on this slice, place a{' '}
+            <span className="font-semibold">Probe</span> for a point prompt or a{' '}
+            <span className="font-semibold">Rectangle ROI</span> for a box prompt. Label a probe
+            &quot;exclude&quot; to make it a negative point. Text prompts are not supported by the
+            registered models.
           </div>
 
-          {/* v0.7.5 — mask colormap picker. Was a hard-coded green
-              before; the user wanted to choose. The `roi_i256` entry
-              is the multi-label LUT used by Phase D propagation runs
-              that label different anatomy with different IDs. */}
+          {/* Colour of the segment added to the viewer on commit. */}
           <div className="flex items-center gap-1.5">
             <label className="text-[11px] text-slate-500" htmlFor="sam-mask-color">
               Mask color
@@ -1260,36 +1118,17 @@ function ReadyView(props: {
             <select
               id="sam-mask-color"
               value={maskColor}
-              onChange={(e) =>
-                setMaskColor(
-                  e.target.value as 'red' | 'green' | 'blue' | 'roi_i256'
-                )
-              }
+              onChange={(e) => setMaskColor(e.target.value)}
               className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-900"
               aria-label="SAM mask color"
             >
-              <option value="green">green</option>
-              <option value="red">red</option>
-              <option value="blue">blue</option>
-              <option value="roi_i256">multi-label LUT</option>
+              {MASK_COLORS.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
             </select>
           </div>
-
-          {activeMode === 'text' && (
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={textValue}
-                onChange={(e) => setTextValue(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleAddText()}
-                placeholder='e.g. "left kidney"'
-                className="flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs placeholder:text-slate-400 focus:border-tamias-accent focus:outline-none focus:ring-2 focus:ring-tamias-accent/20 dark:border-slate-700 dark:bg-slate-900"
-              />
-              <Button size="sm" variant="outline" onClick={handleAddText} className="shrink-0">
-                Add
-              </Button>
-            </div>
-          )}
 
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-slate-500">
@@ -1306,7 +1145,7 @@ function ReadyView(props: {
             </div>
             {prompts.length === 0 ? (
               <div className="text-[11px] text-slate-500">
-                No prompts yet — pick Point / Box / Text and click on the slice.
+                Prompts are read from the viewer when you click Generate mask.
               </div>
             ) : (
               <ul className="space-y-1">
@@ -1336,10 +1175,10 @@ function ReadyView(props: {
             size="sm"
             variant="ink"
             onClick={onGenerate}
-            disabled={prompts.length === 0}
             className="w-full gap-1.5"
+            title="Read the point / box annotations on the encoded slice and run the decoder"
           >
-            <Sparkles className="h-3.5 w-3.5" /> Generate mask
+            <RefreshCw className="h-3.5 w-3.5" /> Generate mask
           </Button>
 
           {hasPreview && (
@@ -1355,8 +1194,14 @@ function ReadyView(props: {
                 )}
               </div>
               <div className="flex gap-1.5">
-                <Button size="sm" variant="ink" onClick={onCommit} className="flex-1 gap-1.5">
-                  <Check className="h-3.5 w-3.5" /> Commit
+                <Button
+                  size="sm"
+                  variant="ink"
+                  onClick={onCommit}
+                  className="flex-1 gap-1.5"
+                  title="Add the mask to the viewer as a segmentation"
+                >
+                  <Check className="h-3.5 w-3.5" /> Accept
                 </Button>
                 <Button
                   size="sm"
@@ -1573,39 +1418,5 @@ function CustomUrlForm({
         </Button>
       </div>
     </div>
-  );
-}
-
-function ModeBtn({
-  label,
-  icon,
-  active,
-  onClick,
-  disabled,
-  title,
-}: {
-  label: string;
-  icon: React.ReactNode;
-  active: boolean;
-  onClick: () => void;
-  /** v0.7.5 — disabled state for prompt modes that aren't wired yet
-   *  (currently: text mode, until the text encoder lands). */
-  disabled?: boolean;
-  title?: string;
-}) {
-  return (
-    <Button
-      size="sm"
-      variant={active ? 'ink' : 'outline'}
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      className={`h-auto justify-center gap-1 px-1 py-1.5 text-[11px] ${
-        active ? '' : 'text-slate-700 dark:text-slate-200'
-      }`}
-    >
-      {icon}
-      <span className="truncate">{label}</span>
-    </Button>
   );
 }
