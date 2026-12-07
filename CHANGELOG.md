@@ -30,6 +30,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   dictionary of pydicom 3.0.2, and the one without a fitting code (AVM nidus) is marked for
   checking.
 
+- **Agreement between readers.** Benchmark, Score cases, *Readers: agreement and consensus*
+  (closed by default) compares two or more readers' segmentations of a case: pairwise Dice per
+  label with its range and each reader's volume (`src/lib/agreement/segmentation.ts`; the
+  per-pair metric list is open for more metrics). A table of case-level reads, one column per
+  reader, gives Fleiss' kappa, Gwet's AC1 and Krippendorff's alpha for categories, and ICC(2,1),
+  ICC(3,1) and Krippendorff's alpha for numbers, with confidence intervals
+  (`src/lib/agreement/`). Every statistic is checked against published worked examples and
+  reference software (irrCAC, krippendorff, pingouin); see `docs/EVALUATION.md` §4.
+
+- **Consensus reference.** Majority vote, intersection, union or STAPLE (Warfield et al. 2004,
+  with each reader's estimated sensitivity and specificity) fuse the readers into one mask
+  (`src/lib/consensus/`). Each consensus has a fingerprinted record (`tamias.consensus.v1`:
+  method, parameters, SHA-256 of every reader's mask and of the result). It can be used as the
+  benchmark reference (scores then carry its fingerprint), added to the viewer for DICOM-SEG or
+  NIfTI export, or saved as JSON.
+
+- **Models against reader variability.** Once readers have been compared, the Leaderboard and
+  the HTML report show each model's mean Dice with the reference next to the readers' pairwise
+  Dice range and mean, with one sentence saying whether the model is below, within or above
+  reader variability, and a note on why agreeing with a consensus is easier than agreeing with
+  one reader (`src/lib/agreement/reader-band.ts`).
+
 ### Changed
 
 - **README rewritten (G9, #16).** Plain description of what each workspace does, what stays

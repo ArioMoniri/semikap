@@ -15,6 +15,7 @@ of it runs on the device; nothing is uploaded.
 | Do the probabilities lead to good decisions at the thresholds we act on? | Threshold-weighted score S_ν, decision curves | `src/lib/eval/decision.ts` | Paired model comparison → Decision-aware scoring |
 | Are the probabilities too extreme or systematically too low? | Calibration slope and intercept | `src/lib/eval/calibration.ts` | same, next to S_ν |
 | Where in its reasoning does a diagnostic agent fail, and what is the cheapest fix? | Step-level trace scoring | `src/lib/eval/trace.ts`, `trace-schema.ts` | Benchmark → Diagnostic reasoning traces |
+| How much do readers agree, what is the reference when there are several, and is a model within reader variability? | Pairwise Dice, Fleiss' kappa, Gwet's AC1, Krippendorff's alpha, ICC; majority, STAPLE; reader range | `src/lib/agreement/`, `src/lib/consensus/` | Benchmark → Score cases → Readers ([§4](#4-readers-consensus-and-reader-variability)) |
 
 ## 1. Paired comparison on the same cases
 
@@ -451,6 +452,97 @@ angiography at a 25 % pretest probability (credit 0.52) and the retrieval run pi
 angiography (retrieval-fixable); and the test interpretation states a posterior that
 does not follow from its own prior and likelihood ratio (coherence issue).
 
+## 4. Readers, consensus and reader variability
+
+Several people segmenting or grading the same cases rarely agree exactly. TAMIAS
+measures how much they agree, can fuse their segmentations into one reference, and
+sets each model's agreement with the reference against the readers' agreement with
+each other. All of it is under Benchmark → Score cases → *Readers: agreement and
+consensus* (closed by default).
+
+The idea for these workflows came from a product comparison
+([ANNOTATE_HQ_COMPARISON.md](research/ANNOTATE_HQ_COMPARISON.md)). The methods are
+implemented from the publications cited below, not from any other tool's code.
+
+| Question | Method | Code |
+|---|---|---|
+| How closely do readers' segmentations of one case agree? | Pairwise Dice per label (mean, range), reader volumes | `segmentationAgreement`, `src/lib/agreement/segmentation.ts` |
+| Do readers agree on a category per case (a grade, present or absent)? | Fleiss' kappa, Gwet's AC1, Krippendorff's alpha (nominal) | `src/lib/agreement/categorical.ts` |
+| Do readers agree on a number per case (a diameter, a score)? | ICC(2,1), ICC(3,1), Krippendorff's alpha (interval) | `src/lib/agreement/icc.ts`, `categorical.ts` |
+| What is the reference when there are several readers? | Majority vote, intersection, union, STAPLE | `buildConsensus`, `src/lib/consensus/fusion.ts` |
+| Is a model within reader variability? | Model's mean Dice against the readers' pairwise Dice range | `src/lib/agreement/reader-band.ts` |
+
+### Label schemas
+
+Readers and models often number the same structure differently. A label schema
+(`tamias.labelschema.v1`, Settings → Labels) fixes one value, colour and coded concept
+per label, with synonyms. When one is active, every reader mask, the reference and the
+model output are mapped onto it by label name or synonym before anything is compared,
+so labels pair by meaning; without one, labels pair by value. Four example schemas are
+in `examples/label-schemas/`.
+
+### Agreement between readers' segmentations
+
+Choose two or more segmentations of the same series in the viewer, or add mask files
+(placed on the series grid). For each label and each pair of readers, Dice and IoU are
+computed; pairs where neither reader drew the label are left out of the spread. The
+per-label table shows Dice (IoU is a monotonic function of Dice and goes to the JSON).
+The metric list is open (`PairMetric`), so surface distances can be added without
+changing the callers.
+
+Each comparison adds the case to the *reader range*: one value per pair of readers,
+the mean Dice over the labels either reader drew (the same macro average the
+leaderboard uses for models).
+
+### Chance-corrected agreement on case-level reads
+
+A table with one row per case: the case id, then one column per reader. Blank and NA
+cells are reads that were not made.
+
+- **Fleiss' kappa** (Fleiss 1971) and **Gwet's AC1** (Gwet 2008), in Gwet's forms for
+  missing ratings (Gwet 2014, ch. 2), with Gwet's linearised variance and a t interval
+  on n − 1 degrees of freedom. AC1 is less affected than kappa when one category is
+  rare (the kappa paradoxes).
+- **Krippendorff's alpha** (Krippendorff 2004, 2011), nominal for categories and
+  interval for numbers, from the coincidence matrix; every pair of values within a case
+  counts, weighted 1/(m − 1).
+- **ICC(2,1)**, two-way random effects, absolute agreement, single reader, and
+  **ICC(3,1)**, two-way mixed, consistency (Shrout & Fleiss 1979; McGraw & Wong 1996),
+  with F tests and the McGraw–Wong intervals (Satterthwaite degrees of freedom for
+  ICC(2,1)). Cases a reader skipped are left out of the ICC.
+
+### Consensus reference
+
+- **Majority vote:** a voxel takes a label when more than half of the readers gave it
+  that label.
+- **Intersection** and **union:** every reader, or any reader (union takes the label
+  most readers gave the voxel; ties go to the lower value).
+- **STAPLE** (Warfield, Zou & Wells 2004): expectation–maximisation estimates each
+  reader's sensitivity and specificity and the probability that the label is at each
+  voxel, run per label against the rest. The prior is fixed at the readers' mean
+  labelled share. A voxel takes the label with the highest probability at or above 0.5.
+  The estimates are shown per reader.
+
+Every consensus has a record (`tamias.consensus.v1`): method and parameters, grid,
+SHA-256 of each reader's mask, SHA-256 of the result and a fingerprint over all of these
+that does not depend on the readers' order. *Use as reference* makes it the benchmark
+reference; scores against it carry the fingerprint (`case.referenceFingerprint`).
+*Add to viewer* puts it in Radiology, from where Export writes DICOM-SEG (Segment
+Algorithm Type SEMIAUTOMATIC, family Manual Processing) or NIfTI.
+
+### Models against reader variability
+
+When reader cases have been compared, the Leaderboard and the HTML report show the
+readers' pairwise Dice range and mean next to each model's mean Dice with the reference,
+over the readers' cases when the model ran on them, and say in one sentence whether the
+model is below, within or above that range.
+
+Read this with care. The model is compared with the reference, the readers with each
+other. A consensus reference averages out single readers' errors, so agreeing with it
+is easier than agreeing with one other reader, and a model above the range is not
+necessarily better than a reader. A fair reader-versus-model comparison scores each
+reader against a consensus of the others (leave-one-out) as well.
+
 ## Verification
 
 Reference values are hardcoded in the unit tests:
@@ -482,6 +574,19 @@ Reference values are hardcoded in the unit tests:
   error messages, and `.xlsx` fixtures written by openpyxl.
 - `tests/analysis-by-model.test.ts`: per-model subgroup means with Student-t CIs
   (`scipy.stats.t.ppf`).
+- `tests/agreement.test.ts`: Fleiss' kappa 0.2099 on the Wikipedia worked example
+  (14 raters, 10 subjects, 5 categories; published 0.210); kappa 0.761169, AC1 0.775444
+  (published 0.7754, Gwet 2014) and Krippendorff's alpha 0.743421 nominal and 0.849107
+  interval (published .743 and .849) on Krippendorff's (2011) 4-reader, 12-unit example
+  with missing values; standard errors and intervals from irrCAC 0.4.4 (categories
+  given explicitly: without them irrCAC counts a missing value as a category); alpha on
+  the Wikipedia data from the `krippendorff` package 0.9.0; ICC(2,1) 0.2898 and ICC(3,1)
+  0.7148 on Shrout & Fleiss (1979) Table 2 (published .29 and .71), with F, p and
+  intervals from pingouin 0.7.0.
+- `tests/consensus.test.ts`: STAPLE on a synthetic 40 000-voxel case with five readers
+  of known sensitivity (0.70 to 0.95) and specificity (0.97 to 0.999) recovers each
+  reader's empirical values within 0.003; majority, intersection and union on small
+  hand-checked cases; record fingerprints are order-independent.
 
 ## References
 
@@ -497,3 +602,11 @@ Reference values are hardcoded in the unit tests:
 - Vickers, A. J. & Elkin, E. B. (2006). Decision curve analysis. *Med Decis Making* 26, 565–574.
 - Pauker, S. G. & Kassirer, J. P. (1980). The threshold approach to clinical decision making. *NEJM* 302, 1109–1117.
 - Hassoon, A. & Dredze, M. Mechanism-aware adaptation of clinical-diagnostic agents (poster, Johns Hopkins University).
+- Fleiss, J. L. (1971). Measuring nominal scale agreement among many raters. *Psychol Bull* 76, 378–382.
+- Gwet, K. L. (2008). Computing inter-rater reliability and its variance in the presence of high agreement. *Br J Math Stat Psychol* 61, 29–48.
+- Gwet, K. L. (2014). *Handbook of Inter-Rater Reliability*, 4th ed. Advanced Analytics.
+- Krippendorff, K. (2004). *Content Analysis: An Introduction to Its Methodology*, 2nd ed., ch. 11. Sage.
+- Krippendorff, K. (2011). Computing Krippendorff's alpha-reliability. Annenberg School for Communication, University of Pennsylvania.
+- Shrout, P. E. & Fleiss, J. L. (1979). Intraclass correlations: uses in assessing rater reliability. *Psychol Bull* 86, 420–428.
+- McGraw, K. O. & Wong, S. P. (1996). Forming inferences about some intraclass correlation coefficients. *Psychol Methods* 1, 30–46.
+- Warfield, S. K., Zou, K. H. & Wells, W. M. (2004). Simultaneous truth and performance level estimation (STAPLE). *IEEE Trans Med Imaging* 23, 903–921.
