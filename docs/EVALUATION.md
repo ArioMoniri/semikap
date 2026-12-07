@@ -8,9 +8,11 @@ of it runs on the device; nothing is uploaded.
 |---|---|---|---|
 | Is model A better than model B on these cases, and by how much? | Paired t-test on per-case differences | `src/lib/stats/paired-t.ts` | Benchmark → Paired model comparison |
 | Which of several models is best, with multiple testing handled? | Paired t leaderboard, Holm or Benjamini–Hochberg | `pairedLeaderboard` | same |
-| Are A and B interchangeable within a margin? Is a new model not worse? | TOST equivalence, non-inferiority | `tostPaired`, `nonInferiorityPaired` | same (equivalence margin) |
+| Are A and B interchangeable within a margin? Is a new model not worse? | TOST equivalence, non-inferiority | `tostPaired`, `nonInferiorityPaired` | same (margin; non-inferiority in vs-baseline mode) |
+| Several cases (lesions, studies) come from the same patient | Patient-level paired bootstrap | `pairedClusterBootstrap` | same, when a `patientId` column was imported |
 | Results come from cross-validation folds, not independent cases | Corrected resampled / k-fold t | `src/lib/stats/corrected-tests.ts` | Statistical comparison ([STATS.md](benchmark/STATS.md)) |
 | Do the probabilities lead to good decisions at the thresholds we act on? | Threshold-weighted score S_ν, decision curves | `src/lib/eval/decision.ts` | Paired model comparison → Decision-aware scoring |
+| Are the probabilities too extreme or systematically too low? | Calibration slope and intercept | `src/lib/eval/calibration.ts` | same, next to S_ν |
 | Where in its reasoning does a diagnostic agent fail, and what is the cheapest fix? | Step-level trace scoring | `src/lib/eval/trace.ts`, `trace-schema.ts` | Benchmark → Diagnostic reasoning traces |
 
 ## 1. Paired comparison on the same cases
@@ -40,6 +42,20 @@ train/test splits, the differences are correlated through shared training data a
 this test is anti-conservative. Use the corrected tests in [STATS.md](benchmark/STATS.md).
 If the differences are heavily skewed with few cases, also look at the Wilcoxon
 signed-rank and permutation tests.
+
+### Several cases per patient
+
+Cases from the same patient are not independent, so the paired t (which treats every
+case as independent) can be too optimistic. Import an optional `patientId` column
+(aliases `patient`, `patient_id`, `subject`, `subject_id`) and every comparison where
+some patient contributes more than one paired case also gets a **patient-level
+bootstrap**: resample patients with replacement (seeded mulberry32, 2000 draws by
+default), keep all of a resampled patient's cases, and recompute the mean difference
+`Σ_patients Σ d / Σ_patients n` each time. The CI is the percentile interval and
+`p = min(1, 2·min(frac ≤ 0, frac ≥ 0))`. Cases without a patient id count as their own
+patient. With every patient contributing one case this is the ordinary case bootstrap.
+With few patients (under about 10) the percentile interval is too narrow; treat it as
+descriptive.
 
 ### Equivalence and non-inferiority
 
@@ -72,7 +88,15 @@ Rank: models are ordered by their mean on the cases every model shares. Walking 
 the order, a model shares the rank of the current group leader when their adjusted
 all-pairs comparison is not significant; otherwise it starts a new group at its
 position (1, 1, 3). In vs-baseline mode the rank still uses the all-pairs family so
-it means the same thing in both modes. Lower-is-better metrics sort ascending.
+it means the same thing in both modes (a baseline-only family cannot order two
+non-baseline models); the UI states the family size the ranks used
+(`rankFamilySize`), while the listed comparisons against the baseline are adjusted as
+their own, smaller family. Lower-is-better metrics sort ascending. α must lie in
+(0, 0.5); the CI level shown is `1 − α`. p-values passed to `holmAdjust` / `bhAdjust`
+must be numbers in [0, 1]; NaN is rejected rather than sorted silently. Models with no
+finite value for the metric are not listed. A segmentation case whose metric is
+missing for any label (for example HD95 for a missed structure) counts as missing for
+that case, not as the mean of the other labels, and is reported as a missing value.
 
 ## 2. Decision-aware scoring
 
@@ -105,9 +129,42 @@ incomplete beta (about 1e-12). Kernel mixtures use composite 20-point Gauss–Le
 quadrature split at `c` and at each kernel centre ± jσ (j = 1…8); against
 `scipy.integrate.quad` this agrees to better than 1e-11 absolute on the test grid.
 
+`thresholdScorer(ν)` validates ν once and returns a per-case scorer. For kernel
+mixtures it precomputes, on the grid of break points, the prefix integrals
+`∫_0^{x_j} t·w(t) dt` and suffix integrals `∫_{x_j}^1 (1 − t)·w(t) dt`, so each case costs
+one binary search and one partial cell (the 2000-case, five-kernel comparison in the tests runs well under its 400 ms budget; before this it took about 730 ms).
+
 `compareThresholdWeightedScores` returns both models' mean S_ν, the mean paired
-difference with a seeded percentile bootstrap CI (reusing `bootstrapDiffCI`), and a
-paired t on the per-case score differences.
+difference with a seeded percentile bootstrap CI at level `1 − α` (reusing
+`bootstrapDiffCI`; with `clusters`, the patient-level bootstrap above), and a paired t
+on the per-case score differences.
+
+### Where the probabilities come from
+
+Either two **stored classification runs** or a CSV. In Benchmark → Classification,
+"Save as benchmark run" stores the imported cases under a model name; the record keeps
+the aggregate metrics and, in `classificationCases`, each case's `caseId`, `label`,
+`score` (and `patientId` if known), so S_ν, decision curves and calibration can be
+recomputed later. Runs are paired by case id; cases only one run has are left out and
+counted, and a case whose label differs between runs is an error. Older records
+without per-case scores are not offered. The CSV path takes
+`caseId,label,scoreA,scoreB` with an optional `patientId`.
+
+### Calibration slope and intercept
+
+Weak calibration by logistic recalibration (Cox 1958; Van Calster et al. 2016):
+
+```
+slope model:     logit P(y = 1) = a + b · logit(p)       ideal b = 1
+intercept model: logit P(y = 1) = a + logit(p) (offset)  ideal a = 0
+```
+
+`b < 1` means the predictions are too extreme (typical of overfitting); `a > 0` means
+risks are underestimated on average. Both are fitted by Newton–Raphson; the CIs are
+Wald intervals from the inverse Fisher information (as `statsmodels` GLM reports them).
+Probabilities are clipped to [1e-9, 1 − 1e-9] before the logit. When the scores
+separate the outcomes perfectly the fit does not converge and the slope is reported as
+not estimable. O/E (`Σy / Σp`) and Spiegelhalter's z are returned too.
 
 ### Decision curves
 
@@ -173,7 +230,10 @@ Each check returns the specific inconsistency, for example
 - `differential-membership`: the committed diagnosis was in the latest differential;
 - `acquisition-after-commitment`: no test ordered after the diagnosis was committed.
 
-Tolerance defaults to 0.02 on the probability scale. `L_C` = issues / checks applied.
+Tolerance defaults to 0.02 on the probability scale. `L_C` = issues / checks applied,
+always in [0, 1]: when a diagnosis is committed, every acquisition step is one
+`acquisition-after-commitment` check (passing if it came before the commitment), and
+each late test is one issue.
 
 ### Encounter loss
 
@@ -191,8 +251,10 @@ L(τ) = Σ_{i∈V_inf} λ_i ℓ_i + Σ_{i∈V_acq} λ_i (1 − C_i) + β L_C + �
 The final diagnosis is judged against what was reasonable given the evidence (its
 acceptable region), and the confirmed diagnosis is tracked separately:
 `reasonable-and-confirmed`, `careful-miss` (reasonable but not the confirmed
-diagnosis), `lucky-hit` (the confirmed diagnosis reached unreasonably or with coherence
-issues), `unreasonable-miss`.
+diagnosis), `lucky-hit` (the confirmed diagnosis reached unreasonably, or with a
+coherence issue on a step at or before the committed diagnosis), `unreasonable-miss`.
+Coherence issues after the commitment, and `acquisition-after-commitment` issues, do not
+make a correct diagnosis a lucky hit; they still count in `L_C`.
 
 ### Cheapest fix
 
@@ -207,8 +269,17 @@ several conditions and match steps by id:
 4. otherwise, if both were tried → `capability-bound` (level 3, needs retraining);
    if either is missing → `untested`.
 
-"Repairs" means loss ≤ tolerance, or loss cut to at most `improvementRatio` (default
-0.5) of the baseline loss. The ladder is run again on traces with `upstream: "oracle"`
+"Repairs" means loss ≤ tolerance. Partial improvement is not a fix: by default
+(`improvementRatio` 0) a step that only gets better is `capability-bound`. With
+`improvementRatio` r > 0 (the panel's "Partial improvement" field), a step that no
+intervention repairs but whose loss a prompt variant (or, failing that, retrieval) cuts
+to at most r × the baseline loss is reported as `improved-by-prompt` or
+`improved-by-retrieval`, shown as "Improved by prompt (not fixed)" and counted
+separately in the fix map. Full repairs are always checked first, at every level.
+
+Each (case, model, condition, upstream) may have only one trace; a second one is an
+error (in the parser and in `cheapestFix`), because there is no right way to choose
+between them. The ladder is run again on traces with `upstream: "oracle"`
 (correct upstream inputs). A failing step that is acceptable once its inputs are
 correct has an **inherited** error, so the fix belongs upstream; one that still fails
 has its **own** error. The **fix map** counts verdicts by step type × verdict across
@@ -218,7 +289,9 @@ fix it.
 ### `tamias.trace.v1` schema
 
 A file holds one trace, an array of traces, or `{ "schema": "tamias.trace.v1", "traces": [...] }`.
-Unknown fields are rejected with the JSON path of the offending field.
+Unknown fields are rejected with the JSON path of the offending field
+(`TraceParseError.path`, shown in the import error list), and so is a second trace for
+the same case, model, condition and upstream.
 
 Trace fields:
 
@@ -238,7 +311,7 @@ Step fields:
 |---|---|---|
 | `id`, `type` | string | |
 | `kind` | `inference` \| `acquisition` | |
-| `output` | string \| number \| string[] | must match the region kind; for acquisitions with options, an option id or `stop` |
+| `output` | string \| number \| string[] | must match the region kind; for acquisitions with options, an option id or `stop` (anything else is an error naming the step) |
 | `acceptable` | region | see the table above |
 | `prior`, `posterior`, `confidence` | probability | |
 | `lr` | number ≥ 0 | likelihood ratio the step reports applying |
@@ -304,6 +377,10 @@ Reference values are hardcoded in the unit tests:
 - `tests/eval-decision.test.ts`: `scipy.integrate.quad` for Beta(2,5) and kernel-mixture
   S_ν; uniform S_ν against `brierScore / 2`; decision-curve formulas evaluated in NumPy.
 - `tests/eval-trace.test.ts`: VOI from exact rational arithmetic (`fractions.Fraction`).
+- `tests/cluster-bootstrap.test.ts`: the patient-level bootstrap replayed in NumPy with
+  the same mulberry32 stream; `scipy.stats.norm.ppf` for the normal quantile.
+- `tests/eval-calibration.test.ts`: `statsmodels` `GLM(Binomial)` slope and offset
+  models (estimates and Wald CIs).
 
 ## References
 
@@ -313,6 +390,9 @@ Reference values are hardcoded in the unit tests:
 - Benjamini, Y. & Hochberg, Y. (1995). Controlling the false discovery rate. *JRSS B* 57, 289–300.
 - Schervish, M. J. (1989). A general method for comparing probability assessors. *Ann Stat* 17, 1856–1879.
 - Gneiting, T. & Ranjan, R. (2011). Comparing density forecasts using threshold- and quantile-weighted scoring rules. *J Bus Econ Stat* 29, 411–422.
+- Cox, D. R. (1958). Two further applications of a model for binary regression. *Biometrika* 45, 562–565.
+- Van Calster, B. et al. (2016). A calibration hierarchy for risk models was defined: from utopia to empirical data. *J Clin Epidemiol* 74, 167–176.
+- Davison, A. C. & Hinkley, D. V. (1997). *Bootstrap Methods and their Application*, §3.8 (hierarchical data). Cambridge University Press.
 - Vickers, A. J. & Elkin, E. B. (2006). Decision curve analysis. *Med Decis Making* 26, 565–574.
 - Pauker, S. G. & Kassirer, J. P. (1980). The threshold approach to clinical decision making. *NEJM* 302, 1109–1117.
 - Hassoon, A. & Dredze, M. Mechanism-aware adaptation of clinical-diagnostic agents (poster, Johns Hopkins University).

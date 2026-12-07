@@ -22,6 +22,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   (prompt / retrieval / capability-bound, own vs inherited error) and a fix map
   (`src/lib/eval/trace.ts`, `src/components/TraceEvalPanel.tsx`,
   `examples/traces/pe-workup.json`). Methods: `docs/EVALUATION.md`.
+- **Patient-level paired bootstrap**: an optional `patientId` column in imported
+  results; comparisons where a patient has several cases also report a CI from
+  resampling patients (`pairedClusterBootstrap`), and S_ν comparisons resample
+  patients when ids are known.
+- **Calibration slope and intercept** with Wald CIs, O/E and Spiegelhalter's z
+  (`src/lib/eval/calibration.ts`), shown next to S_ν.
+- **Stored classification runs**: "Save as benchmark run" in the classification panel
+  keeps per-case label and score in the record (`classificationCases`, optional and
+  backward compatible), so decision-aware scoring and calibration work from stored
+  runs as well as from a CSV.
+- Non-inferiority against the baseline in the vs-baseline leaderboard; tick labels on
+  line charts.
+
+### Changed
+
+- Cheapest fix: only a full repair counts as a fix by default (`improvementRatio` 0).
+  Partial improvement, when enabled, is reported separately as "improved by prompt /
+  retrieval (not fixed)".
+- Trace scoring: `L_C` stays in [0, 1] (each acquisition is one
+  acquisition-after-commitment check); only coherence issues up to the committed
+  diagnosis make a correct diagnosis a lucky hit; an acquisition output that is not
+  one of its options, and duplicate (case, model, condition, upstream) traces, are
+  errors.
+- Paired comparison: a case with a missing value for any label is reported as missing
+  rather than averaged over the other labels; the CI label follows α, and α outside
+  (0, 0.5) is refused; NaN p-values are rejected by Holm/BH; the comparison and trace
+  views use stacked layouts that fit the sidebar.
+- S_ν kernel weights are precomputed once per ν, so large comparisons stay fast.
 
 ## [0.15.0] — Batch benchmarking, Excel-results import & mask-difference visuals
 
