@@ -49,17 +49,18 @@ EXTERNAL_DATA_THRESHOLD = 1_900_000_000  # protobuf limit is 2 GiB
 IMAGENET_MEAN = [0.485, 0.456, 0.406]
 IMAGENET_STD = [0.229, 0.224, 0.225]
 
-# Small enough to export in seconds; same code paths as ViT-L.
+# Small enough to export in seconds; same code paths as ViT-L. Head sizes stay at 48 and
+# 32 (ViT-L: 64 and 32): the 3D rotary embedding splits each head in three.
 SELF_TEST_CONFIG: dict[str, Any] = {
     "patch_size": 16,
     "crop_size": 64,
     "frames_per_clip": 8,
     "tubelet_size": 2,
-    "hidden_size": 64,
-    "num_attention_heads": 4,
+    "hidden_size": 96,
+    "num_attention_heads": 2,
     "num_hidden_layers": 2,
-    "pred_hidden_size": 32,
-    "pred_num_attention_heads": 4,
+    "pred_hidden_size": 64,
+    "pred_num_attention_heads": 2,
     "pred_num_hidden_layers": 2,
     "pred_num_mask_tokens": 10,
     "num_pooler_layers": 1,
@@ -135,7 +136,7 @@ def build_manifest(
     m: dict[str, Any] = {
         "schema": "tamias.foundation.v1",
         "runtime": "ort",
-        "version": f"{revision[:12]}-{dtype}",
+        "version": f"self-test-{dtype}" if self_test else f"{revision[:12]}-{dtype}",
         "family": "jepa",
         "license": license_block,
         "preferredEP": "auto",
@@ -192,9 +193,14 @@ def finalise_onnx(path: Path, fp16: bool, slim: bool) -> None:
 
         model = onnxslim.slim(model)
     if fp16:
-        from onnxconverter_common.float16 import convert_float_to_float16
+        from onnxruntime.transformers.onnx_model import OnnxModel
 
-        model = convert_float_to_float16(model, keep_io_types=True, disable_shape_infer=True)
+        # fp16 weights and compute, fp32 inputs and outputs (the app feeds Float32Array).
+        # The converter appends its Cast nodes at the end of the graph: sort afterwards.
+        om = OnnxModel(model)
+        om.convert_float_to_float16(use_symbolic_shape_infer=False, keep_io_types=True)
+        om.topological_sort()
+        model = om.model
     data = path.with_name(path.name + "_data")
     if data.exists():
         data.unlink()
@@ -217,7 +223,7 @@ def load_model(args: argparse.Namespace):
         model.save_pretrained(args.out / "torch-self-test")
         return model
     return AutoModel.from_pretrained(args.model, revision=args.revision, attn_implementation="eager",
-                                     torch_dtype=torch.float32).eval()
+                                     dtype=torch.float32).eval()
 
 
 def export(args: argparse.Namespace) -> dict[str, Any]:

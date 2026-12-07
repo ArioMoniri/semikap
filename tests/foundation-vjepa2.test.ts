@@ -17,9 +17,9 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseFoundationManifest, type OrtEmbeddingManifest } from '../src/lib/foundation/manifest';
+import { parseFoundationManifest, type OrtEmbeddingManifest, type WorldModelManifest } from '../src/lib/foundation/manifest';
 import { imageToTensor } from '../src/lib/foundation/preprocess';
-import { createOrtModel, embedItems } from '../src/lib/foundation/engines/ort-engine';
+import { createOrtModel, embedItems, evaluateWorldModel } from '../src/lib/foundation/engines/ort-engine';
 import { requiredFiles } from '../src/lib/foundation/hub';
 import { recommendedFoundationModels } from '../src/lib/registry/recommended';
 import type { ImageItem } from '../src/lib/foundation/image-source';
@@ -174,6 +174,35 @@ describe('scripts/vjepa2/export_vjepa2_onnx.py manifests', () => {
     const m = parseFoundationManifest(fx.selfTest);
     expect(m.license.clinicalUse).toBe('prohibited');
     expect(m.source).toBeUndefined();
+  });
+});
+
+/**
+ * Opt-in: a folder written by scripts/vjepa2/export_vjepa2_onnx.py (encoder + predictor and
+ * tamias-manifest.json), run as a world model through the app's engine:
+ *
+ *   VJEPA2_EXPORT_DIR=out/vjepa2-vitl npx vitest run tests/foundation-vjepa2.test.ts
+ */
+const EXPORT = process.env.VJEPA2_EXPORT_DIR;
+describe.skipIf(!EXPORT)('V-JEPA 2 export from scripts/vjepa2, as a world model (opt-in)', () => {
+  it('loads the written manifest and predicts future frames of a clip', { timeout: 1_800_000 }, async () => {
+    const m = parseFoundationManifest(JSON.parse(readFileSync(join(EXPORT!, 'tamias-manifest.json'), 'utf8'))) as WorldModelManifest;
+    expect(m.task).toBe('world-model');
+    const files = Object.fromEntries(m.files.map((f) => [f.path, new Uint8Array(readFileSync(join(EXPORT!, f.path)))]));
+    const model = await createOrtModel(m, files, 'wasm');
+    const frames = [0, 1, 2, 3].map((i) => formulaImage(i, 320, 300));
+    const r = await evaluateWorldModel(model, frames, { protocol: 'causal-future', contextFrames: 2 });
+    expect(r.tokenGrid).toEqual({ t: 2, h: 16, w: 16 });
+    expect(r.dim).toBe(1024);
+    expect(r.contextEncoding).toBe('context-only');
+    const c = r.causal!;
+    expect(c.targets).toBe(256);
+    for (const v of [c.l1, c.cosine, c.baselineMeanL1, c.baselineCopyLastL1]) expect(Number.isFinite(v)).toBe(true);
+    console.log(
+      `V-JEPA 2 export: L1 ${c.l1.toFixed(4)}, cosine ${c.cosine.toFixed(4)}, mean-context L1 ${c.baselineMeanL1.toFixed(4)}, ` +
+        `copy-last L1 ${c.baselineCopyLastL1.toFixed(4)}; encoder ${r.encoderMs.toFixed(0)} ms, predictor ${r.predictorMs.toFixed(0)} ms`,
+    );
+    await model.release();
   });
 });
 

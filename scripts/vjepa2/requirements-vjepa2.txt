@@ -1,4 +1,4 @@
-# V-JEPA 2 ONNX export and validation, CPU only. Python 3.11 or 3.12.
+# V-JEPA 2 ONNX export and validation, CPU only. Tested with Python 3.13 and exactly these pins.
 #
 # Install torch from the CPU index first (the PyPI wheel pulls several GB of CUDA libraries):
 #   python -m venv .venv-vjepa2 && . .venv-vjepa2/bin/activate
@@ -14,6 +14,5 @@ safetensors==0.8.0
 onnx==1.23.2
 onnxruntime==1.32.0
 onnxscript==0.7.2
-onnxconverter-common==1.16.0
 onnxslim==0.1.99
 numpy==2.5.5

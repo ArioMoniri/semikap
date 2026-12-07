@@ -89,7 +89,7 @@ def load_torch_model(model: str, revision: str | None):
     import torch
     from transformers import AutoModel
 
-    kw: dict[str, Any] = {"attn_implementation": "eager", "torch_dtype": torch.float32}
+    kw: dict[str, Any] = {"attn_implementation": "eager", "dtype": torch.float32}
     if revision and not Path(model).exists():
         kw["revision"] = revision
     return AutoModel.from_pretrained(model, **kw).eval()
