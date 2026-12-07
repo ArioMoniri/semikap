@@ -26,15 +26,16 @@ const foundationSources = [
   'src/workers/foundation.worker.ts',
   'src/components/FoundationPanel.tsx',
   'src/components/FoundationBenchmarkPanel.tsx',
+  'src/components/HallucinationBenchmark.tsx',
   'src/components/ModelsWorkspace.tsx',
 ];
 const read = (f: string) => readFileSync(f, 'utf8');
-const FETCH = /\bfetch\s*\(/g;
+// Not global: a /g regex keeps lastIndex between .test() calls and skips matches in the next file.
+const FETCH = /\bfetch\s*\(/;
 
 describe('foundation-model egress', () => {
   it('only runtime.ts and the Transformers.js local fetch shim call fetch()', () => {
     const callers = foundationSources.filter((f) => FETCH.test(read(f))).sort();
-    FETCH.lastIndex = 0;
     expect(callers).toEqual([
       'src/lib/foundation/engines/tjs-engine.ts',
       'src/lib/foundation/engines/tjs-local.ts',

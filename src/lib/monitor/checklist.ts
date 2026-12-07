@@ -149,11 +149,11 @@ function gatherEvidence(input: ChecklistInput): Evidence {
     const models = uniq(bench.map((b) => `${b.model.name} ${b.model.version} (sha256 ${b.model.sha256.slice(0, 12) || 'n/a'})`));
     return { ...none, model: `Benchmark runs: ${bench.length}; models: ${models.join('; ')}.` };
   }
-  const sorted = [...recs].sort((a, b) => Date.parse(a.examDateTime) - Date.parse(b.examDateTime));
-  const first = sorted[0]!.examDateTime.slice(0, 10);
-  const last = sorted[sorted.length - 1]!.examDateTime.slice(0, 10);
+  const sorted = [...recs].sort((a, b) => Date.parse(a.examDate) - Date.parse(b.examDate));
+  const first = sorted[0]!.examDate.slice(0, 10);
+  const last = sorted[sorted.length - 1]!.examDate.slice(0, 10);
   const sites = uniq(recs.map((r) => r.site));
-  const scanners = uniq(recs.map((r) => [r.manufacturer, r.scannerModel].filter(Boolean).join(' ') || undefined));
+  const scanners = uniq(recs.map((r) => [r.manufacturer, r.modelName].filter(Boolean).join(' ') || undefined));
   const software = uniq(recs.map((r) => r.softwareVersion));
   const kernels = uniq(recs.map((r) => r.convolutionKernel));
   const conc = monitorConcordance(recs, { reference: input.reference });
@@ -164,11 +164,11 @@ function gatherEvidence(input: ChecklistInput): Evidence {
   const extractors = uniq(recs.map((r) => r.read?.extractorVersion));
   const shownKnown = recs.filter((r) => r.aiShownToReader !== undefined);
   const shown = shownKnown.filter((r) => r.aiShownToReader).length;
-  const models = uniq(recs.map((r) => `${r.ai.modelId} ${r.ai.modelVersion}${r.ai.useCase ? ` (${r.ai.useCase})` : ''}`));
+  const models = uniq(recs.map((r) => `${r.aiResult.model} ${r.aiResult.swVersion}${r.aiResult.resultIndicator ? ` (${r.aiResult.resultIndicator})` : ''}`));
   const hashes = uniq(bench.map((b) => (b.model.sha256 ? `${b.model.name} ${b.model.version} sha256 ${b.model.sha256.slice(0, 12)}` : undefined)));
-  const thresholds = uniq(recs.map((r) => (r.ai.threshold !== undefined ? String(r.ai.threshold) : undefined)));
-  const withScore = recs.filter((r) => r.ai.score !== undefined).length;
-  const dicomFields = ['manufacturer', 'scannerModel', 'softwareVersion', 'kvp', 'sliceThicknessMm', 'convolutionKernel', 'ageBand', 'sex'] as const;
+  const thresholds = uniq(recs.map((r) => (r.aiResult.threshold !== undefined ? String(r.aiResult.threshold) : undefined)));
+  const withScore = recs.filter((r) => r.aiResult.score !== undefined).length;
+  const dicomFields = ['manufacturer', 'modelName', 'softwareVersion', 'kvp', 'sliceThickness', 'convolutionKernel', 'ageBand', 'sex'] as const;
   const completeness = dicomFields
     .map((f) => `${f} ${Math.round((100 * recs.filter((r) => r[f] !== undefined).length) / recs.length)}%`)
     .join(', ');
@@ -180,10 +180,10 @@ function gatherEvidence(input: ChecklistInput): Evidence {
     dataSources: `${recs.length} exams from ${sites.length || 'an unrecorded number of'} site(s)${sites.length ? ` (${sites.join(', ')})` : ''}, exam dates ${first} to ${last}; consecutive AI transactions as logged locally.`,
     setting: sites.length ? `Sites: ${sites.join(', ')}; exam dates ${first} to ${last}.` : `Exam dates ${first} to ${last}; site not recorded.`,
     acquisition: scanners.length
-      ? `Scanners: ${scanners.join('; ')}. Software versions: ${software.join(', ') || 'not recorded'}. Kernels: ${kernels.join(', ') || 'not recorded'}. kVp ${range(recs.map((r) => r.kvp)) ?? 'not recorded'}; slice thickness ${range(recs.map((r) => r.sliceThicknessMm)) ?? 'not recorded'} mm.`
+      ? `Scanners: ${scanners.join('; ')}. Software versions: ${software.join(', ') || 'not recorded'}. Kernels: ${kernels.join(', ') || 'not recorded'}. kVp ${range(recs.map((r) => r.kvp)) ?? 'not recorded'}; slice thickness ${range(recs.map((r) => r.sliceThickness)) ?? 'not recorded'} mm.`
       : null,
     deidentification:
-      'Records hold pseudonymised exam and patient keys, age bands and sex only. Fields named like direct identifiers (names, patient IDs, accession numbers, UIDs, exact ages) are rejected. examId and patientKey must look like hashes (16-128 lowercase hex characters, optionally prefixed); raw accession numbers, MRNs and DICOM UIDs fail this check, but a format check cannot prove a value was hashed. In-app pseudonymisation is a SHA-256 with a per-profile random salt that stays on this device and is not exported. All processing is on the local device.',
+      'Records hold pseudonymised accession, patient and physician keys, age bands, sex, race and ethnicity; no names, birth dates, exact ages, report text or device serial numbers. Fields named like direct identifiers are rejected. accessionNumber, acrId and read.physicianId must look like hashes (16-128 lowercase hex characters, optionally prefixed); raw accession numbers, MRNs and DICOM UIDs fail this check, but a format check cannot prove a value was hashed. In-app pseudonymisation is a SHA-256 with a per-profile random salt that stays on this device and is not exported. All processing is on the local device.',
     demographics: `Age bands: ${counts(recs.map((r) => r.ageBand))}. Sex: ${counts(recs.map((r) => r.sex))}.`,
     missingData: `Field completeness: ${completeness}. Reads missing for ${ex.referenceMissing} exams, uncertain for ${ex.referenceUncertain}; AI indeterminate ${ex.aiIndeterminate}, failed ${ex.aiFailed}. Exams with missing labels are excluded from agreement statistics, not imputed.`,
     referenceStandard: `${input.reference === 'truth' ? `Reference for concordance is adjudicated truth (n = ${truth.n}); radiologist reads are also recorded` : 'Reference for concordance is the radiologist read'} (${readSources || 'none recorded'}${extractors.length ? `; extractor versions ${extractors.join(', ')}` : ''}). Report-derived labels measure agreement with the report and are not ground truth. Adjudicated truth is available for ${truth.n} exams.`,

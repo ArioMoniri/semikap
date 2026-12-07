@@ -14,6 +14,8 @@ import { cn } from '../../lib/ui/cn';
 interface Pt {
   x: number;
   y: number;
+  /** Point colour (Scatter); defaults to the first data colour. */
+  color?: SeriesColor;
 }
 
 /** A chart colour: data series 1–6 in registry order, or the reference grey. */
@@ -289,6 +291,7 @@ export function Scatter({
   xLabel,
   yLabel,
   refLines = [],
+  groups = [],
   width = 320,
   height = 240,
 }: {
@@ -296,6 +299,8 @@ export function Scatter({
   xLabel: string;
   yLabel: string;
   refLines?: { y: number; color: SeriesColor; dash?: boolean; label?: string }[];
+  /** Legend entries for coloured points. */
+  groups?: { label: string; color: SeriesColor }[];
   width?: number;
   height?: number;
 }) {
@@ -329,11 +334,16 @@ export function Scatter({
           />
         ))}
         {points.map((p, i) => (
-          <circle key={i} cx={sx(p.x)} cy={sy(p.y)} r={2.5} opacity={0.75} style={{ fill: colorVar(1) }} />
+          <circle key={i} cx={sx(p.x)} cy={sy(p.y)} r={2.5} opacity={0.75} style={{ fill: colorVar(p.color ?? 1) }} />
         ))}
       </ChartSvg>
-      {labelled.length > 0 && (
-        <Legend items={labelled.map((r) => ({ label: r.label!, color: r.color, dash: r.dash }))} />
+      {labelled.length + groups.length > 0 && (
+        <Legend
+          items={[
+            ...groups.map((g) => ({ label: g.label, color: g.color, dot: true })),
+            ...labelled.map((r) => ({ label: r.label!, color: r.color, dash: r.dash })),
+          ]}
+        />
       )}
     </div>
   );

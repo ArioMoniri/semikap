@@ -110,14 +110,14 @@ export function proportionSubgroups<T>(
 
 export const SUBGROUP_FIELDS = [
   'scanner',
-  'scannerModel',
+  'modelName',
   'manufacturer',
   'site',
   'softwareVersion',
   'convolutionKernel',
   'ageBand',
   'sex',
-  'bodyPart',
+  'bodyPartExamined',
   'modality',
 ] as const;
 export type SubgroupField = (typeof SUBGROUP_FIELDS)[number];
@@ -135,7 +135,7 @@ export const METRIC_LABELS: Record<MonitorMetric, string> = {
 /** Subgroup label for a record; "scanner" joins manufacturer and model. */
 export function subgroupKey(r: MonitorRecord, field: SubgroupField): string {
   if (field === 'scanner') {
-    const parts = [r.manufacturer, r.scannerModel].filter((s): s is string => !!s);
+    const parts = [r.manufacturer, r.modelName].filter((s): s is string => !!s);
     return parts.length > 0 ? parts.join(' ') : 'unknown';
   }
   const v = r[field];
@@ -162,10 +162,10 @@ export function monitorSubgroups(
   const reference = opts.reference ?? 'read';
   const items: Paired[] = [];
   for (const r of records) {
-    if (r.ai.result !== 'positive' && r.ai.result !== 'negative') continue;
+    if (r.aiResult.result !== 'positive' && r.aiResult.result !== 'negative') continue;
     const label = reference === 'read' ? r.read?.result : r.truth?.result;
     const ref = label === 'positive' ? 1 : label === 'negative' ? 0 : null;
-    items.push({ r, ai: r.ai.result === 'positive' ? 1 : 0, ref });
+    items.push({ r, ai: r.aiResult.result === 'positive' ? 1 : 0, ref });
   }
   const keyOf = (p: Paired) => subgroupKey(p.r, field);
   const m = { minN: opts.minN };
