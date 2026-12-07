@@ -24,10 +24,8 @@
  *      StudyDescription, ModalitiesInStudy, NumberOfStudyRelatedSeries…)
  *   2. listSeries(StudyInstanceUID) → series in that study (Modality,
  *      SeriesDescription, NumberOfSeriesRelatedInstances)
- *   3. downloadSeries(StudyInstanceUID, SeriesInstanceUID, onProgress) →
- *      array of `{ name, bytes }` ready for `loadPrimaryFromFiles()`.
- *      Caches in OPFS so re-loading the same series after a reload is
- *      instant and bandwidth-free.
+ *   3. the chosen series opens in the OHIF viewer through its `idc`
+ *      DICOMweb data source (same proxy); TAMIAS downloads nothing itself.
  */
 
 const IDC_BASE =
@@ -120,6 +118,45 @@ function readTagArray(row: Record<string, unknown>, tag: string): string[] {
   return cell.Value.map((v) => (typeof v === 'string' ? v : String(v)));
 }
 
+/**
+ * fetch() against the IDC proxy with errors a user can act on: a network
+ * failure says what was being done and to retry; 429 names the daily quota.
+ */
+async function idcFetch(url: string, what: string): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: { Accept: 'application/dicom+json' } });
+  } catch {
+    throw new Error(
+      `Could not reach the IDC proxy (proxy.imaging.datacommons.cancer.gov) while ${what}. Check the network connection and try again.`
+    );
+  }
+  if (res.status === 429) {
+    throw new Error(`The IDC proxy refused the request while ${what}: its daily request quota for this network is used up. Try again tomorrow.`);
+  }
+  return res;
+}
+
+/** Display name of an IDC series, with its image count when known. */
+export function seriesLabel(s: Pick<IdcSeries, 'SeriesDescription' | 'Modality' | 'NumberOfInstances'>): string {
+  const name = s.SeriesDescription || s.Modality || 'IDC series';
+  if (!s.NumberOfInstances) return name;
+  return `${name} (${s.NumberOfInstances} image${s.NumberOfInstances === 1 ? '' : 's'})`;
+}
+
+/** Instance count of a series from a QIDO-RS instance query (one UID per row). */
+async function countInstances(StudyInstanceUID: string, SeriesInstanceUID: string): Promise<number> {
+  try {
+    const url = `${IDC_BASE}/studies/${StudyInstanceUID}/series/${SeriesInstanceUID}/instances?includefield=00080018`;
+    const res = await idcFetch(url, 'counting the images of a series');
+    if (!res.ok) return 0;
+    const rows = (await res.json()) as unknown[];
+    return Array.isArray(rows) ? rows.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 function readTagInt(row: Record<string, unknown>, tag: string): number {
   const v = readTag(row, tag);
   const n = Number.parseInt(v, 10);
@@ -170,7 +207,7 @@ function buildStudyQuery(filters: SearchFilters): string {
  */
 export async function searchStudies(filters: SearchFilters): Promise<IdcStudy[]> {
   const url = `${IDC_BASE}/studies?${buildStudyQuery(filters)}`;
-  const res = await fetch(url, { headers: { Accept: 'application/dicom+json' } });
+  const res = await idcFetch(url, 'searching studies');
   if (res.status === 204) return [];
   if (!res.ok) {
     // v0.9.2 — surface the server's actual error message (Google
@@ -224,13 +261,13 @@ export async function listSeries(StudyInstanceUID: string): Promise<IdcSeries[]>
     ].join(',')
   );
   const url = `${IDC_BASE}/studies/${StudyInstanceUID}/series?${params}`;
-  const res = await fetch(url, { headers: { Accept: 'application/dicom+json' } });
+  const res = await idcFetch(url, 'listing series');
   if (res.status === 204) return [];
   if (!res.ok) {
-    throw new Error(`IDC series list failed: ${res.status} ${res.statusText}`);
+    throw new Error(`IDC series list failed: ${res.status} ${res.statusText}. Try again.`);
   }
   const rows = (await res.json()) as Array<Record<string, unknown>>;
-  return rows.map((r) => ({
+  const series = rows.map((r) => ({
     SeriesInstanceUID: readTag(r, SERIES_TAGS.SeriesInstanceUID),
     StudyInstanceUID,
     SeriesNumber: readTagInt(r, SERIES_TAGS.SeriesNumber),
@@ -239,6 +276,17 @@ export async function listSeries(StudyInstanceUID: string): Promise<IdcSeries[]>
     BodyPart: readTag(r, SERIES_TAGS.BodyPartExamined),
     NumberOfInstances: readTagInt(r, SERIES_TAGS.NumberOfSeriesRelatedInstances),
   }));
+  // The proxy does not always return NumberOfSeriesRelatedInstances: count
+  // the instances of those series instead (a few at a time).
+  const missing = series.filter((x) => !x.NumberOfInstances);
+  for (let i = 0; i < missing.length; i += 4) {
+    await Promise.all(
+      missing.slice(i, i + 4).map(async (x) => {
+        x.NumberOfInstances = await countInstances(StudyInstanceUID, x.SeriesInstanceUID);
+      })
+    );
+  }
+  return series;
 }
 
 /** OPFS root, or null where OPFS is unavailable. The `idc/` directory holds

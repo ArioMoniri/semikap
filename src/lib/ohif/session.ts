@@ -99,6 +99,11 @@ export async function openIdcSeries(studyInstanceUID: string, seriesInstanceUID:
     await openIdc(studyInstanceUID, seriesInstanceUID, name);
   } catch (e) {
     if (isSupersededOpen(e)) return;
+    if (/Timed out/.test((e as Error).message)) {
+      throw new Error(
+        'the viewer did not receive its images within 2 minutes (no network, or the IDC proxy’s daily quota is used up). Try again.'
+      );
+    }
     throw e;
   }
 }

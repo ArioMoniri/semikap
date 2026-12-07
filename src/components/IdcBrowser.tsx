@@ -4,6 +4,7 @@ import {
   searchStudies,
   listSeries,
   pingProxy,
+  seriesLabel,
   getCacheUsage,
   clearCache,
   type IdcStudy,
@@ -137,7 +138,7 @@ export function IdcBrowser() {
     async (series: IdcSeries) => {
       setDownloading(series.SeriesInstanceUID);
       try {
-        const name = `${series.SeriesDescription || series.Modality || 'IDC series'} (${series.NumberOfInstances})`;
+        const name = seriesLabel(series);
         await openIdcSeries(series.StudyInstanceUID, series.SeriesInstanceUID, name);
         // Collapse the panel so the viewer is unobstructed.
         setOpen(false);
