@@ -38,11 +38,11 @@ test('a registered model shows its browser-runtime check and exports its record'
     buffer: readFileSync('examples/threshold_seg.json'),
   });
   await page.getByRole('button', { name: 'Add model' }).last().click();
-  await expect(page.getByText(/Browser runtime: WASM ok, WebGPU ok/)).toBeVisible();
 
-  await page.getByRole('button', { name: 'Intensity-Threshold-Test' }).click();
+  await page.getByRole('button', { name: 'Intensity-Threshold-Test', exact: true }).click();
   const check = page.getByLabel('Browser runtime check');
   await expect(check).toContainText('WASM: ok');
+  await expect(check).toContainText('WebGPU: ok');
   await expect(check).toContainText('Precision: inputs float32');
   await expect(page.getByText('voxels [1×1×z×y×x] float32')).toBeVisible();
 
