@@ -207,3 +207,49 @@ test('a DICOM folder becomes a case-level dataset manifest without identifying v
   for (const phi of ['Doe', 'MRN77', 'ct1.dcm', '1.2.826.0.1.1.1']) expect(text).not.toContain(phi);
   expect(errors).toEqual([]);
 });
+
+test('the report has models, case-level outputs and runtime, prints, and each model gets an addendum', async ({ page }) => {
+  const errors = trackErrors(page);
+  const sample = {
+    schema: 'tamias.runtime.v1',
+    id: 'r1',
+    at: '2026-12-07T10:00:00.000Z',
+    model: { name: 'Alpha', version: 'imported', sha256: '' },
+    ok: true,
+    provider: 'wasm',
+    timings: { loadMs: 90, inferMs: 700, totalMs: 900 },
+    env: { browser: 'Chrome', browserVersion: '131', os: 'Linux' },
+  };
+  await page.addInitScript((value) => localStorage.setItem('tamias.runtime.v1__u_local-default', value), JSON.stringify([sample]));
+  await page.goto('/');
+  await openWorkspace(page, 'Benchmark');
+  await openBenchmarkPage(page, 'Import results');
+  const results = ['caseId,model,dice,hd95', 'c1,Alpha,0.91,3', 'c2,Alpha,0.62,7', 'c1,Beta,0.8,4'].join('\n');
+  await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({
+    name: 'r.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(results),
+  });
+  await expect(page.getByText(/Imported 3 rows for 2 models/)).toBeVisible();
+
+  await openBenchmarkPage(page, 'Leaderboard');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Report', exact: true }).click();
+  const html = readFileSync(await (await download).path(), 'utf8');
+  for (const h of ['Case-level outputs', 'Runtime and environment']) expect(html).toContain(`<h2>${h}</h2>`);
+  expect(html).toContain('<td>Alpha</td><td>c2</td><td>1</td><td>0.620</td>');
+  expect(html).toContain('This report was made on');
+
+  await page.getByRole('button', { name: 'Print or save as PDF' }).click();
+  const frame = page.locator('iframe#tamias-print-frame');
+  await expect(frame).toHaveAttribute('srcdoc', /Case-level outputs/);
+
+  await openBenchmarkPage(page, 'Analysis and governance');
+  const addendum = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download addendum' }).click();
+  const md = readFileSync(await (await addendum).path(), 'utf8');
+  expect(md).toContain('# Local results addendum: Alpha imported');
+  expect(md).toContain('# Local results addendum: Beta imported');
+  expect(md).toContain('| Chrome 131 · Linux · wasm | 1 | 0 | 90 | 700 | 900 | 900 |');
+  expect(errors).toEqual([]);
+});

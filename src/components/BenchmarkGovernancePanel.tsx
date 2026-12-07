@@ -17,6 +17,9 @@ import type { ModelRecord } from '../lib/state/store';
 import type { ReferenceSnapshot } from '../lib/state/benchmarkStore';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { downloadText } from '../lib/ui/download';
+import { modelCardAddendum } from '../lib/registry/model-card-addendum';
+import { listRuntimeSamples, summarizeRuntime } from '../lib/benchmark/runtime-log';
+import { loadDicomDataset } from '../lib/datasets/dicom-manifest';
 import { ActionButton } from './ui/Button';
 import { InlineMessage } from './ui/Panel';
 import { count } from '../lib/ui/format';
@@ -51,6 +54,18 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
       'text/markdown'
     );
     setNotice(`Model card generated for "${loadedModel.manifest.name}".`);
+  }
+
+  function onAddendum() {
+    const now = new Date().toISOString();
+    const runtime = summarizeRuntime(listRuntimeSamples(profileId!));
+    const dataset = loadDicomDataset(profileId!);
+    const models = new Map(records.map((r) => [`${r.model.sha256}|${r.model.name}|${r.model.version}`, r.model]));
+    const md = [...models.values()]
+      .map((model) => modelCardAddendum({ model, records, runtime, ...(dataset ? { dataset } : {}), generatedAt: now }))
+      .join('\n---\n\n');
+    downloadText('model-card-addendum.md', md, 'text/markdown');
+    setNotice(`Local results addendum written for ${count(models.size, 'model')}.`);
   }
 
   function onBenchmarkDefinition() {
@@ -111,6 +126,21 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
           wrapperClassName="justify-end"
         >
           <FileText /> Download model card
+        </ActionButton>
+      ),
+    },
+    {
+      title: 'Model card addendum',
+      description:
+        'The local results of each scored model, as Markdown to add to its model card: scores, subgroups, runtime per environment, and what was not measured.',
+      button: (
+        <ActionButton
+          onClick={onAddendum}
+          disabled={records.length === 0}
+          reason="Score or import results first."
+          wrapperClassName="justify-end"
+        >
+          <FileText /> Download addendum
         </ActionButton>
       ),
     },

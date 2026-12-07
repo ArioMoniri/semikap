@@ -3,6 +3,7 @@ import {
   appendRuntimeSample,
   clearRuntimeSamples,
   environmentLabel,
+  environmentRows,
   listRuntimeSamples,
   logRun,
   memorySnapshot,
@@ -178,5 +179,19 @@ describe('logRun', () => {
     expect(s.schema).toBe('tamias.runtime.v1');
     expect(typeof s.env.browser).toBe('string');
     expect(listRuntimeSamples('p', store)).toEqual([s]);
+  });
+});
+
+describe('environmentRows', () => {
+  it('lists what is known and skips what is not', () => {
+    expect(
+      environmentRows({ browser: 'Firefox', browserVersion: '133', os: 'macOS', crossOriginIsolated: false }, 'wasm', '0.15.0')
+    ).toEqual([
+      ['Browser', 'Firefox 133'],
+      ['Operating system', 'macOS'],
+      ['Execution provider', 'wasm'],
+      ['Cross-origin isolated', 'no'],
+      ['TAMIAS version', '0.15.0'],
+    ]);
   });
 });

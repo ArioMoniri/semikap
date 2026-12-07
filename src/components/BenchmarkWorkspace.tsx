@@ -15,7 +15,7 @@
 
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import * as Comlink from 'comlink';
-import { Crosshair, Download, Play, Trash2, X } from 'lucide-react';
+import { Crosshair, Download, Play, Printer, Trash2, X } from 'lucide-react';
 import { useAppStore, type VolumeRecord } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { ohifBridge } from '../lib/ohif/instance';
@@ -52,7 +52,10 @@ import { BenchmarkAnalysisPanel } from './BenchmarkAnalysisPanel';
 import { BenchmarkGovernancePanel } from './BenchmarkGovernancePanel';
 import { BenchmarkRuntimePanel } from './BenchmarkRuntimePanel';
 import { BenchmarkDatasetPanel } from './BenchmarkDatasetPanel';
-import { caseMetaFromDicom } from '../lib/datasets/dicom-manifest';
+import { environmentRows, listRuntimeSamples, runtimeEnvironment, summarizeRuntime } from '../lib/benchmark/runtime-log';
+import { buildModelRecord } from '../lib/registry/model-record';
+import { printHtml } from '../lib/ui/print';
+import { caseMetaFromDicom, DICOM_DATASET_EVENT, loadDicomDataset, type StoredDicomDataset } from '../lib/datasets/dicom-manifest';
 import type { CaseMeta } from '../lib/datasets/manifest';
 import { parseDicomPart10 } from '../lib/ohif/dicom-json';
 import { BenchmarkClassifyPanel } from './BenchmarkClassifyPanel';
@@ -299,6 +302,13 @@ export function BenchmarkWorkspace({
   const [predSegId, setPredSegId] = useState('');
 
   const entries = useRegistry();
+  const [dicomDataset, setDicomDataset] = useState<StoredDicomDataset | null>(null);
+  useEffect(() => {
+    const refresh = () => setDicomDataset(profileId ? loadDicomDataset(profileId) : null);
+    refresh();
+    globalThis.addEventListener(DICOM_DATASET_EVENT, refresh);
+    return () => globalThis.removeEventListener(DICOM_DATASET_EVENT, refresh);
+  }, [profileId]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -544,6 +554,24 @@ export function BenchmarkWorkspace({
   }
 
   const summary = summarizeSegmentation(records);
+
+  /** The full report: models, data, metrics, case-level outputs, runtime and this environment. */
+  function fullReport(): string {
+    const now = new Date().toISOString();
+    const used = new Set(records.map((r) => r.model.sha256));
+    const runtime = summarizeRuntime(listRuntimeSamples(profileId!));
+    return generateHtmlReport({
+      profileName: profileId!,
+      generatedAt: now,
+      records,
+      summary,
+      models: entries.filter((e) => used.has(e.hash)).map((e) => buildModelRecord(e, now)),
+      ...(dicomDataset ? { dataset: dicomDataset } : {}),
+      runtime,
+      environment: environmentRows(runtimeEnvironment(backend, navigator), backend?.provider ?? 'not resolved', __APP_VERSION__),
+      caseLevel: true,
+    });
+  }
   // One set of counts per task, so every block describes the same records the same way.
   const byTask = summarizeByTask(records);
   const exportButtons = records.length > 0 && (
@@ -558,18 +586,11 @@ export function BenchmarkWorkspace({
       >
         <Download /> JSON
       </Button>
-      <Button
-        variant="ghost"
-        size="xs"
-        onClick={() =>
-          download(
-            'tamias-benchmark-report.html',
-            generateHtmlReport({ profileName: profileId!, generatedAt: new Date().toISOString(), records, summary }),
-            'text/html'
-          )
-        }
-      >
+      <Button variant="ghost" size="xs" onClick={() => download('tamias-benchmark-report.html', fullReport(), 'text/html')}>
         <Download /> Report
+      </Button>
+      <Button variant="ghost" size="xs" onClick={() => printHtml(fullReport())}>
+        <Printer /> Print or save as PDF
       </Button>
       <Button variant="ghost" size="xs" onClick={() => void onClearRecords()}>
         Clear results

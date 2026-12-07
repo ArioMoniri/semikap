@@ -296,3 +296,18 @@ export function runtimeSamplesToCsv(samples: readonly RuntimeSample[]): string {
   );
   return [header.join(','), ...rows].join('\n') + '\n';
 }
+
+/** Label/value rows describing where something ran, for reports and bundles. */
+export function environmentRows(env: RuntimeEnvironment, provider: string, appVersion: string): Array<[string, string]> {
+  const rows: Array<[string, string]> = [
+    ['Browser', `${env.browser} ${env.browserVersion}`.trim()],
+    ['Operating system', env.os],
+    ['Execution provider', provider],
+  ];
+  if (env.adapter) rows.push(['GPU adapter', env.adapter]);
+  if (env.wasmThreads !== undefined) rows.push(['WASM threads', String(env.wasmThreads)]);
+  if (env.crossOriginIsolated !== undefined) rows.push(['Cross-origin isolated', env.crossOriginIsolated ? 'yes' : 'no']);
+  if (env.hardwareConcurrency !== undefined) rows.push(['Logical processors', String(env.hardwareConcurrency)]);
+  rows.push(['TAMIAS version', appVersion]);
+  return rows;
+}
