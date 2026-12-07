@@ -162,9 +162,11 @@ describe('segmentation metrics against MONAI (in SciPy) and SimpleITK', () => {
  * Detection, from an independent NumPy implementation (scratch script): per image,
  * predictions in descending score order take the unmatched reference with the highest
  * IoU >= 0.3; AP is `voc_ap(use_07_metric=False)` from the VOC devkit (py-faster-rcnn);
- * the FROC summary (CPM) is the mean of `np.interp` at 1/8, 1/4, 1/2, 1, 2, 4 and 8
- * false positives per image on the FROC curve, as the LUNA16 evaluation script does,
- * keeping the highest sensitivity at each false-positive rate.
+ * the FROC summary (CPM) is the mean sensitivity at 1/8, 1/4, 1/2, 1, 2, 4 and 8 false
+ * positives per image, read with the step rule (best sensitivity at or below each rate,
+ * the curve starting at 0 FP and sensitivity 0). Checked by hand from the operating
+ * points: (0, 1/6) (0, 2/6) (0, 3/6) (0.25, 3/6) (0.5, 3/6) (0.75, 3/6) (0.75, 4/6)
+ * (0.75, 5/6) (1, 5/6), so 0.5 at 1/8 to 1/2 and 5/6 from 1 on; CPM = (1.5 + 4·5/6)/7.
  */
 describe('detection metrics against a NumPy reference', () => {
   const box = (caseId: string, x: number, y: number, w: number, h: number, score?: number) => ({
@@ -213,5 +215,51 @@ describe('detection metrics against a NumPy reference', () => {
   it('frocSummary of an empty curve is NaN', async () => {
     const { frocSummary } = await import('../src/lib/metrics/detection');
     expect(Number.isNaN(frocSummary([]).cpm)).toBe(true);
+  });
+});
+
+describe('youdenOptimal input checks', () => {
+  /**
+   * Run youdenOptimal in a worker thread that is killed after `ms`: a synchronous
+   * infinite loop cannot be stopped by a test timeout in the same thread.
+   */
+  async function youdenInWorker(labels: number[], scores: number[], ms = 3000): Promise<{ error?: string; timedOut?: boolean }> {
+    const { readFileSync } = await import('node:fs');
+    const { transformSync } = await import('esbuild');
+    const { Worker } = await import('node:worker_threads');
+    const lib = transformSync(readFileSync('src/lib/metrics/classification.ts', 'utf8'), { loader: 'ts', format: 'cjs' }).code;
+    const code =
+      `const module = { exports: {} }; const exports = module.exports;\n${lib}\n` +
+      `const { parentPort, workerData } = require('node:worker_threads');\n` +
+      `try { module.exports.youdenOptimal(workerData.labels, workerData.scores); parentPort.postMessage({}); }\n` +
+      `catch (e) { parentPort.postMessage({ error: e.message }); }`;
+    const w = new Worker(code, { eval: true, workerData: { labels, scores } });
+    try {
+      return await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve({ timedOut: true }), ms);
+        w.once('message', (m: { error?: string }) => {
+          clearTimeout(timer);
+          resolve(m);
+        });
+        w.once('error', (e) => {
+          clearTimeout(timer);
+          reject(e);
+        });
+      });
+    } finally {
+      await w.terminate();
+    }
+  }
+
+  it('rejects a NaN score instead of looping forever', async () => {
+    const out = await youdenInWorker([1, 0, 1, 0], [0.9, NaN, 0.4, 0.1]);
+    expect(out.timedOut).toBeUndefined();
+    expect(out.error).toMatch(/finite/);
+  }, 10_000);
+
+  it('rejects labels other than 0 and 1, and infinite scores', () => {
+    expect(() => youdenOptimal([1, 2, 0], [0.9, 0.5, 0.1])).toThrow(/0 or 1/);
+    expect(() => youdenOptimal([1, 0], [Infinity, 0.1])).toThrow(/finite/);
+    expect(() => thresholdTable([1, 0], [NaN, 0.1])).toThrow(/finite/);
   });
 });

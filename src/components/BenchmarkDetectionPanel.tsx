@@ -9,9 +9,9 @@
 import { useState } from 'react';
 import { Play } from 'lucide-react';
 import { parseBoxesJson, type Box } from '../lib/datasets/boxes';
-import { detectionMetrics, frocSummary, type DetectionResult } from '../lib/metrics/detection';
+import { detectionMetrics, frocSummary, missedLesionsAt, type DetectionResult } from '../lib/metrics/detection';
 import { Scatter } from './plots/Plots';
-import { ActionButton } from './ui/Button';
+import { ActionButton, Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { InlineMessage } from './ui/Panel';
 import { Table, THead, Td, Th, Tr } from './ui/Table';
@@ -26,6 +26,8 @@ export function BenchmarkDetectionPanel() {
   const [refs, setRefs] = useState<Box[]>([]);
   const [iou, setIou] = useState(0.3);
   const [result, setResult] = useState<DetectionResult | null>(null);
+  /** Score threshold of the chosen operating point; null lists lesions missed at every threshold. */
+  const [operatingPoint, setOperatingPoint] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function loadBoxes(f: File | undefined, set: (b: Box[]) => void) {
@@ -46,7 +48,11 @@ export function BenchmarkDetectionPanel() {
     }
     const caseIds = [...new Set([...preds, ...refs].map((b) => b.caseId))];
     setResult(detectionMetrics(preds, refs, caseIds, nextIou));
+    setOperatingPoint(null);
   }
+
+  const missed = result ? (operatingPoint === null ? result.missed : missedLesionsAt(result, operatingPoint)) : [];
+  const missed3d = missed.some((m) => m.z !== undefined || m.d !== undefined);
 
   return (
     <section className="space-y-2">
@@ -127,6 +133,9 @@ export function BenchmarkDetectionPanel() {
                     <Th numeric>Score at least</Th>
                     <Th numeric>Lesion sensitivity</Th>
                     <Th numeric>False positives per image</Th>
+                    <Th>
+                      <span className="sr-only">Operating point</span>
+                    </Th>
                   </tr>
                 </THead>
                 <tbody>
@@ -137,15 +146,40 @@ export function BenchmarkDetectionPanel() {
                         <Td numeric>{fmt(p.scoreThreshold, 2)}</Td>
                         <Td numeric>{fmt(p.sensitivity)}</Td>
                         <Td numeric>{fmt(p.fpPerImage, 2)}</Td>
+                        <Td>
+                          {operatingPoint === p.scoreThreshold ? (
+                            <span className="text-body-sm text-muted">Selected</span>
+                          ) : (
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              aria-label={`Use operating point ${fmt(p.scoreThreshold, 2)}`}
+                              onClick={() => setOperatingPoint(p.scoreThreshold)}
+                            >
+                              Use
+                            </Button>
+                          )}
+                        </Td>
                       </Tr>
                     ))}
                 </tbody>
               </Table>
             </div>
           )}
-          {result.missed.length > 0 && (
-            <div className="space-y-1">
-              <div className="text-body-sm font-medium text-fg">Missed lesions ({result.missed.length})</div>
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2 text-body-sm font-medium text-fg">
+              <span>
+                {operatingPoint === null
+                  ? `Missed lesions at any threshold, all predictions kept (${missed.length})`
+                  : `Missed lesions at score ≥ ${fmt(operatingPoint, 2)} (${missed.length})`}
+              </span>
+              {operatingPoint !== null && (
+                <Button size="xs" variant="ghost" onClick={() => setOperatingPoint(null)}>
+                  Show any threshold
+                </Button>
+              )}
+            </div>
+            {missed.length > 0 && (
               <div className="max-h-56 overflow-auto">
                 <Table aria-label="Missed lesions">
                   <THead>
@@ -153,25 +187,29 @@ export function BenchmarkDetectionPanel() {
                       <Th>Case</Th>
                       <Th numeric>x</Th>
                       <Th numeric>y</Th>
+                      {missed3d && <Th numeric>z</Th>}
                       <Th numeric>Width</Th>
                       <Th numeric>Height</Th>
+                      {missed3d && <Th numeric>Depth</Th>}
                     </tr>
                   </THead>
                   <tbody>
-                    {result.missed.map((m, i) => (
+                    {missed.map((m, i) => (
                       <Tr key={`${m.caseId}-${i}`}>
                         <Td>{m.caseId}</Td>
                         <Td numeric>{m.x}</Td>
                         <Td numeric>{m.y}</Td>
+                        {missed3d && <Td numeric>{m.z ?? '-'}</Td>}
                         <Td numeric>{m.w}</Td>
                         <Td numeric>{m.h}</Td>
+                        {missed3d && <Td numeric>{m.d ?? '-'}</Td>}
                       </Tr>
                     ))}
                   </tbody>
                 </Table>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </>
       )}
       {error && <InlineMessage tone="danger">{error}</InlineMessage>}

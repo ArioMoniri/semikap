@@ -72,6 +72,15 @@ function ThresholdTable({ rows, youden, onUse }: { rows: ThresholdRow[]; youden:
   );
 }
 
+/** Threshold table and Youden point; null when a score is not finite or a label is not 0/1. */
+function thresholdViews(labels: number[], scores: number[]): { table: ThresholdRow[] | null; youden: ThresholdRow | null } {
+  try {
+    return { table: thresholdTable(labels, scores), youden: youdenOptimal(labels, scores) };
+  } catch {
+    return { table: null, youden: null };
+  }
+}
+
 export function BenchmarkClassifyPanel() {
   const [file, setFile] = useState<File | null>(null);
   const [rows, setRows] = useState<CaseLabel[]>([]);
@@ -177,8 +186,7 @@ export function BenchmarkClassifyPanel() {
             pr: prCurve(labels, scores),
             cal: calibrationCurve(labels, scores),
             cm: confusionCounts(labels, scores, threshold),
-            table: thresholdTable(labels, scores),
-            youden: youdenOptimal(labels, scores),
+            ...thresholdViews(labels, scores),
           };
         })()
       : null;
@@ -301,7 +309,7 @@ export function BenchmarkClassifyPanel() {
               <ConfusionMatrix tp={derived.cm.tp} fp={derived.cm.fp} fn={derived.cm.fn} tn={derived.cm.tn} />
             </figure>
           </div>
-          <ThresholdTable rows={derived.table} youden={derived.youden} onUse={onThreshold} />
+          {derived.table && derived.youden && <ThresholdTable rows={derived.table} youden={derived.youden} onUse={onThreshold} />}
         </>
       )}
 

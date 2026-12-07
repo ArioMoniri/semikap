@@ -86,11 +86,19 @@ test('detection reports the FROC score and lists missed lesions', async ({ page 
     { caseId: 'a', x: 10, y: 10, w: 20, h: 20 },
     { caseId: 'a', x: 60, y: 60, w: 10, h: 10 },
   ];
-  const preds = [{ caseId: 'a', x: 11, y: 11, w: 20, h: 20, score: 0.9 }, { caseId: 'a', x: 100, y: 100, w: 5, h: 5, score: 0.4 }];
+  const preds = [
+    { caseId: 'a', x: 11, y: 11, w: 20, h: 20, score: 0.9 },
+    { caseId: 'a', x: 100, y: 100, w: 5, h: 5, score: 0.4 },
+    { caseId: 'a', x: 61, y: 61, w: 10, h: 10, score: 0.3 },
+  ];
   await detect.getByLabel('Predictions').setInputFiles({ name: 'p.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(preds)) });
   await detect.getByLabel('References').setInputFiles({ name: 'r.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(refs)) });
   await detect.getByRole('button', { name: 'Score detection' }).click();
   await expect(detect.getByText(/FROC score \(CPM\)/)).toBeVisible();
+  // Every lesion is found by some prediction; at score 0.9 the second one is not.
+  await expect(detect.getByText('Missed lesions at any threshold, all predictions kept (0)')).toBeVisible();
+  await detect.getByRole('button', { name: 'Use operating point 0.90' }).click();
+  await expect(detect.getByText('Missed lesions at score ≥ 0.90 (1)')).toBeVisible();
   await expect(detect.getByRole('table', { name: 'Missed lesions' })).toContainText('60');
   await expect(detect.getByRole('table', { name: 'Detection operating points' })).toBeVisible();
   expect(errors).toEqual([]);

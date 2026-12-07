@@ -98,12 +98,22 @@ async function sha256Hex(s: string): Promise<string> {
   return toHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
 }
 
-/** Compute a {@link DatasetLockV2}: case list, labels and the whole reference set. */
+/**
+ * Compute a {@link DatasetLockV2}: case list, labels and the whole reference set.
+ * Throws when two cases share a case id: the lock could not tell them apart.
+ */
 export async function computeDatasetLockV2(
   ds: DatasetManifest,
   fileHashes: Record<string, string>,
   lockedAt: string,
 ): Promise<DatasetLockV2> {
+  const seen = new Set<string>();
+  const dups = new Set<string>();
+  for (const c of ds.cases) (seen.has(c.caseId) ? dups : seen).add(c.caseId);
+  if (dups.size > 0) {
+    const list = [...dups].slice(0, 5).join(', ');
+    throw new Error(`Cannot lock the reference set: duplicate case id${dups.size === 1 ? '' : 's'} ${list}${dups.size > 5 ? ', …' : ''}. Each case needs its own id.`);
+  }
   const cases = ds.cases.slice().sort((a, b) => (a.caseId < b.caseId ? -1 : a.caseId > b.caseId ? 1 : 0));
   const label = (c: (typeof cases)[number]) => {
     const ref = c.referenceLabelName ?? '';

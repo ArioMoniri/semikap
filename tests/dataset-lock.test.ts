@@ -121,3 +121,14 @@ describe('computeDatasetLockV2', () => {
     expect(await checkDatasetLock(makeDataset(), { ...HASHES, 'b.nii': 'changed' }, v2)).toEqual({ ok: false, changed: ['files'] });
   });
 });
+
+describe('computeDatasetLockV2 input checks', () => {
+  it('rejects duplicate case ids, naming them', async () => {
+    const dup: DatasetManifest = {
+      ...makeDataset(),
+      cases: [...makeDataset().cases, { ...makeDataset().cases[0]!, imageName: 'other.nii' }],
+    };
+    const id = makeDataset().cases[0]!.caseId;
+    await expect(computeDatasetLockV2(dup, HASHES, 't')).rejects.toThrow(new RegExp(`duplicate case id.*${id}`, 'i'));
+  });
+});
