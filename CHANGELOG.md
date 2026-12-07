@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Monitoring audit log.** Imports, Forget, alarm-limit and setting changes, alarms, stop-rule
+  decisions and exports are written to a per-profile, append-only log (`tamias.audit.v1`) in which
+  each record holds the SHA-256 of the previous hash plus its own canonical JSON.
+  `verifyAuditLog()` reports the first broken link; the panel shows the head hash to record
+  outside TAMIAS, checks the log against a recorded head, and exports the log with its head.
+- **Stop rules.** Every drift or performance alarm opens a stop-rule event (rule, statistic,
+  threshold, window, model version) that waits for a decision (continue, pause the model, retrain
+  or escalate) with a reason and the deciding profile. Listed in the Monitoring page and the HTML
+  report, and kept in the audit log.
+- **Alarm limits in the panel.** CUSUM h, PSI alarm and alpha can be changed and are kept per
+  profile with the baseline date, minimum subgroup n and reference.
+- **Assess-AI field mapping** in [docs/MONITORING.md](docs/MONITORING.md#8-assess-ai-field-mapping):
+  what ACR's public sources confirm the registry collects, per TAMIAS field, marked confirmed,
+  inferred or not collected. The data dictionary itself was not readable, so no field was renamed.
+
 ### Changed
 
 - **README rewritten (G9, #16).** Plain description of what each workspace does, what stays
@@ -208,7 +225,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   monitoring panel sat at the bottom of a Benchmark column that was still growing while it
   mounted, so the button moved between mouse down and mouse up. Monitoring is now its own page;
   the test passed 300 of 300 runs under CPU load with no timeout changed. Details in
-  [docs/MONITORING.md](docs/MONITORING.md#8-verification).
+  [docs/MONITORING.md](docs/MONITORING.md#11-verification).
 
 ### Added
 

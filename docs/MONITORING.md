@@ -16,8 +16,9 @@ Code: `src/lib/monitor/` (schema, concordance, drift, subgroups, checklist, repo
 
 One row per exam on which the AI produced an output. It follows the four data categories that
 Assess-AI describes publicly (DICOM header metadata, AI result, demographics, report), but **the
-field names are TAMIAS's own**. We could not read the Assess-AI data dictionary, so nothing here
-claims to match it.
+field names are TAMIAS's own**. The Assess-AI data dictionary is published as an attachment on the
+NRDR support site, but we have not been able to read it, so no name here claims to match it.
+Section 8 maps each field to what ACR's public sources confirm, marked confirmed or inferred.
 
 | Field | Meaning |
 |---|---|
@@ -165,7 +166,10 @@ skipped. The label lag (median and 90th percentile days from exam to label) and 
 still waiting for a read are reported: recent periods are always under-labelled.
 
 All defaults are in `DRIFT_DEFAULTS` (`src/lib/monitor/drift.ts`) and are printed with every report.
-Choose your own h by simulation for your own exam volume and tolerable false-alarm rate.
+Choose your own h by simulation for your own exam volume and tolerable false-alarm rate. The panel
+lets you change three limits next to the baseline date: **CUSUM h**, **PSI alarm** and **alpha**.
+A value is used only when it is valid (h above 0, PSI alarm above 0, alpha between 0 and 0.5);
+each change is written to the audit log and kept for the profile (section 7).
 
 ## 4. Subgroups
 
@@ -205,7 +209,232 @@ images are referenced, so it opens offline. **Export records (NDJSON)** and **Ex
 write the loaded records back out in the two import formats. The pseudonymisation salt is never
 exported.
 
-## 6. Limits
+## 6. Stop rules
+
+An alarm is a prompt for a decision, so every alarm (not a warning) opens a **stop-rule event**:
+Bernoulli CUSUM and Page–Hinkley on the AI positive rate or on discordance, the agreement z-test,
+PSI, chi-square, KS and a new scanner category. The event records:
+
+- the rule (detector, layer, field or stratum, direction) and the alarm message;
+- the statistic and the threshold it crossed (null when the statistic was not a finite number);
+- the onset exam (pseudonymised id) and date for sequential detectors;
+- the window: number of exams and first and last exam date of the baseline and the monitoring
+  window, and how they were set (baseline end date or earliest third);
+- the model and version: the version at the onset exam, or every model version in the monitoring
+  window for a window-level alarm.
+
+The panel lists the events under **Stop rules**, newest first. Each one waiting for a decision
+has a form: **Continue**, **Pause the model** or **Retrain or escalate**, a reason (required) and
+who decided, which is the name of the open profile. A decision can be changed later; every
+decision is kept, and the latest one is the event's status. TAMIAS does not stop the model
+itself: it records what the people responsible decided.
+
+An alarm with the same rule, layer, field, stratum, direction, onset exam and model version is
+recorded once, however often the report is rebuilt or the file re-imported. Changing a limit or
+the baseline can make new alarms fire, and those open new events. Alarms are only raised once the
+import and the settings in force are in the log: after a reload, not before the profile's saved
+limits are read (so nothing fires under the defaults), and while a limit is being typed, not
+before the new value has been logged (so a half-typed "1" on the way to "10" raises nothing).
+
+Events and decisions are stored in the audit log (`alarm.raised` and `alarm.acknowledged`
+records, below), so the list is read back from the hash chain. The HTML report has a
+**Stop-rule decisions** table (rule, statistic and threshold, window, model, each decision with
+its reason and who decided) and the audit log head hash; the audit log export holds every event.
+
+Code: `src/lib/monitor/stop-rules.ts`, `src/components/MonitoringAudit.tsx`.
+
+## 7. Audit log
+
+Monitoring events are written to an append-only, hash-chained log, `tamias.audit.v1`, one per
+profile:
+
+| Event | When | Data |
+|---|---|---|
+| `records.import` | records imported from a file or built from benchmark runs | source, record count, SHA-256 of the records as NDJSON, and the count and SHA-256 of the set it replaced |
+| `records.clear` | **Forget records** | source, count, SHA-256 of the records removed |
+| `settings.change` | an alarm limit, the baseline end, the minimum subgroup n or the reference changed (logged 0.8 s after the last keystroke, or at once before an export or a decision) | each setting with its old and new value |
+| `alarm.raised` | an alarm fired | the stop-rule event (section 6) |
+| `alarm.acknowledged` | a stop-rule decision | sequence number of the event, decision, reason, who decided |
+| `export` | checklist, HTML report, records (NDJSON, CSV) or the audit log exported | file name and the SHA-256 of the exported file (the audit log export logs itself first, so it is included) |
+
+Records are imported whole, never edited one by one; an import that replaces the loaded set is
+logged with the hash of the set it replaced. Every record has `v` (1), `seq` (0, 1, 2, ...),
+`ts` (ISO 8601 UTC, never earlier than the record before it), `kind`, `actor` (profile name),
+`data`, `prev` and `hash`:
+
+```
+hash = SHA-256( prev + canonical JSON of the record without "hash" )
+```
+
+as lowercase hex, computed with WebCrypto; `prev` of the first record is 64 zeros. Canonical JSON
+sorts object keys at every depth (by UTF-16 code units, as RFC 8785), has no whitespace and leaves
+out undefined properties. No record content goes into the log: exams appear only as the
+pseudonymised onset exam of an alarm, and alarm messages name scanner models, fields and dates.
+
+**Verification.** `verifyAuditLog()` (`src/lib/monitor/audit-log.ts`) walks the chain and reports
+the first broken link: a malformed record, a sequence number that is not the previous + 1, a
+`prev` that is not the previous hash, a timestamp earlier than the previous one, or a hash that
+does not match the record. The panel runs it every time the log is read and says either "hash
+chain intact" or where it broke.
+
+**What a local chain can and cannot show.** It shows an edit, a deletion or a reordering in the
+middle of the log, and a record whose hash was recomputed after an edit (the next record no longer
+links to it). It does **not** show someone who can write this browser's storage rewriting the
+whole chain from the edit onwards, or cutting records off the end: the result is a valid chain.
+That is why the panel shows the **head hash** (the last record's hash and sequence number), with a
+copy button. Write it down, put it in a ticket, or sign it, outside TAMIAS. Later, paste it into
+**Recorded head hash** and press **Check**: if the record with that hash is still in the log and
+the chain up to it verifies, nothing recorded before that point was changed. If it is not found,
+the log was cut short or rewritten after you recorded it. The HTML report prints the head hash too.
+
+**Export.** **Export audit log (NDJSON)** writes a header line
+(`{"schema":"tamias.audit.v1","profile":...,"records":n,"head":{"seq":...,"hash":...},"genesis":"000...","algorithm":...}`)
+then one record per line. `parseAuditNdjson()` reads it back, and `verifyAuditLog(records,
+{ anchor: header.head })` checks it against its own header or a head recorded elsewhere.
+
+**Storage.** The log is kept in the profile-data IndexedDB store under the profile's key
+(`tamias.data.monitorAudit.v1__u_<profile>`, through `profileScope`), next to the monitoring
+records, so profiles never see each other's log. **Forget records** does not touch it, and there
+is no button to clear it. Appends are serialised in the window by a queue and across windows of
+the same profile by a Web Lock (where the browser has `navigator.locks`); each append reads the
+stored chain and adds to its end, so two windows extend one chain. When IndexedDB is missing or
+refuses (a private window, a sandboxed frame), or a write does not read back, the log lives in
+memory until the window closes, as the other session stores do (`src/lib/fs/storage-probe.ts`),
+and the panel says so. A stored log in a format this version does not know is never overwritten.
+
+The limits shown in the panel (CUSUM h, PSI alarm, alpha), the baseline end date, the minimum
+subgroup n and the reference are kept per profile too (`tamias.data.monitorSettings.v1`), so the
+limits in force after a reload are the ones the log last recorded.
+
+Code: `src/lib/monitor/audit-log.ts`, `src/lib/state/audit-store.ts`,
+`src/lib/monitor/useMonitorAudit.ts`.
+
+## 8. Assess-AI field mapping
+
+What we looked for (December 2026): the Assess-AI data elements or data dictionary, the submission
+format, the metrics it reports and the metadata it captures, from ACR sources. All page contents
+below come from search-engine excerpts of the pages listed: this environment could not open
+acr.org, nrdrsupport.acr.org, jacr.org or fda.gov directly, so no document was read in full.
+
+**The dictionary exists but we have not read it.** The NRDR support site lists, under "Assess-AI
+Core Documents", an **Assess-AI Data Dictionary** (an Excel workbook, about 28.5 KB, "updated
+periodically as the registry evolves", describing every element, whether it is required or
+optional and its valid values) and an **Assess-AI Ingest Specification**
+(`AssessAI_Ingest 1.17.docx`, the accepted interfaces and schema requirements). We do not know
+whether the attachments need an NRDR login; the article pages themselves are indexed publicly. So
+**no Assess-AI element name is confirmed**, and TAMIAS keeps its own names: nothing was renamed and
+`tamias.monitor.v1` is unchanged. The table below is in `src/lib/monitor/assess-ai.ts`
+(`ASSESS_AI_MAPPING`), where each entry has an `assessAiElement` slot, null for now. Someone with
+the dictionary can fill those in and the names can then be swapped in one place;
+`tests/monitor.assess-ai.test.ts` keeps this table and the code in step.
+
+Confirmed from ACR sources (the concept, not the element name):
+
+- **Data categories**: image study metadata from the DICOM header, AI results, patient
+  demographics and radiology report text [acr-data]; sites submit de-identified AI output, report
+  text and DICOM study metadata including patient age and sex at birth through ACR Connect
+  [jacr-2026]. Facility details and patient ethnicity are also listed [acr-fda-2024]. No image
+  pixel data [jacr-2026].
+- **Standardised values**: scanner manufacturer, scanner model, AI manufacturer and AI model are
+  mapped to standard values, and AI findings to RadElement codes (for example RDE1287.0 and
+  RDE1287.1 for intracranial haemorrhage absent and present) [jacr-2026]. The registry tracks model
+  versioning [acr-performance].
+- **Submission**: through ACR Connect, which de-identifies patient IDs, accession numbers and
+  physician IDs with its master patient index before submission [nrdr-faq], converts the data to
+  JSON and uploads it to the ACR [jacr-2026]. ACR Connect takes manual CSV upload, HL7v2, DICOM,
+  DICOMweb and FHIR [acr-connect].
+- **Labels**: the report text is sent to a commercial LLM with a use-case-specific prompt to
+  extract the finding, which ACR calls "surrogate ground truth" [nrdr-faq]; concordance means
+  agreement with the report, not clinical accuracy [jacr-2026].
+- **Use cases**: intracranial haemorrhage, pulmonary embolism, pneumothorax, large-vessel
+  occlusion, bone age and cervical spine fracture [jacr-2026].
+- **Metrics and reports**: concordance and discordance rates between AI results and the report,
+  compared with national benchmarks and with similar facilities (region, facility type, trauma
+  level, urban or rural) [nrdr-faq, acr-reports]; use-case and algorithm specific, updated monthly,
+  in ACR DART; filters by scanner manufacturer, clinician and patient demographics [acr-reports].
+
+Not found in any ACR source: PPV, sensitivity or specificity as registry metrics, the exact DICOM
+tags, a protocol or series-description element, or a model-version element name. TAMIAS's
+overall agreement is the counterpart of Assess-AI concordance; PPA and NPA are agreement split by
+the read, not PPV.
+
+| Column | Record field | Assess-AI concept | Evidence | Sources | Note |
+|---|---|---|---|---|---|
+| `exam_id` | `examId` | Accession number, de-identified by the ACR Connect master patient index | confirmed | [nrdr-faq], [acr-connect] | TAMIAS uses a salted SHA-256 made on this device instead. |
+| `patient_key` | `patientKey` | Patient ID, de-identified by the ACR Connect master patient index | confirmed | [nrdr-faq], [acr-connect] |  |
+| `exam_datetime` | `examDateTime` | Study date and time | inferred | — | Needed for the monthly concordance trend; not named in the public sources. |
+| `site` | `site` | Facility | confirmed | [nrdr-faq], [acr-fda-2024] |  |
+| `modality` | `modality` | DICOM header metadata: modality | inferred | [acr-data], [jacr-2026] |  |
+| `body_part` | `bodyPart` | DICOM header metadata: body part | inferred | [acr-data], [jacr-2026] |  |
+| `manufacturer` | `manufacturer` | Scanner manufacturer, mapped to standard values | confirmed | [jacr-2026], [acr-reports] |  |
+| `scanner_model` | `scannerModel` | Scanner model, mapped to standard values | confirmed | [jacr-2026] |  |
+| `station_name` | `stationName` | DICOM header metadata: station name | inferred | [acr-data], [jacr-2026] |  |
+| `software_version` | `softwareVersion` | DICOM header metadata: scanner software version | inferred | [acr-data], [jacr-2026] |  |
+| `kvp` | `kvp` | Technical parameters from the DICOM header: kVp | inferred | [acr-fda-2024] | The slides name "technical parameters" as a dashboard subgroup, not the tags. |
+| `slice_thickness_mm` | `sliceThicknessMm` | Technical parameters from the DICOM header: slice thickness | inferred | [acr-fda-2024] |  |
+| `convolution_kernel` | `convolutionKernel` | Technical parameters from the DICOM header: reconstruction kernel | inferred | [acr-fda-2024] |  |
+| `age_band` | `ageBand` | Patient age (from the DICOM header) | confirmed | [jacr-2026], [acr-fda-2024] | TAMIAS keeps a band of at least 5 years, never the exact age. |
+| `sex` | `sex` | Sex at birth (from the DICOM header) | confirmed | [jacr-2026], [acr-fda-2024] |  |
+| `ai_model_id` | `ai.modelId` | AI model, mapped to standard values | confirmed | [jacr-2026] | Assess-AI also records the AI manufacturer; TAMIAS has no separate field for it. |
+| `ai_model_version` | `ai.modelVersion` | Model version | confirmed | [acr-performance] | ACR says the registry tracks versioning; the element is not named. |
+| `use_case` | `ai.useCase` | Use case (ICH, PE, pneumothorax, LVO, bone age, cervical spine fracture) | confirmed | [jacr-2026], [acr-reports] |  |
+| `ai_result` | `ai.result` | AI output, normalised to RadElement values (for example RDE1287 for ICH absent or present) | confirmed | [jacr-2026] |  |
+| `ai_score` | `ai.score` | Raw AI score | inferred | — |  |
+| `ai_threshold` | `ai.threshold` | Operating threshold | inferred | — |  |
+| `ai_class` | `ai.outputClass` | Output class for multi-class products | inferred | — |  |
+| `ai_ordinal` | `ai.ordinal` | Graded output | inferred | — |  |
+| `ai_ordinal_levels` | `ai.ordinalLevels` | Size of the grade scale | inferred | — |  |
+| `ai_result_datetime` | `ai.resultDateTime` | Time the AI result was produced | inferred | — |  |
+| `ai_shown_to_reader` | `aiShownToReader` | Whether the reader saw the AI output | not-collected | [jacr-2026] |  |
+| `read_result` | `read.result` | Finding extracted from the de-identified report text by an LLM ("surrogate ground truth") | confirmed | [nrdr-faq], [jacr-2026] | Assess-AI receives the report text and extracts the label centrally; TAMIAS takes only the label and never the text. |
+| `read_source` | `read.source` | How the label was obtained (Assess-AI: always an LLM) | confirmed | [nrdr-faq] |  |
+| `read_extractor_version` | `read.extractorVersion` | Version of the use-case prompt | inferred | — |  |
+| `read_label_datetime` | `read.labelDateTime` | Time the report was signed or the label extracted | inferred | — |  |
+| `read_ordinal` | `read.ordinal` | Graded read | inferred | — |  |
+| `truth_result` | `truth.result` | Adjudicated truth (the registry uses report labels only) | not-collected | [nrdr-faq], [jacr-2026] |  |
+| `truth_source` | `truth.source` | Source of adjudicated truth | not-collected | [nrdr-faq] |  |
+| `truth_label_datetime` | `truth.labelDateTime` | Time of adjudication | not-collected | [nrdr-faq] |  |
+
+`confirmed`: an ACR source says the registry captures this concept. `inferred`: our reading
+(typical DICOM header fields, or something a monthly trend needs); no ACR source names it.
+`not-collected`: an ACR source says the registry does not have it. The Assess-AI element name
+column is empty in every row until the dictionary is read.
+
+Assess-AI collects these, and a TAMIAS record does not:
+
+| Assess-AI concept | Evidence | Sources | Why not in TAMIAS |
+|---|---|---|---|
+| Radiology report text, de-identified | confirmed | [jacr-2026], [acr-data] | Report text can identify the patient; TAMIAS keeps only the extracted label. |
+| AI manufacturer, mapped to standard values | confirmed | [jacr-2026] | No separate field yet; include the vendor in ai_model_id. |
+| Patient ethnicity | confirmed | [acr-fda-2024] | Not collected by TAMIAS. |
+| Reading physician, de-identified (reports can be filtered by clinician) | confirmed | [nrdr-faq], [acr-reports] | TAMIAS does not track individual readers. |
+| Facility characteristics for peer comparison: region, facility type, trauma level, urban or rural | confirmed | [nrdr-faq] | TAMIAS has no national benchmark to compare with. |
+
+**ARCH-AI and accreditation.** ARCH-AI (2024) recognises sites that attest to criteria in
+governance, model selection and inventory, acceptance testing, security, training and
+monitoring; the monitoring criterion asks for a process to monitor model performance over time on
+the local population and registration in Assess-AI. The ACR–SIIM practice parameter for imaging AI
+was approved in 2026, and a formal accreditation programme is expected in 2027. These were found
+in ACR pages and ACR-published papers through search excerpts only:
+https://www.acr.org/Data-Science-and-Informatics/AI-in-Your-Practice/arch-ai,
+https://www.jacr.org/article/S1546-1440(25)00112-7/fulltext (accreditation road map, JACR 2025),
+https://www.acr.org/News-and-Publications/Media-Center/2026/first-practice-parameter-for-imaging-ai.
+TAMIAS's monitoring, stop-rule log and audit log can be evidence for the monitoring criterion; they
+are not an Assess-AI submission.
+
+Sources:
+
+- [acr-performance] ACR Data Science Institute, "Assess-AI Algorithm Performance Monitoring": https://www.acr.org/Data-Science-and-Informatics/AI-in-Your-Practice/Performance-Monitoring
+- [acr-data] ACR Data Science Institute, "What Data is Used For (Assess-AI)": https://www.acr.org/Data-Science-and-Informatics/AI-in-Your-Practice/Performance-Monitoring/What-Data-is-Used
+- [acr-reports] ACR Data Science Institute, "Assess-AI Reports": https://www.acr.org/Data-Science-and-Informatics/AI-in-Your-Practice/Performance-Monitoring/Reports
+- [nrdr-faq] ACR NRDR support, "Assess-AI FAQs": https://nrdrsupport.acr.org/support/solutions/articles/11000129782-assess-ai-faqs
+- [nrdr-dictionary] ACR NRDR support, "Assess-AI Data Dictionary (Excel attachment; not read)": https://nrdrsupport.acr.org/support/solutions/articles/11000129783-assess-ai-data-dictionary
+- [nrdr-ingest] ACR NRDR support, "Assess-AI Ingest Specification (AssessAI_Ingest 1.17.docx; not read)": https://nrdrsupport.acr.org/support/solutions/articles/11000129784-assess-ai-ingest-specification
+- [acr-connect] ACR Connect support, "ACR Connect overview": https://acrconnectsupport.acr.org/support/solutions/articles/11000129786-overview
+- [jacr-2026] Journal of the American College of Radiology, "ACR's Assess-AI: A Registry for Real-World Performance Monitoring of Clinical Imaging AI (JACR 2026, DOI 10.1016/j.jacr.2026.04.024)": https://www.jacr.org/article/S1546-1440(26)00231-0/fulltext
+- [acr-fda-2024] ACR, hosted by FDA, "American College of Radiology Assess-AI (ACR slides, FDA Digital Health Advisory Committee)": https://www.fda.gov/media/184092/download
+
+## 9. Limits
 
 - **Report-derived labels are not ground truth.** Agreement with the radiologist's report measures
   concordance, not accuracy; the reader can be wrong, and the label extractor (rules or a local
@@ -222,7 +451,7 @@ exported.
 - **Synthetic example.** `examples/monitoring/sample.ndjson` is synthetic; its numbers demonstrate
   the method, not any product.
 
-## 7. Regulatory context
+## 10. Regulatory context
 
 Dates and sources from our research brief (December 2026). Several were taken from search
 summaries rather than the primary documents and are marked accordingly; check them before relying
@@ -230,7 +459,8 @@ on them.
 
 - **ACR Assess-AI** (launched 2024) is a national registry in the ACR NRDR that collects DICOM header
   metadata, AI results, demographics and report text, and compares AI results with labels extracted
-  from reports by an LLM. Coombs LP et al., *JACR*, published online 2026-04-29, DOI
+  from reports by an LLM. What it collects and reports, and how TAMIAS fields map to it, is in
+  section 8. Coombs LP et al., *JACR*, published online 2026-04-29, DOI
   10.1016/j.jacr.2026.04.024. The paper states that concordance means agreement with the report, not
   clinical accuracy, and the registry does not record whether the reader saw the AI output.
 - **ACR ARCH-AI** (2024) site recognition includes local acceptance testing, monitoring performance
@@ -257,7 +487,7 @@ on them.
 TAMIAS is a research tool. Its monitoring output can support a site's own quality programme; it is
 not a registry submission and not a regulatory deliverable.
 
-## 8. Verification
+## 11. Verification
 
 Unit tests (`tests/monitor.*.test.ts`) check every statistic against values computed with SciPy
 1.18.1 and statsmodels 0.15.0: kappa and weighted kappa with SEs (including a 4-level scale with an
@@ -266,7 +496,20 @@ CUSUM / Page–Hinkley vectors, salted SHA-256 pseudonyms (hashlib), and the inp
 performance and subgroup results on the synthetic fixture. `e2e/monitoring.spec.ts` imports the
 fixture in the built app, checks the panel and the exports, the identifier rejection, and the
 pseudonymise-on-import step. `tests/profile-data.test.ts` checks that saved records, traces, the
-open study and the last model are kept per profile and cleared by Forget.
+open study and the last model are kept per profile and cleared by Forget, and that the monitoring
+settings are kept per profile.
+
+`tests/monitor.audit.test.ts` checks the hash chain against Node's `crypto` SHA-256 over the same
+canonical JSON, and that verification finds an edited record, a record whose hash was recomputed,
+a deleted record, a log that does not start at 0 and a malformed record, while a cut at the end and
+a fully rewritten chain pass without an anchor and fail with one. `tests/audit-store.test.ts`
+checks per-profile keys, concurrent appends, a reload, the in-memory fallback when storage drops
+writes or throws, and that a tampered stored log is returned as stored.
+`tests/monitor.stop-rules.test.ts` checks the stop-rule events on the synthetic fixture (one per
+alarm, none per warning, the model version at the onset exam), that each alarm is raised once, and
+the decision rules. `tests/monitor.report-audit.test.ts` checks the limits reach the drift result
+and the stop-rule table and head hash in the HTML report. The e2e test raises the fixture's
+alarms, records a decision and checks the audit status, the head hash and the audit export.
 
 The pseudonymise test used to fail about once in 200 runs under CPU load: Playwright's
 `pointerdown` reached **Pseudonymise IDs and import** but no `click` followed, so the records were
