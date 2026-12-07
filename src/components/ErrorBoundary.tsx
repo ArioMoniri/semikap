@@ -1,5 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { appendAudit } from '../lib/fs/audit';
+import { recordCrash } from '../lib/diagnostics/crash-log';
+import { saveCrashReport } from '../lib/diagnostics/save-report';
 
 interface Props {
   children: ReactNode;
@@ -11,7 +13,8 @@ interface State {
 
 /**
  * Top-level error boundary. Catches synchronous render errors anywhere in the
- * tree, logs to the OPFS audit log, and shows a recoverable fallback. Async
+ * tree, logs them to the crash log (scrubbed) and the OPFS audit log, and
+ * shows a recoverable fallback. Async
  * errors (worker failures, fetch errors) are still surfaced via the store's
  * pushError() flow.
  */
@@ -23,6 +26,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
+    recordCrash({ source: 'render', error, componentStack: info.componentStack ?? null });
     void appendAudit({
       kind: 'app-error',
       message: error.message,
@@ -60,6 +64,13 @@ export class ErrorBoundary extends Component<Props, State> {
             </button>
             <button
               type="button"
+              onClick={() => void saveCrashReport().catch(() => undefined)}
+              className="rounded border border-line bg-raised px-3 py-1.5 text-body-sm font-medium text-fg hover:bg-hover"
+            >
+              Save crash report
+            </button>
+            <button
+              type="button"
               onClick={this.handleReload}
               className="rounded bg-accent-fill px-3 py-1.5 text-body-sm font-medium text-accent-contrast hover:bg-hover"
             >
@@ -67,7 +78,8 @@ export class ErrorBoundary extends Component<Props, State> {
             </button>
           </div>
           <p className="text-caption text-muted">
-            The error was recorded in the local audit log. No data was sent off your device.
+            The error was saved to the crash log in Settings, with file names, IDs and dates removed. Nothing
+            was sent off your device; save the report to attach it to a bug report.
           </p>
         </div>
       </div>

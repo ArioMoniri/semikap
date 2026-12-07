@@ -24,6 +24,7 @@ import type { FoundationManifest } from './manifest';
 import { describeFetchFailure, hfApiUrl, hfResolveUrl, isHfHost, matchLocalFiles, requiredFiles, selectTransformersFiles } from './hub';
 import { cacheKey, deleteCachedFile, openCachedFile, readCachedFile } from './cache';
 import { Sha256 } from './sha256';
+import { watchWorker } from '../diagnostics/crash-log';
 
 export type { LoadedModel, Device };
 
@@ -205,7 +206,7 @@ export class FoundationRuntime {
   private readonly api: Comlink.Remote<FoundationWorkerApi>;
 
   constructor() {
-    this.worker = new Worker(new URL('../../workers/foundation.worker.ts', import.meta.url), { type: 'module' });
+    this.worker = watchWorker(new Worker(new URL('../../workers/foundation.worker.ts', import.meta.url), { type: 'module' }), 'foundation');
     this.api = Comlink.wrap<FoundationWorkerApi>(this.worker);
   }
 

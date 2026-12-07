@@ -9,6 +9,7 @@ import { AboutPanel } from './AboutPanel';
 import { OhifAiModelSection } from './OhifAiModelSection';
 import {
   AuditLogSection,
+  CrashReportsSection,
   FilesBrowserSection,
   HuggingFaceTokenSection,
   ModelDownloadFolderSection,
@@ -206,6 +207,12 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
             </Row>
             <Row label="Audit log" description="Kept in this browser. Model runs, exports and errors.">
               <AuditLogSection />
+            </Row>
+            <Row
+              label="Crash reports"
+              description="Errors the app did not handle, with file names, IDs and dates removed. Kept in this browser; save one to attach it to a bug report."
+            >
+              <CrashReportsSection />
             </Row>
           </Group>
 

@@ -6,6 +6,7 @@
 
 import * as Comlink from 'comlink';
 import type { FoundationEvalWorkerApi } from '../../workers/foundation-eval.worker';
+import { watchWorker } from '../diagnostics/crash-log';
 
 export interface EvalWorkerHandle<Api> {
   api: Api;
@@ -17,7 +18,7 @@ function abortError(): DOMException {
 }
 
 function defaultCreate(): EvalWorkerHandle<Comlink.Remote<FoundationEvalWorkerApi>> {
-  const worker = new Worker(new URL('../../workers/foundation-eval.worker.ts', import.meta.url), { type: 'module' });
+  const worker = watchWorker(new Worker(new URL('../../workers/foundation-eval.worker.ts', import.meta.url), { type: 'module' }), 'foundation-eval');
   return { api: Comlink.wrap<FoundationEvalWorkerApi>(worker), terminate: () => worker.terminate() };
 }
 

@@ -167,6 +167,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Crash reports.** Errors the app did not handle are kept on this device:
+  - uncaught errors and rejected promises,
+  - render errors,
+  - errors inside the OHIF viewer and every inference worker,
+  - CSP violations,
+  - Rust panics of the desktop app.
+
+  Messages and stacks are scrubbed of UIDs, person names, data-file paths, e-mails, dates and long numbers before they are stored. A tab or window that crashed or ran out of memory is detected on the next start: the session sends a heartbeat, and a session that stopped without closing is reported with its last screen and JS heap. A notice says so on that start. **Settings → Privacy and audit → Crash reports** lists the entries with their stack traces, and can save the log as a JSON report, copy it or clear it. Nothing is sent anywhere (`src/lib/diagnostics/`, `SECURITY.md`).
+
 - **AUROC comparison with confidence intervals.** `deLongTest` now returns the CI of ΔAUC
   (ΔAUC ± z·SE, as `pROC::roc.test`) and each model's AUC with its DeLong CI (clipped to [0, 1],
   as `pROC::ci.auc`), plus the SEs, the confidence level and the test name. The ROC comparison

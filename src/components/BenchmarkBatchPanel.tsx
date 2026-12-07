@@ -41,6 +41,7 @@ import { FilePicker } from './ui/FilePicker';
 import { count } from '../lib/ui/format';
 import { Checkbox, Field, Select } from './ui/Input';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
+import { watchWorker } from '../lib/diagnostics/crash-log';
 
 interface Props {
   profileId: string;
@@ -133,7 +134,7 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
     const maskByName = new Map(maskFiles.map((f) => [f.name, f]));
     const newPreviews: Record<string, DiffSlice> = {};
 
-    const worker = new Worker(new URL('../workers/inference.worker.ts', import.meta.url), { type: 'module' });
+    const worker = watchWorker(new Worker(new URL('../workers/inference.worker.ts', import.meta.url), { type: 'module' }), 'inference');
     const api = Comlink.wrap<InferenceApi>(worker);
     const collected: BenchmarkRecord[] = [];
 

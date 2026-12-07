@@ -43,6 +43,7 @@ import {
   samPromptsForPlane,
   type ViewPlane,
 } from '../lib/ohif/planes';
+import { watchWorker } from '../lib/diagnostics/crash-log';
 
 const SAM_DOC_URL = 'https://github.com/ArioMoniri/semikap/blob/main/docs/SAM.md';
 
@@ -428,9 +429,7 @@ export function SamPanel() {
       },
     });
     try {
-      const worker = new Worker(new URL('../workers/sam.worker.ts', import.meta.url), {
-        type: 'module',
-      });
+      const worker = watchWorker(new Worker(new URL('../workers/sam.worker.ts', import.meta.url), { type: 'module' }), 'sam');
       const api = Comlink.wrap<SamApi>(worker);
       // Pass the raw Float32Array straight through — keeps full dynamic
       // range for CT (Hounsfield −1024..3072), MR, PT, MRA, etc. The
@@ -496,9 +495,7 @@ export function SamPanel() {
     }
     setSam({ busy: { stage: 'decoding', label: 'Generating mask…' } });
     try {
-      const worker = new Worker(new URL('../workers/sam.worker.ts', import.meta.url), {
-        type: 'module',
-      });
+      const worker = watchWorker(new Worker(new URL('../workers/sam.worker.ts', import.meta.url), { type: 'module' }), 'sam');
       const api = Comlink.wrap<SamApi>(worker);
       const res = (await api.decode({
         kind: 'decode',
@@ -629,9 +626,7 @@ export function SamPanel() {
       // Walk outwards along the plane normal: 1, -1, 2, -2, ... up to radius.
       const sliceOrder = neighbourPlanes(vol.dims, startPlane, radius);
 
-      const worker = new Worker(new URL('../workers/sam.worker.ts', import.meta.url), {
-        type: 'module',
-      });
+      const worker = watchWorker(new Worker(new URL('../workers/sam.worker.ts', import.meta.url), { type: 'module' }), 'sam');
       const api = Comlink.wrap<SamApi>(worker);
 
       let prevBox = initialBox;

@@ -35,3 +35,25 @@ After deploying:
 4. Optional: run the page with the network unplugged after the first load — every operation should still work because the service worker has cached everything.
 
 If you observe a request leaving your host that isn't part of the static bundle, that is a vulnerability. Please report it.
+
+## Crash reports
+
+TAMIAS keeps a crash log so that a failure can be reported without sending anything automatically. It records:
+
+- uncaught errors and rejected promises,
+- interface (render) errors,
+- errors inside the OHIF viewer and the inference workers,
+- content security policy violations,
+- sessions that ended without closing (a crashed or out-of-memory tab or window),
+- Rust panics of the desktop app.
+
+Before an entry is stored, these are removed from its message and stack:
+
+- DICOM UIDs and person names,
+- file names and paths of images and tables, and home directories,
+- e-mail addresses, dates, and runs of six or more digits,
+- URL query strings and tokens.
+
+The scrubbing rules are in `src/lib/diagnostics/scrub.ts`, with tests in `tests/crash-log.test.ts`.
+
+The log is kept in the browser's localStorage, up to 50 entries; the desktop app's panics go first to its log folder. Nothing is uploaded. **Settings → Privacy and audit → Crash reports** shows the log, and has buttons to save it as JSON (`tamias.crash-report.v1`), copy it, or clear it. Attach the saved report to a bug report. Read it before you send it: free text in an error message can still name something.

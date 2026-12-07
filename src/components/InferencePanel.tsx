@@ -14,6 +14,7 @@ import { resampleLabelsToGeometry, segmentSpecsFromManifest } from '../lib/ohif/
 import { geometryToAffine } from '../lib/ohif/geometry';
 import { ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
 import { lpsAffineToRas, modelInput } from '../lib/inference/orientation';
+import { watchWorker } from '../lib/diagnostics/crash-log';
 
 /**
  * Runs the loaded model on the series shown in OHIF and writes the label map
@@ -72,10 +73,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
     const startedAt = new Date().toISOString();
     setRunMeta(null);
     setProgress({ active: true, stage: 'starting', fraction: 0 });
-    const worker = new Worker(
-      new URL('../workers/inference.worker.ts', import.meta.url),
-      { type: 'module' }
-    );
+    const worker = watchWorker(new Worker(new URL('../workers/inference.worker.ts', import.meta.url), { type: 'module' }), 'inference');
     const api = Comlink.wrap<InferenceApi>(worker);
     try {
       const onProgress = Comlink.proxy((e: InferenceProgressEvent) => {

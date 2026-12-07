@@ -61,6 +61,7 @@ import { ModelComparePanel } from './ModelComparePanel';
 import { TraceEvalPanel } from './TraceEvalPanel';
 import { LeftPanel } from './shell/LeftPanel';
 import { SideNav } from './shell/SideNav';
+import { watchWorker } from '../lib/diagnostics/crash-log';
 
 /** Thrown when the user cancels scoring. */
 class ScoringCancelled extends Error {}
@@ -73,7 +74,7 @@ class ScoringCancelled extends Error {}
 async function runScoring(input: ScoreInputs, signal: AbortSignal): Promise<MultiLabelResult> {
   let worker: Worker;
   try {
-    worker = new Worker(new URL('../workers/metrics.worker.ts', import.meta.url), { type: 'module' });
+    worker = watchWorker(new Worker(new URL('../workers/metrics.worker.ts', import.meta.url), { type: 'module' }), 'metrics');
   } catch {
     return scoreSegmentation(input);
   }

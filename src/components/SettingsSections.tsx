@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { FileDown, Trash2, FolderOpen } from 'lucide-react';
+import { Copy, FileDown, Trash2, FolderOpen } from 'lucide-react';
 import { clearAuditLog, exportAuditLog, readAuditLog, type AuditEntry } from '../lib/fs/audit';
 import { saveBytes, pickDirectory } from '../lib/fs/filesystem';
 import { describeWritePath, listSamBlobs, deleteSamBlob } from '../lib/sam/cache';
@@ -9,7 +9,9 @@ import { ActionButton, Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
 import { StatusDot } from './ui/Tag';
-import { formatDateTime } from '../lib/ui/format';
+import { count, fieldLabel, formatDateTime } from '../lib/ui/format';
+import { CRASH_LOG_EVENT, clearCrashLog, readCrashLog, type CrashEntry, type CrashSource } from '../lib/diagnostics/crash-log';
+import { crashReportText, saveCrashReport } from '../lib/diagnostics/save-report';
 
 /**
  * The controls inside Settings rows. Each row in SettingsPage already names
@@ -76,6 +78,137 @@ export function AuditLogSection() {
               ))}
           </ul>
           <p className="text-caption text-subtle">The most recent {PREVIEW_LIMIT} entries. Export for the full log.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+const CRASH_SOURCE: Record<CrashSource, string> = {
+  error: 'Uncaught error',
+  'unhandled-rejection': 'Unhandled rejection',
+  render: 'Interface error',
+  viewer: 'Viewer error',
+  worker: 'Worker error',
+  csp: 'Blocked by security policy',
+  'unclean-exit': 'Closed unexpectedly',
+  native: 'Desktop app panic',
+};
+
+/** One crash detail as words, e.g. `heapMb: 512` → `JS heap 512 MB`. */
+function crashDetail(key: string, value: string | number | boolean): string {
+  switch (key) {
+    case 'heapMb':
+      return `JS heap ${value} MB`;
+    case 'lastRoute':
+      return `last screen ${value}`;
+    case 'lastSeen':
+      return `last seen ${formatDateTime(String(value))}`;
+    case 'ranForMin':
+      return `ran ${value} min`;
+    case 'sessionVersion':
+      return `version ${value}`;
+    case 'worker':
+      return `${value} worker`;
+    case 'in':
+      return `in the ${value}`;
+    default:
+      return `${fieldLabel(key)} ${String(value)}`;
+  }
+}
+
+function CrashEntryRow({ entry }: { entry: CrashEntry }) {
+  const where = [
+    entry.route,
+    ...Object.entries(entry.detail ?? {}).map(([k, v]) => crashDetail(k, v)),
+  ].filter(Boolean);
+  const trace = [entry.stack, entry.componentStack && `Component stack:${entry.componentStack}`]
+    .filter(Boolean)
+    .join('\n\n');
+  return (
+    <li className="space-y-0.5 px-2 py-1.5 text-body-sm" data-testid="crash-entry">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className="font-mono text-caption text-subtle tabular-nums">{formatDateTime(entry.lastSeen)}</span>
+        <span className="font-medium text-fg">{CRASH_SOURCE[entry.source] ?? entry.source}</span>
+        {entry.count > 1 && <span className="text-caption text-muted">{count(entry.count, 'time')}</span>}
+      </div>
+      <div className="break-words text-fg">
+        {entry.name && entry.name !== 'Error' ? `${entry.name}: ` : ''}
+        {entry.message || 'No message'}
+      </div>
+      {where.length > 0 && <div className="break-words text-caption text-muted">{where.join(' · ')}</div>}
+      {trace && (
+        <details>
+          <summary className="cursor-pointer text-caption text-muted hover:text-fg">Stack trace</summary>
+          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-raised p-2 font-mono text-caption text-fg">
+            {trace}
+          </pre>
+        </details>
+      )}
+    </li>
+  );
+}
+
+/**
+ * Crash reports: errors the app did not handle, scrubbed and kept in this
+ * browser (src/lib/diagnostics/crash-log.ts). Save or copy a report to attach
+ * it to a bug report; nothing is sent.
+ */
+export function CrashReportsSection() {
+  const [log, setLog] = useState(readCrashLog);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setLog(readCrashLog());
+    window.addEventListener(CRASH_LOG_EVENT, sync);
+    // Another tab may have recorded one.
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(CRASH_LOG_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  const empty = log.entries.length === 0;
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={empty} onClick={() => saveCrashReport()}>
+          <FileDown /> Save report
+        </Button>
+        <Button
+          disabled={empty}
+         
+          onClick={async () => {
+            await navigator.clipboard.writeText(crashReportText());
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 2000);
+          }}
+        >
+          <Copy /> {copied ? 'Copied' : 'Copy report'}
+        </Button>
+        <Button
+          variant="danger"
+          disabled={empty}
+         
+          onClick={() => clearCrashLog()}
+        >
+          <Trash2 /> Clear
+        </Button>
+      </div>
+      {empty ? (
+        <p className="text-body-sm text-muted">No crashes recorded.</p>
+      ) : (
+        <>
+          <ul aria-label="Crash reports" className="divide-y divide-line rounded-sm border border-line">
+            {[...log.entries].reverse().map((e) => (
+              <CrashEntryRow key={e.id} entry={e} />
+            ))}
+          </ul>
+          <p className="text-caption text-subtle">
+            {count(log.entries.length, 'report')}, newest first.
+            {log.suppressed > 0 && ` ${count(log.suppressed, 'more error')} not kept because they came too fast.`}
+          </p>
         </>
       )}
     </div>

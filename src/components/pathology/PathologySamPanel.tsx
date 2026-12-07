@@ -34,6 +34,7 @@ import { labelBufferToRgba } from '../../lib/pathology/overlay';
 import { promptsToEncodedFrame } from '../../lib/pathology/sam-roi';
 import type { PathologyViewerHandle } from './PathologyViewer';
 import type { SamMaskRecord } from './PathologyExportPanel';
+import { watchWorker } from '../../lib/diagnostics/crash-log';
 
 const SAM_DOC_URL = 'https://github.com/ArioMoniri/semikap/blob/main/docs/SAM.md';
 const PREVIEW_COLOR = '#38bdf8';
@@ -237,9 +238,7 @@ export function PathologySamPanel({
         label: `Encoding region (${sam.roi.width} × ${sam.roi.height} px)`,
       },
     });
-    const worker = new Worker(new URL('../../workers/sam.worker.ts', import.meta.url), {
-      type: 'module',
-    });
+    const worker = watchWorker(new Worker(new URL('../../workers/sam.worker.ts', import.meta.url), { type: 'module' }), 'sam');
     try {
       const tile = await v.readLevel0Region(
         sam.roi.x,
@@ -288,9 +287,7 @@ export function PathologySamPanel({
       return;
     }
     setSam({ busy: { stage: 'decoding', label: 'Generating mask' } });
-    const worker = new Worker(new URL('../../workers/sam.worker.ts', import.meta.url), {
-      type: 'module',
-    });
+    const worker = watchWorker(new Worker(new URL('../../workers/sam.worker.ts', import.meta.url), { type: 'module' }), 'sam');
     try {
       const api = Comlink.wrap<SamApi>(worker);
       const res = (await api.decode({

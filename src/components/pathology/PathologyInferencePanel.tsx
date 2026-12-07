@@ -18,6 +18,7 @@ import { ActionButton, Button } from '../ui/Button';
 import { Progress } from '../ui/Progress';
 import { summarizePathologyRun, type PathologySummary } from '../../lib/ui/pathology-summary';
 import { appendAudit } from '../../lib/fs/audit';
+import { watchWorker } from '../../lib/diagnostics/crash-log';
 
 interface Props {
   slide: PickedSlide | null;
@@ -73,10 +74,7 @@ export function PathologyInferencePanel({
       setSummary(null);
       setActive(true);
       setProgress(null);
-      const worker = new Worker(
-        new URL('../../workers/pathology-inference.worker.ts', import.meta.url),
-        { type: 'module' }
-      );
+      const worker = watchWorker(new Worker(new URL('../../workers/pathology-inference.worker.ts', import.meta.url), { type: 'module' }), 'pathology-inference');
       const api = Comlink.wrap<PathologyInferenceApi>(worker);
       const startedAt = performance.now();
       try {

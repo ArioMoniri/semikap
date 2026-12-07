@@ -11,9 +11,87 @@
 // downloads it, and offers the user a one-click install. See README → Auto
 // updates.
 
+use std::fs;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use tauri::Manager;
+
+/// Where Rust panics are written: <app log dir>/crashes. The frontend reads
+/// and deletes them on the next start (`take_native_crashes`) and adds them,
+/// scrubbed, to the crash log in Settings. Nothing is sent anywhere.
+static CRASH_DIR: OnceLock<PathBuf> = OnceLock::new();
+const MAX_REPORTS: usize = 20;
+const MAX_REPORT_CHARS: usize = 16_000;
+
+fn install_panic_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(dir) = CRASH_DIR.get() {
+            let payload = info.payload();
+            let message = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "panic".to_string());
+            let location = info
+                .location()
+                .map(|l| format!(" at {}:{}:{}", l.file(), l.line(), l.column()))
+                .unwrap_or_default();
+            let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
+            let backtrace = std::backtrace::Backtrace::force_capture();
+            let millis = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let text = format!("{message}{location}\nthread '{thread}'\n{backtrace}");
+            let _ = fs::create_dir_all(dir);
+            let _ = fs::write(dir.join(format!("panic-{millis}.txt")), text);
+        }
+        default_hook(info);
+    }));
+}
+
+/// Panic reports from earlier runs, oldest first; each is deleted once read.
+#[tauri::command]
+fn take_native_crashes() -> Vec<String> {
+    let Some(dir) = CRASH_DIR.get() else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "txt"))
+        .collect();
+    files.sort();
+    let mut reports = Vec::new();
+    for (i, path) in files.iter().enumerate() {
+        // Keep the newest few; older ones are dropped unread.
+        if files.len() - i <= MAX_REPORTS {
+            if let Ok(text) = fs::read_to_string(path) {
+                reports.push(text.chars().take(MAX_REPORT_CHARS).collect());
+            }
+        }
+        let _ = fs::remove_file(path);
+    }
+    reports
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    install_panic_hook();
     tauri::Builder::default()
+        .setup(|app| {
+            if let Ok(dir) = app.path().app_log_dir() {
+                let _ = CRASH_DIR.set(dir.join("crashes"));
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![take_native_crashes])
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_shell::init())

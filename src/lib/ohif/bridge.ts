@@ -33,6 +33,7 @@ import {
 import type { DicomJsonManifest } from './dicom-json';
 import { segDatasetToPart10 } from './dicom-seg';
 import { proxyFailure, type IdcProxyError } from '../idc/proxy-errors';
+import { watchWindow } from '../diagnostics/crash-log';
 import { prepareLocalStudy, type LocalStudy, type LocalStudyFile } from './local-study';
 import type { ConvertModality } from './nifti-to-dicom';
 import { planeFromCamera, type ViewPlane } from './planes';
@@ -351,6 +352,8 @@ export class OhifBridge {
     const w = this.getWindow();
     if (!w?.addEventListener || this.watched.has(w)) return;
     this.watched.add(w);
+    // Also into the crash log (Settings, Crash reports), scrubbed.
+    watchWindow(w as unknown as Window, 'viewer');
     const add = (msg: string) => {
       if (!msg) return;
       this.viewerErrors.push(msg.length > 300 ? `${msg.slice(0, 300)}…` : msg);
