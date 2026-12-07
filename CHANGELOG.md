@@ -9,8 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - **The radiology viewer is now OHIF.** The prebuilt OHIF viewer (`@ohif/app`
-  3.13.18, pinned) is vendored at build time into `/ohif/` by
-  `scripts/vendor-ohif.mjs` and embedded in a same-origin iframe. TAMIAS drives it
+  3.13.18) is vendored at build time into `/ohif/` by
+  `scripts/vendor-ohif.mjs` and embedded in a same-origin iframe. It is not an npm
+  dependency: the script fetches the published tarball with `npm pack` (or takes
+  it from `TAMIAS_OHIF_TARBALL` offline), checks it against the sha512 pinned in
+  `package.json` (`ohifViewer`) and extracts only `dist/` into `.cache/ohif/`, so
+  `npm ci` no longer installs ~420 viewer build packages. TAMIAS drives it
   through a typed bridge (`src/lib/ohif/bridge.ts`): local DICOM series, NIfTI and
   NRRD files open through OHIF's DICOM-JSON data source (NIfTI/NRRD are converted
   to DICOM in the browser with geometry taken from the affine), IDC series open
@@ -19,9 +23,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the viewer (so manual edits are included). OHIF provides MPR, 3D, measurements,
   segmentation editing (brush, eraser, threshold, scissors, interpolation),
   DICOM-SEG / RTSTRUCT / SR, the tag browser and hotkeys.
-- The viewer header has a **Segmentation / Measurements** switch (OHIF
-  `segmentation` and `viewer` modes). SAM prompts are OHIF Probe (point) and
-  Rectangle / Ellipse ROI (box) annotations on the encoded slice.
+- OHIF stays in its segmentation mode; `ohif/app-config.js` adds the measurement
+  tools (Probe, Rectangle / Ellipse / Circle ROI, Arrow, Length, Bidirectional) to
+  that mode, so there is no mode switch that could drop segmentations. Opening
+  another study asks first when the viewer holds segmentations.
+- SAM runs on the plane of the active viewport (axial, coronal or sagittal; oblique
+  views are refused). Prompts are OHIF Probe / Arrow (point) and Rectangle /
+  Ellipse ROI (box) annotations on the encoded slice; propagation follows the
+  plane normal.
+- Model manifests: `orientation` is optional and defaults to `"native"` (local
+  NIfTI / NRRD run in their file voxel order, DICOM / IDC in OHIF's order); an
+  axis code such as `"RAS"` or `"LPS"` reorients the input first. The output is
+  mapped back onto the displayed series exactly. See docs/MODEL_LOADING.md §10.
+- OHIF's own AI labelmap tools (Marker Guided Labelmap, Labelmap Assist) keep the
+  bundled onnxruntime, load it from `/ohif/ort/`, run single-threaded under the
+  viewer CSP and read SAM ViT-B from files loaded in Settings → OHIF AI tools
+  instead of huggingface.co. See docs/MODEL_LOADING.md §11.
 - DICOM-SEG export is written by OHIF (any open study, not only DICOM sources).
 - Benchmark: the reference can be taken from a viewer segmentation, the prediction
   can be the latest model result or a viewer segmentation, and NIfTI reference
