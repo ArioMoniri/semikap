@@ -24,6 +24,28 @@ export interface DatasetLock {
   lockedAt: string;
 }
 
+/**
+ * Version 2 also pins the labels: classification reference classes enter the
+ * fingerprint (v1 left them out, so a relabelled case still verified), and the
+ * case list and the labels each get their own hash, so a mismatch says which
+ * changed. v1 locks still verify with {@link verifyDatasetLock}.
+ */
+export interface DatasetLockV2 {
+  schema: 'tamias.datasetlock.v2';
+  datasetName: string;
+  task: DatasetManifest['task'];
+  caseCount: number;
+  /** SHA-256 of the sorted case ids. */
+  caseListSha256: string;
+  /** SHA-256 of the sorted (case id, reference file name and hash, reference class) rows. */
+  labelsSha256: string;
+  /** SHA-256 over every case row: ids, file names, file hashes and reference classes. */
+  fingerprint: string;
+  lockedAt: string;
+}
+
+export type AnyDatasetLock = DatasetLock | DatasetLockV2;
+
 /** Lower-case hex-encode a byte buffer. */
 function toHex(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
@@ -72,15 +94,69 @@ export async function computeDatasetLock(
   };
 }
 
+async function sha256Hex(s: string): Promise<string> {
+  return toHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+}
+
+/** Compute a {@link DatasetLockV2}: case list, labels and the whole reference set. */
+export async function computeDatasetLockV2(
+  ds: DatasetManifest,
+  fileHashes: Record<string, string>,
+  lockedAt: string,
+): Promise<DatasetLockV2> {
+  const cases = ds.cases.slice().sort((a, b) => (a.caseId < b.caseId ? -1 : a.caseId > b.caseId ? 1 : 0));
+  const label = (c: (typeof cases)[number]) => {
+    const ref = c.referenceLabelName ?? '';
+    return [ref, ref === '' ? '' : fileHashes[ref] ?? '', c.referenceClass ?? null];
+  };
+  const caseList = cases.map((c) => c.caseId);
+  const labels = cases.map((c) => [c.caseId, ...label(c)]);
+  const rows = cases.map((c) => [c.caseId, c.imageName, fileHashes[c.imageName] ?? '', ...label(c)]);
+  return {
+    schema: 'tamias.datasetlock.v2',
+    datasetName: ds.name,
+    task: ds.task,
+    caseCount: cases.length,
+    caseListSha256: await sha256Hex(JSON.stringify(caseList)),
+    labelsSha256: await sha256Hex(JSON.stringify(labels)),
+    fingerprint: await sha256Hex(JSON.stringify({ task: ds.task, rows })),
+    lockedAt,
+  };
+}
+
+export interface LockCheck {
+  ok: boolean;
+  /** What changed, when it is known: 'cases', 'labels', 'files'. */
+  changed: Array<'cases' | 'labels' | 'files'>;
+}
+
+/** Check a v2 lock and say what changed (case list, labels, or image files). */
+export async function checkDatasetLock(
+  ds: DatasetManifest,
+  fileHashes: Record<string, string>,
+  lock: AnyDatasetLock,
+): Promise<LockCheck> {
+  if (lock.schema === 'tamias.datasetlock.v1') {
+    return { ok: await verifyDatasetLock(ds, fileHashes, lock), changed: [] };
+  }
+  const now = await computeDatasetLockV2(ds, fileHashes, lock.lockedAt);
+  const changed: LockCheck['changed'] = [];
+  if (now.caseListSha256 !== lock.caseListSha256) changed.push('cases');
+  if (now.labelsSha256 !== lock.labelsSha256) changed.push('labels');
+  if (changed.length === 0 && now.fingerprint !== lock.fingerprint) changed.push('files');
+  return { ok: now.fingerprint === lock.fingerprint && now.caseCount === lock.caseCount, changed };
+}
+
 /**
  * Verify `lock` still matches `ds`/`fileHashes` by recomputing the fingerprint
- * and comparing both it and the case count.
+ * and comparing both it and the case count. Accepts v1 and v2 locks.
  */
 export async function verifyDatasetLock(
   ds: DatasetManifest,
   fileHashes: Record<string, string>,
-  lock: DatasetLock,
+  lock: AnyDatasetLock,
 ): Promise<boolean> {
+  if (lock.schema === 'tamias.datasetlock.v2') return (await checkDatasetLock(ds, fileHashes, lock)).ok;
   const recomputed = await computeDatasetLock(ds, fileHashes, lock.lockedAt);
   return recomputed.fingerprint === lock.fingerprint && recomputed.caseCount === lock.caseCount;
 }

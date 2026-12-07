@@ -253,3 +253,56 @@ test('the report has models, case-level outputs and runtime, prints, and each mo
   expect(md).toContain('| Chrome 131 · Linux · wasm | 1 | 0 | 90 | 700 | 900 | 900 |');
   expect(errors).toEqual([]);
 });
+
+/** Names and text of a ZIP of stored (uncompressed) entries. */
+function unzip(zip: Buffer): Map<string, string> {
+  const out = new Map<string, string>();
+  let p = 0;
+  while (zip.readUInt32LE(p) === 0x04034b50) {
+    const size = zip.readUInt32LE(p + 18);
+    const n = zip.readUInt16LE(p + 26);
+    const e = zip.readUInt16LE(p + 28);
+    out.set(zip.subarray(p + 30, p + 30 + n).toString('utf8'), zip.subarray(p + 30 + n + e, p + 30 + n + e + size).toString('utf8'));
+    p += 30 + n + e + size;
+  }
+  return out;
+}
+
+test('governance locks the scored set, binds the definition, bundles everything and drafts CLAIM 2024', async ({ page }) => {
+  const errors = trackErrors(page);
+  await page.goto('/');
+  await openWorkspace(page, 'Benchmark');
+  await openBenchmarkPage(page, 'Import results');
+  const results = ['caseId,model,dice,hd95', 'c1,Alpha,0.91,3', 'c2,Alpha,0.62,7', 'c1,Beta,0.8,4'].join('\n');
+  await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({
+    name: 'r.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(results),
+  });
+  await expect(page.getByText(/Imported 3 rows for 2 models/)).toBeVisible();
+  await openBenchmarkPage(page, 'Analysis and governance');
+
+  const lockDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Lock reference set' }).click();
+  const lock = JSON.parse(readFileSync(await (await lockDownload).path(), 'utf8')) as { schema: string; caseCount: number; fingerprint: string };
+  expect(lock).toMatchObject({ schema: 'tamias.datasetlock.v2', caseCount: 2 });
+
+  const bundleDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download bundle' }).click();
+  const zip = unzip(readFileSync(await (await bundleDownload).path()));
+  for (const f of ['benchmark-definition.json', 'reference-lock.json', 'records.json', 'case-level.csv', 'report.html', 'SHA256SUMS']) {
+    expect(zip.has(f)).toBe(true);
+  }
+  const def = JSON.parse(zip.get('benchmark-definition.json')!) as { locked: boolean; referenceLock: { fingerprint: string } };
+  expect(def.locked).toBe(true);
+  expect(def.referenceLock.fingerprint).toBe(lock.fingerprint);
+  expect(zip.get('SHA256SUMS')!.trim().split('\n')).toHaveLength(zip.size - 1);
+
+  const claimDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Draft checklist' }).click();
+  const md = readFileSync(await (await claimDownload).path(), 'utf8');
+  expect(md).toContain('# CLAIM 2024 checklist: draft from TAMIAS');
+  expect(md).toContain('Alpha imported: mean Dice 0.765 over 2 cases');
+  await expect(page.getByText(/CLAIM 2024 draft: \d+ of \d+ topics pre-filled/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
