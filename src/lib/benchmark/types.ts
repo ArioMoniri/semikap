@@ -88,6 +88,11 @@ export interface BenchmarkRuntime {
   inferMs: number;
   /** Metric computation time in ms, when measured. */
   metricMs?: number;
+  /** Stage times of the model run, when measured (see ./runtime-log). */
+  readMs?: number;
+  preprocessMs?: number;
+  postprocessMs?: number;
+  renderMs?: number;
   /** End-to-end workflow time in ms. */
   totalMs: number;
 }

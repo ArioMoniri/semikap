@@ -1,0 +1,298 @@
+/**
+ * Runtime log (`tamias.runtime.v1`): one sample per model run, successful or
+ * not, with the time spent in each stage, memory where the browser reports it,
+ * and the browser, operating system, execution provider and GPU adapter.
+ *
+ * It answers the platform questions of the benchmarking plan: how long does
+ * loading, inference and rendering take, how often do runs fail, and how do
+ * browsers and devices compare. Benchmark records keep only scored runs; this
+ * log also keeps the failures, so a failure rate can be reported.
+ *
+ * Stored per profile in localStorage (the newest 500 samples). No image data,
+ * no file names, no network.
+ */
+
+import { profileScope, type KVStore } from '../workspace/profiles';
+import type { BackendInfo } from '../../types';
+
+/** Time per stage, in ms. Stages a path does not have are left out. */
+export interface RuntimeTimings {
+  /** Reading the image from the viewer or a file. */
+  readMs?: number;
+  /** Resampling and intensity normalisation in the worker. */
+  preprocessMs?: number;
+  /** Creating the onnxruntime session (model load). */
+  loadMs?: number;
+  /** Running the network. */
+  inferMs?: number;
+  /** Argmax and resampling back to the source grid. */
+  postprocessMs?: number;
+  /** Writing the result into the viewer. */
+  renderMs?: number;
+  /** Whole workflow, from the click to the result on screen. */
+  totalMs: number;
+}
+
+export interface RuntimeEnvironment {
+  browser: string;
+  browserVersion: string;
+  os: string;
+  /** GPU adapter vendor and architecture, when WebGPU reports them. */
+  adapter?: string;
+  wasmThreads?: number;
+  crossOriginIsolated?: boolean;
+  hardwareConcurrency?: number;
+}
+
+export interface RuntimeSample {
+  schema: 'tamias.runtime.v1';
+  id: string;
+  /** ISO time the run started. */
+  at: string;
+  model: { name: string; version: string; sha256: string };
+  ok: boolean;
+  /** Error message of a failed run. */
+  error?: string;
+  /** Execution provider the session used (webgpu, webnn, wasm), or the one tried first on failure. */
+  provider: string;
+  attempted?: string[];
+  timings: RuntimeTimings;
+  memory?: {
+    /** JavaScript heap of the page after the run (Chromium only). */
+    jsHeapMb?: number;
+    /** navigator.deviceMemory, rounded by the browser. */
+    deviceMemoryGb?: number;
+  };
+  env: RuntimeEnvironment;
+  /** Input size in voxels, without the image. */
+  voxels?: number;
+}
+
+const BASE_KEY = 'tamias.runtime.v1';
+const MAX_SAMPLES = 500;
+/** Fired on `globalThis` after a sample is stored, so open views can refresh. */
+export const RUNTIME_LOG_EVENT = 'tamias:runtime-log';
+
+function defaultStore(): KVStore | null {
+  try {
+    if (typeof localStorage !== 'undefined') return localStorage;
+  } catch {
+    /* sandboxed */
+  }
+  return null;
+}
+
+/** The profile's samples, oldest first. A corrupt entry reads as an empty log. */
+export function listRuntimeSamples(profileId: string, store: KVStore | null = defaultStore()): RuntimeSample[] {
+  if (!store) return [];
+  try {
+    const parsed: unknown = JSON.parse(store.getItem(profileScope(profileId).key(BASE_KEY)) ?? '[]');
+    return Array.isArray(parsed) ? (parsed as RuntimeSample[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Store one sample, keeping the newest {@link MAX_SAMPLES}. */
+export function appendRuntimeSample(profileId: string, sample: RuntimeSample, store: KVStore | null = defaultStore()): void {
+  if (!store) return;
+  const all = [...listRuntimeSamples(profileId, store), sample].slice(-MAX_SAMPLES);
+  try {
+    store.setItem(profileScope(profileId).key(BASE_KEY), JSON.stringify(all));
+  } catch {
+    return; // storage full or blocked: the run itself is unaffected
+  }
+  const g = globalThis as { dispatchEvent?: (e: Event) => boolean };
+  if (typeof g.dispatchEvent === 'function' && typeof Event === 'function') g.dispatchEvent(new Event(RUNTIME_LOG_EVENT));
+}
+
+export function clearRuntimeSamples(profileId: string, store: KVStore | null = defaultStore()): void {
+  store?.removeItem(profileScope(profileId).key(BASE_KEY));
+}
+
+/** Browser, major version and operating system from a user-agent string. */
+export function parseUserAgent(ua: string): { browser: string; version: string; os: string } {
+  const os = /iPhone|iPad|iPod/.test(ua)
+    ? 'iOS'
+    : /Android/.test(ua)
+      ? 'Android'
+      : /Mac OS X|Macintosh/.test(ua)
+        ? 'macOS'
+        : /Windows/.test(ua)
+          ? 'Windows'
+          : /CrOS/.test(ua)
+            ? 'ChromeOS'
+            : /Linux/.test(ua)
+              ? 'Linux'
+              : 'Unknown';
+  const m = (re: RegExp) => re.exec(ua)?.[1];
+  let browser = 'Unknown';
+  let version = '';
+  if (m(/Edg\/(\d+)/)) [browser, version] = ['Edge', m(/Edg\/(\d+)/)!];
+  else if (m(/Firefox\/(\d+)/)) [browser, version] = ['Firefox', m(/Firefox\/(\d+)/)!];
+  else if (m(/Chrome\/(\d+)/)) [browser, version] = ['Chrome', m(/Chrome\/(\d+)/)!];
+  else if (/Safari\//.test(ua) && m(/Version\/(\d+)/)) [browser, version] = ['Safari', m(/Version\/(\d+)/)!];
+  else if (m(/AppleWebKit\/(\d+)/)) [browser, version] = ['WebKit', m(/AppleWebKit\/(\d+)/)!];
+  return { browser, version, os };
+}
+
+/** Where a run happens, from the resolved backend and the navigator (both optional). */
+export function runtimeEnvironment(
+  backend: BackendInfo | null,
+  nav: { userAgent?: string; hardwareConcurrency?: number } | undefined
+): RuntimeEnvironment {
+  const ua = parseUserAgent(nav?.userAgent ?? '');
+  const adapter = [backend?.adapter?.vendor, backend?.adapter?.architecture].filter(Boolean).join(' ');
+  return {
+    browser: ua.browser,
+    browserVersion: ua.version,
+    os: ua.os,
+    ...(adapter ? { adapter } : {}),
+    ...(backend?.wasmThreads !== undefined ? { wasmThreads: backend.wasmThreads } : {}),
+    ...(backend ? { crossOriginIsolated: backend.crossOriginIsolated } : {}),
+    ...(typeof nav?.hardwareConcurrency === 'number' ? { hardwareConcurrency: nav.hardwareConcurrency } : {}),
+  };
+}
+
+/**
+ * Memory the browser reports: the page's JavaScript heap (`performance.memory`,
+ * Chromium only; the worker's heap is not visible) and `navigator.deviceMemory`.
+ * Undefined when neither is available.
+ */
+export function memorySnapshot(perf: unknown, nav: unknown): RuntimeSample['memory'] | undefined {
+  const used = (perf as { memory?: { usedJSHeapSize?: unknown } } | undefined)?.memory?.usedJSHeapSize;
+  const device = (nav as { deviceMemory?: unknown } | undefined)?.deviceMemory;
+  const out: NonNullable<RuntimeSample['memory']> = {};
+  if (typeof used === 'number' && Number.isFinite(used)) out.jsHeapMb = Math.round((used / 1_048_576) * 10) / 10;
+  if (typeof device === 'number' && Number.isFinite(device)) out.deviceMemoryGb = device;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** What a caller knows about a run; {@link logRun} adds the id, environment and memory. */
+export interface RunReport {
+  at: string;
+  model: RuntimeSample['model'];
+  ok: boolean;
+  error?: string;
+  provider: string;
+  attempted?: string[];
+  timings: RuntimeTimings;
+  voxels?: number;
+}
+
+/**
+ * Store a run in the profile's runtime log, reading the environment and memory
+ * from this window (`navigator`, `performance`). Returns the stored sample.
+ */
+export function logRun(
+  profileId: string,
+  backend: BackendInfo | null,
+  report: RunReport,
+  store: KVStore | null = defaultStore()
+): RuntimeSample {
+  const nav = (globalThis as { navigator?: { userAgent?: string; hardwareConcurrency?: number } }).navigator;
+  const memory = memorySnapshot((globalThis as { performance?: unknown }).performance, nav);
+  const sample: RuntimeSample = {
+    schema: 'tamias.runtime.v1',
+    id: crypto.randomUUID(),
+    ...report,
+    ...(memory ? { memory } : {}),
+    env: runtimeEnvironment(backend, nav),
+  };
+  appendRuntimeSample(profileId, sample, store);
+  return sample;
+}
+
+/** One line naming where a run happened: browser, OS, provider and adapter. */
+export function environmentLabel(s: Pick<RuntimeSample, 'env' | 'provider'>): string {
+  const parts = [`${s.env.browser}${s.env.browserVersion ? ` ${s.env.browserVersion}` : ''}`, s.env.os, s.provider];
+  if (s.env.adapter) parts.push(s.env.adapter);
+  return parts.join(' · ');
+}
+
+const TIMING_KEYS = ['readMs', 'preprocessMs', 'loadMs', 'inferMs', 'postprocessMs', 'renderMs', 'totalMs'] as const;
+type TimingKey = (typeof TIMING_KEYS)[number];
+
+/** Percentile with linear interpolation between order statistics (numpy.percentile's default). */
+function percentile(values: number[], p: number): number {
+  if (values.length === 0) return NaN;
+  const s = [...values].sort((a, b) => a - b);
+  const rank = (p / 100) * (s.length - 1);
+  const lo = Math.floor(rank);
+  const hi = Math.ceil(rank);
+  return s[lo]! + (s[hi]! - s[lo]!) * (rank - lo);
+}
+
+export interface RuntimeSummaryRow {
+  model: string;
+  environment: string;
+  runs: number;
+  failures: number;
+  failureRate: number;
+  /** Medians and 95th percentiles over successful runs; NaN when a stage was never measured. */
+  median: Record<TimingKey, number>;
+  p95: Record<TimingKey, number>;
+  /** Highest JavaScript heap seen, in MB (NaN when the browser does not report it). */
+  peakHeapMb: number;
+  /** Distinct error messages, in order of first appearance. */
+  errors: string[];
+}
+
+/**
+ * Summarise runs per model and environment (browser, OS, provider, adapter):
+ * run and failure counts, and the median and 95th percentile of each stage over
+ * the successful runs. Groups appear in order of their first run.
+ */
+export function summarizeRuntime(samples: readonly RuntimeSample[]): RuntimeSummaryRow[] {
+  const groups = new Map<string, RuntimeSample[]>();
+  for (const s of samples) {
+    const key = `${s.model.name} ${s.model.version}\u0000${environmentLabel(s)}`;
+    groups.set(key, [...(groups.get(key) ?? []), s]);
+  }
+  return [...groups].map(([key, list]) => {
+    const [model, environment] = key.split('\u0000') as [string, string];
+    const ok = list.filter((s) => s.ok);
+    const stat = (p: number) =>
+      Object.fromEntries(
+        TIMING_KEYS.map((k) => [k, percentile(ok.map((s) => s.timings[k]).filter((v): v is number => Number.isFinite(v)), p)])
+      ) as Record<TimingKey, number>;
+    const heaps = list.map((s) => s.memory?.jsHeapMb).filter((v): v is number => Number.isFinite(v));
+    const failures = list.length - ok.length;
+    return {
+      model,
+      environment,
+      runs: list.length,
+      failures,
+      failureRate: failures / list.length,
+      median: stat(50),
+      p95: stat(95),
+      peakHeapMb: heaps.length ? Math.max(...heaps) : NaN,
+      errors: [...new Set(list.filter((s) => !s.ok && s.error).map((s) => s.error!))],
+    };
+  });
+}
+
+function csvCell(v: unknown): string {
+  if (v === undefined || v === null) return '';
+  const s = typeof v === 'number' ? (Number.isFinite(v) ? String(Math.round(v * 100) / 100) : '') : String(v);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/** One CSV row per run, every stage and environment field in its own column. */
+export function runtimeSamplesToCsv(samples: readonly RuntimeSample[]): string {
+  const header = [
+    'id', 'at', 'model', 'version', 'sha256', 'ok', 'error', 'provider', 'browser', 'browserVersion', 'os', 'adapter',
+    ...TIMING_KEYS, 'jsHeapMb', 'deviceMemoryGb', 'hardwareConcurrency',
+  ];
+  const rows = samples.map((s) =>
+    [
+      s.id, s.at, s.model.name, s.model.version, s.model.sha256, s.ok, s.error, s.provider,
+      s.env.browser, s.env.browserVersion, s.env.os, s.env.adapter,
+      ...TIMING_KEYS.map((k) => s.timings[k]),
+      s.memory?.jsHeapMb, s.memory?.deviceMemoryGb, s.env.hardwareConcurrency,
+    ]
+      .map(csvCell)
+      .join(',')
+  );
+  return [header.join(','), ...rows].join('\n') + '\n';
+}

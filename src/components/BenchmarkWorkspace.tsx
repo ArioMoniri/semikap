@@ -26,6 +26,7 @@ import { scoreSegmentation, type ScoreInputs } from '../lib/metrics/score';
 import type { MultiLabelResult } from '../lib/metrics/segmentation';
 import type { MetricsApi } from '../workers/metrics.worker';
 import { captureEnv } from '../lib/benchmark/env';
+import type { RuntimeTimings } from '../lib/benchmark/runtime-log';
 import { summarizeSegmentation, type BenchmarkRecord } from '../lib/benchmark/types';
 import { summarizeByTask } from '../lib/benchmark/task-summary';
 import { recordsToCsv, recordsToJson } from '../lib/benchmark/export';
@@ -49,6 +50,7 @@ import { Table, THead, Td, Th, Tr } from './ui/Table';
 import { EmptyState } from './ui/EmptyState';
 import { BenchmarkAnalysisPanel } from './BenchmarkAnalysisPanel';
 import { BenchmarkGovernancePanel } from './BenchmarkGovernancePanel';
+import { BenchmarkRuntimePanel } from './BenchmarkRuntimePanel';
 import { BenchmarkClassifyPanel } from './BenchmarkClassifyPanel';
 import { BenchmarkDetectionPanel } from './BenchmarkDetectionPanel';
 import { BenchmarkStatsPanel } from './BenchmarkStatsPanel';
@@ -111,6 +113,15 @@ function download(name: string, text: string, type: string): void {
   a.download = name;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+/** The stage times a benchmark record keeps from a logged run. */
+function stageTimes(t: RuntimeTimings): Partial<BenchmarkRecord['runtime']> {
+  const out: Partial<BenchmarkRecord['runtime']> = {};
+  for (const k of ['readMs', 'preprocessMs', 'loadMs', 'postprocessMs', 'renderMs'] as const) {
+    if (Number.isFinite(t[k])) out[k] = t[k];
+  }
+  return out;
 }
 
 function fmt(n: number, digits = 3): string {
@@ -458,6 +469,8 @@ export function BenchmarkWorkspace({
           inferMs: pred.elapsedMs,
           metricMs,
           totalMs: pred.elapsedMs + metricMs,
+          // Stage times of the run being scored (not of a viewer segmentation).
+          ...(!predSegId && runMeta?.timings ? stageTimes(runMeta.timings) : {}),
         },
         segmentation: metrics.perLabel,
         env: captureEnv(backend, __APP_VERSION__),
@@ -788,10 +801,16 @@ export function BenchmarkWorkspace({
         <Page
           active={page === 'analysis'}
           title="Analysis and governance"
-          description="Completeness, subgroups, concordance and case review; model cards, benchmark definitions and reference-set locking."
+          description="Completeness, subgroups, concordance, case review and runtime; model cards, benchmark definitions and reference-set locking."
         >
           <Block title="Analysis">
             <BenchmarkAnalysisPanel records={records} profileId={profileId} />
+          </Block>
+          <Block
+            title="Runtime and environments"
+            description="Every model run on this profile, by browser, operating system, execution provider and GPU, with failures."
+          >
+            <BenchmarkRuntimePanel profileId={profileId} />
           </Block>
           <Block title="Governance">
             <BenchmarkGovernancePanel

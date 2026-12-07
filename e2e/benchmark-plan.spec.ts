@@ -94,3 +94,30 @@ test('detection reports the FROC score and lists missed lesions', async ({ page 
   await expect(detect.getByRole('table', { name: 'Detection operating points' })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('the runtime log is summarised by model and environment, with failures', async ({ page }) => {
+  const errors = trackErrors(page);
+  const sample = (id: string, ok: boolean, totalMs: number, browser: string) => ({
+    schema: 'tamias.runtime.v1',
+    id,
+    at: '2026-12-07T10:00:00.000Z',
+    model: { name: 'Seg', version: '1', sha256: 'h' },
+    ok,
+    ...(ok ? {} : { error: 'out of memory' }),
+    provider: 'wasm',
+    timings: { loadMs: 120, inferMs: 800, renderMs: 40, totalMs },
+    env: { browser, browserVersion: '131', os: 'Linux' },
+  });
+  const log = [sample('a', true, 1000, 'Chrome'), sample('b', true, 1200, 'Chrome'), sample('c', false, 30, 'Chrome'), sample('d', true, 3000, 'Firefox')];
+  await page.addInitScript((value) => localStorage.setItem('tamias.runtime.v1__u_local-default', value), JSON.stringify(log));
+  await page.goto('/');
+  await openWorkspace(page, 'Benchmark');
+  await openBenchmarkPage(page, 'Analysis and governance');
+  const table = page.getByRole('table', { name: 'Runtime by model and environment' });
+  await expect(table.getByRole('row')).toHaveCount(3);
+  const chrome = table.getByRole('row', { name: /Chrome 131/ });
+  await expect(chrome).toContainText('1 (33%)');
+  await expect(chrome).toContainText('1100');
+  await expect(page.getByText(/4 runs logged, 1 failed/)).toBeVisible();
+  expect(errors).toEqual([]);
+});

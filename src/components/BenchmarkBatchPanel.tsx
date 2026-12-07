@@ -35,7 +35,9 @@ import { scoreSegmentation } from '../lib/metrics/score';
 import { appendRecord } from '../lib/benchmark/store';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import type { InferenceApi, InferenceProgressEvent } from '../workers/inference.worker';
-import type { Bytes, ModelManifest } from '../types';
+import type { BackendInfo, Bytes, ModelManifest } from '../types';
+import { useAppStore } from '../lib/state/store';
+import { logRun, type RuntimeTimings } from '../lib/benchmark/runtime-log';
 import { ActionButton, Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count } from '../lib/ui/format';
@@ -68,7 +70,7 @@ function uniqueForeground(mask: Uint8Array, cap = 64): number[] {
   return [...set].sort((a, b) => a - b);
 }
 
-/** Run one inference on an already-decoded volume; returns the mask + grid. */
+/** Run one inference on an already-decoded volume; returns the mask + grid. Every run, failed or not, goes to the runtime log. */
 async function infer(
   api: InferenceApi,
   voxels: VolumeVoxels,
@@ -76,16 +78,38 @@ async function infer(
   spacing: [number, number, number],
   origin: [number, number, number],
   model: LoadedModel,
-): Promise<{ mask: Uint8Array; dims: [number, number, number]; spacing: [number, number, number]; elapsedMs: number; provider: string }> {
+  log: { profileId: string; backend: BackendInfo | null; readMs: number },
+): Promise<{ mask: Uint8Array; dims: [number, number, number]; spacing: [number, number, number]; elapsedMs: number; provider: string; timings: RuntimeTimings }> {
   const noop = Comlink.proxy((_e: InferenceProgressEvent) => {});
-  const res = await api.run(
-    { voxels, dims, spacing, origin, modelBytes: model.bytes, manifest: model.manifest },
-    noop,
-  );
-  return { mask: res.mask, dims: res.dims, spacing: res.spacing, elapsedMs: res.elapsedMs, provider: res.provider };
+  const at = new Date().toISOString();
+  const t0 = performance.now();
+  const ref = { name: model.name, version: model.version, sha256: model.hash };
+  const voxelCount = dims[0] * dims[1] * dims[2];
+  try {
+    const res = await api.run(
+      { voxels, dims, spacing, origin, modelBytes: model.bytes, manifest: model.manifest },
+      noop,
+    );
+    // The image was decoded once for both models; its read time is counted for each run.
+    const timings: RuntimeTimings = { readMs: log.readMs, ...res.timings, totalMs: log.readMs + performance.now() - t0 };
+    logRun(log.profileId, log.backend, { at, model: ref, ok: true, provider: res.provider, attempted: res.attempted, timings, voxels: voxelCount });
+    return { mask: res.mask, dims: res.dims, spacing: res.spacing, elapsedMs: res.elapsedMs, provider: res.provider, timings };
+  } catch (e) {
+    logRun(log.profileId, log.backend, {
+      at,
+      model: ref,
+      ok: false,
+      error: (e as Error).message,
+      provider: model.manifest.preferredEP ?? 'auto',
+      timings: { readMs: log.readMs, totalMs: log.readMs + performance.now() - t0 },
+      voxels: voxelCount,
+    });
+    throw e;
+  }
 }
 
 export function BenchmarkBatchPanel({ profileId, entries }: Props) {
+  const backend = useAppStore((s) => s.backend);
   const records = useBenchmarkStore((s) => s.records);
   const setRecords = useBenchmarkStore((s) => s.setRecords);
 
@@ -148,10 +172,12 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
       const runOne = async (bc: BatchCase) => {
         const imgFile = imageByName.get(bc.imageName);
         if (!imgFile) throw new Error(`image file "${bc.imageName}" missing`);
+        const tRead = performance.now();
         const vol = await readNiftiVolume(new Uint8Array(await imgFile.arrayBuffer()), bc.imageName);
+        const log = { profileId, backend, readMs: performance.now() - tRead };
 
-        const rA = await infer(api, vol.voxels, vol.dims, vol.spacing, vol.origin, mA);
-        const rB = await infer(api, vol.voxels, vol.dims, vol.spacing, vol.origin, mB);
+        const rA = await infer(api, vol.voxels, vol.dims, vol.spacing, vol.origin, mA, log);
+        const rB = await infer(api, vol.voxels, vol.dims, vol.spacing, vol.origin, mB, log);
 
         // Model-vs-model difference on the shared source grid.
         const d = diffVolume(rA.mask, rB.mask);
@@ -182,7 +208,15 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
                 task: 'segmentation',
                 model: { name: model.name, version: model.version, sha256: model.hash },
                 case: { caseId: bc.caseId, imageName: bc.imageName, referenceName: bc.referenceName },
-                runtime: { provider: res.provider, inferMs: res.elapsedMs, totalMs: res.elapsedMs },
+                runtime: {
+                  provider: res.provider,
+                  inferMs: res.timings.inferMs ?? res.elapsedMs,
+                  totalMs: res.timings.totalMs,
+                  ...(res.timings.readMs !== undefined ? { readMs: res.timings.readMs } : {}),
+                  ...(res.timings.loadMs !== undefined ? { loadMs: res.timings.loadMs } : {}),
+                  ...(res.timings.preprocessMs !== undefined ? { preprocessMs: res.timings.preprocessMs } : {}),
+                  ...(res.timings.postprocessMs !== undefined ? { postprocessMs: res.timings.postprocessMs } : {}),
+                },
                 segmentation: m.perLabel,
                 env: { provider: res.provider, appVersion: __APP_VERSION__ },
                 createdAt: new Date().toISOString(),
