@@ -145,7 +145,8 @@ export interface WorldModelManifest extends Common {
      */
     contextLeak: boolean;
   };
-  targetNorm: 'layernorm' | 'none';
+  /** 'target': LN on the target only (V-JEPA loss); 'layernorm': on both; 'none'. */
+  targetNorm: 'layernorm' | 'target' | 'none';
 }
 
 export type VlmCapability = 'vqa' | 'caption' | 'report' | 'reasoning-trace' | 'grounding';
@@ -157,7 +158,7 @@ export interface VlmManifest extends Common {
   dtype?: Dtype | Record<string, Dtype>;
   input: ProcessorInputSpec;
   prompt?: { system?: string; closedSuffix?: string; openSuffix?: string; reasoningSuffix?: string };
-  generation: { maxNewTokens: number; doSample: boolean; temperature?: number; topK?: number; seed?: number };
+  generation: { maxNewTokens: number; doSample: boolean; temperature?: number; topK?: number };
   capabilities: VlmCapability[];
 }
 
@@ -494,7 +495,7 @@ function parseWorldModel(o: Obj, c: Common): WorldModelManifest {
       output: str(p.output, 'predictor.output'),
       contextLeak: bool(p.contextLeak, 'predictor.contextLeak'),
     },
-    targetNorm: oneOf(o.targetNorm, 'targetNorm', ['layernorm', 'none'] as const),
+    targetNorm: oneOf(o.targetNorm, 'targetNorm', ['layernorm', 'target', 'none'] as const),
   };
 }
 
@@ -504,7 +505,7 @@ function parseVlm(o: Obj, c: Common): VlmManifest {
   const files = o.files === undefined ? undefined : parseFiles(o.files, 'files');
   needSourceOrFiles(c, files);
   const g = obj(o.generation, 'generation');
-  allowOnly(g, 'generation', ['maxNewTokens', 'doSample', 'temperature', 'topK', 'seed']);
+  allowOnly(g, 'generation', ['maxNewTokens', 'doSample', 'temperature', 'topK']);
   const maxNewTokens = posInt(g.maxNewTokens, 'generation.maxNewTokens');
   if (maxNewTokens > 4096) fail('generation.maxNewTokens', 'expected at most 4096');
   const generation: VlmManifest['generation'] = { maxNewTokens, doSample: bool(g.doSample, 'generation.doSample') };
@@ -517,7 +518,6 @@ function parseVlm(o: Obj, c: Common): VlmManifest {
     generation.temperature = t;
   }
   if (g.topK !== undefined) generation.topK = posInt(g.topK, 'generation.topK');
-  if (g.seed !== undefined) generation.seed = num(g.seed, 'generation.seed');
   if (!Array.isArray(o.capabilities) || o.capabilities.length === 0) fail('capabilities', 'expected a non-empty array');
   const capabilities = o.capabilities.map((x, i) =>
     oneOf(x, `capabilities[${i}]`, ['vqa', 'caption', 'report', 'reasoning-trace', 'grounding'] as const),
@@ -592,4 +592,13 @@ export function licenseWarnings(lic: LicenseInfo): LicenseWarning[] {
     w.push({ kind: 'not-for-clinical-use', text: 'Not for clinical use.' });
   }
   return w;
+}
+
+/**
+ * The warnings that change what the user may do with the model or its results (gated
+ * access, non-commercial, no derivatives). The clinical-use note applies to every model
+ * in this research tool and is shown with the manifest, not as a badge.
+ */
+export function licenseAttention(lic: LicenseInfo): LicenseWarning[] {
+  return licenseWarnings(lic).filter((w) => w.kind === 'gated' || w.kind === 'non-commercial' || w.kind === 'no-derivatives');
 }

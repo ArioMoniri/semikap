@@ -1,0 +1,81 @@
+/**
+ * Appending many records at once reads and rewrites the profile file once, not once per
+ * record (a 500-item foundation run used to rewrite the file 500 times).
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { appendRecord, appendRecords, listRecords } from '../src/lib/benchmark/store';
+import type { BenchmarkRecord } from '../src/lib/benchmark/types';
+
+function fakeOpfs() {
+  const files = new Map<string, string>();
+  const stats = { writes: 0, reads: 0 };
+  const dir = {
+    async getDirectoryHandle() {
+      return dir;
+    },
+    async getFileHandle(name: string, opts?: { create?: boolean }) {
+      if (!files.has(name)) {
+        if (!opts?.create) throw new DOMException('missing', 'NotFoundError');
+        files.set(name, '');
+      }
+      return {
+        async getFile() {
+          stats.reads++;
+          return new Blob([files.get(name)!]);
+        },
+        async createWritable() {
+          stats.writes++;
+          const parts: Uint8Array[] = [];
+          return {
+            async write(b: Uint8Array) {
+              parts.push(b);
+            },
+            async close() {
+              files.set(name, new TextDecoder().decode(new Uint8Array(await new Blob(parts).arrayBuffer())));
+            },
+          };
+        },
+      };
+    },
+  };
+  vi.stubGlobal('navigator', { storage: { getDirectory: async () => dir } });
+  return stats;
+}
+
+function rec(i: number): BenchmarkRecord {
+  return {
+    schema: 'tamias.benchmark.v1',
+    id: `r-${i}`,
+    profileId: 'p',
+    datasetName: 'd',
+    task: 'embedding',
+    model: { name: 'm', version: '1', sha256: 'x' },
+    case: { caseId: `c-${i}`, imageName: `c-${i}.png` },
+    runtime: { provider: 'wasm', inferMs: 1, totalMs: 1 },
+    createdAt: '2026-12-07T00:00:00.000Z',
+    appVersion: '0',
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('appendRecords', () => {
+  it('one read and one write for a whole batch, after existing records', async () => {
+    const stats = fakeOpfs();
+    await appendRecord('p', rec(0));
+    stats.writes = 0;
+    stats.reads = 0;
+    await appendRecords('p', [1, 2, 3, 4].map(rec));
+    expect(stats.writes).toBe(1);
+    expect(stats.reads).toBe(1);
+    expect((await listRecords('p')).map((r) => r.id)).toEqual(['r-0', 'r-1', 'r-2', 'r-3', 'r-4']);
+  });
+
+  it('an empty batch writes nothing', async () => {
+    const stats = fakeOpfs();
+    await appendRecords('p', []);
+    expect(stats.writes).toBe(0);
+  });
+});

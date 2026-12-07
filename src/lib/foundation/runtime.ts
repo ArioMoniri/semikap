@@ -21,8 +21,9 @@ import type { EmbedResult, Device, WorldModelOptions, WorldModelReport } from '.
 import type { GenerateRequest, GenerateResult } from './engines/tjs-engine';
 import type { ImageItem, ImageSource } from './image-source';
 import type { FoundationManifest } from './manifest';
-import { HF_HOSTS, hfApiUrl, hfResolveUrl, matchLocalFiles, requiredFiles, selectTransformersFiles } from './hub';
-import { cacheKey, readCachedFile, writeCachedFile } from './cache';
+import { describeFetchFailure, hfApiUrl, hfResolveUrl, isHfHost, matchLocalFiles, requiredFiles, selectTransformersFiles } from './hub';
+import { cacheKey, deleteCachedFile, openCachedFile, readCachedFile } from './cache';
+import { Sha256 } from './sha256';
 
 export type { LoadedModel, Device };
 
@@ -36,7 +37,8 @@ export function collectLocalFiles(manifest: FoundationManifest, picked: readonly
   const needed = requiredFiles(manifest);
   if (needed.length > 0) {
     const r = matchLocalFiles(picked, needed);
-    return { files: Object.fromEntries(r.matched), missing: r.missing };
+    const missing = r.missing.map((p) => (r.ambiguous.includes(p) ? `${p} (several picked files have this name; pick the model folder instead)` : p));
+    return { files: Object.fromEntries(r.matched), missing };
   }
   // Transformers.js folder without a file list: take every file under its folder path.
   const files: Record<string, Blob> = {};
@@ -56,8 +58,28 @@ export interface DownloadProgress {
   total?: number;
 }
 
+/**
+ * The one network request of the foundation code (no cookies). It turns the browser's
+ * bare "Failed to fetch" into a message naming the host
+ * when the Content-Security-Policy blocked a redirect.
+ */
+async function hubFetch(url: string, file: string, signal?: AbortSignal): Promise<Response> {
+  const blocked: string[] = [];
+  const onViolation = (e: SecurityPolicyViolationEvent) => blocked.push(e.blockedURI);
+  const doc = typeof document !== 'undefined' ? document : null;
+  doc?.addEventListener('securitypolicyviolation', onViolation);
+  try {
+    return await fetch(url, { signal, credentials: 'omit' });
+  } catch (e) {
+    await new Promise((r) => setTimeout(r, 0)); // violation events are queued as separate tasks
+    throw new Error(describeFetchFailure(e, file, blocked));
+  } finally {
+    doc?.removeEventListener('securitypolicyviolation', onViolation);
+  }
+}
+
 async function listRepo(repo: string, revision: string, signal?: AbortSignal): Promise<string[]> {
-  const res = await fetch(hfApiUrl(repo, revision), { signal, credentials: 'omit' });
+  const res = await hubFetch(hfApiUrl(repo, revision), 'the file list', signal);
   if (!res.ok) {
     throw new Error(
       res.status === 401 || res.status === 403
@@ -110,25 +132,46 @@ export async function downloadFromHub(
       continue;
     }
     const url = hfResolveUrl(m.source!.hfRepo, path, m.source!.revision ?? 'main');
-    const res = await fetch(url, { signal: opts.signal, credentials: 'omit' });
+    const res = await hubFetch(url, path, opts.signal);
     if (!res.ok || !res.body) throw new Error(`Download of ${path} failed (HTTP ${res.status}).`);
-    if (!HF_HOSTS.includes(new URL(res.url || url).host)) throw new Error(`Unexpected download host for ${path}.`);
+    const host = new URL(res.url || url).host;
+    if (!isHfHost(host)) throw new Error(`Download of ${path} was redirected to ${host}, which is not a Hugging Face host.`);
     const total = Number(res.headers.get('content-length')) || undefined;
+    // Stream straight into OPFS while hashing, so the model is never held in memory twice.
+    const writer = await openCachedFile(key, path);
+    const memory: Uint8Array[] = [];
+    const hash = new Sha256();
     const reader = res.body.getReader();
-    const chunks: Uint8Array[] = [];
     let loaded = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      loaded += value.length;
-      opts.onProgress?.({ file: path, index: i, count: paths.length, loaded, total });
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        hash.update(value);
+        if (writer) await writer.write(value);
+        else memory.push(value);
+        loaded += value.length;
+        opts.onProgress?.({ file: path, index: i, count: paths.length, loaded, total });
+      }
+    } catch (e) {
+      await writer?.abort();
+      await deleteCachedFile(key, path); // no empty or partial file may look like a cached copy
+      throw new Error(describeFetchFailure(e, path, []));
     }
-    const blob = new Blob(chunks as BlobPart[]);
-    await writeCachedFile(key, path, blob);
-    const verified = sha ? await readCachedFile(key, path, sha) : blob;
-    if (!verified) throw new Error(`${path} does not match the manifest SHA-256.`);
-    out[path] = verified;
+    const digest = hash.digestHex();
+    if (sha && digest !== sha) {
+      await writer?.abort();
+      await deleteCachedFile(key, path);
+      throw new Error(`${path} does not match the manifest SHA-256 (expected ${sha.slice(0, 12)}…, got ${digest.slice(0, 12)}…).`);
+    }
+    if (writer) {
+      await writer.close();
+      const stored = await readCachedFile(key, path);
+      if (!stored) throw new Error(`Could not read ${path} back from browser storage.`);
+      out[path] = stored;
+    } else {
+      out[path] = new Blob(memory as BlobPart[]);
+    }
   }
   return out;
 }
@@ -153,6 +196,10 @@ export interface RunProgress {
   total: number;
 }
 
+function throwIfCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new Error('Cancelled.');
+}
+
 export class FoundationRuntime {
   private readonly worker: Worker;
   private readonly api: Comlink.Remote<FoundationWorkerApi>;
@@ -173,47 +220,81 @@ export class FoundationRuntime {
     return this.api.load({ id, manifest, files, device, baseUrl }, onProgress ? Comlink.proxy(onProgress) : undefined);
   }
 
+  private jobCounter = 0;
+
+  /** A worker job key wired to `signal`: aborting it tells the worker to stop. */
+  private job(signal?: AbortSignal): { key: string; done: () => void } {
+    const key = `job-${++this.jobCounter}`;
+    const onAbort = () => void this.api.cancel(key);
+    signal?.addEventListener('abort', onAbort);
+    return { key, done: () => signal?.removeEventListener('abort', onAbort) };
+  }
+
   /** Embed every image of a source; returns one row per image, in source order. */
-  async embedSource(id: string, source: ImageSource, onProgress?: (p: RunProgress) => void, chunk = 16): Promise<EmbedResult & { ids: string[]; names: string[] }> {
+  async embedSource(
+    id: string,
+    source: ImageSource,
+    opts: { onProgress?: (p: RunProgress) => void; signal?: AbortSignal; chunk?: number } = {},
+  ): Promise<EmbedResult & { ids: string[]; names: string[] }> {
+    const chunk = opts.chunk ?? 16;
     const ids: string[] = [];
     const names: string[] = [];
     const parts: Float32Array[] = [];
     let d = 0;
     let inferMs = 0;
+    let pooling: string | undefined;
     for (let start = 0; start < source.count; start += chunk) {
+      throwIfCancelled(opts.signal);
       const items: ImageItem[] = [];
       for (let i = start; i < Math.min(source.count, start + chunk); i++) {
-        onProgress?.({ stage: 'reading', done: i, total: source.count });
+        opts.onProgress?.({ stage: 'reading', done: i, total: source.count });
         items.push(await source.get(i));
       }
-      onProgress?.({ stage: 'running', done: start, total: source.count });
-      const r = await this.api.embed(id, items);
+      opts.onProgress?.({ stage: 'running', done: start, total: source.count });
+      const job = this.job(opts.signal);
+      let r: EmbedResult;
+      try {
+        r = await this.api.embed(id, items, job.key);
+      } finally {
+        job.done();
+      }
       d = r.d;
       inferMs += r.inferMs;
+      pooling = r.pooling;
       parts.push(r.data);
       for (const it of items) {
         ids.push(it.id);
         names.push(it.name);
       }
     }
-    onProgress?.({ stage: 'running', done: source.count, total: source.count });
+    opts.onProgress?.({ stage: 'running', done: source.count, total: source.count });
     const data = new Float32Array(ids.length * d);
     let o = 0;
     for (const p of parts) {
       data.set(p, o);
       o += p.length;
     }
-    return { data, n: ids.length, d, inferMs, ids, names };
+    return { data, n: ids.length, d, inferMs, pooling, ids, names };
   }
 
-  async worldModel(id: string, source: ImageSource, opts: WorldModelOptions): Promise<WorldModelReport> {
+  async worldModel(id: string, source: ImageSource, opts: WorldModelOptions, signal?: AbortSignal): Promise<WorldModelReport> {
     const frames: ImageItem[] = [];
-    for (let i = 0; i < source.count; i++) frames.push(await source.get(i));
+    for (let i = 0; i < source.count; i++) {
+      throwIfCancelled(signal);
+      frames.push(await source.get(i));
+    }
     return this.api.worldModel(id, frames, opts);
   }
 
-  generate(id: string, req: GenerateRequest, onText?: (piece: string) => void): Promise<GenerateResult> {
-    return this.api.generate(id, req, onText ? Comlink.proxy(onText) : undefined);
+  /** Generation stops at the next token when `signal` aborts; the partial answer is returned with `cancelled: true`. */
+  async generate(id: string, req: GenerateRequest, onText?: (piece: string) => void, signal?: AbortSignal): Promise<GenerateResult> {
+    throwIfCancelled(signal);
+    const job = this.job(signal);
+    try {
+      return await this.api.generate(id, req, onText ? Comlink.proxy(onText) : undefined, job.key);
+    } finally {
+      job.done();
+    }
   }
 
   unload(id: string): Promise<void> {

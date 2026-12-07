@@ -9,7 +9,44 @@ import {
   buildChatMessages,
   createLocalFetch,
   localModelId,
+  poolOutputs,
 } from '../src/lib/foundation/engines/tjs-local';
+import { deviceChain } from '../src/lib/foundation/engines/device';
+
+describe('pooling model outputs', () => {
+  const hidden = { dims: [1, 3, 2], data: Float32Array.from([1, 2, 3, 4, 5, 9]) };
+  it('uses the pooler output when there is one', () => {
+    const r = poolOutputs({ pooler_output: { dims: [1, 2], data: Float32Array.from([7, 8]) }, last_hidden_state: hidden }, 'pooler');
+    expect([...r.vector]).toEqual([7, 8]);
+    expect(r.pooling).toBe('pooler');
+  });
+  it('falls back to the CLS token (not the mean) for ViTs without a pooler, and says so', () => {
+    const r = poolOutputs({ last_hidden_state: hidden }, 'pooler');
+    expect([...r.vector]).toEqual([1, 2]);
+    expect(r.pooling).toBe('cls (model has no pooler output)');
+  });
+  it('mean and cls pooling over tokens', () => {
+    expect([...poolOutputs({ last_hidden_state: hidden }, 'mean').vector]).toEqual([3, 5]);
+    expect(poolOutputs({ last_hidden_state: hidden }, 'cls').pooling).toBe('cls');
+  });
+  it('throws without token outputs', () => {
+    expect(() => poolOutputs({ logits: hidden }, 'mean')).toThrow(/logits/);
+  });
+});
+
+describe('device choice', () => {
+  it('WebGPU only when an adapter is actually available', async () => {
+    const ok = { requestAdapter: async () => ({}) };
+    const none = { requestAdapter: async () => null };
+    const broken = { requestAdapter: async () => Promise.reject(new Error('GPU process crashed')) };
+    expect(await deviceChain('auto', ok)).toEqual(['webgpu', 'wasm']);
+    expect(await deviceChain('webgpu', ok)).toEqual(['webgpu', 'wasm']);
+    expect(await deviceChain('auto', none)).toEqual(['wasm']);
+    expect(await deviceChain('auto', broken)).toEqual(['wasm']);
+    expect(await deviceChain('auto', undefined)).toEqual(['wasm']);
+    expect(await deviceChain('wasm', ok)).toEqual(['wasm']);
+  });
+});
 
 describe('local model ids', () => {
   it('produce ids Transformers.js accepts as hub ids', () => {

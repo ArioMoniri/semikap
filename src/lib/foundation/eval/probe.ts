@@ -4,8 +4,10 @@
  *
  *   min_{W,b} (1/N) Σ_i CE(softmax(W z_i + b), y_i) + λ ‖W‖²₂      (b is not penalised)
  *
- * This is the same objective as scikit-learn's LogisticRegression with
- * C = 1 / (2 λ N); the solver is L-BFGS with a backtracking Armijo line search.
+ * Equivalent scikit-learn LogisticRegression: C = 1 / (2 λ N) for three or more classes
+ * (multinomial); C = 1 / (λ N) for two classes, because sklearn then fits one weight
+ * vector w and the two softmax rows settle at ±w/2, so λ(‖w₀‖² + ‖w₁‖²) = (λ/2)‖w‖².
+ * The solver is L-BFGS with a backtracking Armijo line search.
  */
 
 import {

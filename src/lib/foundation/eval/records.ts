@@ -2,13 +2,13 @@
  * Foundation-model results as `tamias.benchmark.v1` records.
  *
  * One record per (model, item), so per-case paired statistics from src/lib/stats apply
- * unchanged. The existing record type has no slot for embedding or VLM scores, so the
- * record carries a `foundation` block with the evaluation kind, metric and value;
- * `task` is "classification", the nearest existing task. The NDJSON store keeps the
- * extra block as is, and the segmentation summaries ignore these records.
+ * unchanged. `task` is "embedding", "vlm" or "world-model" by evaluation kind, and the
+ * record carries a `foundation` block with the kind, metric and value. Segmentation and
+ * classification views filter on their own task and skip these records. Records from
+ * before the explicit tasks ("classification" plus the block) are still recognised.
  */
 
-import type { BenchmarkRecord } from '../../benchmark/types';
+import type { BenchmarkRecord, FoundationTask } from '../../benchmark/types';
 import { bootstrapDiffCI, mcNemarTest, type McNemarResult } from '../../stats/paired-tests';
 
 export type FoundationEvalKind =
@@ -22,8 +22,14 @@ export type FoundationEvalKind =
 export interface FoundationModelRef {
   name: string;
   version: string;
-  /** SHA-256 of the main model file (or of the concatenated file hashes). */
+  /**
+   * SHA-256 of the model file (ORT), or for Transformers.js models a fingerprint: the
+   * SHA-256 of each file's first and last MiB plus its size (see `hashKind`).
+   */
   sha256: string;
+  hashKind?: 'sha256' | 'fingerprint';
+  /** Embedding pooling actually used, e.g. "cls (model has no pooler output)". */
+  pooling?: string;
   runtime: 'ort' | 'transformers.js';
   dtype?: string;
   provider: string;
@@ -33,6 +39,8 @@ export interface FoundationItemValue {
   itemId: string;
   imageName: string;
   value: number;
+  /** Wall time for this item, ms, when measured per item (VLM answers). */
+  ms?: number;
 }
 
 export interface FoundationRun {
@@ -43,7 +51,7 @@ export interface FoundationRun {
   higherIsBetter: boolean;
   datasetName: string;
   items: FoundationItemValue[];
-  /** Total model time for the run, ms. */
+  /** Total model time for the run, ms; split evenly over items without their own `ms`. */
   inferMs: number;
 }
 
@@ -54,7 +62,18 @@ export interface FoundationRecordBlock {
   higherIsBetter: boolean;
   runtime: FoundationModelRef['runtime'];
   dtype?: string;
+  pooling?: string;
+  hashKind?: FoundationModelRef['hashKind'];
 }
+
+const TASK_OF: Record<FoundationEvalKind, FoundationTask> = {
+  knn: 'embedding',
+  'linear-probe': 'embedding',
+  retrieval: 'embedding',
+  'closed-vqa': 'vlm',
+  'open-vqa': 'vlm',
+  'latent-prediction': 'world-model',
+};
 
 export type FoundationBenchmarkRecord = BenchmarkRecord & { foundation: FoundationRecordBlock };
 
@@ -76,15 +95,18 @@ export function toBenchmarkRecords(run: FoundationRun, ctx: RecordContext): Foun
       runtime: run.model.runtime,
     };
     if (run.model.dtype) block.dtype = run.model.dtype;
+    if (run.model.pooling) block.pooling = run.model.pooling;
+    if (run.model.hashKind) block.hashKind = run.model.hashKind;
+    const ms = it.ms ?? perItemMs;
     return {
       schema: 'tamias.benchmark.v1',
       id: `fm-${run.model.sha256.slice(0, 12)}-${run.kind}-${createdAt}-${i}`,
       profileId: ctx.profileId,
       datasetName: run.datasetName,
-      task: 'classification',
+      task: TASK_OF[run.kind],
       model: { name: run.model.name, version: run.model.version, sha256: run.model.sha256 },
       case: { caseId: it.itemId, imageName: it.imageName },
-      runtime: { provider: run.model.provider, inferMs: perItemMs, totalMs: perItemMs },
+      runtime: { provider: run.model.provider, inferMs: ms, totalMs: ms },
       createdAt,
       appVersion: ctx.appVersion,
       foundation: block,

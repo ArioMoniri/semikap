@@ -10,7 +10,7 @@
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Boxes, Cpu, Download, FileJson, FolderOpen, HardDrive, Play, Square, Trash2 } from 'lucide-react';
-import { licenseWarnings, parseFoundationManifest, type FoundationManifest, type LicenseInfo } from '../lib/foundation/manifest';
+import { licenseAttention, licenseWarnings, parseFoundationManifest, type FoundationManifest, type LicenseInfo } from '../lib/foundation/manifest';
 import {
   collectLocalFiles,
   downloadFromHub,
@@ -103,7 +103,8 @@ function ModelLoader() {
       setProgress({ text: `Loading ${p.file}`, fraction: p.fraction }),
     );
     add({ id, manifest: m, info, label: modelLabel(m) });
-    setNotice(`${modelLabel(m)} loaded on ${info.provider} in ${(info.loadMs / 1000).toFixed(1)} s.`);
+    const fellBack = info.attempted.length > 1 ? ` (${info.attempted.slice(0, -1).join(', ')} failed)` : '';
+    setNotice(`${modelLabel(m)} loaded on ${info.provider}${fellBack} in ${(info.loadMs / 1000).toFixed(1)} s.`);
   }
 
   async function run(action: (m: FoundationManifest) => Promise<void>) {
@@ -280,7 +281,9 @@ function LoadedModels() {
           <th>Task</th>
           <th>Device</th>
           <th>Load</th>
-          <th>SHA-256</th>
+          <th title="SHA-256 of the model file, or for Transformers.js folders a fingerprint (first and last MiB and size of each file)">
+            Identity
+          </th>
           <th />
         </tr>
       </thead>
@@ -289,16 +292,21 @@ function LoadedModels() {
           <tr key={m.id} className="border-t border-slate-100 dark:border-slate-800">
             <td>
               {m.label}
-              {licenseWarnings(m.manifest.license).length > 0 && (
-                <Badge variant="warn" className="ml-1" title={licenseWarnings(m.manifest.license).map((w) => w.text).join(' ')}>
+              {licenseAttention(m.manifest.license).length > 0 && (
+                <Badge variant="warn" className="ml-1" title={licenseAttention(m.manifest.license).map((w) => w.text).join(' ')}>
                   licence terms
                 </Badge>
               )}
             </td>
             <td>{m.manifest.task}</td>
-            <td>{m.info.provider}</td>
+            <td title={`Tried: ${m.info.attempted.join(', ')}`} data-testid="foundation-model-device">
+              {m.info.provider}
+            </td>
             <td>{(m.info.loadMs / 1000).toFixed(1)} s</td>
-            <td className="font-mono">{m.info.sha256.slice(0, 10)}</td>
+            <td>
+              <span className="text-slate-500">{m.info.hashKind === 'fingerprint' ? 'fingerprint ' : 'SHA-256 '}</span>
+              <span className="font-mono">{m.info.sha256.slice(0, 10)}</span>
+            </td>
             <td>
               <Button
                 size="sm"
@@ -324,6 +332,7 @@ interface EmbeddingView {
   d: number;
   data: Float32Array;
   msPerImage: number;
+  pooling?: string;
 }
 
 function EmbeddingTable({ r }: { r: EmbeddingView }) {
@@ -348,16 +357,17 @@ function EmbeddingTable({ r }: { r: EmbeddingView }) {
             best = j;
           }
         }
-        return { name: r.names[best]!, cos: bv };
+        return { name: r.ids[best]!, cos: bv };
       });
     }
-    return norms.map((norm, i) => ({ name: r.names[i]!, norm, nn: nearest?.[i] }));
+    return norms.map((norm, i) => ({ name: r.ids[i]!, norm, nn: nearest?.[i] }));
   }, [r]);
 
   return (
     <div className="space-y-1" data-testid="foundation-embedding-results">
       <div className="text-xs text-slate-600 dark:text-slate-300">
         {r.model}: {r.n} images, {r.d} dimensions, {fmt(r.msPerImage, 1)} ms per image
+        {r.pooling && <span data-testid="foundation-embedding-pooling">, pooling: {r.pooling}</span>}
       </div>
       <div className="max-h-64 overflow-auto">
         <table className="w-full text-[11px]">
@@ -391,6 +401,7 @@ function EmbeddingTable({ r }: { r: EmbeddingView }) {
             JSON.stringify({
               model: r.model,
               dim: r.d,
+              pooling: r.pooling,
               items: r.ids.map((id, i) => ({ id, name: r.names[i], embedding: Array.from(r.data.subarray(i * r.d, (i + 1) * r.d)) })),
             }),
             'application/json',
@@ -494,33 +505,52 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
   const [reasoning, setReasoning] = useState(false);
   const [answer, setAnswer] = useState('');
   const [genInfo, setGenInfo] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const model: LoadedFoundationModel | undefined = models.find((m) => m.id === modelId) ?? models[0];
   const source: ImageSource | null = useSeries && imageSource ? imageSource : files.length > 0 ? fileImageSource('folder', files) : null;
 
-  async function guarded(fn: () => Promise<void>) {
+  async function guarded(fn: (signal: AbortSignal) => Promise<void>) {
+    const ctl = new AbortController();
+    abortRef.current = ctl;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
-      await fn();
+      await fn(ctl.signal);
     } catch (e) {
-      setError((e as Error).message);
+      if (ctl.signal.aborted) setNotice('Cancelled.');
+      else setError((e as Error).message);
     } finally {
+      abortRef.current = null;
       setBusy(false);
       setProgress(null);
     }
   }
 
   const runEmbedding = () =>
-    guarded(async () => {
+    guarded(async (signal) => {
       if (!model || !source) return;
       setEmbedding(null);
-      const r = await foundationRuntime().embedSource(model.id, source, (p) => setProgress(p.done / Math.max(1, p.total)));
-      setEmbedding({ model: model.label, ids: r.ids, names: r.names, n: r.n, d: r.d, data: r.data, msPerImage: r.inferMs / Math.max(1, r.n) });
+      const r = await foundationRuntime().embedSource(model.id, source, {
+        signal,
+        onProgress: (p) => setProgress(p.done / Math.max(1, p.total)),
+      });
+      setEmbedding({
+        model: model.label,
+        ids: r.ids,
+        names: r.names,
+        n: r.n,
+        d: r.d,
+        data: r.data,
+        msPerImage: r.inferMs / Math.max(1, r.n),
+        pooling: r.pooling,
+      });
     });
 
   const runWorld = () =>
-    guarded(async () => {
+    guarded(async (signal) => {
       if (!model || !source || model.manifest.task !== 'world-model') return;
       setWorld(null);
       const tub = model.manifest.input.tubeletSize;
@@ -532,12 +562,13 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
           protocol === 'causal-future'
             ? { protocol, contextFrames: ctx }
             : { protocol, ratios: [0.25, 0.5, 0.75], seeds: [0, 1, 2] },
+          signal,
         ),
       );
     });
 
   const runVlm = () =>
-    guarded(async () => {
+    guarded(async (signal) => {
       if (!model || !source || model.manifest.task !== 'vlm') return;
       setAnswer('');
       setGenInfo(null);
@@ -545,10 +576,11 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
       const item = await source.get(idx);
       const suffix = reasoning ? model.manifest.prompt?.reasoningSuffix ?? 'Think step by step, then give the final answer on its own line.' : '';
       const text = suffix ? `${prompt}\n${suffix}` : prompt;
-      const r = await foundationRuntime().generate(model.id, { images: [item], prompt: text }, (piece) => setAnswer((a) => a + piece));
+      const r = await foundationRuntime().generate(model.id, { images: [item], prompt: text }, (piece) => setAnswer((a) => a + piece), signal);
       setAnswer(r.text);
+      const s = (ms: number) => (ms / 1000).toFixed(1);
       setGenInfo(
-        `${r.tokens} tokens in ${(r.ms / 1000).toFixed(1)} s · ${r.decoding.doSample ? `sampling (T ${r.decoding.temperature ?? 1})` : 'greedy decoding'} · image ${item.name}`,
+        `${r.cancelled ? 'Stopped after ' : ''}${r.tokens} tokens in ${s(r.ms)} s (preprocessing ${s(r.preprocessMs)} s, generation ${s(r.generateMs)} s) · ${r.decoding.doSample ? `sampling (T ${r.decoding.temperature ?? 1})` : 'greedy decoding'} · image ${item.id}`,
       );
     });
 
@@ -606,7 +638,7 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
       {model?.manifest.task === 'world-model' && (
         <div className="space-y-1 text-xs">
           <div className="text-[11px] text-slate-500">
-            The images are read in name order as the frames of one clip ({model.manifest.input.frames} frames expected
+            The images are read in path order as the frames of one clip ({model.manifest.input.frames} frames expected
             {model.manifest.tokens.dynamicFrames ? ', fewer allowed' : ''}).
           </div>
           <label className="flex items-center gap-2">
@@ -699,7 +731,13 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
         </div>
       )}
 
+      {busy && (
+        <Button size="sm" variant="danger" onClick={() => abortRef.current?.abort()} data-testid="foundation-run-cancel">
+          <Square className="h-3 w-3" /> Cancel
+        </Button>
+      )}
       {busy && progress !== null && <Progress value={Math.round(progress * 100)} />}
+      {notice && <div className="text-xs text-slate-600 dark:text-slate-300">{notice}</div>}
       {error && <div className="text-xs text-red-600" role="alert">{error}</div>}
       {embedding && model?.manifest.task === 'embedding' && <EmbeddingTable r={embedding} />}
       {world && model?.manifest.task === 'world-model' && <WorldModelTable r={world} />}

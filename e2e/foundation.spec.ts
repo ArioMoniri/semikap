@@ -28,6 +28,8 @@ test('toy encoders: load from local files, compare by kNN, probe and CKA', async
   await loadModel(page, 'toy_encoder_int8.json', ['toy_encoder_int8.onnx'], 'Toy encoder A 1.0.0-int8');
   await loadModel(page, 'toy_encoder_b.json', ['toy_encoder_b.onnx'], 'Toy encoder B 1.0.0');
   await expect(page.getByTestId('foundation-loaded-models').locator('tbody tr')).toHaveCount(3);
+  // Headless Chromium grants no WebGPU adapter: the device actually used is shown.
+  await expect(page.getByTestId('foundation-model-device').first()).toHaveText('wasm');
 
   // Embeddings of a folder of images in the model panel.
   const images = readdirSync(join(FX, 'images'))
@@ -50,6 +52,7 @@ test('toy encoders: load from local files, compare by kNN, probe and CKA', async
   // Leave-one-out kNN accuracy of encoder A matches the NumPy reference (22 of 24).
   await expect(results.getByTestId('foundation-bench-knn').first()).toHaveText('0.917');
   await expect(results.getByTestId('foundation-bench-probe')).toHaveCount(3);
+  await expect(results.getByTestId('foundation-bench-pooling').first()).toHaveText('none');
   const pairs = page.getByTestId('foundation-bench-pairs');
   await expect(pairs.locator('tbody tr')).toHaveCount(3);
   // A vs its int8 copy: same embedding space, so a per-image cosine is shown.
@@ -69,6 +72,22 @@ test('toy JEPA: latent prediction error on a short clip', async ({ page }) => {
   await expect(res).toContainText('no target leakage');
   await expect(res).toContainText('context-only');
   await expect(page.getByTestId('foundation-latent-l1')).toHaveText(/^\d+\.\d{4}$/);
+
+  // Benchmark mode: one latent-prediction record per target step, exportable as NDJSON.
+  const bench = page.getByTestId('foundation-benchmark-panel');
+  await bench.getByRole('button', { name: 'World models: clip' }).click();
+  for (const box of await bench.locator('input[type="checkbox"]').all()) await box.check();
+  await page.getByTestId('foundation-bench-images').setInputFiles(join(FX, 'clip'));
+  await page.getByTestId('foundation-bench-run').click();
+  await expect(page.getByTestId('foundation-bench-world-results').locator('tbody tr')).toHaveCount(1);
+  const download = page.waitForEvent('download');
+  await bench.getByRole('button', { name: 'Export NDJSON' }).click();
+  const lines = (await (await download).createReadStream())
+    .toArray()
+    .then((chunks) => Buffer.concat(chunks).toString('utf8').trim().split('\n'));
+  const recs = (await lines).map((l) => JSON.parse(l) as { task: string; foundation: { kind: string; higherIsBetter: boolean } });
+  expect(recs.length).toBeGreaterThan(0);
+  expect(recs.every((r) => r.task === 'world-model' && r.foundation.kind === 'latent-prediction' && !r.foundation.higherIsBetter)).toBe(true);
   expect(errors).toEqual([]);
 });
 

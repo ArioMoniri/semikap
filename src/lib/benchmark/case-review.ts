@@ -21,6 +21,9 @@ export interface CaseReviewRow {
   hd95Mm?: number;
   /** Classification AUROC (undefined for non-classification). */
   auroc?: number;
+  /** Foundation-model metric name and per-item value (foundation records only). */
+  metric?: string;
+  value?: number;
   inferMs: number;
   createdAt: string;
 }
@@ -52,6 +55,10 @@ export function caseReviewRows(records: BenchmarkRecord[]): CaseReviewRow[] {
     }
     if (r.classification) {
       row.auroc = r.classification.auroc;
+    }
+    if (r.foundation) {
+      row.metric = r.foundation.metric;
+      row.value = r.foundation.value;
     }
     return row;
   });

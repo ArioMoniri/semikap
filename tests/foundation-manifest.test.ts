@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
+  licenseAttention,
   licenseWarnings,
   parseAnyManifest,
   parseFoundationManifest,
@@ -143,6 +144,12 @@ describe('licence warnings', () => {
   it('no warnings beyond the clinical-use note for a permissive licence', () => {
     const w = licenseWarnings(parseFoundationManifest(ex('toy_encoder.json')).license);
     expect(w.map((x) => x.kind)).toEqual(['not-for-clinical-use']);
+  });
+
+  it('flags terms that need attention (gated, non-commercial, no-derivatives) but not the clinical-use note', () => {
+    expect(licenseAttention(parseFoundationManifest(ex('toy_encoder.json')).license)).toEqual([]);
+    const lic = { spdx: 'CC-BY-NC-4.0', name: 'CC-BY-NC-4.0', nonCommercial: true, gated: false, clinicalUse: 'research-only' as const };
+    expect(licenseAttention(lic).map((x) => x.kind)).toEqual(['non-commercial']);
   });
 });
 

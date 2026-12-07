@@ -1,0 +1,8 @@
+{
+  "name": "tamias-empty-stub",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Stands in for Node-only optional backends of @huggingface/transformers (onnxruntime-node, sharp) via package.json overrides. The browser build never imports them.",
+  "main": "index.js",
+  "license": "Apache-2.0"
+}

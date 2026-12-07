@@ -13,6 +13,8 @@ import * as ort from 'onnxruntime-web';
 import type { ImageItem } from '../image-source';
 import type { ModelFile, OrtEmbeddingManifest, WorldModelManifest } from '../manifest';
 import { batchTensor, clipTensor } from '../preprocess';
+import { sha256OfBytes } from '../sha256';
+import { browserGpu, deviceChain, type Device } from './device';
 import {
   causalFutureMask,
   gatherTokens,
@@ -23,7 +25,7 @@ import {
   type TokenGrid,
 } from '../eval/worldmodel';
 
-export type Device = 'auto' | 'webgpu' | 'wasm';
+export type { Device };
 export type FileBytes = Uint8Array | Blob;
 
 export interface OrtModel<M extends OrtEmbeddingManifest | WorldModelManifest = OrtEmbeddingManifest | WorldModelManifest> {
@@ -52,18 +54,7 @@ async function toBytes(f: FileBytes): Promise<Uint8Array> {
   return f instanceof Uint8Array ? f : new Uint8Array(await f.arrayBuffer());
 }
 
-export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const buf = await crypto.subtle.digest('SHA-256', copy.buffer);
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
 
-function providerChain(device: Device): ('webgpu' | 'wasm')[] {
-  const hasGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
-  if (device === 'wasm') return ['wasm'];
-  return hasGpu ? ['webgpu', 'wasm'] : ['wasm'];
-}
 
 async function fileBytes(
   f: ModelFile,
@@ -73,7 +64,7 @@ async function fileBytes(
   const src = files[f.path];
   if (!src) throw new Error(`Model file "${f.path}" (${f.role}) was not provided.`);
   const bytes = await toBytes(src);
-  const h = await sha256Hex(bytes);
+  const h = sha256OfBytes(bytes); // incremental: no second copy of the model
   if (f.sha256 && h !== f.sha256) {
     throw new Error(`"${f.path}" does not match the manifest SHA-256 (expected ${f.sha256.slice(0, 12)}…, got ${h.slice(0, 12)}…).`);
   }
@@ -102,7 +93,7 @@ export async function createOrtModel<M extends OrtEmbeddingManifest | WorldModel
   }
   const preferred: Device = device === 'auto' && manifest.preferredEP === 'wasm' ? 'wasm' : device;
   const attempted: string[] = [];
-  for (const provider of providerChain(preferred)) {
+  for (const provider of await deviceChain(preferred, browserGpu())) {
     attempted.push(provider);
     const sessions: Record<string, ort.InferenceSession> = {};
     try {
@@ -146,13 +137,15 @@ export interface EmbedResult {
   n: number;
   d: number;
   inferMs: number;
+  /** Pooling actually applied (Transformers.js may fall back from "pooler" to "cls"). */
+  pooling?: string;
 }
 
 /** Embeddings of `items`, [n × d], pooled as the manifest says. */
 export async function embedItems(
   model: OrtModel<OrtEmbeddingManifest>,
   items: readonly ImageItem[],
-  opts: { batchSize?: number; onProgress?: (done: number, total: number) => void } = {},
+  opts: { batchSize?: number; onProgress?: (done: number, total: number) => void; cancelled?: () => boolean } = {},
 ): Promise<EmbedResult> {
   const m = model.manifest;
   const session = model.sessions['encoder']!;
@@ -164,6 +157,7 @@ export async function embedItems(
   const out = new Float32Array(items.length * d);
   let inferMs = 0;
   for (let start = 0; start < items.length; start += batch) {
+    if (opts.cancelled?.()) throw new Error('Cancelled.');
     const chunk = items.slice(start, start + batch);
     const t = batchTensor(chunk, m.input);
     const t0 = performance.now();
@@ -193,7 +187,7 @@ export async function embedItems(
     opts.onProgress?.(Math.min(items.length, start + batch), items.length);
   }
   if (m.output.normalize) l2normalize(out, items.length, d);
-  return { data: out, n: items.length, d, inferMs };
+  return { data: out, n: items.length, d, inferMs, pooling: m.output.pool };
 }
 
 // --- world models ------------------------------------------------------------
@@ -317,6 +311,9 @@ export async function evaluateWorldModel(
   let encoderMs = full.ms;
   let predictorMs = 0;
   const normOpt = { norm: m.targetNorm } as const;
+  // Baselines are encoder tokens, not predictor outputs: with a target-only norm they are
+  // layer-normed too, so they live in the target space the predictor was trained for.
+  const baseNorm = { norm: m.targetNorm === 'target' ? 'layernorm' : m.targetNorm } as const;
 
   if (opts.protocol === 'causal-future') {
     const cf = opts.contextFrames ?? frames.length - tub;
@@ -339,10 +336,10 @@ export async function evaluateWorldModel(
     const target = gatherTokens(full.tokens, d, mask.target);
     const err = latentPredictionError(pred, target, d, normOpt);
     const ctxTokens = gatherTokens(tokensIn, d, mask.context);
-    const baseMean = latentPredictionError(meanContextBaseline(ctxTokens, d, mask.target.length), target, d, normOpt);
+    const baseMean = latentPredictionError(meanContextBaseline(ctxTokens, d, mask.target.length), target, d, baseNorm);
     const lastFrame = mask.context.slice(-per);
     const copyIdx = mask.target.map((_, i) => lastFrame[i % per]!);
-    const baseCopy = latentPredictionError(gatherTokens(tokensIn, d, copyIdx), target, d, normOpt);
+    const baseCopy = latentPredictionError(gatherTokens(tokensIn, d, copyIdx), target, d, baseNorm);
     const perTargetFrameL1: number[] = [];
     for (let f = 0; f < mask.target.length / per; f++) {
       const slice = err.perTokenL1.slice(f * per, (f + 1) * per);
@@ -388,7 +385,7 @@ export async function evaluateWorldModel(
         meanContextBaseline(gatherTokens(tokensIn, d, mask.context), d, mask.target.length),
         target,
         d,
-        normOpt,
+        baseNorm,
       );
       l1 += e.l1 / seeds.length;
       cos += e.cosine / seeds.length;

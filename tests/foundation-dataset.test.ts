@@ -4,7 +4,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { imageFiles, pairImagesWithLabels, parseImageLabels, parseVqaCsv } from '../src/lib/foundation/dataset';
+import {
+  findDuplicateImages,
+  imageFiles,
+  pairImagesWithLabels,
+  parseImageLabels,
+  parseVqaCsv,
+  relativePath,
+} from '../src/lib/foundation/dataset';
 
 describe('image label CSV', () => {
   it('reads the committed toy labels', () => {
@@ -43,11 +50,46 @@ describe('pairing images with labels', () => {
   });
 });
 
+describe('images in subfolders', () => {
+  const f = (path: string, body = path) => {
+    const file = new File([body], path.split('/').pop()!);
+    Object.defineProperty(file, 'webkitRelativePath', { value: path });
+    return file;
+  };
+
+  it('identifies images by their path inside the picked folder, so equal names in two subfolders stay apart', () => {
+    const files = [f('set/x/a.png'), f('set/y/a.png'), f('set/y/b.png')];
+    expect(relativePath(files[0]!)).toBe('x/a.png');
+    const r = pairImagesWithLabels(files, parseImageLabels('file,label\nx/a.png,normal\ny/a.png,effusion\nb.png,normal\n'));
+    expect(r.items.map((i) => i.id)).toEqual(['x/a.png', 'y/a.png', 'y/b.png']);
+    expect(r.labels).toEqual([1, 0, 1]);
+  });
+
+  it('refuses a bare file name that matches images in several subfolders', () => {
+    const files = [f('set/x/a.png'), f('set/y/a.png')];
+    expect(() => pairImagesWithLabels(files, parseImageLabels('file,label\na.png,normal\n'))).toThrow(/several subfolders.*x\/a\.png.*y\/a\.png/);
+  });
+
+  it('finds images with identical content', async () => {
+    const files = [f('s/a.png', 'same'), f('s/b.png', 'other'), f('s/c.png', 'same')];
+    expect(await findDuplicateImages(files)).toEqual([['a.png', 'c.png']]);
+  });
+});
+
 describe('image file picks', () => {
   it('keeps image files only, sorted by name', () => {
     const picked = ['b.PNG', 'labels.csv', 'a.jpg', 'c.jpeg', '.DS_Store', 'd.webp'].map((name) => ({ name }));
     expect(imageFiles(picked).map((f) => f.name)).toEqual(['a.jpg', 'b.PNG', 'c.jpeg', 'd.webp']);
     expect(imageFiles(null)).toEqual([]);
+  });
+
+  it('orders folder picks by path inside the folder, so clip frames in subfolders keep their order', () => {
+    const picked = [
+      { name: '001.png', webkitRelativePath: 'clip/b/001.png' },
+      { name: '002.png', webkitRelativePath: 'clip/a/002.png' },
+      { name: '001.png', webkitRelativePath: 'clip/a/001.png' },
+    ];
+    expect(imageFiles(picked).map(relativePath)).toEqual(['a/001.png', 'a/002.png', 'b/001.png']);
   });
 });
 

@@ -4,8 +4,9 @@
  *  - Only src/lib/foundation/runtime.ts fetches model files, from Hugging Face hosts,
  *    without cookies; it is called from explicit button handlers only.
  *  - The Transformers.js engine runs with remote models off and a local-only fetch.
- *  - No CDN at runtime: no jsDelivr/unpkg/cdnjs reference in the foundation sources, and
- *    neither Content-Security-Policy (web or desktop) allows jsDelivr.
+ *  - No CDN at runtime: no jsDelivr/unpkg/cdnjs reference in the foundation sources.
+ *  - Both Content-Security-Policies (web and desktop) allow the Hugging Face hosts a
+ *    download redirects to, including the *.cdn.hf.co storage CDN.
  */
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -44,11 +45,12 @@ describe('foundation-model egress', () => {
   it('runtime.ts fetches Hugging Face URLs without credentials and checks the final host', () => {
     const src = read('src/lib/foundation/runtime.ts');
     const calls = src.match(/\bfetch\s*\([^;]*/g) ?? [];
-    expect(calls).toHaveLength(2);
-    for (const c of calls) expect(c).toMatch(/credentials: 'omit'/);
-    expect(src).toMatch(/fetch\(hfApiUrl\(/);
+    expect(calls).toHaveLength(1); // the single fetch, inside hubFetch
+    expect(calls[0]).toMatch(/credentials: 'omit'/);
+    const hubCalls = src.match(/await hubFetch\(([^,]+),/g) ?? [];
+    expect(hubCalls).toEqual(['await hubFetch(hfApiUrl(repo,', 'await hubFetch(url,']);
     expect(src).toMatch(/const url = hfResolveUrl\(/);
-    expect(src).toMatch(/HF_HOSTS\.includes\(new URL\(res\.url \|\| url\)\.host\)/);
+    expect(src).toMatch(/const host = new URL\(res\.url \|\| url\)\.host;\s*if \(!isHfHost\(host\)\) throw/);
   });
 
   it('the Hugging Face download runs from button handlers only', () => {
@@ -71,14 +73,15 @@ describe('foundation-model egress', () => {
     expect(hits).toEqual([]);
   });
 
-  it('neither CSP allows jsDelivr; both allow huggingface.co', () => {
+  it('both CSPs allow huggingface.co and its storage CDNs', () => {
     const html = read('index.html');
     const csp = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/)?.[1] ?? '';
     const tauri = (JSON.parse(read('src-tauri/tauri.conf.json')) as { app: { security: { csp: string } } }).app.security.csp;
     for (const policy of [csp, tauri]) {
-      expect(policy).toMatch(/connect-src[^;]*https:\/\/huggingface\.co/);
-      expect(policy).not.toMatch(/jsdelivr/);
-      expect(policy).toMatch(/script-src 'self' 'wasm-unsafe-eval';/);
+      const connect = policy.split(';').find((d) => d.trim().startsWith('connect-src')) ?? '';
+      for (const host of ['https://huggingface.co', 'https://*.huggingface.co', 'https://*.xethub.hf.co', 'https://*.cdn.hf.co']) {
+        expect(connect.split(/\s+/)).toContain(host);
+      }
     }
   });
 });

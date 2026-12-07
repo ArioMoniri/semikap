@@ -13,6 +13,23 @@ import type { ClassificationMetrics } from '../metrics/classification';
 import type { BenchmarkTask, CaseMeta } from '../datasets/manifest';
 
 /**
+ * Tasks of foundation-model records (src/lib/foundation/eval/records.ts). They carry a
+ * `foundation` block (evaluation kind, metric, per-item value) instead of segmentation
+ * or classification metrics, so views that filter on 'segmentation' or 'classification'
+ * skip them. Records written before these tasks existed used 'classification' plus the
+ * block and stay readable.
+ */
+export type FoundationTask = 'embedding' | 'world-model' | 'vlm';
+
+/** Per-item score of a foundation-model record. */
+export interface FoundationScore {
+  kind: string;
+  metric: string;
+  value: number;
+  higherIsBetter: boolean;
+}
+
+/**
  * Reproducibility environment capture (Phase 3): what hardware/runtime produced
  * a record, so results can be compared across browsers/devices. No PHI.
  */
@@ -82,7 +99,7 @@ export interface BenchmarkRecord {
   /** Owning local profile. */
   profileId: string;
   datasetName: string;
-  task: BenchmarkTask;
+  task: BenchmarkTask | FoundationTask;
   model: BenchmarkModelRef;
   case: BenchmarkCaseRef;
   runtime: BenchmarkRuntime;
@@ -95,6 +112,8 @@ export interface BenchmarkRecord {
    * dataset). Optional so older records stay valid.
    */
   classificationCases?: ClassificationCase[];
+  /** Foundation-model score (task "embedding" | "world-model" | "vlm"). */
+  foundation?: FoundationScore;
   /** Reproducibility environment (Phase 3). */
   env?: ReproEnv;
   createdAt: string;

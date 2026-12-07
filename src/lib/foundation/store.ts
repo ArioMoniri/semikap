@@ -42,6 +42,7 @@ export function modelRef(m: LoadedFoundationModel): FoundationModelRef {
   };
   const dt = dtypeOf(m.manifest);
   if (dt) ref.dtype = dt;
+  if (m.info.hashKind) ref.hashKind = m.info.hashKind;
   return ref;
 }
 

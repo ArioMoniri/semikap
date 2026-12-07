@@ -128,6 +128,24 @@ describe('multinomial logistic regression matches scikit-learn', () => {
     });
   }
 
+  it('two classes: matches sklearn binary LogisticRegression with C = 1 / (λ·N), not 1 / (2·λ·N)', () => {
+    // With two softmax rows the penalty λ(‖w0‖² + ‖w1‖²) is minimised at w0 = −w1 = w/2,
+    // i.e. (λ/2)‖w‖² on sklearn's single weight vector.
+    const Xb = fromRows([[0.5, 1.2], [1.1, 0.3], [0.9, 1.4], [1.6, 0.8], [-0.7, -0.2], [-1.2, 0.4], [-0.3, -1.1], [0.2, -0.6], [0.4, 0.1], [-0.1, 0.9]]);
+    const yb = [1, 1, 1, 1, 0, 0, 0, 0, 1, 0];
+    const refs = [
+      { lambda: 0.01, rows: [0.8656335555997327, 0.019891275081208918, 0.5701677495325371, 0.3613169501137493], query: [0.9672789614260893, 0.02651870983648972] },
+      { lambda: 0.1, rows: [0.7196705722318693, 0.17401443980979842, 0.5126096622243083, 0.4927358314273063], query: [0.8084091624025538, 0.2489351179121887] },
+    ];
+    for (const r of refs) {
+      const m = fitLogisticRegression(Xb, yb, 2, { lambda: r.lambda });
+      const P = predictProba(m, Xb);
+      [0, 4, 8, 9].forEach((row, i) => expect(P[row]![1]).toBeCloseTo(r.rows[i]!, 5));
+      const Q = predictProba(m, fromRows([[1, 1], [-1, 1]]));
+      r.query.forEach((q, i) => expect(Q[i]![1]).toBeCloseTo(q, 5));
+    }
+  });
+
   it('stratified folds deal each class round-robin', () => {
     expect(stratifiedFolds([0, 0, 0, 1, 1, 1, 0], 3)).toEqual([0, 1, 2, 0, 1, 2, 0]);
     expect(() => stratifiedFolds([0, 1], 1)).toThrow(/folds/);

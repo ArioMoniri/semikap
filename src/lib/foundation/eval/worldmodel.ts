@@ -7,8 +7,15 @@
  *   E_L1  = (1 / (|T| D)) Σ_{i∈T} ‖ŝ_i − s_i‖₁
  *   E_cos = (1 / |T|) Σ_{i∈T} (1 − cos(ŝ_i, s_i))
  *
- * With norm = 'layernorm' both prediction and target are layer-normed before
- * comparison (the V-JEPA training loss uses layer-normed targets). The ratio
+ * Normalisation (`norm`):
+ *  - 'target': only the target is layer-normed, exactly the V-JEPA training loss
+ *    L1(ŝ, LN(z̄)). Use it for predictors trained that way.
+ *  - 'layernorm' (default): prediction and target are both layer-normed. This measures
+ *    direction and relative scale per token and stays meaningful for predictors whose
+ *    output scale differs from LN(z̄) (no final norm, other training losses); it is not
+ *    the training loss, so its values are not comparable to V-JEPA loss curves.
+ *  - 'none': raw tokens.
+ * The ratio
  * R = E_model / E_baseline against the mean-context predictor shows whether the
  * predictor uses its context: R < 1 means it does better than the trivial guess.
  */
@@ -51,7 +58,7 @@ export function latentPredictionError(
   predicted: Float32Array | Float64Array,
   target: Float32Array | Float64Array,
   d: number,
-  opts: { norm?: 'layernorm' | 'none' } = {},
+  opts: { norm?: 'layernorm' | 'target' | 'none' } = {},
 ): LatentError {
   if (predicted.length !== target.length) {
     throw new Error(`Prediction and target must hold the same number of values (${predicted.length} vs ${target.length}).`);
@@ -59,7 +66,7 @@ export function latentPredictionError(
   if (predicted.length % d !== 0) throw new Error(`Token arrays must be a multiple of the token width ${d}.`);
   const norm = opts.norm ?? 'layernorm';
   const p = norm === 'layernorm' ? layerNorm(predicted, d) : predicted;
-  const t = norm === 'layernorm' ? layerNorm(target, d) : target;
+  const t = norm === 'none' ? target : layerNorm(target, d);
   const k = predicted.length / d;
   const perTokenL1: number[] = [];
   const perTokenCosine: number[] = [];

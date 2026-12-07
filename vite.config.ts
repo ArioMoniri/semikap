@@ -58,6 +58,9 @@ export default defineConfig({
         // bundle) and large model files are deliberately fetched on demand
         // via runtimeCaching, so the first install pays only ~1 MB.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,json,webmanifest}'],
+        // Foundation-model chunks (Transformers.js and the workers that import it) are
+        // only needed on #/foundation; cache them on first use, not at install.
+        globIgnores: ['**/transformers.web-*.js', '**/tjs-engine-*.js', '**/foundation.worker-*.js', '**/foundation-eval.worker-*.js'],
         // Some shell assets (sourcemaps in dev builds, large JS chunks) can
         // breach the default 2 MB cap; lift it to 8 MB so precache succeeds.
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
@@ -70,6 +73,16 @@ export default defineConfig({
             options: {
               cacheName: 'wasm-cache',
               expiration: { maxEntries: 32, maxAgeSeconds: 60 * 60 * 24 * 90 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            // Content-hashed foundation chunks left out of the precache above.
+            urlPattern: ({ url }) => /\/(transformers\.web|tjs-engine|foundation\.worker|foundation-eval\.worker)-[\w-]+\.js$/.test(url.pathname),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'foundation-chunks',
+              expiration: { maxEntries: 16, maxAgeSeconds: 60 * 60 * 24 * 90 },
               cacheableResponse: { statuses: [0, 200] },
             },
           },

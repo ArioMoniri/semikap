@@ -14,6 +14,16 @@ user's disk, or from Hugging Face only when the user presses **Download from Hug
 Face**. Downloads are kept in this browser's private storage (OPFS,
 `tamias-foundation/<repo>@<revision>#<dtype>/`) and reused offline.
 
+**Downloads.** Hugging Face serves `resolve/` URLs through redirects: small files to
+`huggingface.co/api/resolve-cache/…`, large ones to its CDN (`us.aws.cdn.hf.co`,
+`cas-bridge.xethub.hf.co`). The Content-Security-Policy (`connect-src`) therefore allows
+`huggingface.co`, `*.huggingface.co`, `*.xethub.hf.co` and `*.cdn.hf.co`, and the runtime
+accepts a response only when its final host is `huggingface.co`, `hf.co` or a subdomain of
+either. When a redirect lands on a host the policy blocks, the error names that host
+(from the `securitypolicyviolation` event). Each file is streamed straight into OPFS while
+its SHA-256 is computed incrementally; on a mismatch, error or cancel the partial file is
+deleted. Without OPFS the file is kept in memory for the session.
+
 Research use only. None of these models is a medical device, and their answers are not
 diagnoses.
 
@@ -58,8 +68,10 @@ Both panels share loaded models through `useFoundationStore` (`src/lib/foundatio
 ### ONNX Runtime Web (raw ONNX)
 
 Encoders and world models with a full manifest (file list, input name, preprocessing,
-output name) run on the same `onnxruntime-web` (1.25.x) as the task models: WebGPU first,
-WASM as fallback, or WASM only when the manifest says `"preferredEP": "wasm"`. Files listed
+output name) run on the same `onnxruntime-web` (1.25.x) as the task models. Device
+`auto` (and `webgpu`) tries WebGPU only when `navigator.gpu.requestAdapter()` returns an
+adapter, then falls back to WASM; WASM only when the manifest says `"preferredEP": "wasm"`.
+The loaded-models table shows the device used, with the devices tried in its tooltip. Files listed
 with a SHA-256 are verified before the session is created. Large models use
 `externalData` entries in the manifest.
 
@@ -94,9 +106,19 @@ the same copy; that is a change to the task-model inference code and is left to 
 owners.
 
 Transformers.js also declares `onnxruntime-node` and `sharp` as dependencies. They are
-installed by `npm ci` (about 550 MB in `node_modules`) but never bundled for the browser.
+Node-only and never bundled for the browser, so `package.json` `overrides` replace both
+with an empty local package (`tools/stubs/empty`), saving about 580 MB in `node_modules`.
+The override path is written relative to the dependent package
+(`file:../../../tools/stubs/empty`), because npm resolves `file:` overrides from there;
+the lockfile records it as `tools/stubs/empty`. The production bundle is byte-identical
+with and without the stubs.
 
-Supported here: image encoders through `AutoModel` (pooling `pooler`, `cls` or `mean`)
+Transformers.js models use the same device rule as above (adapter check, then WASM).
+
+Supported here: image encoders through `AutoModel` (pooling `pooler`, `cls` or `mean`;
+`pooler` on a model without `pooler_output`, such as DINOv2 exports, uses the CLS token and
+reports the pooling as "cls (model has no pooler output)"; the pooling used is shown with
+the embeddings and stored in benchmark records)
 and image-text-to-text models through `AutoModelForImageTextToText` with the processor's
 chat template. Florence-2 (task tokens, encoder-decoder) is not wired yet. V-JEPA 2 is not
 in Transformers.js; run it as a raw-ONNX world model.
@@ -237,7 +259,8 @@ Pitfalls:
    `save_as_external_data` plus fp16 or q4, and is beyond a typical browser budget.
 8. **Tooling.** `optimum-onnx` has no V-JEPA 2 exporter; use `torch.onnx`, then `onnxslim`
    to cut the node count.
-9. **Targets.** Training uses L1 against layer-normed targets; set `"targetNorm": "layernorm"`.
+9. **Targets.** Training uses L1 between the predictor output and layer-normed targets. Set
+   `"targetNorm": "target"` to score exactly that, or `"layernorm"` (see Evaluation).
 
 I-JEPA encoders are already on the Hub as ONNX (`onnx-community/ijepa_*`, Transformers.js);
 their predictor is not, and the weights are CC-BY-NC.
@@ -279,7 +302,7 @@ With embeddings $z_i$ and $\hat z = z/\lVert z\rVert$:
   weights $w_j=\exp(s_{ij}/\tau)$, $\tau = 0.07$; $\hat y_i=\arg\max_c\sum_{j\in N_k(i)}w_j[y_j=c]$.
 - **Linear probe**: multinomial logistic regression on standardised features,
   $\min_{W,b}\frac1N\sum_i\mathrm{CE}(Wz_i+b,y_i)+\lambda\lVert W\rVert_2^2$ (L-BFGS; equals
-  scikit-learn with $C = 1/(2\lambda N)$). Stratified k-fold CV; λ chosen from
+  scikit-learn with $C = 1/(2\lambda N)$ for three or more classes and $C = 1/(\lambda N)$ for two, where scikit-learn fits a single weight vector). Stratified k-fold CV; λ chosen from
   {1e-4, 1e-3, 1e-2, 0.1, 1} by inner CV on each training fold. Accuracy and balanced
   accuracy $\frac1C\sum_c\mathrm{TPR}_c$.
 - **Retrieval**: each image queries all others by cosine; relevant = same class.
@@ -301,10 +324,19 @@ Comparing two models on the same images:
   $n_{01}+n_{10}<25$, else χ² with continuity correction) for kNN and probe correctness,
   paired bootstrap (B = 2000, percentile 95% CI) for AP.
 
-### World models (a clip, read as frames in name order)
+### World models (a clip, read as frames in path order)
 
-Targets are layer-normed encoder tokens $s_i=\mathrm{LN}(\bar z_i)$ (no affine), predictions
-are layer-normed the same way.
+Targets are layer-normed encoder tokens $s_i=\mathrm{LN}(\bar z_i)$ (no affine). The
+manifest's `targetNorm` sets what happens to the prediction $\hat s_i$:
+
+- `"target"`: used as it is. This is the V-JEPA training loss, $L1(\hat s, \mathrm{LN}(\bar z))$.
+- `"layernorm"`: layer-normed as well. This compares direction and per-token shape and
+  suits predictors whose output scale differs from $\mathrm{LN}(\bar z)$; the values are not
+  on the scale of V-JEPA loss curves.
+- `"none"`: raw tokens on both sides.
+
+The mean-context and copy-last baselines are encoder tokens, so with `"target"` they are
+layer-normed before comparison, putting them in the target space.
 
 - $E_{L1}=\frac1{|T|D}\sum_{i\in T}\lVert\hat s_i-s_i\rVert_1$, $E_{cos}=\frac1{|T|}\sum_i(1-\cos(\hat s_i,s_i))$.
 - **Causal future**: context = the first frames, targets = the tokens of the remaining frames.
@@ -334,11 +366,33 @@ are layer-normed the same way.
 ### Benchmark records
 
 Each run is stored as one `tamias.benchmark.v1` record per (model, item) in the active
-workspace, with `task: "classification"` and an extra `foundation` block
-`{ kind, metric, value, higherIsBetter, runtime, dtype }` (kinds: `knn`, `linear-probe`,
-`retrieval`, `closed-vqa`, `open-vqa`, `latent-prediction`). The model's SHA-256 is that
-of the main ONNX file; for Transformers.js folders it is a fingerprint over file names,
-sizes and the first and last MiB of each file.
+workspace (one write per run). `task` is `"embedding"` (kinds `knn`, `linear-probe`,
+`retrieval`), `"vlm"` (`closed-vqa`, `open-vqa`) or `"world-model"` (`latent-prediction`,
+one item per predicted target step, metric `L1`, lower is better), and a `foundation` block
+holds `{ kind, metric, value, higherIsBetter, runtime, dtype, pooling, hashKind }`.
+Segmentation and classification views filter on their own task and skip these records;
+completeness counts the block as an AI result and the case review shows metric and value.
+Records written before these tasks existed (`task: "classification"` plus the block) are
+still recognised.
+
+`model.sha256` is, with `hashKind: "sha256"`, the SHA-256 of the main ONNX file; with
+`hashKind: "fingerprint"` (Transformers.js folders) a SHA-256 over file names, sizes and
+the first and last MiB of each file, not a hash of the weights. The UI labels it either way.
+
+Item ids are image paths inside the picked folder, so two `img001.png` in different
+subfolders stay apart. A CSV row with a bare file name that matches several subfolders is
+rejected with a request to give the path. Encoder benchmarks warn when the folder holds
+byte-identical images, which inflate kNN and retrieval scores.
+
+VLM benchmarks record each item's wall time (image read to answer) in `runtime.inferMs`;
+the results table shows it per item with the worker's preprocessing and generation split.
+
+### Cancelling
+
+Embedding, generation, world-model and benchmark runs have a Cancel button. Embedding stops
+before the next image or batch, generation at the next token (the partial answer is kept
+in the single-image runner), and the benchmark's evaluation step runs in its own worker
+(`src/workers/foundation-eval.worker.ts`), which is terminated.
 
 ## Limits
 
@@ -349,9 +403,12 @@ sizes and the first and last MiB of each file.
 - **Two WASM runtimes** (above) add 27 MB to the deployment; the Transformers.js one is
   only downloaded when used.
 - **WebGPU** is not available in headless test browsers; the end-to-end tests run on WASM.
-- **Evaluation runs on the main thread.** kNN, the probe and CKA are fast for hundreds of
+- **Evaluation time.** kNN, the probe and CKA run in a worker and are fast for hundreds of
   images; thousands of high-dimensional embeddings with inner-CV probes can take seconds
   to minutes.
+- **Offline use.** The service worker does not precache the foundation chunks
+  (Transformers.js, `tjs-engine`, the two foundation workers); they are cached on first use
+  (`foundation-chunks`), so open `#/foundation` once online before going offline.
 - **VLM scoring** uses generated text, not option likelihoods, so calibration (ECE) and
   likelihood-based closed VQA are not available yet.
 - Gated models (MedSigLIP, MedGemma, CONCH …) cannot be downloaded from inside TAMIAS:

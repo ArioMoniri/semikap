@@ -1,19 +1,43 @@
 /**
  * Hugging Face Hub conventions and local-folder matching. Pure: no requests are made
  * here. The only network access for foundation models is the explicit "Download from
- * Hugging Face" action in ./runtime.ts, against the hosts listed in HF_HOSTS (all
- * allowed by the CSP in index.html).
+ * Hugging Face" action in ./runtime.ts, against the hosts `isHfHost` accepts (all
+ * allowed by the CSP in index.html and src-tauri/tauri.conf.json).
  */
 
 import type { Dtype, FoundationManifest } from './manifest';
 
-/** Hosts a model download may touch (huggingface.co redirects LFS files to Xet storage). */
-export const HF_HOSTS: readonly string[] = [
-  'huggingface.co',
-  'cdn-lfs.huggingface.co',
-  'cdn-lfs-us-1.huggingface.co',
-  'cas-bridge.xethub.hf.co',
-];
+/**
+ * Hosts a model download may touch. huggingface.co redirects weight files to storage
+ * CDNs whose names change (cdn-lfs*.huggingface.co, cas-bridge.xethub.hf.co,
+ * us.aws.cdn.hf.co …), so hosts are matched by suffix: huggingface.co itself, its
+ * subdomains and subdomains of hf.co.
+ */
+export function isHfHost(host: string): boolean {
+  const h = host.toLowerCase();
+  return h === 'huggingface.co' || h.endsWith('.huggingface.co') || h === 'hf.co' || h.endsWith('.hf.co');
+}
+
+/**
+ * A readable message for a failed download. Browsers report a fetch blocked by the
+ * Content-Security-Policy (often on a redirect to a new storage host) only as
+ * "Failed to fetch"; `blockedUrls` are the URLs of `securitypolicyviolation` events seen
+ * during the request, so the message can name the host.
+ */
+export function describeFetchFailure(err: unknown, file: string, blockedUrls: readonly string[]): string {
+  if (err instanceof DOMException && err.name === 'AbortError') return 'Download cancelled.';
+  for (const u of blockedUrls) {
+    let host = u;
+    try {
+      host = new URL(u).host;
+    } catch {
+      /* keep the raw value */
+    }
+    return `Download of ${file} was blocked: it redirected to ${host}, which this app's Content-Security-Policy does not allow.`;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return `Download of ${file} failed: network error (offline, or blocked by a proxy or firewall). ${msg}`;
+}
 
 const REPO_RE = /^[A-Za-z0-9][\w.-]*\/[\w.-]+$/;
 

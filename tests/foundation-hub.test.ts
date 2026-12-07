@@ -4,7 +4,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  HF_HOSTS,
+  describeFetchFailure,
+  isHfHost,
   hfApiUrl,
   hfResolveUrl,
   matchLocalFiles,
@@ -23,7 +24,27 @@ describe('URLs', () => {
     expect(hfApiUrl('a/b', 'main')).toBe('https://huggingface.co/api/models/a/b/revision/main');
     expect(() => hfResolveUrl('../evil', 'x')).toThrow(/repo/);
     expect(() => hfResolveUrl('a/b', '../x')).toThrow(/path/);
-    expect(HF_HOSTS).toContain('huggingface.co');
+  });
+});
+
+describe('download hosts', () => {
+  it('accept huggingface.co, its subdomains and the hf.co storage CDNs by suffix', () => {
+    for (const h of ['huggingface.co', 'cdn-lfs.huggingface.co', 'us.aws.cdn.hf.co', 'cas-bridge.xethub.hf.co', 'HF.CO']) {
+      expect(isHfHost(h), h).toBe(true);
+    }
+    for (const h of ['evilhuggingface.co', 'huggingface.co.evil.com', 'hf.co.evil.com', 'xhf.co', 'cdn.jsdelivr.net', '']) {
+      expect(isHfHost(h), h).toBe(false);
+    }
+  });
+
+  it('name the host when a redirect was blocked by the Content-Security-Policy', () => {
+    const err = new TypeError('Failed to fetch');
+    expect(describeFetchFailure(err, 'onnx/model.onnx', ['https://us.aws.cdn.hf.co/xet-bridge-us/abc?x=1'])).toBe(
+      'Download of onnx/model.onnx was blocked: it redirected to us.aws.cdn.hf.co, which this app\'s Content-Security-Policy does not allow.',
+    );
+    expect(describeFetchFailure(err, 'config.json', [])).toMatch(/^Download of config.json failed: network error \(offline, or blocked by a proxy or firewall\)\. Failed to fetch$/);
+    const abort = new DOMException('The user aborted a request.', 'AbortError');
+    expect(describeFetchFailure(abort, 'x', [])).toBe('Download cancelled.');
   });
 });
 

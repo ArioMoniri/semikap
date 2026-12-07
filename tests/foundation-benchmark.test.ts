@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fromRows } from '../src/lib/foundation/eval/linalg';
-import { compareEncoders, evaluateEncoder, encoderRuns, scoreVqa, vqaPrompt } from '../src/lib/foundation/eval/benchmark';
+import { compareEncoders, evaluateEncoder, encoderRuns, encoderSuite, scoreVqa, vqaPrompt, worldModelRun } from '../src/lib/foundation/eval/benchmark';
 
 const fx = JSON.parse(readFileSync(new URL('./fixtures/foundation-toy-embeddings.json', import.meta.url), 'utf8')) as {
   labels: string[];
@@ -94,5 +94,48 @@ describe('scoreVqa', () => {
     expect(s.exactMatch).toBeCloseTo(0.5, 12);
     // F1 for "upper lobe" vs "right upper lobe": P = 1, R = 2/3 -> 0.8; mean with 1.0 -> 0.9
     expect(s.tokenF1).toBeCloseTo(0.9, 12);
+  });
+});
+
+describe('worldModelRun', () => {
+  it('one latent-prediction item per target step, lower is better', () => {
+    const model = { name: 'J', version: '1', sha256: 'h', runtime: 'ort' as const, provider: 'wasm' };
+    const r = worldModelRun([0.5, 0.75], { model, datasetName: 'clip-a', inferMs: 40 });
+    expect(r).toMatchObject({ kind: 'latent-prediction', metric: 'L1', higherIsBetter: false, datasetName: 'clip-a', inferMs: 40 });
+    expect(r.items).toEqual([
+      { itemId: 'clip-a#step-1', imageName: 'clip-a', value: 0.5 },
+      { itemId: 'clip-a#step-2', imageName: 'clip-a', value: 0.75 },
+    ]);
+  });
+});
+
+describe('encoderSuite (what the evaluation worker runs)', () => {
+  it('equals evaluateEncoder per model and compareEncoders per pair, with progress', () => {
+    const embs = [fromRows(fx.A), fromRows(fx.A_int8), fromRows(fx.B)];
+    const steps: number[] = [];
+    const s = encoderSuite(
+      {
+        embeddings: embs,
+        labels: y,
+        ids: fx.files,
+        options: opts,
+        sameSpace: [
+          [true, true, false],
+          [true, true, false],
+          [false, false, true],
+        ],
+      },
+      (done, total) => steps.push(done / total),
+    );
+    expect(s.metrics).toEqual(embs.map((e) => evaluateEncoder(e, y, opts)));
+    expect(s.pairs.map((p) => [p.a, p.b])).toEqual([
+      [0, 1],
+      [0, 2],
+      [1, 2],
+    ]);
+    const m = embs.map((emb, i) => ({ emb, metrics: s.metrics[i]! }));
+    expect(s.pairs[0]!.c).toEqual(compareEncoders(m[0]!, m[1]!, fx.files, { k: 5, sameSpace: true }));
+    expect(s.pairs[1]!.c).toEqual(compareEncoders(m[0]!, m[2]!, fx.files, { k: 5, sameSpace: false }));
+    expect(steps.at(-1)).toBe(1);
   });
 });

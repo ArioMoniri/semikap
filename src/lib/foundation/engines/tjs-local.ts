@@ -52,6 +52,36 @@ export function createLocalFetch(
   };
 }
 
+export interface TensorOut {
+  dims: readonly number[];
+  data: ArrayLike<number>;
+}
+
+/**
+ * One embedding from a model's outputs. "pooler" takes `pooler_output` (or
+ * `image_embeds`); ViTs without a pooler (DINOv2 exports, for one) fall back to the CLS
+ * token, which is what their pooler would be, never silently to the token mean.
+ * `pooling` says what was actually used.
+ */
+export function poolOutputs(
+  out: Readonly<Record<string, TensorOut>>,
+  pool: 'pooler' | 'cls' | 'mean',
+): { vector: Float32Array; pooling: string } {
+  const pooled = out['pooler_output'] ?? out['image_embeds'];
+  if (pool === 'pooler' && pooled) return { vector: Float32Array.from(pooled.data), pooling: 'pooler' };
+  const h = out['last_hidden_state'];
+  if (!h) throw new Error(`The model returned no token output (outputs: ${Object.keys(out).join(', ')}).`);
+  const T = h.dims[h.dims.length - 2]!;
+  const D = h.dims[h.dims.length - 1]!;
+  const v = new Float32Array(D);
+  if (pool === 'mean') {
+    for (let k = 0; k < T; k++) for (let j = 0; j < D; j++) v[j]! += h.data[k * D + j]! / T;
+    return { vector: v, pooling: 'mean' };
+  }
+  for (let j = 0; j < D; j++) v[j] = h.data[j]!;
+  return { vector: v, pooling: pool === 'cls' ? 'cls' : 'cls (model has no pooler output)' };
+}
+
 export type ChatContent = { type: 'image' } | { type: 'text'; text: string };
 export interface ChatMessage {
   role: 'system' | 'user';

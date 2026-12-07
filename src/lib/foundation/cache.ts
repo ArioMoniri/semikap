@@ -4,12 +4,11 @@
  *   tamias-foundation/<cache key>/<path inside the model folder>
  *
  * The key names the repo, revision and dtype so quantisations of one model are cached
- * side by side. Files listed with a SHA-256 in the manifest are verified on read with
- * the same digest helper as the segmentation model cache (../fs/opfs.ts).
+ * side by side. Files listed with a SHA-256 in the manifest are verified on read; the
+ * hash streams over the file, so a multi-GB model is never copied into memory to check it.
  */
 
-import { sha256Hex } from '../fs/opfs';
-import { asBytes } from '../../types';
+import { sha256OfBlob } from './sha256';
 import type { FoundationManifest } from './manifest';
 
 const ROOT = 'tamias-foundation';
@@ -35,13 +34,35 @@ async function dirFor(key: string, path: string, create: boolean): Promise<{ dir
   return { dir, name: parts[parts.length - 1]! };
 }
 
-export async function writeCachedFile(key: string, path: string, data: Blob): Promise<void> {
+export interface CacheWriter {
+  write(chunk: Uint8Array): Promise<void>;
+  /** Commit the file. */
+  close(): Promise<void>;
+  /** Discard what was written (the previous file, if any, is kept). */
+  abort(): Promise<void>;
+}
+
+/** A streaming writer for one cached file, or null when OPFS is unavailable. */
+export async function openCachedFile(key: string, path: string): Promise<CacheWriter | null> {
   const loc = await dirFor(key, path, true);
-  if (!loc) return;
+  if (!loc) return null;
   const fh = await loc.dir.getFileHandle(loc.name, { create: true });
   const w = await fh.createWritable();
-  await w.write(data);
-  await w.close();
+  return {
+    write: (chunk) => w.write(chunk as BufferSource),
+    close: () => w.close(),
+    abort: () => w.abort().catch(() => undefined),
+  };
+}
+
+/** Remove one cached file (e.g. after a hash mismatch). */
+export async function deleteCachedFile(key: string, path: string): Promise<void> {
+  try {
+    const loc = await dirFor(key, path, false);
+    await loc?.dir.removeEntry(loc.name);
+  } catch {
+    /* already gone */
+  }
 }
 
 export async function readCachedFile(key: string, path: string, sha256?: string): Promise<File | null> {
@@ -50,8 +71,7 @@ export async function readCachedFile(key: string, path: string, sha256?: string)
     if (!loc) return null;
     const file = await (await loc.dir.getFileHandle(loc.name)).getFile();
     if (sha256) {
-      const h = await sha256Hex(asBytes(new Uint8Array(await file.arrayBuffer())));
-      if (h !== sha256) return null;
+      if ((await sha256OfBlob(file)) !== sha256) return null;
     }
     return file;
   } catch {

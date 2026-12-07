@@ -15,14 +15,14 @@ import {
   createOrtModel,
   embedItems,
   evaluateWorldModel,
-  sha256Hex,
   type Device,
   type EmbedResult,
   type OrtModel,
   type WorldModelOptions,
   type WorldModelReport,
 } from '../lib/foundation/engines/ort-engine';
-import type { GenerateRequest, GenerateResult, TjsModel } from '../lib/foundation/engines/tjs-engine';
+import type { GenerateRequest, GenerateResult, Interrupt, TjsModel } from '../lib/foundation/engines/tjs-engine';
+import { Sha256 } from '../lib/foundation/sha256';
 
 export interface LoadRequest {
   id: string;
@@ -41,12 +41,13 @@ export interface LoadedModel {
   attempted: string[];
   loadMs: number;
   /**
-   * Model identity for benchmark records: SHA-256 of the main file for ONNX Runtime
-   * models; for Transformers.js folders a fingerprint over file names, sizes and the
-   * first and last MiB of each file (hashing multi-GB weights in full costs too much
-   * memory in a browser).
+   * Model identity for benchmark records (64 hex digits either way); `hashKind` says
+   * which. "sha256": SHA-256 of the main ONNX file. "fingerprint": SHA-256 over file
+   * names, sizes and the first and last MiB of each file of a Transformers.js folder
+   * (not a hash of the weights; reading multi-GB folders in full is too slow).
    */
   sha256: string;
+  hashKind: 'sha256' | 'fingerprint';
 }
 
 export interface LoadProgress {
@@ -56,10 +57,32 @@ export interface LoadProgress {
 
 export interface FoundationWorkerApi {
   load(req: LoadRequest, onProgress?: (p: LoadProgress) => void): Promise<LoadedModel>;
-  embed(id: string, items: ImageItem[]): Promise<EmbedResult>;
+  /** `job`: a key the caller can pass to `cancel`. */
+  embed(id: string, items: ImageItem[], job?: string): Promise<EmbedResult>;
   worldModel(id: string, frames: ImageItem[], opts: WorldModelOptions): Promise<WorldModelReport>;
-  generate(id: string, req: GenerateRequest, onText?: (piece: string) => void): Promise<GenerateResult>;
+  generate(id: string, req: GenerateRequest, onText?: (piece: string) => void, job?: string): Promise<GenerateResult>;
+  /** Stop a running embed (before its next image or batch) or generation (at its next token). */
+  cancel(job: string): void;
   unload(id: string): Promise<void>;
+}
+
+interface JobState {
+  cancelled: boolean;
+  stop?: () => void;
+}
+const jobs = new Map<string, JobState>();
+
+function interruptFor(job: string | undefined): Interrupt | undefined {
+  if (!job) return undefined;
+  const st: JobState = jobs.get(job) ?? { cancelled: false };
+  jobs.set(job, st);
+  return {
+    cancelled: () => st.cancelled,
+    onInterrupt: (stop) => {
+      st.stop = stop;
+      if (st.cancelled) stop();
+    },
+  };
 }
 
 type Entry = { kind: 'ort'; model: OrtModel } | { kind: 'tjs'; model: TjsModel };
@@ -67,22 +90,15 @@ const models = new Map<string, Entry>();
 
 async function fingerprint(files: Record<string, Blob>): Promise<string> {
   const MiB = 1 << 20;
-  const parts: Uint8Array[] = [];
+  const h = new Sha256();
   const enc = new TextEncoder();
   for (const path of Object.keys(files).sort()) {
     const b = files[path]!;
-    parts.push(enc.encode(`${path}:${b.size};`));
-    parts.push(new Uint8Array(await b.slice(0, MiB).arrayBuffer()));
-    if (b.size > MiB) parts.push(new Uint8Array(await b.slice(Math.max(MiB, b.size - MiB)).arrayBuffer()));
+    h.update(enc.encode(`${path}:${b.size};`));
+    h.update(new Uint8Array(await b.slice(0, MiB).arrayBuffer()));
+    if (b.size > MiB) h.update(new Uint8Array(await b.slice(Math.max(MiB, b.size - MiB)).arrayBuffer()));
   }
-  const total = parts.reduce((s, p) => s + p.length, 0);
-  const all = new Uint8Array(total);
-  let o = 0;
-  for (const p of parts) {
-    all.set(p, o);
-    o += p.length;
-  }
-  return sha256Hex(all);
+  return h.digestHex();
 }
 
 function get(id: string): Entry {
@@ -107,6 +123,7 @@ const api: FoundationWorkerApi = {
         attempted: model.attempted,
         loadMs: model.loadMs,
         sha256: model.hashes[main.path]!,
+        hashKind: 'sha256',
       };
     }
     const { createTjsModel } = await import('../lib/foundation/engines/tjs-engine');
@@ -123,20 +140,26 @@ const api: FoundationWorkerApi = {
       id: req.id,
       runtime: 'transformers.js',
       provider: model.device,
-      attempted: [model.device],
+      attempted: model.attempted,
       loadMs: model.loadMs,
       sha256: await fingerprint(req.files),
+      hashKind: 'fingerprint',
     };
   },
 
-  async embed(id, items) {
+  async embed(id, items, job) {
     const e = get(id);
-    if (e.kind === 'ort') {
-      if (e.model.manifest.task !== 'embedding') throw new Error('This model is not an image encoder.');
-      return embedItems(e.model as OrtModel<OrtEmbeddingManifest>, items);
+    const interrupt = interruptFor(job);
+    try {
+      if (e.kind === 'ort') {
+        if (e.model.manifest.task !== 'embedding') throw new Error('This model is not an image encoder.');
+        return await embedItems(e.model as OrtModel<OrtEmbeddingManifest>, items, { cancelled: interrupt?.cancelled });
+      }
+      const { tjsEmbed } = await import('../lib/foundation/engines/tjs-engine');
+      return await tjsEmbed(e.model, items, interrupt);
+    } finally {
+      if (job) jobs.delete(job);
     }
-    const { tjsEmbed } = await import('../lib/foundation/engines/tjs-engine');
-    return tjsEmbed(e.model, items);
   },
 
   async worldModel(id, frames, opts) {
@@ -145,11 +168,22 @@ const api: FoundationWorkerApi = {
     return evaluateWorldModel(e.model as OrtModel<WorldModelManifest>, frames, opts);
   },
 
-  async generate(id, req, onText) {
+  async generate(id, req, onText, job) {
     const e = get(id);
     if (e.kind !== 'tjs') throw new Error('This model is not a vision-language model.');
     const { tjsGenerate } = await import('../lib/foundation/engines/tjs-engine');
-    return tjsGenerate(e.model, req, onText);
+    try {
+      return await tjsGenerate(e.model, req, onText, interruptFor(job));
+    } finally {
+      if (job) jobs.delete(job);
+    }
+  },
+
+  cancel(job) {
+    const st = jobs.get(job) ?? { cancelled: false };
+    st.cancelled = true;
+    st.stop?.();
+    jobs.set(job, st);
   },
 
   async unload(id) {

@@ -1,7 +1,7 @@
 /**
  * Stand-alone page (#/foundation) with both foundation-model panels, for folder-based
- * work and end-to-end tests. Inside the viewer the shell mounts the same panels and
- * passes the series in view as an ImageSource.
+ * work and end-to-end tests. The viewer shell does not mount these panels yet;
+ * FoundationPanel takes an optional ImageSource for when the series in view is wired in.
  */
 
 import { Brain } from 'lucide-react';

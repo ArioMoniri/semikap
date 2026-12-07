@@ -150,6 +150,68 @@ export function compareEncoders(
   };
 }
 
+export interface EncoderSuiteInput {
+  embeddings: Embeddings[];
+  labels: number[];
+  ids: string[];
+  options: EncoderBenchmarkOptions;
+  /** sameSpace[i][j]: models i and j are checkpoints or quantisations of one model. */
+  sameSpace: boolean[][];
+}
+
+export interface EncoderSuiteResult {
+  metrics: EncoderMetrics[];
+  pairs: { a: number; b: number; c: EncoderComparison }[];
+}
+
+/**
+ * Every model's metrics and every pair's comparison: the work the evaluation worker
+ * does, so the page stays responsive during the probe's cross-validation.
+ */
+export function encoderSuite(input: EncoderSuiteInput, onProgress?: (done: number, total: number) => void): EncoderSuiteResult {
+  const n = input.embeddings.length;
+  const total = n + (n * (n - 1)) / 2;
+  let done = 0;
+  const metrics = input.embeddings.map((e) => {
+    const m = evaluateEncoder(e, input.labels, input.options);
+    onProgress?.(++done, total);
+    return m;
+  });
+  const pairs: EncoderSuiteResult['pairs'] = [];
+  for (let a = 0; a < n; a++) {
+    for (let b = a + 1; b < n; b++) {
+      const c = compareEncoders(
+        { emb: input.embeddings[a]!, metrics: metrics[a]! },
+        { emb: input.embeddings[b]!, metrics: metrics[b]! },
+        input.ids,
+        { k: input.options.k, sameSpace: input.sameSpace[a]?.[b] ?? false },
+      );
+      pairs.push({ a, b, c });
+      onProgress?.(++done, total);
+    }
+  }
+  return { metrics, pairs };
+}
+
+/**
+ * A world model's causal-future result as a run: one item per predicted target step
+ * (token frame), valued by its latent L1 error. Lower is better.
+ */
+export function worldModelRun(
+  perTargetFrameL1: readonly number[],
+  ctx: { model: FoundationModelRef; datasetName: string; inferMs: number },
+): FoundationRun {
+  return {
+    model: ctx.model,
+    kind: 'latent-prediction',
+    metric: 'L1',
+    higherIsBetter: false,
+    datasetName: ctx.datasetName,
+    items: perTargetFrameL1.map((v, i) => ({ itemId: `${ctx.datasetName}#step-${i + 1}`, imageName: ctx.datasetName, value: v })),
+    inferMs: ctx.inferMs,
+  };
+}
+
 /** Per-item results of one encoder as runs for `toBenchmarkRecords`. */
 export function encoderRuns(
   m: EncoderMetrics,

@@ -12,6 +12,7 @@
  */
 
 import type { ImageItem, ImageSource } from './image-source';
+import { sha256OfBlob } from './sha256';
 
 function parseCsvRows(text: string): string[][] {
   const rows: string[][] = [];
@@ -50,7 +51,11 @@ function column(header: string[], names: readonly string[], what: string): numbe
   return idx;
 }
 
-/** file name → label. */
+function normPath(p: string): string {
+  return p.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+}
+
+/** file (name or path relative to the image folder) → label. */
 export function parseImageLabels(text: string): Map<string, string> {
   const rows = parseCsvRows(text);
   if (rows.length === 0) throw new Error('The label CSV is empty.');
@@ -59,7 +64,7 @@ export function parseImageLabels(text: string): Map<string, string> {
   const li = column(header!, ['label', 'class'], 'label');
   const out = new Map<string, string>();
   body.forEach((r, i) => {
-    const file = (r[fi] ?? '').split('/').pop()!;
+    const file = normPath(r[fi] ?? '');
     const label = r[li] ?? '';
     if (!file || !label) throw new Error(`Row ${i + 2} has no file name or label.`);
     if (out.has(file)) throw new Error(`"${file}" is listed twice.`);
@@ -68,9 +73,21 @@ export function parseImageLabels(text: string): Map<string, string> {
   return out;
 }
 
-export interface LabelledSet<F extends { name: string }> {
-  /** Labelled images sorted by file name. */
-  items: { file: F; label: string }[];
+export interface PickedImage {
+  name: string;
+  /** "folder/sub/file.png" for folder picks; empty for single-file picks. */
+  webkitRelativePath?: string;
+}
+
+/** Path inside the picked folder (top folder dropped), or the file name for single picks. */
+export function relativePath(f: PickedImage): string {
+  const p = f.webkitRelativePath ?? '';
+  return p.includes('/') ? p.slice(p.indexOf('/') + 1) : f.name;
+}
+
+export interface LabelledSet<F extends PickedImage> {
+  /** Labelled images sorted by path; `id` is the path inside the folder (unique). */
+  items: { id: string; file: F; label: string }[];
   /** Class index per item. */
   labels: number[];
   /** Class names, sorted; index = class id. */
@@ -79,21 +96,57 @@ export interface LabelledSet<F extends { name: string }> {
   missingImages: string[];
 }
 
-export function pairImagesWithLabels<F extends { name: string }>(
+/** The picked image a CSV entry names (see pairImagesWithLabels), or null. */
+export function matchImage<T extends { id: string; file: PickedImage }>(images: readonly T[], key: string): T | null {
+  const hits = key.includes('/')
+    ? images.filter((x) => x.id === key || x.id.endsWith(`/${key}`))
+    : images.filter((x) => x.file.name === key);
+  if (hits.length > 1) {
+    throw new Error(`"${key}" matches images in several subfolders (${hits.map((h) => h.id).join(', ')}); give the path in the CSV.`);
+  }
+  return hits[0] ?? null;
+}
+
+/**
+ * Match CSV rows to picked images. A row naming a path ("x/a.png") matches that path
+ * (or a path ending in it); a bare file name matches by name and is refused when images
+ * in several subfolders share it, since those are different cases.
+ */
+export function pairImagesWithLabels<F extends PickedImage>(
   files: readonly F[],
   labels: ReadonlyMap<string, string>,
 ): LabelledSet<F> {
-  const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name));
-  const items = sorted.filter((f) => labels.has(f.name)).map((f) => ({ file: f, label: labels.get(f.name)! }));
+  const sorted = [...files].map((file) => ({ file, id: relativePath(file) })).sort((a, b) => a.id.localeCompare(b.id));
+  const assigned = new Map<string, string>();
+  const missingImages: string[] = [];
+  for (const [key, label] of labels) {
+    const hit = matchImage(sorted, key);
+    if (!hit) missingImages.push(key);
+    else assigned.set(hit.id, label);
+  }
+  const items = sorted.filter((x) => assigned.has(x.id)).map((x) => ({ id: x.id, file: x.file, label: assigned.get(x.id)! }));
   const classes = [...new Set(items.map((i) => i.label))].sort();
-  const names = new Set(files.map((f) => f.name));
   return {
     items,
     labels: items.map((i) => classes.indexOf(i.label)),
     classes,
-    unlabelled: sorted.filter((f) => !labels.has(f.name)).map((f) => f.name),
-    missingImages: [...labels.keys()].filter((k) => !names.has(k)),
+    unlabelled: sorted.filter((x) => !assigned.has(x.id)).map((x) => x.id),
+    missingImages,
   };
+}
+
+/**
+ * Groups of images (by path) with byte-identical content. Duplicates inflate kNN and
+ * retrieval scores (an image finds its own copy) and break the independence paired
+ * tests assume.
+ */
+export async function findDuplicateImages(files: readonly (Blob & PickedImage)[]): Promise<string[][]> {
+  const byHash = new Map<string, string[]>();
+  for (const f of files) {
+    const h = await sha256OfBlob(f);
+    byHash.set(h, [...(byHash.get(h) ?? []), relativePath(f)]);
+  }
+  return [...byHash.values()].filter((g) => g.length > 1).map((g) => g.sort());
 }
 
 export interface VqaItem {
@@ -112,7 +165,7 @@ export function parseVqaCsv(text: string): VqaItem[] {
   const ai = column(header!, ['answer'], 'answer');
   const oi = header!.findIndex((h) => h.toLowerCase() === 'options');
   return body.map((r, i) => {
-    const item: VqaItem = { image: (r[ii] ?? '').split('/').pop()!, question: r[qi] ?? '', answer: r[ai] ?? '' };
+    const item: VqaItem = { image: normPath(r[ii] ?? ''), question: r[qi] ?? '', answer: r[ai] ?? '' };
     if (!item.image || !item.question || !item.answer) throw new Error(`Row ${i + 2} needs an image, a question and an answer.`);
     const opts = oi >= 0 ? (r[oi] ?? '') : '';
     if (opts) item.options = opts.split('|').map((o) => o.trim()).filter((o) => o.length > 0);
@@ -122,9 +175,13 @@ export function parseVqaCsv(text: string): VqaItem[] {
 
 const IMAGE_EXT = /\.(png|jpe?g|webp|bmp)$/i;
 
-/** The image files of a pick (single files or a folder), sorted by name. */
-export function imageFiles<F extends { name: string }>(files: Iterable<F> | null | undefined): F[] {
-  return [...(files ?? [])].filter((f) => IMAGE_EXT.test(f.name)).sort((a, b) => a.name.localeCompare(b.name));
+/** The image files of a pick (single files or a folder), sorted by path inside the folder. */
+export function imageFiles<F extends PickedImage>(files: Iterable<F> | null | undefined): F[] {
+  return [...(files ?? [])]
+    .filter((f) => IMAGE_EXT.test(f.name))
+    .map((f) => ({ f, key: relativePath(f) }))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    .map((x) => x.f);
 }
 
 /** Decode a PNG/JPEG file to RGBA pixels without colour-space conversion. */
@@ -139,7 +196,7 @@ export async function decodeImageFile(file: Blob, id: string, name: string): Pro
   return { id, name, width: img.width, height: img.height, channels: 4, data: img.data };
 }
 
-/** Image files as a lazily decoded source, in the given order. */
+/** Image files as a lazily decoded source, in the given order; ids are paths inside the picked folder. */
 export function fileImageSource(label: string, files: readonly File[]): ImageSource {
   return {
     label,
@@ -147,7 +204,8 @@ export function fileImageSource(label: string, files: readonly File[]): ImageSou
     get(i) {
       const f = files[i];
       if (!f) return Promise.reject(new Error(`Image ${i} is out of range.`));
-      return decodeImageFile(f, f.name, f.name);
+      const id = relativePath(f);
+      return decodeImageFile(f, id, id);
     },
   };
 }

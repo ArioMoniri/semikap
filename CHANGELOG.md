@@ -70,7 +70,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
-- The Content-Security-Policy (web and desktop) no longer allows `cdn.jsdelivr.net`.
+- Foundation models: Hugging Face downloads follow redirects to its CDN (`*.cdn.hf.co`,
+  `*.xethub.hf.co`, now in the Content-Security-Policy as in the pathology change) and
+  name a blocked host in the error; files stream into OPFS with incremental SHA-256 and
+  are deleted on mismatch. WebGPU is used only when an adapter is granted, with WASM
+  fallback and the device shown. Cancel for embedding, generation and benchmark runs;
+  benchmark metrics run in their own worker. Encoders without a pooler fall back to the
+  CLS token and report the pooling. Images are identified by folder path, duplicates are
+  flagged. Benchmark records use tasks `embedding`, `vlm` and `world-model` (older
+  `classification` records still read), are written in one batch, and world-model runs
+  are recorded per target step. VLM timings show total, preprocessing and generation.
+  `targetNorm: "target"` scores the V-JEPA loss form. `onnxruntime-node` and `sharp` are
+  replaced by an empty local package (about 580 MB less in `node_modules`); foundation
+  chunks are no longer precached by the service worker.
 - Cheapest fix: only a full repair counts as a fix by default (`improvementRatio` 0).
   Partial improvement, when enabled, is reported separately as "improved by prompt /
   retrieval (not fixed)".

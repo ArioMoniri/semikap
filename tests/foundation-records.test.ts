@@ -5,6 +5,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { parseNdjson, serializeNdjson } from '../src/lib/benchmark/store';
+import { recordCompleteness } from '../src/lib/benchmark/completeness';
+import { caseReviewRows } from '../src/lib/benchmark/case-review';
 import {
   comparePairedRuns,
   foundationMetricMaps,
@@ -38,7 +40,7 @@ describe('benchmark records', () => {
     expect(recs).toHaveLength(10);
     expect(recs[0]).toMatchObject({
       schema: 'tamias.benchmark.v1',
-      task: 'classification',
+      task: 'embedding',
       datasetName: 'toy-set',
       model: { name: 'Toy encoder A', version: '1.0.0', sha256: 'Toy encoder A-1.0.0' },
       case: { caseId: 'img-0', imageName: 'img-0.png' },
@@ -60,6 +62,70 @@ describe('benchmark records', () => {
     const maps = foundationMetricMaps(recs, 'knn', 'correct');
     expect([...maps.keys()]).toEqual(['A@1', 'A@1-int8']);
     expect(maps.get('A@1-int8')!.get('img-4')).toBe(1);
+  });
+
+  it('explicit task per evaluation kind, so other benchmark views skip these records', () => {
+    const ctx = { profileId: 'p', appVersion: 'x', createdAt: '2026-12-07T00:00:00.000Z' };
+    const taskOf = (kind: FoundationRun['kind']) => toBenchmarkRecords(run('A', '1', [1], kind), ctx)[0]!.task;
+    expect(taskOf('knn')).toBe('embedding');
+    expect(taskOf('linear-probe')).toBe('embedding');
+    expect(taskOf('retrieval')).toBe('embedding');
+    expect(taskOf('closed-vqa')).toBe('vlm');
+    expect(taskOf('open-vqa')).toBe('vlm');
+    expect(taskOf('latent-prediction')).toBe('world-model');
+  });
+
+  it('per-item wall time when the run measured it, otherwise the run total split evenly', () => {
+    const ctx = { profileId: 'p', appVersion: 'x', createdAt: '2026-12-07T00:00:00.000Z' };
+    const r = run('V', '1', [1, 0], 'closed-vqa');
+    r.items[0]!.ms = 900;
+    r.items[1]!.ms = 300;
+    const recs = toBenchmarkRecords(r, ctx);
+    expect(recs.map((x) => x.runtime.inferMs)).toEqual([900, 300]);
+    expect(toBenchmarkRecords(run('A', '1', [1, 0]), ctx).map((x) => x.runtime.inferMs)).toEqual([6, 6]);
+  });
+
+  it('records the pooling and hash kind when given', () => {
+    const ctx = { profileId: 'p', appVersion: 'x', createdAt: '2026-12-07T00:00:00.000Z' };
+    const r = run('D', '1', [1]);
+    r.model.pooling = 'cls (model has no pooler output)';
+    r.model.hashKind = 'fingerprint';
+    expect(toBenchmarkRecords(r, ctx)[0]!.foundation).toMatchObject({
+      pooling: 'cls (model has no pooler output)',
+      hashKind: 'fingerprint',
+    });
+  });
+
+  it('records written before the explicit tasks (task "classification" + block) still read', () => {
+    const old = {
+      schema: 'tamias.benchmark.v1',
+      id: 'fm-old-0',
+      profileId: 'p',
+      datasetName: 'toy-set',
+      task: 'classification',
+      model: { name: 'A', version: '1', sha256: 'x' },
+      case: { caseId: 'img-0', imageName: 'img-0.png' },
+      runtime: { provider: 'wasm', inferMs: 1, totalMs: 1 },
+      createdAt: '2026-12-01T00:00:00.000Z',
+      appVersion: '0.15.0',
+      foundation: { kind: 'knn', metric: 'correct', value: 1, higherIsBetter: true, runtime: 'ort' },
+    };
+    const back = parseNdjson(JSON.stringify(old));
+    expect(back.every(isFoundationRecord)).toBe(true);
+    expect(foundationMetricMaps(back, 'knn', 'correct').get('A@1')!.get('img-0')).toBe(1);
+  });
+});
+
+describe('other benchmark views', () => {
+  const ctx = { profileId: 'p', appVersion: 'x', createdAt: '2026-12-07T00:00:00.000Z' };
+  const recs = toBenchmarkRecords(run('A', '1', [1, 0], 'closed-vqa'), ctx);
+  it('completeness counts the foundation score as an AI result', () => {
+    expect(recordCompleteness(recs[0]!).hasAiResult).toBe(true);
+  });
+  it('case review shows the foundation metric and value', () => {
+    const rows = caseReviewRows(recs);
+    expect(rows[1]).toMatchObject({ task: 'vlm', metric: 'correct', value: 0 });
+    expect(rows[0]!.dice).toBeUndefined();
   });
 });
 

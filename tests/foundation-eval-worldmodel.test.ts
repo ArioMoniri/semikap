@@ -23,6 +23,12 @@ describe('latent prediction error', () => {
     expect(r.perTokenL1).toHaveLength(2);
   });
 
+  it('V-JEPA loss form: layer norm on the target only', () => {
+    const r = latentPredictionError(pred, tgt, 4, { norm: 'target' });
+    expect(r.l1).toBeCloseTo(1.25, 6);
+    expect(r.cosine).toBeCloseTo(0.6415725048059766, 6);
+  });
+
   it('raw cosine per token without normalisation', () => {
     const r = latentPredictionError(pred, tgt, 4, { norm: 'none' });
     expect(r.perTokenCosine[0]).toBeCloseTo(1, 10);

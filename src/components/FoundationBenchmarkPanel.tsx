@@ -11,18 +11,24 @@
  *    open questions by normalised exact match and token F1; pairs by McNemar's test.
  *  - World models: a folder of frames, scored by latent prediction error.
  *
- * Results can be stored as tamias.benchmark.v1 records in the active workspace and
+ * Images are identified by their path inside the picked folder. Embedding and generation
+ * run in the foundation worker, the metrics in a separate evaluation worker; Cancel stops
+ * both. Results can be stored as tamias.benchmark.v1 records in the active workspace and
  * exported as NDJSON; VLM answers can be exported as tamias.trace.v1 reasoning traces.
  */
 
-import { useState } from 'react';
-import { BarChart3, Download, FileSpreadsheet, FolderOpen, Play, Save } from 'lucide-react';
+import { useRef, useState } from 'react';
+import * as Comlink from 'comlink';
+import { BarChart3, CircleStop, Download, FileSpreadsheet, FolderOpen, Play, Save } from 'lucide-react';
 import { foundationRuntime } from '../lib/foundation/runtime';
 import { modelRef, sameEmbeddingSpace, useFoundationStore, type LoadedFoundationModel } from '../lib/foundation/store';
 import {
   fileImageSource,
+  findDuplicateImages,
   imageFiles,
+  matchImage,
   pairImagesWithLabels,
+  relativePath,
   parseImageLabels,
   parseVqaCsv,
   type VqaItem,
@@ -30,11 +36,10 @@ import {
 import { arraySource } from '../lib/foundation/image-source';
 import { fromFlat } from '../lib/foundation/eval/linalg';
 import {
-  compareEncoders,
   encoderRuns,
-  evaluateEncoder,
   scoreVqa,
   vqaPrompt,
+  worldModelRun,
   type EncoderComparison,
   type EncoderMetrics,
   type VqaScores,
@@ -42,7 +47,8 @@ import {
 import { comparePairedRuns, toBenchmarkRecords, type FoundationRun, type PairedRunComparison } from '../lib/foundation/eval/records';
 import { traceFile, vlmResponseToTrace, type ExportedTrace } from '../lib/foundation/eval/trace-export';
 import type { WorldModelReport } from '../lib/foundation/engines/ort-engine';
-import { appendRecord, serializeNdjson } from '../lib/benchmark/store';
+import { runInEvalWorker } from '../lib/foundation/eval-client';
+import { appendRecords, serializeNdjson } from '../lib/benchmark/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { downloadText } from '../lib/ui/download';
 import { Badge } from './ui/Badge';
@@ -66,15 +72,19 @@ function folderRef(el: HTMLInputElement | null): void {
 interface EncoderResult {
   model: LoadedFoundationModel;
   metrics: EncoderMetrics;
-  emb: ReturnType<typeof fromFlat>;
   msPerImage: number;
+  /** Pooling the encoder actually used. */
+  pooling?: string;
   runs: FoundationRun[];
 }
 
 interface VqaResult {
   model: LoadedFoundationModel;
   scores: VqaScores;
+  /** Per item, ms: wall time (image read to answer), and the worker's split. */
   msPerItem: number;
+  preprocessMsPerItem: number;
+  generateMsPerItem: number;
   run: FoundationRun;
   traces: ExportedTrace[];
 }
@@ -82,6 +92,21 @@ interface VqaResult {
 interface WorldResult {
   model: LoadedFoundationModel;
   report: WorldModelReport;
+  run: FoundationRun | null;
+}
+
+function isCancel(e: unknown): boolean {
+  return (e as Error)?.name === 'AbortError' || (e as Error)?.message === 'Cancelled.';
+}
+
+function cancelled(): DOMException {
+  return new DOMException('Cancelled.', 'AbortError');
+}
+
+function duplicateNotice(groups: string[][]): string | null {
+  if (groups.length === 0) return null;
+  const ex = groups[0]!.slice(0, 3).join(', ');
+  return `${groups.length} group(s) of identical images (e.g. ${ex}). Duplicates inflate kNN and retrieval scores; remove them for a fair benchmark.`;
 }
 
 function DiffCell({ c }: { c: PairedRunComparison }) {
@@ -110,6 +135,7 @@ export function FoundationBenchmarkPanel() {
   const [enc, setEnc] = useState<{ results: EncoderResult[]; pairs: { a: string; b: string; c: EncoderComparison }[]; classes: string[] } | null>(null);
   const [vqa, setVqa] = useState<{ results: VqaResult[]; pairs: { a: string; b: string; c: PairedRunComparison }[] } | null>(null);
   const [world, setWorld] = useState<WorldResult[] | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const task = mode === 'encoder' ? 'embedding' : mode === 'vqa' ? 'vlm' : 'world-model';
   const eligible = models.filter((m) => m.manifest.task === task);
@@ -119,73 +145,94 @@ export function FoundationBenchmarkPanel() {
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
   }
 
-  async function guarded(fn: () => Promise<void>) {
+  async function guarded(fn: (signal: AbortSignal) => Promise<void>) {
+    const ctl = new AbortController();
+    abortRef.current = ctl;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      await fn();
+      await fn(ctl.signal);
     } catch (e) {
-      setError((e as Error).message);
+      if (isCancel(e) && ctl.signal.aborted) setNotice('Cancelled.');
+      else setError((e as Error).message);
     } finally {
+      abortRef.current = null;
       setBusy(false);
       setProgress(null);
     }
   }
 
   const runEncoders = () =>
-    guarded(async () => {
+    guarded(async (signal) => {
       if (!csv) throw new Error('Pick the label CSV (file,label).');
       setEnc(null);
       const set = pairImagesWithLabels(images, parseImageLabels(await csv.text()));
       if (set.items.length === 0) throw new Error('No image in the folder is listed in the label CSV.');
       const files = set.items.map((i) => i.file);
-      const ids = files.map((f) => f.name);
-      const results: EncoderResult[] = [];
+      const ids = set.items.map((i) => i.id);
+      setProgress({ text: 'Checking for duplicate images', fraction: 0 });
+      const dupes = duplicateNotice(await findDuplicateImages(files));
+      const name = csv.name.replace(/\.csv$/i, '');
+      const embedded: { model: LoadedFoundationModel; emb: ReturnType<typeof fromFlat>; inferMs: number; pooling?: string }[] = [];
       for (const [mi, m] of chosen.entries()) {
-        const r = await foundationRuntime().embedSource(m.id, fileImageSource('benchmark', files), (p) =>
-          setProgress({ text: `${m.label}: ${p.stage} ${p.done} of ${p.total}`, fraction: (mi + p.done / Math.max(1, p.total)) / chosen.length }),
-        );
-        setProgress({ text: `${m.label}: kNN, probe and retrieval`, fraction: (mi + 1) / chosen.length });
-        await new Promise((res) => setTimeout(res, 0));
-        const emb = fromFlat(r.data, r.n, r.d);
-        const metrics = evaluateEncoder(emb, set.labels, { k, folds });
-        const name = csv.name.replace(/\.csv$/i, '');
-        results.push({
-          model: m,
-          metrics,
-          emb,
-          msPerImage: r.inferMs / Math.max(1, r.n),
-          runs: encoderRuns(metrics, ids, { model: modelRef(m), datasetName: name, inferMs: r.inferMs }),
+        const r = await foundationRuntime().embedSource(m.id, fileImageSource('benchmark', files), {
+          signal,
+          onProgress: (p) =>
+            setProgress({ text: `${m.label}: ${p.stage} ${p.done} of ${p.total}`, fraction: (mi + p.done / Math.max(1, p.total)) / chosen.length }),
         });
+        embedded.push({ model: m, emb: fromFlat(r.data, r.n, r.d), inferMs: r.inferMs, pooling: r.pooling });
       }
-      const pairs: { a: string; b: string; c: EncoderComparison }[] = [];
-      for (let i = 0; i < results.length; i++) {
-        for (let j = i + 1; j < results.length; j++) {
-          const a = results[i]!;
-          const b = results[j]!;
-          pairs.push({
-            a: a.model.label,
-            b: b.model.label,
-            c: compareEncoders(a, b, ids, { k, sameSpace: sameEmbeddingSpace(a.model.manifest, b.model.manifest) }),
-          });
-        }
-      }
-      setDatasetName(csv.name.replace(/\.csv$/i, ''));
+      if (signal.aborted) throw cancelled();
+      setProgress({ text: 'kNN, probe, retrieval and pairwise tests', fraction: 0 });
+      const suite = await runInEvalWorker(
+        (api) =>
+          api.encoderSuite(
+            {
+              embeddings: embedded.map((e) => e.emb),
+              labels: set.labels,
+              ids,
+              options: { k, folds },
+              sameSpace: embedded.map((a) => embedded.map((b) => sameEmbeddingSpace(a.model.manifest, b.model.manifest))),
+            },
+            Comlink.proxy((done: number, total: number) =>
+              setProgress({ text: `kNN, probe, retrieval and pairwise tests: ${done} of ${total}`, fraction: done / total }),
+            ),
+          ),
+        signal,
+      );
+      const results: EncoderResult[] = embedded.map((e, i) => {
+        const metrics = suite.metrics[i]!;
+        const model = modelRef(e.model);
+        if (e.pooling) model.pooling = e.pooling;
+        return {
+          model: e.model,
+          metrics,
+          pooling: e.pooling,
+          msPerImage: e.inferMs / Math.max(1, e.emb.n),
+          runs: encoderRuns(metrics, ids, { model, datasetName: name, inferMs: e.inferMs }),
+        };
+      });
+      const pairs = suite.pairs.map((p) => ({ a: results[p.a]!.model.label, b: results[p.b]!.model.label, c: p.c }));
+      setDatasetName(name);
       setEnc({ results, pairs, classes: set.classes });
+      const notes: string[] = [];
       const skipped = set.unlabelled.length + set.missingImages.length;
       if (skipped > 0) {
-        setNotice(`${set.unlabelled.length} image(s) without a label and ${set.missingImages.length} listed file(s) not found were skipped.`);
+        notes.push(`${set.unlabelled.length} image(s) without a label and ${set.missingImages.length} listed file(s) not found were skipped.`);
       }
+      if (dupes) notes.push(dupes);
+      if (notes.length > 0) setNotice(notes.join(' '));
     });
 
   const runVqa = () =>
-    guarded(async () => {
+    guarded(async (signal) => {
       if (!csv) throw new Error('Pick the question CSV (image,question,answer[,options]).');
       setVqa(null);
       const items: VqaItem[] = parseVqaCsv(await csv.text());
-      const byName = new Map(images.map((f) => [f.name, f]));
-      const missing = items.filter((i) => !byName.has(i.image)).map((i) => i.image);
+      const picked = images.map((f) => ({ id: relativePath(f), file: f }));
+      const found = items.map((i) => matchImage(picked, i.image));
+      const missing = items.filter((_, i) => !found[i]).map((i) => i.image);
       if (missing.length > 0) throw new Error(`Images not found in the folder: ${[...new Set(missing)].slice(0, 5).join(', ')}.`);
       const name = csv.name.replace(/\.csv$/i, '');
       const results: VqaResult[] = [];
@@ -193,14 +240,26 @@ export function FoundationBenchmarkPanel() {
         if (m.manifest.task !== 'vlm') continue;
         const responses = [];
         const traces: ExportedTrace[] = [];
-        let ms = 0;
+        const itemMs: number[] = [];
+        let pre = 0;
+        let gen = 0;
         for (const [ii, it] of items.entries()) {
+          if (signal.aborted) throw cancelled();
           setProgress({ text: `${m.label}: question ${ii + 1} of ${items.length}`, fraction: (mi + ii / items.length) / chosen.length });
-          const src = fileImageSource('vqa', [byName.get(it.image)!]);
-          const img = await src.get(0);
-          const g = await foundationRuntime().generate(m.id, { images: [img], prompt: vqaPrompt(m.manifest.prompt, it.question, it.options) });
-          ms += g.ms;
-          const itemId = `${ii + 1}:${it.image}`;
+          const hit = found[ii]!;
+          const t0 = performance.now();
+          const img = await fileImageSource('vqa', [hit.file]).get(0);
+          const g = await foundationRuntime().generate(
+            m.id,
+            { images: [img], prompt: vqaPrompt(m.manifest.prompt, it.question, it.options) },
+            undefined,
+            signal,
+          );
+          if (g.cancelled) throw cancelled();
+          itemMs.push(performance.now() - t0);
+          pre += g.preprocessMs;
+          gen += g.generateMs;
+          const itemId = `${ii + 1}:${hit.id}`;
           responses.push({ itemId, question: it.question, answer: it.answer, options: it.options, response: g.text });
           traces.push(
             vlmResponseToTrace({ caseId: itemId, modelId: m.label, question: it.question, response: g.text, options: it.options, answer: it.answer }),
@@ -208,10 +267,14 @@ export function FoundationBenchmarkPanel() {
         }
         const scores = scoreVqa(responses);
         const closedOnly = items.every((i) => i.options && i.options.length > 0);
+        const total = itemMs.reduce((a, b) => a + b, 0);
+        const n = Math.max(1, items.length);
         results.push({
           model: m,
           scores,
-          msPerItem: ms / Math.max(1, items.length),
+          msPerItem: total / n,
+          preprocessMsPerItem: pre / n,
+          generateMsPerItem: gen / n,
           traces,
           run: {
             model: modelRef(m),
@@ -219,8 +282,8 @@ export function FoundationBenchmarkPanel() {
             metric: 'correct',
             higherIsBetter: true,
             datasetName: name,
-            items: responses.map((r, i) => ({ itemId: r.itemId, imageName: items[i]!.image, value: scores.correct[i]! })),
-            inferMs: ms,
+            items: responses.map((r, i) => ({ itemId: r.itemId, imageName: found[i]!.id, value: scores.correct[i]!, ms: itemMs[i]! })),
+            inferMs: total,
           },
         });
       }
@@ -235,26 +298,43 @@ export function FoundationBenchmarkPanel() {
     });
 
   const runWorld = () =>
-    guarded(async () => {
+    guarded(async (signal) => {
       setWorld(null);
+      const first = images[0]?.webkitRelativePath ?? '';
+      const clipName = first.includes('/') ? first.slice(0, first.indexOf('/')) : 'clip';
       const out: WorldResult[] = [];
       for (const m of chosen) {
         if (m.manifest.task !== 'world-model') continue;
+        if (signal.aborted) throw cancelled();
         setProgress({ text: `${m.label}: encoding and predicting`, fraction: out.length / chosen.length });
         const frames = [];
         const src = fileImageSource('clip', images);
         for (let i = 0; i < src.count; i++) frames.push(await src.get(i));
         const tub = m.manifest.input.tubeletSize;
         const ctx = Math.max(tub, Math.floor(frames.length / 2 / tub) * tub);
-        const report = await foundationRuntime().worldModel(m.id, arraySource('clip', frames), { protocol: 'causal-future', contextFrames: ctx });
-        out.push({ model: m, report });
+        const report = await foundationRuntime().worldModel(
+          m.id,
+          arraySource('clip', frames),
+          { protocol: 'causal-future', contextFrames: ctx },
+          signal,
+        );
+        const run = report.causal
+          ? worldModelRun(report.causal.perTargetFrameL1, {
+              model: modelRef(m),
+              datasetName: clipName,
+              inferMs: report.encoderMs + report.predictorMs,
+            })
+          : null;
+        out.push({ model: m, report, run });
       }
+      setDatasetName(clipName);
       setWorld(out);
     });
 
   const allRuns = (): FoundationRun[] => [
     ...(mode === 'encoder' ? (enc?.results.flatMap((r) => r.runs) ?? []) : []),
     ...(mode === 'vqa' ? (vqa?.results.map((r) => r.run) ?? []) : []),
+    ...(mode === 'world-model' ? (world?.flatMap((w) => (w.run ? [w.run] : [])) ?? []) : []),
   ];
 
   const recordsNow = () => {
@@ -268,7 +348,7 @@ export function FoundationBenchmarkPanel() {
     guarded(async () => {
       if (!profileId) throw new Error('Choose a workspace profile first.');
       const recs = recordsNow();
-      for (const r of recs) await appendRecord(profileId, r);
+      await appendRecords(profileId, recs);
       setNotice(`${recs.length} benchmark records stored in the active workspace.`);
     });
 
@@ -314,7 +394,7 @@ export function FoundationBenchmarkPanel() {
 
       <label className="block text-xs text-slate-600 dark:text-slate-300">
         <FolderOpen className="mr-1 inline h-3 w-3" />
-        {mode === 'world-model' ? 'Frames of one clip (read in name order)' : 'Image folder'}
+        {mode === 'world-model' ? 'Frames of one clip (read in path order)' : 'Image folder'}
         <input
           ref={folderRef}
           type="file"
@@ -365,14 +445,21 @@ export function FoundationBenchmarkPanel() {
         </div>
       )}
 
-      <Button
-        size="sm"
-        disabled={!canRun}
-        onClick={() => void (mode === 'encoder' ? runEncoders() : mode === 'vqa' ? runVqa() : runWorld())}
-        data-testid="foundation-bench-run"
-      >
-        <Play className="h-3 w-3" /> Run benchmark
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          disabled={!canRun}
+          onClick={() => void (mode === 'encoder' ? runEncoders() : mode === 'vqa' ? runVqa() : runWorld())}
+          data-testid="foundation-bench-run"
+        >
+          <Play className="h-3 w-3" /> Run benchmark
+        </Button>
+        {busy && (
+          <Button size="sm" variant="outline" onClick={() => abortRef.current?.abort()} data-testid="foundation-bench-cancel">
+            <CircleStop className="h-3 w-3" /> Cancel
+          </Button>
+        )}
+      </div>
 
       {progress && (
         <div className="space-y-1">
@@ -401,6 +488,7 @@ export function FoundationBenchmarkPanel() {
                   <th title="Mean average precision, same-class retrieval">mAP</th>
                   <th>R@1</th>
                   <th title="Effective rank of the embeddings">RankMe</th>
+                  <th title="Embedding the encoder produced">Pooling</th>
                   <th>ms / image</th>
                 </tr>
               </thead>
@@ -415,6 +503,7 @@ export function FoundationBenchmarkPanel() {
                     <td>{fmt(r.metrics.retrieval.mAP)}</td>
                     <td>{fmt(r.metrics.retrieval.recallAtK[1])}</td>
                     <td>{fmt(r.metrics.rankMe, 2)}</td>
+                    <td data-testid="foundation-bench-pooling">{r.pooling ?? '—'}</td>
                     <td>{fmt(r.msPerImage, 1)}</td>
                   </tr>
                 ))}
@@ -477,7 +566,9 @@ export function FoundationBenchmarkPanel() {
                 <th>Open token F1</th>
                 <th title="Answers that committed to none of the options">No option</th>
                 <th title="Share of yes among parsed yes/no answers">Yes share</th>
-                <th>s / item</th>
+                <th title="Wall time per question: image read, preprocessing and generation">s / item</th>
+                <th title="Image decoding, chat template and processor, in the worker">Preprocess s</th>
+                <th title="Prefill and decoding">Generate s</th>
               </tr>
             </thead>
             <tbody>
@@ -490,7 +581,9 @@ export function FoundationBenchmarkPanel() {
                   <td>{fmt(r.scores.tokenF1)}</td>
                   <td>{r.scores.unparsed}</td>
                   <td>{fmt(r.scores.yesRatio, 2)}</td>
-                  <td>{fmt(r.msPerItem / 1000, 1)}</td>
+                  <td data-testid="foundation-bench-vqa-seconds">{fmt(r.msPerItem / 1000, 1)}</td>
+                  <td>{fmt(r.preprocessMsPerItem / 1000, 1)}</td>
+                  <td>{fmt(r.generateMsPerItem / 1000, 1)}</td>
                 </tr>
               ))}
             </tbody>
@@ -547,7 +640,7 @@ export function FoundationBenchmarkPanel() {
         </table>
       )}
 
-      {((mode === 'encoder' && enc) || (mode === 'vqa' && vqa)) && (
+      {((mode === 'encoder' && enc) || (mode === 'vqa' && vqa) || (mode === 'world-model' && world)) && (
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" disabled={busy} onClick={() => void saveRecords()}>
             <Save className="h-3 w-3" /> Store as benchmark records

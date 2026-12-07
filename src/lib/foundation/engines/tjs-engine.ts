@@ -16,8 +16,9 @@
 import type { ImageItem } from '../image-source';
 import type { Dtype, TjsEmbeddingManifest, VlmManifest } from '../manifest';
 import { toRgb8 } from '../preprocess';
-import { buildChatMessages, createLocalFetch, LOCAL_MODEL_PREFIX, localModelId } from './tjs-local';
-import type { Device, EmbedResult } from './ort-engine';
+import { buildChatMessages, createLocalFetch, LOCAL_MODEL_PREFIX, localModelId, poolOutputs, type TensorOut } from './tjs-local';
+import type { EmbedResult } from './ort-engine';
+import { browserGpu, deviceChain, type Device } from './device';
 import type * as TjsModule from '@huggingface/transformers';
 
 type Tjs = typeof TjsModule;
@@ -53,6 +54,10 @@ function loadTjs(baseUrl: string): Promise<Tjs> {
     }
     return t;
   });
+  // A failed import (network error, missing chunk) must not stick: allow a retry.
+  tjsPromise.catch(() => {
+    tjsPromise = null;
+  });
   return tjsPromise;
 }
 
@@ -82,15 +87,18 @@ export interface TjsModel {
   hubId: string;
   kind: 'embedding' | 'vlm';
   device: 'webgpu' | 'wasm';
+  attempted: ('webgpu' | 'wasm')[];
   loadMs: number;
   processor: ProcessorLike;
   model: Callable & GenerativeLike;
   manifest: TjsEmbeddingManifest | VlmManifest;
 }
 
-function tjsDevice(device: Device): 'webgpu' | 'wasm' {
-  const hasGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
-  return device !== 'wasm' && hasGpu ? 'webgpu' : 'wasm';
+export interface Interrupt {
+  /** True once the caller has cancelled; checked between images. */
+  cancelled(): boolean;
+  /** Called with a function that stops a running generation at the next token. */
+  onInterrupt?(stop: () => void): void;
 }
 
 export async function createTjsModel(
@@ -106,16 +114,31 @@ export async function createTjsModel(
   // Transformers.js resolves "owner/name" ids under env.localModelPath; the fetch shim serves them from the registry.
   const hubId = localModelId('tamias', id);
   registry.set(hubId, new Map(files));
-  const dev = tjsDevice(manifest.preferredEP === 'wasm' ? 'wasm' : device);
   const progress_callback = (p: { status?: string; file?: string; progress?: number }) => {
     if (p.status === 'progress' && p.file) onProgress?.(p.file, (p.progress ?? 0) / 100);
   };
-  const opts: Record<string, unknown> = { device: dev, local_files_only: true, progress_callback };
-  if (manifest.dtype) opts.dtype = manifest.dtype as Dtype | Record<string, Dtype>;
-  const processor = (await t.AutoProcessor.from_pretrained(hubId, { local_files_only: true })) as unknown as ProcessorLike;
-  const Auto = manifest.task === 'vlm' ? t.AutoModelForImageTextToText : t.AutoModel;
-  const model = (await Auto.from_pretrained(hubId, opts)) as unknown as Callable & GenerativeLike;
-  return { id, hubId, kind: manifest.task, device: dev, loadMs: performance.now() - t0, processor, model, manifest };
+  try {
+    const processor = (await t.AutoProcessor.from_pretrained(hubId, { local_files_only: true })) as unknown as ProcessorLike;
+    const Auto = manifest.task === 'vlm' ? t.AutoModelForImageTextToText : t.AutoModel;
+    const chain = await deviceChain(manifest.preferredEP === 'wasm' ? 'wasm' : device, browserGpu());
+    const attempted: ('webgpu' | 'wasm')[] = [];
+    let lastError: unknown = null;
+    for (const dev of chain) {
+      attempted.push(dev);
+      const opts: Record<string, unknown> = { device: dev, local_files_only: true, progress_callback };
+      if (manifest.dtype) opts.dtype = manifest.dtype as Dtype | Record<string, Dtype>;
+      try {
+        const model = (await Auto.from_pretrained(hubId, opts)) as unknown as Callable & GenerativeLike;
+        return { id, hubId, kind: manifest.task, device: dev, attempted, loadMs: performance.now() - t0, processor, model, manifest };
+      } catch (e) {
+        lastError = e; // WebGPU init or an unsupported operator: try the next device
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(`Could not load the model on ${attempted.join(' or ')}.`);
+  } catch (e) {
+    registry.delete(hubId);
+    throw e;
+  }
 }
 
 export async function releaseTjsModel(m: TjsModel): Promise<void> {
@@ -128,39 +151,25 @@ async function rawImage(item: ImageItem): Promise<unknown> {
   return new t.RawImage(toRgb8(item), item.width, item.height, 3);
 }
 
-export async function tjsEmbed(
-  m: TjsModel,
-  items: readonly ImageItem[],
-  onProgress?: (done: number, total: number) => void,
-): Promise<EmbedResult> {
+export async function tjsEmbed(m: TjsModel, items: readonly ImageItem[], interrupt?: Interrupt): Promise<EmbedResult> {
   if (m.manifest.task !== 'embedding') throw new Error('This model is not an image encoder.');
-  const pool = m.manifest.output.pool;
   const rows: Float32Array[] = [];
   let inferMs = 0;
+  let pooling = '';
   for (let i = 0; i < items.length; i++) {
+    if (interrupt?.cancelled()) throw new Error('Cancelled.');
     const inputs = await m.processor(await rawImage(items[i]!));
     const t0 = performance.now();
-    const out = await m.model(inputs);
+    const out = (await m.model(inputs)) as unknown as Record<string, TensorOut>;
     inferMs += performance.now() - t0;
-    let v: Float32Array;
-    const pooled = out['pooler_output'] ?? out['image_embeds'];
-    if (pool === 'pooler' && pooled) {
-      v = Float32Array.from(pooled.data as ArrayLike<number>);
-    } else {
-      const h = out['last_hidden_state'];
-      if (!h) throw new Error(`The model returned no token output (outputs: ${Object.keys(out).join(', ')}).`);
-      const [, T, D] = h.dims as [number, number, number];
-      const data = h.data as ArrayLike<number>;
-      v = new Float32Array(D);
-      if (pool === 'cls') for (let j = 0; j < D; j++) v[j] = data[j]!;
-      else for (let k = 0; k < T; k++) for (let j = 0; j < D; j++) v[j]! += data[k * D + j]! / T;
-    }
+    const r = poolOutputs(out, m.manifest.output.pool);
+    pooling = r.pooling;
+    const v = r.vector;
     if (m.manifest.output.normalize) {
       const n = Math.hypot(...v);
       if (n > 0) for (let j = 0; j < v.length; j++) v[j]! /= n;
     }
     rows.push(v);
-    onProgress?.(i + 1, items.length);
   }
   const d = rows[0]?.length ?? 0;
   const data = new Float32Array(rows.length * d);
@@ -168,7 +177,7 @@ export async function tjsEmbed(
     if (r.length !== d) throw new Error('Embedding width changed between images.');
     data.set(r, i * d);
   });
-  return { data, n: rows.length, d, inferMs };
+  return { data, n: rows.length, d, inferMs, pooling };
 }
 
 export interface GenerateRequest {
@@ -182,7 +191,14 @@ export interface GenerateResult {
   text: string;
   /** Generated token count (prompt excluded). */
   tokens: number;
+  /** Wall time for the whole request: preprocessing + generation. */
   ms: number;
+  /** Image decoding, chat template and processor (resize, tiling, tokenisation). */
+  preprocessMs: number;
+  /** Prefill and decoding. */
+  generateMs: number;
+  /** Stopped early by the user. */
+  cancelled: boolean;
   decoding: { maxNewTokens: number; doSample: boolean; temperature?: number; topK?: number };
 }
 
@@ -190,9 +206,11 @@ export async function tjsGenerate(
   m: TjsModel,
   req: GenerateRequest,
   onText?: (piece: string) => void,
+  interrupt?: Interrupt,
 ): Promise<GenerateResult> {
   if (m.manifest.task !== 'vlm') throw new Error('This model is not a vision-language model.');
   const t = await tjsPromise!;
+  const tStart = performance.now();
   const gen = m.manifest.generation;
   const maxNewTokens = Math.min(req.maxNewTokens ?? gen.maxNewTokens, 4096);
   const system = req.system ?? m.manifest.prompt?.system;
@@ -200,22 +218,39 @@ export async function tjsGenerate(
   const text = m.processor.apply_chat_template(messages, { add_generation_prompt: true });
   const images = await Promise.all(req.images.map(rawImage));
   const inputs = await m.processor(text, images.length === 1 ? images[0] : images);
+  const preprocessMs = performance.now() - tStart;
   const streamer = new t.TextStreamer(m.processor.tokenizer as never, {
     skip_prompt: true,
     skip_special_tokens: true,
     callback_function: (s: string) => onText?.(s),
   });
+  const stop = new t.InterruptableStoppingCriteria();
+  interrupt?.onInterrupt?.(() => stop.interrupt());
   const decoding: GenerateResult['decoding'] = { maxNewTokens, doSample: gen.doSample };
-  const genOpts: Record<string, unknown> = { ...inputs, max_new_tokens: maxNewTokens, do_sample: gen.doSample, streamer };
+  const genOpts: Record<string, unknown> = {
+    ...inputs,
+    max_new_tokens: maxNewTokens,
+    do_sample: gen.doSample,
+    streamer,
+    stopping_criteria: stop,
+  };
   if (gen.doSample) {
     if (gen.temperature !== undefined) genOpts.temperature = decoding.temperature = gen.temperature;
     if (gen.topK !== undefined) genOpts.top_k = decoding.topK = gen.topK;
   }
   const t0 = performance.now();
   const out = await m.model.generate(genOpts);
-  const ms = performance.now() - t0;
+  const generateMs = performance.now() - t0;
   const promptLen = inputs['input_ids']!.dims.at(-1)!;
   const newTokens = out.slice(null, [promptLen, null]);
   const [decoded] = m.processor.batch_decode(newTokens, { skip_special_tokens: true });
-  return { text: (decoded ?? '').trim(), tokens: newTokens.dims.at(-1) ?? 0, ms, decoding };
+  return {
+    text: (decoded ?? '').trim(),
+    tokens: newTokens.dims.at(-1) ?? 0,
+    ms: performance.now() - tStart,
+    preprocessMs,
+    generateMs,
+    cancelled: stop.interrupted,
+    decoding,
+  };
 }
