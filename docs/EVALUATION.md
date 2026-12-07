@@ -176,6 +176,13 @@ finite value for the metric are not listed. A segmentation case whose metric is
 missing for any label (for example HD95 for a missed structure) counts as missing for
 that case, not as the mean of the other labels, and is reported as a missing value.
 
+Foundation-model records join the same leaderboard. Each `kind` and `metric` pair becomes
+a metric `fm:<kind>:<metric>`, for example the per-image CHAIRs of a VLM's captions or
+its POPE accuracy under adversarial sampling (Rohrbach et al. 2018; Li et al. 2023). The
+direction comes from the record's `higherIsBetter`, so CHAIR ranks ascending. CHAIRi is
+undefined for an image whose caption names no object; such images are missing for that
+model rather than zero. See [FOUNDATION_MODELS.md](FOUNDATION_MODELS.md#object-hallucination-a-folder--the-objects-in-each-image).
+
 ## 2. Decision-aware scoring
 
 A probability is only useful through the action it triggers. At threshold `t`
@@ -496,4 +503,6 @@ Reference values are hardcoded in the unit tests:
 - Davison, A. C. & Hinkley, D. V. (1997). *Bootstrap Methods and their Application*, §3.8 (hierarchical data). Cambridge University Press.
 - Vickers, A. J. & Elkin, E. B. (2006). Decision curve analysis. *Med Decis Making* 26, 565–574.
 - Pauker, S. G. & Kassirer, J. P. (1980). The threshold approach to clinical decision making. *NEJM* 302, 1109–1117.
+- Rohrbach, A., Hendricks, L. A., Burns, K., Darrell, T. & Saenko, K. (2018). Object hallucination in image captioning. *EMNLP 2018*, 4035–4045.
+- Li, Y., Du, Y., Zhou, K., Wang, J., Zhao, W. X. & Wen, J.-R. (2023). Evaluating object hallucination in large vision-language models. *EMNLP 2023*, 292–305.
 - Hassoon, A. & Dredze, M. Mechanism-aware adaptation of clinical-diagnostic agents (poster, Johns Hopkins University).
