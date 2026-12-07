@@ -13,6 +13,7 @@
  */
 
 import { warnStorage } from '../fs/storage-probe';
+import { isEmbeddingSet, type EmbeddingSet } from '../monitor/embedding-sets';
 import { profileScope } from '../workspace/profiles';
 
 /** Minimal async key/value surface. */
@@ -122,6 +123,7 @@ const KEYS = {
   study: 'tamias.data.openStudy.v1',
   lastIdc: 'tamias.data.lastIdcStudy.v1',
   model: 'tamias.data.lastModel.v1',
+  embeddingSets: 'tamias.data.embeddingSets.v1',
 } as const;
 
 const keyFor = (profileId: string, base: string) => profileScope(profileId).key(base);
@@ -148,6 +150,28 @@ export async function loadMonitoring<R>(profileId: string, store?: AsyncKV): Pro
 
 export async function clearMonitoring(profileId: string, store?: AsyncKV): Promise<void> {
   await kv(store).delete(keyFor(profileId, KEYS.monitoring));
+}
+
+// --- Embedding sets (reference windows for embedding drift) ----------------------
+
+/** Saved embedding sets, oldest first. Vectors and model only; no file names or pixels. */
+export async function loadEmbeddingSets(profileId: string, store?: AsyncKV): Promise<EmbeddingSet[]> {
+  const v = await kv(store).get(keyFor(profileId, KEYS.embeddingSets));
+  return Array.isArray(v) ? v.filter(isEmbeddingSet) : [];
+}
+
+/** Add a set, or replace the saved set with the same key. */
+export async function saveEmbeddingSet(profileId: string, set: EmbeddingSet, store?: AsyncKV): Promise<void> {
+  const cur = await loadEmbeddingSets(profileId, store);
+  const i = cur.findIndex((s) => s.key === set.key);
+  const next = i >= 0 ? cur.map((s, j) => (j === i ? set : s)) : [...cur, set];
+  await kv(store).set(keyFor(profileId, KEYS.embeddingSets), next);
+}
+
+export async function clearEmbeddingSet(profileId: string, key: string, store?: AsyncKV): Promise<void> {
+  const next = (await loadEmbeddingSets(profileId, store)).filter((s) => s.key !== key);
+  if (next.length === 0) await kv(store).delete(keyFor(profileId, KEYS.embeddingSets));
+  else await kv(store).set(keyFor(profileId, KEYS.embeddingSets), next);
 }
 
 // --- Reasoning traces -----------------------------------------------------------
