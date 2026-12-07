@@ -209,3 +209,90 @@ export function fileImageSource(label: string, files: readonly File[]): ImageSou
     },
   };
 }
+
+export interface ObjectAnnotation {
+  /** File name or path inside the image folder. */
+  image: string;
+  /** Ground-truth object names (any synonym or plural of a vocabulary object). */
+  objects: string[];
+}
+
+function objectList(v: unknown, where: string): string[] {
+  if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) throw new Error(`${where}: "objects" must be a list of names.`);
+  return (v as string[]).map((s) => s.trim()).filter((s) => s.length > 0);
+}
+
+function splitObjects(cell: string): string[] {
+  return cell
+    .split(/[;|]/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+/**
+ * Ground-truth objects per image for the hallucination benchmark (CHAIR, POPE).
+ *
+ * JSON: `[{ "image": "a.png", "objects": ["dog", "cat"] }, …]`, the same list under
+ * `"images"`, or a map `{ "a.png": ["dog", "cat"], … }`.
+ * CSV: `image,objects` with objects separated by ";" or "|", or `image,object` with one
+ * row per object. An image with no objects is allowed (it still counts for CHAIR).
+ */
+export function parseObjectAnnotations(text: string, fileName: string): ObjectAnnotation[] {
+  const out: ObjectAnnotation[] = [];
+  const seen = new Set<string>();
+  const add = (image: string, objects: string[], where: string) => {
+    const img = normPath(image);
+    if (!img) throw new Error(`${where} has no image name.`);
+    if (seen.has(img)) throw new Error(`"${img}" is listed twice.`);
+    seen.add(img);
+    out.push({ image: img, objects });
+  };
+  if (/\.json$/i.test(fileName) || /^\s*[[{]/.test(text)) {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch (e) {
+      throw new Error(`The annotations file is not valid JSON: ${(e as Error).message}`);
+    }
+    const list = Array.isArray(raw) ? raw : (raw as { images?: unknown } | null)?.images;
+    if (Array.isArray(list)) {
+      list.forEach((e, i) => {
+        const o = (e ?? {}) as { image?: unknown; file?: unknown; objects?: unknown };
+        const image = typeof o.image === 'string' ? o.image : typeof o.file === 'string' ? o.file : '';
+        add(image, objectList(o.objects, `Entry ${i + 1}`), `Entry ${i + 1}`);
+      });
+    } else if (typeof raw === 'object' && raw !== null) {
+      for (const [image, objs] of Object.entries(raw)) add(image, objectList(objs, `"${image}"`), `"${image}"`);
+    } else {
+      throw new Error('The annotations JSON must be a list of { image, objects } or a map from image to objects.');
+    }
+    if (out.length === 0) throw new Error('The annotations file lists no images.');
+    return out;
+  }
+  const rows = parseCsvRows(text);
+  if (rows.length === 0) throw new Error('The annotations CSV is empty.');
+  const [header, ...body] = rows;
+  const ii = column(header!, ['image', 'file', 'filename', 'path'], 'image');
+  const lower = header!.map((h) => h.toLowerCase());
+  const listCol = lower.indexOf('objects');
+  const oneCol = lower.indexOf('object');
+  if (listCol < 0 && oneCol < 0) {
+    throw new Error('The CSV needs an objects column (names separated by ";") or an object column (one row per object).');
+  }
+  if (listCol >= 0) {
+    body.forEach((r, i) => add(r[ii] ?? '', splitObjects(r[listCol] ?? ''), `Row ${i + 2}`));
+  } else {
+    const byImage = new Map<string, string[]>();
+    body.forEach((r, i) => {
+      const img = normPath(r[ii] ?? '');
+      if (!img) throw new Error(`Row ${i + 2} has no image name.`);
+      const obj = (r[oneCol] ?? '').trim();
+      const list = byImage.get(img) ?? [];
+      if (obj && !list.includes(obj)) list.push(obj);
+      byImage.set(img, list);
+    });
+    for (const [img, objs] of byImage) add(img, objs, img);
+  }
+  if (out.length === 0) throw new Error('The annotations file lists no images.');
+  return out;
+}

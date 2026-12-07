@@ -10,6 +10,10 @@
  *  - Patient ids per case, for the patient-level bootstrap.
  *  - Stored classification runs (one record = one model on a dataset, with per-case
  *    label and score) and their pairing by case id.
+ *  - Foundation-model records (src/lib/foundation/eval/records.ts): every stored
+ *    (evaluation kind, metric) pair, such as CHAIR's per-image CHAIRi or POPE's per-image
+ *    accuracy, is offered as a per-case metric under the key "fm:<kind>:<metric>", with
+ *    the direction the records carry.
  */
 
 import { count } from '../ui/format';
@@ -19,13 +23,15 @@ import { deLongTest, type DeLongResult } from '../stats/roc-compare';
 import { alignByCase, pairedTTest, type PairedTResult } from '../stats/paired-t';
 import { bootstrapDiffCI, pairedClusterBootstrap } from '../stats/paired-tests';
 
-export type CompareMetric = 'dice' | 'iou' | 'hd95' | 'assd' | 'auroc' | 'brier';
+type BuiltinMetric = 'dice' | 'iou' | 'hd95' | 'assd' | 'auroc' | 'brier';
+/** A built-in metric, or a stored foundation-model metric "fm:<kind>:<metric>". */
+export type CompareMetric = BuiltinMetric | `fm:${string}`;
 
 export interface CompareMetricInfo {
   key: CompareMetric;
   label: string;
   higherIsBetter: boolean;
-  task: 'segmentation' | 'classification';
+  task: 'segmentation' | 'classification' | 'foundation';
   /**
    * Whether the metric has one value per case. AUROC does not: it is one value
    * per run, so a paired per-case test cannot use it (DeLong compares the runs).
@@ -42,6 +48,54 @@ const COMPARE_METRICS: readonly CompareMetricInfo[] = [
   { key: 'brier', label: 'Brier score (per case)', higherIsBetter: false, task: 'classification', perCase: true },
 ];
 
+const FOUNDATION_KIND_LABEL: Record<string, string> = {
+  knn: 'kNN',
+  'linear-probe': 'Linear probe',
+  retrieval: 'Retrieval',
+  'closed-vqa': 'Closed VQA',
+  'open-vqa': 'Open VQA',
+  chair: 'CHAIR',
+  pope: 'POPE',
+  'latent-prediction': 'Latent prediction',
+};
+
+function foundationKey(kind: string, metric: string): CompareMetric {
+  return `fm:${kind}:${metric}`;
+}
+
+function parseFoundationKey(m: CompareMetric): { kind: string; metric: string } | null {
+  if (!m.startsWith('fm:')) return null;
+  const rest = m.slice(3);
+  const i = rest.indexOf(':');
+  return i < 0 ? null : { kind: rest.slice(0, i), metric: rest.slice(i + 1) };
+}
+
+/** Per-case foundation-model metrics present in the records, in first-seen order. */
+function foundationMetrics(records: readonly BenchmarkRecord[]): CompareMetricInfo[] {
+  const out = new Map<string, CompareMetricInfo>();
+  for (const r of records) {
+    const f = r.foundation;
+    if (!f || typeof f.value !== 'number') continue;
+    const key = foundationKey(f.kind, f.metric);
+    if (out.has(key)) continue;
+    out.set(key, {
+      key,
+      label: `${FOUNDATION_KIND_LABEL[f.kind] ?? f.kind} · ${f.metric}`,
+      higherIsBetter: f.higherIsBetter,
+      task: 'foundation',
+      perCase: true,
+    });
+  }
+  return [...out.values()];
+}
+
+/** Display name of a metric key. */
+function compareMetricLabel(m: CompareMetric, records: readonly BenchmarkRecord[] = []): string {
+  const fk = parseFoundationKey(m);
+  if (fk) return foundationMetrics(records).find((x) => x.key === m)?.label ?? `${FOUNDATION_KIND_LABEL[fk.kind] ?? fk.kind} · ${fk.metric}`;
+  return COMPARE_METRICS.find((x) => x.key === m)?.label ?? m;
+}
+
 function hasSegmentation(records: readonly BenchmarkRecord[]): boolean {
   return records.some((r) => r.task === 'segmentation' && (r.segmentation?.length ?? 0) > 0);
 }
@@ -57,8 +111,9 @@ function hasClassification(records: readonly BenchmarkRecord[]): boolean {
 export function compareMetricsFor(records: readonly BenchmarkRecord[]): CompareMetricInfo[] {
   const seg = hasSegmentation(records);
   const cls = hasClassification(records);
-  if (!seg && !cls) return [...COMPARE_METRICS];
-  return COMPARE_METRICS.filter((m) => (m.task === 'segmentation' ? seg : cls));
+  const fm = foundationMetrics(records);
+  if (!seg && !cls) return fm.length > 0 ? fm : [...COMPARE_METRICS];
+  return [...COMPARE_METRICS.filter((m) => (m.task === 'segmentation' ? seg : cls)), ...fm];
 }
 
 /**
@@ -82,6 +137,11 @@ function recordModelKey(r: BenchmarkRecord): string {
  * has no such metric at all; NaN when some label's value is missing.
  */
 export function recordMetric(r: BenchmarkRecord, m: CompareMetric): number | undefined {
+  const fk = parseFoundationKey(m);
+  if (fk) {
+    const f = r.foundation;
+    return f && f.kind === fk.kind && f.metric === fk.metric && typeof f.value === 'number' ? f.value : undefined;
+  }
   if (m === 'brier') {
     const v = r.classification?.brier;
     return v !== undefined && Number.isFinite(v) ? v : undefined;
@@ -397,7 +457,7 @@ export function compareClassificationRuns(
  * is ("24 paired cases", "1 paired run"), plus what was left unpaired.
  */
 export function describePairs(p: PairedMetricValues): string {
-  const label = COMPARE_METRICS.find((m) => m.key === p.metric)?.label ?? p.metric;
+  const label = compareMetricLabel(p.metric);
   const parts = [`${count(p.n, `paired ${p.unit}`)} · ${label}`];
   const unpaired = p.onlyA.length + p.onlyB.length;
   if (unpaired > 0) parts.push(`${count(unpaired, p.unit)} scored by only one model, not used`);
