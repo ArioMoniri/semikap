@@ -106,7 +106,7 @@ export function spread(values: readonly number[]): Spread {
 }
 
 /** Every label value any reader used, sorted. */
-export function labelsIn(readers: readonly ReaderMask[]): number[] {
+function labelsIn(readers: readonly ReaderMask[]): number[] {
   const set = new Set<number>();
   for (const r of readers) for (let i = 0; i < r.mask.length; i++) if (r.mask[i] !== 0) set.add(r.mask[i]!);
   return [...set].sort((a, b) => a - b);

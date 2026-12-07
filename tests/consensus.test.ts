@@ -85,8 +85,10 @@ describe('STAPLE', () => {
     let tn = 0;
     let fp = 0;
     for (let i = 0; i < N; i++) {
-      if (truth[i]) r.mask[i] ? tp++ : fn++;
-      else r.mask[i] ? fp++ : tn++;
+      if (truth[i] && r.mask[i]) tp++;
+      else if (truth[i]) fn++;
+      else if (r.mask[i]) fp++;
+      else tn++;
     }
     return { sensitivity: tp / (tp + fn), specificity: tn / (tn + fp) };
   });

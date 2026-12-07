@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { fleissKappa, gwetAC1, krippendorffAlpha, type Rating } from '../src/lib/agreement/categorical';
 import { intraclassCorrelation } from '../src/lib/agreement/icc';
-import { DEFAULT_PAIR_METRICS, pairMacro, segmentationAgreement, spread, type PairMetric } from '../src/lib/agreement/segmentation';
+import { DEFAULT_PAIR_METRICS, DICE, IOU, pairMacro, segmentationAgreement, spread, type PairMetric } from '../src/lib/agreement/segmentation';
 
 /**
  * Krippendorff (2011), "Computing Krippendorff's alpha-reliability",
@@ -206,6 +206,13 @@ describe('segmentation agreement between readers', () => {
     const ag = segmentationAgreement(readers, grid, { labels: [1], metrics: [...DEFAULT_PAIR_METRICS, volumeGap] });
     expect(ag.labels[0]!.pairs.map((p) => p.values.voxelGap)).toEqual([1, 1, 2]);
     expect(ag.metrics.at(-1)).toEqual({ id: 'voxelGap', label: 'Voxel count difference', higherIsBetter: false });
+  });
+
+  it('computes only the metrics asked for', () => {
+    expect(DEFAULT_PAIR_METRICS).toEqual([DICE, IOU]);
+    const ag = segmentationAgreement(readers, grid, { labels: [1], metrics: [IOU] });
+    expect(ag.metrics.map((m) => m.id)).toEqual(['iou']);
+    expect(Object.keys(ag.labels[0]!.pairs[0]!.values)).toEqual(['iou']);
   });
 
   it('averages each pair over the labels either reader drew', () => {
