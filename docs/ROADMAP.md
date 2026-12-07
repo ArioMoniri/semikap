@@ -1,194 +1,117 @@
-# TAMIAS — Roadmap
+# TAMIAS roadmap (v1 line)
 
-**T**ransparent loc**A**l **M**edical **I**mage **A**naly**S**is Tool
+Shipped history up to v0.15.0 lives in [CHANGELOG.md](../CHANGELOG.md). This file covers the
+v1 rebuild: what we're aiming for, how we work, and what "done" means.
 
-A browser-only PWA for running ONNX medical-imaging models on local DICOM/NIfTI/NRRD files. No upload. No server. No command-line install.
+## Goal
 
----
+TAMIAS is a local-first workbench for evaluating medical imaging AI. A radiologist,
+pathologist or ML engineer opens it, loads their own images and models, looks at the
+results in a standard viewer, edits masks, and gets a statistically sound comparison of
+models on the same cases. Nothing is uploaded.
 
-## Architectural commitments
+Concretely, v1 is done when all of these hold:
 
-1. **Pure browser, PWA-installable.** Single-click install via the browser's native PWA prompt. Works offline after first visit.
-2. **No data leaves the device.** Strict CSP, `connect-src 'self'`, verifiable in DevTools.
-3. **GPU via WebGPU** (Metal / D3D12 / Vulkan) with WASM-SIMD multi-threaded fallback.
-4. **No hardcoded models, no demo data, no test fixtures shipped in the bundle.** The user always picks the image and the ONNX model from local disk. Model preprocessing parameters come from a sidecar JSON manifest or from user input — never baked in.
+| # | Outcome | How we check it |
+|---|---|---|
+| G1 | The radiology viewer is OHIF (Cornerstone3D underneath). The bespoke NiiVue viewer and its hand-rolled overlays are gone. | No `@niivue/niivue` in `package.json`; e2e test loads DICOM and NIfTI into OHIF. |
+| G2 | Local DICOM, NIfTI and NRRD open in OHIF without leaving the device. IDC studies open through DICOMweb. | e2e: local CT_AVM.nii.gz renders; IDC search returns results and opens a series. |
+| G3 | An ONNX model runs on the displayed volume and its output appears as an OHIF segmentation that can be edited with OHIF's brush/eraser/threshold tools and exported as DICOM-SEG or NIfTI. | e2e: run threshold_seg.onnx, segment appears in OHIF segmentation panel, export round-trips. |
+| G4 | Benchmarking compares two or more models on the same cases with paired statistics: per-case paired t, corrected resampled t, Wilcoxon, bootstrap CIs, DeLong, plus decision-aware scoring (threshold-weighted Brier, net benefit). | Unit tests against SciPy/R reference values. |
+| G5 | Real-world monitoring in the spirit of ACR Assess-AI: AI vs. radiologist concordance, drift over time, subgroup performance, exportable registry records. | Unit tests + a report that renders from fixture records. |
+| G6 | Foundation models: embedding / world models (JEPA family) and vision-language models run locally and can be benchmarked against each other and against task models (linear probe, kNN, retrieval, VQA accuracy, report metrics, step-level trace scoring). | Unit tests for metrics; e2e with a tiny ONNX embedding model. |
+| G7 | Pathology mode works end to end: open slide, run tile model, SAM, measure, export. | e2e on the synthetic H&E sample. |
+| G8 | No dead code. Every module is reachable from the UI or a test of a public API. | `knip` in CI with zero unused files/exports. |
+| G9 | The UI and README read like a tool built by people for clinicians, not a generated landing page. | Design review checklist (below) signed off by the tester agent. |
 
-## Phase roadmap
+## Principles
 
-### Phase 1 — Foundation (this commit)
+1. **Local only.** Patient bytes never leave the device. The only network calls are user-initiated
+   downloads (models, example data, IDC DICOMweb reads). `tests/onprem-invariant.test.ts` guards this.
+2. **Use the standard tools.** OHIF and Cornerstone3D for viewing and annotation, OpenSeadragon for
+   non-DICOM slides, ONNX Runtime Web and transformers.js for inference, dcmjs for DICOM writing.
+   We write glue and evaluation logic, not viewers.
+3. **Statistics before charts.** Every comparison reports an effect size, a confidence interval and
+   the test used, with the paired structure of the data respected.
+4. **Research use only.** Every export carries the RUO stamp.
 
-- Vite + React + TypeScript PWA scaffold, strict TS, ESLint, Prettier
-- PWA manifest + service worker + COOP/COEP for SharedArrayBuffer
-- Strict CSP, no-egress
-- File System Access API (Chromium) + drag-drop fallback (Safari/Firefox)
-- NiiVue viewer (DICOM, NIfTI, NRRD natively; MPR + 3D)
-- ONNX Runtime Web with WebGPU EP, WASM fallback, in a worker
-- Sidecar model manifest loader (`<model>.json` next to `<model>.onnx`)
-- Sliding-window 3D inference
-- Mask overlay on viewer
-- Mask export to NIfTI on local disk via File System Access API
-- GPU diagnostics page (vendor, adapter info, supported features)
-- GitHub Actions CI: typecheck, lint, build
+## Architecture (v1)
 
-### Phase 2 — Clinical usability
+```
+┌──────────────── TAMIAS shell (React + Vite) ─────────────────┐
+│ Study / model / benchmark side panels                         │
+│                                                               │
+│  ┌──────── OHIF viewer (same-origin iframe, /ohif/) ───────┐  │
+│  │ Cornerstone3D viewports, measurements, segmentation      │  │
+│  │ tools, DICOM-SEG / RTSTRUCT / SR, DICOMweb (IDC)         │  │
+│  └──────────────▲───────────────────────────┬───────────────┘  │
+│                 │ src/lib/ohif/bridge.ts     │                 │
+│   load study (DICOM JSON + blob URLs)        │ read volume,    │
+│   push labelmaps                             │ read segments   │
+│                                              ▼                 │
+│ Inference worker (ORT Web) · Foundation worker (transformers.js)│
+│ Evaluation library (metrics, stats, monitoring, trace scoring) │
+└───────────────────────────────────────────────────────────────┘
+Pathology: OpenSeadragon (OME-TIFF / PNG) + OHIF microscopy for DICOM WSI.
+```
 
-- DICOM-SEG export (round-trip with PACS)
-- Multi-series load (CT+PET, T1+T2+FLAIR)
-- Annotation/correction tools (brush, eraser) on top of AI mask
-- Volumetrics panel (per-label volume, surface area)
-- Reproducibility bundle (input hash + model hash + parameters → JSON)
-- Audit log in OPFS
+OHIF is the prebuilt `@ohif/app` distribution, copied into the build by `scripts/vendor-ohif.mjs`
+and configured by `ohif/app-config.js`. It is not committed.
 
-### Phase 3 — Performance and reach
+## Phases
 
-- WebNN execution provider (NPUs / ANE / DirectML)
-- FP16 path for shader-f16-capable GPUs
-- Tile-overlap with Gaussian-weighted blending
-- Per-model warm cache in OPFS with SHA-256 verification
+Each phase has a GitHub issue. Work happens on short-lived branches off the integration branch and
+lands through a PR that passes the watchdog gate.
 
-### Phase 4 — Optional companion app ✅ shipped
+| Phase | Scope | Depends on |
+|---|---|---|
+| P0 | Remove TotalSegmentator; this roadmap; issues | – |
+| P1 | OHIF viewer integration and NiiVue removal (G1–G3) | P0 |
+| P2 | Evaluation science: paired comparison, decision-aware scores, trace scoring from the step-level framework (G4) | P0 |
+| P3 | Assess-AI style monitoring (G5) | P2 |
+| P4 | Foundation models: JEPA / embedding / VLM runtime and benchmarks (G6) | P2 |
+| P5 | Pathology audit and fixes (G7) | P1 |
+| P6 | Dead-code sweep with knip (G8) | P1–P5 |
+| P7 | UI design pass and README rewrite (G9) | P1 |
+| P8 | End-to-end user testing, feedback loop, fixes | all |
 
-- Tauri desktop wrapper (`src-tauri/`) — native window around the same browser engine
-- GitHub Actions release pipeline producing macOS / Windows / Linux installers on `v*` tags
-- Helm chart (`deploy/helm/tamias`) for departmental K8s deployments
+## Definition of Done
 
-### Phase 5 — Clinical-grade integrations + auto-update
+A change is done when all of these are true:
 
-- 🩻 **DICOM-SEG export** ✅ shipped (single-file DICOM source)
-- 🩻 DICOM-SEG: full series support (multi-file ingest) — pending
-- 🩻 RT-STRUCT export — pending
-- 📡 DICOMweb push (STOW-RS) — pending (opt-in, with explicit per-server allow-list)
-- 🧠 **Preferred EP field** in manifest (`preferredEP: auto | webgpu | webnn | wasm`) ✅ shipped
-- 🧪 **TTA flag** in manifest (`tta.flips: { x?, y?, z? }`) ✅ schema shipped; inference average pending
-- 🔬 Per-class softmax probability map export — pending
-- 🌗 **Light/dark/system theme toggle** ✅ shipped
-- 🔄 **Tauri Sparkle-style auto-updater** ✅ shipped (signed `latest.json` manifest, in-app install + relaunch, 6 h poll)
-- 🛠️ **`scripts/release.mjs`** + **`scripts/init-updater.mjs`** ✅ shipped
+1. A failing test was written first (unit for logic, Playwright for UI flows), and it now passes.
+2. `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` are green.
+3. `npm run knip` reports nothing unused that the change introduced.
+4. The feature is reachable from the UI or is a documented public function.
+5. No new network egress beyond the allowed list; the on-prem invariant test passes.
+6. Docs are updated where behaviour changed, and CHANGELOG has an `[Unreleased]` entry.
+7. The tester agent exercised it in a real browser and the reviewer agent found no blocking issues.
 
-### Phase 6 — Radiology viewer polish (v0.5.x line)
+## Working loop
 
-- 🎨 **Resizable + collapsible sidebar** ✅ shipped (v0.5.2)
-- 🖼️ **Layout panel** (MPR / single-plane / 3D-only / row / column / 2×2) ✅ shipped (v0.5.2)
-- 🎚️ **Working brush + eraser** with palette + 3D propagation ✅ shipped (v0.5.4 + v0.5.5)
-- 🧭 **General-model 3D alignment** (matRAS + dimsRAS + permRAS clone) ✅ shipped (v0.5.5)
-- 🩻 **Sidebar volume preview** (mid-axial thumbnail) ✅ shipped (v0.5.6)
-- 🛠️ **Radiology toolbar** (Default / W-L / Pan / Distance / Outline / Reset) ✅ shipped (v0.5.6)
-- 🎨 **Per-colour brush export** (one `.nii` per painted colour) ✅ shipped (v0.5.6)
-- 🍎 **macOS-conventional app icon** (~10% inset) ✅ shipped (v0.5.6)
-- 🔍 **Zoom in / out / reset** ✅ shipped (v0.5.7)
-- 📸 **Canvas screenshot** (PNG, with overlay + crosshair + 3D composited) ✅ shipped (v0.5.7)
-- 🔎 **Cached models search bar** ✅ shipped (v0.5.7)
-- 🔬 **Modality toggle** (Radiology default · Pathology placeholder) ✅ shipped (v0.5.7)
-- 🩻 ROI rectangle / ellipse / freehand (overlay annotations, exportable) — pending
-- 📐 Angle / Cobb-angle measurement — pending
+```
+spec → red test → green → refactor → watchdog gate → review → user test → merge
+```
 
-### v0.7.0 — SAM (Segment Anything) for Radiology AND Pathology — ✅ shipped
+- **Orchestrator** splits work into issues with non-overlapping file ownership.
+- **Engineers** work in isolated worktrees, TDD, one PR per issue.
+- **Watchdog** runs the gate (typecheck, lint, test, build, knip, on-prem invariant) on each PR.
+- **Reviewer** reads the diff for correctness and dead code.
+- **User tester** drives the built app with Playwright and files feedback.
+- Feedback goes back to the engineer who owns the files; the loop repeats until the tester passes it.
 
-Branch `feat/sam-radiology` merged via PR #3 (commit `2b011088`). All planned phases (A, B, B′, C.1, C.2, D, E, E.2, F) shipped to `main`. Branch retained for history.
+## Design review checklist (G9)
 
-**Phase A — Scaffolding** ✅
-- `src/lib/sam/` types + manifest + OPFS cache; `docs/SAM.md` plan + status table.
+- No emoji in UI labels or headings. Icons come from one set (lucide) at one stroke width.
+- One accent colour. Neutral greys carry the hierarchy. Dark viewer chrome matches OHIF.
+- Copy says what a control does in clinical terms ("Run model on this series"), not marketing.
+- Dense, aligned panels with consistent 4/8 px spacing; no gradient cards, no glow.
+- Every empty state says what to do next.
+- Keyboard reachable; WCAG AA contrast.
 
-**Phase B — Runtime ONNX wiring (Radiology)** ✅
-- Encoder + decoder ort sessions; webgpu→webnn→wasm fallback; HuggingFace download with progress + sha256 + OPFS cache.
-- `SamPanel.tsx` + `SamPromptOverlay.tsx` + `niivue.ts` helpers — full point/box/text prompt flow with preview + IoU score + commit through existing `addMaskOverlay`.
-- Three preset backbones: SAM 2 Tiny (~30 MB), SAM 2 Base+ (~80 MB), MedSAM (~360 MB).
+## Out of scope for v1
 
-**Phase B′ — SAM-on-Pathology** ✅
-- `src/lib/sam/preprocess-rgb.ts` — RGB preprocessing (resize + ImageNet-normalise).
-- `PathologySamPanel.tsx` + `PathologySamOverlay.tsx` — pick ROI on slide → encode 1024² tile from level-0 → prompts in level-0 coords → mask via `setMaskOverlay`.
-- `PathologyViewer` extended with `readLevel0Region` + `canvasToLevel0`; `osd-viewer.ts` exposes `readRegion`.
-- `sam.worker.ts` extended with `inputMode: 'gray' | 'rgb'` discriminator. Decoder unchanged.
-- `store.ts` separate `samPathology` state slice — radiology + pathology SAM are independent.
-
-**Phase C.1 — Smart-brush handoff** ✅ (radiology AnnotationPanel points at the SAM panel).
-
-**Phase C.2 — Single-stroke smart-brush** ✅
-- `AnnotationPanel.tsx` gains a **Smart** mode alongside Brush/Eraser/Undo. Single click on a slice → SAM encode + decode with that one positive point → mask committed straight into the brush layer at the active label.
-- Capture is at the document level (capture phase) so NiiVue's own draw handlers don't fire; drawing is also explicitly disabled while in smart mode.
-- Reuses `addMaskOverlay()` so the mask inherits the v0.5.5 RAS-alignment fix in 2D + 3D.
-- The Smart button is gated on `sam.modelLoaded` and the tip box explains how to unlock it; multi-prompt refinement (point + box + text) still lives in the SAM (assisted) section above.
-
-**Phase D — Cross-slice propagation** ✅
-- SamPanel's preview block gains **±5 slices** and **±15 slices** propagate buttons.
-- `niivue.ts` + `Viewer.tsx` expose `getAxialSliceAt(z)`; `SamPanel` walks ±1, ±2, …, ±N outward, re-encoding each slice and decoding with the prior slice's mask bbox as a box prompt.
-- Bbox is re-tightened from each new mask each iteration (breaks early if a slice produces an empty mask), and the multi-slice volume is committed via a single `addMaskOverlay` call.
-- Intentionally simpler than SAM 2's video tracker — works with any backbone, single decode call per slice.
-
-**Phase E — Auto-save folder for screenshots** ✅
-- `pickDirectory` + `saveBytesToDirectory`; Settings panel folder picker; ToolsPanel writes straight to the chosen folder.
-
-**Phase E.2 — IndexedDB-backed handle persistence** ✅
-- `src/lib/fs/idb-handle.ts` — `readStoredHandle` / `writeStoredHandle` / `deleteStoredHandle` / `requestHandlePermission` over an `idb`-style direct request API (no extra dep). DB `tamias-prefs`, store `handles`, version 1.
-- `SettingsPanel.tsx` writes the handle to IDB on Pick and exposes a **Forget** button that deletes both IDB and in-memory copies.
-- `store.ts` rehydrates the handle on app boot, queries+requests `readwrite` permission, and silently falls back if either step fails (e.g. the user revoked access in browser settings).
-
-**Phase F — SAM 3 placeholder + Custom URL onboarding** ✅
-- New 4th preset entry `sam3-byo` in `loader.ts`; `family: 'sam3'`, supports `['point', 'box', 'text']`, both encoder/decoder URLs `null` (BYO).
-- New `buildCustomSamManifest({ name, encoderUrl, decoderUrl, family?, expectsText? })` synthesises a manifest at runtime.
-- SamPanel onboarding: when the user picks the SAM 3 preset, we route through the same Custom URL flow (prompts for name + encoder URL + decoder URL); a dedicated "Custom URL…" button at the bottom of the onboarding view supports any other ONNX export.
-- This is the bridge for SAM 3 once Meta publishes a stable ONNX export — no app rebuild required.
-
-**Out of scope for v0.7.0**: 3D-native SAM (SAM-Med3D / MedSAM-3D) — deferred to a later v0.7.x patch. SAM 2 video tracker (temporal embeddings) — superseded for now by Phase D's bbox-carry-forward propagator.
-
-### v0.6.0 — Pathology mode
-
-A second viewer track for histopathology whole-slide images. Same architectural commitments as Radiology (no upload, no server, BYOM ONNX, signed updater).
-
-**v0.6.0 — Phase A: Viewer foundation**
-- 🔬 OpenSeadragon-based pyramidal viewer with custom in-memory tile bridge ✅ shipped (v0.6.0)
-- 🧬 OME-TIFF loader (`geotiff.js`, IFD-walking, OME-XML MPP parser) ✅ shipped (v0.6.0)
-- 🧬 Single-file fallback: PNG / JPEG / non-pyramidal TIFF with `OffscreenCanvas` auto-tiling ✅ shipped (v0.6.0)
-- 🎨 Pathology Tools panel (Pan / Distance / Zoom +/− / Fit / 1:1 / Reset / Screenshot) ✅ shipped (v0.6.0)
-- 📏 Distance ruler in µm / mm using OME-XML `PhysicalSizeX/Y` ✅ shipped (v0.6.0)
-- 🩻 Aperio SVS + Hamamatsu NDPI direct loading via the pyramidal-TIFF path with vendor-aware MPP parsing (Aperio `MPP =` token, NDPI `XResolution` / `YResolution` + `ResolutionUnit`) ✅ shipped (v0.6.0). No OpenSlide-WASM binary; vendor extensions that geotiff.js can't decode (NDPI > 4 GB, JPEG2000 SVS) fall back to a `bioformats2raw + raw2ometiff` recipe in the error dialog
-
-**v0.6.0 — Phase B: Inference pipeline**
-- 🧠 Tile-based ONNX inference worker (patch-by-patch, manifest-driven) ✅ shipped (v0.6.0)
-- 📋 Pathology manifest schema (`mpp`, `patch`, `stride`, `output.type`, colours) ✅ shipped (v0.6.0)
-- 🧪 Output kinds: `segmentation` (argmax stitch), `classification`, `heatmap` (averaged scores), `detection` ✅ shipped (v0.6.0)
-- 📤 Result PNG + sidecar JSON export (RUO stamp, audit log entry) ✅ shipped (v0.6.0)
-- 🎚️ Brush + eraser on slide overlay (same six-colour palette, undo, per-colour PNG export) ✅ shipped (v0.6.0)
-
-**v0.6.0 — Phase C: Examples + docs**
-- 🧪 Public-domain WSI sources (CAMELYON16 / PANDA / TCGA / HuBMAP) documented in `examples/pathology/README.md` ✅ shipped (v0.6.0)
-- 📋 Reference pathology manifest (`tissue_mask.json`) with every schema field exercised ✅ shipped (v0.6.0)
-- 📜 `docs/PATHOLOGY.md`, README and CHANGELOG entries ✅ shipped (v0.6.0)
-- 🧪 Bundled procedurally-generated H&E sample (`synthetic_he_512.png`, CC0, ~ 212 KiB) ✅ shipped (v0.6.0)
-- 🩻 Hero banner refresh covering both modalities ✅ shipped (v0.6.0)
-- 🧠 Bundled public-domain pathology ONNX example — pending (no public-domain model reused without verification yet)
-- 🗺️ Updated repo-visualization graph (auto-generated by the `repo-visualizer.yml` workflow on next push) — pending
-
-**Out of scope for v0.6.0** (deferred to later):
-- Z-stack / focal-stack scrolling
-- Stain normalization / Macenko / Reinhard
-- Multi-slide composite analysis
-- Server-side OpenSlide proxy (we stay pure-browser)
-- Gaussian soft-blending of overlapping segmentation patches
-
-## Supported file types (Phase 1)
-
-**Images** (via NiiVue + itk-wasm where needed):
-DICOM (`.dcm`, series), NIfTI (`.nii`, `.nii.gz`), NRRD (`.nrrd`, `.nhdr`), MetaImage (`.mha`, `.mhd+.raw`), MGH/MGZ, common 2D (PNG/JPG/TIFF with sidecar JSON for spacing).
-
-**Models**:
-- ONNX (`.onnx`) — primary
-- ORT pre-optimized (`.ort`) — faster cold start
-
-**Manifest sidecar** (`<model>.json`) declares modality, target spacing, orientation, normalization, patch size, output labels, and colors. Without a manifest the user is prompted to fill in the values; nothing is assumed.
-
-## Honest limits documented in-app
-
-- No PyTorch/nnU-Net direct loading — must export to ONNX
-- Memory ceiling: very large CT volumes need tiled inference (built-in)
-- WebGPU not yet enabled by default in Firefox on Mac/Linux
-- "Research Use Only" stamp on every export until regulatory clearance
-
-## Definition of done for Phase 1
-
-- `npm run typecheck`, `npm run lint`, `npm run build` all pass in CI
-- App boots, loads a real DICOM/NIfTI from local disk, displays it
-- App loads a real ONNX file from local disk, runs inference on the loaded image, overlays the mask
-- Mask exports as NIfTI to local disk
-- PWA install prompt fires; app works after install with the network disabled
-- GPU diagnostics page reports the active backend correctly
+- Cloud sync, accounts, public leaderboards.
+- Training or fine-tuning models (the step-level framework's "retrain" rung produces a training
+  specification; training happens elsewhere).
+- Running nnU-Net ensembles in the browser.
