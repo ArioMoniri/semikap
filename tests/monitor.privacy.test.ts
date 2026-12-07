@@ -47,35 +47,35 @@ describe('pseudonymise', () => {
 });
 
 describe('pseudonymiseIdColumns', () => {
-  it('hashes exam_id and patient_key cells of a CSV so raw accession numbers import', async () => {
+  it('hashes accession_number and acr_id cells of a CSV so raw accession numbers import', async () => {
     const csv = [
-      'exam_id,patient_key,exam_datetime,ai_model_id,ai_model_version,ai_result',
+      'accession_number,acr_id,exam_date,ai_model,ai_sw_version,ai_result',
       '12345678,P-0042,2024-02-01,m,1,positive',
       '"ACC20240001",,2024-02-02,m,1,negative',
     ].join('\n');
-    expect(parseMonitorFile('x.csv', csv).errors[0]!.message).toMatch(/^exam_id: must be a pseudonymised hash/);
+    expect(parseMonitorFile('x.csv', csv).errors[0]!.message).toMatch(/^accession_number: must be a pseudonymised hash/);
     const out = await pseudonymiseIdColumns('x.csv', csv, SALT);
     expect(out.hashed).toBe(3);
     const res = parseMonitorFile('x.csv', out.text);
     expect(res.errors).toEqual([]);
-    expect(res.records.map((r) => r.examId)).toEqual(['1b5a8b0810350b6e73c0ed93f77a5376', 'e55a37bc253ba50cb1555acc707eff6c']);
-    expect(res.records[0]!.patientKey).toBe('de21094f86c0662d7716be13e9cf20dc');
+    expect(res.records.map((r) => r.accessionNumber)).toEqual(['1b5a8b0810350b6e73c0ed93f77a5376', 'e55a37bc253ba50cb1555acc707eff6c']);
+    expect(res.records[0]!.acrId).toBe('de21094f86c0662d7716be13e9cf20dc');
     expect(out.text).not.toMatch(/12345678|ACC20240001|P-0042/);
   });
 
-  it('hashes examId and patientKey in NDJSON and leaves unparseable lines for the parser to report', async () => {
+  it('hashes accessionNumber and acrId in NDJSON and leaves unparseable lines for the parser to report', async () => {
     const line = JSON.stringify({
-      schema: 'tamias.monitor.v1',
-      examId: '12345678',
-      patientKey: 'P-0042',
-      examDateTime: '2024-02-01',
-      ai: { modelId: 'm', modelVersion: '1', result: 'positive' },
+      schema: 'tamias.monitor.v2',
+      accessionNumber: '12345678',
+      acrId: 'P-0042',
+      examDate: '2024-02-01',
+      aiResult: { model: 'm', swVersion: '1', result: 'positive' },
     });
     const out = await pseudonymiseIdColumns('x.ndjson', `${line}\nnot json\n`, SALT);
     expect(out.hashed).toBe(2);
     const res = parseMonitorFile('x.ndjson', out.text);
-    expect(res.records[0]!.examId).toBe('1b5a8b0810350b6e73c0ed93f77a5376');
-    expect(res.records[0]!.patientKey).toBe('de21094f86c0662d7716be13e9cf20dc');
+    expect(res.records[0]!.accessionNumber).toBe('1b5a8b0810350b6e73c0ed93f77a5376');
+    expect(res.records[0]!.acrId).toBe('de21094f86c0662d7716be13e9cf20dc');
     expect(res.errors).toEqual([{ line: 2, message: expect.stringMatching(/not valid JSON/) }]);
   });
 });

@@ -58,8 +58,6 @@ import { Checkbox, Input } from './ui/Input';
 import { count } from '../lib/ui/format';
 import { Progress } from './ui/Progress';
 
-type Mode = 'encoder' | 'vqa' | 'world-model';
-
 function fmt(n: number | undefined, d = 3): string {
   return n !== undefined && Number.isFinite(n) ? n.toFixed(d) : '—';
 }
@@ -117,15 +115,22 @@ function DiffCell({ c }: { c: PairedRunComparison }) {
   );
 }
 
+/** A typed whole number, at least `min`; `previous` while the field holds no number. */
+function whole(text: string, min: number, previous: number): number {
+  const n = Math.round(Number(text));
+  return text.trim() === '' || !Number.isFinite(n) ? previous : Math.min(1000, Math.max(min, n));
+}
+
 export function FoundationBenchmarkPanel() {
   const models = useFoundationStore((s) => s.models);
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
-  const [mode, setMode] = useState<Mode>('encoder');
-  const [selected, setSelected] = useState<string[]>([]);
+  // Mode, ticked models (by identity), k and folds are the profile's settings.
+  const bench = useFoundationStore((s) => s.settings.benchmark);
+  const setSettings = useFoundationStore((s) => s.setSettings);
+  const { mode, models: selected, k, folds } = bench;
+  const setBench = (patch: Partial<typeof bench>) => setSettings({ benchmark: { ...bench, ...patch } });
   const [images, setImages] = useState<File[]>([]);
   const [csv, setCsv] = useState<File | null>(null);
-  const [k, setK] = useState(5);
-  const [folds, setFolds] = useState(5);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ text: string; fraction: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -138,10 +143,11 @@ export function FoundationBenchmarkPanel() {
 
   const task = mode === 'encoder' ? 'embedding' : mode === 'vqa' ? 'vlm' : 'world-model';
   const eligible = models.filter((m) => m.manifest.task === task);
-  const chosen = eligible.filter((m) => selected.includes(m.id));
+  const chosen = eligible.filter((m) => selected.includes(m.info.sha256));
 
-  function toggle(id: string) {
-    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  function toggle(m: LoadedFoundationModel) {
+    const id = m.info.sha256;
+    setBench({ models: selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id] });
   }
 
   async function guarded(fn: (signal: AbortSignal) => Promise<void>) {
@@ -386,7 +392,7 @@ export function FoundationBenchmarkPanel() {
             ['world-model', 'World models: clip'],
           ] as const
         ).map(([m, label]) => (
-          <Button key={m} size="sm" variant={mode === m ? 'default' : 'outline'} onClick={() => setMode(m)}>
+          <Button key={m} size="sm" variant={mode === m ? 'default' : 'outline'} onClick={() => setBench({ mode: m })}>
             {label}
           </Button>
         ))}
@@ -399,8 +405,8 @@ export function FoundationBenchmarkPanel() {
           <Checkbox
             key={m.id}
             className="flex"
-            checked={selected.includes(m.id)}
-            onChange={() => toggle(m.id)}
+            checked={selected.includes(m.info.sha256)}
+            onChange={() => toggle(m)}
             data-testid={`foundation-bench-model-${m.id}`}
             label={
               <>
@@ -437,7 +443,7 @@ export function FoundationBenchmarkPanel() {
               min={1}
               className="w-16 tabular-nums"
               value={k}
-              onChange={(e) => setK(Math.max(1, Number(e.target.value)))}
+              onChange={(e) => setBench({ k: whole(e.target.value, 1, k) })}
             />
           </label>
           <label className="flex items-center gap-2 text-muted">
@@ -447,7 +453,7 @@ export function FoundationBenchmarkPanel() {
               min={2}
               className="w-16 tabular-nums"
               value={folds}
-              onChange={(e) => setFolds(Math.max(2, Number(e.target.value)))}
+              onChange={(e) => setBench({ folds: whole(e.target.value, 2, folds) })}
             />
           </label>
         </div>

@@ -1,0 +1,58 @@
+// Turn the files of a pick or a drop into one slide. A single file is the
+// slide. A 3DHISTECH MRXS slide is several files: the .mrxs index and a
+// folder of the same name holding Slidedat.ini, Index.dat and Data*.dat.
+// When a Slidedat.ini is among the files, that folder is the slide, whether
+// the user dropped the .mrxs file with its folder, the folder alone, or the
+// folder that holds both.
+
+import { detectPathologyFormat, type Bytes, type PickedSlide } from '../../types';
+
+export interface SlideInputFile {
+  name: string;
+  bytes: Bytes;
+  hint: string;
+  /** Path inside the dropped or picked folder, '/'-separated. */
+  relativePath?: string;
+}
+
+const pathOf = (f: SlideInputFile) => (f.relativePath || f.name).replace(/^\/+/, '');
+const dirOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+const baseOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+
+/** The slide in `files`, or null when there are none. Throws when the
+ *  files are an incomplete or ambiguous MRXS slide. */
+export function slideFromFiles(files: SlideInputFile[]): PickedSlide | null {
+  const slidedats = files.filter((f) => f.name.toLowerCase() === 'slidedat.ini');
+  if (slidedats.length > 1) {
+    throw new Error(
+      `The selection holds ${slidedats.length} MRXS slides (Slidedat.ini files). Open one slide at a time.`
+    );
+  }
+  const slidedat = slidedats[0];
+  if (slidedat) {
+    const dir = dirOf(pathOf(slidedat));
+    const folderName = baseOf(dir);
+    const mrxs = files.filter((f) => f.name.toLowerCase().endsWith('.mrxs'));
+    const index =
+      mrxs.find((f) => f.name.slice(0, -5).toLowerCase() === folderName.toLowerCase()) ?? mrxs[0];
+    const name = index?.name ?? `${folderName || 'slide'}.mrxs`;
+    return {
+      name,
+      bytes: slidedat.bytes,
+      format: 'mrxs',
+      hint: dir || slidedat.hint,
+      files: files
+        .filter((f) => f !== slidedat && dirOf(pathOf(f)) === dir)
+        .map((f) => ({ path: pathOf(f), bytes: f.bytes })),
+    };
+  }
+  const first = files.find((f) => detectPathologyFormat(f.name) !== 'unknown') ?? files[0];
+  if (!first) return null;
+  // A lone .mrxs file reaches openSlide, which explains what else is needed.
+  return {
+    name: first.name,
+    bytes: first.bytes,
+    hint: first.hint,
+    format: detectPathologyFormat(first.name),
+  };
+}

@@ -14,6 +14,7 @@ import type { ModelRecord } from '../registry/model-record';
 import type { StoredDicomDataset } from '../datasets/dicom-manifest';
 import { summarizeDicomManifest } from '../datasets/dicom-manifest';
 import type { RuntimeSummaryRow } from './runtime-log';
+import { decisionLabel, type StopRuleEntry } from '../monitor/stop-rules';
 
 /** One row of the model-comparison table, pre-aggregated by the caller. */
 export interface ReportSummaryRow {
@@ -99,6 +100,56 @@ function estN(p: { x: number; n: number; estimate: number; low: number; high: nu
 }
 
 /**
+ * Stop-rule events from the audit log: what fired (rule, statistic,
+ * threshold, window, model version) and each decision with its reason and
+ * who decided, followed by the audit log head hash.
+ */
+function stopRulesHtml(rules: readonly StopRuleEntry[], head: { seq: number; hash: string } | null): string {
+  const out: string[] = ['<h3>Stop-rule decisions</h3>'];
+  const num = (n: number | null) => (n === null ? '—' : fmt(n, 3));
+  const day = (s: string | undefined) => (s ? s.slice(0, 10) : '?');
+  if (rules.length === 0) {
+    out.push('<p>No stop rule has fired.</p>');
+  } else {
+    out.push('<table>', thead(['Fired', 'Rule', 'Statistic / threshold', 'Window', 'Model', 'Decision', 'Reason', 'Decided by']), '<tbody>');
+    for (const r of rules) {
+      const t = r.trigger;
+      const where = [t.field, t.stratum, t.direction].filter(Boolean).join(', ');
+      const w = t.window;
+      const window =
+        `baseline ${w.baseline.n} exams (${day(w.baseline.from)} to ${day(w.baseline.to)}); ` +
+        `monitoring ${w.monitoring.n} exams (${day(w.monitoring.from)} to ${day(w.monitoring.to)})`;
+      const models =
+        t.models.map((x) => `${x.model} ${x.swVersion}`).join(', ') + (t.encoder ? `; computed with ${t.encoder.model} ${t.encoder.swVersion}` : '');
+      const rule = `${t.ruleLabel} (${t.layer}${where ? `: ${where}` : ''})${t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}`;
+      const decisions = r.decisions.length ? r.decisions : [null];
+      decisions.forEach((d, i) => {
+        out.push(
+          tr([
+            i === 0 ? escapeHtml(r.raisedAt.slice(0, 16).replace('T', ' ')) : '',
+            i === 0 ? escapeHtml(rule) : '',
+            i === 0 ? `${num(t.statistic)} / ${num(t.threshold)}` : '',
+            i === 0 ? escapeHtml(window) : '',
+            i === 0 ? escapeHtml(models) : '',
+            d ? `${escapeHtml(decisionLabel(d.decision))} (${escapeHtml(d.at.slice(0, 16).replace('T', ' '))})` : decisionLabel('pending'),
+            d ? escapeHtml(d.reason) : '—',
+            d ? escapeHtml(d.decidedBy) : '—',
+          ]),
+        );
+      });
+    }
+    out.push('</tbody></table>');
+  }
+  out.push(
+    head
+      ? `<p class="meta">Audit log head: record ${head.seq}, SHA-256 <code>${escapeHtml(head.hash)}</code>. ` +
+          'Keep this hash outside TAMIAS to detect a log rewritten later.</p>'
+      : '<p class="meta">The audit log is empty.</p>',
+  );
+  return out.join('\n');
+}
+
+/**
  * Monitoring section: agreement summary, period table, drift alarms, subgroup
  * tables and the reporting checklist. All record-derived text is escaped.
  */
@@ -173,6 +224,8 @@ function monitoringHtml(m: MonitoringReport): string {
     if (d.alarms.length === 0) out.push('<tr><td colspan="6">No drift alarms with the current parameters.</td></tr>');
     out.push('</tbody></table>');
   }
+
+  if (m.stopRules) out.push(stopRulesHtml(m.stopRules, m.auditHead ?? null));
 
   out.push('<h3>Subgroups</h3>');
   for (const s of m.subgroups) {

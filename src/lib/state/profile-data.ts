@@ -13,6 +13,7 @@
  */
 
 import { warnStorage } from '../fs/storage-probe';
+import { migrateMonitorRecord, parseMonitorRecord, type MonitorRecord } from '../monitor/schema';
 import { profileScope } from '../workspace/profiles';
 
 /** Minimal async key/value surface. */
@@ -20,6 +21,8 @@ export interface AsyncKV {
   get(key: string): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
   delete(key: string): Promise<void>;
+  /** Every key held (all profiles). */
+  listKeys(): Promise<string[]>;
 }
 
 const DB_NAME = 'tamias-profile-data';
@@ -88,6 +91,8 @@ function indexedDbKV(): AsyncKV {
     delete: async (key) => {
       await run('readwrite', (s) => s.delete(key));
     },
+    listKeys: async () =>
+      ((await run<IDBValidKey[]>('readonly', (s) => s.getAllKeys())) ?? []).filter((k): k is string => typeof k === 'string'),
   };
 }
 
@@ -102,6 +107,7 @@ export function memoryKV(): AsyncKV & { readonly size: number; keys(): string[] 
     delete: async (key) => {
       m.delete(key);
     },
+    listKeys: async () => [...m.keys()],
     get size() {
       return m.size;
     },
@@ -110,10 +116,13 @@ export function memoryKV(): AsyncKV & { readonly size: number; keys(): string[] 
 }
 
 let defaultKV: AsyncKV | null = null;
-function kv(store?: AsyncKV): AsyncKV {
-  if (store) return store;
+/** The shared IndexedDB store behind every function here (for other per-profile stores). */
+export function profileDataKV(): AsyncKV {
   defaultKV ??= indexedDbKV();
   return defaultKV;
+}
+function kv(store?: AsyncKV): AsyncKV {
+  return store ?? profileDataKV();
 }
 
 const KEYS = {
@@ -122,9 +131,24 @@ const KEYS = {
   study: 'tamias.data.openStudy.v1',
   lastIdc: 'tamias.data.lastIdcStudy.v1',
   model: 'tamias.data.lastModel.v1',
+  monitorSettings: 'tamias.data.monitorSettings.v1',
 } as const;
 
 const keyFor = (profileId: string, base: string) => profileScope(profileId).key(base);
+
+/**
+ * Remove everything kept here for a profile (it is being deleted): every key in
+ * the profile's namespace, including those other modules add later (such as
+ * the monitoring audit log), and the known keys even when the store cannot be
+ * listed.
+ */
+export async function clearProfileData(profileId: string, store?: AsyncKV): Promise<void> {
+  const s = kv(store);
+  const keys = new Set(Object.values(KEYS).map((base) => keyFor(profileId, base)));
+  const suffix = keyFor(profileId, '');
+  for (const key of await s.listKeys()) if (key.endsWith(suffix)) keys.add(key);
+  for (const key of keys) await s.delete(key);
+}
 
 // --- Monitoring records ---------------------------------------------------------
 
@@ -146,8 +170,60 @@ export async function loadMonitoring<R>(profileId: string, store?: AsyncKV): Pro
   return v && Array.isArray(v.records) && typeof v.source === 'string' ? v : null;
 }
 
+/** Saved monitoring records after validation, with what the load changed. */
+export interface LoadedMonitorRecords extends SavedMonitoring<MonitorRecord> {
+  /** Records saved in the v1 format and converted to v2 on this load. */
+  migrated: number;
+  /** Saved records that no longer validate; left in storage, not shown. */
+  invalid: number;
+}
+
+/**
+ * Load the saved monitoring records and bring them to the current record
+ * format. Version 1 records are converted ({@link migrateMonitorRecord}) and,
+ * when every saved record converts cleanly, written back so the next load has
+ * nothing to do. Loading again is a no-op, so the migration is idempotent.
+ * When some records fail validation nothing is written, so no saved data is
+ * lost.
+ */
+export async function loadMonitorRecords(profileId: string, store?: AsyncKV): Promise<LoadedMonitorRecords | null> {
+  const saved = await loadMonitoring<unknown>(profileId, store);
+  if (!saved) return null;
+  const records: MonitorRecord[] = [];
+  let migrated = 0;
+  let invalid = 0;
+  for (const raw of saved.records) {
+    try {
+      const rec = parseMonitorRecord(raw);
+      if (migrateMonitorRecord(raw) !== raw) migrated++;
+      records.push(rec);
+    } catch {
+      invalid++;
+    }
+  }
+  if (migrated > 0 && invalid === 0) {
+    const value: SavedMonitoring<MonitorRecord> = { ...saved, records };
+    await kv(store).set(keyFor(profileId, KEYS.monitoring), value);
+  }
+  return { ...saved, records, migrated, invalid };
+}
+
 export async function clearMonitoring(profileId: string, store?: AsyncKV): Promise<void> {
   await kv(store).delete(keyFor(profileId, KEYS.monitoring));
+}
+
+/**
+ * The monitoring panel's alarm limits and analysis settings, so the limits in
+ * force (and recorded in the audit log) survive a reload. The panel checks
+ * each value before using it.
+ */
+export async function saveMonitorSettings(profileId: string, settings: Record<string, unknown>, store?: AsyncKV): Promise<void> {
+  await kv(store).set(keyFor(profileId, KEYS.monitorSettings), { ...settings });
+}
+
+export async function loadMonitorSettings(profileId: string, store?: AsyncKV): Promise<Record<string, unknown> | null> {
+  const v = await kv(store).get(keyFor(profileId, KEYS.monitorSettings));
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 }
 
 // --- Reasoning traces -----------------------------------------------------------

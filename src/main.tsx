@@ -8,6 +8,7 @@ import { initTheme } from './lib/ui/theme';
 import { startCrashReporting, startDesktopNotices } from './lib/diagnostics/startup';
 import { startModelRegistrySync } from './lib/registry/sync';
 import { startProfileSwitchReset } from './lib/state/profile-switch';
+import { migrateSharedProfileData } from './lib/state/profile-migration';
 import '@fontsource-variable/inter/wght.css';
 import './index.css';
 
@@ -18,7 +19,10 @@ startDesktopNotices(toast);
 initTheme();
 // Loaded models join the profile's registry; the open study and last model are remembered.
 startModelRegistrySync();
-// A profile change closes the study and unloads the model: nothing leaks to the next user.
+// Recent files and stored foundation models used to be shared: they become the Local profile's (once).
+void migrateSharedProfileData();
+// A profile change closes the study and unloads the models: nothing leaks to the next user.
+// Each profile sees its own recent files and foundation-model state.
 startProfileSwitchReset();
 
 const container = document.getElementById('root');

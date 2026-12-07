@@ -24,7 +24,7 @@ describe('openSlide', () => {
     ).rejects.toThrow(/not a supported slide.*OME-TIFF/s);
   });
 
-  it('explains JPEG 2000 SVS files without blaming the file', async () => {
+  it('explains undecodable JPEG 2000 SVS tiles with a re-save command', async () => {
     const bytes = buildPyramidalOmeTiff({
       width: 256,
       height: 256,

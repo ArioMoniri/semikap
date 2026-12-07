@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>TAMIAS mockup: Comparison result (summary)</title>
+<link rel="stylesheet" href="mockup.css" />
+<style>
+  .wrap { display: grid; grid-template-columns: 1fr 320px; height: 100%; }
+  .page { min-width: 0; overflow: auto; padding: 20px 28px 32px; }
+  .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+  .legend { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .verdict { margin-top: 16px; padding: 16px 18px; border-radius: 6px; border: 1px solid rgb(var(--border-strong)); background: rgb(var(--bg-panel)); display: grid; grid-template-columns: 1fr auto; gap: 16px; }
+  .verdict h2 { font-size: 18px; line-height: 26px; font-weight: 600; }
+  .verdict p { margin-top: 6px; color: rgb(var(--text-muted)); max-width: 70ch; }
+  .verdict .why { margin-top: 8px; font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { text-align: left; font-size: 11px; font-weight: 500; color: rgb(var(--text-muted)); padding: 8px 12px; border-bottom: 1px solid rgb(var(--border)); }
+  th.n, td.n { text-align: right; }
+  td { padding: 10px 12px; border-bottom: 1px solid rgb(var(--border)); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  td .x { display: block; font-size: 12px; color: rgb(var(--text-subtle)); margin-top: 1px; }
+  td.win { color: rgb(var(--text)); font-weight: 600; }
+  td.win::after { content: ' ●'; color: rgb(var(--success)); font-size: 9px; vertical-align: 2px; }
+  .grid2 { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; margin-top: 16px; }
+  .opts { margin-top: 16px; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px dashed rgb(var(--border-strong)); border-radius: 6px; font-size: 12px; color: rgb(var(--text-muted)); }
+  .opts .i { width: 14px; height: 14px; }
+  .case { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 8px 14px; border-top: 1px solid rgb(var(--border)); }
+  .case.sel { background: var(--accent-soft); }
+  .insp { border-left: 1px solid rgb(var(--border)); background: rgb(var(--bg-panel)); overflow: auto; }
+  .insp-h { height: 32px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid rgb(var(--border)); font-weight: 600; font-size: 14px; }
+  .grp { border-bottom: 1px solid rgb(var(--border)); }
+  .grp-h { height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 12px; font-weight: 500; }
+  .grp-h .i { width: 14px; height: 14px; color: rgb(var(--text-subtle)); }
+  .grp-h .add { margin-left: auto; color: rgb(var(--text-subtle)); }
+  .grp-b { padding: 2px 12px 12px; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 12px; }
+  dt { color: rgb(var(--text-muted)); }
+  dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar"><span class="wordmark">TAMIAS</span><span class="sep"></span>
+  <div class="crumbs">Evaluate <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg> <b>nnU-Net vs SegResNet · liver</b></div>
+  <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Search or run a command</span><span class="kbd">Ctrl K</span></button>
+  <div class="top-actions"><span class="icon-btn"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span><span class="sep"></span><span class="row" style="gap:6px;padding:0 6px"><span class="avatar">L</span>Local</span></div></header>
+  <div class="body">
+    <nav class="rail" aria-label="Workspaces"><div class="group"><a href="#" class=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Home</a><a href="#" class=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>Review</a><a href="#" class="active" aria-current="page"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/></svg>Evaluate</a><a href="#" class=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>Monitor<span class="dot" title="1 alert"></span></a><a href="#" class=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="18" x="3" y="3" rx="1"/><path d="M7 3v18"/><path d="M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z"/></svg>Library</a></div>
+  <div class="group"><a href="#" class=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>Settings</a></div></nav>
+    <main class="content" style="overflow:hidden">
+      <div class="wrap">
+        <div class="page">
+          <div class="head">
+            <div>
+              <h1 class="heading">nnU-Net vs SegResNet</h1>
+              <div class="row body-sm muted" style="margin-top:4px;gap:14px">
+                <span class="legend"><i class="sw" style="background:rgb(var(--data-1))"></i>nnU-Net (A)</span>
+                <span class="legend"><i class="sw" style="background:rgb(var(--data-2))"></i>SegResNet (B)</span>
+                <span>50 CT cases · liver and tumour · finished 2 h ago</span>
+              </div>
+            </div>
+            <div class="row"><button class="btn"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>Export</button><button class="btn"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Add a model</button></div>
+          </div>
+
+          <nav class="tabs" style="margin-top:16px">
+            <a class="active" href="#">Summary</a>
+            <a href="#">Cases <span class="chip">50</span></a>
+            <a href="#">Statistics</a>
+            <a href="#">Subgroups</a>
+            <a href="#">Report</a>
+          </nav>
+
+          <section class="verdict" aria-label="Result">
+            <div>
+              <div class="row"><span class="chip success">Clear difference</span><span class="body-sm subtle">Liver label</span></div>
+              <h2 style="margin-top:8px">nnU-Net matches the reference masks better than SegResNet.</h2>
+              <p>It overlaps the reference more closely on <b style="color:rgb(var(--text))">41 of 50 cases</b>. On average the overlap is 0.04 higher (likely between 0.02 and 0.06). A difference this large is very unlikely to be chance.</p>
+              <div class="why"><a class="link" href="#">How we decided</a> <span class="subtle">· paired test on the same cases, corrected for two labels (p = 0.003)</span></div>
+            </div>
+            <svg id="strip" width="300" height="118" aria-label="Per-case difference in overlap, A minus B"></svg>
+          </section>
+
+          <div class="card" style="margin-top:16px">
+            <table>
+              <thead><tr><th style="width:44%">Measure</th><th class="n">nnU-Net (A)</th><th class="n">SegResNet (B)</th><th class="n">Difference</th></tr></thead>
+              <tbody>
+                <tr><td>Overlap with reference (Dice)<span class="x">0 to 1. Higher is better. 1 means the masks match exactly.</span></td><td class="n win">0.951</td><td class="n">0.912</td><td class="n">+0.039</td></tr>
+                <tr><td>Boundary error (HD95, mm)<span class="x">Lower is better. 95% of the edge is within this distance of the reference edge.</span></td><td class="n win">3.8</td><td class="n">6.1</td><td class="n">−2.3</td></tr>
+                <tr><td>Volume error (mL)<span class="x">Model volume minus reference volume. Closer to 0 is better.</span></td><td class="n">+12.4</td><td class="n win">+4.0</td><td class="n">+8.4</td></tr>
+                <tr><td>Time per case<span class="x">On this computer, WebGPU.</span></td><td class="n">7.1 s</td><td class="n win">3.4 s</td><td class="n">+3.7 s</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="opts"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><span>Analysis: paired t-test · Holm correction · α 0.05 · Dice shown, IoU hidden (it ranks models the same way).</span><a class="link" href="#" style="margin-left:auto">Change in Statistics</a></div>
+
+          <div class="grid2">
+            <div class="card">
+              <div class="card-h"><span class="title">Where they disagree most</span><a class="body-sm link" href="#">All cases</a></div>
+              <div class="case sel" style="border-top:0"><span>liver_031 <span class="body-sm muted">· small tumour near the dome</span></span><span class="tabular body-sm">A 0.93 · B 0.71</span><button class="btn sm">Open in viewer</button></div>
+              <div class="case"><span>liver_017 <span class="body-sm muted">· 5 mm slices</span></span><span class="tabular body-sm">A 0.95 · B 0.79</span><button class="btn sm">Open in viewer</button></div>
+              <div class="case"><span>liver_044</span><span class="tabular body-sm">A 0.88 · B 0.96</span><button class="btn sm">Open in viewer</button></div>
+            </div>
+            <div class="card">
+              <div class="card-h"><span class="title">Next steps</span></div>
+              <div style="padding:8px 14px 12px" class="stack body-sm">
+                <div class="row"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Check if the gap holds for thick slices in <a class="link" href="#">Subgroups</a></span></div>
+                <div class="row"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Freeze this comparison so it can be reproduced</span></div>
+                <div class="row"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>Start monitoring nnU-Net on new exams</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="insp" aria-label="Details">
+          <div class="insp-h">Details<span class="muted"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg></span></div>
+          <div class="grp"><div class="grp-h"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>Comparison</div>
+            <div class="grp-b"><dl>
+              <dt>Cases</dt><dd>50 (liver-test)</dd>
+              <dt>Reference</dt><dd>Ground-truth masks</dd>
+              <dt>Labels</dt><dd>liver, tumour</dd>
+              <dt>Created</dt><dd>Today 09:14</dd>
+              <dt>Status</dt><dd><span class="chip">Not frozen</span></dd>
+            </dl>
+            <button class="btn sm" style="margin-top:10px;width:100%;justify-content:center">Freeze comparison</button></div></div>
+          <div class="grp"><div class="grp-h"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>Models</div>
+            <div class="grp-b"><dl>
+              <dt><i class="sw" style="background:rgb(var(--data-1))"></i> nnU-Net</dt><dd class="mono">a91f03c2…</dd>
+              <dt><i class="sw" style="background:rgb(var(--data-2))"></i> SegResNet</dt><dd class="mono">5be7710d…</dd>
+            </dl></div></div>
+          <div class="grp"><div class="grp-h"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>Checks <span class="chip success" style="margin-left:6px">All passed</span></div></div>
+          <div class="grp"><div class="grp-h"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>History<span class="body-sm subtle" style="margin-left:auto">4 events</span></div></div>
+          <div class="grp"><div class="grp-h"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>Notes<span class="add"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></span></div></div>
+          <div style="padding:12px" class="body-sm muted">Export this comparison as a report, a spreadsheet, or a reproducibility bundle (models' hashes, cases' fingerprints and settings).</div>
+        </aside>
+      </div>
+    </main>
+  </div>
+  <footer class="statusbar"><div><span><i class="status-dot"></i>WebGPU</span></div>
+  <div><span>Profile Local</span><span>Nothing leaves this device</span><span>Research use only</span><span>0.15.0</span></div></footer>
+</div>
+<script>
+  // Illustrative per-case differences (A − B) for the strip plot.
+  const svg = document.getElementById('strip');
+  const W = 300, H = 118, x0 = 20, x1 = 290, y = 56;
+  const sx = (v) => x0 + ((v + 0.1) / 0.3) * (x1 - x0);
+  let s = 7; const rnd = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
+  const pts = Array.from({ length: 50 }, (_, i) => (i < 41 ? 0.005 + rnd() * 0.09 : -0.08 + rnd() * 0.075));
+  const ns = 'http://www.w3.org/2000/svg';
+  const el = (t, a) => { const e = document.createElementNS(ns, t); for (const k in a) e.setAttribute(k, a[k]); svg.appendChild(e); return e; };
+  el('text', { x: 0, y: 12, fill: 'rgb(163,161,176)', 'font-size': 11 }).textContent = 'Overlap difference per case (A − B)';
+  el('line', { x1: sx(0), x2: sx(0), y1: 22, y2: 90, stroke: 'rgb(163,161,176)', 'stroke-dasharray': '3 3' });
+  el('rect', { x: sx(0.02), y: 24, width: sx(0.06) - sx(0.02), height: 64, fill: 'rgba(86,180,233,.12)' });
+  pts.forEach((v, i) => el('circle', { cx: sx(v), cy: y + ((i * 37) % 23) - 11, r: 3, fill: v > 0 ? 'rgb(86,180,233)' : 'rgb(230,159,0)', 'fill-opacity': .85 }));
+  el('line', { x1: sx(0.04), x2: sx(0.04), y1: 24, y2: 88, stroke: 'rgb(86,180,233)', 'stroke-width': 2 });
+  [['B better', x0, 'start'], ['A better', x1, 'end']].forEach(([t, x, a]) => (el('text', { x, y: 106, fill: 'rgb(139,136,154)', 'font-size': 11, 'text-anchor': a }).textContent = t));
+  el('text', { x: sx(0), y: 106, fill: 'rgb(139,136,154)', 'font-size': 11, 'text-anchor': 'middle' }).textContent = '0';
+</script>
+</body>
+</html>
