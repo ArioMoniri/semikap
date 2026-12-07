@@ -29,6 +29,7 @@ import {
   type OhifVolume,
   type SegmentSpec,
   type VoxelPrompt,
+  dropPreviewLabels,
 } from './bridge-core';
 import type { DicomJsonManifest } from './dicom-json';
 import { segDatasetToPart10 } from './dicom-seg';
@@ -122,6 +123,7 @@ export interface OhifWindowLike {
             getCurrentImageId?(): string | undefined;
             getCurrentImageIdIndex?(): number;
             getImageIds?(): string[];
+            setImageIdIndex?(index: number): unknown;
             getCamera?(): { viewPlaneNormal?: number[]; focalPoint?: number[] };
           }
         | undefined;
@@ -820,17 +822,73 @@ export class OhifBridge {
     }
   }
 
-  async jumpToMiddleSlice(): Promise<void> {
+  /** The active cornerstone viewport, or undefined while OHIF has none. */
+  private activeViewport() {
     try {
-      const w = this.win();
       const s = this.services();
-      const vpId = s.viewportGridService.getActiveViewportId();
-      const ds = this.tryActiveDisplaySet();
-      const el = s.cornerstoneViewportService?.getCornerstoneViewport(vpId)?.element;
-      const n = ds?.imageIds?.length ?? 0;
-      if (el && n > 1) await w.cornerstone?.utilities?.jumpToSlice?.(el, { imageIndex: Math.floor(n / 2) });
+      return s.cornerstoneViewportService?.getCornerstoneViewport(s.viewportGridService.getActiveViewportId());
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Scroll the active viewport to `index`: cornerstone's jumpToSlice, else the viewport's own API. */
+  private async scrollActiveViewport(index: number): Promise<void> {
+    const vp = this.activeViewport();
+    if (!vp?.element) return;
+    try {
+      const jump = this.win().cornerstone?.utilities?.jumpToSlice;
+      if (!jump) throw new Error('no jumpToSlice');
+      await jump(vp.element, { imageIndex: index });
+    } catch {
+      await vp.setImageIdIndex?.(index);
+    }
+  }
+
+  /**
+   * Scroll the active viewport to its middle slice, the same on every engine.
+   *
+   * Two things made WebKit open CT_AVM on slice 1 of 154 while Chromium
+   * showed slice 78: the viewport may not have its image stack yet when the
+   * study first shows (the jump then does nothing), and OHIF may put the
+   * viewport back on its first slice once the open settles. So: wait until
+   * the viewport lists its images, jump, and for a short while afterwards
+   * jump again if the viewport went back to where it started. A slice the
+   * user scrolled to is left alone, and a newer open ends the watch.
+   */
+  async jumpToMiddleSlice(): Promise<void> {
+    const seq = this.openSeq;
+    try {
+      if (!this.activeViewport()?.element) return;
+      // An empty list means the stack is not set yet; a one-image series has one.
+      const listed = () => this.activeViewport()?.getImageIds?.().length;
+      for (const t0 = Date.now(); listed() === 0 && Date.now() - t0 < 5_000; ) await sleep(100);
+      const n = listed() || this.tryActiveDisplaySet()?.imageIds?.length || 0;
+      if (n < 2 || seq !== this.openSeq) return;
+      const target = Math.floor(n / 2);
+      const start = this.activeViewport()?.getCurrentImageIdIndex?.() ?? 0;
+      await this.scrollActiveViewport(target);
+      void this.holdSlice(target, start, seq);
     } catch {
       /* cosmetic only */
+    }
+  }
+
+  /** Keep the viewport on `target` for ~2.5 s against a reset to `start` (see jumpToMiddleSlice). */
+  private async holdSlice(target: number, start: number, seq: number): Promise<void> {
+    let retries = 0;
+    for (const t0 = Date.now(); Date.now() - t0 < 2_500 && retries < 5; ) {
+      await sleep(100);
+      if (seq !== this.openSeq) return;
+      const k = this.activeViewport()?.getCurrentImageIdIndex?.();
+      if (typeof k !== 'number' || k === target) continue;
+      if (k !== start) return; // the user scrolled
+      retries++;
+      try {
+        await this.scrollActiveViewport(target);
+      } catch {
+        return;
+      }
     }
   }
 
@@ -978,12 +1036,15 @@ export class OhifBridge {
     } else {
       throw new Error('Only labelmap segmentations can be read');
     }
+    const segments = Object.entries(seg.segments)
+      .filter(([, v]) => !!v)
+      .map(([k, v]) => ({ index: Number(k), label: v!.label ?? `Segment ${k}` }));
+    // A preview the user has not accepted is not part of the segmentation.
+    dropPreviewLabels(labels, segments.map((x) => x.index));
     return {
       ...vol,
       labels,
-      segments: Object.entries(seg.segments)
-        .filter(([, v]) => !!v)
-        .map(([k, v]) => ({ index: Number(k), label: v!.label ?? `Segment ${k}` })),
+      segments,
       displaySetInstanceUID: ds.displaySetInstanceUID,
       seriesInstanceUID: ds.SeriesInstanceUID,
     };

@@ -60,10 +60,12 @@ export function OhifAiModelSection() {
     try {
       await removeOhifAiModels();
       await refresh();
+    } catch (e) {
+      pushError(`OHIF AI model: ${(e as Error).message}`);
     } finally {
       setBusy(false);
     }
-  }, [refresh]);
+  }, [pushError, refresh]);
 
   return (
     <div className="space-y-2">

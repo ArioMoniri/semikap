@@ -10,6 +10,7 @@
 
 import type { Bytes } from '../../types';
 import { asBytes } from '../../types';
+import { sessionStore } from './storage-probe';
 
 const ROOT_DIR = 'tamias-pathology-examples';
 
@@ -48,25 +49,21 @@ export const PATHOLOGY_EXAMPLE_KIT: Array<{ name: string; description: string }>
 
 const BASE_URL = 'https://raw.githubusercontent.com/ArioMoniri/semikap/main/examples/pathology';
 
-async function root(): Promise<FileSystemDirectoryHandle | null> {
-  if (!('storage' in navigator) || !('getDirectory' in navigator.storage)) return null;
-  const r = await navigator.storage.getDirectory();
-  return r.getDirectoryHandle(ROOT_DIR, { create: true });
-}
+/** OPFS folder, or memory for the session where OPFS is blocked (private window). */
+const store = sessionStore(ROOT_DIR);
+const root = () => store.dir();
 
 export async function listPathologyExamples(): Promise<PathologyExampleFile[]> {
   const dir = await root();
   return Promise.all(
     PATHOLOGY_EXAMPLE_KIT.map(async (e) => {
       let bytes: number | null = null;
-      if (dir) {
-        try {
-          const fh = await dir.getFileHandle(e.name);
-          const f = await fh.getFile();
-          bytes = f.size;
-        } catch {
-          bytes = null;
-        }
+      try {
+        const fh = await dir.getFileHandle(e.name);
+        const f = await fh.getFile();
+        bytes = f.size;
+      } catch {
+        bytes = null;
       }
       return { ...e, bytes };
     })
@@ -75,7 +72,6 @@ export async function listPathologyExamples(): Promise<PathologyExampleFile[]> {
 
 export async function readPathologyExample(name: string): Promise<Bytes | null> {
   const dir = await root();
-  if (!dir) return null;
   try {
     const fh = await dir.getFileHandle(name);
     const f = await fh.getFile();
@@ -87,7 +83,6 @@ export async function readPathologyExample(name: string): Promise<Bytes | null> 
 
 export async function deleteAllPathologyExamples(): Promise<void> {
   const dir = await root();
-  if (!dir) return;
   for (const e of PATHOLOGY_EXAMPLE_KIT) {
     await dir.removeEntry(e.name).catch(() => undefined);
   }
@@ -100,14 +95,6 @@ export async function deleteAllPathologyExamples(): Promise<void> {
 export async function downloadPathologyExampleKit(
   onProgress?: (e: { name: string; bytes: number }) => void
 ): Promise<{ ok: number; total: number; errors: string[] }> {
-  const dir = await root();
-  if (!dir) {
-    return {
-      ok: 0,
-      total: PATHOLOGY_EXAMPLE_KIT.length,
-      errors: ['OPFS not available in this browser'],
-    };
-  }
   const errors: string[] = [];
   let ok = 0;
   for (const e of PATHOLOGY_EXAMPLE_KIT) {
@@ -117,10 +104,7 @@ export async function downloadPathologyExampleKit(
       if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
       const blob = await resp.blob();
       const buf = new Uint8Array(await blob.arrayBuffer());
-      const fh = await dir.getFileHandle(e.name, { create: true });
-      const w = await fh.createWritable();
-      await w.write(buf);
-      await w.close();
+      await store.write(e.name, buf);
       ok += 1;
       onProgress?.({ name: e.name, bytes: buf.byteLength });
     } catch (err) {

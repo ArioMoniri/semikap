@@ -12,13 +12,13 @@
 
 import type { Bytes, ModelManifest } from '../../types';
 import { asBytes } from '../../types';
+import { opfsDir, warnStorage, writeFileInto } from './storage-probe';
 
 const ROOT_DIR = 'tamias-models';
 
-async function root(): Promise<FileSystemDirectoryHandle | null> {
-  if (!('storage' in navigator) || !('getDirectory' in navigator.storage)) return null;
-  const r = await navigator.storage.getDirectory();
-  return r.getDirectoryHandle(ROOT_DIR, { create: true });
+/** The cache folder, or null where OPFS is blocked (then models are not cached). */
+function root(): Promise<FileSystemDirectoryHandle | null> {
+  return opfsDir(ROOT_DIR);
 }
 
 async function sha256Hex(bytes: Bytes): Promise<string> {
@@ -53,17 +53,16 @@ export async function cacheModel(
   };
   if (!dir) return meta;
 
-  const fileHandle = await dir.getFileHandle(`${hash}.onnx`, { create: true });
-  const writable = await fileHandle.createWritable();
-  await writable.write(bytes);
-  await writable.close();
-
-  const metaHandle = await dir.getFileHandle(`${hash}.meta.json`, { create: true });
-  const w2 = await metaHandle.createWritable();
-  const metaBytes = asBytes(new TextEncoder().encode(JSON.stringify(meta, null, 2)));
-  await w2.write(metaBytes);
-  await w2.close();
-
+  // Caching is optional: a refused write (quota, private window) leaves the
+  // model loaded, just not cached.
+  try {
+    await writeFileInto(dir, `${hash}.onnx`, bytes);
+    await writeFileInto(dir, `${hash}.meta.json`, JSON.stringify(meta, null, 2));
+  } catch (e) {
+    warnStorage('Model cache', e);
+    await dir.removeEntry(`${hash}.onnx`).catch(() => undefined);
+    await dir.removeEntry(`${hash}.meta.json`).catch(() => undefined);
+  }
   return meta;
 }
 
@@ -99,19 +98,23 @@ export async function listCachedModels(): Promise<CachedModelMeta[]> {
   const dir = await root();
   if (!dir) return [];
   const out: CachedModelMeta[] = [];
-  const iter = (
-    dir as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }
-  ).entries();
-  for await (const [name, handle] of iter) {
-    if (handle.kind !== 'file' || !name.endsWith('.meta.json')) continue;
-    try {
-      const fh = await dir.getFileHandle(name);
-      const file = await fh.getFile();
-      const meta = JSON.parse(await file.text()) as CachedModelMeta;
-      out.push(meta);
-    } catch {
-      // ignore corrupt metadata
+  try {
+    const iter = (
+      dir as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }
+    ).entries();
+    for await (const [name, handle] of iter) {
+      if (handle.kind !== 'file' || !name.endsWith('.meta.json')) continue;
+      try {
+        const fh = await dir.getFileHandle(name);
+        const file = await fh.getFile();
+        const meta = JSON.parse(await file.text()) as CachedModelMeta;
+        out.push(meta);
+      } catch {
+        // ignore corrupt metadata
+      }
     }
+  } catch (e) {
+    warnStorage('Model cache', e);
   }
   // Newest first.
   out.sort((a, b) => (a.cachedAt < b.cachedAt ? 1 : -1));

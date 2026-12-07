@@ -6,10 +6,13 @@
  * profiles on one machine never see each other's data. Nothing leaves the device.
  *
  * The storage backend is injectable (`memoryKV` in tests). When IndexedDB is not
- * available (private mode, sandboxed frames) every read returns null and writes
- * are dropped: the app keeps working without persistence.
+ * available or refuses (private mode, sandboxed frames) every read returns null
+ * and writes are dropped (logged to the console): the app keeps working
+ * without persistence. Values are plain structured data, no Blobs: WebKit's
+ * IndexedDB refuses Blob puts in some windows.
  */
 
+import { warnStorage } from '../fs/storage-probe';
 import { profileScope } from '../workspace/profiles';
 
 /** Minimal async key/value surface. */
@@ -28,7 +31,8 @@ function openDb(): Promise<IDBDatabase | null> {
     let req: IDBOpenDBRequest;
     try {
       req = indexedDB.open(DB_NAME, 1);
-    } catch {
+    } catch (e) {
+      warnStorage('Profile data', e);
       resolve(null);
       return;
     }
@@ -36,7 +40,10 @@ function openDb(): Promise<IDBDatabase | null> {
       if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE);
     };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => resolve(null);
+    req.onerror = () => {
+      warnStorage('Profile data', req.error);
+      resolve(null);
+    };
     req.onblocked = () => resolve(null);
   });
 }
@@ -61,7 +68,9 @@ function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest)
             db.close();
             resolve(null);
           };
-        } catch {
+        } catch (e) {
+          // e.g. DataCloneError, or WebKit refusing the write in a private window.
+          warnStorage('Profile data', e);
           db.close();
           resolve(null);
         }

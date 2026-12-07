@@ -26,7 +26,8 @@ const MANIFEST = 'tissue_mask.json';
 /**
  * Example kit: a 512 × 512 synthetic H&E image (CC0, 0.5 µm/px via its
  * sidecar) and a 448-byte tissue-mask ONNX model with its manifest. Files
- * are fetched once from the repository into browser storage (OPFS).
+ * are fetched once from the repository into browser storage (OPFS), or kept
+ * in memory for the session where the window allows no storage.
  */
 export function PathologyExamplesPanel({ onSlide, onModel, onError }: Props) {
   const [files, setFiles] = useState<PathologyExampleFile[]>([]);
@@ -45,10 +46,15 @@ export function PathologyExamplesPanel({ onSlide, onModel, onError }: Props) {
 
   const handleDownload = useCallback(async () => {
     setBusy('download');
-    const result = await downloadPathologyExampleKit();
-    await refresh();
-    if (result.errors.length) onError(`Example download failed: ${result.errors.join('; ')}`);
-    setBusy(null);
+    try {
+      const result = await downloadPathologyExampleKit();
+      await refresh();
+      if (result.errors.length) onError(`Example download failed: ${result.errors.join('; ')}`);
+    } catch (e) {
+      onError(`Example download failed: ${(e as Error).message}`);
+    } finally {
+      setBusy(null);
+    }
   }, [refresh, onError]);
 
   const handleApply = useCallback(async () => {

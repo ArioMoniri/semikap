@@ -57,10 +57,15 @@ export function ExamplesPanel() {
   const handleDownload = useCallback(async () => {
     setBusy('download');
     setError(null);
-    const result = await downloadExampleKit(undefined, bundle.id);
-    await refresh();
-    if (result.errors.length) setError(result.errors.join('; '));
-    setBusy(null);
+    try {
+      const result = await downloadExampleKit(undefined, bundle.id);
+      await refresh();
+      if (result.errors.length) setError(result.errors.join('; '));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
   }, [bundle.id, refresh]);
 
   const handleApply = useCallback(async () => {

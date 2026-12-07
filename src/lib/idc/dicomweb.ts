@@ -22,6 +22,7 @@
  */
 
 import { proxyFailure } from './proxy-errors';
+import { opfsRoot } from '../fs/storage-probe';
 
 const IDC_BASE =
   'https://proxy.imaging.datacommons.cancer.gov/current/viewer-only-no-downloads-see-tinyurl-dot-com-slash-3j3d9jyp/dicomWeb';
@@ -322,16 +323,8 @@ export async function listSeries(StudyInstanceUID: string): Promise<IdcSeries[]>
 
 /** OPFS root, or null where OPFS is unavailable. The `idc/` directory holds
  *  series cached by earlier versions (before series opened through OHIF). */
-async function getOPFSRoot(): Promise<FileSystemDirectoryHandle | null> {
-  try {
-    const nav = navigator as Navigator & {
-      storage?: { getDirectory?(): Promise<FileSystemDirectoryHandle> };
-    };
-    if (!nav.storage?.getDirectory) return null;
-    return await nav.storage.getDirectory();
-  } catch {
-    return null;
-  }
+function getOPFSRoot(): Promise<FileSystemDirectoryHandle | null> {
+  return opfsRoot();
 }
 
 /**

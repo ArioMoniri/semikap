@@ -2,7 +2,8 @@
  * Append-only local audit log in OPFS.
  *
  * Each record is a single JSON object on its own line (NDJSON). The log lives
- * at OPFS:/tamias-audit.log. It is not synced anywhere — the contents stay on
+ * at OPFS:/tamias-audit.log (in memory for the session where the browser
+ * window allows no storage). It is not synced anywhere — the contents stay on
  * the user's disk inside the browser's storage area.
  *
  * Use cases:
@@ -14,6 +15,7 @@
 
 import type { Bytes } from '../../types';
 import { asBytes } from '../../types';
+import { sessionStore, warnStorage } from './storage-probe';
 
 const LOG_FILE = 'tamias-audit.log';
 
@@ -27,15 +29,12 @@ export interface AuditEntry {
   details?: Record<string, unknown>;
 }
 
-async function root(): Promise<FileSystemDirectoryHandle | null> {
-  if (!('storage' in navigator) || !('getDirectory' in navigator.storage)) return null;
-  return navigator.storage.getDirectory();
-}
+/** The OPFS root, or memory for the session where OPFS is blocked (private window). */
+const store = sessionStore(null);
 
 async function readAll(): Promise<Bytes> {
-  const dir = await root();
-  if (!dir) return asBytes(new Uint8Array());
   try {
+    const dir = await store.dir();
     const fh = await dir.getFileHandle(LOG_FILE);
     const file = await fh.getFile();
     return asBytes(new Uint8Array(await file.arrayBuffer()));
@@ -44,21 +43,24 @@ async function readAll(): Promise<Bytes> {
   }
 }
 
+/**
+ * Append one entry. Never rejects: the log records the work, it is not a
+ * step of it, so a storage failure goes to the console and the work goes on.
+ */
 export async function appendAudit(entry: Omit<AuditEntry, 'ts'>): Promise<void> {
-  const dir = await root();
-  if (!dir) return;
   const full: AuditEntry = { ts: new Date().toISOString(), ...entry };
-  const line = JSON.stringify(full) + '\n';
-  const enc = new TextEncoder();
-
-  // OPFS doesn't expose a native append, so we read-modify-write. The file is
-  // small (one line per event), so the cost is negligible.
-  const existing = await readAll();
-  const fh = await dir.getFileHandle(LOG_FILE, { create: true });
-  const w = await fh.createWritable();
-  await w.write(existing);
-  await w.write(asBytes(enc.encode(line)));
-  await w.close();
+  const line = new TextEncoder().encode(JSON.stringify(full) + '\n');
+  try {
+    // OPFS doesn't expose a native append, so we read-modify-write. The file is
+    // small (one line per event), so the cost is negligible.
+    const existing = await readAll();
+    const next = new Uint8Array(existing.byteLength + line.byteLength);
+    next.set(existing);
+    next.set(line, existing.byteLength);
+    await store.write(LOG_FILE, next);
+  } catch (e) {
+    warnStorage('Audit log', e);
+  }
 }
 
 export async function readAuditLog(): Promise<AuditEntry[]> {
@@ -78,8 +80,7 @@ export async function readAuditLog(): Promise<AuditEntry[]> {
 }
 
 export async function clearAuditLog(): Promise<void> {
-  const dir = await root();
-  if (!dir) return;
+  const dir = await store.dir();
   await dir.removeEntry(LOG_FILE).catch(() => undefined);
 }
 

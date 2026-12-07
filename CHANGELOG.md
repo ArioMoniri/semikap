@@ -43,6 +43,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Safari, including Private Browsing (WebKit).** Found on a real Mac (macOS 26.6, WebKit 26.6).
+  - Dropped files: when WebKit's entries API fails (`NotFoundError: Path does not exist`), the
+    drop is read through `item.getAsFile()` and then `dataTransfer.files`. A drop never ends in
+    an unhandled rejection; when nothing can be read, an error says so
+    (`collectDroppedFiles` in `src/lib/fs/filesystem.ts`).
+  - No or blocked browser storage: `navigator.storage.getDirectory()` throwing `UnknownError`
+    no longer surfaces as an uncaught error at start. Storage is probed once
+    (`src/lib/fs/storage-probe.ts`) and every OPFS and IndexedDB caller degrades: benchmark
+    results, the audit log and the example kits are kept in memory for the session, model, SAM
+    and foundation caches are skipped, and IndexedDB failures are logged to the console. A
+    notice under the top bar says the window does not allow local storage. Benchmark, Import
+    results and Pathology, "Load example slide and model" now work there.
+  - The viewer opens a series on its middle slice on every engine. The jump waits until the
+    viewport has its images and is made again if the viewer puts the viewport back on its first
+    slice; WebKit showed CT_AVM on slice 1 of 154.
+  - The unaccepted preview of OHIF's AI-assisted labelmap tools (segment index 255, which
+    cornerstone's labelmap tools paint until the preview is accepted) is left out when TAMIAS
+    reads a segmentation, so it no longer shows in Export, Result as "Label 255".
+  - `e2e/private-window.spec.ts` runs the app in Chromium with OPFS blocked and with failing
+    drop entries.
 - **Profiles no longer leak the viewer and the model (privacy on shared workstations).**
   Switching, creating, deleting the active profile or signing out closes the open study and
   unloads the model and its result (`src/lib/state/profile-switch.ts`). If the study has

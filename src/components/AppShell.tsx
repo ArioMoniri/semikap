@@ -7,6 +7,7 @@ import { PathologyShell } from './pathology/PathologyShell';
 import { BenchmarkWorkspace } from './BenchmarkWorkspace';
 import { ModelsWorkspace } from './ModelsWorkspace';
 import { SettingsPage } from './SettingsPage';
+import { StorageNotice } from './StorageNotice';
 import { Rail } from './shell/Rail';
 import { RadiologyWorkspace } from './shell/RadiologyWorkspace';
 import { StatusBar } from './shell/StatusBar';
@@ -93,6 +94,7 @@ export function AppShell() {
         context={view === 'radiology' ? <StudyContext /> : undefined}
         inspector={view === 'radiology' ? { open: inspectorOpen, toggle: () => setInspectorOpen((o) => !o) } : undefined}
       />
+      <StorageNotice />
       <div className="flex min-h-0 flex-1">
         <Rail nav={nav} onSelect={select} />
         <div className="flex min-h-0 min-w-0 flex-1">

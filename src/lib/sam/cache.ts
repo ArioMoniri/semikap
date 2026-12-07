@@ -19,6 +19,7 @@
 
 import type { Bytes } from '../../types';
 import { asBytes } from '../../types';
+import { opfsDir, warnStorage } from '../fs/storage-probe';
 
 const SAM_DIR = 'sam';
 /** Subfolder name used inside a user-picked download directory.
@@ -26,12 +27,9 @@ const SAM_DIR = 'sam';
  *  there + makes the layout obvious in Finder. */
 const USER_SAM_SUBDIR = 'sam-cache';
 
-async function getOpfsSamDir(): Promise<FileSystemDirectoryHandle | null> {
-  if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) {
-    return null;
-  }
-  const root = await navigator.storage.getDirectory();
-  return root.getDirectoryHandle(SAM_DIR, { create: true });
+/** The OPFS cache folder, or null where OPFS is blocked (then SAM is not cached). */
+function getOpfsSamDir(): Promise<FileSystemDirectoryHandle | null> {
+  return opfsDir(SAM_DIR);
 }
 
 /**
@@ -170,18 +168,22 @@ export async function listSamBlobs(
   }
   const dir = await getOpfsSamDir();
   if (!dir) return out;
-  // @ts-expect-error — see above
-  for await (const entry of dir.values()) {
-    if (entry.kind !== 'file') continue;
-    const sha256 = entry.name.replace(/\.bin$/i, '');
-    // De-dup: if this sha is already listed under user-folder, skip OPFS copy.
-    if (out.some((e) => e.sha256 === sha256)) continue;
-    try {
-      const file = await (entry as FileSystemFileHandle).getFile();
-      out.push({ sha256, bytes: file.size, backend: 'opfs' });
-    } catch {
-      /* skip */
+  try {
+    // @ts-expect-error — see above
+    for await (const entry of dir.values()) {
+      if (entry.kind !== 'file') continue;
+      const sha256 = entry.name.replace(/\.bin$/i, '');
+      // De-dup: if this sha is already listed under user-folder, skip OPFS copy.
+      if (out.some((e) => e.sha256 === sha256)) continue;
+      try {
+        const file = await (entry as FileSystemFileHandle).getFile();
+        out.push({ sha256, bytes: file.size, backend: 'opfs' });
+      } catch {
+        /* skip */
+      }
     }
+  } catch (e) {
+    warnStorage('SAM cache', e);
   }
   return out;
 }
