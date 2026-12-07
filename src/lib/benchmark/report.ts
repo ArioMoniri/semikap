@@ -8,6 +8,8 @@
  */
 
 import type { BenchmarkRecord } from './types';
+import type { MonitoringReport } from '../monitor/report';
+import { METRIC_LABELS } from '../monitor/subgroups';
 
 /** One row of the model-comparison table, pre-aggregated by the caller. */
 export interface ReportSummaryRow {
@@ -27,6 +29,8 @@ export interface ReportInput {
   generatedAt: string;
   records: BenchmarkRecord[];
   summary: ReportSummaryRow[];
+  /** Optional real-world monitoring section (concordance, drift, subgroups, checklist). */
+  monitoring?: MonitoringReport;
 }
 
 /** Escape the five HTML-significant characters so `s` is safe in text/attributes. */
@@ -59,6 +63,124 @@ function summaryRowHtml(row: ReportSummaryRow): string {
   return `<tr>${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`;
 }
 
+function tr(cells: string[]): string {
+  return `<tr>${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`;
+}
+
+function thead(cells: string[]): string {
+  return `<thead><tr>${cells.map((c) => `<th>${c}</th>`).join('')}</tr></thead>`;
+}
+
+/** "0.801 (0.738–0.852)" or an em dash when there is no estimate. */
+function est(e: { estimate: number; low: number; high: number }): string {
+  return Number.isFinite(e.estimate) ? `${fmt(e.estimate, 3)} (${fmt(e.low, 3)}–${fmt(e.high, 3)})` : '—';
+}
+
+/**
+ * Monitoring section: agreement summary, period table, drift alarms, subgroup
+ * tables and the reporting checklist. All record-derived text is escaped.
+ */
+function monitoringHtml(m: MonitoringReport): string {
+  const c = m.concordance;
+  const refLabel = m.reference === 'read' ? 'radiologist read' : 'adjudicated truth';
+  const out: string[] = [];
+  out.push('<h2>Real-world monitoring</h2>');
+  const span = m.firstExam ? ` &middot; ${escapeHtml(m.firstExam.slice(0, 10))} to ${escapeHtml((m.lastExam ?? '').slice(0, 10))}` : '';
+  out.push(`<p class="meta">${m.nRecords} exams${span} &middot; AI: ${escapeHtml(m.models.join(', ') || 'none')}</p>`);
+
+  out.push(`<h3>Agreement with ${refLabel}</h3>`, '<table class="kv"><tbody>');
+  out.push(tr(['Exams analysed', String(c.n)]));
+  out.push(tr(['2×2: AI+/ref+, AI+/ref−, AI−/ref+, AI−/ref−', `${c.table.a}, ${c.table.b}, ${c.table.c}, ${c.table.d}`]));
+  out.push(tr(['Overall agreement (95% CI)', est(c.agreement)]));
+  out.push(tr(['Positive percent agreement, PPA (95% CI)', est(c.ppa)]));
+  out.push(tr(['Negative percent agreement, NPA (95% CI)', est(c.npa)]));
+  out.push(tr(["Cohen's kappa (95% CI)", est({ estimate: c.kappa.kappa, low: c.kappa.low, high: c.kappa.high })]));
+  out.push(tr(['Prevalence- and bias-adjusted kappa (PABAK)', fmt(c.pabak, 3)]));
+  out.push(tr(['AI positive rate / reference positive rate', `${fmt(c.aiPositiveRate.estimate, 3)} / ${fmt(c.referencePositiveRate.estimate, 3)}`]));
+  const ex = c.excluded;
+  out.push(
+    tr([
+      'Excluded',
+      `AI indeterminate ${ex.aiIndeterminate}, AI failed ${ex.aiFailed}, reference uncertain ${ex.referenceUncertain}, reference missing ${ex.referenceMissing}`,
+    ]),
+  );
+  out.push(tr(['Discordant exams', `AI+/ref− ${c.aiPositiveReferenceNegative.length}, AI−/ref+ ${c.aiNegativeReferencePositive.length}`]));
+  out.push('</tbody></table>');
+  if (m.reference === 'read') {
+    out.push(
+      '<p class="note">Labels taken from the radiology report: concordance means agreement with the report, not clinical accuracy. ' +
+        'Where readers saw the AI output, agreement can be inflated by automation bias.</p>',
+    );
+  }
+
+  out.push(`<h3>Agreement by ${m.period === 'month' ? 'month' : 'ISO week'}</h3>`, '<table>');
+  out.push(thead(['Period', 'n', 'Agreement (95% CI)', 'PPA (95% CI)', 'NPA (95% CI)', 'AI positive rate', 'Kappa']), '<tbody>');
+  for (const p of m.series) {
+    out.push(tr([escapeHtml(p.period), String(p.n), est(p.agreement), est(p.ppa), est(p.npa), fmt(p.aiPositiveRate.estimate, 3), fmt(p.kappa.kappa, 3)]));
+  }
+  if (m.series.length === 0) out.push('<tr><td colspan="7">No exams with both an AI result and a reference label.</td></tr>');
+  out.push('</tbody></table>');
+
+  out.push('<h3>Drift alarms</h3>');
+  if (!m.drift) {
+    out.push('<p>Not enough exams to compare a baseline with a monitoring window.</p>');
+  } else {
+    const d = m.drift;
+    const w = d.windows;
+    const pr = d.parameters;
+    out.push(
+      `<p class="meta">Baseline ${w.baseline} exams${w.baselineEnd ? ` (to ${escapeHtml(w.baselineEnd.slice(0, 10))})` : ''}; ` +
+        `monitoring ${w.monitoring} exams${w.monitoringStart ? ` (from ${escapeHtml(w.monitoringStart.slice(0, 10))})` : ''}. ` +
+        `Parameters: alpha ${pr.alpha}, PSI alarm ${pr.psiAlarm}, CUSUM h ${pr.cusumH}, shift ratio ${pr.shiftRatio}, ` +
+        `Page-Hinkley lambda ${pr.phLambdaSigmas} SD.</p>`,
+      '<table>',
+      thead(['Severity', 'Layer', 'Method', 'Field / stratum', 'Date', 'Finding']),
+      '<tbody>',
+    );
+    for (const a of d.alarms) {
+      const where = [a.field, a.stratum].filter(Boolean).join(' / ') || '—';
+      out.push(tr([a.severity, a.layer, escapeHtml(a.method), escapeHtml(where), escapeHtml(a.at ? a.at.slice(0, 10) : '—'), escapeHtml(a.message)]));
+    }
+    if (d.alarms.length === 0) out.push('<tr><td colspan="6">No drift alarms with the current parameters.</td></tr>');
+    out.push('</tbody></table>');
+  }
+
+  out.push('<h3>Subgroups</h3>');
+  for (const s of m.subgroups) {
+    const t = s.table;
+    out.push(
+      `<p class="meta">${escapeHtml(METRIC_LABELS[s.metric])} by ${escapeHtml(s.field)}: overall ${est(t.overall)}, n ${t.overall.n}. ` +
+        `Subgroups with n &lt; ${t.minN} are suppressed; ${t.tested} estimated.</p>`,
+      '<table>',
+      thead(['Subgroup', 'n', 'Estimate (95% CI)', 'Flag']),
+      '<tbody>',
+    );
+    for (const r of t.rows) {
+      const flag = r.suppressed ? 'n below minimum' : r.flag === 'below' ? 'CI below overall' : r.flag === 'above' ? 'CI above overall' : '';
+      out.push(tr([escapeHtml(r.key), String(r.n), r.suppressed ? '—' : est(r), flag]));
+    }
+    out.push('</tbody></table>');
+  }
+
+  const cl = m.checklist;
+  out.push('<h3>Reporting checklist (CLAIM 2024, STARD-AI, TRIPOD+AI)</h3>', `<p class="note">${escapeHtml(cl.note)}</p>`);
+  out.push('<table class="checklist">', thead(['Checklist', 'Item', 'Section', 'Topic', 'Status', 'Evidence']), '<tbody>');
+  for (const i of cl.items) {
+    out.push(
+      tr([
+        escapeHtml(i.checklist),
+        escapeHtml(i.id.slice(i.checklist.length + 1)),
+        escapeHtml(i.section),
+        escapeHtml(i.topic),
+        i.status + (i.status === 'missing' && i.fillable === 'manual' ? ' (author)' : ''),
+        i.evidence ? escapeHtml(i.evidence) : '—',
+      ]),
+    );
+  }
+  out.push('</tbody></table>');
+  return out.join('\n');
+}
+
 /**
  * Render a full standalone HTML document summarizing a profile's benchmark runs:
  * a heading (profile name + generation time), a per-model comparison table, the
@@ -66,6 +188,8 @@ function summaryRowHtml(row: ReportSummaryRow): string {
  */
 export function generateHtmlReport(input: ReportInput): string {
   const title = `TAMIAS Benchmark Report — ${escapeHtml(input.profileName)}`;
+  // A monitoring-only report omits the empty model-comparison table.
+  const showBenchmark = input.summary.length > 0 || !input.monitoring;
   const rows =
     input.summary.length > 0
       ? input.summary.map(summaryRowHtml).join('')
@@ -81,6 +205,10 @@ export function generateHtmlReport(input: ReportInput): string {
     'th:first-child,td:first-child,th:nth-child(2),td:nth-child(2)',
     '{text-align:left}',
     'thead{background:#f2f2f2}',
+    'h2{font-size:1.2rem;margin:2rem 0 .25rem}h3{font-size:1rem;margin:1.25rem 0 .35rem}',
+    '.note{color:#444;font-size:.8rem}table{margin-bottom:.5rem}',
+    '.kv td{text-align:left}.kv td:first-child{width:22rem}',
+    '.checklist td{text-align:left;vertical-align:top}',
     'footer{margin-top:1.5rem;color:#a00;font-size:.8rem;border-top:1px solid #ccc;padding-top:.75rem}',
   ].join('');
 
@@ -96,15 +224,20 @@ export function generateHtmlReport(input: ReportInput): string {
     '<body>',
     `<h1>${title}</h1>`,
     `<p class="meta">Profile: ${escapeHtml(input.profileName)} &middot; Generated: ${escapeHtml(input.generatedAt)}</p>`,
-    `<p class="runs">Runs: ${input.records.length}</p>`,
-    '<table>',
-    '<thead><tr>',
-    '<th>Model</th><th>Version</th><th>Cases</th><th>Mean Dice</th>',
-    '<th>Mean IoU</th><th>Mean HD95 (mm)</th><th>Mean ASSD (mm)</th>',
-    '<th>Mean Infer (ms)</th>',
-    '</tr></thead>',
-    `<tbody>${rows}</tbody>`,
-    '</table>',
+    ...(showBenchmark
+      ? [
+          `<p class="runs">Runs: ${input.records.length}</p>`,
+          '<table>',
+          '<thead><tr>',
+          '<th>Model</th><th>Version</th><th>Cases</th><th>Mean Dice</th>',
+          '<th>Mean IoU</th><th>Mean HD95 (mm)</th><th>Mean ASSD (mm)</th>',
+          '<th>Mean Infer (ms)</th>',
+          '</tr></thead>',
+          `<tbody>${rows}</tbody>`,
+          '</table>',
+        ]
+      : []),
+    ...(input.monitoring ? [monitoringHtml(input.monitoring)] : []),
     '<footer>For Research Use Only (RUO). Not for diagnostic or clinical use.</footer>',
     '</body>',
     '</html>',
