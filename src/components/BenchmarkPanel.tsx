@@ -49,6 +49,7 @@ import { BenchmarkRocComparePanel } from './BenchmarkRocComparePanel';
 import { BenchmarkGuide } from './BenchmarkGuide';
 import { BenchmarkBatchPanel } from './BenchmarkBatchPanel';
 import { BenchmarkResultsImportPanel } from './BenchmarkResultsImportPanel';
+import { MonitoringPanel } from './MonitoringPanel';
 import { ModelComparePanel } from './ModelComparePanel';
 import { TraceEvalPanel } from './TraceEvalPanel';
 
@@ -663,6 +664,7 @@ export function BenchmarkPanel() {
         reference={reference}
         records={records}
       />
+      <MonitoringPanel records={records} profileId={profileId} />
 
       {busy && <div className="text-tamias-accent">{busy}</div>}
       {notice && <div className="text-emerald-600 dark:text-emerald-400">{notice}</div>}

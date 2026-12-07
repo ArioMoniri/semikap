@@ -40,6 +40,7 @@ export function LineChart({
   size = 180,
   xDomain = [0, 1],
   yDomain = [0, 1],
+  xTickLabel = tickLabel,
 }: {
   series: Series[];
   xLabel: string;
@@ -49,6 +50,8 @@ export function LineChart({
   size?: number;
   xDomain?: [number, number];
   yDomain?: [number, number];
+  /** Text for an x tick (default: the number). Return '' to leave a tick unlabelled. */
+  xTickLabel?: (v: number) => string;
 }) {
   const padL = 40;
   const padB = 30;
@@ -84,7 +87,7 @@ export function LineChart({
           <g key={`x${i}`}>
             <line x1={sx(t)} y1={h - padB} x2={sx(t)} y2={h - padB + 3} stroke={AXIS} />
             <text x={sx(t)} y={h - padB + 11} textAnchor={i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'}>
-              {tickLabel(t)}
+              {xTickLabel(t)}
             </text>
           </g>
         ))}

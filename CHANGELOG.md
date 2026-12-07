@@ -8,6 +8,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Real-world monitoring (G5).** A `tamias.monitor.v1` record (one row per exam: pseudonymised ids,
+  DICOM scanner and acquisition fields, age band and sex, AI output with an optional graded scale,
+  radiologist read, whether the AI was shown to the reader, adjudicated truth) with a strict
+  CSV/NDJSON parser that rejects direct identifiers, ids that do not look like hashes (raw
+  accession numbers, MRNs, DICOM UIDs), date-times without a time zone and empty files. Ids are
+  pseudonymised on this device with a salted SHA-256; the salt is random per local profile
+  (`profileSalt`) and never exported, and the panel offers **Pseudonymise IDs and import** for files
+  with raw ids. Agreement with the read or truth: Cohen's kappa, weighted kappa over the declared
+  grade scale, PABAK, PPA/NPA with Wilson CIs, discordance lists, per-month or per-week series with
+  x/n. Drift: chi-square (sparse categories pooled), PSI and new-category alerts on DICOM fields, KS
+  on numeric fields, Holm-adjusted across fields; Bernoulli CUSUM and Page-Hinkley on the AI positive
+  rate (overall and per scanner, one alarm per excursion); performance drift against delayed labels.
+  Subgroup tables with CIs, minimum-n suppression, flags and inline CI whiskers. A CLAIM 2024 /
+  STARD-AI / TRIPOD+AI checklist export (JSON) that quotes the report's own drift result, a
+  monitoring-only HTML report, and NDJSON/CSV record exports. New **Real-world monitoring** panel in
+  the Benchmark section; synthetic example in `examples/monitoring/sample.ndjson`. See
+  [docs/MONITORING.md](docs/MONITORING.md). (`src/lib/monitor/`, `src/components/MonitoringPanel.tsx`.)
+- `LineChart` takes an optional `xTickLabel` formatter (used for period labels).
 - **Paired model comparison** in the Benchmark panel: paired t-test on per-case
   differences matched by case id (mean difference, 95% CI, d_z, g_av), all-pairs or
   vs-baseline leaderboard with Holm or Benjamini–Hochberg adjustment and tied ranks,
