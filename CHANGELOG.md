@@ -154,6 +154,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   views use stacked layouts that fit the sidebar.
 - S_ν kernel weights are precomputed once per ν, so large comparisons stay fast.
 
+### Fixed — Pathology
+
+- Slide calibration: OME-TIFF, SVS and NDPI resolution is read again (geotiff 3 API); SubIFD
+  pyramids (OME-TIFF 6) and 4× level steps open at the right scale; SVS label and macro images
+  are no longer treated as pyramid levels; edge tiles are padded, not stretched.
+- Loading a second slide no longer leaves the previous viewer in the page, and a slide that fails
+  to open keeps the current one on screen.
+- Tile inference: edge patches are padded, overlapping heatmaps are averaged, detections map back
+  to slide coordinates and show on the overlay, classification scores are probabilities. The
+  example slide now carries its 0.5 µm/px calibration; slides without one ask for it.
+- The ruler line stays after release and across tool changes; Reset keeps the model overlay.
+- SAM in pathology mode works end to end: the click layer sits over the slide, prompts are mapped
+  into the encoded region, the region stays inside the slide, SAM 2.1 decoder weights and feature
+  maps are loaded, Hugging Face CDN downloads are allowed by the CSP, and errors are shown.
+- Exports: the result JSON carries the research-use-only stamp, slide calibration, model SHA-256
+  and labels; PNG colours match the screen; new label-mask, annotation and SAM-mask exports.
+- The manifest validator rejects non-hex colours, empty label sets, fractional patch sizes and
+  malformed sha256 values.
+- TIFF reading: `XResolution`/`YResolution` calibration is read from geotiff 3's typed arrays
+  (NDPI, plain TIFF); NDPI and other YCbCr, MinIsWhite and palette slides show true colour;
+  big-endian (Bio-Formats) OME-TIFFs and single-value `SampleFormat` tags open; JPEG tiles that
+  rely on the standard Huffman tables decode in any order (the intermittent "Huffman table not
+  found"), and OpenSeadragon retries a failed tile twice.
+- JPEG 2000 SVS files are refused when they open, with a `vips` command to re-save them.
+- 16-bit and float slides use one display window per slide (no tile seams), adjustable under
+  Display window; inference uses the same window.
+- Manifests: `activation` (`softmax`, `sigmoid`, `none`), `padColor` (edge patches default to
+  white, not black) and `output.transparentLabel` (classification class 0 is now painted).
+  Heatmaps read the last channel. Detection label masks use 255 for "no detection".
+- Result JSON records the slide SHA-256 (hashed in the background without copying the file) and
+  the calibration the run used.
+- The cursor readout works while placing SAM prompts; the overlay is sharp on HiDPI screens;
+  colours must start with `#`; the pathology and SAM workers check their inputs.
+
 ### Removed
 
 - NiiVue (`@niivue/niivue`) and the bespoke viewer: `Viewer`, ROI / measurement /
