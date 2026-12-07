@@ -57,8 +57,8 @@ export interface MonitoringReportOptions {
   reference?: ReferenceKind;
   period?: PeriodUnit;
   windows?: WindowConfig;
-  /** Field for per-stratum output-drift detectors (e.g. scannerModel). */
-  stratifyBy?: 'scannerModel' | 'site' | 'manufacturer' | 'stationName' | 'softwareVersion';
+  /** Field for per-stratum output-drift detectors (e.g. modelName). */
+  stratifyBy?: 'modelName' | 'site' | 'manufacturer' | 'stationName' | 'softwareVersion';
   /** Subgroup tables to include; defaults cover scanner, site, age band and sex. */
   subgroups?: { field: SubgroupField; metric: MonitorMetric }[];
   minN?: number;
@@ -68,9 +68,9 @@ export interface MonitoringReportOptions {
 }
 
 const DEFAULT_REPORT_SUBGROUPS: { field: SubgroupField; metric: MonitorMetric }[] = [
-  { field: 'scannerModel', metric: 'agreement' },
-  { field: 'scannerModel', metric: 'npa' },
-  { field: 'scannerModel', metric: 'ppa' },
+  { field: 'modelName', metric: 'agreement' },
+  { field: 'modelName', metric: 'npa' },
+  { field: 'modelName', metric: 'ppa' },
   { field: 'site', metric: 'agreement' },
   { field: 'ageBand', metric: 'agreement' },
   { field: 'sex', metric: 'agreement' },
@@ -80,7 +80,7 @@ export function buildMonitoringReport(records: readonly MonitorRecord[], opts: M
   const reference = opts.reference ?? 'read';
   const period = opts.period ?? 'month';
   const generatedAt = opts.generatedAt ?? new Date().toISOString();
-  const times = records.map((r) => r.examDateTime).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const times = records.map((r) => r.examDate).sort((a, b) => Date.parse(a) - Date.parse(b));
   const ordinal = ordinalAgreement(records);
   const drift =
     records.length >= 2
@@ -96,7 +96,7 @@ export function buildMonitoringReport(records: readonly MonitorRecord[], opts: M
     nRecords: records.length,
     firstExam: times[0] ?? null,
     lastExam: times[times.length - 1] ?? null,
-    models: [...new Set(records.map((r) => `${r.ai.modelId} ${r.ai.modelVersion}`))].sort(),
+    models: [...new Set(records.map((r) => `${r.aiResult.model} ${r.aiResult.swVersion}`))].sort(),
     reference,
     period,
     concordance: monitorConcordance(records, { reference }),

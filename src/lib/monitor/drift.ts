@@ -187,7 +187,7 @@ function inRange(t: number, range: WindowRange): boolean {
  * baseline.
  */
 export function splitWindows(records: readonly MonitorRecord[], cfg: WindowConfig = {}): Windows {
-  const placed = records.map((r) => ({ r, t: Date.parse(r.examDateTime) })).sort((a, b) => a.t - b.t);
+  const placed = records.map((r) => ({ r, t: Date.parse(r.examDate) })).sort((a, b) => a.t - b.t);
   if (cfg.baseline) {
     const base = cfg.baseline;
     checkRange(base, 'baseline');
@@ -227,7 +227,7 @@ export interface DriftAlarm {
   statistic: number;
   threshold: number;
   /** Exam at which the alarm started, when the method is sequential. */
-  examId?: string;
+  accessionNumber?: string;
   at?: string;
   message: string;
 }
@@ -247,16 +247,16 @@ function fmtP(p: number): string {
 const CATEGORICAL_FIELDS = [
   'site',
   'manufacturer',
-  'scannerModel',
+  'modelName',
   'stationName',
   'softwareVersion',
   'convolutionKernel',
   'modality',
-  'bodyPart',
+  'bodyPartExamined',
   'sex',
   'ageBand',
 ] as const;
-const NUMERIC_FIELDS = ['kvp', 'sliceThicknessMm'] as const;
+const NUMERIC_FIELDS = ['kvp', 'sliceThickness'] as const;
 
 type CategoricalField = (typeof CATEGORICAL_FIELDS)[number];
 type NumericField = (typeof NUMERIC_FIELDS)[number];
@@ -454,9 +454,9 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
         field,
         statistic: n,
         threshold: p.minNewCategory,
-        examId: first.examId,
-        at: first.examDateTime,
-        message: `${name}: new value "${v}" first seen ${first.examDateTime.slice(0, 10)} (${n} exam${n === 1 ? '' : 's'} in the monitoring window, none in baseline${n < p.minNewCategory ? `; fewer than ${p.minNewCategory}, so a warning` : ''}).`,
+        accessionNumber: first.accessionNumber,
+        at: first.examDate,
+        message: `${name}: new value "${v}" first seen ${first.examDate.slice(0, 10)} (${n} exam${n === 1 ? '' : 's'} in the monitoring window, none in baseline${n < p.minNewCategory ? `; fewer than ${p.minNewCategory}, so a warning` : ''}).`,
       });
     }
     if (sig) {
@@ -518,7 +518,7 @@ export interface OutputDriftResult {
 }
 
 function binaryAi(rs: readonly MonitorRecord[]): MonitorRecord[] {
-  return rs.filter((r) => r.ai.result === 'positive' || r.ai.result === 'negative');
+  return rs.filter((r) => r.aiResult.result === 'positive' || r.aiResult.result === 'negative');
 }
 
 function emptySeq(): { cusum: BernoulliCusumResult; ph: PageHinkleyResult } {
@@ -564,8 +564,8 @@ function rateDetectors(
 function outputForSet(base: MonitorRecord[], mon: MonitorRecord[], p: DriftParameters, stratum?: string): OutputDriftResult {
   const b = binaryAi(base);
   const m = binaryAi(mon);
-  const p0 = b.length > 0 ? b.filter((r) => r.ai.result === 'positive').length / b.length : NaN;
-  const seq = m.map((r) => (r.ai.result === 'positive' ? 1 : 0) as 0 | 1);
+  const p0 = b.length > 0 ? b.filter((r) => r.aiResult.result === 'positive').length / b.length : NaN;
+  const seq = m.map((r) => (r.aiResult.result === 'positive' ? 1 : 0) as 0 | 1);
   const det = rateDetectors(seq, p0, p);
   const res: OutputDriftResult = {
     ...(stratum !== undefined ? { stratum } : {}),
@@ -594,9 +594,9 @@ function outputForSet(base: MonitorRecord[], mon: MonitorRecord[], p: DriftParam
         ...(stratum !== undefined ? { stratum } : {}),
         statistic: stat[i]!,
         threshold,
-        examId: r.examId,
-        at: r.examDateTime,
-        message: `AI positive rate${where} ${word}: ${method === 'bernoulli-cusum' ? 'Bernoulli CUSUM' : 'Page-Hinkley'} crossed its limit on ${r.examDateTime.slice(0, 10)} (baseline ${fmt(p0, 2)}, monitoring window ${fmt(res.monitoringRate, 2)}).`,
+        accessionNumber: r.accessionNumber,
+        at: r.examDate,
+        message: `AI positive rate${where} ${word}: ${method === 'bernoulli-cusum' ? 'Bernoulli CUSUM' : 'Page-Hinkley'} crossed its limit on ${r.examDate.slice(0, 10)} (baseline ${fmt(p0, 2)}, monitoring window ${fmt(res.monitoringRate, 2)}).`,
       });
     }
   };
@@ -606,8 +606,8 @@ function outputForSet(base: MonitorRecord[], mon: MonitorRecord[], p: DriftParam
   push('page-hinkley', 'up', det.phUp.alarms, det.phUp.ph, det.phLambda);
   push('page-hinkley', 'down', det.phDown.alarms, det.phDown.ph, det.phLambda);
 
-  const sb = b.map((r) => r.ai.score).filter((v): v is number => v !== undefined);
-  const sm = m.map((r) => r.ai.score).filter((v): v is number => v !== undefined);
+  const sb = b.map((r) => r.aiResult.score).filter((v): v is number => v !== undefined);
+  const sm = m.map((r) => r.aiResult.score).filter((v): v is number => v !== undefined);
   if (sb.length >= p.minSamples && sm.length >= p.minSamples) {
     res.scoreKs = ksTwoSample(sb, sm);
     res.scorePsi = numericPsi(sb, sm);
@@ -693,7 +693,7 @@ function labelLag(records: readonly MonitorRecord[], reference: ReferenceKind): 
       pending++;
       continue;
     }
-    if (label.labelDateTime) lags.push((Date.parse(label.labelDateTime) - Date.parse(r.examDateTime)) / 86_400_000);
+    if (label.labelDateTime) lags.push((Date.parse(label.labelDateTime) - Date.parse(r.examDate)) / 86_400_000);
   }
   lags.sort((a, b) => a - b);
   return { labelled: records.length - pending, pending, medianDays: quantile(lags, 0.5), p90Days: quantile(lags, 0.9) };
@@ -731,9 +731,9 @@ export function performanceDrift(
       direction: 'up',
       statistic: cusum.s[i]!,
       threshold: p.cusumH,
-      examId: r.examId,
-      at: r.examDateTime,
-      message: `Discordance with ${refWord} rose: Bernoulli CUSUM crossed its limit on ${r.examDateTime.slice(0, 10)} (baseline discordance ${fmt(q0, 2)}).`,
+      accessionNumber: r.accessionNumber,
+      at: r.examDate,
+      message: `Discordance with ${refWord} rose: Bernoulli CUSUM crossed its limit on ${r.examDate.slice(0, 10)} (baseline discordance ${fmt(q0, 2)}).`,
     });
   }
   if (Number.isFinite(test.p) && test.p < p.alpha) {
@@ -804,8 +804,8 @@ export function monitorDrift(
     windows: {
       baseline: w.baseline.length,
       monitoring: w.monitoring.length,
-      ...(w.baseline.length ? { baselineEnd: w.baseline[w.baseline.length - 1]!.examDateTime } : {}),
-      ...(w.monitoring.length ? { monitoringStart: w.monitoring[0]!.examDateTime } : {}),
+      ...(w.baseline.length ? { baselineEnd: w.baseline[w.baseline.length - 1]!.examDate } : {}),
+      ...(w.monitoring.length ? { monitoringStart: w.monitoring[0]!.examDate } : {}),
       config: w.config,
     },
     input,

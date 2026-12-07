@@ -12,54 +12,89 @@ example with an injected drift is in [`examples/monitoring/sample.ndjson`](../ex
 Code: `src/lib/monitor/` (schema, concordance, drift, subgroups, checklist, report) and
 `src/components/MonitoringPanel.tsx`.
 
-## 1. The record: `tamias.monitor.v1`
+## 1. The record: `tamias.monitor.v2`
 
-One row per exam on which the AI produced an output. It follows the four data categories that
-Assess-AI describes publicly (DICOM header metadata, AI result, demographics, report), but **the
-field names are TAMIAS's own**. The Assess-AI data dictionary is published as an attachment on the
-NRDR support site, but we have not been able to read it, so no name here claims to match it.
-Section 8 maps each field to what ACR's public sources confirm, marked confirmed or inferred.
+One row per exam, AI model and result indicator. The field names follow the ACR Assess-AI data
+dictionary (Ingest Specification v2.1, Appendix B): the Patient, Exam, AI Result and DICOM Series
+Index groups are flattened into one record and keep their element keys. Fields Assess-AI does not
+define (the read label, adjudicated truth, score, threshold, grades) are TAMIAS's own. Section 8
+maps every field to its Assess-AI element.
 
 | Field | Meaning |
 |---|---|
-| `examId` | Pseudonymised exam key: a salted hash, not the accession number. See "Pseudonymised ids" below. |
-| `patientKey` | Optional pseudonymised patient key, for patient-level analyses. Same rule as `examId`. |
-| `examDateTime` | ISO 8601 date (read as UTC midnight) or date-time **with a time zone** (`Z` or `+01:00`). A date-time without a zone is rejected, because browsers read it as local time and the same file would fall into different periods on different machines. Periods are computed in UTC. The same rule applies to every `…DateTime` field. |
-| `site`, `stationName` | Local site and station names. |
-| `modality`, `bodyPart`, `manufacturer`, `scannerModel`, `softwareVersion`, `kvp`, `sliceThicknessMm`, `convolutionKernel` | DICOM (0008,0060), (0018,0015), (0008,0070), (0008,1090), (0018,1020), (0018,0060), (0018,0050), (0018,1210). |
-| `ageBand`, `sex` | Age as a band of at least 5 years (`40-64`, `80+`, `<18`, `unknown`); sex M, F, O or U. |
-| `ai` | `modelId`, `modelVersion`, `useCase`, `result` (positive, negative, indeterminate, failed), optional `score`, `threshold`, `outputClass`, `ordinal` grade, `ordinalLevels` (size of the grade scale, 2–20; grades are 0 … levels − 1), `resultDateTime`. |
-| `read` | The radiologist's read: `result` (positive, negative, uncertain), `source` (report-rules, report-llm, manual, unknown), `extractorVersion`, `labelDateTime`, optional `ordinal`. |
+| `accessionNumber` | Exam key (Assess-AI `exam.accessionNumber`), pseudonymised: a salted hash, never the accession number itself. See "Pseudonymised ids" below. |
+| `acrId` | Optional patient key (Assess-AI `patient.acrId`), pseudonymised the same way. Used for patient-level analyses. |
+| `examDate` | Study date (`exam.date`): ISO 8601 date (read as UTC midnight) or date-time **with a time zone** (`Z` or `+01:00`). A date-time without a zone is rejected, because browsers read it as local time and the same file would fall into different periods on different machines. Periods are computed in UTC. The same rule applies to every date field. |
+| `site` | Local site label. |
+| `examName`, `modalitiesInStudy`, `bodyPartExamined`, `contrast` | `exam.name` (study description), `exam.modalitiesInStudy`, `exam.bodyPartExamined`, `exam.contrast` (`yes` or `no`). |
+| `modality`, `manufacturer`, `modelName`, `stationName`, `softwareVersion`, `sliceThickness`, `convolutionKernel` | The scanner, from `dicomSeriesIndex`: DICOM (0008,0060), (0008,0070), (0008,1090), (0008,1010), (0018,1020), (0018,0050) in mm, (0018,1210). |
+| `kvp` | DICOM (0018,0060). TAMIAS only. |
+| `ageBand`, `sex`, `race`, `ethnicity` | Age as a band of at least 5 years (`40-49`, `70+`, `<18`, `unknown`); sex M, F, O or U; race and ethnicity from the Assess-AI value sets (HL7 race codes 2028-9, 2054-5, 2076-8, 2106-3 and ethnicity codes H, N, U are accepted and stored as the dictionary label). |
+| `aiResult` | `model`, `swVersion`, `manufacturer` (the AI vendor), `platform`, `resultIndicator` (what the result is about: ICH, PE, a RadElement id), `result` (positive, negative, indeterminate, failed), `rawResult` (the value as the product reported it), optional `score`, `threshold`, `outputClass`, `ordinal` grade, `ordinalLevels` (size of the grade scale, 2–20; grades are 0 … levels − 1), `inferenceDate`. |
+| `read` | The radiologist's read: `result` (positive, negative, uncertain), `source` (report-rules, report-llm, manual, unknown), `physicianId` (pseudonymised), `extractorVersion`, `labelDateTime`, optional `ordinal`. |
 | `aiShownToReader` | Whether the reader saw the AI output before reporting. Omit when unknown. |
 | `truth` | Adjudicated truth when available: `result`, `source` (adjudication, pathology, follow-up, consensus, other), `labelDateTime`. |
 
 The parser is strict. Unknown fields fail with the field path; fields that look like direct
-identifiers (`patientName`, `patientId`, `accessionNumber`, `birthDate`, `ageYears`, report text, ...)
-fail with a pointer to the pseudonymised field to use. A file with any invalid row is not loaded;
-the panel lists the first errors by line number. CSV uses snake_case columns
-(`exam_id`, `exam_datetime`, `ai_model_id`, `ai_result`, `read_result`, ...; see
-`MONITOR_CSV_COLUMNS`), any subset in any order. Binary cells accept `positive/negative`,
-`1/0`, `yes/no`, `true/false`. An empty file, or a CSV with only a header, is reported as
-"file contains no records".
+identifiers or exact ages (`patientName`, `patientId`, `birthDate`, `ageYears`, `reportText`,
+`deviceSerialNumber`, ...) fail with a pointer to the field to use. A file with any invalid row is
+not loaded; the panel lists the first errors by line number. CSV uses snake_case columns
+(`accession_number`, `exam_date`, `ai_model`, `ai_sw_version`, `ai_result`, `read_result`, ...; see
+`MONITOR_CSV_COLUMNS`), any subset in any order. Binary cells accept `positive/negative`, `1/0`,
+`yes/no`, `true/false`. An empty file, or a CSV with only a header, is reported as "file contains no
+records". The import also reads the Assess-AI AI Results CSV layout (section 8).
+
+One exam can have several rows when a model reports several findings: the duplicate check is on
+accession number, model, version and result indicator.
+
+### Version 1 records
+
+`tamias.monitor.v1` used TAMIAS's earlier names. They are still read, and converted on the way in
+(`migrateMonitorRecord` in `src/lib/monitor/schema.ts`):
+
+| v1 | v2 |
+|---|---|
+| `examId` / `exam_id` | `accessionNumber` / `accession_number` |
+| `patientKey` / `patient_key` | `acrId` / `acr_id` |
+| `examDateTime` / `exam_datetime` | `examDate` / `exam_date` |
+| `bodyPart` / `body_part` | `bodyPartExamined` / `body_part_examined` |
+| `scannerModel` / `scanner_model` | `modelName` / `model_name` |
+| `sliceThicknessMm` / `slice_thickness_mm` | `sliceThickness` / `slice_thickness` |
+| `ai.modelId` / `ai_model_id` | `aiResult.model` / `ai_model` |
+| `ai.modelVersion` / `ai_model_version` | `aiResult.swVersion` / `ai_sw_version` |
+| `ai.useCase` / `use_case` | `aiResult.resultIndicator` / `ai_result_indicator` |
+| `ai.resultDateTime` / `ai_result_datetime` | `aiResult.inferenceDate` / `ai_inference_date` |
+
+Values are not changed. Running the conversion on a v2 record returns it unchanged, so it is safe
+to run twice. Records saved in a profile before the change are converted when the Monitoring page
+loads them and written back once every saved record converts cleanly; if any saved record no longer
+validates, nothing is written and the page says how many were left out.
 
 ### Pseudonymised ids
 
-`examId` and `patientKey` must look like hashes: 16–128 lowercase hex characters, optionally after a
-short prefix such as `pt-` or `ex-` (`pt-0123456789abcdef`). Below 32 hex characters at least one
-must be a letter a–f, so an all-digit accession number or MRN cannot pass. Raw accession numbers
-(`12345678`, `ACC20240001`), MRNs and DICOM UIDs are rejected with a message that says to
-pseudonymise. This is a format check: it stops raw identifiers by accident, but it cannot prove a
-value was hashed.
+`accessionNumber`, `acrId` and `read.physicianId` must look like hashes: 16–128 lowercase hex
+characters, optionally after a short prefix such as `pt-` or `dr-` (`pt-0123456789abcdef`). Below 32
+hex characters at least one must be a letter a–f, so an all-digit accession number or MRN cannot
+pass. Raw accession numbers (`12345678`, `ACC20240001`), MRNs, physician IDs and DICOM UIDs are
+rejected with a message that says to pseudonymise. This is a format check: it stops raw identifiers
+by accident, but it cannot prove a value was hashed.
 
 When an import fails only because of raw ids, the panel offers **Pseudonymise IDs and import**: every
-`exam_id` / `patient_key` (CSV) or `examId` / `patientKey` (NDJSON) value is replaced, on this device,
-by the first 32 hex characters of SHA-256(salt + id). The salt is 32 random bytes from
-`crypto.getRandomValues`, generated once per local profile and kept in that profile's browser
-storage (`profileSalt` in `src/lib/workspace/profiles.ts`). It is never written to an export, so the
-pseudonyms cannot be reversed by hashing candidate accession numbers, and the same exam gets the
-same pseudonym on later imports in the same profile. Records built from local benchmark runs are
-hashed the same way. Every value is hashed, including ones that already look like hashes, so do not
-mix pre-hashed and raw files of the same exams.
+identifier column (`accession_number`, `acr_id`, `read_physician_id`, the v1 `exam_id` and
+`patient_key`, and the Assess-AI `Patient Identifier`, `Accession Number` and `Physician ID`) or
+NDJSON field is replaced, on this device, by the first 32 hex characters of SHA-256(salt + id). The
+salt is 32 random bytes from `crypto.getRandomValues`, generated once per local profile and kept in
+that profile's browser storage (`profileSalt` in `src/lib/workspace/profiles.ts`). It is never
+written to an export, so the pseudonyms cannot be reversed by hashing candidate accession numbers,
+and the same exam gets the same pseudonym on later imports in the same profile. Records built from
+local benchmark runs are hashed the same way. Every value is hashed, including ones that already
+look like hashes, so do not mix pre-hashed and raw files of the same exams.
+
+Assess-AI pseudonymises the same three identifiers, but centrally: ACR Connect replaces the patient
+ID with the ACR ID through its master patient index, and the ingest specification treats the
+physician ID as PHI. TAMIAS does the equivalent locally and never holds the raw values. It holds no
+other direct identifier: no names, no birth date, no exact age (the Assess-AI `patient.age` in years
+is binned on import and never stored), no report text and no device serial number.
 
 ### Records are kept per profile
 
@@ -87,7 +122,7 @@ adjudicated truth when you have it.
 | NPA | Negative percent agreement d / (b + d). Specificity against the read. |
 | Cohen's kappa | Agreement beyond chance, (pₒ − pₑ) / (1 − pₑ), with the Fleiss–Cohen–Everitt asymptotic SE (as statsmodels). Kappa is low when the finding is rare even if agreement is high. |
 | PABAK | Prevalence- and bias-adjusted kappa, 2pₒ − 1. Read it next to kappa when prevalence is low. |
-| Weighted kappa | For graded outputs (`ai.ordinal` vs `read.ordinal`), linear and quadratic weights with the SAS/statsmodels SE, shown in the panel and report when any exam has both grades. The table covers the whole scale 0 … `ai.ordinalLevels` − 1, so a grade nobody used still counts in the weights (dropping an unused middle grade changes the weights and the kappa). Without `ordinalLevels` the scale runs from 0 to the highest grade seen. |
+| Weighted kappa | For graded outputs (`aiResult.ordinal` vs `read.ordinal`), linear and quadratic weights with the SAS/statsmodels SE, shown in the panel and report when any exam has both grades. The table covers the whole scale 0 … `aiResult.ordinalLevels` − 1, so a grade nobody used still counts in the weights (dropping an unused middle grade changes the weights and the kappa). Without `ordinalLevels` the scale runs from 0 to the highest grade seen. |
 | Discordance lists | Exam ids that are AI-positive/read-negative and AI-negative/read-positive, for case review. |
 | Period series | The same statistics per calendar month or ISO week of the exam date, each with its own CI. Wide CIs in small months are expected; do not read a single month's dip as a trend. |
 
@@ -207,7 +242,8 @@ layout with only the monitoring section: agreement, weighted kappa for graded ou
 with x/n, drift alarms with parameters, subgroup tables, checklist). No scripts, stylesheets or
 images are referenced, so it opens offline. **Export records (NDJSON)** and **Export records (CSV)**
 write the loaded records back out in the two import formats. The pseudonymisation salt is never
-exported.
+exported. The Assess-AI file layouts and the accrual, concordance and case reports are in sections
+8.4 and 8.5.
 
 ## 6. Stop rules
 
@@ -309,106 +345,213 @@ limits in force after a reload are the ones the log last recorded.
 Code: `src/lib/monitor/audit-log.ts`, `src/lib/state/audit-store.ts`,
 `src/lib/monitor/useMonitorAudit.ts`.
 
-## 8. Assess-AI field mapping
+## 8. Assess-AI: field names, files and reports
 
-What we looked for (December 2026): the Assess-AI data elements or data dictionary, the submission
-format, the metrics it reports and the metadata it captures, from ACR sources. All page contents
-below come from search-engine excerpts of the pages listed: this environment could not open
-acr.org, nrdrsupport.acr.org, jacr.org or fda.gov directly, so no document was read in full.
+### 8.1 Documents
 
-**The dictionary exists but we have not read it.** The NRDR support site lists, under "Assess-AI
-Core Documents", an **Assess-AI Data Dictionary** (an Excel workbook, about 28.5 KB, "updated
-periodically as the registry evolves", describing every element, whether it is required or
-optional and its valid values) and an **Assess-AI Ingest Specification**
-(`AssessAI_Ingest 1.17.docx`, the accepted interfaces and schema requirements). We do not know
-whether the attachments need an NRDR login; the article pages themselves are indexed publicly. So
-**no Assess-AI element name is confirmed**, and TAMIAS keeps its own names: nothing was renamed and
-`tamias.monitor.v1` is unchanged. The table below is in `src/lib/monitor/assess-ai.ts`
-(`ASSESS_AI_MAPPING`), where each entry has an `assessAiElement` slot, null for now. Someone with
-the dictionary can fill those in and the names can then be swapped in one place;
-`tests/monitor.assess-ai.test.ts` keeps this table and the code in step.
+The field names, value sets and file layouts below were checked against three ACR documents
+supplied to the project (not redistributed here). They are cited by title, version and section; nothing is
+copied from them beyond element names, column names and value-set labels.
 
-Confirmed from ACR sources (the concept, not the element name):
+- **Assess-AI Ingest Specification**, version 2.1, dated 2024-10-16 (ACR NRDR; the designed PDF is
+  labelled v3 and runs to 47 pages, but its revision table ends at 2.1). Used: "Algorithm Results >
+  CSV Submission > Schema" (the AI Results CSV columns and the one-row-per-result-indicator rule),
+  the CSV examples in the same section (dates as YYYYMMDD), "Report Text > CSV Submission > Schema",
+  "DICOM Metadata > Schema" and "Appendix B: Data Dictionary Mappings" (the JSON keys of the AI
+  Results, Radiology Report and DICOM objects, and the CSV column each key maps to).
+- **Assess-AI Data Dictionary**, Excel workbook with one sheet and no version number, file dated
+  2025-05-28 (ACR NRDR). Used: element names, descriptions, value sets, required or optional,
+  who provides each element (site or ACR Connect) and the DICOM tag.
+- **Assess-AI Report User Guide**, version 1.0, dated 2025-04-21 (ACR Data Analysis and Research
+  Toolkit, DART). Used: the National Registry dashboard, the Facility and Corporate Accrual
+  reports and the Facility Concordance dashboard (section 8.5).
 
-- **Data categories**: image study metadata from the DICOM header, AI results, patient
-  demographics and radiology report text [acr-data]; sites submit de-identified AI output, report
-  text and DICOM study metadata including patient age and sex at birth through ACR Connect
-  [jacr-2026]. Facility details and patient ethnicity are also listed [acr-fda-2024]. No image
-  pixel data [jacr-2026].
-- **Standardised values**: scanner manufacturer, scanner model, AI manufacturer and AI model are
-  mapped to standard values, and AI findings to RadElement codes (for example RDE1287.0 and
-  RDE1287.1 for intracranial haemorrhage absent and present) [jacr-2026]. The registry tracks model
-  versioning [acr-performance].
-- **Submission**: through ACR Connect, which de-identifies patient IDs, accession numbers and
-  physician IDs with its master patient index before submission [nrdr-faq], converts the data to
-  JSON and uploads it to the ACR [jacr-2026]. ACR Connect takes manual CSV upload, HL7v2, DICOM,
-  DICOMweb and FHIR [acr-connect].
-- **Labels**: the report text is sent to a commercial LLM with a use-case-specific prompt to
-  extract the finding, which ACR calls "surrogate ground truth" [nrdr-faq]; concordance means
-  agreement with the report, not clinical accuracy [jacr-2026].
-- **Use cases**: intracranial haemorrhage, pulmonary embolism, pneumothorax, large-vessel
-  occlusion, bone age and cervical spine fracture [jacr-2026].
-- **Metrics and reports**: concordance and discordance rates between AI results and the report,
-  compared with national benchmarks and with similar facilities (region, facility type, trauma
-  level, urban or rural) [nrdr-faq, acr-reports]; use-case and algorithm specific, updated monthly,
-  in ACR DART; filters by scanner manufacturer, clinician and patient demographics [acr-reports].
+The ingest specification and the dictionary agree on every element name. Where they differ in
+detail, TAMIAS follows the dictionary for value sets and the specification for file layout; the
+differences are listed in 8.6.
 
-Not found in any ACR source: PPV, sensitivity or specificity as registry metrics, the exact DICOM
-tags, a protocol or series-description element, or a model-version element name. TAMIAS's
-overall agreement is the counterpart of Assess-AI concordance; PPA and NPA are agreement split by
-the read, not PPV.
+### 8.2 Field mapping
 
-| Column | Record field | Assess-AI concept | Evidence | Sources | Note |
-|---|---|---|---|---|---|
-| `exam_id` | `examId` | Accession number, de-identified by the ACR Connect master patient index | confirmed | [nrdr-faq], [acr-connect] | TAMIAS uses a salted SHA-256 made on this device instead. |
-| `patient_key` | `patientKey` | Patient ID, de-identified by the ACR Connect master patient index | confirmed | [nrdr-faq], [acr-connect] |  |
-| `exam_datetime` | `examDateTime` | Study date and time | inferred | — | Needed for the monthly concordance trend; not named in the public sources. |
-| `site` | `site` | Facility | confirmed | [nrdr-faq], [acr-fda-2024] |  |
-| `modality` | `modality` | DICOM header metadata: modality | inferred | [acr-data], [jacr-2026] |  |
-| `body_part` | `bodyPart` | DICOM header metadata: body part | inferred | [acr-data], [jacr-2026] |  |
-| `manufacturer` | `manufacturer` | Scanner manufacturer, mapped to standard values | confirmed | [jacr-2026], [acr-reports] |  |
-| `scanner_model` | `scannerModel` | Scanner model, mapped to standard values | confirmed | [jacr-2026] |  |
-| `station_name` | `stationName` | DICOM header metadata: station name | inferred | [acr-data], [jacr-2026] |  |
-| `software_version` | `softwareVersion` | DICOM header metadata: scanner software version | inferred | [acr-data], [jacr-2026] |  |
-| `kvp` | `kvp` | Technical parameters from the DICOM header: kVp | inferred | [acr-fda-2024] | The slides name "technical parameters" as a dashboard subgroup, not the tags. |
-| `slice_thickness_mm` | `sliceThicknessMm` | Technical parameters from the DICOM header: slice thickness | inferred | [acr-fda-2024] |  |
-| `convolution_kernel` | `convolutionKernel` | Technical parameters from the DICOM header: reconstruction kernel | inferred | [acr-fda-2024] |  |
-| `age_band` | `ageBand` | Patient age (from the DICOM header) | confirmed | [jacr-2026], [acr-fda-2024] | TAMIAS keeps a band of at least 5 years, never the exact age. |
-| `sex` | `sex` | Sex at birth (from the DICOM header) | confirmed | [jacr-2026], [acr-fda-2024] |  |
-| `ai_model_id` | `ai.modelId` | AI model, mapped to standard values | confirmed | [jacr-2026] | Assess-AI also records the AI manufacturer; TAMIAS has no separate field for it. |
-| `ai_model_version` | `ai.modelVersion` | Model version | confirmed | [acr-performance] | ACR says the registry tracks versioning; the element is not named. |
-| `use_case` | `ai.useCase` | Use case (ICH, PE, pneumothorax, LVO, bone age, cervical spine fracture) | confirmed | [jacr-2026], [acr-reports] |  |
-| `ai_result` | `ai.result` | AI output, normalised to RadElement values (for example RDE1287 for ICH absent or present) | confirmed | [jacr-2026] |  |
-| `ai_score` | `ai.score` | Raw AI score | inferred | — |  |
-| `ai_threshold` | `ai.threshold` | Operating threshold | inferred | — |  |
-| `ai_class` | `ai.outputClass` | Output class for multi-class products | inferred | — |  |
-| `ai_ordinal` | `ai.ordinal` | Graded output | inferred | — |  |
-| `ai_ordinal_levels` | `ai.ordinalLevels` | Size of the grade scale | inferred | — |  |
-| `ai_result_datetime` | `ai.resultDateTime` | Time the AI result was produced | inferred | — |  |
-| `ai_shown_to_reader` | `aiShownToReader` | Whether the reader saw the AI output | not-collected | [jacr-2026] |  |
-| `read_result` | `read.result` | Finding extracted from the de-identified report text by an LLM ("surrogate ground truth") | confirmed | [nrdr-faq], [jacr-2026] | Assess-AI receives the report text and extracts the label centrally; TAMIAS takes only the label and never the text. |
-| `read_source` | `read.source` | How the label was obtained (Assess-AI: always an LLM) | confirmed | [nrdr-faq] |  |
-| `read_extractor_version` | `read.extractorVersion` | Version of the use-case prompt | inferred | — |  |
-| `read_label_datetime` | `read.labelDateTime` | Time the report was signed or the label extracted | inferred | — |  |
-| `read_ordinal` | `read.ordinal` | Graded read | inferred | — |  |
-| `truth_result` | `truth.result` | Adjudicated truth (the registry uses report labels only) | not-collected | [nrdr-faq], [jacr-2026] |  |
-| `truth_source` | `truth.source` | Source of adjudicated truth | not-collected | [nrdr-faq] |  |
-| `truth_label_datetime` | `truth.labelDateTime` | Time of adjudication | not-collected | [nrdr-faq] |  |
+Every TAMIAS field and the Assess-AI element it fills. The table is `ASSESS_AI_MAPPING` in
+`src/lib/monitor/assess-ai.ts`, and the full element list (with tags and who provides each) is
+`ASSESS_AI_ELEMENTS`; `tests/monitor.assess-ai.test.ts` checks that every element named here is in
+the dictionary, that every required element a site provides is filled, and that this table matches
+the code. All element names are confirmed against the documents above.
 
-`confirmed`: an ACR source says the registry captures this concept. `inferred`: our reading
-(typical DICOM header fields, or something a monthly trend needs); no ACR source names it.
-`not-collected`: an ACR source says the registry does not have it. The Assess-AI element name
-column is empty in every row until the dictionary is read.
+Match: **same** (same meaning and values), **pseudonymised** (hashed on this device), **banded**
+(age group instead of years), **binarised** (positive, negative, indeterminate or failed),
+**derived** (a label taken from the element, not the element), **nearest** (closest TAMIAS
+concept; Assess-AI fills the element another way), **tamias-only** (no Assess-AI element).
 
-Assess-AI collects these, and a TAMIAS record does not:
+| Column | Record field | Assess-AI element | Dictionary name | Required | Match | Note |
+|---|---|---|---|---|---|---|
+| `accession_number` | `accessionNumber` | `exam.accessionNumber` | Accession Number | required | pseudonymised | Salted SHA-256 made on this device; raw accession numbers are refused. |
+| `acr_id` | `acrId` | `patient.acrId` | ACR ID | required | pseudonymised | Assess-AI derives the ACR ID from the patient ID with the ACR Connect MPI service; TAMIAS uses a local salted hash in the same place. |
+| `exam_date` | `examDate` | `exam.date` | Date | required | same | ISO 8601 in TAMIAS; written as YYYYMMDD in the Assess-AI CSV. |
+| `site` | `site` | `organization.facilityId` | Facility ID | required | nearest | A free local label. Assess-AI sets the facility, corporate and Connect node IDs itself. |
+| `exam_name` | `examName` | `exam.name` | Name | optional | same |  |
+| `modalities_in_study` | `modalitiesInStudy` | `exam.modalitiesInStudy` | Modalities in Study | optional | same |  |
+| `modality` | `modality` | `dicomSeriesIndex.modality` | Modality | optional | same | Also written to the Modality CSV column when modalities_in_study is empty. |
+| `body_part_examined` | `bodyPartExamined` | `exam.bodyPartExamined` | Body Part Examined | optional | same |  |
+| `contrast` | `contrast` | `exam.contrast` | Contrast | optional | same |  |
+| `manufacturer` | `manufacturer` | `dicomSeriesIndex.manufacturer` | Manufacturer | optional | same | The scanner manufacturer, not the AI vendor (ai_manufacturer). |
+| `model_name` | `modelName` | `dicomSeriesIndex.modelName` | Model Name | optional | same |  |
+| `station_name` | `stationName` | `dicomSeriesIndex.stationName` | Station Name | optional | same |  |
+| `software_version` | `softwareVersion` | `dicomSeriesIndex.softwareVersion` | Software Version | optional | same | The scanner software, not the AI version (ai_sw_version). |
+| `kvp` | `kvp` | none | — | — | tamias-only | Kept for CT drift checks; not in the dictionary. |
+| `slice_thickness` | `sliceThickness` | `dicomSeriesIndex.sliceThickness` | Slice Thickness | optional | same |  |
+| `convolution_kernel` | `convolutionKernel` | `dicomSeriesIndex.convolutionKernel` | Convolution Kernel | optional | same |  |
+| `age_band` | `ageBand` | `patient.age` | Age | optional | banded | Assess-AI takes the age in years (0 to 125). TAMIAS stores the dashboard age group instead and leaves Age empty on export. |
+| `sex` | `sex` | `patient.sex` | Sex | optional | same | M, F or O; TAMIAS also allows U (unknown), exported as empty. |
+| `race` | `race` | `patient.race` | Race | optional | same |  |
+| `ethnicity` | `ethnicity` | `patient.ethnicity` | Ethnicity | optional | same |  |
+| `ai_model` | `aiResult.model` | `aiResult.model` | AI Result- model | required | same |  |
+| `ai_sw_version` | `aiResult.swVersion` | `aiResult.swVersion` | AI Result- sw Version | required | same |  |
+| `ai_manufacturer` | `aiResult.manufacturer` | `aiResult.manufacturer` | AI Result- Manufacturer | required | same |  |
+| `ai_platform` | `aiResult.platform` | `aiResult.platform` | AI Result- platform | optional | same |  |
+| `ai_result_indicator` | `aiResult.resultIndicator` | `aiResult.resultIndicator` | AI Result- Result Indicator | required | same |  |
+| `ai_result` | `aiResult.result` | `aiResult.result` | AI Result- Result | required | binarised | Used for agreement. Exported when ai_raw_result is empty. |
+| `ai_raw_result` | `aiResult.rawResult` | `aiResult.result` | AI Result- Result | required | same | The value as the product reported it (a word, a RadElement code or a measurement). |
+| `ai_score` | `aiResult.score` | none | — | — | tamias-only |  |
+| `ai_threshold` | `aiResult.threshold` | none | — | — | tamias-only |  |
+| `ai_class` | `aiResult.outputClass` | none | — | — | tamias-only |  |
+| `ai_ordinal` | `aiResult.ordinal` | none | — | — | tamias-only |  |
+| `ai_ordinal_levels` | `aiResult.ordinalLevels` | none | — | — | tamias-only |  |
+| `ai_inference_date` | `aiResult.inferenceDate` | `aiResult.inferenceDate` | AI Result- Inference Date | required | same | ISO 8601 in TAMIAS; YYYYMMDD in the Assess-AI CSV. |
+| `ai_shown_to_reader` | `aiShownToReader` | none | — | — | tamias-only |  |
+| `read_result` | `read.result` | `radiologyReport.reportText` | Report Text | required | derived | The finding taken from the report. Assess-AI receives the text and labels it centrally; TAMIAS never stores the text. |
+| `read_source` | `read.source` | none | — | — | tamias-only |  |
+| `read_physician_id` | `read.physicianId` | `radiologyReport.physicianId` | Physician ID | optional | pseudonymised | Hashed like the accession number. |
+| `read_extractor_version` | `read.extractorVersion` | none | — | — | tamias-only |  |
+| `read_label_datetime` | `read.labelDateTime` | none | — | — | tamias-only |  |
+| `read_ordinal` | `read.ordinal` | none | — | — | tamias-only |  |
+| `truth_result` | `truth.result` | none | — | — | tamias-only | Assess-AI compares against report labels only. |
+| `truth_source` | `truth.source` | none | — | — | tamias-only |  |
+| `truth_label_datetime` | `truth.labelDateTime` | none | — | — | tamias-only |  |
 
-| Assess-AI concept | Evidence | Sources | Why not in TAMIAS |
-|---|---|---|---|
-| Radiology report text, de-identified | confirmed | [jacr-2026], [acr-data] | Report text can identify the patient; TAMIAS keeps only the extracted label. |
-| AI manufacturer, mapped to standard values | confirmed | [jacr-2026] | No separate field yet; include the vendor in ai_model_id. |
-| Patient ethnicity | confirmed | [acr-fda-2024] | Not collected by TAMIAS. |
-| Reading physician, de-identified (reports can be filtered by clinician) | confirmed | [nrdr-faq], [acr-reports] | TAMIAS does not track individual readers. |
-| Facility characteristics for peer comparison: region, facility type, trauma level, urban or rural | confirmed | [nrdr-faq] | TAMIAS has no national benchmark to compare with. |
+### 8.3 Elements TAMIAS does not hold
+
+The required elements a site provides are all held: `patient.acrId`, `exam.accessionNumber`,
+`exam.date` and the six required `aiResult` elements. Report text is required in a Radiology Report
+object, and TAMIAS never stores it. The rest:
+
+| Assess-AI element | Dictionary name | Required | Provided by | Why TAMIAS does not hold it |
+|---|---|---|---|---|
+| `organization.corporateID` | Corporate ID | required | ACR Connect | Filled by ACR Connect; left empty on export. |
+| `organization.connectNodeID` | Connect Node Id | required | ACR Connect | Filled by ACR Connect; left empty on export. |
+| `patient.datavantId` | datavantId | optional | site, replaced by ACR Connect | Tokens are attached by ACR Connect; TAMIAS does not collect them. |
+| `dicomSeriesIndex.deviceSerialNumber` | Device Serial Number | optional | site | Not collected on purpose: it identifies a single device. Station name and model name are enough to follow a scanner. |
+| `dicomSeriesIndex.lastCalibration` | Last Calibration | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.spatialResolution` | Spatial Resolution | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.lossyImageCompression` | Lossy Image Compression | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.imageType` | Image Type | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.laterality` | Laterality | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.imageLaterality` | Image Laterality | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.contrastBolusAgent` | Contrast Bolus Agent | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.patientPosition` | Patient Position | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.scanningSequence` | Scanning Sequence | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.acquisitionType` | Acquisition Type | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.temporalResolution` | Temporal Resolution | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.receiveCoilName` | Receive Coil Name | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.transmitCoilName` | Transmit Coil Name | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.magneticFieldStrength` | Magnetic Field Strength | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.scanOptions` | Scan Options | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.patientOrientation` | Patient Orientation | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.outputPower` | Output Power | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.transducerType` | Transducer Type | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.transducerData` | Transducer Data | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.viewPosition` | View Position | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.radiopharmaceutical` | Radiopharmaceutical | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.radionuclideTotalDose` | Radionuclide Total Dose | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.seriesDescription` | Series Description (dictionary only) | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+| `dicomSeriesIndex.sopClassUid` | SOP Class UID (dictionary only) | optional | site | Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use. |
+
+The two rows marked "dictionary only" are in the dictionary sheet but have no Appendix B key; the
+keys shown are TAMIAS's names for them.
+
+### 8.4 Files in the Assess-AI layout
+
+All local files. TAMIAS does not upload them and adds no network call; sending data to ACR remains
+the site's own ACR Connect setup. Code: `src/lib/monitor/assess-ai-io.ts`.
+
+- **Export AI Results CSV (Assess-AI)**: the 18 columns of the AI Results CSV in the specification's
+  order (`Patient Identifier` through `Contrast Indication`), one row per record, so one row per
+  result indicator. Study Date and Inference Date are YYYYMMDD. `AI Result` is the raw value when
+  the record has one, otherwise the binarised result. Identifiers are the local pseudonyms. `Age` is
+  always empty, because TAMIAS holds only an age group. Sex U is written as empty. Before you export,
+  the page lists the required columns that would be empty, with row counts (for example AI
+  manufacturer or inference date for records imported from v1 files).
+- **Export data dictionary objects (JSON)**: an "AI Result" object per record with the Appendix B
+  groups (`projectName`, `projectElement`, `organization`, `patient`, `exam`, `aiResult`), and a
+  "DICOM Index" object per accession number with one `dicomSeriesIndex` entry holding the scanner
+  fields TAMIAS keeps. The appendix's `info`, `mapping` and `requirement` wrappers are dropped; each
+  element carries its value, or null when unknown. The `organization` ids are null: ACR Connect sets
+  them. No Radiology Report objects are written, because they need the report text.
+- **Import**: a CSV whose header has `Patient Identifier`, `Accession Number` and `Result
+  Indicator` is read as an AI Results file. Columns are matched by name in any order; columns
+  outside the layout are ignored and not stored (a `Patient Name` column, for example). The required
+  columns must be present and filled. YYYYMMDD dates become ISO dates. `AI Result` is kept as
+  `rawResult` and binarised: positive, present, true, yes, 1 become positive, their opposites
+  negative, anything else (a RadElement code, a measurement) indeterminate, which keeps it out of the
+  agreement statistics until you map it. `Age` in years is put in the dashboard age group and the
+  years are dropped. `Modality` fills `modalitiesInStudy`, and `modality` too when it is a single
+  code. Raw identifiers are refused; **Pseudonymise IDs and import** hashes the identifier columns
+  first.
+
+Value sets: sex M, F, O; race and ethnicity as in the dictionary (section 1 lists the accepted HL7
+codes); contrast yes or no.
+
+### 8.5 Reports
+
+The Monitoring page mirrors three DART reports from the Report User Guide, computed from the
+records on this device (`src/lib/monitor/registry-reports.ts`, `src/components/MonitoringRegistry.tsx`).
+
+- **Accrual and completeness** (the guide's Facility and Corporate Accrual reports). For each
+  accession number: whether the AI result, the radiology report and the DICOM study arrived, and
+  "Complete" when all three did, otherwise "Partial", with counts per artifact by day. The report
+  counts as received when the record has a read label; the DICOM study when the record has scanner
+  fields. The corporate view's flag for accessions with only an AI result is shown as "AI result
+  only". TAMIAS has no submission time, so the daily counts use the inference, label and study
+  dates. The table can be filtered and downloaded as CSV with the guide's column names.
+- **Concordance by use case and algorithm** (the Facility Concordance dashboard). Groups are the
+  result indicator and the AI manufacturer and model, as in the guide. For each month of study
+  date: exams, concordant and discordant counts with percentages, the concordance rate with a 95%
+  interval, and AI-positive and report-positive counts (incidence by the report). Exams with an
+  indeterminate or failed AI result, or an uncertain or missing read, are left out and counted.
+- **Cases**: concordant or discordant exams for the selected group, filterable by flag and month,
+  with the guide's columns (Accession #, Patient Id, Physician Id, Study Date, Scanner
+  Manufacturer, Scanner Station Name, Scanner Software Version, age group, Sex, Concordance Flag)
+  plus the direction of the disagreement, and a CSV download. Ids are the profile's pseudonyms;
+  as in Assess-AI, the cross-walk back to the patient happens on site.
+
+The National Registry dashboard's breakdowns (use case, scanner manufacturer, age group, sex) are
+covered by the Subgroups view (section 4). TAMIAS now bins ages into the same groups (<18, 18-29,
+30-39, 40-49, 50-59, 60-69, 70+) when it builds records from years.
+
+### 8.6 Gaps and differences
+
+- **Confidence interval.** The guide shows a 95% interval around the national concordance rate
+  but does not say how ACR computes it. TAMIAS uses the Wilson score interval for every
+  proportion. National and peer-facility rates need other sites' data and are not available.
+- **Age.** Assess-AI takes `patient.age` in years (0 to 125). TAMIAS keeps an age group only, so the
+  exported Age column is empty.
+- **Race and ethnicity codes.** The specification asks for HL7 table 0005 and 0189 codes in the
+  CSV; the dictionary lists labels. TAMIAS stores and exports the dictionary labels and reads both.
+  The dictionary lists American Indian and Alaska Native separately, so HL7 code 1002-5 (which
+  covers both) is not accepted.
+- **AI result values.** Assess-AI keeps the raw result (a word, a RadElement code or a
+  measurement) and maps RadElement values centrally. TAMIAS needs a binary result for agreement:
+  common words are mapped on import, anything else is indeterminate until mapped.
+- **Report text and the label.** Assess-AI receives the report and labels it centrally. TAMIAS
+  never stores report text; the read label comes from the site (rules, a local model or manual
+  entry). There is no Radiology Report CSV export.
+- **Identifiers.** Assess-AI replaces the patient ID, accession number and physician ID through
+  the ACR Connect master patient index; TAMIAS uses a local salted hash. The two are not the same
+  values. `patient.datavantId` and the `organization` ids are set by ACR Connect and left empty.
+- **Device serial number** is not collected on purpose (it identifies one device); the other
+  optional DICOM series elements are not held yet.
+- **Interfaces.** The specification also defines HL7v2 and FHIR submission and DICOM
+  transfer; those are ACR Connect interfaces and TAMIAS does not implement them.
 
 **ARCH-AI and accreditation.** ARCH-AI (2024) recognises sites that attest to criteria in
 governance, model selection and inventory, acceptance testing, security, training and
@@ -422,17 +565,11 @@ https://www.acr.org/News-and-Publications/Media-Center/2026/first-practice-param
 TAMIAS's monitoring, stop-rule log and audit log can be evidence for the monitoring criterion; they
 are not an Assess-AI submission.
 
-Sources:
-
-- [acr-performance] ACR Data Science Institute, "Assess-AI Algorithm Performance Monitoring": https://www.acr.org/Data-Science-and-Informatics/AI-in-Your-Practice/Performance-Monitoring
-- [acr-data] ACR Data Science Institute, "What Data is Used For (Assess-AI)": https://www.acr.org/Data-Science-and-Informatics/AI-in-Your-Practice/Performance-Monitoring/What-Data-is-Used
-- [acr-reports] ACR Data Science Institute, "Assess-AI Reports": https://www.acr.org/Data-Science-and-Informatics/AI-in-Your-Practice/Performance-Monitoring/Reports
-- [nrdr-faq] ACR NRDR support, "Assess-AI FAQs": https://nrdrsupport.acr.org/support/solutions/articles/11000129782-assess-ai-faqs
-- [nrdr-dictionary] ACR NRDR support, "Assess-AI Data Dictionary (Excel attachment; not read)": https://nrdrsupport.acr.org/support/solutions/articles/11000129783-assess-ai-data-dictionary
-- [nrdr-ingest] ACR NRDR support, "Assess-AI Ingest Specification (AssessAI_Ingest 1.17.docx; not read)": https://nrdrsupport.acr.org/support/solutions/articles/11000129784-assess-ai-ingest-specification
-- [acr-connect] ACR Connect support, "ACR Connect overview": https://acrconnectsupport.acr.org/support/solutions/articles/11000129786-overview
-- [jacr-2026] Journal of the American College of Radiology, "ACR's Assess-AI: A Registry for Real-World Performance Monitoring of Clinical Imaging AI (JACR 2026, DOI 10.1016/j.jacr.2026.04.024)": https://www.jacr.org/article/S1546-1440(26)00231-0/fulltext
-- [acr-fda-2024] ACR, hosted by FDA, "American College of Radiology Assess-AI (ACR slides, FDA Digital Health Advisory Committee)": https://www.fda.gov/media/184092/download
+Background on the registry (public pages): ACR Data Science Institute, "Assess-AI Algorithm
+Performance Monitoring", https://www.acr.org/Data-Science-and-Informatics/AI-in-Your-Practice/Performance-Monitoring;
+ACR NRDR support, "Assess-AI FAQs", https://nrdrsupport.acr.org/support/solutions/articles/11000129782-assess-ai-faqs;
+Coombs LP et al., "ACR's Assess-AI: A Registry for Real-World Performance Monitoring of Clinical
+Imaging AI", *JACR* 2026, DOI 10.1016/j.jacr.2026.04.024.
 
 ## 9. Limits
 
@@ -460,7 +597,8 @@ on them.
 - **ACR Assess-AI** (launched 2024) is a national registry in the ACR NRDR that collects DICOM header
   metadata, AI results, demographics and report text, and compares AI results with labels extracted
   from reports by an LLM. What it collects and reports, and how TAMIAS fields map to it, is in
-  section 8. Coombs LP et al., *JACR*, published online 2026-04-29, DOI
+  section 8, checked against the Ingest Specification v2.1, the Data Dictionary and the Report User
+  Guide v1.0. Coombs LP et al., *JACR*, published online 2026-04-29, DOI
   10.1016/j.jacr.2026.04.024. The paper states that concordance means agreement with the report, not
   clinical accuracy, and the registry does not record whether the reader saw the AI output.
 - **ACR ARCH-AI** (2024) site recognition includes local acceptance testing, monitoring performance

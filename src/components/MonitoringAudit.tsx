@@ -122,7 +122,7 @@ function StopRuleItem({
         Statistic {num(t.statistic)}, threshold {num(t.threshold)}
         {t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}. Baseline {count(w.baseline.n, 'exam')} ({day(w.baseline.from)} to{' '}
         {day(w.baseline.to)}), monitoring {count(w.monitoring.n, 'exam')} ({day(w.monitoring.from)} to {day(w.monitoring.to)}). Model{' '}
-        {t.models.map((m) => `${m.modelId} ${m.modelVersion}`).join(', ') || 'unknown'}.
+        {t.models.map((m) => `${m.model} ${m.swVersion}`).join(', ') || 'unknown'}.
       </div>
       <div className="break-words">{t.message}</div>
       {rule.decisions.length > 0 && (

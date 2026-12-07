@@ -36,7 +36,7 @@ test('monitoring panel imports records and shows concordance, drift, subgroups a
   await expect(alarms.getByTestId('monitoring-alarms-performance')).toContainText(/\d+ alarms?, \d+ warnings?/);
 
   // Subgroups: NPA by scanner model flags the updated scanner.
-  await panel.getByLabel('Subgroup field').selectOption('scannerModel');
+  await panel.getByLabel('Subgroup field').selectOption('modelName');
   await panel.getByLabel('Subgroup metric').selectOption('npa');
   const sub = panel.getByTestId('monitoring-subgroups');
   await expect(sub.getByRole('row', { name: /Revolution CT/ })).toContainText('CI below overall');
@@ -66,7 +66,7 @@ test('monitoring panel imports records and shows concordance, drift, subgroups a
     panel.getByRole('button', { name: 'Export records (CSV)' }).click(),
   ]);
   const lines = readFileSync((await csv.path())!, 'utf8').split('\n');
-  expect(lines[0]).toMatch(/^exam_id,patient_key,exam_datetime,/);
+  expect(lines[0]).toMatch(/^accession_number,acr_id,exam_date,/);
   expect(lines).toHaveLength(201);
 
   expect(errors).toEqual([]);
@@ -145,7 +145,7 @@ test('monitoring panel rejects a file with identifier columns and says why', asy
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles({
     name: 'bad.csv',
     mimeType: 'text/csv',
-    buffer: Buffer.from('exam_id,patient_name,exam_datetime\ne000000000000001,DOE^JANE,2024-01-01\n'),
+    buffer: Buffer.from('accession_number,patient_name,exam_date\ne000000000000001,DOE^JANE,2024-01-01\n'),
   });
   await expect(panel.getByRole('alert')).toContainText('direct identifier');
   await expect(panel).not.toContainText('200 exams');
@@ -158,7 +158,7 @@ test('monitoring panel pseudonymises raw accession numbers on request', async ({
     await page.goto('/#/benchmark/monitoring');
   }
   const csv = [
-    'exam_id,patient_key,exam_datetime,ai_model_id,ai_model_version,ai_result,read_result,read_source',
+    'accession_number,acr_id,exam_date,ai_model,ai_sw_version,ai_result,read_result,read_source',
     '12345678,MRN0042,2024-02-01,m,1,positive,positive,manual',
     'ACC20240001,MRN0043,2024-02-02,m,1,negative,negative,manual',
   ].join('\n');
@@ -182,3 +182,4 @@ test('monitoring panel pseudonymises raw accession numbers on request', async ({
   });
   await expect(panel.getByRole('alert')).toContainText('file contains no records');
 });
+

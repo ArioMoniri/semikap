@@ -157,7 +157,7 @@ describe('export', () => {
   });
 
   it('refuses a file that is not an audit export', () => {
-    expect(() => parseAuditNdjson('{"schema":"tamias.monitor.v1"}\n')).toThrow(/not a TAMIAS audit log/);
+    expect(() => parseAuditNdjson('{"schema":"tamias.monitor.v2"}\n')).toThrow(/not a TAMIAS audit log/);
     expect(() => parseAuditNdjson('')).toThrow(/not a TAMIAS audit log/);
   });
 

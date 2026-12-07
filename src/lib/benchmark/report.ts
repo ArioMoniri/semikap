@@ -102,7 +102,7 @@ function stopRulesHtml(rules: readonly StopRuleEntry[], head: { seq: number; has
       const window =
         `baseline ${w.baseline.n} exams (${day(w.baseline.from)} to ${day(w.baseline.to)}); ` +
         `monitoring ${w.monitoring.n} exams (${day(w.monitoring.from)} to ${day(w.monitoring.to)})`;
-      const models = t.models.map((x) => `${x.modelId} ${x.modelVersion}`).join(', ');
+      const models = t.models.map((x) => `${x.model} ${x.swVersion}`).join(', ');
       const rule = `${t.ruleLabel} (${t.layer}${where ? `: ${where}` : ''})${t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}`;
       const decisions = r.decisions.length ? r.decisions : [null];
       decisions.forEach((d, i) => {

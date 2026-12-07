@@ -10,10 +10,10 @@ const RECORDS = parseMonitorNdjson(readFileSync('examples/monitoring/sample.ndjs
 
 describe('monitoring report thresholds', () => {
   it('passes alarm limits through to the drift result', () => {
-    const def = buildMonitoringReport(RECORDS, { generatedAt: 'now', stratifyBy: 'scannerModel' });
+    const def = buildMonitoringReport(RECORDS, { generatedAt: 'now', stratifyBy: 'modelName' });
     const strict = buildMonitoringReport(RECORDS, {
       generatedAt: 'now',
-      stratifyBy: 'scannerModel',
+      stratifyBy: 'modelName',
       params: { cusumH: 50, psiAlarm: 5, alpha: 1e-12 },
     });
     expect(strict.drift!.parameters).toMatchObject({ cusumH: 50, psiAlarm: 5, alpha: 1e-12 });
@@ -24,7 +24,7 @@ describe('monitoring report thresholds', () => {
 
 describe('stop rules and audit head in the HTML report', () => {
   it('lists each stop-rule event with its decision and prints the audit head hash', async () => {
-    const report = buildMonitoringReport(RECORDS, { generatedAt: 'now', stratifyBy: 'scannerModel' });
+    const report = buildMonitoringReport(RECORDS, { generatedAt: 'now', stratifyBy: 'modelName' });
     const triggers = stopRuleTriggers(RECORDS, report.drift!).slice(0, 2);
     let log: AuditRecord[] = [];
     for (const e of alarmRaisedEvents([], triggers, 'Dr <A>')) log = [...log, await appendAuditRecord(log, e)];

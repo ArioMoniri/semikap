@@ -1,155 +1,241 @@
 /**
- * How the `tamias.monitor.v1` fields relate to what the ACR Assess-AI
- * registry collects, from public ACR sources (December 2026).
+ * How the `tamias.monitor.v2` fields map to the ACR Assess-AI data
+ * dictionary, checked against the official documents:
  *
- * The Assess-AI Data Dictionary (an Excel workbook) and the Ingest
- * Specification ("AssessAI_Ingest 1.17.docx") are listed on the NRDR support
- * site, but we have not been able to read either, so no Assess-AI element
- * name is confirmed: `assessAiElement` is null everywhere. What the public
- * sources do confirm is which kinds of data the registry takes; `evidence`
- * says, per field, whether that concept is confirmed by an ACR source,
- * inferred by us, or not collected by the registry.
+ * - Assess-AI Ingest Specification, version 2.1 (16 Oct 2024), Appendix B
+ *   "Data Dictionary Mappings": the element keys (`exam.accessionNumber`,
+ *   `aiResult.swVersion`, ...) and the CSV column each one maps to.
+ * - Assess-AI Data Dictionary (Excel workbook, one sheet, no version number;
+ *   file dated 28 May 2025): element names, value sets, required or optional,
+ *   who provides each element, and the DICOM tag.
+ * - Assess-AI Report User Guide, version 1.0 (21 Apr 2025): the DART reports
+ *   that the Monitoring page mirrors (see `registry-reports.ts`).
  *
- * Once someone with the dictionary fills in `assessAiElement`, the names can
- * be swapped in one place (and docs/MONITORING.md, which a test keeps in
- * step with this table).
+ * Every Assess-AI element is listed in {@link ASSESS_AI_ELEMENTS}. Every
+ * TAMIAS field is listed in {@link ASSESS_AI_MAPPING} with the element it
+ * fills (or null for TAMIAS-only fields) and how the value relates. Elements
+ * TAMIAS does not hold are in {@link ASSESS_AI_ELEMENTS_NOT_IN_TAMIAS} with
+ * the reason. docs/MONITORING.md section 8 prints the same tables; a test
+ * keeps the two in step.
  */
 
-export type AssessAiEvidence = 'confirmed' | 'inferred' | 'not-collected';
-
-export type AssessAiCategory =
-  | 'image study metadata'
-  | 'AI result'
-  | 'patient demographics'
-  | 'radiology report'
-  | 'facility'
-  | 'identifiers';
-
-interface AssessAiSource {
+export interface AssessAiDocument {
   title: string;
-  publisher: string;
-  url: string;
+  version: string;
+  date: string;
+  note: string;
 }
 
-/** Public sources the mapping relies on. Search excerpts only; see docs/MONITORING.md. */
-export const ASSESS_AI_SOURCES = {
-  'acr-performance': {
-    title: 'Assess-AI Algorithm Performance Monitoring',
-    publisher: 'ACR Data Science Institute',
-    url: 'https://www.acr.org/Data-Science-and-Informatics/AI-in-Your-Practice/Performance-Monitoring',
+export const ASSESS_AI_DOCUMENTS = {
+  ingest: {
+    title: 'Assess-AI Ingest Specification',
+    version: '2.1',
+    date: '2024-10-16',
+    note: 'ACR NRDR. The designed PDF is labelled v3; its revision table ends at 2.1. Appendix B holds the data dictionary mappings.',
   },
-  'acr-data': {
-    title: 'What Data is Used For (Assess-AI)',
-    publisher: 'ACR Data Science Institute',
-    url: 'https://www.acr.org/Data-Science-and-Informatics/AI-in-Your-Practice/Performance-Monitoring/What-Data-is-Used',
+  dictionary: {
+    title: 'Assess-AI Data Dictionary',
+    version: 'none stated',
+    date: '2025-05-28',
+    note: 'ACR NRDR Excel workbook with one sheet; the date is the file date.',
   },
-  'acr-reports': {
-    title: 'Assess-AI Reports',
-    publisher: 'ACR Data Science Institute',
-    url: 'https://www.acr.org/Data-Science-and-Informatics/AI-in-Your-Practice/Performance-Monitoring/Reports',
+  reportGuide: {
+    title: 'Assess-AI Report User Guide',
+    version: '1.0',
+    date: '2025-04-21',
+    note: 'ACR. Describes the National Registry, Accrual and Facility Concordance dashboards.',
   },
-  'nrdr-faq': {
-    title: 'Assess-AI FAQs',
-    publisher: 'ACR NRDR support',
-    url: 'https://nrdrsupport.acr.org/support/solutions/articles/11000129782-assess-ai-faqs',
-  },
-  'nrdr-dictionary': {
-    title: 'Assess-AI Data Dictionary (Excel attachment; not read)',
-    publisher: 'ACR NRDR support',
-    url: 'https://nrdrsupport.acr.org/support/solutions/articles/11000129783-assess-ai-data-dictionary',
-  },
-  'nrdr-ingest': {
-    title: 'Assess-AI Ingest Specification (AssessAI_Ingest 1.17.docx; not read)',
-    publisher: 'ACR NRDR support',
-    url: 'https://nrdrsupport.acr.org/support/solutions/articles/11000129784-assess-ai-ingest-specification',
-  },
-  'acr-connect': {
-    title: 'ACR Connect overview',
-    publisher: 'ACR Connect support',
-    url: 'https://acrconnectsupport.acr.org/support/solutions/articles/11000129786-overview',
-  },
-  'jacr-2026': {
-    title: "ACR's Assess-AI: A Registry for Real-World Performance Monitoring of Clinical Imaging AI (JACR 2026, DOI 10.1016/j.jacr.2026.04.024)",
-    publisher: 'Journal of the American College of Radiology',
-    url: 'https://www.jacr.org/article/S1546-1440(26)00231-0/fulltext',
-  },
-  'acr-fda-2024': {
-    title: 'American College of Radiology Assess-AI (ACR slides, FDA Digital Health Advisory Committee)',
-    publisher: 'ACR, hosted by FDA',
-    url: 'https://www.fda.gov/media/184092/download',
-  },
-} as const satisfies Record<string, AssessAiSource>;
+} as const satisfies Record<string, AssessAiDocument>;
 
-type SourceKey = keyof typeof ASSESS_AI_SOURCES;
+export type AssessAiRequirement = 'required' | 'optional';
+
+/** One element of the Assess-AI data dictionary. */
+export interface AssessAiElement {
+  /** Appendix B key path, e.g. "exam.accessionNumber". */
+  element: string;
+  /** Element name as the data dictionary writes it. */
+  dictionaryName: string;
+  requirement: AssessAiRequirement;
+  /** Column in the AI Results or Radiology Report CSV, when the element has one. */
+  csvColumn?: string;
+  /** Who fills it in: the site, ACR Connect, or the site with ACR Connect replacing it. */
+  providedBy: 'site' | 'ACR Connect' | 'site, replaced by ACR Connect';
+  dicomTag?: string;
+  /** In the dictionary sheet but without an Appendix B key. */
+  dictionaryOnly?: true;
+}
+
+const el = (
+  element: string,
+  dictionaryName: string,
+  requirement: AssessAiRequirement,
+  extra: Partial<Omit<AssessAiElement, 'element' | 'dictionaryName' | 'requirement'>> = {},
+): AssessAiElement => ({ element, dictionaryName, requirement, providedBy: 'site', ...extra });
+
+const dicom = (key: string, name: string, tag: string): AssessAiElement =>
+  el(`dicomSeriesIndex.${key}`, name, 'optional', { dicomTag: tag });
+
+/** Every element in the dictionary, keyed as in Appendix B. */
+export const ASSESS_AI_ELEMENTS: readonly AssessAiElement[] = [
+  el('organization.facilityId', 'Facility ID', 'required', { providedBy: 'ACR Connect' }),
+  el('organization.corporateID', 'Corporate ID', 'required', { providedBy: 'ACR Connect' }),
+  el('organization.connectNodeID', 'Connect Node Id', 'required', { providedBy: 'ACR Connect' }),
+  el('patient.acrId', 'ACR ID', 'required', { csvColumn: 'Patient Identifier', providedBy: 'site, replaced by ACR Connect', dicomTag: '(0010,0020)' }),
+  el('patient.datavantId', 'datavantId', 'optional', { providedBy: 'site, replaced by ACR Connect' }),
+  el('patient.age', 'Age', 'optional', { csvColumn: 'Age', dicomTag: '(0010,1010)' }),
+  el('patient.sex', 'Sex', 'optional', { csvColumn: 'Sex', dicomTag: '(0010,0040)' }),
+  el('patient.ethnicity', 'Ethnicity', 'optional', { csvColumn: 'Ethnicity', dicomTag: '(0010,2160)' }),
+  el('patient.race', 'Race', 'optional', { csvColumn: 'Race' }),
+  el('exam.accessionNumber', 'Accession Number', 'required', { csvColumn: 'Accession Number', dicomTag: '(0008,0050)' }),
+  el('exam.name', 'Name', 'optional', { csvColumn: 'Exam Name', dicomTag: '(0008,1030)' }),
+  el('exam.date', 'Date', 'required', { csvColumn: 'Study Date', dicomTag: '(0008,0020)' }),
+  el('exam.modalitiesInStudy', 'Modalities in Study', 'optional', { csvColumn: 'Modality', dicomTag: '(0008,0061)' }),
+  el('exam.bodyPartExamined', 'Body Part Examined', 'optional', { csvColumn: 'Body Part Examined', dicomTag: '(0018,0015)' }),
+  el('exam.contrast', 'Contrast', 'optional', { csvColumn: 'Contrast Indication' }),
+  el('aiResult.result', 'AI Result- Result', 'required', { csvColumn: 'AI Result' }),
+  el('aiResult.platform', 'AI Result- platform', 'optional', { csvColumn: 'Platform' }),
+  el('aiResult.manufacturer', 'AI Result- Manufacturer', 'required', { csvColumn: 'Manufacturer' }),
+  el('aiResult.model', 'AI Result- model', 'required', { csvColumn: 'Model' }),
+  el('aiResult.swVersion', 'AI Result- sw Version', 'required', { csvColumn: 'Software Version' }),
+  el('aiResult.resultIndicator', 'AI Result- Result Indicator', 'required', { csvColumn: 'Result Indicator' }),
+  el('aiResult.inferenceDate', 'AI Result- Inference Date', 'required', { csvColumn: 'Inference Date' }),
+  el('radiologyReport.reportText', 'Report Text', 'required', { csvColumn: 'Report Text' }),
+  el('radiologyReport.physicianId', 'Physician ID', 'optional', { csvColumn: 'Physician ID', dicomTag: '(0008,0100)' }),
+  dicom('modality', 'Modality', '(0008,0060)'),
+  dicom('stationName', 'Station Name', '(0008,1010)'),
+  dicom('softwareVersion', 'Software Version', '(0018,1020)'),
+  dicom('deviceSerialNumber', 'Device Serial Number', '(0018,1000)'),
+  dicom('lastCalibration', 'Last Calibration', '(0018,1200)'),
+  dicom('spatialResolution', 'Spatial Resolution', '(0018,1050)'),
+  dicom('manufacturer', 'Manufacturer', '(0008,0070)'),
+  dicom('modelName', 'Model Name', '(0008,1090)'),
+  dicom('lossyImageCompression', 'Lossy Image Compression', '(0028,2110)'),
+  dicom('imageType', 'Image Type', '(0008,0008)'),
+  dicom('laterality', 'Laterality', '(0020,0060)'),
+  dicom('imageLaterality', 'Image Laterality', '(0020,0062)'),
+  dicom('contrastBolusAgent', 'Contrast Bolus Agent', '(0018,0010)'),
+  dicom('sliceThickness', 'Slice Thickness', '(0018,0050)'),
+  dicom('patientPosition', 'Patient Position', '(0018,5100)'),
+  dicom('convolutionKernel', 'Convolution Kernel', '(0018,1210)'),
+  dicom('scanningSequence', 'Scanning Sequence', '(0018,0021)'),
+  dicom('acquisitionType', 'Acquisition Type', '(0018,0023)'),
+  dicom('temporalResolution', 'Temporal Resolution', '(0020,0110)'),
+  dicom('receiveCoilName', 'Receive Coil Name', '(0018,1250)'),
+  dicom('transmitCoilName', 'Transmit Coil Name', '(0018,1251)'),
+  dicom('magneticFieldStrength', 'Magnetic Field Strength', '(0018,0087)'),
+  dicom('scanOptions', 'Scan Options', '(0018,0022)'),
+  dicom('patientOrientation', 'Patient Orientation', '(0020,0020)'),
+  dicom('outputPower', 'Output Power', '(0018,5000)'),
+  dicom('transducerType', 'Transducer Type', '(0018,6031)'),
+  dicom('transducerData', 'Transducer Data', '(0018,5010)'),
+  dicom('viewPosition', 'View Position', '(0018,5101)'),
+  dicom('radiopharmaceutical', 'Radiopharmaceutical', '(0018,0031)'),
+  dicom('radionuclideTotalDose', 'Radionuclide Total Dose', '(0018,1074)'),
+  { ...dicom('seriesDescription', 'Series Description', '(0008,103E)'), dictionaryOnly: true },
+  { ...dicom('sopClassUid', 'SOP Class UID', '(0008,0016)'), dictionaryOnly: true },
+];
+
+/**
+ * How a TAMIAS value relates to the Assess-AI element it fills:
+ * - same: same meaning and value set.
+ * - pseudonymised: the identifier, hashed on this device with the profile's salt.
+ * - banded: an age band instead of the age in years.
+ * - binarised: the result reduced to positive, negative, indeterminate or failed.
+ * - derived: a label extracted from the element (the report), not the element.
+ * - nearest: the closest TAMIAS concept; Assess-AI fills the element another way.
+ * - tamias-only: no Assess-AI element.
+ */
+export type AssessAiMatch = 'same' | 'pseudonymised' | 'banded' | 'binarised' | 'derived' | 'nearest' | 'tamias-only';
 
 export interface AssessAiFieldMapping {
-  /** `tamias.monitor.v1` record path. */
+  /** `tamias.monitor.v2` record path. */
   tamias: string;
-  /** CSV column. */
+  /** TAMIAS CSV column. */
   csv: string;
-  category: AssessAiCategory;
-  /** What the public sources call the concept (our wording). */
-  concept: string;
-  evidence: AssessAiEvidence;
-  /** Official element name from the data dictionary; null until someone with access supplies it. */
+  /** Appendix B element this field fills; null for TAMIAS-only fields. */
   assessAiElement: string | null;
-  sources: readonly SourceKey[];
+  match: AssessAiMatch;
   note?: string;
 }
 
-const DICOM: readonly SourceKey[] = ['acr-data', 'jacr-2026'];
+const m = (tamias: string, csv: string, assessAiElement: string | null, match: AssessAiMatch, note?: string): AssessAiFieldMapping => ({
+  tamias,
+  csv,
+  assessAiElement,
+  match,
+  ...(note ? { note } : {}),
+});
 
 export const ASSESS_AI_MAPPING: readonly AssessAiFieldMapping[] = [
-  { tamias: 'examId', csv: 'exam_id', category: 'identifiers', concept: 'Accession number, de-identified by the ACR Connect master patient index', evidence: 'confirmed', assessAiElement: null, sources: ['nrdr-faq', 'acr-connect'], note: 'TAMIAS uses a salted SHA-256 made on this device instead.' },
-  { tamias: 'patientKey', csv: 'patient_key', category: 'identifiers', concept: 'Patient ID, de-identified by the ACR Connect master patient index', evidence: 'confirmed', assessAiElement: null, sources: ['nrdr-faq', 'acr-connect'] },
-  { tamias: 'examDateTime', csv: 'exam_datetime', category: 'image study metadata', concept: 'Study date and time', evidence: 'inferred', assessAiElement: null, sources: [], note: 'Needed for the monthly concordance trend; not named in the public sources.' },
-  { tamias: 'site', csv: 'site', category: 'facility', concept: 'Facility', evidence: 'confirmed', assessAiElement: null, sources: ['nrdr-faq', 'acr-fda-2024'] },
-  { tamias: 'modality', csv: 'modality', category: 'image study metadata', concept: 'DICOM header metadata: modality', evidence: 'inferred', assessAiElement: null, sources: DICOM },
-  { tamias: 'bodyPart', csv: 'body_part', category: 'image study metadata', concept: 'DICOM header metadata: body part', evidence: 'inferred', assessAiElement: null, sources: DICOM },
-  { tamias: 'manufacturer', csv: 'manufacturer', category: 'image study metadata', concept: 'Scanner manufacturer, mapped to standard values', evidence: 'confirmed', assessAiElement: null, sources: ['jacr-2026', 'acr-reports'] },
-  { tamias: 'scannerModel', csv: 'scanner_model', category: 'image study metadata', concept: 'Scanner model, mapped to standard values', evidence: 'confirmed', assessAiElement: null, sources: ['jacr-2026'] },
-  { tamias: 'stationName', csv: 'station_name', category: 'image study metadata', concept: 'DICOM header metadata: station name', evidence: 'inferred', assessAiElement: null, sources: DICOM },
-  { tamias: 'softwareVersion', csv: 'software_version', category: 'image study metadata', concept: 'DICOM header metadata: scanner software version', evidence: 'inferred', assessAiElement: null, sources: DICOM },
-  { tamias: 'kvp', csv: 'kvp', category: 'image study metadata', concept: 'Technical parameters from the DICOM header: kVp', evidence: 'inferred', assessAiElement: null, sources: ['acr-fda-2024'], note: 'The slides name "technical parameters" as a dashboard subgroup, not the tags.' },
-  { tamias: 'sliceThicknessMm', csv: 'slice_thickness_mm', category: 'image study metadata', concept: 'Technical parameters from the DICOM header: slice thickness', evidence: 'inferred', assessAiElement: null, sources: ['acr-fda-2024'] },
-  { tamias: 'convolutionKernel', csv: 'convolution_kernel', category: 'image study metadata', concept: 'Technical parameters from the DICOM header: reconstruction kernel', evidence: 'inferred', assessAiElement: null, sources: ['acr-fda-2024'] },
-  { tamias: 'ageBand', csv: 'age_band', category: 'patient demographics', concept: 'Patient age (from the DICOM header)', evidence: 'confirmed', assessAiElement: null, sources: ['jacr-2026', 'acr-fda-2024'], note: 'TAMIAS keeps a band of at least 5 years, never the exact age.' },
-  { tamias: 'sex', csv: 'sex', category: 'patient demographics', concept: 'Sex at birth (from the DICOM header)', evidence: 'confirmed', assessAiElement: null, sources: ['jacr-2026', 'acr-fda-2024'] },
-  { tamias: 'ai.modelId', csv: 'ai_model_id', category: 'AI result', concept: 'AI model, mapped to standard values', evidence: 'confirmed', assessAiElement: null, sources: ['jacr-2026'], note: 'Assess-AI also records the AI manufacturer; TAMIAS has no separate field for it.' },
-  { tamias: 'ai.modelVersion', csv: 'ai_model_version', category: 'AI result', concept: 'Model version', evidence: 'confirmed', assessAiElement: null, sources: ['acr-performance'], note: 'ACR says the registry tracks versioning; the element is not named.' },
-  { tamias: 'ai.useCase', csv: 'use_case', category: 'AI result', concept: 'Use case (ICH, PE, pneumothorax, LVO, bone age, cervical spine fracture)', evidence: 'confirmed', assessAiElement: null, sources: ['jacr-2026', 'acr-reports'] },
-  { tamias: 'ai.result', csv: 'ai_result', category: 'AI result', concept: 'AI output, normalised to RadElement values (for example RDE1287 for ICH absent or present)', evidence: 'confirmed', assessAiElement: null, sources: ['jacr-2026'] },
-  { tamias: 'ai.score', csv: 'ai_score', category: 'AI result', concept: 'Raw AI score', evidence: 'inferred', assessAiElement: null, sources: [] },
-  { tamias: 'ai.threshold', csv: 'ai_threshold', category: 'AI result', concept: 'Operating threshold', evidence: 'inferred', assessAiElement: null, sources: [] },
-  { tamias: 'ai.outputClass', csv: 'ai_class', category: 'AI result', concept: 'Output class for multi-class products', evidence: 'inferred', assessAiElement: null, sources: [] },
-  { tamias: 'ai.ordinal', csv: 'ai_ordinal', category: 'AI result', concept: 'Graded output', evidence: 'inferred', assessAiElement: null, sources: [] },
-  { tamias: 'ai.ordinalLevels', csv: 'ai_ordinal_levels', category: 'AI result', concept: 'Size of the grade scale', evidence: 'inferred', assessAiElement: null, sources: [] },
-  { tamias: 'ai.resultDateTime', csv: 'ai_result_datetime', category: 'AI result', concept: 'Time the AI result was produced', evidence: 'inferred', assessAiElement: null, sources: [] },
-  { tamias: 'aiShownToReader', csv: 'ai_shown_to_reader', category: 'radiology report', concept: 'Whether the reader saw the AI output', evidence: 'not-collected', assessAiElement: null, sources: ['jacr-2026'] },
-  { tamias: 'read.result', csv: 'read_result', category: 'radiology report', concept: 'Finding extracted from the de-identified report text by an LLM ("surrogate ground truth")', evidence: 'confirmed', assessAiElement: null, sources: ['nrdr-faq', 'jacr-2026'], note: 'Assess-AI receives the report text and extracts the label centrally; TAMIAS takes only the label and never the text.' },
-  { tamias: 'read.source', csv: 'read_source', category: 'radiology report', concept: 'How the label was obtained (Assess-AI: always an LLM)', evidence: 'confirmed', assessAiElement: null, sources: ['nrdr-faq'] },
-  { tamias: 'read.extractorVersion', csv: 'read_extractor_version', category: 'radiology report', concept: 'Version of the use-case prompt', evidence: 'inferred', assessAiElement: null, sources: [] },
-  { tamias: 'read.labelDateTime', csv: 'read_label_datetime', category: 'radiology report', concept: 'Time the report was signed or the label extracted', evidence: 'inferred', assessAiElement: null, sources: [] },
-  { tamias: 'read.ordinal', csv: 'read_ordinal', category: 'radiology report', concept: 'Graded read', evidence: 'inferred', assessAiElement: null, sources: [] },
-  { tamias: 'truth.result', csv: 'truth_result', category: 'radiology report', concept: 'Adjudicated truth (the registry uses report labels only)', evidence: 'not-collected', assessAiElement: null, sources: ['nrdr-faq', 'jacr-2026'] },
-  { tamias: 'truth.source', csv: 'truth_source', category: 'radiology report', concept: 'Source of adjudicated truth', evidence: 'not-collected', assessAiElement: null, sources: ['nrdr-faq'] },
-  { tamias: 'truth.labelDateTime', csv: 'truth_label_datetime', category: 'radiology report', concept: 'Time of adjudication', evidence: 'not-collected', assessAiElement: null, sources: ['nrdr-faq'] },
+  m('accessionNumber', 'accession_number', 'exam.accessionNumber', 'pseudonymised', 'Salted SHA-256 made on this device; raw accession numbers are refused.'),
+  m('acrId', 'acr_id', 'patient.acrId', 'pseudonymised', 'Assess-AI derives the ACR ID from the patient ID with the ACR Connect MPI service; TAMIAS uses a local salted hash in the same place.'),
+  m('examDate', 'exam_date', 'exam.date', 'same', 'ISO 8601 in TAMIAS; written as YYYYMMDD in the Assess-AI CSV.'),
+  m('site', 'site', 'organization.facilityId', 'nearest', 'A free local label. Assess-AI sets the facility, corporate and Connect node IDs itself.'),
+  m('examName', 'exam_name', 'exam.name', 'same'),
+  m('modalitiesInStudy', 'modalities_in_study', 'exam.modalitiesInStudy', 'same'),
+  m('modality', 'modality', 'dicomSeriesIndex.modality', 'same', 'Also written to the Modality CSV column when modalities_in_study is empty.'),
+  m('bodyPartExamined', 'body_part_examined', 'exam.bodyPartExamined', 'same'),
+  m('contrast', 'contrast', 'exam.contrast', 'same'),
+  m('manufacturer', 'manufacturer', 'dicomSeriesIndex.manufacturer', 'same', 'The scanner manufacturer, not the AI vendor (ai_manufacturer).'),
+  m('modelName', 'model_name', 'dicomSeriesIndex.modelName', 'same'),
+  m('stationName', 'station_name', 'dicomSeriesIndex.stationName', 'same'),
+  m('softwareVersion', 'software_version', 'dicomSeriesIndex.softwareVersion', 'same', 'The scanner software, not the AI version (ai_sw_version).'),
+  m('kvp', 'kvp', null, 'tamias-only', 'Kept for CT drift checks; not in the dictionary.'),
+  m('sliceThickness', 'slice_thickness', 'dicomSeriesIndex.sliceThickness', 'same'),
+  m('convolutionKernel', 'convolution_kernel', 'dicomSeriesIndex.convolutionKernel', 'same'),
+  m('ageBand', 'age_band', 'patient.age', 'banded', 'Assess-AI takes the age in years (0 to 125). TAMIAS stores the dashboard age group instead and leaves Age empty on export.'),
+  m('sex', 'sex', 'patient.sex', 'same', 'M, F or O; TAMIAS also allows U (unknown), exported as empty.'),
+  m('race', 'race', 'patient.race', 'same'),
+  m('ethnicity', 'ethnicity', 'patient.ethnicity', 'same'),
+  m('aiResult.model', 'ai_model', 'aiResult.model', 'same'),
+  m('aiResult.swVersion', 'ai_sw_version', 'aiResult.swVersion', 'same'),
+  m('aiResult.manufacturer', 'ai_manufacturer', 'aiResult.manufacturer', 'same'),
+  m('aiResult.platform', 'ai_platform', 'aiResult.platform', 'same'),
+  m('aiResult.resultIndicator', 'ai_result_indicator', 'aiResult.resultIndicator', 'same'),
+  m('aiResult.result', 'ai_result', 'aiResult.result', 'binarised', 'Used for agreement. Exported when ai_raw_result is empty.'),
+  m('aiResult.rawResult', 'ai_raw_result', 'aiResult.result', 'same', 'The value as the product reported it (a word, a RadElement code or a measurement).'),
+  m('aiResult.score', 'ai_score', null, 'tamias-only'),
+  m('aiResult.threshold', 'ai_threshold', null, 'tamias-only'),
+  m('aiResult.outputClass', 'ai_class', null, 'tamias-only'),
+  m('aiResult.ordinal', 'ai_ordinal', null, 'tamias-only'),
+  m('aiResult.ordinalLevels', 'ai_ordinal_levels', null, 'tamias-only'),
+  m('aiResult.inferenceDate', 'ai_inference_date', 'aiResult.inferenceDate', 'same', 'ISO 8601 in TAMIAS; YYYYMMDD in the Assess-AI CSV.'),
+  m('aiShownToReader', 'ai_shown_to_reader', null, 'tamias-only'),
+  m('read.result', 'read_result', 'radiologyReport.reportText', 'derived', 'The finding taken from the report. Assess-AI receives the text and labels it centrally; TAMIAS never stores the text.'),
+  m('read.source', 'read_source', null, 'tamias-only'),
+  m('read.physicianId', 'read_physician_id', 'radiologyReport.physicianId', 'pseudonymised', 'Hashed like the accession number.'),
+  m('read.extractorVersion', 'read_extractor_version', null, 'tamias-only'),
+  m('read.labelDateTime', 'read_label_datetime', null, 'tamias-only'),
+  m('read.ordinal', 'read_ordinal', null, 'tamias-only'),
+  m('truth.result', 'truth_result', null, 'tamias-only', 'Assess-AI compares against report labels only.'),
+  m('truth.source', 'truth_source', null, 'tamias-only'),
+  m('truth.labelDateTime', 'truth_label_datetime', null, 'tamias-only'),
 ];
 
-export interface AssessAiElementWithoutField {
-  concept: string;
-  category: AssessAiCategory;
-  evidence: AssessAiEvidence;
-  assessAiElement: string | null;
-  sources: readonly SourceKey[];
+export interface AssessAiElementWithoutField extends AssessAiElement {
   why: string;
 }
 
-/** What Assess-AI collects that a TAMIAS record does not hold. */
-export const ASSESS_AI_ELEMENTS_NOT_IN_TAMIAS: readonly AssessAiElementWithoutField[] = [
-  { concept: 'Radiology report text, de-identified', category: 'radiology report', evidence: 'confirmed', assessAiElement: null, sources: ['jacr-2026', 'acr-data'], why: 'Report text can identify the patient; TAMIAS keeps only the extracted label.' },
-  { concept: 'AI manufacturer, mapped to standard values', category: 'AI result', evidence: 'confirmed', assessAiElement: null, sources: ['jacr-2026'], why: 'No separate field yet; include the vendor in ai_model_id.' },
-  { concept: 'Patient ethnicity', category: 'patient demographics', evidence: 'confirmed', assessAiElement: null, sources: ['acr-fda-2024'], why: 'Not collected by TAMIAS.' },
-  { concept: 'Reading physician, de-identified (reports can be filtered by clinician)', category: 'identifiers', evidence: 'confirmed', assessAiElement: null, sources: ['nrdr-faq', 'acr-reports'], why: 'TAMIAS does not track individual readers.' },
-  { concept: 'Facility characteristics for peer comparison: region, facility type, trauma level, urban or rural', category: 'facility', evidence: 'confirmed', assessAiElement: null, sources: ['nrdr-faq'], why: 'TAMIAS has no national benchmark to compare with.' },
-];
+const NOT_HELD_WHY: Readonly<Record<string, string>> = {
+  'organization.facilityId': 'Filled by ACR Connect from NRDR; left empty on export.',
+  'organization.corporateID': 'Filled by ACR Connect; left empty on export.',
+  'organization.connectNodeID': 'Filled by ACR Connect; left empty on export.',
+  'patient.datavantId': 'Tokens are attached by ACR Connect; TAMIAS does not collect them.',
+  'radiologyReport.reportText': 'Never stored: report text can identify the patient. TAMIAS keeps the extracted label (read_result).',
+  'dicomSeriesIndex.deviceSerialNumber': 'Not collected on purpose: it identifies a single device. Station name and model name are enough to follow a scanner.',
+};
+
+const DEFAULT_NOT_HELD =
+  'Optional; not held yet. TAMIAS keeps the scanner fields its drift checks use.';
+
+const mapped = new Set(ASSESS_AI_MAPPING.map((x) => x.assessAiElement).filter((x): x is string => x !== null));
+
+/** Assess-AI elements that no TAMIAS field fills, with the reason. */
+export const ASSESS_AI_ELEMENTS_NOT_IN_TAMIAS: readonly AssessAiElementWithoutField[] = ASSESS_AI_ELEMENTS.filter(
+  (e) => !mapped.has(e.element),
+).map((e) => ({ ...e, why: NOT_HELD_WHY[e.element] ?? DEFAULT_NOT_HELD }));
+
+/** The element entry for an Appendix B key. */
+export function assessAiElement(key: string): AssessAiElement | undefined {
+  return ASSESS_AI_ELEMENTS.find((e) => e.element === key);
+}

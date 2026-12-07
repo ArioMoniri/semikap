@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { clearMonitoring, loadMonitorSettings, loadMonitoring, saveMonitorSettings, saveMonitoring } from '../lib/state/profile-data';
+import { clearMonitoring, loadMonitorRecords, loadMonitorSettings, saveMonitorSettings, saveMonitoring } from '../lib/state/profile-data';
 import { AlertTriangle, Database, Download, FileJson, FileText, Info, Shield } from 'lucide-react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { generateHtmlReport } from '../lib/benchmark/report';
@@ -21,6 +21,7 @@ import { useMonitorAudit } from '../lib/monitor/useMonitorAudit';
 import { monitorAuditStore } from '../lib/state/audit-store';
 import { buildMonitoringReport, type MonitoringReport } from '../lib/monitor/report';
 import {
+  MONITOR_SCHEMA,
   benchmarkToMonitorRecords,
   monitorRecordsToCsv,
   monitorRecordsToNdjson,
@@ -129,7 +130,7 @@ function recordsHash(recs: readonly MonitorRecord[]): Promise<string> {
 /** Whether an import error is the hash-like id check (fixable by pseudonymising). */
 function isIdError(e: MonitorImportError): boolean {
   // NDJSON names the record field, CSV its column.
-  return /^(examId|patientKey|exam_id|patient_key): (must be a pseudonymised hash|looks like a DICOM UID)/.test(e.message);
+  return /^(accessionNumber|acrId|read\.physicianId|accession_number|acr_id|read_physician_id): (must be a pseudonymised hash|looks like a DICOM UID)/.test(e.message);
 }
 
 /** At most eight evenly spaced period indices for the x axis. */
@@ -360,8 +361,14 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
   useEffect(() => {
     let cancelled = false;
     if (profileId) {
-      void loadMonitoring<MonitorRecord>(profileId).then((saved) => {
+      void loadMonitorRecords(profileId).then((saved) => {
         if (cancelled || !saved || saved.records.length === 0) return;
+        if (saved.migrated > 0 || saved.invalid > 0) {
+          const parts = [];
+          if (saved.migrated > 0) parts.push(`${saved.migrated} saved records converted to the ${MONITOR_SCHEMA} field names`);
+          if (saved.invalid > 0) parts.push(`${saved.invalid} saved records no longer validate and are not shown (they stay saved)`);
+          setNotice(`${parts.join('; ')}.`);
+        }
         setMonitor((cur) => (cur.length ? cur : saved.records));
         setSource((cur) => cur ?? saved.source);
         setLoggedRecords((cur) => cur ?? saved.records);
@@ -397,7 +404,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
         report: buildMonitoringReport(monitor, {
           reference,
           period,
-          stratifyBy: 'scannerModel',
+          stratifyBy: 'modelName',
           minN,
           benchmarkRecords: records,
           params: limits,
@@ -574,8 +581,8 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
           {idErrors > 0 && (
             <div className="space-y-1 pt-1 text-muted">
               <div>
-                {idErrors} problem{idErrors === 1 ? ' is a raw id' : 's are raw ids'}. You can replace every exam_id and
-                patient_key with a salted SHA-256 hash on this device; the salt belongs to this profile and is never exported.
+                {idErrors} problem{idErrors === 1 ? ' is a raw id' : 's are raw ids'}. You can replace every accession number,
+                patient id and physician id with a salted SHA-256 hash on this device; the salt belongs to this profile and is never exported.
               </div>
               <Button size="sm" variant="outline" onClick={() => void onPseudonymise()}>
                 <Shield className="h-3 w-3" aria-hidden />
@@ -594,7 +601,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
 
       {!report || !c ? (
         <div className="text-subtle">
-          Import a CSV or NDJSON file in the tamias.monitor.v1 format (a synthetic example is in
+          Import a CSV or NDJSON file in the tamias.monitor.v2 format (a synthetic example is in
           examples/monitoring/sample.ndjson), or build records from local benchmark runs that carry an AI result.
         </div>
       ) : (

@@ -13,6 +13,7 @@
  */
 
 import { warnStorage } from '../fs/storage-probe';
+import { migrateMonitorRecord, parseMonitorRecord, type MonitorRecord } from '../monitor/schema';
 import { profileScope } from '../workspace/profiles';
 
 /** Minimal async key/value surface. */
@@ -148,6 +149,44 @@ export async function saveMonitoring<R>(profileId: string, records: readonly R[]
 export async function loadMonitoring<R>(profileId: string, store?: AsyncKV): Promise<SavedMonitoring<R> | null> {
   const v = (await kv(store).get(keyFor(profileId, KEYS.monitoring))) as SavedMonitoring<R> | null;
   return v && Array.isArray(v.records) && typeof v.source === 'string' ? v : null;
+}
+
+/** Saved monitoring records after validation, with what the load changed. */
+export interface LoadedMonitorRecords extends SavedMonitoring<MonitorRecord> {
+  /** Records saved in the v1 format and converted to v2 on this load. */
+  migrated: number;
+  /** Saved records that no longer validate; left in storage, not shown. */
+  invalid: number;
+}
+
+/**
+ * Load the saved monitoring records and bring them to the current record
+ * format. Version 1 records are converted ({@link migrateMonitorRecord}) and,
+ * when every saved record converts cleanly, written back so the next load has
+ * nothing to do. Loading again is a no-op, so the migration is idempotent.
+ * When some records fail validation nothing is written, so no saved data is
+ * lost.
+ */
+export async function loadMonitorRecords(profileId: string, store?: AsyncKV): Promise<LoadedMonitorRecords | null> {
+  const saved = await loadMonitoring<unknown>(profileId, store);
+  if (!saved) return null;
+  const records: MonitorRecord[] = [];
+  let migrated = 0;
+  let invalid = 0;
+  for (const raw of saved.records) {
+    try {
+      const rec = parseMonitorRecord(raw);
+      if (migrateMonitorRecord(raw) !== raw) migrated++;
+      records.push(rec);
+    } catch {
+      invalid++;
+    }
+  }
+  if (migrated > 0 && invalid === 0) {
+    const value: SavedMonitoring<MonitorRecord> = { ...saved, records };
+    await kv(store).set(keyFor(profileId, KEYS.monitoring), value);
+  }
+  return { ...saved, records, migrated, invalid };
 }
 
 export async function clearMonitoring(profileId: string, store?: AsyncKV): Promise<void> {

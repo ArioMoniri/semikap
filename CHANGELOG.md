@@ -19,9 +19,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   report, and kept in the audit log.
 - **Alarm limits in the panel.** CUSUM h, PSI alarm and alpha can be changed and are kept per
   profile with the baseline date, minimum subgroup n and reference.
-- **Assess-AI field mapping** in [docs/MONITORING.md](docs/MONITORING.md#8-assess-ai-field-mapping):
-  what ACR's public sources confirm the registry collects, per TAMIAS field, marked confirmed,
-  inferred or not collected. The data dictionary itself was not readable, so no field was renamed.
+- **Assess-AI names, files and reports.** Checked against the Assess-AI Ingest Specification v2.1,
+  the Assess-AI Data Dictionary (2025-05-28) and the Assess-AI Report User Guide v1.0; see
+  [docs/MONITORING.md](docs/MONITORING.md#8-assess-ai-field-names-files-and-reports).
+  - Monitoring records are now `tamias.monitor.v2`, with the dictionary's element names
+    (`accessionNumber`, `acrId`, `examDate`, `bodyPartExamined`, `modelName`, `sliceThickness`,
+    `aiResult.model`, `aiResult.swVersion`, `aiResult.resultIndicator`, `aiResult.inferenceDate`).
+    v1 files and saved v1 records are converted on load; the conversion is idempotent.
+  - New fields: exam name, modalities in study, contrast, race, ethnicity, AI manufacturer and
+    platform, the raw AI result, and the reading physician (pseudonymised like the accession
+    number). Device serial numbers, exact ages and report text are refused.
+  - Import and export of the Assess-AI AI Results CSV layout, and export as data dictionary
+    objects (JSON). Local files only.
+  - Accrual and completeness, concordance by use case and algorithm per month with Wilson 95%
+    intervals, and a concordant/discordant case list with CSV download, on the Monitoring page.
+  - Ages built from years now use the dashboard age groups (<18, 18-29, ..., 70+).
 
 ### Changed
 

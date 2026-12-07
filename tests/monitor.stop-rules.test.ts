@@ -12,7 +12,7 @@ import {
 } from '../src/lib/monitor/stop-rules';
 
 const sample = parseMonitorNdjson(readFileSync('examples/monitoring/sample.ndjson', 'utf8')).records;
-const drift = monitorDrift(sample, { stratifyBy: 'scannerModel' });
+const drift = monitorDrift(sample, { stratifyBy: 'modelName' });
 
 async function appendAll(log: AuditRecord[], events: AuditEvent[]): Promise<AuditRecord[]> {
   let out = log;
@@ -31,12 +31,12 @@ describe('stop-rule triggers', () => {
     const triggers = stopRuleTriggers(sample, drift);
     const alarms = drift.alarms.filter((a) => a.severity === 'alarm');
     expect(triggers).toHaveLength(alarms.length);
-    const times = sample.map((r) => r.examDateTime).sort();
+    const times = sample.map((r) => r.examDate).sort();
     for (const t of triggers) {
       expect(t.rule).toMatch(/^(chi-square|ks|psi|new-category|bernoulli-cusum|page-hinkley|two-proportion-z)$/);
       expect(Number.isFinite(t.statistic)).toBe(true);
       expect(Number.isFinite(t.threshold)).toBe(true);
-      expect(t.models).toEqual([{ modelId: 'ich-triage', modelVersion: '3.1.0' }]);
+      expect(t.models).toEqual([{ model: 'ich-triage', swVersion: '3.1.0' }]);
       expect(t.window.baseline.n).toBe(drift.windows.baseline);
       expect(t.window.monitoring.n).toBe(drift.windows.monitoring);
       expect(t.window.baseline.from).toBe(times[0]);
@@ -51,17 +51,17 @@ describe('stop-rule triggers', () => {
   });
 
   it('takes the model of the onset exam for a sequential alarm', () => {
-    const recs: MonitorRecord[] = sample.map((r, i) => (i % 2 ? { ...r, ai: { ...r.ai, modelVersion: '3.2.0' } } : r));
-    const d = monitorDrift(recs, { stratifyBy: 'scannerModel' });
+    const recs: MonitorRecord[] = sample.map((r, i) => (i % 2 ? { ...r, aiResult: { ...r.aiResult, swVersion: '3.2.0' } } : r));
+    const d = monitorDrift(recs, { stratifyBy: 'modelName' });
     const t = stopRuleTriggers(recs, d).find((x) => x.onsetExamId);
     expect(t).toBeDefined();
-    const onset = recs.find((r) => r.examId === t!.onsetExamId)!;
-    expect(t!.models).toEqual([{ modelId: onset.ai.modelId, modelVersion: onset.ai.modelVersion }]);
+    const onset = recs.find((r) => r.accessionNumber === t!.onsetExamId)!;
+    expect(t!.models).toEqual([{ model: onset.aiResult.model, swVersion: onset.aiResult.swVersion }]);
     // A window-level alarm lists every model version in the monitoring window.
     const w = stopRuleTriggers(recs, d).find((x) => !x.onsetExamId);
     expect(w?.models).toEqual([
-      { modelId: 'ich-triage', modelVersion: '3.1.0' },
-      { modelId: 'ich-triage', modelVersion: '3.2.0' },
+      { model: 'ich-triage', swVersion: '3.1.0' },
+      { model: 'ich-triage', swVersion: '3.2.0' },
     ]);
   });
 

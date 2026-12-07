@@ -23,8 +23,8 @@ export const STOP_DECISIONS: readonly { value: StopDecision; label: string }[] =
 ];
 
 export interface ModelVersion {
-  modelId: string;
-  modelVersion: string;
+  model: string;
+  swVersion: string;
 }
 
 interface WindowSpan {
@@ -96,12 +96,12 @@ function finite(n: number): number | null {
 }
 
 function span(rs: readonly MonitorRecord[]): WindowSpan {
-  return { n: rs.length, ...(rs.length ? { from: rs[0]!.examDateTime, to: rs[rs.length - 1]!.examDateTime } : {}) };
+  return { n: rs.length, ...(rs.length ? { from: rs[0]!.examDate, to: rs[rs.length - 1]!.examDate } : {}) };
 }
 
 function versions(rs: readonly MonitorRecord[]): ModelVersion[] {
   const seen = new Map<string, ModelVersion>();
-  for (const r of rs) seen.set(`${r.ai.modelId}\u0000${r.ai.modelVersion}`, { modelId: r.ai.modelId, modelVersion: r.ai.modelVersion });
+  for (const r of rs) seen.set(`${r.aiResult.model}\u0000${r.aiResult.swVersion}`, { model: r.aiResult.model, swVersion: r.aiResult.swVersion });
   return [...seen.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, v]) => v);
 }
 
@@ -114,11 +114,11 @@ export function stopRuleTriggers(records: readonly MonitorRecord[], drift: Monit
   const w = splitWindows(records, drift.windows.config);
   const window = { baseline: span(w.baseline), monitoring: span(w.monitoring), config: drift.windows.config };
   const windowModels = versions(w.monitoring);
-  const byId = new Map(records.map((r) => [r.examId, r]));
+  const byId = new Map(records.map((r) => [r.accessionNumber, r]));
   return drift.alarms
     .filter((a) => a.severity === 'alarm')
     .map((a) => {
-      const onset = a.examId !== undefined ? byId.get(a.examId) : undefined;
+      const onset = a.accessionNumber !== undefined ? byId.get(a.accessionNumber) : undefined;
       const models = onset ? versions([onset]) : windowModels;
       const key = [
         a.layer,
@@ -126,8 +126,8 @@ export function stopRuleTriggers(records: readonly MonitorRecord[], drift: Monit
         a.field ?? '',
         a.stratum ?? '',
         a.direction ?? '',
-        a.examId ?? '',
-        models.map((m) => `${m.modelId}@${m.modelVersion}`).join(','),
+        a.accessionNumber ?? '',
+        models.map((m) => `${m.model}@${m.swVersion}`).join(','),
       ].join('|');
       const t: StopRuleTrigger = {
         key,
@@ -139,7 +139,7 @@ export function stopRuleTriggers(records: readonly MonitorRecord[], drift: Monit
         ...(a.direction !== undefined ? { direction: a.direction } : {}),
         statistic: finite(a.statistic),
         threshold: finite(a.threshold),
-        ...(a.examId !== undefined ? { onsetExamId: a.examId } : {}),
+        ...(a.accessionNumber !== undefined ? { onsetExamId: a.accessionNumber } : {}),
         ...(a.at !== undefined ? { onsetAt: a.at } : {}),
         message: a.message,
         window,
