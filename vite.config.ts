@@ -4,6 +4,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Connect, Plugin } from 'vite';
+import { ohifRuntimeCaching } from './scripts/ohif-sw-routes.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8')) as {
   version: string;
@@ -107,33 +108,8 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         navigateFallback: 'index.html',
         runtimeCaching: [
-          {
-            // OHIF entry points (index.html, config, boot shim): prefer the
-            // network so an update is picked up, fall back to cache offline.
-            urlPattern: ({ url }) =>
-              url.pathname === '/ohif' ||
-              url.pathname === '/ohif/' ||
-              /^\/ohif\/(index\.html|app-config\.js|tamias-boot\.js)$/.test(url.pathname),
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'ohif-shell',
-              networkTimeoutSeconds: 3,
-              cacheableResponse: { statuses: [0, 200] },
-            },
-          },
-          {
-            // OHIF bundles, codecs and assets are content-hashed or static.
-            urlPattern: ({ url }) =>
-              url.pathname.startsWith('/ohif/') &&
-              !url.pathname.startsWith('/ohif/__tamias__/') &&
-              !/^\/ohif\/(index\.html|app-config\.js|tamias-boot\.js)?$/.test(url.pathname),
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'ohif-assets',
-              expiration: { maxEntries: 400, maxAgeSeconds: 60 * 60 * 24 * 90 },
-              cacheableResponse: { statuses: [0, 200] },
-            },
-          },
+          // OHIF viewer under /ohif/: see scripts/ohif-sw-routes.mjs.
+          ...ohifRuntimeCaching(),
           {
             // Lazily cache ORT WASM/JSEP on first inference run.
             urlPattern: ({ url }) => url.pathname.endsWith('.wasm'),
