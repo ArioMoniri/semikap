@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   MONITOR_CSV_COLUMNS,
   MonitorParseError,
-  ageBandFromYears,
   benchmarkToMonitorRecords,
-  monitorFieldsFromDicomTags,
   monitorRecordsToCsv,
   monitorRecordsToNdjson,
   parseMonitorCsv,
@@ -13,13 +11,13 @@ import {
   parseMonitorRecord,
   type MonitorRecord,
 } from '../src/lib/monitor/schema';
-import { parseCsvRows } from '../src/lib/monitor/csv';
+import { parseCsvLines } from '../src/lib/monitor/csv';
 import type { BenchmarkRecord } from '../src/lib/benchmark/types';
 
 function valid(): Record<string, unknown> {
   return {
     schema: 'tamias.monitor.v1',
-    examId: 'a1b2c3d4e5f6',
+    examId: 'a1b2c3d4e5f6a7b8',
     examDateTime: '2024-03-05T10:15:00Z',
     site: 'site-a',
     modality: 'CT',
@@ -52,7 +50,7 @@ function expectError(raw: unknown, pattern: RegExp): void {
 describe('parseMonitorRecord', () => {
   it('accepts a complete record and keeps its fields', () => {
     const r = parseMonitorRecord(valid());
-    expect(r.examId).toBe('a1b2c3d4e5f6');
+    expect(r.examId).toBe('a1b2c3d4e5f6a7b8');
     expect(r.ai.result).toBe('positive');
     expect(r.read?.source).toBe('report-rules');
     expect(r.kvp).toBe(120);
@@ -62,7 +60,7 @@ describe('parseMonitorRecord', () => {
   it('accepts a minimal record (AI output only, read pending)', () => {
     const r = parseMonitorRecord({
       schema: 'tamias.monitor.v1',
-      examId: 'exam-000001',
+      examId: 'e000000000000001',
       examDateTime: '2024-01-02',
       ai: { modelId: 'm', modelVersion: '1', result: 'negative' },
     });
@@ -87,7 +85,20 @@ describe('parseMonitorRecord', () => {
 
   it('rejects an exam id that is a raw DICOM UID or has spaces', () => {
     expectError({ ...valid(), examId: '1.2.840.113619.2.55.3' }, /examId: looks like a DICOM UID/);
-    expectError({ ...valid(), examId: 'exam 1' }, /examId: must be 6-128 characters/);
+    expectError({ ...valid(), examId: 'exam 1' }, /examId: must be a pseudonymised hash/);
+  });
+
+  it('rejects raw accession numbers and MRNs in examId and patientKey, pointing to pseudonymisation', () => {
+    for (const raw of ['12345678', 'ACC20240001', '2024000100002345', 'exam-000001', 'A1B2C3D4E5F6A7B8']) {
+      expectError({ ...valid(), examId: raw }, /examId: must be a pseudonymised hash.*Pseudonymise IDs/);
+    }
+    expectError({ ...valid(), patientKey: 'MRN-0012345' }, /patientKey: must be a pseudonymised hash/);
+  });
+
+  it('accepts hash-like ids: 16+ lowercase hex (with a letter when under 32), optionally prefixed', () => {
+    for (const id of ['a1b2c3d4e5f6a7b8', 'pt-0123456789abcdef', '4a76452338738654de92c2f386ea2215', '12345678901234567890123456789012']) {
+      expect(parseMonitorRecord({ ...valid(), examId: id, patientKey: id }).examId).toBe(id);
+    }
   });
 
   it('rejects bad enumerations and types with the offending value', () => {
@@ -100,6 +111,9 @@ describe('parseMonitorRecord', () => {
 
   it('rejects malformed dates and exact ages disguised as bands', () => {
     expectError({ ...valid(), examDateTime: '05/03/2024' }, /examDateTime: must be an ISO 8601 date/);
+    expectError({ ...valid(), examDateTime: '2024-03-05T10:15:00' }, /examDateTime: .*time zone/);
+    expectError({ ...valid(), read: { result: 'negative', source: 'manual', labelDateTime: '2024-03-05T10:15' } }, /read\.labelDateTime: .*time zone/);
+    expect(parseMonitorRecord({ ...valid(), examDateTime: '2024-03-05T10:15:00+01:00' }).examDateTime).toBe('2024-03-05T10:15:00+01:00');
     expectError({ ...valid(), ageBand: '47' }, /ageBand: must be a band/);
     expectError({ ...valid(), ageBand: '47-48' }, /ageBand: band must span at least 5 years/);
   });
@@ -107,45 +121,50 @@ describe('parseMonitorRecord', () => {
   it('requires the read source when a read is present', () => {
     expectError({ ...valid(), read: { result: 'positive' } }, /read\.source: required/);
   });
-});
 
-describe('ageBandFromYears', () => {
-  it('maps years to the default bands', () => {
-    expect(ageBandFromYears(5)).toBe('0-17');
-    expect(ageBandFromYears(18)).toBe('18-39');
-    expect(ageBandFromYears(64)).toBe('40-64');
-    expect(ageBandFromYears(79)).toBe('65-79');
-    expect(ageBandFromYears(93)).toBe('80+');
-    expect(ageBandFromYears(undefined)).toBe('unknown');
+  it('validates ordinal grades against the declared scale', () => {
+    const ai = { modelId: 'm', modelVersion: '1', result: 'positive', ordinal: 3, ordinalLevels: 4 };
+    const r = parseMonitorRecord({ ...valid(), ai, read: { result: 'positive', source: 'manual', ordinal: 0 } });
+    expect(r.ai.ordinalLevels).toBe(4);
+    expectError({ ...valid(), ai: { ...ai, ordinal: 4 } }, /ai\.ordinal: must be below ai\.ordinalLevels \(4\)/);
+    expectError({ ...valid(), ai, read: { result: 'positive', source: 'manual', ordinal: 5 } }, /read\.ordinal: must be below ai\.ordinalLevels \(4\)/);
+    expectError({ ...valid(), ai: { ...ai, ordinalLevels: 1 } }, /ai\.ordinalLevels: must be an integer from 2 to 20/);
   });
 });
 
 describe('NDJSON import/export', () => {
   it('round-trips and reports bad lines by line number', () => {
     const a = parseMonitorRecord(valid());
-    const b: MonitorRecord = { ...a, examId: 'exam-000002' };
+    const b: MonitorRecord = { ...a, examId: 'e000000000000002' };
     const text = monitorRecordsToNdjson([a, b]) + '\n\n{"schema":"tamias.monitor.v1"}\nnot json\n';
     const res = parseMonitorNdjson(text);
     expect(res.records).toHaveLength(2);
-    expect(res.records[1]!.examId).toBe('exam-000002');
+    expect(res.records[1]!.examId).toBe('e000000000000002');
     expect(res.errors.map((e) => e.line)).toEqual([4, 5]);
     expect(res.errors[0]!.message).toMatch(/examId: required/);
     expect(res.errors[1]!.message).toMatch(/not valid JSON/);
+  });
+
+  it('reports an empty file instead of loading nothing', () => {
+    expect(parseMonitorFile('x.ndjson', '\n\n').errors).toEqual([{ line: 1, message: 'file contains no records' }]);
+    expect(parseMonitorFile('x.csv', 'exam_id,exam_datetime\n').errors).toEqual([{ line: 1, message: 'file contains no records' }]);
+    expect(parseMonitorFile('x.csv', '').errors).toEqual([{ line: 1, message: 'file contains no records' }]);
   });
 
   it('flags duplicate exam/model rows', () => {
     const a = parseMonitorRecord(valid());
     const res = parseMonitorNdjson(monitorRecordsToNdjson([a, a]));
     expect(res.records).toHaveLength(1);
-    expect(res.errors[0]!.message).toMatch(/duplicate examId "a1b2c3d4e5f6" for model ich-detect@1\.2\.0 \(first seen on line 1\)/);
+    expect(res.errors[0]!.message).toMatch(/duplicate examId "a1b2c3d4e5f6a7b8" for model ich-detect@1\.2\.0 \(first seen on line 1\)/);
   });
 });
 
 describe('CSV import/export', () => {
   it('parses quoted cells, embedded commas and doubled quotes', () => {
-    expect(parseCsvRows('a,b\n"x, y","he said ""hi"""\n')).toEqual([
-      ['a', 'b'],
-      ['x, y', 'he said "hi"'],
+    expect(parseCsvLines('a,b\n"x, y","he said ""hi"""\n\nc,d\n')).toEqual([
+      { line: 1, cells: ['a', 'b'] },
+      { line: 2, cells: ['x, y', 'he said "hi"'] },
+      { line: 4, cells: ['c', 'd'] },
     ]);
   });
 
@@ -153,7 +172,7 @@ describe('CSV import/export', () => {
     const a = parseMonitorRecord(valid());
     const b = parseMonitorRecord({
       schema: 'tamias.monitor.v1',
-      examId: 'exam-000002',
+      examId: 'e000000000000002',
       examDateTime: '2024-01-02',
       ai: { modelId: 'm', modelVersion: '1', result: 'negative' },
       truth: { result: 'negative', source: 'adjudication' },
@@ -168,8 +187,8 @@ describe('CSV import/export', () => {
   it('accepts synonyms for binary results and shown-to-reader', () => {
     const csv = [
       'exam_id,exam_datetime,ai_model_id,ai_model_version,ai_result,read_result,read_source,ai_shown_to_reader',
-      'exam-000010,2024-02-01,m,1,1,0,manual,yes',
-      'exam-000011,2024-02-01,m,1,Negative,Positive,report-llm,',
+      'e000000000000010,2024-02-01,m,1,1,0,manual,yes',
+      'e000000000000011,2024-02-01,m,1,Negative,Positive,report-llm,',
     ].join('\n');
     const res = parseMonitorCsv(csv);
     expect(res.errors).toEqual([]);
@@ -190,8 +209,8 @@ describe('CSV import/export', () => {
   it('reports the CSV row and column for a bad cell', () => {
     const csv = [
       'exam_id,exam_datetime,ai_model_id,ai_model_version,ai_result,kvp',
-      'exam-000010,2024-02-01,m,1,positive,120',
-      'exam-000011,2024-02-01,m,1,positive,high',
+      'e000000000000010,2024-02-01,m,1,positive,120',
+      'e000000000000011,2024-02-01,m,1,positive,high',
     ].join('\n');
     const res = parseMonitorCsv(csv);
     expect(res.records).toHaveLength(1);
@@ -206,36 +225,7 @@ describe('CSV import/export', () => {
   });
 });
 
-describe('DICOM and benchmark mappers', () => {
-  it('extracts scanner and acquisition fields including kVp and kernel, never age in years', () => {
-    const f = monitorFieldsFromDicomTags({
-      '00080060': 'CT',
-      '00180015': 'HEAD',
-      '00080070': 'GE MEDICAL SYSTEMS',
-      '00081090': 'Revolution',
-      '00181020': 'rev-2.0',
-      '00180060': '120',
-      '00180050': '0.625',
-      '00181210': ['BONEPLUS', 'STANDARD'],
-      '00100040': 'F',
-      '00101010': '047Y',
-      '00080020': '20240305',
-      '00100010': 'DOE^JANE',
-    });
-    expect(f).toEqual({
-      modality: 'CT',
-      bodyPart: 'HEAD',
-      manufacturer: 'GE MEDICAL SYSTEMS',
-      scannerModel: 'Revolution',
-      softwareVersion: 'rev-2.0',
-      kvp: 120,
-      sliceThicknessMm: 0.625,
-      convolutionKernel: 'BONEPLUS\\STANDARD',
-      sex: 'F',
-      ageBand: '40-64',
-    });
-  });
-
+describe('benchmark mapper', () => {
   it('maps benchmark records with AI and reference results, hashing the case id', async () => {
     const rec: BenchmarkRecord = {
       schema: 'tamias.benchmark.v1',
@@ -250,23 +240,25 @@ describe('DICOM and benchmark mappers', () => {
         resultIndicator: 'ICH',
         aiResult: 'yes',
         referenceResult: '0',
-        meta: { modality: 'CT', manufacturer: 'Canon', modelName: 'Aquilion', studyDate: '20240115', sex: 'M', ageYears: 71 },
+        meta: { modality: 'CT', manufacturer: 'Canon', modelName: 'Aquilion', studyDate: '20240115', sex: 'M', ageYears: 17.5 },
       },
       runtime: { provider: 'wasm', inferMs: 1, totalMs: 1 },
       createdAt: '2024-06-01T00:00:00.000Z',
       appVersion: '0.15.0',
     };
     const noResult: BenchmarkRecord = { ...rec, id: 'r2', case: { caseId: 'c2', imageName: 'c2' } };
-    const { records, skipped } = await benchmarkToMonitorRecords([rec, noResult]);
+    await expect(benchmarkToMonitorRecords([rec], { salt: '' })).rejects.toThrow(/salt/);
+    const { records, skipped } = await benchmarkToMonitorRecords([rec, noResult], { salt: '0123456789abcdef0123456789abcdef' });
     expect(skipped).toEqual([{ id: 'r2', reason: 'no AI result on the record' }]);
     expect(records).toHaveLength(1);
     const m = records[0]!;
-    // sha256("case-17"), truncated to 24 hex characters.
-    expect(m.examId).toBe('4dd04807110c8c25a5f1179e');
+    // hashlib.sha256((salt + "case-17").encode()).hexdigest()[:32]
+    expect(m.examId).toBe('4a76452338738654de92c2f386ea2215');
     expect(m.examDateTime).toBe('2024-01-15');
     expect(m.ai).toEqual({ modelId: 'ich', modelVersion: '2', useCase: 'ICH', result: 'positive' });
     expect(m.read).toEqual({ result: 'negative', source: 'unknown' });
-    expect(m.ageBand).toBe('65-79');
+    // 17.5 years is still under 18.
+    expect(m.ageBand).toBe('0-17');
     expect(m.scannerModel).toBe('Aquilion');
     expect(() => parseMonitorRecord(m)).not.toThrow();
   });

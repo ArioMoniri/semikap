@@ -2,11 +2,11 @@
  * Statistical helpers used by monitoring that `src/lib/stats` does not
  * provide: chi-square survival and 2×k homogeneity test, two-sample
  * Kolmogorov–Smirnov with an exact p-value, population stability index (PSI),
- * pooled two-proportion z-test, and t-based mean intervals. Pure functions,
+ * and the pooled two-proportion z-test. Pure functions,
  * checked against SciPy/statsmodels reference values in tests.
  */
 
-import { logGamma, studentTCdf } from '../stats/corrected-tests';
+import { logGamma } from '../stats/corrected-tests';
 import { normalTwoTailedP } from '../stats/normal';
 
 /** Regularised lower incomplete gamma P(a, x) (series / continued fraction). */
@@ -132,8 +132,11 @@ const KS_EXACT_MAX_CELLS = 1_000_000;
  * Two-sided two-sample Kolmogorov–Smirnov test. The p-value is exact (the
  * probability that a uniformly random lattice path from (0,0) to (m,n)
  * touches the band |i/m − j/n| ≥ D) when m·n ≤ 10⁶, matching
- * `scipy.stats.ks_2samp(method="exact")`; otherwise it uses the asymptotic
- * Kolmogorov distribution at √(mn/(m+n))·D.
+ * `scipy.stats.ks_2samp(method="exact")`; otherwise it is the limiting
+ * Kolmogorov distribution, `scipy.stats.kstwobign.sf(√(mn/(m+n))·D)`. That is
+ * not what `ks_2samp(method="asymp")` returns (two-sided, SciPy uses
+ * `kstwo.sf(D, round(mn/(m+n)))`), so large-sample p-values can differ from
+ * SciPy's in the later digits.
  */
 export function ksTwoSample(x: readonly number[], y: readonly number[]): KsResult {
   const xs = x.filter(Number.isFinite).slice().sort((p, q) => p - q);
@@ -258,33 +261,8 @@ export function twoProportionZ(x1: number, n1: number, x2: number, n2: number): 
   return { p1, p2, diff: p1 - p2, z, p: Number.isFinite(z) ? normalTwoTailedP(z) : NaN };
 }
 
-/** Upper 97.5% quantile of Student's t (bisection on the CDF). */
-export function tQuantile975(df: number): number {
-  if (!(df > 0)) return NaN;
-  let lo = 0;
-  let hi = 1000;
-  for (let i = 0; i < 200; i++) {
-    const mid = (lo + hi) / 2;
-    if (studentTCdf(mid, df) < 0.975) lo = mid;
-    else hi = mid;
-  }
-  return (lo + hi) / 2;
-}
-
 export interface Estimate {
   estimate: number;
   low: number;
   high: number;
-}
-
-/** Sample mean with a two-sided 95% t interval (NaN bounds when n < 2). */
-export function meanCI(values: readonly number[]): Estimate {
-  const v = values.filter(Number.isFinite);
-  const n = v.length;
-  if (n === 0) return { estimate: NaN, low: NaN, high: NaN };
-  const mean = v.reduce((s, x) => s + x, 0) / n;
-  if (n < 2) return { estimate: mean, low: NaN, high: NaN };
-  const sd = Math.sqrt(v.reduce((s, x) => s + (x - mean) ** 2, 0) / (n - 1));
-  const half = tQuantile975(n - 1) * (sd / Math.sqrt(n));
-  return { estimate: mean, low: mean - half, high: mean + half };
 }

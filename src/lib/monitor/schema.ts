@@ -10,16 +10,16 @@
  * been able to verify.
  *
  * The record carries no direct identifiers. `examId` and `patientKey` must be
- * local pseudonyms (for example a salted SHA-256 of the accession number);
- * age is stored as a band. The strict parser rejects unknown fields and any
- * field whose name looks like a direct identifier.
+ * local pseudonyms that look like hashes (see {@link HASH_ID_RULE}); raw
+ * accession numbers, MRNs and DICOM UIDs are rejected. Age is stored as a
+ * band. The strict parser rejects unknown fields and any field whose name
+ * looks like a direct identifier.
  *
  * Pure module: no DOM, no network. `crypto.subtle` is used only to hash ids
- * locally in {@link benchmarkToMonitorRecords}.
+ * locally with a per-profile salt ({@link pseudonymise}).
  */
 
 import type { BenchmarkRecord } from '../benchmark/types';
-import { extractCaseMeta } from '../datasets/dicom-meta';
 import { csvCell, parseCsvLines } from './csv';
 
 export const MONITOR_SCHEMA = 'tamias.monitor.v1' as const;
@@ -49,6 +49,11 @@ export interface MonitorAi {
   outputClass?: string;
   /** Ordinal grade (0, 1, 2, ...) for graded outputs; enables weighted kappa. */
   ordinal?: number;
+  /**
+   * Number of grades on the ordinal scale (grades are 0 .. ordinalLevels-1).
+   * Declaring it keeps unobserved grades in the weighted-kappa table.
+   */
+  ordinalLevels?: number;
   resultDateTime?: string;
 }
 
@@ -159,7 +164,7 @@ const TOP_KEYS = new Set<string>([
   'aiShownToReader',
   'truth',
 ]);
-const AI_KEYS = new Set(['modelId', 'modelVersion', 'useCase', 'result', 'score', 'threshold', 'outputClass', 'ordinal', 'resultDateTime']);
+const AI_KEYS = new Set(['modelId', 'modelVersion', 'useCase', 'result', 'score', 'threshold', 'outputClass', 'ordinal', 'ordinalLevels', 'resultDateTime']);
 const READ_KEYS = new Set(['result', 'source', 'extractorVersion', 'labelDateTime', 'ordinal']);
 const TRUTH_KEYS = new Set(['result', 'source', 'labelDateTime']);
 
@@ -270,11 +275,21 @@ function reqEnum<T extends string>(obj: Record<string, unknown>, key: string, pa
   return v as T;
 }
 
-const ISO_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
+const ISO_LOCAL_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
 
+/**
+ * A date (read as UTC midnight) or a date-time with an explicit time zone. A
+ * date-time without a zone is rejected: browsers read it as local time, so
+ * the same file would bin into different periods on different machines.
+ */
 function checkIso(v: string, path: string): string {
-  if (!ISO_RE.test(v) || Number.isNaN(Date.parse(v))) {
-    throw new MonitorParseError(path, `must be an ISO 8601 date or date-time such as 2024-03-05 or 2024-03-05T10:15:00Z (got ${describe(v)})`);
+  if (ISO_LOCAL_RE.test(v)) {
+    throw new MonitorParseError(path, `date-time needs a time zone, for example 2024-03-05T10:15:00Z or 2024-03-05T10:15:00+01:00 (got ${describe(v)})`);
+  }
+  if (!(ISO_DATE_RE.test(v) || ISO_DATETIME_RE.test(v)) || Number.isNaN(Date.parse(v))) {
+    throw new MonitorParseError(path, `must be an ISO 8601 date (read as UTC) or a date-time with a time zone, such as 2024-03-05 or 2024-03-05T10:15:00Z (got ${describe(v)})`);
   }
   return v;
 }
@@ -284,15 +299,29 @@ function optIso(obj: Record<string, unknown>, key: string, path: string): string
   return v === undefined ? undefined : checkIso(v, path);
 }
 
-const EXAM_ID_RE = /^[A-Za-z0-9._:-]{6,128}$/;
+/**
+ * What an `examId` or `patientKey` must look like: 16-128 lowercase hex
+ * characters, optionally after a short prefix such as `pt-` or `ex-`. Below 32
+ * hex characters at least one must be a letter a-f, so an all-digit accession
+ * number or MRN cannot pass as a hash. This is a heuristic guard against raw
+ * identifiers, not proof that a value was hashed.
+ */
+export const HASH_ID_RULE =
+  '16-128 lowercase hex characters (at least one a-f when under 32), optionally prefixed like "pt-"';
+const HASH_ID_RE = /^(?:[a-z][a-z0-9]{0,7}-)?([0-9a-f]{16,128})$/;
 const DICOM_UID_RE = /^\d+(\.\d+){3,}$/;
 
 function checkPseudonym(v: string, path: string): string {
   if (DICOM_UID_RE.test(v)) {
-    throw new MonitorParseError(path, 'looks like a DICOM UID; store a local hash of it instead');
+    throw new MonitorParseError(path, 'looks like a DICOM UID; store a local hash of it instead (use "Pseudonymise IDs" on import)');
   }
-  if (!EXAM_ID_RE.test(v)) {
-    throw new MonitorParseError(path, `must be 6-128 characters from A-Z, a-z, 0-9 and . _ : - (got ${describe(v)})`);
+  const m = HASH_ID_RE.exec(v);
+  const hex = m?.[1];
+  if (!hex || (hex.length < 32 && !/[a-f]/.test(hex))) {
+    throw new MonitorParseError(
+      path,
+      `must be a pseudonymised hash: ${HASH_ID_RULE} (got ${describe(v)}). Raw accession numbers and MRNs are not accepted; use "Pseudonymise IDs" on import to hash them with this profile's salt.`,
+    );
   }
   return v;
 }
@@ -328,8 +357,22 @@ function parseAi(raw: unknown): MonitorAi {
   setIf(ai, 'threshold', optNumber(raw, 'threshold', 'ai.threshold'));
   setIf(ai, 'outputClass', optString(raw, 'outputClass', 'ai.outputClass'));
   setIf(ai, 'ordinal', optOrdinal(raw, 'ordinal', 'ai.ordinal'));
+  const levels = optNumber(raw, 'ordinalLevels', 'ai.ordinalLevels');
+  if (levels !== undefined) {
+    if (!Number.isInteger(levels) || levels < 2 || levels > 20) {
+      throw new MonitorParseError('ai.ordinalLevels', `must be an integer from 2 to 20 (got ${levels})`);
+    }
+    ai.ordinalLevels = levels;
+    checkGrade(ai.ordinal, levels, 'ai.ordinal');
+  }
   setIf(ai, 'resultDateTime', optIso(raw, 'resultDateTime', 'ai.resultDateTime'));
   return ai;
+}
+
+function checkGrade(grade: number | undefined, levels: number | undefined, path: string): void {
+  if (grade !== undefined && levels !== undefined && grade >= levels) {
+    throw new MonitorParseError(path, `must be below ai.ordinalLevels (${levels}) (got ${grade})`);
+  }
 }
 
 function parseRead(raw: unknown): MonitorRead | undefined {
@@ -383,6 +426,7 @@ export function parseMonitorRecord(raw: unknown): MonitorRecord {
   if (raw.sex !== undefined && raw.sex !== null && raw.sex !== '') rec.sex = reqEnum(raw, 'sex', 'sex', SEXES);
   rec.ai = parseAi(raw.ai);
   setIf(rec, 'read', parseRead(raw.read));
+  checkGrade(rec.read?.ordinal, rec.ai.ordinalLevels, 'read.ordinal');
   const shown = raw.aiShownToReader;
   if (shown !== undefined && shown !== null) {
     if (typeof shown !== 'boolean') {
@@ -405,6 +449,7 @@ function canonical(r: MonitorRecord): MonitorRecord {
     ...(r.ai.threshold !== undefined ? { threshold: r.ai.threshold } : {}),
     ...(r.ai.outputClass !== undefined ? { outputClass: r.ai.outputClass } : {}),
     ...(r.ai.ordinal !== undefined ? { ordinal: r.ai.ordinal } : {}),
+    ...(r.ai.ordinalLevels !== undefined ? { ordinalLevels: r.ai.ordinalLevels } : {}),
     ...(r.ai.resultDateTime !== undefined ? { resultDateTime: r.ai.resultDateTime } : {}),
   };
   return {
@@ -430,6 +475,8 @@ function canonical(r: MonitorRecord): MonitorRecord {
     ...(r.truth !== undefined ? { truth: r.truth } : {}),
   };
 }
+
+const EMPTY_FILE: MonitorImportError = { line: 1, message: 'file contains no records' };
 
 /** Track duplicate exam/model rows across an import. */
 class DuplicateGuard {
@@ -470,6 +517,7 @@ export function parseMonitorNdjson(text: string): MonitorImportResult {
       errors.push({ line: i + 1, message: (e as Error).message });
     }
   }
+  if (records.length === 0 && errors.length === 0) errors.push(EMPTY_FILE);
   return { records, errors };
 }
 
@@ -514,6 +562,7 @@ const COLUMNS: readonly ColumnSpec[] = [
   { column: 'ai_threshold', path: ['ai', 'threshold'], kind: 'number' },
   { column: 'ai_class', path: ['ai', 'outputClass'], kind: 'string' },
   { column: 'ai_ordinal', path: ['ai', 'ordinal'], kind: 'int' },
+  { column: 'ai_ordinal_levels', path: ['ai', 'ordinalLevels'], kind: 'int' },
   { column: 'ai_result_datetime', path: ['ai', 'resultDateTime'], kind: 'string' },
   { column: 'ai_shown_to_reader', path: ['aiShownToReader'], kind: 'bool' },
   { column: 'read_result', path: ['read', 'result'], kind: 'binary-read' },
@@ -592,7 +641,7 @@ function headerError(column: string): string {
  */
 export function parseMonitorCsv(text: string): MonitorImportResult {
   const rows = parseCsvLines(text);
-  if (rows.length === 0) return { records: [], errors: [{ line: 1, message: 'file is empty' }] };
+  if (rows.length <= 1) return { records: [], errors: [EMPTY_FILE] };
   const header = rows[0]!;
   const specs: ColumnSpec[] = [];
   const errors: MonitorImportError[] = [];
@@ -672,64 +721,14 @@ const DEFAULT_AGE_BANDS: readonly [number, number, string][] = [
   [65, 79, '65-79'],
 ];
 
-/** Bucket an age in years into the default monitoring bands. */
-export function ageBandFromYears(years: number | undefined): string {
+/** Bucket an age in years into the default monitoring bands (completed years). */
+function ageBandFromYears(years: number | undefined): string {
   if (years === undefined || !Number.isFinite(years) || years < 0) return 'unknown';
+  const whole = Math.floor(years);
   for (const [lo, hi, label] of DEFAULT_AGE_BANDS) {
-    if (years >= lo && years <= hi) return label;
+    if (whole >= lo && whole <= hi) return label;
   }
   return '80+';
-}
-
-/** Fields of a monitoring record that come from the DICOM header. */
-export type MonitorDicomFields = Pick<
-  MonitorRecord,
-  | 'modality'
-  | 'bodyPart'
-  | 'manufacturer'
-  | 'scannerModel'
-  | 'stationName'
-  | 'softwareVersion'
-  | 'kvp'
-  | 'sliceThicknessMm'
-  | 'convolutionKernel'
-  | 'ageBand'
-  | 'sex'
->;
-
-function tagText(v: unknown): string | undefined {
-  if (Array.isArray(v)) {
-    const parts = v.map(tagText).filter((s): s is string => s !== undefined);
-    return parts.length > 0 ? parts.join('\\') : undefined;
-  }
-  if (typeof v === 'string') return v.trim() || undefined;
-  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
-  return undefined;
-}
-
-/**
- * Extract the monitoring fields from a parsed DICOM tag map (8-hex keys, as in
- * {@link extractCaseMeta}). Reuses the benchmark extractor and adds kVp and the
- * reconstruction kernel. The raw modality code is kept (CT, MR, DX, ...). Age
- * is reduced to a band; names, IDs and dates of birth are never read.
- */
-export function monitorFieldsFromDicomTags(tags: Record<string, unknown>): MonitorDicomFields {
-  const meta = extractCaseMeta(tags);
-  const out: MonitorDicomFields = {};
-  const modality = tagText(tags['00080060']);
-  if (modality) out.modality = modality.toUpperCase();
-  setIf(out, 'bodyPart', meta.bodyPart);
-  setIf(out, 'manufacturer', meta.manufacturer);
-  setIf(out, 'scannerModel', meta.modelName);
-  setIf(out, 'stationName', meta.stationName);
-  setIf(out, 'softwareVersion', meta.softwareVersion);
-  const kvp = Number(tagText(tags['00180060']));
-  if (tagText(tags['00180060']) !== undefined && Number.isFinite(kvp) && kvp > 0) out.kvp = kvp;
-  if (meta.sliceThicknessMm !== undefined && meta.sliceThicknessMm > 0) out.sliceThicknessMm = meta.sliceThicknessMm;
-  setIf(out, 'convolutionKernel', tagText(tags['00181210']));
-  setIf(out, 'sex', meta.sex);
-  if (meta.ageYears !== undefined) out.ageBand = ageBandFromYears(meta.ageYears);
-  return out;
 }
 
 async function sha256Hex(text: string): Promise<string> {
@@ -737,9 +736,81 @@ async function sha256Hex(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** Hash a local identifier into a pseudonymised exam key (24 hex characters). */
-export async function pseudonymise(id: string, salt = ''): Promise<string> {
-  return (await sha256Hex(salt + id)).slice(0, 24);
+/** Shortest salt {@link pseudonymise} accepts. */
+const MIN_SALT_LENGTH = 16;
+
+/**
+ * Hash a local identifier into a pseudonym: SHA-256 of salt + id, first 32
+ * hex characters (128 bits). The salt is mandatory: an unsalted hash of an
+ * accession number can be reversed by hashing candidate numbers. Use the
+ * profile's salt (`profileSalt` in workspace/profiles), which never leaves
+ * this device, so the same exam maps to the same pseudonym across imports.
+ */
+export async function pseudonymise(id: string, salt: string): Promise<string> {
+  if (typeof salt !== 'string' || salt.length < MIN_SALT_LENGTH) {
+    throw new Error(`pseudonymise needs a salt of at least ${MIN_SALT_LENGTH} characters`);
+  }
+  return (await sha256Hex(salt + id)).slice(0, 32);
+}
+
+const ID_COLUMNS = new Set(['exam_id', 'patient_key']);
+const ID_FIELDS = ['examId', 'patientKey'] as const;
+
+/**
+ * Replace every exam id and patient key in an import file with its salted
+ * hash, before validation. CSV/TSV: the `exam_id` and `patient_key` columns.
+ * NDJSON: the `examId` and `patientKey` fields. Lines that are not JSON are
+ * left as they are, for the parser to report. Returns the rewritten text and
+ * the number of values hashed. Every value is hashed, including ones that
+ * already look like hashes, so mixing hashed and raw files gives different
+ * pseudonyms.
+ */
+export async function pseudonymiseIdColumns(
+  fileName: string,
+  text: string,
+  salt: string,
+): Promise<{ text: string; hashed: number }> {
+  let hashed = 0;
+  const hash = async (v: string): Promise<string> => {
+    hashed++;
+    return pseudonymise(v.trim(), salt);
+  };
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.csv') || lower.endsWith('.tsv') || lower.endsWith('.txt')) {
+    const rows = parseCsvLines(text);
+    if (rows.length === 0) return { text, hashed };
+    const idCols = rows[0]!.cells.map((c) => ID_COLUMNS.has(c.trim().toLowerCase()));
+    const out: string[] = [rows[0]!.cells.map(csvCell).join(',')];
+    for (const row of rows.slice(1)) {
+      const cells: string[] = [];
+      for (let i = 0; i < row.cells.length; i++) {
+        const cell = row.cells[i]!;
+        cells.push(csvCell(idCols[i] && cell.trim() !== '' ? await hash(cell) : cell));
+      }
+      out.push(cells.join(','));
+    }
+    return { text: out.join('\n'), hashed };
+  }
+  const lines = text.split(/\r\n|\r|\n/);
+  const out: string[] = [];
+  for (const line of lines) {
+    let obj: unknown;
+    try {
+      obj = line.trim() === '' ? undefined : JSON.parse(line);
+    } catch {
+      obj = undefined;
+    }
+    if (!isObject(obj)) {
+      out.push(line);
+      continue;
+    }
+    for (const f of ID_FIELDS) {
+      const v = obj[f];
+      if (typeof v === 'string' && v.trim() !== '') obj[f] = await hash(v);
+    }
+    out.push(JSON.stringify(obj));
+  }
+  return { text: out.join('\n'), hashed };
 }
 
 export interface BenchmarkMapResult {
@@ -755,7 +826,7 @@ export interface BenchmarkMapResult {
  */
 export async function benchmarkToMonitorRecords(
   records: BenchmarkRecord[],
-  opts: { salt?: string; site?: string } = {},
+  opts: { salt: string; site?: string },
 ): Promise<BenchmarkMapResult> {
   const out: MonitorRecord[] = [];
   const skipped: { id: string; reason: string }[] = [];

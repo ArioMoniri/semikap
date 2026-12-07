@@ -18,8 +18,8 @@
  */
 
 import type { BenchmarkRecord } from '../benchmark/types';
-import { monitorConcordance } from './concordance';
-import { monitorDrift, performanceDrift, splitWindows } from './drift';
+import { monitorConcordance, type ReferenceKind } from './concordance';
+import type { MonitorDriftResult } from './drift';
 import type { MonitorRecord } from './schema';
 import { SUBGROUP_FIELDS } from './subgroups';
 
@@ -50,6 +50,14 @@ export interface Checklist {
 
 export interface ChecklistInput {
   monitorRecords: readonly MonitorRecord[];
+  /** Reference the report compares the AI with. */
+  reference: ReferenceKind;
+  /**
+   * The report's own drift result (same windows and parameters), or null when
+   * drift was not computed. Passed in, never recomputed, so the checklist
+   * quotes the same alarms as the report.
+   */
+  drift: MonitorDriftResult | null;
   benchmarkRecords?: readonly BenchmarkRecord[];
   generatedAt?: string;
 }
@@ -148,8 +156,9 @@ function gatherEvidence(input: ChecklistInput): Evidence {
   const scanners = uniq(recs.map((r) => [r.manufacturer, r.scannerModel].filter(Boolean).join(' ') || undefined));
   const software = uniq(recs.map((r) => r.softwareVersion));
   const kernels = uniq(recs.map((r) => r.convolutionKernel));
-  const conc = monitorConcordance(recs);
+  const conc = monitorConcordance(recs, { reference: input.reference });
   const truth = monitorConcordance(recs, { reference: 'truth' });
+  const ref = input.reference === 'truth' ? 'truth' : 'read';
   const ex = conc.excluded;
   const readSources = counts(recs.filter((r) => r.read).map((r) => r.read!.source));
   const extractors = uniq(recs.map((r) => r.read?.extractorVersion));
@@ -163,8 +172,8 @@ function gatherEvidence(input: ChecklistInput): Evidence {
   const completeness = dicomFields
     .map((f) => `${f} ${Math.round((100 * recs.filter((r) => r[f] !== undefined).length) / recs.length)}%`)
     .join(', ');
-  const drift = recs.length >= 2 ? monitorDrift(recs) : null;
-  const lag = performanceDrift(splitWindows(recs)).labelLag;
+  const drift = input.drift;
+  const lag = drift?.performance.labelLag;
   const t = conc.table;
 
   return {
@@ -174,10 +183,10 @@ function gatherEvidence(input: ChecklistInput): Evidence {
       ? `Scanners: ${scanners.join('; ')}. Software versions: ${software.join(', ') || 'not recorded'}. Kernels: ${kernels.join(', ') || 'not recorded'}. kVp ${range(recs.map((r) => r.kvp)) ?? 'not recorded'}; slice thickness ${range(recs.map((r) => r.sliceThicknessMm)) ?? 'not recorded'} mm.`
       : null,
     deidentification:
-      'Records hold pseudonymised exam and patient keys, age bands and sex only; the import rejects names, IDs, accession numbers, UIDs and exact ages. All processing is on the local device.',
+      'Records hold pseudonymised exam and patient keys, age bands and sex only. Fields named like direct identifiers (names, patient IDs, accession numbers, UIDs, exact ages) are rejected. examId and patientKey must look like hashes (16-128 lowercase hex characters, optionally prefixed); raw accession numbers, MRNs and DICOM UIDs fail this check, but a format check cannot prove a value was hashed. In-app pseudonymisation is a SHA-256 with a per-profile random salt that stays on this device and is not exported. All processing is on the local device.',
     demographics: `Age bands: ${counts(recs.map((r) => r.ageBand))}. Sex: ${counts(recs.map((r) => r.sex))}.`,
     missingData: `Field completeness: ${completeness}. Reads missing for ${ex.referenceMissing} exams, uncertain for ${ex.referenceUncertain}; AI indeterminate ${ex.aiIndeterminate}, failed ${ex.aiFailed}. Exams with missing labels are excluded from agreement statistics, not imputed.`,
-    referenceStandard: `Reference for concordance is the radiologist read (${readSources || 'none recorded'}${extractors.length ? `; extractor versions ${extractors.join(', ')}` : ''}). Report-derived labels measure agreement with the report and are not ground truth. Adjudicated truth is available for ${truth.n} exams.`,
+    referenceStandard: `${input.reference === 'truth' ? `Reference for concordance is adjudicated truth (n = ${truth.n}); radiologist reads are also recorded` : 'Reference for concordance is the radiologist read'} (${readSources || 'none recorded'}${extractors.length ? `; extractor versions ${extractors.join(', ')}` : ''}). Report-derived labels measure agreement with the report and are not ground truth. Adjudicated truth is available for ${truth.n} exams.`,
     readerExposure: shownKnown.length
       ? `Whether the AI output was shown to the reader is recorded for ${shownKnown.length} of ${recs.length} exams (shown in ${shown}). Where it was shown, agreement may be inflated by automation bias.`
       : null,
@@ -186,16 +195,16 @@ function gatherEvidence(input: ChecklistInput): Evidence {
       ? `Operating threshold(s) in force: ${thresholds.join(', ')}; raw scores present for ${withScore} of ${recs.length} exams.`
       : null,
     flow: `${recs.length} exams with an AI output; excluded from agreement: ${ex.aiIndeterminate} indeterminate and ${ex.aiFailed} failed AI results, ${ex.referenceUncertain} with an uncertain read, ${ex.referenceMissing} with no read yet; ${conc.n} analysed.`,
-    crossTab: `AI+/read+ ${t.a}, AI+/read- ${t.b}, AI-/read+ ${t.c}, AI-/read- ${t.d} (n = ${conc.n}).`,
+    crossTab: `AI+/${ref}+ ${t.a}, AI+/${ref}- ${t.b}, AI-/${ref}+ ${t.c}, AI-/${ref}- ${t.d} (n = ${conc.n}).`,
     accuracy: `Agreement ${ci(conc.agreement)}; PPA ${ci(conc.ppa)}; NPA ${ci(conc.npa)}; Cohen's kappa ${f3(conc.kappa.kappa)} (95% CI ${f3(conc.kappa.low)}-${f3(conc.kappa.high)}); PABAK ${f3(conc.pabak)}.${truth.n > 0 ? ` Against adjudicated truth (n = ${truth.n}): sensitivity ${ci(truth.ppa)}, specificity ${ci(truth.npa)}.` : ''}`,
-    uncertainty: 'Wilson score 95% intervals for proportions; asymptotic standard error (Fleiss-Cohen-Everitt) for kappa; t intervals for means.',
+    uncertainty: 'Wilson score 95% intervals for proportions; asymptotic standard error (Fleiss-Cohen-Everitt) for kappa, and the SAS/statsmodels variance for weighted kappa.',
     indeterminate: `AI indeterminate ${ex.aiIndeterminate}, AI failed ${ex.aiFailed}, uncertain reads ${ex.referenceUncertain}; all excluded from the 2x2 table and reported separately.`,
     subgroups: `Agreement, PPA, NPA and AI positive rate available by ${SUBGROUP_FIELDS.join(', ')} with Wilson CIs; subgroups below the minimum n are suppressed and subgroups whose CI excludes the overall estimate are flagged.`,
-    discordance: `${conc.aiPositiveReferenceNegative.length} AI-positive/read-negative and ${conc.aiNegativeReferencePositive.length} AI-negative/read-positive exams listed for review.`,
+    discordance: `${conc.aiPositiveReferenceNegative.length} AI-positive/${ref}-negative and ${conc.aiNegativeReferencePositive.length} AI-negative/${ref}-positive exams listed for review.`,
     monitoring: drift
       ? `Baseline ${drift.windows.baseline} exams vs monitoring ${drift.windows.monitoring} exams. Input, output and performance drift checked (chi-square, PSI, KS, Bernoulli CUSUM, Page-Hinkley): ${drift.alarms.filter((a) => a.severity === 'alarm').length} alarm(s), ${drift.alarms.filter((a) => a.severity === 'warning').length} warning(s). Model versions seen: ${models.join('; ')}.`
       : null,
-    labelLag: lag.labelled > 0 ? `Read labels arrived a median ${lag.medianDays.toFixed(1)} days after the exam (90th percentile ${lag.p90Days.toFixed(1)} days); ${lag.pending} exams still without a read.` : null,
+    labelLag: lag && lag.labelled > 0 ? `Read labels arrived a median ${lag.medianDays.toFixed(1)} days after the exam (90th percentile ${lag.p90Days.toFixed(1)} days); ${lag.pending} exams still without a read.` : null,
     sampleSize: `${recs.length} exams (${conc.n} with binary AI result and read); no sample-size calculation is made by TAMIAS.`,
     inputs: `Input metadata tracked per exam: ${dicomFields.join(', ')}.`,
   };

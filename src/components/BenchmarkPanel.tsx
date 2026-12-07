@@ -664,9 +664,9 @@ export function BenchmarkPanel() {
         reference={reference}
         records={records}
       />
-      <MonitoringPanel records={records} />
+      <MonitoringPanel records={records} profileId={profileId} />
 
-      {busy &&<div className="text-tamias-accent">{busy}</div>}
+      {busy && <div className="text-tamias-accent">{busy}</div>}
       {notice && <div className="text-emerald-600 dark:text-emerald-400">{notice}</div>}
       {error && <div className="text-red-500">{error}</div>}
     </div>

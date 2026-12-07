@@ -16,12 +16,17 @@
  *    the label lag.
  *
  * Default parameters are in {@link DRIFT_DEFAULTS} and explained in
- * docs/MONITORING.md. Alarms are reported at onset: the first exam at which a
- * statistic crosses its limit, once per excursion. Pure functions.
+ * docs/MONITORING.md. Sequential alarms are reported at onset: the first exam
+ * at which a statistic crosses its limit. The detector then re-arms only
+ * after the statistic has returned to zero, so one sustained shift gives one
+ * alarm rather than a new alarm every time the statistic dips under the limit
+ * and climbs back. Pure functions.
  */
 
 import { binaryPairs, proportion, type Proportion, type ReferenceKind } from './concordance';
 import type { MonitorRecord } from './schema';
+// Holm step-down adjustment shared with the paired model comparison.
+import { holmAdjust } from '../stats/paired-t';
 import {
   chiSquareHomogeneity,
   ksTwoSample,
@@ -44,6 +49,10 @@ export const DRIFT_DEFAULTS = {
   psiWarning: 0.1,
   /** Minimum exams in each window before an input or score test is run. */
   minSamples: 30,
+  /** Categories with an expected count below this are pooled before the chi-square test. */
+  minExpected: 5,
+  /** A value new in the monitoring window needs this many exams to raise an alarm (fewer: warning). */
+  minNewCategory: 5,
   /** Minimum baseline exams in a stratum before its own CUSUM is run. */
   minStratumBaseline: 15,
   /** Shift of interest for the positive rate and discordance: p1 = p0 × ratio (up) or p0 / ratio (down). */
@@ -60,41 +69,24 @@ export type DriftParameters = typeof DRIFT_DEFAULTS;
 // SPC primitives
 // ---------------------------------------------------------------------------
 
-/** Indices where a statistic first exceeds `limit` in each excursion. */
+/**
+ * Alarm onsets: indices where a non-negative statistic first exceeds `limit`.
+ * After an alarm the detector is re-armed only once the statistic is back at
+ * zero (the CUSUM / Page–Hinkley reset), not merely below the limit.
+ */
 function onsets(series: readonly number[], limit: number): number[] {
   const out: number[] = [];
+  let armed = true;
   for (let i = 0; i < series.length; i++) {
-    if (series[i]! > limit && (i === 0 || series[i - 1]! <= limit)) out.push(i);
+    const v = series[i]!;
+    if (armed && v > limit) {
+      out.push(i);
+      armed = false;
+    } else if (!armed && v <= 0) {
+      armed = true;
+    }
   }
   return out;
-}
-
-export interface TabularCusumResult {
-  upper: number[];
-  lower: number[];
-  alarms: { index: number; direction: 'up' | 'down' }[];
-}
-
-/**
- * Two-sided tabular CUSUM: S⁺ₜ = max(0, S⁺ₜ₋₁ + xₜ − μ₀ − k),
- * S⁻ₜ = max(0, S⁻ₜ₋₁ + μ₀ − xₜ − k); alarm when either exceeds h.
- */
-export function tabularCusum(x: readonly number[], p: { mu0: number; k: number; h: number }): TabularCusumResult {
-  const upper: number[] = [];
-  const lower: number[] = [];
-  let su = 0;
-  let sl = 0;
-  for (const v of x) {
-    su = Math.max(0, su + v - p.mu0 - p.k);
-    sl = Math.max(0, sl + p.mu0 - v - p.k);
-    upper.push(su);
-    lower.push(sl);
-  }
-  const alarms = [
-    ...onsets(upper, p.h).map((index) => ({ index, direction: 'up' as const })),
-    ...onsets(lower, p.h).map((index) => ({ index, direction: 'down' as const })),
-  ].sort((a, b) => a.index - b.index);
-  return { upper, lower, alarms };
 }
 
 export interface BernoulliCusumResult {
@@ -126,26 +118,19 @@ export interface PageHinkleyResult {
 }
 
 /**
- * Page–Hinkley test for an upward shift in the mean: mₜ = Σ(xᵢ − x̄ᵢ − δ),
- * Mₜ = min mᵢ, PHₜ = mₜ − Mₜ; alarm when PHₜ > λ. With `mean` given, x̄ᵢ is that
- * fixed reference (the baseline); otherwise it is the running mean including
- * the current sample. Apply to −x for a downward shift.
+ * Page–Hinkley test for an upward shift in the mean against a fixed reference
+ * mean μ₀ (the baseline): mₜ = Σ(xᵢ − μ₀ − δ), Mₜ = min(0, mᵢ), PHₜ = mₜ − Mₜ;
+ * alarm when PHₜ > λ. Apply to −x (and −μ₀) for a downward shift.
  */
-export function pageHinkley(
-  x: readonly number[],
-  p: { delta: number; lambda: number; mean?: number },
-): PageHinkleyResult {
+export function pageHinkley(x: readonly number[], p: { mean: number; delta: number; lambda: number }): PageHinkleyResult {
   const ph: number[] = [];
   let m = 0;
   let minM = 0;
-  let total = 0;
-  x.forEach((v, i) => {
-    total += v;
-    const ref = p.mean ?? total / (i + 1);
-    m += v - ref - p.delta;
+  for (const v of x) {
+    m += v - p.mean - p.delta;
     minM = Math.min(minM, m);
     ph.push(m - minM);
-  });
+  }
   return { ph, alarms: onsets(ph, p.lambda) };
 }
 
@@ -167,21 +152,21 @@ export interface WindowConfig {
   baselineFraction?: number;
 }
 
-/** Which timestamp orders and windows the records. */
-export type TimeIndex = 'exam' | 'label';
-
+/** Baseline and monitoring exams, each sorted by exam date-time. */
 export interface Windows {
   baseline: MonitorRecord[];
   monitoring: MonitorRecord[];
-  /** Records with no timestamp for the chosen index (e.g. reads still pending). */
-  unplaced: MonitorRecord[];
-  indexBy: TimeIndex;
   config: WindowConfig;
 }
 
-function timeOf(r: MonitorRecord, by: TimeIndex): number {
-  if (by === 'exam') return Date.parse(r.examDateTime);
-  return r.read?.labelDateTime ? Date.parse(r.read.labelDateTime) : NaN;
+function checkRange(range: WindowRange, name: string): void {
+  for (const key of ['from', 'to'] as const) {
+    const v = range[key];
+    if (v !== undefined && Number.isNaN(Date.parse(v))) throw new Error(`${name} window: "${v}" is not a date`);
+  }
+  if (range.from !== undefined && range.to !== undefined && Date.parse(range.from) >= Date.parse(range.to)) {
+    throw new Error(`${name} window starts after it ends (${range.from} to ${range.to})`);
+  }
 }
 
 function inRange(t: number, range: WindowRange): boolean {
@@ -191,28 +176,27 @@ function inRange(t: number, range: WindowRange): boolean {
 }
 
 /**
- * Split records into a baseline and a monitoring window, both sorted by time.
- * With explicit date ranges, a missing monitoring range means "everything from
- * the end of the baseline on". Without them, the earliest
- * `baselineFraction` (default one third) of exams is the baseline.
+ * Split records into a baseline and a monitoring window, both sorted by exam
+ * date-time. With an explicit baseline range, a missing monitoring range means
+ * "everything from the end of the baseline on", so the baseline then needs an
+ * end date (`to`); a baseline with only `from` and no monitoring range is
+ * refused rather than silently monitoring everything. Without a baseline
+ * range, the earliest `baselineFraction` (default one third) of exams is the
+ * baseline.
  */
-export function splitWindows(records: readonly MonitorRecord[], cfg: WindowConfig = {}, indexBy: TimeIndex = 'exam'): Windows {
-  const placed: { r: MonitorRecord; t: number }[] = [];
-  const unplaced: MonitorRecord[] = [];
-  for (const r of records) {
-    const t = timeOf(r, indexBy);
-    if (Number.isFinite(t)) placed.push({ r, t });
-    else unplaced.push(r);
-  }
-  placed.sort((a, b) => a.t - b.t);
+export function splitWindows(records: readonly MonitorRecord[], cfg: WindowConfig = {}): Windows {
+  const placed = records.map((r) => ({ r, t: Date.parse(r.examDateTime) })).sort((a, b) => a.t - b.t);
   if (cfg.baseline) {
     const base = cfg.baseline;
-    const mon: WindowRange = cfg.monitoring ?? (base.to !== undefined ? { from: base.to } : {});
+    checkRange(base, 'baseline');
+    if (cfg.monitoring) checkRange(cfg.monitoring, 'monitoring');
+    if (!cfg.monitoring && base.to === undefined) {
+      throw new Error('baseline window needs an end date ("to") unless a monitoring window is given');
+    }
+    const mon: WindowRange = cfg.monitoring ?? { from: base.to! };
     return {
       baseline: placed.filter((p) => inRange(p.t, base)).map((p) => p.r),
       monitoring: placed.filter((p) => inRange(p.t, mon)).map((p) => p.r),
-      unplaced,
-      indexBy,
       config: { baseline: base, monitoring: mon },
     };
   }
@@ -221,8 +205,6 @@ export function splitWindows(records: readonly MonitorRecord[], cfg: WindowConfi
   return {
     baseline: placed.slice(0, cut).map((p) => p.r),
     monitoring: placed.slice(cut).map((p) => p.r),
-    unplaced,
-    indexBy,
     config: { baselineFraction: fraction },
   };
 }
@@ -283,10 +265,17 @@ export interface FieldDrift {
   status: 'tested' | 'insufficient-data';
   nBaseline: number;
   nMonitoring: number;
+  /** Chi-square on the table after pooling sparse categories. */
   chi2?: ChiSquareResult;
   ks?: KsResult;
+  /** Holm-adjusted p-value across the fields tested in this run. */
+  pAdjusted?: number;
   psi: number;
   categories?: { value: string; baseline: number; monitoring: number }[];
+  /** Categories pooled into "(other)" because an expected count was below `minExpected`. */
+  pooled?: string[];
+  /** Some expected count is below `minExpected` even after pooling: results can only warn. */
+  sparse?: boolean;
   newCategories: string[];
   alarm: boolean;
   warning: boolean;
@@ -298,16 +287,65 @@ export interface InputDriftResult {
 }
 
 const MISSING = '(missing)';
+const OTHER = '(other)';
+
+/**
+ * Pool categories whose expected count in either window is below `minExpected`
+ * into one "(other)" category. Returns the pooled table, the pooled names and
+ * whether any expected count is still below the minimum.
+ */
+function poolSparse(
+  values: readonly string[],
+  base: readonly number[],
+  mon: readonly number[],
+  minExpected: number,
+): { base: number[]; mon: number[]; pooled: string[]; sparse: boolean } {
+  const nb = base.reduce((a, b) => a + b, 0);
+  const nm = mon.reduce((a, b) => a + b, 0);
+  const n = nb + nm;
+  const minExp = (t: number) => (Math.min(nb, nm) * t) / n;
+  const keepB: number[] = [];
+  const keepM: number[] = [];
+  const pooled: string[] = [];
+  let ob = 0;
+  let om = 0;
+  values.forEach((v, i) => {
+    const t = base[i]! + mon[i]!;
+    if (t === 0) return;
+    if (minExp(t) < minExpected) {
+      pooled.push(v);
+      ob += base[i]!;
+      om += mon[i]!;
+    } else {
+      keepB.push(base[i]!);
+      keepM.push(mon[i]!);
+    }
+  });
+  if (pooled.length > 0) {
+    keepB.push(ob);
+    keepM.push(om);
+  }
+  const sparse = keepB.some((b, i) => minExp(b + keepM[i]!) < minExpected);
+  return { base: keepB, mon: keepM, pooled, sparse };
+}
 
 /**
  * Compare each DICOM field between the windows. Missing values count as their
  * own category so a field that stops being populated is visible.
+ *
+ * Categorical fields: categories with an expected count below `minExpected`
+ * are pooled into "(other)" before the chi-square test and PSI; if an expected
+ * count is still below the minimum, the field can raise warnings only. A value
+ * new in the monitoring window raises an alarm when seen on at least
+ * `minNewCategory` exams, otherwise a warning. Numeric fields: two-sample KS
+ * and decile PSI. The chi-square and KS p-values of all tested fields are
+ * Holm-adjusted together before comparing with `alpha`.
  */
 export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): InputDriftResult {
   const p = { ...DRIFT_DEFAULTS, ...params };
   const fields: FieldDrift[] = [];
-  const alarms: DriftAlarm[] = [];
   const enough = w.baseline.length >= p.minSamples && w.monitoring.length >= p.minSamples;
+  const extra = new Map<FieldDrift, { newCounts: Map<string, number> }>();
 
   for (const field of CATEGORICAL_FIELDS) {
     const count = (rs: MonitorRecord[]) => {
@@ -326,59 +364,27 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
     const mon = values.map((v) => cm.get(v) ?? 0);
     const categories = values.map((value, i) => ({ value, baseline: base[i]!, monitoring: mon[i]! }));
     const newCategories = enough ? values.filter((v, i) => base[i] === 0 && mon[i]! > 0 && v !== MISSING) : [];
-    const chi2 = enough ? chiSquareHomogeneity(base, mon) : undefined;
-    const psi = enough ? psiFromCounts(base, mon) : NaN;
-    const alarm = enough && ((chi2!.df > 0 && chi2!.p < p.alpha) || psi >= p.psiAlarm || newCategories.length > 0);
-    const warning = enough && !alarm && psi >= p.psiWarning;
-    fields.push({
+    const f: FieldDrift = {
       field,
       kind: 'categorical',
       status: enough ? 'tested' : 'insufficient-data',
       nBaseline: w.baseline.length,
       nMonitoring: w.monitoring.length,
-      ...(chi2 ? { chi2 } : {}),
-      psi,
+      psi: NaN,
       categories,
       newCategories,
-      alarm,
-      warning,
-    });
-    if (!enough) continue;
-    for (const v of newCategories) {
-      const first = w.monitoring.find((r) => (r[field] ?? MISSING) === v)!;
-      alarms.push({
-        layer: 'input',
-        severity: 'alarm',
-        method: 'new-category',
-        field,
-        statistic: cm.get(v) ?? 0,
-        threshold: 0,
-        examId: first.examId,
-        at: first.examDateTime,
-        message: `${field}: new value "${v}" first seen ${first.examDateTime.slice(0, 10)} (${cm.get(v)} exams in the monitoring window, none in baseline).`,
-      });
+      alarm: false,
+      warning: false,
+    };
+    if (enough) {
+      const pooled = poolSparse(values, base, mon, p.minExpected);
+      f.chi2 = chiSquareHomogeneity(pooled.base, pooled.mon);
+      f.psi = psiFromCounts(pooled.base, pooled.mon);
+      if (pooled.pooled.length > 0) f.pooled = pooled.pooled;
+      f.sparse = pooled.sparse;
     }
-    if (chi2 && chi2.df > 0 && chi2.p < p.alpha) {
-      alarms.push({
-        layer: 'input',
-        severity: 'alarm',
-        method: 'chi-square',
-        field,
-        statistic: chi2.chi2,
-        threshold: p.alpha,
-        message: `${field}: distribution changed between windows (chi-square ${fmt(chi2.chi2, 2)}, df ${chi2.df}, p ${fmtP(chi2.p)}; PSI ${fmt(psi, 2)}).`,
-      });
-    } else if (psi >= p.psiWarning) {
-      alarms.push({
-        layer: 'input',
-        severity: psi >= p.psiAlarm ? 'alarm' : 'warning',
-        method: 'psi',
-        field,
-        statistic: psi,
-        threshold: psi >= p.psiAlarm ? p.psiAlarm : p.psiWarning,
-        message: `${field}: population stability index ${fmt(psi, 2)} between windows.`,
-      });
-    }
+    fields.push(f);
+    extra.set(f, { newCounts: cm });
   }
 
   for (const field of NUMERIC_FIELDS) {
@@ -386,32 +392,99 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
     const xm = w.monitoring.map((r) => r[field]).filter((v): v is number => v !== undefined);
     if (xb.length === 0 && xm.length === 0) continue;
     const ok = xb.length >= p.minSamples && xm.length >= p.minSamples;
-    const ks = ok ? ksTwoSample(xb, xm) : undefined;
-    const psi = ok ? numericPsi(xb, xm) : NaN;
-    const alarm = ok && (ks!.p < p.alpha || psi >= p.psiAlarm);
     fields.push({
       field,
       kind: 'numeric',
       status: ok ? 'tested' : 'insufficient-data',
       nBaseline: xb.length,
       nMonitoring: xm.length,
-      ...(ks ? { ks } : {}),
-      psi,
+      ...(ok ? { ks: ksTwoSample(xb, xm) } : {}),
+      psi: ok ? numericPsi(xb, xm) : NaN,
       newCategories: [],
-      alarm,
-      warning: ok && !alarm && psi >= p.psiWarning,
+      alarm: false,
+      warning: false,
     });
-    if (ks && alarm) {
+  }
+
+  // Holm across every field with a test result (chi-square with df > 0, or KS).
+  const testedFields = fields.filter((f) => (f.chi2 && f.chi2.df > 0) || f.ks);
+  const adjusted = holmAdjust(testedFields.map((f) => (f.ks ? f.ks.p : f.chi2!.p)));
+  testedFields.forEach((f, i) => (f.pAdjusted = adjusted[i]));
+
+  const alarms: DriftAlarm[] = [];
+  for (const f of fields) {
+    if (f.status !== 'tested') continue;
+    const field = f.field;
+    const sig = f.pAdjusted !== undefined && f.pAdjusted < p.alpha;
+    const pText = (raw: number) => `p ${fmtP(raw)}, Holm-adjusted p ${fmtP(f.pAdjusted!)}`;
+    if (f.kind === 'numeric') {
+      f.alarm = sig || f.psi >= p.psiAlarm;
+      f.warning = !f.alarm && f.psi >= p.psiWarning;
+      if (f.alarm || f.warning) {
+        alarms.push({
+          layer: 'input',
+          severity: f.alarm ? 'alarm' : 'warning',
+          method: sig ? 'ks' : 'psi',
+          field,
+          statistic: sig ? f.ks!.d : f.psi,
+          threshold: sig ? p.alpha : f.alarm ? p.psiAlarm : p.psiWarning,
+          message: `${field}: distribution changed between windows (KS D ${fmt(f.ks!.d)}, ${pText(f.ks!.p)}; PSI ${fmt(f.psi, 2)}).`,
+        });
+      }
+      continue;
+    }
+    const newCounts = extra.get(f)!.newCounts;
+    const sparseNote = f.sparse ? ` Some expected counts are below ${p.minExpected} even after pooling, so this is a warning only.` : '';
+    const pooledNote = f.pooled ? ` Pooled as ${OTHER}: ${f.pooled.join(', ')}.` : '';
+    let alarm = false;
+    let warning = false;
+    for (const v of f.newCategories) {
+      const n = newCounts.get(v) ?? 0;
+      const first = w.monitoring.find((r) => (r[field] ?? MISSING) === v)!;
+      const severity = n >= p.minNewCategory ? 'alarm' : 'warning';
+      if (severity === 'alarm') alarm = true;
+      else warning = true;
       alarms.push({
         layer: 'input',
-        severity: 'alarm',
-        method: 'ks',
+        severity,
+        method: 'new-category',
         field,
-        statistic: ks.d,
-        threshold: p.alpha,
-        message: `${field}: distribution changed between windows (KS D ${fmt(ks.d)}, p ${fmtP(ks.p)}; PSI ${fmt(psi, 2)}).`,
+        statistic: n,
+        threshold: p.minNewCategory,
+        examId: first.examId,
+        at: first.examDateTime,
+        message: `${field}: new value "${v}" first seen ${first.examDateTime.slice(0, 10)} (${n} exam${n === 1 ? '' : 's'} in the monitoring window, none in baseline${n < p.minNewCategory ? `; fewer than ${p.minNewCategory}, so a warning` : ''}).`,
       });
     }
+    if (sig) {
+      const severity = f.sparse ? 'warning' : 'alarm';
+      if (severity === 'alarm') alarm = true;
+      else warning = true;
+      alarms.push({
+        layer: 'input',
+        severity,
+        method: 'chi-square',
+        field,
+        statistic: f.chi2!.chi2,
+        threshold: p.alpha,
+        message: `${field}: distribution changed between windows (chi-square ${fmt(f.chi2!.chi2, 2)}, df ${f.chi2!.df}, ${pText(f.chi2!.p)}; PSI ${fmt(f.psi, 2)}).${pooledNote}${sparseNote}`,
+      });
+    } else if (f.psi >= p.psiWarning) {
+      const severity = f.psi >= p.psiAlarm && !f.sparse ? 'alarm' : 'warning';
+      if (severity === 'alarm') alarm = true;
+      else warning = true;
+      alarms.push({
+        layer: 'input',
+        severity,
+        method: 'psi',
+        field,
+        statistic: f.psi,
+        threshold: f.psi >= p.psiAlarm ? p.psiAlarm : p.psiWarning,
+        message: `${field}: population stability index ${fmt(f.psi, 2)} between windows.${pooledNote}${sparseNote}`,
+      });
+    }
+    f.alarm = alarm;
+    f.warning = !alarm && warning;
   }
   return { fields, alarms };
 }
@@ -449,6 +522,16 @@ function emptySeq(): { cusum: BernoulliCusumResult; ph: PageHinkleyResult } {
   return { cusum: { s: [], alarms: [], weights: { positive: NaN, negative: NaN } }, ph: { ph: [], alarms: [] } };
 }
 
+/**
+ * Upward target rate p1 = p0 × ratio, capped at 0.99. Returns null when the
+ * cap leaves p1 at or below p0 (p0 ≥ 0.99): an "upward" CUSUM would then
+ * accumulate on negatives and alarm on a falling rate.
+ */
+function upperShift(p0: number, ratio: number): number | null {
+  const p1 = Math.min(0.99, p0 * ratio);
+  return p1 > p0 ? p1 : null;
+}
+
 /** Sequential detectors on a 0/1 sequence against baseline rate p0, both directions. */
 function rateDetectors(
   seq: readonly (0 | 1)[],
@@ -459,13 +542,14 @@ function rateDetectors(
     const e = emptySeq();
     return { cusumUp: e.cusum, cusumDown: e.cusum, phUp: e.ph, phDown: e.ph, phLambda: NaN };
   }
-  const p1Up = Math.min(0.99, p0 * p.shiftRatio);
+  const p1Up = upperShift(p0, p.shiftRatio);
   const p1Down = p0 / p.shiftRatio;
   const lambda = p.phLambdaSigmas * Math.sqrt(p0 * (1 - p0));
+  const e = emptySeq();
   return {
-    cusumUp: bernoulliCusum(seq, { p0, p1: p1Up, h: p.cusumH }),
+    cusumUp: p1Up !== null ? bernoulliCusum(seq, { p0, p1: p1Up, h: p.cusumH }) : e.cusum,
     cusumDown: bernoulliCusum(seq, { p0, p1: p1Down, h: p.cusumH }),
-    phUp: pageHinkley(seq, { mean: p0, delta: (p1Up - p0) / 2, lambda }),
+    phUp: p1Up !== null ? pageHinkley(seq, { mean: p0, delta: (p1Up - p0) / 2, lambda }) : e.ph,
     phDown: pageHinkley(
       seq.map((v) => -v),
       { mean: -p0, delta: (p0 - p1Down) / 2, lambda },
@@ -491,6 +575,8 @@ function outputForSet(base: MonitorRecord[], mon: MonitorRecord[], p: DriftParam
   };
   if (!(p0 > 0 && p0 < 1)) {
     res.note = `baseline positive rate is ${fmt(p0, 2)}; rate detectors need a baseline rate strictly between 0 and 1`;
+  } else if (upperShift(p0, p.shiftRatio) === null) {
+    res.note = `baseline positive rate is ${fmt(p0, 3)}; no room to rise, so only the downward detectors run`;
   }
   const where = stratum !== undefined ? ` (${stratum})` : '';
   const push = (method: 'bernoulli-cusum' | 'page-hinkley', direction: 'up' | 'down', idx: number[], stat: number[], threshold: number) => {
@@ -576,7 +662,6 @@ export interface LabelLag {
 
 export interface PerformanceDriftResult {
   reference: ReferenceKind;
-  indexBy: TimeIndex;
   baseline: { agreement: Proportion; discordanceRate: number };
   monitoring: { agreement: Proportion };
   /** Baseline vs monitoring agreement (pooled two-proportion z). */
@@ -614,26 +699,23 @@ function labelLag(records: readonly MonitorRecord[], reference: ReferenceKind): 
 /**
  * Performance drift against labels as they arrive. Compares agreement in the
  * baseline and monitoring windows and runs a Bernoulli CUSUM on discordance
- * (p1 = p0 × shiftRatio) through the monitoring window, in exam order or in
- * label-arrival order (`indexBy: "label"`, with windows built the same way).
+ * (p1 = p0 × shiftRatio) through the labelled monitoring exams in exam order.
+ * Exams whose label has not arrived are skipped and counted in the label lag.
  */
 export function performanceDrift(
   w: Windows,
-  opts: { reference?: ReferenceKind; indexBy?: TimeIndex; params?: Partial<DriftParameters> } = {},
+  opts: { reference?: ReferenceKind; params?: Partial<DriftParameters> } = {},
 ): PerformanceDriftResult {
   const p = { ...DRIFT_DEFAULTS, ...opts.params };
   const reference = opts.reference ?? 'read';
-  const indexBy = opts.indexBy ?? w.indexBy;
   const pb = binaryPairs(w.baseline, reference).pairs;
   const pm = binaryPairs(w.monitoring, reference).pairs;
   const agreeB = pb.filter((x) => x.ai === x.ref).length;
   const agreeM = pm.filter((x) => x.ai === x.ref).length;
   const q0 = pb.length > 0 ? 1 - agreeB / pb.length : NaN;
   const seq = pm.map((x) => (x.ai === x.ref ? 0 : 1) as 0 | 1);
-  const cusum =
-    q0 > 0 && q0 < 1
-      ? bernoulliCusum(seq, { p0: q0, p1: Math.min(0.99, q0 * p.shiftRatio), h: p.cusumH })
-      : emptySeq().cusum;
+  const q1 = q0 > 0 && q0 < 1 ? upperShift(q0, p.shiftRatio) : null;
+  const cusum = q1 !== null ? bernoulliCusum(seq, { p0: q0, p1: q1, h: p.cusumH }) : emptySeq().cusum;
   const test = twoProportionZ(agreeB, pb.length, agreeM, pm.length);
   const alarms: DriftAlarm[] = [];
   const refWord = reference === 'read' ? 'the radiologist read' : 'adjudicated truth';
@@ -672,12 +754,11 @@ export function performanceDrift(
   }
   return {
     reference,
-    indexBy,
     baseline: { agreement: proportion(agreeB, pb.length), discordanceRate: q0 },
     monitoring: { agreement: proportion(agreeM, pm.length) },
     test,
     cusum,
-    labelLag: labelLag([...w.baseline, ...w.monitoring, ...w.unplaced], reference),
+    labelLag: labelLag([...w.baseline, ...w.monitoring], reference),
     alarms,
   };
 }

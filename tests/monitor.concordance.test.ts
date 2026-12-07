@@ -20,7 +20,7 @@ const REP = [1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1];
 function rec(i: number, ai: string, read: string | undefined, date = '2024-01-10', extra: Partial<MonitorRecord> = {}): MonitorRecord {
   return {
     schema: 'tamias.monitor.v1',
-    examId: `exam-${String(i).padStart(6, '0')}`,
+    examId: `e${String(i).padStart(15, '0')}`,
     examDateTime: date,
     ai: { modelId: 'm', modelVersion: '1', result: ai as MonitorRecord['ai']['result'] },
     ...(read !== undefined ? { read: { result: read as 'positive', source: 'report-rules' as const } } : {}),
@@ -70,6 +70,36 @@ describe('kappa family', () => {
     expect(o.linear.kappa).toBeCloseTo(0.7083333333333334, 12);
     expect(o.quadratic.kappa).toBeCloseTo(0.8478260869565217, 12);
   });
+
+  it('keeps unobserved grades of the declared scale in the table (statsmodels, 4x4 with an empty grade 2)', () => {
+    // Grades 0, 1 and 3 only. On the declared 0-3 scale, statsmodels
+    // cohens_kappa(t4, wt=...) gives linear 0.543726235741445 (SE
+    // 0.16713847258613918) and quadratic 0.56738768718802 (SE
+    // 0.17949866027151606); dropping grade 2 (3x3) would give 0.5858 / 0.6311.
+    const r1 = [0, 1, 3, 3, 0, 1, 1, 3, 1, 3, 0, 3, 3, 1, 0, 1, 3, 3, 1, 0];
+    const r2 = [0, 1, 1, 3, 0, 3, 3, 1, 1, 3, 1, 3, 3, 1, 0, 1, 3, 0, 1, 0];
+    const make = (levels?: number) =>
+      r1.map((g, i) => {
+        const r = rec(i, 'positive', 'positive');
+        return { ...r, ai: { ...r.ai, ordinal: g, ...(levels ? { ordinalLevels: levels } : {}) }, read: { ...r.read!, ordinal: r2[i]! } };
+      });
+    const o = ordinalAgreement(make(4));
+    expect(o.grades).toEqual([0, 1, 2, 3]);
+    expect(o.declaredLevels).toBe(4);
+    expect(o.table[2]).toEqual([0, 0, 0, 0]);
+    expect(o.linear.kappa).toBeCloseTo(0.543726235741445, 12);
+    expect(o.linear.se).toBeCloseTo(0.16713847258613918, 10);
+    expect(o.quadratic.kappa).toBeCloseTo(0.56738768718802, 12);
+    expect(o.quadratic.se).toBeCloseTo(0.17949866027151606, 10);
+    expect(o.unweighted.kappa).toBeCloseTo(0.5437262357414449, 12);
+    // Without a declaration the scale runs from 0 to the highest grade seen.
+    const u = ordinalAgreement(make());
+    expect(u.grades).toEqual([0, 1, 2, 3]);
+    expect(u.declaredLevels).toBeUndefined();
+    expect(u.linear.kappa).toBeCloseTo(0.543726235741445, 12);
+    // A wider declared scale adds empty grades and changes the weights.
+    expect(ordinalAgreement(make(5)).grades).toEqual([0, 1, 2, 3, 4]);
+  });
 });
 
 describe('monitorConcordance', () => {
@@ -94,8 +124,8 @@ describe('monitorConcordance', () => {
 
   it('lists discordant exams in both directions', () => {
     const s = monitorConcordance(VEC);
-    expect(s.aiPositiveReferenceNegative).toEqual(['exam-000004', 'exam-000015']);
-    expect(s.aiNegativeReferencePositive).toEqual(['exam-000007', 'exam-000019']);
+    expect(s.aiPositiveReferenceNegative).toEqual(['e000000000000004', 'e000000000000015']);
+    expect(s.aiNegativeReferencePositive).toEqual(['e000000000000007', 'e000000000000019']);
   });
 
   it('excludes indeterminate AI, failed AI, uncertain and missing reads, and counts them', () => {

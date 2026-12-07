@@ -14,7 +14,7 @@ import {
   pageHinkley,
   performanceDrift,
   splitWindows,
-  tabularCusum,
+  type Windows,
 } from '../src/lib/monitor/drift';
 import { parseMonitorNdjson, type MonitorRecord } from '../src/lib/monitor/schema';
 
@@ -23,19 +23,6 @@ const RECORDS: MonitorRecord[] = sample.records;
 
 describe('SPC primitives (research brief vectors)', () => {
   const x = [0.1, 0.09, 0.11, 0.12, 0.08, 0.1, 0.14, 0.15, 0.16, 0.15, 0.17, 0.16, 0.18];
-
-  it('tabular CUSUM, upper side', () => {
-    const r = tabularCusum(x, { mu0: 0.1, k: 0.02, h: 0.08 });
-    const want = [0, 0, 0, 0, 0, 0, 0.02, 0.05, 0.09, 0.12, 0.17, 0.21, 0.27];
-    r.upper.forEach((v, i) => expect(v).toBeCloseTo(want[i]!, 12));
-    expect(r.alarms).toEqual([{ index: 8, direction: 'up' }]);
-  });
-
-  it('tabular CUSUM detects a downward shift on the lower side', () => {
-    const r = tabularCusum([0, 0, -1, -1, -1], { mu0: 0, k: 0.5, h: 1 });
-    expect(r.lower).toEqual([0, 0, 0.5, 1, 1.5]);
-    expect(r.alarms).toEqual([{ index: 4, direction: 'down' }]);
-  });
 
   it('Bernoulli CUSUM p0=0.10 -> p1=0.20', () => {
     const seq = [0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1] as const;
@@ -51,19 +38,22 @@ describe('SPC primitives (research brief vectors)', () => {
     expect(r.weights.negative).toBeCloseTo(-0.117783, 6);
   });
 
-  it('Page-Hinkley with a running mean that includes the current sample', () => {
-    const r = pageHinkley(x, { delta: 0.005, lambda: 0.1 });
-    const want = [
-      0, 0, 0.005000000000000008, 0.015000000000000006, 0, 0, 0.029285714285714293, 0.06303571428571428,
-      0.10136904761904764, 0.12636904761904763, 0.16682359307359312, 0.19432359307359315, 0.23778513153513162,
-    ];
+  it('Page-Hinkley against a fixed baseline mean', () => {
+    // Python loop: m += x - 0.1 - 0.005; PH = m - min(m) (including 0).
+    const r = pageHinkley(x, { mean: 0.1, delta: 0.005, lambda: 0.1 });
+    const want = [0, 0, 0.004999999999999994, 0.019999999999999983, 0, 0, 0.03500000000000001, 0.08, 0.135, 0.18, 0.245, 0.3, 0.375];
     r.ph.forEach((v, i) => expect(v).toBeCloseTo(want[i]!, 12));
     expect(r.alarms).toEqual([8]);
   });
 
-  it('alarms are reported at onset only (each excursion above the limit once)', () => {
-    const r = bernoulliCusum([1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1], { p0: 0.1, p1: 0.5, h: 2 });
-    expect(r.alarms.length).toBe(2);
+  it('re-arms only after the statistic returns to zero (no repeat alarms within an excursion)', () => {
+    // w+ = ln 5 = 1.609, w- = ln(0.5/0.9) = -0.588. After four 1s S = 6.44.
+    const run = (zeros: number) =>
+      bernoulliCusum([1, 1, 1, 1, ...Array<0>(zeros).fill(0), 1, 1, 1, 1], { p0: 0.1, p1: 0.5, h: 2 });
+    // Ten 0s bring S to 0.56 (below h, above 0): the second burst is the same excursion.
+    expect(run(10).alarms).toEqual([1]);
+    // Twelve 0s reset S to 0, so the second burst is a new alarm.
+    expect(run(12).alarms).toEqual([1, 17]);
   });
 });
 
@@ -75,6 +65,14 @@ describe('windows', () => {
     expect(w.baseline.at(-1)!.examDateTime).toBe('2024-02-22T18:23:42Z');
     expect(w.monitoring[0]!.examDateTime).toBe('2024-02-23T21:07:29Z');
     expect(w.config).toEqual({ baselineFraction: 1 / 3 });
+  });
+
+  it('refuses a baseline window with no end unless a monitoring window is given', () => {
+    expect(() => splitWindows(RECORDS, { baseline: { from: '2024-01-01' } })).toThrow(/baseline window needs an end date/);
+    expect(() => splitWindows(RECORDS, { baseline: { from: '2024-03-01', to: '2024-02-01' } })).toThrow(/starts after it ends/);
+    expect(() => splitWindows(RECORDS, { baseline: { to: 'soon' } })).toThrow(/not a date/);
+    const w = splitWindows(RECORDS, { baseline: { from: '2024-01-01' }, monitoring: { from: '2024-04-01' } });
+    expect(w.monitoring.every((r) => r.examDateTime >= '2024-04-01')).toBe(true);
   });
 
   it('accepts explicit date windows (from inclusive, to exclusive)', () => {
@@ -118,9 +116,82 @@ describe('input drift on the fixture', () => {
     expect(by('kvp').alarm).toBe(false);
   });
 
+  it('adjusts the field tests for multiplicity with Holm', () => {
+    const tested = res.fields.filter((f) => f.pAdjusted !== undefined);
+    const raw = tested.map((f) => (f.kind === 'numeric' ? f.ks!.p : f.chi2!.p));
+    expect(tested.length).toBeGreaterThan(5);
+    // The smallest p-value is multiplied by the number of tests.
+    const sw = by('softwareVersion');
+    expect(Math.min(...raw)).toBe(sw.chi2!.p);
+    expect(sw.pAdjusted).toBeCloseTo(sw.chi2!.p * tested.length, 15);
+    for (const f of tested) expect(f.pAdjusted!).toBeGreaterThanOrEqual(f.kind === 'numeric' ? f.ks!.p : f.chi2!.p);
+    expect(res.alarms.find((a) => a.field === 'softwareVersion' && a.method === 'chi-square')!.message).toMatch(/Holm-adjusted p/);
+  });
+
   it('marks too-small windows as not tested instead of guessing', () => {
     const tiny = inputDrift(splitWindows(RECORDS.slice(0, 12)));
     expect(tiny.fields.every((f) => f.status === 'insufficient-data')).toBe(true);
+  });
+});
+
+function mk(i: number, stationName: string, ai: 'positive' | 'negative' = 'negative'): MonitorRecord {
+  return {
+    schema: 'tamias.monitor.v1',
+    examId: `e${String(i).padStart(15, '0')}`,
+    examDateTime: new Date(Date.UTC(2024, 0, 1) + i * 3_600_000).toISOString(),
+    stationName,
+    ai: { modelId: 'm', modelVersion: '1', result: ai },
+  };
+}
+
+function windows(baseline: MonitorRecord[], monitoring: MonitorRecord[]): Windows {
+  return { baseline, monitoring, config: {} };
+}
+
+describe('input drift on sparse categories', () => {
+  it('a new value seen on fewer than 5 exams is a warning, not an alarm', () => {
+    const base = Array.from({ length: 40 }, (_, i) => mk(i, 'CT-1'));
+    const mon = [...Array.from({ length: 38 }, (_, i) => mk(100 + i, 'CT-1')), mk(200, 'CT-9'), mk(201, 'CT-9')];
+    const res = inputDrift(windows(base, mon));
+    const st = res.fields.find((f) => f.field === 'stationName')!;
+    expect(st.newCategories).toEqual(['CT-9']);
+    expect(st.alarm).toBe(false);
+    const alarms = res.alarms.filter((a) => a.field === 'stationName');
+    expect(alarms.length).toBeGreaterThan(0);
+    expect(alarms.every((a) => a.severity === 'warning')).toBe(true);
+    expect(alarms.find((a) => a.method === 'new-category')!.message).toMatch(/2 exams/);
+  });
+
+  it('a new value on 5 or more exams is an alarm', () => {
+    const base = Array.from({ length: 40 }, (_, i) => mk(i, 'CT-1'));
+    const mon = [...Array.from({ length: 35 }, (_, i) => mk(100 + i, 'CT-1')), ...Array.from({ length: 5 }, (_, i) => mk(200 + i, 'CT-9'))];
+    const res = inputDrift(windows(base, mon));
+    expect(res.alarms.find((a) => a.field === 'stationName' && a.method === 'new-category')!.severity).toBe('alarm');
+  });
+
+  it('pools categories with expected counts below 5 before the chi-square test', () => {
+    // Two rare stations (1 + 2 exams) next to two common ones.
+    const base = [...Array.from({ length: 20 }, (_, i) => mk(i, 'A')), ...Array.from({ length: 19 }, (_, i) => mk(50 + i, 'B')), mk(90, 'R1')];
+    const mon = [...Array.from({ length: 19 }, (_, i) => mk(100 + i, 'A')), ...Array.from({ length: 19 }, (_, i) => mk(150 + i, 'B')), mk(190, 'R2'), mk(191, 'R2')];
+    const st = inputDrift(windows(base, mon)).fields.find((f) => f.field === 'stationName')!;
+    expect(st.pooled).toEqual(['R1', 'R2']);
+    // A, B and the pooled "(other)" category: df 2.
+    expect(st.chi2!.df).toBe(2);
+    expect(st.sparse).toBe(true);
+  });
+});
+
+describe('rate detectors near the top of the scale', () => {
+  it('skips the upward detectors when the baseline rate leaves no room to rise', () => {
+    const base = Array.from({ length: 200 }, (_, i) => mk(i, 'CT-1', i === 0 ? 'negative' : 'positive'));
+    const mon = Array.from({ length: 60 }, (_, i) => mk(300 + i, 'CT-1', 'negative'));
+    const res = outputDrift(windows(base, mon));
+    expect(res.baselineRate).toBeCloseTo(0.995, 12);
+    expect(res.cusumUp.alarms).toEqual([]);
+    expect(res.phUp.alarms).toEqual([]);
+    expect(res.alarms.some((a) => a.direction === 'up')).toBe(false);
+    expect(res.alarms.some((a) => a.direction === 'down')).toBe(true);
+    expect(res.note).toMatch(/no room to rise/);
   });
 });
 
@@ -129,7 +200,8 @@ describe('output drift on the fixture', () => {
 
   it('Bernoulli CUSUM on the AI positive rate alarms in May 2024', () => {
     expect(res.baselineRate).toBeCloseTo(0.13636363636363635, 12);
-    expect(res.cusumUp.alarms).toEqual([89, 92]);
+    // One excursion: S stays above 0 after crossing h at exam 89, so it alarms once.
+    expect(res.cusumUp.alarms).toEqual([89]);
     expect(res.cusumUp.s.at(-1)).toBeCloseTo(11.224981864178057, 9);
     expect(res.cusumDown.alarms).toEqual([]);
   });
@@ -166,12 +238,6 @@ describe('performance drift against delayed labels', () => {
     expect(p.labelLag.pending).toBe(6);
     expect(p.labelLag.medianDays).toBeCloseTo(1.0047453703703704, 9);
     expect(p.labelLag.p90Days).toBeCloseTo(1.8593055555555558, 9);
-  });
-
-  it('can index by label date instead of exam date', () => {
-    const p = performanceDrift(splitWindows(RECORDS, {}, 'label'), { indexBy: 'label' });
-    expect(p.indexBy).toBe('label');
-    expect(p.baseline.agreement.n + p.monitoring.agreement.n).toBe(186);
   });
 });
 

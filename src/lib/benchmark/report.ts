@@ -76,6 +76,11 @@ function est(e: { estimate: number; low: number; high: number }): string {
   return Number.isFinite(e.estimate) ? `${fmt(e.estimate, 3)} (${fmt(e.low, 3)}–${fmt(e.high, 3)})` : '—';
 }
 
+/** "15/20: 0.750 (0.531–0.888)" — numerator and denominator first. */
+function estN(p: { x: number; n: number; estimate: number; low: number; high: number }): string {
+  return p.n > 0 ? `${p.x}/${p.n}: ${est(p)}` : '—';
+}
+
 /**
  * Monitoring section: agreement summary, period table, drift alarms, subgroup
  * tables and the reporting checklist. All record-derived text is escaped.
@@ -105,6 +110,13 @@ function monitoringHtml(m: MonitoringReport): string {
     ]),
   );
   out.push(tr(['Discordant exams', `AI+/ref− ${c.aiPositiveReferenceNegative.length}, AI−/ref+ ${c.aiNegativeReferencePositive.length}`]));
+  const o = m.ordinal;
+  if (o) {
+    const k = (r: { kappa: number; low: number; high: number }) => est({ estimate: r.kappa, low: r.low, high: r.high });
+    out.push(tr(['Graded outputs', `${o.n} exams with an AI grade and a read grade; scale 0–${o.grades.length - 1}${o.declaredLevels ? ' (declared)' : ' (highest grade seen)'}`]));
+    out.push(tr(['Weighted kappa, linear (95% CI)', k(o.linear)]));
+    out.push(tr(['Weighted kappa, quadratic (95% CI)', k(o.quadratic)]));
+  }
   out.push('</tbody></table>');
   if (m.reference === 'read') {
     out.push(
@@ -114,9 +126,9 @@ function monitoringHtml(m: MonitoringReport): string {
   }
 
   out.push(`<h3>Agreement by ${m.period === 'month' ? 'month' : 'ISO week'}</h3>`, '<table>');
-  out.push(thead(['Period', 'n', 'Agreement (95% CI)', 'PPA (95% CI)', 'NPA (95% CI)', 'AI positive rate', 'Kappa']), '<tbody>');
+  out.push(thead(['Period', 'Pairs', 'Agreement, x/n (95% CI)', 'PPA, x/n (95% CI)', 'NPA, x/n (95% CI)', 'AI positive rate', 'Kappa']), '<tbody>');
   for (const p of m.series) {
-    out.push(tr([escapeHtml(p.period), String(p.n), est(p.agreement), est(p.ppa), est(p.npa), fmt(p.aiPositiveRate.estimate, 3), fmt(p.kappa.kappa, 3)]));
+    out.push(tr([escapeHtml(p.period), String(p.n), estN(p.agreement), estN(p.ppa), estN(p.npa), fmt(p.aiPositiveRate.estimate, 3), fmt(p.kappa.kappa, 3)]));
   }
   if (m.series.length === 0) out.push('<tr><td colspan="7">No exams with both an AI result and a reference label.</td></tr>');
   out.push('</tbody></table>');
@@ -187,9 +199,9 @@ function monitoringHtml(m: MonitoringReport): string {
  * total run count, and a research-use-only disclaimer footer.
  */
 export function generateHtmlReport(input: ReportInput): string {
-  const title = `TAMIAS Benchmark Report — ${escapeHtml(input.profileName)}`;
   // A monitoring-only report omits the empty model-comparison table.
   const showBenchmark = input.summary.length > 0 || !input.monitoring;
+  const title = `TAMIAS ${showBenchmark ? 'Benchmark' : 'Monitoring'} Report — ${escapeHtml(input.profileName)}`;
   const rows =
     input.summary.length > 0
       ? input.summary.map(summaryRowHtml).join('')

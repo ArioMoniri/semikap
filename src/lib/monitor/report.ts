@@ -9,7 +9,9 @@ import { buildChecklist, type Checklist } from './checklist';
 import {
   concordanceSeries,
   monitorConcordance,
+  ordinalAgreement,
   type ConcordanceSummary,
+  type OrdinalAgreement,
   type PeriodPoint,
   type PeriodUnit,
   type ReferenceKind,
@@ -33,6 +35,8 @@ export interface MonitoringReport {
   reference: ReferenceKind;
   period: PeriodUnit;
   concordance: ConcordanceSummary;
+  /** Weighted kappa between AI and read grades; null when no exam has both grades. */
+  ordinal: OrdinalAgreement | null;
   series: PeriodPoint[];
   drift: MonitorDriftResult | null;
   subgroups: SubgroupSection[];
@@ -66,6 +70,15 @@ export function buildMonitoringReport(records: readonly MonitorRecord[], opts: M
   const period = opts.period ?? 'month';
   const generatedAt = opts.generatedAt ?? new Date().toISOString();
   const times = records.map((r) => r.examDateTime).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const ordinal = ordinalAgreement(records);
+  const drift =
+    records.length >= 2
+      ? monitorDrift(records, {
+          reference,
+          ...(opts.windows ? { windows: opts.windows } : {}),
+          ...(opts.stratifyBy ? { stratifyBy: opts.stratifyBy } : {}),
+        })
+      : null;
   return {
     generatedAt,
     nRecords: records.length,
@@ -75,15 +88,9 @@ export function buildMonitoringReport(records: readonly MonitorRecord[], opts: M
     reference,
     period,
     concordance: monitorConcordance(records, { reference }),
+    ordinal: ordinal.n > 0 ? ordinal : null,
     series: concordanceSeries(records, { period, reference }),
-    drift:
-      records.length >= 2
-        ? monitorDrift(records, {
-            reference,
-            ...(opts.windows ? { windows: opts.windows } : {}),
-            ...(opts.stratifyBy ? { stratifyBy: opts.stratifyBy } : {}),
-          })
-        : null,
+    drift,
     subgroups: (opts.subgroups ?? DEFAULT_REPORT_SUBGROUPS).map(({ field, metric }) => ({
       field,
       metric,
@@ -91,6 +98,8 @@ export function buildMonitoringReport(records: readonly MonitorRecord[], opts: M
     })),
     checklist: buildChecklist({
       monitorRecords: records,
+      reference,
+      drift,
       ...(opts.benchmarkRecords ? { benchmarkRecords: opts.benchmarkRecords } : {}),
       generatedAt,
     }),

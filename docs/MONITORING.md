@@ -21,13 +21,13 @@ claims to match it.
 
 | Field | Meaning |
 |---|---|
-| `examId` | Pseudonymised exam key (for example a salted SHA-256 of the accession number). Raw DICOM UIDs are rejected. |
-| `patientKey` | Optional pseudonymised patient key, for patient-level analyses. |
-| `examDateTime` | ISO 8601 date or date-time. Periods are computed in UTC. |
+| `examId` | Pseudonymised exam key: a salted hash, not the accession number. See "Pseudonymised ids" below. |
+| `patientKey` | Optional pseudonymised patient key, for patient-level analyses. Same rule as `examId`. |
+| `examDateTime` | ISO 8601 date (read as UTC midnight) or date-time **with a time zone** (`Z` or `+01:00`). A date-time without a zone is rejected, because browsers read it as local time and the same file would fall into different periods on different machines. Periods are computed in UTC. The same rule applies to every `…DateTime` field. |
 | `site`, `stationName` | Local site and station names. |
 | `modality`, `bodyPart`, `manufacturer`, `scannerModel`, `softwareVersion`, `kvp`, `sliceThicknessMm`, `convolutionKernel` | DICOM (0008,0060), (0018,0015), (0008,0070), (0008,1090), (0018,1020), (0018,0060), (0018,0050), (0018,1210). |
 | `ageBand`, `sex` | Age as a band of at least 5 years (`40-64`, `80+`, `<18`, `unknown`); sex M, F, O or U. |
-| `ai` | `modelId`, `modelVersion`, `useCase`, `result` (positive, negative, indeterminate, failed), optional `score`, `threshold`, `outputClass`, `ordinal` grade, `resultDateTime`. |
+| `ai` | `modelId`, `modelVersion`, `useCase`, `result` (positive, negative, indeterminate, failed), optional `score`, `threshold`, `outputClass`, `ordinal` grade, `ordinalLevels` (size of the grade scale, 2–20; grades are 0 … levels − 1), `resultDateTime`. |
 | `read` | The radiologist's read: `result` (positive, negative, uncertain), `source` (report-rules, report-llm, manual, unknown), `extractorVersion`, `labelDateTime`, optional `ordinal`. |
 | `aiShownToReader` | Whether the reader saw the AI output before reporting. Omit when unknown. |
 | `truth` | Adjudicated truth when available: `result`, `source` (adjudication, pathology, follow-up, consensus, other), `labelDateTime`. |
@@ -38,7 +38,27 @@ fail with a pointer to the pseudonymised field to use. A file with any invalid r
 the panel lists the first errors by line number. CSV uses snake_case columns
 (`exam_id`, `exam_datetime`, `ai_model_id`, `ai_result`, `read_result`, ...; see
 `MONITOR_CSV_COLUMNS`), any subset in any order. Binary cells accept `positive/negative`,
-`1/0`, `yes/no`, `true/false`.
+`1/0`, `yes/no`, `true/false`. An empty file, or a CSV with only a header, is reported as
+"file contains no records".
+
+### Pseudonymised ids
+
+`examId` and `patientKey` must look like hashes: 16–128 lowercase hex characters, optionally after a
+short prefix such as `pt-` or `ex-` (`pt-0123456789abcdef`). Below 32 hex characters at least one
+must be a letter a–f, so an all-digit accession number or MRN cannot pass. Raw accession numbers
+(`12345678`, `ACC20240001`), MRNs and DICOM UIDs are rejected with a message that says to
+pseudonymise. This is a format check: it stops raw identifiers by accident, but it cannot prove a
+value was hashed.
+
+When an import fails only because of raw ids, the panel offers **Pseudonymise IDs and import**: every
+`exam_id` / `patient_key` (CSV) or `examId` / `patientKey` (NDJSON) value is replaced, on this device,
+by the first 32 hex characters of SHA-256(salt + id). The salt is 32 random bytes from
+`crypto.getRandomValues`, generated once per local profile and kept in that profile's browser
+storage (`profileSalt` in `src/lib/workspace/profiles.ts`). It is never written to an export, so the
+pseudonyms cannot be reversed by hashing candidate accession numbers, and the same exam gets the
+same pseudonym on later imports in the same profile. Records built from local benchmark runs are
+hashed the same way. Every value is hashed, including ones that already look like hashes, so do not
+mix pre-hashed and raw files of the same exams.
 
 ## 2. Agreement statistics
 
@@ -55,7 +75,7 @@ adjudicated truth when you have it.
 | NPA | Negative percent agreement d / (b + d). Specificity against the read. |
 | Cohen's kappa | Agreement beyond chance, (pₒ − pₑ) / (1 − pₑ), with the Fleiss–Cohen–Everitt asymptotic SE (as statsmodels). Kappa is low when the finding is rare even if agreement is high. |
 | PABAK | Prevalence- and bias-adjusted kappa, 2pₒ − 1. Read it next to kappa when prevalence is low. |
-| Weighted kappa | For graded outputs (`ai.ordinal` vs `read.ordinal`), linear or quadratic weights. |
+| Weighted kappa | For graded outputs (`ai.ordinal` vs `read.ordinal`), linear and quadratic weights with the SAS/statsmodels SE, shown in the panel and report when any exam has both grades. The table covers the whole scale 0 … `ai.ordinalLevels` − 1, so a grade nobody used still counts in the weights (dropping an unused middle grade changes the weights and the kappa). Without `ordinalLevels` the scale runs from 0 to the highest grade seen. |
 | Discordance lists | Exam ids that are AI-positive/read-negative and AI-negative/read-positive, for case review. |
 | Period series | The same statistics per calendar month or ISO week of the exam date, each with its own CI. Wide CIs in small months are expected; do not read a single month's dip as a trend. |
 
@@ -63,8 +83,14 @@ adjudicated truth when you have it.
 
 Drift is checked in three layers. The exams are split into a **baseline window** (by default the
 earliest third of exams; or everything before the date you set as "baseline ends") and a
-**monitoring window** (the rest). Alarms are reported at onset: the exam at which a statistic first
-crosses its limit, once per excursion.
+**monitoring window** (the rest). A baseline range needs an end date unless a monitoring range is
+also given; a baseline with only a start date is refused instead of silently monitoring every exam.
+
+Sequential alarms (CUSUM, Page–Hinkley) are reported at onset: the exam at which the statistic first
+crosses its limit. The detector then re-arms only after the statistic has **returned to zero** (the
+usual CUSUM reset), not merely dipped under the limit. A sustained shift therefore gives one alarm,
+not a new alarm every few exams as the statistic hovers around h; a second alarm means the process
+looked in control again in between.
 
 ### Input drift: has what the model sees changed?
 
@@ -72,14 +98,22 @@ For each DICOM field, the windows are compared:
 
 - **Categorical fields** (site, manufacturer, scanner model, station, software version, kernel,
   modality, body part, sex, age band): Pearson chi-square test of homogeneity (no continuity
-  correction); alarm at p < 0.01. **PSI** (population stability index, Σ (c − r) ln(c / r), zero
-  proportions replaced by 10⁻⁴): warning at ≥ 0.1, alarm at ≥ 0.25 (industry convention, not a
-  statistical test). **New category**: any value seen in monitoring but never in baseline raises an
-  alarm, because a new scanner software version or kernel is exactly the change a local acceptance
-  test did not cover.
+  correction). Categories whose expected count in either window is below 5 are first pooled into
+  one "(other)" category; if an expected count is still below 5 after pooling, the field can raise
+  warnings only, never alarms. **PSI** (population stability index, Σ (c − r) ln(c / r), zero
+  proportions replaced by 10⁻⁴, on the pooled table): warning at ≥ 0.1, alarm at ≥ 0.25 (industry
+  convention, not a statistical test). **New category**: a value seen in monitoring but never in
+  baseline raises an alarm when it appears on at least 5 exams (a new scanner software version or
+  kernel is exactly the change a local acceptance test did not cover); on fewer exams it is a
+  warning.
 - **Numeric fields** (kVp, slice thickness): two-sample Kolmogorov–Smirnov test, exact p-value when
-  m·n ≤ 10⁶ (otherwise the asymptotic Kolmogorov distribution), alarm at p < 0.01; PSI on the
+  m·n ≤ 10⁶; otherwise the limiting Kolmogorov distribution, `scipy.stats.kstwobign.sf(√(mn/(m+n))·D)`
+  (not SciPy's `ks_2samp(method="asymp")`, which uses `kstwo.sf(D, round(mn/(m+n)))`). PSI on the
   baseline deciles.
+- **Multiplicity**: the chi-square and KS p-values of all fields tested in one run (up to 12) are
+  Holm-adjusted together (`holmAdjust`, shared with the paired model comparison in
+  `src/lib/stats/paired-t.ts`); a field alarms when its adjusted p is below 0.01. Messages show both
+  the raw and the adjusted p.
 - Fields with fewer than 30 exams in either window are reported as not tested.
 
 ### Output drift: has what the model says changed?
@@ -87,9 +121,10 @@ For each DICOM field, the windows are compared:
 The AI positive rate needs no labels, so it is the earliest signal.
 
 - **Bernoulli CUSUM** (Reynolds & Stoumbos). With baseline rate p₀ and shift of interest
-  p₁ = 1.5·p₀ (upward) or p₀/1.5 (downward), each positive exam adds ln(p₁/p₀) and each negative
+  p₁ = min(0.99, 1.5·p₀) (upward) or p₀/1.5 (downward), each positive exam adds ln(p₁/p₀) and each negative
   adds ln((1 − p₁)/(1 − p₀)); S = max(0, S + w); alarm when S > h = 4. Simulated in-control average
-  run lengths (exams until a false alarm, 500 runs each):
+  run lengths (exams until a false alarm, 500 runs each). When p₀ ≥ 0.99 the rate has no room to
+  rise, so only the downward detectors run and the result says so:
 
   | p₀ | upward, h = 4 | downward, h = 4 |
   |---|---|---|
@@ -114,9 +149,9 @@ trauma season). Check the input alarms and the per-scanner breakdown first.
 Uses labels as they arrive. Agreement in the baseline and monitoring windows is compared with a
 pooled two-proportion z-test (alarm at p < 0.01, warning at p < 0.05), and a Bernoulli CUSUM runs
 on discordance (1 = AI and reference disagree) with p₁ = 1.5 × the baseline discordance and h = 4.
-The label lag (median and 90th percentile days from exam to label) and the number of exams still
-waiting for a read are reported: recent periods are always under-labelled. The library can order
-and window by label-arrival date instead of exam date (`splitWindows(records, cfg, 'label')`).
+The CUSUM runs over the labelled monitoring exams in exam order; exams still waiting for a label are
+skipped. The label lag (median and 90th percentile days from exam to label) and the number of exams
+still waiting for a read are reported: recent periods are always under-labelled.
 
 All defaults are in `DRIFT_DEFAULTS` (`src/lib/monitor/drift.ts`) and are printed with every report.
 Choose your own h by simulation for your own exam volume and tolerable false-alarm rate.
@@ -124,16 +159,14 @@ Choose your own h by simulation for your own exam volume and tolerable false-ala
 ## 4. Subgroups
 
 Agreement, PPA, NPA or AI positive rate per scanner, scanner model, manufacturer, site, software
-version, kernel, age band, sex, body part or modality, each with a Wilson 95% CI (`meanSubgroups`
-gives t intervals for continuous metrics such as per-case Dice).
+version, kernel, age band, sex, body part or modality, each with a Wilson 95% CI. The panel shows
+each CI as a whisker on a shared 0–1 scale with the overall estimate as a grey line.
 
 - **Minimum n**: subgroups whose denominator is below 10 (configurable) show their n but no
   estimate and are never flagged.
 - **Flag**: a subgroup is flagged when its whole CI lies below or above the overall estimate. This is
   a screening rule, not a test: the subgroup is part of the overall population, and with k subgroups
-  some flags are expected by chance. The panel states how many subgroups were estimated. Formal
-  multiplicity correction (Holm / Benjamini–Hochberg) will reuse the shared `src/lib/stats`
-  functions once they land.
+  some flags are expected by chance. The panel states how many subgroups were estimated.
 
 ## 5. Reporting checklist and exports
 
@@ -141,7 +174,8 @@ gives t intervals for continuous metrics such as per-case Dice).
 each item has a TAMIAS id (`<checklist>:<topic>`), section, a short paraphrased topic, a status and
 the evidence TAMIAS can show (sites and dates, scanners and acquisition, de-identification, missing
 data, reference standard, reader exposure, case flow, 2×2 table, accuracy with CIs, subgroups,
-drift, label lag).
+drift, label lag). The checklist quotes the report's own drift result and reference (the same
+windows, parameters and alarm counts as the drift section), not a separate run with defaults.
 
 - **filled**: TAMIAS has the evidence.
 - **partial**: there is evidence but the item needs your judgement. A report-derived reference
@@ -153,10 +187,12 @@ The ids are topical keys and the topics are our paraphrases, **not the checklist
 official item numbers**, which we could not verify. Map each item to the published checklist when
 you complete it.
 
-**Export HTML report** writes the existing self-contained benchmark report with a monitoring section
-(agreement, period table, drift alarms with parameters, subgroup tables, checklist). No scripts,
-stylesheets or images are referenced, so it opens offline. **Export records (NDJSON)** writes the
-loaded records back out.
+**Export HTML report** writes a self-contained "TAMIAS Monitoring Report" (the benchmark report
+layout with only the monitoring section: agreement, weighted kappa for graded outputs, period table
+with x/n, drift alarms with parameters, subgroup tables, checklist). No scripts, stylesheets or
+images are referenced, so it opens offline. **Export records (NDJSON)** and **Export records (CSV)**
+write the loaded records back out in the two import formats. The pseudonymisation salt is never
+exported.
 
 ## 6. Limits
 
@@ -213,8 +249,9 @@ not a registry submission and not a regulatory deliverable.
 ## 8. Verification
 
 Unit tests (`tests/monitor.*.test.ts`) check every statistic against values computed with SciPy
-1.18.1 and statsmodels 0.15.0: kappa and weighted kappa with SEs, Wilson intervals, chi-square,
-exact and asymptotic KS, PSI, two-proportion z, t intervals, the CUSUM / Page–Hinkley vectors from
-the research brief, and the input, output, performance and subgroup results on the synthetic
-fixture. `e2e/monitoring.spec.ts` imports the fixture in the built app and checks the panel and both
-exports.
+1.18.1 and statsmodels 0.15.0: kappa and weighted kappa with SEs (including a 4-level scale with an
+unused grade), Wilson intervals, chi-square, exact and asymptotic KS, PSI, two-proportion z, the
+CUSUM / Page–Hinkley vectors, salted SHA-256 pseudonyms (hashlib), and the input, output,
+performance and subgroup results on the synthetic fixture. `e2e/monitoring.spec.ts` imports the
+fixture in the built app, checks the panel and the exports, the identifier rejection, and the
+pseudonymise-on-import step.

@@ -5,7 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { meanSubgroups, monitorSubgroups, proportionSubgroups, subgroupKey } from '../src/lib/monitor/subgroups';
+import { monitorSubgroups, proportionSubgroups, subgroupKey } from '../src/lib/monitor/subgroups';
 import { parseMonitorNdjson } from '../src/lib/monitor/schema';
 
 const RECORDS = parseMonitorNdjson(readFileSync('examples/monitoring/sample.ndjson', 'utf8')).records;
@@ -72,13 +72,5 @@ describe('generic subgroup helpers (any task)', () => {
     const t = proportionSubgroups(items, (x) => x.g, { success: (x) => x.ok });
     expect(t.overall.estimate).toBeCloseTo(88 / 150, 12);
     expect(t.rows.map((r) => r.flag)).toEqual(['above', 'below', null]);
-  });
-
-  it('meanSubgroups gives t intervals, e.g. per-case Dice by scanner', () => {
-    const items = [0.81, 0.77, 0.9, 0.85, 0.62, 0.95, 0.88, 0.7].map((dice) => ({ dice, scanner: 'x' }));
-    const t = meanSubgroups(items, (x) => x.scanner, (x) => x.dice, { minN: 5 });
-    expect(t.rows[0]!.estimate).toBeCloseTo(0.81, 12);
-    expect(t.rows[0]!.low).toBeCloseTo(0.7184184965354298, 6);
-    expect(t.rows[0]!.high).toBeCloseTo(0.9015815034645703, 6);
   });
 });

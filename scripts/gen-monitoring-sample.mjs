@@ -78,10 +78,15 @@ const lines = times.map((t, i) => {
   const adjudicated = !pending && rand() < 0.25 && t < END - 30 * DAY;
   const age = Math.floor(18 + rand() * 75);
   const ageBand = age < 40 ? '18-39' : age < 65 ? '40-64' : age < 80 ? '65-79' : '80+';
+  // Pseudonyms: lowercase hex, as a salted hash would give. The patient key
+  // reuses four characters of the exam id so it stays 16 hex characters long
+  // without drawing more numbers from the PRNG.
+  const examId = hex(24);
+  const patientKey = `pt-${hex(12)}${examId.slice(0, 4)}`;
   const rec = {
     schema: 'tamias.monitor.v1',
-    examId: hex(24),
-    patientKey: `pt-${hex(12)}`,
+    examId,
+    patientKey,
     examDateTime: iso(t),
     site: scanner.site,
     modality: 'CT',

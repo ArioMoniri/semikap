@@ -3,20 +3,24 @@
  * or build them from local benchmark runs, then review AI-versus-reader
  * agreement over time, drift alarms, subgroup performance, and export the
  * reporting checklist and an HTML report. Everything is computed on this
- * device; files are read locally and exports are local downloads.
+ * device; files are read locally and exports are local downloads. Ids are
+ * hashed with the profile's salt, which stays in this browser profile.
  */
 
 import { useMemo, useState } from 'react';
-import { Activity, AlertTriangle, Download, FileJson, FileText, Info, Upload, Database } from 'lucide-react';
+import { Activity, AlertTriangle, Database, Download, FileJson, FileText, Info, Shield, Upload } from 'lucide-react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { generateHtmlReport } from '../lib/benchmark/report';
 import { checklistCounts, checklistToJson } from '../lib/monitor/checklist';
-import type { PeriodPoint, PeriodUnit, ReferenceKind } from '../lib/monitor/concordance';
-import { buildMonitoringReport } from '../lib/monitor/report';
+import type { PeriodPoint, PeriodUnit, Proportion, ReferenceKind } from '../lib/monitor/concordance';
+import type { DriftAlarm, DriftLayer } from '../lib/monitor/drift';
+import { buildMonitoringReport, type MonitoringReport } from '../lib/monitor/report';
 import {
   benchmarkToMonitorRecords,
+  monitorRecordsToCsv,
   monitorRecordsToNdjson,
   parseMonitorFile,
+  pseudonymiseIdColumns,
   type MonitorImportError,
   type MonitorRecord,
 } from '../lib/monitor/schema';
@@ -28,9 +32,11 @@ import {
   monitorSubgroups,
   type MonitorMetric,
   type SubgroupField,
+  type SubgroupTable,
 } from '../lib/monitor/subgroups';
 import { downloadText } from '../lib/ui/download';
-import { ForestPlot, LineChart } from './plots/Plots';
+import { DEFAULT_PROFILE_ID, profileSalt } from '../lib/workspace/profiles';
+import { LineChart } from './plots/Plots';
 import { Button } from './ui/Button';
 
 const SELECT =
@@ -41,6 +47,11 @@ const SERIES_METRICS: { key: 'agreement' | 'ppa' | 'npa' | 'aiPositiveRate'; lab
   { key: 'npa', label: 'NPA' },
   { key: 'aiPositiveRate', label: 'AI positive rate' },
 ];
+const LAYERS: { key: DriftLayer; label: string }[] = [
+  { key: 'input', label: 'Input (DICOM fields)' },
+  { key: 'output', label: 'Output (AI positive rate, scores)' },
+  { key: 'performance', label: 'Performance (agreement with labels)' },
+];
 
 function f3(n: number): string {
   return Number.isFinite(n) ? n.toFixed(3) : '—';
@@ -50,11 +61,143 @@ function withCi(e: { estimate: number; low: number; high: number }): string {
   return Number.isFinite(e.estimate) ? `${f3(e.estimate)} (${f3(e.low)}–${f3(e.high)})` : '—';
 }
 
-export function MonitoringPanel({ records }: { records: BenchmarkRecord[] }) {
+function kappaCi(k: { kappa: number; low: number; high: number }): string {
+  return withCi({ estimate: k.kappa, low: k.low, high: k.high });
+}
+
+/** Whether an import error is the hash-like id check (fixable by pseudonymising). */
+function isIdError(e: MonitorImportError): boolean {
+  return /^(examId|patientKey): (must be a pseudonymised hash|looks like a DICOM UID)/.test(e.message);
+}
+
+/** Estimate over time with its Wilson band; periods with no denominator are skipped. */
+function PeriodChart({ series, metric, label, periodWord }: { series: PeriodPoint[]; metric: (p: PeriodPoint) => Proportion; label: string; periodWord: string }) {
+  const last = Math.max(1, series.length - 1);
+  const pts = (pick: (e: Proportion) => number) =>
+    series.flatMap((p, i) => {
+      const e = metric(p);
+      const y = pick(e);
+      return e.n > 0 && Number.isFinite(y) ? [{ x: i, y }] : [];
+    });
+  const skipped = series.filter((p) => !(metric(p).n > 0)).length;
+  return (
+    <>
+      <LineChart
+        size={220}
+        xLabel={periodWord}
+        yLabel={label}
+        xDomain={[0, last]}
+        xTickLabel={(v) => (Number.isInteger(v) && series[v] ? series[v]!.period : '')}
+        series={[
+          { label: 'upper 95% limit', color: '#cbd5e1', points: pts((e) => e.high) },
+          { label: 'lower 95% limit', color: '#cbd5e1', points: pts((e) => e.low) },
+          { label: 'estimate', color: '#2563eb', points: pts((e) => e.estimate) },
+        ]}
+      />
+      <div className="text-[10px] text-slate-400">
+        Blue: estimate; grey: Wilson 95% CI. {series[0]!.period} to {series[series.length - 1]!.period}
+        {skipped > 0 ? `; ${skipped} period${skipped === 1 ? '' : 's'} with no exams for this metric not plotted` : ''}.
+      </div>
+    </>
+  );
+}
+
+/** Subgroup table with an inline CI whisker on a shared 0–1 scale. */
+function SubgroupRows({ table, field }: { table: SubgroupTable; field: string }) {
+  const pct = (v: number) => `${Math.max(0, Math.min(100, v * 100))}%`;
+  return (
+    <table className="w-full table-fixed border-collapse text-left text-[11px]">
+      <colgroup>
+        <col className="w-[34%]" />
+        <col className="w-[10%]" />
+        <col className="w-[30%]" />
+        <col />
+      </colgroup>
+      <thead>
+        <tr className="text-slate-500 dark:text-slate-400">
+          <th className="py-1 pr-2">{field}</th>
+          <th className="py-1 pr-2">n</th>
+          <th className="py-1 pr-2">Estimate (95% CI)</th>
+          <th className="py-1">CI on 0–1</th>
+        </tr>
+      </thead>
+      <tbody>
+        {table.rows.map((r) => (
+          <tr key={r.key} className="border-t border-slate-100 align-top dark:border-slate-800">
+            <td className="break-words py-0.5 pr-2" title={r.key}>
+              {r.key}
+            </td>
+            <td className="py-0.5 pr-2 tabular-nums">{r.n}</td>
+            <td className={`py-0.5 pr-2 tabular-nums ${r.flag ? 'font-medium text-red-600 dark:text-red-400' : ''}`}>
+              {r.suppressed ? 'n below minimum' : withCi(r)}
+              {r.flag && <div className="font-normal">{r.flag === 'below' ? 'CI below overall' : 'CI above overall'}</div>}
+            </td>
+            <td className="py-1">
+              {!r.suppressed && Number.isFinite(r.estimate) && (
+                <div
+                  className="relative h-3 rounded-sm bg-slate-100 dark:bg-slate-800"
+                  role="img"
+                  aria-label={`${r.key}: ${withCi(r)}`}
+                >
+                  <div className="absolute top-0 h-3 w-px bg-slate-400" style={{ left: pct(table.overall.estimate) }} />
+                  <div
+                    className={`absolute top-1.5 h-px ${r.flag ? 'bg-red-500' : 'bg-blue-600'}`}
+                    style={{ left: pct(r.low), width: `calc(${pct(r.high)} - ${pct(r.low)})` }}
+                  />
+                  <div
+                    className={`absolute top-0.5 h-2 w-1 -translate-x-1/2 rounded-sm ${r.flag ? 'bg-red-500' : 'bg-blue-600'}`}
+                    style={{ left: pct(r.estimate) }}
+                  />
+                </div>
+              )}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function AlarmGroups({ alarms }: { alarms: DriftAlarm[] }) {
+  return (
+    <div className="space-y-1">
+      {LAYERS.map(({ key, label }) => {
+        const list = alarms.filter((a) => a.layer === key);
+        const nAlarm = list.filter((a) => a.severity === 'alarm').length;
+        const nWarn = list.length - nAlarm;
+        return (
+          <details key={key} open={nAlarm > 0} data-testid={`monitoring-alarms-${key}`}>
+            <summary className="cursor-pointer">
+              {label}: {nAlarm} alarm{nAlarm === 1 ? '' : 's'}, {nWarn} warning{nWarn === 1 ? '' : 's'}
+            </summary>
+            {list.length === 0 ? (
+              <div className="pl-3 text-slate-400">None.</div>
+            ) : (
+              <ul className="space-y-0.5 pl-1 pt-0.5">
+                {list.map((a, i) => (
+                  <li key={i} className="flex items-start gap-1">
+                    {a.severity === 'alarm' ? (
+                      <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-red-600 dark:text-red-400" aria-label="Alarm" />
+                    ) : (
+                      <Info className="mt-0.5 h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" aria-label="Warning" />
+                    )}
+                    <span className="break-words">{a.message}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </details>
+        );
+      })}
+    </div>
+  );
+}
+
+export function MonitoringPanel({ records, profileId }: { records: BenchmarkRecord[]; profileId: string | null }) {
   const [monitor, setMonitor] = useState<MonitorRecord[]>([]);
   const [source, setSource] = useState<string | null>(null);
   const [errors, setErrors] = useState<MonitorImportError[]>([]);
-  const [errorFile, setErrorFile] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ name: string; text: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reference, setReference] = useState<ReferenceKind>('read');
   const [period, setPeriod] = useState<PeriodUnit>('month');
@@ -64,47 +207,65 @@ export function MonitoringPanel({ records }: { records: BenchmarkRecord[] }) {
   const [subMetric, setSubMetric] = useState<MonitorMetric>('agreement');
   const [minN, setMinN] = useState(DEFAULT_MIN_N);
 
-  const report = useMemo(
-    () =>
-      monitor.length === 0
-        ? null
-        : buildMonitoringReport(monitor, {
-            reference,
-            period,
-            stratifyBy: 'scannerModel',
-            minN,
-            benchmarkRecords: records,
-            ...(baselineEnd ? { windows: { baseline: { to: baselineEnd } } } : {}),
-          }),
-    [monitor, reference, period, minN, records, baselineEnd],
-  );
+  const built = useMemo((): { report: MonitoringReport | null; error: string | null } => {
+    if (monitor.length === 0) return { report: null, error: null };
+    try {
+      return {
+        report: buildMonitoringReport(monitor, {
+          reference,
+          period,
+          stratifyBy: 'scannerModel',
+          minN,
+          benchmarkRecords: records,
+          ...(baselineEnd ? { windows: { baseline: { to: baselineEnd } } } : {}),
+        }),
+        error: null,
+      };
+    } catch (e) {
+      return { report: null, error: (e as Error).message };
+    }
+  }, [monitor, reference, period, minN, records, baselineEnd]);
+  const report = built.report;
   const subgroups = useMemo(
     () => (monitor.length === 0 ? null : monitorSubgroups(monitor, subField, subMetric, { reference, minN })),
     [monitor, subField, subMetric, reference, minN],
   );
 
-  async function onFile(file: File | undefined) {
-    if (!file) return;
-    setNotice(null);
-    const res = parseMonitorFile(file.name, await file.text());
+  function load(res: { records: MonitorRecord[]; errors: MonitorImportError[] }, name: string, text: string): boolean {
     if (res.errors.length > 0) {
       // Strict: a file with any invalid row is not loaded, so results never
       // silently depend on which rows happened to parse.
       setErrors(res.errors);
-      setErrorFile(file.name);
-      return;
+      setFailed({ name, text });
+      return false;
     }
     setErrors([]);
-    setErrorFile(null);
+    setFailed(null);
     setMonitor(res.records);
-    setSource(file.name);
+    setSource(name);
+    return true;
+  }
+
+  async function onFile(file: File | undefined) {
+    if (!file) return;
+    setNotice(null);
+    const text = await file.text();
+    load(parseMonitorFile(file.name, text), file.name, text);
+  }
+
+  async function onPseudonymise() {
+    if (!failed) return;
+    const out = await pseudonymiseIdColumns(failed.name, failed.text, profileSalt(profileId ?? DEFAULT_PROFILE_ID));
+    if (load(parseMonitorFile(failed.name, out.text), failed.name, out.text)) {
+      setNotice(`${out.hashed} ids hashed with this profile's salt before import; the original ids were not kept.`);
+    }
   }
 
   async function onFromBenchmark() {
     setNotice(null);
-    const res = await benchmarkToMonitorRecords(records);
+    const res = await benchmarkToMonitorRecords(records, { salt: profileSalt(profileId ?? DEFAULT_PROFILE_ID) });
     setErrors([]);
-    setErrorFile(null);
+    setFailed(null);
     setMonitor(res.records);
     setSource('local benchmark runs');
     if (res.skipped.length > 0) {
@@ -131,11 +292,11 @@ export function MonitoringPanel({ records }: { records: BenchmarkRecord[] }) {
 
   const c = report?.concordance;
   const series = report?.series ?? [];
-  const metricOf = (p: PeriodPoint) => p[seriesMetric];
-  const xs = (i: number) => (series.length > 1 ? i / (series.length - 1) : 0.5);
+  const metricOf = (p: PeriodPoint): Proportion => p[seriesMetric];
   const seriesLabel = SERIES_METRICS.find((m) => m.key === seriesMetric)!.label;
   const periodWord = period === 'month' ? 'month' : 'ISO week';
   const counts = report ? checklistCounts(report.checklist) : null;
+  const idErrors = errors.filter(isIdError).length;
 
   return (
     <section data-testid="monitoring-panel" className="space-y-3 border-t border-slate-100 pt-3 dark:border-slate-800">
@@ -170,20 +331,37 @@ export function MonitoringPanel({ records }: { records: BenchmarkRecord[] }) {
         </Button>
       </div>
 
-      {errors.length > 0 && (
+      {errors.length > 0 && failed && (
         <div role="alert" className="space-y-0.5 rounded border border-red-300 p-2 text-red-700 dark:border-red-900 dark:text-red-300">
           <div className="font-medium">
-            {errorFile} was not loaded: {errors.length} problem{errors.length === 1 ? '' : 's'}.
+            {failed.name} was not loaded: {errors.length} problem{errors.length === 1 ? '' : 's'}.
           </div>
           {errors.slice(0, 5).map((e, i) => (
-            <div key={i}>
+            <div key={i} className="break-words">
               line {e.line}: {e.message}
             </div>
           ))}
           {errors.length > 5 && <div>and {errors.length - 5} more.</div>}
+          {idErrors > 0 && (
+            <div className="space-y-1 pt-1 text-slate-600 dark:text-slate-300">
+              <div>
+                {idErrors} problem{idErrors === 1 ? ' is a raw id' : 's are raw ids'}. You can replace every exam_id and
+                patient_key with a salted SHA-256 hash on this device; the salt belongs to this profile and is never exported.
+              </div>
+              <Button size="sm" variant="outline" onClick={() => void onPseudonymise()}>
+                <Shield className="h-3 w-3" aria-hidden />
+                Pseudonymise IDs and import
+              </Button>
+            </div>
+          )}
         </div>
       )}
       {notice && <div className="text-slate-500 dark:text-slate-400">{notice}</div>}
+      {built.error && (
+        <div role="alert" className="text-red-600 dark:text-red-400">
+          {built.error}
+        </div>
+      )}
 
       {!report || !c ? (
         <div className="text-slate-400">
@@ -193,9 +371,7 @@ export function MonitoringPanel({ records }: { records: BenchmarkRecord[] }) {
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-500 dark:text-slate-400">
-            <span className="font-medium text-tamias-ink dark:text-slate-100">
-              {report.nRecords} exams
-            </span>
+            <span className="font-medium text-tamias-ink dark:text-slate-100">{report.nRecords} exams</span>
             <span>
               {report.firstExam?.slice(0, 10)} to {report.lastExam?.slice(0, 10)}
             </span>
@@ -224,8 +400,18 @@ export function MonitoringPanel({ records }: { records: BenchmarkRecord[] }) {
                     ['Overall agreement (95% CI)', withCi(c.agreement)],
                     ['PPA (95% CI)', withCi(c.ppa)],
                     ['NPA (95% CI)', withCi(c.npa)],
-                    ["Cohen's kappa (95% CI)", withCi({ estimate: c.kappa.kappa, low: c.kappa.low, high: c.kappa.high })],
+                    ["Cohen's kappa (95% CI)", kappaCi(c.kappa)],
                     ['PABAK', f3(c.pabak)],
+                    ...(report.ordinal
+                      ? ([
+                          [
+                            'Graded outputs',
+                            `${report.ordinal.n} exams with AI and read grades, scale 0–${report.ordinal.grades.length - 1}${report.ordinal.declaredLevels ? ' (declared)' : ' (highest grade seen)'}`,
+                          ],
+                          ['Weighted kappa, linear (95% CI)', kappaCi(report.ordinal.linear)],
+                          ['Weighted kappa, quadratic (95% CI)', kappaCi(report.ordinal.quadratic)],
+                        ] as const)
+                      : []),
                     ['AI / reference positive rate', `${f3(c.aiPositiveRate.estimate)} / ${f3(c.referencePositiveRate.estimate)}`],
                     [
                       'Excluded',
@@ -247,16 +433,20 @@ export function MonitoringPanel({ records }: { records: BenchmarkRecord[] }) {
               reference positive {c.aiNegativeReferencePositive.length}
             </summary>
             <div className="mt-1 grid grid-cols-2 gap-2 font-mono text-[10px]">
-              <div>
+              <div className="min-w-0">
                 <div className="mb-0.5 font-sans text-slate-500">AI+ / ref−</div>
                 {c.aiPositiveReferenceNegative.slice(0, 50).map((id) => (
-                  <div key={id}>{id}</div>
+                  <div key={id} className="truncate" title={id}>
+                    {id}
+                  </div>
                 ))}
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="mb-0.5 font-sans text-slate-500">AI− / ref+</div>
                 {c.aiNegativeReferencePositive.slice(0, 50).map((id) => (
-                  <div key={id}>{id}</div>
+                  <div key={id} className="truncate" title={id}>
+                    {id}
+                  </div>
                 ))}
               </div>
             </div>
@@ -278,40 +468,29 @@ export function MonitoringPanel({ records }: { records: BenchmarkRecord[] }) {
                 <option value="week">by ISO week</option>
               </select>
             </div>
-            {series.length > 0 && (
-              <>
-                <LineChart
-                  size={220}
-                  xLabel={periodWord}
-                  yLabel={seriesLabel}
-                  series={[
-                    { label: 'high', color: '#cbd5e1', points: series.map((p, i) => ({ x: xs(i), y: metricOf(p).high || 0 })) },
-                    { label: 'low', color: '#cbd5e1', points: series.map((p, i) => ({ x: xs(i), y: metricOf(p).low || 0 })) },
-                    { label: 'estimate', color: '#2563eb', points: series.map((p, i) => ({ x: xs(i), y: metricOf(p).estimate || 0 })) },
-                  ]}
-                />
-                <div className="text-[10px] text-slate-400">
-                  Blue: estimate; grey: Wilson 95% CI. {series[0]!.period} to {series[series.length - 1]!.period}.
-                </div>
-              </>
-            )}
+            {series.length > 0 && <PeriodChart series={series} metric={metricOf} label={seriesLabel} periodWord={periodWord} />}
             <div data-testid="monitoring-periods" className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-[11px]">
                 <thead>
                   <tr className="text-slate-500 dark:text-slate-400">
                     <th className="py-1 pr-2">{period === 'month' ? 'Month' : 'Week'}</th>
-                    <th className="py-1 pr-2">n</th>
+                    <th className="py-1 pr-2">x/n</th>
                     <th className="py-1 pr-2">{seriesLabel} (95% CI)</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {series.map((p) => (
-                    <tr key={p.period} className="border-t border-slate-100 dark:border-slate-800">
-                      <td className="py-0.5 pr-2">{p.period}</td>
-                      <td className="py-0.5 pr-2 tabular-nums">{p.n}</td>
-                      <td className="py-0.5 pr-2 tabular-nums">{withCi(metricOf(p))}</td>
-                    </tr>
-                  ))}
+                  {series.map((p) => {
+                    const e = metricOf(p);
+                    return (
+                      <tr key={p.period} className="border-t border-slate-100 dark:border-slate-800">
+                        <td className="py-0.5 pr-2">{p.period}</td>
+                        <td className="py-0.5 pr-2 tabular-nums">
+                          {e.x}/{e.n}
+                        </td>
+                        <td className="py-0.5 pr-2 tabular-nums">{withCi(e)}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -337,28 +516,15 @@ export function MonitoringPanel({ records }: { records: BenchmarkRecord[] }) {
                 Baseline {report.drift.windows.baseline} exams
                 {report.drift.windows.baselineEnd ? ` to ${report.drift.windows.baselineEnd.slice(0, 10)}` : ''}
                 {baselineEnd ? '' : ' (earliest third)'}; monitoring {report.drift.windows.monitoring} exams. Bernoulli CUSUM h{' '}
-                {report.drift.parameters.cusumH}, shift ×{report.drift.parameters.shiftRatio}; chi-square and KS at alpha{' '}
-                {report.drift.parameters.alpha}; PSI alarm {report.drift.parameters.psiAlarm}.
+                {report.drift.parameters.cusumH}, shift ×{report.drift.parameters.shiftRatio}, one alarm per excursion;
+                chi-square and KS at alpha {report.drift.parameters.alpha} after Holm adjustment across fields; PSI alarm{' '}
+                {report.drift.parameters.psiAlarm}.
               </div>
             )}
-            {!report.drift || report.drift.alarms.length === 0 ? (
-              <div className="text-slate-400">No drift alarms with the current windows and parameters.</div>
+            {!report.drift ? (
+              <div className="text-slate-400">Not enough exams to compare a baseline with a monitoring window.</div>
             ) : (
-              <ul className="space-y-0.5">
-                {report.drift.alarms.map((a, i) => (
-                  <li key={i} className="flex items-start gap-1">
-                    {a.severity === 'alarm' ? (
-                      <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-red-600 dark:text-red-400" aria-label="Alarm" />
-                    ) : (
-                      <Info className="mt-0.5 h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" aria-label="Warning" />
-                    )}
-                    <span>
-                      <span className="text-slate-400">{a.layer}: </span>
-                      {a.message}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <AlarmGroups alarms={report.drift.alarms} />
             )}
           </div>
 
@@ -394,36 +560,10 @@ export function MonitoringPanel({ records }: { records: BenchmarkRecord[] }) {
                 </label>
               </div>
               <div className="text-[10px] text-slate-400">
-                Overall {withCi(subgroups.overall)}, n {subgroups.overall.n}. Flagged when the subgroup's 95% CI excludes the
-                overall estimate; {subgroups.tested} subgroups estimated, so some flags are expected by chance.
+                Overall {withCi(subgroups.overall)}, n {subgroups.overall.n} (grey line). Flagged when the subgroup's 95% CI
+                excludes the overall estimate; {subgroups.tested} subgroups estimated, so some flags are expected by chance.
               </div>
-              <table className="w-full border-collapse text-left text-[11px]">
-                <thead>
-                  <tr className="text-slate-500 dark:text-slate-400">
-                    <th className="py-1 pr-2">{subField}</th>
-                    <th className="py-1 pr-2">n</th>
-                    <th className="py-1 pr-2">Estimate (95% CI)</th>
-                    <th className="py-1 pr-2">Flag</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {subgroups.rows.map((r) => (
-                    <tr key={r.key} className="border-t border-slate-100 dark:border-slate-800">
-                      <td className="py-0.5 pr-2">{r.key}</td>
-                      <td className="py-0.5 pr-2 tabular-nums">{r.n}</td>
-                      <td className="py-0.5 pr-2 tabular-nums">{r.suppressed ? 'n below minimum' : withCi(r)}</td>
-                      <td className={`py-0.5 pr-2 ${r.flag ? 'font-medium text-red-600 dark:text-red-400' : ''}`}>
-                        {r.flag === 'below' ? 'CI below overall' : r.flag === 'above' ? 'CI above overall' : ''}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <ForestPlot
-                rows={subgroups.rows
-                  .filter((r) => !r.suppressed)
-                  .map((r) => ({ label: r.key, value: r.estimate, low: r.low, high: r.high, n: r.n }))}
-              />
+              <SubgroupRows table={subgroups} field={subField} />
             </div>
           )}
 
@@ -451,6 +591,10 @@ export function MonitoringPanel({ records }: { records: BenchmarkRecord[] }) {
               >
                 <Download className="h-3 w-3" aria-hidden />
                 Export records (NDJSON)
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => downloadText('tamias-monitor.csv', monitorRecordsToCsv(monitor), 'text/csv')}>
+                <Download className="h-3 w-3" aria-hidden />
+                Export records (CSV)
               </Button>
             </div>
           </div>

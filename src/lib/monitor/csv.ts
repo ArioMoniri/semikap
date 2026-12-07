@@ -69,11 +69,6 @@ export function parseCsvLines(text: string, delimiter = detectDelimiter(text)): 
   return rows.filter((r) => r.cells.some((c) => c.trim().length > 0));
 }
 
-/** Cells only, for callers that do not need line numbers. */
-export function parseCsvRows(text: string): string[][] {
-  return parseCsvLines(text).map((r) => r.cells);
-}
-
 /** Quote a cell when it contains a delimiter, quote or newline. */
 export function csvCell(value: string): string {
   return /[",\n\r\t]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;

@@ -18,7 +18,7 @@
 
 import { proportion, type ReferenceKind } from './concordance';
 import type { MonitorRecord } from './schema';
-import { meanCI, type Estimate } from './stats';
+import type { Estimate } from './stats';
 
 export const DEFAULT_MIN_N = 10;
 
@@ -102,29 +102,6 @@ export function proportionSubgroups<T>(
     }
   }
   return finish({ estimate: total.estimate, low: total.low, high: total.high, n: total.n, x: total.x }, rows, minN);
-}
-
-/** Mean of `value`, overall and per subgroup, with t-based 95% CIs. */
-export function meanSubgroups<T>(
-  items: readonly T[],
-  keyOf: (t: T) => string,
-  value: (t: T) => number,
-  opts: { minN?: number } = {},
-): SubgroupTable {
-  const minN = opts.minN ?? DEFAULT_MIN_N;
-  const finite = items.filter((t) => Number.isFinite(value(t)));
-  const all = meanCI(finite.map(value));
-  const rows: SubgroupRow[] = [];
-  for (const [key, group] of groupBy(finite, keyOf)) {
-    const n = group.length;
-    if (n < minN) {
-      rows.push({ key, n, estimate: NaN, low: NaN, high: NaN, suppressed: true, flag: null });
-    } else {
-      const e = meanCI(group.map(value));
-      rows.push({ key, n, estimate: e.estimate, low: e.low, high: e.high, suppressed: false, flag: null });
-    }
-  }
-  return finish({ ...all, n: finite.length }, rows, minN);
 }
 
 // ---------------------------------------------------------------------------

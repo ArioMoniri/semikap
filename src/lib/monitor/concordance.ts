@@ -245,7 +245,10 @@ export function monitorConcordance(
 
 export interface OrdinalAgreement {
   n: number;
+  /** Grades in the table: 0 .. levels-1. */
   grades: number[];
+  /** Scale size declared in `ai.ordinalLevels`, when any record declares one. */
+  declaredLevels?: number;
   table: number[][];
   unweighted: KappaResult;
   linear: KappaResult;
@@ -254,21 +257,29 @@ export interface OrdinalAgreement {
 
 /**
  * Agreement between graded AI output (`ai.ordinal`) and graded read
- * (`read.ordinal`). Categories are the grades observed on either side, in
- * numeric order.
+ * (`read.ordinal`). The table covers the whole scale, 0 .. levels-1, so a
+ * grade nobody used still counts in the disagreement weights. The scale is
+ * `ai.ordinalLevels` when declared (the largest declaration wins), otherwise
+ * 0 up to the highest grade observed.
  */
 export function ordinalAgreement(records: readonly MonitorRecord[]): OrdinalAgreement {
   const pairs: [number, number][] = [];
+  let declared: number | undefined;
   for (const r of records) {
-    if (r.ai.ordinal !== undefined && r.read?.ordinal !== undefined) pairs.push([r.ai.ordinal, r.read.ordinal]);
+    if (r.ai.ordinal !== undefined && r.read?.ordinal !== undefined) {
+      pairs.push([r.ai.ordinal, r.read.ordinal]);
+      if (r.ai.ordinalLevels !== undefined) declared = Math.max(declared ?? 0, r.ai.ordinalLevels);
+    }
   }
-  const grades = [...new Set(pairs.flat())].sort((a, b) => a - b);
-  const idx = new Map(grades.map((g, i) => [g, i]));
+  const maxSeen = pairs.reduce((m, [x, y]) => Math.max(m, x, y), -1);
+  const levels = Math.max(declared ?? 0, maxSeen + 1);
+  const grades = Array.from({ length: levels }, (_, i) => i);
   const table = grades.map(() => grades.map(() => 0));
-  for (const [x, y] of pairs) table[idx.get(x)!]![idx.get(y)!]!++;
+  for (const [x, y] of pairs) table[x]![y]!++;
   return {
     n: pairs.length,
     grades,
+    ...(declared !== undefined ? { declaredLevels: declared } : {}),
     table,
     unweighted: cohenKappa(table),
     linear: weightedKappa(table, 'linear'),

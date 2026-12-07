@@ -8,9 +8,7 @@ import {
   chiSquareHomogeneity,
   kolmogorovSf,
   ksTwoSample,
-  meanCI,
   psi,
-  tQuantile975,
   twoProportionZ,
 } from '../src/lib/monitor/stats';
 import { wilsonInterval } from '../src/lib/benchmark/concordance';
@@ -78,21 +76,6 @@ describe('other helpers', () => {
     const r = twoProportionZ(80, 100, 60, 100);
     expect(r.z).toBeCloseTo(3.086066999241839, 9);
     expect(r.p).toBeCloseTo(0.0020282311484520745, 6);
-  });
-
-  it('t quantile matches scipy t.ppf(0.975, df)', () => {
-    const want = [
-      12.706204736174694, 4.302652729749462, 2.5705818356363146, 2.228138851986274,
-      2.0422724563012378, 1.9839715185235518,
-    ];
-    [1, 2, 5, 10, 30, 100].forEach((df, i) => expect(tQuantile975(df)).toBeCloseTo(want[i]!, 6));
-  });
-
-  it('mean with t-based 95% CI', () => {
-    const r = meanCI([0.81, 0.77, 0.9, 0.85, 0.62, 0.95, 0.88, 0.7]);
-    expect(r.estimate).toBeCloseTo(0.81, 12);
-    expect(r.low).toBeCloseTo(0.7184184965354298, 6);
-    expect(r.high).toBeCloseTo(0.9015815034645703, 6);
   });
 
   it('Wilson interval is exported from the benchmark concordance module', () => {
