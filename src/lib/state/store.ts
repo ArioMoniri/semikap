@@ -10,6 +10,7 @@ import type {
 import type { PickedFile } from '../fs/filesystem';
 import type { SamPrompt, SamManifest } from '../sam/types';
 import type { SegmentationSummary } from '../ohif/bridge';
+import { loadRecentFiles, saveRecentFiles, withRecentFile, type RecentFile } from './recent-files';
 
 /**
  * The series shown in the OHIF viewer. Pixel data is not kept here: OHIF
@@ -37,29 +38,6 @@ export interface ModelRecord {
   bytes: Bytes;
   hash: string;
   manifest: ModelManifest;
-}
-
-/**
- * v0.8.6 — one entry in the recent-files history. Logged each time
- * the user loads an image / model / mask, so the Settings → Files
- * browser can list them with their path (when available) and a
- * "Show in Finder" button.
- */
-export interface RecentFile {
-  /** Stable id (timestamp + hash). */
-  id: string;
-  /** What this file is — drives the Settings panel grouping. */
-  kind: 'image' | 'mask' | 'model' | 'sam-model';
-  /** Display name (always present) — typically the filename. */
-  name: string;
-  /** Absolute path when available (Tauri file picker, drag-and-drop
-   *  on Tauri). Empty string in PWA mode where the browser doesn't
-   *  expose absolute paths for security reasons. */
-  path: string;
-  /** Size in bytes — informational. */
-  bytes: number;
-  /** ISO timestamp when the file was loaded. */
-  loadedAt: string;
 }
 
 export interface ProgressState {
@@ -97,22 +75,17 @@ interface AppState {
   setSegmentations(list: SegmentationSummary[]): void;
 
   /**
-   * v0.8.6 — recent-files history. Captures every image / model /
-   * mask the user has loaded this session (and across reloads via
-   * localStorage), so the Settings → Files browser can list them
-   * with whatever path/name we have.
-   *
-   * Fundamental constraint: browsers don't expose absolute paths for
-   * files picked via <input type="file"> or drag-and-drop — only
-   * the basename. So in PWA mode the `path` field is the basename;
-   * in Tauri mode (where the Tauri file picker DOES return absolute
-   * paths) the `path` is fully resolved.
-   *
-   * Bytes are NEVER persisted — only metadata (name, kind, size,
-   * timestamp). The actual content lives in the active `volume` /
-   * `model` slot until the user closes it.
+   * Recent-files history of the profile shown (`recentFilesProfile`): every
+   * image, mask and model loaded, newest first, kept across reloads in that
+   * profile's storage (lib/state/recent-files.ts). Only metadata is kept,
+   * never file contents. Browsers expose no absolute paths, so `path` is the
+   * file name there; the desktop file picker gives full paths.
    */
   recentFiles: RecentFile[];
+  /** The profile whose recent files are shown and recorded; null when signed out (nothing is kept). */
+  recentFilesProfile: string | null;
+  /** Show (and from now on record into) a profile's recent files. */
+  showRecentFilesOf(profileId: string | null): void;
   addRecentFile(f: RecentFile): void;
   clearRecentFiles(): void;
 
@@ -273,26 +246,17 @@ export const useAppStore = create<AppState>((set) => ({
 
   volume: null,
   setVolume: (v) => {
-    // v0.8.6 — log to recent-files history when a real volume lands.
-    // Browser FSA doesn't expose absolute paths, so `path` ends up as
-    // the basename hint. Tauri picker returns absolute paths in
-    // future; this code is path-agnostic and will pick those up.
+    // A real file landed: it joins the profile's recent files. The browser
+    // gives no absolute path, so `path` is the name hint (the desktop file
+    // picker gives a full path).
     if (v?.source) {
-      const f: RecentFile = {
+      useAppStore.getState().addRecentFile({
         id: `${Date.now()}-${(v.source.name ?? '?').slice(-12)}`,
         kind: 'image',
         name: v.source.name ?? '(unnamed)',
         path: v.source.hint ?? v.source.name ?? '',
         bytes: v.source.bytes?.byteLength ?? 0,
         loadedAt: new Date().toISOString(),
-      };
-      useAppStore.setState((s) => {
-        const filtered = s.recentFiles.filter(
-          (x) => !(x.kind === f.kind && x.name === f.name && x.bytes === f.bytes)
-        );
-        const next = [f, ...filtered].slice(0, 50);
-        saveRecentFiles(next);
-        return { recentFiles: next };
       });
     }
     // v0.8.16 — when the volume is unloaded (v === null), cascade-clear
@@ -334,21 +298,13 @@ export const useAppStore = create<AppState>((set) => ({
   model: null,
   setModel: (m) => {
     if (m?.source) {
-      const f: RecentFile = {
+      useAppStore.getState().addRecentFile({
         id: `${Date.now()}-${(m.source.name ?? '?').slice(-12)}`,
         kind: 'model',
         name: m.source.name ?? '(unnamed)',
         path: m.source.hint ?? m.source.name ?? '',
         bytes: m.bytes?.byteLength ?? 0,
         loadedAt: new Date().toISOString(),
-      };
-      useAppStore.setState((s) => {
-        const filtered = s.recentFiles.filter(
-          (x) => !(x.kind === f.kind && x.name === f.name && x.bytes === f.bytes)
-        );
-        const next = [f, ...filtered].slice(0, 50);
-        saveRecentFiles(next);
-        return { recentFiles: next };
       });
     }
     set({ model: m, result: null });
@@ -360,26 +316,21 @@ export const useAppStore = create<AppState>((set) => ({
   segmentations: [],
   setSegmentations: (list) => set({ segmentations: list }),
 
-  /*
-   * v0.8.6 — recent-files history. Initialised from localStorage on
-   * load; capped at 50 entries (LRU on add). Bytes never persisted.
-   */
-  recentFiles: loadRecentFiles(),
+  // Empty until lib/state/profile-switch.ts shows the active profile's list.
+  recentFiles: [],
+  recentFilesProfile: null,
+  showRecentFilesOf: (profileId) => set({ recentFilesProfile: profileId, recentFiles: loadRecentFiles(profileId) }),
   addRecentFile: (f) =>
     set((s) => {
-      // Dedup by name+kind+bytes — re-loading the same file twice
-      // bumps the existing entry to the top instead of duplicating.
-      const filtered = s.recentFiles.filter(
-        (x) => !(x.kind === f.kind && x.name === f.name && x.bytes === f.bytes)
-      );
-      const next = [f, ...filtered].slice(0, 50);
-      saveRecentFiles(next);
+      const next = withRecentFile(s.recentFiles, f);
+      saveRecentFiles(s.recentFilesProfile, next);
       return { recentFiles: next };
     }),
-  clearRecentFiles: () => {
-    saveRecentFiles([]);
-    return set({ recentFiles: [] });
-  },
+  clearRecentFiles: () =>
+    set((s) => {
+      saveRecentFiles(s.recentFilesProfile, []);
+      return { recentFiles: [] };
+    }),
 
   result: null,
   setResult: (r) => set({ result: r }),
@@ -476,40 +427,6 @@ export const useAppStore = create<AppState>((set) => ({
 // degrade to safe defaults.
 
 const PREFS_KEY = 'tamias.userPrefs.v1';
-/** v0.8.6 — recent-files history persistence key. Bumped to v2
- *  whenever the RecentFile shape changes. */
-const RECENT_KEY = 'tamias.recentFiles.v1';
-
-function loadRecentFiles(): RecentFile[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(RECENT_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    // Defensive shape check — drop anything that doesn't look right
-    // so a corrupt entry can't break the panel.
-    return (parsed as Partial<RecentFile>[]).filter(
-      (x): x is RecentFile =>
-        typeof x?.id === 'string' &&
-        typeof x?.kind === 'string' &&
-        typeof x?.name === 'string' &&
-        typeof x?.bytes === 'number'
-    );
-  } catch {
-    return [];
-  }
-}
-
-function saveRecentFiles(list: RecentFile[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(RECENT_KEY, JSON.stringify(list));
-  } catch {
-    /* quota / privacy mode */
-  }
-}
-
 // Phase E.2 — rehydrate the model-download directory handle from IDB once the
 // store is set up. The store creator can't await IDB synchronously so
 // we do this as a fire-and-forget IIFE that calls setPrefs when the

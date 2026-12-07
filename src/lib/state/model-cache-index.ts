@@ -78,6 +78,22 @@ export function removeProfileModel(
   return { usedElsewhere: heldByOthers(profileId, store).has(hash) };
 }
 
+/**
+ * The cached models only this profile uses: their bytes go when it is
+ * deleted. `cached` is every model in the device cache; for the Local profile
+ * it adds the models cached before profiles had their own lists.
+ */
+export function modelsOnlyHeldBy(
+  profileId: string,
+  cached: readonly { hash: string }[],
+  store: KVStore | null = defaultStore()
+): string[] {
+  const others = heldByOthers(profileId, store);
+  const own = new Set([...profileModelHashes(profileId, store), ...listRegistry(profileId, store).map((e) => e.hash)]);
+  for (const m of visibleCachedModels(cached, profileId, store)) own.add(m.hash);
+  return [...own].filter((h) => !others.has(h));
+}
+
 /** The cached models a profile may see, in the order given. */
 export function visibleCachedModels<T extends { hash: string }>(
   all: readonly T[],

@@ -126,6 +126,11 @@ const KEYS = {
 
 const keyFor = (profileId: string, base: string) => profileScope(profileId).key(base);
 
+/** Remove everything kept here for a profile (it is being deleted). */
+export async function clearProfileData(profileId: string, store?: AsyncKV): Promise<void> {
+  for (const base of Object.values(KEYS)) await kv(store).delete(keyFor(profileId, base));
+}
+
 // --- Monitoring records ---------------------------------------------------------
 
 /** Imported monitoring records (already validated and pseudonymised). */
