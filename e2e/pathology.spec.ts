@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Download, type Page } from '@playwright/test';
 import { loadJ2kEncoder, samplesOf, wrapJp2 } from './fixtures/jp2k';
+import { buildMrxs } from './fixtures/mrxs';
 import { buildPyramidalOmeTiff } from './fixtures/ome-tiff';
+import { solidJpeg } from './fixtures/raster';
 
 // Pathology mode end to end, against the production build. Example files are
 // served from the repository checkout instead of raw.githubusercontent.com so
@@ -513,6 +515,44 @@ test('JPEG 2000 slides open: Aperio 33003 tiles and a .jp2 image', async ({ page
   await expect(meta).toContainText('0.500 µm/px');
   await expect.poll(async () => (await viewerShot(page)).left).toBeGreaterThan(200);
   expect(tileErrors).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('MRXS slides open from a folder: JPEG camera images and their index', async ({ page }, info) => {
+  const errors = await openPathology(page);
+  const pink: [number, number, number] = [236, 190, 214];
+  const files = buildMrxs({
+    imagesX: 4,
+    imagesY: 3,
+    imageW: 256,
+    imageH: 192,
+    levels: 3,
+    mpp: 0.25,
+    pixel: () => pink,
+    format: 'JPEG',
+    encode: (w, h) => solidJpeg(w, h, pink),
+  });
+  // The layout a scanner writes: scan/CMU-1.mrxs next to scan/CMU-1/.
+  const root = info.outputPath('scan');
+  mkdirSync(join(root, 'CMU-1'), { recursive: true });
+  writeFileSync(join(root, 'CMU-1.mrxs'), files.mrxs);
+  writeFileSync(join(root, 'CMU-1', 'Slidedat.ini'), files.slidedat);
+  writeFileSync(join(root, 'CMU-1', 'Index.dat'), files.index);
+  writeFileSync(join(root, 'CMU-1', 'Data0000.dat'), files.data);
+
+  // The .mrxs file alone is refused with directions.
+  await pickFileVia(page, 'Open slide', { name: 'CMU-1.mrxs', buffer: Buffer.from(files.mrxs) });
+  await expect(page.getByRole('alert').first()).toContainText(/only the index file/);
+
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open folder' }).click();
+  await (await chooser).setFiles(root);
+  const meta = page.getByRole('status', { name: 'Slide metadata' });
+  await expect(meta).toContainText('CMU-1.mrxs');
+  await expect(meta).toContainText('1,024 × 576 px · 3 levels');
+  await expect(meta).toContainText('0.250 µm/px');
+  await expect.poll(async () => (await viewerShot(page)).left).toBeGreaterThan(200);
+  expect((await viewerShot(page)).teal).toBeLessThan(0.05);
   expect(errors).toEqual([]);
 });
 
