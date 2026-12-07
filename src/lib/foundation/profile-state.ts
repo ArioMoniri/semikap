@@ -20,7 +20,7 @@ import { sessionKV, type SyncKV } from '../fs/storage-probe';
 import { listProfiles, profileScope } from '../workspace/profiles';
 import type { Device } from './engines/device';
 
-export type BenchmarkMode = 'encoder' | 'vqa' | 'world-model';
+export type BenchmarkMode = 'encoder' | 'vqa' | 'world-model' | 'hallucination';
 
 export interface FoundationSettings {
   /** Identity (SHA-256 or fingerprint) of the model picked under Run; the first loaded model when null. */
@@ -60,7 +60,7 @@ export function defaultFoundationSettings(): FoundationSettings {
 }
 
 const DEVICES: readonly Device[] = ['auto', 'webgpu', 'wasm'];
-const MODES: readonly BenchmarkMode[] = ['encoder', 'vqa', 'world-model'];
+const MODES: readonly BenchmarkMode[] = ['encoder', 'vqa', 'world-model', 'hallucination'];
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
 const count = (v: unknown, min: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= 1000;
 

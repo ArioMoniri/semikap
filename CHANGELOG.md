@@ -285,7 +285,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - Full HTML report with print to PDF; model card addendum with each model's local results.
   - Reference-set lock v2 (case list, labels and files), benchmark definitions bound to it, a
     reproducibility bundle ZIP with SHA256SUMS, and a CLAIM 2024 checklist draft.
-
+- **Embedding drift in monitoring.** The Monitoring page compares a reference and a current set
+  of images through an image encoder loaded under Models: MMD² with an RBF kernel (median
+  bandwidth, seeded permutation p-value, at most 5,000 permutations), a domain classifier on the
+  leading principal components with a cross-validated AUC, and a Kolmogorov–Smirnov test per
+  principal component with Bonferroni. Sets are folders of images, the open series or sets saved
+  in this profile (vectors and model only). The tests run in the foundation evaluation worker and
+  can be cancelled; the result shows next to the drift alarms with a scatter plot of the first two
+  components, and its alarms join the drift alarms, the HTML report and the checklist as a fourth
+  layer. Each alarm opens a stop-rule event that waits for a decision ("Input change: MMD",
+  "Input change: domain classifier AUC", "Input change: KS on PCA"), naming the encoder and its
+  revision, and each run is written to the audit log without the set names. Sets are named
+  "Reference" and "Current" unless renamed, never after a folder or file. Checked against NumPy,
+  SciPy and scikit-learn. See [docs/MONITORING.md](docs/MONITORING.md#3-drift-alarms).
+- **Labels from radiology and pathology reports.** Rule-based extraction after NegEx and
+  pyConText with the CheXpert outcomes (positive, negative, uncertain, not mentioned): negation,
+  uncertainty and history triggers before or after the finding, scope ended by termination terms
+  and semicolons, pseudo and stable triggers, section detection that prefers the impression. A
+  default lexicon of 16 findings can be extended or replaced with a JSON or CSV lexicon. Import
+  reports as CSV or paste one, review each label with the finding and trigger highlighted, override
+  or confirm it, export labels as CSV or JSON with "extracted" or "confirmed" provenance (report
+  text is never saved or exported), and use them as the read in the monitoring records. See
+  [docs/MONITORING.md](docs/MONITORING.md#12-labels-from-reports).
 - **More slide formats in Pathology, decoded on the device.** JPEG 2000 (Aperio SVS
   compression 33003 and 33005, other JPEG 2000 TIFFs, and stand-alone `.jp2` images up to
   64 megapixels) through OpenJPEG compiled to WebAssembly, in workers. Leica SCN (the first

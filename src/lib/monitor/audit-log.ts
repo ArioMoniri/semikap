@@ -36,6 +36,8 @@ export type AuditKind =
   | 'alarm.raised'
   /** A person recorded a decision on a stop-rule event. */
   | 'alarm.acknowledged'
+  /** Embedding drift was run: encoder, set sizes and test results (no set names). */
+  | 'embedding-drift.run'
   /** Something was exported (file name and what it was). */
   | 'export';
 

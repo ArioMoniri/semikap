@@ -1,0 +1,27 @@
+/**
+ * The series open in Radiology as an `ImageSource` of axial slices, for the
+ * foundation models (Models workspace) and embedding drift (Monitoring). Null
+ * when nothing is open. Slices are read lazily from the local copy or the
+ * viewer; nothing leaves the device.
+ */
+
+import { useMemo } from 'react';
+import type { ImageSource } from '../foundation/image-source';
+import { useAppStore } from '../state/store';
+import { ohifBridge } from './instance';
+import { lazySeriesSource } from './series-source';
+import { sourceVolumeFor } from './session';
+
+export function useCurrentSeriesSource(): ImageSource | null {
+  const volume = useAppStore((s) => s.volume);
+  return useMemo(() => {
+    if (!volume) return null;
+    const { seriesInstanceUID, displaySetInstanceUID } = volume;
+    return lazySeriesSource(volume.name, volume.meta.dims[2], async () => {
+      const local = sourceVolumeFor(seriesInstanceUID);
+      if (local) return { voxels: local.voxels, dims: local.dims };
+      const v = await ohifBridge.getVolume(displaySetInstanceUID);
+      return { voxels: v.voxels, dims: v.dims };
+    });
+  }, [volume]);
+}

@@ -5,9 +5,9 @@ TAMIAS can run three kinds of foundation model locally, next to the task models
 
 | Task | What it does | Runtime | Examples |
 |---|---|---|---|
-| `embedding` | image → vector | ONNX Runtime Web (raw ONNX) or Transformers.js | DINOv2/v3, RAD-DINO, I-JEPA, SigLIP, BiomedCLIP vision tower |
+| `embedding` | image → vector | ONNX Runtime Web (raw ONNX) or Transformers.js | DINOv2/v3, RAD-DINO, I-JEPA, SigLIP, BiomedCLIP vision tower, V-JEPA 2 encoder on still images |
 | `world-model` | clip → tokens; predictor fills in masked or future tokens | ONNX Runtime Web | V-JEPA 2 encoder + predictor |
-| `vlm` | image + question → text | Transformers.js | SmolVLM, Qwen-VL, Gemma 3 / MedGemma |
+| `vlm` | image + question → text; or image + task → caption, boxes | Transformers.js | SmolVLM, Qwen-VL, Gemma 3 / MedGemma; Florence-2 |
 
 Everything runs in the browser. Images never leave the device. Model files come from the
 user's disk, or from Hugging Face only when the user presses **Download from Hugging
@@ -129,8 +129,21 @@ Supported here: image encoders through `AutoModel` (pooling `pooler`, `cls` or `
 reports the pooling as "cls (model has no pooler output)"; the pooling used is shown with
 the embeddings and stored in benchmark records)
 and image-text-to-text models through `AutoModelForImageTextToText` with the processor's
-chat template. Florence-2 (task tokens, encoder-decoder) is not wired yet. V-JEPA 2 is not
-in Transformers.js; run it as a raw-ONNX world model.
+chat template.
+
+**Florence-2** (`"architecture": "florence-2"`, an encoder-decoder driven by task tokens)
+loads through the same class (Transformers.js maps it to
+`Florence2ForConditionalGeneration`) but has its own entry point (`tjsFlorence`, exposed
+as `florence()` on the worker and the runtime). The processor expands a task token
+(`<CAPTION>`, `<DETAILED_CAPTION>`, `<MORE_DETAILED_CAPTION>`, `<OD>`,
+`<DENSE_REGION_CAPTION>`, `<CAPTION_TO_PHRASE_GROUNDING>` + phrase) into the prompt;
+decoding is greedy (`num_beams: 1`, where the reference code uses beam search 3); the
+output keeps special tokens and is parsed in `src/lib/foundation/florence.ts`: box tasks
+return `label<loc_x1><loc_y1><loc_x2><loc_y2>`, with each bin $k\in[0,999]$ mapped to
+$(k+0.5)/1000$ of the image width or height. The model panel has a task runner for it;
+the VQA benchmark refuses it (it does not answer questions), and the hallucination
+benchmark uses its captions and detections (see Evaluation). V-JEPA 2 is not in
+Transformers.js; run it with ONNX Runtime Web (below).
 
 ## Manifest (`tamias.foundation.v1`)
 
@@ -154,6 +167,14 @@ The parser rejects a licence whose SPDX id says NC or ND without the matching fl
 panel shows the licence as a badge and spells out every restriction: gated (accept terms
 on the hub first; the Download button is disabled), non-commercial, no derivatives (do
 not share converted or quantised copies), research only, not for clinical use.
+
+A non-commercial model (`nonCommercial: true`, for example the V-JEPA 2 ONNX mirror)
+cannot be loaded by any path (Download from Hugging Face, Load from files, Use stored
+copy) until the user ticks "I will use this model only for non-commercial research
+(licence: <SPDX>)". The answer is kept per profile (in the profile's localStorage
+namespace) and per model and revision (`<hf repo>@<revision>`, else `<name>@<version>`),
+so a new revision asks again; unticking withdraws it. The decision is
+`licenseGate` in `src/lib/foundation/license-ack.ts`.
 
 Raw-ONNX encoder:
 
@@ -190,6 +211,29 @@ dtype; `dtype` can also be per component):
 `doSample: false` is greedy decoding, which is deterministic; `temperature` and `topK`
 are rejected unless `doSample` is true.
 
+Florence-2: a Transformers.js VLM with `"architecture": "florence-2"` and capabilities from
+`caption`, `detection`, `grounding` (the parser rejects `vqa`, `report` and
+`reasoning-trace` for it). The catalogue entry uses `onnx-community/Florence-2-base-ft`
+with `q8` for `embed_tokens`, `vision_encoder`, `encoder_model` and
+`decoder_model_merged`.
+
+Video encoders as image embedders: an ORT `embedding` manifest may take an
+`image-sequence` input. Each image is repeated over the `frames` axis (layout `NTCHW`),
+so a still image becomes a static clip. `resize: { "shortestEdge": n }` (any image input)
+resizes the shorter side to n (bilinear, half-pixel centres, the longer side truncated)
+before the centre crop to `size`, as the Hugging Face V-JEPA 2 video processor does
+(n = 292 for a 256 crop). `maxBatch` caps images per call (1 for V-JEPA 2 ViT-L, whose
+activations are large):
+
+```json
+"input": { "kind": "image-sequence", "name": "pixel_values_videos", "layout": "NTCHW",
+           "frames": 2, "tubeletSize": 2, "size": [256, 256], "resize": { "shortestEdge": 292 },
+           "channels": 3, "rescale": 0.00392156862745098,
+           "mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225] },
+"output": { "name": "last_hidden_state", "pool": "mean", "dim": 1024, "normalize": false },
+"maxBatch": 1
+```
+
 World model (see `examples/foundation/toy_jepa.json` for a complete one):
 
 ```json
@@ -201,53 +245,89 @@ World model (see `examples/foundation/toy_jepa.json` for a complete one):
 "targetNorm": "layernorm"
 ```
 
-## Exporting V-JEPA 2 to ONNX
+## V-JEPA 2
 
-V-JEPA 2 has no ONNX on the Hub with a predictor. The export below was run on a CPU-only
-machine (16 GB RAM, torch 2.15, transformers 4.57.6, onnx 1.23, onnxruntime 1.32):
+**What exists as ONNX (checked December 2026).** Meta's checkpoints
+(`facebook/vjepa2-vit{l,h,g}-fpc64-{256,384}` and the SSv2 / Diving-48 classifiers) are
+MIT-licensed PyTorch/safetensors only. On the Hub:
+
+| Repo | Contents | Licence | Use in TAMIAS |
+|---|---|---|---|
+| `abdelstark/vjepa2-vitl-fpc2-256-onnx` | ViT-L encoder, 2-frame input, fp32 (1.2 GB, external data) | CC BY-NC 4.0 (mirror of MIT weights) | Catalogue entry "V-JEPA 2 ViT-L encoder", pinned revision, flagged non-commercial |
+| `abdelstark/vjepa2-vitl-img16-256-onnx` | ViT-L encoder for single images | CC BY-NC 4.0 | Not added (same weights, fixed shape) |
+| `onnx-community/vjepa2-vitl-fpc32-256-diving48-ONNX` | Diving-48 video classifier (encoder + attentive pooler + head) | MIT | Not added: a classifier, not a feature encoder |
+
+No published ONNX includes the predictor, so the world-model mode needs a local export.
+The scripts in `scripts/vjepa2/` make one under Meta's MIT terms, which also avoids the
+mirror's non-commercial licence.
+
+**Still images.** The catalogue encoder and an encoder-only export run as `embedding`
+models: each image is resized (shortest edge 292), centre-cropped to 256, normalised with
+ImageNet mean and std, repeated to a 2-frame clip, encoded to 256 tokens and mean-pooled
+to 1024 dimensions. They join the encoder benchmarks (kNN, probe, retrieval, CKA against
+I-JEPA, DINOv2 and others).
+
+Verified (December 2026): the catalogue encoder in onnxruntime-web (WASM, Node) against
+onnxruntime CPU in Python with independently written NumPy preprocessing, to 1e-3 on 16
+values per embedding and 1e-2 on the norm (`tests/foundation-vjepa2.test.ts`, opt-in
+`VJEPA2_ONNX_DIR`); a local ViT-L export (below) against PyTorch, and through the app's
+world-model engine (opt-in `VJEPA2_EXPORT_DIR`: 4 frames, 2 as context, encoder about
+19 s and predictor 1.4 s on 4 WASM threads). In headless Chromium (WASM, loaded as a
+folder with `FOUNDATION_REAL_MODEL_DIR`), the export loaded in about 45 s and ran as a world
+model on the 4-frame toy clip (encoder 10 s, predictor 0.8 s) and, exported encoder-only, as
+an embedding model on the 24 toy images (3.2 s per image). The catalogue mirror itself was
+checked in Node only, not in a browser tab.
+
+### Export and validation scripts
 
 ```bash
-python -m venv venv && . venv/bin/activate
-pip install torch "transformers>=4.57,<4.58" onnx onnxruntime onnxscript safetensors
-export HF_HUB_DISABLE_XET=1   # only if your network blocks Xet storage
+python -m venv .venv-vjepa2 && . .venv-vjepa2/bin/activate
+pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
+pip install -r scripts/vjepa2/requirements-vjepa2.txt
+
+# toolchain check, no download (tiny random V-JEPA 2): export, then compare with PyTorch
+python scripts/vjepa2/export_vjepa2_onnx.py --self-test --out out/vjepa2-tiny
+python scripts/vjepa2/validate_vjepa2_onnx.py --onnx-dir out/vjepa2-tiny
+
+# ViT-L (1.3 GB download): encoder + predictor, world-model manifest
+python scripts/vjepa2/export_vjepa2_onnx.py --out out/vjepa2-vitl
+python scripts/vjepa2/validate_vjepa2_onnx.py --onnx-dir out/vjepa2-vitl
+# encoder only, embedding manifest; or fp16 weights (inputs and outputs stay fp32)
+python scripts/vjepa2/export_vjepa2_onnx.py --out out/vjepa2-vitl-enc --no-predictor --manifest-frames 2
+python scripts/vjepa2/export_vjepa2_onnx.py --out out/vjepa2-vitl-fp16 --fp16
+
+# run the export through the app's engine
+VJEPA2_EXPORT_DIR=out/vjepa2-vitl npx vitest run tests/foundation-vjepa2.test.ts
 ```
 
-```python
-import torch, torch.nn as nn
-from transformers import AutoModel
+`export_vjepa2_onnx.py` exports `facebook/vjepa2-vitl-fpc64-256` at a pinned commit
+(`--model`, `--revision` for others) with `torch.onnx` (`dynamo=False`, opset 17, dummy
+clip of `--export-frames 4`, dynamic batch and frames axes). It writes `encoder.onnx`,
+`predictor.onnx` (unless `--no-predictor`), `tamias-manifest.json` with the SHA-256 of
+every file, and `export-info.json` (versions, sizes). `--slim` runs onnxslim; weights move
+to external data when a graph passes 1.9 GB. `--self-test` exports a tiny random model
+and saves its PyTorch weights next to it for the validator.
 
-model = AutoModel.from_pretrained("facebook/vjepa2-vitl-fpc64-256", attn_implementation="eager").eval()
+`validate_vjepa2_onnx.py` compares onnxruntime (CPU) with PyTorch on fixed seeds: encoder
+tokens on random clips at T = 2, 4, 8 (the dynamic frames axis); mean-pooled embeddings of
+still images preprocessed the browser's way; and the predictor for four context/target
+splits (contiguous halves, random quarter, random three quarters, last token frame). Pass:
+max |diff| ≤ 5e-3 (fp32 only), mean token cosine ≥ 0.999 and minimum ≥ 0.99. It writes
+`validation.json` and exits 1 on any failure.
 
-class Encoder(nn.Module):            # [B,T,3,H,W] -> [B, (T/2)*(H/16)*(W/16), 1024]
-    def __init__(self, m): super().__init__(); self.m = m
-    def forward(self, pixel_values_videos):
-        return self.m(pixel_values_videos=pixel_values_videos, skip_predictor=True).last_hidden_state
+Measured on a 4-core CPU with 15 GB RAM (torch 2.15.0, transformers 4.57.6, onnx 1.23.2,
+onnxruntime 1.32.0, Python 3.13): the ViT-L export took 2 minutes (encoder 1218 MB,
+predictor 90 MB). It passed 9 of 9 checks: encoder max |diff| 1.5e-3 (T = 2), 1.3e-3
+(T = 4), 7.8e-4 (T = 8), mean-pooled still images 3e-5, predictor ≤ 9e-6, every cosine
+1.0000. The self-test passes in fp32 and fp16, and a deliberately mismatched pair
+(another seed) fails every check. An earlier export with the same wrappers measured fp16
+(`keep_io_types`) at 612 MB with token cosine 0.9999 mean; int8 (`quantize_dynamic`) at
+314 MB and q4 (`MatMulNBitsQuantizer`, block 32) at 199 MB, both with token cosine
+0.92–0.94 mean and as low as 0.34 on a synthetic clip. Check quantised copies against
+fp32 on your own data with the benchmark panel before using them.
 
-class Predictor(nn.Module):          # full token set in, predicted target tokens out
-    def __init__(self, m): super().__init__(); self.p = m.predictor
-    def forward(self, encoder_tokens, context_idx, target_idx):
-        return self.p(encoder_hidden_states=encoder_tokens,
-                      context_mask=[context_idx], target_mask=[target_idx]).last_hidden_state
-
-x = torch.randn(1, 4, 3, 256, 256)
-torch.onnx.export(Encoder(model), (x,), "encoder.onnx", opset_version=17, dynamo=False,
-    input_names=["pixel_values_videos"], output_names=["last_hidden_state"],
-    dynamic_axes={"pixel_values_videos": {0: "batch", 1: "frames", 3: "height", 4: "width"},
-                  "last_hidden_state": {0: "batch", 1: "tokens"}})
-tokens = Encoder(model)(x)
-ctx = torch.arange(0, 256).unsqueeze(0); tgt = torch.arange(256, 512).unsqueeze(0)
-torch.onnx.export(Predictor(model), (tokens, ctx, tgt), "predictor.onnx", opset_version=17, dynamo=False,
-    input_names=["encoder_tokens", "context_idx", "target_idx"], output_names=["predicted_tokens"],
-    dynamic_axes={"encoder_tokens": {1: "tokens"}, "context_idx": {1: "k_ctx"},
-                  "target_idx": {1: "k_tgt"}, "predicted_tokens": {1: "k_tgt"}})
-```
-
-Measured: encoder fp32 1218 MB (max |Δ| vs PyTorch 9e-4 at T = 4 and T = 8), predictor
-90 MB (max |Δ| ≤ 1e-5 for several mask sizes); fp16 (`convert_float_to_float16(keep_io_types=True)`)
-612 MB with token cosine 0.9999 mean; int8 (`quantize_dynamic`) 314 MB and q4
-(`MatMulNBitsQuantizer`, block 32) 199 MB, both with token cosine around 0.92–0.94 mean and
-as low as 0.34 on a synthetic clip. Check quantised copies against fp32 on your own data
-with the benchmark panel before using them.
+`scripts/vjepa2/reference_embeddings.py` makes the reference embeddings the unit tests
+compare against (NumPy preprocessing, onnxruntime CPU).
 
 Pitfalls:
 
@@ -270,6 +350,12 @@ Pitfalls:
    to cut the node count.
 9. **Targets.** Training uses L1 between the predictor output and layer-normed targets. Set
    `"targetNorm": "target"` to score exactly that, or `"layernorm"` (see Evaluation).
+10. **fp16.** `onnxruntime.transformers.float16.convert_float_to_float16` with
+    `keep_io_types` appends its Cast nodes at the end of the graph, which `onnx.checker`
+    rejects; convert through `OnnxModel` and call `topological_sort()` (the script does).
+11. **Tiny configs.** The 3D rotary embedding splits each attention head in three, and
+    very small heads fail (a predictor with 8-dimensional heads did). The self-test uses
+    48 (encoder) and 32 (predictor), as ViT-L's predictor does.
 
 I-JEPA encoders are already on the Hub as ONNX (`onnx-community/ijepa_*`, Transformers.js);
 their predictor is not, and the weights are CC-BY-NC.
@@ -289,9 +375,12 @@ every model here is still research-only in TAMIAS.
 | BiomedCLIP (vision) | `Heliosoph/biomedclip-vit-base-patch16-224-onnx` | ORT | 173 MB (fp16) | MIT | No | 512-d projection |
 | SigLIP 2 base | `onnx-community/siglip2-base-patch16-224-ONNX` | Transformers.js | 186 MB (fp16) | Apache-2.0 | No | |
 | I-JEPA ViT-H | `onnx-community/ijepa_vith14_1k` | Transformers.js | 358 MB (q4f16) | CC-BY-NC-4.0 | No | Non-commercial |
-| V-JEPA 2 ViT-L | `facebook/vjepa2-vitl-fpc64-256` | ORT (export above) | 612 MB (fp16) + 90 MB | MIT | No | World model |
+| V-JEPA 2 ViT-L encoder | `abdelstark/vjepa2-vitl-fpc2-256-onnx` | ORT | 1.22 GB (fp32) | CC-BY-NC-4.0 (mirror) | No | In the catalogue; still images as 2-frame clips; checked against onnxruntime CPU |
+| V-JEPA 2 ViT-L | `facebook/vjepa2-vitl-fpc64-256` | ORT (`scripts/vjepa2`) | 1.22 GB (fp32) or 612 MB (fp16) + 90 MB | MIT | No | World model; export checked against PyTorch |
 | MedSigLIP | `google/medsiglip-448` | export vision tower | ≈ 0.8 GB (fp16) | HAI-DEF terms | Yes | Conditional commercial use |
 | CONCH / UNI2 / Virchow2 | `MahmoodLab/*`, `paige-ai/Virchow2` | export locally | 0.8–2.7 GB | CC-BY-NC-ND-4.0 | Yes | Non-commercial, no derivatives: never share converted copies |
+| Florence-2 base (ft) | `onnx-community/Florence-2-base-ft` (from `microsoft/Florence-2-base-ft`) | Transformers.js | 275 MB (q8) | MIT | No | In the catalogue; captions, detection, grounding; ran in headless Chromium (WASM), about 9 s per image for a detailed caption plus detection |
+| Florence-2 large (ft) | `onnx-community/Florence-2-large-ft` | Transformers.js | ≈ 0.8 GB (q8) | MIT | No | Not in the catalogue; load it as a folder with the same manifest |
 | SmolVLM 256M | `HuggingFaceTB/SmolVLM-256M-Instruct` | Transformers.js | 189 MB (q4f16), 260 MB (q8) | Apache-2.0 | No | q8 ran in headless Chromium (WASM): 32 tokens in 65 s |
 | SmolVLM2 500M | `HuggingFaceTB/SmolVLM2-500M-Video-Instruct` | Transformers.js | 358 MB (q4f16) | Apache-2.0 | No | |
 | Qwen3-VL 2B | `onnx-community/Qwen3-VL-2B-Instruct-ONNX` | Transformers.js | 1.37 GB (q4f16) | Apache-2.0 | No | Desktop GPU |
@@ -372,11 +461,93 @@ layer-normed before comparison, putting them in the target space.
   sentences become ungraded `reasoning` steps; the final line is the `committed-diagnosis`
   step, graded against the reference answer) for the trace scorer in `src/lib/eval`.
 
+### Object hallucination (a folder + the objects in each image)
+
+Captions are scored with CHAIR (Rohrbach et al., "Object Hallucination in Image
+Captioning", EMNLP 2018) and yes/no object questions with POPE (Li et al., "Evaluating
+Object Hallucination in Large Vision-Language Models", EMNLP 2023). Code:
+`src/lib/foundation/eval/{vocabulary,chair,pope,hallucination}.ts`.
+
+**Ground truth.** JSON, either `[{ "image": "a.png", "objects": ["dog", "couch"] }]`
+(optionally wrapped as `{ "images": [...] }`) or `{ "a.png": ["dog", "couch"] }`; or CSV
+with `image,objects` (objects separated by `;` or `|`), or `image,object` with one row per
+object. Image names follow the CSV rules above. Objects are mapped to the vocabulary's
+canonical names; names outside it are listed and ignored.
+
+**Vocabularies.** An object list with synonyms. Plurals are generated: irregular forms,
+invariant words, Latin and Greek endings (effusion/effusions, nodulus/noduli,
+metastasis/metastases, carcinoma/carcinomata, vertebra/vertebrae, apex/apices), then
+regular English rules; only the last word of a phrase is inflected. Matching takes the
+longest phrase first ("pleural effusion" before "effusion"), and a generated plural never
+overrides another object's written form. Built in:
+
+- **Medical** (default): radiology and pathology findings, devices and anatomy, with
+  negation. A mention is negated after "no", "not", "without", "negative for",
+  "free of", "absence of", "no evidence of", "rule out", "ruled out" (up to 6 words before)
+  or before "absent", "excluded", "ruled out", "not seen/present/identified/visible" (up
+  to 3 words after), within the clause: the scope ends at a period, semicolon, colon,
+  "but", "however", "although", "though", "except", "yet", "whereas" or "with", and at a
+  comma that starts a new clause. A comma-separated part made only of findings and
+  "and"/"or"/"nor"/articles continues a list, so "No fracture, effusion or pneumothorax"
+  negates all three while "No fracture, large right pneumothorax" negates only the
+  fracture (earlier list items do not count towards the 6 words). Negated mentions are
+  not counted.
+- **COCO**: the 80 MS-COCO categories with synonyms in the spirit of the CHAIR reference
+  list (no negation handling, as in the original metric).
+- **Custom**: `{ "name": "...", "negation": true, "objects": [{ "name": "nodule",
+  "synonyms": ["lump"] }] }`. Two objects may not share a written form.
+
+**CHAIR.** For each caption, the mentioned objects $M$ (every mention counts, as in the
+reference implementation) and the ground truth $G$:
+
+$$\mathrm{CHAIR}_i=\frac{|\{m\in M: m\notin G\}|}{|M|},\qquad
+\mathrm{CHAIR}_s=\frac{|\{\text{captions with at least one } m\notin G\}|}{|\text{captions}|}$$
+
+$\mathrm{CHAIR}_i$ is summed over all mentions of the set; per image it is undefined when
+the caption names no object (such images are left out of its paired comparison). Recall
+(ground-truth objects named / ground-truth objects) is reported next to it, since a model
+that names nothing scores a perfect CHAIR. Lower is better for both CHAIR scores.
+
+**POPE.** For each image with at least one ground-truth object, `perImage` positives are
+drawn from its objects (seeded) and the same number of negatives from the objects it does
+not contain:
+
+- `random`: uniform over the vocabulary;
+- `popular`: the objects most frequent in the set's ground truth;
+- `adversarial`: the objects that most often co-occur with the image's own objects;
+
+topped up from the vocabulary when the set is too small. The question is "Is there a/an
+{object} in the image?" followed by the instruction (default "Answer yes or no."). The
+reply counts as "no" when its first sentence (text before the first ".", commas
+removed, split on spaces) contains the word "No", "no" or "not", else "yes". This is the
+reference script's rule, case-sensitive as there: "NO" or "Not really" read as yes. With "yes" as the positive class: accuracy, precision $TP/(TP+FP)$, recall
+$TP/(TP+FN)$, F1 and the yes share (0.5 on the balanced set means no bias). The sample
+depends only on the ground truth, the vocabulary, the strategy and the seed (mulberry32),
+so every model gets the same questions.
+
+**Florence-2** does not answer questions. It is run with the chosen caption task and
+`<OD>`. CHAIR is reported on the caption and, separately, on the detected labels
+("CHAIRi (objects)"). Its POPE answer is "yes" when the object was detected or named
+(not negated) in the caption. These POPE rows are marked "derived": they measure what the
+model asserts, not how it answers a question. Their runs are named apart, e.g.
+"accuracy (random, derived)", so they are never paired with answered POPE
+("accuracy (random)") in the panel, the model comparison or the leaderboard.
+
+**Records and paired tests.** Per image, CHAIRi, CHAIRs and the POPE accuracy over the
+image's questions become runs (`kind` `chair` or `pope`, `task` `"vlm"`). The panel
+compares every pair of models on each metric over the images both have (McNemar for 0/1
+values such as CHAIRs, otherwise a paired bootstrap). Stored records appear in the model
+comparison and the paired leaderboard as metrics `fm:<kind>:<metric>`, for example
+"CHAIR · CHAIRs" or "POPE · accuracy (adversarial)", where the paired t-test in
+`src/lib/stats/paired-t.ts` ranks models on the shared images (lower is better for
+CHAIR). The export button writes the captions, detections, hallucinated and negated
+objects and every POPE question with its reply.
+
 ### Benchmark records
 
 Each run is stored as one `tamias.benchmark.v1` record per (model, item) in the active
 workspace (one write per run). `task` is `"embedding"` (kinds `knn`, `linear-probe`,
-`retrieval`), `"vlm"` (`closed-vqa`, `open-vqa`) or `"world-model"` (`latent-prediction`,
+`retrieval`), `"vlm"` (`closed-vqa`, `open-vqa`, `chair`, `pope`) or `"world-model"` (`latent-prediction`,
 one item per predicted target step, metric `L1`, lower is better), and a `foundation` block
 holds `{ kind, metric, value, higherIsBetter, runtime, dtype, pooling, hashKind }`.
 Segmentation and classification views filter on their own task and skip these records;
@@ -402,6 +573,10 @@ Embedding, generation, world-model and benchmark runs have a Cancel button. Embe
 before the next image or batch, generation at the next token (the partial answer is kept
 in the single-image runner), and the benchmark's evaluation step runs in its own worker
 (`src/workers/foundation-eval.worker.ts`), which is terminated.
+
+The same evaluation worker runs embedding drift for monitoring (MMD², a domain classifier and KS
+on principal components between a reference and a current set of embeddings); see
+[MONITORING.md](MONITORING.md#3-drift-alarms).
 
 ## Limits
 
@@ -430,5 +605,10 @@ npm test -- tests/foundation-        # unit tests (metrics vs NumPy/scikit-learn
 npm run build && E2E_PORT=5321 npm run e2e -- e2e/foundation.spec.ts
 # Optional, with a real model folder containing tamias-manifest.json:
 FOUNDATION_REAL_MODEL_DIR=/path/to/model npm run e2e -- e2e/foundation.spec.ts -g "real model"
+# Optional, Florence-2 q8 folder (onnx/*_quantized.onnx, config and tokenizer files, tamias-manifest.json):
+E2E_FLORENCE=/path/to/florence-2-base-ft npm run e2e -- e2e/foundation.spec.ts -g "Florence-2"
+# Optional, V-JEPA 2: the catalogue encoder files, or a folder from scripts/vjepa2/export_vjepa2_onnx.py
+VJEPA2_ONNX_DIR=/path/with/model.onnx+model.onnx_data npx vitest run tests/foundation-vjepa2.test.ts
+VJEPA2_EXPORT_DIR=out/vjepa2-vitl npx vitest run tests/foundation-vjepa2.test.ts
 python scripts/build_foundation_fixtures.py   # rebuild examples/foundation (numpy, onnx, onnxruntime, pillow)
 ```

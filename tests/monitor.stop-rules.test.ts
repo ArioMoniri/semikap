@@ -3,10 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { appendAuditRecord, verifyAuditLog, type AuditEvent, type AuditRecord } from '../src/lib/monitor/audit-log';
 import { monitorDrift, type DriftAlarm, type MonitorDriftResult } from '../src/lib/monitor/drift';
 import { parseMonitorNdjson, type MonitorRecord } from '../src/lib/monitor/schema';
+import { embeddingDrift } from '../src/lib/monitor/embedding-drift';
+import { encoderVersion } from '../src/lib/monitor/embedding-sets';
 import {
   STOP_DECISIONS,
   alarmRaisedEvents,
   decisionEvent,
+  embeddingDriftRunEvent,
+  embeddingStopRuleAlarms,
   stopRuleTriggers,
   stopRulesFromLog,
   type StopRuleAlarm,
@@ -75,7 +79,7 @@ describe('stop-rule triggers', () => {
     expect(t!.statistic).toBeNull();
   });
 
-  it('opens events for alarms of other detectors: no onset exam, a separate encoder model, an unlabelled method', async () => {
+  it('opens events for alarms of other detectors: no onset exam, a separate encoder model', async () => {
     const embedding = (version: string): StopRuleAlarm => ({
       layer: 'input',
       severity: 'alarm',
@@ -89,7 +93,7 @@ describe('stop-rule triggers', () => {
     expect(triggers).toHaveLength(2);
     const [t] = triggers;
     expect(t!.rule).toBe('mmd');
-    expect(t!.ruleLabel).toBe('mmd');
+    expect(t!.ruleLabel).toBe('Input change: MMD');
     expect(t!.onsetExamId).toBeUndefined();
     expect(t!.onsetAt).toBeUndefined();
     expect(t!.encoder).toEqual({ model: 'dinov2-vits14', swVersion: '1' });
@@ -103,6 +107,78 @@ describe('stop-rule triggers', () => {
     expect(rules.map((r) => r.status)).toEqual(['pending', 'pending']);
     expect(rules[0]!.trigger.encoder).toEqual({ model: 'dinov2-vits14', swVersion: '1' });
     expect(alarmRaisedEvents(log, triggers, 'Dr A')).toEqual([]);
+  });
+
+  it('labels the embedding drift methods, and shows other methods by name', () => {
+    const alarm = (method: string): StopRuleAlarm => ({ layer: 'embedding', severity: 'alarm', method, statistic: 1, threshold: 0.5, message: 'm' });
+    const labels = stopRuleTriggers(sample, { ...drift, alarms: ['mmd', 'domain-classifier', 'ks-pca', 'site-detector'].map(alarm) }).map((t) => t.ruleLabel);
+    expect(labels).toEqual(['Input change: MMD', 'Input change: domain classifier AUC', 'Input change: KS on PCA', 'site-detector']);
+  });
+});
+
+describe('embedding drift alarms as stop-rule events', () => {
+  // Two clearly different sets: every embedding test alarms.
+  const n = 60;
+  const d = 4;
+  const ref = new Float32Array(n * d);
+  const cur = new Float32Array(n * d);
+  for (let i = 0; i < n * d; i++) {
+    ref[i] = Math.sin(i * 12.9898) * 0.1;
+    cur[i] = Math.sin(i * 78.233) * 0.1 + 1;
+  }
+  const result = embeddingDrift({ n, d, data: ref }, { n, d, data: cur }, { permutations: 200, seed: 7, model: 'Toy encoder 1 (fp32)', reference: 'Reference', current: 'Current' });
+  const model = { label: 'Toy encoder 1 (fp32)', name: 'Toy encoder', version: '1', sha256: 'ab'.repeat(32) };
+  const encoder = encoderVersion(model);
+
+  it('names the encoder by model id and revision', () => {
+    expect(encoder).toEqual({ model: 'Toy encoder', swVersion: `1+sha256:${'ab'.repeat(6)}` });
+    expect(encoderVersion({ ...model, hfRepo: 'org/toy-encoder' }).model).toBe('org/toy-encoder');
+    expect(encoderVersion({ label: 'x', name: 'x', version: '2' })).toEqual({ model: 'x', swVersion: '2' });
+  });
+
+  it('opens a pending stop-rule event with the encoder in the key and no onset exam', async () => {
+    expect(result.alarms.some((a) => a.severity === 'alarm')).toBe(true);
+    const emb = embeddingStopRuleAlarms(result.alarms, encoder);
+    expect(emb.every((a) => a.layer === 'embedding' && a.encoder === encoder)).toBe(true);
+    const triggers = stopRuleTriggers(sample, { ...drift, alarms: [...drift.alarms, ...emb] });
+    const embTriggers = triggers.filter((t) => t.layer === 'embedding');
+    expect(embTriggers).toHaveLength(result.alarms.filter((a) => a.severity === 'alarm').length);
+    for (const t of embTriggers) {
+      expect(t.key).toContain(`encoder:Toy encoder@1+sha256:${'ab'.repeat(6)}`);
+      expect(t.onsetExamId).toBeUndefined();
+      expect(t.encoder).toEqual(encoder);
+      expect(t.ruleLabel).toMatch(/^Input change: /);
+    }
+    // The drift alarms are still there, once each.
+    expect(triggers.length - embTriggers.length).toBe(drift.alarms.filter((a) => a.severity === 'alarm').length);
+    // Every event waits for a person's decision.
+    const log = await appendAll([], alarmRaisedEvents([], triggers, 'Dr A'));
+    const rules = stopRulesFromLog(log).filter((r) => r.trigger.layer === 'embedding');
+    expect(rules.length).toBe(embTriggers.length);
+    expect(rules.every((r) => r.status === 'pending')).toBe(true);
+    // Another encoder revision is another event.
+    const other = embeddingStopRuleAlarms(result.alarms, { ...encoder, swVersion: '2' });
+    expect(alarmRaisedEvents(log, stopRuleTriggers(sample, { ...drift, alarms: other }), 'Dr A').length).toBe(embTriggers.length);
+  });
+
+  it('opens events with no monitoring records loaded', () => {
+    const triggers = stopRuleTriggers([], { alarms: embeddingStopRuleAlarms(result.alarms, encoder), windows: { config: {} } });
+    expect(triggers.length).toBeGreaterThan(0);
+    expect(triggers[0]!.models).toEqual([]);
+    expect(triggers[0]!.window.monitoring.n).toBe(0);
+  });
+
+  it('logs the run with the encoder and the tests, not the set names', async () => {
+    const named = { ...result, reference: 'Baseline Q3', current: 'scan_MRN123' };
+    const e = embeddingDriftRunEvent(named, encoder, 'Dr A');
+    expect(e.kind).toBe('embedding-drift.run');
+    expect(e.actor).toBe('Dr A');
+    expect(e.data.encoder).toEqual(encoder);
+    expect(e.data).toMatchObject({ nReference: n, nCurrent: n, d });
+    expect(JSON.stringify(e)).not.toContain('Baseline Q3');
+    expect(JSON.stringify(e)).not.toContain('MRN123');
+    const log = await appendAll([], [e]);
+    expect((await verifyAuditLog(log)).ok).toBe(true);
   });
 });
 
