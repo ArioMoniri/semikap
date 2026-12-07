@@ -10,6 +10,7 @@
 import type { BenchmarkRecord } from './types';
 import type { MonitoringReport } from '../monitor/report';
 import { METRIC_LABELS } from '../monitor/subgroups';
+import { READER_BAND_NOTE, type ModelAgainstReaders, type ReaderBand } from '../agreement/reader-band';
 
 /** One row of the model-comparison table, pre-aggregated by the caller. */
 export interface ReportSummaryRow {
@@ -31,6 +32,8 @@ export interface ReportInput {
   summary: ReportSummaryRow[];
   /** Optional real-world monitoring section (concordance, drift, subgroups, checklist). */
   monitoring?: MonitoringReport;
+  /** Optional: reader-to-reader agreement, and each model set against it. */
+  readerVariability?: { band: ReaderBand; models: ModelAgainstReaders[] };
 }
 
 /** Escape the five HTML-significant characters so `s` is safe in text/attributes. */
@@ -79,6 +82,35 @@ function est(e: { estimate: number; low: number; high: number }): string {
 /** "15/20: 0.750 (0.531–0.888)" — numerator and denominator first. */
 function estN(p: { x: number; n: number; estimate: number; low: number; high: number }): string {
   return p.n > 0 ? `${p.x}/${p.n}: ${est(p)}` : '—';
+}
+
+/** Models against reader variability: the readers' band, each model's Dice next to it, and a verdict. */
+function readerVariabilityHtml({ band, models }: { band: ReaderBand; models: ModelAgainstReaders[] }): string {
+  const out: string[] = ['<h2>Models against reader variability</h2>'];
+  out.push(
+    `<p class="meta">${band.readers.length} readers (${escapeHtml(band.readers.join(', '))}) on ${band.cases} case${band.cases === 1 ? '' : 's'}; ` +
+      `${band.pairs} reader pair${band.pairs === 1 ? '' : 's'}. Pairwise Dice between readers: mean ${fmt(band.mean, 3)}, range ${fmt(band.min, 3)} to ${fmt(band.max, 3)}.</p>`,
+  );
+  out.push('<table>', thead(['Model', 'Version', 'Cases', 'Mean Dice with reference', 'Readers: mean pairwise Dice', 'Readers: range', 'Verdict']), '<tbody>');
+  for (const m of models) {
+    const verdict = { below: 'Below reader range', within: 'Within reader range', above: 'Above reader range' }[m.verdict];
+    out.push(
+      tr([
+        escapeHtml(m.modelName),
+        escapeHtml(m.modelVersion),
+        `${m.cases}${m.sameCases ? '' : ' (not the readers\u2019 cases)'}`,
+        fmt(m.meanDice, 3),
+        fmt(band.mean, 3),
+        `${fmt(band.min, 3)}–${fmt(band.max, 3)}`,
+        verdict,
+      ]),
+    );
+  }
+  if (models.length === 0) out.push('<tr><td colspan="7">No segmentation runs to compare.</td></tr>');
+  out.push('</tbody></table>');
+  for (const m of models) out.push(`<p>${escapeHtml(m.sentence)}</p>`);
+  out.push(`<p class="note">${escapeHtml(READER_BAND_NOTE)}</p>`);
+  return out.join('\n');
 }
 
 /**
@@ -249,6 +281,7 @@ export function generateHtmlReport(input: ReportInput): string {
           '</table>',
         ]
       : []),
+    ...(input.readerVariability ? [readerVariabilityHtml(input.readerVariability)] : []),
     ...(input.monitoring ? [monitoringHtml(input.monitoring)] : []),
     '<footer>For Research Use Only (RUO). Not for diagnostic or clinical use.</footer>',
     '</body>',

@@ -14,6 +14,8 @@
 
 import { create } from 'zustand';
 import type { BenchmarkRecord } from '../benchmark/types';
+import type { ReaderCaseAgreement } from '../agreement/reader-band';
+import type { ConsensusRecord } from '../consensus/record';
 import { ensureLocalDefaultProfile } from '../workspace/profiles';
 
 export interface ReferenceSnapshot {
@@ -27,6 +29,8 @@ export interface ReferenceSnapshot {
   spacing: [number, number, number];
   /** Label value → name (from the model manifest or the viewer segmentation), when known. */
   segmentNames?: Record<number, string>;
+  /** Set when the reference is a consensus of readers: its fingerprinted record. */
+  consensus?: ConsensusRecord;
 }
 
 interface BenchmarkState {
@@ -35,6 +39,12 @@ interface BenchmarkState {
 
   reference: ReferenceSnapshot | null;
   setReference(r: ReferenceSnapshot | null): void;
+
+  /** Reader-to-reader agreement per case, for the reader band (this session). */
+  readerCases: ReaderCaseAgreement[];
+  /** Add a case's reader agreement, replacing an earlier one for the same case. */
+  addReaderCase(c: ReaderCaseAgreement): void;
+  clearReaderCases(): void;
 
   records: BenchmarkRecord[];
   setRecords(r: BenchmarkRecord[]): void;
@@ -47,10 +57,14 @@ interface BenchmarkState {
 
 export const useBenchmarkStore = create<BenchmarkState>((set) => ({
   currentProfileId: ensureLocalDefaultProfile(),
-  setCurrentProfile: (id) => set({ currentProfileId: id, reference: null }),
+  setCurrentProfile: (id) => set({ currentProfileId: id, reference: null, readerCases: [] }),
 
   reference: null,
   setReference: (r) => set({ reference: r }),
+
+  readerCases: [],
+  addReaderCase: (c) => set((s) => ({ readerCases: [...s.readerCases.filter((x) => x.caseId !== c.caseId), c] })),
+  clearReaderCases: () => set({ readerCases: [] }),
 
   records: [],
   setRecords: (r) => set({ records: r }),

@@ -57,6 +57,8 @@ export interface BenchmarkCaseRef {
   imageSha256?: string;
   /** Reference/ground-truth file name (segmentation). */
   referenceName?: string;
+  /** Fingerprint of a consensus reference (tamias.consensus.v1), when the reference is one. */
+  referenceFingerprint?: string;
   /** Pseudonymous patient id, when several cases (lesions, images) share a patient. */
   patientId?: string;
   /** DICOM/exam metadata for subgroup + completeness analysis (Phase 2-3). */
