@@ -131,6 +131,7 @@ export function readJp2(bytes: Uint8Array): Jp2Contents {
   if (isJ2kCodestream(bytes)) return { codestream: bytes, colourSpace: null, mpp: null };
   if (!isJp2File(bytes)) throw new Jp2kError('Not a JPEG 2000 file (no JP2 signature).');
   const out: Jp2Contents = { codestream: new Uint8Array(0), colourSpace: null, mpp: null };
+  const damaged = (why: string) => new Jp2kError(`JP2 file is damaged: ${why}.`);
   const walk = (start: number, end: number) => {
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let p = start;
@@ -139,16 +140,20 @@ export function readJp2(bytes: Uint8Array): Jp2Contents {
       const type = String.fromCharCode(bytes[p + 4]!, bytes[p + 5]!, bytes[p + 6]!, bytes[p + 7]!);
       let head = 8;
       if (len === 1) {
+        if (p + 16 > end) throw damaged(`its '${type}' box ends inside its 64-bit length`);
         len = Number(dv.getBigUint64(p + 8));
         head = 16;
       } else if (len === 0) len = end - p;
       if (len < head || p + len > end) break;
       const body = p + head;
+      const size = p + len - body;
       if (type === 'jp2c') out.codestream = bytes.subarray(body, p + len);
       else if (type === 'jp2h' || type === 'res ') walk(body, p + len);
-      else if (type === 'colr' && bytes[body] === 1 && out.colourSpace === null) {
+      else if (type === 'colr' && size >= 1 && bytes[body] === 1 && out.colourSpace === null) {
+        if (size < 7) throw damaged(`its colour specification box holds ${size} bytes, not 7`);
         out.colourSpace = dv.getUint32(body + 3);
       } else if (type === 'resc' || (type === 'resd' && !out.mpp)) {
+        if (size < 10) throw damaged(`its resolution box '${type}' holds ${size} bytes, not 10`);
         // VR_N, VR_D, HR_N, HR_D (u16), VR_E, HR_E (s8): pixels per metre.
         const vr = (dv.getUint16(body) / dv.getUint16(body + 2)) * 10 ** dv.getInt8(body + 8);
         const hr = (dv.getUint16(body + 4) / dv.getUint16(body + 6)) * 10 ** dv.getInt8(body + 9);

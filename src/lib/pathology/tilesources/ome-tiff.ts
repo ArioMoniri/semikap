@@ -579,6 +579,16 @@ interface Jp2kDecoderParameters {
   samplesPerPixel: number;
 }
 
+/** Rows in one tile or strip. RowsPerStrip may exceed ImageLength (it is
+ *  often 2^32 - 1, meaning one strip); a strip then holds ImageLength rows,
+ *  as in geotiff's own getTileHeight. */
+async function blockRows(fd: FileDirectory, tiled: boolean): Promise<number> {
+  if (tiled) return Number(await fd.loadValue('TileLength'));
+  const length = Number(await fd.loadValue('ImageLength'));
+  const perStrip = Number(await fd.loadValue('RowsPerStrip')) || length;
+  return Math.min(perStrip, length);
+}
+
 let jp2kDecoderInstalled = false;
 
 /** Register JPEG 2000 (OpenJPEG) for the TIFF compressions that carry it.
@@ -612,12 +622,9 @@ function installJp2kDecoder(): void {
     async () => Jp2kTiffDecoder,
     async (fd) => {
       const tiled = !fd.hasTag('StripOffsets');
-      const rows = tiled
-        ? await fd.loadValue('TileLength')
-        : (await fd.loadValue('RowsPerStrip')) || (await fd.loadValue('ImageLength'));
       return {
         tileWidth: Number(await fd.loadValue(tiled ? 'TileWidth' : 'ImageWidth')),
-        tileHeight: Number(rows),
+        tileHeight: await blockRows(fd, tiled),
         planarConfiguration: Number(await fd.loadValue('PlanarConfiguration')),
         bitsPerSample: (await fd.loadValue('BitsPerSample')) as number[],
         predictor: 1,
@@ -650,12 +657,9 @@ function installJpegDecoder(): Promise<void> {
       async () => JpegDecoder,
       async (fd) => {
         const tiled = !fd.hasTag('StripOffsets');
-        const rows = tiled
-          ? await fd.loadValue('TileLength')
-          : (await fd.loadValue('RowsPerStrip')) || (await fd.loadValue('ImageLength'));
         const params = {
           tileWidth: Number(await fd.loadValue(tiled ? 'TileWidth' : 'ImageWidth')),
-          tileHeight: Number(rows),
+          tileHeight: await blockRows(fd, tiled),
           planarConfiguration: Number(await fd.loadValue('PlanarConfiguration')),
           bitsPerSample: (await fd.loadValue('BitsPerSample')) as number[],
           predictor: Number((await fd.loadValue('Predictor')) || 1),

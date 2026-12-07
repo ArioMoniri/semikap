@@ -247,6 +247,7 @@ export async function createCziTileLoader(bytes: Uint8Array, filename: string): 
     // padded to 256 bytes; the subblock's metadata comes before the data.
     const metadataSize = i32(segment + 32);
     const dataSize = i64(segment + 40);
+    if (metadataSize < 0 || dataSize < 0) throw fail('a subblock header has a negative size.');
     const entrySize = readEntry(segment + 48).size;
     const start = segment + 32 + Math.max(256, 16 + entrySize) + metadataSize;
     if (start + dataSize > bytes.length) throw fail('a subblock runs past the end of the file.');

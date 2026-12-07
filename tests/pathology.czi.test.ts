@@ -167,4 +167,16 @@ describe('Zeiss CZI', () => {
     const loader = await open(short);
     await expect(loader.readRegion(0, 0, 8, 8, 8, 8)).rejects.toThrow(/fewer pixels than its size says/);
   });
+
+  it('refuses a subblock with a negative metadata size', async () => {
+    const czi = buildCzi({ subblocks: [tile(0, 0, 8, 8, fine)] }).slice();
+    const segment = new TextDecoder('latin1').decode(czi).indexOf('ZISRAWSUBBLOCK');
+    expect(segment).toBeGreaterThan(0);
+    // MetadataSize follows the 32-byte segment header.
+    new DataView(czi.buffer).setInt32(segment + 32, -1000, true);
+    const loader = await open(czi);
+    await expect(loader.readRegion(0, 0, 8, 8, 8, 8)).rejects.toThrow(
+      /CZI file scan\.czi could not be opened: a subblock header has a negative size/
+    );
+  });
 });

@@ -4,6 +4,7 @@ import { buildPyramidalOmeTiff, hePattern } from '../e2e/fixtures/ome-tiff';
 import { openSlide } from '../src/lib/pathology/tilesources/index';
 import {
   decodeJp2k,
+  Jp2kError,
   readJ2kHeader,
   readJp2,
 } from '../src/lib/pathology/tilesources/jp2k';
@@ -121,6 +122,55 @@ describe('Aperio SVS with JPEG 2000 tiles', () => {
     near(tile.rgba.subarray(0, 3), hePattern(0, 0));
   });
 
+  it('reads a single-strip TIFF whose RowsPerStrip is 2^32 - 1', async () => {
+    const [w, h] = [40, 24];
+    const strip = encode(samplesOf(w, h, gradient), w, h, 3);
+    // Little-endian TIFF: header, one IFD of 10 entries, BitsPerSample, strip.
+    const ifdAt = 8;
+    const bpsAt = ifdAt + 2 + 10 * 12 + 4;
+    const stripAt = bpsAt + 6;
+    const bytes = new Uint8Array(stripAt + strip.length);
+    const dv = new DataView(bytes.buffer);
+    bytes.set([0x49, 0x49]);
+    dv.setUint16(2, 42, true);
+    dv.setUint32(4, ifdAt, true);
+    const entries: Array<[tag: number, type: 3 | 4, count: number, value: number]> = [
+      [256, 4, 1, w],
+      [257, 4, 1, h],
+      [258, 3, 3, bpsAt],
+      [259, 3, 1, 33005],
+      [262, 3, 1, 2],
+      [273, 4, 1, stripAt],
+      [277, 3, 1, 3],
+      [278, 4, 1, 0xffffffff],
+      [279, 4, 1, strip.length],
+      [284, 3, 1, 1],
+    ];
+    dv.setUint16(ifdAt, entries.length, true);
+    entries.forEach(([tag, type, count, value], i) => {
+      const at = ifdAt + 2 + i * 12;
+      dv.setUint16(at, tag, true);
+      dv.setUint16(at + 2, type, true);
+      dv.setUint32(at + 4, count, true);
+      if (type === 3 && count === 1) dv.setUint16(at + 8, value, true);
+      else dv.setUint32(at + 8, value, true);
+    });
+    for (let i = 0; i < 3; i++) dv.setUint16(bpsAt + 2 * i, 8, true);
+    bytes.set(strip, stripAt);
+
+    const loader = await openSlide({ bytes, filename: 'one-strip.tif' });
+    expect(loader.meta.levelDims).toEqual([[w, h]]);
+    const tile = await loader.readRegion(0, 0, w, h, w, h);
+    for (const [x, y] of [
+      [0, 0],
+      [13, 7],
+      [39, 23],
+    ] as const) {
+      const o = (y * w + x) * 4;
+      expect(Array.from(tile.rgba.subarray(o, o + 4))).toEqual([...gradient(x, y), 255]);
+    }
+  });
+
   it('reports undecodable JPEG 2000 tiles when the slide opens', async () => {
     const bytes = buildPyramidalOmeTiff({
       width: 256,
@@ -167,6 +217,21 @@ describe('stand-alone JPEG 2000 images', () => {
     const raw = await openSlide({ bytes: encode(samplesOf(32, 32, () => rgb), 32, 32, 3), filename: 'raw.j2k' });
     expect(raw.meta.mppX).toBeNull();
     near((await raw.readRegion(0, 0, 32, 32, 32, 32)).rgba.subarray(0, 3), rgb, 0);
+  });
+
+  it('names JP2 when a box is cut short', () => {
+    const sig = [0, 0, 0, 0x0c, 0x6a, 0x50, 0x20, 0x20, 0x0d, 0x0a, 0x87, 0x0a];
+    const ascii = (s: string) => Array.from(s, (c) => c.charCodeAt(0));
+    // An XL box (length 1) whose 64-bit length runs past the end of the file.
+    const xl = new Uint8Array([...sig, 0, 0, 0, 1, ...ascii('jp2c'), 0, 0, 0, 0]);
+    expect(() => readJp2(xl)).toThrow(Jp2kError);
+    expect(() => readJp2(xl)).toThrow(/JP2 file is damaged: its 'jp2c' box ends inside its 64-bit length/);
+    // A capture resolution box with 4 of its 10 bytes.
+    const resc = [0, 0, 0, 12, ...ascii('resc'), 0, 1, 0, 1];
+    const res = [0, 0, 0, 8 + resc.length, ...ascii('res '), ...resc];
+    const jp2h = [0, 0, 0, 8 + res.length, ...ascii('jp2h'), ...res];
+    const short = new Uint8Array([...sig, ...jp2h]);
+    expect(() => readJp2(short)).toThrow(/JP2 file is damaged: its resolution box 'resc' holds 4 bytes, not 10/);
   });
 
   it('refuses images too large to decode whole, with a conversion command', async () => {
