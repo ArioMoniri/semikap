@@ -1,24 +1,38 @@
 /**
  * Dependency-free SVG plot primitives for the benchmark views (doc §5 plots).
- * All are theme-aware (stroke/fill via explicit slate/accent that read in light
- * and dark) and take pure data from `src/lib/plots/*`. No chart library.
+ * Pure data in, from `src/lib/plots/*`; no chart library.
+ *
+ * Every chart has a fixed aspect and a maximum width: it shrinks with a narrow
+ * panel but never grows past its natural size, so axis text stays at the type
+ * scale (11px ticks, 12px axis titles). Colours come from the theme tokens
+ * (`--data-1…6`, `--data-ref` for reference lines), which keep 3:1 against
+ * the panel in both themes.
  */
+import type { ReactNode } from 'react';
+import { cn } from '../../lib/ui/cn';
 
 interface Pt {
   x: number;
   y: number;
 }
 
+/** A chart colour: data series 1–6 in registry order, or the reference grey. */
+export type SeriesColor = 1 | 2 | 3 | 4 | 5 | 6 | 'ref';
+
+const colorVar = (c: SeriesColor) => `rgb(var(--data-${c}))`;
+
 interface Series {
   label: string;
   points: Pt[];
-  color: string;
-  /** Draw dashed (reference strategies such as treat-all). */
+  color: SeriesColor;
+  /** Draw dashed (reference strategies such as treat-all, CI limits). */
   dash?: boolean;
 }
 
-const AXIS = '#94a3b8'; // slate-400
-const GRID = '#e2e8f0'; // slate-200
+/** Plot-area margins: room for tick labels left and below, the y title above. */
+const M = { top: 22, right: 14, bottom: 40, left: 46 };
+const TICK = 11; // caption
+const TITLE = 12; // body-sm
 
 /** Short tick label: up to 2 decimals, trailing zeros dropped. */
 function tickLabel(v: number): string {
@@ -26,109 +40,243 @@ function tickLabel(v: number): string {
   return String(Number(v.toFixed(2)));
 }
 
+/** About `count` round tick values covering [lo, hi]. */
+function niceTicks(lo: number, hi: number, count = 5): number[] {
+  const span = hi - lo || 1;
+  const raw = span / Math.max(1, count - 1);
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const norm = raw / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+  const out: number[] = [];
+  for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + step * 1e-6; v += step) out.push(Number(v.toFixed(10)));
+  return out;
+}
+
+/** An SVG that scales down with its container but never past `width`. */
+function ChartSvg({
+  width,
+  height,
+  label,
+  children,
+}: {
+  width: number;
+  height: number;
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      className="block h-auto w-full"
+      style={{ maxWidth: width }}
+      role="img"
+      aria-label={label}
+    >
+      {children}
+    </svg>
+  );
+}
+
+/** Axes, grid, ticks and titles shared by the line chart and the scatter. */
+function Axes({
+  width,
+  height,
+  xTicks,
+  yTicks,
+  sx,
+  sy,
+  xLabel,
+  yLabel,
+  xTickLabel = tickLabel,
+}: {
+  width: number;
+  height: number;
+  xTicks: number[];
+  yTicks: number[];
+  sx(x: number): number;
+  sy(y: number): number;
+  xLabel: string;
+  yLabel: string;
+  xTickLabel?: (v: number) => string;
+}) {
+  const bottom = height - M.bottom;
+  const right = width - M.right;
+  return (
+    <>
+      <g className="stroke-line" strokeWidth={1}>
+        {yTicks.map((t, i) => (
+          <line key={`gy${i}`} x1={M.left} x2={right} y1={sy(t)} y2={sy(t)} />
+        ))}
+        {xTicks.map((t, i) => (
+          <line key={`gx${i}`} x1={sx(t)} x2={sx(t)} y1={M.top} y2={bottom} />
+        ))}
+      </g>
+      <g className="stroke-subtle" strokeWidth={1}>
+        <line x1={M.left} x2={right} y1={bottom} y2={bottom} />
+        <line x1={M.left} x2={M.left} y1={M.top} y2={bottom} />
+      </g>
+      <g className="fill-muted" fontSize={TICK} style={{ fontVariantNumeric: 'tabular-nums' }}>
+        {xTicks.map((t, i) => {
+          const text = xTickLabel(t);
+          // A label that would run past the right edge ends at its tick instead.
+          const overflows = sx(t) + (text.length * TICK * 0.62) / 2 > width - 1;
+          return (
+            <text key={`x${i}`} x={sx(t)} y={bottom + 15} textAnchor={overflows ? 'end' : 'middle'}>
+              {text}
+            </text>
+          );
+        })}
+        {yTicks.map((t, i) => (
+          <text key={`y${i}`} x={M.left - 6} y={sy(t) + 4} textAnchor="end">
+            {tickLabel(t)}
+          </text>
+        ))}
+      </g>
+      <g className="fill-muted" fontSize={TITLE}>
+        <text x={(M.left + right) / 2} y={height - 6} textAnchor="middle">
+          {xLabel}
+        </text>
+        {/* The y title sits above the axis, horizontal, so it is never clipped. */}
+        <text x={M.left - 6} y={M.top - 9} textAnchor="start">
+          {yLabel}
+        </text>
+      </g>
+    </>
+  );
+}
+
+/** Swatch legend under a chart with more than one series. */
+function Legend({ items }: { items: { label: string; color: SeriesColor; dash?: boolean; dot?: boolean }[] }) {
+  return (
+    <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-caption text-muted">
+      {items.map((s) => (
+        <li key={s.label} className="inline-flex items-center gap-1.5">
+          <svg width={16} height={8} aria-hidden="true" className="shrink-0">
+            {s.dot ? (
+              <circle cx={8} cy={4} r={3} style={{ fill: colorVar(s.color) }} />
+            ) : (
+              <line
+                x1={0}
+                x2={16}
+                y1={4}
+                y2={4}
+                strokeWidth={2}
+                strokeDasharray={s.dash ? '3 2' : undefined}
+                style={{ stroke: colorVar(s.color) }}
+              />
+            )}
+          </svg>
+          {s.label}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
- * Line chart in unit space (x,y in [0,1] by default) — used for ROC/PR/calibration.
- * Pass `xDomain`/`yDomain` for other ranges (decision curves); points are clipped to
- * the y domain and a zero line is drawn when 0 lies inside it. Ticks: x at both ends
- * and the middle; y at both ends and at 0 when 0 lies inside the domain.
+ * Line chart, in unit space by default (ROC, PR, calibration). Pass
+ * `xDomain`/`yDomain` for other ranges (decision curves, monitoring); points
+ * are clipped to the y domain and a zero line is drawn when 0 lies inside it.
  */
 export function LineChart({
   series,
   xLabel,
   yLabel,
   diagonal = false,
-  size = 180,
+  width = 320,
+  height = 240,
   xDomain = [0, 1],
   yDomain = [0, 1],
-  xTickLabel = tickLabel,
+  xTicks,
+  xTickLabel,
+  legend = series.length > 1,
+  className,
 }: {
   series: Series[];
   xLabel: string;
   yLabel: string;
   /** Draw the y=x reference line (ROC / calibration). */
   diagonal?: boolean;
-  size?: number;
+  width?: number;
+  height?: number;
   xDomain?: [number, number];
   yDomain?: [number, number];
-  /** Text for an x tick (default: the number). Return '' to leave a tick unlabelled. */
+  /** Where to put x ticks (default: about five round values). */
+  xTicks?: number[];
+  /** Text for an x tick (default: the number). */
   xTickLabel?: (v: number) => string;
+  legend?: boolean;
+  className?: string;
 }) {
-  const padL = 40;
-  const padB = 30;
-  const w = size;
-  const h = size;
   const [x0, x1] = xDomain;
   const [y0, y1] = yDomain;
-  const sx = (x: number) => padL + ((x - x0) / (x1 - x0 || 1)) * (w - padL - 6);
-  const sy = (y: number) => h - padB - ((Math.min(y1, Math.max(y0, y)) - y0) / (y1 - y0 || 1)) * (h - padB - 6);
-  const xTicks = [x0, (x0 + x1) / 2, x1];
-  const yTicks = y0 < 0 && y1 > 0 ? [y0, 0, y1] : [y0, y1];
+  const sx = (x: number) => M.left + ((x - x0) / (x1 - x0 || 1)) * (width - M.left - M.right);
+  const sy = (y: number) =>
+    height - M.bottom - ((Math.min(y1, Math.max(y0, y)) - y0) / (y1 - y0 || 1)) * (height - M.top - M.bottom);
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="max-w-full" role="img" aria-label={`${yLabel} vs ${xLabel}`}>
-      <rect x={padL} y={6} width={w - padL - 6} height={h - padB - 6} fill="none" stroke={GRID} />
-      {diagonal && <line x1={sx(0)} y1={sy(0)} x2={sx(1)} y2={sy(1)} stroke={GRID} strokeDasharray="3 3" />}
-      {y0 < 0 && y1 > 0 && <line x1={sx(x0)} y1={sy(0)} x2={sx(x1)} y2={sy(0)} stroke={GRID} />}
-      {series.map((s) => (
-        <polyline
-          key={s.label}
-          fill="none"
-          stroke={s.color}
-          strokeWidth={1.5}
-          strokeDasharray={s.dash ? '3 3' : undefined}
-          points={s.points.map((p) => `${sx(p.x)},${sy(p.y)}`).join(' ')}
-        >
-          <title>{s.label}</title>
-        </polyline>
-      ))}
-      <line x1={padL} y1={h - padB} x2={w - 6} y2={h - padB} stroke={AXIS} />
-      <line x1={padL} y1={6} x2={padL} y2={h - padB} stroke={AXIS} />
-      <g fontSize={8} fill={AXIS}>
-        {xTicks.map((t, i) => (
-          <g key={`x${i}`}>
-            <line x1={sx(t)} y1={h - padB} x2={sx(t)} y2={h - padB + 3} stroke={AXIS} />
-            <text x={sx(t)} y={h - padB + 11} textAnchor={i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'}>
-              {xTickLabel(t)}
-            </text>
-          </g>
+    <div className={cn('w-full', className)} style={{ maxWidth: width }}>
+      <ChartSvg width={width} height={height} label={`${yLabel} vs ${xLabel}`}>
+        <Axes
+          width={width}
+          height={height}
+          xTicks={xTicks ?? niceTicks(x0, x1)}
+          yTicks={niceTicks(y0, y1)}
+          sx={sx}
+          sy={sy}
+          xLabel={xLabel}
+          yLabel={yLabel}
+          xTickLabel={xTickLabel}
+        />
+        {diagonal && (
+          <line
+            x1={sx(Math.max(x0, y0))}
+            y1={sy(Math.max(x0, y0))}
+            x2={sx(Math.min(x1, y1))}
+            y2={sy(Math.min(x1, y1))}
+            strokeDasharray="4 3"
+            style={{ stroke: colorVar('ref') }}
+          />
+        )}
+        {y0 < 0 && y1 > 0 && <line x1={sx(x0)} y1={sy(0)} x2={sx(x1)} y2={sy(0)} className="stroke-subtle" />}
+        {series.map((s) => (
+          <polyline
+            key={s.label}
+            fill="none"
+            strokeWidth={1.75}
+            strokeLinejoin="round"
+            strokeDasharray={s.dash ? '4 3' : undefined}
+            style={{ stroke: colorVar(s.color) }}
+            points={s.points.map((p) => `${sx(p.x)},${sy(p.y)}`).join(' ')}
+          >
+            <title>{s.label}</title>
+          </polyline>
         ))}
-        {yTicks.map((t, i) => (
-          <g key={`y${i}`}>
-            <line x1={padL - 3} y1={sy(t)} x2={padL} y2={sy(t)} stroke={AXIS} />
-            <text x={padL - 5} y={sy(t) + 3} textAnchor="end">
-              {tickLabel(t)}
-            </text>
-          </g>
-        ))}
-      </g>
-      <text x={(w + padL) / 2} y={h - 4} textAnchor="middle" fontSize={9} fill={AXIS}>
-        {xLabel}
-      </text>
-      <text x={10} y={(h - padB) / 2} textAnchor="middle" fontSize={9} fill={AXIS} transform={`rotate(-90 10 ${(h - padB) / 2})`}>
-        {yLabel}
-      </text>
-    </svg>
+      </ChartSvg>
+      {legend && <Legend items={series} />}
+    </div>
   );
 }
 
 /** 2×2 confusion matrix heat cells. */
 export function ConfusionMatrix({ tp, fp, fn, tn }: { tp: number; fp: number; fn: number; tn: number }) {
   const cells: { label: string; v: number; good: boolean }[] = [
-    { label: 'TP', v: tp, good: true },
-    { label: 'FP', v: fp, good: false },
-    { label: 'FN', v: fn, good: false },
-    { label: 'TN', v: tn, good: true },
+    { label: 'True positive', v: tp, good: true },
+    { label: 'False positive', v: fp, good: false },
+    { label: 'False negative', v: fn, good: false },
+    { label: 'True negative', v: tn, good: true },
   ];
   return (
-    <div className="grid grid-cols-2 gap-1" style={{ width: 140 }}>
+    <div className="grid w-full max-w-[240px] grid-cols-2 gap-1">
       {cells.map((c) => (
         <div
           key={c.label}
-          className={`rounded px-2 py-1 text-center text-[11px] ${
-            c.good ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300' : 'bg-red-100 text-red-800 dark:bg-red-950/50 dark:text-red-300'
-          }`}
+          className={cn(
+            'rounded-sm border border-line bg-raised px-2 py-2 text-center',
+            c.good ? 'text-success' : 'text-danger'
+          )}
         >
-          <div className="font-semibold">{c.v}</div>
-          <div className="opacity-70">{c.label}</div>
+          <div className="text-title font-semibold tabular-nums">{c.v}</div>
+          <div className="text-caption text-muted">{c.label}</div>
         </div>
       ))}
     </div>
@@ -141,72 +289,78 @@ export function Scatter({
   xLabel,
   yLabel,
   refLines = [],
-  size = 180,
+  width = 320,
+  height = 240,
 }: {
   points: Pt[];
   xLabel: string;
   yLabel: string;
-  refLines?: { y: number; color: string; dash?: boolean }[];
-  size?: number;
+  refLines?: { y: number; color: SeriesColor; dash?: boolean; label?: string }[];
+  width?: number;
+  height?: number;
 }) {
-  const pad = 28;
-  const w = size;
-  const h = size;
   const xs = points.map((p) => p.x);
   const ys = points.map((p) => p.y).concat(refLines.map((r) => r.y));
   const xMin = Math.min(...xs, 0);
   const xMax = Math.max(...xs, 1);
   const yMin = Math.min(...ys, 0);
   const yMax = Math.max(...ys, 0);
-  const sx = (x: number) => pad + ((x - xMin) / (xMax - xMin || 1)) * (w - pad - 6);
-  const sy = (y: number) => h - pad - ((y - yMin) / (yMax - yMin || 1)) * (h - pad - 6);
+  const xT = niceTicks(xMin, xMax);
+  const yT = niceTicks(yMin, yMax);
+  const [ax0, ax1] = [Math.min(xMin, xT[0]!), Math.max(xMax, xT[xT.length - 1]!)];
+  const [ay0, ay1] = [Math.min(yMin, yT[0]!), Math.max(yMax, yT[yT.length - 1]!)];
+  const sx = (x: number) => M.left + ((x - ax0) / (ax1 - ax0 || 1)) * (width - M.left - M.right);
+  const sy = (y: number) => height - M.bottom - ((y - ay0) / (ay1 - ay0 || 1)) * (height - M.top - M.bottom);
+  const labelled = refLines.filter((r) => r.label);
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="max-w-full" role="img" aria-label={`${yLabel} vs ${xLabel}`}>
-      {refLines.map((r, i) => (
-        <line
-          key={i}
-          x1={sx(xMin)}
-          y1={sy(r.y)}
-          x2={sx(xMax)}
-          y2={sy(r.y)}
-          stroke={r.color}
-          strokeDasharray={r.dash ? '3 3' : undefined}
-        />
-      ))}
-      {points.map((p, i) => (
-        <circle key={i} cx={sx(p.x)} cy={sy(p.y)} r={2} fill="#2563eb" opacity={0.7} />
-      ))}
-      <line x1={pad} y1={h - pad} x2={w - 6} y2={h - pad} stroke={AXIS} />
-      <line x1={pad} y1={6} x2={pad} y2={h - pad} stroke={AXIS} />
-      <text x={(w + pad) / 2} y={h - 4} textAnchor="middle" fontSize={9} fill={AXIS}>
-        {xLabel}
-      </text>
-    </svg>
+    <div className="w-full" style={{ maxWidth: width }}>
+      <ChartSvg width={width} height={height} label={`${yLabel} vs ${xLabel}`}>
+        <Axes width={width} height={height} xTicks={xT} yTicks={yT} sx={sx} sy={sy} xLabel={xLabel} yLabel={yLabel} />
+        {refLines.map((r, i) => (
+          <line
+            key={i}
+            x1={sx(ax0)}
+            y1={sy(r.y)}
+            x2={sx(ax1)}
+            y2={sy(r.y)}
+            strokeWidth={1.5}
+            strokeDasharray={r.dash ? '4 3' : undefined}
+            style={{ stroke: colorVar(r.color) }}
+          />
+        ))}
+        {points.map((p, i) => (
+          <circle key={i} cx={sx(p.x)} cy={sy(p.y)} r={2.5} opacity={0.75} style={{ fill: colorVar(1) }} />
+        ))}
+      </ChartSvg>
+      {labelled.length > 0 && (
+        <Legend items={labelled.map((r) => ({ label: r.label!, color: r.color, dash: r.dash }))} />
+      )}
+    </div>
   );
 }
 
-/** Horizontal bar chart — used for the runtime histogram. */
-export function BarChart({ bars, size = 180 }: { bars: { label: string; value: number }[]; size?: number }) {
+/** Horizontal bar chart (the runtime histogram). */
+export function BarChart({ bars, width = 360 }: { bars: { label: string; value: number }[]; width?: number }) {
   const max = Math.max(...bars.map((b) => b.value), 1);
   return (
-    <div className="space-y-0.5" style={{ maxWidth: size * 1.6 }}>
+    <div className="w-full space-y-1" style={{ maxWidth: width }}>
       {bars.map((b) => (
-        <div key={b.label} className="flex items-center gap-1 text-[10px]">
-          <span className="w-20 shrink-0 truncate text-slate-500 dark:text-slate-400">{b.label}</span>
-          <div className="h-2.5 flex-1 rounded bg-slate-100 dark:bg-slate-800">
-            <div className="h-2.5 rounded bg-tamias-accent" style={{ width: `${(b.value / max) * 100}%` }} />
+        <div key={b.label} className="flex items-center gap-2 text-caption">
+          <span className="w-16 shrink-0 truncate text-right tabular-nums text-muted">{b.label}</span>
+          <div className="h-3 flex-1 rounded-sm bg-raised">
+            <div className="h-3 rounded-sm bg-data-1" style={{ width: `${(b.value / max) * 100}%` }} />
           </div>
-          <span className="w-6 text-right tabular-nums text-slate-500">{b.value}</span>
+          <span className="w-8 text-right tabular-nums text-muted">{b.value}</span>
         </div>
       ))}
     </div>
   );
 }
 
-/** Forest plot: point estimate + CI whiskers per group. */
+/** Forest plot: point estimate and CI whiskers per group, on a shared scale. */
 export function ForestPlot({
   rows,
-  size = 200,
+  size = 220,
 }: {
   rows: { label: string; value: number; low: number; high: number; n: number }[];
   size?: number;
@@ -214,21 +368,30 @@ export function ForestPlot({
   const all = rows.flatMap((r) => [r.low, r.high, r.value]).filter((v) => Number.isFinite(v));
   const lo = Math.min(...all, 0);
   const hi = Math.max(...all, 1);
-  const sx = (x: number) => ((x - lo) / (hi - lo || 1)) * size;
+  const sx = (x: number) => 4 + ((x - lo) / (hi - lo || 1)) * (size - 8);
   return (
     <div className="space-y-1">
       {rows.map((r) => (
-        <div key={r.label} className="flex items-center gap-2 text-[10px]">
-          <span className="w-24 shrink-0 truncate text-slate-500 dark:text-slate-400">
-            {r.label} <span className="opacity-60">(n={r.n})</span>
+        <div key={r.label} className="flex items-center gap-2 text-caption">
+          <span className="w-32 shrink-0 truncate text-muted" title={r.label}>
+            {r.label} <span className="text-subtle">(n = {r.n})</span>
           </span>
-          <svg viewBox={`0 0 ${size} 12`} width={size} height={12} className="shrink-0">
+          <svg viewBox={`0 0 ${size} 12`} width={size} height={12} className="shrink-0" aria-hidden="true">
+            <line x1={0} x2={size} y1={6} y2={6} className="stroke-line" />
             {Number.isFinite(r.low) && Number.isFinite(r.high) && (
-              <line x1={sx(r.low)} y1={6} x2={sx(r.high)} y2={6} stroke={AXIS} />
+              <line x1={sx(r.low)} y1={6} x2={sx(r.high)} y2={6} strokeWidth={1.5} className="stroke-muted" />
             )}
-            {Number.isFinite(r.value) && <circle cx={sx(r.value)} cy={6} r={3} fill="#2563eb" />}
+            {Number.isFinite(r.value) && <circle cx={sx(r.value)} cy={6} r={3.5} style={{ fill: colorVar(1) }} />}
           </svg>
-          <span className="tabular-nums text-slate-500">{Number.isFinite(r.value) ? r.value.toFixed(3) : '—'}</span>
+          <span className="tabular-nums text-muted">
+            {Number.isFinite(r.value) ? r.value.toFixed(3) : 'n/a'}
+            {Number.isFinite(r.low) && Number.isFinite(r.high) && (
+              <span className="text-subtle">
+                {' '}
+                ({r.low.toFixed(3)} to {r.high.toFixed(3)})
+              </span>
+            )}
+          </span>
         </div>
       ))}
     </div>

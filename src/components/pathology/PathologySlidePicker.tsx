@@ -56,14 +56,14 @@ export function PathologySlidePicker({ onPicked, current }: Props) {
       onDragLeave={() => setDragOver(false)}
       onDrop={(e) => void handleDrop(e)}
       className={cn(
-        'space-y-2 rounded-md border border-dashed p-2 text-xs transition-colors',
+        'space-y-2 rounded-sm border border-dashed p-2 text-body-sm transition-colors',
         dragOver
-          ? 'border-tamias-accent bg-blue-50 dark:bg-blue-950/30'
-          : 'border-slate-300 dark:border-slate-700'
+          ? 'border-accent '
+          : 'border-line'
       )}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-slate-500 dark:text-slate-400">
+        <span className="text-muted">
           OME-TIFF, TIFF, SVS, NDPI, PNG, JPEG
         </span>
         <Button size="sm" variant="outline" onClick={handlePick} className="shrink-0 gap-1.5">
@@ -72,23 +72,23 @@ export function PathologySlidePicker({ onPicked, current }: Props) {
       </div>
       {current ? (
         <div
-          className="space-y-0.5 text-slate-700 dark:text-slate-300"
+          className="space-y-0.5 text-fg"
           data-testid="pathology-slide-current"
         >
           <div className="flex items-center gap-2">
-            <Badge variant="outline" className="uppercase">
+            <Badge variant="outline" className="">
               {current.format === 'unknown' ? 'file' : current.format}
             </Badge>
             <span className="truncate font-medium" title={current.hint}>
               {current.name}
             </span>
           </div>
-          <div className="text-slate-500 dark:text-slate-400">
+          <div className="text-muted">
             {(current.bytes.length / (1024 * 1024)).toFixed(1)} MB, held in browser memory
           </div>
         </div>
       ) : (
-        <div className="text-slate-500 dark:text-slate-400">
+        <div className="text-muted">
           Pick or drop a slide. It is read in the browser and never uploaded.
         </div>
       )}

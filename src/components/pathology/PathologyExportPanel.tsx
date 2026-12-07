@@ -206,7 +206,7 @@ export function PathologyExportPanel({
   const isHeatmap = result?.output.kind === 'heatmap';
 
   return (
-    <div className="space-y-2.5 text-xs">
+    <div className="space-y-2.5 text-body-sm">
       <Group title="Model result">
         {!result ? <Hint>Run a model to export its result.</Hint> : null}
         <ExportButton icon={<ImageIcon />} disabled={!result} onClick={saveOverlay}>
@@ -233,7 +233,7 @@ export function PathologyExportPanel({
         {note ? <Hint>{note}</Hint> : null}
       </Group>
 
-      <p className="text-[10px] text-slate-500 dark:text-slate-400">{RUO_STATEMENT}</p>
+      <p className="text-caption text-muted">{RUO_STATEMENT}</p>
     </div>
   );
 }
@@ -241,14 +241,14 @@ export function PathologyExportPanel({
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <div className="text-[10px] font-medium uppercase tracking-wide text-slate-500">{title}</div>
+      <div className="text-caption font-medium text-muted">{title}</div>
       {children}
     </div>
   );
 }
 
 function Hint({ children }: { children: React.ReactNode }) {
-  return <p className="text-[11px] text-slate-500 dark:text-slate-400">{children}</p>;
+  return <p className="text-caption text-muted">{children}</p>;
 }
 
 function ExportButton({
@@ -266,12 +266,13 @@ function ExportButton({
     <Button
       variant="outline"
       size="sm"
-      className="w-full justify-start gap-2 [&>svg]:h-3.5 [&>svg]:w-3.5"
+      // Long labels wrap inside the button instead of running out of it.
+      className="h-auto min-h-7 w-full justify-start gap-2 whitespace-normal py-1 text-left [&>svg]:h-3.5 [&>svg]:w-3.5"
       disabled={disabled}
       onClick={() => void onClick()}
     >
       {icon}
-      {children}
+      <span className="min-w-0">{children}</span>
     </Button>
   );
 }

@@ -55,7 +55,7 @@ export function MaskDiffCanvas({ slice, labelA = 'Model A', labelB = 'Model B', 
   }, [slice]);
 
   if (!slice) {
-    return <div className="text-slate-400">No overlap slice to preview.</div>;
+    return <div className="text-subtle">No overlap slice to preview.</div>;
   }
 
   const scale = Math.min(maxEdge / slice.width, maxEdge / slice.height, 4);
@@ -64,13 +64,13 @@ export function MaskDiffCanvas({ slice, labelA = 'Model A', labelB = 'Model B', 
 
   return (
     <div className="space-y-1">
-      <div className="inline-block rounded border border-slate-200 bg-slate-900 dark:border-slate-700">
+      <div className="inline-block rounded border border-line bg-panel">
         <canvas
           ref={ref}
           style={{ width: cssW, height: cssH, imageRendering: 'pixelated', display: 'block' }}
         />
       </div>
-      <div className="flex flex-wrap gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+      <div className="flex flex-wrap gap-2 text-caption text-muted">
         <span className="flex items-center gap-1">
           <span className="inline-block h-2 w-2 rounded-sm" style={{ background: 'rgb(52,211,153)' }} /> agree
         </span>

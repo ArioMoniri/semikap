@@ -34,7 +34,9 @@ const EXTRA_FILES = [
   'src/lib/state/benchmarkStore.ts',
   'src/lib/ui/download.ts',
   'src/workers/metrics.worker.ts',
-  'src/components/BenchmarkPanel.tsx',
+  'src/components/BenchmarkWorkspace.tsx',
+  'src/components/ModelRegistry.tsx',
+  'src/lib/ohif/series-source.ts',
   'src/components/BenchmarkAnalysisPanel.tsx',
   'src/components/BenchmarkGovernancePanel.tsx',
   'src/components/BenchmarkClassifyPanel.tsx',
@@ -63,7 +65,7 @@ const EXTRA_FILES = [
   'src/workers/foundation.worker.ts',
   'src/components/FoundationPanel.tsx',
   'src/components/FoundationBenchmarkPanel.tsx',
-  'src/components/FoundationWorkbench.tsx',
+  'src/components/ModelsWorkspace.tsx',
 ];
 
 // Egress / non-offline primitives. Written to match CALLS, not the word

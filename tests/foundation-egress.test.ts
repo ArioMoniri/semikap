@@ -26,7 +26,7 @@ const foundationSources = [
   'src/workers/foundation.worker.ts',
   'src/components/FoundationPanel.tsx',
   'src/components/FoundationBenchmarkPanel.tsx',
-  'src/components/FoundationWorkbench.tsx',
+  'src/components/ModelsWorkspace.tsx',
 ];
 const read = (f: string) => readFileSync(f, 'utf8');
 const FETCH = /\bfetch\s*\(/g;

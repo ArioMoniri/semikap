@@ -14,8 +14,9 @@ import type {
 } from '../../types';
 import type { PathologyModelRecord } from '../../lib/pathology/model-record';
 import type { SlideCalibration } from './PathologyShell';
-import { Button } from '../ui/Button';
+import { ActionButton, Button } from '../ui/Button';
 import { Progress } from '../ui/Progress';
+import { summarizePathologyRun, type PathologySummary } from '../../lib/ui/pathology-summary';
 import { appendAudit } from '../../lib/fs/audit';
 
 interface Props {
@@ -51,8 +52,16 @@ export function PathologyInferencePanel({
   const [active, setActive] = useState(false);
   const [progress, setProgress] = useState<PathologyInferenceProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [summary, setSummary] = useState<PathologySummary | null>(null);
 
   const ready = !!slide && !!model && !!meta && !!mpp && !active;
+  const reason = !slide
+    ? 'Open a slide first.'
+    : !model
+      ? 'Load a model first.'
+      : !meta || !mpp
+        ? 'Set the scan resolution first.'
+        : undefined;
 
   const run = useCallback(
     async (roi: PathologyROI) => {
@@ -61,6 +70,7 @@ export function PathologyInferencePanel({
       const calibration = { ...mpp };
       const displayRange = getDisplayRange();
       setError(null);
+      setSummary(null);
       setActive(true);
       setProgress(null);
       const worker = new Worker(
@@ -83,6 +93,8 @@ export function PathologyInferencePanel({
           Comlink.proxy(setProgress)
         );
         onResult({ ...out, calibration }, model);
+        const o = model.manifest.output;
+        setSummary(summarizePathologyRun(out, o.type === 'heatmap' ? o.label : o.labels));
         void appendAudit({
           kind: 'inference',
           message: `Pathology inference completed (${out.kind})`,
@@ -118,24 +130,25 @@ export function PathologyInferencePanel({
   }, [getVisibleRegion, run]);
 
   return (
-    <div className="space-y-2 text-xs">
-      {!slide || !model ? (
-        <p className="text-slate-500 dark:text-slate-400">
-          {!slide ? 'Load a slide' : 'Load a model'} to run inference.
-        </p>
-      ) : null}
-
+    <div className="space-y-2 text-body-sm">
       {meta && !mpp ? <MppInput onApply={onManualMpp} /> : null}
 
-      <div className="grid grid-cols-2 gap-1.5">
-        <Button size="sm" onClick={runFull} disabled={!ready} className="gap-1.5">
+      <div className="grid grid-cols-1 gap-1.5">
+        <ActionButton
+          variant="primary"
+          onClick={runFull}
+          disabled={!ready}
+          reason={active ? undefined : reason}
+          className="w-full gap-1.5"
+          wrapperClassName="flex-col items-stretch"
+        >
           {active ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
             <Play className="h-3.5 w-3.5" />
           )}
           Run on whole slide
-        </Button>
+        </ActionButton>
         <Button
           size="sm"
           variant="outline"
@@ -150,7 +163,7 @@ export function PathologyInferencePanel({
 
       {active ? (
         <div className="space-y-1" role="status" aria-label="Inference progress">
-          <div className="text-[11px] text-slate-500">
+          <div className="text-caption text-muted">
             {progress ? STAGE_LABEL[progress.stage] : 'Starting'}
             {progress?.stage === 'inference' ? ` · ${(progress.fraction * 100).toFixed(0)}%` : ''}
           </div>
@@ -158,12 +171,49 @@ export function PathologyInferencePanel({
         </div>
       ) : null}
 
+      {summary && !active ? <RunSummary summary={summary} /> : null}
+
       {error ? (
-        <div role="alert" className="rounded-md border border-red-200 bg-red-50 p-2 text-red-700">
+        <div role="alert" className="rounded-sm border border-line p-2 text-danger">
           Inference failed: {error}
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** What the last run found, shown under the run buttons. */
+function RunSummary({ summary }: { summary: PathologySummary }) {
+  const shown = summary.rows.slice(0, 8);
+  return (
+    <section aria-label="Last run" className="space-y-1.5 rounded-sm border border-line p-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <h3 className="text-body-sm font-medium text-fg">Last run</h3>
+        <span className="text-caption text-muted tabular-nums">{summary.duration}</span>
+      </div>
+      <p className="text-caption text-muted">{summary.headline}</p>
+      <table className="w-full table-fixed text-body-sm">
+        <caption className="sr-only">Result by class</caption>
+        <tbody>
+          {shown.map((r) => (
+            <tr key={r.label} className="border-t border-line first:border-t-0">
+              <th scope="row" className="truncate py-1 pr-2 text-left font-normal text-fg" title={r.label}>
+                {r.label}
+              </th>
+              <td className="w-24 py-1 text-right font-mono text-caption tabular-nums text-fg">{r.value}</td>
+              <td className="w-10 py-1 text-right font-mono text-caption tabular-nums text-muted">
+                {summary.kind === 'heatmap' ? '' : `${Math.round(r.share * 100)}%`}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {summary.rows.length > shown.length ? (
+        <p className="text-caption text-muted">
+          {summary.rows.length - shown.length} more in the Result JSON export.
+        </p>
+      ) : null}
+    </section>
   );
 }
 
@@ -174,13 +224,13 @@ function MppInput({ onApply }: { onApply(mpp: number): void }) {
   const value = Number(draft);
   const valid = Number.isFinite(value) && value >= 0.05 && value <= 20;
   return (
-    <div className="space-y-1.5 rounded-md border border-amber-200 bg-amber-50 p-2 text-amber-900 dark:border-amber-900/40 dark:bg-amber-900/20 dark:text-amber-200">
+    <div className="space-y-1.5 rounded-sm border border-line p-2 text-warning">
       <div>
         This slide has no scan resolution. Models and the ruler need it. Typical values: 0.25 µm/px
         (40×), 0.5 (20×), 1.0 (10×).
       </div>
       <div className="flex items-center gap-1.5">
-        <label htmlFor="pathology-mpp" className="text-[11px] font-medium">
+        <label htmlFor="pathology-mpp" className="text-caption font-medium">
           Resolution
         </label>
         <input
@@ -191,15 +241,15 @@ function MppInput({ onApply }: { onApply(mpp: number): void }) {
           step={0.01}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          className="w-20 rounded border border-amber-300 bg-white px-1.5 py-0.5 font-mono text-[11px] tabular-nums focus:border-tamias-accent focus:outline-none dark:border-amber-900/40 dark:bg-slate-900"
+          className="w-20 rounded-sm border border-line-control bg-raised px-1.5 py-0.5 font-mono text-caption tabular-nums focus:border-muted"
         />
-        <span className="text-[11px]">µm/px</span>
+        <span className="text-caption">µm/px</span>
         <Button
           size="sm"
           variant="outline"
           disabled={!valid}
           onClick={() => onApply(value)}
-          className="ml-auto h-6 text-[11px]"
+          className="ml-auto h-6 text-caption"
         >
           Apply
         </Button>

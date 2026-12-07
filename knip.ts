@@ -28,15 +28,6 @@ const config: KnipConfig = {
   // Exported types that are used in their own file are part of a module's
   // public signature (parameter and return types); only flag types nobody uses.
   ignoreExportsUsedInFile: { interface: true, type: true },
-  ignore: [
-    // Pending the UI merge: src/components/** is being restyled in parallel, so
-    // these unused component exports are listed in the PR ("Deferred:
-    // components") and removed after that lands. Remove each line with its fix.
-    'src/components/FoundationPanel.tsx', // LicenseBadge, WorldModelTable: drop `export`
-    'src/components/ui/Button.tsx', // buttonVariants: drop `export`
-    'src/components/ui/Card.tsx', // CardFooter: delete
-    'src/components/ui/Collapsible.tsx', // Collapsible, CollapsibleContent: delete
-  ],
 };
 
 export default config;

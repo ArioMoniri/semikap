@@ -17,7 +17,9 @@ const b = load('toy_encoder_b.json');
 describe('foundation model store', () => {
   it('labels models with version and dtype', () => {
     expect(modelLabel(a)).toBe('Toy encoder A 1.0.0 (fp32)');
-    expect(modelLabel(a8)).toBe('Toy encoder A 1.0.0-int8 (int8)');
+    // A version that already names the dtype does not repeat it (no "q8 (q8)").
+    expect(modelLabel(a8)).toBe('Toy encoder A 1.0.0-int8');
+    expect(modelLabel({ ...a, version: 'q8', dtype: 'q8' } as FoundationManifest)).toBe('Toy encoder A q8');
   });
 
   it('a quantisation shares the embedding space of its model; another model does not', () => {

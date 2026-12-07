@@ -1,66 +1,46 @@
 import * as CollapsiblePrimitive from '@radix-ui/react-collapsible';
-import { ChevronDown } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { forwardRef, type ComponentPropsWithoutRef, type ElementRef, type ReactNode } from 'react';
 import { cn } from '../../lib/ui/cn';
-
-export const Collapsible = CollapsiblePrimitive.Root;
-export const CollapsibleContent = CollapsiblePrimitive.Content;
 
 type RootProps = Omit<ComponentPropsWithoutRef<typeof CollapsiblePrimitive.Root>, 'title'>;
 
 interface SectionProps extends RootProps {
-  /** Section heading shown in the trigger row. */
+  /** Group heading shown in the trigger row. */
   title: ReactNode;
-  /** Optional badge or right-side adornment in the header. */
+  /** Optional right-side adornment (the object's name, not a status word). */
   trailing?: ReactNode;
-  /** Additional content classes. */
   contentClassName?: string;
 }
 
 /**
- * Sidebar-friendly collapsible section: a clickable header with a chevron and
- * a panel below. Used to group related controls without overwhelming the
- * sidebar at first glance.
+ * Collapsible property group (spec 5.6): a 32px header with a chevron and a
+ * 1px divider, no card chrome. Used in the inspector and pathology panels.
  */
-export const CollapsibleSection = forwardRef<
-  ElementRef<typeof CollapsiblePrimitive.Root>,
-  SectionProps
->(function CollapsibleSection(
-  { title, trailing, children, className, contentClassName, ...props },
-  ref
-) {
-  return (
-    <CollapsiblePrimitive.Root
-      ref={ref}
-      className={cn(
-        'rounded-lg border border-slate-200 bg-white shadow-sm',
-        'dark:border-slate-800 dark:bg-slate-900',
-        className
-      )}
-      {...props}
-    >
-      <CollapsiblePrimitive.Trigger
-        className={cn(
-          'group flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tamias-accent focus-visible:ring-offset-2'
-        )}
-      >
-        <div className="flex items-center gap-2 text-sm font-semibold text-tamias-ink dark:text-slate-100">
-          <ChevronDown className="h-4 w-4 text-slate-400 transition-transform group-data-[state=closed]:-rotate-90 dark:text-slate-500" />
-          {title}
-        </div>
-        {trailing && <div className="text-xs text-slate-500 dark:text-slate-400">{trailing}</div>}
-      </CollapsiblePrimitive.Trigger>
-      <CollapsiblePrimitive.Content
-        className={cn(
-          'overflow-hidden border-t border-slate-100 px-3 py-3 text-sm',
-          'dark:border-slate-800',
-          'data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down',
-          contentClassName
-        )}
-      >
-        {children}
-      </CollapsiblePrimitive.Content>
-    </CollapsiblePrimitive.Root>
-  );
-});
+export const CollapsibleSection = forwardRef<ElementRef<typeof CollapsiblePrimitive.Root>, SectionProps>(
+  function CollapsibleSection({ title, trailing, children, className, contentClassName, ...props }, ref) {
+    return (
+      <CollapsiblePrimitive.Root ref={ref} className={cn('border-b border-line', className)} {...props}>
+        <CollapsiblePrimitive.Trigger className="group flex h-8 w-full items-center justify-between gap-2 px-3 text-left hover:bg-hover">
+          <span className="flex items-center gap-1.5 text-body font-medium text-fg">
+            <ChevronRight
+              aria-hidden="true"
+              className="h-3.5 w-3.5 stroke-[1.5] text-subtle transition-transform group-data-[state=open]:rotate-90"
+            />
+            {title}
+          </span>
+          {trailing && <span className="truncate text-body-sm text-muted">{trailing}</span>}
+        </CollapsiblePrimitive.Trigger>
+        <CollapsiblePrimitive.Content
+          className={cn(
+            'overflow-hidden px-3 pb-3 pt-1 text-body',
+            'data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down',
+            contentClassName
+          )}
+        >
+          {children}
+        </CollapsiblePrimitive.Content>
+      </CollapsiblePrimitive.Root>
+    );
+  }
+);

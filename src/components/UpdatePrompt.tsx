@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
-import { Download, RefreshCw, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { Button } from './ui/Button';
 import { checkDesktopUpdate, isTauri, type DesktopUpdateInfo } from '../lib/desktop/updater';
 
 const DESKTOP_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6h
@@ -58,6 +59,13 @@ export function UpdatePrompt() {
     if (needRefresh || offlineReady || desktopUpdate?.available) setHidden(false);
   }, [needRefresh, offlineReady, desktopUpdate]);
 
+  // "Ready to work offline" is informational: it goes away on its own.
+  useEffect(() => {
+    if (!offlineReady || needRefresh || desktopUpdate?.available) return;
+    const id = window.setTimeout(() => setOfflineReady(false), 6000);
+    return () => window.clearTimeout(id);
+  }, [offlineReady, needRefresh, desktopUpdate, setOfflineReady]);
+
   if (hidden || (!needRefresh && !offlineReady && !desktopUpdate?.available)) return null;
 
   const handleDesktopApply = async () => {
@@ -71,120 +79,85 @@ export function UpdatePrompt() {
     }
   };
 
+  // Release notes in latest.json are raw markdown. Strip headings, table
+  // rows, bullets and HTML so the banner shows a short plain teaser; the
+  // full notes are on the release page.
+  const teaser = desktopUpdate?.notes
+    ? desktopUpdate.notes
+        .split(/\r?\n/)
+        .filter((line) => line.trim().length > 0)
+        .filter((line) => !/^\s*#{1,6}\s/.test(line))
+        .filter((line) => !/^\s*\|/.test(line))
+        .filter((line) => !/^\s*[-*+]\s/.test(line))
+        .filter((line) => !/^\s*<\/?\w/.test(line))
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 280)
+    : '';
+
+  const dismiss = () => {
+    if (offlineReady) setOfflineReady(false);
+    if (needRefresh) setNeedRefresh(false);
+    setHidden(true);
+  };
+
   return (
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-auto fixed bottom-3 right-3 z-50 max-w-sm rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-lg dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+      className="pointer-events-auto fixed bottom-8 right-3 z-50 w-80 rounded-md border border-line-strong bg-raised p-3 text-body-sm shadow-overlay"
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex-1 space-y-1">
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1 space-y-1">
           {desktopUpdate?.available ? (
             <>
-              <div className="flex items-center gap-1.5 font-semibold text-tamias-ink dark:text-white">
-                <Download className="h-3.5 w-3.5" /> Update {desktopUpdate.version} available
-              </div>
-              {desktopUpdate.notes && (
-                <p
-                  className="line-clamp-3 text-slate-600 dark:text-slate-300"
-                  title={desktopUpdate.notes}
-                >
-                  {/* The release notes come straight from latest.json as
-                      raw markdown — `## 🐿️ TAMIAS vX.Y.Z` then a body.
-                      Rendering with `whitespace-pre-wrap` made the `##`
-                      heading + table syntax leak into the banner verbatim.
-                      Strip headings, table rows, and bullets so the user
-                      sees a clean one-paragraph teaser, then truncate to
-                      three lines. The full markdown is on the title
-                      tooltip + the release page. */}
-                  {desktopUpdate.notes
-                    .split(/\r?\n/)
-                    .filter((line) => line.trim().length > 0)
-                    .filter((line) => !/^\s*#{1,6}\s/.test(line))   // ## headings
-                    .filter((line) => !/^\s*\|/.test(line))         // | table | rows
-                    .filter((line) => !/^\s*[-*+]\s/.test(line))     // bullet lines
-                    .filter((line) => !/^\s*<\/?\w/.test(line))      // raw HTML lines
-                    .join(' · ')
-                    .replace(/\s+/g, ' ')
-                    .trim()
-                    .slice(0, 280)}
+              <div className="text-title font-semibold text-fg">TAMIAS {desktopUpdate.version} is available</div>
+              {teaser && (
+                <p className="line-clamp-3 text-muted" title={desktopUpdate.notes}>
+                  {teaser}
                 </p>
               )}
-              <p className="text-slate-600 dark:text-slate-400">
-                Signed bundle ready. Install to relaunch with the new version.
-              </p>
               <div className="flex gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={handleDesktopApply}
-                  disabled={installing}
-                  className="rounded bg-tamias-accent px-2 py-1 text-white hover:bg-blue-700 disabled:opacity-60"
-                >
-                  {installing ? 'Installing…' : 'Install update'}
-                </button>
-                <button
-                  type="button"
+                <Button variant="primary" size="sm" onClick={() => void handleDesktopApply()} disabled={installing}>
+                  {installing ? 'Installing' : 'Restart to update'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
                   onClick={() => {
                     setDesktopUpdate(null);
                     setHidden(true);
                   }}
                   disabled={installing}
-                  className="rounded border border-slate-300 px-2 py-1 text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   Later
-                </button>
+                </Button>
               </div>
             </>
           ) : needRefresh ? (
             <>
-              <div className="flex items-center gap-1.5 font-semibold text-tamias-ink dark:text-white">
-                <RefreshCw className="h-3.5 w-3.5" /> Update available
-              </div>
-              <p className="text-slate-600 dark:text-slate-300">
-                A new version of TAMIAS has been downloaded. Reload to activate it.
-              </p>
+              <div className="text-title font-semibold text-fg">A new version of TAMIAS is ready</div>
+              <p className="text-muted">Reload to start using it. Open files stay on this device.</p>
               <div className="flex gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => void updateServiceWorker(true)}
-                  className="rounded bg-tamias-accent px-2 py-1 text-white hover:bg-blue-700"
-                >
+                <Button variant="primary" size="sm" onClick={() => void updateServiceWorker(true)}>
                   Reload
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNeedRefresh(false);
-                    setHidden(true);
-                  }}
-                  className="rounded border border-slate-300 px-2 py-1 text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
+                </Button>
+                <Button size="sm" variant="ghost" onClick={dismiss}>
                   Later
-                </button>
+                </Button>
               </div>
             </>
           ) : (
             <>
-              <div className="font-semibold text-tamias-ink dark:text-white">
-                Ready for offline use
-              </div>
-              <p className="text-slate-600 dark:text-slate-300">
-                TAMIAS is installed and will work without a network connection.
-              </p>
+              <div className="text-title font-semibold text-fg">Ready to work offline</div>
+              <p className="text-muted">TAMIAS is installed and works without a network connection.</p>
             </>
           )}
         </div>
-        <button
-          type="button"
-          aria-label="Dismiss"
-          onClick={() => {
-            if (offlineReady) setOfflineReady(false);
-            setHidden(true);
-          }}
-          className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-        >
-          <X className="h-3 w-3" />
-        </button>
+        <Button size="icon-sm" variant="ghost" aria-label="Dismiss" onClick={dismiss}>
+          <X />
+        </Button>
       </div>
     </div>
   );

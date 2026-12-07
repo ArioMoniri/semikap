@@ -366,12 +366,12 @@ export function PathologySamPanel({
   const supports = sam.manifest?.prompts.supports ?? [];
 
   return (
-    <div className="space-y-2.5 text-xs">
+    <div className="space-y-2.5 text-body-sm">
       {sam.busy ? <BusyView busy={sam.busy} /> : null}
 
       {!sam.modelLoaded && !sam.busy && !customForm ? (
         <div className="space-y-2">
-          <p className="text-slate-600 dark:text-slate-300">
+          <p className="text-muted">
             Segment Anything for interactive outlining. Download a checkpoint once; it is cached in
             the browser and runs on this device.
           </p>
@@ -400,7 +400,7 @@ export function PathologySamPanel({
                     )}
                     {preset.manifest.name}
                   </span>
-                  <span className="text-[10px] text-slate-500">
+                  <span className="text-caption text-muted">
                     {byo ? 'your URL' : `${mb.toFixed(0)} MB`} · {preset.manifest.license}
                   </span>
                 </Button>
@@ -423,7 +423,7 @@ export function PathologySamPanel({
               <FolderOpen className="h-3.5 w-3.5" /> Local manifest and ONNX files
             </Button>
           </div>
-          <p className="text-[10px] text-slate-500 dark:text-slate-400">
+          <p className="text-caption text-muted">
             Compatible exports and the manifest format:{' '}
             <ExternalLink href={SAM_DOC_URL} className="underline">
               docs/SAM.md
@@ -443,12 +443,12 @@ export function PathologySamPanel({
 
       {sam.modelLoaded && !sam.busy ? (
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2 py-1 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between gap-2 rounded border border-line bg-raised px-2 py-1">
             <div className="flex min-w-0 items-center gap-1.5" data-testid="pathology-sam-model">
-              <Sparkles className="h-3 w-3 shrink-0 text-tamias-accent" />
-              <span className="truncate text-[11px]">{sam.modelName ?? 'SAM'}</span>
+              <Sparkles className="h-3 w-3 shrink-0 text-accent" />
+              <span className="truncate text-caption">{sam.modelName ?? 'SAM'}</span>
               {sam.embedding ? (
-                <span className="text-[10px] text-emerald-700 dark:text-emerald-400">
+                <span className="text-caption text-success">
                   region encoded
                 </span>
               ) : null}
@@ -458,14 +458,14 @@ export function PathologySamPanel({
               onClick={handleUnload}
               aria-label="Unload SAM model"
               title="Unload SAM model"
-              className="rounded p-1 text-slate-400 hover:bg-red-100 hover:text-red-600"
+              className="rounded p-1 text-subtle hover:bg-hover hover:text-danger"
             >
               <Trash2 className="h-3 w-3" />
             </button>
           </div>
 
           {!hasSlide ? (
-            <p className="text-slate-500">Load a slide to use SAM.</p>
+            <p className="text-muted">Load a slide to use SAM.</p>
           ) : (
             <>
               <Step n={1} title="Region">
@@ -474,7 +474,7 @@ export function PathologySamPanel({
                     value={roiSize}
                     onChange={(e) => onRoiSizeChange(Number(e.target.value))}
                     aria-label="Region size"
-                    className="rounded border border-slate-300 bg-white px-1.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                    className="rounded border border-line bg-raised px-1.5 py-1 text-body-sm"
                   >
                     {[512, 1024, 2048, 4096, 8192].map((s) => (
                       <option key={s} value={s}>
@@ -493,7 +493,7 @@ export function PathologySamPanel({
                     {mode === 'roi' ? 'Click the slide' : 'Place region'}
                   </Button>
                 </div>
-                <p className="text-[10px] text-slate-500">
+                <p className="text-caption text-muted">
                   {sam.roi
                     ? `Region at (${sam.roi.x}, ${sam.roi.y}), ${sam.roi.width} × ${sam.roi.height} px, encoded at ${sam.manifest?.size.input[1] ?? 1024} px.`
                     : 'Larger regions cover more tissue at lower detail.'}
@@ -540,7 +540,7 @@ export function PathologySamPanel({
                     ) : null}
                   </div>
                   {mode === 'point' ? (
-                    <p className="text-[10px] text-slate-500">
+                    <p className="text-caption text-muted">
                       Click to include.
                       {sam.manifest?.prompts.expectsNegativePoints
                         ? ' Shift-click to exclude.'
@@ -548,7 +548,7 @@ export function PathologySamPanel({
                     </p>
                   ) : null}
                   {mode === 'box' ? (
-                    <p className="text-[10px] text-slate-500">Drag a box around the structure.</p>
+                    <p className="text-caption text-muted">Drag a box around the structure.</p>
                   ) : null}
                   {mode === 'text' ? (
                     <div className="flex items-center gap-1.5">
@@ -559,7 +559,7 @@ export function PathologySamPanel({
                         onKeyDown={(e) => e.key === 'Enter' && handleAddText()}
                         placeholder="e.g. gland"
                         aria-label="Text prompt"
-                        className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                        className="min-w-0 flex-1 rounded border border-line bg-raised px-2 py-1 text-body-sm"
                       />
                       <Button size="sm" variant="outline" onClick={handleAddText}>
                         Add
@@ -571,16 +571,16 @@ export function PathologySamPanel({
                       {sam.prompts.map((p, i) => (
                         <li
                           key={i}
-                          className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] dark:border-slate-800 dark:bg-slate-900"
+                          className="flex items-center justify-between gap-2 rounded border border-line bg-raised px-2 py-0.5 text-caption"
                         >
-                          <span className="min-w-0 truncate font-mono text-slate-600 dark:text-slate-300">
+                          <span className="min-w-0 truncate font-mono text-muted">
                             {describePrompt(p)}
                           </span>
                           <button
                             type="button"
                             onClick={() => removePrompt(i)}
                             aria-label={`Remove prompt ${i + 1}`}
-                            className="rounded p-0.5 text-slate-400 hover:bg-red-100 hover:text-red-600"
+                            className="rounded p-0.5 text-subtle hover:bg-hover hover:text-danger"
                           >
                             <XIcon className="h-3 w-3" />
                           </button>
@@ -608,9 +608,9 @@ export function PathologySamPanel({
               ) : null}
 
               {sam.preview ? (
-                <div className="space-y-1.5 rounded border border-sky-300 bg-sky-50 p-2 dark:border-sky-800 dark:bg-sky-950">
+                <div className="space-y-1.5 rounded border border-line p-2">
                   <div
-                    className="text-[11px] text-sky-900 dark:text-sky-200"
+                    className="text-caption text-accent"
                     data-testid="pathology-sam-preview"
                   >
                     Preview shown in blue. Predicted IoU {(sam.preview.score * 100).toFixed(0)}%.
@@ -637,13 +637,13 @@ export function PathologySamPanel({
               ) : null}
 
               {committed ? (
-                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                <div className="flex items-center justify-between gap-2 text-caption text-muted">
                   <span>Kept mask shown in green. Export it from the Export panel.</span>
                   <Button
                     size="sm"
                     variant="outline"
                     onClick={() => onCommit(null)}
-                    className="h-6 shrink-0 text-[11px]"
+                    className="h-6 shrink-0 text-caption"
                   >
                     Remove
                   </Button>
@@ -686,7 +686,7 @@ function describePrompt(p: SamPrompt): string {
 function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <div className="text-[10px] font-medium uppercase tracking-wide text-slate-500">
+      <div className="text-caption font-medium text-muted">
         {n}. {title}
       </div>
       {children}
@@ -711,7 +711,7 @@ function ModeButton({
       variant={active ? 'ink' : 'outline'}
       onClick={onClick}
       aria-pressed={active}
-      className="h-auto justify-center gap-1 px-1 py-1.5 text-[11px] [&>svg]:h-3.5 [&>svg]:w-3.5"
+      className="h-auto justify-center gap-1 px-1 py-1.5 text-caption [&>svg]:h-3.5 [&>svg]:w-3.5"
     >
       {icon}
       <span className="truncate">{label}</span>
@@ -730,17 +730,17 @@ function BusyView({
       : -1;
   return (
     <div
-      className="space-y-1.5 rounded border border-blue-200 bg-blue-50 p-2 dark:border-blue-900 dark:bg-blue-950"
+      className="space-y-1.5 rounded border border-line p-2"
       role="status"
     >
-      <div className="text-[11px] font-medium text-blue-900 dark:text-blue-200">{busy.label}</div>
+      <div className="text-caption font-medium text-accent">{busy.label}</div>
       {pct >= 0 ? (
         <Progress value={pct} />
       ) : (
-        <div className="h-2 w-full animate-pulse rounded-full bg-blue-200" />
+        <div className="h-2 w-full animate-pulse rounded-full bg-accent-fill" />
       )}
       {busy.stage === 'fetching' ? (
-        <div className="text-[10px] tabular-nums text-blue-800/70 dark:text-blue-200/60">
+        <div className="text-caption tabular-nums text-accent">
           {(busy.bytesLoaded / (1024 * 1024)).toFixed(1)} MB
           {busy.bytesTotal ? ` of ${(busy.bytesTotal / (1024 * 1024)).toFixed(1)} MB` : ''}
         </div>
@@ -762,14 +762,14 @@ function CustomUrlForm({
 }) {
   const ok = value.name.trim() && value.encoderUrl.trim() && value.decoderUrl.trim();
   const input =
-    'w-full rounded border border-slate-300 bg-white px-2 py-1 text-[11px] focus:border-tamias-accent focus:outline-none dark:border-slate-700 dark:bg-slate-950';
+    'w-full rounded border border-line bg-raised px-2 py-1 text-caption focus:border-line-strong';
   return (
-    <div className="space-y-2 rounded border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-900">
-      <div className="text-[10px] font-medium uppercase tracking-wide text-slate-500">
+    <div className="space-y-2 rounded border border-line bg-raised p-2">
+      <div className="text-caption font-medium text-muted">
         {value.family === 'sam3' ? 'SAM 3 from your URLs' : 'Custom SAM URLs'}
       </div>
       <label className="block space-y-0.5">
-        <span className="text-[11px] text-slate-600 dark:text-slate-300">Name</span>
+        <span className="text-caption text-muted">Name</span>
         <input
           type="text"
           value={value.name}
@@ -778,7 +778,7 @@ function CustomUrlForm({
         />
       </label>
       <label className="block space-y-0.5">
-        <span className="text-[11px] text-slate-600 dark:text-slate-300">Encoder ONNX URL</span>
+        <span className="text-caption text-muted">Encoder ONNX URL</span>
         <input
           type="url"
           value={value.encoderUrl}
@@ -789,7 +789,7 @@ function CustomUrlForm({
         />
       </label>
       <label className="block space-y-0.5">
-        <span className="text-[11px] text-slate-600 dark:text-slate-300">Decoder ONNX URL</span>
+        <span className="text-caption text-muted">Decoder ONNX URL</span>
         <input
           type="url"
           value={value.decoderUrl}

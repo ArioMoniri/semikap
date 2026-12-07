@@ -1,0 +1,45 @@
+import type { HTMLAttributes, TableHTMLAttributes, TdHTMLAttributes, ThHTMLAttributes } from 'react';
+import { cn } from '../../lib/ui/cn';
+
+/**
+ * Data tables (spec 5.3): sticky raised header, 12px body, 28px rows, 1px
+ * row dividers, no zebra stripes, numbers right-aligned and tabular.
+ */
+export function Table({ className, ...props }: TableHTMLAttributes<HTMLTableElement>) {
+  return (
+    <div className="w-full overflow-x-auto rounded-sm border border-line">
+      <table className={cn('w-full border-collapse text-left text-body-sm tabular-nums', className)} {...props} />
+    </div>
+  );
+}
+
+export function THead({ className, ...props }: HTMLAttributes<HTMLTableSectionElement>) {
+  return <thead className={cn('sticky top-0 z-[1] bg-raised', className)} {...props} />;
+}
+
+export function Th({ className, numeric, ...props }: ThHTMLAttributes<HTMLTableCellElement> & { numeric?: boolean }) {
+  return (
+    <th
+      scope="col"
+      className={cn(
+        'h-7 whitespace-nowrap border-b border-line-strong px-2 text-body-sm font-medium text-muted',
+        numeric && 'text-right',
+        className
+      )}
+      {...props}
+    />
+  );
+}
+
+export function Tr({ className, ...props }: HTMLAttributes<HTMLTableRowElement>) {
+  return <tr className={cn('border-b border-line last:border-b-0', className)} {...props} />;
+}
+
+export function Td({ className, numeric, ...props }: TdHTMLAttributes<HTMLTableCellElement> & { numeric?: boolean }) {
+  return (
+    <td
+      className={cn('h-7 px-2 align-middle text-fg', numeric && 'whitespace-nowrap text-right tabular-nums', className)}
+      {...props}
+    />
+  );
+}
