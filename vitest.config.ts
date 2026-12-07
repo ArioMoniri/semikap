@@ -17,7 +17,6 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text'],
       include: [
-        'src/lib/totalseg/**/*.ts',
         'src/lib/sam/**/*.ts',
         'src/lib/metrics/**/*.ts',
         'src/lib/workspace/**/*.ts',

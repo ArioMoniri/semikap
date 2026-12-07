@@ -410,7 +410,7 @@ export class NiivueViewer {
     // overlay drifts from the source vessels. Copying ALL FOUR from primary
     // forces the overlay into the exact same RAS frame, which makes the
     // alignment volume-agnostic — works on the bundled threshold demo, on
-    // arbitrary nnU-Net / TotalSegmentator outputs, on user-supplied models.
+    // arbitrary nnU-Net-style multi-class outputs, on user-supplied models.
     type RasFields = {
       matRAS?: Float32Array | number[];
       dimsRAS?: number[];

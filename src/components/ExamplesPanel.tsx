@@ -99,7 +99,7 @@ export function ExamplesPanel({ viewerRef }: Props) {
       }
       // 2) Load the model, if this bundle ships one. Image-only bundles
       //    (e.g. brain-mr-mni) skip this step — the user pairs them with
-      //    a separately-loaded model (SAM / TotalSegmentator).
+      //    a separately-loaded model (e.g. SAM).
       if (bundle.modelName && bundle.manifestName) {
         const onnxBytes = await readExample(bundle.modelName);
         const manifestBytes = await readExample(bundle.manifestName);

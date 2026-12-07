@@ -91,7 +91,6 @@ For DICOM specifically, the smallest reliable source is **[3D Slicer's MR-head s
 Swap the toy threshold model for a real medical AI:
 
 - **[MONAI Model Zoo](https://monai.io/model-zoo.html)** — bundles for spleen, prostate, pancreas, liver, etc. Each can be exported to ONNX with the bundle's `convert_to_onnx.py` script.
-- **[TotalSegmentator](https://github.com/wasserth/TotalSegmentator)** — 104-class whole-body organ segmentation. PyTorch by default; community ONNX exports exist on Hugging Face.
 - **[MedSAM](https://github.com/bowang-lab/MedSAM)** — interactive medical Segment Anything. Has ONNX export instructions in their repo.
 - **[SAM-Med2D](https://github.com/OpenGVLab/SAM-Med2D)** — 2D medical SAM with smaller weights.
 - **[nnU-Net pre-trained models](https://github.com/MIC-DKFZ/nnUNet)** — DKFZ's task-specific models. Convert via `nnUNet_export_model_to_onnx`.

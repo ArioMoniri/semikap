@@ -16,7 +16,7 @@ import { useAppStore } from '../lib/state/store';
  * follow-up.
  *
  * Honest limit: `result` only stores ONE mask at a time. For
- * multi-segment workflows (e.g. TotalSegmentator's 117 organ classes)
+ * multi-segment workflows (e.g. whole-body organ models with 100+ classes)
  * the legend would be 117 rows long; we cap the display at 24 with
  * a "+N more" indicator.
  */

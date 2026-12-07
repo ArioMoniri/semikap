@@ -17,7 +17,6 @@ import { SliceChipsOverlay } from './SliceChipsOverlay';
 import { AxisCrosshairOverlay } from './AxisCrosshairOverlay';
 import { InferencePanel } from './InferencePanel';
 import { SamPanel } from './SamPanel';
-import { TotalSegmentatorPanel } from './TotalSegmentatorPanel';
 import { LoadedImagesList } from './LoadedImagesList';
 import { IdcBrowser } from './IdcBrowser';
 import { DicomTagBrowser } from './DicomTagBrowser';
@@ -397,11 +396,8 @@ export function AppShell() {
           </CollapsibleSection>
 
           {/*
-            v0.7.4: regrouped under a single "On-Prem AI" section. SAM
-            (interactive segmentation, ships in v0.7.x) and TotalSegmentator
-            (whole-body anatomical segmentation, preview/BYO-URL in v0.7.4)
-            both run *entirely on this device* — no cloud inference. Future
-            on-prem inference panels (e.g. nnUNet variants) land here too.
+            On-device interactive segmentation (SAM family). Runs entirely
+            on this device — no cloud inference.
           */}
           <CollapsibleSection
             title="On-Prem AI"
@@ -410,7 +406,6 @@ export function AppShell() {
           >
             <div className="space-y-2.5">
               <SamPanel viewerRef={viewerRef} />
-              <TotalSegmentatorPanel viewerRef={viewerRef} />
             </div>
           </CollapsibleSection>
 

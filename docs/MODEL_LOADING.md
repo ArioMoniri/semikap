@@ -19,8 +19,7 @@ Last reviewed: **2026-05-11** for v0.7.9.
 | **SAM 2.1 Base+** | ✅ One-tap | Click "SAM 2.1 Base+" in the SAM panel |
 | **MedSAM** | ✅ One-tap | Click "MedSAM" in the SAM panel |
 | **SAM 3 (Meta, 2026)** | ⚠️ BYO URL or local zip | See §3 |
-| **TotalSegmentator** | ❌ Cannot run in-browser | Run upstream Docker, load `.nii.gz` overlay (§4) |
-| **nnUNet (any task)** | ❌ Cannot run in-browser | Same as TotalSegmentator (§4) |
+| **nnUNet (any task)** | ❌ Not a single static ONNX graph | Run it elsewhere, load the mask (§4) |
 | **MONAI bundles** | ⚠️ Manual ONNX export needed | See §5 |
 | **Custom HF ONNX export** | ✅ BYO URL | Click "Custom URL…" in the SAM panel |
 
@@ -103,73 +102,12 @@ Quantization variants (smaller = faster, slightly lower quality):
 
 ---
 
-## 4. TotalSegmentator (and any nnUNet task) — cannot run in-browser
+## 4. nnU-Net-style ensembles
 
-### Why
-
-This is the most-requested feature and the hardest to deliver. The
-honest reason:
-
-1. **TotalSegmentator is a 5-fold nnUNet ensemble.** Each "model" is
-   actually 5 separate networks whose outputs get averaged.
-2. **nnUNet uses sliding-window inference with dynamic patching.**
-   The image is broken into overlapping 3D patches at runtime, each
-   patch is run through the network, and the outputs are stitched
-   back together with Gaussian weighting. This control flow can't
-   be expressed as a single static ONNX graph.
-3. **No community export exists** — confirmed via the v0.7.9
-   researcher pass. People have asked for years; no one has shipped
-   one because it's not a single file conversion, it's a code
-   rewrite.
-
-So there's no "ONNX URL" we could point you at, and no "license
-acceptance" UI that would unlock automated download — the upstream
-project simply doesn't ship the format we'd need.
-
-### What to do instead — the recommended workflow
-
-This is what professional radiology workstations actually do too:
-**run inference outside the viewer, load the result as an overlay.**
-
-#### Option A — Docker (easiest)
-
-```bash
-docker pull wasserth/totalsegmentator:latest
-docker run --gpus all --rm -it \
-  -v /path/to/your/dicom:/input \
-  -v /path/to/output:/output \
-  wasserth/totalsegmentator:latest \
-  TotalSegmentator -i /input -o /output
-```
-
-This produces a `segmentations.nii.gz` (or per-organ `.nii.gz` files).
-
-#### Option B — Python (if you have a CUDA box)
-
-```bash
-pip install totalsegmentator
-TotalSegmentator -i your_ct.nii.gz -o output_dir
-```
-
-#### Loading the result back into Tamias
-
-1. Open the original CT in Tamias as the primary volume.
-2. Sidebar → **Add overlay** (or drag `segmentations.nii.gz` onto the
-   viewer).
-3. Tamias renders the multi-label mask using its `roi_i256` colormap
-   (each anatomy gets a distinct colour).
-
-You now have the same result as if Tamias had run TotalSegmentator
-itself — the pixels never leave your device after the upstream
-inference completes.
-
-#### When this might change
-
-- If the nnUNet team ships ONNX export support upstream → we can ship
-  TotalSegmentator as a one-tap preset.
-- If MONAI's "wholebody_ct_segmentation" bundle gets an ONNX export →
-  that's a different (smaller, single-network) wholebody model we
-  could bundle. As of 2026-05-11, it's PyTorch only.
+nnU-Net models are multi-fold ensembles with dynamic sliding-window
+patching; they don't export to one static ONNX graph. Run them outside
+TAMIAS and load the resulting `.nii.gz` / DICOM-SEG as a segmentation
+overlay. The pixels still never leave your device.
 
 ---
 
@@ -228,8 +166,7 @@ The model has to follow the SAM-style two-network split:
 
 If the model is a single-network classifier or a U-Net that takes the
 full image directly, it won't fit the SAM panel — it needs a
-different runner. The TotalSegmentator section above is the canonical
-example of "doesn't fit."
+different runner (see §4).
 
 ---
 

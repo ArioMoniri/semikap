@@ -70,18 +70,12 @@ const NIIVUE_DEMO_BASE = 'https://raw.githubusercontent.com/niivue/niivue-demo-i
  *   - `brain-mr-mni`: 4.3 MB MNI152 brain MR template from the NiiVue
  *     demo-images repo. Image-only (no bundled model). Lets the user
  *     test MR-specific viewing (W/L presets, MR-friendly colormaps)
- *     without having to find a sample file. Pair with a SAM model or
- *     TotalSegmentator for an end-to-end MR workflow.
+ *     without having to find a sample file. Pair with a SAM model for an
+ *     end-to-end MR workflow.
  *
- * Honest deferred — a liver-vessel bundle with a hosted ONNX. The user
- * asked for "liver vessel map and inference model". TAMIAS already
- * integrates TotalSegmentator (which has a `liver_vessels` class), so
- * the no-extra-hosting path is: pick a liver CT from the IDC browser,
- * run TotalSegmentator with the liver-vessels preset. Hosting a small
- * dedicated browser-runnable liver vessel ONNX requires finding (or
- * training) a model that's both medically valid and <20 MB — none of
- * the public liver-vessel models we surveyed (LiVNet, IRCAD-vessel)
- * meet both bars. Tracked for v0.10.x when a suitable model lands.
+ * The liver-vessel bundle ships a band-pass smoke-test model, not a
+ * clinically valid one. A real browser-runnable liver-vessel ONNX has
+ * to be both medically valid and small; bring your own.
  */
 export const EXAMPLE_BUNDLES: ExampleBundle[] = [
   {
@@ -199,10 +193,7 @@ export const EXAMPLE_BUNDLES: ExampleBundle[] = [
       'already have open, OR\n' +
       "  • Replace this bundle's image: open the IDC + TCIA panel, search `TCGA-LIHC` + Modality=CT " +
       "+ series description containing 'PORTAL VEN' or 'PV PHASE', download a series, then re-run " +
-      'the same loaded model against it (no re-download needed).\n\n' +
-      'For multi-class anatomical segmentation (portal vein / hepatic veins / IVC separated by ' +
-      'label), the TotalSegmentator Aralario preset (in-browser ORT) remains the higher-fidelity ' +
-      'path — when its 66 MB download lands.',
+      'the same loaded model against it (no re-download needed).',
     imageName: 'CT_Abdo.nii.gz',
     modelName: 'liver_vessel_band.onnx',
     manifestName: 'liver_vessel_band.json',
@@ -227,13 +218,12 @@ export const EXAMPLE_BUNDLES: ExampleBundle[] = [
   {
     id: 'brain-mr-mni',
     name: 'Brain MR (MNI152 template, image-only)',
-    description: '4.3 MB MNI152 brain MR template. Image-only — pair with SAM or TotalSegmentator.',
+    description: '4.3 MB MNI152 brain MR template. Image-only — pair with SAM or your own model.',
     longDescription:
       'Loads the MNI152 T1-weighted brain MR template (4.3 MB) from the ' +
       'NiiVue demo-images repository. No bundled inference model — the ' +
-      'user pairs it with the SAM panel (interactive segmentation) or the ' +
-      'TotalSegmentator runner (auto-segmentation of brain structures) to ' +
-      'complete an end-to-end MR workflow. Useful for testing W/L MR ' +
+      'user pairs it with the SAM panel (interactive segmentation) or their ' +
+      'own ONNX model to complete an end-to-end MR workflow. Useful for testing W/L MR ' +
       'presets, the new measurement tools, and SAM-prompt placement.',
     imageName: 'mni152.nii.gz',
     modelName: null,
