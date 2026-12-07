@@ -1,0 +1,240 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { appendAuditRecord, verifyAuditLog, type AuditEvent, type AuditRecord } from '../src/lib/monitor/audit-log';
+import { monitorDrift, type DriftAlarm, type MonitorDriftResult } from '../src/lib/monitor/drift';
+import { parseMonitorNdjson, type MonitorRecord } from '../src/lib/monitor/schema';
+import { embeddingDrift } from '../src/lib/monitor/embedding-drift';
+import { encoderVersion } from '../src/lib/monitor/embedding-sets';
+import {
+  STOP_DECISIONS,
+  alarmRaisedEvents,
+  decisionEvent,
+  embeddingDriftRunEvent,
+  embeddingStopRuleAlarms,
+  stopRuleTriggers,
+  stopRulesFromLog,
+  type StopRuleAlarm,
+} from '../src/lib/monitor/stop-rules';
+
+const sample = parseMonitorNdjson(readFileSync('examples/monitoring/sample.ndjson', 'utf8')).records;
+const drift = monitorDrift(sample, { stratifyBy: 'modelName' });
+
+async function appendAll(log: AuditRecord[], events: AuditEvent[]): Promise<AuditRecord[]> {
+  let out = log;
+  let t = Date.parse('2026-12-01T09:00:00Z') + out.length * 1000;
+  for (const e of events) out = [...out, await appendAuditRecord(out, e, { now: new Date((t += 1000)).toISOString() })];
+  return out;
+}
+
+describe('stop-rule triggers', () => {
+  it('has alarms to work with in the fixture', () => {
+    expect(drift.alarms.some((a) => a.severity === 'alarm')).toBe(true);
+    expect(drift.alarms.some((a) => a.severity === 'warning')).toBe(true);
+  });
+
+  it('turns every alarm, and no warning, into a trigger with rule, statistic, threshold, window and model', () => {
+    const triggers = stopRuleTriggers(sample, drift);
+    const alarms = drift.alarms.filter((a) => a.severity === 'alarm');
+    expect(triggers).toHaveLength(alarms.length);
+    const times = sample.map((r) => r.examDate).sort();
+    for (const t of triggers) {
+      expect(t.rule).toMatch(/^(chi-square|ks|psi|new-category|bernoulli-cusum|page-hinkley|two-proportion-z)$/);
+      expect(Number.isFinite(t.statistic)).toBe(true);
+      expect(Number.isFinite(t.threshold)).toBe(true);
+      expect(t.models).toEqual([{ model: 'ich-triage', swVersion: '3.1.0' }]);
+      expect(t.window.baseline.n).toBe(drift.windows.baseline);
+      expect(t.window.monitoring.n).toBe(drift.windows.monitoring);
+      expect(t.window.baseline.from).toBe(times[0]);
+      expect(t.window.monitoring.to).toBe(times[times.length - 1]);
+      expect(t.message.length).toBeGreaterThan(0);
+    }
+    const cusum = triggers.find((t) => t.rule === 'bernoulli-cusum' && t.onsetExamId);
+    expect(cusum).toBeDefined();
+    expect(cusum!.ruleLabel).toMatch(/CUSUM/);
+    // Keys are unique: one trigger per alarm.
+    expect(new Set(triggers.map((t) => t.key)).size).toBe(triggers.length);
+  });
+
+  it('takes the model of the onset exam for a sequential alarm', () => {
+    const recs: MonitorRecord[] = sample.map((r, i) => (i % 2 ? { ...r, aiResult: { ...r.aiResult, swVersion: '3.2.0' } } : r));
+    const d = monitorDrift(recs, { stratifyBy: 'modelName' });
+    const t = stopRuleTriggers(recs, d).find((x) => x.onsetExamId);
+    expect(t).toBeDefined();
+    const onset = recs.find((r) => r.accessionNumber === t!.onsetExamId)!;
+    expect(t!.models).toEqual([{ model: onset.aiResult.model, swVersion: onset.aiResult.swVersion }]);
+    // A window-level alarm lists every model version in the monitoring window.
+    const w = stopRuleTriggers(recs, d).find((x) => !x.onsetExamId);
+    expect(w?.models).toEqual([
+      { model: 'ich-triage', swVersion: '3.1.0' },
+      { model: 'ich-triage', swVersion: '3.2.0' },
+    ]);
+  });
+
+  it('drops non-finite statistics instead of failing to hash them', () => {
+    const fake: MonitorDriftResult = {
+      ...drift,
+      alarms: [{ layer: 'output', severity: 'alarm', method: 'psi', statistic: NaN, threshold: 0.25, message: 'm' } as DriftAlarm],
+    };
+    const [t] = stopRuleTriggers(sample, fake);
+    expect(t!.statistic).toBeNull();
+  });
+
+  it('opens events for alarms of other detectors: no onset exam, a separate encoder model', async () => {
+    const embedding = (version: string): StopRuleAlarm => ({
+      layer: 'input',
+      severity: 'alarm',
+      method: 'mmd',
+      statistic: 0.042,
+      threshold: 0.02,
+      message: 'Image embeddings moved away from the baseline.',
+      encoder: { model: 'dinov2-vits14', swVersion: version },
+    });
+    const triggers = stopRuleTriggers(sample, { ...drift, alarms: [embedding('1'), embedding('2'), { ...embedding('1'), severity: 'warning' }] });
+    expect(triggers).toHaveLength(2);
+    const [t] = triggers;
+    expect(t!.rule).toBe('mmd');
+    expect(t!.ruleLabel).toBe('Input change: MMD');
+    expect(t!.onsetExamId).toBeUndefined();
+    expect(t!.onsetAt).toBeUndefined();
+    expect(t!.encoder).toEqual({ model: 'dinov2-vits14', swVersion: '1' });
+    // The AI model is still the one monitored, from the monitoring window.
+    expect(t!.models).toEqual([{ model: 'ich-triage', swVersion: '3.1.0' }]);
+    // A different encoder version is a different event.
+    expect(new Set(triggers.map((x) => x.key)).size).toBe(2);
+
+    const log = await appendAll([], alarmRaisedEvents([], triggers, 'Dr A'));
+    const rules = stopRulesFromLog(log);
+    expect(rules.map((r) => r.status)).toEqual(['pending', 'pending']);
+    expect(rules[0]!.trigger.encoder).toEqual({ model: 'dinov2-vits14', swVersion: '1' });
+    expect(alarmRaisedEvents(log, triggers, 'Dr A')).toEqual([]);
+  });
+
+  it('labels the embedding drift methods, and shows other methods by name', () => {
+    const alarm = (method: string): StopRuleAlarm => ({ layer: 'embedding', severity: 'alarm', method, statistic: 1, threshold: 0.5, message: 'm' });
+    const labels = stopRuleTriggers(sample, { ...drift, alarms: ['mmd', 'domain-classifier', 'ks-pca', 'site-detector'].map(alarm) }).map((t) => t.ruleLabel);
+    expect(labels).toEqual(['Input change: MMD', 'Input change: domain classifier AUC', 'Input change: KS on PCA', 'site-detector']);
+  });
+});
+
+describe('embedding drift alarms as stop-rule events', () => {
+  // Two clearly different sets: every embedding test alarms.
+  const n = 60;
+  const d = 4;
+  const ref = new Float32Array(n * d);
+  const cur = new Float32Array(n * d);
+  for (let i = 0; i < n * d; i++) {
+    ref[i] = Math.sin(i * 12.9898) * 0.1;
+    cur[i] = Math.sin(i * 78.233) * 0.1 + 1;
+  }
+  const result = embeddingDrift({ n, d, data: ref }, { n, d, data: cur }, { permutations: 200, seed: 7, model: 'Toy encoder 1 (fp32)', reference: 'Reference', current: 'Current' });
+  const model = { label: 'Toy encoder 1 (fp32)', name: 'Toy encoder', version: '1', sha256: 'ab'.repeat(32) };
+  const encoder = encoderVersion(model);
+
+  it('names the encoder by model id and revision', () => {
+    expect(encoder).toEqual({ model: 'Toy encoder', swVersion: `1+sha256:${'ab'.repeat(6)}` });
+    expect(encoderVersion({ ...model, hfRepo: 'org/toy-encoder' }).model).toBe('org/toy-encoder');
+    expect(encoderVersion({ label: 'x', name: 'x', version: '2' })).toEqual({ model: 'x', swVersion: '2' });
+  });
+
+  it('opens a pending stop-rule event with the encoder in the key and no onset exam', async () => {
+    expect(result.alarms.some((a) => a.severity === 'alarm')).toBe(true);
+    const emb = embeddingStopRuleAlarms(result.alarms, encoder);
+    expect(emb.every((a) => a.layer === 'embedding' && a.encoder === encoder)).toBe(true);
+    const triggers = stopRuleTriggers(sample, { ...drift, alarms: [...drift.alarms, ...emb] });
+    const embTriggers = triggers.filter((t) => t.layer === 'embedding');
+    expect(embTriggers).toHaveLength(result.alarms.filter((a) => a.severity === 'alarm').length);
+    for (const t of embTriggers) {
+      expect(t.key).toContain(`encoder:Toy encoder@1+sha256:${'ab'.repeat(6)}`);
+      expect(t.onsetExamId).toBeUndefined();
+      expect(t.encoder).toEqual(encoder);
+      expect(t.ruleLabel).toMatch(/^Input change: /);
+    }
+    // The drift alarms are still there, once each.
+    expect(triggers.length - embTriggers.length).toBe(drift.alarms.filter((a) => a.severity === 'alarm').length);
+    // Every event waits for a person's decision.
+    const log = await appendAll([], alarmRaisedEvents([], triggers, 'Dr A'));
+    const rules = stopRulesFromLog(log).filter((r) => r.trigger.layer === 'embedding');
+    expect(rules.length).toBe(embTriggers.length);
+    expect(rules.every((r) => r.status === 'pending')).toBe(true);
+    // Another encoder revision is another event.
+    const other = embeddingStopRuleAlarms(result.alarms, { ...encoder, swVersion: '2' });
+    expect(alarmRaisedEvents(log, stopRuleTriggers(sample, { ...drift, alarms: other }), 'Dr A').length).toBe(embTriggers.length);
+  });
+
+  it('opens events with no monitoring records loaded', () => {
+    const triggers = stopRuleTriggers([], { alarms: embeddingStopRuleAlarms(result.alarms, encoder), windows: { config: {} } });
+    expect(triggers.length).toBeGreaterThan(0);
+    expect(triggers[0]!.models).toEqual([]);
+    expect(triggers[0]!.window.monitoring.n).toBe(0);
+  });
+
+  it('logs the run with the encoder and the tests, not the set names', async () => {
+    const named = { ...result, reference: 'Baseline Q3', current: 'scan_MRN123' };
+    const e = embeddingDriftRunEvent(named, encoder, 'Dr A');
+    expect(e.kind).toBe('embedding-drift.run');
+    expect(e.actor).toBe('Dr A');
+    expect(e.data.encoder).toEqual(encoder);
+    expect(e.data).toMatchObject({ nReference: n, nCurrent: n, d });
+    expect(JSON.stringify(e)).not.toContain('Baseline Q3');
+    expect(JSON.stringify(e)).not.toContain('MRN123');
+    const log = await appendAll([], [e]);
+    expect((await verifyAuditLog(log)).ok).toBe(true);
+  });
+});
+
+describe('stop-rule log', () => {
+  it('raises each alarm once, even when the report is rebuilt', async () => {
+    const triggers = stopRuleTriggers(sample, drift);
+    const first = alarmRaisedEvents([], triggers, 'Dr A');
+    expect(first).toHaveLength(triggers.length);
+    expect(first.every((e) => e.kind === 'alarm.raised' && e.actor === 'Dr A')).toBe(true);
+    const log = await appendAll([], first);
+    expect(alarmRaisedEvents(log, triggers, 'Dr A')).toEqual([]);
+    expect(alarmRaisedEvents(log, [...triggers, { ...triggers[0]!, key: 'new|key' }], 'Dr A')).toHaveLength(1);
+  });
+
+  it('lists open stop rules and the decisions taken on them, newest decision last', async () => {
+    const triggers = stopRuleTriggers(sample, drift).slice(0, 2);
+    let log = await appendAll([], alarmRaisedEvents([], triggers, 'Dr A'));
+    let rules = stopRulesFromLog(log);
+    expect(rules).toHaveLength(2);
+    expect(rules.every((r) => r.status === 'pending' && r.decisions.length === 0)).toBe(true);
+    expect(rules[0]!.trigger).toEqual(triggers[0]);
+
+    log = await appendAll(log, [decisionEvent(rules[0]!, { decision: 'pause', reason: 'Rate doubled on one scanner.', decidedBy: 'Dr A' })]);
+    log = await appendAll(log, [decisionEvent(rules[0]!, { decision: 'continue', reason: 'Vendor confirmed a protocol change; reviewed 20 cases.', decidedBy: 'Dr B' })]);
+    rules = stopRulesFromLog(log);
+    expect(rules[0]!.status).toBe('continue');
+    expect(rules[0]!.decisions.map((d) => [d.decision, d.decidedBy])).toEqual([
+      ['pause', 'Dr A'],
+      ['continue', 'Dr B'],
+    ]);
+    expect(rules[1]!.status).toBe('pending');
+    expect((await verifyAuditLog(log)).ok).toBe(true);
+  });
+
+  it('records the decision as an acknowledgement that points at the raised alarm', () => {
+    const rule = { seq: 7, key: 'k', raisedAt: '2026-12-01T00:00:00Z' };
+    const e = decisionEvent(rule, { decision: 'retrain-escalate', reason: '  Escalated to the vendor.  ', decidedBy: 'Dr A' });
+    expect(e).toEqual({
+      kind: 'alarm.acknowledged',
+      actor: 'Dr A',
+      data: { stopRuleSeq: 7, key: 'k', decision: 'retrain-escalate', reason: 'Escalated to the vendor.', decidedBy: 'Dr A' },
+    });
+  });
+
+  it('requires a decision from the list, a reason and who decided', () => {
+    const rule = { seq: 0, key: 'k', raisedAt: '2026-12-01T00:00:00Z' };
+    expect(() => decisionEvent(rule, { decision: 'ignore' as never, reason: 'x', decidedBy: 'a' })).toThrow(/decision/);
+    expect(() => decisionEvent(rule, { decision: 'continue', reason: '   ', decidedBy: 'a' })).toThrow(/reason/);
+    expect(() => decisionEvent(rule, { decision: 'continue', reason: 'ok', decidedBy: ' ' })).toThrow(/who decided/);
+    expect(STOP_DECISIONS.map((d) => d.value)).toEqual(['continue', 'pause', 'retrain-escalate']);
+  });
+
+  it('ignores a decision that points at no raised alarm', async () => {
+    const log = await appendAll([], [
+      { kind: 'alarm.acknowledged', actor: 'x', data: { stopRuleSeq: 5, key: 'k', decision: 'continue', reason: 'r', decidedBy: 'x' } },
+    ]);
+    expect(stopRulesFromLog(log)).toEqual([]);
+  });
+});

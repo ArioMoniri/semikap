@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>TAMIAS mockup: Command palette (Ctrl K)</title>
+<link rel="stylesheet" href="mockup.css" />
+<style>
+  .ws { display: flex; height: 100%; }
+  .lp { width: 300px; flex: none; background: rgb(var(--bg-panel)); border-right: 1px solid rgb(var(--border)); }
+  .steps { display: flex; gap: 16px; padding: 0 12px; border-bottom: 1px solid rgb(var(--border)); }
+  .steps a { padding: 8px 0; color: rgb(var(--text-muted)); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .steps a.active { color: rgb(var(--text)); border-color: rgb(var(--accent)); }
+  .viewer { flex: 1; background: #000; display: grid; place-items: center; color: rgb(var(--text-muted)); text-align: center; }
+  .scrim { position: fixed; inset: 0; background: rgba(5, 6, 21, .62); }
+  .pal { position: fixed; left: 50%; top: 96px; transform: translateX(-50%); width: 640px; border-radius: 8px; background: rgb(var(--bg-panel));
+    border: 1px solid rgb(var(--border-strong)); box-shadow: var(--shadow-overlay); overflow: hidden; }
+  .pal-in { display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 48px; border-bottom: 1px solid rgb(var(--border)); font-size: 14px; }
+  .pal-in .i { color: rgb(var(--text-muted)); }
+  .caret { display: inline-block; width: 1px; height: 18px; background: rgb(var(--text)); vertical-align: -4px; margin-left: 1px; }
+  .scope { margin-left: auto; }
+  .grp { padding: 6px 6px 2px; }
+  .grp-t { padding: 4px 8px; font-size: 11px; font-weight: 500; color: rgb(var(--text-subtle)); }
+  .it { display: grid; grid-template-columns: 20px 1fr auto; gap: 10px; align-items: center; padding: 7px 8px; border-radius: 4px; }
+  .it .i { color: rgb(var(--text-muted)); width: 16px; height: 16px; }
+  .it.sel { background: rgb(var(--bg-hover)); }
+  .it.sel .i { color: rgb(var(--accent)); }
+  .it .d { font-size: 12px; color: rgb(var(--text-subtle)); }
+  .it .where { font-size: 11px; color: rgb(var(--text-subtle)); }
+  mark { background: none; color: rgb(var(--accent)); font-weight: 600; }
+  .pal-f { display: flex; gap: 14px; align-items: center; padding: 8px 14px; border-top: 1px solid rgb(var(--border)); font-size: 11px; color: rgb(var(--text-subtle)); }
+  .pal-f span { display: inline-flex; gap: 4px; align-items: center; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar"><span class="wordmark">TAMIAS</span><span class="sep"></span>
+  <div class="crumbs">Review <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg> <b>Radiology</b></div>
+  <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Search or run a command</span><span class="kbd">Ctrl K</span></button>
+  <div class="top-actions"><span class="icon-btn"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span><span class="sep"></span><span class="row" style="gap:6px;padding:0 6px"><span class="avatar">L</span>Local</span></div></header>
+  <div class="body">
+    <nav class="rail" aria-label="Workspaces"><div class="group"><a href="#" class=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Home</a><a href="#" class="active" aria-current="page"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>Review</a><a href="#" class=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/></svg>Evaluate</a><a href="#" class=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>Monitor<span class="dot" title="1 alert"></span></a><a href="#" class=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="18" x="3" y="3" rx="1"/><path d="M7 3v18"/><path d="M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z"/></svg>Library</a></div>
+  <div class="group"><a href="#" class=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>Settings</a></div></nav>
+    <main class="content" style="overflow:hidden">
+      <div class="ws">
+        <aside class="lp"><div class="steps"><a class="active">Open</a><a>Run</a><a>Segment</a><a>Export</a></div></aside>
+        <div class="viewer"><div><div class="title" style="color:rgb(var(--text))">No series open</div><div style="margin-top:4px">Drop DICOM, NIfTI or NRRD files here</div></div></div>
+      </div>
+    </main>
+  </div>
+  <footer class="statusbar"><div><span><i class="status-dot"></i>WebGPU</span></div>
+  <div><span>Profile Local</span><span>Nothing leaves this device</span><span>Research use only</span><span>0.15.0</span></div></footer>
+</div>
+<div class="scrim"></div>
+<div class="pal" role="dialog" aria-label="Command palette">
+  <div class="pal-in"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>compa<span class="caret"></span></span><span class="scope chip">All</span></div>
+  <div class="grp">
+    <div class="grp-t">Tasks</div>
+    <div class="it sel"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/></svg><div><div><mark>Compa</mark>re two models</div><div class="d">Run both on the same cases and see which is better</div></div><span class="kbd">↵</span></div>
+    <div class="it"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg><div><div><mark>Compa</mark>re two classifiers' AUROC</div><div class="d">From a spreadsheet of scores (DeLong test)</div></div><span class="where">Evaluate</span></div>
+    <div class="it"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg><div><div><mark>Compa</mark>re this month with last month</div><div class="d">Agreement with readers over time</div></div><span class="where">Monitor</span></div>
+  </div>
+  <div class="grp">
+    <div class="grp-t">Recent</div>
+    <div class="it"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg><div><div>nnU-Net vs SegResNet · liver</div><div class="d"><mark>Compa</mark>rison · 2 h ago</div></div><span class="where">Evaluate</span></div>
+  </div>
+  <div class="grp">
+    <div class="grp-t">Go to</div>
+    <div class="it"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg><div>Statistics of the open <mark>compa</mark>rison</div><span class="where">Evaluate</span></div>
+  </div>
+  <div class="grp" style="padding-bottom:6px">
+    <div class="grp-t">Help</div>
+    <div class="it"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><div><div>How TAMIAS <mark>compa</mark>res models</div><div class="d">Paired tests in plain words</div></div><span class="where">Docs</span></div>
+  </div>
+  <div class="pal-f"><span><span class="kbd">↑</span><span class="kbd">↓</span>move</span><span><span class="kbd">↵</span>open</span><span><span class="kbd">Tab</span>filter: tasks, studies, models, settings</span><span style="margin-left:auto"><span class="kbd">Esc</span>close</span></div>
+</div>
+</body>
+</html>

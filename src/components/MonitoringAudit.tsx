@@ -1,0 +1,292 @@
+/**
+ * Monitoring panel parts for the audit log: the stop-rule list (each alarm
+ * waits for a person's decision) and the audit log summary with its head
+ * hash, export and a check against a head hash written down earlier.
+ */
+
+import { useState } from 'react';
+import { AlertTriangle, CheckCircle2, Copy, Download, ShieldCheck } from 'lucide-react';
+import type { AuditRecord, AuditVerification } from '../lib/monitor/audit-log';
+import { verifyAuditLog } from '../lib/monitor/audit-log';
+import { STOP_DECISIONS, decisionLabel, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
+import { count } from '../lib/ui/format';
+import { Button } from './ui/Button';
+
+const FIELD =
+  'rounded-sm border border-line-control bg-raised px-2 text-body-sm text-fg hover:border-muted';
+
+function num(n: number | null): string {
+  return n === null ? '—' : Number.isInteger(n) ? String(n) : n.toFixed(3);
+}
+
+function day(s: string | undefined): string {
+  return s ? s.slice(0, 10) : '?';
+}
+
+function minute(s: string): string {
+  return s.slice(0, 16).replace('T', ' ');
+}
+
+function DecisionForm({
+  rule,
+  decidedBy,
+  onDecide,
+  onCancel,
+}: {
+  rule: StopRuleEntry;
+  decidedBy: string;
+  onDecide: (rule: StopRuleEntry, decision: StopDecision, reason: string) => Promise<void>;
+  onCancel?: () => void;
+}) {
+  const [decision, setDecision] = useState<StopDecision>('continue');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="mt-1 space-y-1 border-l border-line pl-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!reason.trim() || busy) return;
+        setBusy(true);
+        void onDecide(rule, decision, reason).finally(() => {
+          setBusy(false);
+          setReason('');
+          onCancel?.();
+        });
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="inline-flex items-center gap-1">
+          Decision
+          <select
+            aria-label={`Decision for stop rule ${rule.seq}`}
+            value={decision}
+            onChange={(e) => setDecision(e.target.value as StopDecision)}
+            className={`${FIELD} h-7`}
+          >
+            {STOP_DECISIONS.map((d) => (
+              <option key={d.value} value={d.value}>
+                {d.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="text-subtle">Decided by {decidedBy}</span>
+      </div>
+      <textarea
+        aria-label={`Reason for stop rule ${rule.seq}`}
+        placeholder="Reason (required): what you checked and why"
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+        rows={2}
+        className={`${FIELD} block w-full py-1`}
+      />
+      <div className="flex gap-2">
+        <Button size="sm" variant="outline" type="submit" disabled={!reason.trim() || busy}>
+          Record decision
+        </Button>
+        {onCancel && (
+          <Button size="sm" variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+function StopRuleItem({
+  rule,
+  decidedBy,
+  onDecide,
+}: {
+  rule: StopRuleEntry;
+  decidedBy: string;
+  onDecide: (rule: StopRuleEntry, decision: StopDecision, reason: string) => Promise<void>;
+}) {
+  const [again, setAgain] = useState(false);
+  const t = rule.trigger;
+  const where = [t.field, t.stratum, t.direction].filter(Boolean).join(', ');
+  const w = t.window;
+  return (
+    <li className="border-t border-line py-1" data-testid="stop-rule">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className={rule.status === 'pending' ? 'font-medium text-danger' : 'font-medium text-fg'}>{decisionLabel(rule.status)}</span>
+        <span>
+          {t.ruleLabel} ({t.layer}
+          {where ? `: ${where}` : ''})
+        </span>
+        <span className="text-subtle">fired {minute(rule.raisedAt)}</span>
+      </div>
+      <div className="text-subtle">
+        Statistic {num(t.statistic)}, threshold {num(t.threshold)}
+        {t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}. Baseline {count(w.baseline.n, 'exam')} ({day(w.baseline.from)} to{' '}
+        {day(w.baseline.to)}), monitoring {count(w.monitoring.n, 'exam')} ({day(w.monitoring.from)} to {day(w.monitoring.to)}). Model{' '}
+        {t.models.map((m) => `${m.model} ${m.swVersion}`).join(', ') || 'unknown'}
+        {t.encoder ? `; computed with ${t.encoder.model} ${t.encoder.swVersion}` : ''}.
+      </div>
+      <div className="break-words">{t.message}</div>
+      {rule.decisions.length > 0 && (
+        <ul className="mt-0.5 space-y-0.5">
+          {rule.decisions.map((d) => (
+            <li key={d.seq} className="break-words">
+              <span className="font-medium">{decisionLabel(d.decision)}</span> by {d.decidedBy}, {minute(d.at)}: {d.reason}
+            </li>
+          ))}
+        </ul>
+      )}
+      {rule.status === 'pending' ? (
+        <DecisionForm rule={rule} decidedBy={decidedBy} onDecide={onDecide} />
+      ) : again ? (
+        <DecisionForm rule={rule} decidedBy={decidedBy} onDecide={onDecide} onCancel={() => setAgain(false)} />
+      ) : (
+        <Button size="sm" variant="ghost" onClick={() => setAgain(true)}>
+          Change decision
+        </Button>
+      )}
+    </li>
+  );
+}
+
+/** Every stop-rule event, newest first, with a decision form on each one still waiting. */
+export function StopRuleList({
+  rules,
+  decidedBy,
+  onDecide,
+}: {
+  rules: StopRuleEntry[];
+  decidedBy: string;
+  onDecide: (rule: StopRuleEntry, decision: StopDecision, reason: string) => Promise<void>;
+}) {
+  const pending = rules.filter((r) => r.status === 'pending').length;
+  return (
+    <details data-testid="monitoring-stop-rules" open={pending > 0} className="text-caption">
+      <summary className="cursor-pointer text-body-sm text-muted">
+        Stop rules: {count(rules.length, 'event')}, {pending} waiting for a decision
+      </summary>
+      <p className="py-1 text-subtle">
+        Each alarm needs a decision: continue, pause the model, or retrain or escalate. The decision, its reason and who decided
+        go into the audit log.
+      </p>
+      {rules.length === 0 ? (
+        <div className="text-subtle">No stop rule has fired.</div>
+      ) : (
+        <ul>
+          {[...rules].reverse().map((r) => (
+            <StopRuleItem key={r.seq} rule={r} decidedBy={decidedBy} onDecide={onDecide} />
+          ))}
+        </ul>
+      )}
+    </details>
+  );
+}
+
+/** Audit log summary: chain status, head hash, export, and a check against a recorded head. */
+export function AuditLogSection({
+  log,
+  verification,
+  persistent,
+  onExport,
+}: {
+  log: AuditRecord[] | null;
+  verification: AuditVerification | null;
+  persistent: boolean;
+  onExport: () => void;
+}) {
+  const [anchorText, setAnchorText] = useState('');
+  const [anchorResult, setAnchorResult] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const head = verification?.head ?? null;
+
+  async function checkAnchor() {
+    if (!log) return;
+    const hash = anchorText.trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(hash)) {
+      setAnchorResult('Enter a 64-character SHA-256 hash.');
+      return;
+    }
+    const at = log.find((r) => r.hash === hash);
+    if (!at) {
+      setAnchorResult('This hash is not in the log: the log was cut short or rewritten after it was recorded, or it belongs to another profile.');
+      return;
+    }
+    const v = await verifyAuditLog(log, { anchor: { seq: at.seq, hash } });
+    setAnchorResult(
+      v.ok
+        ? `Matches record ${at.seq}; the log up to it is unchanged${at.seq < log.length - 1 ? ` and ${count(log.length - 1 - at.seq, 'record')} were added since` : ''}.`
+        : `Record ${at.seq} matches, but the chain is broken: ${v.broken?.message}.`,
+    );
+  }
+
+  return (
+    <div data-testid="monitoring-audit" className="space-y-1 text-caption">
+      <div className="text-body-sm text-muted">Audit log</div>
+      {!log || !verification ? (
+        <div className="text-subtle">Reading the audit log…</div>
+      ) : (
+        <>
+          <div className="flex items-start gap-1">
+            {verification.ok ? (
+              <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-success" aria-hidden />
+            ) : (
+              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-danger" aria-hidden />
+            )}
+            <span data-testid="audit-status" className={verification.ok ? '' : 'text-danger'}>
+              {verification.ok
+                ? `${count(log.length, 'record')}, hash chain intact.`
+                : `Hash chain broken at record ${verification.broken?.seq ?? verification.broken?.index}: ${verification.broken?.message}.`}
+            </span>
+          </div>
+          {head && (
+            <div className="space-y-0.5">
+              <div className="text-subtle">
+                Head (record {head.seq}). Write this down or sign it outside TAMIAS: a local chain shows edits in the middle,
+                but someone who can write this browser's storage could rewrite the whole chain.
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <code data-testid="audit-head-hash" className="break-all font-mono">
+                  {head.hash}
+                </code>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    void navigator.clipboard
+                      ?.writeText(head.hash)
+                      .then(() => setCopied(true))
+                      .catch(() => undefined)
+                  }
+                >
+                  <Copy className="h-3 w-3" aria-hidden />
+                  {copied ? 'Copied' : 'Copy'}
+                </Button>
+              </div>
+            </div>
+          )}
+          {!persistent && <div className="text-warning">This window cannot keep data: the audit log lasts until it is closed.</div>}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" onClick={onExport}>
+              <Download className="h-3 w-3" aria-hidden />
+              Export audit log (NDJSON)
+            </Button>
+            <input
+              aria-label="Recorded head hash"
+              placeholder="Recorded head hash"
+              value={anchorText}
+              onChange={(e) => {
+                setAnchorText(e.target.value);
+                setAnchorResult(null);
+              }}
+              className={`${FIELD} h-7 w-72 font-mono`}
+            />
+            <Button size="sm" variant="ghost" disabled={!anchorText.trim()} onClick={() => void checkAnchor()}>
+              <ShieldCheck className="h-3 w-3" aria-hidden />
+              Check
+            </Button>
+          </div>
+          {anchorResult && <div data-testid="audit-anchor-result">{anchorResult}</div>}
+        </>
+      )}
+    </div>
+  );
+}

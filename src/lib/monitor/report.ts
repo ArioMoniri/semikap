@@ -16,8 +16,10 @@ import {
   type PeriodUnit,
   type ReferenceKind,
 } from './concordance';
-import { monitorDrift, type MonitorDriftResult, type WindowConfig } from './drift';
+import { monitorDrift, type DriftParameters, type MonitorDriftResult, type WindowConfig } from './drift';
 import type { EmbeddingDriftResult } from './embedding-drift';
+import type { AuditHead } from './audit-log';
+import type { StopRuleEntry } from './stop-rules';
 import type { MonitorRecord } from './schema';
 import { monitorSubgroups, type MonitorMetric, type SubgroupField, type SubgroupTable } from './subgroups';
 
@@ -44,6 +46,13 @@ export interface MonitoringReport {
   embeddingDrift: EmbeddingDriftResult | null;
   subgroups: SubgroupSection[];
   checklist: Checklist;
+  /**
+   * Stop-rule events from the profile's audit log, added by the caller at
+   * export time. Absent: the report has no stop-rule section.
+   */
+  stopRules?: StopRuleEntry[];
+  /** Head of the profile's audit log when the report was made. */
+  auditHead?: AuditHead | null;
 }
 
 export interface MonitoringReportOptions {
@@ -51,20 +60,22 @@ export interface MonitoringReportOptions {
   reference?: ReferenceKind;
   period?: PeriodUnit;
   windows?: WindowConfig;
-  /** Field for per-stratum output-drift detectors (e.g. scannerModel). */
-  stratifyBy?: 'scannerModel' | 'site' | 'manufacturer' | 'stationName' | 'softwareVersion';
+  /** Field for per-stratum output-drift detectors (e.g. modelName). */
+  stratifyBy?: 'modelName' | 'site' | 'manufacturer' | 'stationName' | 'softwareVersion';
   /** Subgroup tables to include; defaults cover scanner, site, age band and sex. */
   subgroups?: { field: SubgroupField; metric: MonitorMetric }[];
   minN?: number;
   benchmarkRecords?: readonly BenchmarkRecord[];
   /** Embedding drift result to include; its alarms join the other drift alarms. */
   embeddingDrift?: EmbeddingDriftResult | null;
+  /** Alarm limits that replace the defaults in `DRIFT_DEFAULTS` (CUSUM h, PSI alarm, alpha, ...). */
+  params?: Partial<DriftParameters>;
 }
 
 const DEFAULT_REPORT_SUBGROUPS: { field: SubgroupField; metric: MonitorMetric }[] = [
-  { field: 'scannerModel', metric: 'agreement' },
-  { field: 'scannerModel', metric: 'npa' },
-  { field: 'scannerModel', metric: 'ppa' },
+  { field: 'modelName', metric: 'agreement' },
+  { field: 'modelName', metric: 'npa' },
+  { field: 'modelName', metric: 'ppa' },
   { field: 'site', metric: 'agreement' },
   { field: 'ageBand', metric: 'agreement' },
   { field: 'sex', metric: 'agreement' },
@@ -74,7 +85,7 @@ export function buildMonitoringReport(records: readonly MonitorRecord[], opts: M
   const reference = opts.reference ?? 'read';
   const period = opts.period ?? 'month';
   const generatedAt = opts.generatedAt ?? new Date().toISOString();
-  const times = records.map((r) => r.examDateTime).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const times = records.map((r) => r.examDate).sort((a, b) => Date.parse(a) - Date.parse(b));
   const ordinal = ordinalAgreement(records);
   const embeddingDrift = opts.embeddingDrift ?? null;
   const base =
@@ -83,6 +94,7 @@ export function buildMonitoringReport(records: readonly MonitorRecord[], opts: M
           reference,
           ...(opts.windows ? { windows: opts.windows } : {}),
           ...(opts.stratifyBy ? { stratifyBy: opts.stratifyBy } : {}),
+          ...(opts.params ? { params: opts.params } : {}),
         })
       : null;
   // Embedding alarms join the same list, alarms before warnings as in monitorDrift.
@@ -100,7 +112,7 @@ export function buildMonitoringReport(records: readonly MonitorRecord[], opts: M
     nRecords: records.length,
     firstExam: times[0] ?? null,
     lastExam: times[times.length - 1] ?? null,
-    models: [...new Set(records.map((r) => `${r.ai.modelId} ${r.ai.modelVersion}`))].sort(),
+    models: [...new Set(records.map((r) => `${r.aiResult.model} ${r.aiResult.swVersion}`))].sort(),
     reference,
     period,
     concordance: monitorConcordance(records, { reference }),

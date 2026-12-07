@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
@@ -36,7 +37,7 @@ test('monitoring panel imports records and shows concordance, drift, subgroups a
   await expect(alarms.getByTestId('monitoring-alarms-performance')).toContainText(/\d+ alarms?, \d+ warnings?/);
 
   // Subgroups: NPA by scanner model flags the updated scanner.
-  await panel.getByLabel('Subgroup field').selectOption('scannerModel');
+  await panel.getByLabel('Subgroup field').selectOption('modelName');
   await panel.getByLabel('Subgroup metric').selectOption('npa');
   const sub = panel.getByTestId('monitoring-subgroups');
   await expect(sub.getByRole('row', { name: /Revolution CT/ })).toContainText('CI below overall');
@@ -66,8 +67,72 @@ test('monitoring panel imports records and shows concordance, drift, subgroups a
     panel.getByRole('button', { name: 'Export records (CSV)' }).click(),
   ]);
   const lines = readFileSync((await csv.path())!, 'utf8').split('\n');
-  expect(lines[0]).toMatch(/^exam_id,patient_key,exam_datetime,/);
+  expect(lines[0]).toMatch(/^accession_number,acr_id,exam_date,/);
   expect(lines).toHaveLength(201);
+
+  expect(errors).toEqual([]);
+});
+
+test('alarms open stop-rule events that need a decision, and everything lands in a verified audit log', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/#/benchmark/monitoring');
+  const panel = page.getByTestId('monitoring-panel');
+  await expect(panel).toBeVisible();
+  await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles(SAMPLE);
+  await expect(panel).toContainText('200 exams');
+
+  // Each alarm of the fixture opens one stop-rule event, all waiting.
+  const stop = panel.getByTestId('monitoring-stop-rules');
+  await expect(stop.locator('summary')).toHaveText(/Stop rules: (\d+) events, \1 waiting for a decision/);
+  const first = stop.getByTestId('stop-rule').first();
+  await expect(first).toContainText('Waiting for a decision');
+  await expect(first).toContainText('ich-triage 3.1.0');
+
+  // Record a decision; the profile is the one who decided.
+  await first.getByRole('combobox').selectOption('pause');
+  const record = first.getByRole('button', { name: 'Record decision' });
+  await expect(record).toBeDisabled();
+  await first.getByRole('textbox').fill('Positive rate rose on one scanner; paused while 20 cases are reviewed.');
+  await record.click();
+  await expect(first).toContainText(/Pause the model by .+: Positive rate rose on one scanner/);
+  await expect(stop.locator('summary')).toHaveText(/(\d+) events, \d+ waiting/);
+
+  // A limit change is logged; the chain stays intact and the head is shown.
+  const audit = panel.getByTestId('monitoring-audit');
+  const status = audit.getByTestId('audit-status');
+  await expect(status).toContainText('hash chain intact');
+  const before = (await status.textContent())!;
+  await panel.getByLabel('Alarm limit: CUSUM h').fill('5');
+  await expect(status).not.toHaveText(before);
+  await expect(status).toContainText('hash chain intact');
+  const head = audit.getByTestId('audit-head-hash');
+  await expect(head).toHaveText(/^[0-9a-f]{64}$/);
+
+  // The head checks out against itself.
+  const recorded = (await head.textContent())!;
+  await audit.getByLabel('Recorded head hash').fill(recorded);
+  await audit.getByRole('button', { name: 'Check' }).click();
+  await expect(audit.getByTestId('audit-anchor-result')).toContainText('the log up to it is unchanged');
+
+  // The HTML report lists the stop rules and prints a head hash.
+  const [report] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Export HTML report' }).click()]);
+  const html = readFileSync((await report.path())!, 'utf8');
+  expect(html).toContain('Stop-rule decisions');
+  expect(html).toContain('Positive rate rose on one scanner');
+  expect(html).toMatch(/Audit log head: record \d+, SHA-256 <code>[0-9a-f]{64}<\/code>/);
+
+  // The audit export carries the head hash and every kind of event, including its own export.
+  const [file] = await Promise.all([page.waitForEvent('download'), audit.getByRole('button', { name: 'Export audit log (NDJSON)' }).click()]);
+  const lines = readFileSync((await file.path())!, 'utf8').trimEnd().split('\n').map((l) => JSON.parse(l));
+  const [header, ...records] = lines;
+  expect(header.schema).toBe('tamias.audit.v1');
+  expect(header.records).toBe(records.length);
+  expect(header.head.hash).toBe(records[records.length - 1].hash);
+  const kinds = new Set(records.map((r: { kind: string }) => r.kind));
+  for (const k of ['records.import', 'alarm.raised', 'alarm.acknowledged', 'settings.change', 'export']) expect(kinds).toContain(k);
+  expect(records[records.length - 1].data.what).toBe('audit-log');
+  await expect(head).toHaveText(header.head.hash);
 
   expect(errors).toEqual([]);
 });
@@ -81,7 +146,7 @@ test('monitoring panel rejects a file with identifier columns and says why', asy
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles({
     name: 'bad.csv',
     mimeType: 'text/csv',
-    buffer: Buffer.from('exam_id,patient_name,exam_datetime\ne000000000000001,DOE^JANE,2024-01-01\n'),
+    buffer: Buffer.from('accession_number,patient_name,exam_date\ne000000000000001,DOE^JANE,2024-01-01\n'),
   });
   await expect(panel.getByRole('alert')).toContainText('direct identifier');
   await expect(panel).not.toContainText('200 exams');
@@ -94,12 +159,13 @@ test('monitoring panel pseudonymises raw accession numbers on request', async ({
     await page.goto('/#/benchmark/monitoring');
   }
   const csv = [
-    'exam_id,patient_key,exam_datetime,ai_model_id,ai_model_version,ai_result,read_result,read_source',
+    'accession_number,acr_id,exam_date,ai_model,ai_sw_version,ai_result,read_result,read_source',
     '12345678,MRN0042,2024-02-01,m,1,positive,positive,manual',
     'ACC20240001,MRN0043,2024-02-02,m,1,negative,negative,manual',
   ].join('\n');
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles({
-    name: 'raw.csv',
+    // File names can carry identifiers; this one must not reach the audit log.
+    name: 'MRN123_ICH.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(csv),
   });
@@ -110,6 +176,18 @@ test('monitoring panel pseudonymises raw accession numbers on request', async ({
   await expect(panel).toContainText("4 ids hashed with this profile's salt");
   await expect(panel).not.toContainText('12345678');
 
+  // The import is logged as "CSV import" with the file's hash; Forget logs no name either.
+  await panel.getByRole('button', { name: 'Forget records' }).click();
+  const audit = panel.getByTestId('monitoring-audit');
+  const [file] = await Promise.all([page.waitForEvent('download'), audit.getByRole('button', { name: 'Export audit log (NDJSON)' }).click()]);
+  const log = readFileSync((await file.path())!, 'utf8');
+  expect(log).not.toContain('MRN123');
+  const records = log.trimEnd().split('\n').slice(1).map((l) => JSON.parse(l));
+  const imported = records.find((r: { kind: string }) => r.kind === 'records.import');
+  expect(imported.data.source).toBe('CSV import');
+  expect(imported.data.fileSha256).toBe(createHash('sha256').update(csv).digest('hex'));
+  expect(records.some((r: { kind: string }) => r.kind === 'records.clear')).toBe(true);
+
   // An empty file is reported, not silently loaded.
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles({
     name: 'empty.ndjson',
@@ -117,4 +195,56 @@ test('monitoring panel pseudonymises raw accession numbers on request', async ({
     buffer: Buffer.from('\n'),
   });
   await expect(panel.getByRole('alert')).toContainText('file contains no records');
+});
+
+test('Assess-AI reports, exports and import of an Assess-AI AI Results CSV', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/#/benchmark/monitoring');
+  const panel = page.getByTestId('monitoring-panel');
+  await expect(panel).toBeVisible();
+  await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles(SAMPLE);
+  await expect(panel).toContainText('200 exams');
+
+  // Accrual and completeness.
+  const accrual = panel.getByTestId('monitoring-accrual');
+  await expect(accrual).toContainText('200 accessions');
+  await expect(accrual).toContainText('AI results 200');
+
+  // Concordance by use case and algorithm, by month, with intervals.
+  const conc = panel.getByTestId('monitoring-concordance');
+  await expect(conc.getByLabel('Use case and algorithm')).toContainText('ICH');
+  await expect(conc.getByRole('row', { name: /^2024-01/ })).toContainText(/%\s\(\d/);
+
+  // Discordant cases download with the DART column names.
+  const cases = panel.getByTestId('monitoring-cases');
+  const [casesFile] = await Promise.all([page.waitForEvent('download'), cases.getByRole('button', { name: 'Download cases (CSV)' }).click()]);
+  const caseLines = readFileSync((await casesFile.path())!, 'utf8').split('\n');
+  expect(caseLines[0]).toMatch(/^Accession #,Patient Id,Physician Id,Study Date,Scanner Manufacturer,/);
+  expect(caseLines.slice(1).every((l) => l.includes(',Discordant,'))).toBe(true);
+
+  // Assess-AI AI Results CSV: the specification's columns, one row per record, gaps listed first.
+  const exp = panel.getByTestId('monitoring-assess-ai-export');
+  await expect(exp.getByTestId('assess-ai-gaps')).toContainText('Manufacturer');
+  const [aiCsv] = await Promise.all([page.waitForEvent('download'), exp.getByRole('button', { name: 'Export AI Results CSV (Assess-AI)' }).click()]);
+  const lines = readFileSync((await aiCsv.path())!, 'utf8').split('\n');
+  expect(lines[0]).toBe(
+    'Patient Identifier,Accession Number,Study Date,Result Indicator,AI Result,Manufacturer,Model,Software Version,Platform,Inference Date,Age,Sex,Race,Ethnicity,Exam Name,Modality,Body Part Examined,Contrast Indication',
+  );
+  expect(lines).toHaveLength(201);
+
+  // An Assess-AI file with raw ids is refused, then pseudonymised and read.
+  const raw = [
+    lines[0],
+    'PID-123-ABC,AN123456,20240624,ICH,Present,Company B,ICH Triage,3.1.0,PlatformXYZ,20240624,67,F,2106-3,N,CT HEAD,CT,HEAD,no',
+    'PID-124-ABC,AN123457,20240625,ICH,Absent,Company B,ICH Triage,3.1.0,PlatformXYZ,20240625,45,M,,,CT HEAD,CT,HEAD,no',
+  ].join('\n');
+  await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles({ name: 'assess-ai.csv', mimeType: 'text/csv', buffer: Buffer.from(raw) });
+  const alert = panel.getByRole('alert');
+  await expect(alert).toContainText('Accession Number: must be a pseudonymised hash');
+  await alert.getByRole('button', { name: 'Pseudonymise IDs and import' }).click();
+  await expect(panel).toContainText('2 exams');
+  await expect(panel).not.toContainText('AN123456');
+
+  expect(errors).toEqual([]);
 });

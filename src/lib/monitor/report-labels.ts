@@ -24,7 +24,7 @@ export interface ReportsImportResult {
   errors: { line: number; message: string }[];
 }
 
-const ID_COLUMNS = ['id', 'report_id', 'exam_id', 'examid', 'accession', 'accession_number', 'study_id', 'case_id'];
+const ID_COLUMNS = ['id', 'report_id', 'accession_number', 'accessionnumber', 'accession', 'exam_id', 'examid', 'study_id', 'case_id'];
 const TEXT_COLUMNS = ['report', 'report_text', 'text', 'reporttext', 'narrative', 'body'];
 
 /** Reports from CSV or TSV: one row per report, with an id column and a report column. */
@@ -205,7 +205,7 @@ export async function applyLabelsToMonitorRecords(
   rows: readonly LabelRow[],
   opts: ApplyOptions,
 ): Promise<ApplyResult> {
-  const byExam = new Map(records.map((r, i) => [r.examId, i]));
+  const byExam = new Map(records.map((r, i) => [r.accessionNumber, i]));
   const updates = new Map<number, LabelRow>();
   const unmatched: string[] = [];
   for (const row of rows) {

@@ -2,7 +2,8 @@
  * Local profile menu (top bar). No backend: a profile is a named on-device
  * workspace that namespaces the user's models, datasets and benchmark runs.
  * Gated profiles require a passphrase (verified against a local PBKDF2
- * verifier, never uploaded, never used to decrypt anything).
+ * verifier, never uploaded, never used to decrypt anything). Deleting a
+ * profile removes its data from this computer (lib/state/profile-delete.ts).
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -10,13 +11,13 @@ import { Check, Lock, LogOut, Plus, Trash2 } from 'lucide-react';
 import {
   listProfiles,
   createProfile,
-  deleteProfile,
   verifyPassphrase,
   setActiveProfileId,
   getProfile,
   type Profile,
 } from '../lib/workspace/profiles';
 import { listRecords } from '../lib/benchmark/store';
+import { deleteProfileAndData } from '../lib/state/profile-delete';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { confirmCloseStudy } from '../lib/ohif/session';
 import { Button } from './ui/Button';
@@ -118,12 +119,24 @@ export function WorkspacePicker() {
     }
   }
 
-  function onDelete(id: string) {
-    if (currentProfileId === id && !mayLeave('Deleting the active profile')) return;
-    deleteProfile(id);
-    if (currentProfileId === id) {
+  async function onDelete(p: Profile) {
+    setError(null);
+    const active = currentProfileId === p.id;
+    if (active && !mayLeave('Deleting the active profile')) return;
+    const sure =
+      typeof window.confirm !== 'function' ||
+      window.confirm(
+        `Delete the profile ${p.name}? Its recent files, model lists, foundation-model settings and saved results are removed from this computer, with the stored models no other profile uses. This cannot be undone.`
+      );
+    if (!sure) return;
+    if (active) {
       setCurrentProfile(null);
       setRecords([]);
+    }
+    try {
+      await deleteProfileAndData(p.id);
+    } catch (e) {
+      setError(`Could not delete all of the profile's data: ${(e as Error).message}`);
     }
     bump();
   }
@@ -188,7 +201,7 @@ export function WorkspacePicker() {
                     </span>
                     <span className="truncate">{p.name}</span>
                   </button>
-                  <Button variant="ghost" size="icon-sm" onClick={() => onDelete(p.id)} aria-label={`Delete profile ${p.name}`}>
+                  <Button variant="ghost" size="icon-sm" onClick={() => void onDelete(p)} aria-label={`Delete profile ${p.name}`}>
                     <Trash2 />
                   </Button>
                 </div>

@@ -14,6 +14,15 @@ user's disk, or from Hugging Face only when the user presses **Download from Hug
 Face**. Downloads are kept in this browser's private storage (OPFS,
 `tamias-foundation/<repo>@<revision>#<dtype>/`) and reused offline.
 
+**Per profile.** The stored files are shared, but each profile has its own list of the
+models it downloaded, and **Use stored copy** only offers those; **Remove stored copy**
+deletes the files once no other profile lists them. Models stored before profiles had
+their own lists belong to the Local profile. The model picked under Run, the load device,
+the benchmark mode, models, k and folds are saved per profile; the last embeddings are
+kept in memory for the session, per profile. Switching profile unloads every foundation
+model, and deleting a profile removes its settings and the stored models only it used
+(`src/lib/foundation/profile-state.ts`).
+
 **Downloads.** Hugging Face serves `resolve/` URLs through redirects: small files to
 `huggingface.co/api/resolve-cache/…`, large ones to its CDN (`us.aws.cdn.hf.co`,
 `cas-bridge.xethub.hf.co`). The Content-Security-Policy (`connect-src`) therefore allows

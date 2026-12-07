@@ -61,6 +61,11 @@ test('embedding drift: two image folders, alarms with the other drift alarms, sa
   await expect(layer).toContainText(/Embedding \(image distribution\): [1-9]\d* alarms?/);
   await expect(layer).toContainText('MMD');
 
+  // Each embedding alarm opens a stop-rule event that waits for a decision and names the encoder.
+  const embRule = panel.getByTestId('monitoring-stop-rules').getByTestId('stop-rule').filter({ hasText: 'Input change: ' }).first();
+  await expect(embRule).toContainText('Waiting for a decision');
+  await expect(embRule).toContainText(/computed with \S.* \d\S*/);
+
   // The HTML report includes the embedding drift section.
   const [report] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Export HTML report' }).click()]);
   const html = readFileSync((await report.path())!, 'utf8');
@@ -83,6 +88,16 @@ test('embedding drift: two image folders, alarms with the other drift alarms, sa
   await expect(drift.getByTestId('embedding-drift-result')).toContainText('Current (');
   await expect(drift.getByTestId('embedding-drift-result')).toContainText('against Baseline Q3');
 
+  // The audit log has each run, with the encoder but no set names, and the stop-rule events.
+  const [auditFile] = await Promise.all([page.waitForEvent('download'), panel.getByTestId('monitoring-audit').getByRole('button', { name: 'Export audit log (NDJSON)' }).click()]);
+  const auditText = readFileSync((await auditFile.path())!, 'utf8');
+  const auditRecords = auditText.trimEnd().split('\n').slice(1).map((l) => JSON.parse(l) as { kind: string; data: Record<string, unknown> });
+  const runs = auditRecords.filter((r) => r.kind === 'embedding-drift.run');
+  expect(runs).toHaveLength(2);
+  expect(runs[0]!.data.encoder).toMatchObject({ model: expect.any(String), swVersion: expect.any(String) });
+  expect(auditRecords.some((r) => r.kind === 'alarm.raised' && (r.data.trigger as { layer: string }).layer === 'embedding')).toBe(true);
+  for (const name of ['central', 'edges']) expect(auditText).not.toContain(name);
+
   expect(errors).toEqual([]);
 });
 
@@ -98,9 +113,9 @@ test('labels from reports: review, override, export and use as the read', async 
     .trim()
     .split('\n')
     .slice(0, 3)
-    .map((l) => (JSON.parse(l) as { examId: string }).examId);
+    .map((l) => (JSON.parse(l) as { accessionNumber: string }).accessionNumber);
   const csv = [
-    'exam_id,report',
+    'accession_number,report',
     `${ids[0]},"FINDINGS: Hyperdense collection over the left convexity.\nIMPRESSION: Acute subdural hemorrhage."`,
     `${ids[1]},"IMPRESSION: No evidence of intracranial hemorrhage."`,
     `${ids[2]},"IMPRESSION: Hemorrhage cannot be excluded."`,

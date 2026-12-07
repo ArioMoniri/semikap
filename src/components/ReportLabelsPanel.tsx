@@ -71,13 +71,13 @@ function Evidence({ text, e }: { text: string; e: Mention }) {
 
 export function ReportLabelsPanel({
   recordCount,
-  useCases,
+  resultIndicators,
   onApply,
 }: {
   /** Monitoring records loaded; labels can be applied when there are any. */
   recordCount: number;
-  /** AI use cases in the records ("ICH", "PE"), to suggest the finding. */
-  useCases: string[];
+  /** AI result indicators in the records (aiResult.resultIndicator: "ICH", "PE"), to suggest the finding. */
+  resultIndicators: string[];
   onApply(rows: LabelRow[], opts: Omit<ApplyOptions, 'salt'>): Promise<ApplyResult>;
 }) {
   const [reports, setReports] = useState<ReportText[]>([]);
@@ -193,7 +193,7 @@ export function ReportLabelsPanel({
     );
   }
 
-  const suggested = useCases.map((u) => u.toLowerCase());
+  const suggested = resultIndicators.map((u) => u.toLowerCase());
 
   return (
     <div data-testid="report-labels" className="space-y-2">
@@ -280,7 +280,7 @@ export function ReportLabelsPanel({
               {lexicon.findings.map((f) => (
                 <option key={f.id} value={f.id}>
                   {f.label}
-                  {suggested.some((u) => f.id.includes(u) || f.label.toLowerCase().includes(u)) ? ' (AI use case)' : ''}
+                  {suggested.some((u) => f.id.includes(u) || f.label.toLowerCase().includes(u)) ? ' (AI result indicator)' : ''}
                 </option>
               ))}
             </select>

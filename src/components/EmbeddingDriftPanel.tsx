@@ -4,7 +4,8 @@
  * a set saved earlier in this profile), embed them on this device, and compare
  * the two distributions with MMD², a domain classifier and KS on principal
  * components. The statistics run in the foundation evaluation worker; the
- * alarms join the other drift alarms through `onResult`. Saved sets keep the
+ * alarms join the other drift alarms through `onResult`, which also passes the
+ * encoder so the alarms open stop-rule events that name it. Saved sets keep the
  * vectors, the model and a name ("Reference", "Current" or what the user
  * types), not file, folder or series names, and no pixels.
  */
@@ -18,7 +19,7 @@ import type { ImageSource } from '../lib/foundation/image-source';
 import { foundationRuntime } from '../lib/foundation/runtime';
 import { modelRef, useFoundationStore, type LoadedFoundationModel } from '../lib/foundation/store';
 import { EMBEDDING_DRIFT_DEFAULTS, type EmbeddingDriftResult } from '../lib/monitor/embedding-drift';
-import { comparableSets, embeddingSet, embeddingSetName, type EmbeddingModelId, type EmbeddingSet, type EmbeddingSide } from '../lib/monitor/embedding-sets';
+import { comparableSets, embeddingSet, embeddingSetName, encoderVersion, type EmbeddingModelId, type EmbeddingSet, type EmbeddingSide } from '../lib/monitor/embedding-sets';
 import { useCurrentSeriesSource } from '../lib/ohif/use-current-series';
 import { clearEmbeddingSet, loadEmbeddingSets, saveEmbeddingSet } from '../lib/state/profile-data';
 import { count } from '../lib/ui/format';
@@ -149,7 +150,8 @@ export function EmbeddingDriftPanel({
   showAlarms,
 }: {
   profileId: string | null;
-  onResult(r: EmbeddingDriftResult | null): void;
+  /** A finished run with the encoder (model id and revision) both sets were embedded with; null when cleared. */
+  onResult(r: EmbeddingDriftResult | null, encoder?: { model: string; swVersion: string }): void;
   /** List the alarms here too (when no monitoring records are loaded to show them with the others). */
   showAlarms: boolean;
 }) {
@@ -229,7 +231,7 @@ export function EmbeddingDriftPanel({
         ctl.signal,
       );
       setResult(r);
-      onResult(r);
+      onResult(r, encoderVersion(a.model));
     } catch (e) {
       if (ctl.signal.aborted) setNotice('Cancelled.');
       else setError((e as Error).message);

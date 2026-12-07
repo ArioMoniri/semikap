@@ -15,7 +15,7 @@ import {
   overrideLabel,
   parseReportsCsv,
 } from '../src/lib/monitor/report-labels';
-import { monitorRecordsToCsv, parseMonitorNdjson, pseudonymise } from '../src/lib/monitor/schema';
+import { MONITOR_SCHEMA, monitorRecordsToCsv, monitorRecordsToNdjson, parseMonitorCsv, parseMonitorNdjson, pseudonymise } from '../src/lib/monitor/schema';
 
 const label = (text: string, finding: string, opts?: Parameters<typeof labelFor>[3]) => labelFor(text, finding, DEFAULT_LEXICON, opts).label;
 
@@ -416,7 +416,7 @@ describe('labels, overrides and exports', () => {
 
 describe('labels as the monitoring reference', () => {
   const sample = parseMonitorNdjson(readFileSync('examples/monitoring/sample.ndjson', 'utf8')).records.slice(0, 4);
-  const ids = sample.map((r) => r.examId);
+  const ids = sample.map((r) => r.accessionNumber);
 
   it('replaces the read of matching exams and records provenance', async () => {
     const reports = [
@@ -456,10 +456,36 @@ describe('labels as the monitoring reference', () => {
     expect(skipped.skipped).toBe(1);
   });
 
+  it('matches tamias.monitor.v2 records by accessionNumber and round-trips the read', async () => {
+    expect(sample.every((r) => r.schema === MONITOR_SCHEMA)).toBe(true);
+    const rows = labelReports([{ id: ids[0]!, text: 'IMPRESSION: No intracranial hemorrhage.' }], DEFAULT_LEXICON);
+    const out = await applyLabelsToMonitorRecords(sample, rows, {
+      findingId: 'hemorrhage',
+      extractorVersion: EXTRACTOR_VERSION,
+      labelDateTime: '2026-12-07T00:00:00Z',
+    });
+    expect(out.matched).toBe(1);
+    const changed = out.records[0]!;
+    // Only the read changes; the v2 fields stay as they were.
+    expect({ ...changed, read: undefined }).toEqual({ ...sample[0]!, read: undefined });
+    expect(changed.accessionNumber).toBe(ids[0]);
+    expect(changed.aiResult).toEqual(sample[0]!.aiResult);
+    const want = { result: 'negative', source: 'report-rules', extractorVersion: EXTRACTOR_VERSION, labelDateTime: '2026-12-07T00:00:00Z' };
+    expect(changed.read).toEqual(want);
+    const fromNdjson = parseMonitorNdjson(monitorRecordsToNdjson(out.records));
+    expect(fromNdjson.errors).toEqual([]);
+    expect(fromNdjson.records[0]).toEqual(changed);
+    const fromCsv = parseMonitorCsv(monitorRecordsToCsv(out.records));
+    expect(fromCsv.errors).toEqual([]);
+    expect(fromCsv.records[0]!.accessionNumber).toBe(ids[0]);
+    expect(fromCsv.records[0]!.schema).toBe(MONITOR_SCHEMA);
+    expect(fromCsv.records[0]!.read).toMatchObject(want);
+  });
+
   it('matches raw report ids through the profile salt', async () => {
     const salt = 's'.repeat(64);
     const hashed = await pseudonymise('ACC-0001', salt);
-    const records = [{ ...sample[0]!, examId: hashed }];
+    const records = [{ ...sample[0]!, accessionNumber: hashed }];
     const rows = labelReports([{ id: 'ACC-0001', text: 'No hemorrhage.' }], DEFAULT_LEXICON);
     const out = await applyLabelsToMonitorRecords(records, rows, {
       findingId: 'hemorrhage',

@@ -18,6 +18,8 @@ viewer. This view uses OpenSeadragon for everything else.
 |---|---|
 | Pyramidal viewer (pan, zoom, fit, 1:1, reset) | OpenSeadragon with an in-memory tile bridge; no tile ever touches the network |
 | OME-TIFF, pyramidal TIFF, Aperio SVS, Hamamatsu NDPI | Pyramids as a top-level IFD chain or as SubIFDs (OME-TIFF 6); 2× and 4× level steps |
+| Leica SCN, 3DHISTECH MRXS, Zeiss CZI | Read natively; limits per format are in the table under [Opening your own slides](#opening-your-own-slides) |
+| JPEG 2000 | Aperio SVS tiles (compression 33003, 33005) and other JPEG 2000 TIFFs; stand-alone `.jp2` / `.j2k` images |
 | PNG and JPEG | Single level |
 | Scan resolution (µm/px) | Read from OME-XML, the Aperio description or the TIFF resolution tags; otherwise from a sidecar or entered by hand |
 | Cursor readout | Level-0 pixel and µm position |
@@ -43,14 +45,20 @@ viewer. This view uses OpenSeadragon for everything else.
 ## Opening your own slides
 
 Click **Open slide** or drop a file on the Slide section. The format is
-detected from the file content, so the extension does not matter.
+detected from the file content, so the extension does not matter. An MRXS
+slide is several files; use **Open folder** or drop the folder (see
+[MRXS](#3dhistech-mrxs)).
 
 | Format | How it is read | Resolution source |
 |---|---|---|
 | OME-TIFF (`.ome.tif`) | geotiff.js; levels from the IFD chain or SubIFDs; little- or big-endian | OME-XML `PhysicalSizeX/Y` (converted from mm or nm when given) |
 | Pyramidal TIFF (`.tif`) | as OME-TIFF | `XResolution`/`YResolution` with `ResolutionUnit` cm or inch |
-| Aperio SVS (`.svs`) | TIFF path; the label and macro images are skipped; JPEG tiles only | `MPP = …` in `ImageDescription` |
+| Aperio SVS (`.svs`) | TIFF path; the label and macro images are skipped; JPEG or JPEG 2000 tiles | `MPP = …` in `ImageDescription` |
 | Hamamatsu NDPI (`.ndpi`) | TIFF path, files under 4 GB; YCbCr converted to RGB | resolution tags |
+| Leica SCN (`.scn`) | TIFF path; the XML description picks the pyramid of the first brightfield image; the macro (overview) image is skipped | `<pixels>` sizes against the image's physical size in the XML |
+| 3DHISTECH MRXS (`.mrxs` and its folder) | `Slidedat.ini`, `Index.dat` and `Data*.dat`; JPEG, PNG and BMP camera images placed by the stored camera positions | `MICROMETER_PER_PIXEL_X/Y` in `Slidedat.ini` |
+| Zeiss CZI (`.czi`) | subblock directory; uncompressed, JPEG and Zstandard subblocks; pyramid subblocks as zoom levels | `Scaling` in the XML metadata |
+| JPEG 2000 (`.jp2`, `.j2k`) | OpenJPEG (WebAssembly); the wavelet levels serve as the pyramid; up to 64 megapixels | `res` box of a `.jp2`, else sidecar or manual entry |
 | PNG, JPEG | decoded once with `createImageBitmap` | sidecar or manual entry |
 
 TIFF compression: none, JPEG, LZW, Deflate, PackBits, LERC, Zstandard and
@@ -61,29 +69,83 @@ YCbCr (NDPI), MinIsWhite, palette, CMYK and CIELab are converted to RGB.
 A slide file is held in browser memory while it is open. If a file cannot be
 opened, the error says why and the current slide stays on screen.
 
-- **JPEG 2000** (Aperio compression 33003 or 33005) is detected when the
-  slide opens. TAMIAS does not decode it in the browser: no maintained
-  JPEG 2000 decoder ships with the app, and adding OpenJPEG compiled to
-  WebAssembly would add about a megabyte for one scanner setting. Re-save
-  the slide with JPEG tiles, which keeps the pyramid and the calibration:
-
-  ```sh
-  vips tiffsave input.svs out.tif --tile --pyramid --compression jpeg --Q 90 --bigtiff
-  ```
-
-  or open it in QuPath and use File > Export > OME-TIFF with JPEG
-  compression.
 - Other TIFF-family failures include a conversion recipe for the vendor
   format (`bioformats2raw input.svs out.zarr && raw2ometiff out.zarr
   out.ome.tif`, or QuPath). For an OME-TIFF the error suggests re-exporting
   it instead.
+
+### Support by format
+
+What each format does today, and what it does not. Every format below was
+checked with small synthetic files written by the tests (unit tests, and
+in Chromium by `e2e/pathology.spec.ts`); none was checked against a real
+scanner file of that format yet. The opt-in real-slide suite runs against
+real files when they are present:
+
+```sh
+E2E_WSI_DIR=/path/to/slides npx playwright test e2e/pathology.spec.ts -g "real slides"
+```
+
+It opens the OpenSlide test slides it knows by name (including
+`CMU-1-JP2K-33005.svs` and `Leica-1.scn`), every `.czi` file in the folder,
+and every `.mrxs` file whose data folder sits next to it.
+
+| Format | Opens | Not supported (the error says so) |
+|---|---|---|
+| JPEG 2000 in TIFF / SVS | Aperio 33003 (YCbCr) and 33005 (RGB), and TIFF compression 34712; 8- to 16-bit, 1, 3 or 4 components | subsampled components, signed samples, more than 16 bits |
+| Stand-alone JPEG 2000 | `.jp2`, `.j2k`, `.j2c`; sYCC converted to RGB | images over 64 megapixels (decoded whole: convert with `vips tiffsave … --tile --pyramid`) |
+| Leica SCN | the first brightfield image of the collection, its pyramid and pixel size | fluorescence images, and any further tissue regions of the slide (only one is shown) |
+| 3DHISTECH MRXS | JPEG, PNG and BMP camera images, all zoom levels, camera positions, slides with empty areas | JPEG XR or other image formats, a slide whose `Data*.dat` files are missing; label and macro images are not shown |
+| Zeiss CZI | uncompressed, JPEG and Zstandard subblocks; Gray8, Gray16, Bgr24, Bgr48, Bgra32; all scenes and mosaic tiles; pyramid subblocks | JPEG XR (the usual Zeiss scanner setting), LZW, floating-point and complex pixels, CZI split over several files; without a pyramid, slides over 256 megapixels |
+
+JPEG 2000 is decoded by OpenJPEG compiled to WebAssembly
+(`@cornerstonejs/codec-openjpeg`, BSD-2-Clause, about 260 KB), in up to four
+workers. When a JPEG 2000 slide cannot be decoded, the error appears when it
+opens, not as blank tiles. Zstandard in CZI uses `zstddec` (MIT and
+BSD-3-Clause), the decoder geotiff.js already uses for Zstandard TIFF.
+
+#### 3DHISTECH MRXS
+
+A scanner writes `Slide.mrxs` next to a folder `Slide/` with the images.
+The `.mrxs` file alone holds no image, so pick both:
+
+- click **Open folder** and choose the folder that holds `Slide.mrxs` and
+  `Slide/` (or the `Slide/` folder itself), or
+- drop the `.mrxs` file and its folder together, or the folder that holds
+  them.
+
+Only the files of the slide's own folder are used. Selecting a folder with
+two slides in it is refused; open one at a time. Camera images are placed
+where the scanner's position record (`VIMSLIDE_POSITION_BUFFER` or the
+compressed `StitchingIntensityLayer`) puts them, as OpenSlide does; without
+one they sit on a grid with the stated overlap. Overlapping areas are
+averaged. Every file of the slide is read into memory, like every other
+format. For an MRXS slide the SHA-256 in exports and the audit log is that
+of `Slidedat.ini`, which carries the slide's unique ID, not of the image
+data.
+
+#### Zeiss CZI
+
+The first channel, focal plane and time point are shown, with every scene
+and mosaic tile of it composited on one canvas. Files saved by ZEN with an
+image pyramid open fast at any zoom; files without one are shown from full
+resolution, which is slow for large scans. Most Zeiss slide scanners store
+JPEG XR, which no decoder in the app reads. Those files are refused with a
+message; convert them first:
+
+```sh
+bioformats2raw scan.czi out.zarr && raw2ometiff out.zarr out.ome.tif
+```
+
+or open them in QuPath and use File > Export > OME-TIFF, or export
+OME-TIFF from ZEN.
 
 ### More than 8 bits per sample
 
 Fluorescence and other 16-bit or floating-point slides are mapped to the
 screen through one display window for the whole slide, so neighbouring
 tiles match. The window starts at the 0.5th to 99.5th percentile of the
-coarsest pyramid level. **Display window** in the Slide section shows it
+coarsest pyramid level (16-bit CZI files work the same way). **Display window** in the Slide section shows it
 and accepts a manual minimum and maximum; **Automatic** restores the
 computed one. Inference reads the slide through the same window.
 
@@ -243,11 +305,12 @@ an export made before it finishes waits for it.
 - Slides are read into browser memory; very large SVS or NDPI files may
   exceed what the browser allows. Inference also gives the worker its own
   copy of the file.
-- JPEG 2000 compressed slides (some Aperio scanners) must be re-saved with
-  JPEG tiles; NDPI files over 4 GB and CZI, MRXS and SCN files must be
-  converted to OME-TIFF first.
+- NDPI files over 4 GB, CZI files with JPEG XR compression and the other
+  cases in [Support by format](#support-by-format) must be converted to
+  OME-TIFF first.
 - Only the first image series and the first Z-plane are shown; there is no
-  focal-stack or channel selection.
+  focal-stack or channel selection. For CZI that means the first channel;
+  for Leica SCN the first brightfield image.
 - There is no stain normalisation.
 - Segmentation overlap is last-write-wins (no soft blending).
 - The model overlay and the SAM overlay each hold one result; a new run

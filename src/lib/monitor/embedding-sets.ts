@@ -31,6 +31,15 @@ export interface EmbeddingSet {
   createdAt: string;
 }
 
+/**
+ * The encoder as a model and revision, for stop-rule events and the audit log:
+ * the Hugging Face repository (else the manifest name), and the version with
+ * the first 12 hex digits of the weights hash when there is one.
+ */
+export function encoderVersion(m: EmbeddingModelId): { model: string; swVersion: string } {
+  return { model: m.hfRepo ?? m.name, swVersion: m.sha256 ? `${m.version}+sha256:${m.sha256.slice(0, 12)}` : m.version };
+}
+
 export type EmbeddingSide = 'reference' | 'current';
 
 /**
