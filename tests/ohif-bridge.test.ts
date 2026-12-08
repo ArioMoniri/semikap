@@ -574,6 +574,93 @@ describe('OhifBridge', () => {
     expect(dataChanged.size).toBe(0);
   });
 
+  /**
+   * A SEG whose hydrated viewport OHIF reports only when the test says so
+   * (`remount()`), or never. The jump moves to slice 87; the remount puts the
+   * view back on the first segmented slice (1), where OHIF stored it.
+   */
+  function segNoSettle() {
+    const { win, ds } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const seg = { displaySetInstanceUID: 'DS9', StudyInstanceUID: 'ST', SeriesInstanceUID: 'SEG1', Modality: 'SEG' };
+    win.services!.displaySetService.getActiveDisplaySets = () => [ds, seg];
+    const view = { index: 0, jumps: 0 };
+    let viewportData: unknown = { data: [{ displaySetInstanceUID: 'DS1' }] };
+    const dataChanged = new Set<(p: unknown) => void>();
+    const listeners = new Map<string, Set<(e: Event) => void>>();
+    win.addEventListener = (t, cb) => void (listeners.get(t) ?? listeners.set(t, new Set()).get(t)!).add(cb);
+    win.removeEventListener = (t, cb) => void listeners.get(t)?.delete(cb);
+    win.services!.cornerstoneViewportService = {
+      EVENTS: { VIEWPORT_DATA_CHANGED: 'evt:VIEWPORT_DATA_CHANGED' },
+      subscribe: (_ev: string, cb: (p: unknown) => void) => {
+        dataChanged.add(cb);
+        return { unsubscribe: () => void dataChanged.delete(cb) };
+      },
+      getViewportInfo: () => ({ getViewportData: () => viewportData }),
+      getCornerstoneViewport: () => ({
+        element: {} as HTMLElement,
+        getCurrentImageId: () => `img:${view.index}`,
+        getImageIds: () => Array.from({ length: 154 }, (_, i) => `img:${i}`),
+      }),
+    };
+    win.services!.viewportGridService.setDisplaySetsForViewport = () => {
+      view.index = 1;
+      void win.services!.segmentationService.createLabelmapForDisplaySet(ds, { label: 'Nodule', segments: { 1: { label: 'n' } } }).then((id) => {
+        const s = win.services!.segmentationService.getSegmentation(id)!;
+        s.segments['1'] = { ...s.segments['1'], segmentIndex: 1, cachedStats: { center: { world: [0, 0, 5] } } };
+      });
+    };
+    win.services!.segmentationService.jumpToSegmentCenter = () => {
+      view.index = 87;
+      view.jumps++;
+    };
+    const remount = () => {
+      view.index = 1;
+      viewportData = { data: [{ displaySetInstanceUID: 'DS1' }] };
+      for (const cb of [...dataChanged]) cb({ viewportId: 'vp1', viewportData });
+    };
+    const input = (type: string) => listeners.get(type)?.forEach((cb) => cb(new Event(type)));
+    return { bridge, view, dataChanged, listeners, remount, input };
+  }
+
+  it('moves to the segment within a few seconds when OHIF never reports the hydrated viewport', async () => {
+    // No hydration, or no remount because the image series is already shown:
+    // VIEWPORT_DATA_CHANGED exists but no event matches. The move must not
+    // wait for the 60 s load timeout.
+    const { bridge, view } = segNoSettle();
+    expect(bridge.settleCapMs).toBeGreaterThan(0);
+    expect(bridge.settleCapMs).toBeLessThanOrEqual(5_000);
+    bridge.settleCapMs = 300;
+    const t0 = Date.now();
+    await bridge.showAnnotationSeries('SEG1');
+    const took = Date.now() - t0;
+    expect(view.index).toBe(87);
+    expect(took).toBeGreaterThanOrEqual(300);
+    expect(took).toBeLessThan(2_000);
+  });
+
+  it('moves again when OHIF reports the hydrated viewport after that move, unless the person moved first', async () => {
+    const late = segNoSettle();
+    late.bridge.settleCapMs = 200;
+    await late.bridge.showAnnotationSeries('SEG1');
+    expect(late.view).toEqual({ index: 87, jumps: 1 });
+    late.remount(); // the hydration lands after the move and puts the view back
+    expect(late.view.index).toBe(1);
+    await vi.waitFor(() => expect(late.view).toEqual({ index: 87, jumps: 2 }), { timeout: 2_000 });
+    expect(late.dataChanged.size).toBe(0);
+    expect([...late.listeners.values()].every((l) => l.size === 0)).toBe(true);
+
+    const moved = segNoSettle();
+    moved.bridge.settleCapMs = 200;
+    await moved.bridge.showAnnotationSeries('SEG1');
+    moved.input('wheel'); // the person scrolls: leave the view where they put it
+    moved.view.index = 40;
+    moved.remount();
+    await new Promise((r) => setTimeout(r, 500));
+    expect(moved.view).toEqual({ index: 1, jumps: 1 });
+    expect(moved.dataChanged.size).toBe(0);
+  });
+
   it('revokes blob URLs of an open that failed or was superseded, and of local studies replaced by IDC', async () => {
     const { win, state } = fakeOhif();
     const { bridge } = bridgeWith(win);

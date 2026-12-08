@@ -154,6 +154,7 @@ export interface OhifWindowLike {
   location: { origin: string; pathname: string; search: string; replace?(url: string): void };
   dispatchEvent(e: Event): boolean;
   addEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
+  removeEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
   performance?: { timeOrigin: number };
   focus?(): void;
   console?: { error(...args: unknown[]): void };
@@ -284,6 +285,17 @@ export class OhifBridge {
   private provenance = new SegmentProvenance();
   /** OHIF documents whose segmentation edits are tracked. */
   private editWatched = new WeakSet<object>();
+  /**
+   * How long, once a SEG / RTSTRUCT is loaded, to wait for OHIF to finish the
+   * viewport it hydrates before moving to the segment anyway. OHIF may never
+   * report it: no hydration, or no remount because the image series is
+   * already the one shown.
+   */
+  settleCapMs = 4_000;
+  /** How long after such a move a late hydration still brings the view back to the segment. */
+  lateSettleMs = 15_000;
+  /** Stops the watch for a late hydration (see showAnnotationSeries). */
+  private stopLateSettle: (() => void) | null = null;
 
   constructor(
     private readonly getWindow: () => OhifWindowLike | null,
@@ -901,20 +913,28 @@ export class OhifBridge {
     const known = new Set(s.segmentationService.getSegmentations().map((x) => x.segmentationId));
     const viewportId = s.viewportGridService.getActiveViewportId();
     this.viewerErrors = [];
+    this.stopLateSettle?.();
     const hydration =
       ds.Modality === 'SEG' || ds.Modality === 'RTSTRUCT' ? this.watchHydration(viewportId, ds.displaySetInstanceUID, known) : null;
+    let handedOver = false;
     try {
       s.viewportGridService.setDisplaySetsForViewport?.({ viewportId, displaySetInstanceUIDs: [ds.displaySetInstanceUID] });
       if (!hydration) return;
       const t0 = Date.now();
+      let loadedAt = 0;
       for (;;) {
         if (hydration.loaded()) {
           // Move to the segment only on the viewport OHIF keeps: a jump made
           // on the annotation viewport it is replacing is lost, and the new
           // one opens where that viewport was when OHIF hydrated it (the
           // SEG's first segmented slice, often an almost empty edge slice).
-          if (hydration.settled() !== false || Date.now() - t0 > timeoutMs) {
+          // OHIF may never report that viewport, so not longer than
+          // settleCapMs; if it does report it later, move again then.
+          loadedAt ||= Date.now();
+          const settled = hydration.settled();
+          if (settled !== false || Date.now() - loadedAt > this.settleCapMs) {
             await this.showNewSegment(known);
+            if (settled === false) handedOver = this.jumpAgainOnLateSettle(hydration, known);
             return;
           }
         } else {
@@ -927,8 +947,42 @@ export class OhifBridge {
         await sleep(150);
       }
     } finally {
-      hydration?.stop();
+      if (!handedOver) hydration?.stop();
     }
+  }
+
+  /**
+   * After a move made without OHIF reporting the hydrated viewport: if it
+   * reports it within lateSettleMs, move to the segment again, since that
+   * mount put the view back where the annotation viewport was. Not once the
+   * person scrolls, clicks or types in the viewer, opens something else, or
+   * the segmentation is gone. Owns `hydration` from here and stops it.
+   */
+  private jumpAgainOnLateSettle(
+    hydration: { loaded(): boolean; settled(): boolean | null; stop(): void },
+    known: ReadonlySet<string>
+  ): boolean {
+    const w = this.getWindow();
+    const seq = this.openSeq;
+    const inputs = ['wheel', 'keydown', 'pointerdown', 'touchstart'];
+    let moved = false;
+    const onInput = () => void (moved = true);
+    for (const t of inputs) w?.addEventListener?.(t, onInput, true);
+    const deadline = Date.now() + this.lateSettleMs;
+    const stop = () => {
+      clearInterval(timer);
+      for (const t of inputs) w?.removeEventListener?.(t, onInput, true);
+      hydration.stop();
+      if (this.stopLateSettle === stop) this.stopLateSettle = null;
+    };
+    const timer = setInterval(() => {
+      if (moved || this.openSeq !== seq || this.getWindow() !== w || !hydration.loaded() || Date.now() > deadline) return stop();
+      if (!hydration.settled()) return;
+      stop();
+      void this.showNewSegment(known);
+    }, 150);
+    this.stopLateSettle = stop;
+    return true;
   }
 
   /**
@@ -1026,6 +1080,7 @@ export class OhifBridge {
 
   /** Scroll the active viewport to `index`: cornerstone's jumpToSlice, else the viewport's own API. */
   private async scrollActiveViewport(index: number): Promise<void> {
+    this.stopLateSettle?.();
     const vp = this.activeViewport();
     if (!vp?.element) return;
     try {
