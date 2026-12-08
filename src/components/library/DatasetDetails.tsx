@@ -4,11 +4,17 @@
  * Checks chip (de-identification and references), and its history (added,
  * read again, renamed, with each version). Actions: export the manifest as
  * CSV (study year and month only, no dataset name), rename, read the folder
- * again (a new version; saved versions never change), delete (asks first).
+ * again (a new version; saved versions never change), compare models on it
+ * (New comparison, step 2, with this dataset chosen), delete (asks first,
+ * naming the comparisons made from it; they keep their results and the
+ * version they used).
  */
 
 import { useState } from 'react';
-import { Download, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { Download, GitCompareArrows, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { comparisonsUsingDataset } from '../../lib/benchmark/comparisons';
+import { useComparisonStore } from '../../lib/state/comparisonStore';
+import { setupPath } from '../../lib/ui/evaluate-route';
 import {
   currentVersion,
   datasetCsv,
@@ -59,6 +65,13 @@ function eventText(h: DatasetEvent): string {
   return 'Moved here from Evaluate › Analysis';
 }
 
+/** Which comparisons use the dataset, for the delete confirmation. */
+function usageText(names: readonly string[]): string {
+  if (names.length === 0) return 'No comparison uses it.';
+  const list = names.length <= 2 ? names.map((n) => `“${n}”`).join(' and ') : `“${names[0]}”, “${names[1]}” and ${names.length - 2} more`;
+  return `Used by ${names.length === 1 ? 'comparison' : `${names.length} comparisons`} ${list}. They keep their results.`;
+}
+
 export function DatasetDetails({
   profileId,
   dataset: d,
@@ -73,6 +86,8 @@ export function DatasetDetails({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameError, setRenameError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const comparisons = useComparisonStore((s) => s.list);
+  const usedBy = comparisonsUsingDataset(comparisons, d.id);
   const facts = datasetFacts(d);
   const version = currentVersion(d);
   const check = datasetCheck(facts);
@@ -153,6 +168,15 @@ export function DatasetDetails({
           </div>
         )}
         <div className="flex flex-wrap gap-2">
+          <Button
+            size="xs"
+            variant="primary"
+            onClick={() => {
+              location.hash = `#/evaluate/new/${setupPath('cases', { source: 'dataset', dataset: d.id })}`;
+            }}
+          >
+            <GitCompareArrows /> Compare models on it
+          </Button>
           <Button size="xs" onClick={() => void exportCsv()} data-testid="dataset-export">
             <Download /> Export manifest (CSV)
           </Button>
@@ -230,7 +254,7 @@ export function DatasetDetails({
               : 'It goes from this profile’s Library.'
           }
         >
-          <p className="text-body-sm text-muted">The files on your computer are not touched.</p>
+          <p className="text-body-sm text-muted">{usageText(usedBy)} The files on your computer are not touched.</p>
         </ConfirmDialog>
       )}
     </div>

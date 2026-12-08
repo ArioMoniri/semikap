@@ -12,11 +12,8 @@ import { Download, FileJson, Plus } from 'lucide-react';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import {
   addExampleDataset,
-  DATASETS_EVENT,
   datasetFacts,
-  readDatasets,
   SOURCE_LABELS,
-  type DatasetEntry,
 } from '../../lib/datasets/store';
 import { REOPEN_EVENT, takeReopen } from '../../lib/ui/commands';
 import { DATASET_MANIFEST_TEMPLATE } from '../../lib/ui/templates';
@@ -32,27 +29,7 @@ import { Table, THead, Td, Th, Tr } from '../ui/Table';
 import { Term } from '../ui/Term';
 import { AddDatasetSheet, type AddDatasetMode } from './AddDatasetSheet';
 import { DatasetCheckChip, DatasetDetails } from './DatasetDetails';
-
-/** The profile's datasets, read again whenever they change; `unreadable`: an older saved dataset could not be read. */
-function useDatasets(profileId: string | null): { list: DatasetEntry[]; ready: boolean; unreadable: boolean } {
-  const [state, setState] = useState<{ profileId: string | null; list: DatasetEntry[]; unreadable: boolean } | null>(null);
-  useEffect(() => {
-    if (!profileId) return;
-    let live = true;
-    const read = () =>
-      void readDatasets(profileId)
-        .catch(() => ({ datasets: [], unreadableLegacy: false }))
-        .then((r) => live && setState({ profileId, list: r.datasets, unreadable: r.unreadableLegacy }));
-    read();
-    globalThis.addEventListener(DATASETS_EVENT, read);
-    return () => {
-      live = false;
-      globalThis.removeEventListener(DATASETS_EVENT, read);
-    };
-  }, [profileId]);
-  const ready = !!state && state.profileId === profileId;
-  return { list: ready ? state.list : [], ready, unreadable: ready && state.unreadable };
-}
+import { useDatasets } from './useDatasets';
 
 const rowButton = (id: string) => document.querySelector<HTMLElement>(`[data-dataset-id="${CSS.escape(id)}"]`);
 

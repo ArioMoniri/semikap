@@ -357,3 +357,259 @@ async function saveOverEveryResult(page: Page, id: string) {
     });
   }, id);
 }
+
+/** A Library dataset of the example results' 24 cases, 20 with a reference, imported as a manifest. */
+/** The example results file under another name: another site's file with the same case ids. */
+const exampleCsv = (name: string) => ({ name, mimeType: 'text/csv', buffer: readFileSync('examples/results/segmentation-results.csv') });
+
+async function addLiverSet(page: Page, n = 24) {
+  const pad = (i: number) => `case${String(i + 1).padStart(3, '0')}`;
+  const manifest = {
+    schema: 'tamias.dataset.v1',
+    name: 'liver',
+    task: 'segmentation',
+    cases: Array.from({ length: n }, (_, i) => ({
+      caseId: pad(i),
+      imageName: `${pad(i)}.nii.gz`,
+      ...(i < 20 ? { referenceLabelName: `${pad(i)}-mask.nii.gz` } : {}),
+      groundTruthAvailable: i < 20,
+      modality: 'CT',
+    })),
+  };
+  await page.goto('/#/library/datasets');
+  const region = page.getByRole('region', { name: 'Datasets', exact: true });
+  await region.getByRole('button', { name: 'Import a manifest…' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Import a manifest' });
+  await sheet.getByTestId('dataset-manifest').setInputFiles({
+    name: 'liver.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(manifest)),
+  });
+  await sheet.getByTestId('dataset-name').fill('Liver set');
+  await sheet.getByTestId('dataset-save').click();
+  await expect(region.getByTestId('dataset-row')).toContainText('Liver set');
+  return region;
+}
+
+test('cases from a Library dataset: each model’s coverage, four steps, and the comparison keeps the dataset and version', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const datasets = await addLiverSet(page);
+  await datasets.getByTestId('dataset-row').getByRole('button', { name: 'Liver set' }).click();
+  const version = ((await page.getByTestId('dataset-details').getByText(/^Version [0-9a-f]{6}/).textContent()) ?? '').slice(8, 14);
+  expect(version).toMatch(/^[0-9a-f]{6}$/);
+
+  // 1. What: Segmentation.
+  await page.goto('/#/evaluate/new/type');
+  await setup(page).getByRole('radio', { name: /^Segmentation/ }).check();
+  await next(page, /^Next: choose the cases/);
+
+  // 2. Cases from a dataset: with a dataset in Library it is the first choice, already made, with its cases and references; no model covers them yet.
+  await expect(setup(page).getByRole('radio', { name: /^Cases from a dataset/ })).toBeChecked();
+  await expect(setup(page).getByRole('radio', { name: /^Import results/ })).toBeHidden();
+  await expect(setup(page).getByRole('combobox', { name: 'Dataset' }).locator('option:checked')).toHaveText(
+    `Liver set · version ${version} · 24 cases`
+  );
+  await expect(setup(page)).toContainText('20 with a reference');
+  const coverage = setup(page).getByRole('region', { name: 'Cases each model covers' });
+  await expect(coverage).toContainText('No stored results cover these 24 cases yet.');
+  await next(page, /^Next: choose the models/);
+  await expect(setup(page).getByRole('alert')).toHaveText('No stored results cover these cases. Import results for them first.');
+  // Results for them, from two sites' files with the same case ids, matched to the dataset's cases on this device.
+  // The results import here has no example: the example file names other cases.
+  await expect(setup(page).getByRole('button', { name: 'Load example' })).toHaveCount(0);
+  const file = setup(page).locator('input[type=file]');
+  await file.setInputFiles(exampleCsv('siteA.csv'));
+  await expect(coverage.getByRole('listitem')).toHaveCount(2);
+  await file.setInputFiles(exampleCsv('siteB.csv'));
+  // One file is counted, never both: the newest, and the other is a choice.
+  const counted = setup(page).getByRole('combobox', { name: 'Results to count' });
+  await expect(counted.locator('option')).toHaveCount(2);
+  await expect(counted.locator('option:checked')).toHaveText(/^siteB\.csv · imported .* · 24 cases$/);
+  await expect(coverage.getByRole('listitem').filter({ hasText: 'nnUNet-3d' })).toContainText('24 of 24');
+  await expect(coverage.getByRole('listitem').filter({ hasText: 'UNet-baseline' })).toContainText('24 of 24');
+  await withinBudget(page, 'cases from a dataset, with results');
+  await next(page, /^Next: choose the models/);
+
+  // 3. Models.
+  await expect(page).toHaveURL(/#\/evaluate\/new\/models$/);
+  await setup(page).getByRole('checkbox', { name: /^nnUNet-3d/ }).check();
+  await setup(page).getByRole('checkbox', { name: /^UNet-baseline/ }).check();
+  await expect(setup(page)).toContainText('20 with a reference · 24 shared');
+  await withinBudget(page, 'models from a dataset');
+  await next(page, /^Next: review and run/);
+
+  // 4. Review and run: the cases shown are the cases saved.
+  await expect(setup(page)).toContainText(`Liver set, version ${version} · 24 cases`);
+  await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
+  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/);
+  const result = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
+  await expect(result.getByTestId('verdict-sentence')).toHaveText(/^nnUNet-3d overlaps the reference better than UNet-baseline/);
+  await result.getByRole('button', { name: 'About this comparison' }).click();
+  await expect(result.getByText(`Liver set, version ${version}`)).toBeVisible();
+  await expect(result).toContainText('24 cases');
+  await expect(result).toContainText('Cases from a dataset');
+
+  // Reopened after a reload: the same dataset and version.
+  await page.reload();
+  const again = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
+  await again.getByRole('button', { name: 'About this comparison' }).click();
+  await expect(again.getByText(`Liver set, version ${version}`)).toBeVisible();
+  const comparisonUrl = page.url();
+
+  // Deleting the dataset in Library names the comparison first; the comparison keeps its results and version.
+  await page.goto('/#/library/datasets');
+  await datasets.getByTestId('dataset-row').getByRole('button', { name: 'Liver set' }).click();
+  await page.getByTestId('dataset-delete').click();
+  const confirm = page.getByRole('alertdialog', { name: 'Delete Liver set?' });
+  await expect(confirm).toContainText('Used by comparison “nnUNet-3d vs UNet-baseline”. They keep their results.');
+  await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(datasets.getByTestId('dataset-row')).toHaveCount(0);
+  await page.goto(comparisonUrl);
+  const kept = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
+  await expect(kept.getByTestId('verdict-sentence')).toBeVisible();
+  // Said on the folded header too.
+  await expect(kept.getByRole('button', { name: /^About this comparison/ })).toContainText('Dataset deleted from Library');
+  await kept.getByRole('button', { name: 'About this comparison' }).click();
+  await expect(kept.getByText(`Liver set, version ${version}`)).toBeVisible();
+  await expect(kept).toContainText('The dataset was deleted from Library. This comparison keeps its results.');
+  expect(errors).toEqual([]);
+});
+
+test('"Compare models on it" in Library opens step 2 with that dataset chosen; the older sources are one click away', async ({ page }) => {
+  const datasets = await addLiverSet(page, 30);
+  await datasets.getByTestId('dataset-row').getByRole('button', { name: 'Liver set' }).click();
+  await page.getByRole('button', { name: 'Compare models on it' }).click();
+  await expect(page).toHaveURL(/#\/evaluate\/new\/cases$/);
+  await expect(setup(page).getByRole('radio', { name: /^Cases from a dataset/ })).toBeChecked();
+  await expect(setup(page).getByRole('combobox', { name: 'Dataset' }).locator('option:checked')).toContainText('Liver set');
+  await withinBudget(page, 'cases from a dataset, others folded');
+
+  // Cases without results are left out, and both the preview and the table say so.
+  await setup(page).locator('input[type=file]').setInputFiles(exampleCsv('results.csv'));
+  await expect(setup(page)).toContainText('6 cases have no results and are left out.');
+  await expect(setup(page).getByRole('table', { name: 'Cases scored by each model' })).toContainText('6 cases without results');
+
+  await setup(page).getByRole('button', { name: 'Other ways to choose cases' }).click();
+  await expect(setup(page).getByRole('radio', { name: /^Run on images/ })).toBeVisible();
+  await setup(page).getByRole('radio', { name: /^Import results/ }).check();
+  await expect(setup(page).getByRole('combobox', { name: 'Results to compare' })).toBeVisible();
+});
+
+test('one results file per model pairs on a dataset, as on the Leaderboard', async ({ page }) => {
+  const lines = readFileSync('examples/results/segmentation-results.csv', 'utf8').trim().split('\n');
+  const only = (name: string, model: string) => ({
+    name,
+    mimeType: 'text/csv',
+    buffer: Buffer.from([lines[0], ...lines.slice(1).filter((l) => l.split(',')[2] === model), ''].join('\n')),
+  });
+  await addLiverSet(page);
+  await page.goto('/#/evaluate/new/cases?source=dataset');
+  await expect(setup(page).getByRole('combobox', { name: 'Dataset' }).locator('option:checked')).toContainText('Liver set');
+  const file = setup(page).locator('input[type=file]');
+  await file.setInputFiles(only('A.csv', 'nnUNet-3d'));
+  const coverage = setup(page).getByRole('region', { name: 'Cases each model covers' });
+  await expect(coverage.getByRole('listitem')).toHaveCount(1);
+  await file.setInputFiles(only('B.csv', 'UNet-baseline'));
+  await expect(coverage.getByRole('listitem')).toHaveCount(2);
+  await expect(setup(page).getByRole('combobox', { name: 'Results to count' }).locator('option:checked')).toHaveText('B.csv and A.csv');
+  await next(page, /^Next: choose the models/);
+  await setup(page).getByRole('checkbox', { name: /^nnUNet-3d/ }).check();
+  await setup(page).getByRole('checkbox', { name: /^UNet-baseline/ }).check();
+  await expect(setup(page)).toContainText('24 shared');
+  await next(page, /^Next: review and run/);
+  await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
+  const result = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
+  await expect(result.getByTestId('verdict-sentence')).toBeVisible();
+  await expect(result).toContainText('24 cases');
+});
+
+test('without a dataset in Library, step 2 offers the example set and says where to add one', async ({ page }) => {
+  await page.goto('/#/evaluate/new/cases?source=dataset');
+  await expect(setup(page).getByRole('radio', { name: /^Cases from a dataset/ })).toBeChecked();
+  await expect(setup(page)).toContainText('No datasets in Library yet.');
+  await withinBudget(page, 'cases from a dataset, none in Library');
+  await next(page, /^Next: choose the models/);
+  await expect(setup(page).getByRole('alert')).toHaveText('Add a dataset in Library first.');
+  await expect(setup(page).getByRole('link', { name: 'Open datasets' })).toHaveAttribute('href', '#/library/datasets');
+
+  // The example set, end to end: its one case, with example results for it.
+  await setup(page).getByRole('button', { name: 'Add the example set' }).click();
+  await expect(setup(page).getByRole('combobox', { name: 'Dataset' }).locator('option:checked')).toContainText('Example: synthetic CT');
+  const coverage = setup(page).getByRole('region', { name: 'Cases each model covers' });
+  await expect(coverage).toContainText('No stored results cover this example case yet.');
+  await coverage.getByRole('button', { name: 'Use example results for it' }).click();
+  await expect(coverage.getByRole('listitem')).toHaveCount(2);
+  await expect(coverage.getByRole('listitem').first()).toContainText('1 of 1');
+  // The set has no reference, yet the scores have Dice: the page says where they come from.
+  await expect(coverage).toContainText('The example scores are made up. Imported scores were computed elsewhere');
+  await next(page, /^Next: choose the models/);
+  await setup(page).getByRole('checkbox', { name: /^nnUNet-3d/ }).check();
+  await setup(page).getByRole('checkbox', { name: /^UNet-baseline/ }).check();
+  await next(page, /^Next: review and run/);
+  await expect(setup(page)).toContainText('1 shared case. A verdict needs at least');
+  await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
+  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/);
+  const result = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
+  await result.getByRole('button', { name: 'About this comparison' }).click();
+  await expect(result).toContainText(/Example: synthetic CT, version [0-9a-f]{6}/);
+});
+
+test('a DICOM folder dataset matches results named by series UID, and says so when they are not', async ({ page }) => {
+  const ct = (uid: string) => ({
+    SOPClassUID: '1.2.840.10008.5.1.4.1.1.2',
+    StudyInstanceUID: '1.2.826.0.9.1',
+    SeriesInstanceUID: uid,
+    Modality: 'CT',
+    Rows: 64,
+    Columns: 64,
+    PatientIdentityRemoved: 'YES',
+  });
+  const uids = ['1.2.826.0.9.1.1', '1.2.826.0.9.1.2'];
+  await page.goto('/#/library/datasets');
+  await page.getByRole('region', { name: 'Datasets', exact: true }).getByTestId('datasets-add').click();
+  const sheet = page.getByRole('dialog', { name: 'Add a dataset' });
+  await sheet.getByTestId('dataset-files').setInputFiles([await dicomFile('a.dcm', ct(uids[0]!)), await dicomFile('b.dcm', ct(uids[1]!))]);
+  await expect(sheet.getByTestId('dataset-preview')).toContainText('2 cases');
+  await sheet.getByTestId('dataset-name').fill('Chest CT');
+  await sheet.getByTestId('dataset-save').click();
+  await expect(sheet).toBeHidden();
+
+  await page.goto('/#/evaluate/new/cases?source=dataset');
+  await expect(setup(page).getByRole('combobox', { name: 'Dataset' }).locator('option:checked')).toContainText('Chest CT');
+  const coverage = setup(page).getByRole('region', { name: 'Cases each model covers' });
+  const file = setup(page).locator('input[type=file]');
+  // Results named another way match nothing; the page says how they must be named.
+  await file.setInputFiles(exampleCsv('other.csv'));
+  await expect(setup(page).getByText(/^Imported 48 rows/)).toBeVisible();
+  await expect(coverage).toContainText('Results must name each case by its series UID.');
+  // Named by series UID: matched through the same keyed hash the dataset used. The UIDs are never shown.
+  const rows = uids.flatMap((u, i) => [`${u},nnUNet-3d,0.8${i},0.7,5,1`, `${u},UNet-baseline,0.7${i},0.6,6,1`]);
+  await file.setInputFiles({ name: 'by-uid.csv', mimeType: 'text/csv', buffer: Buffer.from(['caseId,model,dice,iou,hd95,assd', ...rows, ''].join('\n')) });
+  await expect(coverage.getByRole('listitem')).toHaveCount(2);
+  await expect(coverage.getByRole('listitem').first()).toContainText('2 of 2');
+});
+
+interface Dcmjs {
+  data: {
+    DicomMetaDictionary: { denaturalizeDataset(ds: Record<string, unknown>): Record<string, unknown> };
+    DicomDict: new (meta: Record<string, unknown>) => { dict: Record<string, unknown>; write(): ArrayBuffer };
+  };
+}
+
+/** A small Part-10 file with the given attributes (no pixel data). */
+async function dicomFile(name: string, attrs: Record<string, unknown>) {
+  const dcmjs = (await import('dcmjs')) as unknown as Dcmjs;
+  const meta = {
+    FileMetaInformationVersion: new Uint8Array([0, 1]).buffer,
+    MediaStorageSOPClassUID: String(attrs.SOPClassUID),
+    MediaStorageSOPInstanceUID: `${String(attrs.SeriesInstanceUID)}.${name.length}`,
+    TransferSyntaxUID: '1.2.840.10008.1.2.1',
+    ImplementationClassUID: '1.2.3',
+  };
+  const dict = new dcmjs.data.DicomDict(dcmjs.data.DicomMetaDictionary.denaturalizeDataset(meta));
+  dict.dict = dcmjs.data.DicomMetaDictionary.denaturalizeDataset(attrs);
+  return { name, mimeType: 'application/dicom', buffer: Buffer.from(dict.write()) };
+}

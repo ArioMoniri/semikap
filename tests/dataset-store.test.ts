@@ -7,7 +7,10 @@ import {
   currentVersion,
   datasetCsv,
   datasetFacts,
+  datasetRefText,
   deleteDataset,
+  findVersion,
+  reportDataset,
   importDatasetManifest,
   listDatasets,
   readDatasets,
@@ -270,8 +273,8 @@ describe('migration of the one stored DICOM dataset', () => {
     expect(e!.history.map((h) => h.what)).toEqual(['added', 'moved']);
     expect(v.fingerprint).toBe((await computeDatasetLockV2(old.manifest, {}, old.builtAt)).fingerprint);
     expect(e!.history[0]!.version).toBe(v.id);
-    // Still readable where Evaluate reads it.
-    expect(d.legacy.getItem(profileScope('p1').key('tamias.dicomdataset.v1'))).not.toBeNull();
+    // The old key is removed once its dataset is in Library: nothing reads it any more.
+    expect(d.legacy.getItem(profileScope('p1').key('tamias.dicomdataset.v1'))).toBeNull();
     // A second read, or two at once, moves nothing again.
     const again = await Promise.all([listDatasets('p1', d), listDatasets('p1', d)]);
     expect(again.map((l) => l.length)).toEqual([1, 1]);
@@ -421,5 +424,58 @@ describe('migration under concurrent reads and writes', () => {
     await listDatasets('p1', d);
     await listDatasets('p1', d);
     expect(g.updates()).toBe(writes);
+  });
+});
+
+describe('the version a comparison used', () => {
+  it('is found again after the folder is read again; the current version moves on', async () => {
+    const d = deps();
+    const e = await addDicomDataset('p1', 'Liver set', await buildDicomManifest([header('1.1'), seg('1.1')], 'x', SALT), d);
+    const used = currentVersion(e).id;
+    const more = await rebuildDataset('p1', e.id, await buildDicomManifest([header('1.1'), seg('1.1'), header('1.3')], 'x', SALT), d);
+    expect(findVersion(more.entry, used)?.manifest.cases).toHaveLength(1);
+    expect(currentVersion(more.entry).id).not.toBe(used);
+    expect(findVersion(more.entry, 'f'.repeat(64))).toBeNull();
+  });
+
+  it('describes itself as "name, version abc123", and says when the dataset changed or went', async () => {
+    const d = deps();
+    const e = await addDicomDataset('p1', 'Liver set', await buildDicomManifest([header('1.1'), seg('1.1')], 'x', SALT), d);
+    const v = currentVersion(e);
+    const ref = { id: e.id, name: 'Liver set', version: v.id, fingerprint: v.fingerprint };
+    expect(datasetRefText(ref, [e])).toEqual({ text: `Liver set, version ${shortVersion(v.id)}`, note: null, flag: null });
+    const more = await rebuildDataset('p1', e.id, await buildDicomManifest([header('1.1'), seg('1.1'), header('1.3')], 'x', SALT), d);
+    // A short flag for the folded header, and the full note inside.
+    expect(datasetRefText(ref, [more.entry]).flag).toBe('Newer dataset version in Library');
+    expect(datasetRefText(ref, [more.entry]).note).toBe(
+      `The dataset has a newer version (${shortVersion(currentVersion(more.entry).id)}). This comparison keeps the one it used.`
+    );
+    await renameDataset('p1', e.id, 'Liver set B', d);
+    const renamed = (await listDatasets('p1', d))[0]!;
+    expect(datasetRefText(ref, [renamed]).text).toBe(`Liver set B, version ${shortVersion(v.id)}`);
+    expect(datasetRefText(ref, [])).toEqual({
+      text: `Liver set, version ${shortVersion(v.id)}`,
+      note: 'The dataset was deleted from Library. This comparison keeps its results.',
+      flag: 'Dataset deleted from Library',
+    });
+  });
+
+  it('is what the governance bundle and report read, in the shape Evaluate kept', async () => {
+    const d = deps();
+    const e = await addDicomDataset('p1', 'Liver set', await buildDicomManifest([header('1.1'), seg('1.1')], 'x', SALT), d);
+    const v = currentVersion(e);
+    const ref = { id: e.id, name: 'Liver set', version: v.id, fingerprint: v.fingerprint };
+    const stored = reportDataset([e], ref);
+    expect(stored).toEqual({
+      schema: 'tamias.dicomdataset.v1',
+      builtAt: v.builtAt,
+      manifest: v.manifest,
+      derivedObjects: v.derivedObjects,
+      skipped: v.skipped,
+    });
+    // Without a comparison: only the dataset moved from Evaluate (as before), never another one.
+    expect(reportDataset([e])).toBeNull();
+    expect(reportDataset([{ ...e, fromEvaluate: true }])?.manifest).toEqual(v.manifest);
+    expect(reportDataset([], ref)).toBeNull();
   });
 });

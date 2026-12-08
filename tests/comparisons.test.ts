@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   cleanName,
   comparisonProblem,
+  comparisonsUsingDataset,
   createComparison,
   deleteComparison,
   freezeComparison,
@@ -191,6 +192,41 @@ describe('the verdict in a list row', () => {
 
   it('has none for one model or no records', () => {
     expect(pairedAtDefaults([])).toBeNull();
+  });
+});
+
+describe('a comparison made from a Library dataset', () => {
+  const ref = { id: 'ds-1', name: 'Liver set', version: 'a'.repeat(64), fingerprint: 'b'.repeat(64) };
+
+  it('keeps the dataset id, version and fingerprint, and reads them back unchanged', async () => {
+    const kv = memoryKV();
+    const made = await createComparison('p1', input({ source: 'dataset', dataset: 'Liver set', datasetRef: ref }), { store: kv });
+    const back = await getComparison('p1', made.id, kv);
+    expect(back?.source).toBe('dataset');
+    expect(back?.datasetRef).toEqual(ref);
+  });
+
+  it('older comparisons without a dataset still open; a broken dataset reference is not read', async () => {
+    const kv = memoryKV();
+    const old = await createComparison('p1', input(), { store: kv });
+    expect(old.datasetRef).toBeUndefined();
+    expect(isComparison(old)).toBe(true);
+    expect(isComparison({ ...old, source: 'dataset' })).toBe(false);
+    expect(isComparison({ ...old, source: 'dataset', datasetRef: { ...ref, version: 3 } })).toBe(false);
+    expect(isComparison({ ...old, source: 'dataset', datasetRef: ref })).toBe(true);
+  });
+
+  it('a new comparison from a dataset needs its reference', () => {
+    expect(comparisonProblem(input({ source: 'dataset' }))).toMatch(/dataset/);
+  });
+
+  it('names the comparisons that use a dataset (any version)', async () => {
+    const kv = memoryKV();
+    await createComparison('p1', input({ name: 'On the set', source: 'dataset', datasetRef: ref }), { store: kv });
+    await createComparison('p1', input({ name: 'Elsewhere' }), { store: kv });
+    const list = await listComparisons('p1', kv);
+    expect(comparisonsUsingDataset(list, 'ds-1')).toEqual(['On the set']);
+    expect(comparisonsUsingDataset(list, 'ds-2')).toEqual([]);
   });
 });
 

@@ -74,12 +74,27 @@ export async function appendRecord(profileId: string, record: BenchmarkRecord): 
   await appendRecords(profileId, [record]);
 }
 
+/**
+ * Each change to a profile's file waits for the one before, so two that
+ * overlap (two files imported at once) do not both read the old file and the
+ * second write drop the first's records.
+ */
+const queues = new Map<string, Promise<void>>();
+function inTurn(profileId: string, change: () => Promise<void>): Promise<void> {
+  const name = fileName(profileId);
+  const next = (queues.get(name) ?? Promise.resolve()).then(change, change);
+  queues.set(name, next.catch(() => undefined));
+  return next;
+}
+
 /** Append several records with one read and one rewrite of the profile's file. */
 export async function appendRecords(profileId: string, records: readonly BenchmarkRecord[]): Promise<void> {
   if (records.length === 0) return;
-  const existing = await listRecords(profileId);
-  existing.push(...records);
-  await store.write(fileName(profileId), serializeNdjson(existing));
+  await inTurn(profileId, async () => {
+    const existing = await listRecords(profileId);
+    existing.push(...records);
+    await store.write(fileName(profileId), serializeNdjson(existing));
+  });
 }
 
 /** List all records for a profile (newest last, as appended). */
@@ -96,6 +111,8 @@ export async function listRecords(profileId: string): Promise<BenchmarkRecord[]>
 
 /** Delete all records for a profile. */
 export async function clearRecords(profileId: string): Promise<void> {
-  const dir = await store.dir();
-  await dir.removeEntry(fileName(profileId)).catch(() => undefined);
+  await inTurn(profileId, async () => {
+    const dir = await store.dir();
+    await dir.removeEntry(fileName(profileId)).catch(() => undefined);
+  });
 }

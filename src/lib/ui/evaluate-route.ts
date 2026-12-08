@@ -88,8 +88,10 @@ export function newComparisonId(random: () => Uint8Array = () => crypto.getRando
 }
 
 /** Query keys a setup address may carry, with the values each accepts. */
-const QUERY: Record<string, readonly string[]> = {
-  source: ['images', 'import'],
+const QUERY: Record<string, readonly string[] | RegExp> = {
+  source: ['images', 'import', 'dataset'],
+  /** A Library dataset's id (`ds-<uuid>`): Library › Datasets › "Compare models on it". */
+  dataset: /^ds-[a-z0-9-]{1,64}$/,
   kind: ['segmentation', 'classification', 'traces', 'agent-workups', 'foundation'],
   example: ['segmentation'],
 };
@@ -119,7 +121,8 @@ export function parseSetupPath(sub: string | null | undefined): SetupRoute {
   const query: Record<string, string> = {};
   for (const pair of search.split('&')) {
     const [k, v] = pair.split('=', 2).map(decodePart);
-    if (k && v && Object.hasOwn(QUERY, k) && QUERY[k]!.includes(v)) query[k] = v;
+    const allowed = k && Object.hasOwn(QUERY, k) ? QUERY[k]! : null;
+    if (v && allowed && (allowed instanceof RegExp ? allowed.test(v) : allowed.includes(v))) query[k!] = v;
   }
   return { step: isSetupStep(head) ? head : 'type', query };
 }

@@ -8,6 +8,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **New comparison › Cases from a dataset.** Step 2 offers a third source beside Run on images and
+  Import results: a Library dataset. Choosing one previews its cases, how many have a reference
+  and how many each model's stored results cover; results are matched to its cases on this device
+  (by case id, or by the profile's pseudonym of it, as an imported manifest keeps them). The
+  saved comparison keeps the dataset's id, the version used and its case list fingerprint, so a
+  later read of the folder adds a version without changing it; "About this comparison" shows
+  "Dataset: name, version a1b2c3" and says when the dataset has a newer version or was deleted.
+  Library › Datasets › Details gains "Compare models on it", and Delete names the comparisons
+  that use the dataset first. Evaluate › Analysis's "Dataset manifest" block is now one line,
+  "Datasets are in Library", and reports and bundles read the dataset from Library (#96).
+  With a dataset in Library, step 2 starts from it and the older sources fold under "Other ways
+  to choose cases". The results files counted are the Leaderboard's default on the dataset's
+  cases (every file, unless a newer one has the same model on the same cases), so files with one
+  model each pair and two sites' files with the same models and case ids are never pooled; "Results
+  to count" can pick one file instead. The cases shown before Run are the cases saved, and cases without results
+  are counted ("6 cases have no results and are left out."). A DICOM folder dataset matches results
+  named by series UID through the same keyed hash it used, and says "Results must name each case by
+  its series UID." when none match. Without a dataset, step 2 offers "Add the example set", and the
+  example set offers "Use example results for it" (two models on its one case, too few for a
+  verdict; the page says the scores are made up and need no reference in the set). "About this comparison" says "Newer dataset version in Library" or "Dataset deleted
+  from Library" while folded. The old stored-dataset key is removed once moved to Library.
 - **Evaluate › Freeze a comparison and download its reproducibility bundle (#97).** A comparison's
   Report tab has "Freeze and reproduce". Freeze comparison pins the results it counts (their record
   ids and the SHA-256 of each results file), the reference set, the label list and version each
@@ -425,6 +446,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   viewport. Each open now checks that the viewport drew the image; if not, the viewer restarts and
   opens the study again, and if that is not drawn either the open fails with "The viewer loaded the
   study but did not draw it, even after restarting" and no study is named.
+- **Importing two results files at once keeps both.** The second file picked before the first was
+  stored could drop the first file's results, on screen or in storage. Writes to a profile's results
+  file now happen one at a time.
+
 - **Evaluate › Check a bundle also checks case-level.csv (#110).** The per-case table, and
   classification-cases.csv when there is one, must be exactly what records.json gives, so an edited
   value with SHA256SUMS recomputed no longer passes. report.html is a readable rendering: METHODS.txt

@@ -21,11 +21,11 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { ArrowLeft, ChevronLeft, ChevronRight, Lock, X } from 'lucide-react';
 import { COMPARISON_TYPE_LABELS, MAX_NAME, type Comparison } from '../../lib/benchmark/comparisons';
 import { boundResults } from '../../lib/benchmark/comparison-verdict';
+import { ComparisonDetails } from './ComparisonDetails';
 import { frozenCheck, frozenDay, type FrozenCheck } from '../../lib/benchmark/freeze';
-import { leaderboardFiles } from '../../lib/benchmark/result-sets';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { useRegistry } from '../../lib/registry/useRegistry';
-import { newestPerCase, setAsideText, splitText, type CountedResults } from '../../lib/benchmark/result-sets';
+import { leaderboardFiles, newestPerCase, setAsideText, splitText, type CountedResults } from '../../lib/benchmark/result-sets';
 import {
   CHIP_MEANING,
   casesByDisagreement,
@@ -40,7 +40,7 @@ import { casePairing, defaultCompareMetric, isBuiltinMetric, metricMapsByModel, 
 import type { BenchmarkRecord } from '../../lib/benchmark/types';
 import { useComparisonStore } from '../../lib/state/comparisonStore';
 import { COMPARISON_TABS, COMPARISON_TAB_TITLES, type ComparisonTab } from '../../lib/ui/evaluate-route';
-import { count } from '../../lib/ui/format';
+import { count, formatDate } from '../../lib/ui/format';
 import { directionText } from '../../lib/ui/glossary';
 import { pairedOptions, summarizeOptions } from '../../lib/ui/options-summary';
 import { cn } from '../../lib/ui/cn';
@@ -77,7 +77,7 @@ export interface ComparisonViews {
    * are the results that count (newest per model and case), `all` every
    * bound result (what its CSV and JSON export).
    */
-  statistics(paired: PairedComparison, counted: CountedResults, all: readonly BenchmarkRecord[]): ReactNode;
+  statistics(paired: PairedComparison, counted: CountedResults, all: readonly BenchmarkRecord[], c: Comparison): ReactNode;
   /** Under Subgroups' "More analysis": completeness, concordance, failures, case review, plots. */
   subgroups(records: BenchmarkRecord[]): ReactNode;
   /** Governance: model card, addendum, reference set, CLAIM checklist (the freeze and bundle are FreezePanel's). */
@@ -252,7 +252,7 @@ function Loaded({
     c.name === c.models.map((m) => m.name).join(' vs ') ? null : c.models.map((m) => m.name).join(' vs '),
     count(c.cases, 'case'),
     c.dataset,
-    `saved ${new Date(c.createdAt).toLocaleDateString()}`,
+    `saved ${formatDate(c.createdAt)}`,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -314,6 +314,7 @@ function Loaded({
         />
       )}
       {error && <InlineMessage tone="danger">{error}</InlineMessage>}
+      <ComparisonDetails comparison={c} />
       {confirming && (
         <ConfirmDialog
           title="Delete this comparison?"
@@ -401,7 +402,7 @@ function Loaded({
                 ) : t === 'cases' ? (
                   <CasesTab paired={paired} />
                 ) : t === 'statistics' ? (
-                  views.statistics(paired, counted, boundAll)
+                  views.statistics(paired, counted, boundAll, c)
                 ) : t === 'subgroups' ? (
                   <SubgroupsTab paired={paired} more={views.subgroups(boundRecords)} />
                 ) : (

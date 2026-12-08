@@ -73,6 +73,12 @@ describe('appendRecords', () => {
     expect((await listRecords('p')).map((r) => r.id)).toEqual(['r-0', 'r-1', 'r-2', 'r-3', 'r-4']);
   });
 
+  it('appends that overlap (two files imported at once) keep every record', async () => {
+    fakeOpfs();
+    await Promise.all([appendRecords('p', [1, 2, 3].map(rec)), appendRecord('p', rec(4)), appendRecords('p', [5, 6].map(rec))]);
+    expect((await listRecords('p')).map((r) => r.id).sort()).toEqual(['r-1', 'r-2', 'r-3', 'r-4', 'r-5', 'r-6']);
+  });
+
   it('an empty batch writes nothing', async () => {
     const stats = fakeOpfs();
     await appendRecords('p', []);
