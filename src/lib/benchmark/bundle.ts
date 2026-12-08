@@ -17,7 +17,7 @@ import type { BenchmarkRecord } from './types';
 import { recordsToCsv, recordsToJson, csvCell } from './export';
 import { generateHtmlReport } from './report';
 import { lockDefinition, type BenchmarkDefinition } from './definition';
-import { runtimeSamplesToCsv, summarizeRuntime, type RuntimeSample } from './runtime-log';
+import { runtimeSamplesToCsv, sanitizeErrorMessage, summarizeRuntime, type RuntimeSample } from './runtime-log';
 import { summarizeSegmentation } from './types';
 import { computeDatasetLockV2, type DatasetLockV2 } from '../datasets/lock';
 import type { CaseManifest, DatasetManifest } from '../datasets/manifest';
@@ -27,7 +27,6 @@ import { buildModelRecord } from '../registry/model-record';
 import { zipStored } from '../export/zip';
 import { scanForPhi, type NetworkAudit, type PhiWarning } from './network-log';
 import { pseudonym, sanitizeForExport } from './export-privacy';
-import { sanitizeErrorMessage } from './runtime-log';
 
 /** The scored cases as a dataset manifest, with the image hashes the records carry. */
 export function scoredCasesDataset(records: readonly BenchmarkRecord[]): {

@@ -27,13 +27,22 @@ function ms(n: number): string {
 }
 
 export function BenchmarkRuntimePanel({ profileId }: { profileId: string | null }) {
-  const [samples, setSamples] = useState<RuntimeSample[]>(() => (profileId ? listRuntimeSamples(profileId) : []));
+  const [samples, setSamples] = useState<RuntimeSample[]>([]);
 
   useEffect(() => {
-    const refresh = () => setSamples(profileId ? listRuntimeSamples(profileId) : []);
+    let live = true;
+    const refresh = () => {
+      if (!profileId) return setSamples([]);
+      void listRuntimeSamples(profileId).then((list) => {
+        if (live) setSamples(list);
+      });
+    };
     refresh();
     globalThis.addEventListener(RUNTIME_LOG_EVENT, refresh);
-    return () => globalThis.removeEventListener(RUNTIME_LOG_EVENT, refresh);
+    return () => {
+      live = false;
+      globalThis.removeEventListener(RUNTIME_LOG_EVENT, refresh);
+    };
   }, [profileId]);
 
   if (!profileId) return null;
@@ -66,10 +75,7 @@ export function BenchmarkRuntimePanel({ profileId }: { profileId: string | null 
           <Button
             variant="ghost"
             size="xs"
-            onClick={() => {
-              clearRuntimeSamples(profileId);
-              setSamples([]);
-            }}
+            onClick={() => void clearRuntimeSamples(profileId).then(() => setSamples([]))}
           >
             <Trash2 /> Clear log
           </Button>

@@ -85,7 +85,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
 
   async function onAddendum() {
     const now = new Date().toISOString();
-    const runtime = summarizeRuntime(listRuntimeSamples(profileId!));
+    const runtime = summarizeRuntime(await listRuntimeSamples(profileId!));
     const { records: view, dataset } = await exportView();
     const models = new Map(view.map((r) => [`${r.model.sha256}|${r.model.name}|${r.model.version}`, r.model]));
     const md = [...models.values()]
@@ -142,7 +142,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
       profileName: profileId!,
       records,
       entries,
-      runtimeSamples: listRuntimeSamples(profileId!),
+      runtimeSamples: await listRuntimeSamples(profileId!),
       ...(dataset ? { dataset } : {}),
       environment: environment(),
       appVersion: __APP_VERSION__,
@@ -177,7 +177,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     const items = buildClaimChecklist({
       models: entries.filter((e) => used.has(e.hash)).map((e) => buildModelRecord(e, now)),
       records: view,
-      runtime: summarizeRuntime(listRuntimeSamples(profileId!)),
+      runtime: summarizeRuntime(await listRuntimeSamples(profileId!)),
       ...(dataset ? { dataset } : {}),
       ...(scored ? { lock: await computeDatasetLockV2(scored.dataset, scored.fileHashes, now) } : {}),
       environment: environment(),

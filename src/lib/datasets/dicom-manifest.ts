@@ -88,7 +88,7 @@ async function seriesPseudonym(uid: string, salt: string): Promise<string> {
  * De-identification methods of DICOM CID 7050 (PS3.16), by code value (DCM).
  * Only these coded values are exported; the free-text method is not.
  */
-export const DEID_METHOD_CODES: Readonly<Record<string, string>> = {
+const DEID_METHOD_CODES: Readonly<Record<string, string>> = {
   '113100': 'Basic Application Confidentiality Profile',
   '113101': 'Clean Pixel Data Option',
   '113102': 'Clean Recognizable Visual Features Option',

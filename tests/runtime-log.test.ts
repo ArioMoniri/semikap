@@ -16,6 +16,7 @@ import {
   type RuntimeSample,
 } from '../src/lib/benchmark/runtime-log';
 import type { KVStore } from '../src/lib/workspace/profiles';
+import { memoryKV } from '../src/lib/state/profile-data';
 
 function memStore(): KVStore {
   const m = new Map<string, string>();
@@ -64,29 +65,61 @@ function sample(over: Partial<RuntimeSample> & { totalMs?: number }): RuntimeSam
 }
 
 describe('runtime log storage', () => {
-  it('appends, lists newest last, isolates profiles and clears', () => {
-    const store = memStore();
-    appendRuntimeSample('p1', sample({ id: 'a' }), store);
-    appendRuntimeSample('p1', sample({ id: 'b' }), store);
-    appendRuntimeSample('p2', sample({ id: 'c' }), store);
-    expect(listRuntimeSamples('p1', store).map((s) => s.id)).toEqual(['a', 'b']);
-    expect(listRuntimeSamples('p2', store).map((s) => s.id)).toEqual(['c']);
-    clearRuntimeSamples('p1', store);
-    expect(listRuntimeSamples('p1', store)).toEqual([]);
+  it('appends, lists newest last, isolates profiles and clears', async () => {
+    const store = memoryKV();
+    await appendRuntimeSample('p1', sample({ id: 'a' }), store);
+    await appendRuntimeSample('p1', sample({ id: 'b' }), store);
+    await appendRuntimeSample('p2', sample({ id: 'c' }), store);
+    expect((await listRuntimeSamples('p1', store)).map((s) => s.id)).toEqual(['a', 'b']);
+    expect((await listRuntimeSamples('p2', store)).map((s) => s.id)).toEqual(['c']);
+    await clearRuntimeSamples('p1', store);
+    expect(await listRuntimeSamples('p1', store)).toEqual([]);
   });
 
-  it('keeps the most recent 500 samples', () => {
-    const store = memStore();
-    for (let i = 0; i < 505; i++) appendRuntimeSample('p', sample({ id: String(i) }), store);
-    const all = listRuntimeSamples('p', store);
+  it('keeps the profile log in the IndexedDB profile store, in the profile namespace', async () => {
+    const store = memoryKV();
+    await appendRuntimeSample('p1', sample({ id: 'a' }), store);
+    expect(store.keys()).toEqual(['tamias.runtime.v1__u_p1']);
+  });
+
+  it('does not lose samples appended without waiting', async () => {
+    const store = memoryKV();
+    await Promise.all(Array.from({ length: 20 }, (_, i) => appendRuntimeSample('p', sample({ id: String(i) }), store)));
+    expect((await listRuntimeSamples('p', store)).map((s) => s.id)).toEqual(Array.from({ length: 20 }, (_, i) => String(i)));
+  });
+
+  it('keeps the most recent 500 samples', async () => {
+    const store = memoryKV();
+    for (let i = 0; i < 505; i++) await appendRuntimeSample('p', sample({ id: String(i) }), store);
+    const all = await listRuntimeSamples('p', store);
     expect(all.length).toBe(500);
     expect(all[0]!.id).toBe('5');
   });
 
-  it('reads garbage as an empty log', () => {
-    const store = memStore();
-    store.setItem('tamias.runtime.v1__u_p', '{not json');
-    expect(listRuntimeSamples('p', store)).toEqual([]);
+  it('reads garbage as an empty log', async () => {
+    const store = memoryKV();
+    await store.set('tamias.runtime.v1__u_p', { not: 'a list' });
+    expect(await listRuntimeSamples('p', store)).toEqual([]);
+  });
+
+  it('moves a log kept in localStorage by an earlier version into IndexedDB once', async () => {
+    const store = memoryKV();
+    const legacy = memStore();
+    legacy.setItem('tamias.runtime.v1__u_p', JSON.stringify([sample({ id: 'old', error: 'at /Users/x/a.nii', ok: false })]));
+    expect((await listRuntimeSamples('p', store, legacy)).map((s) => [s.id, s.error])).toEqual([['old', 'at <path>']]);
+    expect(legacy.getItem('tamias.runtime.v1__u_p')).toBeNull();
+    await appendRuntimeSample('p', sample({ id: 'new' }), store, legacy);
+    expect((await listRuntimeSamples('p', store, legacy)).map((s) => s.id)).toEqual(['old', 'new']);
+    legacy.setItem('tamias.runtime.v1__u_p', '{not json');
+    expect((await listRuntimeSamples('p', memoryKV(), legacy)).map((s) => s.id)).toEqual([]);
+  });
+
+  it('keeps the localStorage copy when IndexedDB drops the write', async () => {
+    const dropping = { ...memoryKV(), set: async () => {}, get: async () => null };
+    const legacy = memStore();
+    legacy.setItem('tamias.runtime.v1__u_p', JSON.stringify([sample({ id: 'old' })]));
+    expect((await listRuntimeSamples('p', dropping, legacy)).map((s) => s.id)).toEqual(['old']);
+    expect(legacy.getItem('tamias.runtime.v1__u_p')).not.toBeNull();
   });
 });
 
@@ -169,9 +202,9 @@ describe('runtimeEnvironment and memorySnapshot', () => {
 });
 
 describe('logRun', () => {
-  it('stores a sample with an id and the environment of this process', () => {
-    const store = memStore();
-    const s = logRun(
+  it('stores a sample with an id and the environment of this process', async () => {
+    const store = memoryKV();
+    const s = await logRun(
       'p',
       null,
       { at: '2026-12-07T10:00:00.000Z', model: { name: 'M', version: '1', sha256: 'h' }, ok: false, error: 'boom', provider: 'wasm', timings: { totalMs: 12 } },
@@ -180,7 +213,7 @@ describe('logRun', () => {
     expect(s.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(s.schema).toBe('tamias.runtime.v1');
     expect(typeof s.env.browser).toBe('string');
-    expect(listRuntimeSamples('p', store)).toEqual([s]);
+    expect(await listRuntimeSamples('p', store)).toEqual([s]);
   });
 });
 
@@ -195,28 +228,28 @@ describe('sanitizeErrorMessage', () => {
     expect(sanitizeErrorMessage('Session failed: unsupported op GridSample')).toBe('Session failed: unsupported op GridSample');
   });
 
-  it('is applied when a failed run is stored', () => {
-    const store = memStore();
-    logRun(
+  it('is applied when a failed run is stored', async () => {
+    const store = memoryKV();
+    await logRun(
       'p',
       null,
       { at: 't', model: { name: 'M', version: '1', sha256: 'h' }, ok: false, error: `ENOENT /Users/dr/${'a'.repeat(400)}`, provider: 'wasm', timings: { totalMs: 1 } },
       store
     );
-    const [s] = listRuntimeSamples('p', store);
+    const [s] = await listRuntimeSamples('p', store);
     expect(s!.error).toBe('ENOENT <path>');
   });
 });
 
 describe('logReadFailure', () => {
-  it('logs one failed run per model when the image could not be read', () => {
-    const store = memStore();
+  it('logs one failed run per model when the image could not be read', async () => {
+    const store = memoryKV();
     const models = [
       { name: 'A', version: '1', sha256: 'a' },
       { name: 'B', version: '2', sha256: 'b' },
     ];
-    logReadFailure('p', null, models, new Error('Not a NIfTI file: /Users/dr/DOE^JANE.nii'), 12, store);
-    const list = listRuntimeSamples('p', store);
+    await logReadFailure('p', null, models, new Error('Not a NIfTI file: /Users/dr/DOE^JANE.nii'), 12, store);
+    const list = await listRuntimeSamples('p', store);
     expect(list.map((s) => [s.model.name, s.ok, s.error, s.timings])).toEqual([
       ['A', false, 'Image read failed: Not a NIfTI file: <path>', { readMs: 12, totalMs: 12 }],
       ['B', false, 'Image read failed: Not a NIfTI file: <path>', { readMs: 12, totalMs: 12 }],

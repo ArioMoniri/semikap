@@ -556,10 +556,10 @@ export function BenchmarkWorkspace({
   const summary = summarizeSegmentation(records);
 
   /** The full report: models, data, metrics, case-level outputs, runtime and this environment. */
-  function fullReport(): string {
+  async function fullReport(): Promise<string> {
     const now = new Date().toISOString();
     const used = new Set(records.map((r) => r.model.sha256));
-    const runtime = summarizeRuntime(listRuntimeSamples(profileId!));
+    const runtime = summarizeRuntime(await listRuntimeSamples(profileId!));
     return generateHtmlReport({
       profileName: profileId!,
       generatedAt: now,
@@ -586,10 +586,10 @@ export function BenchmarkWorkspace({
       >
         <Download /> JSON
       </Button>
-      <Button variant="ghost" size="xs" onClick={() => download('tamias-benchmark-report.html', fullReport(), 'text/html')}>
+      <Button variant="ghost" size="xs" onClick={() => void fullReport().then((html) => download('tamias-benchmark-report.html', html, 'text/html'))}>
         <Download /> Report
       </Button>
-      <Button variant="ghost" size="xs" onClick={() => printHtml(fullReport())}>
+      <Button variant="ghost" size="xs" onClick={() => void fullReport().then(printHtml)}>
         <Printer /> Print or save as PDF
       </Button>
       <Button variant="ghost" size="xs" onClick={() => void onClearRecords()}>

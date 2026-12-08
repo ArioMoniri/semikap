@@ -129,7 +129,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
       const timings = { readMs, ...res.timings, renderMs: tDone - tRender, totalMs: tDone - t0 };
       setRunMeta({ provider: res.provider, attempted: res.attempted, startedAt, timings });
       if (profileId) {
-        logRun(profileId, backend, {
+        void logRun(profileId, backend, {
           at: startedAt,
           model: { name: model.manifest.name, version: model.manifest.version, sha256: model.hash },
           ok: true,
@@ -163,7 +163,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
       const opts = stack !== undefined ? { stack } : undefined;
       pushError(`Inference failed: ${msg}`, opts);
       if (profileId) {
-        logRun(profileId, backend, {
+        void logRun(profileId, backend, {
           at: startedAt,
           model: { name: model.manifest.name, version: model.manifest.version, sha256: model.hash },
           ok: false,

@@ -8,12 +8,17 @@
  * browsers and devices compare. Benchmark records keep only scored runs; this
  * log also keeps the failures, so a failure rate can be reported.
  *
- * Stored per profile in localStorage (the newest 500 samples). No image data,
- * no file names, no network: error messages are stored without file paths or
- * file names and cut to 300 characters ({@link sanitizeErrorMessage}).
+ * Stored per profile in the IndexedDB profile store (../state/profile-data;
+ * the newest 500 samples), under the profile's namespace, so deleting a profile
+ * deletes its log. A log kept in localStorage by an earlier version is moved
+ * there on first read; where IndexedDB refuses writes (some private windows)
+ * the log stays in localStorage. No image data, no file names, no network:
+ * error messages are stored without file paths or file names and cut to 300
+ * characters ({@link sanitizeErrorMessage}).
  */
 
 import { profileScope, type KVStore } from '../workspace/profiles';
+import { profileDataKV, type AsyncKV } from '../state/profile-data';
 import type { BackendInfo } from '../../types';
 
 /** Time per stage, in ms. Stages a path does not have are left out. */
@@ -106,35 +111,93 @@ export function sanitizeErrorMessage(message: string): string {
   return out.slice(0, MAX_ERROR_CHARS);
 }
 
-/** The profile's samples, oldest first. A corrupt entry reads as an empty log. */
-export function listRuntimeSamples(profileId: string, store: KVStore | null = defaultStore()): RuntimeSample[] {
-  if (!store) return [];
+function cleanSamples(parsed: unknown): RuntimeSample[] {
+  if (!Array.isArray(parsed)) return [];
+  // Samples stored before messages were cleaned are cleaned on read.
+  return (parsed as RuntimeSample[]).map((s) => (typeof s?.error === 'string' ? { ...s, error: sanitizeErrorMessage(s.error) } : s));
+}
+
+const keyFor = (profileId: string): string => profileScope(profileId).key(BASE_KEY);
+
+function readLegacy(key: string, legacy: KVStore | null): unknown {
   try {
-    const parsed: unknown = JSON.parse(store.getItem(profileScope(profileId).key(BASE_KEY)) ?? '[]');
-    if (!Array.isArray(parsed)) return [];
-    // Samples stored before messages were cleaned are cleaned on read.
-    return (parsed as RuntimeSample[]).map((s) => (typeof s?.error === 'string' ? { ...s, error: sanitizeErrorMessage(s.error) } : s));
+    const raw = legacy?.getItem(key);
+    return raw ? JSON.parse(raw) : null;
   } catch {
-    return [];
+    return null;
   }
 }
 
-/** Store one sample, keeping the newest {@link MAX_SAMPLES}. */
-export function appendRuntimeSample(profileId: string, sample: RuntimeSample, store: KVStore | null = defaultStore()): void {
-  if (!store) return;
-  const clean = sample.error === undefined ? sample : { ...sample, error: sanitizeErrorMessage(sample.error) };
-  const all = [...listRuntimeSamples(profileId, store), clean].slice(-MAX_SAMPLES);
+/** Write the whole log; when IndexedDB does not keep it, keep it in localStorage instead. */
+async function writeAll(key: string, list: RuntimeSample[], store: AsyncKV, legacy: KVStore | null): Promise<void> {
+  await store.set(key, list);
+  const kept = Array.isArray(await store.get(key));
   try {
-    store.setItem(profileScope(profileId).key(BASE_KEY), JSON.stringify(all));
+    if (kept) legacy?.removeItem(key);
+    else legacy?.setItem(key, JSON.stringify(list));
   } catch {
-    return; // storage full or blocked: the run itself is unaffected
+    /* storage full or blocked: the run itself is unaffected */
   }
+}
+
+async function readAll(profileId: string, store: AsyncKV, legacy: KVStore | null): Promise<RuntimeSample[]> {
+  const key = keyFor(profileId);
+  const stored = await store.get(key);
+  if (stored !== null && stored !== undefined) return cleanSamples(stored);
+  const old = cleanSamples(readLegacy(key, legacy));
+  if (old.length > 0) await writeAll(key, old.slice(-MAX_SAMPLES), store, legacy);
+  return old;
+}
+
+/** One write at a time per profile, so samples appended without waiting are all kept. */
+const queues = new Map<string, Promise<unknown>>();
+function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const next = (queues.get(key) ?? Promise.resolve()).then(fn, fn);
+  queues.set(
+    key,
+    next.catch(() => undefined)
+  );
+  return next;
+}
+
+/** The profile's samples, oldest first. A corrupt entry reads as an empty log. */
+export function listRuntimeSamples(
+  profileId: string,
+  store: AsyncKV = profileDataKV(),
+  legacy: KVStore | null = defaultStore()
+): Promise<RuntimeSample[]> {
+  return serial(keyFor(profileId), () => readAll(profileId, store, legacy));
+}
+
+/** Store one sample, keeping the newest {@link MAX_SAMPLES}. */
+export async function appendRuntimeSample(
+  profileId: string,
+  sample: RuntimeSample,
+  store: AsyncKV = profileDataKV(),
+  legacy: KVStore | null = defaultStore()
+): Promise<void> {
+  const clean = sample.error === undefined ? sample : { ...sample, error: sanitizeErrorMessage(sample.error) };
+  await serial(keyFor(profileId), async () => {
+    const all = [...(await readAll(profileId, store, legacy)), clean].slice(-MAX_SAMPLES);
+    await writeAll(keyFor(profileId), all, store, legacy);
+  });
   const g = globalThis as { dispatchEvent?: (e: Event) => boolean };
   if (typeof g.dispatchEvent === 'function' && typeof Event === 'function') g.dispatchEvent(new Event(RUNTIME_LOG_EVENT));
 }
 
-export function clearRuntimeSamples(profileId: string, store: KVStore | null = defaultStore()): void {
-  store?.removeItem(profileScope(profileId).key(BASE_KEY));
+export async function clearRuntimeSamples(
+  profileId: string,
+  store: AsyncKV = profileDataKV(),
+  legacy: KVStore | null = defaultStore()
+): Promise<void> {
+  await serial(keyFor(profileId), async () => {
+    await store.delete(keyFor(profileId));
+    try {
+      legacy?.removeItem(keyFor(profileId));
+    } catch {
+      /* blocked */
+    }
+  });
 }
 
 /** Browser, major version and operating system from a user-agent string. */
@@ -209,14 +272,15 @@ export interface RunReport {
 
 /**
  * Store a run in the profile's runtime log, reading the environment and memory
- * from this window (`navigator`, `performance`). Returns the stored sample.
+ * from this window (`navigator`, `performance`). Resolves to the stored sample.
  */
-export function logRun(
+export async function logRun(
   profileId: string,
   backend: BackendInfo | null,
   report: RunReport,
-  store: KVStore | null = defaultStore()
-): RuntimeSample {
+  store?: AsyncKV,
+  legacy?: KVStore | null
+): Promise<RuntimeSample> {
   const nav = (globalThis as { navigator?: { userAgent?: string; hardwareConcurrency?: number } }).navigator;
   const memory = memorySnapshot((globalThis as { performance?: unknown }).performance, nav);
   const sample: RuntimeSample = {
@@ -227,7 +291,7 @@ export function logRun(
     env: runtimeEnvironment(backend, nav),
   };
   if (sample.error !== undefined) sample.error = sanitizeErrorMessage(sample.error);
-  appendRuntimeSample(profileId, sample, store);
+  await appendRuntimeSample(profileId, sample, store, legacy);
   return sample;
 }
 
@@ -235,18 +299,25 @@ export function logRun(
  * Log a batch case whose image could not be read as a failed run of each model
  * that would have run on it, so read failures count in the failure rate.
  */
-export function logReadFailure(
+export async function logReadFailure(
   profileId: string,
   backend: BackendInfo | null,
   models: ReadonlyArray<RuntimeSample['model']>,
   error: unknown,
   readMs: number,
-  store: KVStore | null = defaultStore()
-): void {
+  store?: AsyncKV,
+  legacy?: KVStore | null
+): Promise<void> {
   const at = new Date().toISOString();
   const message = `Image read failed: ${error instanceof Error ? error.message : String(error)}`;
   for (const model of models) {
-    logRun(profileId, backend, { at, model, ok: false, error: message, provider: backend?.provider ?? 'auto', timings: { readMs, totalMs: readMs } }, store);
+    await logRun(
+      profileId,
+      backend,
+      { at, model, ok: false, error: message, provider: backend?.provider ?? 'auto', timings: { readMs, totalMs: readMs } },
+      store,
+      legacy
+    );
   }
 }
 

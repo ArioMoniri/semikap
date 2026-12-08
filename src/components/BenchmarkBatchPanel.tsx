@@ -92,10 +92,10 @@ async function infer(
     );
     // The image was decoded once for both models; its read time is counted for each run.
     const timings: RuntimeTimings = { readMs: log.readMs, ...res.timings, totalMs: log.readMs + performance.now() - t0 };
-    logRun(log.profileId, log.backend, { at, model: ref, ok: true, provider: res.provider, attempted: res.attempted, timings, voxels: voxelCount });
+    void logRun(log.profileId, log.backend, { at, model: ref, ok: true, provider: res.provider, attempted: res.attempted, timings, voxels: voxelCount });
     return { mask: res.mask, dims: res.dims, spacing: res.spacing, elapsedMs: res.elapsedMs, provider: res.provider, timings };
   } catch (e) {
-    logRun(log.profileId, log.backend, {
+    void logRun(log.profileId, log.backend, {
       at,
       model: ref,
       ok: false,
@@ -179,7 +179,7 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
         } catch (e) {
           // A case whose image cannot be read is a failed run of both models.
           const refs = [mA, mB].map((m) => ({ name: m.name, version: m.version, sha256: m.hash }));
-          logReadFailure(profileId, backend, refs, e, performance.now() - tRead);
+          void logReadFailure(profileId, backend, refs, e, performance.now() - tRead);
           throw e;
         }
         const log = { profileId, backend, readMs: performance.now() - tRead };

@@ -225,15 +225,15 @@ describe('youdenOptimal input checks', () => {
    */
   async function youdenInWorker(labels: number[], scores: number[], ms = 3000): Promise<{ error?: string; timedOut?: boolean }> {
     const { readFileSync } = await import('node:fs');
-    const { transformSync } = await import('esbuild');
+    const { stripTypeScriptTypes } = (await import('node:module')) as unknown as { stripTypeScriptTypes(code: string): string };
     const { Worker } = await import('node:worker_threads');
-    const lib = transformSync(readFileSync('src/lib/metrics/classification.ts', 'utf8'), { loader: 'ts', format: 'cjs' }).code;
+    // classification.ts has no imports, so with its types stripped it runs as an ES module on its own.
     const code =
-      `const module = { exports: {} }; const exports = module.exports;\n${lib}\n` +
-      `const { parentPort, workerData } = require('node:worker_threads');\n` +
-      `try { module.exports.youdenOptimal(workerData.labels, workerData.scores); parentPort.postMessage({}); }\n` +
+      `${stripTypeScriptTypes(readFileSync('src/lib/metrics/classification.ts', 'utf8'))}\n` +
+      `import { parentPort, workerData } from 'node:worker_threads';\n` +
+      `try { youdenOptimal(workerData.labels, workerData.scores); parentPort.postMessage({}); }\n` +
       `catch (e) { parentPort.postMessage({ error: e.message }); }`;
-    const w = new Worker(code, { eval: true, workerData: { labels, scores } });
+    const w = new Worker(new URL(`data:text/javascript,${encodeURIComponent(code)}`), { workerData: { labels, scores } });
     try {
       return await new Promise((resolve, reject) => {
         const timer = setTimeout(() => resolve({ timedOut: true }), ms);
