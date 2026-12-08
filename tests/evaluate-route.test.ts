@@ -24,7 +24,9 @@ import {
   readNav,
   sanitizeNav,
   selectPanel,
+  rememberRoute,
   selectRoute,
+  selectView,
   storeNav,
 } from '../src/lib/ui/workspace';
 import { goTo, panelNav } from '../src/lib/ui/commands';
@@ -160,6 +162,21 @@ describe('Evaluate addresses', () => {
     const prev = at('#/evaluate/new/cases');
     const next = selectRoute(prev, 'evaluate', 'new', 'models');
     expect(historyUpdate('#/evaluate/new/cases', prev, next)).toEqual({ mode: 'push', hash: '#/evaluate/new/models' });
+  });
+
+  it('a hidden Evaluate remembers a step without showing it: the view and the address stay', () => {
+    const shown = at('#/evaluate/new/cases?kind=foundation');
+    // Another view is on screen (Library), with the setup as Evaluate's page.
+    const elsewhere = navFromHash(shown, '#/library/models');
+    const next = rememberRoute(elsewhere, 'evaluate', 'new', 'type');
+    expect(next.view).toBe('library');
+    expect(navToHash(next)).toBe('#/library/models');
+    expect(historyUpdate('#/library/models', elsewhere, next)).toBeNull();
+    // Shown later, Evaluate opens the remembered step.
+    expect(navToHash(selectView(next, 'evaluate'))).toBe('#/evaluate/new/type');
+    // A saved comparison, and a bad one falling back to the list.
+    expect(rememberRoute(elsewhere, 'evaluate', 'result', 'cmp-0123456789abcdef').sub.evaluate).toBe('cmp-0123456789abcdef/summary');
+    expect(rememberRoute(elsewhere, 'evaluate', 'result', 'nope').panel.evaluate).toBe('comparisons');
   });
 
   it('a route with a bad sub-path falls back', () => {

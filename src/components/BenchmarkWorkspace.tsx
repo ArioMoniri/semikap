@@ -97,7 +97,7 @@ import { CollapsibleSection } from './ui/Collapsible';
 import { TraceEvalPanel } from './TraceEvalPanel';
 import { Term } from './ui/Term';
 import { LeftPanel } from './shell/LeftPanel';
-import { redirectAddress } from './shell/useNav';
+import { addressNames, redirectAddress } from './shell/useNav';
 import { SideNav } from './shell/SideNav';
 import { watchWorker } from '../lib/diagnostics/crash-log';
 
@@ -666,6 +666,7 @@ export function BenchmarkWorkspace({
   hidden,
   onOpenPanel,
   onRoute,
+  onRemember,
 }: {
   nav: NavState;
   hidden: boolean;
@@ -675,6 +676,11 @@ export function BenchmarkWorkspace({
    * rewrites the address in place instead of adding a history entry.
    */
   onRoute(panel: 'new' | 'result', sub: string, replace?: boolean): void;
+  /**
+   * Change Evaluate's page without showing it: no address write and no view
+   * switch (a redirect or a finished run while another view is on screen).
+   */
+  onRemember(panel: 'new' | 'result', sub: string): void;
 }) {
   const page = nav.panel.evaluate ?? 'comparisons';
   const sub = nav.sub.evaluate;
@@ -1038,8 +1044,24 @@ export function BenchmarkWorkspace({
    * handled yet), the address wins and the redirect is dropped (false). The
    * setup checks the step again once the address is shown.
    */
+  /**
+   * Whether Evaluate is on screen now. A callback made with an older render
+   * (a finished read or run) can still see it shown after the address moved
+   * to another view, so the address decides as well.
+   */
+  function shownNow(): boolean {
+    return !hidden && addressNames('evaluate', nav);
+  }
+
   function openStep(step: SetupStep, replace = false): boolean {
     const path = setupPath(step);
+    // Hidden (another view on screen, e.g. after a profile switch or a
+    // reload): only Evaluate's remembered step changes, so it is valid when
+    // Evaluate is shown, and the address and the view stay put.
+    if (replace && !shownNow()) {
+      onRemember('new', path);
+      return true;
+    }
     if (replace && !redirectAddress(navToHash(selectRoute(nav, 'evaluate', 'new', path)), nav)) return false;
     onRoute('new', path, replace);
     return true;
@@ -1086,7 +1108,8 @@ export function BenchmarkWorkspace({
           query={setup.query}
           onStep={openStep}
           onClose={() => onOpenPanel('comparisons')}
-          onDone={(id) => onRoute('result', id)}
+          hidden={hidden}
+          onDone={(id) => (shownNow() ? onRoute('result', id) : onRemember('result', id))}
         />
       )}
       <div hidden={!!setup} className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">

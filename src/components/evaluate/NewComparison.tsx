@@ -228,6 +228,7 @@ export function NewComparison({
   onStep,
   onClose,
   onDone,
+  hidden = false,
 }: {
   profileId: string | null;
   step: SetupStep;
@@ -242,6 +243,8 @@ export function NewComparison({
   onClose(): void;
   /** The comparison was saved: open it. */
   onDone(id: string): void;
+  /** Evaluate is not the view on screen: a choice that needs a yes waits until it is. */
+  hidden?: boolean;
 }) {
   const titleId = useId();
   const nameId = useId();
@@ -277,8 +280,12 @@ export function NewComparison({
   const [replacing, setReplacing] = useState<{ apply(): void } | null>(null);
   useEffect(() => {
     if (!ready || !pendingQuery || applied.current === queryKey) return;
-    applied.current = queryKey;
     const example = query.example === 'segmentation';
+    const current = draftRef.current;
+    const needsYes = current.type !== null && (example || applyQuery(current, query) !== current);
+    // Never ask over another view: the question waits until Evaluate is shown.
+    if (needsYes && hidden) return;
+    applied.current = queryKey;
     const apply = () => {
       if (example) {
         setBusy('Adding the example results…');
@@ -297,10 +304,9 @@ export function NewComparison({
       setDraft((d) => applyQuery(d, query));
       onStep(step, true);
     };
-    const current = draftRef.current;
-    if (current.type !== null && (example || applyQuery(current, query) !== current)) setReplacing({ apply });
+    if (needsYes) setReplacing({ apply });
     else apply();
-  }, [ready, pendingQuery, queryKey, query, profileId, step, onStep]);
+  }, [ready, pendingQuery, queryKey, query, profileId, step, onStep, hidden]);
 
   // An address never shows a step whose earlier choices are missing. When the
   // address moved on before the redirect (a link opened right after a profile

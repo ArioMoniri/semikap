@@ -434,6 +434,21 @@ export function selectRoute<W extends WorkspaceId>(nav: NavState, ws: W, panel: 
 }
 
 /**
+ * Like selectRoute, but without showing the workspace: a hidden workspace
+ * keeps its page valid (a redirect of New comparison after a profile switch
+ * or a reload) and the view and the address stay where they are.
+ */
+export function rememberRoute<W extends WorkspaceId>(nav: NavState, ws: W, panel: PanelId<W>, sub: string): NavState {
+  const valid = validSub(panel, sub);
+  if (!valid && panel === 'result') return setPanel(nav, ws, 'comparisons' as PanelId<W>);
+  return {
+    ...nav,
+    panel: { ...nav.panel, [ws]: panel },
+    sub: valid ? { ...nav.sub, [ws]: valid } : withoutSub(nav.sub, ws),
+  };
+}
+
+/**
  * `#/monitor/agreement` → the view and (optional) panel it names. A page
  * that moved (`#/benchmark/monitoring`) names its new place, and a renamed
  * workspace (`#/benchmark/leaderboard`) its new name. Review's addresses

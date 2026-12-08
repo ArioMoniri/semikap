@@ -83,3 +83,74 @@ test('after a profile switch, New comparison and its address agree, and a link w
   await expect(setup(page).getByText('Step 2 of 4')).toBeVisible();
   await expectAgree(page);
 });
+
+/** Every address seen over `ms` (sampled every 100 ms): a hidden Evaluate must not move it. */
+async function addressesOver(page: Page, ms = 2000): Promise<string[]> {
+  const seen = new Set<string>();
+  for (let t = 0; t < ms; t += 100) {
+    seen.add(new URL(page.url()).hash);
+    await page.waitForTimeout(100);
+  }
+  return [...seen];
+}
+
+const rail = (page: Page) => page.getByRole('navigation', { name: 'Workspaces' });
+const libraryShown = (page: Page) => page.locator('main[data-view="library"]:not([hidden])');
+
+test('after a reload, a hidden Evaluate leaves the address and the view, and then shows a step it can', async ({ page }) => {
+  // The setup at step 3 on images: after a reload the files are gone, so step 3 cannot be shown.
+  await page.goto('/#/evaluate/new/cases?kind=segmentation&source=images');
+  await setup(page).getByRole('button', { name: 'Images', exact: true }).setInputFiles('examples/CT_AVM.nii.gz');
+  await setup(page).getByRole('button', { name: 'Reference masks', exact: true }).setInputFiles('examples/CT_AVM.nii.gz');
+  await setup(page).getByRole('button', { name: /^Next: choose the models/ }).click();
+  await expect(page).toHaveURL(/#\/evaluate\/new\/models$/);
+
+  await page.evaluate(() => void (window.location.hash = '#/library/models'));
+  await expect(page).toHaveURL(/#\/library\/models$/);
+  // Reading the profile's saved results and traces (browser storage) takes 1.5 s after the
+  // reload, so Evaluate is left before its setup has checked the step: the check, and any
+  // redirect, then happens while Evaluate is hidden.
+  await page.addInitScript(() => {
+    const getDirectory = StorageManager.prototype.getDirectory;
+    StorageManager.prototype.getDirectory = function (this: StorageManager) {
+      return new Promise<void>((done) => setTimeout(done, 1500)).then(() => getDirectory.call(this));
+    };
+  });
+  await page.reload();
+  await expect(libraryShown(page)).toBeVisible();
+  await rail(page).getByRole('button', { name: 'Evaluate' }).click();
+  await expect(page).toHaveURL(/#\/evaluate\/new\/models$/);
+  await rail(page).getByRole('button', { name: 'Library' }).click();
+  await expect(libraryShown(page)).toBeVisible();
+  expect(await addressesOver(page, 3000)).toEqual(['#/library/models']);
+  await expect(libraryShown(page)).toBeVisible();
+
+  // Opened afterwards, Evaluate shows the step the draft can reach, and the address names it.
+  await rail(page).getByRole('button', { name: 'Evaluate' }).click();
+  await expect(setup(page).getByText('Step 2 of 4')).toBeVisible();
+  await expect(page).toHaveURL(/#\/evaluate\/new\/cases$/);
+});
+
+test('a profile switch with another view on screen leaves the address and the view, and Evaluate then shows a step it can', async ({ page }) => {
+  await page.goto('/#/evaluate/new/cases?kind=foundation');
+  await expect(setup(page).getByText('Step 2 of 4')).toBeVisible();
+  // The link's choice is applied, then dropped from the address.
+  await expect(page).toHaveURL(/#\/evaluate\/new\/cases$/);
+  await rail(page).getByRole('button', { name: 'Library' }).click();
+  await expect(libraryShown(page)).toBeVisible();
+  await expect(page).toHaveURL(/#\/library\/models$/);
+
+  // The new profile's draft is empty, so step 2 cannot be shown for it.
+  await page.getByRole('button', { name: /^Profile: / }).click();
+  const profiles = page.getByRole('dialog', { name: 'Profiles' });
+  await profiles.getByLabel('New profile name').fill('Reader2');
+  await profiles.getByRole('button', { name: 'Create profile' }).click();
+  await expect(page.getByRole('button', { name: 'Profile: Reader2' })).toBeVisible();
+  if (await profiles.isVisible()) await page.keyboard.press('Escape');
+  expect(await addressesOver(page)).toEqual(['#/library/models']);
+  await expect(libraryShown(page)).toBeVisible();
+
+  await rail(page).getByRole('button', { name: 'Evaluate' }).click();
+  await expect(setup(page).getByText('Step 1 of 4')).toBeVisible();
+  await expect(page).toHaveURL(/#\/evaluate\/new\/type$/);
+});

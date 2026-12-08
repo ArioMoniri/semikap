@@ -12,6 +12,7 @@ import {
   navToHash,
   openSettings,
   readNav,
+  rememberRoute,
   selectPanel,
   selectView,
   setPanel,
@@ -40,6 +41,15 @@ const address = addressTracker({
  */
 export function redirectAddress(hash: string, nav: NavState): boolean {
   return address.redirect(hash, navToHash(nav));
+}
+
+/**
+ * Whether the address names `view` now, before the app has read a change of
+ * it: a page whose view the address has left is hidden, even if the state it
+ * was handled with says otherwise, so it must not write the address.
+ */
+export function addressNames(view: View, nav: NavState): boolean {
+  return navFromHash(nav, window.location.hash).view === view;
 }
 
 const applyHistory = (u: ReturnType<typeof historyUpdate>) => address.apply(u);
@@ -174,6 +184,11 @@ export function useNav({
     go: useCallback((to: NavTarget) => setNav((n) => goTo(n, to)), []),
     openPanel: useCallback(
       <W extends WorkspaceId>(ws: W, panel: PanelId<W>) => setNav((n) => selectPanel(n, ws, panel)),
+      []
+    ),
+    /** Change a workspace's route panel and its sub-path without switching to it. */
+    rememberRoute: useCallback(
+      <W extends WorkspaceId>(ws: W, panel: PanelId<W>, sub: string) => setNav((n) => rememberRoute(n, ws, panel, sub)),
       []
     ),
     /** Change a workspace's panel without switching to it. */
