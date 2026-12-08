@@ -8,6 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Monitor workspace and stop rules (UX Phase 2, PR 8; Alerts from PR 15).** Monitoring moves out
+  of Benchmark into its own rail item after Benchmark (Alt+Shift+5), with tabs Overview (each
+  model OK, Watch or Alert, and its last 30 days), Agreement, Inputs (scanner mix and image input
+  change), Alerts and Subgroups (`#/monitor/<tab>`). `#/benchmark/monitoring`, `#/benchmark/drift`
+  and `#/benchmark/stop-rules` redirect, and a stored Benchmark › Monitoring opens Agreement. With
+  no records each tab shows one empty state and no settings; Agreement's settings sit under a
+  collapsed Options row that says the values in force. Alerts lists the stop rules (four built in,
+  plus your own from a "Create stop rule" sheet with example chips), the history of firings with
+  their decisions and the audit log; a rule of your own fires through the existing `alarm.raised`
+  record, so no audit record shape changed. The rail shows a dot ("Monitor, 2 alerts waiting")
+  while a firing waits for a decision, and Home's alert card opens Monitor › Alerts. Each chart has
+  a one-line description. The palette finds tabs by workspace and tab name ("monitor alerts").
+
 - **Home and a labelled rail (UX Phase 1, PR 7).** A first run (no address, nothing stored) opens
   Home (`#/home`): four task cards (Compare two models, Check a model over time, Review a study,
   Annotate) and four smaller links, all read from the command registry so Home, the rail and the

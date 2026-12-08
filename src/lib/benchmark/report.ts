@@ -159,9 +159,12 @@ function stopRulesHtml(rules: readonly StopRuleEntry[], head: { seq: number; has
       const t = r.trigger;
       const where = [t.field, t.stratum, t.direction].filter(Boolean).join(', ');
       const w = t.window;
+      // A rule a person added compares with a threshold: it has no baseline window.
       const window =
-        `baseline ${w.baseline.n} exams (${day(w.baseline.from)} to ${day(w.baseline.to)}); ` +
-        `monitoring ${w.monitoring.n} exams (${day(w.monitoring.from)} to ${day(w.monitoring.to)})`;
+        w.baseline.n > 0
+          ? `baseline ${w.baseline.n} exams (${day(w.baseline.from)} to ${day(w.baseline.to)}); ` +
+            `monitoring ${w.monitoring.n} exams (${day(w.monitoring.from)} to ${day(w.monitoring.to)})`
+          : `${w.monitoring.n} exams (${day(w.monitoring.from)} to ${day(w.monitoring.to)})`;
       const models =
         t.models.map((x) => `${x.model} ${x.swVersion}`).join(', ') + (t.encoder ? `; computed with ${t.encoder.model} ${t.encoder.swVersion}` : '');
       const rule = `${t.ruleLabel} (${t.layer}${where ? `: ${where}` : ''})${t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}`;

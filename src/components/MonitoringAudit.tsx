@@ -1,11 +1,11 @@
 /**
- * Monitoring panel parts for the audit log: the stop-rule list (each alarm
- * waits for a person's decision) and the audit log summary with its head
- * hash, export, a check against a head hash written down earlier and a
+ * Monitor › Alerts parts for the audit log: the history of stop-rule firings
+ * (each waits for a person's decision) and the audit log summary with its
+ * head hash, export, a check against a head hash written down earlier and a
  * check of an exported audit log file.
  */
 
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Copy, Download, ShieldCheck } from 'lucide-react';
 import { recordNumber, type AuditRecord, type AuditVerification } from '../lib/monitor/audit-log';
 import { checkAuditAnchor, verifyAuditFile, type AuditFileCheck } from '../lib/monitor/audit-check';
@@ -52,6 +52,8 @@ function HashWithCopy({ hash, testId }: { hash: string; testId: string }) {
   );
 }
 
+type OnDecide = (rule: StopRuleEntry, decision: StopDecision, reason: string, identifiersConfirmed?: boolean) => Promise<void>;
+
 function DecisionForm({
   rule,
   decidedBy,
@@ -60,8 +62,8 @@ function DecisionForm({
 }: {
   rule: StopRuleEntry;
   decidedBy: string;
-  onDecide: (rule: StopRuleEntry, decision: StopDecision, reason: string, identifiersConfirmed?: boolean) => Promise<void>;
-  onCancel?: () => void;
+  onDecide: OnDecide;
+  onCancel: () => void;
 }) {
   const [decision, setDecision] = useState<StopDecision>('continue');
   const [reason, setReason] = useState('');
@@ -69,6 +71,9 @@ function DecisionForm({
   /** The reason looked like it holds an identifier: shown until confirmed or edited. */
   const [flagged, setFlagged] = useState<PhiWarning[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The form opens from a button that goes away: focus moves into it.
+  const first = useRef<HTMLSelectElement>(null);
+  useEffect(() => first.current?.focus(), []);
 
   async function submit(identifiersConfirmed: boolean) {
     if (!reason.trim() || busy) return;
@@ -78,7 +83,7 @@ function DecisionForm({
       await onDecide(rule, decision, reason, identifiersConfirmed);
       setReason('');
       setFlagged(null);
-      onCancel?.();
+      onCancel();
     } catch (e) {
       if (e instanceof ReasonNeedsConfirmation) setFlagged(e.warnings);
       else setError(`Could not record the decision: ${(e as Error).message}`);
@@ -99,6 +104,7 @@ function DecisionForm({
         <label className="inline-flex items-center gap-1">
           Decision
           <select
+            ref={first}
             aria-label={`Decision for stop rule ${rule.seq}`}
             value={decision}
             onChange={(e) => setDecision(e.target.value as StopDecision)}
@@ -148,34 +154,34 @@ function DecisionForm({
         <Button size="sm" variant="outline" type="submit" disabled={!reason.trim() || busy}>
           Record decision
         </Button>
-        {onCancel && (
-          <Button size="sm" variant="ghost" onClick={onCancel}>
-            Cancel
-          </Button>
-        )}
+        <Button size="sm" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
       </div>
     </form>
   );
 }
 
-function StopRuleItem({
-  rule,
-  decidedBy,
-  onDecide,
-}: {
-  rule: StopRuleEntry;
-  decidedBy: string;
-  onDecide: (rule: StopRuleEntry, decision: StopDecision, reason: string, identifiersConfirmed?: boolean) => Promise<void>;
-}) {
-  const [again, setAgain] = useState(false);
+function StopRuleItem({ rule, decidedBy, onDecide }: { rule: StopRuleEntry; decidedBy: string; onDecide: OnDecide }) {
+  const [deciding, setDeciding] = useState(false);
+  // When the form closes, focus goes back to the button that opened it.
+  const toggle = useRef<HTMLButtonElement>(null);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (deciding) opened.current = true;
+    else if (opened.current) toggle.current?.focus();
+  }, [deciding]);
   const t = rule.trigger;
   const where = [t.field, t.stratum, t.direction].filter(Boolean).join(', ');
   const w = t.window;
+  const pending = rule.status === 'pending';
+  // A rule a person added compares with a threshold, not with a baseline window.
+  const baseline = w.baseline.n > 0 ? `Baseline ${count(w.baseline.n, 'exam')} (${day(w.baseline.from)} to ${day(w.baseline.to)}), monitoring` : 'Exams';
   return (
-    <li className="border-t border-line py-1" data-testid="stop-rule">
+    <li className="border-t border-line py-2" data-testid="stop-rule">
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <span className={rule.status === 'pending' ? 'font-medium text-danger' : 'font-medium text-fg'}>{decisionLabel(rule.status)}</span>
-        <span>
+        <span className={pending ? 'font-medium text-danger' : 'font-medium text-fg'}>{decisionLabel(rule.status)}</span>
+        <span className="font-medium text-fg">
           {t.ruleLabel} ({t.layer}
           {where ? `: ${where}` : ''})
         </span>
@@ -183,9 +189,8 @@ function StopRuleItem({
       </div>
       <div className="text-subtle">
         {comparedText(t)}
-        {t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}. Baseline {count(w.baseline.n, 'exam')} ({day(w.baseline.from)} to{' '}
-        {day(w.baseline.to)}), monitoring {count(w.monitoring.n, 'exam')} ({day(w.monitoring.from)} to {day(w.monitoring.to)}). Model{' '}
-        {t.models.map((m) => `${m.model} ${m.swVersion}`).join(', ') || 'unknown'}
+        {t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}. {baseline} {count(w.monitoring.n, 'exam')} ({day(w.monitoring.from)} to{' '}
+        {day(w.monitoring.to)}). Model {t.models.map((m) => `${m.model} ${m.swVersion}`).join(', ') || 'unknown'}
         {t.encoder ? `; computed with ${t.encoder.model} ${t.encoder.swVersion}` : ''}.
       </div>
       <div className="break-words">{t.message}</div>
@@ -198,41 +203,36 @@ function StopRuleItem({
           ))}
         </ul>
       )}
-      {rule.status === 'pending' ? (
-        <DecisionForm rule={rule} decidedBy={decidedBy} onDecide={onDecide} />
-      ) : again ? (
-        <DecisionForm rule={rule} decidedBy={decidedBy} onDecide={onDecide} onCancel={() => setAgain(false)} />
+      {deciding ? (
+        <DecisionForm rule={rule} decidedBy={decidedBy} onDecide={onDecide} onCancel={() => setDeciding(false)} />
       ) : (
-        <Button size="sm" variant="ghost" onClick={() => setAgain(true)}>
-          Change decision
+        <Button ref={toggle} size="sm" variant={pending ? 'outline' : 'ghost'} className="mt-1" onClick={() => setDeciding(true)}>
+          {pending ? 'Record decision' : 'Change decision'}
         </Button>
       )}
     </li>
   );
 }
 
-/** Every stop-rule event, newest first, with a decision form on each one still waiting. */
-export function StopRuleList({
-  rules,
-  decidedBy,
-  onDecide,
-}: {
-  rules: StopRuleEntry[];
-  decidedBy: string;
-  onDecide: (rule: StopRuleEntry, decision: StopDecision, reason: string, identifiersConfirmed?: boolean) => Promise<void>;
-}) {
+/**
+ * Every stop-rule firing, newest first. Each one waiting for a decision has
+ * a "Record decision" button that opens its form in place, one row at a time
+ * rather than a stack of forms.
+ */
+export function StopRuleList({ rules, decidedBy, onDecide }: { rules: StopRuleEntry[]; decidedBy: string; onDecide: OnDecide }) {
   const pending = rules.filter((r) => r.status === 'pending').length;
+  const id = useId();
   return (
-    <details data-testid="monitoring-stop-rules" open={pending > 0} className="text-caption">
-      <summary className="cursor-pointer text-body-sm text-muted">
-        Stop rules: {count(rules.length, 'event')}, {pending} waiting for a decision
-      </summary>
-      <p className="py-1 text-subtle">
-        Each alarm needs a decision: continue, pause the model, or retrain or escalate. The decision, its reason and who decided
-        go into the audit log.
+    <section data-testid="monitoring-stop-rules" aria-labelledby={id} className="space-y-1 text-caption">
+      <h2 id={id} className="text-title font-semibold text-fg">
+        History
+      </h2>
+      <p data-testid="stop-rules-count" className="text-body-sm text-muted">
+        {count(rules.length, 'firing')}, {pending} waiting for a decision. The decision, its reason and who decided go into the audit
+        log.
       </p>
       {rules.length === 0 ? (
-        <div className="text-subtle">No stop rule has fired.</div>
+        <div className="text-body-sm text-subtle">No stop rule has fired.</div>
       ) : (
         <ul>
           {[...rules].reverse().map((r) => (
@@ -240,7 +240,7 @@ export function StopRuleList({
           ))}
         </ul>
       )}
-    </details>
+    </section>
   );
 }
 
@@ -278,8 +278,10 @@ export function AuditLogSection({
   }
 
   return (
-    <div data-testid="monitoring-audit" className="space-y-1 text-caption">
-      <div className="text-body-sm text-muted">Audit log</div>
+    <section data-testid="monitoring-audit" aria-labelledby="monitor-audit-title" className="space-y-1 text-caption">
+      <h2 id="monitor-audit-title" className="text-title font-semibold text-fg">
+        Audit log
+      </h2>
       {!log || !verification ? (
         <div className="text-subtle">Reading the audit log…</div>
       ) : (
@@ -352,6 +354,6 @@ export function AuditLogSection({
           )}
         </>
       )}
-    </div>
+    </section>
   );
 }

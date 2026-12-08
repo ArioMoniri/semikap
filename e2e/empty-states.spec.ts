@@ -32,8 +32,8 @@ test('Options rows are keyboard operable and remembered per profile', async ({ p
   );
 });
 
-test('Monitoring and Agent traces offer their bundled examples', async ({ page }) => {
-  await page.goto('/#/benchmark/monitoring');
+test('Monitor and Agent traces offer their bundled examples', async ({ page }) => {
+  await page.goto('/#/monitor/agreement');
   const monitoring = page.getByTestId('monitoring-panel');
   await expect(monitoring).not.toContainText('examples/');
   await expect(monitoring).not.toContainText(/tamias\.monitor\.v\d/);

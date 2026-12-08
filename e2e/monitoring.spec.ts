@@ -1,20 +1,23 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 const SAMPLE = 'examples/monitoring/sample.ndjson';
 
-test('monitoring panel imports records and shows concordance, drift, subgroups and checklist', async ({ page }) => {
+/** Switch Monitor tabs in place, so the loaded records stay loaded. */
+async function openTab(page: Page, name: string) {
+  await page.getByRole('navigation', { name: 'Monitor' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+}
+
+test('Monitor imports records and shows agreement, drift, subgroups and checklist on their tabs', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/');
+  await page.goto('/#/monitor/agreement');
 
   const panel = page.getByTestId('monitoring-panel');
-  if (!(await panel.isVisible())) {
-    await page.goto('/#/benchmark/monitoring');
-  }
   await expect(panel).toBeVisible();
-  await expect(panel).toContainText('Import monitoring records');
+  await expect(panel.getByRole('button', { name: 'Import exam records…' })).toBeVisible();
 
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles(SAMPLE);
   await expect(panel).toContainText('200 exams');
@@ -30,17 +33,11 @@ test('monitoring panel imports records and shows concordance, drift, subgroups a
   // x/n of the selected metric, not just the number of pairs.
   await expect(panel.getByTestId('monitoring-periods').getByRole('row', { name: /^2024-01/ })).toContainText(/\d+\/\d+/);
 
-  // Drift alarms, grouped by layer: the software update and the per-scanner rate alarm.
+  // Drift alarms on Agreement: the agreement and output layers, with the per-scanner rate alarm.
   const alarms = panel.getByTestId('monitoring-alarms');
-  await expect(alarms.getByTestId('monitoring-alarms-input')).toContainText('revo_ct_23');
   await expect(alarms.getByTestId('monitoring-alarms-output')).toContainText('Revolution CT');
   await expect(alarms.getByTestId('monitoring-alarms-performance')).toContainText(/\d+ alarms?, \d+ warnings?/);
-
-  // Subgroups: NPA by scanner model flags the updated scanner.
-  await panel.getByLabel('Subgroup field').selectOption('modelName');
-  await panel.getByLabel('Subgroup metric').selectOption('npa');
-  const sub = panel.getByTestId('monitoring-subgroups');
-  await expect(sub.getByRole('row', { name: /Revolution CT/ })).toContainText('CI below overall');
+  await expect(alarms.getByTestId('monitoring-alarms-input')).toHaveCount(0);
 
   // Checklist JSON export.
   const [download] = await Promise.all([
@@ -70,26 +67,41 @@ test('monitoring panel imports records and shows concordance, drift, subgroups a
   expect(lines[0]).toMatch(/^accession_number,acr_id,exam_date,/);
   expect(lines).toHaveLength(201);
 
+  // Inputs: the software update shows in the scanner and protocol mix.
+  await openTab(page, 'Inputs');
+  await expect(panel.getByTestId('monitoring-alarms').getByTestId('monitoring-alarms-input')).toContainText('revo_ct_23');
+
+  // Subgroups: NPA by scanner model flags the updated scanner.
+  await openTab(page, 'Subgroups');
+  await panel.getByLabel('Subgroup field').selectOption('modelName');
+  await panel.getByLabel('Subgroup metric').selectOption('npa');
+  const sub = panel.getByTestId('monitoring-subgroups');
+  await expect(sub.getByRole('row', { name: /Revolution CT/ })).toContainText('CI below overall');
+
   expect(errors).toEqual([]);
 });
 
 test('alarms open stop-rule events that need a decision, and everything lands in a verified audit log', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#/benchmark/monitoring');
+  await page.goto('/#/monitor/agreement');
   const panel = page.getByTestId('monitoring-panel');
   await expect(panel).toBeVisible();
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles(SAMPLE);
   await expect(panel).toContainText('200 exams');
 
-  // Each alarm of the fixture opens one stop-rule event, all waiting.
+  // Each alarm of the fixture opens one stop-rule event, all waiting, listed in Alerts.
+  await panel.getByRole('button', { name: /Review in Alerts/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Alerts' })).toBeVisible();
   const stop = panel.getByTestId('monitoring-stop-rules');
-  await expect(stop.locator('summary')).toHaveText(/Stop rules: (\d+) events, \1 waiting for a decision/);
+  await expect(stop.getByTestId('stop-rules-count')).toHaveText(/^(\d+) firings, \1 waiting for a decision/);
   const first = stop.getByTestId('stop-rule').first();
   await expect(first).toContainText('Waiting for a decision');
   await expect(first).toContainText('ich-triage 3.1.0');
 
-  // Record a decision; the profile is the one who decided.
+  // Record a decision; the profile is the one who decided. The form opens in place.
+  await first.getByRole('button', { name: 'Record decision' }).click();
+  await expect(first.getByRole('combobox')).toBeFocused();
   await first.getByRole('combobox').selectOption('pause');
   const record = first.getByRole('button', { name: 'Record decision' });
   await expect(record).toBeDisabled();
@@ -104,14 +116,22 @@ test('alarms open stop-rule events that need a decision, and everything lands in
   await expect(first.getByRole('button', { name: 'Record anyway' })).toHaveCount(0);
   await record.click();
   await expect(first).toContainText(/Pause the model by .+: Positive rate rose on one scanner/);
-  await expect(stop.locator('summary')).toHaveText(/(\d+) events, \d+ waiting/);
+  // Focus goes back to the row's button, which now offers to change the decision.
+  await expect(first.getByRole('button', { name: 'Change decision' })).toBeFocused();
+  const total = Number((await stop.getByTestId('stop-rules-count').textContent())!.match(/^(\d+)/)![1]);
+  await expect(stop.getByTestId('stop-rules-count')).toHaveText(`${total} firings, ${total - 1} waiting for a decision. The decision, its reason and who decided go into the audit log.`);
 
-  // A limit change is logged; the chain stays intact and the head is shown.
+  // A limit change (under Agreement › Options) is logged; the chain stays intact and the head is shown.
   const audit = panel.getByTestId('monitoring-audit');
   const status = audit.getByTestId('audit-status');
   await expect(status).toContainText('hash chain intact');
   const before = (await status.textContent())!;
+  await openTab(page, 'Agreement');
+  await panel.getByRole('button', { name: /^Options/ }).click();
   await panel.getByLabel('Alarm limit: CUSUM h').fill('5');
+  await expect(panel.getByRole('button', { name: /^Options/ })).toContainText('CUSUM limit 5');
+  const [report] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Export HTML report' }).click()]);
+  await openTab(page, 'Alerts');
   await expect(status).not.toHaveText(before);
   await expect(status).toContainText('hash chain intact');
   const head = audit.getByTestId('audit-head-hash');
@@ -123,8 +143,7 @@ test('alarms open stop-rule events that need a decision, and everything lands in
   await audit.getByRole('button', { name: 'Check' }).click();
   await expect(audit.getByTestId('audit-anchor-result')).toContainText('the log up to it is unchanged');
 
-  // The HTML report lists the stop rules and prints a head hash.
-  const [report] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Export HTML report' }).click()]);
+  // The HTML report (exported from Agreement above) lists the stop rules and prints a head hash.
   const html = readFileSync((await report.path())!, 'utf8');
   expect(html).toContain('Stop-rule decisions');
   expect(html).toContain('Positive rate rose on one scanner');
@@ -158,11 +177,8 @@ test('alarms open stop-rule events that need a decision, and everything lands in
 });
 
 test('monitoring panel rejects a file with identifier columns and says why', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#/monitor/agreement');
   const panel = page.getByTestId('monitoring-panel');
-  if (!(await panel.isVisible())) {
-    await page.goto('/#/benchmark/monitoring');
-  }
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles({
     name: 'bad.csv',
     mimeType: 'text/csv',
@@ -173,11 +189,8 @@ test('monitoring panel rejects a file with identifier columns and says why', asy
 });
 
 test('monitoring panel pseudonymises raw accession numbers on request', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#/monitor/agreement');
   const panel = page.getByTestId('monitoring-panel');
-  if (!(await panel.isVisible())) {
-    await page.goto('/#/benchmark/monitoring');
-  }
   const csv = [
     'accession_number,acr_id,exam_date,ai_model,ai_sw_version,ai_result,read_result,read_source',
     '12345678,MRN0042,2024-02-01,m,1,positive,positive,manual',
@@ -211,6 +224,7 @@ test('monitoring panel pseudonymises raw accession numbers on request', async ({
   page.once('dialog', (d) => void d.accept());
   await forget.click();
   await expect(forget).toHaveCount(0);
+  await openTab(page, 'Alerts');
   const audit = panel.getByTestId('monitoring-audit');
   const [file] = await Promise.all([page.waitForEvent('download'), audit.getByRole('button', { name: 'Export audit log (NDJSON)' }).click()]);
   const log = readFileSync((await file.path())!, 'utf8');
@@ -222,6 +236,7 @@ test('monitoring panel pseudonymises raw accession numbers on request', async ({
   expect(records.some((r: { kind: string }) => r.kind === 'records.clear')).toBe(true);
 
   // An empty file is reported, not silently loaded.
+  await openTab(page, 'Agreement');
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles({
     name: 'empty.ndjson',
     mimeType: 'application/x-ndjson',
@@ -233,7 +248,7 @@ test('monitoring panel pseudonymises raw accession numbers on request', async ({
 test('Assess-AI reports, exports and import of an Assess-AI AI Results CSV', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#/benchmark/monitoring');
+  await page.goto('/#/monitor/agreement');
   const panel = page.getByTestId('monitoring-panel');
   await expect(panel).toBeVisible();
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles(SAMPLE);

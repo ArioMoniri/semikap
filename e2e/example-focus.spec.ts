@@ -32,12 +32,14 @@ test('Classification: focus moves to the score-column choice after "Try with exa
   await expect(classify.getByRole('group', { name: 'Choose the score column' })).toBeFocused();
 });
 
-test('Monitoring: focus moves to the loaded records after "Use the sample records"', async ({ page }) => {
-  await page.goto('/#/benchmark/monitoring');
-  const monitoring = page.getByTestId('monitoring-panel');
-  await pressExample(page, monitoring.getByRole('button', { name: 'Use the sample records' }));
-  await expect.poll(async () => (await active(page)).text).toBe('200 exams');
-});
+for (const tab of ['overview', 'agreement']) {
+  test(`Monitor › ${tab}: focus moves to the loaded records after "Use the sample records"`, async ({ page }) => {
+    await page.goto(`/#/monitor/${tab}`);
+    const monitoring = page.getByTestId('monitoring-panel');
+    await pressExample(page, monitoring.getByRole('button', { name: 'Use the sample records' }));
+    await expect.poll(async () => (await active(page)).text).toBe('200 exams');
+  });
+}
 
 test('Agent traces: focus moves to the loaded traces after "Use the example work-up"', async ({ page }) => {
   await page.goto('/#/benchmark/traces');

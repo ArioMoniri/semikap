@@ -1,5 +1,6 @@
 import { useEffect, useState, type KeyboardEvent } from 'react';
 import {
+  Activity,
   Boxes,
   ChartColumn,
   House,
@@ -8,8 +9,8 @@ import {
   Settings,
   type LucideIcon,
 } from 'lucide-react';
-import { VIEW_TITLES, shortcutLabel } from '../../lib/ui/commands';
-import type { NavState, View, WorkspaceId } from '../../lib/ui/workspace';
+import { VIEW_TITLES, railItemLabel, shortcutLabel } from '../../lib/ui/commands';
+import { workspaceShortcut, type NavState, type View, type WorkspaceId } from '../../lib/ui/workspace';
 import { cn } from '../../lib/ui/cn';
 import { IS_MAC } from './useNav';
 
@@ -20,12 +21,16 @@ interface RailItem {
   key?: string;
 }
 
+const ws = (view: WorkspaceId, icon: LucideIcon): RailItem => ({ view, icon, key: workspaceShortcut(view) });
+
+/** Monitor sits after Benchmark (the job that follows it) but keeps the next free digit, 5. */
 const ITEMS: RailItem[] = [
   { view: 'home', icon: House },
-  { view: 'radiology', icon: ScanLine, key: 'Alt+Shift+1' },
-  { view: 'pathology', icon: Microscope, key: 'Alt+Shift+2' },
-  { view: 'benchmark', icon: ChartColumn, key: 'Alt+Shift+3' },
-  { view: 'models', icon: Boxes, key: 'Alt+Shift+4' },
+  ws('radiology', ScanLine),
+  ws('pathology', Microscope),
+  ws('benchmark', ChartColumn),
+  ws('monitor', Activity),
+  ws('models', Boxes),
 ];
 
 const SETTINGS: RailItem = { view: 'settings', icon: Settings, key: 'Alt+Shift+0' };
@@ -55,9 +60,19 @@ function onRailKey(e: KeyboardEvent<HTMLElement>) {
  * 64px labelled rail (UX spec §3.1): an icon with its name under it, so
  * nothing has to be recalled from a tooltip. The active workspace's button
  * toggles its left panel; the others switch view. The tooltip on hover and
- * focus gives the keyboard shortcut.
+ * focus gives the keyboard shortcut. Monitor carries a warning dot while
+ * stop-rule alarms wait for a decision (`alerts`).
  */
-export function Rail({ nav, onSelect }: { nav: NavState; onSelect(view: View): void }) {
+export function Rail({
+  nav,
+  onSelect,
+  alerts = 0,
+}: {
+  nav: NavState;
+  onSelect(view: View): void;
+  /** Stop-rule alarms waiting for a decision in the active profile. */
+  alerts?: number;
+}) {
   // Roving tab stop: the button focused last, or else the active one.
   const [stop, setStop] = useState<View | null>(null);
   useEffect(() => setStop(null), [nav.view]);
@@ -66,13 +81,14 @@ export function Rail({ nav, onSelect }: { nav: NavState; onSelect(view: View): v
     const active = nav.view === item.view;
     const Icon = item.icon;
     const label = VIEW_TITLES[item.view];
+    const dot = item.view === 'monitor' && alerts > 0;
     const expanded = isWorkspace(item.view) && active ? !nav.collapsed[item.view] : undefined;
     return (
       <button
         key={item.view}
         type="button"
         onClick={() => onSelect(item.view)}
-        aria-label={label}
+        aria-label={railItemLabel(item.view, alerts)}
         aria-current={active ? 'page' : undefined}
         aria-expanded={expanded}
         aria-keyshortcuts={item.key}
@@ -95,6 +111,13 @@ export function Rail({ nav, onSelect }: { nav: NavState; onSelect(view: View): v
           />
         )}
         <Icon aria-hidden="true" className="h-[18px] w-[18px] shrink-0 stroke-[1.5]" />
+        {dot && (
+          <span
+            aria-hidden="true"
+            data-rail-dot=""
+            className="absolute right-3 top-1.5 h-2 w-2 rounded-full bg-warning ring-2 ring-panel forced-colors:[background-color:Mark] forced-colors:[forced-color-adjust:none]"
+          />
+        )}
         <span
           aria-hidden="true"
           data-rail-label=""

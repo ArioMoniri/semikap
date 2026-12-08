@@ -36,6 +36,7 @@ const SHORTCUTS: Array<[string[], string]> = [
   [['Alt', 'Shift', '2'], 'Pathology'],
   [['Alt', 'Shift', '3'], 'Benchmark'],
   [['Alt', 'Shift', '4'], 'Models'],
+  [['Alt', 'Shift', '5'], 'Monitor'],
   [['Alt', 'Shift', '0'], 'Settings'],
   [[IS_MAC ? '⌘' : 'Ctrl', 'K'], 'Search or run a command (works in fields too)'],
   [['Up', 'Down'], 'Move between workspace buttons in the rail'],

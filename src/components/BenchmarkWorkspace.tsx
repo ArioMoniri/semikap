@@ -81,7 +81,6 @@ import { volumeCaseKey } from '../lib/agreement/case-key';
 import { profileSalt } from '../lib/workspace/profiles';
 import { BenchmarkBatchPanel } from './BenchmarkBatchPanel';
 import { BenchmarkResultsImportPanel } from './BenchmarkResultsImportPanel';
-import { MonitoringPanel } from './MonitoringPanel';
 import { DecisionSection, ModelComparePanel } from './ModelComparePanel';
 import { CollapsibleSection } from './ui/Collapsible';
 import { TraceEvalPanel } from './TraceEvalPanel';
@@ -1093,15 +1092,6 @@ export function BenchmarkWorkspace({
               records={records}
             />
           </Block>
-        </Page>
-
-        <Page
-          active={page === 'monitoring'}
-          title="Monitoring"
-          description="Agreement between the AI result and the reader over time, drift alarms and subgroups, from exported exam records."
-        >
-          {/* Keyed by profile: switching profile never shows another profile's records. */}
-          <MonitoringPanel key={`monitoring-${profileId ?? ''}`} records={records} profileId={profileId} />
         </Page>
 
         <Page

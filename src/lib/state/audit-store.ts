@@ -33,6 +33,18 @@ import { profileDataKV, type AsyncKV } from './profile-data';
 
 const KEY = 'tamias.data.monitorAudit.v1';
 
+/**
+ * Dispatched on window (detail: the profile id) after records are appended,
+ * so readers outside the Monitor page (the rail's warning dot, Home's alert
+ * card) count the alarms again.
+ */
+export const MONITOR_AUDIT_EVENT = 'tamias:monitor-audit';
+
+function announce(profileId: string): void {
+  if (typeof window === 'undefined' || typeof CustomEvent !== 'function') return;
+  window.dispatchEvent(new CustomEvent(MONITOR_AUDIT_EVENT, { detail: profileId }));
+}
+
 /** What is stored under the key. */
 interface StoredAuditLog {
   schema: typeof AUDIT_SCHEMA;
@@ -193,6 +205,7 @@ export function createAuditStore(opts: { kv?: AsyncKV; locks?: LockManagerLike |
           added.push(r);
         }
         await write(profileId, log, cur.base, cur.readable);
+        announce(profileId);
         return added;
       });
     },

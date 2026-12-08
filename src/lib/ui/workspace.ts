@@ -4,10 +4,15 @@
  *
  * Pure functions over a small key-value store, so the routing rules are
  * unit-tested (tests/workspace-nav.test.ts). The URL hash mirrors the view
- * (`#/benchmark/monitoring`) so a workspace can be linked or reloaded.
+ * (`#/monitor/agreement`) so a workspace can be linked or reloaded.
  */
 
-export const WORKSPACES = ['radiology', 'pathology', 'benchmark', 'models'] as const;
+/**
+ * The workspaces, in shortcut order: Alt+Shift+1 is the first. Monitor came
+ * last (Alt+Shift+5) so the digits people already know keep their meaning;
+ * the rail shows it after Benchmark (src/components/shell/Rail.tsx).
+ */
+export const WORKSPACES = ['radiology', 'pathology', 'benchmark', 'models', 'monitor'] as const;
 export type WorkspaceId = (typeof WORKSPACES)[number];
 /**
  * Home (UX spec §4) is a view but not a workspace: it has no panels, no left
@@ -22,8 +27,9 @@ export type Place = Exclude<View, 'settings'>;
 export const PANELS = {
   radiology: ['data', 'model', 'segment', 'export'],
   pathology: [],
-  benchmark: ['score', 'import', 'leaderboard', 'tasks', 'analysis', 'monitoring', 'traces'],
+  benchmark: ['score', 'import', 'leaderboard', 'tasks', 'analysis', 'traces'],
   models: ['registry', 'foundation'],
+  monitor: ['overview', 'agreement', 'inputs', 'alerts', 'subgroups'],
 } as const satisfies Record<WorkspaceId, readonly string[]>;
 
 export type PanelId<W extends WorkspaceId = WorkspaceId> = (typeof PANELS)[W][number];
@@ -63,7 +69,6 @@ const PANEL_ALIASES: { [W in WorkspaceId]: Record<string, PanelId<W>> } = {
     governance: 'analysis',
     subgroups: 'analysis',
     'model-card': 'analysis',
-    drift: 'monitoring',
     trace: 'traces',
     agents: 'traces',
   },
@@ -75,6 +80,38 @@ const PANEL_ALIASES: { [W in WorkspaceId]: Record<string, PanelId<W>> } = {
     encoders: 'foundation',
     vlm: 'foundation',
   },
+  monitor: {
+    status: 'overview',
+    summary: 'overview',
+    monitoring: 'agreement',
+    concordance: 'agreement',
+    'over-time': 'agreement',
+    records: 'agreement',
+    drift: 'inputs',
+    'input-change': 'inputs',
+    embedding: 'inputs',
+    'embedding-drift': 'inputs',
+    scanners: 'inputs',
+    alarms: 'alerts',
+    'stop-rules': 'alerts',
+    rules: 'alerts',
+    history: 'alerts',
+    sites: 'subgroups',
+    subgroup: 'subgroups',
+  },
+};
+
+/**
+ * Pages that moved to another workspace (UX spec §3.7): an old link opens
+ * the page in its new place. `#/benchmark/monitoring` was Monitoring before
+ * it became its own workspace.
+ */
+const MOVED: Record<string, { view: WorkspaceId; panel: string | null }> = {
+  'benchmark/monitoring': { view: 'monitor', panel: 'agreement' },
+  'benchmark/drift': { view: 'monitor', panel: 'inputs' },
+  'benchmark/stop-rules': { view: 'monitor', panel: 'alerts' },
+  // Older link to the stand-alone foundation-model page.
+  foundation: { view: 'models', panel: 'foundation' },
 };
 
 /** The other names of a panel (the command palette matches them). */
@@ -128,8 +165,8 @@ export function defaultNav(): NavState {
   return {
     view: 'home',
     lastWorkspace: 'home',
-    panel: { radiology: 'data', pathology: null, benchmark: 'score', models: 'registry' },
-    collapsed: { radiology: false, pathology: false, benchmark: false, models: false },
+    panel: { radiology: 'data', pathology: null, benchmark: 'score', models: 'registry', monitor: 'overview' },
+    collapsed: { radiology: false, pathology: false, benchmark: false, models: false, monitor: false },
   };
 }
 
@@ -147,6 +184,12 @@ export function sanitizeNav(raw: unknown): NavState {
     const p = panel[ws];
     if (isPanel(ws, p)) (nav.panel as Record<WorkspaceId, string | null>)[ws] = p;
     if (typeof collapsed[ws] === 'boolean') nav.collapsed[ws] = collapsed[ws] as boolean;
+  }
+  // Stored before Monitoring left Benchmark: it reopens where it lives now.
+  if (panel.benchmark === 'monitoring') {
+    nav.panel.monitor = 'agreement';
+    if (nav.view === 'benchmark') nav.view = 'monitor';
+    if (nav.lastWorkspace === 'benchmark') nav.lastWorkspace = 'monitor';
   }
   return nav;
 }
@@ -211,11 +254,14 @@ export function selectPanel<W extends WorkspaceId>(nav: NavState, ws: W, panel: 
   };
 }
 
-/** `#/benchmark/monitoring` → the view and (optional) panel it names. */
+/**
+ * `#/monitor/agreement` → the view and (optional) panel it names. A page
+ * that moved (`#/benchmark/monitoring`) names its new place.
+ */
 export function parseHash(hash: string): { view: View; panel: string | null } | null {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
-  // Older link to the stand-alone foundation-model page.
-  if (parts[0] === 'foundation') return { view: 'models', panel: 'foundation' };
+  const moved = MOVED[parts.slice(0, 2).join('/').toLowerCase()] ?? MOVED[(parts[0] ?? '').toLowerCase()];
+  if (moved) return { ...moved };
   if (!isView(parts[0])) return null;
   return { view: parts[0], panel: parts[1] ?? null };
 }
@@ -257,8 +303,13 @@ export function historyUpdate(
   return { mode: 'replace', hash };
 }
 
+/** A workspace's Alt+Shift digit ("Alt+Shift+5" for Monitor). */
+export function workspaceShortcut(ws: WorkspaceId): string {
+  return `Alt+Shift+${WORKSPACES.indexOf(ws) + 1}`;
+}
+
 /**
- * Keyboard shortcut for a workspace: Alt+Shift+1…4, Alt+Shift+0 for
+ * Keyboard shortcut for a workspace: Alt+Shift+1…5, Alt+Shift+0 for
  * Settings (Option+Shift on a Mac). Home has no digit, so the digits mean
  * what they always did; the wordmark, the rail and the palette go Home. Plain Alt+digit is left to the browser,
  * which switches tabs with it on Linux and Windows. Matched on the physical
@@ -273,7 +324,7 @@ export function viewForShortcut(e: {
   targetIsEditable: boolean;
 }): View | null {
   if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || e.targetIsEditable) return null;
-  const m = /^Digit([0-4])$/.exec(e.code);
+  const m = new RegExp(`^Digit([0-${WORKSPACES.length}])$`).exec(e.code);
   if (!m) return null;
   const n = Number(m[1]);
   return n === 0 ? 'settings' : WORKSPACES[n - 1]!;

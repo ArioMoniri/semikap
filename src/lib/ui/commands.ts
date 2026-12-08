@@ -15,6 +15,7 @@ import {
   WORKSPACES,
   panelAliases,
   selectPanel,
+  workspaceShortcut,
   type NavState,
   type PanelId,
   type View,
@@ -30,8 +31,16 @@ export const VIEW_TITLES: Record<View, string> = {
   pathology: 'Pathology',
   benchmark: 'Benchmark',
   models: 'Models',
+  monitor: 'Monitor',
   settings: 'Settings',
 };
+
+/** "Monitor, 2 alerts waiting": a rail item's name with its warning dot said in words. */
+export function railItemLabel(view: View, alerts: number): string {
+  const label = VIEW_TITLES[view];
+  if (view !== 'monitor' || alerts <= 0) return label;
+  return `${label}, ${alerts === 1 ? '1 alert' : `${alerts} alerts`} waiting`;
+}
 
 /** Title and one-line hint of every panel, as its workspace lists it. */
 const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint: string }> } = {
@@ -51,12 +60,18 @@ const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint
     leaderboard: { title: 'Leaderboard', hint: 'Paired comparison' },
     tasks: { title: 'Classification and detection', hint: 'ROC, FROC' },
     analysis: { title: 'Analysis and governance', hint: 'Subgroups, model cards' },
-    monitoring: { title: 'Monitoring', hint: 'AI vs reader over time' },
     traces: { title: 'Agent traces', hint: 'Step-level scoring' },
   },
   models: {
     registry: { title: 'Task models', hint: 'ONNX segmentation models' },
     foundation: { title: 'Foundation models', hint: 'Encoders, JEPA, VLMs' },
+  },
+  monitor: {
+    overview: { title: 'Overview', hint: 'Status of each model' },
+    agreement: { title: 'Agreement', hint: 'AI vs reader over time' },
+    inputs: { title: 'Inputs', hint: 'Scanner mix and input change' },
+    alerts: { title: 'Alerts', hint: 'Stop rules and decisions' },
+    subgroups: { title: 'Subgroups', hint: 'Scanner, site, sex, age' },
   },
 };
 
@@ -281,6 +296,7 @@ const VIEW_KEYWORDS: Record<View, string[]> = {
   pathology: ['review', 'slide', 'whole-slide', 'wsi', 'microscope', 'histology'],
   benchmark: ['evaluate', 'evaluation', 'compare', 'comparisons'],
   models: ['library', 'model library'],
+  monitor: ['monitoring', 'over time', 'deployed model', 'alerts'],
   settings: ['preferences', 'options', 'configuration'],
 };
 
@@ -322,20 +338,18 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
       'bland altman',
       'bundle',
     ],
-    monitoring: [
-      'monitor',
-      'agreement',
-      'input change',
-      'embedding drift',
-      'stop rule',
-      'over time',
-      'readers',
-    ],
     traces: ['agent work-ups', 'agent', 'reasoning'],
   },
   models: {
     registry: ['library', 'onnx', 'add a model', 'segmentation models'],
     foundation: ['encoders and vision-language models', 'encoders', 'vlm', 'jepa', 'library'],
+  },
+  monitor: {
+    overview: ['status', 'ok', 'watch', 'alert', 'last 30 days', 'monitored models'],
+    agreement: ['monitoring', 'agreement over time', 'concordance', 'ppa', 'npa', 'kappa', 'readers', 'report labels'],
+    inputs: ['input change', 'embedding drift', 'drift', 'scanner mix', 'protocol', 'dicom fields'],
+    alerts: ['stop rule', 'stop rules', 'alarms', 'decision', 'pause the model', 'audit log', 'firings'],
+    subgroups: ['scanner', 'site', 'sex', 'age band', 'manufacturer', 'fairness'],
   },
 };
 
@@ -351,14 +365,14 @@ function gotoCommands(): Command[] {
       action: { kind: 'go', to: { view: 'home' } },
     },
   ];
-  WORKSPACES.forEach((ws, i) => {
+  WORKSPACES.forEach((ws) => {
     out.push({
       id: `goto:${ws}`,
       title: VIEW_TITLES[ws],
       group: 'goto',
       keywords: [ws, ...VIEW_KEYWORDS[ws]],
       where: 'Workspace',
-      shortcut: `Alt+Shift+${i + 1}`,
+      shortcut: workspaceShortcut(ws),
       action: { kind: 'go', to: { view: ws } as NavTarget },
     });
     for (const { id, label, hint } of panelNav(ws)) {
@@ -368,8 +382,10 @@ function gotoCommands(): Command[] {
         title: label,
         description: hint,
         group: 'goto',
+        // The workspace name too, so "monitor alerts" finds Monitor › Alerts.
         keywords: [
           panel,
+          VIEW_TITLES[ws].toLowerCase(),
           ...panelAliases(ws, panel),
           ...((PANEL_KEYWORDS[ws] as Record<string, string[]>)[panel] ?? []),
         ],
@@ -535,16 +551,16 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     id: 'task:check-over-time',
     title: 'Check a model over time',
     description: 'Track how a deployed model’s results and inputs change month by month',
-    keywords: [
-      'monitor',
-      'monitoring',
-      'drift',
-      'input change',
-      'embedding drift',
-      'agreement',
-      'stop rule',
-    ],
-    action: { kind: 'go', to: { view: 'benchmark', panel: 'monitoring' } },
+    // Not "drift": that word finds Monitor › Inputs, its new name (spec 9.2).
+    keywords: ['monitor', 'monitoring', 'agreement', 'over time', 'deployed'],
+    action: { kind: 'go', to: { view: 'monitor', panel: 'overview' } },
+  },
+  {
+    id: 'task:stop-rule',
+    title: 'Create a stop rule',
+    description: 'Get an alert when agreement drops or the inputs change, and record what was decided',
+    keywords: ['stop rule', 'alert', 'alarm', 'threshold', 'notify', 'pause', 'retrain'],
+    action: { kind: 'go', to: { view: 'monitor', panel: 'alerts' } },
   },
   {
     id: 'task:freeze',

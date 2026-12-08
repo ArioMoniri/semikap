@@ -1,0 +1,130 @@
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
+import { Button } from './Button';
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Right-side sheet (UX spec §7.4): 480 px, for a create or edit flow that is
+ * not the page's main job ("Create stop rule"). A modal dialog: the page
+ * behind is inert, Tab stays inside, Esc and the close button close it, and
+ * focus goes back to what opened it. Cancel and the primary action go in
+ * `footer`. Rendered into <body> so no page layout clips it.
+ */
+export function Sheet({
+  title,
+  description,
+  onClose,
+  footer,
+  children,
+  initialFocus,
+}: {
+  title: string;
+  description?: ReactNode;
+  onClose(): void;
+  footer: ReactNode;
+  children: ReactNode;
+  /** What gets focus on open; the first field by default. */
+  initialFocus?: () => HTMLElement | null | undefined;
+}) {
+  const ids = { title: useId(), desc: useId() };
+  const panelRef = useRef<HTMLDivElement>(null);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const opener = useRef<Element | null>(typeof document === 'undefined' ? null : document.activeElement);
+  const close = useRef(onClose);
+  close.current = onClose;
+  const first = useRef(initialFocus);
+
+  // The page behind is inert while the sheet is open; focus returns on close.
+  useEffect(() => {
+    const host = hostRef.current;
+    const behind = Array.from(document.body.children).filter((el) => el !== host && !el.hasAttribute('inert'));
+    for (const el of behind) el.setAttribute('inert', '');
+    const panel = panelRef.current;
+    const target = first.current?.() ?? panel?.querySelector<HTMLElement>(FOCUSABLE);
+    (target ?? panel)?.focus({ preventScroll: true });
+    const from = opener.current;
+    return () => {
+      for (const el of behind) el.removeAttribute('inert');
+      if (from instanceof HTMLElement && from.isConnected) from.focus({ preventScroll: true });
+    };
+  }, []);
+
+  function onKey(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close.current();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const els = Array.from(panelRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []).filter(
+      (el) => el.getClientRects().length > 0
+    );
+    if (!els.length) return;
+    const i = els.indexOf(document.activeElement as HTMLElement);
+    if (e.shiftKey && i <= 0) {
+      e.preventDefault();
+      els[els.length - 1]!.focus();
+    } else if (!e.shiftKey && i === els.length - 1) {
+      e.preventDefault();
+      els[0]!.focus();
+    }
+  }
+
+  if (typeof document === 'undefined') return null;
+  hostRef.current ??= document.createElement('div');
+  const host = hostRef.current;
+
+  return createPortal(
+    <SheetHost host={host}>
+      <div className="fixed inset-0 z-[80] flex justify-end bg-canvas/60" onMouseDown={() => close.current()}>
+        <div
+          ref={panelRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={ids.title}
+          aria-describedby={description ? ids.desc : undefined}
+          tabIndex={-1}
+          onKeyDown={onKey}
+          onMouseDown={(e) => e.stopPropagation()}
+          data-sheet=""
+          className="flex h-full w-full max-w-[480px] flex-col border-l border-line bg-panel text-fg shadow-overlay outline-none"
+        >
+          <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
+            <div className="min-w-0">
+              <h2 id={ids.title} className="text-title font-semibold text-fg">
+                {title}
+              </h2>
+              {description && (
+                <p id={ids.desc} className="mt-0.5 text-body-sm text-muted">
+                  {description}
+                </p>
+              )}
+            </div>
+            <Button variant="ghost" size="xs" onClick={() => close.current()} aria-label="Close">
+              <X />
+            </Button>
+          </div>
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">{children}</div>
+          <div className="flex justify-end gap-2 border-t border-line px-4 py-3">{footer}</div>
+        </div>
+      </div>
+    </SheetHost>,
+    host
+  );
+}
+
+/**
+ * Puts the portal's host element in <body> while the sheet is open. Its
+ * effect runs before the sheet's own, so the sheet can focus its content.
+ */
+function SheetHost({ host, children }: { host: HTMLElement; children: ReactNode }) {
+  useEffect(() => {
+    document.body.appendChild(host);
+    return () => host.remove();
+  }, [host]);
+  return <>{children}</>;
+}

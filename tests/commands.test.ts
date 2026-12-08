@@ -5,6 +5,7 @@ import {
   HOME_TASKS,
   PANEL_TITLES,
   commandPath,
+  railItemLabel,
   SETTINGS,
   STATIC_COMMANDS,
   VIEW_TITLES,
@@ -90,6 +91,7 @@ describe('command registry', () => {
     expect(ws('pathology')?.shortcut).toBe('Alt+Shift+2');
     expect(ws('benchmark')?.shortcut).toBe('Alt+Shift+3');
     expect(ws('models')?.shortcut).toBe('Alt+Shift+4');
+    expect(ws('monitor')?.shortcut).toBe('Alt+Shift+5');
     expect(STATIC_COMMANDS.find((c) => c.id === 'goto:settings')?.shortcut).toBe('Alt+Shift+0');
   });
 
@@ -121,7 +123,7 @@ describe('command registry', () => {
     for (const c of HOME_TASKS) expect(c.group).toBe('tasks');
     expect(HOME_TASKS.map((c) => [c.title, goesTo(c)])).toEqual([
       ['Compare two models', { view: 'benchmark', panel: 'leaderboard' }],
-      ['Check a model over time', { view: 'benchmark', panel: 'monitoring' }],
+      ['Check a model over time', { view: 'monitor', panel: 'overview' }],
       ['Review a study', { view: 'radiology', panel: 'data' }],
       ['Annotate', { view: 'radiology', panel: 'segment' }],
     ]);
@@ -146,11 +148,15 @@ describe('command registry', () => {
   it('says where a command leads, as the page is named in the app', () => {
     expect(HOME_TASKS.map(commandPath)).toEqual([
       'Benchmark › Leaderboard',
-      'Benchmark › Monitoring',
+      'Monitor › Overview',
       'Radiology › Data',
       'Radiology › Segment',
     ]);
     expect(commandPath(STATIC_COMMANDS.find((c) => c.id === 'goto:home')!)).toBe('Home');
+    expect(commandPath(STATIC_COMMANDS.find((c) => c.id === 'task:stop-rule')!)).toBe('Monitor › Alerts');
+    // Every Monitor tab is offered under Go to as "Monitor › <tab>".
+    const monitor = STATIC_COMMANDS.filter((c) => c.group === 'goto' && c.id.startsWith('goto:monitor/')).map(commandPath);
+    expect(monitor).toEqual(['Monitor › Overview', 'Monitor › Agreement', 'Monitor › Inputs', 'Monitor › Alerts', 'Monitor › Subgroups']);
     expect(commandPath(STATIC_COMMANDS.find((c) => c.id === 'setting:theme')!)).toBe(
       'Settings › Appearance'
     );
@@ -181,6 +187,15 @@ describe('command registry', () => {
       if (!to || to.view === 'settings' || !('panel' in to) || !to.panel) continue;
       expect(PANELS[to.view] as readonly string[], c.id).toContain(to.panel);
     }
+  });
+});
+
+describe('rail labels', () => {
+  it('says the warning dot on Monitor in words', () => {
+    expect(railItemLabel('monitor', 0)).toBe('Monitor');
+    expect(railItemLabel('monitor', 1)).toBe('Monitor, 1 alert waiting');
+    expect(railItemLabel('monitor', 2)).toBe('Monitor, 2 alerts waiting');
+    expect(railItemLabel('benchmark', 3)).toBe('Benchmark');
   });
 });
 
@@ -246,11 +261,18 @@ describe('recent files', () => {
 });
 
 describe('search ranking', () => {
-  it('"drift" lands on Monitoring first (the 9.2 rename to Input change)', () => {
+  it('"drift" lands on Monitor › Inputs first (the 9.2 rename to Input change)', () => {
     const first = flat('drift')[0];
-    expect(goesTo(first)).toEqual({ view: 'benchmark', panel: 'monitoring' });
+    expect(goesTo(first)).toEqual({ view: 'monitor', panel: 'inputs' });
+    expect(commandPath(first!)).toBe('Monitor › Inputs');
     // The glossary entry is found too.
     expect(flat('drift').some((c) => c.id === 'help:input-change')).toBe(true);
+  });
+
+  it('"monitor alerts" finds Monitor › Alerts by workspace and tab name', () => {
+    const hits = flat('monitor alerts');
+    expect(hits.slice(0, 3).map(commandPath)).toContain('Monitor › Alerts');
+    expect(flat('benchmark leaderboard').slice(0, 3).map(commandPath)).toContain('Benchmark › Leaderboard');
   });
 
   it('"lock" finds Freeze comparison', () => {
@@ -427,10 +449,13 @@ describe('Enter runs the best match (review M2, M3)', () => {
 describe('navigation', () => {
   it('goes to a panel, showing and expanding its workspace', () => {
     const start = { ...defaultNav(), collapsed: { ...defaultNav().collapsed, benchmark: true } };
-    const nav = goTo(start, { view: 'benchmark', panel: 'monitoring' });
+    const nav = goTo(start, { view: 'benchmark', panel: 'traces' });
     expect(nav.view).toBe('benchmark');
-    expect(nav.panel.benchmark).toBe('monitoring');
+    expect(nav.panel.benchmark).toBe('traces');
     expect(nav.collapsed.benchmark).toBe(false);
+    const mon = goTo(nav, { view: 'monitor', panel: 'alerts' });
+    expect(mon.view).toBe('monitor');
+    expect(mon.panel.monitor).toBe('alerts');
   });
 
   it('never toggles: going to the view already shown keeps it open', () => {
