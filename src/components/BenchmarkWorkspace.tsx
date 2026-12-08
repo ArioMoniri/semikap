@@ -97,6 +97,7 @@ import { CollapsibleSection } from './ui/Collapsible';
 import { TraceEvalPanel } from './TraceEvalPanel';
 import { Term } from './ui/Term';
 import { LeftPanel } from './shell/LeftPanel';
+import { addressMovedOn, replaceAddress } from './shell/useNav';
 import { SideNav } from './shell/SideNav';
 import { watchWorker } from '../lib/diagnostics/crash-log';
 
@@ -1030,11 +1031,21 @@ export function BenchmarkWorkspace({
     />
   );
 
-  /** A step of New comparison; `replace` for a redirect (no new history entry). */
-  function openStep(step: SetupStep, replace = false) {
+  /**
+   * A step of New comparison; `replace` for a redirect (no new history entry).
+   * A redirect is from the step on screen: when the address has moved on
+   * meanwhile (a link opened right after a profile switch, its hashchange not
+   * handled yet), the address wins and the redirect is dropped (false). The
+   * setup checks the step again once the address is shown.
+   */
+  function openStep(step: SetupStep, replace = false): boolean {
     const path = setupPath(step);
-    if (replace) history.replaceState(history.state, '', navToHash(selectRoute(nav, 'evaluate', 'new', path)));
+    if (replace) {
+      if (addressMovedOn()) return false;
+      replaceAddress(navToHash(selectRoute(nav, 'evaluate', 'new', path)));
+    }
     onRoute('new', path, replace);
+    return true;
   }
   const setup = page === 'new' ? parseSetupPath(sub) : null;
   const comparison = page === 'result' ? parseComparisonPath(sub) : null;

@@ -293,6 +293,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **New comparison keeps a link opened right after a profile switch.** Opening
+  `#/evaluate/new/cases?kind=foundation` just after switching profile could open the new profile's
+  draft at step 1 instead, because the redirect for its empty draft wrote over the address before
+  the app had read it. An address opened meanwhile now wins over a redirect, the step is checked
+  again once it is shown, and the page and the address always show the same step.
 - **Two imports of the same file are no longer mixed (#85).** New comparison › Results to compare
   lists each import of a file, and each batch run, as its own choice ("study.csv · imported 12:04",
   with "(2)" for two in the same second), so a comparison binds one import. The setup's saved draft

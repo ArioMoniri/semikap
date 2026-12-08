@@ -8,6 +8,7 @@ import {
   hashPicksIdc,
   historyUpdate,
   navFromHash,
+  navToHash,
   openSettings,
   readNav,
   selectPanel,
@@ -24,10 +25,28 @@ import {
 /** Whether this is a Mac: ⌘K there, Ctrl+K elsewhere; Option for Alt in labels. */
 export const IS_MAC = typeof navigator !== 'undefined' && isMacPlatform(navigator);
 
+/**
+ * The address the app last wrote or read. When the browser's address differs,
+ * it changed outside the app (a link, Back, a typed hash) and its hashchange
+ * has not been handled yet: that address wins, and nothing may write over it.
+ */
+let knownHash = typeof window === 'undefined' ? '' : window.location.hash;
+
+/** The address changed outside the app and its hashchange is still to come. */
+export function addressMovedOn(): boolean {
+  return window.location.hash !== knownHash;
+}
+
+/** Rewrite the address in place for a redirect (no history entry). */
+export function replaceAddress(hash: string): void {
+  window.history.replaceState(window.history.state, '', hash);
+  knownHash = window.location.hash;
+}
+
 function applyHistory(u: ReturnType<typeof historyUpdate>): void {
-  if (!u) return;
-  if (u.mode === 'push') window.history.pushState(null, '', u.hash);
-  else window.history.replaceState(null, '', u.hash);
+  if (u?.mode === 'push') window.history.pushState(null, '', u.hash);
+  else if (u) window.history.replaceState(null, '', u.hash);
+  knownHash = window.location.hash;
 }
 
 /**
@@ -51,7 +70,10 @@ export function useNav({
   onShortcutsKey?: () => void;
 } = {}) {
   const initialHash = useRef(window.location.hash);
-  const [nav, setNav] = useState<NavState>(() => navFromHash(readNav(), initialHash.current));
+  const [nav, setNav] = useState<NavState>(() => {
+    knownHash = initialHash.current;
+    return navFromHash(readNav(), initialHash.current);
+  });
   const prev = useRef<NavState | null>(null);
   const current = useRef(nav);
   const paletteKey = useRef(onPaletteKey);
@@ -62,7 +84,10 @@ export function useNav({
   useEffect(() => {
     current.current = nav;
     storeNav(nav);
-    applyHistory(historyUpdate(window.location.hash, prev.current, nav));
+    // An address opened meanwhile (its hashchange is still to come) is not
+    // written over: the handler below shows it next.
+    if (!addressMovedOn() || window.location.hash === navToHash(nav))
+      applyHistory(historyUpdate(window.location.hash, prev.current, nav));
     prev.current = nav;
   }, [nav]);
 

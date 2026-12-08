@@ -112,7 +112,8 @@ test('with 3 models the Summary ranks them, with one sorted measure and a chip p
     .locator('input[type=file]')
     .first()
     .setInputFiles({ name: 'three-models.csv', mimeType: 'text/csv', buffer: Buffer.from(rows.join('\n')) });
-  await expect(setup(page).getByRole('combobox', { name: 'Results to compare' })).toHaveValue(/three-models\.csv/);
+  const results = setup(page).getByRole('combobox', { name: 'Results to compare' });
+  await expect(results.locator('option:checked')).toHaveText(/^three-models\.csv · imported /);
   await setup(page).getByRole('button', { name: /^Next: choose the models/ }).click();
   for (const m of ['Alpha', 'Beta', 'Gamma']) await setup(page).getByRole('checkbox', { name: new RegExp(`^${m}`) }).check();
   await setup(page).getByRole('button', { name: /^Next: review and run/ }).click();

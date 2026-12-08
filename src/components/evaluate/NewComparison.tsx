@@ -231,8 +231,11 @@ export function NewComparison({
   step: SetupStep;
   /** Starting choices from the address (`?example=segmentation`, `?source=import`). */
   query: Record<string, string>;
-  /** Show a step; `replace` rewrites the address in place (a redirect, not a move). */
-  onStep(step: SetupStep, replace?: boolean): void;
+  /**
+   * Show a step; `replace` rewrites the address in place (a redirect, not a
+   * move). False when a redirect was dropped because the address moved on.
+   */
+  onStep(step: SetupStep, replace?: boolean): boolean | void;
   /** Close; the draft is kept. */
   onClose(): void;
   /** The comparison was saved: open it. */
@@ -297,12 +300,18 @@ export function NewComparison({
     else apply();
   }, [ready, pendingQuery, queryKey, query, profileId, step, onStep]);
 
-  // An address never shows a step whose earlier choices are missing.
+  // An address never shows a step whose earlier choices are missing. When the
+  // address moved on before the redirect (a link opened right after a profile
+  // switch), that address is shown and checked again once it arrives.
+  const [recheck, setRecheck] = useState(0);
   useEffect(() => {
     if (!ready || pendingQuery || busy || running) return;
     const to = reachableStep(step, draft, ctx);
-    if (to !== step) onStep(to, true);
-  }, [ready, pendingQuery, busy, running, step, draft, ctx, onStep]);
+    if (to === step || onStep(to, true) !== false) return;
+    const again = () => setRecheck((n) => n + 1);
+    window.addEventListener('hashchange', again, { once: true });
+    return () => window.removeEventListener('hashchange', again);
+  }, [ready, pendingQuery, busy, running, step, draft, ctx, onStep, recheck]);
 
   // A new import (or run) is chosen as it arrives; the newest one before any is
   // chosen, or when the chosen one is gone (a draft from before imports were
