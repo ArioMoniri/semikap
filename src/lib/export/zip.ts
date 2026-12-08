@@ -85,12 +85,28 @@ export function zipStored(files: { name: string; data: Uint8Array }[], when: Dat
   return out as Bytes;
 }
 
-/** Every file in a ZIP (stored or deflated entries), by name. Throws when it is not a ZIP. */
-export async function readZip(zip: Uint8Array): Promise<Map<string, Uint8Array>> {
+/** How much a ZIP may inflate to: per entry and in all (a bundle is a few MB). */
+export interface ZipLimits {
+  maxEntryBytes?: number;
+  maxTotalBytes?: number;
+}
+
+const MB = 1024 * 1024;
+
+/**
+ * Every file in a ZIP (stored or deflated entries), by name. Throws when it
+ * is not a ZIP, names an entry twice, or inflates past the limits (50 MB an
+ * entry, 200 MB in all, unless given).
+ */
+export async function readZip(zip: Uint8Array, limits: ZipLimits = {}): Promise<Map<string, Uint8Array>> {
+  const { maxEntryBytes = 50 * MB, maxTotalBytes = 200 * MB } = limits;
   const out = new Map<string, Uint8Array>();
-  for (const [name, e] of readCentralDirectory(zip)) {
+  let total = 0;
+  for (const [name, e] of readCentralDirectory(zip, { unique: true })) {
     if (name.endsWith('/')) continue;
-    out.set(name, await readEntryBytes(zip, e));
+    const data = await readEntryBytes(zip, e, Math.min(maxEntryBytes, maxTotalBytes - total));
+    total += data.length;
+    out.set(name, data);
   }
   return out;
 }

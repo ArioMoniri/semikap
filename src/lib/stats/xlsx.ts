@@ -31,7 +31,8 @@ function u32(b: Uint8Array, o: number): number {
   return (b[o]! | (b[o + 1]! << 8) | (b[o + 2]! << 16) | (b[o + 3]! << 24)) >>> 0;
 }
 
-export function readCentralDirectory(b: Uint8Array): Map<string, ZipEntry> {
+/** `unique`: refuse a ZIP that names one entry twice (a later entry would hide the first). */
+export function readCentralDirectory(b: Uint8Array, opts: { unique?: boolean } = {}): Map<string, ZipEntry> {
   let eocd = -1;
   for (let i = b.length - 22; i >= Math.max(0, b.length - 22 - 0xffff); i--) {
     if (u32(b, i) === 0x06054b50) {
@@ -53,13 +54,14 @@ export function readCentralDirectory(b: Uint8Array): Map<string, ZipEntry> {
     const commentLen = u16(b, p + 32);
     const localOffset = u32(b, p + 42);
     const name = dec.decode(b.subarray(p + 46, p + 46 + nameLen));
+    if (opts.unique && out.has(name)) throw new Error(`the ZIP holds ${name} twice`);
     out.set(name, { name, method, compressedSize, localOffset });
     p += 46 + nameLen + extraLen + commentLen;
   }
   return out;
 }
 
-async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
+async function inflateRaw(data: Uint8Array, name: string, limit = Infinity): Promise<Uint8Array> {
   if (typeof DecompressionStream === 'undefined') throw new Error(XLSX_UNSUPPORTED);
   let ds: DecompressionStream;
   try {
@@ -68,16 +70,42 @@ async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
     throw new Error(XLSX_UNSUPPORTED);
   }
   const stream = new Blob([data as BlobPart]).stream().pipeThrough(ds);
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  if (limit === Infinity) return new Uint8Array(await new Response(stream).arrayBuffer());
+  // Read chunk by chunk and stop past the limit, so a ZIP bomb never fills memory.
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > limit) {
+      await reader.cancel();
+      throw new Error(tooLarge(name));
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(size);
+  let p = 0;
+  for (const c of chunks) {
+    out.set(c, p);
+    p += c.length;
+  }
+  return out;
 }
 
-/** An entry's bytes: stored, or deflated (inflated with the platform's decompressor). */
-export async function readEntryBytes(b: Uint8Array, e: ZipEntry): Promise<Uint8Array> {
+const tooLarge = (name: string) => `ZIP entry ${name} is too large to read`;
+
+/** An entry's bytes: stored, or deflated (inflated with the platform's decompressor), at most `limit` bytes. */
+export async function readEntryBytes(b: Uint8Array, e: ZipEntry, limit = Infinity): Promise<Uint8Array> {
   if (u32(b, e.localOffset) !== 0x04034b50) throw new Error(`corrupt ZIP entry ${e.name}`);
   const start = e.localOffset + 30 + u16(b, e.localOffset + 26) + u16(b, e.localOffset + 28);
   const raw = b.subarray(start, start + e.compressedSize);
-  if (e.method === 0) return raw;
-  if (e.method === 8) return inflateRaw(raw);
+  if (e.method === 0) {
+    if (raw.length > limit) throw new Error(tooLarge(e.name));
+    return raw;
+  }
+  if (e.method === 8) return inflateRaw(raw, e.name, limit);
   throw new Error(`unsupported ZIP compression method ${e.method}`);
 }
 
