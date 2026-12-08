@@ -37,6 +37,12 @@ test('every setting row is on its page, and its id opens that page', async ({ pa
   await openSettings(page, '#/settings/general');
   for (const s of SETTINGS) {
     await page.evaluate((id) => void (window.location.hash = `#/settings/${id}`), s.id);
+    if (s.id === 'label-schema') {
+      // Label lists moved to Library (#94): the old address opens them there (e2e/label-schema.spec.ts checks the row).
+      await expect(page, s.id).toHaveURL(/#\/library\/labels$/);
+      await openSettings(page, '#/settings/general');
+      continue;
+    }
     await expect(page, s.id).toHaveURL(new RegExp(`#/settings/${s.page}$`));
     await expect(page.locator(`#settings-${s.page} #setting-${s.id}`), s.id).toBeVisible();
   }
