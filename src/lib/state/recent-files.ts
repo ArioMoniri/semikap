@@ -26,6 +26,20 @@ export interface RecentFile {
   bytes: number;
   /** ISO timestamp when the file was loaded. */
   loadedAt: string;
+  /** The workspace it was opened in. Older entries lack it: see `recentWorkspace`. */
+  workspace?: 'radiology' | 'pathology';
+  /** A model's SHA-256, which finds it in browser storage (lib/fs/opfs.ts) to load it again. */
+  hash?: string;
+}
+
+/**
+ * Where a recent file was opened. Entries saved before `workspace` existed
+ * tell pathology apart by their id: slides and slide models were saved as
+ * `<time>-slide-…` and `<time>-pathmodel-…` (components/pathology/PathologyShell.tsx).
+ */
+export function recentWorkspace(f: Pick<RecentFile, 'id' | 'workspace'>): 'radiology' | 'pathology' {
+  if (f.workspace === 'radiology' || f.workspace === 'pathology') return f.workspace;
+  return /^\d+-(?:slide|pathmodel)-/.test(f.id) ? 'pathology' : 'radiology';
 }
 
 /** Base key, namespaced per profile. The same name without a profile was the old shared list. */

@@ -20,6 +20,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useAppStore } from '../../lib/state/store';
+import { profileModelHashes } from '../../lib/state/model-cache-index';
 import {
   GROUP_LABELS,
   bestHit,
@@ -29,6 +30,7 @@ import {
   searchCommands,
   shortcutLabel,
   type Command,
+  type CommandAction,
   type CommandFilter,
   type CommandGroup,
   type NavTarget,
@@ -132,6 +134,8 @@ interface PaletteProps {
   onProfiles(): void;
   /** Show the Getting started checklist on Home again. */
   onGettingStarted(): void;
+  /** Open a recent file again. */
+  onReopen(action: Extract<CommandAction, { kind: 'reopen' }>): void;
 }
 
 /** What the live region says: the number of results and the group shown. */
@@ -146,10 +150,15 @@ function PaletteDialog({
   onSetting,
   onProfiles,
   onGettingStarted,
+  onReopen,
   onAnnounce,
 }: PaletteProps & { onAnnounce(text: string): void }) {
   const recentFiles = useAppStore((s) => s.recentFiles);
-  const commands = useMemo(() => commandsWith(recentFiles), [recentFiles]);
+  const recentFor = useAppStore((s) => s.recentFilesProfile);
+  const commands = useMemo(
+    () => commandsWith(recentFiles, { cachedModels: recentFor ? profileModelHashes(recentFor) : [] }),
+    [recentFiles, recentFor]
+  );
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<CommandFilter>('all');
   // null: the best match (what Enter runs until the user moves).
@@ -221,6 +230,7 @@ function PaletteDialog({
     if (a.kind === 'go') onGo(a.to);
     else if (a.kind === 'setting') onSetting(a.setting);
     else if (a.kind === 'getting-started') onGettingStarted();
+    else if (a.kind === 'reopen') onReopen(a);
     else onProfiles();
   };
 

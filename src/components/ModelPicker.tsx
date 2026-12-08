@@ -238,7 +238,7 @@ export function ModelPicker({ onLoaded, current }: Props) {
           )}
         >
           <p className="text-body text-muted">Drop the .onnx file and its manifest .json here, or choose both at once.</p>
-          <Button onClick={() => void handlePickModel()}>
+          <Button onClick={() => void handlePickModel()} data-reopen="radiology-model">
             <FolderOpen /> Choose model files
           </Button>
         </div>

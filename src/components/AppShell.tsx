@@ -2,7 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../lib/state/store';
 import { detectBackend } from '../lib/diagnostics/gpu';
 import { appendAudit } from '../lib/fs/audit';
-import { settingAnchorId, type Command, type NavTarget, type SettingId } from '../lib/ui/commands';
+import {
+  REOPEN_EVENT,
+  settingAnchorId,
+  type Command,
+  type CommandAction,
+  type NavTarget,
+  type SettingId,
+} from '../lib/ui/commands';
+import { loadCachedModel } from '../lib/fs/opfs';
+import { addProfileModel } from '../lib/state/model-cache-index';
 import { updateChecklist, withHidden, withStepDone } from '../lib/ui/getting-started';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import type { PanelId, View } from '../lib/ui/workspace';
@@ -23,16 +32,38 @@ import { Toaster, toast } from './ui/Toast';
 
 /**
  * Focus an element once it is on screen: a command can open a view that
- * mounts on the next render. Gives up after about a second.
+ * mounts (or is un-hidden) on the next render. Gives up after about a second.
  */
 function focusWhenReady(selector: string, then?: (el: HTMLElement) => void, frames = 60): void {
   const el = document.querySelector<HTMLElement>(selector);
-  if (el) {
+  if (el && el.getClientRects().length > 0) {
     el.focus({ preventScroll: true });
     then?.(el);
     return;
   }
   if (frames > 0) requestAnimationFrame(() => focusWhenReady(selector, then, frames - 1));
+}
+
+/** The nearest ancestor that scrolls its content vertically. */
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const { overflowY } = getComputedStyle(p);
+    if ((overflowY === 'auto' || overflowY === 'scroll') && p.scrollHeight > p.clientHeight) return p;
+  }
+  return null;
+}
+
+/**
+ * Centre an element in its own scroll container. Not scrollIntoView: that
+ * also scrolls every ancestor that can move, the document included, which
+ * pushed the top bar out of view.
+ */
+function scrollIntoContainer(el: HTMLElement): void {
+  const box = scrollParent(el);
+  if (!box) return;
+  const r = el.getBoundingClientRect();
+  const b = box.getBoundingClientRect();
+  box.scrollTop += r.top - b.top - Math.max(0, (b.height - r.height) / 2);
 }
 
 /** The row highlighted last and its timer: a new highlight ends the old one. */
@@ -44,7 +75,7 @@ function highlightRow(el: HTMLElement): void {
     window.clearTimeout(highlighted.timer);
     delete highlighted.el.dataset.highlight;
   }
-  el.scrollIntoView({ block: 'center' });
+  scrollIntoContainer(el);
   el.dataset.highlight = 'true';
   const timer = window.setTimeout(() => {
     delete el.dataset.highlight;
@@ -64,6 +95,46 @@ function openProfilePicker(): void {
 function markStepDone(id: Parameters<typeof withStepDone>[1]): void {
   const profileId = useBenchmarkStore.getState().currentProfileId;
   if (profileId) updateChecklist(profileId, (s) => withStepDone(s, id));
+}
+
+/**
+ * Open a recent file again (Home and the palette). A radiology model still
+ * in browser storage loads from there by its hash; otherwise, or when it is
+ * gone, its page opens with the file picker focused to choose the file again.
+ */
+async function reopenRecent(
+  a: Extract<CommandAction, { kind: 'reopen' }>,
+  show: (to: NavTarget) => void
+): Promise<void> {
+  // The page opens at once, in the click; loading a cached model follows.
+  show(a.to);
+  const focusPicker = () => {
+    window.dispatchEvent(new CustomEvent(REOPEN_EVENT, { detail: a.picker }));
+    requestAnimationFrame(() => focusWhenReady(`[data-reopen="${a.picker}"]`));
+  };
+  if (!a.modelHash) {
+    focusPicker();
+    return;
+  }
+  const cached = await loadCachedModel(a.modelHash).catch(() => null);
+  if (!cached) {
+    toast('That model is no longer in browser storage. Choose its files again.');
+    focusPicker();
+    return;
+  }
+  const profileId = useBenchmarkStore.getState().currentProfileId;
+  if (profileId) addProfileModel(profileId, a.modelHash);
+  useAppStore.getState().setModel({
+    source: {
+      name: `${cached.meta.name} (cached)`,
+      hint: `Browser storage · ${a.modelHash.slice(0, 12)}`,
+      bytes: cached.bytes,
+    },
+    bytes: cached.bytes,
+    hash: a.modelHash,
+    manifest: cached.meta.manifest,
+  });
+  toast(`Loaded ${cached.meta.name} again.`, 'success');
 }
 
 /**
@@ -145,8 +216,23 @@ export function AppShell() {
       else if (a.kind === 'setting') openSetting(a.setting);
       else if (a.kind === 'profiles') openProfilePicker();
       else if (a.kind === 'getting-started') showGettingStarted();
+      else if (a.kind === 'reopen') void reopenRecent(a, go);
     },
-    [goFromPalette, openSetting, showGettingStarted]
+    [go, goFromPalette, openSetting, showGettingStarted]
+  );
+  const reopen = useCallback(
+    (a: Extract<CommandAction, { kind: 'reopen' }>) => void reopenRecent(a, go),
+    [go]
+  );
+
+  // A study opened in Radiology completes "Open an example study" for the
+  // profile it was opened in (the profile switch closes the study first).
+  useEffect(
+    () =>
+      useAppStore.subscribe((s, prev) => {
+        if (s.volume && !prev.volume) markStepDone('open-example');
+      }),
+    []
   );
 
   const view = nav.view;
@@ -225,6 +311,7 @@ export function AppShell() {
         onSetting={openSetting}
         onProfiles={openProfilePicker}
         onGettingStarted={showGettingStarted}
+        onReopen={reopen}
       />
       <Toaster />
     </div>

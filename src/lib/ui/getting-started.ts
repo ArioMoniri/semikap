@@ -2,19 +2,21 @@
  * Home's "Get started" checklist (UX spec §4): five steps that use the
  * bundled examples, a progress count, and a hide switch.
  *
- * A step is done when the app already records that it happened (a study in
- * the profile's recent files, two models' scores in its benchmark records,
- * saved monitoring records, a chosen model folder), or when the user did it
- * through the step's Start button where nothing else records it. What is
- * kept here is small: the steps seen done and whether the list is hidden, in
- * the profile's own localStorage namespace (`profileScope`), so deleting a
- * profile removes it (lib/state/profile-delete.ts) and profiles never share
- * a list.
+ * A step is done when the app records that it happened: a study opened or
+ * a model run finished (AppShell saves those as they happen), a radiology
+ * image in the profile's recent files, two models' scores in its benchmark
+ * records, saved monitoring records, a saved model storage choice. Opening a
+ * step's page is not enough. What is kept here is small: the steps seen done
+ * and whether the list is hidden, in the profile's own localStorage namespace
+ * (`profileScope`), so deleting a profile removes it
+ * (lib/state/profile-delete.ts) and profiles never share a list. A step is
+ * saved only from facts read for the active profile (`stepsToRecord`).
  *
  * Pure apart from storage, which is injectable (tests/getting-started.test.ts).
  */
 
 import { stopRulesFromLog } from '../monitor/stop-rules';
+import { recentWorkspace, type RecentFile } from '../state/recent-files';
 import type { AuditRecord } from '../monitor/audit-log';
 import { profileScope, type KVStore } from '../workspace/profiles';
 import { commandById, type Command } from './commands';
@@ -47,17 +49,14 @@ export const GETTING_STARTED_STEPS = [
   {
     id: 'model-folder',
     title: 'Choose where models are saved',
-    hint: 'Keep browser storage, or pick a folder on this computer.',
+    hint: 'Choose “Keep browser storage”, or pick a folder on this computer.',
     command: 'setting:model-download-folder',
-    /** Keeping the default is a choice too, so opening the setting completes it. */
-    doneOnStart: true,
   },
 ] as const satisfies ReadonlyArray<{
   id: string;
   title: string;
   hint: string;
   command: string;
-  doneOnStart?: boolean;
 }>;
 
 export type StepId = (typeof GETTING_STARTED_STEPS)[number]['id'];
@@ -70,11 +69,6 @@ const isStepId = (v: unknown): v is StepId => typeof v === 'string' && STEP_IDS.
 export function stepCommand(id: StepId): Command {
   const step = GETTING_STARTED_STEPS.find((s) => s.id === id)!;
   return commandById(step.command)!;
-}
-
-export function startCompletes(id: StepId): boolean {
-  const step = GETTING_STARTED_STEPS.find((s) => s.id === id)!;
-  return 'doneOnStart' in step && step.doneOnStart;
 }
 
 export interface ChecklistState {
@@ -117,30 +111,48 @@ export function checklistView(s: ChecklistState, signals: ChecklistSignals): Che
   };
 }
 
-/** What the app already records, as the checklist reads it. */
+/** What the app already records, as the checklist reads it, all for one profile. */
 export interface ChecklistInputs {
   /** The profile's recent files (images, masks, models). */
-  recentFiles: ReadonlyArray<{ kind: string }>;
-  /** A study is open in the viewer now. */
-  studyOpen: boolean;
-  /** A model run finished in this session. */
-  resultReady: boolean;
+  recentFiles: ReadonlyArray<Pick<RecentFile, 'id' | 'kind' | 'workspace'>>;
   /** The profile's benchmark records (scored runs and imported results). */
   records: ReadonlyArray<{ model: { name: string } }>;
-  /** Saved monitoring records. */
+  /** The profile's saved monitoring records. */
   monitoringRecords: number;
-  /** A model download folder was picked in Settings. */
-  modelFolderChosen: boolean;
+  /**
+   * Where models are saved was chosen in Settings (a folder, or "Keep browser
+   * storage"). This one is a device preference, not the profile's: models
+   * are downloaded once per computer and shared by hash between profiles
+   * (lib/fs/opfs.ts), so the folder is the same for everyone who uses it.
+   */
+  modelStorageChosen: boolean;
 }
 
-export function checklistSignals(i: ChecklistInputs): Record<StepId, boolean> {
+export function checklistSignals(i: ChecklistInputs): ChecklistSignals {
   return {
-    'open-example': i.studyOpen || i.recentFiles.some((f) => f.kind === 'image'),
-    'run-model': i.resultReady,
+    // A radiology image (the example scan or one from this computer). A
+    // pathology slide is not the study the next step runs a model on.
+    'open-example': i.recentFiles.some((f) => f.kind === 'image' && recentWorkspace(f) === 'radiology'),
     compare: new Set(i.records.map((r) => r.model.name)).size >= 2,
     monitor: i.monitoringRecords > 0,
-    'model-folder': i.modelFolderChosen,
+    'model-folder': i.modelStorageChosen,
   };
+}
+
+/**
+ * Steps to save as done for `profileId`, from signals read for `readFor`.
+ * Nothing unless the two are the same profile: right after a switch the
+ * screen can still hold the previous profile's data for a render, and a step
+ * saved from it would stay done for the new profile for good.
+ */
+export function stepsToRecord(
+  profileId: string | null,
+  readFor: string | null,
+  signals: ChecklistSignals,
+  done: readonly StepId[]
+): StepId[] {
+  if (!profileId || readFor !== profileId) return [];
+  return GETTING_STARTED_STEPS.map((s) => s.id).filter((id) => signals[id] === true && !done.includes(id));
 }
 
 /** Alarms in the monitoring audit log still waiting for someone's decision. */

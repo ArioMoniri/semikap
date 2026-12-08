@@ -18,6 +18,7 @@ import {
   paletteShortcutLabel,
   shortcutLabel,
   recentCommands,
+  recentEntries,
   scoreCommand,
   searchCommands,
   settingAnchorId,
@@ -183,13 +184,59 @@ describe('command registry', () => {
   });
 });
 
+describe('Home task copy', () => {
+  it('says what monitoring is for in plain words', () => {
+    const c = STATIC_COMMANDS.find((x) => x.id === 'task:check-over-time')!;
+    expect(c.description).toBe('Track how a deployed model’s results and inputs change month by month');
+  });
+});
+
 describe('recent files', () => {
-  it('lists the names Settings › Files already shows, newest first, and leads to that row', () => {
-    const cmds = recentCommands([file(), file({ id: '2', name: 'unet.onnx', kind: 'model' })]);
+  const now = new Date('2026-12-01T12:00:00.000Z').getTime();
+
+  it('lists the names Settings › Files shows, newest first, with when they were opened', () => {
+    const cmds = recentCommands([file(), file({ id: '2', name: 'unet.onnx', kind: 'model' })], { now });
     expect(cmds.map((c) => c.title)).toEqual(['liver.nii.gz', 'unet.onnx']);
     expect(cmds[0]?.group).toBe('recent');
-    expect(cmds[0]?.action).toEqual({ kind: 'setting', setting: 'files' });
-    expect(cmds[1]?.description).toMatch(/^Model/);
+    expect(cmds[0]?.description).toBe('Image · 2 h ago');
+    expect(cmds[1]?.description).toMatch(/^Model · /);
+  });
+
+  it('leads each kind to the page that opens it, with that page’s file picker', () => {
+    const to = (f: RecentFile) => {
+      const a = recentCommands([f], { now })[0]!.action;
+      return a.kind === 'reopen' ? [a.to, a.picker] : a;
+    };
+    expect(to(file())).toEqual([{ view: 'radiology', panel: 'data' }, 'radiology-data']);
+    expect(to(file({ workspace: 'pathology' }))).toEqual([{ view: 'pathology' }, 'pathology-slide']);
+    // Entries saved before `workspace` existed: slides and slide models by id.
+    expect(to(file({ id: '1700000000000-slide-CMU-1.svs' }))).toEqual([{ view: 'pathology' }, 'pathology-slide']);
+    expect(to(file({ id: '1700000000000-pathmodel-tiles.onnx', kind: 'model' }))).toEqual([
+      { view: 'pathology' },
+      'pathology-model',
+    ]);
+    expect(to(file({ kind: 'model' }))).toEqual([{ view: 'radiology', panel: 'model' }, 'radiology-model']);
+    expect(to(file({ kind: 'mask' }))).toEqual([{ view: 'radiology', panel: 'segment' }, 'radiology-segment']);
+    expect(to(file({ kind: 'sam-model' }))).toEqual([{ view: 'radiology', panel: 'segment' }, 'radiology-segment']);
+    expect(commandPath(recentCommands([file({ kind: 'model' })], { now })[0]!)).toBe('Radiology › Model');
+  });
+
+  it('reloads a model still in browser storage; anything else is chosen again', () => {
+    const model = file({ kind: 'model', hash: 'abc' });
+    const [cached] = recentEntries([model], { now, cachedModels: ['abc'] });
+    expect(cached!.command.action).toMatchObject({ kind: 'reopen', modelHash: 'abc' });
+    expect(cached!.label).toBe('Load again');
+    const [gone] = recentEntries([model], { now, cachedModels: [] });
+    expect(gone!.command.action).not.toHaveProperty('modelHash');
+    expect(gone!.label).toBe('Open again…');
+    expect(recentEntries([file()], { now })[0]!.label).toBe('Open again…');
+  });
+
+  it('gives the time relative and in full', () => {
+    const [e] = recentEntries([file()], { now });
+    expect(e!.relative).toBe('2 h ago');
+    expect(e!.iso).toBe('2026-12-01T10:00:00.000Z');
+    expect(e!.full).toMatch(/2026/);
   });
 
   it('caps the list', () => {

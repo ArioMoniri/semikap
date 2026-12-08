@@ -12,11 +12,19 @@ export const Progress = forwardRef<
     <ProgressPrimitive.Root
       ref={ref}
       value={value}
-      className={cn('relative h-1 w-full overflow-hidden rounded-sm bg-raised', className)}
+      // Forced colours drop backgrounds: the track gets a border and the bar
+      // keeps the system highlight colour.
+      className={cn(
+        'relative h-1 w-full overflow-hidden rounded-sm bg-raised forced-colors:h-1.5 forced-colors:border forced-colors:border-[color:CanvasText]',
+        className
+      )}
       {...props}
     >
       <ProgressPrimitive.Indicator
-        className={cn('h-full bg-accent transition-transform', indeterminate && 'w-1/3 animate-indeterminate')}
+        className={cn(
+          'h-full bg-accent transition-transform forced-colors:[background-color:Highlight] forced-colors:[forced-color-adjust:none]',
+          indeterminate && 'w-1/3 animate-indeterminate'
+        )}
         style={indeterminate ? undefined : { transform: `translateX(-${100 - (value ?? 0)}%)` }}
       />
     </ProgressPrimitive.Root>

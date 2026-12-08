@@ -226,6 +226,12 @@ export interface UserPrefs {
    */
   modelDownloadDirHandle: FileSystemDirectoryHandle | null;
   modelDownloadDirName: string | null;
+  /**
+   * Where models are saved was chosen in Settings: a folder, or browser
+   * storage kept on purpose ("Keep browser storage"). Home's Getting started
+   * reads it. Per device, like the folder itself.
+   */
+  modelStorageChosen: boolean;
 }
 
 /**
@@ -260,6 +266,7 @@ export const useAppStore = create<AppState>((set) => ({
         path: v.source.hint ?? v.source.name ?? '',
         bytes: v.source.bytes?.byteLength ?? 0,
         loadedAt: new Date().toISOString(),
+        workspace: 'radiology',
       });
     }
     // v0.8.16 — when the volume is unloaded (v === null), cascade-clear
@@ -308,6 +315,9 @@ export const useAppStore = create<AppState>((set) => ({
         path: m.source.hint ?? m.source.name ?? '',
         bytes: m.bytes?.byteLength ?? 0,
         loadedAt: new Date().toISOString(),
+        workspace: 'radiology',
+        // Home loads it again from browser storage while it is cached there.
+        ...(m.hash ? { hash: m.hash } : {}),
       });
     }
     set({ model: m, result: null });
@@ -500,6 +510,7 @@ function defaultPrefs(): UserPrefs {
   return {
     modelDownloadDirHandle: null,
     modelDownloadDirName: null,
+    modelStorageChosen: false,
     huggingfaceToken: '',
   };
 }

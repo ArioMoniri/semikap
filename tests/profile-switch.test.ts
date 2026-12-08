@@ -68,4 +68,16 @@ describe('profile switch', () => {
     expect(fake.cleared).toBe(1);
     off();
   });
+
+  it('drops the previous profile\'s benchmark records in the same update as the switch', () => {
+    // Screens read records and the profile id together: for one render after
+    // a switch they must never see the new id with the old profile's records.
+    const seen: Array<{ id: string | null; records: number }> = [];
+    useBenchmarkStore.getState().setCurrentProfile('local-default');
+    useBenchmarkStore.getState().setRecords([{ model: { name: 'A' } }, { model: { name: 'B' } }] as never);
+    const off = useBenchmarkStore.subscribe((s) => seen.push({ id: s.currentProfileId, records: s.records.length }));
+    useBenchmarkStore.getState().setCurrentProfile('reader2-abc');
+    off();
+    expect(seen).toEqual([{ id: 'reader2-abc', records: 0 }]);
+  });
 });

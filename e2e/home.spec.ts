@@ -236,7 +236,7 @@ test('the checklist reads real state and Start opens the step', async ({ page })
   await expect(checklist(page)).toContainText('1 of 5');
   await expect(checklist(page).getByRole('listitem').nth(2)).toContainText('(done)');
 
-  // The last step has nothing else to record it: opening the setting does.
+  // The last step is done when a choice is saved, not when its page opens.
   await page.evaluate(() =>
     localStorage.setItem(
       'tamias.gettingStarted.v1__u_local-default',
@@ -247,11 +247,237 @@ test('the checklist reads real state and Start opens the step', async ({ page })
   await expect(checklist(page)).toContainText('4 of 5');
   await expect(checklist(page)).toContainText('Choose where models are saved');
   await checklist(page).getByRole('button', { name: 'Start' }).click();
-  await expect(page.locator('#setting-model-download-folder')).toBeFocused();
+  const row = page.locator('#setting-model-download-folder');
+  await expect(row).toBeFocused();
+  await page.getByRole('button', { name: 'TAMIAS Home' }).click();
+  await expect(checklist(page)).toContainText('4 of 5');
+  await checklist(page).getByRole('button', { name: 'Start' }).click();
+  await expect(row).toBeFocused();
+  await row.getByRole('button', { name: 'Keep browser storage' }).click();
+  await expect(row.getByRole('status')).toHaveText('Saved. Models stay in browser storage.');
+  await expect(row.getByRole('button', { name: 'Choose folder' })).toBeFocused();
+  await expect(row.getByRole('button', { name: 'Keep browser storage' })).toHaveCount(0);
   await page.getByRole('button', { name: 'TAMIAS Home' }).click();
   await expect(checklist(page)).toContainText('5 of 5');
   await expect(checklist(page)).toContainText('All five steps are done.');
   await expect(checklist(page).getByRole('button', { name: 'Start' })).toHaveCount(0);
+});
+
+test('a profile created from Home starts its own checklist at 0 of 5', async ({ page }) => {
+  page.on('dialog', (d) => void d.accept());
+  // Local compares the two example models: 1 of 5.
+  await page.goto('/#/benchmark/leaderboard');
+  const board = page.getByRole('region', { name: 'Leaderboard', exact: true });
+  await board.getByRole('button', { name: 'Try with example data' }).click();
+  await expect(board.getByRole('button', { name: 'Try with example data' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'TAMIAS Home' }).click();
+  await expect(checklist(page)).toContainText('1 of 5');
+
+  // Bob is created (and switched to) from Home: none of Local's progress.
+  await page.getByRole('button', { name: /^Profile: / }).click();
+  await page.getByLabel('New profile name').fill('Bob');
+  await page.getByRole('button', { name: 'Create profile' }).click();
+  await expect(page.getByRole('button', { name: 'Profile: Bob' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(checklist(page)).toContainText('0 of 5');
+  // Nothing is saved for Bob from Local's records, even after the reads settle.
+  await page.waitForTimeout(1000);
+  await expect(checklist(page)).toContainText('0 of 5');
+  const bob = await page.evaluate(() =>
+    Object.keys(localStorage).filter((k) => k.startsWith('tamias.gettingStarted.v1__u_') && !k.endsWith('local-default'))
+  );
+  expect(bob).toEqual([]);
+  await page.reload();
+  await expect(checklist(page)).toContainText('0 of 5');
+
+  // Back to Local: its own progress is still there.
+  await page.getByRole('button', { name: 'Profile: Bob' }).click();
+  await page.getByRole('dialog', { name: 'Profiles' }).getByRole('button', { name: 'Local', exact: true }).click();
+  await expect(page.getByRole('button', { name: /^Profile: Local/ })).toBeVisible();
+  await expect(checklist(page)).toContainText('1 of 5');
+});
+
+test('recent files reopen where they came from, with local relative times', async ({ page }) => {
+  await page.goto('/');
+  await expect(home(page)).toBeVisible();
+  await page.evaluate(() => {
+    const now = Date.now();
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    yesterday.setHours(12, 0, 0, 0);
+    const iso = (t: number | Date) => new Date(t).toISOString();
+    localStorage.setItem(
+      'tamias.recentFiles.v1__u_local-default',
+      JSON.stringify([
+        {
+          id: `${now}-chest.nii.gz`,
+          kind: 'image',
+          name: 'CT_chest.nii.gz',
+          path: 'CT_chest.nii.gz',
+          bytes: 10,
+          loadedAt: iso(now - 5 * 60_000),
+          workspace: 'radiology',
+        },
+        // Saved before entries had a workspace: a slide, known by its id.
+        {
+          id: `${yesterday.getTime()}-slide-CMU-1.svs`,
+          kind: 'image',
+          name: 'CMU-1.svs',
+          path: 'CMU-1.svs',
+          bytes: 20,
+          loadedAt: iso(yesterday),
+        },
+        {
+          id: `${now - 3 * 86_400_000}-unet.onnx`,
+          kind: 'model',
+          name: 'unet.onnx',
+          path: 'unet.onnx',
+          bytes: 30,
+          loadedAt: iso(now - 3 * 86_400_000),
+          workspace: 'radiology',
+          hash: 'a'.repeat(64),
+        },
+      ])
+    );
+    // The profile lists the model as cached, but its bytes are gone.
+    localStorage.setItem('tamias.cachedModels.v1__u_local-default', JSON.stringify(['a'.repeat(64)]));
+  });
+  await page.reload();
+  const recent = home(page).getByRole('region', { name: 'Continue where you left off' });
+  const row = (name: string) => recent.getByRole('button', { name, exact: true });
+  await expect(recent.getByRole('button')).toHaveCount(3);
+
+  // Relative time on screen; the full local time in the tooltip and for screen readers.
+  await expect(row('CT_chest.nii.gz')).toContainText(/Image · \d+ min ago/);
+  await expect(row('CT_chest.nii.gz')).toHaveAccessibleDescription(
+    /^Image · opened .*20\d\d.* Open again… Radiology › Data$/
+  );
+  const time = row('CT_chest.nii.gz').locator('time');
+  expect(await time.getAttribute('dateTime')).toMatch(/^\d{4}-\d\d-\d\dT/);
+  expect(await time.getAttribute('title')).toMatch(/20\d\d/);
+  await expect(row('CT_chest.nii.gz')).not.toContainText('UTC');
+  await expect(row('CMU-1.svs')).toContainText('yesterday');
+  await expect(row('CMU-1.svs')).toContainText('Pathology');
+  await expect(row('unet.onnx')).toContainText('3 days ago');
+  await expect(row('unet.onnx')).toContainText('Load again');
+
+  // An image: Radiology › Data, Local source, with "Choose files" focused.
+  await row('CT_chest.nii.gz').click();
+  await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
+  await expect(selectedTab(page, 'Radiology panels')).toHaveText('Data');
+  await expect(page.locator('[data-reopen="radiology-data"]')).toBeFocused();
+
+  // A slide: Pathology, with its slide picker focused.
+  await gotoHome(page);
+  await row('CMU-1.svs').click();
+  await expect(page.getByRole('region', { name: 'Whole-slide viewer' })).toBeVisible();
+  await expect(page.locator('[data-reopen="pathology-slide"]')).toBeFocused();
+
+  // A model no longer in browser storage: say so, and focus its file picker.
+  await gotoHome(page);
+  await row('unet.onnx').click();
+  await expect(page.getByText('That model is no longer in browser storage. Choose its files again.')).toBeVisible();
+  await expect(selectedTab(page, 'Radiology panels')).toHaveText('Model');
+  await expect(page.locator('[data-reopen="radiology-model"]')).toBeFocused();
+});
+
+test('the rail is one Tab stop; arrows, Home and End move along it', async ({ page }) => {
+  await page.goto('/#/benchmark');
+  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  const items = rail(page).getByRole('button');
+  await expect(items).toHaveCount(6);
+  // Only the active item is in the Tab order.
+  const stops = await items.evaluateAll((els) => els.filter((el) => (el as HTMLElement).tabIndex === 0).length);
+  expect(stops).toBe(1);
+  await rail(page).getByRole('button', { name: 'Benchmark', exact: true }).focus();
+  await page.keyboard.press('End');
+  await expect(rail(page).getByRole('button', { name: 'Settings', exact: true })).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(rail(page).getByRole('button', { name: 'Home', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(rail(page).getByRole('button', { name: 'Settings', exact: true })).toBeFocused();
+  // Tab leaves the rail at once; Shift+Tab comes back to the item focused last.
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[data-rail]'))).toBe(false);
+  await page.keyboard.press('Shift+Tab');
+  await expect(rail(page).getByRole('button', { name: 'Settings', exact: true })).toBeFocused();
+  // Moving focus does not switch: still on Benchmark.
+  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+});
+
+test('the "Also:" links describe themselves to screen readers', async ({ page }) => {
+  await page.goto('/');
+  await expect(home(page)).toBeVisible();
+  const link = home(page).getByRole('button', { name: 'Try a foundation model', exact: true });
+  const description = await link.getAttribute('title');
+  expect(description).toBeTruthy();
+  await expect(link).toHaveAccessibleDescription(description!);
+});
+
+test('forced colours: the active rail item, the progress bar and primary buttons keep an edge', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await page.goto('/');
+  await expect(home(page)).toBeVisible();
+  const active = rail(page).getByRole('button', { name: 'Home', exact: true });
+  const edge = (el: Element, side: string) => {
+    const s = getComputedStyle(el);
+    return side === 'outline'
+      ? { style: s.outlineStyle, width: parseFloat(s.outlineWidth), color: s.outlineColor }
+      : { style: s.borderTopStyle, width: parseFloat(s.borderTopWidth), color: s.borderTopColor };
+  };
+  const transparent = /^(transparent|rgba\(\d+, \d+, \d+, 0\))$/;
+  const a = await active.evaluate(edge, 'outline');
+  expect(a.style).not.toBe('none');
+  expect(a.width).toBeGreaterThanOrEqual(2);
+  expect(a.color).not.toMatch(transparent);
+  // Another item has none: the outline is what marks the active one.
+  const other = await rail(page).getByRole('button', { name: 'Models', exact: true }).evaluate(edge, 'outline');
+  expect(other.style).toBe('none');
+
+  const bar = await checklist(page).getByRole('progressbar').evaluate(edge, 'border');
+  expect(bar.style).toBe('solid');
+  expect(bar.width).toBeGreaterThanOrEqual(1);
+  const start = await checklist(page).getByRole('button', { name: 'Start' }).evaluate(edge, 'border');
+  expect(start.style).toBe('solid');
+  expect(start.width).toBeGreaterThanOrEqual(1);
+  expect(start.color).not.toMatch(transparent);
+});
+
+test('opening a setting from Home or the palette scrolls only the settings content', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() =>
+    localStorage.setItem(
+      'tamias.gettingStarted.v1__u_local-default',
+      JSON.stringify({ done: ['open-example', 'run-model', 'compare', 'monitor'], hidden: false })
+    )
+  );
+  await page.reload();
+  const shell = () =>
+    page.evaluate(() => ({
+      scrollTop: document.scrollingElement!.scrollTop,
+      headerTop: document.querySelector('header')!.getBoundingClientRect().top,
+    }));
+  await checklist(page).getByRole('button', { name: 'Start' }).click();
+  await expect(page.locator('#setting-model-download-folder')).toBeFocused();
+  await expect(page.locator('#setting-model-download-folder')).toBeInViewport();
+  expect(await shell()).toEqual({ scrollTop: 0, headerTop: 0 });
+
+  await page.getByRole('button', { name: 'TAMIAS Home' }).click();
+  await openPalette(page);
+  await field(page).fill('recent files');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#setting-files')).toBeFocused();
+  await expect(page.locator('#setting-files')).toBeInViewport();
+  expect(await shell()).toEqual({ scrollTop: 0, headerTop: 0 });
+});
+
+test('the offline notice sits clear of the rail', async ({ page }) => {
+  await page.goto('/');
+  const note = page.getByRole('status').filter({ hasText: 'Ready to work offline' });
+  await expect(note).toBeVisible({ timeout: 60_000 });
+  const n = (await note.boundingBox())!;
+  const r = (await rail(page).boundingBox())!;
+  expect(n.x).toBeGreaterThanOrEqual(r.x + r.width);
 });
 
 test('Alt+Shift digits open the same workspaces as before, from Home', async ({ page }) => {

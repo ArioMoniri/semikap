@@ -21,13 +21,15 @@ import { useAppStore } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { loadMonitoring } from '../lib/state/profile-data';
 import { monitorAuditStore } from '../lib/state/audit-store';
+import { profileModelHashes } from '../lib/state/model-cache-index';
 import {
   HOME_LINKS,
   HOME_TASKS,
   commandById,
   commandPath,
-  recentCommands,
+  recentEntries,
   type Command,
+  type RecentEntry,
 } from '../lib/ui/commands';
 import {
   GETTING_STARTED_EVENT,
@@ -35,11 +37,12 @@ import {
   checklistView,
   pendingStopRules,
   readChecklist,
-  startCompletes,
   stepCommand,
+  stepsToRecord,
   updateChecklist,
   withHidden,
   withStepDone,
+  type ChecklistSignals,
   type ChecklistState,
   type StepId,
 } from '../lib/ui/getting-started';
@@ -96,6 +99,47 @@ function TaskCard({ command, onRun }: { command: Command; onRun(c: Command): voi
   );
 }
 
+const RECENT_ICONS: Record<string, LucideIcon> = { image: ScanLine, model: Boxes, 'sam-model': Boxes, mask: PenLine };
+
+/**
+ * One recent file: its name, when it was opened (relative, with the full
+ * local time in the tooltip and for screen readers), and what the row does.
+ */
+function RecentRow({ entry, onRun }: { entry: RecentEntry; onRun(c: Command): void }) {
+  const id = useId();
+  const Icon = RECENT_ICONS[entry.file.kind] ?? File;
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => onRun(entry.command)}
+        aria-labelledby={`${id}-n`}
+        aria-describedby={`${id}-m ${id}-a`}
+        data-recent-kind={entry.file.kind}
+        className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover motion-reduce:transition-none"
+      >
+        <Icon aria-hidden="true" className="h-4 w-4 shrink-0 stroke-[1.5] text-muted" />
+        <span className="min-w-0 flex-1">
+          <span id={`${id}-n`} className="block truncate text-body text-fg">
+            {entry.file.name}
+          </span>
+          <span id={`${id}-m`} className="block truncate text-body-sm text-muted">
+            {entry.kindLabel} ·{' '}
+            <time dateTime={entry.iso} title={entry.full}>
+              <span aria-hidden="true">{entry.relative}</span>
+              <span className="sr-only">opened {entry.full}</span>
+            </time>
+          </span>
+        </span>
+        <span id={`${id}-a`} className="shrink-0 text-right">
+          <span className="block text-body-sm text-accent">{entry.label}</span>
+          <span className="block text-caption text-subtle">{entry.command.where}</span>
+        </span>
+      </button>
+    </li>
+  );
+}
+
 /** Reads what the profile has stored that the checklist and the alert card need. */
 function useProfileFacts(profileId: string | null) {
   const [facts, setFacts] = useState<{
@@ -128,24 +172,29 @@ function useProfileFacts(profileId: string | null) {
   return facts.profileId === profileId ? facts : null;
 }
 
-/** The profile's checklist, re-read when something outside Home changes it. */
+const NO_CHECKLIST: ChecklistState = { done: [], hidden: false };
+
+/**
+ * The profile's checklist, re-read when something outside Home changes it.
+ * Held with the profile it was read for, so a switch never shows (or
+ * extends) the previous profile's list, not even for one render.
+ */
 function useChecklist(profileId: string | null) {
-  const [state, setState] = useState<ChecklistState>(() =>
-    profileId ? readChecklist(profileId) : { done: [], hidden: false }
-  );
+  const read = useCallback(() => (profileId ? readChecklist(profileId) : NO_CHECKLIST), [profileId]);
+  const [held, setHeld] = useState(() => ({ profileId, state: read() }));
   useEffect(() => {
-    const read = () => setState(profileId ? readChecklist(profileId) : { done: [], hidden: false });
-    read();
-    window.addEventListener(GETTING_STARTED_EVENT, read);
-    return () => window.removeEventListener(GETTING_STARTED_EVENT, read);
-  }, [profileId]);
+    const sync = () => setHeld({ profileId, state: read() });
+    sync();
+    window.addEventListener(GETTING_STARTED_EVENT, sync);
+    return () => window.removeEventListener(GETTING_STARTED_EVENT, sync);
+  }, [profileId, read]);
   const update = useCallback(
     (change: (s: ChecklistState) => ChecklistState) => {
-      if (profileId) setState(updateChecklist(profileId, change));
-      else setState(change);
+      if (profileId) setHeld({ profileId, state: updateChecklist(profileId, change) });
     },
     [profileId]
   );
+  const state = held.profileId === profileId ? held.state : read();
   return [state, update] as const;
 }
 
@@ -156,7 +205,7 @@ function GettingStarted({
   onHide,
 }: {
   state: ChecklistState;
-  signals: Partial<Record<StepId, boolean>>;
+  signals: ChecklistSignals;
   onStart(id: StepId): void;
   onHide(): void;
 }) {
@@ -245,48 +294,51 @@ function GettingStarted({
  */
 export function Home({ onRun }: { onRun(c: Command): void }) {
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
-  const storeRecords = useBenchmarkStore((s) => s.records);
   const recentFiles = useAppStore((s) => s.recentFiles);
-  const studyOpen = useAppStore((s) => s.volume !== null);
-  const resultReady = useAppStore((s) => s.result !== null);
-  const modelFolderChosen = useAppStore((s) => Boolean(s.prefs.modelDownloadDirName));
+  const recentFor = useAppStore((s) => s.recentFilesProfile);
+  const modelStorageChosen = useAppStore((s) => s.prefs.modelStorageChosen || Boolean(s.prefs.modelDownloadDirName));
   const facts = useProfileFacts(profileId);
   const [checklist, updateList] = useChecklist(profileId);
   const [justHidden, setJustHidden] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
 
-  const signals = useMemo(
+  // Everything the checklist reads must belong to one profile: the facts
+  // read for it, and the recent files shown for it. Until both are the active
+  // profile's (just after a switch), it reads nothing.
+  const readFor = facts && recentFor === facts.profileId ? facts.profileId : null;
+  const signals = useMemo<ChecklistSignals>(
     () =>
-      checklistSignals({
-        recentFiles,
-        studyOpen,
-        resultReady,
-        records: storeRecords.length ? storeRecords : (facts?.records ?? []),
-        monitoringRecords: facts?.monitoring ?? 0,
-        modelFolderChosen,
-      }),
-    [recentFiles, studyOpen, resultReady, storeRecords, facts, modelFolderChosen]
+      facts && readFor
+        ? checklistSignals({
+            recentFiles,
+            records: facts.records,
+            monitoringRecords: facts.monitoring,
+            modelStorageChosen,
+          })
+        : {},
+    [facts, readFor, recentFiles, modelStorageChosen]
   );
 
   // A step the app saw done stays done (a model result, for one, is gone after a reload).
   useEffect(() => {
-    const fresh = (Object.keys(signals) as StepId[]).filter(
-      (id) => signals[id] && !checklist.done.includes(id)
-    );
+    const fresh = stepsToRecord(profileId, readFor, signals, checklist.done);
     if (fresh.length) updateList((s) => fresh.reduce(withStepDone, s));
-  }, [signals, checklist.done, updateList]);
+  }, [profileId, readFor, signals, checklist.done, updateList]);
 
-  const startStep = (id: StepId) => {
-    if (startCompletes(id)) updateList((s) => withStepDone(s, id));
-    onRun(stepCommand(id));
-  };
+  const startStep = (id: StepId) => onRun(stepCommand(id));
   const hide = () => {
     updateList((s) => withHidden(s, true));
     setJustHidden(true);
     mainRef.current?.focus({ preventScroll: true });
   };
 
-  const recents = recentCommands(recentFiles).slice(0, MAX_RECENT);
+  const recents = useMemo(
+    () =>
+      profileId && recentFor === profileId
+        ? recentEntries(recentFiles, { cachedModels: profileModelHashes(profileId) }).slice(0, MAX_RECENT)
+        : [],
+    [profileId, recentFor, recentFiles]
+  );
   const alarms = facts?.alarms ?? 0;
   const monitoring = commandById('task:check-over-time')!;
 
@@ -316,17 +368,25 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
               <span className="text-subtle">Also:</span>
               {HOME_LINKS.map((c) => {
                 const Icon = LINK_ICONS[c.id] ?? ArrowRight;
+                const descId = `home-link-${c.id.replace(/[^a-z0-9]+/gi, '-')}`;
+                // The description is for screen readers too, not only the hover title;
+                // it sits outside the button so it is not read as part of the name.
                 return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => onRun(c)}
-                    title={c.description}
-                    className="inline-flex items-center gap-1.5 rounded-sm text-accent underline-offset-2 hover:underline"
-                  >
-                    <Icon aria-hidden="true" className="h-3.5 w-3.5 stroke-[1.5]" />
-                    {c.title}
-                  </button>
+                  <span key={c.id} className="inline-flex">
+                    <button
+                      type="button"
+                      onClick={() => onRun(c)}
+                      title={c.description}
+                      aria-describedby={descId}
+                      className="inline-flex items-center gap-1.5 rounded-sm text-accent underline-offset-2 hover:underline"
+                    >
+                      <Icon aria-hidden="true" className="h-3.5 w-3.5 stroke-[1.5]" />
+                      {c.title}
+                    </button>
+                    <span id={descId} className="sr-only">
+                      {c.description}
+                    </span>
+                  </span>
                 );
               })}
             </div>
@@ -342,21 +402,8 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
               </p>
             ) : (
               <ul className="mt-3 divide-y divide-line overflow-hidden rounded-md border border-line bg-panel">
-                {recents.map((c) => (
-                  <li key={c.id}>
-                    <button
-                      type="button"
-                      onClick={() => onRun(c)}
-                      className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover motion-reduce:transition-none"
-                    >
-                      <File aria-hidden="true" className="h-4 w-4 shrink-0 stroke-[1.5] text-muted" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-body text-fg">{c.title}</span>
-                        <span className="block truncate text-body-sm text-muted">{c.description}</span>
-                      </span>
-                      <span className="shrink-0 text-body-sm text-subtle">Opens {c.where}</span>
-                    </button>
-                  </li>
+                {recents.map((e) => (
+                  <RecentRow key={e.command.id} entry={e} onRun={onRun} />
                 ))}
               </ul>
             )}

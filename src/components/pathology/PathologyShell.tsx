@@ -129,6 +129,7 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
         path: s.hint || s.name,
         bytes: s.bytes.byteLength,
         loadedAt: new Date().toISOString(),
+        workspace: 'pathology',
       });
     },
     [dragMode, brushLabel, brushRadius]
@@ -221,6 +222,7 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
       path: m.fileName,
       bytes: m.bytes.byteLength,
       loadedAt: new Date().toISOString(),
+      workspace: 'pathology',
     });
   }, []);
 

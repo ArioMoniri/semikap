@@ -7,8 +7,8 @@
  * Pure, so ranking and coverage are unit-tested (tests/commands.test.ts).
  */
 
-import type { RecentFile } from '../state/recent-files';
-import { formatDateTime } from './format';
+import { recentWorkspace, type RecentFile } from '../state/recent-files';
+import { formatLocalDateTime, relativeTime } from './format';
 import { GLOSSARY, termLabel } from './glossary';
 import {
   PANELS,
@@ -237,7 +237,27 @@ export type CommandAction =
   /** Open the profile picker in the top bar. */
   | { kind: 'profiles' }
   /** Show the Getting started checklist on Home again (after it was hidden). */
-  | { kind: 'getting-started' };
+  | { kind: 'getting-started' }
+  /**
+   * Open a recent file again. A model still in browser storage (`modelHash`)
+   * is loaded from there; anything else has to be chosen again, since the
+   * browser keeps no handle to it: its page opens with the file picker focused.
+   */
+  | { kind: 'reopen'; to: NavTarget; picker: ReopenPicker; modelHash?: string };
+
+/**
+ * Dispatched on window (detail: the ReopenPicker) before a picker is focused,
+ * so a page can show the part that holds it (Radiology's Local data source).
+ */
+export const REOPEN_EVENT = 'tamias:reopen';
+
+/** The file pickers a recent file is opened again from (`data-reopen` on the control). */
+export type ReopenPicker =
+  | 'radiology-data'
+  | 'radiology-model'
+  | 'radiology-segment'
+  | 'pathology-slide'
+  | 'pathology-model';
 
 export interface Command {
   id: string;
@@ -514,7 +534,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   {
     id: 'task:check-over-time',
     title: 'Check a model over time',
-    description: 'Agreement with readers and input change, month by month',
+    description: 'Track how a deployed model’s results and inputs change month by month',
     keywords: [
       'monitor',
       'monitoring',
@@ -705,7 +725,7 @@ export function commandById(id: string): Command | undefined {
  */
 export function commandPath(c: Command): string {
   const a = c.action;
-  if (a.kind === 'go') {
+  if (a.kind === 'go' || a.kind === 'reopen') {
     const to = a.to;
     if (to.view === 'home' || to.view === 'settings' || !('panel' in to) || !to.panel)
       return VIEW_TITLES[to.view];
@@ -725,25 +745,94 @@ const KIND: Record<RecentFile['kind'], string> = {
   'sam-model': 'SAM model',
 };
 
+/** Where each kind of recent file is opened again, and from which picker. */
+function reopenTarget(f: RecentFile): { to: NavTarget; picker: ReopenPicker } {
+  const pathology = recentWorkspace(f) === 'pathology';
+  switch (f.kind) {
+    case 'image':
+      return pathology
+        ? { to: { view: 'pathology' }, picker: 'pathology-slide' }
+        : { to: { view: 'radiology', panel: 'data' }, picker: 'radiology-data' };
+    case 'model':
+      return pathology
+        ? { to: { view: 'pathology' }, picker: 'pathology-model' }
+        : { to: { view: 'radiology', panel: 'model' }, picker: 'radiology-model' };
+    default:
+      // Masks and SAM models.
+      return { to: { view: 'radiology', panel: 'segment' }, picker: 'radiology-segment' };
+  }
+}
+
+/** A recent file as Home lists it: the command that opens it and when it was opened. */
+export interface RecentEntry {
+  file: RecentFile;
+  command: Command;
+  /** "Image", "Model". */
+  kindLabel: string;
+  /** "Load again" when it reloads at once, "Open again…" when the file has to be chosen. */
+  label: string;
+  /** "2 h ago", "yesterday". */
+  relative: string;
+  /** Full local date and time, for the tooltip and screen readers. */
+  full: string;
+  /** The machine-readable time (`<time dateTime>`). */
+  iso: string;
+}
+
+export interface RecentOptions {
+  /** For "2 h ago" (tests fix it). */
+  now?: number;
+  /** Hashes of the models this profile has in browser storage (lib/state/model-cache-index.ts). */
+  cachedModels?: readonly string[];
+}
+
 /**
- * The profile's recent files, the same names Settings › Files lists. Files
- * cannot be reopened without their handle, so each leads to that list.
+ * The profile's recent files, the same names Settings › Files lists. Each
+ * opens the page it came from. Only a radiology model still in browser
+ * storage loads at once (by its hash, as the Model page's cached list does);
+ * the browser keeps no handle to any other file, so its page opens with the
+ * file picker focused and the user chooses it again. Keeping file handles to
+ * reopen those directly is a follow-up.
  */
-export function recentCommands(files: readonly RecentFile[]): Command[] {
-  return files.slice(0, MAX_RECENT).map((f) => ({
-    id: `recent:${f.id}`,
-    title: f.name,
-    description: `${KIND[f.kind] ?? 'File'} · opened ${formatDateTime(f.loadedAt)}`,
-    group: 'recent',
-    keywords: [f.kind],
-    where: 'Settings › Files',
-    action: { kind: 'setting', setting: 'files' },
-  }));
+export function recentEntries(files: readonly RecentFile[], opts: RecentOptions = {}): RecentEntry[] {
+  const now = opts.now ?? Date.now();
+  const cached = new Set(opts.cachedModels ?? []);
+  return files.slice(0, MAX_RECENT).map((f) => {
+    const target = reopenTarget(f);
+    const reload =
+      f.kind === 'model' && target.picker === 'radiology-model' && f.hash && cached.has(f.hash) ? f.hash : null;
+    const relative = relativeTime(f.loadedAt, now);
+    const kindLabel = KIND[f.kind] ?? 'File';
+    const command: Command = {
+      id: `recent:${f.id}`,
+      title: f.name,
+      description: `${kindLabel} · ${relative}`,
+      group: 'recent',
+      keywords: [f.kind],
+      where: '',
+      action: { kind: 'reopen', ...target, ...(reload ? { modelHash: reload } : {}) },
+    };
+    command.where = commandPath(command);
+    return {
+      file: f,
+      command,
+      kindLabel,
+      label: reload ? 'Load again' : 'Open again…',
+      relative,
+      full: formatLocalDateTime(f.loadedAt),
+      iso: f.loadedAt,
+    };
+  });
+}
+
+/** The profile's recent files as palette commands (see `recentEntries`). */
+export function recentCommands(files: readonly RecentFile[], opts: RecentOptions = {}): Command[] {
+  return recentEntries(files, opts).map((e) => e.command);
 }
 
 /** Static commands plus the profile's recent files. */
-export function commandsWith(files: readonly RecentFile[]): Command[] {
-  return [...STATIC_COMMANDS, ...recentCommands(files)];
+export function commandsWith(files: readonly RecentFile[], opts: RecentOptions = {}): Command[] {
+  return [...STATIC_COMMANDS, ...recentCommands(files, opts)];
 }
 
 // ---------------------------------------------------------------- matching

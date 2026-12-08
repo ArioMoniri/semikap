@@ -18,7 +18,7 @@ test('opening the IDC sub-tab makes no request to another origin until the user 
     }
     return route.continue();
   });
-  await page.goto('/');
+  await page.goto('/#/radiology');
   await waitForViewer(page);
   const before = external.length;
   await page.getByRole('radio', { name: 'Public archive (IDC)' }).click();

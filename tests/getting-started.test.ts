@@ -8,8 +8,8 @@ import {
   parseChecklist,
   pendingStopRules,
   readChecklist,
-  startCompletes,
   stepCommand,
+  stepsToRecord,
   withHidden,
   withStepDone,
   writeChecklist,
@@ -25,6 +25,7 @@ function memStore() {
     setItem: (k: string, v: string) => void m.set(k, v),
     removeItem: (k: string) => void m.delete(k),
     keys: () => [...m.keys()],
+    persists: () => true,
   };
 }
 
@@ -59,11 +60,10 @@ describe('getting started checklist', () => {
     });
   });
 
-  it('only the model-folder step is completed by its Start button', () => {
-    // The others are done when the app records them, not when a page opens.
-    expect(GETTING_STARTED_STEPS.filter((s) => startCompletes(s.id)).map((s) => s.id)).toEqual([
-      'model-folder',
-    ]);
+  it('no step is done just because its page was opened', () => {
+    // Each is done when the app records it (or the user saves a choice), not
+    // when Start opens a page.
+    for (const step of GETTING_STARTED_STEPS) expect(step, step.id).not.toHaveProperty('doneOnStart');
   });
 
   it('counts done steps and offers the first open one next', () => {
@@ -98,42 +98,53 @@ describe('getting started checklist', () => {
   });
 
   it('derives done steps from what the app already records', () => {
-    const none = checklistSignals({
-      recentFiles: [],
-      studyOpen: false,
-      resultReady: false,
-      records: [],
-      monitoringRecords: 0,
-      modelFolderChosen: false,
-    });
+    const none = checklistSignals({ recentFiles: [], records: [], monitoringRecords: 0, modelStorageChosen: false });
     expect(Object.values(none).some(Boolean)).toBe(false);
 
     const some = checklistSignals({
-      recentFiles: [{ kind: 'model' }, { kind: 'image' }],
-      studyOpen: false,
-      resultReady: true,
+      recentFiles: [
+        { id: '1-m.onnx', kind: 'model' },
+        { id: '2-ct.nii.gz', kind: 'image', workspace: 'radiology' },
+      ],
       records: [{ model: { name: 'A' } }, { model: { name: 'B' } }, { model: { name: 'A' } }],
       monitoringRecords: 200,
-      modelFolderChosen: true,
+      modelStorageChosen: true,
     });
-    expect(some).toEqual({
-      'open-example': true,
-      'run-model': true,
-      compare: true,
-      monitor: true,
-      'model-folder': true,
-    });
+    expect(some).toEqual({ 'open-example': true, compare: true, monitor: true, 'model-folder': true });
+    // A model run is recorded when it finishes (AppShell), not read back here.
+    expect(some).not.toHaveProperty('run-model');
     // One model's runs are not a comparison.
     expect(
       checklistSignals({
         recentFiles: [],
-        studyOpen: true,
-        resultReady: false,
         records: [{ model: { name: 'A' } }, { model: { name: 'A' } }],
         monitoringRecords: 0,
-        modelFolderChosen: false,
+        modelStorageChosen: false,
       })
-    ).toMatchObject({ 'open-example': true, compare: false });
+    ).toMatchObject({ compare: false });
+  });
+
+  it('counts a radiology image as an opened study, not a pathology slide', () => {
+    const opened = (recentFiles: Parameters<typeof checklistSignals>[0]['recentFiles']) =>
+      checklistSignals({ recentFiles, records: [], monitoringRecords: 0, modelStorageChosen: false })[
+        'open-example'
+      ];
+    expect(opened([{ id: '1-slide.svs', kind: 'image', workspace: 'pathology' }])).toBe(false);
+    // Entries saved before `workspace` existed: slides have "-slide-" in their id.
+    expect(opened([{ id: '1700000000000-slide-CMU-1.svs', kind: 'image' }])).toBe(false);
+    expect(opened([{ id: '1700000000000-CT_AVM.nii.gz', kind: 'image' }])).toBe(true);
+    expect(opened([{ id: '1-mask.nii', kind: 'mask', workspace: 'radiology' }])).toBe(false);
+  });
+
+  it('saves a step only from facts read for the active profile', () => {
+    const signals = { 'open-example': true, compare: true };
+    expect(stepsToRecord('bob', 'bob', signals, [])).toEqual(['open-example', 'compare']);
+    expect(stepsToRecord('bob', 'bob', signals, ['compare'])).toEqual(['open-example']);
+    // Right after a switch the screen can still hold the previous profile's
+    // facts for a render: nothing from them is saved for the new one.
+    expect(stepsToRecord('bob', 'local', signals, [])).toEqual([]);
+    expect(stepsToRecord('bob', null, signals, [])).toEqual([]);
+    expect(stepsToRecord(null, null, signals, [])).toEqual([]);
   });
 
   it('reads anything unexpected as a fresh checklist', () => {
@@ -166,10 +177,25 @@ describe('checklist storage is per profile', () => {
     writeChecklist('alice', withHidden(withStepDone(EMPTY, 'compare'), true), s);
     expect(readChecklist('alice', s)).toEqual({ done: ['compare'], hidden: true });
     expect(readChecklist('bob', s)).toEqual(EMPTY);
-    // Deleting a profile sweeps its keys (lib/state/profile-delete.ts).
-    const suffix = profileScope('alice').key('');
-    for (const k of s.keys()) if (k.endsWith(suffix)) s.removeItem(k);
+  });
+
+  it('is removed when its profile is deleted, and only that profile’s', async () => {
+    const { deleteProfileAndData } = await import('../src/lib/state/profile-delete');
+    const { memoryKV } = await import('../src/lib/state/profile-data');
+    const s = memStore();
+    writeChecklist('alice', withStepDone(EMPTY, 'compare'), s);
+    writeChecklist('bob', withStepDone(EMPTY, 'monitor'), s);
+    await deleteProfileAndData('alice', {
+      kv: s,
+      data: memoryKV(),
+      listCachedModels: async () => [],
+      deleteModelBytes: async () => undefined,
+      deleteFoundationCopy: async () => undefined,
+      clearRecords: async () => undefined,
+    });
+    expect(s.keys().filter((k) => k.includes('gettingStarted'))).toEqual([checklistKey('bob')]);
     expect(readChecklist('alice', s)).toEqual(EMPTY);
+    expect(readChecklist('bob', s)).toEqual({ done: ['monitor'], hidden: false });
   });
 
   it('works without storage', () => {

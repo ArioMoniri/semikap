@@ -57,6 +57,45 @@ export function formatDateTime(v: string | number | Date | undefined | null): st
   return d ? `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC` : 'Unknown';
 }
 
+/** Local calendar date (YYYY-MM-DD) of a time, in the user's time zone. */
+function localIsoDate(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** Whole local calendar days from `a` to `b` (both midnights, so DST cannot skew it). */
+function calendarDays(a: Date, b: Date): number {
+  const day = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  return Math.round((day(b) - day(a)) / 86_400_000);
+}
+
+/**
+ * When something happened, as people say it: "just now", "5 min ago",
+ * "2 h ago", "yesterday", "3 days ago", then the local date. For lists the
+ * user reads at a glance (Home's recent files); records, audit and exports
+ * keep UTC (`formatDateTime`).
+ */
+export function relativeTime(v: string | number | Date | undefined | null, now: number = Date.now()): string {
+  const d = toDate(v);
+  if (!d) return 'Unknown';
+  const ms = now - d.getTime();
+  if (ms < 60_000) return 'just now';
+  const days = calendarDays(d, new Date(now));
+  if (days === 0) {
+    const min = Math.floor(ms / 60_000);
+    return min < 60 ? `${min} min ago` : `${Math.floor(min / 60)} h ago`;
+  }
+  if (days === 1) return 'yesterday';
+  if (days < 7) return `${days} days ago`;
+  return localIsoDate(d);
+}
+
+/** The full local date and time ("Tuesday 8 December 2026 at 14:05"), for a tooltip and screen readers. */
+export function formatLocalDateTime(v: string | number | Date | undefined | null): string {
+  const d = toDate(v);
+  return d ? new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'short' }).format(d) : 'Unknown';
+}
+
 const FIELD_LABELS: Record<string, string> = {
   modality: 'Modality',
   bodyPart: 'Body part',

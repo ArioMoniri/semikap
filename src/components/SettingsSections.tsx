@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Copy, FileDown, Trash2, FolderOpen } from 'lucide-react';
 import { clearAuditLog, exportAuditLog, readAuditLog, type AuditEntry } from '../lib/fs/audit';
 import { saveBytes, pickDirectory } from '../lib/fs/filesystem';
@@ -8,6 +8,7 @@ import { useAppStore } from '../lib/state/store';
 import { ActionButton, Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
+import { cn } from '../lib/ui/cn';
 import { StatusDot } from './ui/Tag';
 import { count, fieldLabel, formatDateTime } from '../lib/ui/format';
 import { CRASH_LOG_EVENT, clearCrashLog, readCrashLog, type CrashEntry, type CrashSource } from '../lib/diagnostics/crash-log';
@@ -224,19 +225,28 @@ export function CrashReportsSection() {
 export function ModelDownloadFolderSection({
   handle,
   name,
+  chosen,
   onPick,
   onForget,
+  onKeepBrowser,
 }: {
   handle: FileSystemDirectoryHandle | null;
   name: string | null;
+  /** A choice was saved (a folder, or browser storage kept on purpose). */
+  chosen: boolean;
   onPick: (handle: FileSystemDirectoryHandle) => void;
   onForget: () => void;
+  /** Keep the default, browser storage, as a choice of its own. */
+  onKeepBrowser: () => void;
 }) {
   const writeTarget = describeWritePath(handle);
+  const chooseRef = useRef<HTMLButtonElement>(null);
+  const [kept, setKept] = useState(false);
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2">
         <Button
+          ref={chooseRef}
           onClick={async () => {
             const picked = await pickDirectory();
             if (picked) onPick(picked);
@@ -244,12 +254,29 @@ export function ModelDownloadFolderSection({
         >
           <FolderOpen /> Choose folder
         </Button>
-        {handle && (
+        {handle ? (
           <Button variant="ghost" onClick={onForget}>
             Use browser storage
           </Button>
+        ) : (
+          !chosen && (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                onKeepBrowser();
+                setKept(true);
+                // The button goes away once the choice is saved; focus stays in the row.
+                chooseRef.current?.focus();
+              }}
+            >
+              Keep browser storage
+            </Button>
+          )
         )}
       </div>
+      <p role="status" className={cn('text-body-sm text-success', !kept && 'sr-only')}>
+        {kept ? 'Saved. Models stay in browser storage.' : ''}
+      </p>
       <p className="text-body-sm text-muted">
         Next download goes to <span className="break-words text-fg">{writeTarget}</span>
       </p>

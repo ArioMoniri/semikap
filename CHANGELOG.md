@@ -17,6 +17,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   An alert card appears only when a monitoring stop rule is waiting for a decision. Returning users
   still land where they left off. The rail is 64 px with a label under each icon and a Home item;
   the TAMIAS wordmark goes Home. Alt+Shift digits are unchanged; Home has none.
+  Review follow-ups: the checklist saves a step only from data read for the active profile, and a
+  profile switch clears the previous profile's benchmark records in the same update, so a new
+  profile starts at 0 of 5. Recent files open the page they came from (Radiology › Data, Model or
+  Segment, or Pathology) with its file picker focused ("Open again…"); a model still in browser
+  storage loads again at once. Times read "2 h ago" or "yesterday", with the full local time in
+  the tooltip and for screen readers. "Choose where models are saved" is done when a choice is
+  saved, including the new "Keep browser storage". The rail is one Tab stop (arrows, Home, End),
+  keeps a visible active item in Windows contrast themes, and the update notice no longer covers
+  it. Opening a setting scrolls only the settings content.
 
 - **Segment provenance in DICOM-SEG exports.** Each segment's Segment Algorithm Type now says
   where it came from: AUTOMATIC for model output nobody changed, SEMIAUTOMATIC for model output a

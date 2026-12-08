@@ -12,7 +12,7 @@ import { SamPanel } from '../SamPanel';
 import { ExportPanel } from '../ExportPanel';
 import { OhifViewer } from '../OhifViewer';
 import { Segmented, Tabs, tabPanelProps } from '../ui/Tabs';
-import { panelNav } from '../../lib/ui/commands';
+import { REOPEN_EVENT, panelNav, type ReopenPicker } from '../../lib/ui/commands';
 import { LeftPanel } from './LeftPanel';
 import { RadiologyInspector } from './Inspector';
 
@@ -49,6 +49,14 @@ export function RadiologyWorkspace({
   const result = useAppStore((s) => s.result);
   const pushError = useAppStore((s) => s.pushError);
   const [source, setSource] = useState<DataSource>('local');
+  // A recent image opened again from Home or the palette is chosen from Local.
+  useEffect(() => {
+    const onReopen = (e: Event) => {
+      if ((e as CustomEvent<ReopenPicker>).detail === 'radiology-data') setSource('local');
+    };
+    window.addEventListener(REOPEN_EVENT, onReopen);
+    return () => window.removeEventListener(REOPEN_EVENT, onReopen);
+  }, []);
   const panel = nav.panel.radiology ?? 'data';
 
   /** Open picked / dropped files (one volume or a DICOM series) in OHIF. */
