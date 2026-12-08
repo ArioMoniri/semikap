@@ -8,6 +8,7 @@ import { initTheme } from './lib/ui/theme';
 import { startCrashReporting, startDesktopNotices } from './lib/diagnostics/startup';
 import { startModelRegistrySync } from './lib/registry/sync';
 import { startProfileSwitchReset } from './lib/state/profile-switch';
+import { startResultsSync } from './lib/state/results-sync';
 import { migrateSharedProfileData } from './lib/state/profile-migration';
 import { removeLegacyExampleFolders } from './lib/fs/legacy-cleanup';
 import { pruneStaleCachesAtStartup } from './lib/offline/assets';
@@ -26,6 +27,8 @@ void migrateSharedProfileData();
 // A profile change closes the study and unloads the models: nothing leaks to the next user.
 // Each profile sees its own recent files and foundation-model state.
 startProfileSwitchReset();
+// Results another tab of the same profile writes show here too.
+startResultsSync();
 // The pathology example kit comes with the app now: drop the copy older versions downloaded.
 void removeLegacyExampleFolders();
 // Offline copies of the viewer and model runtime from an earlier version are no longer needed.

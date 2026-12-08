@@ -6,6 +6,11 @@
  * The NDJSON (de)serialization core is pure and unit-tested; the OPFS I/O is a
  * thin wrapper. Where OPFS is unavailable or refuses writes (a private window,
  * an insecure context) the records are kept in memory for the session.
+ *
+ * Every change rewrites the whole file, so changes take turns: within a tab
+ * (a queue) and across the tabs of one browser (a Web Lock per file, where the
+ * browser has Web Locks). After a change the other tabs are told which
+ * profile's results changed (BroadcastChannel), so they read them again.
  */
 
 import { sessionStore } from '../fs/storage-probe';
@@ -74,17 +79,70 @@ export async function appendRecord(profileId: string, record: BenchmarkRecord): 
   await appendRecords(profileId, [record]);
 }
 
+interface LockManagerLike {
+  request<T>(name: string, cb: () => Promise<T>): Promise<T>;
+}
+
+function webLocks(): LockManagerLike | null {
+  const nav = typeof navigator === 'undefined' ? undefined : (navigator as Navigator & { locks?: LockManagerLike });
+  return nav?.locks && typeof nav.locks.request === 'function' ? nav.locks : null;
+}
+
+/** The channel tabs say on which profile's results changed. */
+const CHANNEL = 'tamias-results';
+/** This tab, so it does not take its own message for another tab's. */
+const TAB = Math.random().toString(36).slice(2);
+
+interface ChangedMessage {
+  tab: string;
+  profileId: string;
+}
+
+function openChannel(): BroadcastChannel | null {
+  try {
+    return typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(CHANNEL);
+  } catch {
+    return null;
+  }
+}
+
+/** Tell the other tabs that a profile's results changed. */
+function announce(profileId: string): void {
+  const ch = openChannel();
+  if (!ch) return;
+  try {
+    ch.postMessage({ tab: TAB, profileId } satisfies ChangedMessage);
+  } finally {
+    ch.close();
+  }
+}
+
+/** Call `cb` with the profile whenever another tab changes that profile's results. Returns a stop function. */
+export function onRecordsChanged(cb: (profileId: string) => void): () => void {
+  const ch = openChannel();
+  if (!ch) return () => undefined;
+  ch.onmessage = (e: MessageEvent) => {
+    const m = e.data as Partial<ChangedMessage> | null;
+    if (m && m.tab !== TAB && typeof m.profileId === 'string') cb(m.profileId);
+  };
+  return () => ch.close();
+}
+
 /**
- * Each change to a profile's file waits for the one before, so two that
- * overlap (two files imported at once) do not both read the old file and the
- * second write drop the first's records.
+ * Each change to a profile's file waits for the one before, in this tab (a
+ * queue) and in every other tab (a Web Lock on the file), so two that
+ * overlap (two files imported at once, or an import in each of two tabs) do
+ * not both read the old file and the second write drop the first's records.
+ * Without Web Locks the queue still orders this tab's changes.
  */
 const queues = new Map<string, Promise<void>>();
 function inTurn(profileId: string, change: () => Promise<void>): Promise<void> {
   const name = fileName(profileId);
-  const next = (queues.get(name) ?? Promise.resolve()).then(change, change);
+  const locks = webLocks();
+  const run = () => (locks ? locks.request(`tamias.results.${name}`, change) : change());
+  const next = (queues.get(name) ?? Promise.resolve()).then(run, run);
   queues.set(name, next.catch(() => undefined));
-  return next;
+  return next.then(() => announce(profileId));
 }
 
 /** Append several records with one read and one rewrite of the profile's file. */
