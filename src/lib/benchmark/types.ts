@@ -126,6 +126,13 @@ export interface BenchmarkRecord {
   classificationCases?: ClassificationCase[];
   /** Foundation-model score (task "embedding" | "world-model" | "vlm"). */
   foundation?: FoundationScore;
+  /**
+   * The label list segmentation was scored with (lib/labels/stamp.ts): its id,
+   * or null for none, and a hash of its labels. Absent on older records and on
+   * results the list played no part in.
+   */
+  labelListId?: string | null;
+  labelSchemaHash?: string;
   /** Reproducibility environment (Phase 3). */
   env?: ReproEnv;
   /**
