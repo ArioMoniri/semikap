@@ -108,17 +108,24 @@ export function IdcBrowser() {
     []
   );
 
-  // Check the proxy and the cache when the panel mounts. Cheap calls (HEAD
-  // ping + OPFS dir-walk) that keep the panel honest about whether opening
-  // will work and how much disk is in use.
+  // Opening the panel makes no network request ("the only network requests
+  // are downloads you start"): only the local cache size is read. The proxy
+  // check and the collection list wait for the first search or "List
+  // collections".
   useEffect(() => {
-    void pingProxy().then(setProxyOk);
     void getCacheUsage().then(setCacheUsage);
-    void listCollections().then(setCollections, () => setCollections([]));
   }, []);
+  const [online, setOnline] = useState(false);
+  const goOnline = useCallback(() => {
+    if (online) return;
+    setOnline(true);
+    void pingProxy().then(setProxyOk);
+    void listCollections().then(setCollections, () => setCollections([]));
+  }, [online]);
 
   const handleSearch = useCallback(async () => {
     if (dateError) return;
+    goOnline();
     setSearching(true);
     setError(null);
     setResults([]);
@@ -140,7 +147,7 @@ export function IdcBrowser() {
     } finally {
       setSearching(false);
     }
-  }, [collection, patientId, modality, studyDescription, studyDate, dateError]);
+  }, [collection, patientId, modality, studyDescription, studyDate, dateError, goOnline]);
 
   const toggleStudy = useCallback(
     async (study: IdcStudy) => {
@@ -252,7 +259,13 @@ export function IdcBrowser() {
         actions={
           <span className="flex items-center gap-1.5 text-caption text-muted" title="The IDC proxy serves the images">
             {proxyOk !== null && <StatusDot status={proxyOk ? 'success' : 'warning'} />}
-            {proxyOk === null ? 'Checking the image proxy' : proxyOk ? 'Image proxy reachable' : 'Image proxy not reachable'}
+            {proxyOk === null
+              ? online
+                ? 'Checking the image proxy'
+                : 'Image proxy checked when you search'
+              : proxyOk
+                ? 'Image proxy reachable'
+                : 'Image proxy not reachable'}
           </span>
         }
       >
@@ -272,17 +285,24 @@ export function IdcBrowser() {
             void handleSearch();
           }}
         >
-          <Field label="Collection" className="col-span-2">
-            <Select value={collection} onChange={(e) => setCollection(e.target.value)}>
-              <option value="">{collections === null ? 'Any (loading the list)' : 'Any'}</option>
-              {(collections ?? []).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                  {c.cancerTypes ? ` · ${c.cancerTypes}` : ''}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          <div className="col-span-2 flex items-end gap-2">
+            <Field label="Collection" className="flex-1">
+              <Select value={collection} onChange={(e) => setCollection(e.target.value)}>
+                <option value="">{collections === null && online ? 'Any (loading the list)' : 'Any'}</option>
+                {(collections ?? []).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                    {c.cancerTypes ? ` · ${c.cancerTypes}` : ''}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {!online && (
+              <Button variant="ghost" onClick={goOnline} title="Fetch the list of IDC collections">
+                List collections
+              </Button>
+            )}
+          </div>
           <Field label="Patient ID">
             <Input value={patientId} onChange={(e) => setPatientId(e.target.value)} placeholder="e.g. TCGA-CC-A8KK" />
           </Field>

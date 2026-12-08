@@ -11,7 +11,7 @@
  * Files are parsed on this device. Schema and formulas: docs/EVALUATION.md.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { loadTraceFiles, saveTraceFiles } from '../lib/state/profile-data';
 import { Trash2 } from 'lucide-react';
@@ -190,6 +190,8 @@ export function TraceEvalPanel() {
     setErrors(errs);
   }
 
+  /** "8 traces from 1 file": focus lands here after the example loads. */
+  const loadedHeading = useRef<HTMLSpanElement>(null);
   async function onExample() {
     const ex = await exampleTraceFile();
     await onFiles([new File([ex.text], ex.name, { type: 'application/json' })]);
@@ -240,7 +242,7 @@ export function TraceEvalPanel() {
         <EmptyState
           compact
           title="Score an agent's step-by-step work-up"
-          example={{ label: 'Use the example work-up', onLoad: onExample }}
+          example={{ label: 'Use the example work-up', onLoad: onExample, focusTarget: () => loadedHeading.current }}
           template={{ file: traceTemplate }}
         >
           No traces loaded. Import trace files to score each step and find the cheapest fix for each failure.
@@ -248,7 +250,7 @@ export function TraceEvalPanel() {
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2 text-muted">
-            <span>
+            <span ref={loadedHeading} tabIndex={-1}>
               {count(traces.length, 'trace')} from {count(files.length, 'file')}
             </span>
             <Button

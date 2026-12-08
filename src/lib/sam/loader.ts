@@ -285,7 +285,8 @@ export const PRESET_SAM_MODELS: Array<{
       kind: 'sam',
       name: 'SAM 3 (BYO URL)',
       version: '3.0.0',
-      license: 'Apache-2.0',
+      // The weights come from the user's URL: their licence is theirs to check.
+      license: "Your model's licence (check it)",
       family: 'sam3',
       modality: 'Multi',
       encoder: {

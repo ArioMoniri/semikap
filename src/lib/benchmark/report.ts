@@ -15,7 +15,8 @@ import type { ModelRecord } from '../registry/model-record';
 import type { StoredDicomDataset } from '../datasets/dicom-manifest';
 import { exportStudyDate, summarizeDicomManifest } from '../datasets/dicom-manifest';
 import type { RuntimeSummaryRow } from './runtime-log';
-import { decisionLabel, type StopRuleEntry } from '../monitor/stop-rules';
+import { comparedText, decisionLabel, type StopRuleEntry } from '../monitor/stop-rules';
+import { formatP } from '../ui/format';
 
 /** One row of the model-comparison table, pre-aggregated by the caller. */
 export interface ReportSummaryRow {
@@ -149,12 +150,11 @@ function readerVariabilityHtml({ band, models }: { band: ReaderBand; models: Mod
  */
 function stopRulesHtml(rules: readonly StopRuleEntry[], head: { seq: number; hash: string } | null): string {
   const out: string[] = ['<h3>Stop-rule decisions</h3>'];
-  const num = (n: number | null) => (n === null ? '—' : fmt(n, 3));
   const day = (s: string | undefined) => (s ? s.slice(0, 10) : '?');
   if (rules.length === 0) {
     out.push('<p>No stop rule has fired.</p>');
   } else {
-    out.push('<table>', thead(['Fired', 'Rule', 'Statistic / threshold', 'Window', 'Model', 'Decision', 'Reason', 'Decided by']), '<tbody>');
+    out.push('<table>', thead(['Fired', 'Rule', 'What crossed the threshold', 'Window', 'Model', 'Decision', 'Reason', 'Decided by']), '<tbody>');
     for (const r of rules) {
       const t = r.trigger;
       const where = [t.field, t.stratum, t.direction].filter(Boolean).join(', ');
@@ -171,7 +171,7 @@ function stopRulesHtml(rules: readonly StopRuleEntry[], head: { seq: number; has
           tr([
             i === 0 ? escapeHtml(r.raisedAt.slice(0, 16).replace('T', ' ')) : '',
             i === 0 ? escapeHtml(rule) : '',
-            i === 0 ? `${num(t.statistic)} / ${num(t.threshold)}` : '',
+            i === 0 ? escapeHtml(comparedText(t)) : '',
             i === 0 ? escapeHtml(window) : '',
             i === 0 ? escapeHtml(models) : '',
             d ? `${escapeHtml(decisionLabel(d.decision))} (${escapeHtml(d.at.slice(0, 16).replace('T', ' '))})` : decisionLabel('pending'),
@@ -271,7 +271,7 @@ function monitoringHtml(m: MonitoringReport): string {
   const e = m.embeddingDrift;
   if (e) {
     const p = e.parameters;
-    const pv = (x: number) => (x < 0.001 ? '&lt; 0.001' : x.toFixed(3));
+    const pv = (x: number) => escapeHtml(formatP(x));
     out.push(
       '<h3>Embedding drift</h3>',
       `<p class="meta">${escapeHtml(e.model ?? 'Image encoder')}: ${escapeHtml(e.current)} (${e.nCurrent} of ${e.totalCurrent} images) against ` +

@@ -132,3 +132,19 @@ describe('scanIdentifiers', () => {
     expect(JSON.stringify(w)).not.toContain('123456789');
   });
 });
+
+describe('scanIdentifiers on ordinary report and model names', () => {
+  it('does not flag capitalised words that are not names', () => {
+    const names = ['Monitoring Alert', 'Holm Bonferroni', 'TotalSegmentator', 'nnU-Net v2', 'Liver Tumour CT', 'Model A', 'BraTS 2021'];
+    const recs = names.map((n, i) => ({ ...seg(`A:c${i}`, 'A', 0.9), datasetName: n, case: { caseId: `case_${i}`, imageName: `${n}.nii` } }));
+    expect(scanIdentifiers(recs)).toEqual([]);
+  });
+
+  it('flags the new identifier patterns in case and file names too', () => {
+    const leaky = ['Mr Jones scan', 'NHS 943 476 5919', 'dob 03-04-1980', 'seen 3 Apr 1980', 'patient_0012'];
+    for (const n of leaky) {
+      const rec = { ...seg('A:x', 'A', 0.9), case: { caseId: n, imageName: 'img.nii' } };
+      expect(scanIdentifiers([rec]), n).not.toEqual([]);
+    }
+  });
+});

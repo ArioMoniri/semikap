@@ -9,6 +9,7 @@ import { Button } from './Button';
  * <input type="file"> is visually hidden and out of the tab order; it keeps
  * its label (so tests and assistive tech can still reach it by name) and is
  * reset after every change, so choosing the same file again re-reads it.
+ * The wrapper is positioned so the hidden input stays inside it.
  */
 export function FilePicker({
   label,
@@ -53,7 +54,10 @@ export function FilePicker({
   const folderAttrs = (directory ? { webkitdirectory: '', directory: '' } : {}) as InputHTMLAttributes<HTMLInputElement>;
 
   return (
-    <div className={cn('flex min-w-0 flex-col gap-1', className)}>
+    // `relative` contains the visually hidden (position: absolute) input. Without
+    // a positioned ancestor it is placed against the page, below the fold of
+    // a scrolled panel, and makes the whole document scrollable (#58).
+    <div className={cn('relative flex min-w-0 flex-col gap-1', className)}>
       <label htmlFor={ids.input} id={ids.label} className={hideLabel ? 'sr-only' : 'text-body-sm text-muted'}>
         {label}
       </label>

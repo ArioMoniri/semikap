@@ -257,3 +257,34 @@ describe('monitorDrift', () => {
     for (const a of d.alarms) expect(a.message.length).toBeGreaterThan(10);
   });
 });
+
+describe('what each alarm compared (#57)', () => {
+  it('the agreement z-test records its p-value and α, from performanceDrift itself', () => {
+    const atDefault = performanceDrift(splitWindows(RECORDS));
+    // p = 0.011 is above α = 0.01: a warning, compared at 0.05.
+    const warn = atDefault.alarms.find((a) => a.method === 'two-proportion-z')!;
+    expect(warn).toMatchObject({ severity: 'warning', compared: 'p-value', threshold: 0.05, statisticName: 'z' });
+    expect(warn.pValue).toBeCloseTo(0.011237621839716284, 6);
+    const atFive = performanceDrift(splitWindows(RECORDS), { params: { alpha: 0.05 } });
+    const alarm = atFive.alarms.find((a) => a.method === 'two-proportion-z')!;
+    expect(alarm).toMatchObject({ severity: 'alarm', compared: 'p-value', threshold: 0.05 });
+    expect(alarm.pValue!).toBeLessThan(alarm.threshold);
+    expect(alarm.statistic).toBeCloseTo(2.53522158240122, 8);
+  });
+
+  it('sequential detectors, PSI and new categories mark "statistic" themselves; window tests mark "p-value"', () => {
+    const d = monitorDrift(RECORDS, { stratifyBy: 'modelName' });
+    const byStatistic = new Set(['bernoulli-cusum', 'page-hinkley', 'psi', 'new-category']);
+    const byP = new Set(['ks', 'chi-square', 'two-proportion-z']);
+    const seen = new Set(d.alarms.map((a) => a.method));
+    expect([...seen].some((m) => byStatistic.has(m))).toBe(true);
+    expect([...seen].some((m) => byP.has(m))).toBe(true);
+    for (const a of d.alarms) {
+      if (byStatistic.has(a.method)) expect(a.compared, a.method).toBe('statistic');
+      if (byP.has(a.method)) {
+        expect(a.compared, a.method).toBe('p-value');
+        expect(a.pValue!, a.method).toBeLessThan(a.threshold);
+      }
+    }
+  });
+});

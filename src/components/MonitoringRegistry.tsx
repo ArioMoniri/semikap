@@ -69,7 +69,7 @@ function Accrual({ records, onExport }: { records: readonly MonitorRecord[]; onE
       </div>
       {report.daily.length > 0 && (
         <details>
-          <summary className="cursor-pointer text-muted">Daily counts ({report.daily.length} days)</summary>
+          <summary className="cursor-pointer text-muted">Daily counts ({count(report.daily.length, 'day')})</summary>
           <div className="max-h-48 overflow-auto">
             <table className={TABLE}>
               <thead>
@@ -189,7 +189,7 @@ function Concordance({ records, onExport }: { records: readonly MonitorRecord[];
       </div>
       <div className="text-caption text-subtle">
         Concordance is the share of exams where the AI result and the report label agree, with a Wilson 95% interval.
-        The Assess-AI guide does not state how its interval is computed. {excluded} exams left out (AI indeterminate or
+        The Assess-AI guide does not state how its interval is computed. {count(excluded, 'exam')} left out (AI indeterminate or
         failed, or the read uncertain or missing). National rates need other sites' data and are not shown.
       </div>
       <div className="overflow-x-auto">

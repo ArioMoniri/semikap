@@ -7,7 +7,7 @@
  * (decision-aware scoring, calibration) can use them later.
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Upload, Save } from 'lucide-react';
 import { parseLabelFile, ScoreColumnError, toLabelsAndScores, type CaseLabel } from '../lib/datasets/labels';
 import { classificationMetrics, thresholdTable, youdenOptimal, type ClassificationMetrics, type ThresholdRow } from '../lib/metrics/classification';
@@ -174,6 +174,8 @@ export function BenchmarkClassifyPanel() {
   }
 
   /** The bundled example has a score column per model, so it opens the column choice. */
+  /** The score-column choice the example asks for: focus lands here after it loads. */
+  const scoreGroup = useRef<HTMLDivElement>(null);
   async function onExample() {
     const ex = exampleResultsFile('classification');
     const f = new File([new TextDecoder().decode(ex.bytes)], ex.name, { type: 'text/csv' });
@@ -235,9 +237,15 @@ export function BenchmarkClassifyPanel() {
         onFiles={(f) => onPickFile(f[0] ?? null)}
         chosen={file?.name ?? null}
       />
-      {empty && <EmptyStateActions example={{ onLoad: onExample }} template={{ file: LABELS_TEMPLATE }} />}
+      {empty && <EmptyStateActions example={{ onLoad: onExample, focusTarget: () => scoreGroup.current }} template={{ file: LABELS_TEMPLATE }} />}
       {scoreChoices.length > 0 && (
-        <div className="space-y-2 rounded-sm border border-line bg-raised p-2" role="group" aria-label="Choose the score column">
+        <div
+          ref={scoreGroup}
+          tabIndex={-1}
+          className="space-y-2 rounded-sm border border-line bg-raised p-2"
+          role="group"
+          aria-label="Choose the score column"
+        >
           <p className="text-body-sm text-muted">
             This file has no column named score. Choose the column that holds the model&apos;s score; the label is never
             used as a score.

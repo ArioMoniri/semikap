@@ -249,3 +249,27 @@ describe('monitoring report with embedding drift', () => {
     expect(html).toContain('MMD');
   });
 });
+
+describe('embedding alarms say what they compared (#57)', () => {
+  it('MMD compares its permutation p-value with α, not MMD² with the null 95th percentile', () => {
+    // A clear shift: MMD² is far above the null 95th percentile, but with 200
+    // permutations p cannot go below 1/201 ≈ 0.005, so α = 0.001 raises nothing.
+    const X = gaussian(80, 16, 31);
+    const Y = gaussian(80, 16, 32, 0.8);
+    const strict = embeddingDrift(X, Y, { permutations: 200, seed: 5, alpha: 0.001, pWarning: 0.002 });
+    expect(strict.mmd.mmd2).toBeGreaterThan(strict.mmd.nullQuantile95);
+    expect(strict.alarms.find((a) => a.method === 'mmd')).toBeUndefined();
+    const usual = embeddingDrift(X, Y, { permutations: 200, seed: 5 });
+    const mmd = usual.alarms.find((a) => a.method === 'mmd')!;
+    expect(mmd).toMatchObject({ severity: 'alarm', compared: 'p-value', threshold: usual.parameters.alpha, statisticName: 'MMD²' });
+    expect(mmd.pValue).toBe(usual.mmd.pValue);
+  });
+
+  it('the domain classifier records both conditions: AUC against its bar and p against α', () => {
+    const r = embeddingDrift(gaussian(80, 16, 31), gaussian(80, 16, 32, 0.8), { permutations: 200, seed: 5 });
+    const a = r.alarms.find((x) => x.method === 'domain-classifier')!;
+    expect(a).toMatchObject({ compared: 'statistic', statisticName: 'AUC', threshold: r.parameters.aucAlarm, alpha: r.parameters.alpha });
+    expect(a.pValue).toBe(r.classifier.pValue);
+    expect(a.message).toMatch(/alarm when AUC ≥ 0\.7 and p < α = 0\.01/);
+  });
+});

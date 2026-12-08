@@ -93,7 +93,15 @@ test('alarms open stop-rule events that need a decision, and everything lands in
   await first.getByRole('combobox').selectOption('pause');
   const record = first.getByRole('button', { name: 'Record decision' });
   await expect(record).toBeDisabled();
+  await expect(first).toContainText("Don't type patient names or IDs.");
+  // A reason that looks like it names a patient is held back until confirmed or edited.
+  await first.getByRole('textbox').fill('Checked with Smith, John, MRN 1234567.');
+  await record.click();
+  await expect(first.getByRole('alert')).toContainText('looks like it contains record numbers, names');
+  await expect(first.getByRole('button', { name: 'Record anyway' })).toBeVisible();
+  await expect(first).toContainText('Waiting for a decision');
   await first.getByRole('textbox').fill('Positive rate rose on one scanner; paused while 20 cases are reviewed.');
+  await expect(first.getByRole('button', { name: 'Record anyway' })).toHaveCount(0);
   await record.click();
   await expect(first).toContainText(/Pause the model by .+: Positive rate rose on one scanner/);
   await expect(stop.locator('summary')).toHaveText(/(\d+) events, \d+ waiting/);
@@ -133,6 +141,18 @@ test('alarms open stop-rule events that need a decision, and everything lands in
   for (const k of ['records.import', 'alarm.raised', 'alarm.acknowledged', 'settings.change', 'export']) expect(kinds).toContain(k);
   expect(records[records.length - 1].data.what).toBe('audit-log');
   await expect(head).toHaveText(header.head.hash);
+
+  // The exported file verifies; an edited copy names the first broken record.
+  const exported = readFileSync((await file.path())!, 'utf8');
+  const verify = audit.getByTestId('audit-file-input');
+  await verify.setInputFiles({ name: 'audit.ndjson', mimeType: 'application/x-ndjson', buffer: Buffer.from(exported) });
+  await expect(audit.getByTestId('audit-file-result')).toContainText(`audit.ndjson: The file is internally consistent: ${records.length} records, hash chain intact`);
+  await expect(audit.getByTestId('audit-file-result')).toContainText('Compare its hash (below) with a head hash you recorded elsewhere');
+  await expect(audit.getByTestId('audit-file-head-hash')).toHaveText(header.head.hash);
+  const tampered = exported.trimEnd().split('\n');
+  tampered[2] = tampered[2]!.replace('"actor":"', '"actor":"X');
+  await verify.setInputFiles({ name: 'edited.ndjson', mimeType: 'application/x-ndjson', buffer: Buffer.from(tampered.join('\n')) });
+  await expect(audit.getByTestId('audit-file-result')).toContainText('edited.ndjson: Broken at record 2: it was changed after it was written');
 
   expect(errors).toEqual([]);
 });
@@ -177,7 +197,20 @@ test('monitoring panel pseudonymises raw accession numbers on request', async ({
   await expect(panel).not.toContainText('12345678');
 
   // The import is logged as "CSV import" with the file's hash; Forget logs no name either.
-  await panel.getByRole('button', { name: 'Forget records' }).click();
+  // Forget asks first; cancelling keeps the records.
+  const forget = panel.getByRole('button', { name: 'Forget records' });
+  const asked: string[] = [];
+  page.once('dialog', (d) => {
+    asked.push(d.message());
+    void d.dismiss();
+  });
+  await forget.click();
+  await expect.poll(() => asked.length).toBe(1);
+  expect(asked[0]).toContain('Forget 2 records on this device?');
+  await expect(panel).toContainText('2 exams');
+  page.once('dialog', (d) => void d.accept());
+  await forget.click();
+  await expect(forget).toHaveCount(0);
   const audit = panel.getByTestId('monitoring-audit');
   const [file] = await Promise.all([page.waitForEvent('download'), audit.getByRole('button', { name: 'Export audit log (NDJSON)' }).click()]);
   const log = readFileSync((await file.path())!, 'utf8');

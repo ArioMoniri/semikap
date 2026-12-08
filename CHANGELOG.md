@@ -148,6 +148,43 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **User-test fixes (#55 to #59).**
+  - DICOM-SEG exports and NIfTI/NRRD conversions write `2.25.` UIDs from 128 random bits
+    (`randomUid` in `src/lib/ohif/uids.ts`). dcmjs's `DicomMetaDictionary.uid()` writes 39 random
+    digits, above 2^128 about three times in four; the SEG's SOP Instance, Series and Dimension
+    Organization UIDs are now replaced at export. The random UIDs carry the UUID version 4 and
+    variant bits (#55).
+  - Import results refuses Dice or IoU outside 0 to 1 and negative HD95 or ASSD, naming the rows,
+    instead of ranking on them. A Dice or IoU column whose values all look like percentages (at
+    least two non-zero values, the largest above 1.5) gets a "These look like percentages — divide
+    Dice by 100" button naming the columns, and the notice says what was scaled (#56).
+  - Stop-rule events and `alarm.raised` records say what was compared with the threshold: the
+    p-value for KS, chi-square, the agreement z-test, MMD and KS on PCA ("Holm-adjusted p = 0.007
+    (alarm when p < α = 0.01); KS D = 0.291"), the statistic for the others. New fields
+    `compared`, `pValue`, `pUnadjusted`, `pAdjustment`, `statisticName` and `alpha` (the domain
+    classifier needs AUC ≥ 0.7 and p < α, and says both); nothing renamed (docs/MONITORING.md
+    section 6) (#57).
+  - Settings nav links no longer scroll the whole app shell: the visually hidden file input of a
+    file picker is contained by its picker, and `#root` clips stray absolute elements (#58).
+  - After "Try with example data", "Use the sample records" or "Use the example work-up", focus
+    moves to the loaded content instead of falling to the page (#59).
+  - Pathology: **Manifest .json** stays usable once a model is loaded.
+  - Monitoring: "1 record was added since", and counted nouns instead of "exam(s)" in the
+    checklist and reports; **Forget records** asks first; decision reasons are checked for
+    identifiers before they go into the audit log (record and NHS-style numbers, numeric and
+    month-name dates, titles, "patient"/"DOB"/"MRN" labels, and in free text first-last name
+    pairs), with "Don't type patient names or IDs." next to the field (and next to reader names)
+    and a note that the check can miss some; **Verify an exported audit log file** checks an
+    NDJSON export, names the first broken record (numbered from 1), and when the file is
+    internally consistent shows the full head hash to compare with one recorded elsewhere.
+  - One p-value format everywhere ("p < 0.001", never "p 0.0000" or "p = < 0.001"); the DeLong
+    p keeps four decimals ("< 0.0001").
+  - SAM 3 (BYO URL) no longer claims Apache-2.0 for the user's model.
+  - Governance: a registered (cached) model counts for the model card, which can be written for
+    it without loading it.
+  - Radiology › Data › Public archive (IDC) makes no network request until the first search or
+    **List collections**.
+
 - **Recent files and foundation-model state are per profile.** They were shared by every
   profile on the computer.
   - Recent files (Settings, Files) are kept in the profile's namespace

@@ -3,6 +3,7 @@ import {
   parseSegResultsCsv,
   pairSegResults,
   parseClsResultsCsv,
+  MetricRangeError,
   type SegResultRow,
 } from '../src/lib/stats/results-import';
 
@@ -165,5 +166,71 @@ describe('parseClsResultsCsv', () => {
   it('throws on unparseable score', () => {
     const csv = ['caseId,label,scoreA,scoreB', 'c1,1,foo,0.7'].join('\n');
     expect(() => parseClsResultsCsv(csv)).toThrow(/Row 2: model A score value .* is not a number/);
+  });
+});
+
+describe('parseSegResultsCsv — metric ranges (#56)', () => {
+  const tester = ['caseId,model,dice,iou,hd95,assd', 'c1,A,87.6,0.8,-3,-1', 'c2,A,0.8,1.4,4,1', 'c1,B,0.7,0.6,5,2', 'c2,B,0.75,0.6,6,2'].join('\n');
+
+  it('rejects Dice and IoU outside 0 to 1 and negative distances, naming each row', () => {
+    let err: unknown;
+    try {
+      parseSegResultsCsv(tester);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(MetricRangeError);
+    const msg = (err as Error).message;
+    expect(msg).toContain('Row 2: Dice 87.6 is outside 0 to 1.');
+    expect(msg).toContain('Row 2: HD95 (mm) -3 is negative.');
+    expect(msg).toContain('Row 2: ASSD (mm) -1 is negative.');
+    expect(msg).toContain('Row 3: IoU 1.4 is outside 0 to 1.');
+    // A mixed column is not a percent column: no one-click fix.
+    expect((err as MetricRangeError).percentColumns).toEqual([]);
+  });
+
+  it('offers to divide a Dice column in percent by 100, and does so only when asked', () => {
+    const pct = ['caseId,model,dice,iou', 'c1,A,87.6,0.8', 'c2,A,80,0.7', 'c1,B,70,0.6', 'c2,B,0,0'].join('\n');
+    let err: unknown;
+    try {
+      parseSegResultsCsv(pct);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(MetricRangeError);
+    expect((err as MetricRangeError).percentColumns).toEqual(['dice']);
+    expect((err as Error).message).toMatch(/look like percentages/);
+    const rows = parseSegResultsCsv(pct, { fromPercent: ['dice'] });
+    expect(rows.map((r) => r.dice)).toEqual([0.876, 0.8, 0.7, 0]);
+    expect(rows.map((r) => r.iou)).toEqual([0.8, 0.7, 0.6, 0]);
+  });
+
+  it('offers divide-by-100 only with at least two non-zero values and a maximum above 1.5', () => {
+    const percentCols = (csv: string): string[] => {
+      try {
+        parseSegResultsCsv(csv);
+      } catch (e) {
+        if (e instanceof MetricRangeError) return e.percentColumns;
+        throw e;
+      }
+      return ['parsed'];
+    };
+    // One non-zero value out of range: could be a typo, not a percent column.
+    expect(percentCols(['caseId,model,dice', 'c1,A,87.6', 'c2,A,0', 'c3,A,0'].join('\n'))).toEqual([]);
+    // Values just above 1 (1.2, 1.4): too small to be percent Dice.
+    expect(percentCols(['caseId,model,dice', 'c1,A,1.2', 'c2,A,1.4'].join('\n'))).toEqual([]);
+    expect(percentCols(['caseId,model,dice', 'c1,A,1.2', 'c2,A,86'].join('\n'))).toEqual(['dice']);
+  });
+
+  it('accepts the bounds and an infinite HD95', () => {
+    const ok = ['caseId,model,dice,iou,hd95,assd', 'c1,A,0,0,0,0', 'c2,A,1,1,inf,0.5'].join('\n');
+    const rows = parseSegResultsCsv(ok);
+    expect(rows[0]).toEqual({ caseId: 'c1', model: 'A', dice: 0, iou: 0, hd95Mm: 0, assd: 0 });
+    expect(rows[1]!.hd95Mm).toBe(Infinity);
+  });
+
+  it('lists at most a few rows and counts the rest', () => {
+    const many = ['caseId,model,dice', ...Array.from({ length: 12 }, (_, i) => `c${i},A,${i % 2 ? 0.5 : -0.5}`)].join('\n');
+    expect(() => parseSegResultsCsv(many)).toThrow(/and 1 more row\./);
   });
 });

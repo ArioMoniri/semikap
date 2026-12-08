@@ -60,6 +60,10 @@ describe('Governance', () => {
     expect(items.map((i) => i.label).join(' ')).not.toMatch(/\block/i);
     expect(items.find((i) => i.id === 'reference-set')!.label).toContain('freeze the reference set');
     expect(items.find((i) => i.id === 'definition')!.label).toContain('freeze the comparison');
+    // A registered (cached) model carries what its card needs: the card does not wait for a load.
+    const cached = governancePrerequisites({ loadedModel: false, registered: 1, records: 0 });
+    expect(cached.find((i) => i.id === 'model-card')!.done).toBe(true);
+    expect(cached.find((i) => i.id === 'model-card')!.label).toMatch(/Radiology.*Models|Models.*Radiology/);
     const done = governancePrerequisites({ loadedModel: true, registered: 2, records: 5 });
     expect(done.every((i) => i.done)).toBe(true);
   });

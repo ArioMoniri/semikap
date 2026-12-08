@@ -12,6 +12,7 @@
  */
 
 import * as dcmjsNs from 'dcmjs';
+import { randomUid } from './uids';
 import { affineRasToLps, cross, dot, normalize, sliceGeometry } from './geometry';
 import type { ScalarVolume, ScalarVoxels } from './volume-readers';
 
@@ -19,7 +20,6 @@ interface DcmjsWriter {
   data: {
     DicomMetaDictionary: {
       denaturalizeDataset(ds: Record<string, unknown>): Record<string, unknown>;
-      uid(): string;
     };
     DicomDict: new (meta: Record<string, unknown>) => { dict: Record<string, unknown>; write(): ArrayBuffer };
   };
@@ -119,7 +119,7 @@ const ds6 = (v: number) => {
 };
 
 export function volumeToDicomSeries(vol: ScalarVolume, opts: ConvertOptions): ConvertedSeries {
-  const uid = opts.uid ?? (() => dcmjs.data.DicomMetaDictionary.uid());
+  const uid = opts.uid ?? randomUid;
   const [nx, ny, nz] = vol.dims;
   const lps = affineRasToLps(vol.affineRas);
   const geo = sliceGeometry(lps, nz);

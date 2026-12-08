@@ -103,7 +103,8 @@ The imported records (already validated and pseudonymised) are saved in IndexedD
 active profile's key (`saveMonitoring` in `src/lib/state/profile-data.ts`, keyed through
 `profileScope`), so they are still there after a reload, and another profile on the same machine
 never sees them. The panel shows where they came from ("from raw.csv", "from local benchmark
-runs") and a **Forget records** button that removes them from this profile on this device. An
+runs") and a **Forget records** button that removes them from this profile on this device, after
+asking (as deleting a profile does). An
 import made while the saved records are still being read always wins over the restore. Nothing
 is uploaded; when IndexedDB is not available (private windows, sandboxed frames) the panel works
 as before without keeping records. Imported reasoning traces are kept the same way.
@@ -327,7 +328,8 @@ Bernoulli CUSUM and Page–Hinkley on the AI positive rate or on discordance, th
 PSI, chi-square, KS and a new scanner category. The event records:
 
 - the rule (detector, layer, field or stratum, direction) and the alarm message;
-- the statistic and the threshold it crossed (null when the statistic was not a finite number);
+- the statistic and the threshold, and **which of the two was compared** (`compared`, below; null
+  when the statistic was not a finite number);
 - the onset exam (pseudonymised id) and date for sequential detectors;
 - the window: number of exams and first and last exam date of the baseline and the monitoring
   window, and how they were set (baseline end date or earliest third);
@@ -338,11 +340,44 @@ PSI, chi-square, KS and a new scanner category. The event records:
   "Input change: MMD", "Input change: domain classifier AUC" and "Input change: KS on PCA";
   detectors without a label are shown by their method name.
 
+What was compared depends on the rule (`compared` in the record):
+
+| Rule | `compared` | `threshold` | The card reads |
+|---|---|---|---|
+| Bernoulli CUSUM, Page–Hinkley, PSI, new category | `statistic` | h, λ, the PSI limit or the minimum count, on the statistic's scale | "Statistic 4.210, threshold 4.000" |
+| Domain classifier (embedding drift) | `statistic` | the AUC limit; the p-value is kept as `pValue` and the α it had to be below as `alpha` | "AUC = 0.810 and p = 0.003 (alarm when AUC ≥ 0.700 and p < α = 0.01)" |
+| KS, chi-square (input fields) | `p-value` | α; `pValue` is the Holm-adjusted p, `pUnadjusted` the raw p | "Holm-adjusted p = 0.007 (alarm when p < α = 0.01); KS D = 0.291" |
+| KS on the AI score, agreement z-test, MMD | `p-value` | α (the warning level for a warning) | "p = 0.002 (alarm when p < α = 0.01); z = -3.100" |
+| KS on PCA (embedding drift) | `p-value` | α; `pValue` is Bonferroni-adjusted over the components | "Bonferroni-adjusted p = … (alarm when p < α = 0.01); KS D = …" |
+
+`statisticName` names the statistic ("KS D", "chi-square", "z", "PSI", "MMD²", "AUC").
+`compared`, `pValue`, `pUnadjusted`, `pAdjustment`, `statisticName` and `alpha` were added after 0.15.0; no
+field was renamed or removed, so older logs still verify and read. An older record has no
+`compared`: for its KS, chi-square, z-test and KS-on-PCA events `threshold` is α and the p-value was
+not stored, and the card says so ("α 0.01 applies to the p-value, which this record does not
+hold") rather than suggest the statistic crossed α. (Older MMD events stored the 95th percentile
+of MMD² under no change as `threshold`, on the statistic's scale.) The p-value reads "p < 0.001"
+below 0.001; when α is 0.001 or smaller it gets one more decimal than α (α = 0.001: "p = 0.0004"),
+so the comparison with α can be read off.
+
 The panel lists the events under **Stop rules**, newest first. Each one waiting for a decision
 has a form: **Continue**, **Pause the model** or **Retrain or escalate**, a reason (required) and
 who decided, which is the name of the open profile. A decision can be changed later; every
 decision is kept, and the latest one is the event's status. TAMIAS does not stop the model
 itself: it records what the people responsible decided.
+
+The reason goes into the audit log, which cannot be edited, so the form says "Don't type patient
+names or IDs." and runs the identifier scan on the reason before it is logged (`decisionEvent` in
+`stop-rules.ts`, `scanIdentifierText` in `src/lib/benchmark/network-log.ts`): record and NHS-style
+numbers (943 476 5919), dates (2024-03-11, 03/04/1980, 12.05.2023, 3 Apr 1980, April 3, 1980),
+names written "Surname, Given", after a title (Mr, Mrs, Ms, Dr, Prof) or after "patient", "pt",
+"name", "DOB" or "MRN", phone numbers and email addresses. These also apply to case and file names in
+a benchmark bundle. A reason is free text, so it is also checked for a capitalised first-last pair
+("Jane Doe") and a surname with an initial ("Doe J"), skipping common report words ("Monitoring
+Alert", "Holm Bonferroni", "Model A"); case and model names are not, as they would match too
+often. The form says this is a pattern check that can miss some. When it matches, nothing is
+logged until the person edits the reason or chooses **Record anyway**; the warning shows redacted
+samples only.
 
 An alarm with the same rule, layer, field, stratum, direction, onset exam, model version and
 encoder is recorded once, however often the report is rebuilt or the file re-imported. Changing a limit or
@@ -353,7 +388,7 @@ before the new value has been logged (so a half-typed "1" on the way to "10" rai
 
 Events and decisions are stored in the audit log (`alarm.raised` and `alarm.acknowledged`
 records, below), so the list is read back from the hash chain. The HTML report has a
-**Stop-rule decisions** table (rule, statistic and threshold, window, model, each decision with
+**Stop-rule decisions** table (rule, what crossed the threshold as on the card, window, model, each decision with
 its reason and who decided) and the audit log head hash; the audit log export holds every event.
 
 Code: `src/lib/monitor/stop-rules.ts`, `src/components/MonitoringAudit.tsx`.
@@ -407,6 +442,18 @@ the log was cut short or rewritten after you recorded it. The HTML report prints
 (`{"schema":"tamias.audit.v1","profile":...,"records":n,"head":{"seq":...,"hash":...},"genesis":"000...","algorithm":...}`)
 then one record per line. `parseAuditNdjson()` reads it back, and `verifyAuditLog(records,
 { anchor: header.head })` checks it against its own header or a head recorded elsewhere.
+
+**Verify an exported file.** Under the export button, **Verify an exported audit log file** reads
+an export on this device (nothing is imported) and checks that every line is JSON, that the chain
+verifies from the genesis, that the header's record count matches the file and that the last
+record is the head the header names (a header with no head, or a record count that is not a
+number, fails). A file that passes "is internally consistent": the message gives the record count
+and shows the head record's full SHA-256, to select or copy and compare with a head hash recorded
+elsewhere, because a file cut short with a rewritten header passes as well. Otherwise it names the
+first broken record ("Broken at record 5: it was changed after it was written"). Records are
+numbered from 1 here and on the page (the last of 4 records is record 4; its `seq` field is 3). An
+export can be verified on another machine with the same code (`verifyAuditFile` in
+`src/lib/monitor/audit-check.ts`).
 
 **Storage.** The log is kept in the profile-data IndexedDB store under the profile's key
 (`tamias.data.monitorAudit.v1__u_<profile>`, through `profileScope`), next to the monitoring
