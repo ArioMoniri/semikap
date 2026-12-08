@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { RegistryModel } from '../../lib/benchmark/comparison-setup';
 import { listCachedModels } from '../../lib/fs/opfs';
+import { isBundledModelHash } from '../../lib/fs/bundled-examples';
 import { useRegistry } from '../../lib/registry/useRegistry';
 
 export function useLibraryModels(): RegistryModel[] {
@@ -37,7 +38,9 @@ export function useLibraryModels(): RegistryModel[] {
         ...(e.modality ? { modality: e.modality } : {}),
         ...(e.validation.inputShape ? { inputShape: e.validation.inputShape } : {}),
         validationOk: e.validation.ok,
-        ...(cached ? { cached: cached.has(e.hash) } : {}),
+        // The example model that comes with the app loads from the app when
+        // browser storage does not have it (loadTaskModel), so it is never missing.
+        ...(cached ? { cached: cached.has(e.hash) || isBundledModelHash(e.hash) } : {}),
       })),
     [entries, cached]
   );

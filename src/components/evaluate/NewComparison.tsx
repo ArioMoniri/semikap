@@ -53,6 +53,7 @@ import { count } from '../../lib/ui/format';
 import { cn } from '../../lib/ui/cn';
 import { Button } from '../ui/Button';
 import { openAddModel } from '../../lib/state/libraryStore';
+import { loadTaskModel } from '../../lib/registry/library-actions';
 import { Checkbox, Field, Input, Select } from '../ui/Input';
 import { FilePicker } from '../ui/FilePicker';
 import { InlineMessage } from '../ui/Panel';
@@ -381,6 +382,7 @@ export function NewComparison({
           surface: draft.surface,
           onProgress: setProgress,
           shouldCancel: () => cancelRef.current,
+          loadModel: (hash) => loadTaskModel(profileId, hash),
         });
         if (cancelRef.current) {
           setError('Stopped. Nothing was saved.');
