@@ -226,6 +226,11 @@ describe('workspace navigation', () => {
       ['#/benchmark/monitoring/extra', 'agreement'],
       ['#/benchmark/drift', 'inputs'],
       ['#/benchmark/stop-rules', 'alerts'],
+      // Top-level names someone might type.
+      ['#/monitoring', 'agreement'],
+      ['#/Monitoring/', 'agreement'],
+      ['#/drift', 'inputs'],
+      ['#/stop-rules', 'alerts'],
     ] as const)('%s opens Monitor › %s', (hash, panel) => {
       const nav = navFromHash(defaultNav(), hash);
       expect(nav.view).toBe('monitor');

@@ -110,6 +110,10 @@ const MOVED: Record<string, { view: WorkspaceId; panel: string | null }> = {
   'benchmark/monitoring': { view: 'monitor', panel: 'agreement' },
   'benchmark/drift': { view: 'monitor', panel: 'inputs' },
   'benchmark/stop-rules': { view: 'monitor', panel: 'alerts' },
+  // Top-level names for the same pages.
+  monitoring: { view: 'monitor', panel: 'agreement' },
+  drift: { view: 'monitor', panel: 'inputs' },
+  'stop-rules': { view: 'monitor', panel: 'alerts' },
   // Older link to the stand-alone foundation-model page.
   foundation: { view: 'models', panel: 'foundation' },
 };

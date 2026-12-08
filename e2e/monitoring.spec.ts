@@ -95,7 +95,10 @@ test('alarms open stop-rule events that need a decision, and everything lands in
   await expect(page.getByRole('heading', { level: 1, name: 'Alerts' })).toBeVisible();
   const stop = panel.getByTestId('monitoring-stop-rules');
   await expect(stop.getByTestId('stop-rules-count')).toHaveText(/^(\d+) firings, \1 waiting for a decision/);
-  const first = stop.getByTestId('stop-rule').first();
+  // History is grouped by rule; open the newest group to see its firings.
+  const group = stop.getByTestId('stop-rule-group').first();
+  await group.getByRole('button', { expanded: false }).click();
+  const first = group.getByTestId('stop-rule').first();
   await expect(first).toContainText('Waiting for a decision');
   await expect(first).toContainText('ich-triage 3.1.0');
 
@@ -130,20 +133,23 @@ test('alarms open stop-rule events that need a decision, and everything lands in
   await panel.getByRole('button', { name: /^Options/ }).click();
   await panel.getByLabel('Alarm limit: CUSUM h').fill('5');
   await expect(panel.getByRole('button', { name: /^Options/ })).toContainText('CUSUM limit 5');
-  const [report] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Export HTML report' }).click()]);
   await openTab(page, 'Alerts');
   await expect(status).not.toHaveText(before);
   await expect(status).toContainText('hash chain intact');
   const head = audit.getByTestId('audit-head-hash');
   await expect(head).toHaveText(/^[0-9a-f]{64}$/);
 
-  // The head checks out against itself.
+  // The head checks out against itself (the checks sit behind a disclosure).
+  await audit.getByText('Check a recorded head or an exported log').click();
   const recorded = (await head.textContent())!;
   await audit.getByLabel('Recorded head hash').fill(recorded);
   await audit.getByRole('button', { name: 'Check' }).click();
   await expect(audit.getByTestId('audit-anchor-result')).toContainText('the log up to it is unchanged');
 
-  // The HTML report (exported from Agreement above) lists the stop rules and prints a head hash.
+  // The HTML report lists the stop rules and prints a head hash.
+  await openTab(page, 'Agreement');
+  const [report] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Export HTML report' }).click()]);
+  await openTab(page, 'Alerts');
   const html = readFileSync((await report.path())!, 'utf8');
   expect(html).toContain('Stop-rule decisions');
   expect(html).toContain('Positive rate rose on one scanner');

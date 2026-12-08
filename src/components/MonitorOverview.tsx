@@ -1,11 +1,10 @@
 /**
  * Monitor › Overview (UX spec §3.4): one row per monitored model with its
- * status (OK, Watch, Alert) and the last 30 days of its data. Everything is
+ * status (OK, Watch, Alert) and the latest 30 days of its data. Everything is
  * read from what the Agreement and Alerts pages already hold.
  */
 
 import { MODEL_STATUS_LABELS, RECENT_DAYS, type ModelOverview, type ModelStatus } from '../lib/monitor/alert-rules';
-import { count } from '../lib/ui/format';
 import { Button } from './ui/Button';
 import { StatusDot, type Status } from './ui/Tag';
 
@@ -34,15 +33,15 @@ export function MonitorOverview({
             <StatusDot status={DOT[m.status]} className="text-body font-medium text-fg">
               <span data-testid="monitor-status">{MODEL_STATUS_LABELS[m.status]}</span>
             </StatusDot>
-            <div className="text-body-sm text-muted">{m.reasons.length ? m.reasons.join('; ') : 'No alarms and no drift warnings.'}</div>
+            <div className="text-body-sm text-muted">{m.reasons.length ? m.reasons.join('; ') : 'No alerts and no drift warnings.'}</div>
           </div>
           <dl className="grid min-w-[14rem] flex-1 grid-cols-[auto_1fr] gap-x-3 text-body-sm">
-            <dt className="text-muted">Last {RECENT_DAYS} days</dt>
+            <dt className="text-muted">Latest {RECENT_DAYS} days of data</dt>
             <dd className="tabular-nums text-fg">
-              {m.last30.from.slice(0, 10)} to {m.last30.to.slice(0, 10)}
+              <span className="whitespace-nowrap">{m.last30.from.slice(0, 10)}</span> to <span className="whitespace-nowrap">{m.last30.to.slice(0, 10)}</span>
             </dd>
             <dt className="text-muted">Exams</dt>
-            <dd className="tabular-nums text-fg">{count(m.last30.exams, 'exam')}</dd>
+            <dd className="tabular-nums text-fg">{m.last30.exams}</dd>
             <dt className="text-muted">Agreement</dt>
             <dd className="tabular-nums text-fg">
               {m.last30.agreement.n > 0 ? `${pct(m.last30.agreement.estimate)} (${m.last30.agreement.x} of ${m.last30.agreement.n})` : 'no exams with a read'}

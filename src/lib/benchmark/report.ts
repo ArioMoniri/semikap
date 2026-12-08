@@ -15,6 +15,7 @@ import type { ModelRecord } from '../registry/model-record';
 import type { StoredDicomDataset } from '../datasets/dicom-manifest';
 import { exportStudyDate, summarizeDicomManifest } from '../datasets/dicom-manifest';
 import type { RuntimeSummaryRow } from './runtime-log';
+import { firingTitle } from '../monitor/alert-rules';
 import { comparedText, decisionLabel, type StopRuleEntry } from '../monitor/stop-rules';
 import { formatP } from '../ui/format';
 
@@ -157,7 +158,6 @@ function stopRulesHtml(rules: readonly StopRuleEntry[], head: { seq: number; has
     out.push('<table>', thead(['Fired', 'Rule', 'What crossed the threshold', 'Window', 'Model', 'Decision', 'Reason', 'Decided by']), '<tbody>');
     for (const r of rules) {
       const t = r.trigger;
-      const where = [t.field, t.stratum, t.direction].filter(Boolean).join(', ');
       const w = t.window;
       // A rule a person added compares with a threshold: it has no baseline window.
       const window =
@@ -167,7 +167,7 @@ function stopRulesHtml(rules: readonly StopRuleEntry[], head: { seq: number; has
           : `${w.monitoring.n} exams (${day(w.monitoring.from)} to ${day(w.monitoring.to)})`;
       const models =
         t.models.map((x) => `${x.model} ${x.swVersion}`).join(', ') + (t.encoder ? `; computed with ${t.encoder.model} ${t.encoder.swVersion}` : '');
-      const rule = `${t.ruleLabel} (${t.layer}${where ? `: ${where}` : ''})${t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}`;
+      const rule = `${firingTitle(t)}${t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}`;
       const decisions = r.decisions.length ? r.decisions : [null];
       decisions.forEach((d, i) => {
         out.push(

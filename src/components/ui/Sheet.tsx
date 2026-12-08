@@ -20,6 +20,7 @@ export function Sheet({
   footer,
   children,
   initialFocus,
+  keepOnOutsideClick = false,
 }: {
   title: string;
   description?: ReactNode;
@@ -28,6 +29,8 @@ export function Sheet({
   children: ReactNode;
   /** What gets focus on open; the first field by default. */
   initialFocus?: () => HTMLElement | null | undefined;
+  /** A click outside does not close it (a changed draft); Esc, Close and Cancel still do. */
+  keepOnOutsideClick?: boolean;
 }) {
   const ids = { title: useId(), desc: useId() };
   const panelRef = useRef<HTMLDivElement>(null);
@@ -35,6 +38,8 @@ export function Sheet({
   const opener = useRef<Element | null>(typeof document === 'undefined' ? null : document.activeElement);
   const close = useRef(onClose);
   close.current = onClose;
+  const keep = useRef(keepOnOutsideClick);
+  keep.current = keepOnOutsideClick;
   const first = useRef(initialFocus);
 
   // The page behind is inert while the sheet is open; focus returns on close.
@@ -80,7 +85,7 @@ export function Sheet({
 
   return createPortal(
     <SheetHost host={host}>
-      <div className="fixed inset-0 z-[80] flex justify-end bg-canvas/60" onMouseDown={() => close.current()}>
+      <div className="fixed inset-0 z-[80] flex justify-end bg-canvas/60" onMouseDown={() => !keep.current && close.current()}>
         <div
           ref={panelRef}
           role="dialog"

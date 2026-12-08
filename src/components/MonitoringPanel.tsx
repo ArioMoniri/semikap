@@ -23,7 +23,7 @@ import { DRIFT_DEFAULTS, type DriftAlarm, type DriftLayer, type DriftParameters,
 import { auditLogToNdjson, importFileAudit, sha256Hex, type AuditEvent, type ImportFileAudit } from '../lib/monitor/audit-log';
 import {
   alarmRaisedEvents,
-  decisionEvent,
+  decisionEvents,
   embeddingDriftRunEvent,
   embeddingStopRuleAlarms,
   stopRuleTriggers,
@@ -73,6 +73,7 @@ import { MonitoringRegistry } from './MonitoringRegistry';
 import { parseMonitorImport } from '../lib/monitor/assess-ai-io';
 import {
   customRuleTriggers,
+  historyGroups,
   monitorOverview,
   parseRules,
   ruleChange,
@@ -533,7 +534,7 @@ export function MonitoringPanel({
   }, [loggedSettings, settings, loggedRecords, report, monitor, embedding, audit.log, appendAudit, actor, rules, reference]);
 
   /** Keep the rules with the settings, and log the change (a plain-words line). */
-  async function storeRules(next: CustomRule[], change: { setting: string; from: string; to: string }) {
+  async function storeRules(next: CustomRule[], change: ReturnType<typeof ruleChange>) {
     await flushSettings();
     rulesRef.current = next;
     await saveMonitorSettings(pid, { ...(loggedRef.current ?? latestRef.current), stopRules: next });
@@ -543,13 +544,13 @@ export function MonitoringPanel({
 
   async function onAddRule(d: RuleDraft) {
     const rule = ruleFromDraft(d, `r${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`);
-    await storeRules([...rulesRef.current, rule], ruleChange(rule, 'added'));
+    await storeRules([...rulesRef.current, rule], ruleChange(rule, 'added', reference));
   }
 
   async function onRemoveRule(rule: CustomRule) {
     await storeRules(
       rulesRef.current.filter((r) => r.id !== rule.id),
-      ruleChange(rule, 'removed'),
+      ruleChange(rule, 'removed', reference),
     );
   }
 
@@ -597,11 +598,11 @@ export function MonitoringPanel({
     downloadText(file, auditLogToNdjson(log, { profile: actor }), 'application/x-ndjson');
   }
 
-  async function onDecide(rule: StopRuleEntry, decision: StopDecision, reason: string, identifiersConfirmed = false) {
-    // Throws ReasonNeedsConfirmation before anything is logged; the form asks.
-    const event = decisionEvent(rule, { decision, reason, decidedBy: actor, identifiersConfirmed });
+  async function onDecide(targets: StopRuleEntry[], decision: StopDecision, reason: string, identifiersConfirmed = false) {
+    // One record per firing. Throws ReasonNeedsConfirmation before anything is logged; the form asks.
+    const events = decisionEvents(targets, { decision, reason, decidedBy: actor, identifiersConfirmed });
     await flushSettings();
-    await appendAudit([event]);
+    await appendAudit(events);
   }
   const subgroups = useMemo(
     () => (monitor.length === 0 ? null : monitorSubgroups(monitor, subField, subMetric, { reference, minN })),
@@ -710,12 +711,13 @@ export function MonitoringPanel({
   const counts = report ? checklistCounts(report.checklist) : null;
   const idErrors = errors.filter(isIdError).length;
   const pending = stopRules.filter((r) => r.status === 'pending').length;
-  const rows = useMemo(() => ruleRows(rules, stopRules, limits), [rules, stopRules, limits]);
+  const rows = useMemo(() => ruleRows(rules, stopRules, limits, reference), [rules, stopRules, limits, reference]);
+  const groups = useMemo(() => historyGroups(rules, stopRules, reference), [rules, stopRules, reference]);
   const overview = useMemo(
     () =>
       monitor.length === 0
         ? []
-        : monitorOverview({ records: monitor, entries: stopRules, driftAlarms: report?.drift?.alarms ?? [], reference, now: Date.now() }),
+        : monitorOverview({ records: monitor, entries: stopRules, driftAlarms: report?.drift?.alarms ?? [], reference }),
     [monitor, stopRules, report, reference],
   );
 
@@ -821,7 +823,7 @@ export function MonitoringPanel({
   const alertsLink = pending > 0 && (
     <div className="flex flex-wrap items-center gap-2 text-body-sm">
       <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
-      <span className="text-fg">{pending === 1 ? '1 alarm waits for a decision.' : `${pending} alarms wait for a decision.`}</span>
+      <span className="text-fg">{pending === 1 ? '1 alert waits for a decision.' : `${pending} alerts wait for a decision.`}</span>
       <Button variant="ghost" size="xs" onClick={() => onTab('alerts')}>
         Review in Alerts <ArrowRight aria-hidden />
       </Button>
@@ -921,7 +923,8 @@ export function MonitoringPanel({
             </div>
             <MonitorOverview models={overview} onAlerts={() => onTab('alerts')} onAgreement={() => onTab('agreement')} />
             <p className="text-caption text-subtle">
-              Alert: an alarm waits for a decision. Watch: an alarm was decided in the last 30 days, or a drift check shows a warning.
+              Alert: an alert waits for a decision. Watch: an alert was decided since the start of the latest 30 days of data, or a
+              drift check shows a warning.
             </p>
           </>
         ))}
@@ -1142,9 +1145,10 @@ export function MonitoringPanel({
       {tab === 'alerts' && (
         <MonitorAlerts
           rows={rows}
-          entries={stopRules}
+          groups={groups}
           decidedBy={actor}
           unit={period}
+          minN={minN}
           onDecide={onDecide}
           onAddRule={onAddRule}
           onRemoveRule={onRemoveRule}

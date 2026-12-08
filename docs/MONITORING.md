@@ -9,14 +9,15 @@ It has five tabs, all views of the same records and alarms:
 
 | Tab | Address | What it shows |
 |---|---|---|
-| Overview | `#/monitor/overview` | Each model (by `aiResult.model`) with a status, OK, Watch or Alert, and its last 30 days: exams and agreement. Alert: a firing waits for a decision. Watch: a firing was decided in the last 30 days, or a drift check shows a warning. |
+| Overview | `#/monitor/overview` | Each model (by `aiResult.model`) with a status, OK, Watch or Alert, and its latest 30 days of data (the 30 days up to its latest exam): exams and agreement. Alert: a firing waits for a decision. Watch: a firing was decided since the start of those 30 days, or a drift check shows a warning. Rows sort by exam date as a date, not as text. |
 | Agreement | `#/monitor/agreement` | Agreement statistics (§2), the chart over time, the agreement and output drift checks (§3), labels from reports (§12), Assess-AI reports (§8) and the exports (§5). The options (reference, period, baseline, alarm limits) are collapsed under **Options**, with the values in force written out. |
 | Inputs | `#/monitor/inputs` | Scanner and protocol mix (input drift, §3) and input change from the images (embedding drift). |
 | Alerts | `#/monitor/alerts` | Stop rules, the history of firings with their decisions (§6) and the audit log (§7). |
 | Subgroups | `#/monitor/subgroups` | Subgroups (§4). |
 
 Old addresses still work: `#/benchmark/monitoring` opens Agreement, `#/benchmark/drift` opens
-Inputs and `#/benchmark/stop-rules` opens Alerts. With no records, each tab shows one empty state
+Inputs and `#/benchmark/stop-rules` opens Alerts; the short forms `#/monitoring`, `#/drift` and
+`#/stop-rules` open Agreement, Inputs and Alerts, not the tab used last. With no records, each tab shows one empty state
 (import, the sample records, a template) and no settings. Import a CSV or NDJSON file, or build
 records from local benchmark runs that carry an AI result. A synthetic
 example with an injected drift is in [`examples/monitoring/sample.ndjson`](../examples/monitoring/sample.ndjson)
@@ -377,33 +378,55 @@ so the comparison with α can be read off.
 ### Rules and firings in Monitor › Alerts
 
 **Stop rules** lists every rule with what it watches, when it fires in plain words and its status:
-**OK**, **Fired, awaiting decision** (a firing has no decision yet) or **Paused** (the latest
+**OK**, **Fired, awaiting decision** (a firing has no decision yet) or **Model paused** (the latest
 decision on its firings was "Pause the model"). Four rules are built in, one per drift layer:
 agreement drift, AI output drift, scanner and protocol mix, and input change from images. Their
 detectors and limits are the ones above; they cannot be removed, and their limits are set under
 Agreement › Options.
 
-**Create stop rule** opens a side sheet (Esc closes it and focus returns to the button) with
+**Create stop rule** opens a side sheet (Esc closes it and focus returns to the button; a click
+outside closes it only while nothing was changed) with
 example chips: "Agreement drops below 0.85", "Positive agreement below 0.80", "AI positive rate
 above 0.30" and "Input change detected". A rule of your own either compares a metric with a
 threshold, below or above it in each of the last N months or ISO weeks (agreement, PPA, NPA, AI
 positive rate; the estimate per period as on the Agreement chart, with no new statistic), or fires
-on any input or image change, early warnings included. With no rule of your own the list offers the
+on any input or image change, early warnings included. A metric rule also has **Fewest exams per
+period** (under **More options**; the default is the panel's minimum subgroup n, 10 unless changed).
+"In a row" means consecutive calendar periods that each have at least that many exams: a period
+with fewer exams, or none, breaks the run, and so does a gap. The latest period is left out until
+it has that many exams, so a partly filled month does not fire on a handful of cases. The threshold
+is strict: an estimate equal to it does not cross. Exams are ordered by their date as a date, so
+"2024-05-01" and "2024-05-01T08:00:00+02:00" sort correctly. With no rule of your own the list offers the
 suggested one, agreement below 0.85 for 2 months, in one click. The name is optional and checked for
 identifiers like a reason. Rules are stored with the profile's monitoring settings; adding or
-removing one is a `settings.change` record (`stopRule.add`, `stopRule.remove`) in the audit log.
+removing one is a `settings.change` record (`stopRule.add`, `stopRule.remove`) in the audit log,
+which carries the rule's id and its definition (metric, direction, threshold, periods, unit,
+fewest exams per period, reference) as an extra field. Removing a rule asks first, in place; its
+firings stay in History, marked "(rule removed)".
 
-A rule of your own fires through the same `alarm.raised` record as a built-in one; its key starts
-with `rule:<id>|` and its window has no baseline (it compares with a threshold, so the card reads
-"Exams …" rather than "Baseline …, monitoring …"). No record shape or canonical form changed, so
-older logs verify as before. A metric rule fires once per run of periods: it fires again only when
-a new run starts. Code: `src/lib/monitor/alert-rules.ts`.
+A rule of your own fires through the same `alarm.raised` record as a built-in one. Its key is
+`rule:<definition>|<first period of the run>`, for example
+`rule:metric:agreement:below:0.85:2:month:min10:read|2024-04`: the same rule fires once per run,
+whatever the model versions in it (they are recorded in the firing), and a rule removed and added
+again with the same definition does not fire twice. The trigger also carries `ruleId`, `ruleDef`
+(the definition above), `reference` and, for a metric rule, `periods` (`period`, `x`, `n`,
+`estimate` for each period listed); the message reads "Agreement 0.733 (22/30, 2024-05), …", and
+the window covers only the periods listed, with no baseline (the card reads "N exams (…)" rather
+than "Baseline …, monitoring …"). An input-change rule that fires on an early warning records
+`severity: "warning"`, and the card, History and the HTML report say "Early warning". These are
+extra fields inside `data`: no record shape or canonical form changed, so older logs verify as
+before. Code: `src/lib/monitor/alert-rules.ts`.
 
 While any firing waits for a decision, the Monitor rail item shows a dot and reads "Monitor, 2
 alerts waiting" to screen readers; Home shows a card that opens Monitor › Alerts.
 
-**History** lists the firings, newest first. Each one waiting for a decision has a **Record
-decision** button that opens its form in place: **Continue**, **Pause the model** or **Retrain or escalate**, a reason (required) and
+**History** groups the firings by the rule that opened them, the rule with the newest firing first:
+one line per rule ("AI output drift · 4 waiting · 6 firings · newest …"). **Decide all 4** records
+one decision and one reason for every waiting firing of that rule, one `alarm.acknowledged` record
+each, with the identifier scan run once. The rule's name opens its firings, one line each (status,
+what fired, the field, when); the statistics, window, model and every decision sit behind each
+line's own disclosure. Each firing has its own **Record decision** (or **Change decision**) button
+that opens its form in place: **Continue**, **Pause the model** or **Retrain or escalate**, a reason (required) and
 who decided, which is the name of the open profile. A decision can be changed later; every
 decision is kept, and the latest one is the event's status. TAMIAS does not stop the model
 itself: it records what the people responsible decided.
@@ -476,7 +499,7 @@ links to it). It does **not** show someone who can write this browser's storage 
 whole chain from the edit onwards, or cutting records off the end: the result is a valid chain.
 That is why the panel shows the **head hash** (the last record's hash and sequence number), with a
 copy button. Write it down, put it in a ticket, or sign it, outside TAMIAS. Later, paste it into
-**Recorded head hash** and press **Check**: if the record with that hash is still in the log and
+**Recorded head hash** (under **Check a recorded head or an exported log**) and press **Check**: if the record with that hash is still in the log and
 the chain up to it verifies, nothing recorded before that point was changed. If it is not found,
 the log was cut short or rewritten after you recorded it. The HTML report prints the head hash too.
 
@@ -485,7 +508,7 @@ the log was cut short or rewritten after you recorded it. The HTML report prints
 then one record per line. `parseAuditNdjson()` reads it back, and `verifyAuditLog(records,
 { anchor: header.head })` checks it against its own header or a head recorded elsewhere.
 
-**Verify an exported file.** Under the export button, **Verify an exported audit log file** reads
+**Verify an exported file.** Under **Check a recorded head or an exported log**, **Verify an exported audit log file** reads
 an export on this device (nothing is imported) and checks that every line is JSON, that the chain
 verifies from the genesis, that the header's record count matches the file and that the last
 record is the head the header names (a header with no head, or a record count that is not a

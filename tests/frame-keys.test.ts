@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { frameKeyRelay, type RelayFrame, type RelayWindow } from '../src/lib/ui/frame-keys';
+import { frameKeyRelay, modalBlocksShellKeys, type RelayFrame, type RelayWindow } from '../src/lib/ui/frame-keys';
 
 /** A fake frame whose window can navigate (same WindowProxy, new document). */
 function fakeFrame() {
@@ -76,5 +76,15 @@ describe('frame key relay (review M1)', () => {
     relay.detachAll();
     expect(b.listeners.size).toBe(0);
     expect(relay.size()).toBe(0);
+  });
+});
+
+describe('shell keys while a modal dialog is open', () => {
+  const doc = (present: string[]) => ({
+    querySelector: (sel: string) => (sel === '[aria-modal="true"]:not([data-command-palette])' && present.includes('sheet') ? {} : null),
+  });
+  it('are blocked by a modal sheet, not by the palette or nothing', () => {
+    expect(modalBlocksShellKeys(doc(['sheet']))).toBe(true);
+    expect(modalBlocksShellKeys(doc([]))).toBe(false);
   });
 });

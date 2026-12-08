@@ -5,8 +5,9 @@
  * check of an exported audit log file.
  */
 
-import { useEffect, useId, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Copy, Download, ShieldCheck } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, ShieldCheck } from 'lucide-react';
+import { firingTitle, type HistoryGroup } from '../lib/monitor/alert-rules';
 import { recordNumber, type AuditRecord, type AuditVerification } from '../lib/monitor/audit-log';
 import { checkAuditAnchor, verifyAuditFile, type AuditFileCheck } from '../lib/monitor/audit-check';
 import { ReasonNeedsConfirmation, STOP_DECISIONS, comparedText, decisionLabel, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
@@ -15,6 +16,7 @@ import { IDENTIFIER_CHECK_NOTE, NO_IDENTIFIERS_HINT, identifierKinds } from '../
 import { count } from '../lib/ui/format';
 import { Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
+import { Tag } from './ui/Tag';
 
 const FIELD =
   'rounded-sm border border-line-control bg-raised px-2 text-body-sm text-fg hover:border-muted';
@@ -52,18 +54,29 @@ function HashWithCopy({ hash, testId }: { hash: string; testId: string }) {
   );
 }
 
-type OnDecide = (rule: StopRuleEntry, decision: StopDecision, reason: string, identifiersConfirmed?: boolean) => Promise<void>;
+/** Record one decision for each firing in `rules` (one audit record each). */
+export type OnDecide = (rules: StopRuleEntry[], decision: StopDecision, reason: string, identifiersConfirmed?: boolean) => Promise<void>;
 
+/**
+ * The decision form: one decision and one reason, for one firing or for every
+ * waiting firing of a rule ("Decide all 4"). The reason is checked for
+ * identifiers once before anything is logged.
+ */
 function DecisionForm({
-  rule,
+  targets,
+  name,
+  submitLabel,
   decidedBy,
   onDecide,
-  onCancel,
+  onDone,
 }: {
-  rule: StopRuleEntry;
+  targets: StopRuleEntry[];
+  /** What is being decided, for the fields' accessible names. */
+  name: string;
+  submitLabel: string;
   decidedBy: string;
   onDecide: OnDecide;
-  onCancel: () => void;
+  onDone: () => void;
 }) {
   const [decision, setDecision] = useState<StopDecision>('continue');
   const [reason, setReason] = useState('');
@@ -71,6 +84,7 @@ function DecisionForm({
   /** The reason looked like it holds an identifier: shown until confirmed or edited. */
   const [flagged, setFlagged] = useState<PhiWarning[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const hintId = useId();
   // The form opens from a button that goes away: focus moves into it.
   const first = useRef<HTMLSelectElement>(null);
   useEffect(() => first.current?.focus(), []);
@@ -80,10 +94,10 @@ function DecisionForm({
     setBusy(true);
     setError(null);
     try {
-      await onDecide(rule, decision, reason, identifiersConfirmed);
+      await onDecide(targets, decision, reason, identifiersConfirmed);
       setReason('');
       setFlagged(null);
-      onCancel();
+      onDone();
     } catch (e) {
       if (e instanceof ReasonNeedsConfirmation) setFlagged(e.warnings);
       else setError(`Could not record the decision: ${(e as Error).message}`);
@@ -105,7 +119,7 @@ function DecisionForm({
           Decision
           <select
             ref={first}
-            aria-label={`Decision for stop rule ${rule.seq}`}
+            aria-label={`Decision for ${name}`}
             value={decision}
             onChange={(e) => setDecision(e.target.value as StopDecision)}
             className={`${FIELD} h-7`}
@@ -120,7 +134,7 @@ function DecisionForm({
         <span className="text-subtle">Decided by {decidedBy}</span>
       </div>
       <textarea
-        aria-label={`Reason for stop rule ${rule.seq}`}
+        aria-label={`Reason for ${name}`}
         placeholder="Reason (required): what you checked and why"
         value={reason}
         onChange={(e) => {
@@ -128,10 +142,10 @@ function DecisionForm({
           setFlagged(null);
         }}
         rows={2}
-        aria-describedby={`stop-rule-${rule.seq}-hint`}
+        aria-describedby={hintId}
         className={`${FIELD} block w-full py-1`}
       />
-      <div id={`stop-rule-${rule.seq}-hint`} className="text-subtle">
+      <div id={hintId} className="text-subtle">
         {NO_IDENTIFIERS_HINT} The reason goes into the audit log, which cannot be edited. {IDENTIFIER_CHECK_NOTE}
       </div>
       {flagged && (
@@ -152,9 +166,9 @@ function DecisionForm({
       )}
       <div className="flex gap-2">
         <Button size="sm" variant="outline" type="submit" disabled={!reason.trim() || busy}>
-          Record decision
+          {submitLabel}
         </Button>
-        <Button size="sm" variant="ghost" onClick={onCancel}>
+        <Button size="sm" variant="ghost" onClick={onDone}>
           Cancel
         </Button>
       </div>
@@ -162,65 +176,161 @@ function DecisionForm({
   );
 }
 
-function StopRuleItem({ rule, decidedBy, onDecide }: { rule: StopRuleEntry; decidedBy: string; onDecide: OnDecide }) {
-  const [deciding, setDeciding] = useState(false);
-  // When the form closes, focus goes back to the button that opened it.
-  const toggle = useRef<HTMLButtonElement>(null);
+/** Return focus to `ref` once `open` goes from true to false. */
+function useFocusBack(open: boolean, ref: RefObject<HTMLElement | null>, fallback?: RefObject<HTMLElement | null>) {
   const opened = useRef(false);
   useEffect(() => {
-    if (deciding) opened.current = true;
-    else if (opened.current) toggle.current?.focus();
-  }, [deciding]);
-  const t = rule.trigger;
-  const where = [t.field, t.stratum, t.direction].filter(Boolean).join(', ');
+    if (open) opened.current = true;
+    else if (opened.current) {
+      opened.current = false;
+      (ref.current ?? fallback?.current)?.focus();
+    }
+  }, [open, ref, fallback]);
+}
+
+/** The window a firing was computed on, in words. */
+function windowText(t: StopRuleEntry['trigger']): string {
   const w = t.window;
-  const pending = rule.status === 'pending';
+  const monitoring = `${count(w.monitoring.n, 'exam')} (${day(w.monitoring.from)} to ${day(w.monitoring.to)})`;
   // A rule a person added compares with a threshold, not with a baseline window.
-  const baseline = w.baseline.n > 0 ? `Baseline ${count(w.baseline.n, 'exam')} (${day(w.baseline.from)} to ${day(w.baseline.to)}), monitoring` : 'Exams';
+  return w.baseline.n > 0 ? `Baseline ${count(w.baseline.n, 'exam')} (${day(w.baseline.from)} to ${day(w.baseline.to)}), monitoring ${monitoring}` : monitoring;
+}
+
+/**
+ * One firing on one line: status, what fired, when. The statistics, the
+ * window, the model and every decision sit behind a disclosure.
+ */
+function FiringItem({ rule, decidedBy, onDecide }: { rule: StopRuleEntry; decidedBy: string; onDecide: OnDecide }) {
+  const [deciding, setDeciding] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  useFocusBack(deciding, toggle);
+  const t = rule.trigger;
+  const pending = rule.status === 'pending';
+  const title = firingTitle(t);
   return (
-    <li className="border-t border-line py-2" data-testid="stop-rule">
-      <div className="flex flex-wrap items-baseline gap-x-2">
-        <span className={pending ? 'font-medium text-danger' : 'font-medium text-fg'}>{decisionLabel(rule.status)}</span>
-        <span className="font-medium text-fg">
-          {t.ruleLabel} ({t.layer}
-          {where ? `: ${where}` : ''})
-        </span>
-        <span className="text-subtle">fired {minute(rule.raisedAt)}</span>
+    <li className="border-t border-line py-1.5" data-testid="stop-rule">
+      <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
+        <details className="min-w-0 flex-1">
+          <summary className="cursor-pointer">
+            <span className={pending ? 'font-medium text-danger' : 'font-medium text-fg'}>{decisionLabel(rule.status)}</span>
+            <span className="ml-2 text-fg">{title}</span>
+            {t.severity === 'warning' && <Tag className="ml-1.5 align-middle">Early warning</Tag>}
+            <span className="ml-2 text-subtle">fired {minute(rule.raisedAt)}</span>
+          </summary>
+          <div className="mt-1 space-y-0.5 pl-4">
+            <div className="text-subtle">
+              {comparedText(t)}
+              {t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}. {windowText(t)}. Model{' '}
+              {t.models.map((m) => `${m.model} ${m.swVersion}`).join(', ') || 'unknown'}
+              {t.encoder ? `; computed with ${t.encoder.model} ${t.encoder.swVersion}` : ''}.
+            </div>
+            <div className="break-words">{t.message}</div>
+            {rule.decisions.length > 0 && (
+              <ul className="space-y-0.5">
+                {rule.decisions.map((d) => (
+                  <li key={d.seq} className="break-words">
+                    <span className="font-medium">{decisionLabel(d.decision)}</span> by {d.decidedBy}, {minute(d.at)}: {d.reason}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </details>
+        {!deciding && (
+          <Button ref={toggle} size="xs" variant="ghost" onClick={() => setDeciding(true)} aria-label={`${pending ? 'Record decision' : 'Change decision'}: ${title}`}>
+            {pending ? 'Record decision' : 'Change decision'}
+          </Button>
+        )}
       </div>
-      <div className="text-subtle">
-        {comparedText(t)}
-        {t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}. {baseline} {count(w.monitoring.n, 'exam')} ({day(w.monitoring.from)} to{' '}
-        {day(w.monitoring.to)}). Model {t.models.map((m) => `${m.model} ${m.swVersion}`).join(', ') || 'unknown'}
-        {t.encoder ? `; computed with ${t.encoder.model} ${t.encoder.swVersion}` : ''}.
-      </div>
-      <div className="break-words">{t.message}</div>
-      {rule.decisions.length > 0 && (
-        <ul className="mt-0.5 space-y-0.5">
-          {rule.decisions.map((d) => (
-            <li key={d.seq} className="break-words">
-              <span className="font-medium">{decisionLabel(d.decision)}</span> by {d.decidedBy}, {minute(d.at)}: {d.reason}
-            </li>
-          ))}
-        </ul>
+      {/* The latest decision stays readable without opening the details. */}
+      {!pending && rule.decisions.length > 0 && (
+        <div className="break-words pl-4 text-subtle">
+          {decisionLabel(rule.decisions.at(-1)!.decision)} by {rule.decisions.at(-1)!.decidedBy}: {rule.decisions.at(-1)!.reason}
+        </div>
       )}
-      {deciding ? (
-        <DecisionForm rule={rule} decidedBy={decidedBy} onDecide={onDecide} onCancel={() => setDeciding(false)} />
-      ) : (
-        <Button ref={toggle} size="sm" variant={pending ? 'outline' : 'ghost'} className="mt-1" onClick={() => setDeciding(true)}>
-          {pending ? 'Record decision' : 'Change decision'}
-        </Button>
+      {deciding && (
+        <DecisionForm
+          targets={[rule]}
+          name={`stop rule ${rule.seq}`}
+          submitLabel="Record decision"
+          decidedBy={decidedBy}
+          onDecide={onDecide}
+          onDone={() => setDeciding(false)}
+        />
       )}
     </li>
   );
 }
 
 /**
- * Every stop-rule firing, newest first. Each one waiting for a decision has
- * a "Record decision" button that opens its form in place, one row at a time
- * rather than a stack of forms.
+ * One rule's firings: a header line ("AI output drift · 4 waiting · newest
+ * …"), "Decide all 4" for the waiting ones, and the firings behind a toggle.
  */
-export function StopRuleList({ rules, decidedBy, onDecide }: { rules: StopRuleEntry[]; decidedBy: string; onDecide: OnDecide }) {
-  const pending = rules.filter((r) => r.status === 'pending').length;
+function HistoryGroupItem({ group, decidedBy, onDecide }: { group: HistoryGroup; decidedBy: string; onDecide: OnDecide }) {
+  const [open, setOpen] = useState(false);
+  const [deciding, setDeciding] = useState(false);
+  const decideRef = useRef<HTMLButtonElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  // After "Decide all" the button is gone: focus goes to the group's toggle.
+  useFocusBack(deciding, decideRef, toggleRef);
+  const listId = useId();
+  const waiting = group.entries.filter((e) => e.status === 'pending');
+  const n = group.entries.length;
+  const decideLabel = waiting.length === 1 ? 'Record decision' : `Decide all ${waiting.length}`;
+  return (
+    <li data-testid="stop-rule-group" data-group={group.id} className="border-t border-line py-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <Button
+          ref={toggleRef}
+          variant="ghost"
+          size="xs"
+          aria-expanded={open}
+          aria-controls={listId}
+          onClick={() => setOpen((o) => !o)}
+          className="-ml-1.5"
+        >
+          {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+          <span className="font-medium text-fg">{group.name}</span>
+          {group.removed && <span className="text-subtle">(rule removed)</span>}
+        </Button>
+        <span className="text-body-sm text-muted">
+          {waiting.length > 0 ? <span className="text-danger">{waiting.length} waiting</span> : 'all decided'}
+          {' · '}
+          {count(n, 'firing')} · newest {minute(group.entries[0]!.raisedAt)}
+        </span>
+        {waiting.length > 0 && !deciding && (
+          <Button ref={decideRef} size="sm" variant="outline" className="ml-auto" onClick={() => setDeciding(true)}>
+            {decideLabel}
+          </Button>
+        )}
+      </div>
+      {deciding && (
+        <DecisionForm
+          targets={waiting}
+          name={`${group.name}, ${count(waiting.length, 'waiting firing')}`}
+          submitLabel={decideLabel}
+          decidedBy={decidedBy}
+          onDecide={onDecide}
+          onDone={() => setDeciding(false)}
+        />
+      )}
+      <ul id={listId} hidden={!open} className="mt-1">
+        {group.entries.map((r) => (
+          <FiringItem key={r.seq} rule={r} decidedBy={decidedBy} onDecide={onDecide} />
+        ))}
+      </ul>
+    </li>
+  );
+}
+
+/**
+ * Every stop-rule firing, grouped by the rule that opened it, the group with
+ * the newest firing first. A group decides all its waiting firings at once
+ * (one audit record each, same reason) or one at a time.
+ */
+export function StopRuleHistory({ groups, decidedBy, onDecide }: { groups: HistoryGroup[]; decidedBy: string; onDecide: OnDecide }) {
+  const total = groups.reduce((n, g) => n + g.entries.length, 0);
+  const pending = groups.reduce((n, g) => n + g.pending, 0);
   const id = useId();
   return (
     <section data-testid="monitoring-stop-rules" aria-labelledby={id} className="space-y-1 text-caption">
@@ -228,15 +338,14 @@ export function StopRuleList({ rules, decidedBy, onDecide }: { rules: StopRuleEn
         History
       </h2>
       <p data-testid="stop-rules-count" className="text-body-sm text-muted">
-        {count(rules.length, 'firing')}, {pending} waiting for a decision. The decision, its reason and who decided go into the audit
-        log.
+        {count(total, 'firing')}, {pending} waiting for a decision. The decision, its reason and who decided go into the audit log.
       </p>
-      {rules.length === 0 ? (
+      {groups.length === 0 ? (
         <div className="text-body-sm text-subtle">No stop rule has fired.</div>
       ) : (
-        <ul>
-          {[...rules].reverse().map((r) => (
-            <StopRuleItem key={r.seq} rule={r} decidedBy={decidedBy} onDecide={onDecide} />
+        <ul className="text-body-sm">
+          {groups.map((g) => (
+            <HistoryGroupItem key={g.id} group={g} decidedBy={decidedBy} onDecide={onDecide} />
           ))}
         </ul>
       )}
@@ -308,50 +417,57 @@ export function AuditLogSection({
             </div>
           )}
           {!persistent && <div className="text-warning">This window cannot keep data: the audit log lasts until it is closed.</div>}
-          <div className="flex flex-wrap items-center gap-2">
+          <div>
             <Button size="sm" variant="outline" onClick={onExport}>
               <Download className="h-3 w-3" aria-hidden />
               Export audit log (NDJSON)
             </Button>
-            <input
-              aria-label="Recorded head hash"
-              placeholder="Recorded head hash"
-              value={anchorText}
-              onChange={(e) => {
-                setAnchorText(e.target.value);
-                setAnchorResult(null);
-              }}
-              className={`${FIELD} h-7 w-72 font-mono`}
-            />
-            <Button size="sm" variant="ghost" disabled={!anchorText.trim()} onClick={() => void checkAnchor()}>
-              <ShieldCheck className="h-3 w-3" aria-hidden />
-              Check
-            </Button>
           </div>
-          {anchorResult && <div data-testid="audit-anchor-result">{anchorResult}</div>}
-          <FilePicker
-            label="Verify an exported audit log file"
-            help="Checks the file's hash chain on this device; nothing is imported."
-            accept=".ndjson,.jsonl,.json,.txt,application/x-ndjson"
-            onFiles={(f) => void checkFile(f[0])}
-            testId="audit-file-input"
-            className="pt-1"
-          />
-          {fileCheck && (
-            <div role="status" data-testid="audit-file-result" className="flex items-start gap-1">
-              {fileCheck.ok ? (
-                <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-success" aria-hidden />
-              ) : (
-                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-danger" aria-hidden />
-              )}
-              <div className="min-w-0 space-y-0.5">
-                <div className={fileCheck.ok ? '' : 'text-danger'}>
-                  {fileCheck.name}: {fileCheck.message}
-                </div>
-                {fileCheck.headHash && <HashWithCopy hash={fileCheck.headHash} testId="audit-file-head-hash" />}
+          <details data-testid="audit-check" className="pt-1">
+            <summary className="cursor-pointer text-body-sm text-muted">Check a recorded head or an exported log</summary>
+            <div className="mt-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  aria-label="Recorded head hash"
+                  placeholder="Recorded head hash"
+                  value={anchorText}
+                  onChange={(e) => {
+                    setAnchorText(e.target.value);
+                    setAnchorResult(null);
+                  }}
+                  className={`${FIELD} h-7 w-72 font-mono`}
+                />
+                <Button size="sm" variant="ghost" disabled={!anchorText.trim()} onClick={() => void checkAnchor()}>
+                  <ShieldCheck className="h-3 w-3" aria-hidden />
+                  Check
+                </Button>
               </div>
+              {anchorResult && <div data-testid="audit-anchor-result">{anchorResult}</div>}
+              <FilePicker
+                label="Verify an exported audit log file"
+                help="Checks the file's hash chain on this device; nothing is imported."
+                accept=".ndjson,.jsonl,.json,.txt,application/x-ndjson"
+                onFiles={(f) => void checkFile(f[0])}
+                testId="audit-file-input"
+                className="pt-1"
+              />
+              {fileCheck && (
+                <div role="status" data-testid="audit-file-result" className="flex items-start gap-1">
+                  {fileCheck.ok ? (
+                    <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-success" aria-hidden />
+                  ) : (
+                    <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-danger" aria-hidden />
+                  )}
+                  <div className="min-w-0 space-y-0.5">
+                    <div className={fileCheck.ok ? '' : 'text-danger'}>
+                      {fileCheck.name}: {fileCheck.message}
+                    </div>
+                    {fileCheck.headHash && <HashWithCopy hash={fileCheck.headHash} testId="audit-file-head-hash" />}
+                  </div>
+                </div>
+              )}
             </div>
-          )}
+          </details>
         </>
       )}
     </section>

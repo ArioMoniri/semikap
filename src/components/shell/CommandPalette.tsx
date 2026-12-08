@@ -297,6 +297,7 @@ function PaletteDialog({
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
+        data-command-palette=""
         onKeyDown={onDialogKey}
         onMouseDown={(e) => e.stopPropagation()}
         className="flex max-h-[70vh] w-full max-w-[640px] flex-col overflow-hidden rounded-md border border-line bg-panel text-fg shadow-overlay"

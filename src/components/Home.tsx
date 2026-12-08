@@ -421,7 +421,7 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
             >
               <h2 id="home-alert" className="flex items-center gap-2 text-title font-semibold text-fg">
                 <TriangleAlert aria-hidden="true" className="h-4 w-4 shrink-0 stroke-[1.5] text-warning" />
-                {alarms === 1 ? '1 alarm needs a decision' : `${alarms} alarms need a decision`}
+                {alarms === 1 ? '1 alert needs a decision' : `${alarms} alerts need a decision`}
               </h2>
               <p className="mt-1 text-body-sm text-muted">
                 A stop rule fired. Choose to continue, pause the model, or retrain.

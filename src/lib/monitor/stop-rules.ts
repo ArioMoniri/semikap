@@ -112,6 +112,22 @@ export interface StopRuleTrigger {
   models: ModelVersion[];
   /** The separate model the alarm was computed with (see {@link StopRuleAlarm.encoder}). */
   encoder?: ModelVersion;
+  /**
+   * "warning" when a rule a person added fired on a drift warning (an early
+   * warning, not an alarm). Absent for alarms. Added after 0.15.0, as are the
+   * fields below; they ride inside the record's data, so the canonical form
+   * and the hash chain are as before.
+   */
+  severity?: 'alarm' | 'warning';
+  /** Rules a person added: the rule's id and name when it fired. */
+  ruleId?: string;
+  ruleName?: string;
+  /** Rules a person added: what the rule was when it fired, the reference in force included. */
+  ruleDef?: Record<string, unknown>;
+  /** Metric rules: what the AI was compared with. */
+  reference?: string;
+  /** Metric rules: the periods that met the rule, with x/n. */
+  periods?: { period: string; x: number; n: number; estimate: number }[];
 }
 
 export interface StopRuleDecision {
@@ -173,6 +189,11 @@ const alphaText = (n: number | null) => (n === null ? 'n/a' : String(Number(n.to
  * p-value was stored says that α applies to a p-value it does not hold.
  */
 export function comparedText(t: StopRuleTrigger): string {
+  const text = comparedCore(t);
+  return t.severity === 'warning' ? `Early warning: ${text.charAt(0).toLowerCase()}${text.slice(1)}` : text;
+}
+
+function comparedCore(t: StopRuleTrigger): string {
   if (t.compared === 'p-value') {
     const adj = t.pAdjustment === 'holm' ? 'Holm-adjusted ' : t.pAdjustment === 'bonferroni' ? 'Bonferroni-adjusted ' : '';
     return `${adj}${pClause(t.pValue, { digits: pDigitsFor(t.threshold) })} (alarm when p < α = ${alphaText(t.threshold)}); ${t.statisticName ?? 'statistic'} = ${num3(t.statistic)}`;
@@ -356,6 +377,20 @@ export function decisionEvent(
     actor: decidedBy,
     data: { stopRuleSeq: rule.seq, key: rule.key, decision: input.decision, reason, decidedBy },
   };
+}
+
+/**
+ * One `alarm.acknowledged` event per stop-rule event, all with the same
+ * decision and reason ("Decide all"). The reason is checked for identifiers
+ * once, as for a single decision; each event is still its own record.
+ */
+export function decisionEvents(
+  rules: readonly Pick<StopRuleEntry, 'seq' | 'key'>[],
+  input: { decision: StopDecision; reason: string; decidedBy: string; identifiersConfirmed?: boolean },
+): AuditEvent[] {
+  if (rules.length === 0) return [];
+  const first = decisionEvent(rules[0]!, input);
+  return [first, ...rules.slice(1).map((r) => decisionEvent(r, { ...input, identifiersConfirmed: true }))];
 }
 
 /** Stop-rule events in the order they fired, each with its decisions. */

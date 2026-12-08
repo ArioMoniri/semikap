@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - **Monitor workspace and stop rules (UX Phase 2, PR 8; Alerts from PR 15).** Monitoring moves out
   of Benchmark into its own rail item after Benchmark (Alt+Shift+5), with tabs Overview (each
-  model OK, Watch or Alert, and its last 30 days), Agreement, Inputs (scanner mix and image input
+  model OK, Watch or Alert, and its latest 30 days of data), Agreement, Inputs (scanner mix and image input
   change), Alerts and Subgroups (`#/monitor/<tab>`). `#/benchmark/monitoring`, `#/benchmark/drift`
   and `#/benchmark/stop-rules` redirect, and a stored Benchmark › Monitoring opens Agreement. With
   no records each tab shows one empty state and no settings; Agreement's settings sit under a
@@ -20,6 +20,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   record, so no audit record shape changed. The rail shows a dot ("Monitor, 2 alerts waiting")
   while a firing waits for a decision, and Home's alert card opens Monitor › Alerts. Each chart has
   a one-line description. The palette finds tabs by workspace and tab name ("monitor alerts").
+  A metric rule counts only periods with at least the fewest exams per period (default 10, under
+  More options in the sheet); a period with fewer, or a gap, breaks "in a row", and the latest
+  partial period waits until it has enough. Firings are keyed by the rule's definition and the run's
+  first period (not by model version), list x/n per period, and carry the rule definition;
+  `stopRule.add`/`remove` carry it too. History groups firings by rule with "Decide all N" (one
+  audit record each). While a modal sheet is open, Ctrl/Cmd+K and Alt+Shift+digit do nothing.
 
 - **Home and a labelled rail (UX Phase 1, PR 7).** A first run (no address, nothing stored) opens
   Home (`#/home`): four task cards (Compare two models, Check a model over time, Review a study,
