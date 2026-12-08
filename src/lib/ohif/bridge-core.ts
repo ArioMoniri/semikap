@@ -232,6 +232,9 @@ export interface SegmentSpec {
   label: string;
   /** CSS hex colour. */
   color?: string;
+  /** The label list and label value the segment was made from (Review › Segment), so its export finds the label after a rename. */
+  labelListId?: string;
+  labelValue?: number;
 }
 
 /**
