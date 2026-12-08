@@ -143,9 +143,10 @@ describe('command registry', () => {
     for (const c of HOME_TASKS) expect(c.description, c.id).toBeTruthy();
   });
 
-  it('marks the five smaller Home links, from the same registry', () => {
+  it('marks the six smaller Home links, from the same registry', () => {
     expect(HOME_LINKS.map((c) => c.title)).toEqual([
       'Import results from a spreadsheet',
+      'Compare readers with an AI',
       "Score an agent's work-up",
       'Try a foundation model',
       'Search the public archive (IDC)',
@@ -157,7 +158,7 @@ describe('command registry', () => {
       // "Search the public archive (IDC)" reopens Open on the IDC source (#76).
       expect(['go', 'reopen', 'add-model'], c.id).toContain(c.action.kind);
     }
-    expect(new Set([...HOME_TASKS, ...HOME_LINKS]).size).toBe(9);
+    expect(new Set([...HOME_TASKS, ...HOME_LINKS]).size).toBe(10);
   });
 
   it('says where a command leads, as the page is named in the app', () => {
@@ -317,7 +318,8 @@ describe('search ranking', () => {
     expect(flat('label list')[0]?.id).toBe('goto:library/labels');
     expect(flat('label').some((c) => c.id === 'setting:label-schema')).toBe(false);
     const readers = flat('consensus').find((c) => c.id === 'task:readers');
-    expect(goesTo(readers)).toEqual({ view: 'evaluate', panel: 'score' });
+    // Readers vs AI is a comparison type; its setup holds the reader masks too (#98).
+    expect(goesTo(readers)).toEqual({ view: 'evaluate', panel: 'new', sub: 'cases?kind=readers' });
   });
 
   it('"theme" puts the Theme setting first', () => {
@@ -532,7 +534,8 @@ describe('Enter runs the best match (review M2, M3)', () => {
     expect(flat('sam').some((c) => c.id === 'task:open-example')).toBe(false);
     // Three letters only match whole words or word starts, never mid-word.
     expect(flat('ece').every((c) => c.id === 'help:brier')).toBe(true);
-    expect(flat('icc').every((c) => c.id === 'task:readers')).toBe(true);
+    // The glossary's ICC term (#98) and the readers task.
+    expect(flat('icc').every((c) => c.id === 'task:readers' || c.id === 'help:icc')).toBe(true);
     // A loose subsequence (under 60% tight) is not a match.
     expect(flat('fndtn')).toEqual([]);
   });

@@ -652,11 +652,12 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   },
   {
     id: 'task:readers',
-    title: 'Compare readers and build a consensus',
-    description:
-      'Agreement between readers on the same case, and a consensus mask to score against',
+    title: 'Compare readers with an AI',
+    description: 'Readers and an AI on the same cases, placed against the readers’ range',
+    // Reader masks and their consensus moved here from Score cases (#98).
     keywords: [
       'readers',
+      'readers vs ai',
       'reader study',
       'inter-reader',
       'agreement',
@@ -668,8 +669,9 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
       'fleiss',
       'krippendorff',
       'inter-rater',
+      'radiologists',
     ],
-    action: { kind: 'go', to: { view: 'evaluate', panel: 'score' } },
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'cases?kind=readers' } },
   },
   {
     id: 'task:import-results',
@@ -827,6 +829,7 @@ const HOME_TASK_IDS = [
 /** The line of smaller links under Home's task cards. */
 const HOME_LINK_IDS = [
   'task:import-results',
+  'task:readers',
   'task:agent-workups',
   'task:try-foundation',
   'task:search-idc',

@@ -16,6 +16,8 @@ import {
   casesTable,
   chooseDataset,
   chooseLibraryDataset,
+  chooseReads,
+  chosenReads,
   datasetCoverage,
   datasetResultSets,
   datasetCounted,
@@ -47,6 +49,8 @@ import {
 } from '../../lib/benchmark/comparison-setup';
 import { comparisonProblem, MAX_NAME, type CaseSource } from '../../lib/benchmark/comparisons';
 import { addExampleDataset, shortVersion } from '../../lib/datasets/store';
+import { deleteReads, readsLabel, type ReadsTable } from '../../lib/benchmark/reads';
+import { ReadsImport } from './ReadsImport';
 import { addExampleDatasetResults, addExampleResults } from '../../lib/benchmark/example-import';
 import { pairImagesAndMasks } from '../../lib/benchmark/batch';
 import type { BatchProgress } from '../../lib/benchmark/batch-runner';
@@ -84,8 +88,10 @@ function stepHelp(step: SetupStep, d: SetupDraft): string {
       if (d.type === 'segmentation') return 'Run both models here, import scores computed elsewhere, or use a dataset from Library.';
       if (d.type === 'classification') return 'Import a file with a score and a label per case, once per model.';
       if (d.type === 'agent-workups') return 'Import the trace files your agent wrote, one per model or all in one.';
+      if (d.type === 'readers') return 'Import a table of reads: a row per case, a column per reader and one for the AI.';
       return 'Run the encoder benchmark on your images, then choose its results.';
     case 'models':
+      if (d.type === 'readers') return 'The AI comes from the table. Readers are shown as Reader 1, 2… here and in exports.';
       return d.source === 'images'
         ? 'Each model runs on every case. Choose two from Library.'
         : 'Choose two or more. The verdict uses the cases they share.';
@@ -235,6 +241,7 @@ export function NewComparison({
   onClose,
   onDone,
   hidden = false,
+  readerMasks,
 }: {
   profileId: string | null;
   step: SetupStep;
@@ -251,12 +258,22 @@ export function NewComparison({
   onDone(id: string): void;
   /** Evaluate is not the view on screen: a choice that needs a yes waits until it is. */
   hidden?: boolean;
+  /** Readers vs AI: the reader-mask tools (agreement, consensus), shown under the table import. */
+  readerMasks?: ReactNode;
 }) {
   const titleId = useId();
   const nameId = useId();
   const waitId = useId();
   const backend = useAppStore((s) => s.backend);
   const create = useComparisonStore((s) => s.create);
+  const saved = useComparisonStore((s) => s.list);
+  /** What deleting a table of reads does to the comparisons made from it. */
+  const readsUsedBy = (id: string) => {
+    const n = saved.filter((c) => c.results.store === 'reads' && c.results.readsId === id).length;
+    return n === 0
+      ? 'No saved comparison uses them. The file you imported them from is not changed.'
+      : `${count(n, 'saved comparison')} made from them will say their reads are no longer kept.`;
+  };
   const [draft, setDraft] = useState<SetupDraft>(() => readDraft(profileId));
   const [images, setImages] = useState<File[]>([]);
   const [masks, setMasks] = useState<File[]>([]);
@@ -268,6 +285,10 @@ export function NewComparison({
   const { ctx, ready } = useSetupContext(profileId, files);
   const [showIssues, setShowIssues] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  /** Readers vs AI: a table is open in step 2 whose AI column is not chosen yet (ReadsImport). */
+  const [readsPending, setReadsPending] = useState<string | null>(null);
+  /** Readers vs AI: the table of reads waiting for the person to confirm its deletion. */
+  const [deletingReads, setDeletingReads] = useState<ReadsTable | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<BatchProgress | null>(null);
@@ -386,6 +407,15 @@ export function NewComparison({
     }
   }
 
+  // Readers vs AI: the newest table of reads until one is chosen, or when the chosen one is gone.
+  const readsList = ctx.reads ?? [];
+  const reads = chosenReads(draft, ctx);
+  const newestReads = readsList[readsList.length - 1]?.id ?? null;
+  useEffect(() => {
+    if (!ready || draft.type !== 'readers' || reads || !newestReads) return;
+    setDraft((d) => chooseReads(d, newestReads));
+  }, [ready, draft.type, reads, newestReads]);
+
   // A new step: its issues are hidden until Next is pressed, and focus goes to its title.
   const first = useRef(true);
   useEffect(() => {
@@ -401,8 +431,9 @@ export function NewComparison({
   const index = SETUP_STEPS.indexOf(step);
   // The stored results are read and any starting choices applied: the step's controls can show,
   // and Next or Run can be pressed. Until then the button is disabled and says why (#106).
-  const wait = nextWait(step, { ready, pendingQuery, busy });
-  const settled = !wait;
+  // Settled: the step's controls can show. Next also waits for a table of reads whose AI column is not chosen.
+  const settled = !nextWait(step, { ready, pendingQuery, busy });
+  const wait = nextWait(step, { ready, pendingQuery, busy: busy ?? (step === 'cases' ? readsPending : null) });
   const issues = stepIssues(step, draft, ctx);
   const options = useMemo(() => modelOptions(draft, ctx), [draft, ctx]);
   const preview = setupPreview(draft, ctx);
@@ -633,7 +664,28 @@ export function NewComparison({
             )}
           </>
         ))}
-      {draft.source && draft.source !== 'dataset' && draft.type !== 'agent-workups' && !(draft.type === 'segmentation' && draft.source === 'images') &&
+      {draft.type === 'readers' && readsList.length > 0 && (
+        <div className="flex items-start gap-2">
+          <Field label="Reads to compare" help="Each import of a table is a separate choice." className="flex-1">
+            <Select value={draft.reads ?? ''} onChange={(e) => update((d) => chooseReads(d, e.target.value))}>
+              {readsList.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.ai.name} · {readsLabel(t)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {reads && (
+            <Button variant="ghost" size="sm" className="mt-6" onClick={() => setDeletingReads(reads)}>
+              Delete these reads
+            </Button>
+          )}
+        </div>
+      )}
+      {draft.type === 'readers' && reads?.example && (
+        <InlineMessage>These reads are made up and come with the app, to try this page. They are not anyone's real reads.</InlineMessage>
+      )}
+      {draft.source && draft.source !== 'dataset' && draft.type !== 'agent-workups' && draft.type !== 'readers' && !(draft.type === 'segmentation' && draft.source === 'images') &&
         datasets.length > 0 && (
           <Field label="Results to compare" help="Each import of a file, and each run, is a separate choice.">
             <Select value={draft.dataset ?? ''} onChange={(e) => update((d) => chooseDataset(d, e.target.value))}>
@@ -744,6 +796,10 @@ export function NewComparison({
           ? library
             ? `${library.name}, version ${shortVersion(library.version)} · ${count(library.cases.length, 'case')}`
             : null
+          : draft.type === 'readers'
+            ? reads
+              ? readsLabel(reads)
+              : null
           : draft.type === 'agent-workups'
           ? `${count(new Set(ctx.traces.map((t) => t.caseId)).size, 'case')} in imported traces`
           : chosenSet
@@ -839,7 +895,9 @@ export function NewComparison({
 
   // Step 2's tool for bringing cases in: open while there is nothing to choose, folded after.
   const tool =
-    draft.type === 'agent-workups' ? (
+    draft.type === 'readers' ? (
+      <ReadsImport profileId={profileId} onAdded={(t) => update((d) => chooseReads(d, t.id))} onPending={setReadsPending} />
+    ) : draft.type === 'agent-workups' ? (
       <TraceEvalPanel key={`traces-${profileId ?? ''}`} />
     ) : draft.type === 'classification' ? (
       <BenchmarkClassifyPanel />
@@ -851,8 +909,11 @@ export function NewComparison({
       // The example results are for other cases; the example set has its own button above.
       <BenchmarkResultsImportPanel example={false} />
     ) : null;
+  const readerCaseCount = useBenchmarkStore((st) => st.readerCases.length);
   const toolTitle =
-    draft.type === 'agent-workups'
+    draft.type === 'readers'
+      ? 'Table of reads'
+      : draft.type === 'agent-workups'
       ? 'Trace files'
       : draft.type === 'classification'
         ? 'Classification results'
@@ -862,7 +923,9 @@ export function NewComparison({
   const haveCases =
     draft.type === 'agent-workups'
       ? ctx.traces.length > 0
-      : draft.source === 'dataset'
+      : draft.type === 'readers'
+        ? readsList.length > 0
+        : draft.source === 'dataset'
         ? (coverage?.models.length ?? 0) > 0
         : datasets.length > 0;
   const [toolOpen, setToolOpen] = useState<boolean | null>(null);
@@ -968,7 +1031,7 @@ export function NewComparison({
             <Kpi label="Cases" value={preview.cases ?? '—'} note={preview.casesNote} />
             <Kpi label="Models" value={preview.models.length || '—'} note={preview.models.length ? suggestedName(preview.models) : null} />
             <Kpi
-              label={draft.source === 'images' ? 'Cases from' : draft.source === 'dataset' ? 'Dataset' : 'Results'}
+              label={draft.source === 'images' ? 'Cases from' : draft.source === 'dataset' ? 'Dataset' : draft.type === 'readers' ? 'Reads' : 'Results'}
               value={
                 draft.source === 'images'
                   ? 'This device'
@@ -1050,6 +1113,54 @@ export function NewComparison({
               </CollapsibleSection>
             </div>
           )}
+          {step === 'cases' && draft.type === 'readers' && readerMasks && (
+            <div className="rounded-sm border border-line bg-panel">
+              <CollapsibleSection
+                className="border-b-0"
+                title="Reader masks on the open study"
+                trailing={readerCaseCount > 0 ? count(readerCaseCount, 'case') : undefined}
+                contentClassName="border-t border-line pt-3"
+              >
+                <p className="mb-3 text-body-sm text-muted">
+                  Agreement between readers' masks of one case, and a consensus mask to score against. Not saved as a comparison.
+                </p>
+                {readerMasks}
+              </CollapsibleSection>
+            </div>
+          )}
+          {step !== 'type' && draft.type === 'readers' && reads && (
+            <Table aria-label="First cases with each reader's read and the AI's">
+              <THead>
+                <tr>
+                  <Th>Case</Th>
+                  {reads.readers.map((r) => (
+                    <Th key={r}>{r}</Th>
+                  ))}
+                  <Th>{reads.ai.name}</Th>
+                </tr>
+              </THead>
+              <tbody>
+                {reads.cases.slice(0, 8).map((c, i) => (
+                  <Tr key={c}>
+                    <Td className="font-mono text-body-sm">{c}</Td>
+                    {reads.values[i]!.map((v, j) => (
+                      <Td key={j} className={v === null ? 'text-subtle' : undefined}>
+                        {v ?? 'Not read'}
+                      </Td>
+                    ))}
+                    <Td>{reads.ai.values[i] ?? 'Not read'}</Td>
+                  </Tr>
+                ))}
+                {reads.cases.length > 8 && (
+                  <Tr>
+                    <Td colSpan={reads.readers.length + 2} className="text-muted">
+                      {reads.cases.length - 8} more
+                    </Td>
+                  </Tr>
+                )}
+              </tbody>
+            </Table>
+          )}
           {step !== 'type' && casesPreview}
           {step === 'type' && (
             <p className="text-body text-muted">
@@ -1059,6 +1170,21 @@ export function NewComparison({
           <p className="text-body-sm text-subtle">Files are read on this device. Nothing is uploaded.</p>
         </div>
       </div>
+      {deletingReads && (
+        <ConfirmDialog
+          title="Delete these reads?"
+          description={readsUsedBy(deletingReads.id)}
+          confirmLabel="Delete reads"
+          cancelLabel="Keep them"
+          onClose={() => setDeletingReads(null)}
+          onConfirm={() => {
+            const t = deletingReads;
+            setDeletingReads(null);
+            // The newest table left is chosen next (the effect above).
+            if (profileId) void deleteReads(profileId, t.id);
+          }}
+        />
+      )}
       {replacing && (
         <ConfirmDialog
           title="Replace the comparison you were setting up?"

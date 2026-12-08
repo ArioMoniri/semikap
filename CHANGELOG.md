@@ -8,6 +8,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Evaluate › Readers vs AI (#98).** Step 1's Readers vs AI is available. Step 2 imports a table of
+  case-level reads from a local file (a row per case, a column per reader, one for the AI and an
+  optional reference; "Download template"), or "Use the example reads": 40 made-up cases that come
+  with the app, marked as an example wherever they show. Reader columns are kept as Reader 1, 2…,
+  case ids as pseudonyms, and the AI as "AI" or a name typed in; no column header is kept. With no
+  header that looks like an AI's, the AI's column must be chosen before Next. Reads are normalised
+  once (case, spaces, "1" and "1.0"), for the scores and the agreement statistics alike. A table of
+  reads can be deleted. The reader-mask tools (agreement, STAPLE consensus) moved here from Score,
+  under "Reader masks on the open study". Step 3 is the AI's column. The Summary places the AI on
+  the readers' range with one sentence and a chip: Within the readers' range; Above or Below the
+  readers' range only when the 95% interval of the AI minus the readers leaves out 0 (else "Not
+  clearly different from the readers", neutral); or Too few cases or readers, under 3 readers or
+  when any reader has fewer than 10 cases with a reference, naming the reader. With the readers'
+  majority as the reference, each reader is scored against the other readers' majority
+  (leave-one-out) and the AI against that same majority on the same cases; ties are left out for
+  both. The difference is the mean over readers of the AI minus that reader, with a case bootstrap
+  interval (2,000 resamples, fixed seed); the AI's dot is its mean agreement over those majorities.
+  With a reference column, everyone is scored against it, and the difference is per case with a t
+  interval. A missing read is not counted as wrong. The page says "These readers only. This is not
+  a multi-reader multi-case (MRMC) analysis." Statistics gives reader-pair agreement, the
+  difference, Fleiss' kappa, Gwet's AC1 and Krippendorff's alpha, each with a Term. The palette's
+  readers task and a Home link open it. Categorical reads only for now.
 - **New comparison › Cases from a dataset.** Step 2 offers a third source beside Run on images and
   Import results: a Library dataset. Choosing one previews its cases, how many have a reference
   and how many each model's stored results cover; results are matched to its cases on this device

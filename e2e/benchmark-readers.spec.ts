@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { addModelInReview, example, ohifFrame, openCtAvm, waitForViewer } from './fixtures/ohif';
 
 /**
- * Score cases > Readers: three readers' masks (synthetic NIfTI files on the
+ * Readers vs AI, step 2 > Reader masks: three readers' masks (synthetic NIfTI files on the
  * CT_AVM grid, written by the test) are compared, fused with STAPLE, used as
  * the reference for a model, and the Leaderboard sets the model against the
  * readers on the same case. File names never show up in the results or in
@@ -68,9 +68,10 @@ test('readers are compared, fused with STAPLE and set against a model', async ({
   await run.click();
   await expect((await ohifFrame(page)).getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
 
+  // Reader masks are part of Readers vs AI's step 2 (#98); the open study stays open.
   await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Evaluate' }).click();
-  await page.getByRole('navigation', { name: 'Evaluate' }).getByRole('button', { name: /^Score cases/ }).click();
-  await page.getByRole('button', { name: 'Readers: agreement and consensus' }).click();
+  await page.evaluate(() => (location.hash = '#/evaluate/new/cases?kind=readers'));
+  await page.getByRole('button', { name: 'Reader masks on the open study' }).click();
   const readers = page.getByRole('region', { name: 'Readers of this case' });
   await readers.locator('input[type=file]').setInputFiles(
     FILES.map((f) => ({ name: f.name, mimeType: 'application/gzip', buffer: readerMask(f.box as never) })),

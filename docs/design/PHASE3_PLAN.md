@@ -342,20 +342,21 @@ Issue: #98.
 **Scope** (subject to decision 1)
 
 1. Step 1 enables **Readers vs AI**. Step 2: reader reads come from reader masks per case (today's Readers panel, moved here) or from a table of case-level reads (case, Reader 1…n). Step 3: the AI from Library, or an AI column in the same table. Step 4: review and run.
-2. Summary (Midjourney pattern): the AI's agreement with the reference shown as a dot on the readers' range, with one sentence: "The AI agrees with the reference within the range of the 4 readers". Chips: Within the readers' range, Below, Above, Too few cases or readers.
-3. Reference: when it is a consensus of the readers, each reader is scored against a consensus **without that reader** (leave-one-out). The AI is scored against the full consensus, and the page says so.
+2. Summary (Midjourney pattern): the AI's agreement with the reference shown as a dot on the readers' range, with one sentence: "The AI agrees with the reference within the range of the 4 readers". Chips: Within the readers' range; Above or Below the readers' range only when the AI is outside the range **and** the interval of the difference leaves out 0, else "Not clearly different from the readers" (neutral colour); Too few cases or readers. The sentence matches the chip.
+3. Reference: when it is a consensus of the readers, each reader j is scored against the majority of the **other** readers (ref₋ⱼ, leave-one-out), and the AI is scored against **that same ref₋ⱼ on the same cases** (cases where reader j and the AI both read and ref₋ⱼ is not a tie; ties are left out for both). δⱼ is the AI's agreement minus reader j's on those cases; the difference is the mean of δⱼ over the readers, with a 95% case bootstrap interval (cases resampled, everything recomputed, seeded). The readers' range is each reader's agreement with their ref₋ⱼ; the AI's dot is its mean agreement over the ref₋ⱼ, and the page says so. (An earlier version of this plan scored the AI against the full consensus. That is biased in the AI's favour: on cases where ref₋ⱼ ties the reader is dropped but the AI is not, and the two are scored on different references. An AI as good as the readers came out ahead.) With a reference column, everyone is scored against it on the same cases, and the difference is per case: the AI right minus the share right of the readers with a read there, with a t interval. A missing read is never counted as wrong.
 4. Statistics: reader-pair agreement and the paired difference with its interval (existing `reader-band.ts`), and Fleiss' kappa, Gwet's AC1, Krippendorff's alpha and ICC (existing `case-reads.ts`), each with a Term. One fixed line: "These readers only. This is not a multi-reader multi-case (MRMC) analysis."
 5. Exports name readers "Reader 1, 2…".
 6. Evaluate › Score loses its "Readers" section; a palette entry and a Home link point to the new type.
 
 **Out of scope:** MRMC (Obuchowski–Rockette) and reader sessions in Review. Both are listed as follow-ups.
 
-**Definition of Done:** fewer than 3 readers or fewer than 10 shared cases gives "Too few cases or readers"; leave-one-out is used whenever the reference is a reader consensus; no reader name appears in an export; step 1 no longer says "Not available yet".
+**Definition of Done:** fewer than 3 readers, or any reader with fewer than 10 cases in their comparison, gives "Too few cases or readers" and names the reader; leave-one-out is used whenever the reference is a reader consensus, for the readers and the AI alike; an AI exchangeable with the readers comes out level (seeded null simulation); no reader name, and no column header, appears in storage or an export; step 1 no longer says "Not available yet".
 
 **Tests first**
 
-- Unit new `tests/readers-verdict.test.ts`: chip for each band verdict; too few readers or cases; sentence length at most 120 characters.
-- Unit `tests/reader-band.test.ts`: leave-one-out reference changes a reader's score, and the AI's score uses the full consensus.
+- Unit new `tests/readers-verdict.test.ts`: chip for each band verdict, Above/Below only with an interval that leaves out 0; too few readers or cases per reader, named; sentence length at most 120 characters.
+- Unit `tests/reader-band.test.ts`: hand-worked δⱼ, the AI's point and the bootstrap interval (recomputed the slow way) for the readers' majority; hand-worked per-case difference and t interval for a reference column; a missing read is not counted as wrong.
+- Unit new `tests/readers-null-sim.test.ts`: an AI exchangeable with 3, 4 and 5 readers, 300 seeded tables each: mean difference about 0, interval leaves out 0 in at most 10%.
 - Unit `tests/comparison-setup.test.ts`: readers type is available and validates its steps.
 - e2e new `e2e/readers-vs-ai.spec.ts`: a 4-reader table with an AI column, end to end in 4 steps; the Summary dot and chip; export uses "Reader N".
 

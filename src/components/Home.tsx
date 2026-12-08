@@ -14,6 +14,7 @@ import {
   Search,
   TriangleAlert,
   Upload,
+  Users,
   type LucideIcon,
 } from 'lucide-react';
 import { listRecords } from '../lib/benchmark/store';
@@ -62,6 +63,7 @@ const TASK_ICONS: Record<string, LucideIcon> = {
 
 const LINK_ICONS: Record<string, LucideIcon> = {
   'task:import-results': Upload,
+  'task:readers': Users,
   'task:agent-workups': ListChecks,
   'task:try-foundation': Boxes,
   'task:search-idc': Search,

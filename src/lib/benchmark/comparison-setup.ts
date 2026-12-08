@@ -27,6 +27,7 @@ import { count } from '../ui/format';
 import { SETUP_STEPS, type SetupStep } from '../ui/evaluate-route';
 import { profileScope, type KVStore } from '../workspace/profiles';
 import { currentVersion, shortVersion, type DatasetEntry } from '../datasets/store';
+import { readsLabel, type ReadsTable } from './reads';
 
 // ---------------------------------------------------------------- types offered
 
@@ -79,9 +80,8 @@ export const TYPE_OPTIONS: readonly TypeOption[] = [
   {
     id: 'readers',
     title: 'Readers vs AI',
-    description: 'Readers and models on the same cases',
-    sources: [],
-    unavailable: 'Not available yet.',
+    description: 'Readers and an AI on the same cases, from a table of case-level reads',
+    sources: ['import'],
   },
 ];
 
@@ -109,6 +109,8 @@ export interface SetupDraft {
   dataset: string | null;
   /** The cases: a Library dataset (its id), for "Cases from a dataset". */
   libraryDataset: string | null;
+  /** Readers vs AI: the imported table of reads (its id). */
+  reads: string | null;
   /** Ids of the chosen models: registry hashes before a run on images, else result ids. */
   models: string[];
   name: string;
@@ -126,6 +128,7 @@ export const EMPTY_DRAFT: SetupDraft = {
   source: null,
   dataset: null,
   libraryDataset: null,
+  reads: null,
   models: [],
   name: '',
   nameEdited: false,
@@ -154,6 +157,7 @@ export function sanitizeDraft(raw: unknown): SetupDraft {
     // A set's key, never a file name; an older draft's name is dropped.
     dataset: isResultSetKey(r.dataset) ? r.dataset : null,
     libraryDataset: kept === 'dataset' && isLibraryId(r.libraryDataset) ? r.libraryDataset : null,
+    reads: type === 'readers' && typeof r.reads === 'string' && /^reads-[\w-]{1,64}$/.test(r.reads) ? r.reads : null,
     models: [...new Set(strings(r.models))],
     name: typeof r.name === 'string' ? r.name.slice(0, 200) : '',
     nameEdited: r.nameEdited === true,
@@ -224,6 +228,11 @@ export function chooseSource(d: SetupDraft, source: CaseSource): SetupDraft {
     masks: 0,
     ...(d.nameEdited ? {} : { name: '' }),
   };
+}
+
+/** Readers vs AI: choose a table of reads; a different one clears the AI chosen. */
+export function chooseReads(d: SetupDraft, id: string): SetupDraft {
+  return d.reads === id ? d : { ...d, reads: id, models: [] };
 }
 
 /** Choose a Library dataset: a different one clears the models. */
@@ -313,6 +322,8 @@ export interface SetupContext {
   files: { images: number; masks: number; paired: number };
   /** The profile's Library datasets. */
   datasets?: readonly LibraryDatasetChoice[];
+  /** Readers vs AI: the profile's imported tables of reads. */
+  reads?: readonly ReadsTable[];
   /**
    * A stored result's case id → this profile's salted pseudonym of it. An
    * imported manifest keeps pseudonyms (lib/datasets/store.ts), so results
@@ -513,8 +524,22 @@ function shared(byModel: Map<string, Set<string>>, models: readonly string[]): n
   return [...sets[0]!].filter((c) => sets.every((s) => s.has(c))).length;
 }
 
+/** The chosen table of reads, while it is still kept. */
+export function chosenReads(d: SetupDraft, ctx: SetupContext): ReadsTable | null {
+  return (d.type === 'readers' && d.reads && ctx.reads?.find((t) => t.id === d.reads)) || null;
+}
+
+/** The id a reads table's AI has as a "model" of the comparison. */
+const READS_AI = 'ai';
+
 /** The models step 3 offers, with their checks. */
 export function modelOptions(d: SetupDraft, ctx: SetupContext): ModelOption[] {
+  if (d.type === 'readers') {
+    const t = chosenReads(d, ctx);
+    if (!t) return [];
+    const n = t.ai.values.filter((v) => v !== null).length;
+    return [{ id: READS_AI, name: t.ai.name, detail: count(n, 'case'), cases: n, checks: [] }];
+  }
   if (d.type === 'segmentation' && d.source === 'images') {
     return ctx.registry.map((m) => ({
       id: m.hash,
@@ -549,6 +574,10 @@ export function suggestedName(names: readonly string[]): string {
 /** The draft's name: the typed one, or one made from the chosen models. */
 export function draftName(d: SetupDraft, ctx: SetupContext): string {
   if (d.nameEdited) return d.name;
+  if (d.type === 'readers') {
+    const t = chosenReads(d, ctx);
+    return t && d.models.includes(READS_AI) ? `Readers vs ${t.ai.name}` : '';
+  }
   return suggestedName(chosen(d, modelOptions(d, ctx)).map((o) => o.name));
 }
 
@@ -574,6 +603,10 @@ export function stepIssues(step: SetupStep, d: SetupDraft, ctx: SetupContext): s
         return [];
       }
       if (d.type === 'agent-workups') return ctx.traces.length ? [] : ['Import trace files, or use the example.'];
+      if (d.type === 'readers') {
+        if (!ctx.reads?.length) return ['Import a table of reads.'];
+        return chosenReads(d, ctx) ? [] : ['Choose the reads to compare.'];
+      }
       if (d.source === 'dataset') {
         if (!ctx.datasets?.length) return ['Add a dataset in Library first.'];
         if (!chosenLibrary(d, ctx)) return ['Choose a dataset.'];
@@ -594,6 +627,7 @@ export function stepIssues(step: SetupStep, d: SetupDraft, ctx: SetupContext): s
     case 'models': {
       const options = modelOptions(d, ctx);
       const picked = chosen(d, options);
+      if (d.type === 'readers') return picked.length === 1 ? [] : ['Choose the AI to set against the readers.'];
       if (d.type === 'segmentation' && d.source === 'images' && picked.length !== 2) {
         return ['Choose two models. Running on images compares two at a time.'];
       }
@@ -642,7 +676,7 @@ export function nextWait(step: SetupStep, s: { ready: boolean; pendingQuery: boo
 /** Notes for the review step: what is worth knowing but does not block the run. */
 export function reviewNotes(d: SetupDraft, ctx: SetupContext): string[] {
   const out: string[] = [];
-  if (d.type === 'agent-workups') return out;
+  if (d.type === 'agent-workups' || d.type === 'readers') return out;
   if (d.type === 'segmentation' && d.source === 'images') {
     if (ctx.files.paired < MIN_VERDICT_UNITS) {
       out.push(`${count(ctx.files.paired, 'case')} with a reference mask. A verdict needs at least ${MIN_VERDICT_UNITS}.`);
@@ -670,6 +704,15 @@ export interface SetupPreview {
 export function setupPreview(d: SetupDraft, ctx: SetupContext): SetupPreview {
   const options = modelOptions(d, ctx);
   const models = chosen(d, options).map((o) => o.name);
+  if (d.type === 'readers') {
+    const t = chosenReads(d, ctx);
+    return {
+      cases: t?.cases.length || null,
+      casesNote: t ? count(t.readers.length, 'reader') : null,
+      models,
+      dataset: t ? readsLabel(t) : null,
+    };
+  }
   if (d.type === 'segmentation' && d.source === 'images') {
     return {
       cases: ctx.files.images || null,
@@ -781,6 +824,20 @@ export function comparisonFromDraft(
 ): NewComparison {
   if (!d.type || !d.source) throw new Error('The comparison is not set up yet.');
   const name = draftName(d, ctx);
+  if (d.type === 'readers') {
+    const t = chosenReads(d, ctx);
+    if (!t) throw new Error('The table of reads is no longer kept. Import it again.');
+    return {
+      name,
+      type: d.type,
+      source: d.source,
+      // The AI first, then the readers, by "Reader N" only.
+      models: [{ id: READS_AI, name: t.ai.name }, ...t.readers.map((r, i) => ({ id: `reader-${i + 1}`, name: r }))],
+      cases: t.cases.length,
+      dataset: `Reads: ${readsLabel(t)}`,
+      results: { store: 'reads', readsId: t.id },
+    };
+  }
   if (d.type === 'agent-workups') {
     const models = new Set(d.models);
     const traces = ctx.traces.filter((t) => models.has(t.modelId));
