@@ -37,6 +37,10 @@ export function Prerequisites({
   const show = !s.ready || keepWhenReady;
   return (
     <div className={cn('space-y-2', className)}>
+      {/* Always mounted, so ticking an item off (or the last one) is announced. */}
+      <span role="status" aria-live="polite" className="sr-only">
+        {s.ready ? 'Everything is ready.' : s.progress}
+      </span>
       {show && (
         <div className="space-y-1">
           <p id={id} className="text-body-sm text-muted">

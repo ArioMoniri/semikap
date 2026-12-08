@@ -620,6 +620,7 @@ export function ModelComparePanel({ records, onShowDeLong }: { records: Benchmar
           metricLabel: meta.label,
           defaultMetric: defaultCompareMetric(records, { perCase: true }),
           mode,
+          baseline: base,
           adjust,
           alpha,
           margin,

@@ -249,7 +249,8 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
         see how the two models agree. Volumes are read one at a time and nothing is uploaded.
       </p>
 
-      {entries.length < 2 ? (
+      {/* A run in progress keeps its form (and Stop) even if a model leaves the registry. */}
+      {entries.length < 2 && !running ? (
         <Prerequisites
           title="Before you can run a batch"
           items={batchPrerequisites({ models: entries.length }).map((i) => ({

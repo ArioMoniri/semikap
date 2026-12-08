@@ -52,6 +52,8 @@ export function pairedOptions(s: {
   /** The task's own metric (Dice for segmentation, Brier for classification). */
   defaultMetric: string;
   mode: 'all-pairs' | 'vs-baseline';
+  /** The baseline model's name, used in "each vs <name>". */
+  baseline?: string;
   adjust: string;
   alpha: number;
   margin: number;
@@ -62,7 +64,7 @@ export function pairedOptions(s: {
       label: 'Comparisons',
       value: s.mode,
       defaultValue: 'all-pairs',
-      text: s.mode === 'all-pairs' ? 'all pairs' : 'each vs baseline',
+      text: s.mode === 'all-pairs' ? 'all pairs' : `each vs ${s.baseline || 'baseline'}`,
     },
     {
       label: 'Multiplicity',
@@ -119,6 +121,12 @@ export function decisionOptions(s: {
       text: kernels ? `SD ${s.width}` : '',
     },
   ];
+}
+
+/** Significance level alone (Leaderboard › scores-file tools, before any run is stored). */
+export function alphaOptions(s: { alpha: number }): OptionSetting[] {
+  const level = Number(((1 - s.alpha) * 100).toFixed(2));
+  return [{ label: 'α', value: s.alpha, defaultValue: 0.05, text: `α ${s.alpha} (${level}% CI)` }];
 }
 
 /** Leaderboard › AUROC comparison. */

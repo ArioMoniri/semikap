@@ -14,7 +14,7 @@ import { classificationMetrics, type ClassificationMetrics } from '../lib/metric
 import { rocCurve, prCurve, calibrationCurve, confusionCounts } from '../lib/plots/curves';
 import { LineChart, ConfusionMatrix } from './plots/Plots';
 import { Button } from './ui/Button';
-import { EmptyState } from './ui/EmptyState';
+import { EmptyState, EmptyStateActions } from './ui/EmptyState';
 import { exampleResultsFile } from '../lib/benchmark/example-results';
 import { LABELS_TEMPLATE } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
@@ -145,33 +145,28 @@ export function BenchmarkClassifyPanel() {
         })()
       : null;
 
+  const empty = !file && rows.length === 0;
+
   return (
     <section className="space-y-2">
-      {!file && rows.length === 0 ? (
-        <EmptyState
-          compact
-          title="Score a classifier"
-          actions={
-            <FilePicker
-              label="Labels and scores"
-              accept=".csv,.tsv,.txt,.xlsx,.json,text/csv,application/json"
-              onFiles={(f) => onPickFile(f[0] ?? null)}
-            />
-          }
-          example={{ onLoad: onExample }}
-          template={{ file: LABELS_TEMPLATE }}
-        >
+      {/* The picker stays mounted (and keeps focus) while the copy around it changes. */}
+      {empty && (
+        <EmptyState compact title="Score a classifier">
           A label and a score per case give AUROC, calibration and a confusion matrix.
         </EmptyState>
-      ) : (
-        <FilePicker
-          label="Labels and scores"
-          help="CSV, .xlsx or JSON with caseId, label (0 or 1) and score columns; add patientId for a patient-level bootstrap. With several score columns (scoreA, scoreB) you choose one."
-          accept=".csv,.tsv,.txt,.xlsx,.json,text/csv,application/json"
-          onFiles={(f) => onPickFile(f[0] ?? null)}
-          chosen={file?.name ?? null}
-        />
       )}
+      <FilePicker
+        label="Labels and scores"
+        help={
+          empty
+            ? undefined
+            : 'CSV, .xlsx or JSON with caseId, label (0 or 1) and score columns; add patientId for a patient-level bootstrap. With several score columns (scoreA, scoreB) you choose one.'
+        }
+        accept=".csv,.tsv,.txt,.xlsx,.json,text/csv,application/json"
+        onFiles={(f) => onPickFile(f[0] ?? null)}
+        chosen={file?.name ?? null}
+      />
+      {empty && <EmptyStateActions example={{ onLoad: onExample }} template={{ file: LABELS_TEMPLATE }} />}
       {scoreChoices.length > 0 && (
         <div className="space-y-2 rounded-sm border border-line bg-raised p-2" role="group" aria-label="Choose the score column">
           <p className="text-body-sm text-muted">

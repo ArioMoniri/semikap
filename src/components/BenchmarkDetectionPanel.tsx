@@ -11,7 +11,7 @@ import { parseBoxesJson, type Box } from '../lib/datasets/boxes';
 import { detectionMetrics, type DetectionResult } from '../lib/metrics/detection';
 import { Scatter } from './plots/Plots';
 import { Button } from './ui/Button';
-import { EmptyState } from './ui/EmptyState';
+import { EmptyState, EmptyStateActions } from './ui/EmptyState';
 import { OptionsSummary } from './ui/OptionsSummary';
 import { detectionOptions } from '../lib/ui/options-summary';
 import { DETECTION_TEMPLATE } from '../lib/ui/templates';
@@ -55,6 +55,7 @@ export function BenchmarkDetectionPanel() {
     if (result) onScore(v);
   }
 
+  const empty = preds.length === 0 && refs.length === 0;
   const pickers = (
     <div className="grid gap-3 sm:grid-cols-2">
       <FilePicker
@@ -74,44 +75,39 @@ export function BenchmarkDetectionPanel() {
 
   return (
     <section className="space-y-2">
-      {preds.length === 0 && refs.length === 0 ? (
-        <EmptyState
-          compact
-          title="Score a detector against reference boxes"
-          actions={pickers}
-          template={{ file: DETECTION_TEMPLATE }}
-        >
+      {/* The pickers stay mounted (and keep focus) while the copy around them changes. */}
+      {empty && (
+        <EmptyState compact title="Score a detector against reference boxes">
           Choose a boxes file of the model&apos;s predictions and one of the reference findings.
         </EmptyState>
-      ) : (
-        <>
-          {pickers}
-          {preds.length > 0 && refs.length > 0 ? (
-            <>
-              <OptionsSummary id="tasks.detection" settings={detectionOptions({ iou })} onReset={() => onIou(0.3)}>
-                <label className="flex items-center gap-2 text-body-sm text-muted">
-                  <span className="w-24 shrink-0 tabular-nums">IoU ≥ {iou.toFixed(2)}</span>
-                  <input
-                    type="range"
-                    min={0.1}
-                    max={0.9}
-                    step={0.05}
-                    value={iou}
-                    aria-label="IoU match threshold"
-                    onChange={(e) => onIou(Number(e.target.value))}
-                    className="flex-1"
-                  />
-                </label>
-              </OptionsSummary>
-              <Button variant="primary" onClick={() => onScore()}>
-                <Play /> Score detection
-              </Button>
-            </>
-          ) : (
-            <p className="text-body-sm text-muted">Choose the {preds.length === 0 ? 'predictions' : 'references'} file too.</p>
-          )}
-        </>
       )}
+      {pickers}
+      {empty && <EmptyStateActions template={{ file: DETECTION_TEMPLATE }} />}
+      {!empty &&
+        (preds.length > 0 && refs.length > 0 ? (
+          <>
+            <OptionsSummary id="tasks.detection" settings={detectionOptions({ iou })} onReset={() => onIou(0.3)}>
+              <label className="flex items-center gap-2 text-body-sm text-muted">
+                <span className="w-24 shrink-0 tabular-nums">IoU ≥ {iou.toFixed(2)}</span>
+                <input
+                  type="range"
+                  min={0.1}
+                  max={0.9}
+                  step={0.05}
+                  value={iou}
+                  aria-label="IoU match threshold"
+                  onChange={(e) => onIou(Number(e.target.value))}
+                  className="flex-1"
+                />
+              </label>
+            </OptionsSummary>
+            <Button variant="primary" onClick={() => onScore()}>
+              <Play /> Score detection
+            </Button>
+          </>
+        ) : (
+          <p className="text-body-sm text-muted">Choose the {preds.length === 0 ? 'predictions' : 'references'} file too.</p>
+        ))}
 
       {result && (
         <>

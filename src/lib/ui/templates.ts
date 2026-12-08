@@ -81,7 +81,38 @@ export const FOUNDATION_QUESTIONS_TEMPLATE = csv('tamias-questions-template.csv'
   'image_003.png,Describe the main finding.,consolidation,',
 ]);
 
-/** The bundled monitoring sample (200 synthetic exams). */
+/** Foundation VLMs, object hallucination: the objects in each image, separated by ";". */
+export const OBJECTS_TEMPLATE = csv('tamias-objects-template.csv', [
+  'image,objects',
+  'image_001.png,heart;lung;rib',
+  'image_002.png,lung;pleural effusion',
+  'image_003.png,',
+]);
+
+/** Records an example load would add that are not there already (by id), so loading twice changes nothing. */
+export function onlyNew<T extends { id: string }>(existing: readonly T[], incoming: readonly T[]): T[] {
+  const seen = new Set(existing.map((r) => r.id));
+  const out: T[] = [];
+  for (const r of incoming) {
+    if (seen.has(r.id)) continue;
+    seen.add(r.id);
+    out.push(r);
+  }
+  return out;
+}
+
+/** "Could not load the example: <reason>" for an action that failed. */
+export function failureMessage(action: string, e: unknown): string {
+  const reason = (e instanceof Error ? e.message : String(e ?? '')).trim();
+  return reason ? `Could not ${action}: ${reason}` : `Could not ${action}.`;
+}
+
+/**
+ * The bundled monitoring sample (200 synthetic exams). Like every example
+ * here it is a separate same-origin chunk that the service worker precaches
+ * with the rest of the app, so "Try with example data" works offline; they
+ * are small on purpose.
+ */
 export async function exampleMonitoringFile(): Promise<{ name: string; text: string }> {
   const m = await import('../../../examples/monitoring/sample.ndjson?raw');
   return { name: 'sample.ndjson', text: m.default };

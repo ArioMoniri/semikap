@@ -61,3 +61,76 @@ test('Classification loads its example; Detection offers a template', async ({ p
   ]);
   expect(download.suggestedFilename()).toBe('tamias-detection-template.json');
 });
+
+test('collapsing the scores-file tools keeps the loaded file and its result', async ({ page }) => {
+  await page.goto('/#/benchmark/leaderboard');
+  const row = page.getByRole('button', { name: /^Compare two classifiers from a scores file/ });
+  await row.click();
+  const roc = page.getByRole('region', { name: 'AUROC comparison' });
+  await roc.getByRole('button', { name: 'Load example' }).click();
+  await roc.getByRole('button', { name: 'Compare' }).click();
+  const result = roc.getByLabel('AUROC comparison result');
+  await expect(result).toContainText('80 paired cases');
+
+  await row.click();
+  await expect(row).toHaveAttribute('aria-expanded', 'false');
+  await expect(result).toBeHidden();
+  await row.click();
+  await expect(result).toBeVisible();
+  await expect(result).toContainText('80 paired cases');
+});
+
+test('the scores-file tools have their own α, with Reset that keeps focus in the row', async ({ page }) => {
+  await page.goto('/#/benchmark/leaderboard');
+  await page.getByRole('button', { name: /^Compare two classifiers from a scores file/ }).click();
+  const toggle = page.getByRole('button', { name: /^Significance/ });
+  await expect(toggle).toContainText('α 0.05 (95% CI)');
+  await toggle.click();
+  const alpha = page.getByLabel('Significance level α');
+  await alpha.fill('0.1');
+  await expect(toggle).toContainText('α 0.1 (90% CI)');
+  // The state word is part of the toggle's description, not colour alone.
+  await expect(toggle).toHaveAccessibleDescription(/Changed/);
+  await page.getByRole('button', { name: 'Reset significance to defaults' }).click();
+  await expect(alpha).toHaveValue('0.05');
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAccessibleDescription(/Defaults/);
+});
+
+test('choosing a file keeps focus on the picker that was used', async ({ page }) => {
+  await page.goto('/#/benchmark/tasks');
+  const classify = page.getByRole('region', { name: 'Classification', exact: true });
+  const choose = classify.getByRole('button', { name: 'Choose file…' });
+  await choose.focus();
+  await classify.locator('input[type=file]').setInputFiles({
+    name: 'labels.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('caseId,label,score\nc1,1,0.9\nc2,0,0.2\n'),
+  });
+  await expect(classify.getByText('labels.csv')).toBeVisible();
+  await expect(choose).toBeFocused();
+
+  const detection = page.getByRole('region', { name: 'Detection', exact: true });
+  const predictions = detection.getByRole('button', { name: 'Choose file…' }).first();
+  await predictions.focus();
+  await detection.getByLabel('Predictions').setInputFiles({
+    name: 'preds.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify([{ caseId: 'c1', x: 1, y: 1, w: 4, h: 4, score: 0.9 }])),
+  });
+  await expect(detection.getByText('Choose the references file too.')).toBeVisible();
+  await expect(predictions).toBeFocused();
+});
+
+test.describe('when an example cannot be fetched', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('the empty state says so instead of failing silently', async ({ page }) => {
+    await page.route(/\/assets\/pe-workup[^/]*\.js$/, (route) => route.abort());
+    await page.goto('/#/benchmark/traces');
+    const traces = page.getByRole('region', { name: 'Diagnostic trace evaluation' });
+    await traces.getByRole('button', { name: 'Use the example work-up' }).click();
+    await expect(traces.getByRole('alert')).toContainText('Could not load the example:');
+    await expect(traces.getByRole('button', { name: 'Use the example work-up' })).toBeEnabled();
+  });
+});

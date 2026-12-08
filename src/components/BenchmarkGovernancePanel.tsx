@@ -1,7 +1,7 @@
 /**
  * Benchmark governance sub-panel (Phase 4): generate a model card for the
- * loaded model, create + lock a versioned benchmark definition from the
- * registry, and compute a reference-set lock (content fingerprint) over the
+ * loaded model, create and freeze a versioned comparison definition from the
+ * registry, and freeze the reference set (content fingerprint) over the
  * scored cases so a benchmark is reproducible against a fixed reference set.
  */
 
@@ -70,7 +70,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     };
     const locked = lockDefinition(def);
     downloadText('tamias-benchmark-definition.json', JSON.stringify(locked, null, 2), 'application/json');
-    setNotice(`Locked the benchmark definition with ${count(locked.modelHashes.length, 'model')}.`);
+    setNotice(`Froze the comparison with ${count(locked.modelHashes.length, 'model')}.`);
   }
 
   async function onReferenceLock() {
@@ -98,7 +98,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     }
     const lock = await computeDatasetLock(ds, fileHashes, new Date().toISOString());
     downloadText('tamias-reference-lock.json', JSON.stringify(lock, null, 2), 'application/json');
-    setNotice(`Locked the reference set: ${count(lock.caseCount, 'case')}, fingerprint ${lock.fingerprint.slice(0, 12)}…`);
+    setNotice(`Froze the reference set: ${count(lock.caseCount, 'case')}, fingerprint ${lock.fingerprint.slice(0, 12)}…`);
   }
 
   const ready = {
@@ -132,10 +132,10 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     {
       id: 'definition' as const,
       title: 'Benchmark definition',
-      description: 'A locked, versioned JSON of the task, the registered models and the metric settings.',
+      description: 'A frozen, versioned JSON of the task, the registered models and the metric settings.',
       button: (
         <Button onClick={onBenchmarkDefinition}>
-          <Lock /> Lock definition
+          <Lock /> Freeze comparison
         </Button>
       ),
     },
@@ -145,7 +145,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
       description: 'A content fingerprint of the scored cases, so results can be reproduced on the same set.',
       button: (
         <Button onClick={() => void onReferenceLock()}>
-          <Fingerprint /> Lock reference set
+          <Fingerprint /> Freeze reference set
         </Button>
       ),
     },

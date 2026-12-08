@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  alphaOptions,
   aurocOptions,
   decisionOptions,
   detectionOptions,
@@ -71,6 +72,49 @@ describe('call-site settings', () => {
     expect(changed.summary).toContain('each vs baseline');
     expect(changed.summary).toContain('no correction');
     expect(changed.summary).toContain('margin ±0.02');
+  });
+
+  it('paired comparison names the baseline it compares against', () => {
+    const s = summarizeOptions(
+      pairedOptions({
+        metric: 'dice',
+        metricLabel: 'Dice',
+        defaultMetric: 'dice',
+        mode: 'vs-baseline',
+        baseline: 'nnUNet-3d',
+        adjust: 'holm',
+        alpha: 0.05,
+        margin: 0,
+      })
+    );
+    expect(s.summary).toContain('each vs nnUNet-3d');
+    // Without a name it still reads.
+    expect(
+      summarizeOptions(
+        pairedOptions({
+          metric: 'dice',
+          metricLabel: 'Dice',
+          defaultMetric: 'dice',
+          mode: 'vs-baseline',
+          baseline: '',
+          adjust: 'holm',
+          alpha: 0.05,
+          margin: 0,
+        })
+      ).summary
+    ).toContain('each vs baseline');
+  });
+
+  it('significance level on its own (scores-file tools)', () => {
+    expect(summarizeOptions(alphaOptions({ alpha: 0.05 }))).toMatchObject({
+      isDefault: true,
+      summary: 'α 0.05 (95% CI)',
+    });
+    expect(summarizeOptions(alphaOptions({ alpha: 0.1 }))).toMatchObject({
+      isDefault: false,
+      changed: ['α'],
+      summary: 'α 0.1 (90% CI)',
+    });
   });
 
   it('decision-aware: defaults are kernels at 0.1 and 0.3 with SD 0.03', () => {

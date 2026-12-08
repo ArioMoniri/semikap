@@ -1,13 +1,9 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useRef, type ReactNode } from 'react';
 import { ChevronRight, RotateCcw } from 'lucide-react';
 import { cn } from '../../lib/ui/cn';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
-import {
-  readOptionsOpen,
-  summarizeOptions,
-  writeOptionsOpen,
-  type OptionSetting,
-} from '../../lib/ui/options-summary';
+import { summarizeOptions, type OptionSetting } from '../../lib/ui/options-summary';
+import { useRememberedOpen } from './useRememberedOpen';
 import { Button } from './Button';
 import { Tag } from './Tag';
 
@@ -34,31 +30,35 @@ export function OptionsSummary({
   className?: string;
 }) {
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
-  const [open, setOpen] = useState(() => readOptionsOpen(id, profileId));
+  const open = useRememberedOpen(id, profileId);
   const contentId = useId();
+  const stateId = useId();
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const { summary, changed, isDefault } = summarizeOptions(settings);
 
-  function toggle() {
-    const next = !open;
-    setOpen(next);
-    writeOptionsOpen(id, profileId, next);
+  function reset() {
+    onReset();
+    // Reset disappears once everything is at its default: keep focus in the row.
+    toggleRef.current?.focus();
   }
 
   return (
     <div className={cn('rounded-sm border border-line', className)}>
       <div className="flex min-h-8 items-center gap-2 px-2">
         <button
+          ref={toggleRef}
           type="button"
-          aria-expanded={open}
+          aria-expanded={open.value}
           aria-controls={contentId}
-          onClick={toggle}
+          aria-describedby={stateId}
+          onClick={() => open.set(!open.value)}
           className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left text-body-sm"
         >
           <ChevronRight
             aria-hidden
             className={cn(
               'h-3.5 w-3.5 shrink-0 stroke-[1.5] text-subtle transition-transform',
-              open && 'rotate-90'
+              open.value && 'rotate-90'
             )}
           />
           <span className="shrink-0 font-medium text-fg">{title}</span>
@@ -67,6 +67,7 @@ export function OptionsSummary({
           </span>
         </button>
         <Tag
+          id={stateId}
           title={isDefault ? 'Every setting is at its default.' : `Changed: ${changed.join(', ')}`}
         >
           {isDefault ? 'Defaults' : 'Changed'}
@@ -75,16 +76,17 @@ export function OptionsSummary({
           <Button
             variant="ghost"
             size="xs"
-            onClick={onReset}
+            onClick={reset}
             aria-label={`Reset ${title.toLowerCase()} to defaults`}
           >
             <RotateCcw /> Reset
           </Button>
         )}
       </div>
-      <div id={contentId} hidden={!open} className="border-t border-line p-2">
-        {open && children}
+      <div id={contentId} hidden={!open.value} className="border-t border-line p-2">
+        {open.value && children}
       </div>
     </div>
   );
 }
+

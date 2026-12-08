@@ -55,7 +55,11 @@ describe('Governance', () => {
     const items = governancePrerequisites({ loadedModel: false, registered: 0, records: 0 });
     expect(items.map((i) => i.id)).toEqual(['model-card', 'definition', 'reference-set']);
     expect(items.every((i) => !i.done)).toBe(true);
-    for (const i of items) expect(i.label).toMatch(/model card|definition|reference set/i);
+    for (const i of items) expect(i.label).toMatch(/model card|comparison|reference set/i);
+    // Same verbs as the comparison spec (§9.2): freeze, not lock.
+    expect(items.map((i) => i.label).join(' ')).not.toMatch(/\block/i);
+    expect(items.find((i) => i.id === 'reference-set')!.label).toContain('freeze the reference set');
+    expect(items.find((i) => i.id === 'definition')!.label).toContain('freeze the comparison');
     const done = governancePrerequisites({ loadedModel: true, registered: 2, records: 5 });
     expect(done.every((i) => i.done)).toBe(true);
   });

@@ -39,8 +39,8 @@ import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import type { NavState, PanelId } from '../lib/ui/workspace';
 import { count } from '../lib/ui/format';
 import { scorePrerequisites } from '../lib/ui/prerequisites';
-import { readOptionsOpen, writeOptionsOpen } from '../lib/ui/options-summary';
-import { RESULTS_TEMPLATE } from '../lib/ui/templates';
+import { alphaOptions } from '../lib/ui/options-summary';
+import { RESULTS_TEMPLATE, onlyNew } from '../lib/ui/templates';
 import { exampleResultsFile } from '../lib/benchmark/example-results';
 import { parseSegResultsFile } from '../lib/stats/results-import';
 import { segRowsToRecords } from '../lib/benchmark/import-records';
@@ -50,7 +50,9 @@ import { Button } from './ui/Button';
 import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
 import { FilePicker } from './ui/FilePicker';
 import { Progress } from './ui/Progress';
-import { Checkbox, Field, Select } from './ui/Input';
+import { Checkbox, Field, Input, Select } from './ui/Input';
+import { OptionsSummary } from './ui/OptionsSummary';
+import { useRememberedOpen } from './ui/useRememberedOpen';
 import { InlineMessage, PageHeader } from './ui/Panel';
 import { Table, THead, Td, Th, Tr } from './ui/Table';
 import { EmptyState } from './ui/EmptyState';
@@ -251,26 +253,50 @@ const SCORES_FILE_PANEL = 'leaderboard.scores-file';
 /**
  * Before any run is stored, the Leaderboard shows its empty state; the tools
  * that work straight from a scores file (decision-aware scoring, DeLong and
- * McNemar) wait behind one collapsed row, remembered per profile.
+ * McNemar) wait behind one collapsed row, remembered per profile. Collapsing
+ * it only hides them: a loaded file and its results stay.
  */
 function ScoresFileTools() {
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
-  const [open, setOpen] = useState(() => readOptionsOpen(SCORES_FILE_PANEL, profileId));
+  const open = useRememberedOpen(SCORES_FILE_PANEL, profileId);
+  const [alpha, setAlpha] = useState(0.05);
+  const alphaOk = alpha > 0 && alpha < 0.5;
   return (
     <div className="rounded-sm border border-line bg-panel">
       <CollapsibleSection
         className="border-b-0"
-        open={open}
-        onOpenChange={(o) => {
-          setOpen(o);
-          writeOptionsOpen(SCORES_FILE_PANEL, profileId, o);
-        }}
+        keepMounted
+        open={open.value}
+        onOpenChange={open.set}
         title="Compare two classifiers from a scores file"
         trailing="Decision curve, DeLong, McNemar"
         contentClassName="space-y-4 border-t border-line pt-3"
       >
+        <OptionsSummary
+          id={`${SCORES_FILE_PANEL}.alpha`}
+          title="Significance"
+          settings={alphaOptions({ alpha })}
+          onReset={() => setAlpha(0.05)}
+        >
+          <label className="flex items-center gap-2 text-body-sm text-muted">
+            α
+            <Input
+              type="number"
+              min={0.001}
+              max={0.49}
+              step={0.01}
+              value={alpha}
+              aria-label="Significance level α"
+              onChange={(e) => setAlpha(Number(e.target.value))}
+              className="w-20 tabular-nums"
+            />
+          </label>
+        </OptionsSummary>
+        {!alphaOk && (
+          <InlineMessage tone="danger">α must be greater than 0 and less than 0.5.</InlineMessage>
+        )}
         <SubSection title="Decision-aware scoring">
-          <DecisionSection records={[]} alpha={0.05} />
+          <DecisionSection records={[]} alpha={alpha} />
         </SubSection>
         <SubSection title="AUROC comparison" description="DeLong test on per-case scores; McNemar for paired classifiers.">
           <BenchmarkRocComparePanel />
@@ -292,9 +318,15 @@ function Page({
   description?: ReactNode;
   children: ReactNode;
 }) {
+  const titleId = useId();
   return (
-    <div hidden={!active} className="mx-auto max-w-[1280px] space-y-4 px-6 py-5">
-      <PageHeader title={title} description={description} />
+    <div
+      hidden={!active}
+      role="region"
+      aria-labelledby={titleId}
+      className="mx-auto max-w-[1280px] space-y-4 px-6 py-5"
+    >
+      <PageHeader title={title} description={description} titleId={titleId} />
       {children}
     </div>
   );
@@ -565,7 +597,7 @@ export function BenchmarkWorkspace({
 
   /** "Try with example data": the bundled segmentation results, through the normal import path. */
   async function loadExampleResults() {
-    if (!profileId) return;
+    if (!profileId) throw new Error('No workspace profile is open. Choose one in the profile menu, then try again.');
     const f = exampleResultsFile('segmentation');
     const rows = await parseSegResultsFile(f.name, f.bytes);
     const recs = segRowsToRecords(rows, {
@@ -574,11 +606,10 @@ export function BenchmarkWorkspace({
       datasetName: f.name,
       createdAt: new Date().toISOString(),
     });
-    await appendRecords(profileId, recs);
-    // A re-load replaces rather than doubles (record ids are stable per row).
-    const byId = new Map(useBenchmarkStore.getState().records.map((r) => [r.id, r]));
-    for (const r of recs) byId.set(r.id, r);
-    setRecords([...byId.values()]);
+    // Record ids are stable per row, so loading the example twice adds nothing.
+    const fresh = onlyNew(useBenchmarkStore.getState().records, recs);
+    await appendRecords(profileId, fresh);
+    setRecords([...useBenchmarkStore.getState().records, ...fresh]);
   }
 
   /** Empty state for pages that compare scored runs (Leaderboard, Analysis). */

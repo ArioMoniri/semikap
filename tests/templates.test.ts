@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { parseClsResultsFile, parseSegResultsFile } from '../src/lib/stats/results-import';
 import { parseLabelFile } from '../src/lib/datasets/labels';
 import { parseBoxesJson } from '../src/lib/datasets/boxes';
-import { parseImageLabels, parseVqaCsv } from '../src/lib/foundation/dataset';
+import { parseImageLabels, parseObjectAnnotations, parseVqaCsv } from '../src/lib/foundation/dataset';
 import { parseMonitorFile } from '../src/lib/monitor/schema';
 import { parseTraceFile } from '../src/lib/eval/trace-schema';
 import {
@@ -16,7 +16,10 @@ import {
   FOUNDATION_LABELS_TEMPLATE,
   FOUNDATION_QUESTIONS_TEMPLATE,
   LABELS_TEMPLATE,
+  OBJECTS_TEMPLATE,
   PROBABILITIES_TEMPLATE,
+  failureMessage,
+  onlyNew,
   RESULTS_TEMPLATE,
   exampleMonitoringFile,
   exampleTraceFile,
@@ -61,6 +64,12 @@ describe('templates parse with their importers', () => {
     expect(parseVqaCsv(FOUNDATION_QUESTIONS_TEMPLATE.text).length).toBeGreaterThanOrEqual(2);
   });
 
+  it('objects per image for the hallucination benchmark', () => {
+    const a = parseObjectAnnotations(OBJECTS_TEMPLATE.text, OBJECTS_TEMPLATE.name);
+    expect(a.length).toBeGreaterThanOrEqual(2);
+    expect(a.some((x) => x.objects.length >= 2)).toBe(true);
+  });
+
   it('monitoring records, built from the bundled sample', async () => {
     const t = await monitoringTemplate();
     expect(t.name.endsWith('.csv')).toBe(true);
@@ -83,6 +92,7 @@ describe('templates parse with their importers', () => {
       DETECTION_TEMPLATE,
       FOUNDATION_LABELS_TEMPLATE,
       FOUNDATION_QUESTIONS_TEMPLATE,
+      OBJECTS_TEMPLATE,
       await monitoringTemplate(),
       await traceTemplate(),
     ];
@@ -104,5 +114,25 @@ describe('bundled examples', () => {
     const f = await exampleTraceFile();
     expect(f.text).toBe(readFileSync('examples/traces/pe-workup.json', 'utf8'));
     expect(parseTraceFile(f.text)).toHaveLength(8);
+  });
+});
+
+describe('loading an example', () => {
+  it('appends only what is not there yet, so a second load changes nothing', () => {
+    const have = [{ id: 'a' }, { id: 'b' }];
+    expect(onlyNew(have, [{ id: 'b' }, { id: 'c' }])).toEqual([{ id: 'c' }]);
+    expect(onlyNew(have, have)).toEqual([]);
+    // Duplicates inside the incoming list collapse too.
+    expect(onlyNew([], [{ id: 'x' }, { id: 'x' }])).toEqual([{ id: 'x' }]);
+  });
+
+  it('says what failed and why, in one sentence', () => {
+    expect(failureMessage('load the example', new Error('Storage is full.'))).toBe(
+      'Could not load the example: Storage is full.'
+    );
+    expect(failureMessage('download the template', 'nope')).toBe(
+      'Could not download the template: nope'
+    );
+    expect(failureMessage('load the example', new Error(''))).toBe('Could not load the example.');
   });
 });

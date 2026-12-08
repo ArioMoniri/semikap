@@ -71,7 +71,7 @@ import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
 import { Prerequisites } from './ui/Prerequisites';
 import { foundationBenchPrerequisites } from '../lib/ui/prerequisites';
-import { FOUNDATION_LABELS_TEMPLATE, FOUNDATION_QUESTIONS_TEMPLATE } from '../lib/ui/templates';
+import { FOUNDATION_LABELS_TEMPLATE, FOUNDATION_QUESTIONS_TEMPLATE, OBJECTS_TEMPLATE } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { Checkbox, Input } from './ui/Input';
 import { count } from '../lib/ui/format';
@@ -466,7 +466,20 @@ export function FoundationBenchmarkPanel() {
   const needsVocabulary = mode === 'hallucination' && hallSettings.vocabulary === 'custom' && vocabFile === null;
   const canRun = !busy && chosen.length >= 1 && images.length > 0 && (!needsCsv || csv !== null) && !needsVocabulary;
   const kindWord = task === 'vlm' ? 'vision-language' : task === 'embedding' ? 'embedding' : 'world';
-  const template = mode === 'encoder' ? FOUNDATION_LABELS_TEMPLATE : mode === 'vqa' ? FOUNDATION_QUESTIONS_TEMPLATE : null;
+  const template =
+    mode === 'encoder'
+      ? FOUNDATION_LABELS_TEMPLATE
+      : mode === 'vqa'
+        ? FOUNDATION_QUESTIONS_TEMPLATE
+        : mode === 'hallucination'
+          ? OBJECTS_TEMPLATE
+          : null;
+  // Never hidden while a run is in progress, even if its model is unloaded meanwhile.
+  const cancelButton = busy && (
+    <Button size="sm" variant="outline" onClick={() => abortRef.current?.abort()} data-testid="foundation-bench-cancel">
+      <CircleStop className="h-3 w-3" /> Cancel
+    </Button>
+  );
 
   return (
     <div className="space-y-3 text-body" data-testid="foundation-benchmark-panel">
@@ -514,6 +527,7 @@ export function FoundationBenchmarkPanel() {
           Load one under Models and runs above, then compare it with others on the same images.
         </EmptyState>
       )}
+      {eligible.length === 0 && cancelButton}
       {eligible.length > 0 && (
         <>
       <div className="space-y-1">
@@ -603,11 +617,7 @@ export function FoundationBenchmarkPanel() {
         >
           <Play className="h-3 w-3" /> Run benchmark
         </Button>
-        {busy && (
-          <Button size="sm" variant="outline" onClick={() => abortRef.current?.abort()} data-testid="foundation-bench-cancel">
-            <CircleStop className="h-3 w-3" /> Cancel
-          </Button>
-        )}
+        {cancelButton}
       </div>
         </>
       )}
