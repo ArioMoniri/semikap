@@ -28,7 +28,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   same model on some of the same cases: a re-import or re-export replaces the older file, and files
   that each hold another model (nnunet.csv, then unet.csv) pair. When a task has results in more
   than one file, a line says "Counting results from …" with Change, which opens a list of the files,
-  and names any older file left out. Nothing is stored until a choice is made in that list; from
+  and names any older file left out, with the numbers ("it reports A and B on 24 cases, and a newer
+  file reports them on 5 of these"). Nothing is stored until a choice is made in that list; from
   then on a file added for a chosen task is offered ("A newer file was added. Use it?"), never used
   on its own, and a task with nothing chosen counts its default files. Results scored in the app
   (one case at a time) are one set per task, "Scored in the app". The verdict, case means, counts,
