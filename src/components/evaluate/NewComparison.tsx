@@ -238,6 +238,7 @@ export function NewComparison({
   onClose,
   onDone,
   hidden = false,
+  readerMasks,
 }: {
   profileId: string | null;
   step: SetupStep;
@@ -254,6 +255,8 @@ export function NewComparison({
   onDone(id: string): void;
   /** Evaluate is not the view on screen: a choice that needs a yes waits until it is. */
   hidden?: boolean;
+  /** Readers vs AI: the reader-mask tools (agreement, consensus), shown under the table import. */
+  readerMasks?: ReactNode;
 }) {
   const titleId = useId();
   const nameId = useId();
@@ -794,6 +797,7 @@ export function NewComparison({
     ) : draft.type === 'segmentation' && (draft.source === 'import' || (draft.source === 'dataset' && library)) ? (
       <BenchmarkResultsImportPanel />
     ) : null;
+  const readerCaseCount = useBenchmarkStore((st) => st.readerCases.length);
   const toolTitle =
     draft.type === 'readers'
       ? 'Table of reads'
@@ -966,6 +970,21 @@ export function NewComparison({
                 contentClassName="border-t border-line pt-3"
               >
                 {tool}
+              </CollapsibleSection>
+            </div>
+          )}
+          {step === 'cases' && draft.type === 'readers' && readerMasks && (
+            <div className="rounded-sm border border-line bg-panel">
+              <CollapsibleSection
+                className="border-b-0"
+                title="Reader masks on the open study"
+                trailing={readerCaseCount > 0 ? count(readerCaseCount, 'case') : undefined}
+                contentClassName="border-t border-line pt-3"
+              >
+                <p className="mb-3 text-body-sm text-muted">
+                  Agreement between readers' masks of one case, and a consensus mask to score against. Not saved as a comparison.
+                </p>
+                {readerMasks}
               </CollapsibleSection>
             </div>
           )}

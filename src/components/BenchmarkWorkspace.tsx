@@ -698,7 +698,6 @@ export function BenchmarkWorkspace({
   const records = useBenchmarkStore((s) => s.records);
   const setRecords = useBenchmarkStore((s) => s.setRecords);
   const addRecord = useBenchmarkStore((s) => s.addRecord);
-  const readerCases = useBenchmarkStore((s) => s.readerCases);
 
   const result = useAppStore((s) => s.result);
   const volume = useAppStore((s) => s.volume);
@@ -1119,6 +1118,14 @@ export function BenchmarkWorkspace({
           query={setup.query}
           onStep={openStep}
           onClose={() => onOpenPanel('comparisons')}
+          readerMasks={
+            <BenchmarkReadersPanel
+              onUseAsReference={(r, message) => {
+                adoptReference(r, message);
+                onOpenPanel('score');
+              }}
+            />
+          }
           hidden={hidden}
           onDone={(id) => (shownNow() ? onRoute('result', id) : onRemember('result', id))}
         />
@@ -1278,14 +1285,6 @@ export function BenchmarkWorkspace({
           <Block title="Batch" description="Two models over many cases. Step through cases to see where they disagree.">
             <BenchmarkBatchPanel profileId={profileId!} entries={entries} />
           </Block>
-          <CollapsibleSection
-            title="Readers: agreement and consensus"
-            trailing={readerCases.length > 0 ? count(readerCases.length, 'case') : undefined}
-            className="rounded-sm border border-line bg-panel"
-            keepMounted
-          >
-            <BenchmarkReadersPanel onUseAsReference={adoptReference} />
-          </CollapsibleSection>
         </Page>
 
         <Page

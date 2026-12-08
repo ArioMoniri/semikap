@@ -18,8 +18,8 @@ export const READERS_CHIP_LABELS: Record<ReadersChip, string> = {
 };
 
 /** Fewest readers and shared cases for a verdict. */
-export const MIN_READERS = 3;
-export const MIN_READER_CASES = 10;
+const MIN_READERS = 3;
+const MIN_READER_CASES = 10;
 
 /** Shown with every result: what this is not. */
 export const READERS_MRMC_LINE = 'These readers only. This is not a multi-reader multi-case (MRMC) analysis.';
