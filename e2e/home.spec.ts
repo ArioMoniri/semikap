@@ -78,7 +78,7 @@ test('each task card and link opens the page it names', async ({ page }) => {
     await expect(selectedTab(page, 'Radiology steps')).toHaveText(tab);
   };
   const cards: Array<[string, () => Promise<void>, RegExp]> = [
-    ['Compare two models', benchmarkPage('Leaderboard'), /#\/evaluate\/leaderboard$/],
+    ['Compare two models', benchmarkPage('New comparison'), /#\/evaluate\/new\/type$/],
     ['Check a model over time', monitorPage('Overview'), /#\/monitor\/overview$/],
     ['Review a study', radiologyTab('Open'), /#\/review\/radiology\/open$/],
     ['Annotate', radiologyTab('Segment'), /#\/review\/radiology\/segment$/],
@@ -121,7 +121,7 @@ test('returning users land where they left off; the wordmark goes Home', async (
   // No hash: the stored view wins over Home.
   await page.goto('/');
   await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
-  await expect(page).toHaveURL(/#\/evaluate\/score$/);
+  await expect(page).toHaveURL(/#\/evaluate$/);
 
   await page.getByRole('button', { name: 'TAMIAS Home' }).click();
   await expect(home(page)).toBeVisible();
@@ -185,12 +185,12 @@ test('keyboard: Tab reaches the rail and the cards, Enter opens', async ({ page 
     await page.keyboard.press('Tab');
   }
   await expect(compare).toBeFocused();
-  await expect(compare).toHaveAccessibleDescription(/same cases.*Opens Evaluate › Leaderboard/);
+  await expect(compare).toHaveAccessibleDescription(/same cases.*Opens Evaluate › New comparison/);
   await page.keyboard.press('Tab');
   await expect(card(page, 'Check a model over time')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { level: 1, name: 'Leaderboard' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'New comparison' })).toBeVisible();
   await expect(page.locator('main[data-view="evaluate"]')).toBeFocused();
 });
 

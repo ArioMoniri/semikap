@@ -18,7 +18,7 @@ async function openBenchmark(page: Page): Promise<string[]> {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
   await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Evaluate' }).click();
-  await expect(page.getByRole('heading', { name: 'Score cases', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Comparisons', level: 1 })).toBeVisible();
   return errors;
 }
 
@@ -74,7 +74,7 @@ test('ROC compare runs DeLong on one file with two score columns, from the bundl
   const errors = await openBenchmark(page);
   await openPage(page, 'Leaderboard');
   // With no stored runs the page shows its empty state; the scores-file tools wait behind one row.
-  await expect(page.getByText('Your comparisons will appear here')).toBeVisible();
+  await expect(page.getByText('Your results will appear here')).toBeVisible();
   await page.getByRole('button', { name: /^Compare two classifiers from a scores file/ }).click();
   const roc = page.getByRole('region', { name: 'AUROC comparison' });
   await expect(roc.getByRole('radio', { name: 'One file, two score columns' })).toBeChecked();
@@ -124,13 +124,14 @@ test('a monitoring CSV with several missing columns names them all, as CSV colum
 
 test('blocked actions list what is missing instead of disabling every button', async ({ page }) => {
   await openBenchmark(page);
+  await openPage(page, 'Score cases');
   // Score cases: one checklist and one disabled primary action on the whole page.
   const current = page.getByRole('region', { name: 'Score the current result' });
   const checklist = current.getByRole('list', { name: /^Before you can score/ });
   await expect(checklist.getByRole('listitem')).toHaveCount(2);
   await expect(checklist.getByRole('listitem').first()).toContainText('Run a model in Radiology');
   await expect(checklist.getByRole('listitem').first()).toContainText('To do');
-  await expect(checklist.getByRole('link', { name: 'Open Radiology' })).toHaveAttribute('href', '#/review/radiology/run');
+  await expect(checklist.getByRole('link', { name: 'Open a study' })).toHaveAttribute('href', '#/review/radiology/run');
   await expect(current.getByRole('button', { name: 'Score against reference' })).toBeDisabled();
   const batch = page.getByRole('region', { name: 'Batch', exact: true });
   await expect(batch.getByRole('list', { name: /^Before you can run a batch/ })).toContainText('Add two models under Library (0 of 2)');
@@ -184,6 +185,7 @@ test('the per-label score table names the segment, not its number', async ({ pag
   await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
 
   await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Evaluate' }).click();
+  await openPage(page, 'Score cases');
   await page.getByRole('button', { name: 'Use current result' }).click();
   await page.getByLabel('Compute surface distances (HD95, ASSD). Slower on large volumes.').uncheck();
   await page.getByRole('button', { name: 'Score against reference' }).click();

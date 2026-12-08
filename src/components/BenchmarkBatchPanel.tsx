@@ -15,29 +15,18 @@
  */
 
 import { useMemo, useRef, useState } from 'react';
-import * as Comlink from 'comlink';
 import { Play, Square, Layers } from 'lucide-react';
-import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { entrySource, MODEL_SOURCE_LABELS, type RegistryEntry } from '../lib/registry/registry';
-import { loadCachedModel } from '../lib/fs/opfs';
-import { readNiftiVolume, type VolumeVoxels } from '../lib/datasets/nifti-volume';
-import { readNiftiMask } from '../lib/datasets/nifti-mask';
 import { pairImagesAndMasks, type BatchCase } from '../lib/benchmark/batch';
 import {
   batchDiceByModel,
-  runBatch,
   summarizeBatch,
   type BatchCaseOutcome,
   type BatchProgress,
 } from '../lib/benchmark/batch-runner';
-import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../lib/metrics/mask-diff';
-import { scoreSegmentation } from '../lib/metrics/score';
-import { appendRecord } from '../lib/benchmark/store';
-import type { BenchmarkRecord } from '../lib/benchmark/types';
-import type { InferenceApi, InferenceProgressEvent } from '../workers/inference.worker';
-import type { BackendInfo, Bytes, ModelManifest } from '../types';
+import { runModelPair, saveRecords } from '../lib/benchmark/batch-pair';
+import type { DiffSlice } from '../lib/metrics/mask-diff';
 import { useAppStore } from '../lib/state/store';
-import { logReadFailure, logRun, type RuntimeTimings } from '../lib/benchmark/runtime-log';
 import { ActionButton, Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count } from '../lib/ui/format';
@@ -46,75 +35,14 @@ import { MaskDiffCanvas } from './MaskDiffCanvas';
 import { Term } from './ui/Term';
 import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
 import { batchPrerequisites } from '../lib/ui/prerequisites';
-import { watchWorker } from '../lib/diagnostics/crash-log';
 
 interface Props {
   profileId: string;
   entries: RegistryEntry[];
 }
 
-interface LoadedModel {
-  hash: string;
-  name: string;
-  version: string;
-  bytes: Bytes;
-  manifest: ModelManifest;
-}
-
-function uniqueForeground(mask: Uint8Array, cap = 64): number[] {
-  const set = new Set<number>();
-  for (let i = 0; i < mask.length; i++) {
-    const v = mask[i]!;
-    if (v !== 0) {
-      set.add(v);
-      if (set.size >= cap) break;
-    }
-  }
-  return [...set].sort((a, b) => a - b);
-}
-
-/** Run one inference on an already-decoded volume; returns the mask + grid. Every run, failed or not, goes to the runtime log. */
-async function infer(
-  api: InferenceApi,
-  voxels: VolumeVoxels,
-  dims: [number, number, number],
-  spacing: [number, number, number],
-  origin: [number, number, number],
-  model: LoadedModel,
-  log: { profileId: string; backend: BackendInfo | null; readMs: number },
-): Promise<{ mask: Uint8Array; dims: [number, number, number]; spacing: [number, number, number]; elapsedMs: number; provider: string; timings: RuntimeTimings }> {
-  const noop = Comlink.proxy((_e: InferenceProgressEvent) => {});
-  const at = new Date().toISOString();
-  const t0 = performance.now();
-  const ref = { name: model.name, version: model.version, sha256: model.hash };
-  const voxelCount = dims[0] * dims[1] * dims[2];
-  try {
-    const res = await api.run(
-      { voxels, dims, spacing, origin, modelBytes: model.bytes, manifest: model.manifest },
-      noop,
-    );
-    // The image was decoded once for both models; its read time is counted for each run.
-    const timings: RuntimeTimings = { readMs: log.readMs, ...res.timings, totalMs: log.readMs + performance.now() - t0 };
-    void logRun(log.profileId, log.backend, { at, model: ref, ok: true, provider: res.provider, attempted: res.attempted, timings, voxels: voxelCount });
-    return { mask: res.mask, dims: res.dims, spacing: res.spacing, elapsedMs: res.elapsedMs, provider: res.provider, timings };
-  } catch (e) {
-    void logRun(log.profileId, log.backend, {
-      at,
-      model: ref,
-      ok: false,
-      error: (e as Error).message,
-      provider: model.manifest.preferredEP ?? 'auto',
-      timings: { readMs: log.readMs, totalMs: log.readMs + performance.now() - t0 },
-      voxels: voxelCount,
-    });
-    throw e;
-  }
-}
-
 export function BenchmarkBatchPanel({ profileId, entries }: Props) {
   const backend = useAppStore((s) => s.backend);
-  const records = useBenchmarkStore((s) => s.records);
-  const setRecords = useBenchmarkStore((s) => s.setRecords);
 
   const cancelRef = useRef(false);
 
@@ -157,106 +85,27 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
     setOutcomes([]);
     setPreviews({});
 
-    const imageByName = new Map(imageFiles.map((f) => [f.name, f]));
-    const maskByName = new Map(maskFiles.map((f) => [f.name, f]));
-    const newPreviews: Record<string, DiffSlice> = {};
-
-    const worker = watchWorker(new Worker(new URL('../workers/inference.worker.ts', import.meta.url), { type: 'module' }), 'inference');
-    const api = Comlink.wrap<InferenceApi>(worker);
-    const collected: BenchmarkRecord[] = [];
-
     try {
-      const a = await loadCachedModel(modelAEntry.hash);
-      const b = await loadCachedModel(modelBEntry.hash);
-      if (!a || !b) throw new Error('A selected model is not in the local cache — re-register it.');
-      const mA: LoadedModel = { hash: modelAEntry.hash, name: a.meta.name, version: a.meta.manifest.version, bytes: a.bytes, manifest: a.meta.manifest as LoadedModel['manifest'] };
-      const mB: LoadedModel = { hash: modelBEntry.hash, name: b.meta.name, version: b.meta.manifest.version, bytes: b.bytes, manifest: b.meta.manifest as LoadedModel['manifest'] };
-
-      const runOne = async (bc: BatchCase) => {
-        const imgFile = imageByName.get(bc.imageName);
-        if (!imgFile) throw new Error(`image file "${bc.imageName}" missing`);
-        const tRead = performance.now();
-        let vol: Awaited<ReturnType<typeof readNiftiVolume>>;
-        try {
-          vol = await readNiftiVolume(new Uint8Array(await imgFile.arrayBuffer()), bc.imageName);
-        } catch (e) {
-          // A case whose image cannot be read is a failed run of both models.
-          const refs = [mA, mB].map((m) => ({ name: m.name, version: m.version, sha256: m.hash }));
-          void logReadFailure(profileId, backend, refs, e, performance.now() - tRead);
-          throw e;
-        }
-        const log = { profileId, backend, readMs: performance.now() - tRead };
-
-        const rA = await infer(api, vol.voxels, vol.dims, vol.spacing, vol.origin, mA, log);
-        const rB = await infer(api, vol.voxels, vol.dims, vol.spacing, vol.origin, mB, log);
-
-        // Model-vs-model difference on the shared source grid.
-        const d = diffVolume(rA.mask, rB.mask);
-        const slice = maxDisagreementSlice(d.diff, rA.dims);
-        newPreviews[bc.caseId] = slice;
-
-        const recs: BenchmarkRecord[] = [];
-        let scored = false;
-        if (bc.referenceName) {
-          const refFile = maskByName.get(bc.referenceName);
-          if (refFile) {
-            const ref = await readNiftiMask(new Uint8Array(await refFile.arrayBuffer()), bc.referenceName);
-            const labels = [...new Set([...uniqueForeground(ref.mask), ...uniqueForeground(rA.mask), ...uniqueForeground(rB.mask)])].sort((x, y) => x - y);
-            for (const [res, model] of [[rA, mA], [rB, mB]] as const) {
-              const m = scoreSegmentation({
-                refMask: ref.mask,
-                refGrid: { dims: ref.dims, spacing: ref.spacing },
-                predMask: res.mask,
-                predGrid: { dims: res.dims, spacing: res.spacing },
-                labels,
-                options: { surface },
-              });
-              recs.push({
-                schema: 'tamias.benchmark.v1',
-                id: `batch:${model.name}:${bc.caseId}:${res.provider}`,
-                profileId,
-                datasetName: `batch (${count(imageFiles.length, 'image')})`,
-                task: 'segmentation',
-                model: { name: model.name, version: model.version, sha256: model.hash },
-                case: { caseId: bc.caseId, imageName: bc.imageName, referenceName: bc.referenceName },
-                runtime: {
-                  provider: res.provider,
-                  inferMs: res.timings.inferMs ?? res.elapsedMs,
-                  totalMs: res.timings.totalMs,
-                  ...(res.timings.readMs !== undefined ? { readMs: res.timings.readMs } : {}),
-                  ...(res.timings.loadMs !== undefined ? { loadMs: res.timings.loadMs } : {}),
-                  ...(res.timings.preprocessMs !== undefined ? { preprocessMs: res.timings.preprocessMs } : {}),
-                  ...(res.timings.postprocessMs !== undefined ? { postprocessMs: res.timings.postprocessMs } : {}),
-                },
-                segmentation: m.perLabel,
-                env: { provider: res.provider, appVersion: __APP_VERSION__ },
-                createdAt: new Date().toISOString(),
-                appVersion: __APP_VERSION__,
-              });
-            }
-            scored = true;
-          }
-        }
-        collected.push(...recs);
-        return {
-          records: recs,
-          diff: { both: d.both, aOnly: d.aOnly, bOnly: d.bOnly, agreeFraction: d.agreeFraction },
-          scored,
-        };
-      };
-
-      const result = await runBatch(cases, runOne, {
+      const run = await runModelPair({
+        profileId,
+        backend,
+        images: imageFiles,
+        masks: maskFiles,
+        cases,
+        modelA: modelAEntry,
+        modelB: modelBEntry,
+        surface,
         onProgress: (p) => setProgress(p),
         shouldCancel: () => cancelRef.current,
       });
+      const result = run.outcomes;
+      const newPreviews = run.previews;
+      const collected = run.records;
       setOutcomes(result);
       setPreviews(newPreviews);
 
       // Persist + merge scored records into the store (dedupe by id).
-      for (const r of collected) await appendRecord(profileId, r);
-      const byId = new Map(records.map((r) => [r.id, r]));
-      for (const r of collected) byId.set(r.id, r);
-      setRecords([...byId.values()]);
+      await saveRecords(profileId, collected);
 
       const s = summarizeBatch(result);
       const firstWithPreview = result.find((o) => newPreviews[o.caseId]);
@@ -273,7 +122,6 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
     } catch (e) {
       setError(`Batch failed: ${(e as Error).message}`);
     } finally {
-      worker.terminate();
       setRunning(false);
       setProgress(null);
     }

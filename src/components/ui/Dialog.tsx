@@ -8,9 +8,9 @@ import { onModalKey, useModalLayer } from './modal';
 
 /**
  * Centred dialog (UX spec §7.4), for a confirmation or a short explainer
- * ("Keyboard shortcuts"). Modal like Sheet: the page behind is inert, Tab
- * stays inside, Esc, the close button and a click outside close it, and
- * focus goes back to what opened it.
+ * ("Keyboard shortcuts"). The same modal layer as Sheet (ui/modal.ts): the
+ * page behind is inert, Tab stays inside, Esc, the close button and a click
+ * outside close it, and focus goes back to what opened it.
  */
 export function Dialog({
   title,
@@ -19,15 +19,18 @@ export function Dialog({
   footer,
   children,
   initialFocus,
+  alert = false,
   className,
 }: {
   title: string;
   description?: ReactNode;
   onClose(): void;
   footer?: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
   /** What gets focus on open; the first focusable element by default (the close button). */
   initialFocus?: () => HTMLElement | null | undefined;
+  /** A confirmation that interrupts (role alertdialog, narrower). */
+  alert?: boolean;
   className?: string;
 }) {
   const ids = { title: useId(), desc: useId() };
@@ -54,7 +57,7 @@ export function Dialog({
       >
         <div
           ref={panelRef}
-          role="dialog"
+          role={alert ? 'alertdialog' : 'dialog'}
           aria-modal="true"
           aria-labelledby={ids.title}
           aria-describedby={description ? ids.desc : undefined}
@@ -63,7 +66,8 @@ export function Dialog({
           onMouseDown={(e) => e.stopPropagation()}
           data-dialog=""
           className={cn(
-            'flex max-h-full w-full max-w-[560px] flex-col rounded-sm border border-line bg-panel text-fg shadow-overlay outline-none',
+            'flex max-h-full w-full flex-col rounded-sm border border-line bg-panel text-fg shadow-overlay outline-none',
+            alert ? 'max-w-[440px]' : 'max-w-[560px]',
             className
           )}
         >
@@ -82,11 +86,57 @@ export function Dialog({
               <X />
             </Button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{children}</div>
+          {children != null && <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3">{children}</div>}
           {footer && <div className="flex justify-end gap-2 border-t border-line px-4 py-3">{footer}</div>}
         </div>
       </div>
     </ModalHost>,
     host
+  );
+}
+
+/**
+ * A confirmation (§7.4) on the same modal layer: Tab stays inside, Esc and
+ * Cancel close it, and focus goes back to the button that opened it. Cancel
+ * has focus first, so Enter never confirms by accident.
+ */
+export function ConfirmDialog({
+  title,
+  description,
+  confirmLabel,
+  cancelLabel = 'Cancel',
+  onConfirm,
+  onClose,
+  children,
+}: {
+  title: string;
+  description?: ReactNode;
+  confirmLabel: string;
+  cancelLabel?: string;
+  onConfirm(): void;
+  onClose(): void;
+  children?: ReactNode;
+}) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog
+      alert
+      title={title}
+      description={description}
+      onClose={onClose}
+      initialFocus={() => cancel.current}
+      footer={
+        <>
+          <Button ref={cancel} onClick={onClose}>
+            {cancelLabel}
+          </Button>
+          <Button variant="danger" onClick={onConfirm}>
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      {children}
+    </Dialog>
   );
 }
