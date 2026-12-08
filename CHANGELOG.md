@@ -8,6 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Evaluate › Readers vs AI (#98).** Step 1's Readers vs AI is available. Step 2 imports a table of
+  case-level reads from a local file (a row per case, a column per reader, one for the AI and an
+  optional reference; "Download template"); reader columns are kept as Reader 1, 2… and case ids
+  as pseudonyms, on screen, in storage and in the CSV export. The reader-mask tools (agreement,
+  STAPLE consensus) moved here from Score cases, under "Reader masks on the open study". Step 3
+  is the AI's column. The comparison's Summary places the AI's agreement with the reference on
+  the readers' range with one sentence and a chip (Within the readers' range, Below, Above, or Too
+  few cases or readers under 3 readers or 10 shared cases). With the readers' majority as the
+  reference, each reader is scored against the others' majority (leave-one-out) and the AI against
+  all readers'; the page says so, and says "These readers only. This is not a multi-reader
+  multi-case (MRMC) analysis." Statistics gives reader-pair agreement, the AI minus the readers'
+  mean with a t interval, Fleiss' kappa, Gwet's AC1 and Krippendorff's alpha, each with a Term.
+  The palette's readers task and a Home link open it. Categorical reads only for now.
 - **New comparison › Cases from a dataset.** Step 2 offers a third source beside Run on images and
   Import results: a Library dataset. Choosing one previews its cases, how many have a reference
   and how many each model's stored results cover; results are matched to its cases on this device

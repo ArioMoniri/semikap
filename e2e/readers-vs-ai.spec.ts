@@ -1,0 +1,120 @@
+import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+
+/*
+ * Readers vs AI (#98): a table of case-level reads with four readers and an
+ * AI column goes through the four steps of New comparison. The Summary places
+ * the AI on the readers' range, and the export names readers "Reader N" only.
+ */
+
+const setup = (page: Page) => page.getByRole('region', { name: 'New comparison', exact: true });
+
+/** Every value in the profile data store, as one string. */
+async function profileDataDump(page: Page): Promise<string> {
+  return page.evaluate(
+    () =>
+      new Promise<string>((resolve, reject) => {
+        const open = indexedDB.open('tamias-profile-data');
+        open.onupgradeneeded = () => open.transaction?.abort();
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          if (!db.objectStoreNames.contains('kv')) return resolve('');
+          const tx = db.transaction('kv', 'readonly');
+          const all = tx.objectStore('kv').getAll();
+          const keys = tx.objectStore('kv').getAllKeys();
+          tx.oncomplete = () => resolve(JSON.stringify({ keys: keys.result, values: all.result }));
+          tx.onerror = () => reject(tx.error);
+        };
+      })
+  );
+}
+
+/**
+ * Twelve cases, four named readers and an AI. Reader 4 disagrees on three
+ * cases and the AI on one, so the AI sits inside the readers' range.
+ */
+function readsCsv(): string {
+  const truth = ['present', 'absent', 'present', 'present', 'absent', 'absent', 'present', 'absent', 'present', 'absent', 'present', 'absent'];
+  const flip = (v: string) => (v === 'present' ? 'absent' : 'present');
+  const rows = truth.map((t, i) => {
+    const r1 = t;
+    const r2 = i === 2 ? flip(t) : t;
+    const r3 = i === 5 ? flip(t) : t;
+    const r4 = i === 1 || i === 7 || i === 10 ? flip(t) : t;
+    const ai = i === 4 ? flip(t) : t;
+    return [`MRN-${1000 + i}`, r1, r2, r3, r4, ai].join(',');
+  });
+  return ['case,Dr Smith,Dr Jones,Dr Lee,Dr Patel,CAD-X', ...rows, ''].join('\n');
+}
+
+test('four readers and an AI column: set up in four steps, placed on the readers’ range, exported as Reader N', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/#/evaluate/new/type');
+
+  // 1. Readers vs AI is available.
+  await expect(setup(page)).not.toContainText('Not available yet');
+  await setup(page).getByRole('radio', { name: /^Readers vs AI/ }).check();
+  await setup(page).getByRole('button', { name: /^Next: choose the cases/ }).click();
+
+  // 2. A table of reads, from a local file.
+  await expect(page).toHaveURL(/#\/evaluate\/new\/cases$/);
+  await setup(page).getByTestId('reads-file').setInputFiles({ name: 'reads.csv', mimeType: 'text/csv', buffer: Buffer.from(readsCsv()) });
+  await expect(setup(page).getByRole('combobox', { name: "The AI's column" }).locator('option:checked')).toHaveText('CAD-X');
+  await expect(setup(page)).toContainText('12 cases, 4 readers');
+  await setup(page).getByRole('button', { name: 'Add these reads' }).click();
+  await expect(setup(page).getByRole('combobox', { name: 'Reads to compare' }).locator('option:checked')).toContainText('CAD-X');
+  // The preview names readers by number only.
+  await expect(setup(page)).toContainText('Reader 4');
+  await expect(setup(page)).not.toContainText(/Smith|Jones|Patel|MRN-/);
+  await setup(page).getByRole('button', { name: /^Next: choose the models/ }).click();
+
+  // 3. The AI from the table.
+  await expect(page).toHaveURL(/#\/evaluate\/new\/models$/);
+  await setup(page).getByRole('checkbox', { name: /^CAD-X/ }).check();
+  await setup(page).getByRole('button', { name: /^Next: review and run/ }).click();
+
+  // 4. Review and run.
+  await expect(setup(page).getByRole('textbox', { name: 'Name' })).toHaveValue('Readers vs CAD-X');
+  await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
+
+  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/);
+  const result = page.getByRole('region', { name: 'Readers vs CAD-X', exact: true });
+  const summary = result.getByRole('region', { name: 'Summary', exact: true });
+  await expect(summary.locator('[data-chip]')).toHaveText('Within the readers’ range');
+  await expect(summary.getByTestId('readers-sentence')).toHaveText('The AI agrees with the reference within the range of the 4 readers.');
+  await expect(summary.getByTestId('readers-range')).toHaveAttribute('aria-label', /CAD-X/);
+  // The fixed line, with a Term on MRMC (its definition is in the DOM, shown on demand).
+  await expect(summary.getByTestId('readers-mrmc')).toHaveText(/^These readers only\. This is not a multi-reader multi-case \(MRMC\).* analysis\.$/);
+  await expect(summary).toContainText('Each reader is scored against the other readers’ majority');
+  await expect(result.getByRole('table', { name: 'Agreement with the reference' })).toContainText('Reader 1');
+
+  // The export: Reader N, pseudonymous cases, no names.
+  const download = page.waitForEvent('download');
+  await result.getByRole('button', { name: 'Export (CSV)' }).click();
+  const csv = readFileSync((await (await download).path())!, 'utf8');
+  expect(csv).toContain('Reader 1');
+  expect(csv).toContain('Reader 4');
+  expect(csv).not.toMatch(/Smith|Jones|Lee|Patel|MRN-/);
+
+  // Nothing kept on this device names a reader or a case.
+  expect(await profileDataDump(page)).not.toMatch(/Smith|Jones|Dr Lee|Patel|MRN-/);
+  expect(errors).toEqual([]);
+});
+
+test('fewer than three readers or ten cases says so instead of placing the AI', async ({ page }) => {
+  await page.goto('/#/evaluate/new/type');
+  await setup(page).getByRole('radio', { name: /^Readers vs AI/ }).check();
+  await setup(page).getByRole('button', { name: /^Next: choose the cases/ }).click();
+  const csv = ['case,R1,R2,R3,AI', 'a,yes,yes,no,yes', 'b,no,no,no,no', 'c,yes,no,yes,yes', ''].join('\n');
+  await setup(page).getByTestId('reads-file').setInputFiles({ name: 'few.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await setup(page).getByRole('button', { name: 'Add these reads' }).click();
+  await setup(page).getByRole('button', { name: /^Next: choose the models/ }).click();
+  await setup(page).getByRole('checkbox', { name: /^AI/ }).check();
+  await setup(page).getByRole('button', { name: /^Next: review and run/ }).click();
+  await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
+  const summary = page.getByRole('region', { name: 'Summary', exact: true });
+  await expect(summary.locator('[data-chip]')).toHaveText('Too few cases or readers');
+  await expect(summary.getByTestId('readers-sentence')).toContainText('it needs 3 readers and 10 shared cases');
+});
