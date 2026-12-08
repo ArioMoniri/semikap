@@ -962,7 +962,7 @@ export function recentCommands(files: readonly RecentFile[], opts: RecentOptions
 const MAX_COMPARISONS = 50;
 
 /**
- * Each saved comparison by name (spec 6, Recent): opens `#/evaluate/<id>`.
+ * Each saved comparison by name (spec 6, Recent): opens `#/evaluate/<id>/summary`.
  * Its type and models find it too.
  */
 export function comparisonCommands(list: readonly ComparisonSummary[], now = Date.now()): Command[] {

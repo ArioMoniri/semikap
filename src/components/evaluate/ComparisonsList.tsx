@@ -12,6 +12,7 @@ import { boundResults, pairedAtDefaults } from '../../lib/benchmark/comparison-v
 import { recordModelKey } from '../../lib/eval/compare-records';
 import type { BenchmarkRecord } from '../../lib/benchmark/types';
 import { count, relativeTime } from '../../lib/ui/format';
+import { comparisonPath } from '../../lib/ui/evaluate-route';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { PageHeader } from '../ui/Panel';
@@ -125,7 +126,7 @@ export function ComparisonsList({
                 <Tr key={c.id}>
                   <Td>
                     <a
-                      href={`#/evaluate/${c.id}`}
+                      href={`#/evaluate/${comparisonPath(c.id)}`}
                       className="block truncate font-medium text-fg underline-offset-2 hover:text-accent hover:underline"
                       title={c.name}
                     >

@@ -1,24 +1,71 @@
 /**
- * One saved comparison (`#/evaluate/<id>`): its name, what it compares and
- * the existing results view bound to its own results: the Leaderboard's
- * answer, runs and statistics for scored records, the trace scoring for
- * agent work-ups. Rename and delete are here; the full comparison page
- * (UX spec §3.3, compare-results mockup) follows.
+ * One saved comparison (`#/evaluate/<id>/<tab>`, UX spec §3.3 and the
+ * compare-results mockup): its name, what it compares, and five tabs over its
+ * own results.
+ *
+ * - Summary: the verdict in plain words with its measures, what the verdict
+ *   means, the ranking for 3 or more models, the 3 cases where the models
+ *   disagree most and the next steps.
+ * - Cases: every case, ordered by disagreement, with a stepper and a Details
+ *   inspector for the selected case.
+ * - Statistics, Subgroups, Report: the Leaderboard's details, Analysis and
+ *   Governance, for this comparison's results.
+ *
+ * Only the open tab is mounted. The paired comparison's settings live here,
+ * so the Summary reads what Statistics sets, and while the page is hidden its
+ * results keep the records last shown (nothing is recomputed). Agent work-up
+ * comparisons keep their single trace view. Rename and delete are here.
  */
 
 import { useId, useMemo, useState, type ReactNode } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { COMPARISON_TYPE_LABELS, MAX_NAME, type Comparison } from '../../lib/benchmark/comparisons';
 import { boundResults } from '../../lib/benchmark/comparison-verdict';
+import {
+  CHIP_MEANING,
+  casesByDisagreement,
+  nextSteps,
+  ranking,
+  topDisagreements,
+  type CaseRow,
+} from '../../lib/benchmark/comparison-summary';
+import { headlineMetrics } from '../../lib/benchmark/answer';
+import { displayNames, metricInfo, type MetricInfo } from '../../lib/benchmark/verdict';
+import { defaultCompareMetric, isBuiltinMetric, metricMapsByModel, type CompareMetric } from '../../lib/eval/compare-records';
 import type { BenchmarkRecord } from '../../lib/benchmark/types';
 import { useComparisonStore } from '../../lib/state/comparisonStore';
+import { COMPARISON_TABS, COMPARISON_TAB_TITLES, type ComparisonTab } from '../../lib/ui/evaluate-route';
 import { count } from '../../lib/ui/format';
+import { directionText } from '../../lib/ui/glossary';
+import { pairedOptions, summarizeOptions } from '../../lib/ui/options-summary';
+import { cn } from '../../lib/ui/cn';
 import { Button } from '../ui/Button';
+import { CollapsibleSection } from '../ui/Collapsible';
 import { EmptyState } from '../ui/EmptyState';
 import { Input } from '../ui/Input';
-import { InlineMessage, PageHeader } from '../ui/Panel';
+import { InlineMessage, KeyValue, PageHeader, PanelHeader } from '../ui/Panel';
 import { ConfirmDialog } from '../ui/Sheet';
+import { Table, THead, Td, Th, Tr } from '../ui/Table';
+import { Tabs, tabPanelProps } from '../ui/Tabs';
+import { Term } from '../ui/Term';
+import { RankVerdictChip } from '../ui/VerdictChip';
+import { ComparisonAnswer } from '../ComparisonAnswer';
 import { TraceEvalPanel } from '../TraceEvalPanel';
+import { useComparisonAnswer, usePairedComparison, type PairedComparison } from '../usePairedComparison';
+import { useLastShown, useSameItems } from '../useSteady';
+
+/** Where "Open in viewer" goes: Review's Open step, to open the case's image from this device. */
+const VIEWER_HREF = '#/review/radiology/open';
+
+/** The tabs drawn from today's Evaluate pages, for this comparison's results. */
+export interface ComparisonViews {
+  /** The Leaderboard's details, with the page's paired comparison. */
+  statistics(paired: PairedComparison): ReactNode;
+  /** Analysis: completeness, subgroups, concordance, failures, case review. */
+  subgroups(records: BenchmarkRecord[]): ReactNode;
+  /** Governance: model card, Freeze comparison, the reproducibility bundle. */
+  report(records: BenchmarkRecord[]): ReactNode;
+}
 
 function Shell({ titleId, children }: { titleId: string; children: ReactNode }) {
   return (
@@ -38,16 +85,22 @@ function BackLink({ onBack }: { onBack(): void }) {
 
 export function ComparisonPage({
   id,
+  tab,
+  active,
   records,
   onBack,
-  renderResults,
+  onTab,
+  views,
 }: {
   id: string;
+  tab: ComparisonTab;
+  /** The page is shown (Evaluate is the open workspace). */
+  active: boolean;
   records: readonly BenchmarkRecord[];
   /** Back to the list (also after a delete). */
   onBack(): void;
-  /** The Leaderboard's results view for the given records. */
-  renderResults(records: BenchmarkRecord[]): ReactNode;
+  onTab(tab: ComparisonTab): void;
+  views: ComparisonViews;
 }) {
   const titleId = useId();
   const comparison = useComparisonStore((s) => s.list.find((c) => c.id === id));
@@ -77,20 +130,37 @@ export function ComparisonPage({
       </Shell>
     );
   }
-  return <Loaded key={comparison.id} comparison={comparison} records={records} onBack={onBack} renderResults={renderResults} titleId={titleId} />;
+  return (
+    <Loaded
+      comparison={comparison}
+      tab={tab}
+      active={active}
+      records={records}
+      onBack={onBack}
+      onTab={onTab}
+      views={views}
+      titleId={titleId}
+    />
+  );
 }
 
 function Loaded({
   comparison: c,
+  tab,
+  active,
   records,
   onBack,
-  renderResults,
+  onTab,
+  views,
   titleId,
 }: {
   comparison: Comparison;
+  tab: ComparisonTab;
+  active: boolean;
   records: readonly BenchmarkRecord[];
   onBack(): void;
-  renderResults(records: BenchmarkRecord[]): ReactNode;
+  onTab(tab: ComparisonTab): void;
+  views: ComparisonViews;
   titleId: string;
 }) {
   const rename = useComparisonStore((s) => s.rename);
@@ -98,7 +168,14 @@ function Loaded({
   const [editing, setEditing] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const bound = boundResults(c, records);
+  const tabsId = useId();
+
+  // While hidden, keep the records last shown; a rebuilt list with the same
+  // results is the same list. Either way the paired tests are not redone.
+  const shown = useLastShown(records, active);
+  const bound = useMemo(() => boundResults(c, shown), [c, shown]);
+  const boundRecords = useSameItems(bound.records) as BenchmarkRecord[];
+  const paired = usePairedComparison(boundRecords);
 
   const traceBinding = useMemo(
     () => (c.results.store === 'traces' ? { files: c.results.traceFiles, models: c.models.map((m) => m.id) } : undefined),
@@ -194,7 +271,7 @@ function Loaded({
         <section className="rounded-sm border border-line bg-panel p-3" aria-label="Trace scores">
           <TraceEvalPanel key={`traces-${c.id}`} bound={traceBinding} />
         </section>
-      ) : bound.records.length === 0 ? (
+      ) : boundRecords.length === 0 ? (
         <EmptyState
           title="This comparison's results were cleared"
           actions={
@@ -206,8 +283,375 @@ function Loaded({
           Its scores were removed from this profile. Delete it, or set up a new comparison.
         </EmptyState>
       ) : (
-        renderResults(bound.records)
+        <>
+          <Tabs
+            label="Comparison"
+            idBase={tabsId}
+            value={tab}
+            onChange={onTab}
+            className="px-0"
+            items={COMPARISON_TABS.map((t) =>
+              t === 'cases'
+                ? {
+                    id: t,
+                    label: (
+                      <>
+                        {COMPARISON_TAB_TITLES[t]} <span className="text-muted">{c.cases}</span>
+                      </>
+                    ),
+                    ariaLabel: `${COMPARISON_TAB_TITLES[t]}, ${count(c.cases, 'case')}`,
+                  }
+                : { id: t, label: COMPARISON_TAB_TITLES[t] }
+            )}
+          />
+          {COMPARISON_TABS.map((t) => (
+            <div key={t} {...tabPanelProps(tabsId, t, t === tab)} className="space-y-4">
+              {t === tab &&
+                (t === 'summary' ? (
+                  <SummaryTab paired={paired} onTab={onTab} />
+                ) : t === 'cases' ? (
+                  <CasesTab paired={paired} />
+                ) : t === 'statistics' ? (
+                  views.statistics(paired)
+                ) : t === 'subgroups' ? (
+                  views.subgroups(boundRecords)
+                ) : (
+                  views.report(boundRecords)
+                ))}
+            </div>
+          ))}
+        </>
       )}
     </Shell>
+  );
+}
+
+// ---------------------------------------------------------------- shared
+
+/** The deciding measure, the models in rank order (best first) and every case by disagreement. */
+function useDeciding(paired: PairedComparison) {
+  const { records, metric, meta, lb, models } = paired;
+  return useMemo(() => {
+    const info = metricInfo(meta.key, meta.label, meta.higherIsBetter);
+    const order = lb ? lb.rows.map((r) => r.id) : [...models];
+    const rows = casesByDisagreement(metricMapsByModel(records, metric), order);
+    return { info, order, names: displayNames(order), rows };
+  }, [records, metric, meta, lb, models]);
+}
+
+function MeasureLabel({ info }: { info: MetricInfo }) {
+  const key = info.key as CompareMetric;
+  return isBuiltinMetric(key) ? <Term id={key} variant="short" /> : <>{info.plain}</>;
+}
+
+function direction(info: MetricInfo): string {
+  return directionText(info.higherIsBetter ? 'higher' : 'lower');
+}
+
+/** A per-case value or mean: 3 decimals for a score from 0 to 1 (Dice 0.871), as a difference elsewhere (HD95 7.4). */
+function shownValue(v: number | undefined, info: MetricInfo): string {
+  return v === undefined || !Number.isFinite(v) ? '—' : v.toFixed(info.range ? Math.max(3, info.decimals) : info.decimals);
+}
+
+const LINK = 'text-accent underline-offset-2 hover:underline';
+const H2 = 'text-title font-semibold text-fg';
+
+// ---------------------------------------------------------------- Summary
+
+function SummaryTab({ paired, onTab }: { paired: PairedComparison; onTab(tab: ComparisonTab): void }) {
+  const answer = useComparisonAnswer(paired, true);
+  const { info, names, rows } = useDeciding(paired);
+  const { models, lb, mode, meta, margin } = paired;
+  const ranked = useMemo(() => (models.length >= 3 ? ranking(lb, mode, meta, margin) : null), [models.length, lb, mode, meta, margin]);
+  const options = summarizeOptions(
+    pairedOptions({
+      metric: paired.metric,
+      metricLabel: meta.label,
+      defaultMetric: defaultCompareMetric(paired.records, { perCase: true }),
+      mode,
+      baseline: paired.base,
+      adjust: paired.adjust,
+      alpha: paired.alpha,
+      margin,
+    })
+  );
+  const worst = topDisagreements(rows);
+  const headingId = useId();
+
+  return (
+    <>
+      {answer ? (
+        <div className="space-y-2">
+          <ComparisonAnswer answer={answer} />
+          <p className="text-body text-fg" data-testid="verdict-meaning">
+            {CHIP_MEANING[answer.verdict.chip]}
+          </p>
+        </div>
+      ) : (
+        <EmptyState compact title="No verdict for these results">
+          {paired.error ??
+            'A verdict needs two models scored on the same cases with a measure per case. Statistics shows every test that can run.'}
+        </EmptyState>
+      )}
+      <p className="text-body-sm text-muted">
+        Analysis: {options.summary}
+        {options.isDefault ? ', the defaults.' : `; changed: ${options.changed.join(', ')}.`}{' '}
+        <button type="button" className={LINK} onClick={() => onTab('statistics')}>
+          Change in Statistics
+        </button>
+      </p>
+
+      {ranked && (
+        <section aria-labelledby={`${headingId}-rank`} className="space-y-2">
+          <h2 id={`${headingId}-rank`} className={H2}>
+            Ranking
+          </h2>
+          <Table aria-label="Ranking">
+            <THead>
+              <tr>
+                <Th numeric>Rank</Th>
+                <Th>Model</Th>
+                <Th numeric aria-sort={info.higherIsBetter ? 'descending' : 'ascending'}>
+                  Mean <MeasureLabel info={info} />
+                  <span className="block font-normal text-muted">{direction(info)}</span>
+                </Th>
+                <Th numeric>Cases</Th>
+                <Th>Against the best</Th>
+              </tr>
+            </THead>
+            <tbody>
+              {ranked.map((r) => (
+                <Tr key={r.id}>
+                  <Td numeric>{r.rank}</Td>
+                  <Td className="font-medium" title={r.id}>
+                    {names(r.id)}
+                  </Td>
+                  <Td numeric>{shownValue(r.mean, info)}</Td>
+                  <Td numeric>{r.n}</Td>
+                  <Td>
+                    <RankVerdictChip chip={r.chip} />
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </Table>
+        </section>
+      )}
+
+      {worst.length > 0 && (
+        <section aria-labelledby={`${headingId}-disagree`} className="space-y-2">
+          <h2 id={`${headingId}-disagree`} className={H2}>
+            Where they disagree most
+          </h2>
+          <CaseTable rows={worst} paired={paired} label="Cases where the models disagree most" viewer />
+        </section>
+      )}
+
+      <section aria-labelledby={`${headingId}-next`} className="space-y-1.5">
+        <h2 id={`${headingId}-next`} className={H2}>
+          Next steps
+        </h2>
+        <ul className="space-y-1 text-body">
+          {nextSteps(answer?.verdict.chip ?? null).map(({ label, target }) => (
+            <li key={label} className="flex items-center gap-1.5">
+              <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 text-subtle" />
+              {'tab' in target ? (
+                <button type="button" className={LINK} onClick={() => onTab(target.tab)}>
+                  {label}
+                </button>
+              ) : (
+                <a className={LINK} href={target.href}>
+                  {label}
+                </a>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+    </>
+  );
+}
+
+/** Cases with each model's value on the deciding measure and the gap between them. */
+function CaseTable({
+  rows,
+  paired,
+  label,
+  viewer,
+  selected,
+  onSelect,
+}: {
+  rows: readonly CaseRow[];
+  paired: PairedComparison;
+  label: string;
+  /** Each row links to the viewer (Summary). */
+  viewer?: boolean;
+  selected?: string | null;
+  /** Each case selects its row (Cases). */
+  onSelect?(caseId: string): void;
+}) {
+  const { info, order, names } = useDeciding(paired);
+  const two = order.length === 2;
+  return (
+    <Table aria-label={label}>
+      <THead>
+        <tr>
+          <Th>Case</Th>
+          {order.map((id) => (
+            <Th key={id} numeric className="max-w-[16ch] truncate" title={id}>
+              {names(id)}
+              <span className="block font-normal text-muted">
+                <MeasureLabel info={info} />
+              </span>
+            </Th>
+          ))}
+          <Th numeric className="whitespace-normal">
+            {two ? 'Difference' : 'Gap'}
+            <span className="block font-normal text-muted">
+              {two ? `${names(order[0]!)} − ${names(order[1]!)}` : 'Largest − smallest'}
+            </span>
+          </Th>
+          {viewer && (
+            <Th>
+              <span className="sr-only">Viewer</span>
+            </Th>
+          )}
+        </tr>
+      </THead>
+      <tbody>
+        {rows.map((r) => {
+          const diff = two ? (r.values[0] ?? NaN) - (r.values[1] ?? NaN) : r.gap;
+          const isSelected = selected === r.caseId;
+          return (
+            <Tr key={r.caseId} aria-current={isSelected || undefined} className={cn(isSelected && 'bg-accent-soft')}>
+              <Td className="max-w-[18ch] truncate font-medium" title={r.caseId}>
+                {onSelect ? (
+                  <button type="button" className={cn(LINK, 'text-left')} onClick={() => onSelect(r.caseId)}>
+                    {r.caseId}
+                  </button>
+                ) : (
+                  r.caseId
+                )}
+              </Td>
+              {r.values.map((v, i) => (
+                <Td key={order[i]} numeric>
+                  {shownValue(v, info)}
+                </Td>
+              ))}
+              <Td numeric>
+                {!Number.isFinite(diff)
+                  ? '—'
+                  : `${two && diff > 0 ? '+' : ''}${diff < 0 ? '−' : ''}${Math.abs(diff).toFixed(info.decimals)}`}
+              </Td>
+              {viewer && (
+                <Td>
+                  <a
+                    className={LINK}
+                    href={VIEWER_HREF}
+                    aria-label={`Open ${r.caseId} in the viewer`}
+                    title="Open this case's image from this device in Review"
+                  >
+                    Open in viewer
+                  </a>
+                </Td>
+              )}
+            </Tr>
+          );
+        })}
+      </tbody>
+    </Table>
+  );
+}
+
+// ---------------------------------------------------------------- Cases
+
+function CasesTab({ paired }: { paired: PairedComparison }) {
+  const { info, rows } = useDeciding(paired);
+  const [selected, setSelected] = useState<string | null>(null);
+  const at = selected === null ? -1 : rows.findIndex((r) => r.caseId === selected);
+  const step = (by: number) => {
+    const next = at < 0 ? (by > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, at + by));
+    setSelected(rows[next]?.caseId ?? null);
+  };
+
+  return (
+    <div className="flex items-start gap-4">
+      <div className="min-w-0 flex-1 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-body text-muted">
+            Each model's <MeasureLabel info={info} /> per case ({direction(info).toLowerCase()}), where they disagree most first.
+          </p>
+          <div className="flex items-center gap-1" role="group" aria-label="Step through the cases">
+            <Button size="xs" variant="ghost" onClick={() => step(-1)} disabled={at === 0}>
+              <ChevronLeft /> Previous
+            </Button>
+            <span className="min-w-[9ch] text-center text-body-sm tabular-nums text-muted" aria-live="polite">
+              {at < 0 ? count(rows.length, 'case') : `${at + 1} of ${rows.length}`}
+            </span>
+            <Button size="xs" variant="ghost" onClick={() => step(1)} disabled={at === rows.length - 1}>
+              Next <ChevronRight />
+            </Button>
+          </div>
+        </div>
+        <CaseTable rows={rows} paired={paired} label="Cases" selected={selected} onSelect={setSelected} />
+      </div>
+      {selected !== null && <CaseDetails caseId={selected} paired={paired} onClose={() => setSelected(null)} />}
+    </div>
+  );
+}
+
+/** The selected case (spec §7.2): what it is, each headline measure per model, and the viewer. */
+function CaseDetails({ caseId, paired, onClose }: { caseId: string; paired: PairedComparison; onClose(): void }) {
+  const { order, names } = useDeciding(paired);
+  const { records, metricOptions, metric } = paired;
+  const measures = useMemo(
+    () =>
+      headlineMetrics(metricOptions, metric).map((m) => ({
+        info: metricInfo(m.key, m.label, m.higherIsBetter),
+        maps: metricMapsByModel(records, m.key),
+      })),
+    [records, metricOptions, metric]
+  );
+  const ref = records.find((r) => r.case.caseId === caseId)?.case;
+  const facts: [ReactNode, ReactNode][] = [['Case', <span title={caseId}>{caseId}</span>]];
+  if (ref?.imageName && ref.imageName !== caseId) facts.push(['Image', <span title={ref.imageName}>{ref.imageName}</span>]);
+  if (ref?.referenceName) facts.push(['Reference', <span title={ref.referenceName}>{ref.referenceName}</span>]);
+  if (ref?.patientId) facts.push(['Patient', ref.patientId]);
+
+  return (
+    <aside
+      aria-label="Details"
+      className="sticky top-0 flex w-80 shrink-0 flex-col rounded-sm border border-line bg-panel"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose();
+      }}
+    >
+      <PanelHeader
+        title="Details"
+        actions={
+          <Button size="icon-sm" variant="ghost" aria-label="Close details" onClick={onClose}>
+            <X />
+          </Button>
+        }
+      />
+      <CollapsibleSection title="Case" defaultOpen>
+        <KeyValue rows={facts} />
+      </CollapsibleSection>
+      {order.map((id) => (
+        <CollapsibleSection key={id} title={names(id)} defaultOpen>
+          <KeyValue
+            rows={measures.map(({ info, maps }): [ReactNode, ReactNode] => [
+              <MeasureLabel key={info.key} info={info} />,
+              shownValue(maps.get(id)?.get(caseId), info),
+            ])}
+          />
+        </CollapsibleSection>
+      ))}
+      <div className="p-3">
+        <a className={LINK} href={VIEWER_HREF} title="Open this case's image from this device in Review">
+          Open in viewer
+        </a>
+      </div>
+    </aside>
   );
 }

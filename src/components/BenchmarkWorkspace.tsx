@@ -13,7 +13,7 @@
  * survive switching pages.
  */
 
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import * as Comlink from 'comlink';
 import { Crosshair, Download, Play, Printer, Trash2, Upload, X } from 'lucide-react';
 import { useAppStore, type VolumeRecord } from '../lib/state/store';
@@ -38,12 +38,12 @@ import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../lib/metrics
 import { readDicomSeg } from '../lib/datasets/dicom-seg-import';
 import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } from '../lib/ui/workspace';
-import { parseSetupPath, setupPath, type SetupStep } from '../lib/ui/evaluate-route';
+import { comparisonPath, parseComparisonPath, parseSetupPath, setupPath, type SetupStep } from '../lib/ui/evaluate-route';
 import { useComparisonStore } from '../lib/state/comparisonStore';
 import { comparisonsUsing } from '../lib/benchmark/comparison-verdict';
 import type { Comparison } from '../lib/benchmark/comparisons';
 import { ComparisonsList } from './evaluate/ComparisonsList';
-import { ComparisonPage } from './evaluate/ComparisonPage';
+import { ComparisonPage, type ComparisonViews } from './evaluate/ComparisonPage';
 import { NewComparison } from './evaluate/NewComparison';
 import { count } from '../lib/ui/format';
 import { alignToLabelSchema, labelName, segmentNameMap, type LabelNames } from '../lib/benchmark/label-names';
@@ -88,7 +88,8 @@ import { profileSalt } from '../lib/workspace/profiles';
 import { BenchmarkBatchPanel } from './BenchmarkBatchPanel';
 import { BenchmarkResultsImportPanel } from './BenchmarkResultsImportPanel';
 import { DecisionSection, ModelComparePanel } from './ModelComparePanel';
-import { useComparisonAnswer, usePairedComparison } from './usePairedComparison';
+import { useComparisonAnswer, usePairedComparison, type PairedComparison } from './usePairedComparison';
+import { useLastShown } from './useSteady';
 import { answerReport } from '../lib/benchmark/answer';
 import { ANSWER_ANCHOR, ComparisonAnswer } from './ComparisonAnswer';
 import { CollapsibleSection } from './ui/Collapsible';
@@ -420,9 +421,9 @@ function Page({
 }
 
 /**
- * The Leaderboard's results: the answer first, then the runs, readers, paired
- * comparison and statistics, for the given records. The Leaderboard shows all
- * the profile's records; a saved comparison (`#/evaluate/<id>`) shows its own.
+ * The Leaderboard page's results: every result in the profile, with its own
+ * test settings. While the page is hidden it keeps the records it last
+ * showed, so nothing below is recomputed until it is shown again.
  */
 function LeaderboardResults({
   records,
@@ -432,18 +433,44 @@ function LeaderboardResults({
   onClear,
 }: {
   records: BenchmarkRecord[];
-  /** The page is shown (hidden pages stay mounted; the answer is computed only while shown). */
+  /** The page is shown (hidden pages stay mounted). */
+  active: boolean;
+  entries: ReturnType<typeof useRegistry>;
+  dicomDataset: StoredDicomDataset | null;
+  onClear(): void;
+}) {
+  const shown = useLastShown(records, active);
+  const paired = usePairedComparison(shown);
+  return <ResultsDetails paired={paired} active={active} entries={entries} dicomDataset={dicomDataset} onClear={onClear} />;
+}
+
+/**
+ * The results view for a paired comparison's records: the answer first, then
+ * the runs, readers, paired comparison and statistics. The Leaderboard shows
+ * all the profile's records; a saved comparison's Statistics tab
+ * (`#/evaluate/<id>/statistics`) shows its own, with the settings its Summary
+ * reads. Memoised: a parent's re-render with the same inputs does no work.
+ */
+const ResultsDetails = memo(function ResultsDetails({
+  paired,
+  active,
+  entries,
+  dicomDataset,
+  onClear,
+}: {
+  paired: PairedComparison;
+  /** The view is shown; the answer is computed only then. */
   active: boolean;
   entries: ReturnType<typeof useRegistry>;
   dicomDataset: StoredDicomDataset | null;
   /** Clear every stored result (the Leaderboard only). */
   onClear?: () => void;
 }) {
+  const records = paired.records;
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const readerCases = useBenchmarkStore((s) => s.readerCases);
   const backend = useAppStore((s) => s.backend);
   // The paired comparison: its answer sits at the top, its details further down.
-  const paired = usePairedComparison(records);
   const answer = useComparisonAnswer(paired, active);
   const summary = summarizeSegmentation(records);
   // Reader-to-reader agreement from Score cases, and each model set against it.
@@ -602,7 +629,7 @@ function LeaderboardResults({
             </Block>
     </>
   );
-}
+});
 
 export function BenchmarkWorkspace({
   nav,
@@ -625,6 +652,7 @@ export function BenchmarkWorkspace({
   const comparisonsLoaded = useComparisonStore((s) => s.loaded);
   const removeComparisons = useComparisonStore((s) => s.remove);
   const [clearing, setClearing] = useState(false);
+  const openClear = useCallback(() => setClearing(true), []);
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const reference = useBenchmarkStore((s) => s.reference);
   const setReference = useBenchmarkStore((s) => s.setReference);
@@ -980,6 +1008,16 @@ export function BenchmarkWorkspace({
     onRoute('new', path, replace);
   }
   const setup = page === 'new' ? parseSetupPath(sub) : null;
+  const comparison = page === 'result' ? parseComparisonPath(sub) : null;
+  // A saved comparison's Statistics, Subgroups and Report tabs: today's
+  // Leaderboard details, Analysis and Governance, for its own results.
+  const comparisonViews: ComparisonViews = {
+    statistics: (paired) => <ResultsDetails paired={paired} active={!hidden} entries={entries} dicomDataset={dicomDataset} />,
+    subgroups: (bound) => <BenchmarkAnalysisPanel records={bound} profileId={profileId} />,
+    report: (bound) => (
+      <BenchmarkGovernancePanel profileId={profileId} entries={entries} loadedModel={model} reference={reference} records={bound} />
+    ),
+  };
 
   return (
     <main hidden={hidden} data-view="evaluate" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none" aria-label="Evaluate">
@@ -1019,15 +1057,16 @@ export function BenchmarkWorkspace({
             }
           />
         )}
-        {page === 'result' && sub && (
+        {comparison && (
           <ComparisonPage
-            key={sub}
-            id={sub}
+            key={comparison.id}
+            id={comparison.id}
+            tab={comparison.tab}
+            active={!hidden}
             records={records}
             onBack={() => onOpenPanel('comparisons')}
-            renderResults={(bound) => (
-              <LeaderboardResults records={bound} active={!hidden} entries={entries} dicomDataset={dicomDataset} />
-            )}
+            onTab={(tab) => onRoute('result', comparisonPath(comparison.id, tab))}
+            views={comparisonViews}
           />
         )}
         <Page
@@ -1199,7 +1238,7 @@ export function BenchmarkWorkspace({
               active={!hidden && page === 'leaderboard'}
               entries={entries}
               dicomDataset={dicomDataset}
-              onClear={() => setClearing(true)}
+              onClear={openClear}
             />
           )}
         </Page>

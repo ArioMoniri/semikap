@@ -8,6 +8,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Evaluate › A comparison's page.** A saved comparison opens at `#/evaluate/<id>/<tab>` with five
+  tabs over its own results (UX spec §3.3). Summary gives the verdict sentence and chip, the
+  headline measures with "Higher is better" or "Lower is better", one plain line on what the
+  verdict means, the analysis settings, the 3 cases where the models disagree most (each with
+  "Open in viewer") and up to 3 next steps for the verdict. With 3 or more models it also ranks
+  them: rank, the mean of the deciding measure with its direction, and a Best, Similar or Worse
+  chip per model. Cases lists every case by how much the models disagree, with Previous and Next
+  and a Details inspector for the selected case (its measures per model). Statistics holds what
+  the Leaderboard shows, unchanged; Subgroups is Analysis and Report is Governance, for this
+  comparison's results. The Summary reads the settings changed in Statistics. Only the open tab
+  is on the page, and a hidden comparison or Leaderboard does not recompute its tests.
+  `#/evaluate/<id>` opens the Summary; the old Leaderboard and Analysis links still open those
+  pages, which show every result in the profile.
+
 - **Evaluate › Comparisons and New comparison.** `#/evaluate` now lists the profile's saved
   comparisons (name, type, models, cases, date and the verdict at the default settings). "Compare
   two models" opens a four-step setup at `#/evaluate/new/<step>`: what you are comparing, the cases
