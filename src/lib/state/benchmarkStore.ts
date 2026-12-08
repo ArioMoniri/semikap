@@ -43,7 +43,7 @@ interface BenchmarkState {
 
   /** Reader-to-reader agreement per case, for the reader band; kept per profile. */
   readerCases: ReaderCaseAgreement[];
-  /** Add a case's reader agreement, replacing an earlier one for the same case. */
+  /** Add a case's reader agreement (keyed by its pseudonymous case key), replacing an earlier one for the same case. */
   addReaderCase(c: ReaderCaseAgreement): void;
   clearReaderCases(): void;
   /** Read the profile's saved reader cases (on start and on a profile switch). */

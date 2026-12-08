@@ -16,7 +16,7 @@ import { warnStorage } from '../fs/storage-probe';
 import { isEmbeddingSet, type EmbeddingSet } from '../monitor/embedding-sets';
 import { migrateMonitorRecord, parseMonitorRecord, type MonitorRecord } from '../monitor/schema';
 import { profileScope } from '../workspace/profiles';
-import type { ReaderCaseAgreement } from '../agreement/reader-band';
+import { isCaseKey, type ReaderCaseAgreement } from '../agreement/reader-band';
 
 /** Minimal async key/value surface. */
 export interface AsyncKV {
@@ -258,7 +258,8 @@ function isReaderCase(v: unknown): v is ReaderCaseAgreement {
   if (!v || typeof v !== 'object') return false;
   const c = v as Partial<ReaderCaseAgreement>;
   return (
-    typeof c.caseId === 'string' &&
+    // Only pseudonymous case keys are kept; an entry keyed on a name is dropped.
+    isCaseKey(c.caseId) &&
     Array.isArray(c.readers) &&
     c.readers.every((r) => typeof r === 'string') &&
     Array.isArray(c.pairDice) &&
@@ -267,11 +268,14 @@ function isReaderCase(v: unknown): v is ReaderCaseAgreement {
 }
 
 /**
- * The cases whose readers were compared, for the reader range. Reader names
- * are the pseudonymous labels ("Reader 1") or names the user typed, never
- * file names.
+ * The cases whose readers were compared, for the reader range. Cases are
+ * kept under their pseudonymous case key (`caseKeyOf`); entries keyed on
+ * anything else are neither written nor read. Reader names are the
+ * pseudonymous labels ("Reader 1") or names the user typed, never file names.
  */
-export async function saveReaderCases(profileId: string, cases: readonly ReaderCaseAgreement[], store?: AsyncKV): Promise<void> {
+export async function saveReaderCases(profileId: string, all: readonly ReaderCaseAgreement[], store?: AsyncKV): Promise<void> {
+  // Never write a case keyed on anything but a pseudonym.
+  const cases = all.filter(isReaderCase);
   if (cases.length === 0) await kv(store).delete(keyFor(profileId, KEYS.readerCases));
   else await kv(store).set(keyFor(profileId, KEYS.readerCases), [...cases]);
 }

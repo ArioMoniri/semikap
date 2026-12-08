@@ -104,25 +104,34 @@ function estN(p: { x: number; n: number; estimate: number; low: number; high: nu
   return p.n > 0 ? `${p.x}/${p.n}: ${est(p)}` : '—';
 }
 
-/** Models against reader variability: the readers' band, each model's Dice next to it, and a verdict. */
+/**
+ * Models against reader variability: the readers' band over all their cases,
+ * then each model against the band on the cases it shares with the readers.
+ */
 function readerVariabilityHtml({ band, models }: { band: ReaderBand; models: ModelAgainstReaders[] }): string {
   const out: string[] = ['<h2>Models against reader variability</h2>'];
   out.push(
     `<p class="meta">${band.readers.length} readers (${escapeHtml(band.readers.join(', '))}) on ${band.cases} case${band.cases === 1 ? '' : 's'}; ` +
-      `${band.pairs} reader pair${band.pairs === 1 ? '' : 's'}. Pairwise Dice between readers: mean ${fmt(band.mean, 3)}, range ${fmt(band.min, 3)} to ${fmt(band.max, 3)}.</p>`,
+      `${band.pairs} reader pair${band.pairs === 1 ? '' : 's'}. Each pair's mean Dice over the cases: mean ${fmt(band.mean, 3)}, range ${fmt(band.min, 3)} to ${fmt(band.max, 3)}. ` +
+      'Each model below is set against the reader pairs on the cases it shares with the readers.</p>',
   );
-  out.push('<table>', thead(['Model', 'Version', 'Cases', 'Mean Dice with reference', 'Readers: mean pairwise Dice', 'Readers: range', 'Verdict']), '<tbody>');
+  out.push(
+    '<table>',
+    thead(['Model', 'Version', 'Shared cases', 'Mean Dice with reference', 'Reader-pair means: range (mean)', 'Model minus readers (95% CI)', 'Verdict']),
+    '<tbody>',
+  );
+  const verdicts = { below: 'Below reader range', within: 'Within reader range', above: 'Above reader range', 'no-overlap': 'No shared cases' };
   for (const m of models) {
-    const verdict = { below: 'Below reader range', within: 'Within reader range', above: 'Above reader range' }[m.verdict];
+    const d = m.difference;
     out.push(
       tr([
         escapeHtml(m.modelName),
         escapeHtml(m.modelVersion),
-        `${m.cases}${m.sameCases ? '' : ' (not the readers\u2019 cases)'}`,
-        fmt(m.meanDice, 3),
-        fmt(band.mean, 3),
-        `${fmt(band.min, 3)}–${fmt(band.max, 3)}`,
-        verdict,
+        String(m.cases),
+        m.band ? fmt(m.meanDice, 3) : '—',
+        m.band ? `${fmt(m.band.min, 3)}–${fmt(m.band.max, 3)} (${fmt(m.band.mean, 3)})` : '—',
+        d ? `${fmt(d.mean, 3)}${Number.isFinite(d.low) ? ` (${fmt(d.low, 3)} to ${fmt(d.high, 3)})` : ''}` : '—',
+        verdicts[m.verdict],
       ]),
     );
   }

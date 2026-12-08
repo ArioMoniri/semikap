@@ -57,6 +57,11 @@ export interface BenchmarkCaseRef {
   imageSha256?: string;
   /** Reference/ground-truth file name (segmentation). */
   referenceName?: string;
+  /**
+   * Pseudonymous key of the case (`caseKey`: HMAC of its series UID, image
+   * hash or name under the profile's salt), used to match it with readers.
+   */
+  caseKey?: string;
   /** Fingerprint of a consensus reference (tamias.consensus.v1), when the reference is one. */
   referenceFingerprint?: string;
   /** Pseudonymous patient id, when several cases (lesions, images) share a patient. */

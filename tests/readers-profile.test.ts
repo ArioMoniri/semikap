@@ -43,8 +43,8 @@ function fakeLocalStorage() {
 }
 
 const [organs, brain] = [EXAMPLE_LABEL_SCHEMAS[0]!, EXAMPLE_LABEL_SCHEMAS[1]!];
-const caseA: ReaderCaseAgreement = { caseId: 'case-1', readers: ['Reader 1', 'Reader 2'], pairDice: [{ a: 'Reader 1', b: 'Reader 2', value: 0.8 }] };
-const caseB: ReaderCaseAgreement = { caseId: 'case-2', readers: ['Reader 1', 'Reader 2'], pairDice: [{ a: 'Reader 1', b: 'Reader 2', value: 0.7 }] };
+const caseA: ReaderCaseAgreement = { caseId: 'case-00000000000000a1', readers: ['Reader 1', 'Reader 2'], pairDice: [{ a: 'Reader 1', b: 'Reader 2', value: 0.8 }] };
+const caseB: ReaderCaseAgreement = { caseId: 'case-00000000000000b2', readers: ['Reader 1', 'Reader 2'], pairDice: [{ a: 'Reader 1', b: 'Reader 2', value: 0.7 }] };
 
 let ls: ReturnType<typeof fakeLocalStorage>;
 beforeEach(() => {
@@ -105,12 +105,23 @@ describe('reader range per profile', () => {
     await saveReaderCases('p2', [caseA], data);
     expect(await loadReaderCases('p1', data)).toEqual([caseA, caseB]);
     expect(await loadReaderCases('p2', data)).toEqual([caseA]);
-    expect(readerBand(await loadReaderCases('p1', data))!.pairs).toBe(2);
+    expect(readerBand(await loadReaderCases('p1', data))!.pairMeans[0]!.cases).toBe(2);
     await data.set(data.keys().find((k) => k.endsWith('__u_p2'))!, [caseA, { caseId: 3 }, null]);
     expect(await loadReaderCases('p2', data)).toEqual([caseA]);
     await saveReaderCases('p2', [], data);
     expect(await loadReaderCases('p2', data)).toEqual([]);
     expect(data.keys().some((k) => k.endsWith('__u_p2'))).toBe(false);
+  });
+
+  it('never writes or reads a case keyed on a file name', async () => {
+    const data = memoryKV();
+    const named: ReaderCaseAgreement = { ...caseA, caseId: 'MRN123456_DOE.nii.gz' };
+    await saveReaderCases('p1', [named, caseB], data);
+    const stored = JSON.stringify(await Promise.all(data.keys().map((k) => data.get(k))));
+    expect(stored).not.toContain('MRN123456');
+    expect(await loadReaderCases('p1', data)).toEqual([caseB]);
+    await data.set(data.keys()[0]!, [named, caseB]);
+    expect(await loadReaderCases('p1', data)).toEqual([caseB]);
   });
 
   it('is emptied on a profile switch, before the next profile’s range is read', () => {

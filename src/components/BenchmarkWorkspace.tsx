@@ -68,6 +68,8 @@ import { BenchmarkGuide } from './BenchmarkGuide';
 import { BenchmarkReadersPanel } from './BenchmarkReadersPanel';
 import { CollapsibleSection } from './ui/Collapsible';
 import { modelsAgainstReaders, readerBand, READER_BAND_NOTE } from '../lib/agreement/reader-band';
+import { volumeCaseKey } from '../lib/agreement/case-key';
+import { profileSalt } from '../lib/workspace/profiles';
 import { BenchmarkBatchPanel } from './BenchmarkBatchPanel';
 import { BenchmarkResultsImportPanel } from './BenchmarkResultsImportPanel';
 import { MonitoringPanel } from './MonitoringPanel';
@@ -519,6 +521,8 @@ export function BenchmarkWorkspace({
       }, abort.signal);
       const metricMs = performance.now() - t0;
       const caseMeta = dicomCaseMeta(volume);
+      // Pseudonymous key, to match this case with the readers' range.
+      const caseKey = await volumeCaseKey(profileSalt(profileId!), volume);
 
       const record: BenchmarkRecord = {
         schema: 'tamias.benchmark.v1',
@@ -535,6 +539,7 @@ export function BenchmarkWorkspace({
           caseId: volume?.name ?? 'current-case',
           imageName: volume?.name ?? 'current-case',
           referenceName: reference.label,
+          ...(caseKey ? { caseKey } : {}),
           ...(reference.consensus ? { referenceFingerprint: reference.consensus.fingerprint } : {}),
           ...(caseMeta ? { meta: caseMeta } : {}),
         },
@@ -600,7 +605,7 @@ export function BenchmarkWorkspace({
   const summary = summarizeSegmentation(records);
   // Reader-to-reader agreement from Score cases, and each model set against it.
   const band = readerBand(readerCases);
-  const againstReaders = band ? modelsAgainstReaders(records, band) : [];
+  const againstReaders = band ? modelsAgainstReaders(records, readerCases) : [];
 
   /** The full report: models, data, metrics, case-level outputs, runtime and this environment. */
   async function fullReport(): Promise<string> {
@@ -880,7 +885,6 @@ export function BenchmarkWorkspace({
                   {againstReaders.map((m) => (
                     <li key={`${m.modelName}@${m.modelVersion}`}>
                       {m.sentence}
-                      {!m.sameCases && <span className="text-muted"> (Not on the readers' cases.)</span>}
                     </li>
                   ))}
                 </ul>
