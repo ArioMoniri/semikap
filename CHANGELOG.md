@@ -389,6 +389,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **Evaluate › Readers vs AI: the interval of the difference is BCa (#116).** With the readers'
+  majority as the reference, the 95% case bootstrap interval is now bias-corrected and accelerated
+  instead of plain percentiles. In a seeded simulation of an AI as good as the readers, "Above" by
+  chance fell from 5.7% to 4.3% (3 readers, 30 cases) and from 2.9% to 2.1% (3 readers, 100 cases),
+  against a nominal 2.5%. The interval is pinned on a 60-case table, so a change of seed fails a test.
+
 - **The Hugging Face token is kept per profile.** It is stored in the active profile's own space, so
   another profile on the same browser shows "Not set" and deleting a profile removes its token. The
   prefs moved to `tamias.userPrefs.v2`: the model folder choice is carried over once, a token saved

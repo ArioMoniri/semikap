@@ -14,7 +14,7 @@
  * scored against that same majority on the same cases; a tie leaves the
  * case out for both. The AI's dot is its mean agreement over those
  * majorities, and the difference is the mean over readers of the AI minus
- * reader j, with a case bootstrap interval (lib/agreement/reader-band.ts).
+ * reader j, with a BCa case bootstrap interval (lib/agreement/reader-band.ts).
  * With a reference column, everyone against it. Limits: these readers and
  * cases only, categories only, no reader variance model (that is MRMC, a
  * follow-up).
@@ -194,7 +194,7 @@ function Loaded({ reads, name }: { reads: ReadsTable; name: string }) {
           <p className="pt-2 text-body-sm text-muted">
             Kappa, AC1 and alpha are between the readers only.{' '}
             {r.reference === 'consensus'
-              ? 'The difference is, for each reader, the AI’s agreement minus theirs on the cases they share against the other readers’ majority, averaged over the readers. Its 95% interval resamples the cases 2,000 times with a fixed seed.'
+              ? 'The difference is, for each reader, the AI’s agreement minus theirs on the cases they share against the other readers’ majority, averaged over the readers. Its 95% interval (BCa) resamples the cases 2,000 times with a fixed seed.'
               : 'The difference is the AI right or wrong on a case minus the share of the readers with a read there who are right, with a t interval.'}
           </p>
         </CollapsibleSection>

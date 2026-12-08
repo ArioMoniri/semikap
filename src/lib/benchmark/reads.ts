@@ -206,7 +206,7 @@ export function readsExportCsv(t: ReadsTable, r: ReadersVsAi): string {
       ? [
           ['ai_minus_readers_mean', r.difference.mean.toFixed(4)].join(','),
           ['ai_minus_readers_95ci', `${r.difference.low.toFixed(4)} to ${r.difference.high.toFixed(4)}`].join(','),
-          ['interval', r.difference.method === 'bootstrap' ? 'case bootstrap, 2000 resamples, fixed seed' : 't interval over cases'].join(','),
+          ['interval', r.difference.method === 'bootstrap' ? 'BCa case bootstrap, 2000 resamples, fixed seed' : 't interval over cases'].join(','),
         ]
       : []),
     ...(t.example ? [['example', csvCell('Made-up reads that come with the app')].join(',')] : []),
