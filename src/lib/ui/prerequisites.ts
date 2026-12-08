@@ -73,8 +73,10 @@ export function governancePrerequisites(s: {
   return [
     {
       id: 'model-card',
-      label: 'Load a model in Radiology for its model card',
-      done: s.loadedModel,
+      // The card needs the model's metadata: the loaded model's, or what the
+      // registry kept for a model added or cached before.
+      label: 'Load a model in Radiology, or add one under Models, for its model card',
+      done: s.loadedModel || s.registered > 0,
     },
     {
       id: 'definition',

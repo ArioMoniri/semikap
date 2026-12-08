@@ -9,7 +9,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { ClipboardList, FileArchive, FileText, Fingerprint, Lock } from 'lucide-react';
-import { buildModelCard, modelCardToMarkdown } from '../lib/registry/model-card';
+import { buildModelCard, modelCardFromRegistry, modelCardToMarkdown, type ModelCard } from '../lib/registry/model-card';
 import { validateOnnx } from '../lib/registry/onnx-validate';
 import { lockDefinition, type BenchmarkDefinition } from '../lib/benchmark/definition';
 import { computeDatasetLockV2 } from '../lib/datasets/lock';
@@ -31,6 +31,7 @@ import { modelCardAddendum } from '../lib/registry/model-card-addendum';
 import { listRuntimeSamples, summarizeRuntime } from '../lib/benchmark/runtime-log';
 import { loadDicomDataset } from '../lib/datasets/dicom-manifest';
 import { Button } from './ui/Button';
+import { Select } from './ui/Input';
 import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
 import { governancePrerequisites } from '../lib/ui/prerequisites';
 import { InlineMessage } from './ui/Panel';
@@ -55,6 +56,8 @@ interface Props {
 
 export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, reference, records }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
+  /** Which model the card is for: the loaded one, or a registered (cached) one. Empty: the default. */
+  const [cardHash, setCardHash] = useState('');
   /** Identifier warnings of the names, waiting for the user to confirm the bundle. */
   const [pendingBundle, setPendingBundle] = useState<PhiWarning[] | null>(null);
   const backend = useAppStore((st) => st.backend);
@@ -67,23 +70,34 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
   const environment = () =>
     environmentRows(runtimeEnvironment(backend, navigator), backend?.provider ?? 'not resolved', __APP_VERSION__);
 
+  // The card can be written for the loaded model or for any registered one:
+  // the registry kept the metadata the card needs when the model was added.
+  const cardChoices = [
+    ...(loadedModel ? [{ hash: loadedModel.hash, label: `${loadedModel.manifest.name} ${loadedModel.manifest.version} (loaded)` }] : []),
+    ...entries.filter((e) => e.hash !== loadedModel?.hash).map((e) => ({ hash: e.hash, label: `${e.name} ${e.version}` })),
+  ];
+  const cardFor = cardChoices.some((c) => c.hash === cardHash) ? cardHash : (cardChoices[0]?.hash ?? '');
+
   function onModelCard() {
-    if (!loadedModel) return;
-    // Carry the intended-use / limitations captured at registration time.
-    const entry = entries.find((e) => e.hash === loadedModel.hash);
-    const card = buildModelCard({
-      manifest: loadedModel.manifest,
-      validation: validateOnnx(loadedModel.bytes),
-      ...(entry?.intendedUse ? { intendedUse: entry.intendedUse } : {}),
-      ...(entry?.limitations ? { limitations: entry.limitations } : {}),
-      generatedAt: new Date().toISOString(),
-    });
-    downloadText(
-      `model-card-${loadedModel.manifest.name.replace(/\s+/g, '_')}.md`,
-      modelCardToMarkdown(card),
-      'text/markdown'
-    );
-    setNotice(`Model card generated for "${loadedModel.manifest.name}".`);
+    const now = new Date().toISOString();
+    const entry = entries.find((e) => e.hash === cardFor);
+    let card: ModelCard;
+    if (loadedModel && loadedModel.hash === cardFor) {
+      // Carry the intended-use / limitations captured at registration time.
+      card = buildModelCard({
+        manifest: loadedModel.manifest,
+        validation: validateOnnx(loadedModel.bytes),
+        ...(entry?.intendedUse ? { intendedUse: entry.intendedUse } : {}),
+        ...(entry?.limitations ? { limitations: entry.limitations } : {}),
+        generatedAt: now,
+      });
+    } else if (entry) {
+      card = modelCardFromRegistry(entry, now);
+    } else {
+      return;
+    }
+    downloadText(`model-card-${card.name.replace(/\s+/g, '_')}.md`, modelCardToMarkdown(card), 'text/markdown');
+    setNotice(`Model card generated for "${card.name}".`);
   }
 
   async function onAddendum() {
@@ -192,7 +206,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
   }
 
   const ready = {
-    'model-card': !!loadedModel,
+    'model-card': cardChoices.length > 0,
     definition: entries.length > 0,
     'reference-set': records.length > 0,
   };
@@ -212,11 +226,22 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     {
       needs: 'model-card',
       title: 'Model card',
-      description: 'A Markdown card for the model loaded in Radiology: inputs, outputs, ONNX check, intended use.',
+      description: 'A Markdown card for a loaded or registered model: inputs, outputs, ONNX check, intended use.',
       button: (
-        <Button onClick={onModelCard}>
-          <FileText /> Download model card
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {cardChoices.length > 1 && (
+            <Select aria-label="Model for the card" value={cardFor} onChange={(e) => setCardHash(e.target.value)} className="w-56">
+              {cardChoices.map((c) => (
+                <option key={c.hash} value={c.hash}>
+                  {c.label}
+                </option>
+              ))}
+            </Select>
+          )}
+          <Button onClick={onModelCard}>
+            <FileText /> Download model card
+          </Button>
+        </div>
       ),
     },
     {

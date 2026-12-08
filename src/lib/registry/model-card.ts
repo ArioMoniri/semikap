@@ -12,6 +12,7 @@
 
 import type { ModelManifest } from '../../types';
 import type { OnnxValidation } from './onnx-validate';
+import type { RegistryEntry } from './registry';
 
 /** Serializable model card. `schema` pins the shape for forward compatibility. */
 export interface ModelCard {
@@ -67,6 +68,31 @@ export function buildModelCard(input: BuildModelCardInput): ModelCard {
   if (present(input.limitations)) card.limitations = input.limitations;
   if (present(input.metricsSummary)) card.metricsSummary = input.metricsSummary;
   if (typeof validation.nodeCount === 'number') card.nodeCount = validation.nodeCount;
+  return card;
+}
+
+/**
+ * The card of a registered model, from what the registry stored when it was
+ * added (name, version, licence, modality, the ONNX check, intended use and
+ * limitations): the same card as {@link buildModelCard} gives for the loaded
+ * model, without loading it again.
+ */
+export function modelCardFromRegistry(entry: RegistryEntry, generatedAt: string): ModelCard {
+  const v = entry.validation;
+  const card: ModelCard = {
+    schema: 'tamias.modelcard.v1',
+    name: entry.name,
+    version: entry.version,
+    license: entry.license,
+    modality: entry.modality,
+    opsets: v.opsets.map((o) => ({ domain: o.domain, version: o.version })),
+    inputs: [...v.inputs],
+    outputs: [...v.outputs],
+    generatedAt,
+  };
+  if (present(entry.intendedUse)) card.intendedUse = entry.intendedUse;
+  if (present(entry.limitations)) card.limitations = entry.limitations;
+  if (typeof v.nodeCount === 'number') card.nodeCount = v.nodeCount;
   return card;
 }
 
