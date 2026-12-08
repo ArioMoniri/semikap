@@ -6,27 +6,33 @@ const DOT: Record<Chip, string> = {
   none: 'bg-subtle',
   equivalent: 'bg-accent',
   'too-few': 'bg-warning',
+  'not-comparable': 'bg-warning',
 };
 
 const RANK_DOT: Record<RankChip, string> = {
   best: 'bg-success',
+  'best-tied': 'bg-success',
   similar: 'bg-subtle',
   worse: 'bg-warning',
   'too-few': 'bg-subtle',
+  'not-comparable': 'bg-subtle',
 };
 
 const TIP: Record<Chip, string> = {
-  clear: 'The interval for the difference excludes 0 and the corrected test agrees.',
+  clear: 'The corrected test is clear, and the interval for the difference excludes 0.',
   none: 'The difference could be zero. This does not show the models are the same.',
-  equivalent: 'The whole interval lies inside the equivalence margin you set.',
-  'too-few': 'Fewer than 10 paired cases, or no interval could be computed.',
+  equivalent: 'The whole equivalence interval lies inside the margin you set.',
+  'too-few': 'Fewer than 10 patients or paired cases, or no test could run.',
+  'not-comparable': 'A model has no value on too many cases (for example an empty prediction).',
 };
 
 const RANK_TIP: Record<RankChip, string> = {
   best: 'Ranked first on this measure.',
+  'best-tied': 'No clear difference from the first-ranked model; they share rank 1.',
   similar: 'No clear difference from the best model after correction.',
   worse: 'Clearly worse than the best model after correction.',
-  'too-few': 'Too few shared cases with the best model to judge.',
+  'too-few': 'Too few shared cases or patients with the best model to judge.',
+  'not-comparable': 'A model has no value on too many of the shared cases.',
 };
 
 const CHIP =
@@ -36,11 +42,18 @@ function Dot({ className }: { className: string }) {
   return <span aria-hidden="true" className={cn('h-1.5 w-1.5 shrink-0 rounded-full', className)} />;
 }
 
-/** A verdict chip (spec §9.1 rule 3): a word, never colour alone; the dot only repeats it. */
-export function VerdictChip({ chip, className }: { chip: Chip; className?: string }) {
+/**
+ * A verdict chip (spec §9.1 rule 3): a word, never colour alone; the dot only
+ * repeats it. `muted` for a context measure that does not decide the verdict.
+ */
+export function VerdictChip({ chip, muted, className }: { chip: Chip; muted?: boolean; className?: string }) {
   return (
-    <span className={cn(CHIP, className)} title={TIP[chip]} data-chip={chip}>
-      <Dot className={DOT[chip]} />
+    <span
+      className={cn(CHIP, muted && 'border-dashed bg-transparent font-normal text-muted', className)}
+      title={TIP[chip]}
+      data-chip={chip}
+    >
+      <Dot className={muted ? 'bg-subtle' : DOT[chip]} />
       {CHIP_LABEL[chip]}
     </span>
   );

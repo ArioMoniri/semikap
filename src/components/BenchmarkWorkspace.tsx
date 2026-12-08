@@ -83,7 +83,8 @@ import { BenchmarkBatchPanel } from './BenchmarkBatchPanel';
 import { BenchmarkResultsImportPanel } from './BenchmarkResultsImportPanel';
 import { MonitoringPanel } from './MonitoringPanel';
 import { DecisionSection, ModelComparePanel } from './ModelComparePanel';
-import { usePairedComparison } from './usePairedComparison';
+import { useComparisonAnswer, usePairedComparison } from './usePairedComparison';
+import { answerReport } from '../lib/benchmark/answer';
 import { ANSWER_ANCHOR, ComparisonAnswer } from './ComparisonAnswer';
 import { CollapsibleSection } from './ui/Collapsible';
 import { TraceEvalPanel } from './TraceEvalPanel';
@@ -407,6 +408,7 @@ export function BenchmarkWorkspace({
   const readerCases = useBenchmarkStore((s) => s.readerCases);
   // The Leaderboard's paired comparison: its answer sits at the top, its details further down.
   const paired = usePairedComparison(records);
+  const answer = useComparisonAnswer(paired, !hidden && page === 'leaderboard');
 
   const result = useAppStore((s) => s.result);
   const volume = useAppStore((s) => s.volume);
@@ -769,7 +771,11 @@ export function BenchmarkWorkspace({
       environment: environmentRows(runtimeEnvironment(backend, navigator), backend?.provider ?? 'not resolved', __APP_VERSION__),
       caseLevel: true,
       ...(band ? { readerVariability: { band, models: againstReaders } } : {}),
+      ...(answer ? { verdict: answerReport(answer) } : {}),
     });
+  }
+  function downloadReport() {
+    void fullReport().then((html) => download('tamias-benchmark-report.html', html, 'text/html'));
   }
   // One set of counts per task, so every block describes the same records the same way.
   const byTask = summarizeByTask(records);
@@ -785,9 +791,12 @@ export function BenchmarkWorkspace({
       >
         <Download /> JSON
       </Button>
-      <Button variant="ghost" size="xs" onClick={() => void fullReport().then((html) => download('tamias-benchmark-report.html', html, 'text/html'))}>
-        <Download /> Report
-      </Button>
+      {/* With an answer on the page, its Export report is the one report action. */}
+      {!answer && (
+        <Button variant="ghost" size="xs" onClick={downloadReport}>
+          <Download /> Report
+        </Button>
+      )}
       <Button variant="ghost" size="xs" onClick={() => void fullReport().then(printHtml)}>
         <Printer /> Print or save as PDF
       </Button>
@@ -969,9 +978,9 @@ export function BenchmarkWorkspace({
           ) : (
             <>
           <ComparisonAnswer
-            paired={paired}
+            answer={answer}
             action={
-              <Button variant="outline" size="sm" onClick={() => void fullReport().then((html) => download('tamias-benchmark-report.html', html, 'text/html'))}>
+              <Button variant="outline" size="sm" onClick={downloadReport}>
                 <Download /> Export report
               </Button>
             }

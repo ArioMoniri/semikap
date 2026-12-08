@@ -13,6 +13,7 @@ import {
   type CompareMetric,
 } from '../lib/eval/compare-records';
 import { pairedLeaderboard, type Adjustment } from '../lib/stats/paired-t';
+import { comparisonAnswer, type Answer } from '../lib/benchmark/answer';
 
 function alphaValid(alpha: number): boolean {
   return alpha > 0 && alpha < 0.5;
@@ -102,4 +103,31 @@ export function usePairedComparison(records: BenchmarkRecord[]) {
     lb,
     error,
   };
+}
+
+/**
+ * The Level 0 answer for the paired comparison, computed only while `active`
+ * (the Leaderboard page is shown; hidden pages stay mounted).
+ */
+export function useComparisonAnswer(paired: PairedComparison, active: boolean): Answer | null {
+  const { records, lb, metric, metricOptions, models, mode, base, adjust, alpha, margin, clusterOf } = paired;
+  return useMemo(
+    () =>
+      active && lb
+        ? comparisonAnswer({
+            records,
+            lb,
+            metric,
+            metricOptions,
+            models,
+            mode,
+            baseline: base,
+            adjust,
+            alpha,
+            margin,
+            clusterOf,
+          })
+        : null,
+    [active, records, lb, metric, metricOptions, models, mode, base, adjust, alpha, margin, clusterOf],
+  );
 }

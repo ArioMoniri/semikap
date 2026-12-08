@@ -94,29 +94,36 @@ function ComparisonItem({ c, lb, margin }: { c: PairComparison; lb: Leaderboard;
           adj. p {formatP(c.pAdjusted)}
         </span>
       </div>
-      {c.test ? (
+      {c.inference ? (
         <>
           <div className="tabular-nums text-muted">
-            Mean diff {fmt(c.test.meanDiff, 4)}, {ci} [{fmt(c.test.ciLow, 4)}, {fmt(c.test.ciHigh, 4)}] over{' '}
-            {c.alignment.n} pairs
+            {c.unit === 'patient' ? 'Patient means: mean diff' : 'Mean diff'} {fmt(c.inference.meanDiff, 4)}, {ci} [
+            {fmt(c.inference.ciLow, 4)}, {fmt(c.inference.ciHigh, 4)}] over{' '}
+            {c.unit === 'patient' ? `${count(c.units, 'patient')} (${count(c.alignment.n, 'case')})` : `${c.alignment.n} pairs`}
           </div>
           <div className={`tabular-nums ${MUTED}`}>
-            t({c.test.df}) = {fmt(c.test.t, 2)}, p {formatP(c.test.pTwoSided)} · d_z {fmt(c.test.dz, 2)} · g_av{' '}
-            {fmt(c.test.gav, 2)}
+            t({c.inference.df}) = {fmt(c.inference.t, 2)}, p {formatP(c.inference.pTwoSided)} · d_z {fmt(c.inference.dz, 2)}
+            {c.unit === 'case' && <> · g_av {fmt(c.inference.gav, 2)}</>}
           </div>
         </>
       ) : (
         <div className={MUTED}>{c.alignment.n} pairs</div>
       )}
+      {c.unit === 'patient' && c.test && (
+        <div className={`tabular-nums ${MUTED}`}>
+          Case-level, ignores that some patients have several cases: mean diff {fmt(c.test.meanDiff, 4)}, {ci} [
+          {fmt(c.test.ciLow, 4)}, {fmt(c.test.ciHigh, 4)}], t({c.test.df}) = {fmt(c.test.t, 2)}, p {formatP(c.test.pTwoSided)}
+        </div>
+      )}
       {c.clusterBootstrap && (
         <div className={`tabular-nums ${MUTED}`}>
-          Patient-level bootstrap ({c.clusterBootstrap.clusters} patients): {ci} [{fmt(c.clusterBootstrap.ciLow, 4)},{' '}
-          {fmt(c.clusterBootstrap.ciHigh, 4)}], p {formatP(c.clusterBootstrap.pValue)}
+          Patient-level bootstrap ({c.clusterBootstrap.clusters} patients, not used for the decision): {ci} [
+          {fmt(c.clusterBootstrap.ciLow, 4)}, {fmt(c.clusterBootstrap.ciHigh, 4)}], p {formatP(c.clusterBootstrap.pValue)}
         </div>
       )}
       {margin > 0 && c.tost && (
         <div className={`tabular-nums ${MUTED}`}>
-          Equivalence (TOST, ±{margin}): p {formatP(c.tost.pValue)}
+          Equivalence (TOST, ±{margin}{c.unit === 'patient' ? ', on patient means' : ''}): p {formatP(c.tost.pValue)}
           {c.tost.equivalent ? ', equivalent' : ', not shown equivalent'}
         </div>
       )}

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CHIP_LABEL,
   MAX_SENTENCE,
-  MIN_VERDICT_CASES,
+  MIN_VERDICT_UNITS,
   ciLabel,
   decimalsFor,
   displayNames,
@@ -15,6 +15,7 @@ import {
   familySize,
   findPair,
   headlinePair,
+  matchedLevel,
   metricInfo,
   metricVerdict,
   rankChips,
@@ -22,12 +23,14 @@ import {
   verdict,
   type MetricEvidence,
 } from '../src/lib/benchmark/verdict';
-import { comparisonAnswer, headlineMetrics } from '../src/lib/benchmark/answer';
-import { pairedLeaderboard, type PairComparison } from '../src/lib/stats/paired-t';
+import { answerReport, comparisonAnswer, headlineMetrics } from '../src/lib/benchmark/answer';
+import { pairedLeaderboard, pairedTTest, type LeaderboardModel, type PairComparison } from '../src/lib/stats/paired-t';
+import { mulberry32 } from '../src/lib/stats/paired-tests';
 import { exampleResultsFile } from '../src/lib/benchmark/example-results';
 import { parseSegResultsFile } from '../src/lib/stats/results-import';
 import { segRowsToRecords } from '../src/lib/benchmark/import-records';
-import { compareMetricsFor, metricMapsByModel, patientOfCase } from '../src/lib/eval/compare-records';
+import { compareMetricsFor, metricMapsByModel, patientOfCase, type CompareMetricInfo } from '../src/lib/eval/compare-records';
+import { generateHtmlReport } from '../src/lib/benchmark/report';
 
 const DICE = metricInfo('dice', 'Dice', true);
 const HD95 = metricInfo('hd95', 'HD95 (mm)', false);
@@ -38,24 +41,31 @@ function ev(over: Partial<MetricEvidence> = {}): MetricEvidence {
     metric: DICE,
     a: 'Model A',
     b: 'Model B',
+    aId: 'Model A',
+    bId: 'Model B',
     n: 50,
+    unit: 'case',
+    units: 50,
     meanA: 0.9,
     meanB: 0.86,
     meanDiff: 0.04,
     ciLow: 0.02,
     ciHigh: 0.06,
     ciLevel: 0.95,
-    ciSource: 't',
     significant: true,
     p: 0.001,
+    pRaw: 0.001,
     alpha: 0.05,
     correction: 'holm',
     family: 1,
+    maxAbsDiff: 0.2,
+    dropped: { onlyA: 0, onlyB: 0, failed: 0, failedA: 0, failedB: 0 },
     ...over,
   };
 }
 
 const MINUS = '−';
+const NOT_SIG = { significant: false, p: 0.3, pRaw: 0.3 } as const;
 
 describe('number formatting', () => {
   it('signs numbers with a true minus and never prints a signed zero', () => {
@@ -69,6 +79,7 @@ describe('number formatting', () => {
   it('labels the interval like the detailed results', () => {
     expect(ciLabel(0.95)).toBe('95% CI');
     expect(ciLabel(0.975)).toBe('97.5% CI');
+    expect(ciLabel(1 - 0.05 / 3)).toBe('98.33% CI');
     expect(ciLabel(0.9)).toBe('90% CI');
   });
   it('picks decimals from the interval width and never shows an excluded 0 as 0', () => {
@@ -76,16 +87,53 @@ describe('number formatting', () => {
     expect(decimalsFor(2, 0.026, 0.0435, true)).toBe(3);
     expect(decimalsFor(1, -1.9, -0.7, true)).toBe(1);
     expect(decimalsFor(1, -0.47, -0.27, true)).toBe(2);
-    // Wide interval, tiny lower bound: more decimals until the bound is not 0.
     expect(decimalsFor(2, 0.0004, 0.2, true)).toBe(4);
-    // Degenerate interval (all differences equal) keeps the metric's decimals.
     expect(decimalsFor(2, 0.03, 0.03, true)).toBe(2);
-    // Capped at 4 from the width.
-    expect(decimalsFor(2, -1e-9, 1e-9, false)).toBe(4);
+    expect(decimalsFor(2, -1e-6, 1e-6, false)).toBe(4);
+    // Constant differences: a half-width at rounding-noise level adds no decimals.
+    expect(decimalsFor(1, -0.1 - 1e-15, -0.1 + 1e-15, true)).toBe(1);
   });
 });
 
-describe('metricVerdict: the four chips', () => {
+describe('the interval matched to the correction', () => {
+  it('is 1 − α for one comparison or no correction', () => {
+    expect(matchedLevel(0.05, 0.01, 0.01, 1, 'holm')).toBeCloseTo(0.95, 12);
+    expect(matchedLevel(0.05, 0.01, 0.03, 3, 'none')).toBeCloseTo(0.95, 12);
+  });
+  it('is 1 − α·p/p_adj, between 1 − α and the Bonferroni 1 − α/m', () => {
+    expect(matchedLevel(0.05, 0.01, 0.03, 3, 'holm')).toBeCloseTo(1 - 0.05 / 3, 12);
+    expect(matchedLevel(0.05, 0.02, 0.04, 3, 'holm')).toBeCloseTo(0.975, 12);
+    // Capped adjusted p: never wider than Bonferroni.
+    expect(matchedLevel(0.05, 0.2, 1, 3, 'holm')).toBeCloseTo(1 - 0.05 / 3, 12);
+    expect(matchedLevel(0.05, 0, 0, 3, 'holm')).toBeCloseTo(1 - 0.05 / 3, 12);
+  });
+  it('excludes 0 exactly when the adjusted p is below α, for Holm and BH', () => {
+    const m = (k: number, vals: number[]): LeaderboardModel => ({
+      id: `M${k}`,
+      values: new Map(vals.map((v, i) => [`c${i}`, v])),
+    });
+    const base = Array.from({ length: 14 }, (_, i) => 0.8 + ((i * 37) % 11) / 200);
+    const models = [0, 0.012, 0.02, 0.03].map((shift, k) =>
+      m(
+        k,
+        base.map((v, i) => v + shift + (((i + k) * 13) % 7) / 300),
+      ),
+    );
+    let checked = 0;
+    for (const adjust of ['holm', 'bh'] as const) {
+      const lb = pairedLeaderboard(models, { adjust });
+      const fam = familySize(lb);
+      for (const c of lb.comparisons) {
+        const e = evidenceFromPair(c, { metric: DICE, alpha: 0.05, adjust, family: fam });
+        expect(e.ciLow > 0 || e.ciHigh < 0, `${adjust} ${c.a}–${c.b}`).toBe(c.significant);
+        checked++;
+      }
+    }
+    expect(checked).toBe(12);
+  });
+});
+
+describe('metricVerdict: the chips', () => {
   it('clear: names the better model, the measure, the size, the CI and the cases', () => {
     const v = metricVerdict(ev());
     expect(v.chip).toBe('clear');
@@ -97,16 +145,22 @@ describe('metricVerdict: the four chips', () => {
 
   it('clear for B when the difference A − B is negative on a higher-is-better measure', () => {
     const v = metricVerdict(ev({ meanDiff: -0.04, ciLow: -0.06, ciHigh: -0.02 }));
-    expect(v.chip).toBe('clear');
     expect(v.better).toBe('Model B');
-    // Printed as better − worse, so positive again.
+    expect(v.betterId).toBe('Model B');
     expect(v.sentence).toBe(
       'Model B overlaps the reference better than Model A: Dice +0.04 (95% CI +0.02 to +0.06) across 50 cases.',
     );
   });
 
+  it('clear with patients: counts patients and cases', () => {
+    const v = metricVerdict(ev({ unit: 'patient', units: 18, n: 24 }));
+    expect(v.sentence).toBe(
+      'Model A overlaps the reference better than Model B: Dice +0.04 (95% CI +0.02 to +0.06) across 18 patients, 24 cases.',
+    );
+  });
+
   it('none: does not name a winner and never says "the same"', () => {
-    const v = metricVerdict(ev({ meanDiff: -0.01, ciLow: -0.03, ciHigh: 0.01, significant: false, p: 0.3 }));
+    const v = metricVerdict(ev({ meanDiff: -0.01, ciLow: -0.03, ciHigh: 0.01, ...NOT_SIG }));
     expect(v.chip).toBe('none');
     expect(v.better).toBeUndefined();
     expect(v.sentence).toBe(
@@ -116,82 +170,114 @@ describe('metricVerdict: the four chips', () => {
   });
 
   it('none, not equivalent, when p is large but no margin is set', () => {
-    const v = metricVerdict(ev({ meanDiff: 0.001, ciLow: -0.002, ciHigh: 0.004, significant: false, p: 0.6 }));
+    expect(metricVerdict(ev({ meanDiff: 0.001, ciLow: -0.002, ciHigh: 0.004, ...NOT_SIG })).chip).toBe('none');
+  });
+
+  it('exact ties (zero-variance differences) are no clear difference, not too few', () => {
+    const values = new Map(Array.from({ length: 12 }, (_, i) => [`c${i}`, 0.8 + i / 100]));
+    const lb = pairedLeaderboard(
+      [
+        { id: 'A', values },
+        { id: 'B', values: new Map(values) },
+      ],
+      {},
+    );
+    const v = metricVerdict(evidenceFromPair(lb.comparisons[0]!, { metric: DICE, alpha: 0.05, adjust: 'holm', family: 1 }));
     expect(v.chip).toBe('none');
+    expect(v.sentence).toContain('Dice 0.00, 95% CI 0.00 to 0.00, 12 cases');
   });
 
   it('equivalent: only with a margin and the TOST interval strictly inside ±margin', () => {
-    const base = ev({ meanDiff: 0.004, ciLow: -0.006, ciHigh: 0.014, significant: false, p: 0.4 });
+    const base = ev({ meanDiff: 0.004, ciLow: -0.006, ciHigh: 0.014, ...NOT_SIG });
     const eq = { margin: 0.02, ciLow: -0.004, ciHigh: 0.012, ciLevel: 0.9, equivalent: true };
     const v = metricVerdict({ ...base, equivalence: eq });
     expect(v.chip).toBe('equivalent');
+    expect(v.better).toBeUndefined();
     expect(v.sentence).toBe(
       `Model A and Model B are equivalent within ±0.02 on overlap: Dice +0.004 (90% CI ${MINUS}0.004 to +0.012), 50 cases.`,
     );
-    // Touching the margin is not inside it.
     expect(metricVerdict({ ...base, equivalence: { ...eq, ciHigh: 0.02 } }).chip).toBe('none');
-    // The TOST result must agree.
     expect(metricVerdict({ ...base, equivalence: { ...eq, equivalent: false } }).chip).toBe('none');
-    // Margin 0 is off.
     expect(metricVerdict({ ...base, equivalence: { ...eq, margin: 0 } }).chip).toBe('none');
   });
 
-  it('equivalent with patient clusters needs the patient-level interval inside the margin too', () => {
-    const eq = { margin: 0.02, ciLow: -0.004, ciHigh: 0.012, ciLevel: 0.9, equivalent: true };
-    const clustered = ev({ meanDiff: 0.004, significant: false, ciSource: 'patient-bootstrap', clusters: 12, equivalence: eq });
-    expect(metricVerdict({ ...clustered, ciLow: -0.01, ciHigh: 0.025 }).chip).toBe('none');
-    expect(metricVerdict({ ...clustered, ciLow: -0.01, ciHigh: 0.019 }).chip).toBe('equivalent');
-  });
-
-  it('equivalent wins over a clear but small difference inside the margin', () => {
+  it('equivalent and clearly different: names the better model, by less than the margin', () => {
     const v = metricVerdict(
       ev({
-        meanDiff: 0.005,
-        ciLow: 0.002,
-        ciHigh: 0.008,
-        equivalence: { margin: 0.02, ciLow: 0.003, ciHigh: 0.007, ciLevel: 0.9, equivalent: true },
+        a: 'nnUNet-3d',
+        meanDiff: 0.035,
+        ciLow: 0.026,
+        ciHigh: 0.043,
+        equivalence: { margin: 0.05, ciLow: 0.028, ciHigh: 0.041, ciLevel: 0.9, equivalent: true },
       }),
     );
     expect(v.chip).toBe('equivalent');
+    expect(v.better).toBe('nnUNet-3d');
+    expect(v.sentence).toBe('nnUNet-3d overlaps the reference better (Dice +0.035), but by less than the ±0.05 margin.');
   });
 
-  it('too few: below the minimum, with no test, or with no interval', () => {
-    const few = metricVerdict(ev({ n: MIN_VERDICT_CASES - 1 }));
+  it('a margin as wide as the whole range is not tested', () => {
+    const e = ev({
+      ...NOT_SIG,
+      equivalence: { margin: 2, ciLow: NaN, ciHigh: NaN, ciLevel: 0.9, equivalent: false, beyondRange: true },
+    });
+    expect(metricVerdict(e).chip).toBe('none');
+    expect(verdict([e]).notes).toContain('A margin of ±2 is as wide as the whole range (0 to 1), so equivalence was not tested.');
+  });
+
+  it('too few: counts paired cases, or patients when clustered', () => {
+    const few = metricVerdict(ev({ n: 9, units: 9 }));
     expect(few.chip).toBe('too-few');
     expect(few.sentence).toBe('Too few cases to judge overlap: 9 paired cases; a verdict needs at least 10.');
-    expect(metricVerdict(ev({ n: MIN_VERDICT_CASES })).chip).toBe('clear');
-    const none = metricVerdict(ev({ n: 1, meanDiff: NaN, ciLow: NaN, ciHigh: NaN }));
-    expect(none.chip).toBe('too-few');
-    expect(none.sentence).toBe('Too few cases to judge overlap: the models share 1 case.');
-    expect(metricVerdict(ev({ n: 0, meanDiff: NaN, ciLow: NaN, ciHigh: NaN })).sentence).toBe(
-      'Too few cases to judge overlap: the models share 0 cases.',
+    expect(metricVerdict(ev({ n: MIN_VERDICT_UNITS, units: MIN_VERDICT_UNITS })).chip).toBe('clear');
+    const patients = metricVerdict(ev({ unit: 'patient', n: 24, units: 8 }));
+    expect(patients.chip).toBe('too-few');
+    expect(patients.sentence).toBe('Too few cases to judge overlap: 8 patients (24 cases); a verdict needs at least 10.');
+    // 2 and 3 patients, however many cases.
+    expect(metricVerdict(ev({ unit: 'patient', n: 20, units: 2 })).chip).toBe('too-few');
+    expect(metricVerdict(ev({ unit: 'patient', n: 12, units: 3 })).chip).toBe('too-few');
+  });
+
+  it('too few: no test, one patient, no interval', () => {
+    const nan = { meanDiff: NaN, ciLow: NaN, ciHigh: NaN };
+    expect(metricVerdict(ev({ n: 1, units: 1, ...nan })).sentence).toBe('Too few cases to judge overlap: the models share 1 case.');
+    expect(metricVerdict(ev({ n: 0, units: 0, ...nan })).sentence).toBe('Too few cases to judge overlap: the models share 0 cases.');
+    expect(metricVerdict(ev({ unit: 'patient', n: 20, units: 1, ...nan })).sentence).toBe(
+      'Too few cases to judge overlap: all 20 cases come from 1 patient.',
     );
-    const nan = metricVerdict(ev({ ciHigh: NaN }));
-    expect(nan.chip).toBe('too-few');
-    expect(nan.sentence).toBe('Too few cases to judge overlap: no interval could be computed.');
+    const v = metricVerdict(ev({ ciHigh: NaN }));
+    expect(v.chip).toBe('too-few');
+    expect(v.sentence).toBe('Too few cases to judge overlap: no interval could be computed.');
     expect(metricVerdict(ev({ ciLow: -Infinity })).chip).toBe('too-few');
   });
 
   it('a CI touching 0 exactly is not a clear difference', () => {
     expect(metricVerdict(ev({ ciLow: 0, ciHigh: 0.06, significant: false })).chip).toBe('none');
     expect(metricVerdict(ev({ ciLow: -0.06, ciHigh: 0, significant: false })).chip).toBe('none');
-    // Even if a (stale) significance flag says otherwise.
     expect(metricVerdict(ev({ ciLow: 0, ciHigh: 0.06, significant: true })).chip).toBe('none');
     expect(metricVerdict(ev({ ciLow: -0, ciHigh: 0.06, significant: true })).chip).toBe('none');
   });
 
   it('negative zero differences print as 0, with no sign', () => {
-    const v = metricVerdict(ev({ meanDiff: -0, ciLow: -0.02, ciHigh: 0.02, significant: false, p: 1 }));
-    expect(v.chip).toBe('none');
+    const v = metricVerdict(ev({ meanDiff: -0, ciLow: -0.02, ciHigh: 0.02, significant: false, p: 1, pRaw: 1 }));
     expect(v.sentence).toContain('(Dice 0.00, 95% CI');
     expect(v.sentence).not.toContain(`${MINUS}0.00,`);
   });
 
-  it('a clear interval that loses after the correction says so', () => {
-    const v = metricVerdict(ev({ significant: false, p: 0.09, family: 3 }));
-    expect(v.chip).toBe('none');
-    expect(v.lostToCorrection).toBe(true);
-    expect(v.sentence).toContain('after correcting for 3 comparisons');
+  it('blames the correction only when the raw p was below α and the adjusted one is not', () => {
+    const lost = metricVerdict(ev({ ciLow: -0.001, significant: false, p: 0.09, pRaw: 0.03, family: 3 }));
+    expect(lost.chip).toBe('none');
+    expect(lost.lostToCorrection).toBe(true);
+    expect(lost.sentence).toContain('after correcting for 3 comparisons');
+    expect(verdict([ev({ ciLow: -0.001, significant: false, p: 0.09, pRaw: 0.03, family: 3 })]).notes).toContain(
+      'Before the correction p = 0.030; after it the difference is not clear.',
+    );
+    const plain = metricVerdict(ev({ ciLow: -0.001, significant: false, p: 0.2, pRaw: 0.07, family: 3 }));
+    expect(plain.lostToCorrection).toBeUndefined();
+    expect(plain.sentence).not.toContain('correcting');
+    expect(
+      metricVerdict(ev({ ciLow: -0.001, significant: false, p: 0.04, pRaw: 0.04, family: 3, correction: 'none' })).lostToCorrection,
+    ).toBeUndefined();
   });
 
   it('a clear interval needs the corrected test to agree', () => {
@@ -199,12 +285,82 @@ describe('metricVerdict: the four chips', () => {
   });
 });
 
+describe('failed cases on distance measures', () => {
+  const failures = (failedA: number, failedB: number, failed = failedA + failedB) => ({
+    onlyA: 0,
+    onlyB: 0,
+    failed,
+    failedA,
+    failedB,
+  });
+  const g = { metric: HD95, a: 'A', b: 'B', n: 10, units: 10, meanDiff: -0.6, ciLow: -0.8, ciHigh: -0.4, dropped: failures(4, 0) };
+
+  it('scenario G: A fails on 4 of 14 cases → not comparable, naming A', () => {
+    const v = metricVerdict(ev(g));
+    expect(v.chip).toBe('not-comparable');
+    expect(v.better).toBeUndefined();
+    expect(v.sentence).toBe('Not comparable on boundary error: A has no boundary on 4 of 14 cases (empty prediction).');
+    expect(verdict([ev(g)]).notes).toContain('4 cases left out of boundary error: no boundary for A on 4 cases (empty prediction).');
+  });
+
+  it('scenario G end to end, from the leaderboard', () => {
+    const ids = Array.from({ length: 14 }, (_, i) => `c${i}`);
+    const B = new Map(ids.map((id, i) => [id, 5.5 + ((i * 7) % 5) / 10]));
+    const A = new Map(ids.map((id, i) => [id, i < 4 ? Infinity : 5 + ((i * 3) % 5) / 10]));
+    const lb = pairedLeaderboard(
+      [
+        { id: 'A', values: A },
+        { id: 'B', values: B },
+      ],
+      { higherIsBetter: false },
+    );
+    const c = lb.comparisons[0]!;
+    expect(c.alignment.nonFiniteA).toHaveLength(4);
+    const e = evidenceFromPair(c, { metric: HD95, alpha: 0.05, adjust: 'holm', family: 1, orient: { a: 'A', b: 'B' } });
+    expect(e.dropped).toEqual({ onlyA: 0, onlyB: 0, failed: 4, failedA: 4, failedB: 0 });
+    expect(metricVerdict(e).chip).toBe('not-comparable');
+    // Oriented the other way, the failing model is still the one named.
+    const flipped = evidenceFromPair(c, { metric: HD95, alpha: 0.05, adjust: 'holm', family: 1, orient: { a: 'B', b: 'A' } });
+    expect(flipped.dropped.failedB).toBe(4);
+    expect(metricVerdict(flipped).sentence).toContain('A has no boundary on 4 of 14 cases');
+  });
+
+  it('a few failures spread over both models are a note, not a caveat', () => {
+    const v = verdict([ev({ metric: HD95, meanDiff: -2, ciLow: -3, ciHigh: -1, n: 49, units: 49, dropped: failures(1, 1) })]);
+    expect(v.chip).toBe('clear');
+    expect(v.notes[0]).toBe(
+      '2 cases left out of boundary error: no boundary for Model A on 1 case, Model B on 1 case (empty prediction).',
+    );
+  });
+
+  it('two failures, both from one model, are not comparable even under 10%', () => {
+    expect(metricVerdict(ev({ metric: HD95, n: 48, units: 48, dropped: failures(0, 2) })).chip).toBe('not-comparable');
+  });
+
+  it('more than 10% failed from both models: not comparable, no one named', () => {
+    const v = metricVerdict(ev({ metric: ASSD, n: 40, units: 40, dropped: failures(3, 3) }));
+    expect(v.chip).toBe('not-comparable');
+    expect(v.sentence).toBe('Not comparable on average boundary error: no boundary on 6 of 46 cases (empty prediction).');
+  });
+
+  it('Dice with missing values gets a note but no caveat chip', () => {
+    const v = verdict([ev({ n: 40, units: 40, dropped: failures(6, 0) })]);
+    expect(v.chip).toBe('clear');
+    expect(v.notes[0]).toBe('6 cases left out of overlap: no value for Model A on 6 cases.');
+  });
+
+  it('context rows get the caveat too, without mixing the verdict', () => {
+    const v = verdict([ev(), ev({ ...g, a: 'Model A', b: 'Model B' })]);
+    expect(v.perMetric[1]!.chip).toBe('not-comparable');
+    expect(v.perMetric[1]!.role).toBe('context');
+    expect(v.mixed).toBe(false);
+    expect(v.notes).toContain('4 cases left out of boundary error: no boundary for Model A on 4 cases (empty prediction).');
+  });
+});
+
 describe('direction flips for lower-is-better measures', () => {
   it('a negative difference A − B on HD95 makes A better, printed with mm', () => {
-    const v = metricVerdict(
-      ev({ metric: HD95, meanA: 3.8, meanB: 6.1, meanDiff: -2.3, ciLow: -3.1, ciHigh: -1.5 }),
-    );
-    expect(v.chip).toBe('clear');
+    const v = metricVerdict(ev({ metric: HD95, meanA: 3.8, meanB: 6.1, meanDiff: -2.3, ciLow: -3.1, ciHigh: -1.5 }));
     expect(v.better).toBe('Model A');
     expect(v.sentence).toBe(
       `Model A has a smaller boundary error than Model B: HD95 ${MINUS}2.3 mm (95% CI ${MINUS}3.1 to ${MINUS}1.5) across 50 cases.`,
@@ -218,32 +374,36 @@ describe('direction flips for lower-is-better measures', () => {
   });
 
   it('Brier and foundation metrics use their own words', () => {
-    const brier = metricVerdict(ev({ metric: metricInfo('brier', 'Brier score (per case)', false), meanDiff: -0.07, ciLow: -0.107, ciHigh: -0.033 }));
+    const brier = metricVerdict(
+      ev({ metric: metricInfo('brier', 'Brier score (per case)', false), meanDiff: -0.07, ciLow: -0.107, ciHigh: -0.033 }),
+    );
     expect(brier.sentence).toMatch(/^Model A gives more accurate probabilities than Model B: Brier −0\.07/);
     const fm = metricVerdict(ev({ metric: metricInfo('fm:pope:accuracy', 'POPE · accuracy', true) }));
-    expect(fm.sentence).toBe('Model A scores higher on POPE · accuracy than Model B: +0.04 (95% CI +0.02 to +0.06) across 50 cases.');
-    const fmLow = metricVerdict(ev({ metric: metricInfo('fm:chair:chairi', 'CHAIR · chairi', false), meanDiff: -0.04, ciLow: -0.06, ciHigh: -0.02 }));
+    expect(fm.sentence).toBe(
+      'Model A scores higher on POPE · accuracy than Model B: +0.04 (95% CI +0.02 to +0.06) across 50 cases.',
+    );
+    const fmLow = metricVerdict(
+      ev({ metric: metricInfo('fm:chair:chairi', 'CHAIR · chairi', false), meanDiff: -0.04, ciLow: -0.06, ciHigh: -0.02 }),
+    );
     expect(fmLow.sentence).toMatch(/^Model A scores lower on CHAIR · chairi than Model B: −0\.04/);
   });
 });
 
 describe('verdict over several measures', () => {
-  it('agreeing measures keep the primary sentence', () => {
+  it('agreeing measures keep the primary sentence; roles are primary then context', () => {
     const v = verdict([ev(), ev({ metric: HD95, meanDiff: -2.3, ciLow: -3.1, ciHigh: -1.5 })]);
-    expect(v.chip).toBe('clear');
     expect(v.mixed).toBe(false);
     expect(v.sentence).toBe(v.perMetric[0]!.sentence);
-    expect(v.perMetric.map((m) => m.chip)).toEqual(['clear', 'clear']);
-    expect(v.detail).toContain('Other measures are context');
+    expect(v.perMetric.map((m) => m.role)).toEqual(['primary', 'context']);
+    expect(v.notes).toContain('Other measures are context, not corrected for testing several measures.');
   });
 
   it('mixed results say which model is better where, and where there is no clear difference', () => {
     const v = verdict([
       ev({ a: 'B', b: 'A' }),
-      ev({ a: 'B', b: 'A', metric: HD95, meanDiff: 0.4, ciLow: -0.5, ciHigh: 1.3, significant: false, p: 0.4 }),
+      ev({ a: 'B', b: 'A', metric: HD95, meanDiff: 0.4, ciLow: -0.5, ciHigh: 1.3, ...NOT_SIG }),
     ]);
     expect(v.mixed).toBe(true);
-    expect(v.chip).toBe('clear');
     expect(v.sentence).toBe('B is better on overlap; no clear difference on boundary error.');
   });
 
@@ -251,7 +411,7 @@ describe('verdict over several measures', () => {
     const v = verdict([
       ev(),
       ev({ metric: HD95, meanDiff: 2.3, ciLow: 1.5, ciHigh: 3.1 }),
-      ev({ metric: ASSD, meanDiff: 0.1, ciLow: -0.2, ciHigh: 0.4, significant: false }),
+      ev({ metric: ASSD, meanDiff: 0.1, ciLow: -0.2, ciHigh: 0.4, ...NOT_SIG }),
     ]);
     expect(v.sentence).toBe(
       'Model A is better on overlap; Model B is better on boundary error; no clear difference on average boundary error.',
@@ -260,26 +420,44 @@ describe('verdict over several measures', () => {
 
   it('a primary with no clear difference and a clear secondary is mixed too', () => {
     const v = verdict([
-      ev({ meanDiff: 0.001, ciLow: -0.01, ciHigh: 0.012, significant: false, p: 0.8 }),
+      ev({ meanDiff: 0.001, ciLow: -0.01, ciHigh: 0.012, ...NOT_SIG }),
       ev({ metric: HD95, meanDiff: -2.3, ciLow: -3.1, ciHigh: -1.5 }),
     ]);
     expect(v.chip).toBe('none');
     expect(v.sentence).toBe('No clear difference on overlap; Model A is better on boundary error.');
   });
 
+  it('an equivalent primary is named as such in a mixed sentence', () => {
+    const v = verdict([
+      ev({
+        metric: HD95,
+        meanDiff: -1.3,
+        ciLow: -1.9,
+        ciHigh: 0.7,
+        ...NOT_SIG,
+        equivalence: { margin: 5, ciLow: -1.8, ciHigh: 0.6, ciLevel: 0.9, equivalent: true },
+      }),
+      ev(),
+      ev({ metric: ASSD, n: 3, units: 3 }),
+    ]);
+    expect(v.chip).toBe('equivalent');
+    expect(v.sentence).toBe('Equivalent within ±5 mm on boundary error; Model A is better on overlap.');
+  });
+
   it('too-few secondaries neither mix the verdict nor count as context', () => {
-    const v = verdict([ev(), ev({ metric: HD95, n: 4 })]);
+    const v = verdict([ev(), ev({ metric: HD95, n: 4, units: 4 })]);
     expect(v.mixed).toBe(false);
-    expect(v.perMetric[1]!.chip).toBe('too-few');
-    expect(v.detail).not.toContain('Other measures');
+    expect(v.notes.join(' ')).not.toContain('Other measures');
   });
 
   it('a too-few primary sets the chip whatever the others say', () => {
-    const v = verdict([ev({ n: 5 }), ev({ metric: HD95 })]);
+    const v = verdict([ev({ n: 5, units: 5 }), ev({ metric: HD95 })]);
     expect(v.chip).toBe('too-few');
-    expect(v.mixed).toBe(false);
     expect(v.sentence).toMatch(/^Too few cases/);
-    expect(v.detail).toContain('a verdict needs 10 cases');
+    expect(v.notes).toContain('The tests are in the details below; a verdict needs 10 cases.');
+    expect(verdict([ev({ unit: 'patient', units: 5, n: 20 })]).notes).toContain(
+      'The tests are in the details below; a verdict needs 10 patients.',
+    );
   });
 
   it('rejects an empty list', () => {
@@ -287,31 +465,51 @@ describe('verdict over several measures', () => {
   });
 });
 
-describe('detail: how we decided', () => {
-  it('names the test, the correction, p and α', () => {
+describe('how we decided', () => {
+  it('one line with the test, unit, correction, p and α', () => {
     expect(verdict([ev({ family: 3, p: 0.0042 })]).detail).toBe(
-      'Paired t-test on the same 50 cases, Holm correction for 3 comparisons, p = 0.004 (α\u00a00.05).',
+      'Paired t-test on the same 50 cases, Holm correction for 3 comparisons, p = 0.004, α 0.05.',
+    );
+    expect(verdict([ev({ unit: 'patient', units: 18, n: 24, family: 3, p: 0.0042 })]).detail).toBe(
+      "Paired t-test on 18 patients' mean differences (24 cases), Holm correction for 3 comparisons, p = 0.004, α 0.05.",
     );
     expect(verdict([ev({ family: 3, correction: 'bh' })]).detail).toContain('Benjamini–Hochberg correction for 3');
     expect(verdict([ev({ family: 3, correction: 'none' })]).detail).toContain('no correction for 3 comparisons');
     expect(verdict([ev({ p: 0.00001 })]).detail).toContain('p < 0.001');
+    expect(
+      verdict([ev({ n: 1, units: 1, meanDiff: NaN, ciLow: NaN, ciHigh: NaN, reason: 'Only 1 case is shared.' })]).detail,
+    ).toBe('No paired test ran: Only 1 case is shared.');
   });
-  it('mentions a patient-level interval, TOST and a missing test', () => {
-    expect(verdict([ev({ ciSource: 'patient-bootstrap', clusters: 18 })]).detail).toContain(
-      'patient-level bootstrap over 18 patients',
-    );
+
+  it('is at most 120 characters, shortening the correction then dropping p', () => {
+    const long = verdict([ev({ unit: 'patient', units: 12345, n: 123456, family: 45, correction: 'bh', p: 0.0123 })]).detail;
+    expect(long.length).toBeLessThanOrEqual(MAX_SENTENCE);
+    expect(long).toContain('correction for 45 comparisons');
+  });
+
+  it('notes: patients, the widened interval, TOST, margins, uncorrected equivalence', () => {
+    const p = verdict([ev({ unit: 'patient', units: 18, n: 24, ciLevel: 1 - 0.05 / 3, family: 3 })]);
+    expect(p.notes).toContain('Cases of one patient are correlated, so each patient counts once; means weight patients equally.');
+    expect(p.notes).toContain('The 98.33% CI is widened to match the correction: it excludes 0 exactly when the test is clear.');
     const eq = verdict([
       ev({
-        significant: false,
+        ...NOT_SIG,
         meanDiff: 0.001,
         ciLow: -0.004,
         ciHigh: 0.006,
+        family: 3,
+        maxAbsDiff: 0.01,
         equivalence: { margin: 0.02, ciLow: -0.003, ciHigh: 0.005, ciLevel: 0.9, equivalent: true },
       }),
     ]);
-    expect(eq.detail).toContain('TOST');
-    const none = verdict([ev({ n: 1, meanDiff: NaN, ciLow: NaN, ciHigh: NaN, reason: 'Only 1 case is shared.' })]);
-    expect(none.detail).toBe('No paired test ran: Only 1 case is shared.');
+    expect(eq.notes).toContain('Equivalence by two one-sided tests (TOST, 90% CI) with margin ±0.02.');
+    expect(eq.notes).toContain('Equivalence is not corrected across pairs.');
+    expect(eq.notes.join(' ')).toContain('wider than every single case’s difference');
+  });
+
+  it('notes cases scored by only one model', () => {
+    const v = verdict([ev({ dropped: { onlyA: 2, onlyB: 1, failed: 0, failedA: 0, failedB: 0 } })]);
+    expect(v.notes).toContain('3 cases scored by only one of the two models left out.');
   });
 });
 
@@ -321,9 +519,19 @@ describe('copy length', () => {
   const cases: MetricEvidence[] = [
     ev(),
     ev({ a: longA, b: longB }),
-    ev({ a: longA, b: longB, metric: ASSD, meanDiff: -0.374, ciLow: -0.4704, ciHigh: -0.2679, n: 12345 }),
+    ev({
+      a: longA,
+      b: longB,
+      unit: 'patient',
+      units: 12345,
+      metric: ASSD,
+      meanDiff: -0.374,
+      ciLow: -0.4704,
+      ciHigh: -0.2679,
+      n: 123456,
+    }),
     ev({ a: longA, b: longB, significant: false, ciLow: -0.01, ciHigh: 0.03 }),
-    ev({ a: longA, b: longB, significant: false, family: 12, p: 0.2 }),
+    ev({ a: longA, b: longB, significant: false, family: 12, p: 0.2, pRaw: 0.01, ciLow: -0.01, ciHigh: 0.03 }),
     ev({
       a: longA,
       b: longB,
@@ -332,13 +540,27 @@ describe('copy length', () => {
       ciLow: -0.015,
       ciHigh: 0.024,
     }),
-    ev({ a: longA, b: longB, n: 3 }),
-    ev({ a: longA, b: longB, metric: metricInfo('fm:closed-vqa:exact-match-accuracy-long-name', 'Closed VQA · exact-match-accuracy-long-name', true) }),
+    ev({
+      a: longA,
+      b: longB,
+      equivalence: { margin: 0.025, ciLow: 0.0123, ciHigh: 0.0211, ciLevel: 0.9, equivalent: true },
+      ciLow: 0.01,
+      ciHigh: 0.024,
+    }),
+    ev({ a: longA, b: longB, n: 3, units: 3 }),
+    ev({ a: longA, b: longB, unit: 'patient', n: 123456, units: 3 }),
+    ev({ a: longA, b: longB, metric: HD95, n: 10, units: 10, dropped: { onlyA: 0, onlyB: 0, failed: 4, failedA: 4, failedB: 0 } }),
+    ev({
+      a: longA,
+      b: longB,
+      metric: metricInfo('fm:closed-vqa:exact-match-accuracy-long-name', 'Closed VQA · exact-match-accuracy-long-name', true),
+    }),
   ];
   it.each(cases.map((c, i) => [i, c] as const))('sentence %i is at most 120 characters', (_, c) => {
     const s = metricVerdict(c).sentence;
     expect(s.length).toBeLessThanOrEqual(MAX_SENTENCE);
     expect(s.endsWith('.') || s.endsWith('…')).toBe(true);
+    expect(verdict([c]).detail.length).toBeLessThanOrEqual(MAX_SENTENCE);
   });
   it('mixed sentences stay within 120 characters with long names', () => {
     const v = verdict([
@@ -349,17 +571,18 @@ describe('copy length', () => {
     expect(v.sentence.length).toBeLessThanOrEqual(MAX_SENTENCE);
     expect(v.sentence).toContain('results differ on');
   });
-  it('the chip labels are the spec words', () => {
+  it('the chip labels are the spec words, plus the caveat', () => {
     expect(Object.values(CHIP_LABEL)).toEqual([
       'Clear difference',
       'No clear difference',
       'Equivalent within margin',
       'Too few cases',
+      'Not comparable',
     ]);
   });
 });
 
-/** Three models on 12 cases: X ≫ Y ≈ Z on Dice. */
+/** Three models on n cases: X ≫ Y ≈ Z on Dice. */
 function threeModels(n = 12) {
   const ids = Array.from({ length: n }, (_, i) => `c${i}`);
   const wobble = (i: number) => ((i * 37) % 11) / 1000;
@@ -372,28 +595,30 @@ function threeModels(n = 12) {
 }
 
 describe('from the paired leaderboard', () => {
-  it('orients the evidence and flips difference and interval with it', () => {
-    const lb = pairedLeaderboard(threeModels(), { higherIsBetter: true });
+  it('orients the evidence and flips difference, interval and dropped counts with it', () => {
+    const models = threeModels();
+    models[1]!.values.set('extra', 0.7);
+    const lb = pairedLeaderboard(models, { higherIsBetter: true });
     const c = findPair(lb, 'X@1', 'Y@1')!;
-    expect(c.a).toBe('X@1');
-    const asIs = evidenceFromPair(c, { metric: DICE, alpha: 0.05, adjust: 'holm', family: familySize(lb) });
-    const flipped = evidenceFromPair(c, { metric: DICE, alpha: 0.05, adjust: 'holm', family: 3, orient: { a: 'Y@1', b: 'X@1' } });
-    expect(flipped.a).toBe('Y@1');
-    expect(flipped.meanDiff).toBeCloseTo(-asIs.meanDiff, 12);
-    expect(flipped.ciLow).toBeCloseTo(-asIs.ciHigh, 12);
-    expect(flipped.ciHigh).toBeCloseTo(-asIs.ciLow, 12);
-    expect(flipped.meanA).toBe(asIs.meanB);
-    expect(asIs.ciLevel).toBeCloseTo(0.95, 12);
-    expect(asIs.family).toBe(3);
-    expect(metricVerdict(asIs).better).toBe('X@1');
-    expect(metricVerdict(flipped).better).toBe('X@1');
+    const fam = familySize(lb);
+    expect(fam).toBe(3);
+    const xy = evidenceFromPair(c, { metric: DICE, alpha: 0.05, adjust: 'holm', family: fam, orient: { a: 'X@1', b: 'Y@1' } });
+    const yx = evidenceFromPair(c, { metric: DICE, alpha: 0.05, adjust: 'holm', family: fam, orient: { a: 'Y@1', b: 'X@1' } });
+    expect(xy.aId).toBe('X@1');
+    expect(yx.aId).toBe('Y@1');
+    expect(yx.meanDiff).toBeCloseTo(-xy.meanDiff, 12);
+    expect(yx.ciLow).toBeCloseTo(-xy.ciHigh, 12);
+    expect(yx.ciHigh).toBeCloseTo(-xy.ciLow, 12);
+    expect(xy.dropped.onlyB).toBe(1);
+    expect(yx.dropped.onlyA).toBe(1);
+    expect(metricVerdict(xy).betterId).toBe('X@1');
+    expect(metricVerdict(yx).betterId).toBe('X@1');
   });
 
   it('uses display names when they are unique', () => {
     const nameOf = displayNames(['nnUNet-3d@imported', 'UNet-baseline@imported']);
     expect(nameOf('nnUNet-3d@imported')).toBe('nnUNet-3d');
-    const clash = displayNames(['m@1', 'm@2']);
-    expect(clash('m@1')).toBe('m@1');
+    expect(displayNames(['m@1', 'm@2'])('m@1')).toBe('m@1');
   });
 
   it('a pair with no shared cases gives too few, with the reason', () => {
@@ -404,13 +629,12 @@ describe('from the paired leaderboard', () => {
       ],
       {},
     );
-    const e = evidenceFromPair(lb.comparisons[0]!, { metric: DICE, alpha: 0.05, adjust: 'holm', family: 0 });
-    const v = verdict([e]);
+    const v = verdict([evidenceFromPair(lb.comparisons[0]!, { metric: DICE, alpha: 0.05, adjust: 'holm', family: 0 })]);
     expect(v.chip).toBe('too-few');
-    expect(v.detail).toContain('No paired test ran: No cases are shared');
+    expect(v.detail).toMatch(/^No paired test ran/);
   });
 
-  it('carries the TOST interval only with a margin', () => {
+  it('carries the TOST interval only with a margin, and none for a margin beyond the range', () => {
     const models = threeModels();
     const lb = pairedLeaderboard([models[1]!, models[2]!], { equivalenceMargin: 0.05 });
     const c = lb.comparisons[0]!;
@@ -418,23 +642,30 @@ describe('from the paired leaderboard', () => {
     expect(withMargin.equivalence?.ciLevel).toBeCloseTo(0.9, 12);
     expect(metricVerdict(withMargin).chip).toBe('equivalent');
     expect(evidenceFromPair(c, { metric: DICE, alpha: 0.05, adjust: 'holm', family: 1 }).equivalence).toBeUndefined();
+    const huge = evidenceFromPair(c, { metric: DICE, alpha: 0.05, adjust: 'holm', family: 1, margin: 1 });
+    expect(huge.equivalence?.beyondRange).toBe(true);
+    expect(metricVerdict(huge).chip).not.toBe('equivalent');
   });
 
   it('a comparison without a test has no p and no interval', () => {
     const c: PairComparison = {
       a: 'A',
       b: 'B',
-      alignment: { n: 1, onlyA: [], onlyB: [], nonFinite: [] },
+      alignment: { n: 1, onlyA: [], onlyB: [], nonFinite: [], nonFiniteA: [], nonFiniteB: [] },
       test: null,
+      unit: 'case',
+      units: 1,
+      inference: null,
+      maxAbsDiff: 0,
       pAdjusted: NaN,
       significant: false,
-    };
+    } as unknown as PairComparison;
     const e = evidenceFromPair(c, { metric: DICE, alpha: 0.05, adjust: 'holm', family: 0 });
     expect(Number.isNaN(e.ciLow)).toBe(true);
-    expect(e.reason).toBeUndefined();
+    expect(metricVerdict(e).chip).toBe('too-few');
   });
 
-  it('headline pair: the two models, the top two, or the best against the baseline', () => {
+  it('headline pair: the two models, the top two, or the best other model against the baseline', () => {
     const lb = pairedLeaderboard(threeModels(), {});
     expect(headlinePair(lb, 'all-pairs')).toEqual({ a: 'X@1', b: lb.rows[1]!.id });
     const vs = pairedLeaderboard(threeModels(), { mode: 'vs-baseline', baseline: 'Z@1' });
@@ -442,47 +673,154 @@ describe('from the paired leaderboard', () => {
     expect(headlinePair(vs, 'vs-baseline', undefined)).toBeUndefined();
   });
 
-  it('rank chips: Best, Similar and Worse against the top model, only with all pairs and 3+ models', () => {
+  it('rank chips: Best, Best (tied), Similar and Worse against the top model; 3+ models, all pairs only', () => {
     const lb = pairedLeaderboard(threeModels(), {});
     const chips = rankChips(lb, 'all-pairs', { metric: DICE })!;
     expect(chips.get('X@1')).toBe('best');
     expect(chips.get('Y@1')).toBe('worse');
     expect(chips.get('Z@1')).toBe('worse');
     expect(rankChips(lb, 'vs-baseline', { metric: DICE })).toBeNull();
-    const two = pairedLeaderboard(threeModels().slice(0, 2), {});
-    expect(rankChips(two, 'all-pairs', { metric: DICE })).toBeNull();
-    // Y and Z are close: with Y on top they are similar.
+    expect(rankChips(pairedLeaderboard(threeModels().slice(0, 2), {}), 'all-pairs', { metric: DICE })).toBeNull();
+    // Y and Z tie at the top; W is clearly worse.
     const yz = threeModels();
-    const lbYz = pairedLeaderboard([yz[1]!, yz[2]!, { id: 'W@1', values: new Map([...yz[1]!.values].map(([k, v]) => [k, v - 0.2])) }], {});
+    const lbYz = pairedLeaderboard(
+      [yz[1]!, yz[2]!, { id: 'W@1', values: new Map([...yz[1]!.values].map(([k, v]) => [k, v - 0.2])) }],
+      {},
+    );
     const c2 = rankChips(lbYz, 'all-pairs', { metric: DICE })!;
-    expect(c2.get(lbYz.rows[1]!.id)).toBe('similar');
+    expect(lbYz.rows.filter((r) => r.rank === 1)).toHaveLength(2);
+    expect(c2.get(lbYz.rows[0]!.id)).toBe('best-tied');
+    expect(c2.get(lbYz.rows[1]!.id)).toBe('best-tied');
     expect(c2.get('W@1')).toBe('worse');
-    // Too few shared cases.
     const small = pairedLeaderboard(threeModels(5), {});
     expect(rankChips(small, 'all-pairs', { metric: DICE })!.get(small.rows[1]!.id)).toBe('too-few');
   });
 });
 
-describe('the bundled example pair', () => {
-  async function exampleRecords() {
-    const f = exampleResultsFile('segmentation');
-    const rows = await parseSegResultsFile(f.name, f.bytes);
-    return segRowsToRecords(rows, { profileId: 'p', appVersion: 't', datasetName: f.name, createdAt: '2026-01-01T00:00:00Z' });
-  }
+// --- null simulation: clustered data (review of PR #63, H1) ---------------------------
 
-  function answerFor(records: Awaited<ReturnType<typeof exampleRecords>>, metric: 'dice' | 'hd95' | 'assd', margin = 0) {
-    const options = compareMetricsFor(records);
-    const info = options.find((m) => m.key === metric)!;
-    const maps = metricMapsByModel(records, metric);
-    const models = [...maps.keys()].sort();
-    const clusterOf = patientOfCase(records);
-    const lb = pairedLeaderboard(
-      models.map((id) => ({ id, values: maps.get(id)! })),
-      { higherIsBetter: info.higherIsBetter, equivalenceMargin: margin, clusterOf, bootstrap: { seed: 20240501 } },
+function gauss(r: () => number): number {
+  let u = 0;
+  while (u === 0) u = r();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * r());
+}
+
+/**
+ * Null runs (no model is better): `patients` × `per` cases with a patient × model
+ * effect at intra-patient correlation `icc`. Returns the share of runs where any
+ * pair is marked significant, and where any pair gets "Clear difference".
+ */
+function nullRates(nModels: number, patients: number, per: number, icc: number, reps: number, seed: number) {
+  const r = mulberry32(seed);
+  let sig = 0;
+  let clear = 0;
+  for (let rep = 0; rep < reps; rep++) {
+    const models = Array.from({ length: nModels }, (_, m) => ({ id: `M${m}`, values: new Map<string, number>() }));
+    const cl: Record<string, string> = {};
+    for (let p = 0; p < patients; p++) {
+      const caseBase = Array.from({ length: per }, () => 0.8 + 0.05 * gauss(r));
+      const pe = models.map(() => Math.sqrt(icc) * 0.03 * gauss(r));
+      for (let k = 0; k < per; k++) {
+        const id = `p${p}c${k}`;
+        cl[id] = `P${p}`;
+        models.forEach((m, mi) => m.values.set(id, caseBase[k]! + pe[mi]! + Math.sqrt(1 - icc) * 0.03 * gauss(r)));
+      }
+    }
+    const lb = pairedLeaderboard(models, { clusterOf: (id) => cl[id], bootstrap: { seed: rep + 1, samples: 50 } });
+    const fam = familySize(lb);
+    const anySig = lb.comparisons.some((c) => c.significant);
+    const anyClear = lb.comparisons.some(
+      (c) => metricVerdict(evidenceFromPair(c, { metric: DICE, alpha: 0.05, adjust: 'holm', family: fam })).chip === 'clear',
     );
-    return { lb, answer: comparisonAnswer({ records, lb, metric, metricOptions: options, models, mode: 'all-pairs', baseline: models[0]!, adjust: 'holm', alpha: 0.05, margin, clusterOf })! };
+    // Rank, significance mark and chip read the same test.
+    expect(lb.comparisons.every((c) => c.unit === 'patient' && c.units === patients)).toBe(true);
+    if (lb.rows.some((row) => row.rank > 1)) expect(anySig).toBe(true);
+    if (anyClear) expect(anySig).toBe(true);
+    if (anySig) sig++;
+    if (anyClear) clear++;
   }
+  return { sig: sig / reps, clear: clear / reps };
+}
 
+describe('null simulation with several cases per patient', () => {
+  // The case-level test gave 31% significant and 14% "clear" for 6 × 4 with 2 models,
+  // and 43% / 21% for 12 × 4 with 3 models (review of PR #63).
+  it('6 patients × 4 cases, ICC 0.8, 2 models: significance marks stay near α; never clear', () => {
+    const { sig, clear } = nullRates(2, 6, 4, 0.8, 400, 13);
+    expect(sig).toBeLessThanOrEqual(0.07);
+    expect(clear).toBe(0);
+  });
+  it('6 patients × 4 cases, ICC 0.8, 3 models: family-wise marks stay near α', () => {
+    const { sig, clear } = nullRates(3, 6, 4, 0.8, 400, 14);
+    expect(sig).toBeLessThanOrEqual(0.07);
+    expect(clear).toBe(0);
+  });
+  it('12 patients × 4 cases, ICC 0.8, 2 models: false "clear" stays near α', () => {
+    expect(nullRates(2, 12, 4, 0.8, 400, 12).clear).toBeLessThanOrEqual(0.07);
+  });
+  it('12 patients × 4 cases, ICC 0.8, 3 models: family-wise false "clear" stays near α', () => {
+    expect(nullRates(3, 12, 4, 0.8, 400, 15).clear).toBeLessThanOrEqual(0.07);
+  });
+  it('2 and 3 patients: too few, however many cases', () => {
+    for (const patients of [2, 3]) {
+      const ids = Array.from({ length: 20 }, (_, i) => `c${i}`);
+      const pat = (id: string) => `P${Number(id.slice(1)) % patients}`;
+      const lb = pairedLeaderboard(
+        [
+          { id: 'A', values: new Map(ids.map((id, i) => [id, 0.88 + (i % 5) / 500])) },
+          { id: 'B', values: new Map(ids.map((id, i) => [id, 0.85 + (i % 7) / 500])) },
+        ],
+        { clusterOf: pat },
+      );
+      const v = verdict([evidenceFromPair(lb.comparisons[0]!, { metric: DICE, alpha: 0.05, adjust: 'holm', family: 1 })]);
+      expect(v.chip).toBe('too-few');
+      expect(v.sentence).toBe(`Too few cases to judge overlap: ${patients} patients (20 cases); a verdict needs at least 10.`);
+    }
+  });
+});
+
+// --- the bundled example ------------------------------------------------------------
+
+async function exampleRecords() {
+  const f = exampleResultsFile('segmentation');
+  const rows = await parseSegResultsFile(f.name, f.bytes);
+  return segRowsToRecords(rows, { profileId: 'p', appVersion: 't', datasetName: f.name, createdAt: '2026-01-01T00:00:00Z' });
+}
+
+function answerFor(
+  records: Awaited<ReturnType<typeof exampleRecords>>,
+  metric: 'dice' | 'hd95' | 'assd',
+  opts: { margin?: number; mode?: 'all-pairs' | 'vs-baseline'; baseline?: string } = {},
+) {
+  const margin = opts.margin ?? 0;
+  const mode = opts.mode ?? 'all-pairs';
+  const options = compareMetricsFor(records);
+  const info = options.find((m) => m.key === metric)!;
+  const maps = metricMapsByModel(records, metric);
+  const models = [...maps.keys()].sort();
+  const clusterOf = patientOfCase(records);
+  const baseline = opts.baseline ?? models[0]!;
+  const lb = pairedLeaderboard(
+    models.map((id) => ({ id, values: maps.get(id)! })),
+    { mode, baseline, higherIsBetter: info.higherIsBetter, equivalenceMargin: margin, clusterOf, bootstrap: { seed: 20240501 } },
+  );
+  const answer = comparisonAnswer({
+    records,
+    lb,
+    metric,
+    metricOptions: options,
+    models,
+    mode,
+    baseline,
+    adjust: 'holm',
+    alpha: 0.05,
+    margin,
+    clusterOf,
+  })!;
+  return { lb, clusterOf, maps, answer };
+}
+
+describe('the bundled example pair', () => {
   it('headline measures: the selected one first, IoU left out', async () => {
     const options = compareMetricsFor(await exampleRecords());
     expect(headlineMetrics(options, 'dice').map((m) => m.key)).toEqual(['dice', 'hd95', 'assd']);
@@ -491,70 +829,132 @@ describe('the bundled example pair', () => {
     expect(headlineMetrics(options, 'auroc')).toEqual([]);
   });
 
-  it('Dice: a clear difference for nnUNet-3d, with the patient-level interval the details show', async () => {
-    const { lb, answer } = answerFor(await exampleRecords(), 'dice');
+  it('Dice: clear for nnUNet-3d on 18 patients’ mean differences, matching an independent t-test', async () => {
+    const { lb, clusterOf, maps, answer } = answerFor(await exampleRecords(), 'dice');
     const c = lb.comparisons[0]!;
-    const boot = c.clusterBootstrap!;
-    expect(boot.clusters).toBe(18);
+    expect(c.unit).toBe('patient');
+    expect(c.units).toBe(18);
+    // Independent check: average each patient's cases, then a paired t-test.
+    const a = maps.get('nnUNet-3d@imported')!;
+    const b = maps.get('UNet-baseline@imported')!;
+    const byP = new Map<string, [number[], number[]]>();
+    for (const [id, va] of a) {
+      const vb = b.get(id);
+      if (vb === undefined || !Number.isFinite(va) || !Number.isFinite(vb)) continue;
+      const p = clusterOf(id)!;
+      const e = byP.get(p) ?? [[], []];
+      e[0].push(va);
+      e[1].push(vb);
+      byP.set(p, e);
+    }
+    const avg = (v: number[]) => v.reduce((s, x) => s + x, 0) / v.length;
+    const ref = pairedTTest(
+      [...byP.values()].map(([x]) => avg(x)),
+      [...byP.values()].map(([, y]) => avg(y)),
+    );
+    expect(byP.size).toBe(18);
+    const e = answer.verdict.perMetric[0]!.evidence;
+    expect(e.meanDiff).toBeCloseTo(ref.meanDiff, 12);
+    expect(e.ciLow).toBeCloseTo(ref.ciLow, 12);
+    expect(e.ciHigh).toBeCloseTo(ref.ciHigh, 12);
     expect(answer.verdict.chip).toBe('clear');
     expect(answer.names).toEqual({ a: 'nnUNet-3d', b: 'UNet-baseline' });
-    expect(answer.verdict.perMetric.map((m) => [m.metric.key, m.chip])).toEqual([
-      ['dice', 'clear'],
-      ['hd95', 'clear'],
-      ['assd', 'clear'],
-    ]);
-    const d = decimalsFor(2, boot.ciLow, boot.ciHigh, true);
+    const d = decimalsFor(2, ref.ciLow, ref.ciHigh, true);
     expect(answer.verdict.sentence).toBe(
-      `nnUNet-3d overlaps the reference better than UNet-baseline: Dice ${signed(c.test!.meanDiff, d)} (95% CI ${signed(boot.ciLow, d)} to ${signed(boot.ciHigh, d)}) across 24 cases.`,
+      `nnUNet-3d overlaps the reference better than UNet-baseline: Dice ${signed(ref.meanDiff, d)} (95% CI ${signed(ref.ciLow, d)} to ${signed(ref.ciHigh, d)}) across 18 patients.`,
     );
-    expect(answer.verdict.sentence).toBe(
-      'nnUNet-3d overlaps the reference better than UNet-baseline: Dice +0.035 (95% CI +0.026 to +0.043) across 24 cases.',
-    );
-    expect(answer.verdict.detail).toContain('patient-level bootstrap over 18 patients');
+    expect(answer.verdict.detail).toBe("Paired t-test on 18 patients' mean differences (24 cases), p < 0.001, α 0.05.");
   });
 
   it('HD95 as the selected measure: the sentence flips to boundary error', async () => {
     const { answer } = answerFor(await exampleRecords(), 'hd95');
     expect(answer.verdict.perMetric[0]!.metric.key).toBe('hd95');
-    expect(answer.verdict.sentence).toMatch(/^nnUNet-3d has a smaller boundary error than UNet-baseline: HD95 −1\.3 mm \(95% CI −1\.9 to −0\.7\) across 24 cases\.$/);
+    expect(answer.verdict.sentence).toMatch(
+      /^nnUNet-3d has a smaller boundary error than UNet-baseline: HD95 −\d+\.\d+ mm \(95% CI −\d+\.\d+ to −\d+\.\d+\) across 18 patients\.$/,
+    );
   });
 
-  it('a margin on Dice applies to Dice only', async () => {
-    const { answer } = answerFor(await exampleRecords(), 'dice', 0.05);
+  it('a margin on Dice applies to Dice only; equivalent and different names the better model', async () => {
+    const { answer } = answerFor(await exampleRecords(), 'dice', { margin: 0.05 });
     expect(answer.verdict.perMetric[0]!.evidence.equivalence?.margin).toBe(0.05);
     expect(answer.verdict.perMetric[1]!.evidence.equivalence).toBeUndefined();
+    expect(answer.verdict.chip).toBe('equivalent');
+    expect(answer.verdict.sentence).toMatch(
+      /^nnUNet-3d overlaps the reference better \(Dice \+0\.0\d+\), but by less than the ±0\.05 margin\.$/,
+    );
+  });
+
+  it('vs-baseline HD95 with the baseline best: the table and the sentence both read better − worse', async () => {
+    const records = await exampleRecords();
+    // nnUNet-3d, the better model, is the baseline here.
+    const { answer } = answerFor(records, 'hd95', { mode: 'vs-baseline', baseline: 'nnUNet-3d@imported' });
+    expect(answer.pair).toEqual({ a: 'nnUNet-3d@imported', b: 'UNet-baseline@imported' });
+    const e = answer.verdict.perMetric[0]!.evidence;
+    // HD95 is lower-is-better, so better − worse is negative, in the table as in the sentence.
+    expect(e.meanDiff).toBeLessThan(0);
+    expect(answer.verdict.sentence).toMatch(/^nnUNet-3d has a smaller boundary error than UNet-baseline: HD95 −/);
+    expect(answerReport(answer).head[3]).toBe('Difference (nnUNet-3d − UNet-baseline)');
+  });
+
+  it('the answer goes into the exported report', async () => {
+    const { answer } = answerFor(await exampleRecords(), 'dice');
+    const rep = answerReport(answer);
+    expect(rep.head[3]).toBe('Difference (nnUNet-3d − UNet-baseline)');
+    expect(rep.rows[0]![4]).toBe('Clear difference (decides)');
+    expect(rep.rows[1]![4]).toMatch(/\(context\)$/);
+    const html = generateHtmlReport({ profileName: 'p', generatedAt: 'now', records: [], summary: [], verdict: rep });
+    expect(html).toContain('Answer');
+    expect(html).toContain('nnUNet-3d overlaps the reference better than UNet-baseline');
+    expect(html).toContain('Paired t-test on 18 patients');
   });
 });
 
-describe('equivalent but different', () => {
-  it('the detail says the models differ by less than the margin', () => {
-    const v = verdict([
-      ev({
-        meanDiff: 0.005,
-        ciLow: 0.002,
-        ciHigh: 0.008,
-        equivalence: { margin: 0.02, ciLow: 0.003, ciHigh: 0.007, ciLevel: 0.9, equivalent: true },
-      }),
-    ]);
-    expect(v.chip).toBe('equivalent');
-    expect(v.detail).toContain('The models differ, but by less than the margin.');
+describe('three models and the context line', () => {
+  const opts: CompareMetricInfo[] = [{ key: 'dice', label: 'Dice', higherIsBetter: true, task: 'segmentation', perCase: true }];
+  const input = (mode: 'all-pairs' | 'vs-baseline', baseline: string) => {
+    const models = threeModels();
+    const lb = pairedLeaderboard(models, { mode, baseline });
+    return comparisonAnswer({
+      records: [],
+      lb,
+      metric: 'dice',
+      metricOptions: opts,
+      models: models.map((m) => m.id),
+      mode,
+      baseline,
+      adjust: 'holm',
+      alpha: 0.05,
+      margin: 0,
+    })!;
+  };
+  it('all pairs: top two', () => {
+    expect(input('all-pairs', 'X@1').context).toBe('Top two of 3 models; the ranking is below.');
+  });
+  it('vs-baseline: says when the baseline ranks first, and the better model still goes first', () => {
+    const best = input('vs-baseline', 'X@1');
+    expect(best.context).toBe('The best other model of 3 against the baseline, which ranks first.');
+    expect(best.pair.a).toBe('X@1');
+    expect(best.verdict.perMetric[0]!.evidence.meanDiff).toBeGreaterThan(0);
+    expect(input('vs-baseline', 'Z@1').context).toBe('The best non-baseline model of 3 against the baseline.');
   });
 });
 
-describe('mixed with an equivalent primary', () => {
-  it('names the equivalence, never "no clear difference", for the primary', () => {
-    const v = verdict([
-      ev({
-        metric: HD95,
-        meanDiff: -1.3,
-        ciLow: -1.9,
-        ciHigh: -0.7,
-        equivalence: { margin: 5, ciLow: -1.8, ciHigh: -0.8, ciLevel: 0.9, equivalent: true },
-      }),
-      ev(),
-      ev({ metric: ASSD, n: 3 }),
-    ]);
-    expect(v.chip).toBe('equivalent');
-    expect(v.sentence).toBe('Equivalent within ±5 mm on boundary error; Model A is better on overlap.');
+describe('scenario E: the ranking never contradicts a pairwise verdict', () => {
+  it('a model clearly better than the leader on shared cases ties at rank 1', () => {
+    // A has a high mean on cases B lacks; on the cases they share, B is clearly better.
+    const shared = Array.from({ length: 50 }, (_, i) => `s${i}`);
+    const A = new Map(shared.map((id, i) => [id, 0.7 + ((i * 7) % 10) / 1000]));
+    for (let i = 0; i < 30; i++) A.set(`x${i}`, 0.99);
+    const B = new Map(shared.map((id, i) => [id, 0.75 + ((i * 3) % 10) / 1000]));
+    const lb = pairedLeaderboard(
+      [
+        { id: 'A', values: A },
+        { id: 'B', values: B },
+      ],
+      {},
+    );
+    const c = lb.comparisons[0]!;
+    expect(c.significant).toBe(true);
+    expect(lb.rows.find((r) => r.id === 'B')!.rank).toBe(1);
   });
 });

@@ -17,12 +17,26 @@ function decimalsAfter(text: string, label: string): number {
   return m?.[1]?.length ?? 0;
 }
 
-async function bootstrapInterval(comparisons: Locator): Promise<[number, number]> {
-  const line = (await comparisons.getByText(/Patient-level bootstrap/).textContent()) ?? '';
-  // "Patient-level bootstrap (18 patients): 95% CI [lo, hi], p …"
+/** The interval the details compute for the decision ("Patient means: mean diff …, 95% CI [lo, hi] over …"). */
+async function patientInterval(comparisons: Locator): Promise<[number, number]> {
+  const line = (await comparisons.getByText(/^Patient means: mean diff/).textContent()) ?? '';
   const inBrackets = /\[([^\]]+)\]/.exec(line)?.[1] ?? '';
   const [lo, hi] = numbers(inBrackets);
   return [lo!, hi!];
+}
+
+/** A results file: `patients` patients, `per` cases each, two models (A better on Dice). */
+function clusteredCsv(patients: number, per: number): string {
+  const lines = ['caseId,patientId,model,dice,hd95'];
+  for (let p = 0; p < patients; p++) {
+    for (let k = 0; k < per; k++) {
+      const i = p * per + k;
+      const jitter = ((i * 37) % 11) / 1000;
+      lines.push(`c${i},P${p},Alpha,${(0.88 + jitter).toFixed(3)},${(4 + jitter * 10).toFixed(2)}`);
+      lines.push(`c${i},P${p},Beta,${(0.82 + ((i * 13) % 7) / 1000).toFixed(3)},${(5 + jitter * 10).toFixed(2)}`);
+    }
+  }
+  return lines.join('\n');
 }
 
 test('the example pair gets a chip and a sentence that quotes the computed interval; it follows the metric', async ({ page }) => {
@@ -38,12 +52,24 @@ test('the example pair gets a chip and a sentence that quotes the computed inter
   const chip = answer.locator('[data-chip]').first();
   await expect(chip).toHaveText('Clear difference');
   const sentence = answer.getByTestId('verdict-sentence');
-  await expect(sentence).toHaveText(/^nnUNet-3d overlaps the reference better than UNet-baseline: Dice \+0\.\d+ \(95% CI/);
-  await expect(answer).toContainText('How we decided: Paired t-test on the same 24 cases');
+  await expect(sentence).toHaveText(
+    /^nnUNet-3d overlaps the reference better than UNet-baseline: Dice \+0\.\d+ \(95% CI [^)]+\) across 18 patients\.$/,
+  );
+  await expect(answer).toContainText("How we decided: Paired t-test on 18 patients' mean differences (24 cases)");
+  await expect(answer).toContainText('nnUNet-3d vs UNet-baseline · 18 patients, 24 cases');
 
-  // The interval in the sentence is the patient-level interval the details show, rounded.
+  // More on how we decided sits behind Details.
+  const details = answer.getByRole('button', { name: 'Details' });
+  await expect(details).toHaveAttribute('aria-expanded', 'false');
+  const note = answer.getByText('Cases of one patient are correlated, so each patient counts once; means weight patients equally.');
+  await expect(note).toBeHidden();
+  await details.click();
+  await expect(details).toHaveAttribute('aria-expanded', 'true');
+  await expect(note).toBeVisible();
+
+  // The interval in the sentence is the patient-means interval the details show, rounded.
   const comparisons = page.getByRole('list', { name: 'Paired comparisons' });
-  const [lo, hi] = await bootstrapInterval(comparisons);
+  const [lo, hi] = await patientInterval(comparisons);
   const text = (await sentence.textContent()) ?? '';
   const d = decimalsAfter(text, 'Dice');
   const ci = numbers(/95% CI ([^)]+)\)/.exec(text)?.[1] ?? '');
@@ -56,6 +82,9 @@ test('the example pair gets a chip and a sentence that quotes the computed inter
   await expect(table.locator('tbody tr')).toHaveCount(3);
   await expect(table.locator('tbody tr').first()).toContainText('Overlap');
   await expect(table.locator('tbody [data-chip]')).toHaveCount(3);
+  await expect(table.locator('thead')).toContainText('Difference (nnUNet-3d − UNet-baseline)');
+  await expect(table.locator('tbody tr').first()).toContainText('Decides the verdict');
+  await expect(table.locator('tbody tr').nth(1)).toContainText('Context');
   await expect(answer.getByRole('button', { name: 'Export report' })).toBeVisible();
 
   // The live region stays empty until the user changes something.
@@ -69,7 +98,7 @@ test('the example pair gets a chip and a sentence that quotes the computed inter
   await expect(sentence).toHaveText(/^nnUNet-3d has a smaller boundary error than UNet-baseline: HD95 −\d+\.\d+ mm \(95% CI −/);
   await expect(live).toHaveText(await sentence.textContent() ?? '');
   await expect(table.locator('tbody tr').first()).toContainText('Boundary error');
-  const [lo2, hi2] = await bootstrapInterval(comparisons);
+  const [lo2, hi2] = await patientInterval(comparisons);
   const text2 = (await sentence.textContent()) ?? '';
   const d2 = decimalsAfter(text2, 'HD95');
   // Lower is better: printed as better − worse, which is the comparison's own orientation here.
@@ -77,14 +106,17 @@ test('the example pair gets a chip and a sentence that quotes the computed inter
   expect(Math.abs(ci2[0]! - lo2)).toBeLessThanOrEqual(0.5 * 10 ** -d2 + 1e-12);
   expect(Math.abs(ci2[1]! - hi2)).toBeLessThanOrEqual(0.5 * 10 ** -d2 + 1e-12);
 
-  // A wide margin on HD95 that the interval fits inside: equivalent within the margin, though clearly different.
+  // A wide margin on HD95 that the interval fits inside: equivalent within the margin, though clearly
+  // better, so the sentence names the better model (the other measures agree on it).
   await paired.getByLabel('Equivalence margin ± (0 = off)').fill('5');
   await expect(chip).toHaveText('Equivalent within margin');
-  // Dice and ASSD (no margin: it is in HD95's unit) still differ clearly, so the sentence says both.
   await expect(sentence).toHaveText(
-    'Equivalent within ±5 mm on boundary error; nnUNet-3d is better on overlap and average boundary error.',
+    /^nnUNet-3d has a smaller boundary error \(HD95 −\d+\.\d+ mm\), but by less than the ±5 mm margin\.$/,
   );
-  await expect(answer).toContainText('but by less than the margin');
+  // Both intervals are labelled.
+  await expect(table.locator('tbody tr').first()).toContainText('95% CI');
+  await expect(table.locator('tbody tr').first()).toContainText('90% CI');
+  await expect(table.locator('tbody tr').first()).toContainText('(margin ±5)');
   expect(errors).toEqual([]);
 });
 
@@ -114,6 +146,24 @@ test('three models: the ranking gets a chip per row against the best, and too fe
   await expect(answer).toContainText('Top two of 3 models');
   const ranking = page.getByRole('table', { name: 'Model ranking' });
   await expect(ranking.locator('th', { hasText: 'Against the best' })).toBeVisible();
-  await expect(ranking.locator('tbody [data-chip]').first()).toHaveText('Best');
+  await expect(ranking.locator('tbody [data-chip]').first()).toHaveText('Best (tied)');
   await expect(ranking.locator('tbody [data-chip="too-few"]')).toHaveCount(2);
+});
+
+test('two patients with many cases each: too few patients for a verdict', async ({ page }) => {
+  await page.goto('/#/benchmark/import');
+  await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({
+    name: 'two-patients.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(clusteredCsv(2, 10)),
+  });
+  await expect(page.getByText(/Imported 40 rows for 2 models/)).toBeVisible();
+  await page.goto('/#/benchmark/leaderboard');
+
+  const answer = page.getByRole('region', { name: 'Answer' });
+  await expect(answer.locator('[data-chip]').first()).toHaveText('Too few cases');
+  await expect(answer.getByTestId('verdict-sentence')).toHaveText(
+    'Too few cases to judge overlap: 2 patients (20 cases); a verdict needs at least 10.',
+  );
+  await expect(answer).toContainText('Alpha vs Beta · 2 patients, 20 cases');
 });

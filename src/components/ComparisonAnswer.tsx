@@ -1,17 +1,18 @@
 /**
  * Level 0 of a model comparison (UX spec §5): the verdict chip, one sentence,
- * the headline measures and one action, above the detailed statistics. It
- * reads the paired comparison the details below compute (usePairedComparison)
- * and changes with its options. Wording: src/lib/benchmark/verdict.ts.
+ * the headline measures and one action, above the detailed statistics. The
+ * answer comes from useComparisonAnswer, which reads the same paired comparison
+ * the details below compute. Wording: src/lib/benchmark/verdict.ts.
  */
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { PairedComparison } from './usePairedComparison';
-import { comparisonAnswer } from '../lib/benchmark/answer';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ChevronRight } from 'lucide-react';
+import type { Answer } from '../lib/benchmark/answer';
 import { ciLabel, decimalsFor, signed, type MetricVerdict } from '../lib/benchmark/verdict';
 import { isBuiltinMetric, type CompareMetric } from '../lib/eval/compare-records';
 import { directionText } from '../lib/ui/glossary';
 import { count } from '../lib/ui/format';
+import { cn } from '../lib/ui/cn';
 import { Table, THead, Td, Th, Tr } from './ui/Table';
 import { Term } from './ui/Term';
 import { VerdictChip } from './ui/VerdictChip';
@@ -48,10 +49,12 @@ function MeasureName({ v }: { v: MetricVerdict }) {
 
 function MeasureRow({ v }: { v: MetricVerdict }) {
   const e = v.evidence;
-  const ok = e.n >= 2 && [e.meanDiff, e.ciLow, e.ciHigh].every(Number.isFinite);
+  const ok = e.units >= 2 && [e.meanDiff, e.ciLow, e.ciHigh].every(Number.isFinite);
   const excludesZero = e.ciLow > 0 || e.ciHigh < 0;
   const d = ok ? decimalsFor(e.metric.decimals, e.ciLow, e.ciHigh, excludesZero) : e.metric.decimals;
   const unit = e.metric.unit ? ` ${e.metric.unit}` : '';
+  const eq = v.role === 'primary' && e.equivalence && !e.equivalence.beyondRange ? e.equivalence : undefined;
+  const winner = v.chip === 'clear' || (v.chip === 'equivalent' && v.betterId !== undefined) ? v.betterId : undefined;
   const mean = (x: number, isBetter: boolean): ReactNode =>
     Number.isFinite(x) ? (
       <span className={isBetter ? 'font-semibold' : undefined}>
@@ -67,12 +70,12 @@ function MeasureRow({ v }: { v: MetricVerdict }) {
       '—'
     );
   return (
-    <Tr>
+    <Tr className={v.role === 'context' ? 'text-muted' : undefined}>
       <Td className="py-1.5">
         <MeasureName v={v} />
       </Td>
-      <Td numeric>{mean(e.meanA, v.chip === 'clear' && v.better === e.a)}</Td>
-      <Td numeric>{mean(e.meanB, v.chip === 'clear' && v.better === e.b)}</Td>
+      <Td numeric>{mean(e.meanA, winner === e.aId)}</Td>
+      <Td numeric>{mean(e.meanB, winner === e.bId)}</Td>
       <Td numeric className="py-1.5">
         {ok ? (
           <>
@@ -83,54 +86,74 @@ function MeasureRow({ v }: { v: MetricVerdict }) {
             <div className="text-caption text-muted">
               {ciLabel(e.ciLevel)} {signed(e.ciLow, d)} to {signed(e.ciHigh, d)}
             </div>
+            {eq && Number.isFinite(eq.ciLow) && (
+              <div className="text-caption text-muted">
+                {ciLabel(eq.ciLevel)} {signed(eq.ciLow, d)} to {signed(eq.ciHigh, d)} (margin ±{eq.margin})
+              </div>
+            )}
           </>
         ) : (
           '—'
         )}
       </Td>
-      <Td>
-        <VerdictChip chip={v.chip} />
+      <Td className="py-1.5">
+        <VerdictChip chip={v.chip} muted={v.role === 'context'} />
+        <div className="text-caption text-muted">{v.role === 'primary' ? 'Decides the verdict' : 'Context'}</div>
       </Td>
     </Tr>
   );
 }
 
-/**
- * The answer block. Renders nothing until two models share a per-case metric
- * (the details below explain why). `action` is the page's one primary action.
- */
-export function ComparisonAnswer({ paired, action }: { paired: PairedComparison; action?: ReactNode }) {
-  const { records, lb, metric, metricOptions, models, mode, base, adjust, alpha, margin, clusterOf } = paired;
-  const answer = useMemo(
-    () =>
-      lb
-        ? comparisonAnswer({
-            records,
-            lb,
-            metric,
-            metricOptions,
-            models,
-            mode,
-            baseline: base,
-            adjust,
-            alpha,
-            margin,
-            clusterOf,
-          })
-        : null,
-    [records, lb, metric, metricOptions, models, mode, base, adjust, alpha, margin, clusterOf],
+/** "How we decided": one line, the rest behind a Details button. */
+function HowWeDecided({ line, notes }: { line: string; notes: readonly string[] }) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  return (
+    <div className="text-body-sm text-muted">
+      <p>
+        <span className="text-fg">How we decided:</span> {line}
+      </p>
+      {notes.length > 0 && (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={listId}
+            onClick={() => setOpen(!open)}
+            className="mt-0.5 inline-flex items-center gap-1 rounded-sm text-body-sm text-accent hover:underline"
+          >
+            <ChevronRight aria-hidden="true" className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-90')} />
+            Details
+          </button>
+          <ul id={listId} hidden={!open} className="ml-5 mt-0.5 list-disc space-y-0.5">
+            {notes.map((n) => (
+              <li key={n}>{n}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
   );
+}
+
+/**
+ * The answer block. Renders nothing without an answer (fewer than two models
+ * sharing a per-case metric; the details below explain why). `action` is the
+ * page's one primary action.
+ */
+export function ComparisonAnswer({ answer, action }: { answer: Answer | null; action?: ReactNode }) {
   const sentence = answer?.verdict.sentence ?? '';
   const announced = useChangeAnnouncement(sentence);
   if (!answer) return null;
   const { verdict, names } = answer;
   const primary = verdict.perMetric[0]!.evidence;
-  const context =
-    answer.models > 2
-      ? mode === 'vs-baseline'
-        ? `Best-ranked of ${count(answer.models, 'model')} against the baseline; the ranking is below.`
-        : `Top two of ${count(answer.models, 'model')}; the ranking is below.`
-      : `${names.a} vs ${names.b} · ${count(primary.n, 'paired case')}`;
+  const who =
+    answer.context ??
+    `${names.a} vs ${names.b} · ${
+      primary.unit === 'patient'
+        ? `${count(primary.units, 'patient')}, ${count(primary.n, 'case')}`
+        : count(primary.n, 'paired case')
+    }`;
 
   return (
     <section
@@ -144,14 +167,12 @@ export function ComparisonAnswer({ paired, action }: { paired: PairedComparison;
         <div className="min-w-0 max-w-[72ch] space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <VerdictChip chip={verdict.chip} />
-            <span className="text-body-sm text-muted">{context}</span>
+            <span className="text-body-sm text-muted">{who}</span>
           </div>
           <h2 className="text-title font-semibold text-fg" data-testid="verdict-sentence">
             {sentence}
           </h2>
-          <p className="text-body-sm text-muted">
-            <span className="text-fg">How we decided:</span> {verdict.detail}
-          </p>
+          <HowWeDecided line={verdict.detail} notes={verdict.notes} />
         </div>
         {action && <div className="flex shrink-0 items-center gap-1">{action}</div>}
       </div>
@@ -166,7 +187,9 @@ export function ComparisonAnswer({ paired, action }: { paired: PairedComparison;
               <Th numeric className="max-w-[16ch] truncate" title={answer.pair.b}>
                 {names.b}
               </Th>
-              <Th numeric>Difference</Th>
+              <Th numeric>
+                Difference <span className="font-normal">({names.a} − {names.b})</span>
+              </Th>
               <Th>Verdict</Th>
             </tr>
           </THead>

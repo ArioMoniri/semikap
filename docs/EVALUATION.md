@@ -177,6 +177,20 @@ finite value for the metric are not listed. A segmentation case whose metric is
 missing for any label (for example HD95 for a missed structure) counts as missing for
 that case, not as the mean of the other labels, and is reported as a missing value.
 
+Patients. When patient ids are known and some patient has several of a pair's shared
+cases, the paired t runs on per-patient mean differences (df = patients − 1), and that
+test feeds the Holm or BH adjustment, the significance marks, the rank and the verdict.
+Cases of one patient are correlated, so a case-level test overstates the evidence: in a
+null simulation with 6 patients × 4 cases and intra-patient correlation 0.8, the
+case-level t marked 31% of two-model runs significant at α = 0.05, and 43% of
+three-model runs on 12 patients; on patient means both stay near 5%
+(`tests/verdict.test.ts`). This changes the significance marks for any import with
+repeated cases per patient, including the bundled example (18 patients, 24 cases).
+TOST and non-inferiority run on the same patient means. The case-level t and the
+patient-level bootstrap stay in the details, labelled, and are not used for decisions.
+A rank never contradicts a pairwise result: a model clearly better than the group leader
+on the cases they share ties with it rather than ranking below.
+
 Foundation-model records join the same leaderboard. Each `kind` and `metric` pair becomes
 a metric `fm:<kind>:<metric>`, for example the per-image CHAIRs of a VLM's captions or
 its POPE accuracy under adversarial sampling (Rohrbach et al. 2018; Li et al. 2023). The
@@ -187,28 +201,42 @@ model rather than zero. See [FOUNDATION_MODELS.md](FOUNDATION_MODELS.md#object-h
 ### The verdict sentence
 
 The Leaderboard opens with one chip and one sentence (`src/lib/benchmark/verdict.ts`),
-read from the comparisons above; it runs no new test. For the selected metric, in order:
+read from the comparisons above; it runs no new test. The unit is the patient when some
+patient has several shared cases (see Patients above), otherwise the case. For the
+selected metric, in order:
 
-- **Too few cases** when the two models share fewer than 10 paired cases, or no interval
-  could be computed. The paired t-test runs from 2 cases and stays in the details, but
-  below 10 its interval rests on normality that so few differences cannot show, and the
-  exact Wilcoxon signed-rank test cannot reach p < 0.05 two-sided before 6 cases.
-- **Equivalent within margin** only when a margin is set and the TOST (1 − 2α) interval
-  lies strictly inside ±margin. With several cases per patient the patient-level
-  (1 − α) interval must lie inside too, since TOST treats cases as independent. A
-  non-significant p is never read as equivalence.
-- **Clear difference** when the interval excludes 0 (a bound at exactly 0 does not) and
-  the adjusted p is below α. The interval is the patient-level bootstrap when some patient
-  has several cases, otherwise the paired t interval.
-- **No clear difference** otherwise; the sentence never says the models are the same.
+- **Too few cases** below 10 units ("8 patients (24 cases); a verdict needs at least
+  10"), or when no interval could be computed. The paired t-test runs from 2 units and
+  stays in the details, but below 10 its interval rests on normality that so few
+  differences cannot show, and the exact Wilcoxon signed-rank test cannot reach
+  p < 0.05 two-sided before 6.
+- **Not comparable** for a distance measure (HD95, ASSD) when cases with no value (an
+  empty prediction has no boundary) are more than 10% of the pair's cases, or at least 2
+  and at least three times as many for one model as the other. Leaving them out would
+  judge the failing model on its successes only; the sentence names that model. The
+  same caveat applies to context rows. Dropped cases are always listed under Details.
+- **Equivalent within margin** only when a margin is set, it is narrower than the
+  measure's whole range (a ±2 margin on Dice is refused with a note), and the TOST
+  (1 − 2α) interval lies strictly inside ±margin. When the models also differ clearly,
+  the sentence names the better one "but by less than the margin". A non-significant p is
+  never read as equivalence. Equivalence is not corrected across pairs.
+- **Clear difference** when the adjusted p is below α. The interval printed is the t
+  interval at level 1 − α·p/p_adj, which lies between 1 − α and the Bonferroni
+  1 − α/m and excludes 0 exactly when the adjusted p is below α, so the interval and the
+  chip always agree (one comparison: 95%).
+- **No clear difference** otherwise; the sentence never says the models are the same. It
+  blames the multiplicity correction only when the unadjusted p was below α and the
+  adjusted one is not, and Details gives the unadjusted p.
 
 The sentence names the better model and prints the difference as better minus worse, so
-lower-is-better measures (HD95, ASSD, Brier) read negative. Other per-case measures of the
-same task (IoU left out) are shown for context with the same correction and α but no
-margin, since the margin is in the selected metric's unit; they are not corrected for
-testing several measures, and when they disagree the sentence says so. With 3 or more
-models the sentence compares the top two (or the best model against the baseline), and in
-all-pairs mode each ranking row gets Best, Similar or Worse against the top model.
+lower-is-better measures (HD95, ASSD, Brier) read negative; the table puts the better
+model first, so its "Difference (A − B)" column reads the same way. Other per-case
+measures of the same task (IoU left out) are shown as context with the same correction
+and α but no margin, since the margin is in the selected metric's unit; they are not
+corrected for testing several measures, and when they disagree the sentence says so.
+With 3 or more models the sentence compares the top two (or the best model against the
+baseline, saying so when the baseline ranks first), and in all-pairs mode each ranking
+row gets Best, Best (tied), Similar or Worse against the top model.
 
 ## 2. Decision-aware scoring
 
