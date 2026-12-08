@@ -3,7 +3,8 @@
  * (or a number), with ratings missing where a reader did not read a case.
  *
  * Input is a cases × readers matrix; `null` or `undefined` is a missing
- * rating. Categories compare by their text (`1` and `'1'` are the same).
+ * rating. Categories compare by their text (`1` and `'1'` are the same);
+ * when every category is a number, `1` and `1.0` are the same too.
  *
  *  - Fleiss' kappa (Fleiss 1971), in Gwet's form for missing ratings
  *    (Gwet 2014, Handbook of Inter-Rater Reliability, 4th ed., ch. 2 and 5):
@@ -40,6 +41,8 @@ export interface ChanceCorrected {
   /** Cases with two or more ratings (the ones that carry agreement). */
   pairedCases: number;
   categories: string[];
+  /** Why the coefficient (and its interval) is undefined, when it is. */
+  undefinedReason?: string;
 }
 
 interface Counts {
@@ -52,12 +55,25 @@ interface Counts {
 
 const keyOf = (v: Rating): string | null => (v === null || v === undefined || (typeof v === 'number' && Number.isNaN(v)) ? null : String(v).trim() || null);
 
+/**
+ * When every category is a number, "1", "1.0" and "01" are one category:
+ * the text is replaced by the number's own text. Otherwise text is kept as is.
+ */
+function numericNormaliser(keys: Iterable<string>): (k: string) => string {
+  const all = [...keys];
+  const numeric = all.length > 0 && all.every((k) => k.trim() !== '' && Number.isFinite(Number(k)));
+  return numeric ? (k) => String(Number(k)) : (k) => k;
+}
+
 function countRatings(ratings: readonly (readonly Rating[])[], categories?: readonly (string | number)[]): Counts {
-  const seen = new Set<string>(categories?.map(String));
+  const raw = new Set<string>(categories?.map(String));
   for (const row of ratings) for (const v of row) {
     const k = keyOf(v);
-    if (k !== null) seen.add(k);
+    if (k !== null) raw.add(k);
   }
+  const norm = numericNormaliser(raw);
+  const seen = new Set([...raw].map(norm));
+  categories = categories ? [...new Set(categories.map((c) => norm(String(c))))] : undefined;
   const cats = categories ? categories.map(String) : [...seen].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   for (const k of seen) if (!cats.includes(k)) throw new Error(`Rating "${k}" is not one of the categories given.`);
   const index = new Map(cats.map((c, i) => [c, i]));
@@ -67,9 +83,9 @@ function countRatings(ratings: readonly (readonly Rating[])[], categories?: read
     const counts = new Array<number>(cats.length).fill(0);
     let n = 0;
     for (const v of row) {
-      const k = keyOf(v);
-      if (k === null) continue;
-      counts[index.get(k)!]!++;
+      const raw = keyOf(v);
+      if (raw === null) continue;
+      counts[index.get(norm(raw))!]!++;
       n++;
     }
     // Cases nobody rated carry nothing.
@@ -94,11 +110,39 @@ function chanceCorrected(
   const q = categories.length;
   const paired = ri.filter((x) => x >= 2).length;
   if (paired === 0) throw new Error('Agreement needs at least one case with two or more ratings.');
-  if (q < 2) throw new Error('Agreement needs at least two categories.');
   const paCase = r.map((counts, i) => (ri[i]! >= 2 ? counts.reduce((s, c) => s + c * (c - 1), 0) / (ri[i]! * (ri[i]! - 1)) : 0));
   const pa = paCase.reduce((s, x) => s + x, 0) / paired;
+  if (q < 2) {
+    // One category only: chance agreement is 1 and the coefficient is 0/0.
+    return {
+      coefficient: NaN,
+      pa,
+      pe: 1,
+      se: NaN,
+      low: NaN,
+      high: NaN,
+      cases: n,
+      pairedCases: paired,
+      categories,
+      undefinedReason: `Every rating is "${categories[0] ?? ''}", so agreement expected by chance is 1 and the coefficient is undefined. Declare the categories (for example yes, no) to get AC1.`,
+    };
+  }
   const pi = categories.map((_, k) => r.reduce((s, counts, i) => s + counts[k]! / ri[i]!, 0) / n);
   const { pe, peCase } = chance(pi, q);
+  if (pe >= 1 - 1e-12) {
+    return {
+      coefficient: NaN,
+      pa,
+      pe,
+      se: NaN,
+      low: NaN,
+      high: NaN,
+      cases: n,
+      pairedCases: paired,
+      categories,
+      undefinedReason: 'Agreement expected by chance is 1 (every rating falls in one category), so the coefficient is undefined (0/0).',
+    };
+  }
   const coefficient = (pa - pe) / (1 - pe);
   // Gwet's linearised variance (sampling fraction 0: an infinite population of cases).
   let ss = 0;
@@ -156,6 +200,8 @@ export interface AlphaResult {
   /** Pairable values: ratings in cases with two or more ratings. */
   pairable: number;
   pairedCases: number;
+  /** Why alpha is undefined, when it is. */
+  undefinedReason?: string;
 }
 
 /**
@@ -164,9 +210,10 @@ export interface AlphaResult {
  * for a case with m ratings; D_e uses every pair of pairable values.
  */
 export function krippendorffAlpha(ratings: readonly (readonly Rating[])[], level: AlphaLevel): AlphaResult {
+  const norm = numericNormaliser(ratings.flatMap((row) => row.map(keyOf).filter((v): v is string => v !== null)));
   const units: string[][] = [];
   for (const row of ratings) {
-    const vals = row.map(keyOf).filter((v): v is string => v !== null);
+    const vals = row.map(keyOf).filter((v): v is string => v !== null).map(norm);
     if (vals.length >= 2) units.push(vals);
   }
   const all = units.flat();
@@ -204,5 +251,6 @@ export function krippendorffAlpha(ratings: readonly (readonly Rating[])[], level
     expected,
     pairable: n,
     pairedCases: units.length,
+    ...(expected === 0 ? { undefinedReason: 'Every value is the same, so there is no disagreement to expect by chance and alpha is undefined (0/0).' } : {}),
   };
 }

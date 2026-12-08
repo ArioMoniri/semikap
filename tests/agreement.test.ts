@@ -231,3 +231,81 @@ describe('segmentation agreement between readers', () => {
     expect(spread([])).toEqual({ mean: NaN, min: NaN, max: NaN, n: 0 });
   });
 });
+
+describe('edge cases: everyone gives the same answer, or no residual', () => {
+  const allYes: Rating[][] = [
+    ['yes', 'yes', 'yes'],
+    ['yes', 'yes', null],
+    ['yes', 'yes', 'yes'],
+  ];
+
+  it('reports percent agreement 1 and kappa undefined with a reason instead of throwing', () => {
+    const k = fleissKappa(allYes);
+    expect(k.pa).toBe(1);
+    expect(k.coefficient).toBeNaN();
+    expect(k.low).toBeNaN();
+    expect(k.undefinedReason).toMatch(/Every rating is "yes".*Declare the categories/);
+    expect(gwetAC1(allYes).coefficient).toBeNaN();
+  });
+
+  it('gives AC1 = 1 when the categories are declared, while kappa stays undefined', () => {
+    const ac1 = gwetAC1(allYes, { categories: ['yes', 'no'] });
+    expect(ac1.coefficient).toBe(1);
+    expect(ac1.pe).toBe(0);
+    expect(ac1.undefinedReason).toBeUndefined();
+    const k = fleissKappa(allYes, { categories: ['yes', 'no'] });
+    expect(k.coefficient).toBeNaN();
+    expect(k.undefinedReason).toMatch(/chance is 1/);
+  });
+
+  it('says why alpha is undefined', () => {
+    const a = krippendorffAlpha(allYes, 'nominal');
+    expect(a.alpha).toBeNaN();
+    expect(a.undefinedReason).toMatch(/undefined/);
+  });
+
+  it('treats "1" and "1.0" as one category when every category is a number, and not otherwise', () => {
+    const mixed: Rating[][] = [
+      ['1', '1.0', 1],
+      ['2', '2.00', '2'],
+      ['1', '2', '1'],
+    ];
+    const asNumbers: Rating[][] = [
+      [1, 1, 1],
+      [2, 2, 2],
+      [1, 2, 1],
+    ];
+    expect(fleissKappa(mixed).coefficient).toBeCloseTo(fleissKappa(asNumbers).coefficient, 14);
+    expect(fleissKappa(mixed).categories).toEqual(['1', '2']);
+    expect(krippendorffAlpha(mixed, 'nominal').alpha).toBeCloseTo(krippendorffAlpha(asNumbers, 'nominal').alpha, 14);
+    // With text categories present, "1" and "1.0" stay apart.
+    expect(fleissKappa([['1', '1.0', 'x']]).categories).toEqual(['1', '1.0', 'x']);
+  });
+
+  it('ICC with no residual: ICC(3,1) = 1 with [1, 1]; ICC(2,1) without an interval, with a note', () => {
+    // Reader B is reader A plus 2: consistency is perfect, absolute agreement is not.
+    const r = intraclassCorrelation([
+      [1, 3],
+      [2, 4],
+      [5, 7],
+      [4, 6],
+    ]);
+    expect(r.mse).toBe(0);
+    expect(r.icc31).toMatchObject({ icc: 1, low: 1, high: 1, p: 0 });
+    // Row means 2, 3, 6, 5 (grand 4): msr = 2 * 10 / 3; column means 3, 5: msc = 4 * 2 = 8.
+    const msr = 20 / 3;
+    expect(r.icc21.icc).toBeCloseTo(msr / (msr + (2 * 8) / 4), 12);
+    expect(r.icc21.low).toBeNaN();
+    expect(r.icc21.note).toMatch(/No residual variation/);
+  });
+
+  it('ICC is undefined when every value is the same', () => {
+    const r = intraclassCorrelation([
+      [3, 3],
+      [3, 3],
+    ]);
+    expect(r.icc21.icc).toBeNaN();
+    expect(r.icc31.icc).toBeNaN();
+    expect(r.icc31.note).toMatch(/Undefined/);
+  });
+});

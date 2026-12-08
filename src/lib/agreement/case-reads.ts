@@ -56,14 +56,24 @@ export type CaseAgreement =
   | { kind: 'categories'; reads: CaseReads; fleiss: ChanceCorrected; ac1: ChanceCorrected; alpha: AlphaResult }
   | { kind: 'numbers'; reads: CaseReads; icc: IccResult | null; alpha: AlphaResult };
 
-/** The agreement statistics that suit the kind of read. */
-export function caseAgreement(reads: CaseReads, kind: ReadKind): CaseAgreement {
+/** "yes, no" → ['yes', 'no']: the categories a user declares (empty: taken from the reads). */
+export function parseCategories(text: string): string[] {
+  return [...new Set(text.split(/[,;\n]/).map((c) => c.trim()).filter(Boolean))];
+}
+
+/**
+ * The agreement statistics that suit the kind of read. Declared categories
+ * count even when nobody used one, so AC1 is defined when every reader gave
+ * the same answer.
+ */
+export function caseAgreement(reads: CaseReads, kind: ReadKind, opts: { categories?: readonly string[] } = {}): CaseAgreement {
   if (kind === 'categories') {
+    const cat = opts.categories && opts.categories.length > 0 ? { categories: opts.categories } : {};
     return {
       kind,
       reads,
-      fleiss: fleissKappa(reads.values),
-      ac1: gwetAC1(reads.values),
+      fleiss: fleissKappa(reads.values, cat),
+      ac1: gwetAC1(reads.values, cat),
       alpha: krippendorffAlpha(reads.values, 'nominal'),
     };
   }

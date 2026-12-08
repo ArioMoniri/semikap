@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { caseAgreement, caseReadsFromTable } from '../src/lib/agreement/case-reads';
+import { caseAgreement, caseReadsFromTable, parseCategories } from '../src/lib/agreement/case-reads';
 import { parseDelimited } from '../src/lib/stats/table-import';
 
 describe('case-level reads from a wide table', () => {
@@ -48,5 +48,25 @@ describe('case-level reads from a wide table', () => {
     if (a.kind !== 'numbers') throw new Error('kind');
     expect(a.icc).toBeNull();
     expect(a.alpha.pairedCases).toBe(1);
+  });
+});
+
+describe('declared categories', () => {
+  it('parse from a comma list and make AC1 defined when every reader said yes', () => {
+    expect(parseCategories(' yes, no ,yes;; maybe ')).toEqual(['yes', 'no', 'maybe']);
+    const reads = caseReadsFromTable(parseDelimited('case,A,B\nc1,yes,yes\nc2,yes,yes'), 'categories');
+    const plain = caseAgreement(reads, 'categories');
+    if (plain.kind !== 'categories') throw new Error('kind');
+    expect(plain.ac1.coefficient).toBeNaN();
+    expect(plain.ac1.pa).toBe(1);
+    const declared = caseAgreement(reads, 'categories', { categories: ['yes', 'no'] });
+    if (declared.kind !== 'categories') throw new Error('kind');
+    expect(declared.ac1.coefficient).toBe(1);
+    expect(declared.fleiss.undefinedReason).toBeTruthy();
+  });
+
+  it('name a read that is not one of them', () => {
+    const reads = caseReadsFromTable(parseDelimited('case,A,B\nc1,yes,maybe'), 'categories');
+    expect(() => caseAgreement(reads, 'categories', { categories: ['yes', 'no'] })).toThrow(/"maybe" is not one of the categories/);
   });
 });
