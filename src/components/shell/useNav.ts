@@ -3,6 +3,7 @@ import { goTo, isMacPlatform, paletteKeyAction, requestReopen, type NavTarget } 
 import { frameKeyRelay, modalBlocksShellKeys } from '../../lib/ui/frame-keys';
 import type { SettingsPlace } from '../../lib/ui/settings-pages';
 import { isEditableTarget, opensShortcuts } from '../../lib/ui/shortcuts';
+import { addressTracker } from '../../lib/ui/address';
 import {
   closeSettings,
   hashPicksIdc,
@@ -25,29 +26,23 @@ import {
 /** Whether this is a Mac: ⌘K there, Ctrl+K elsewhere; Option for Alt in labels. */
 export const IS_MAC = typeof navigator !== 'undefined' && isMacPlatform(navigator);
 
+/** The window's address bar, tracked (lib/ui/address.ts). */
+const address = addressTracker({
+  hash: () => window.location.hash,
+  push: (h) => window.history.pushState(null, '', h),
+  replace: (h) => window.history.replaceState(window.history.state, '', h),
+});
+
 /**
- * The address the app last wrote or read. When the browser's address differs,
- * it changed outside the app (a link, Back, a typed hash) and its hashchange
- * has not been handled yet: that address wins, and nothing may write over it.
+ * A redirect from the page on screen, which shows `nav`: replace the address
+ * with `hash`, unless the address moved on outside the app meanwhile (then
+ * false; that address is shown next). User moves never go through this.
  */
-let knownHash = typeof window === 'undefined' ? '' : window.location.hash;
-
-/** The address changed outside the app and its hashchange is still to come. */
-export function addressMovedOn(): boolean {
-  return window.location.hash !== knownHash;
+export function redirectAddress(hash: string, nav: NavState): boolean {
+  return address.redirect(hash, navToHash(nav));
 }
 
-/** Rewrite the address in place for a redirect (no history entry). */
-export function replaceAddress(hash: string): void {
-  window.history.replaceState(window.history.state, '', hash);
-  knownHash = window.location.hash;
-}
-
-function applyHistory(u: ReturnType<typeof historyUpdate>): void {
-  if (u?.mode === 'push') window.history.pushState(null, '', u.hash);
-  else if (u) window.history.replaceState(null, '', u.hash);
-  knownHash = window.location.hash;
-}
+const applyHistory = (u: ReturnType<typeof historyUpdate>) => address.apply(u);
 
 /**
  * Shell navigation: restores the last view from localStorage (the URL hash
@@ -71,7 +66,7 @@ export function useNav({
 } = {}) {
   const initialHash = useRef(window.location.hash);
   const [nav, setNav] = useState<NavState>(() => {
-    knownHash = initialHash.current;
+    address.read();
     return navFromHash(readNav(), initialHash.current);
   });
   const prev = useRef<NavState | null>(null);
@@ -84,10 +79,7 @@ export function useNav({
   useEffect(() => {
     current.current = nav;
     storeNav(nav);
-    // An address opened meanwhile (its hashchange is still to come) is not
-    // written over: the handler below shows it next.
-    if (!addressMovedOn() || window.location.hash === navToHash(nav))
-      applyHistory(historyUpdate(window.location.hash, prev.current, nav));
+    applyHistory(historyUpdate(window.location.hash, prev.current, nav));
     prev.current = nav;
   }, [nav]);
 

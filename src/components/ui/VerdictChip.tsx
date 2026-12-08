@@ -12,6 +12,7 @@ const DOT: Record<Chip, string> = {
 const RANK_DOT: Record<RankChip, string> = {
   best: 'bg-success',
   'best-tied': 'bg-success',
+  top: 'bg-subtle',
   similar: 'bg-subtle',
   worse: 'bg-warning',
   'too-few': 'bg-subtle',
@@ -27,8 +28,9 @@ const TIP: Record<Chip, string> = {
 };
 
 const RANK_TIP: Record<RankChip, string> = {
-  best: 'Ranked first on this measure.',
-  'best-tied': 'No clear difference from the first-ranked model; they share rank 1.',
+  best: 'Ranked first, and clearly better than at least one other model after correction.',
+  'best-tied': 'Shares rank 1 with no clear difference between them; clearly better than at least one other model.',
+  top: 'Ranked first on this measure, but not clearly better than any other model after correction.',
   similar: 'No clear difference from the best model after correction.',
   worse: 'Clearly worse than the best model after correction.',
   'too-few': 'Too few shared cases or patients with the best model to judge.',

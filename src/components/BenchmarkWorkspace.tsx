@@ -97,7 +97,7 @@ import { CollapsibleSection } from './ui/Collapsible';
 import { TraceEvalPanel } from './TraceEvalPanel';
 import { Term } from './ui/Term';
 import { LeftPanel } from './shell/LeftPanel';
-import { addressMovedOn, replaceAddress } from './shell/useNav';
+import { redirectAddress } from './shell/useNav';
 import { SideNav } from './shell/SideNav';
 import { watchWorker } from '../lib/diagnostics/crash-log';
 
@@ -1040,10 +1040,7 @@ export function BenchmarkWorkspace({
    */
   function openStep(step: SetupStep, replace = false): boolean {
     const path = setupPath(step);
-    if (replace) {
-      if (addressMovedOn()) return false;
-      replaceAddress(navToHash(selectRoute(nav, 'evaluate', 'new', path)));
-    }
+    if (replace && !redirectAddress(navToHash(selectRoute(nav, 'evaluate', 'new', path)), nav)) return false;
     onRoute('new', path, replace);
     return true;
   }
@@ -1055,9 +1052,16 @@ export function BenchmarkWorkspace({
     statistics: (paired, counted, all) => (
       <ResultsDetails paired={paired} counted={counted} all={all} active={!hidden} entries={entries} dicomDataset={dicomDataset} />
     ),
-    subgroups: (bound) => <BenchmarkAnalysisPanel records={bound} profileId={profileId} />,
-    report: (bound) => (
-      <BenchmarkGovernancePanel profileId={profileId} entries={entries} loadedModel={model} reference={reference} records={bound} />
+    subgroups: (bound) => <BenchmarkAnalysisPanel records={bound} profileId={profileId} subgroups={false} />,
+    report: (bound, c) => (
+      <BenchmarkGovernancePanel
+        profileId={profileId}
+        entries={entries}
+        loadedModel={model}
+        reference={reference}
+        records={bound}
+        comparison={{ name: c.name, models: c.models }}
+      />
     ),
   };
 

@@ -11,7 +11,7 @@ import { useState, type ReactNode } from 'react';
 import { ClipboardList, FileArchive, FileText, Fingerprint, Lock } from 'lucide-react';
 import { buildModelCard, modelCardFromRegistry, modelCardToMarkdown, type ModelCard } from '../lib/registry/model-card';
 import { validateOnnx } from '../lib/registry/onnx-validate';
-import { lockDefinition, type BenchmarkDefinition } from '../lib/benchmark/definition';
+import { comparisonModelHashes, lockDefinition, type BenchmarkDefinition } from '../lib/benchmark/definition';
 import { computeDatasetLockV2 } from '../lib/datasets/lock';
 import { buildBenchmarkBundle, bundleZip, scanIdentifiers, scoredCasesDataset } from '../lib/benchmark/bundle';
 import { sanitizeForExport } from '../lib/benchmark/export-privacy';
@@ -45,9 +45,14 @@ interface Props {
   loadedModel: ModelRecord | null;
   reference: ReferenceSnapshot | null;
   records: BenchmarkRecord[];
+  /**
+   * A saved comparison's Report: Freeze comparison freezes its models under
+   * its name, and `records` are its results that count (newest per model and case).
+   */
+  comparison?: { name: string; models: readonly { id: string }[] };
 }
 
-export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, reference, records }: Props) {
+export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, reference, records, comparison }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   /** Which model the card is for: the loaded one, or a registered (cached) one. Empty: the default. */
   const [cardHash, setCardHash] = useState('');
@@ -110,14 +115,17 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     const { records: view } = await exportView();
     const scored = view.length ? scoredCasesDataset(view) : null;
     const lock = scored ? await computeDatasetLockV2(scored.dataset, scored.fileHashes, now) : undefined;
+    // A comparison freezes its own models (by weights hash, or name@version
+    // for imported results); otherwise every registered model.
+    const modelHashes = comparison ? comparisonModelHashes(comparison.models, records) : entries.map((e) => e.hash);
     const def: BenchmarkDefinition = {
       schema: 'tamias.benchmarkdef.v1',
       id: crypto.randomUUID(),
-      name: reference?.label ?? 'benchmark',
+      name: comparison?.name ?? reference?.label ?? 'benchmark',
       version: '1',
       task: scored?.dataset.task ?? 'segmentation',
       datasetName: scored ? scored.dataset.name : (reference?.label ?? 'captured-reference'),
-      modelHashes: entries.map((e) => e.hash),
+      modelHashes,
       metricConfig: { surface: true },
       locked: false,
       createdAt: now,
@@ -252,7 +260,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
       needs: 'definition',
       title: 'Benchmark definition',
       description:
-        'A frozen, versioned JSON of the task, the registered models and the metric settings, bound to the frozen reference set of the scored cases.',
+        `A frozen, versioned JSON of the task, ${comparison ? "this comparison's models" : 'the registered models'} and the metric settings, bound to the frozen reference set of the scored cases.`,
       button: (
         <Button onClick={() => void onBenchmarkDefinition()}>
           <Lock /> Freeze comparison
@@ -274,7 +282,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
       needs: 'reference-set',
       title: 'Reproducibility bundle',
       description:
-        'One ZIP with the frozen definition and reference set, model records, dataset manifest, every result, the runtime log, the environment, the report and SHA-256 checksums. No images.',
+        `One ZIP with the frozen definition and reference set, model records, dataset manifest, ${comparison ? `the ${count(records.length, 'result')} that count (newest per model and case)` : 'every result'}, the runtime log, the environment, the report and SHA-256 checksums. No images.`,
       button: (
         <Button onClick={() => void onBundle(false)}>
           <FileArchive /> Download bundle

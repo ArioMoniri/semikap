@@ -58,14 +58,30 @@ export interface RankingRow {
   rank: number;
   /** Cases with a value. */
   n: number;
+  /**
+   * The value the rows are sorted by: the mean over the cases every model
+   * shares (the leaderboard's order), or the model's own mean when no case is
+   * shared by all.
+   */
   mean: number;
   chip: RankChip | null;
 }
 
+export interface Ranking {
+  rows: RankingRow[];
+  /**
+   * Cases every model shares, when the means are over those; null when each
+   * model's mean is over its own cases (they all have the same cases, or none
+   * is shared by all).
+   */
+  shared: number | null;
+}
+
 /**
- * The ranking for 3 or more models: rank, the mean of the measure it is
- * sorted by and a chip against the best model, from the same leaderboard and
- * rules as the Statistics tab. Null for 2 models or when the comparisons are
+ * The ranking for 3 or more models: rank, the mean the rows are sorted by
+ * (over the cases all of them share, as the leaderboard orders them) and a
+ * chip against the top model, from the same leaderboard and rules as the
+ * Statistics tab (rankChips). Null for 2 models or when the comparisons are
  * each against a baseline (no chip can be read then).
  */
 export function ranking(
@@ -73,11 +89,16 @@ export function ranking(
   mode: 'all-pairs' | 'vs-baseline',
   meta: CompareMetricInfo,
   margin: number
-): RankingRow[] | null {
+): Ranking | null {
   if (!lb) return null;
   const chips = rankChips(lb, mode, { metric: metricInfo(meta.key, meta.label, meta.higherIsBetter), margin });
   if (!chips) return null;
-  return lb.rows.map((r) => ({ id: r.id, rank: r.rank, n: r.n, mean: r.mean, chip: chips.get(r.id) ?? null }));
+  const common = lb.commonCases > 0 && lb.rows.every((r) => Number.isFinite(r.meanCommon));
+  const allShared = lb.rows.every((r) => r.n === lb.commonCases);
+  return {
+    rows: lb.rows.map((r) => ({ id: r.id, rank: r.rank, n: r.n, mean: common ? r.meanCommon : r.mean, chip: chips.get(r.id) ?? null })),
+    shared: common && !allShared ? lb.commonCases : null,
+  };
 }
 
 /** One case, with each model's value on the deciding measure. */

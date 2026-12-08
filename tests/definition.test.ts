@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  comparisonModelHashes,
   definitionMatchesLock,
   parseBenchmarkDefinition,
   lockDefinition,
@@ -145,5 +146,14 @@ describe('lockDefinition with a reference-set lock', () => {
 
   it('rejects a malformed bound lock', () => {
     expect(() => parseBenchmarkDefinition({ ...validRaw(), referenceLock: { schema: 'x' } })).toThrow(/referenceLock/);
+  });
+});
+
+describe('comparisonModelHashes', () => {
+  const rec = (name: string, sha256: string) =>
+    ({ model: { name, version: 'imported', sha256 }, case: { caseId: 'c1' } }) as unknown as import('../src/lib/benchmark/types').BenchmarkRecord;
+  it("names only the comparison's models: the weights hash, or name@version for imported results", () => {
+    const records = [rec('A', 'aaa'), rec('B', ''), rec('C', 'ccc')];
+    expect(comparisonModelHashes([{ id: 'A@imported' }, { id: 'B@imported' }], records)).toEqual(['aaa', 'B@imported']);
   });
 });

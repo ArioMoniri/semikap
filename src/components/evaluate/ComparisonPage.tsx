@@ -52,6 +52,7 @@ import { Term } from '../ui/Term';
 import { RankVerdictChip } from '../ui/VerdictChip';
 import { ComparisonAnswer } from '../ComparisonAnswer';
 import { TraceEvalPanel } from '../TraceEvalPanel';
+import { SubgroupsTab } from './ComparisonSubgroups';
 import { useComparisonAnswer, usePairedComparison, type PairedComparison } from '../usePairedComparison';
 import { useLastShown, useSameItems } from '../useSteady';
 
@@ -66,10 +67,10 @@ export interface ComparisonViews {
    * bound result (what its CSV and JSON export).
    */
   statistics(paired: PairedComparison, counted: CountedResults, all: readonly BenchmarkRecord[]): ReactNode;
-  /** Analysis: completeness, subgroups, concordance, failures, case review. */
+  /** Under Subgroups' "More analysis": completeness, concordance, failures, case review, plots. */
   subgroups(records: BenchmarkRecord[]): ReactNode;
-  /** Governance: model card, Freeze comparison, the reproducibility bundle. */
-  report(records: BenchmarkRecord[]): ReactNode;
+  /** Governance: model card, Freeze comparison (of this comparison's models, under its name), the reproducibility bundle. */
+  report(records: BenchmarkRecord[], c: Comparison): ReactNode;
 }
 
 function Shell({ titleId, children }: { titleId: string; children: ReactNode }) {
@@ -323,9 +324,9 @@ function Loaded({
                 ) : t === 'statistics' ? (
                   views.statistics(paired, counted, boundAll)
                 ) : t === 'subgroups' ? (
-                  views.subgroups(boundRecords)
+                  <SubgroupsTab paired={paired} more={views.subgroups(boundRecords)} />
                 ) : (
-                  views.report(boundRecords)
+                  views.report(boundRecords, c)
                 ))}
             </div>
           ))}
@@ -431,16 +432,18 @@ function SummaryTab({
               <tr>
                 <Th numeric>Rank</Th>
                 <Th>Model</Th>
-                <Th numeric aria-sort={info.higherIsBetter ? 'descending' : 'ascending'}>
+                <Th numeric aria-sort={info.higherIsBetter ? 'descending' : 'ascending'} className="whitespace-normal">
                   Mean <MeasureLabel info={info} />
-                  <span className="block font-normal text-muted">{direction(info)}</span>
+                  <span className="block font-normal text-muted">
+                    {ranked.shared === null ? direction(info) : `On the ${ranked.shared} shared cases · ${direction(info).toLowerCase()}`}
+                  </span>
                 </Th>
                 <Th numeric>Cases</Th>
                 <Th>Against the best</Th>
               </tr>
             </THead>
             <tbody>
-              {ranked.map((r) => (
+              {ranked.rows.map((r) => (
                 <Tr key={r.id}>
                   <Td numeric>{r.rank}</Td>
                   <Td className="font-medium" title={r.id}>

@@ -1,5 +1,17 @@
 import type { BenchmarkTask } from '../datasets/manifest';
 import type { AnyDatasetLock } from '../datasets/lock';
+import type { BenchmarkRecord } from './types';
+import { recordModelKey } from '../eval/compare-records';
+
+/**
+ * A comparison's models as a definition names them: each model's weights hash,
+ * or its name@version when its results were imported (no weights). Only the
+ * comparison's own models, never every registered one.
+ */
+export function comparisonModelHashes(models: readonly { id: string }[], records: readonly BenchmarkRecord[]): string[] {
+  const hashOf = (id: string) => records.find((r) => recordModelKey(r) === id)?.model.sha256 || id;
+  return [...new Set(models.map((m) => hashOf(m.id)))];
+}
 
 /** The reference-set lock a definition is bound to (enough to verify against). */
 export interface BoundReferenceLock {

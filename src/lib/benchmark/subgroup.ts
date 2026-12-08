@@ -10,6 +10,7 @@
 
 import type { BenchmarkRecord } from './types';
 import { studentTQuantile } from '../stats/paired-t';
+import { casePairing, type CasePairing } from '../eval/compare-records';
 
 /** Metadata field a set of records can be stratified by. */
 export type SubgroupKey =
@@ -19,6 +20,9 @@ export type SubgroupKey =
   | 'manufacturer'
   | 'sex'
   | 'ageBand';
+
+/** The fields a set of records can be grouped by, in the order offered. */
+export const SUBGROUP_KEYS: readonly SubgroupKey[] = ['modality', 'bodyPart', 'contrast', 'manufacturer', 'sex', 'ageBand'];
 
 /** One stratum: its bucket label, size, and mean metrics (NaN if none finite). */
 export interface Subgroup {
@@ -46,7 +50,7 @@ function ageBand(years: number | undefined): string {
 }
 
 /** Resolve the grouping bucket for one record under the requested key. */
-function bucketOf(rec: BenchmarkRecord, key: SubgroupKey): string {
+export function bucketOf(rec: BenchmarkRecord, key: SubgroupKey): string {
   const meta = rec.case.meta;
   if (key === 'ageBand') return ageBand(meta?.ageYears);
   if (key === 'contrast') {
@@ -131,15 +135,17 @@ export function subgroupByModel(
   records: readonly BenchmarkRecord[],
   key: SubgroupKey,
   metric: SubgroupMetric = 'dice',
-  opts: { alpha?: number } = {},
+  opts: { alpha?: number; caseKey?: CasePairing } = {},
 ): ModelSubgroups[] {
   const alpha = opts.alpha ?? 0.05;
+  // Cases keyed as the paired tests key them: siteA's and siteB's case001 are two.
+  const keyOf = opts.caseKey ?? casePairing(records);
   const byModel = new Map<string, Map<string, { bucket: string; value: number }>>();
   for (const rec of records) {
     if (rec.task !== 'segmentation' || !rec.segmentation?.length) continue;
     const model = `${rec.model.name}@${rec.model.version}`;
     if (!byModel.has(model)) byModel.set(model, new Map());
-    byModel.get(model)!.set(rec.case.caseId, {
+    byModel.get(model)!.set(keyOf(rec, rec.case.caseId), {
       bucket: bucketOf(rec, key),
       value: mean(rec.segmentation.map((s) => s[metric])),
     });

@@ -835,6 +835,34 @@ describe('from the paired leaderboard', () => {
     const small = pairedLeaderboard(threeModels(5), {});
     expect(rankChips(small, 'all-pairs', { metric: DICE })!.get(small.rows[1]!.id)).toBe('too-few');
   });
+
+  it('no "Best" without evidence: the top row is Best only when some row is Worse (review of PR #90, H3)', () => {
+    // 3 models on 6 cases: A looks far better, but 6 cases are under the minimum.
+    const mk = (vals: number[]) => new Map(vals.map((v, i) => [`c${i}`, v]));
+    const few = pairedLeaderboard(
+      [
+        { id: 'A', values: mk([0.9, 0.91, 0.92, 0.9, 0.91, 0.93]) },
+        { id: 'B', values: mk([0.7, 0.72, 0.69, 0.71, 0.7, 0.72]) },
+        { id: 'C', values: mk([0.69, 0.71, 0.7, 0.7, 0.69, 0.71]) },
+      ],
+      { mode: 'all-pairs', higherIsBetter: true, adjust: 'holm', alpha: 0.05 },
+    );
+    expect([...rankChips(few, 'all-pairs', { metric: DICE })!]).toEqual([
+      ['A', 'too-few'],
+      ['B', 'too-few'],
+      ['C', 'too-few'],
+    ]);
+    // 3 indistinguishable models on 30 cases: the first is only "Top ranked".
+    let seed = 1;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const noise = () => new Map(Array.from({ length: 30 }, (_, i) => [`c${i}`, 0.8 + 0.05 * rnd()]));
+    const same = pairedLeaderboard([{ id: 'A', values: noise() }, { id: 'B', values: noise() }, { id: 'C', values: noise() }], {});
+    const chips = rankChips(same, 'all-pairs', { metric: DICE })!;
+    expect(chips.get(same.rows[0]!.id)).toBe('top');
+    expect([...chips.values()].filter((c) => c === 'best' || c === 'best-tied')).toEqual([]);
+    expect(chips.get(same.rows[1]!.id)).toBe('similar');
+    expect(chips.get(same.rows[2]!.id)).toBe('similar');
+  });
 });
 
 // --- null simulation: clustered data (review of PR #63, H1) ---------------------------

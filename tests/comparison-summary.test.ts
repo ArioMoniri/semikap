@@ -21,10 +21,14 @@ import type { VerdictChip } from '../src/lib/benchmark/verdict';
 /** A repeatable spread around 0, from −1 to 1. */
 const wobble = (i: number) => Math.sin(i * 12.9898) % 1;
 
-function records(models: Record<string, (i: number) => number>, cases: number) {
+/** A model's dice per case; undefined leaves the case unscored for that model. */
+function records(models: Record<string, (i: number) => number | undefined>, cases: number) {
   const rows: SegResultRow[] = [];
   for (let i = 0; i < cases; i++)
-    for (const [model, dice] of Object.entries(models)) rows.push({ caseId: `case${String(i).padStart(3, '0')}`, model, dice: dice(i) });
+    for (const [model, dice] of Object.entries(models)) {
+      const v = dice(i);
+      if (v !== undefined) rows.push({ caseId: `case${String(i).padStart(3, '0')}`, model, dice: v });
+    }
   return segRowsToRecords(rows, { profileId: 'p1', appVersion: 'test', datasetName: 'test.csv', importId: 't' });
 }
 
@@ -94,7 +98,9 @@ describe('the ranking for 3 or more models', () => {
   const meta = compareMetricsFor(recs).find((m) => m.key === 'dice')!;
 
   it('has a rank, the sorted measure and a chip per model, with the same rules as Statistics', () => {
-    const rows = ranking(lb, 'all-pairs', meta, 0)!;
+    const { rows, shared } = ranking(lb, 'all-pairs', meta, 0)!;
+    // Every model has every case, so there is no shared-case note.
+    expect(shared).toBeNull();
     expect(rows.map((r) => r.id)).toHaveLength(3);
     expect(rows[0]!.rank).toBe(1);
     expect(rows.at(-1)).toMatchObject({ id: 'B@imported', chip: 'worse', n: 24 });
@@ -104,6 +110,27 @@ describe('the ranking for 3 or more models', () => {
       [1, 'best-tied'],
     ]);
     for (let i = 1; i < rows.length; i++) expect(rows[i]!.mean).toBeLessThanOrEqual(rows[i - 1]!.mean);
+  });
+
+  it('sorts by what it shows: the mean on the shared cases when a model was scored only on the hard ones', () => {
+    // Gamma is scored only on the hard half (cases 12 to 23). On its own cases
+    // its mean is the lowest, but on the cases all three share it is the best.
+    const hard = (i: number) => i >= 12;
+    const sets = records(
+      {
+        Alpha: (i) => (hard(i) ? 0.6 : 0.95) + 0.01 * wobble(i),
+        Beta: (i) => (hard(i) ? 0.55 : 0.9) + 0.01 * wobble(i + 50),
+        Gamma: (i) => (hard(i) ? 0.65 + 0.01 * wobble(i + 100) : undefined),
+      },
+      24
+    );
+    const r = ranking(answerAt(sets).lb, 'all-pairs', meta, 0)!;
+    expect(r.shared).toBe(12);
+    expect(r.rows.map((x) => x.id)).toEqual(['Gamma@imported', 'Alpha@imported', 'Beta@imported']);
+    expect(r.rows.map((x) => x.n)).toEqual([12, 24, 24]);
+    // The shown mean is the shared-case mean, so the column reads in order.
+    for (let i = 1; i < r.rows.length; i++) expect(r.rows[i]!.mean).toBeLessThanOrEqual(r.rows[i - 1]!.mean);
+    expect(r.rows[1]!.mean).toBeCloseTo(0.6, 1);
   });
 
   it('is not shown for 2 models, nor when each model is compared with a baseline', () => {
