@@ -21,6 +21,7 @@ import { useId, useMemo, useState, type ReactNode } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { COMPARISON_TYPE_LABELS, MAX_NAME, type Comparison } from '../../lib/benchmark/comparisons';
 import { boundResults } from '../../lib/benchmark/comparison-verdict';
+import { newestPerCase, setAsideText, splitText, type CountedResults } from '../../lib/benchmark/result-sets';
 import {
   CHIP_MEANING,
   casesByDisagreement,
@@ -59,8 +60,12 @@ const VIEWER_HREF = '#/review/radiology/open';
 
 /** The tabs drawn from today's Evaluate pages, for this comparison's results. */
 export interface ComparisonViews {
-  /** The Leaderboard's details, with the page's paired comparison. */
-  statistics(paired: PairedComparison): ReactNode;
+  /**
+   * The Leaderboard's details, with the page's paired comparison: `counted`
+   * are the results that count (newest per model and case), `all` every
+   * bound result (what its CSV and JSON export).
+   */
+  statistics(paired: PairedComparison, counted: CountedResults, all: readonly BenchmarkRecord[]): ReactNode;
   /** Analysis: completeness, subgroups, concordance, failures, case review. */
   subgroups(records: BenchmarkRecord[]): ReactNode;
   /** Governance: model card, Freeze comparison, the reproducibility bundle. */
@@ -174,7 +179,11 @@ function Loaded({
   // results is the same list. Either way the paired tests are not redone.
   const shown = useLastShown(records, active);
   const bound = useMemo(() => boundResults(c, shown), [c, shown]);
-  const boundRecords = useSameItems(bound.records) as BenchmarkRecord[];
+  // Every bound result, and of them the ones that count (each model's newest
+  // per case, as bound.records): the list, every tab and the report read these.
+  const boundAll = useSameItems(bound.all) as BenchmarkRecord[];
+  const counted = useMemo(() => newestPerCase(boundAll), [boundAll]);
+  const boundRecords = counted.records;
   const paired = usePairedComparison(boundRecords);
 
   const traceBinding = useMemo(
@@ -308,11 +317,11 @@ function Loaded({
             <div key={t} {...tabPanelProps(tabsId, t, t === tab)} className="space-y-4">
               {t === tab &&
                 (t === 'summary' ? (
-                  <SummaryTab paired={paired} onTab={onTab} />
+                  <SummaryTab paired={paired} counted={counted} onTab={onTab} />
                 ) : t === 'cases' ? (
                   <CasesTab paired={paired} />
                 ) : t === 'statistics' ? (
-                  views.statistics(paired)
+                  views.statistics(paired, counted, boundAll)
                 ) : t === 'subgroups' ? (
                   views.subgroups(boundRecords)
                 ) : (
@@ -358,7 +367,16 @@ const H2 = 'text-title font-semibold text-fg';
 
 // ---------------------------------------------------------------- Summary
 
-function SummaryTab({ paired, onTab }: { paired: PairedComparison; onTab(tab: ComparisonTab): void }) {
+function SummaryTab({
+  paired,
+  counted,
+  onTab,
+}: {
+  paired: PairedComparison;
+  /** What was left out, and which files' shared case ids are kept apart (said under the verdict). */
+  counted: CountedResults;
+  onTab(tab: ComparisonTab): void;
+}) {
   const answer = useComparisonAnswer(paired, true);
   const { info, names, rows } = useDeciding(paired);
   const { models, lb, mode, meta, margin } = paired;
@@ -386,6 +404,8 @@ function SummaryTab({ paired, onTab }: { paired: PairedComparison; onTab(tab: Co
           <p className="text-body text-fg" data-testid="verdict-meaning">
             {CHIP_MEANING[answer.verdict.chip]}
           </p>
+          {counted.setAside > 0 && <InlineMessage>{setAsideText(counted.setAside, counted.fromOtherFile)}</InlineMessage>}
+          {counted.splitFiles.length > 0 && <InlineMessage>{splitText(counted.splitFiles)}</InlineMessage>}
         </div>
       ) : (
         <EmptyState compact title="No verdict for these results">

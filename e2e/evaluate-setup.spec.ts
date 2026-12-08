@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 /**
  * Evaluate's comparisons list and New comparison (UX spec §3.3, §8): an empty
@@ -70,7 +71,9 @@ test('an empty profile compares the two example models in four steps and the lis
   await withinBudget(page, 'cases');
   await setup(page).getByRole('radio', { name: /^Import results/ }).check();
   await setup(page).getByRole('button', { name: 'Load example' }).click();
-  await expect(setup(page).getByRole('combobox', { name: 'Results to compare' })).toHaveValue('segmentation-results.csv');
+  await expect(setup(page).getByRole('combobox', { name: 'Results to compare' }).locator('option:checked')).toHaveText(
+    /^segmentation-results\.csv · imported [\d:]+ · 24 cases · 2 models$/
+  );
   await withinBudget(page, 'cases, with results');
   await next(page, /^Next: choose the models/);
 
@@ -122,7 +125,7 @@ test('"Use the two example models" opens the review step filled in, and Run save
   await list.getByRole('button', { name: 'Use the two example models' }).click();
   await expect(page).toHaveURL(/#\/evaluate\/new\/review$/);
   await expect(setup(page).getByText('Step 4 of 4')).toBeVisible();
-  await expect(setup(page)).toContainText('segmentation-results.csv · 24 cases');
+  await expect(setup(page)).toContainText(/segmentation-results\.csv · imported [\d:]+ · 24 cases/);
   await setup(page).getByRole('button', { name: 'Edit Models' }).click();
   await expect(page).toHaveURL(/#\/evaluate\/new\/models$/);
   await expect(setup(page).getByRole('checkbox', { name: /^nnUNet-3d/ })).toBeChecked();
@@ -193,3 +196,155 @@ test('a reload keeps the step and the choices; a later step with earlier choices
   await expect(page).not.toHaveURL(/example/);
   await expect(setup(page).getByRole('listitem').first()).toContainText('Segmentation');
 });
+
+test('two imports of the same file are separate choices, and the Leaderboard counts the newest (issue 85)', async ({ page }) => {
+  const csv = readFileSync('examples/results/segmentation-results.csv', 'utf8').trim();
+  const [head, ...lines] = csv.split('\n');
+  // An edited re-export: the two models' values swapped, same file name, and
+  // (as some tools write it) no patient ids and no HD95.
+  const swappedCsv = [
+    head,
+    ...lines.map((l) => {
+      const c = l.split(',');
+      c[2] = c[2] === 'nnUNet-3d' ? 'UNet-baseline' : 'nnUNet-3d';
+      c[1] = '';
+      c[5] = '';
+      return c.join(',');
+    }),
+  ].join('\n');
+  // The newest Dice case means: each model has the other's original values.
+  const meanDice = (model: string) => {
+    const v = lines.map((l) => l.split(',')).filter((c) => c[2] === model).map((c) => Number(c[3]));
+    return (v.reduce((a, b) => a + b, 0) / v.length).toFixed(3);
+  };
+  await page.goto('/#/evaluate/import');
+  const input = page.getByLabel('Results file (.csv, .tsv or .xlsx)').filter({ visible: true });
+  for (const text of [csv, swappedCsv]) {
+    await input.setInputFiles({ name: 'study.csv', mimeType: 'text/csv', buffer: Buffer.from(text) });
+    await expect(page.getByText(/Imported 48 rows/).filter({ visible: true })).toBeVisible();
+  }
+
+  await page.goto('/#/evaluate/new/type');
+  await setup(page).getByRole('radio', { name: /^Segmentation/ }).check();
+  await next(page, /^Next: choose the cases/);
+  await setup(page).getByRole('radio', { name: /^Import results/ }).check();
+  const options = setup(page).getByRole('combobox', { name: 'Results to compare' }).locator('option');
+  await expect(options).toHaveCount(2);
+  // Two imports in the same second are numbered.
+  await expect(options.nth(0)).toHaveText(/^study\.csv · imported [\d:]+( \(2\))? · 24 cases · 2 models$/);
+  await expect(options.nth(1)).toHaveText(/^study\.csv · imported [\d:]+ · 24 cases · 2 models$/);
+  // The draft keeps which import, never the file name.
+  await setup(page).getByRole('combobox', { name: 'Results to compare' }).selectOption({ index: 1 });
+  expect(await page.evaluate(() => JSON.stringify(Object.entries(localStorage)))).not.toContain('study.csv');
+
+  // The Leaderboard shows both imports: each model's newest result per case counts, and it says so.
+  await page.goto('/#/evaluate/leaderboard');
+  const board = page.getByRole('main', { name: 'Evaluate' });
+  await expect(board.getByText('48 repeated results for the same model and case are left out', { exact: false })).toBeVisible();
+  await expect(board.getByText('48 runs on 24 cases from 2 models')).toBeVisible();
+  // The verdict and the case means are the newest import's: 24 cases, no patients
+  // and no HD95 from the older import.
+  await expect(board.getByTestId('verdict-sentence')).toHaveText(
+    /^UNet-baseline overlaps the reference better than nnUNet-3d: .* across 24 cases\.$/
+  );
+  const means = board.getByRole('table', { name: 'Mean scores per model' });
+  for (const [model, was] of [
+    ['nnUNet-3d', 'UNet-baseline'],
+    ['UNet-baseline', 'nnUNet-3d'],
+  ] as const) {
+    const cells = means.getByRole('row', { name: new RegExp(`^${model}`) }).getByRole('cell');
+    await expect(cells.nth(1)).toHaveText('24');
+    await expect(cells.nth(2)).toHaveText(meanDice(was));
+    await expect(cells.nth(3)).toHaveText('n/a');
+  }
+  const leaderboardSentence = await board.getByTestId('verdict-sentence').textContent();
+
+  // A comparison saved before imports were told apart is bound to both. Its row
+  // in the list and its page give the Leaderboard's verdict on the newest results.
+  await page.goto('/#/evaluate');
+  const list = page.getByRole('region', { name: 'Comparisons', exact: true });
+  await expect(list.getByText('Your comparisons will appear here')).toBeVisible();
+  await saveOverEveryResult(page, 'cmp-0011223344556677');
+  await page.reload();
+  const row = list.getByRole('row', { name: /nnUNet-3d vs UNet-baseline/ });
+  await expect(row.locator('[data-chip]')).toHaveText('Clear difference');
+  await row.getByRole('link').click();
+  await expect(page).toHaveURL(/\/summary$/);
+  const result = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
+  await expect(result.getByTestId('verdict-sentence')).toHaveText(leaderboardSentence!);
+  await expect(result.locator('[data-chip]').first()).toHaveText('Clear difference');
+  await expect(result.getByText('48 repeated results for the same model and case are left out', { exact: false })).toBeVisible();
+  await expect(result).not.toContainText('changed since the comparison was saved');
+});
+
+test('two files that share case ids are counted separately, and the page says so', async ({ page }) => {
+  const csv = readFileSync('examples/results/segmentation-results.csv', 'utf8').trim();
+  await page.goto('/#/evaluate/import');
+  const input = page.getByLabel('Results file (.csv, .tsv or .xlsx)').filter({ visible: true });
+  for (const name of ['siteA.csv', 'siteB.csv']) {
+    await input.setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await expect(page.getByText(/Imported 48 rows/).filter({ visible: true })).toBeVisible();
+  }
+  await page.goto('/#/evaluate/leaderboard');
+  const board = page.getByRole('main', { name: 'Evaluate' });
+  await expect(board.getByText('Cases with the same id in siteA.csv and siteB.csv are counted separately.')).toBeVisible();
+  await expect(board.getByText('96 runs on 48 cases from 2 models')).toBeVisible();
+  await expect(board.getByText('left out', { exact: false })).toHaveCount(0);
+  const means = board.getByRole('table', { name: 'Mean scores per model' });
+  for (const model of ['nnUNet-3d', 'UNet-baseline'])
+    await expect(means.getByRole('row', { name: new RegExp(`^${model}`) }).getByRole('cell').nth(1)).toHaveText('48');
+  // Each site's patients are their own: twice the example's 18.
+  await expect(board.getByTestId('verdict-sentence')).toHaveText(/across 36 patients\.$/);
+});
+
+/**
+ * Save a comparison the way the first Evaluate release did after two imports
+ * of one file: bound to every stored result (read from the profile's results
+ * file in OPFS), written straight to the profile's comparisons in IndexedDB.
+ */
+async function saveOverEveryResult(page: Page, id: string) {
+  await page.evaluate(async (id) => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle('tamias-benchmarks');
+    let file = '';
+    let text = '';
+    for await (const [name, handle] of dir as unknown as AsyncIterable<[string, FileSystemHandle]>) {
+      if (/^runs__u_.+\.ndjson$/.test(name) && handle.kind === 'file') {
+        file = name;
+        text = await (await (handle as FileSystemFileHandle).getFile()).text();
+      }
+    }
+    const profile = file.slice('runs__u_'.length, -'.ndjson'.length);
+    const ids = text
+      .trim()
+      .split('\n')
+      .map((l) => (JSON.parse(l) as { id: string }).id);
+    const at = new Date().toISOString();
+    const comparison = {
+      schema: 'tamias.comparison.v1',
+      id,
+      name: 'nnUNet-3d vs UNet-baseline',
+      type: 'segmentation',
+      source: 'import',
+      models: [
+        { id: 'nnUNet-3d@imported', name: 'nnUNet-3d' },
+        { id: 'UNet-baseline@imported', name: 'UNet-baseline' },
+      ],
+      cases: 24,
+      dataset: 'study.csv',
+      results: { store: 'benchmark-records', recordIds: ids },
+      createdAt: at,
+      updatedAt: at,
+    };
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open('tamias-profile-data');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction('kv', 'readwrite');
+        tx.objectStore('kv').put([comparison], `tamias.data.comparisons.v1__u_${profile}`);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      };
+    });
+  }, id);
+}

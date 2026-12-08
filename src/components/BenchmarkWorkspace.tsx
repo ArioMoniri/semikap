@@ -13,7 +13,7 @@
  * survive switching pages.
  */
 
-import { memo, useCallback, useEffect, useId, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import * as Comlink from 'comlink';
 import { Crosshair, Download, Play, Printer, Trash2, Upload, X } from 'lucide-react';
 import { useAppStore, type VolumeRecord } from '../lib/state/store';
@@ -40,6 +40,7 @@ import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } from '../lib/ui/workspace';
 import { comparisonPath, parseComparisonPath, parseSetupPath, setupPath, type SetupStep } from '../lib/ui/evaluate-route';
 import { useComparisonStore } from '../lib/state/comparisonStore';
+import { newestPerCase, setAsideText, splitText, type CountedResults } from '../lib/benchmark/result-sets';
 import { comparisonsUsing } from '../lib/benchmark/comparison-verdict';
 import type { Comparison } from '../lib/benchmark/comparisons';
 import { ComparisonsList } from './evaluate/ComparisonsList';
@@ -426,7 +427,7 @@ function Page({
  * showed, so nothing below is recomputed until it is shown again.
  */
 function LeaderboardResults({
-  records,
+  records: stored,
   active,
   entries,
   dicomDataset,
@@ -439,9 +440,23 @@ function LeaderboardResults({
   dicomDataset: StoredDicomDataset | null;
   onClear(): void;
 }) {
-  const shown = useLastShown(records, active);
-  const paired = usePairedComparison(shown);
-  return <ResultsDetails paired={paired} active={active} entries={entries} dicomDataset={dicomDataset} onClear={onClear} />;
+  const shown = useLastShown(stored, active);
+  // One rule for every block: each model's newest result per case
+  // (lib/benchmark/result-sets.ts), so the verdict, the paired tests, the case
+  // means and the counts read the same records. The CSV and JSON keep them all.
+  const counted = useMemo(() => newestPerCase(shown), [shown]);
+  const paired = usePairedComparison(counted.records);
+  return (
+    <ResultsDetails
+      paired={paired}
+      counted={counted}
+      all={shown}
+      active={active}
+      entries={entries}
+      dicomDataset={dicomDataset}
+      onClear={onClear}
+    />
+  );
 }
 
 /**
@@ -453,12 +468,19 @@ function LeaderboardResults({
  */
 const ResultsDetails = memo(function ResultsDetails({
   paired,
+  counted,
+  all,
   active,
   entries,
   dicomDataset,
   onClear,
 }: {
+  /** The paired comparison of `counted.records`. */
   paired: PairedComparison;
+  /** The results that count (newest per model and case), and how many were left out. */
+  counted: CountedResults;
+  /** Every result, repeated ones included: what the CSV and JSON export. */
+  all: readonly BenchmarkRecord[];
   /** The view is shown; the answer is computed only then. */
   active: boolean;
   entries: ReturnType<typeof useRegistry>;
@@ -486,6 +508,7 @@ const ResultsDetails = memo(function ResultsDetails({
       profileName: profileId!,
       generatedAt: now,
       records,
+      ...(counted.setAside > 0 ? { setAside: counted.setAside, setAsideFromOtherFile: counted.fromOtherFile } : {}),
       summary,
       models: entries.filter((e) => used.has(e.hash)).map((e) => buildModelRecord(e, now)),
       ...(dicomDataset ? { dataset: dicomDataset } : {}),
@@ -503,13 +526,13 @@ const ResultsDetails = memo(function ResultsDetails({
   const byTask = summarizeByTask(records);
   const exportButtons = records.length > 0 && (
     <>
-      <Button variant="ghost" size="xs" onClick={() => download('tamias-benchmark.csv', recordsToCsv(records), 'text/csv')}>
+      <Button variant="ghost" size="xs" onClick={() => download('tamias-benchmark.csv', recordsToCsv([...all]), 'text/csv')}>
         <Download /> CSV
       </Button>
       <Button
         variant="ghost"
         size="xs"
-        onClick={() => download('tamias-benchmark.json', recordsToJson(records), 'application/json')}
+        onClick={() => download('tamias-benchmark.json', recordsToJson([...all]), 'application/json')}
       >
         <Download /> JSON
       </Button>
@@ -532,6 +555,12 @@ const ResultsDetails = memo(function ResultsDetails({
 
   return (
     <>
+            {counted.setAside > 0 && (
+              <InlineMessage>
+                {setAsideText(counted.setAside, counted.fromOtherFile)} The CSV and JSON include every result.
+              </InlineMessage>
+            )}
+            {counted.splitFiles.length > 0 && <InlineMessage>{splitText(counted.splitFiles)}</InlineMessage>}
             <ComparisonAnswer
               answer={answer}
               action={
@@ -1012,7 +1041,9 @@ export function BenchmarkWorkspace({
   // A saved comparison's Statistics, Subgroups and Report tabs: today's
   // Leaderboard details, Analysis and Governance, for its own results.
   const comparisonViews: ComparisonViews = {
-    statistics: (paired) => <ResultsDetails paired={paired} active={!hidden} entries={entries} dicomDataset={dicomDataset} />,
+    statistics: (paired, counted, all) => (
+      <ResultsDetails paired={paired} counted={counted} all={all} active={!hidden} entries={entries} dicomDataset={dicomDataset} />
+    ),
     subgroups: (bound) => <BenchmarkAnalysisPanel records={bound} profileId={profileId} />,
     report: (bound) => (
       <BenchmarkGovernancePanel profileId={profileId} entries={entries} loadedModel={model} reference={reference} records={bound} />

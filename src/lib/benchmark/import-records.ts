@@ -95,6 +95,7 @@ export function segRowsToRecords(
     },
     runtime: { provider: 'imported', inferMs: NaN, totalMs: NaN },
     segmentation: [rowToSegMetrics(row)],
+    importId,
     createdAt,
     appVersion: opts.appVersion,
   }));

@@ -16,9 +16,10 @@ import type { BenchmarkRecord } from './types';
 import { onlyNew } from '../ui/templates';
 import { useBenchmarkStore } from '../state/benchmarkStore';
 import { recordModelKey } from '../eval/compare-records';
+import { resultSetKey } from './result-sets';
 
 export interface LoadedExample {
-  /** The dataset name the results are stored under (the file's name). */
+  /** The example's result set (lib/benchmark/result-sets.ts), as step 2 chooses it. */
   dataset: string;
   /** Model ids (`name@version`), in the file's order. */
   models: string[];
@@ -46,5 +47,8 @@ export async function addExampleResults(profileId: string | null): Promise<Loade
   const byId = new Map([...stored, ...useBenchmarkStore.getState().records].map((r) => [r.id, r]));
   for (const r of fresh) byId.set(r.id, r);
   if (useBenchmarkStore.getState().currentProfileId === profileId) useBenchmarkStore.getState().setRecords([...byId.values()]);
-  return { dataset: f.name, models: [...new Set(recs.map(recordModelKey))], records: recs };
+  // The set the example is stored in: an earlier copy's (any id format), else this one.
+  const first = recs[0]!;
+  const held = [...stored, ...shown, ...fresh].find((r) => r.datasetName === f.name && row(r) === row(first)) ?? first;
+  return { dataset: resultSetKey(held), models: [...new Set(recs.map(recordModelKey))], records: recs };
 }
