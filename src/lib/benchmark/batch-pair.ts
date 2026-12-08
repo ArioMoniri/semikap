@@ -20,6 +20,8 @@ import type { BenchmarkRecord } from './types';
 import { newImportId } from './import-records';
 import type { InferenceApi, InferenceProgressEvent } from '../../workers/inference.worker';
 import type { BackendInfo, Bytes, ModelManifest } from '../../types';
+import type { ModelLoad } from '../registry/library-actions';
+import type { ModelRecord } from '../state/store';
 import { logReadFailure, logRun, type RuntimeTimings } from './runtime-log';
 import { count } from '../ui/format';
 import { watchWorker } from '../diagnostics/crash-log';
@@ -109,6 +111,12 @@ export interface ModelPairRun {
   surface: boolean;
   onProgress?(p: BatchProgress): void;
   shouldCancel?(): boolean;
+  /**
+   * The Library's loader (loadTaskModel): the model file and the manifest this
+   * profile added it with, the example model from the app, or why it cannot
+   * run (missing, or its settings need confirming). Without it, the cache.
+   */
+  loadModel?(hash: string): Promise<ModelLoad<ModelRecord>>;
 }
 
 export interface ModelPairResult {
@@ -135,6 +143,40 @@ function profileManifest(profileId: string, hash: string, sidecar: ModelManifest
   throw new Error(`${name}: this model’s settings need to be confirmed for this profile. In Library, add it again with its manifest.`);
 }
 
+/**
+ * One model of the pair, ready to run: through the Library's loader when given
+ * (loaded, missing or confirm), else from the cache with the profile's manifest.
+ */
+async function pairModel(
+  profileId: string,
+  hash: string,
+  load: ModelPairRun['loadModel']
+): Promise<LoadedModel> {
+  const named = () => {
+    const e = getEntry(profileId, hash);
+    return e ? `${e.name} ${e.version}` : 'A selected model';
+  };
+  let bytes: Bytes;
+  let manifest: ModelManifest;
+  if (load) {
+    const r = await load(hash);
+    if (r.kind === 'missing') throw new Error(`${named()}: the model file is not in this browser. Add it again in Library.`);
+    if (r.kind === 'confirm') {
+      throw new Error(`${named()}: this model’s settings need to be confirmed for this profile. Open it in Library and confirm them.`);
+    }
+    bytes = r.model.bytes;
+    manifest = r.model.manifest;
+  } else {
+    const cached = await loadCachedModel(hash);
+    if (!cached) throw new Error(`${named()}: the model file is not in this browser. Add it again in Library.`);
+    // The manifest this profile added it with; for an older entry, the shared
+    // sidecar only when it is this entry's model.
+    bytes = cached.bytes;
+    manifest = profileManifest(profileId, hash, cached.meta.manifest);
+  }
+  return { hash, name: manifest.name, version: manifest.version, bytes, manifest: manifest as LoadedModel['manifest'] };
+}
+
 /** Run both models over the cases. Records are returned, not stored (see saveRecords). */
 export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult> {
   const { profileId, backend, surface, modelA: modelAEntry, modelB: modelBEntry } = opts;
@@ -149,15 +191,8 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
   const runId = newImportId();
 
   try {
-    const a = await loadCachedModel(modelAEntry.hash);
-    const b = await loadCachedModel(modelBEntry.hash);
-    if (!a || !b) throw new Error('A selected model is not in the local cache — re-register it.');
-    // Each runs with the manifest this profile added it with; for an older
-    // entry, the shared sidecar only when it is this entry's model.
-    const manA = profileManifest(profileId, modelAEntry.hash, a.meta.manifest);
-    const manB = profileManifest(profileId, modelBEntry.hash, b.meta.manifest);
-    const mA: LoadedModel = { hash: modelAEntry.hash, name: manA.name, version: manA.version, bytes: a.bytes, manifest: manA as LoadedModel['manifest'] };
-    const mB: LoadedModel = { hash: modelBEntry.hash, name: manB.name, version: manB.version, bytes: b.bytes, manifest: manB as LoadedModel['manifest'] };
+    const mA = await pairModel(profileId, modelAEntry.hash, opts.loadModel);
+    const mB = await pairModel(profileId, modelBEntry.hash, opts.loadModel);
 
     const runOne = async (bc: BatchCase) => {
       const imgFile = imageByName.get(bc.imageName);

@@ -3,7 +3,7 @@
  * (ComparisonAnswer, Level 0) and its details (ModelComparePanel, Levels 2–3).
  */
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import {
   compareMetricsFor,
@@ -68,43 +68,49 @@ export function usePairedComparison(records: BenchmarkRecord[]) {
     }
   }, [maps, models, mode, base, meta.higherIsBetter, meta.perCase, alpha, alphaOk, adjust, margin, clusterOf]);
 
-  function toggle(m: string) {
-    const next = new Set(excluded);
-    if (next.has(m)) next.delete(m);
-    else next.add(m);
-    setExcluded(next);
-  }
+  const toggle = useCallback((m: string) => {
+    setExcluded((prev) => {
+      const next = new Set(prev);
+      if (next.has(m)) next.delete(m);
+      else next.add(m);
+      return next;
+    });
+  }, []);
 
-  return {
-    records,
-    metricOptions,
-    metric,
-    setMetric,
-    meta,
-    mode,
-    setMode,
-    base,
-    setBaseline,
-    adjust,
-    setAdjust,
-    alpha,
-    setAlpha,
-    alphaOk,
-    margin,
-    setMargin,
-    excluded,
-    toggle,
-    allModels,
-    models,
-    clusterOf,
-    lb,
-    error,
-  };
+  // One object per change, so a memoised view of it skips work when nothing changed.
+  return useMemo(
+    () => ({
+      records,
+      metricOptions,
+      metric,
+      setMetric,
+      meta,
+      mode,
+      setMode,
+      base,
+      setBaseline,
+      adjust,
+      setAdjust,
+      alpha,
+      setAlpha,
+      alphaOk,
+      margin,
+      setMargin,
+      excluded,
+      toggle,
+      allModels,
+      models,
+      clusterOf,
+      lb,
+      error,
+    }),
+    [records, metricOptions, metric, meta, mode, base, adjust, alpha, alphaOk, margin, excluded, toggle, allModels, models, clusterOf, lb, error]
+  );
 }
 
 /**
  * The Level 0 answer for the paired comparison, computed only while `active`
- * (the Leaderboard page is shown; hidden pages stay mounted).
+ * (the page is shown; hidden pages stay mounted).
  */
 export function useComparisonAnswer(paired: PairedComparison, active: boolean): Answer | null {
   const { records, lb, metric, metricOptions, models, mode, base, adjust, alpha, margin, clusterOf } = paired;

@@ -82,7 +82,7 @@ function MeasureRow({ v }: { v: MetricVerdict }) {
     );
   return (
     <Tr className={v.role === 'context' ? 'text-muted' : undefined}>
-      <Td className="min-w-[11rem] py-1.5 [&_button]:text-left">
+      <Td className="min-w-[9rem] py-1.5 [&_button]:text-left">
         <MeasureName v={v} />
       </Td>
       <Td numeric>{mean(e.meanA, winner === e.aId)}</Td>
@@ -220,8 +220,12 @@ export function ComparisonAnswer({ answer, action }: { answer: Answer | null; ac
                 {names.b}
                 <span className="block font-normal text-muted">{capitalize(meanWord(answer))}</span>
               </Th>
+              {/* The pair on its own line, so the Verdict column fits at 1024 px. */}
               <Th numeric>
-                Difference <span className="font-normal">({names.a} − {names.b})</span>
+                Difference{' '}
+                <span className="block min-w-[14ch] whitespace-normal font-normal">
+                  ({names.a} − {names.b})
+                </span>
               </Th>
               <Th>Verdict</Th>
             </tr>

@@ -1,19 +1,18 @@
 /**
  * What the New comparison steps read: the profile's stored results, its
- * imported trace files, the Library's models (with whether each file is in
- * this browser) and the images picked for a run in this session. `ready`
- * turns true once the stored results and traces have been read, so a step
- * is never judged against a list that has not loaded yet.
+ * imported trace files, the Library's models (from useLibraryModels, the one
+ * place the setup reads the model registry) and the images picked for a run
+ * in this session. `ready` turns true once the stored results and traces have
+ * been read, so a step is never judged against a list that has not loaded yet.
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import type { SetupContext, RegistryModel, TraceCase } from '../../lib/benchmark/comparison-setup';
+import type { SetupContext, TraceCase } from '../../lib/benchmark/comparison-setup';
 import { listRecords } from '../../lib/benchmark/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { loadTraceFiles, TRACES_SAVED_EVENT } from '../../lib/state/profile-data';
 import type { Trace } from '../../lib/eval/trace-schema';
-import { listCachedModels } from '../../lib/fs/opfs';
-import { useRegistry } from '../../lib/registry/useRegistry';
+import { useLibraryModels } from './useLibraryModels';
 
 export function useSetupContext(
   profileId: string | null,
@@ -21,10 +20,9 @@ export function useSetupContext(
 ): { ctx: SetupContext; ready: boolean } {
   const records = useBenchmarkStore((s) => s.records);
   const setRecords = useBenchmarkStore((s) => s.setRecords);
-  const entries = useRegistry();
+  const registry = useLibraryModels();
   const [recordsRead, setRecordsRead] = useState(false);
   const [traces, setTraces] = useState<TraceCase[] | null>(null);
-  const [cached, setCached] = useState<Set<string> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -72,33 +70,6 @@ export function useSetupContext(
       globalThis.removeEventListener(TRACES_SAVED_EVENT, onSaved);
     };
   }, [profileId]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void listCachedModels()
-      .then((list) => {
-        if (!cancelled) setCached(new Set(list.map((m) => m.hash)));
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [entries]);
-
-  const registry = useMemo<RegistryModel[]>(
-    () =>
-      entries.map((e) => ({
-        hash: e.hash,
-        name: e.name,
-        version: e.version,
-        ...(e.task ? { task: e.task } : {}),
-        ...(e.modality ? { modality: e.modality } : {}),
-        ...(e.validation.inputShape ? { inputShape: e.validation.inputShape } : {}),
-        validationOk: e.validation.ok,
-        ...(cached ? { cached: cached.has(e.hash) } : {}),
-      })),
-    [entries, cached]
-  );
 
   const ctx = useMemo<SetupContext>(
     () => ({ records, traces: traces ?? [], registry, files }),

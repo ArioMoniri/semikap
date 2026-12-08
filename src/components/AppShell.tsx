@@ -157,7 +157,7 @@ export function AppShell() {
   const togglePalette = useCallback(() => setPaletteOpen((o) => !o), []);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const showShortcuts = useCallback(() => setShortcutsOpen(true), []);
-  const { nav, select, exitSettings, openSettings, openPanel, setPanel, go } = useNav({
+  const { nav, select, exitSettings, openSettings, openPanel, setPanel, rememberRoute, go } = useNav({
     onPaletteKey: togglePalette,
     onShortcutsKey: showShortcuts,
   });
@@ -200,6 +200,11 @@ export function AppShell() {
   const routeEvaluate = useCallback(
     (panel: 'new' | 'result', sub: string) => go({ view: 'evaluate', panel, sub }),
     [go]
+  );
+  // The same, while Evaluate is hidden: its page changes, the view and the address do not.
+  const rememberEvaluate = useCallback(
+    (panel: 'new' | 'result', sub: string) => rememberRoute('evaluate', panel, sub),
+    [rememberRoute]
   );
   // Saved comparisons follow the active profile (the palette lists them by name).
   useEffect(() => followActiveProfile(), []);
@@ -333,7 +338,13 @@ export function AppShell() {
             </div>
           )}
           {shown('evaluate') && (
-            <BenchmarkWorkspace nav={nav} hidden={view !== 'evaluate'} onOpenPanel={openEvaluate} onRoute={routeEvaluate} />
+            <BenchmarkWorkspace
+              nav={nav}
+              hidden={view !== 'evaluate'}
+              onOpenPanel={openEvaluate}
+              onRoute={routeEvaluate}
+              onRemember={rememberEvaluate}
+            />
           )}
           {shown('monitor') && (
             <MonitorWorkspace nav={nav} hidden={view !== 'monitor'} onOpenPanel={openMonitor} />

@@ -5,9 +5,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  COMPARISON_TABS,
   SETUP_STEPS,
+  comparisonPath,
   isComparisonId,
   newComparisonId,
+  parseComparisonPath,
   parseSetupPath,
   setupPath,
   stepNumber,
@@ -21,7 +24,9 @@ import {
   readNav,
   sanitizeNav,
   selectPanel,
+  rememberRoute,
   selectRoute,
+  selectView,
   storeNav,
 } from '../src/lib/ui/workspace';
 import { goTo, panelNav } from '../src/lib/ui/commands';
@@ -66,6 +71,27 @@ describe('comparison ids', () => {
   });
 });
 
+describe('comparison tabs', () => {
+  const id = 'cmp-0123456789abcdef';
+  it('names five tabs, Summary first', () => {
+    expect(COMPARISON_TABS).toEqual(['summary', 'cases', 'statistics', 'subgroups', 'report']);
+  });
+
+  it('reads the id and tab; a bare id or an unknown tab is the Summary', () => {
+    expect(parseComparisonPath(`${id}/cases`)).toEqual({ id, tab: 'cases' });
+    expect(parseComparisonPath(`${id}/Statistics`)).toEqual({ id, tab: 'statistics' });
+    expect(parseComparisonPath(id)).toEqual({ id, tab: 'summary' });
+    expect(parseComparisonPath(`${id}/leaderboard`)).toEqual({ id, tab: 'summary' });
+    expect(parseComparisonPath(`${id}/report?x=1`)).toEqual({ id, tab: 'report' });
+    for (const bad of ['', null, 'leaderboard', 'cmp-12/cases', '/cases']) expect(parseComparisonPath(bad), String(bad)).toBeNull();
+  });
+
+  it('writes the tab into the path', () => {
+    expect(comparisonPath(id)).toBe(`${id}/summary`);
+    expect(comparisonPath(id, 'subgroups')).toBe(`${id}/subgroups`);
+  });
+});
+
 describe('Evaluate addresses', () => {
   it('#/evaluate is the comparisons list', () => {
     const nav = at('#/evaluate');
@@ -95,12 +121,33 @@ describe('Evaluate addresses', () => {
     expect(landsOn('#/evaluate/new/cases?bogus=1')).toBe('#/evaluate/new/cases');
   });
 
-  it('#/evaluate/<id> is a saved comparison', () => {
+  it('#/evaluate/<id> is a saved comparison, on its Summary', () => {
     const nav = at('#/evaluate/cmp-0123456789abcdef');
     expect(nav.panel.evaluate).toBe('result');
-    expect(nav.sub.evaluate).toBe('cmp-0123456789abcdef');
-    expect(navToHash(nav)).toBe('#/evaluate/cmp-0123456789abcdef');
-    expect(landsOn('#/benchmark/cmp-0123456789abcdef')).toBe('#/evaluate/cmp-0123456789abcdef');
+    expect(nav.sub.evaluate).toBe('cmp-0123456789abcdef/summary');
+    expect(navToHash(nav)).toBe('#/evaluate/cmp-0123456789abcdef/summary');
+    expect(landsOn('#/benchmark/cmp-0123456789abcdef')).toBe('#/evaluate/cmp-0123456789abcdef/summary');
+  });
+
+  it('#/evaluate/<id>/<tab> is that tab of the comparison; an unknown tab is the Summary', () => {
+    for (const tab of COMPARISON_TABS) {
+      const nav = at(`#/evaluate/cmp-0123456789abcdef/${tab}`);
+      expect(nav.panel.evaluate).toBe('result');
+      expect(nav.sub.evaluate).toBe(`cmp-0123456789abcdef/${tab}`);
+      expect(navToHash(nav)).toBe(`#/evaluate/cmp-0123456789abcdef/${tab}`);
+    }
+    expect(landsOn('#/evaluate/cmp-0123456789abcdef/Cases')).toBe('#/evaluate/cmp-0123456789abcdef/cases');
+    expect(landsOn('#/evaluate/cmp-0123456789abcdef/nowhere')).toBe('#/evaluate/cmp-0123456789abcdef/summary');
+    expect(landsOn('#/benchmark/cmp-0123456789abcdef/report')).toBe('#/evaluate/cmp-0123456789abcdef/report');
+  });
+
+  it('a tab change is a history entry, so Back returns to the previous tab', () => {
+    const prev = at('#/evaluate/cmp-0123456789abcdef/summary');
+    const next = selectRoute(prev, 'evaluate', 'result', 'cmp-0123456789abcdef/cases');
+    expect(historyUpdate('#/evaluate/cmp-0123456789abcdef/summary', prev, next)).toEqual({
+      mode: 'push',
+      hash: '#/evaluate/cmp-0123456789abcdef/cases',
+    });
   });
 
   it('the old tabs keep their addresses, and leaving the setup drops its step', () => {
@@ -117,6 +164,21 @@ describe('Evaluate addresses', () => {
     expect(historyUpdate('#/evaluate/new/cases', prev, next)).toEqual({ mode: 'push', hash: '#/evaluate/new/models' });
   });
 
+  it('a hidden Evaluate remembers a step without showing it: the view and the address stay', () => {
+    const shown = at('#/evaluate/new/cases?kind=foundation');
+    // Another view is on screen (Library), with the setup as Evaluate's page.
+    const elsewhere = navFromHash(shown, '#/library/models');
+    const next = rememberRoute(elsewhere, 'evaluate', 'new', 'type');
+    expect(next.view).toBe('library');
+    expect(navToHash(next)).toBe('#/library/models');
+    expect(historyUpdate('#/library/models', elsewhere, next)).toBeNull();
+    // Shown later, Evaluate opens the remembered step.
+    expect(navToHash(selectView(next, 'evaluate'))).toBe('#/evaluate/new/type');
+    // A saved comparison, and a bad one falling back to the list.
+    expect(rememberRoute(elsewhere, 'evaluate', 'result', 'cmp-0123456789abcdef').sub.evaluate).toBe('cmp-0123456789abcdef/summary');
+    expect(rememberRoute(elsewhere, 'evaluate', 'result', 'nope').panel.evaluate).toBe('comparisons');
+  });
+
   it('a route with a bad sub-path falls back', () => {
     expect(navToHash(selectRoute(defaultNav(), 'evaluate', 'result', 'nope'))).toBe('#/evaluate');
     expect(navToHash(selectRoute(defaultNav(), 'evaluate', 'new', 'nope'))).toBe('#/evaluate/new/type');
@@ -129,6 +191,13 @@ describe('Evaluate addresses', () => {
     storeNav(nav, s);
     expect(readNav(s)).toEqual(nav);
     expect(navToHash(sanitizeNav({ view: 'evaluate', panel: { evaluate: 'result' }, sub: { evaluate: 'x' } }))).toBe('#/evaluate');
+    // A comparison stored before it had tabs opens on its Summary.
+    expect(
+      navToHash(sanitizeNav({ view: 'evaluate', panel: { evaluate: 'result' }, sub: { evaluate: 'cmp-0123456789abcdef' } }))
+    ).toBe('#/evaluate/cmp-0123456789abcdef/summary');
+    const tabbed = at('#/evaluate/cmp-0123456789abcdef/statistics');
+    storeNav(tabbed, s);
+    expect(readNav(s)).toEqual(tabbed);
     expect(navToHash(sanitizeNav({ view: 'evaluate', panel: { evaluate: 'new' }, sub: { evaluate: 'bogus' } }))).toBe(
       '#/evaluate/new/type'
     );
@@ -150,7 +219,7 @@ describe('Evaluate addresses', () => {
       '#/evaluate/new/review?example=segmentation'
     );
     expect(navToHash(goTo(defaultNav(), { view: 'evaluate', panel: 'result', sub: 'cmp-0123456789abcdef' }))).toBe(
-      '#/evaluate/cmp-0123456789abcdef'
+      '#/evaluate/cmp-0123456789abcdef/summary'
     );
     expect(navToHash(goTo(defaultNav(), { view: 'evaluate', panel: 'result' }))).toBe('#/evaluate');
   });

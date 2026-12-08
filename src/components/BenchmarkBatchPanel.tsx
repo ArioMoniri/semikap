@@ -35,6 +35,7 @@ import { MaskDiffCanvas } from './MaskDiffCanvas';
 import { Term } from './ui/Term';
 import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
 import { batchPrerequisites } from '../lib/ui/prerequisites';
+import { loadTaskModel } from '../lib/registry/library-actions';
 
 interface Props {
   profileId: string;
@@ -97,6 +98,7 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
         surface,
         onProgress: (p) => setProgress(p),
         shouldCancel: () => cancelRef.current,
+        loadModel: (hash) => loadTaskModel(profileId, hash),
       });
       const result = run.outcomes;
       const newPreviews = run.previews;
