@@ -8,7 +8,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { meanWord, type Answer } from '../lib/benchmark/answer';
-import { ciLabel, decimalsFor, signed, type MetricVerdict } from '../lib/benchmark/verdict';
+import { ciLabel, ciRange, decimalsFor, signed, type MetricVerdict } from '../lib/benchmark/verdict';
 import { isBuiltinMetric, type CompareMetric } from '../lib/eval/compare-records';
 import { directionText } from '../lib/ui/glossary';
 import { count } from '../lib/ui/format';
@@ -93,7 +93,7 @@ function MeasureRow({ v }: { v: MetricVerdict }) {
               {unit}
             </div>
             <div className="text-caption text-muted">
-              {ciLabel(e.ciLevel, e.simultaneous)} {signed(e.ciLow, d)} to {signed(e.ciHigh, d)}
+              {ciRange(e.ciLevel, e.simultaneous, e.family, signed(e.ciLow, d), signed(e.ciHigh, d))}
             </div>
             {eq && Number.isFinite(eq.ciLow) && (
               <div className="text-caption text-muted">
@@ -113,14 +113,24 @@ function MeasureRow({ v }: { v: MetricVerdict }) {
   );
 }
 
-/** "How we decided": one line, the rest behind a Details button. */
-function HowWeDecided({ line, caveats, notes }: { line: string; caveats: readonly string[]; notes: readonly string[] }) {
+/** "How we decided" (or "Why no verdict"): one line, the rest behind a Details button. */
+function HowWeDecided({
+  label,
+  line,
+  caveats,
+  notes,
+}: {
+  label: string;
+  line: string;
+  caveats: readonly string[];
+  notes: readonly string[];
+}) {
   const [open, setOpen] = useState(false);
   const listId = useId();
   return (
     <div className="text-body-sm text-muted">
       <p>
-        <span className="text-fg">How we decided:</span> {line}
+        <span className="text-fg">{label}:</span> {line}
       </p>
       {caveats.map((c) => (
         <p key={c} className="text-fg" data-testid="verdict-caveat">
@@ -186,7 +196,7 @@ export function ComparisonAnswer({ answer, action }: { answer: Answer | null; ac
           <h2 className="text-title font-semibold text-fg" data-testid="verdict-sentence">
             {sentence}
           </h2>
-          <HowWeDecided line={verdict.detail} caveats={verdict.caveats} notes={verdict.notes} />
+          <HowWeDecided label={verdict.detailLabel} line={verdict.detail} caveats={verdict.caveats} notes={verdict.notes} />
         </div>
         {action && <div className="flex shrink-0 items-center gap-1">{action}</div>}
       </div>

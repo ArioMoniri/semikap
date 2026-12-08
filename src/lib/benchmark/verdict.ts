@@ -15,11 +15,13 @@
  *     few differences cannot show, and the exact Wilcoxon signed-rank test cannot
  *     reach p < 0.05 two-sided before 6.
  *  2. Not comparable: a distance measure (HD95, ASSD) has no value for exactly one
- *     model on some cases (an empty prediction has no boundary), and those cases
- *     are more than 10% of the pair's cases, or at least 2 (and at least 2%) and
- *     mostly one model's. Leaving them out would judge the failing model on its
- *     successes only. Cases with no value for either model (an empty reference)
- *     are left out of the share and only noted.
+ *     model on some cases, and those cases are more than 10% of the pair's cases,
+ *     or at least 2 (and at least 2%) and mostly one model's. Leaving them out
+ *     would judge that model on the cases it has values for only. The sentence
+ *     says "empty prediction" only when that is known (`dropped.emptyA/B`: the
+ *     case was scored in the app with nothing predicted, or its Dice is 0);
+ *     otherwise the value is called missing. Cases with no value for either
+ *     model (an empty reference) are left out of the share and only noted.
  *  3. Equivalent within margin: a margin is set, it is narrower than the measure's
  *     whole range, and the TOST (1 − 2α) interval lies strictly inside ±margin. A
  *     non-significant p never counts as equivalence. When the models also differ
@@ -181,8 +183,19 @@ export interface MetricEvidence {
   /**
    * Cases left out of the pair: scored by one model only; with no value for exactly one
    * model (failed = failedA + failedB); or with no value for either model (both).
+   * emptyA / emptyB: of failedA / failedB, the cases known to be an empty prediction
+   * (absent: none known); the rest are values missing for another or unknown reason.
    */
-  dropped: { onlyA: number; onlyB: number; failed: number; failedA: number; failedB: number; both: number };
+  dropped: {
+    onlyA: number;
+    onlyB: number;
+    failed: number;
+    failedA: number;
+    failedB: number;
+    both: number;
+    emptyA?: number;
+    emptyB?: number;
+  };
   /** Why no test ran, when it did not. */
   reason?: string;
 }
@@ -205,7 +218,12 @@ export interface MetricVerdict {
 export interface Verdict {
   chip: VerdictChip;
   sentence: string;
-  /** "How we decided", one line (≤ 120 characters). */
+  /**
+   * "How we decided" for a verdict; "Why no verdict" for Too few cases and Not
+   * comparable, whose test result is in the notes only.
+   */
+  detailLabel: 'How we decided' | 'Why no verdict';
+  /** The line after `detailLabel` (≤ 120 characters). */
   detail: string;
   /** Cases left out, shown next to the sentence (not behind Details). */
   caveats: string[];
@@ -233,14 +251,24 @@ export function signed(v: number, d: number): string {
   return `${r > 0 ? '+' : MINUS}${Math.abs(r).toFixed(d)}`;
 }
 
+const percent = (level: number) => `${Number((level * 100).toFixed(2))}%`;
+
 /**
- * "95% CI" for 0.95; "98.33% CI (simultaneous)" for a simultaneous interval, or
- * "98.33% simultaneous CI" inside a sentence's parentheses (`inline`).
+ * "95% CI" for 0.95. A simultaneous interval over `family` comparisons (level
+ * 1 − α/m) is named by what it covers together: "95% CI adjusted for 3
+ * comparisons"; its own level ("98.33%") is in the notes. Without `family`,
+ * "98.33% CI (simultaneous)".
  */
-export function ciLabel(level: number, simultaneous = false, inline = false): string {
-  const pct = `${Number((level * 100).toFixed(2))}%`;
-  if (!simultaneous) return `${pct} CI`;
-  return inline ? `${pct} simultaneous CI` : `${pct} CI (simultaneous)`;
+export function ciLabel(level: number, simultaneous = false, family?: number): string {
+  if (!simultaneous) return `${percent(level)} CI`;
+  if (!family || family < 2) return `${percent(level)} CI (simultaneous)`;
+  return `${percent(1 - (1 - level) * family)} CI adjusted for ${family} comparisons`;
+}
+
+/** "95% CI −0.03 to +0.01", or "95% CI adjusted for 3 comparisons: −0.03 to +0.01". */
+export function ciRange(level: number, simultaneous: boolean, family: number | undefined, low: string, high: string): string {
+  const label = ciLabel(level, simultaneous, family);
+  return `${label}${/comparisons$/.test(label) ? ':' : ''} ${low} to ${high}`;
 }
 
 /**
@@ -258,6 +286,10 @@ export function decimalsFor(base: number, low: number, high: number, excludesZer
   if (excludesZero) {
     const near = low > 0 ? low : high;
     while (d < 6 && roundTo(near, d) === 0) d++;
+  }
+  // A bound that is not 0 keeps its sign: "−0.3 to +0.04", not "−0.3 to 0.0" (up to 4 decimals).
+  for (const bound of [low, high]) {
+    while (d < 4 && Number.isFinite(bound) && bound !== 0 && roundTo(bound, d) === 0) d++;
   }
   return d;
 }
@@ -312,7 +344,7 @@ function unitsShort(e: MetricEvidence): string {
 }
 
 /** Failures of a distance measure that make the comparison unfair (rule 2), or null. */
-function failureCaveat(e: MetricEvidence): { who: string | null; failed: number; total: number } | null {
+function failureCaveat(e: MetricEvidence): { who: string | null; failed: number; total: number; empty: number } | null {
   const { failedA, failedB } = e.dropped;
   // Only cases where exactly one model has no value; none for either is an empty reference.
   const failed = failedA + failedB;
@@ -322,7 +354,17 @@ function failureCaveat(e: MetricEvidence): { who: string | null; failed: number;
     failed >= 2 && failed / total >= MIN_ONE_SIDED_SHARE && (failedA >= 3 * failedB || failedB >= 3 * failedA);
   if (failed / total <= MAX_FAILED_SHARE && !oneSided) return null;
   const who = failedA >= 3 * failedB ? e.a : failedB >= 3 * failedA ? e.b : null;
-  return { who, failed, total };
+  return { who, failed, total, empty: knownEmpty(e) };
+}
+
+/** Of the one-sided failures, how many are known empty predictions. */
+function knownEmpty(e: MetricEvidence): number {
+  return Math.min(e.dropped.emptyA ?? 0, e.dropped.failedA) + Math.min(e.dropped.emptyB ?? 0, e.dropped.failedB);
+}
+
+/** "HD95", or "values" for a measure without a technical name. */
+function valueName(m: MetricInfo): string {
+  return m.technical || 'values';
 }
 
 // --- one measure ------------------------------------------------------------
@@ -356,14 +398,24 @@ function judge(e: MetricEvidence): Omit<MetricVerdict, 'role'> {
   const caveat = failureCaveat(e);
   if (caveat) {
     const of = `${caveat.failed} of ${caveat.total} cases`;
+    const v = valueName(m);
+    // "Empty prediction" only when known; otherwise the value is missing (an imported file's blank or NaN).
+    const named =
+      caveat.empty === caveat.failed
+        ? (w: string) => `Not comparable on ${m.plain}: ${w} has no boundary on ${of} (empty prediction).`
+        : caveat.empty === 0
+          ? (w: string) => `Not comparable on ${m.plain}: ${v} missing for ${w} on ${of}.`
+          : (w: string) => `Not comparable on ${m.plain}: ${w} has no ${v} on ${of} (missing or empty prediction).`;
+    const unnamed =
+      caveat.empty === caveat.failed
+        ? `Not comparable on ${m.plain}: no boundary on ${of} (empty prediction).`
+        : `Not comparable on ${m.plain}: ${v} missing on ${of}.`;
     return {
       metric: m,
       chip: 'not-comparable',
       sentence: firstThatFits([
-        ...(caveat.who
-          ? withNames(caveat.who, '', (w) => [`Not comparable on ${m.plain}: ${w} has no boundary on ${of} (empty prediction).`])
-          : []),
-        `Not comparable on ${m.plain}: no boundary on ${of} (empty prediction).`,
+        ...(caveat.who ? withNames(caveat.who, '', (w) => [named(w)]) : []),
+        unnamed,
         `Not comparable on ${m.plain}: values missing on ${of}.`,
       ]),
       evidence: e,
@@ -424,7 +476,7 @@ function judge(e: MetricEvidence): Omit<MetricVerdict, 'role'> {
     const lo = aBetter ? e.ciLow : -e.ciHigh;
     const hi = aBetter ? e.ciHigh : -e.ciLow;
     const d = decimalsFor(m.decimals, lo, hi, excludesZero);
-    const nums = `${numberLead(m)}${signed(diff, d)}${unitSuffix(m)} (${ciLabel(e.ciLevel, e.simultaneous, true)} ${signed(lo, d)} to ${signed(hi, d)})`;
+    const nums = `${numberLead(m)}${signed(diff, d)}${unitSuffix(m)} (${ciRange(e.ciLevel, e.simultaneous, e.family, signed(lo, d), signed(hi, d))})`;
     return {
       metric: m,
       chip: 'clear',
@@ -444,7 +496,7 @@ function judge(e: MetricEvidence): Omit<MetricVerdict, 'role'> {
   }
 
   const d = decimalsFor(m.decimals, e.ciLow, e.ciHigh, false);
-  const nums = `${numberLead(m)}${signed(e.meanDiff, d)}${unitSuffix(m)}, ${ciLabel(e.ciLevel, e.simultaneous, true)} ${signed(e.ciLow, d)} to ${signed(e.ciHigh, d)}, ${casesText(e)}`;
+  const nums = `${numberLead(m)}${signed(e.meanDiff, d)}${unitSuffix(m)}, ${ciRange(e.ciLevel, e.simultaneous, e.family, signed(e.ciLow, d), signed(e.ciHigh, d))}, ${casesText(e)}`;
   const lostToCorrection = e.pRaw < e.alpha && !e.significant && e.family > 1 && e.correction !== 'none';
   const after = lostToCorrection ? ` after correcting for ${e.family} comparisons` : '';
   return {
@@ -510,9 +562,44 @@ function correctionText(e: MetricEvidence, short = false): string {
 
 /** "How we decided" in one line of at most 120 characters. */
 function decidedLine(e: MetricEvidence): string {
-  if (e.units < 2 || !finite(e.meanDiff, e.ciLow, e.ciHigh)) {
+  if (!testRan(e)) {
     return firstThatFits([e.reason ? `No paired test ran: ${e.reason}` : 'No paired test ran.', 'No paired test ran.']);
   }
+  return testLine(e);
+}
+
+function testRan(e: MetricEvidence): boolean {
+  return e.units >= 2 && finite(e.meanDiff, e.ciLow, e.ciHigh);
+}
+
+/**
+ * "Why no verdict", in one line, for Too few cases and Not comparable. The test
+ * still ran and its p-value is in the notes, but it is not shown next to the
+ * chip, where it would read as a decision.
+ */
+function whyNoVerdictLine(v: MetricVerdict): string {
+  const e = v.evidence;
+  const under = testRan(e) ? ' The test result is under Details.' : '';
+  if (v.chip === 'too-few') {
+    if (!testRan(e)) return decidedLine(e);
+    const unitWord = e.unit === 'patient' ? 'patients' : 'cases';
+    return firstThatFits([
+      `${unitsText(e)}; a verdict needs at least ${MIN_VERDICT_UNITS} ${unitWord}.${under}`,
+      `${unitsShort(e)}; a verdict needs at least ${MIN_VERDICT_UNITS}.${under}`,
+      `${unitsShort(e)}; a verdict needs at least ${MIN_VERDICT_UNITS}.`,
+    ]);
+  }
+  const c = failureCaveat(e)!;
+  const v2 = valueName(e.metric);
+  return firstThatFits([
+    `${c.failed} of ${c.total} cases have no ${v2} for one model; leaving them out could bias the comparison.${under}`,
+    `${c.failed} of ${c.total} cases have no ${v2} for one model.${under}`,
+    `${c.failed} of ${c.total} cases have no ${v2} for one model.`,
+  ]);
+}
+
+/** The paired test, its correction, p and α, in one line. */
+function testLine(e: MetricEvidence): string {
   const on =
     e.unit === 'patient'
       ? `Paired t-test on ${count(e.units, 'patient')}' mean differences (${count(e.n, 'case')})`
@@ -527,16 +614,23 @@ function decidedLine(e: MetricEvidence): string {
 
 function droppedNotes(e: MetricEvidence): string[] {
   const out: string[] = [];
-  const { onlyA, onlyB, failed, failedA, failedB, both } = e.dropped;
-  if (failed > 0) {
-    const whose = [failedA > 0 ? `${e.a} on ${count(failedA, 'case')}` : '', failedB > 0 ? `${e.b} on ${count(failedB, 'case')}` : '']
-      .filter(Boolean)
-      .join(', ');
+  const { onlyA, onlyB, failedA, failedB, both } = e.dropped;
+  const emptyA = e.metric.distance ? Math.min(e.dropped.emptyA ?? 0, failedA) : 0;
+  const emptyB = e.metric.distance ? Math.min(e.dropped.emptyB ?? 0, failedB) : 0;
+  const whose = (na: number, nb: number) =>
+    [na > 0 ? `${e.a} on ${count(na, 'case')}` : '', nb > 0 ? `${e.b} on ${count(nb, 'case')}` : ''].filter(Boolean).join(', ');
+  // Known empty predictions: a distance measure has no boundary to measure.
+  if (emptyA + emptyB > 0) {
     out.push(
-      e.metric.distance
-        ? `${count(failed, 'case')} left out of ${e.metric.plain}: no boundary for ${whose} (empty prediction).`
-        : `${count(failed, 'case')} left out of ${e.metric.plain}: no value for ${whose}.`,
+      `${count(emptyA + emptyB, 'case')} left out of ${e.metric.plain}: no boundary for ${whose(emptyA, emptyB)} (empty prediction).`,
     );
+  }
+  // Anything else is a missing value: an imported blank or "NaN", not a known failure.
+  const missingA = failedA - emptyA;
+  const missingB = failedB - emptyB;
+  if (missingA + missingB > 0) {
+    const what = e.metric.technical ? `${e.metric.technical} missing` : 'no value';
+    out.push(`${count(missingA + missingB, 'case')} left out of ${e.metric.plain}: ${what} for ${whose(missingA, missingB)}.`);
   }
   if (both > 0) {
     out.push(
@@ -554,12 +648,19 @@ function notesFor(primary: MetricVerdict, context: readonly MetricVerdict[]): st
   const e = primary.evidence;
   const notes: string[] = [];
   const ran = e.units >= 2 && finite(e.meanDiff, e.ciLow, e.ciHigh);
+  const noVerdict = primary.chip === 'too-few' || primary.chip === 'not-comparable';
+  if (ran && noVerdict) {
+    // The test still ran; it stays here, away from the chip, so it does not read as a decision.
+    notes.push(`Not used for a verdict: ${testLine(e)}`);
+  }
   if (ran) {
     if (e.unit === 'patient') {
       notes.push('Cases of one patient are correlated, so each patient counts once; means weight patients equally.');
     }
     if (e.simultaneous) {
-      notes.push(`Intervals are simultaneous (Bonferroni, 1 − α/${e.family}): together they cover all ${e.family} differences.`);
+      notes.push(
+        `Intervals are simultaneous ${ciLabel(e.ciLevel)}s (Bonferroni, 1 − α/${e.family}): together they cover all ${e.family} differences.`,
+      );
       if (e.correction === 'bh') {
         notes.push('Benjamini–Hochberg controls the false discovery rate; the chip uses it, the interval does not.');
       }
@@ -587,6 +688,9 @@ function notesFor(primary: MetricVerdict, context: readonly MetricVerdict[]): st
       notes.push('The margin is wider than every single case’s difference; check it was chosen before looking at the data.');
     }
   }
+  if (primary.chip === 'clear' && !(eq && eq.margin > 0)) {
+    notes.push('Clear means unlikely to be chance, not necessarily large enough to matter. Options › Equivalence margin tests that.');
+  }
   const contextUsed = context.filter((v) => v.chip !== 'too-few');
   if (contextUsed.length > 0) notes.push('Other measures are context, not corrected for testing several measures.');
   return notes;
@@ -604,10 +708,12 @@ export function verdict(evidence: readonly MetricEvidence[]): Verdict {
   const primaryOutcome = outcome(primary);
   const mixed =
     primaryOutcome !== null && others.some((v) => outcome(v) !== null && outcome(v) !== primaryOutcome);
+  const noVerdict = primary.chip === 'too-few' || primary.chip === 'not-comparable';
   return {
     chip: primary.chip,
     sentence: mixed ? mixedSentence(perMetric) : primary.sentence,
-    detail: decidedLine(primary.evidence),
+    detailLabel: noVerdict ? 'Why no verdict' : 'How we decided',
+    detail: noVerdict ? whyNoVerdictLine(primary) : decidedLine(primary.evidence),
     caveats: perMetric.flatMap((v) => droppedNotes(v.evidence)),
     notes: notesFor(primary, others),
     perMetric,
@@ -654,6 +760,11 @@ export function evidenceFromPair(
     orient?: { a: string; b: string };
     /** Name to print for a model id; defaults to the id. */
     nameOf?: (id: string) => string;
+    /**
+     * Is this model's missing value on this case known to be an empty prediction?
+     * Without it every one-sided missing value is called missing, never "empty prediction".
+     */
+    emptyPrediction?: (modelId: string, caseId: string) => boolean;
   },
 ): MetricEvidence {
   const flip = ctx.orient !== undefined && c.a === ctx.orient.b && c.b === ctx.orient.a;
@@ -668,6 +779,11 @@ export function evidenceFromPair(
   const onlyBNonFinite = al.nonFiniteB.length - both;
   const failedA = flip ? onlyBNonFinite : onlyANonFinite;
   const failedB = flip ? onlyANonFinite : onlyBNonFinite;
+  const isEmpty = ctx.emptyPrediction;
+  const inA = new Set(al.nonFiniteA);
+  const emptyOf = (model: string, ids: readonly string[]) => (isEmpty ? ids.filter((id) => isEmpty(model, id)).length : 0);
+  const emptyCA = emptyOf(c.a, al.nonFiniteA.filter((id) => !inB.has(id)));
+  const emptyCB = emptyOf(c.b, al.nonFiniteB.filter((id) => !inA.has(id)));
   const dropped = {
     onlyA: (flip ? al.onlyB : al.onlyA).length,
     onlyB: (flip ? al.onlyA : al.onlyB).length,
@@ -675,6 +791,7 @@ export function evidenceFromPair(
     failedA,
     failedB,
     both,
+    ...(isEmpty ? { emptyA: flip ? emptyCB : emptyCA, emptyB: flip ? emptyCA : emptyCB } : {}),
   };
   const t = c.inference;
   const common = {

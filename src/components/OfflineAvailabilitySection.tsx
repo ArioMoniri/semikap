@@ -4,8 +4,11 @@ import {
   PACK_PARTS,
   STORAGE_FULL,
   cacheStorageLookup,
+  downloadLine,
   formatMegabytes,
   freeStorage,
+  offlineStatusLine,
+  packStatus,
   pruneStaleCaches,
   storageWarning,
   warmOfflinePack,
@@ -17,7 +20,7 @@ import { Button } from './ui/Button';
 import { InlineMessage } from './ui/Panel';
 import { Progress } from './ui/Progress';
 
-const word = (ok: boolean) => (ok ? 'yes' : 'not yet');
+const STOPPED = 'Stopped. What was downloaded is kept.';
 
 /**
  * Settings › Storage › Offline use. The service worker installs only the small
@@ -47,7 +50,14 @@ export function OfflineAvailabilitySection() {
       // Copies an earlier version left behind are no longer needed.
       await pruneStaleCaches(state.pack);
     } catch (e) {
-      setError(ctl.signal.aborted ? 'Stopped. What was downloaded is kept.' : failureMessage('make the app available offline', e));
+      if (ctl.signal.aborted) {
+        // A late Stop: the last files may have arrived anyway. Say "Stopped" only if something is still missing.
+        const after = await packStatus(state.pack, lookup).catch(() => null);
+        if (!after || !PACK_PARTS.every((p) => after[p])) setError(STOPPED);
+        else setWarning(null);
+      } else {
+        setError(failureMessage('make the app available offline', e));
+      }
     } finally {
       abort.current = null;
       setProgress(null);
@@ -67,14 +77,14 @@ export function OfflineAvailabilitySection() {
     );
   }
 
-  const { status, remaining: size } = state;
+  const { status, remaining: size, parts } = state;
   const missing = PACK_PARTS.filter((p) => !status[p]);
   const pct = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
 
   return (
     <div className="space-y-2">
       <p className="text-body text-fg" role="status" data-testid="offline-status">
-        Available offline: viewer {word(status.viewer)}, model runtime {word(status.runtime)}
+        {offlineStatusLine(parts)}
       </p>
       {missing.length === 0 ? (
         <p className="text-body-sm text-muted">The viewer, the model runtime and Transformers.js are kept in this browser.</p>
@@ -96,9 +106,7 @@ export function OfflineAvailabilitySection() {
             <Download />
             Make available offline
           </Button>
-          <p className="text-body-sm text-muted">
-            Downloads {formatMegabytes(size)} once from this app's own site, then keeps it in this browser.
-          </p>
+          <p className="text-body-sm text-muted">{downloadLine(parts)}</p>
         </div>
       )}
       {warning && !error && (

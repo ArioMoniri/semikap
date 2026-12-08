@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CHIP_LABEL,
+  ciRange,
   MAX_SENTENCE,
   MIN_VERDICT_UNITS,
   ciLabel,
@@ -27,7 +28,7 @@ import { answerReport, comparisonAnswer, headlineMetrics } from '../src/lib/benc
 import { pairedLeaderboard, pairedTTest, type LeaderboardModel, type PairComparison } from '../src/lib/stats/paired-t';
 import { mulberry32 } from '../src/lib/stats/paired-tests';
 import { exampleResultsFile } from '../src/lib/benchmark/example-results';
-import { parseSegResultsFile } from '../src/lib/stats/results-import';
+import { parseSegResultsCsv, parseSegResultsFile } from '../src/lib/stats/results-import';
 import { segRowsToRecords } from '../src/lib/benchmark/import-records';
 import { compareMetricsFor, metricMapsByModel, patientOfCase, type CompareMetricInfo } from '../src/lib/eval/compare-records';
 import { generateHtmlReport } from '../src/lib/benchmark/report';
@@ -83,8 +84,21 @@ describe('number formatting', () => {
     expect(ciLabel(1 - 0.05 / 3)).toBe('98.33% CI');
     expect(ciLabel(0.9)).toBe('90% CI');
     expect(ciLabel(1 - 0.05 / 3, true)).toBe('98.33% CI (simultaneous)');
-    expect(ciLabel(1 - 0.05 / 3, true, true)).toBe('98.33% simultaneous CI');
-    expect(ciLabel(0.95, false, true)).toBe('95% CI');
+    // With the family: what the intervals cover together, not their own level.
+    expect(ciLabel(1 - 0.05 / 3, true, 3)).toBe('95% CI adjusted for 3 comparisons');
+    expect(ciLabel(1 - 0.05 / 4, true, 4)).toBe('95% CI adjusted for 4 comparisons');
+    expect(ciLabel(0.95, false, 3)).toBe('95% CI');
+    expect(ciRange(0.95, false, 1, '+0.02', '+0.06')).toBe('95% CI +0.02 to +0.06');
+    expect(ciRange(1 - 0.05 / 3, true, 3, '−0.3', '+0.04')).toBe('95% CI adjusted for 3 comparisons: −0.3 to +0.04');
+  });
+  it('keeps the sign of an interval end that would round to 0', () => {
+    // ASSD −0.31 to 0.004 used to print "−0.3 to 0.0": it was unclear whether it crossed 0.
+    const d = decimalsFor(1, -0.31, 0.004, false);
+    expect(d).toBe(3);
+    expect(`${signed(-0.31, d)} to ${signed(0.004, d)}`).toBe(`${MINUS}0.310 to +0.004`);
+    expect(decimalsFor(1, -0.31, -0.004, true)).toBe(3);
+    // An end that is exactly 0 needs no more decimals.
+    expect(decimalsFor(1, -0.3, 0, false)).toBe(1);
   });
   it('picks decimals from the interval width and never shows an excluded 0 as 0', () => {
     expect(decimalsFor(2, 0.02, 0.06, true)).toBe(2);
@@ -325,21 +339,25 @@ describe('metricVerdict: the chips', () => {
     const v = verdict([e]);
     expect(v.chip).toBe('clear');
     expect(v.sentence).toBe(
-      `Model A overlaps the reference better than Model B: Dice +0.04 (98.33% simultaneous CI 0.00 to +0.06) across 50 cases.`,
+      `Model A overlaps the reference better than Model B: Dice +0.040 (95% CI adjusted for 3 comparisons: ${MINUS}0.001 to +0.060).`,
     );
     expect(v.notes).toContain('Clear after Holm correction; the simultaneous interval just reaches 0.');
   });
 });
 
 describe('failed cases on distance measures', () => {
-  const failures = (failedA: number, failedB: number, both = 0) => ({
+  /** One-sided failures; by default every one is a known empty prediction. */
+  const failures = (failedA: number, failedB: number, both = 0, empty: { a: number; b: number } = { a: failedA, b: failedB }) => ({
     onlyA: 0,
     onlyB: 0,
     failed: failedA + failedB,
     failedA,
     failedB,
     both,
+    emptyA: empty.a,
+    emptyB: empty.b,
   });
+  const missing = (failedA: number, failedB: number) => failures(failedA, failedB, 0, { a: 0, b: 0 });
   const g = { metric: HD95, a: 'A', b: 'B', n: 10, units: 10, meanDiff: -0.6, ciLow: -0.8, ciHigh: -0.4, dropped: failures(4, 0) };
 
   it('scenario G: A fails on 4 of 14 cases → not comparable, naming A', () => {
@@ -363,13 +381,20 @@ describe('failed cases on distance measures', () => {
     );
     const c = lb.comparisons[0]!;
     expect(c.alignment.nonFiniteA).toHaveLength(4);
-    const e = evidenceFromPair(c, { metric: HD95, alpha: 0.05, adjust: 'holm', family: 1, orient: { a: 'A', b: 'B' } });
-    expect(e.dropped).toEqual({ onlyA: 0, onlyB: 0, failed: 4, failedA: 4, failedB: 0, both: 0 });
+    // Scored in the app: A predicted nothing on those 4 cases.
+    const emptyPrediction = (model: string, caseId: string) => model === 'A' && Number(caseId.slice(1)) < 4;
+    const e = evidenceFromPair(c, { metric: HD95, alpha: 0.05, adjust: 'holm', family: 1, orient: { a: 'A', b: 'B' }, emptyPrediction });
+    expect(e.dropped).toEqual({ onlyA: 0, onlyB: 0, failed: 4, failedA: 4, failedB: 0, both: 0, emptyA: 4, emptyB: 0 });
     expect(metricVerdict(e).chip).toBe('not-comparable');
     // Oriented the other way, the failing model is still the one named.
-    const flipped = evidenceFromPair(c, { metric: HD95, alpha: 0.05, adjust: 'holm', family: 1, orient: { a: 'B', b: 'A' } });
+    const flipped = evidenceFromPair(c, { metric: HD95, alpha: 0.05, adjust: 'holm', family: 1, orient: { a: 'B', b: 'A' }, emptyPrediction });
     expect(flipped.dropped.failedB).toBe(4);
+    expect(flipped.dropped.emptyB).toBe(4);
     expect(metricVerdict(flipped).sentence).toContain('A has no boundary on 4 of 14 cases');
+    // Without knowing why the values are missing, they are only called missing.
+    const unknown = evidenceFromPair(c, { metric: HD95, alpha: 0.05, adjust: 'holm', family: 1, orient: { a: 'A', b: 'B' } });
+    expect(unknown.dropped).toEqual({ onlyA: 0, onlyB: 0, failed: 4, failedA: 4, failedB: 0, both: 0 });
+    expect(metricVerdict(unknown).sentence).toBe('Not comparable on boundary error: HD95 missing for A on 4 of 14 cases.');
   });
 
   it('a few failures spread over both models are a note, not a caveat', () => {
@@ -424,9 +449,38 @@ describe('failed cases on distance measures', () => {
   });
 
   it('Dice with missing values gets a note but no caveat chip', () => {
-    const v = verdict([ev({ n: 40, units: 40, dropped: failures(6, 0) })]);
+    const v = verdict([ev({ n: 40, units: 40, dropped: missing(6, 0) })]);
     expect(v.chip).toBe('clear');
-    expect(v.caveats[0]).toBe('6 cases left out of overlap: no value for Model A on 6 cases.');
+    expect(v.caveats[0]).toBe('6 cases left out of overlap: Dice missing for Model A on 6 cases.');
+    // Dice is never an "empty prediction" note, even when the data say so.
+    expect(verdict([ev({ n: 40, units: 40, dropped: failures(6, 0) })]).caveats[0]).toBe(
+      '6 cases left out of overlap: Dice missing for Model A on 6 cases.',
+    );
+  });
+
+  it('issue 69: an imported HD95 that is only missing is never called an empty prediction', () => {
+    // Beta has no HD95 on 5 of 15 cases, and Dice above 0.8 on them.
+    const e = ev({ metric: HD95, a: 'Alpha', b: 'Beta', n: 10, units: 10, dropped: missing(0, 5) });
+    const v = verdict([e]);
+    // The rule is unchanged: 5 of 15 is more than 10%, so not comparable.
+    expect(v.chip).toBe('not-comparable');
+    expect(v.sentence).toBe('Not comparable on boundary error: HD95 missing for Beta on 5 of 15 cases.');
+    expect(v.caveats).toEqual(['5 cases left out of boundary error: HD95 missing for Beta on 5 cases.']);
+    expect([v.sentence, v.detail, ...v.caveats, ...v.notes].join(' ')).not.toContain('empty prediction');
+    // A few missing values, spread over both models: a note, and still not "empty".
+    const few = verdict([ev({ metric: HD95, meanDiff: -2, ciLow: -3, ciHigh: -1, n: 49, units: 49, dropped: missing(1, 1) })]);
+    expect(few.chip).toBe('clear');
+    expect(few.caveats).toEqual(['2 cases left out of boundary error: HD95 missing for Model A on 1 case, Model B on 1 case.']);
+  });
+
+  it('known empty predictions and missing values are said apart', () => {
+    const v = verdict([ev({ metric: HD95, a: 'Alpha', b: 'Beta', n: 10, units: 10, dropped: failures(0, 5, 0, { a: 0, b: 2 }) })]);
+    expect(v.chip).toBe('not-comparable');
+    expect(v.sentence).toBe('Not comparable on boundary error: Beta has no HD95 on 5 of 15 cases (missing or empty prediction).');
+    expect(v.caveats).toEqual([
+      '2 cases left out of boundary error: no boundary for Beta on 2 cases (empty prediction).',
+      '3 cases left out of boundary error: HD95 missing for Beta on 3 cases.',
+    ]);
   });
 
   it('context rows get the caveat too, without mixing the verdict', () => {
@@ -570,7 +624,7 @@ describe('how we decided', () => {
   it('notes: patients, the simultaneous interval, TOST, margins, uncorrected equivalence', () => {
     const p = verdict([ev({ unit: 'patient', units: 18, n: 24, ciLevel: 1 - 0.05 / 3, simultaneous: true, family: 3 })]);
     expect(p.notes).toContain('Cases of one patient are correlated, so each patient counts once; means weight patients equally.');
-    expect(p.notes).toContain('Intervals are simultaneous (Bonferroni, 1 − α/3): together they cover all 3 differences.');
+    expect(p.notes).toContain('Intervals are simultaneous 98.33% CIs (Bonferroni, 1 − α/3): together they cover all 3 differences.');
     expect(p.notes.join(' ')).not.toContain('false discovery rate');
     expect(p.notes.join(' ')).not.toContain('just reaches 0');
     const bh = verdict([ev({ ciLevel: 1 - 0.05 / 3, simultaneous: true, family: 3, correction: 'bh' })]);
@@ -1084,5 +1138,112 @@ describe('ranking order and the patient-mean verdict', () => {
     expect(answer.verdict.chip).toBe('clear');
     expect(answer.pair.a).toBe('B');
     expect(answer.verdict.notes).toContain('The ranking orders by case means; weighting each patient equally puts B ahead.');
+  });
+});
+
+describe('why no verdict (issue 74)', () => {
+  it('too few cases: the reason, not the p-value, next to the chip; the test stays in the notes', () => {
+    const v = verdict([ev({ n: 8, units: 8, p: 0.00001, pRaw: 0.00001 })]);
+    expect(v.chip).toBe('too-few');
+    expect(v.detailLabel).toBe('Why no verdict');
+    expect(v.detail).toBe('8 paired cases; a verdict needs at least 10 cases. The test result is under Details.');
+    expect(v.detail).not.toMatch(/p [<=]/);
+    expect(v.notes).toContain('Not used for a verdict: Paired t-test on the same 8 cases, p < 0.001, α 0.05.');
+  });
+
+  it('too few patients says patients', () => {
+    const v = verdict([ev({ unit: 'patient', units: 2, n: 20 })]);
+    expect(v.detail).toBe('2 patients (20 cases); a verdict needs at least 10 patients. The test result is under Details.');
+  });
+
+  it('not comparable: why, without a p-value', () => {
+    const v = verdict([
+      ev({ metric: metricInfo('hd95', 'HD95', false), a: 'Alpha', b: 'Beta', n: 10, units: 10, p: 0.0001, dropped: { onlyA: 0, onlyB: 0, failed: 5, failedA: 0, failedB: 5, both: 0 } }),
+    ]);
+    expect(v.chip).toBe('not-comparable');
+    expect(v.detailLabel).toBe('Why no verdict');
+    expect(v.detail).toBe(
+      '5 of 15 cases have no HD95 for one model; leaving them out could bias the comparison. The test result is under Details.',
+    );
+    expect(v.detail.length).toBeLessThanOrEqual(MAX_SENTENCE);
+    expect(v.notes.some((n) => n.startsWith('Not used for a verdict: Paired t-test'))).toBe(true);
+  });
+
+  it('a verdict keeps "How we decided" with the test', () => {
+    const v = verdict([ev()]);
+    expect(v.detailLabel).toBe('How we decided');
+    expect(v.detail).toBe('Paired t-test on the same 50 cases, p = 0.001, α 0.05.');
+    expect(v.notes.join(' ')).not.toContain('Not used for a verdict');
+  });
+
+  it('a clear difference says it is not necessarily large enough to matter', () => {
+    expect(verdict([ev()]).notes).toContain(
+      'Clear means unlikely to be chance, not necessarily large enough to matter. Options › Equivalence margin tests that.',
+    );
+    expect(verdict([ev(NOT_SIG)]).notes.join(' ')).not.toContain('Clear means');
+  });
+});
+
+describe('imported files with missing values (issues 69 and 70)', () => {
+  /** 2 models × 15 cases, synthetic. `cell(model, i)` gives the dice and hd95 cells. */
+  function csv(cell: (model: 'Alpha' | 'Beta', i: number) => [string, string]): string {
+    const lines = ['caseId,model,dice,hd95'];
+    for (let i = 0; i < 15; i++) {
+      for (const m of ['Alpha', 'Beta'] as const) lines.push(`c${i},${m},${cell(m, i).join(',')}`);
+    }
+    return lines.join('\n');
+  }
+  const good = (m: 'Alpha' | 'Beta', i: number): [string, string] => [
+    (m === 'Alpha' ? 0.88 + (i % 4) * 0.01 : 0.83 + (i % 3) * 0.01).toFixed(3),
+    (m === 'Alpha' ? 7 + (i % 5) * 0.2 : 9 + (i % 4) * 0.25).toFixed(2),
+  ];
+  const recordsOf = (text: string) =>
+    segRowsToRecords(parseSegResultsCsv(text), { profileId: 'p', appVersion: 't', datasetName: 'x.csv', createdAt: '2026-01-01T00:00:00Z' });
+
+  it('a missing HD95 with Dice above 0.8 is "missing", not an empty prediction', () => {
+    const records = recordsOf(csv((m, i) => (m === 'Beta' && i % 3 === 0 ? [good(m, i)[0], 'NaN'] : good(m, i))));
+    const dice = answerFor(records, 'dice').answer.verdict;
+    expect(dice.caveats).toEqual(['5 cases left out of boundary error: HD95 missing for Beta on 5 cases.']);
+    const hd = answerFor(records, 'hd95').answer.verdict;
+    expect(hd.chip).toBe('not-comparable');
+    expect(hd.sentence).toBe('Not comparable on boundary error: HD95 missing for Beta on 5 of 15 cases.');
+    expect(hd.detailLabel).toBe('Why no verdict');
+    expect([hd.sentence, hd.detail, ...hd.caveats, ...hd.notes].join(' ')).not.toContain('empty prediction');
+  });
+
+  it('Dice 0 with no HD95 is an empty prediction', () => {
+    const records = recordsOf(csv((m, i) => (m === 'Beta' && i % 3 === 0 ? ['0', 'inf'] : good(m, i))));
+    const hd = answerFor(records, 'hd95').answer.verdict;
+    expect(hd.sentence).toBe('Not comparable on boundary error: Beta has no boundary on 5 of 15 cases (empty prediction).');
+  });
+
+  it('"inf" HD95 with Dice above 0.8 is missing too', () => {
+    const records = recordsOf(csv((m, i) => (m === 'Beta' && i % 3 === 0 ? [good(m, i)[0], 'inf'] : good(m, i))));
+    expect(answerFor(records, 'hd95').answer.verdict.sentence).toBe(
+      'Not comparable on boundary error: HD95 missing for Beta on 5 of 15 cases.',
+    );
+  });
+
+  it('NaN Dice cells are imported as missing and left out of overlap only', () => {
+    const records = recordsOf(csv((m, i) => ((m === 'Beta' && i === 3) || (m === 'Alpha' && i === 8) ? ['NaN', good(m, i)[1]] : good(m, i))));
+    expect(records).toHaveLength(30);
+    const v = answerFor(records, 'dice').answer.verdict;
+    expect(v.perMetric[0]!.evidence.n).toBe(13);
+    // Dice is not a distance: missing values are noted, the verdict stands.
+    expect(v.chip).toBe('clear');
+    expect(v.caveats).toContain('2 cases left out of overlap: Dice missing for Alpha on 1 case, Beta on 1 case.');
+    // HD95 still uses all 15 cases.
+    expect(v.perMetric[1]!.evidence.n).toBe(15);
+  });
+
+  it('app-scored runs: nothing predicted is an empty prediction, by voxel count', () => {
+    const records = recordsOf(csv((m, i) => (m === 'Beta' && i % 3 === 0 ? [good(m, i)[0], ''] : good(m, i)))).map((r) =>
+      r.model.name === 'Beta' && Number(r.case.caseId.slice(1)) % 3 === 0
+        ? { ...r, segmentation: r.segmentation!.map((s) => ({ ...s, predVoxels: 0, refVoxels: 500 })) }
+        : { ...r, segmentation: r.segmentation!.map((s) => ({ ...s, predVoxels: 400, refVoxels: 500 })) },
+    );
+    expect(answerFor(records, 'hd95').answer.verdict.sentence).toBe(
+      'Not comparable on boundary error: Beta has no boundary on 5 of 15 cases (empty prediction).',
+    );
   });
 });

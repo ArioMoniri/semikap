@@ -258,10 +258,12 @@ test.describe('offline, with the service worker installed', () => {
     await serviceWorkerInControl(page);
     // Settings says what is missing and how much it downloads, before anything is fetched.
     const row = page.locator('#setting-offline');
-    await expect(row.getByTestId('offline-status')).toHaveText('Available offline: viewer not yet, model runtime not yet');
+    await expect(row.getByTestId('offline-status')).toHaveText(
+      'Available offline: viewer not yet, model runtime not yet, Transformers.js not yet',
+    );
     await expect(row).toContainText(/Downloads \d+ MB once from this app's own site/);
     await row.getByRole('button', { name: 'Make available offline' }).click();
-    await expect(row.getByTestId('offline-status')).toHaveText('Available offline: viewer yes, model runtime yes', {
+    await expect(row.getByTestId('offline-status')).toHaveText('Available offline: viewer yes, model runtime yes, Transformers.js yes', {
       timeout: 240_000,
     });
     await expect(row.getByRole('button', { name: 'Make available offline' })).toHaveCount(0);

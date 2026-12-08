@@ -4,10 +4,11 @@ import {
   PACK_PARTS,
   cacheStorageLookup,
   loadOfflinePack,
-  packStatus,
-  remainingSize,
+  packParts,
   type OfflinePack,
+  type PackPart,
   type PackStatus,
+  type PartBytes,
 } from './assets';
 
 export type OfflineAvailability =
@@ -16,8 +17,8 @@ export type OfflineAvailability =
   | { kind: 'desktop' }
   /** No service worker in this window (private window, blocked, or a dev server). */
   | { kind: 'unsupported' }
-  /** `remaining`: bytes of the pack not yet kept in this browser. */
-  | { kind: 'ready'; pack: OfflinePack; status: PackStatus; remaining: number };
+  /** `remaining`: bytes of the pack not yet kept in this browser; `parts`: bytes kept per part. */
+  | { kind: 'ready'; pack: OfflinePack; status: PackStatus; remaining: number; parts: Record<PackPart, PartBytes> };
 
 const CONTROL_WAIT_MS = 10_000;
 
@@ -49,8 +50,11 @@ export function useOfflineAvailability(): [OfflineAvailability, () => Promise<vo
     const pack = controlled ? await loadOfflinePack() : null;
     if (!lookup || !pack) return setState({ kind: 'unsupported' });
     try {
-      const [status, remaining] = await Promise.all([packStatus(pack, lookup), remainingSize(pack, lookup)]);
-      setState({ kind: 'ready', pack, status, remaining });
+      const parts = await packParts(pack, lookup);
+      const status = { viewer: false, runtime: false, foundation: false };
+      for (const p of PACK_PARTS) status[p] = parts[p].kept >= parts[p].total;
+      const remaining = PACK_PARTS.reduce((s, p) => s + parts[p].total - parts[p].kept, 0);
+      setState({ kind: 'ready', pack, status, remaining, parts });
     } catch {
       setState({ kind: 'unsupported' });
     }

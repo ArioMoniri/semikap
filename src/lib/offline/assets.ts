@@ -91,6 +91,45 @@ export async function packStatus(pack: OfflinePack, lookup: CacheLookup, base = 
   return { viewer: done('viewer'), runtime: done('runtime'), foundation: done('foundation') };
 }
 
+/** Bytes of one part kept in this browser, and its size. */
+export interface PartBytes {
+  kept: number;
+  total: number;
+}
+
+/** For each part: how many of its bytes are kept, of how many. */
+export async function packParts(pack: OfflinePack, lookup: CacheLookup, base = appBase()): Promise<Record<PackPart, PartBytes>> {
+  const have = await cachedFiles(pack, lookup, base);
+  const part = (p: PackPart): PartBytes => ({
+    kept: pack[p].filter((f) => have.has(`${base}${f.url}`)).reduce((s, f) => s + f.size, 0),
+    total: pack[p].reduce((s, f) => s + f.size, 0),
+  });
+  return { viewer: part('viewer'), runtime: part('runtime'), foundation: part('foundation') };
+}
+
+const PART_NAME: Record<PackPart, string> = { viewer: 'viewer', runtime: 'model runtime', foundation: 'Transformers.js' };
+
+/** "yes", "partly" (some of its files are kept) or "not yet". */
+function partWord(b: PartBytes): string {
+  return b.kept >= b.total ? 'yes' : b.kept > 0 ? 'partly' : 'not yet';
+}
+
+/** "Available offline: viewer yes, model runtime partly, Transformers.js not yet". */
+export function offlineStatusLine(parts: Record<PackPart, PartBytes>): string {
+  return `Available offline: ${PACK_PARTS.map((p) => `${PART_NAME[p]} ${partWord(parts[p])}`).join(', ')}`;
+}
+
+/**
+ * What "Make available offline" will download: all of it once, or, after a
+ * download that stopped part way, what is still missing.
+ */
+export function downloadLine(parts: Record<PackPart, PartBytes>): string {
+  const total = PACK_PARTS.reduce((s, p) => s + parts[p].total, 0);
+  const kept = PACK_PARTS.reduce((s, p) => s + Math.min(parts[p].kept, parts[p].total), 0);
+  if (kept <= 0) return `Downloads ${formatMegabytes(total)} once from this app's own site, then keeps it in this browser.`;
+  return `${formatMegabytes(kept)} of ${formatMegabytes(total)} already kept. Downloads the remaining ${formatMegabytes(total - kept)} from this app's own site.`;
+}
+
 /** Bytes of the pack not yet kept in this browser. */
 export async function remainingSize(pack: OfflinePack, lookup: CacheLookup, base = appBase()): Promise<number> {
   const have = await cachedFiles(pack, lookup, base);

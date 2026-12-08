@@ -37,7 +37,7 @@ export const GETTING_STARTED_STEPS = [
   {
     id: 'compare',
     title: 'Compare two models',
-    hint: 'Uses the two example models: choose “Try with example data” on the next page.',
+    hint: 'Uses example results for two models: choose “Try with example data” on the next page.',
     command: 'task:compare-models',
   },
   {
