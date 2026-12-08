@@ -9,8 +9,9 @@
  */
 
 import { profileScope, type KVStore } from '../workspace/profiles';
-import type { ModelManifest } from '../../types';
-import type { OnnxValidation } from './onnx-validate';
+import type { InferenceSpec, ModelManifest, NormalizationSpec, TtaSpec } from '../../types';
+import type { OnnxValidation, TensorInfo } from './onnx-validate';
+import { assessCompatibility, type CompatStatus } from './onnx-compat';
 
 /**
  * Where a registered model came from. `added`: added with its manifest on the
@@ -27,9 +28,42 @@ export const MODEL_SOURCE_LABELS: Readonly<Record<ModelSource | 'foundation' | '
   recommended: 'Recommended, not downloaded',
 };
 
+/** How the input is prepared before the network sees it (from the manifest). */
+export interface PreprocessingProfile {
+  spacing: [number, number, number];
+  orientation: string;
+  normalization: NormalizationSpec;
+  inference: InferenceSpec;
+  tta?: TtaSpec;
+}
+
+/** How the network output becomes the result (from the manifest and the inference worker). */
+export interface PostprocessingProfile {
+  outputType: ModelManifest['output']['type'];
+  labels: Record<number, string>;
+  steps: string;
+}
+
+/** Summary of the browser-runtime check (./onnx-compat) at registration time. */
+export interface RuntimeCheckSummary {
+  wasm: CompatStatus;
+  webgpu: CompatStatus;
+  cpuFallbackOps: string[];
+  precision: string;
+  quantized: boolean;
+  volumePipelineFits: boolean;
+  normalisation: string;
+  notes: string[];
+}
+
+/** Tensor descriptor as stored (precision name and shape). */
+export type StoredTensor = Pick<TensorInfo, 'name' | 'elemTypeName' | 'shape'>;
+
 export interface RegistryEntry {
   /** SHA-256 of the .onnx bytes — key into the OPFS model cache. */
   hash: string;
+  /** Task the model performs (from the manifest's output type; missing on older entries). */
+  task?: ModelManifest['output']['type'];
   /** How the model entered the registry (missing on older entries: read as `added`). */
   source?: ModelSource;
   name: string;
@@ -54,10 +88,19 @@ export interface RegistryEntry {
     precision?: string;
     /** Distinct operator types in the graph. */
     opTypes?: string[];
+    /** Every input and output tensor (missing on older entries). */
+    inputTensors?: StoredTensor[];
+    outputTensors?: StoredTensor[];
+    producer?: string;
     nodeCount?: number;
     errorCount: number;
     warningCount: number;
   };
+  /** Pre- and post-processing profile (missing on older entries). */
+  preprocessing?: PreprocessingProfile;
+  postprocessing?: PostprocessingProfile;
+  /** Browser-runtime check (missing on older entries). */
+  runtime?: RuntimeCheckSummary;
   tags?: string[];
 }
 
@@ -105,6 +148,25 @@ export interface RegisterInput {
   source?: ModelSource;
 }
 
+/** Pre- and post-processing profiles from a manifest (none when it is partial). */
+function profilesFrom(manifest: ModelManifest): Pick<RegistryEntry, 'preprocessing' | 'postprocessing'> {
+  if (!manifest.output || !manifest.normalization || !manifest.inference) return {};
+  return {
+    preprocessing: {
+      spacing: manifest.spacing,
+      orientation: manifest.orientation ?? 'native',
+      normalization: manifest.normalization,
+      inference: manifest.inference,
+      ...(manifest.tta ? { tta: manifest.tta } : {}),
+    },
+    postprocessing: {
+      outputType: manifest.output.type,
+      labels: manifest.output.labels,
+      steps: 'argmax over output channels, then nearest-neighbour resampling to the source grid',
+    },
+  };
+}
+
 /**
  * Register (or update) a model for a profile. Idempotent by hash — re-registering
  * the same file refreshes its entry and moves it to the front.
@@ -115,8 +177,12 @@ export function registerModel(
   store: KVStore | null = defaultStore()
 ): RegistryEntry {
   const previous = getEntry(profileId, input.hash, store);
+  const { manifest, validation } = input;
+  const compat = assessCompatibility(validation);
+  const tensor = (t: TensorInfo): StoredTensor => ({ name: t.name, elemTypeName: t.elemTypeName, shape: t.shape });
   const entry: RegistryEntry = {
     hash: input.hash,
+    ...(manifest.output ? { task: manifest.output.type } : {}),
     source: previous?.source ?? input.source ?? 'added',
     name: input.manifest.name,
     version: input.manifest.version,
@@ -140,8 +206,22 @@ export function registerModel(
         : {}),
       ...(input.validation.opTypes.length ? { opTypes: input.validation.opTypes } : {}),
       ...(input.validation.nodeCount !== undefined ? { nodeCount: input.validation.nodeCount } : {}),
+      inputTensors: validation.inputTensors.map(tensor),
+      outputTensors: validation.outputTensors.map(tensor),
+      ...(validation.producer ? { producer: validation.producer } : {}),
       errorCount: input.validation.errors.length,
       warningCount: input.validation.warnings.length,
+    },
+    ...profilesFrom(manifest),
+    runtime: {
+      wasm: compat.wasm.status,
+      webgpu: compat.webgpu.status,
+      cpuFallbackOps: compat.webgpu.cpuFallbackOps,
+      precision: compat.precision,
+      quantized: compat.quantized,
+      volumePipelineFits: compat.volumePipeline.fits,
+      normalisation: compat.normalisation,
+      notes: [...new Set([...compat.wasm.notes, ...compat.webgpu.notes, ...(compat.volumePipeline.fits ? [] : [compat.volumePipeline.note])])],
     },
     ...(input.tags ? { tags: input.tags } : {}),
   };

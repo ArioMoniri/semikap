@@ -137,7 +137,9 @@ test('blocked actions list what is missing instead of disabling every button', a
   // Governance: a checklist with a link per output, no disabled buttons.
   await openPage(page, 'Analysis and governance');
   const governance = page.getByRole('region', { name: 'Governance', exact: true });
-  await expect(governance.getByRole('listitem')).toHaveCount(3);
+  await expect(governance.getByRole('list', { name: /^Each output needs one step first/ }).getByRole('listitem')).toHaveCount(3);
+  // Only the output that needs nothing (the CLAIM 2024 draft) is offered before any step.
+  await expect(governance.getByRole('button', { name: 'Draft checklist' })).toBeVisible();
   await expect(governance.getByRole('button', { disabled: true })).toHaveCount(0);
 
   // Foundation benchmark: nothing loaded shows an empty state, then the checklist.

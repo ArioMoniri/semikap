@@ -83,7 +83,7 @@ export function governancePrerequisites(s: {
     },
     {
       id: 'reference-set',
-      label: 'Score or import results to freeze the reference set',
+      label: 'Score or import results to freeze the reference set, write the addendum and the bundle',
       done: s.records > 0,
     },
   ];

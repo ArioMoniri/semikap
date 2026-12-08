@@ -10,7 +10,7 @@
 import { useState } from 'react';
 import { Upload, Save } from 'lucide-react';
 import { parseLabelFile, ScoreColumnError, toLabelsAndScores, type CaseLabel } from '../lib/datasets/labels';
-import { classificationMetrics, type ClassificationMetrics } from '../lib/metrics/classification';
+import { classificationMetrics, thresholdTable, youdenOptimal, type ClassificationMetrics, type ThresholdRow } from '../lib/metrics/classification';
 import { rocCurve, prCurve, calibrationCurve, confusionCounts } from '../lib/plots/curves';
 import { LineChart, ConfusionMatrix } from './plots/Plots';
 import { Button } from './ui/Button';
@@ -20,6 +20,7 @@ import { LABELS_TEMPLATE } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { Field, Input, Select } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
+import { Table, THead, Td, Th, Tr } from './ui/Table';
 import { count } from '../lib/ui/format';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { appendRecord } from '../lib/benchmark/store';
@@ -27,6 +28,60 @@ import { classificationRunRecord } from '../lib/eval/compare-records';
 
 function fmt(n: number, d = 3): string {
   return Number.isFinite(n) ? n.toFixed(d) : 'n/a';
+}
+
+/**
+ * Operating points over a grid of thresholds, plus the one that maximises
+ * Youden's J over the observed scores. "Use" moves the threshold slider there.
+ */
+function ThresholdTable({ rows, youden, onUse }: { rows: ThresholdRow[]; youden: ThresholdRow; onUse(t: number): void }) {
+  const row = (r: ThresholdRow, label: string, key: string) => (
+    <Tr key={key}>
+      <Td>{label}</Td>
+      <Td numeric>{fmt(r.sensitivity)}</Td>
+      <Td numeric>{fmt(r.specificity)}</Td>
+      <Td numeric>{fmt(r.ppv)}</Td>
+      <Td numeric>{fmt(r.npv)}</Td>
+      <Td numeric>{fmt(r.f1)}</Td>
+      <Td numeric>{fmt(r.youdenJ)}</Td>
+      <Td numeric>
+        <Button variant="ghost" size="xs" onClick={() => onUse(r.threshold)} aria-label={`Use threshold ${r.threshold}`}>
+          Use
+        </Button>
+      </Td>
+    </Tr>
+  );
+  return (
+    <Table aria-label="Threshold table">
+      <THead>
+        <tr>
+          <Th>Threshold</Th>
+          <Th numeric>Sensitivity</Th>
+          <Th numeric>Specificity</Th>
+          <Th numeric>PPV</Th>
+          <Th numeric>NPV</Th>
+          <Th numeric>F1</Th>
+          <Th numeric>Youden J</Th>
+          <Th>
+            <span className="sr-only">Actions</span>
+          </Th>
+        </tr>
+      </THead>
+      <tbody>
+        {rows.map((r) => row(r, r.threshold.toFixed(2), String(r.threshold)))}
+        {row(youden, `${youden.threshold.toFixed(3)} (highest Youden J)`, 'youden')}
+      </tbody>
+    </Table>
+  );
+}
+
+/** Threshold table and Youden point; null when a score is not finite or a label is not 0/1. */
+function thresholdViews(labels: number[], scores: number[]): { table: ThresholdRow[] | null; youden: ThresholdRow | null } {
+  try {
+    return { table: thresholdTable(labels, scores), youden: youdenOptimal(labels, scores) };
+  } catch {
+    return { table: null, youden: null };
+  }
 }
 
 export function BenchmarkClassifyPanel() {
@@ -141,6 +196,7 @@ export function BenchmarkClassifyPanel() {
             pr: prCurve(labels, scores),
             cal: calibrationCurve(labels, scores),
             cm: confusionCounts(labels, scores, threshold),
+            ...thresholdViews(labels, scores),
           };
         })()
       : null;
@@ -279,6 +335,7 @@ export function BenchmarkClassifyPanel() {
               <ConfusionMatrix tp={derived.cm.tp} fp={derived.cm.fp} fn={derived.cm.fn} tn={derived.cm.tn} />
             </figure>
           </div>
+          {derived.table && derived.youden && <ThresholdTable rows={derived.table} youden={derived.youden} onUse={onThreshold} />}
         </>
       )}
 

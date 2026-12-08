@@ -15,6 +15,8 @@ import { geometryToAffine } from '../lib/ohif/geometry';
 import { ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
 import { lpsAffineToRas, modelInput } from '../lib/inference/orientation';
 import { watchWorker } from '../lib/diagnostics/crash-log';
+import { logRun } from '../lib/benchmark/runtime-log';
+import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 
 /**
  * Runs the loaded model on the series shown in OHIF and writes the label map
@@ -37,6 +39,8 @@ export function InferencePanel({ onOpenData }: Props = {}) {
   const setProgress = useAppStore((s) => s.setProgress);
   const setResult = useAppStore((s) => s.setResult);
   const pushError = useAppStore((s) => s.pushError);
+  const backend = useAppStore((s) => s.backend);
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
 
   const ready = !!volume && !!model && !progress.active;
 
@@ -71,6 +75,8 @@ export function InferencePanel({ onOpenData }: Props = {}) {
   const handleRun = useCallback(async () => {
     if (!volume || !model) return;
     const startedAt = new Date().toISOString();
+    const t0 = performance.now();
+    let readMs: number | undefined;
     setRunMeta(null);
     setProgress({ active: true, stage: 'starting', fraction: 0 });
     const worker = watchWorker(new Worker(new URL('../workers/inference.worker.ts', import.meta.url), { type: 'module' }), 'inference');
@@ -95,6 +101,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         { voxels: source.voxels, dims: source.dims, affineRas: local ? local.affineRas : lpsAffineToRas(geometryToAffine(display)) },
         model.manifest.orientation ?? 'native'
       );
+      readMs = performance.now() - t0;
       const res = await api.run(
         {
           voxels: input.voxels,
@@ -106,7 +113,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         },
         onProgress
       );
-      setRunMeta({ provider: res.provider, attempted: res.attempted, startedAt });
+      const tRender = performance.now();
       // Model grid → OHIF display grid (a permutation / flip: exact).
       const labels = resampleLabelsToGeometry({ labels: res.mask, dims: res.dims, affineRas: input.affineRas }, display);
       const segments = segmentSpecsFromManifest(model.manifest, res.labelCounts);
@@ -118,6 +125,20 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         segments,
         displaySetInstanceUID: shown.displaySetInstanceUID,
       });
+      const tDone = performance.now();
+      const timings = { readMs, ...res.timings, renderMs: tDone - tRender, totalMs: tDone - t0 };
+      setRunMeta({ provider: res.provider, attempted: res.attempted, startedAt, timings });
+      if (profileId) {
+        void logRun(profileId, backend, {
+          at: startedAt,
+          model: { name: model.manifest.name, version: model.manifest.version, sha256: model.hash },
+          ok: true,
+          provider: res.provider,
+          attempted: res.attempted,
+          timings,
+          voxels: input.dims[0] * input.dims[1] * input.dims[2],
+        });
+      }
       setResult({
         mask: Uint8Array.from(labels, (v) => Math.min(v, 255)),
         dims: display.dims,
@@ -141,6 +162,16 @@ export function InferencePanel({ onOpenData }: Props = {}) {
       const stack = err.stack;
       const opts = stack !== undefined ? { stack } : undefined;
       pushError(`Inference failed: ${msg}`, opts);
+      if (profileId) {
+        void logRun(profileId, backend, {
+          at: startedAt,
+          model: { name: model.manifest.name, version: model.manifest.version, sha256: model.hash },
+          ok: false,
+          error: msg,
+          provider: model.manifest.preferredEP ?? 'auto',
+          timings: { ...(readMs !== undefined ? { readMs } : {}), totalMs: performance.now() - t0 },
+        });
+      }
       setProgress({ active: false, stage: 'error', fraction: 0 });
       void appendAudit({
         kind: 'app-error',
@@ -150,7 +181,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
     } finally {
       worker.terminate();
     }
-  }, [volume, model, setProgress, setResult, setRunMeta, pushError]);
+  }, [volume, model, setProgress, setResult, setRunMeta, pushError, backend, profileId]);
 
   // Render the smoothed fraction (monotonic, sticky-determinate), not the
   // raw per-stage value, so the bar only fills upward across the run.

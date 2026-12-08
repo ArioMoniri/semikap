@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { RuntimeTimings } from '../benchmark/runtime-log';
 import type {
   BackendInfo,
   Bytes,
@@ -54,6 +55,8 @@ export interface RunMeta {
   attempted: string[];
   /** ISO timestamp the run started. */
   startedAt: string;
+  /** Time per stage of the run (absent before the run finishes). */
+  timings?: RuntimeTimings;
 }
 
 interface AppState {
