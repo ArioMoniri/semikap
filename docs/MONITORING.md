@@ -103,7 +103,8 @@ The imported records (already validated and pseudonymised) are saved in IndexedD
 active profile's key (`saveMonitoring` in `src/lib/state/profile-data.ts`, keyed through
 `profileScope`), so they are still there after a reload, and another profile on the same machine
 never sees them. The panel shows where they came from ("from raw.csv", "from local benchmark
-runs") and a **Forget records** button that removes them from this profile on this device. An
+runs") and a **Forget records** button that removes them from this profile on this device, after
+asking (as deleting a profile does). An
 import made while the saved records are still being read always wins over the restore. Nothing
 is uploaded; when IndexedDB is not available (private windows, sandboxed frames) the panel works
 as before without keeping records. Imported reasoning traces are kept the same way.

@@ -404,6 +404,14 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
   }
 
   function onForget() {
+    // Same pattern as deleting a profile: say what goes and ask first.
+    const sure =
+      monitor.length === 0 ||
+      typeof window.confirm !== 'function' ||
+      window.confirm(
+        `Forget ${count(monitor.length, 'record')} on this device? The audit log keeps a record that they were removed (count and hash, no content). Import the file again to get them back.`
+      );
+    if (!sure) return;
     if (monitor.length) {
       const gone = monitor;
       setLoggedRecords(null);
