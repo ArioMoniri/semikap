@@ -64,13 +64,13 @@ test('paired comparison leaderboard renders for imported records', async ({ page
   await expect(comparisons).toContainText('95% CI');
   // Beta has a case (c9) the others lack: reported, not silently dropped.
   await expect(comparisons).toContainText('Unpaired, dropped');
-  // Alpha and Gamma are tied (rank 1); Beta is ranked third.
+  // 8 shared cases are too few for a test to move a model down: all three share rank 1.
   const rankOf = async (model: string) =>
     // The rank number; a rank the verdict cannot judge also says "not judged".
     /^\d+/.exec((await ranking.locator('tr', { hasText: model }).locator('td').first().textContent()) ?? '')?.[0];
   expect(await rankOf('Alpha@imported')).toBe('1');
   expect(await rankOf('Gamma@imported')).toBe('1');
-  expect(await rankOf('Beta@imported')).toBe('3');
+  expect(await rankOf('Beta@imported')).toBe('1');
   // Too few cases for the verdict to separate Beta from the leader, so its rank says so.
   await expect(ranking.locator('tr', { hasText: 'Beta@imported' }).locator('td').first()).toContainText('not judged');
   await expect(page.getByText(/over all 3 pairwise comparison/)).toBeVisible();

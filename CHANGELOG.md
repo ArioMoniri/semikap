@@ -32,6 +32,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   card lists up to 3 rules with model and date and a Decide button that opens that rule's decision
   form in Alerts. The alarm rule moved out of the panel into pure, tested functions
   (`alarmTriggers`, `newAlarmEvents`); audit record kinds and the hash chain are unchanged.
+- **Evaluate › A comparison's page.** A saved comparison opens at `#/evaluate/<id>/<tab>` with five
+  tabs over its own results (UX spec §3.3). Summary gives the verdict sentence and chip, the
+  headline measures with "Higher is better" or "Lower is better", one plain line on what the
+  verdict means, the analysis settings, the 3 cases where the models disagree most (each with
+  "Open Review", which opens Review to open the case's image; there is no link to one case yet) and
+  up to 3 next steps for the verdict. With 3 or more models it also ranks them: rank, the mean of
+  the deciding measure with its direction on the cases every model shares (the mean of patient
+  averages when a patient has several of those cases, as the paired tests weigh them), a chip per
+  model and how it stands against #1. The top row is "Best" only when some other model is clearly
+  worse, no model is "Too few cases" or "Not comparable", and none is "Better than #1" (clearly
+  better than the top row on the cases the two share); otherwise it is "Top ranked", with a note
+  that says why. A model judged on too few cases against #1 is not ranked ("—") and is listed last;
+  a test on fewer than 10 cases or patients never moves a model down, and a model that would leave
+  fewer than 10 shared is left out of the cases the order uses. The verdict compares #1 with the
+  next model the ranking can judge against it. Cases lists every
+  case found today by how much the models disagree, with Previous and Next and a Details inspector
+  for the selected case (its patient, reference and measures per model); Details takes focus when it
+  opens, Esc closes it from the table too, and focus returns to the case. Statistics holds what the
+  Leaderboard shows, unchanged. Subgroups compares the verdict's two models within each group with
+  the same paired test, "Too few cases" and no interval below 10 units, and says it is exploratory;
+  completeness, concordance, failures, case review and the plots are under More analysis. Report is
+  Governance: Freeze comparison freezes this comparison's models under its name. The tabs open on
+  Enter or Space; arrows only move focus. The Summary reads the settings changed in Statistics. Only
+  the open tab is on the page, and a hidden comparison or Leaderboard does not recompute its tests.
+  `#/evaluate/<id>` opens the Summary; the old Leaderboard and Analysis links still open those
+  pages, which show every result in the profile.
 - **Library › Datasets: several datasets per profile (#93).** Library has a page list, Models and
   Datasets (`#/library/datasets`, also `#/library/manifest`). "Add a folder of cases" reads DICOM
   headers on this device and shows a preview (cases, modality mix, references, de-identification)
@@ -334,6 +360,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **New comparison keeps a link opened right after a profile switch.** Opening
+  `#/evaluate/new/cases?kind=foundation` just after switching profile could open the new profile's
+  draft at step 1 instead, because the redirect for its empty draft wrote over the address before
+  the app had read it. An address opened meanwhile now wins over a redirect, the step is checked
+  again once it is shown, and the page and the address always show the same step.
+  Only redirects yield to a newer address: a move you make (a link, a shortcut such as Alt+Shift+2)
+  is always written, even while the app has not yet read an address change.
+- **A hidden Evaluate no longer takes over the page.** With a new comparison's setup open in
+  Evaluate and another view on screen, a reload or a profile switch could jump to
+  `#/evaluate/new/type`, because the hidden setup's redirect wrote the address and showed Evaluate.
+  A hidden Evaluate now only remembers its step: the address and the view stay put, and opening
+  Evaluate shows the right step. A replaced draft asks for confirmation once Evaluate is shown.
+- **New comparison runs models through the Library.** A model whose file is not in this browser, or
+  whose settings need confirming for this profile, stops the run with a line that says which, and
+  bundled models count as in the browser.
+- **Imported results are no longer failures after a reload.** More analysis › Failures showed
+  "96 of 96 failed: empty prediction" for imported results, because a missing voxel count (stored
+  as null) was read as 0. A missing count is unknown: without counts a prediction is empty only
+  when its Dice is 0, and a missing imported measure is not a failed metric.
+- **Analysis and subgroups count each case once, as the other views do.** Two results files with the
+  same case ids (siteA and siteB) were counted as one set of cases in Subgroups and completeness
+  ("24 distinct cases in 96 records"), and a file imported twice counted its older results. They now
+  key cases by file when files share case ids and read each model's newest result per case.
 - **A DICOM-SEG opened with its series lands on the segment.** TAMIAS moved to the segment while
   OHIF was still replacing the SEG viewport with the image series, so the move could be lost and
   the study stayed on the SEG's first segmented slice (often an almost empty edge slice). It now

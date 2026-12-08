@@ -4,11 +4,12 @@
  *   #/evaluate                      the comparisons list
  *   #/evaluate/new/<step>           New comparison, one of four steps
  *   #/evaluate/new/cases?source=…   a step with a starting choice
- *   #/evaluate/<id>                 one saved comparison
+ *   #/evaluate/<id>/<tab>           one saved comparison, on one of its tabs
+ *   #/evaluate/<id>                 the same comparison's Summary
  *
- * Pure, so the step and id rules are unit-tested (tests/evaluate-route.test.ts).
- * The router in workspace.ts keeps the part after `new/` (or the id) as the
- * Evaluate workspace's sub-path.
+ * Pure, so the step, id and tab rules are unit-tested (tests/evaluate-route.test.ts).
+ * The router in workspace.ts keeps the part after `new/` (or the id and tab)
+ * as the Evaluate workspace's sub-path.
  */
 
 export const SETUP_STEPS = ['type', 'cases', 'models', 'review'] as const;
@@ -43,6 +44,42 @@ const ID = /^cmp-[a-z0-9]{8,32}$/;
 /** A saved comparison's id, as it appears in `#/evaluate/<id>`. */
 export function isComparisonId(v: unknown): v is string {
   return typeof v === 'string' && ID.test(v);
+}
+
+/** A saved comparison's tabs (UX spec §3.3), in the order the page shows them. */
+export const COMPARISON_TABS = ['summary', 'cases', 'statistics', 'subgroups', 'report'] as const;
+export type ComparisonTab = (typeof COMPARISON_TABS)[number];
+
+export const COMPARISON_TAB_TITLES: Record<ComparisonTab, string> = {
+  summary: 'Summary',
+  cases: 'Cases',
+  statistics: 'Statistics',
+  subgroups: 'Subgroups',
+  report: 'Report',
+};
+
+function isComparisonTab(v: unknown): v is ComparisonTab {
+  return typeof v === 'string' && (COMPARISON_TABS as readonly string[]).includes(v);
+}
+
+export interface ComparisonRoute {
+  id: string;
+  tab: ComparisonTab;
+}
+
+/**
+ * The comparison and tab in a sub-path (`cmp-…/cases`). A bare id, or a tab
+ * that does not exist, is the Summary. Null when there is no comparison id.
+ */
+export function parseComparisonPath(sub: string | null | undefined): ComparisonRoute | null {
+  const [id, tab] = (sub ?? '').split('?', 1)[0]!.split('/').filter(Boolean).map((p) => p.toLowerCase());
+  if (!isComparisonId(id)) return null;
+  return { id, tab: isComparisonTab(tab) ? tab : 'summary' };
+}
+
+/** The sub-path for a comparison's tab: `cmp-…/statistics`. */
+export function comparisonPath(id: string, tab: ComparisonTab = 'summary'): string {
+  return `${id}/${tab}`;
 }
 
 /** A new comparison id: `cmp-` and 16 random lower-case hex digits. */

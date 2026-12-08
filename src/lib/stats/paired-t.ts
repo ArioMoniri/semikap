@@ -444,15 +444,41 @@ export interface LeaderboardRow {
   n: number;
   mean: number;
   sd: number;
-  /** Mean over the cases every model shares (NaN if there are none). Used for ordering. */
+  /** Mean over the cases every model shares (NaN if there are none). */
   meanCommon: number;
+  /**
+   * What the rows are ordered by: on the cases every model shares, the mean of
+   * the patients' averages when some patient has several of them (each patient
+   * weighted equally, as the paired tests weight them), else the case mean
+   * (meanCommon); the model's own mean when no case is shared.
+   */
+  meanOrder: number;
+  /**
+   * Left out of the shared cases the rows are ordered on: too few cases shared
+   * with the others (Leaderboard.unordered). Listed after the others by its own
+   * mean, which is then `meanOrder`.
+   */
+  unordered?: true;
 }
 
 export interface Leaderboard {
   rows: LeaderboardRow[];
   comparisons: PairComparison[];
-  /** Cases with a finite value for every model. */
+  /** Cases with a finite value for every ordered model (every model not in `unordered`). */
   commonCases: number;
+  /**
+   * Models left out of the shared cases the order uses: with them, fewer than
+   * MIN_RANK_UNITS patients or cases are shared (see orderingSet). Empty when
+   * every model is in.
+   */
+  unordered: string[];
+  /**
+   * How `meanOrder` weights the shared cases: 'patient' when some patient has
+   * several of them, 'case' otherwise, 'own' when no case is shared.
+   */
+  orderUnit: 'case' | 'patient' | 'own';
+  /** Patients among the shared cases when orderUnit is 'patient'; else the shared cases. */
+  orderUnits: number;
   adjust: Adjustment;
   alpha: number;
   higherIsBetter: boolean;
@@ -464,6 +490,12 @@ export interface Leaderboard {
    */
   testedPairs: number;
 }
+
+/**
+ * Fewest independent units (patients, or cases) for a comparison to move a
+ * model down the ranking: as for a verdict, a test on fewer settles nothing.
+ */
+export const MIN_RANK_UNITS = 10;
 
 function finiteValues(m: LeaderboardModel): number[] {
   return [...m.values.values()].filter(Number.isFinite);
@@ -597,6 +629,33 @@ function adjustFamily(comps: PairComparison[], method: Adjustment, alpha: number
   });
 }
 
+/** Case ids with a finite value for a model. */
+function finiteIds(m: LeaderboardModel): string[] {
+  return [...m.values].filter(([, v]) => Number.isFinite(v)).map(([id]) => id);
+}
+
+/**
+ * The models the leaderboard orders on their shared cases. When all of them
+ * share fewer than MIN_RANK_UNITS patients or cases, the model with the fewest
+ * is left out, then the next, until the rest share enough (at least two stay).
+ * If no such set exists, every model is kept: then nothing is settled anyway.
+ */
+function orderingSet<M>(
+  models: readonly M[],
+  sharedUnits: (ms: readonly M[]) => number,
+  ownUnits: (m: M) => number
+): M[] {
+  if (models.length <= 2 || sharedUnits(models) >= MIN_RANK_UNITS) return [...models];
+  const fewestFirst = [...models].sort((x, y) => ownUnits(x) - ownUnits(y));
+  let kept = [...models];
+  for (const m of fewestFirst) {
+    if (kept.length <= 2) break;
+    kept = kept.filter((k) => k !== m);
+    if (sharedUnits(kept) >= MIN_RANK_UNITS) return kept;
+  }
+  return [...models];
+}
+
 /**
  * Paired t-test leaderboard across models scored on (mostly) the same cases.
  *
@@ -606,9 +665,14 @@ function adjustFamily(comps: PairComparison[], method: Adjustment, alpha: number
  * Benjamini–Hochberg.
  *
  * Rank: models are ordered by their mean over the cases every model shares
- * (their own mean if none are shared). Walking down that order, a model joins the
+ * (their own mean if none are shared); when some patient has several of those
+ * cases, by the mean of the patients' averages, the quantity the clustered tests
+ * use. A model that would leave fewer than MIN_RANK_UNITS shared is left out of
+ * those cases (`unordered`, orderingSet) and listed after the others, by its own
+ * mean. Walking down that order, a model joins the
  * current rank group unless its all-pairs adjusted comparison shows the group's
- * leader significantly better on the cases they share; then it starts a new group
+ * leader significantly better on the cases they share, on at least
+ * MIN_RANK_UNITS patients or cases; then it starts a new group
  * whose rank is its position (competition ranking: 1, 1, 3). A significant result
  * the other way (possible when models are scored on different cases) keeps them
  * tied rather than contradict the ordering.
@@ -657,23 +721,43 @@ export function pairedLeaderboard(models: readonly LeaderboardModel[], opts: Lea
     comparisons = allPairs;
   }
 
-  // Ordering on the cases every model shares.
-  const common = [...(models[0]?.values.keys() ?? [])].filter((id) =>
-    models.every((m) => Number.isFinite(m.values.get(id) ?? NaN)),
-  );
+  // Ordering on the cases every model shares. A model with too few cases shared
+  // with the others is left out of that set, so a handful of cases never sets
+  // the order of the rest; it is listed after them, by its own mean.
+  const clusterKey = (id: string) => opts.clusterOf?.(id) ?? `case:${id}`;
+  const unitsOf = (ids: readonly string[]) => (opts.clusterOf ? new Set(ids.map(clusterKey)).size : ids.length);
+  const sharedBy = (ms: readonly LeaderboardModel[]) =>
+    [...(ms[0]?.values.keys() ?? [])].filter((id) => ms.every((m) => Number.isFinite(m.values.get(id) ?? NaN)));
+  const orderedModels = orderingSet(models, (ms) => unitsOf(sharedBy(ms)), (m) => unitsOf(finiteIds(m)));
+  const unordered = new Set(models.filter((m) => !orderedModels.includes(m)).map((m) => m.id));
+  const common = sharedBy(orderedModels);
+  // With several shared cases from one patient, each patient counts once, as in the tests.
+  const clusterOfCommon = opts.clusterOf ? common.map(clusterKey) : null;
+  const patients = clusterOfCommon ? new Set(clusterOfCommon).size : common.length;
+  const orderUnit: Leaderboard['orderUnit'] = common.length === 0 ? 'own' : patients < common.length ? 'patient' : 'case';
+  const sharedMean = (m: LeaderboardModel): number => {
+    const v = common.map((id) => m.values.get(id)!);
+    if (orderUnit !== 'patient') return mean(v);
+    return mean(patientMeans(v, v, clusterOfCommon!).a);
+  };
   const stats = models.map((m) => {
     const v = finiteValues(m);
     const mu = v.length ? mean(v) : NaN;
+    const outside = unordered.has(m.id);
+    const meanCommon = common.length && !outside ? mean(common.map((id) => m.values.get(id)!)) : NaN;
     return {
       id: m.id,
       n: v.length,
       mean: mu,
       sd: v.length > 1 ? sd(v, mu) : NaN,
-      meanCommon: common.length ? mean(common.map((id) => m.values.get(id)!)) : NaN,
+      meanCommon,
+      meanOrder: outside || orderUnit === 'own' ? mu : orderUnit === 'case' ? meanCommon : sharedMean(m),
+      ...(outside ? { unordered: true as const } : {}),
     };
   });
-  const key = (s: (typeof stats)[number]) => (common.length ? s.meanCommon : s.mean);
+  const key = (s: (typeof stats)[number]) => s.meanOrder;
   stats.sort((x, y) => {
+    if (!!x.unordered !== !!y.unordered) return x.unordered ? 1 : -1;
     const kx = key(x);
     const ky = key(y);
     const fx = Number.isFinite(kx);
@@ -685,9 +769,10 @@ export function pairedLeaderboard(models: readonly LeaderboardModel[], opts: Lea
   // A model drops below the group leader only when the leader is significantly better
   // on the cases they share. When the shared cases say the opposite of the ordering
   // (models scored on different cases), the two stay tied rather than contradict.
+  // A test on fewer than MIN_RANK_UNITS patients or cases never moves a model down.
   const leaderClearlyBetter = (leader: string, y: string): boolean => {
     const c = allPairs.find((p) => (p.a === leader && p.b === y) || (p.a === y && p.b === leader));
-    return c !== undefined && c.significant && betterOf(c, higherIsBetter) === leader;
+    return c !== undefined && c.significant && c.units >= MIN_RANK_UNITS && betterOf(c, higherIsBetter) === leader;
   };
   const rows: LeaderboardRow[] = [];
   let leader = '';
@@ -704,6 +789,9 @@ export function pairedLeaderboard(models: readonly LeaderboardModel[], opts: Lea
     rows,
     comparisons,
     commonCases: common.length,
+    unordered: [...unordered],
+    orderUnit,
+    orderUnits: orderUnit === 'own' ? 0 : patients,
     adjust: method,
     alpha,
     higherIsBetter,
