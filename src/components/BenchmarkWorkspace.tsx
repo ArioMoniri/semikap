@@ -156,6 +156,16 @@ function fmt(n: number, digits = 3): string {
 }
 
 /** Per-label scores of the last run, shown under the Score button. */
+/** A case mean, with "10 of 15 cases" under it when some cases have no value for this measure. */
+function CaseMean({ value, n, of }: { value: string; n: number; of: number }) {
+  return (
+    <>
+      {value}
+      {n > 0 && n < of && <span className="block text-caption text-muted">{`${n} of ${count(of, 'case')}`}</span>}
+    </>
+  );
+}
+
 function ScoreTable({ result, names }: { result: MultiLabelResult; names: readonly (LabelNames | undefined)[] }) {
   return (
     <Table aria-label="Scores per label">
@@ -1005,21 +1015,12 @@ export function BenchmarkWorkspace({
                   <tr>
                     <Th>Model</Th>
                     <Th numeric>Cases</Th>
-                    <Th numeric>
-                      <Term id="dice" variant="short" />
-                    </Th>
-                    <Th numeric>
-                      <Term id="hd95" variant="short" />
-                    </Th>
-                    <Th numeric>
-                      <Term id="assd" variant="short" />
-                    </Th>
-                    <Th numeric>
-                      <Term id="inference-time" variant="short" />
-                    </Th>
-                    <Th numeric>
-                      <Term id="iou" variant="short" />
-                    </Th>
+                    {(['dice', 'hd95', 'assd', 'inference-time', 'iou'] as const).map((id) => (
+                      <Th key={id} numeric>
+                        <Term id={id} variant="short" />
+                        <span className="block font-normal text-muted">Case mean</span>
+                      </Th>
+                    ))}
                   </tr>
                 </THead>
                 <tbody>
@@ -1029,11 +1030,19 @@ export function BenchmarkWorkspace({
                         {m.modelName} <span className="font-normal text-muted">{m.modelVersion}</span>
                       </Td>
                       <Td numeric>{m.cases}</Td>
-                      <Td numeric>{fmt(m.meanDice)}</Td>
-                      <Td numeric>{fmt(m.meanHd95Mm, 1)}</Td>
-                      <Td numeric>{fmt(m.meanAssdMm, 1)}</Td>
+                      <Td numeric>
+                        <CaseMean value={fmt(m.meanDice)} n={m.casesWith.dice} of={m.cases} />
+                      </Td>
+                      <Td numeric>
+                        <CaseMean value={fmt(m.meanHd95Mm, 1)} n={m.casesWith.hd95} of={m.cases} />
+                      </Td>
+                      <Td numeric>
+                        <CaseMean value={fmt(m.meanAssdMm, 1)} n={m.casesWith.assd} of={m.cases} />
+                      </Td>
                       <Td numeric>{fmt(m.meanInferMs, 0)}</Td>
-                      <Td numeric>{fmt(m.meanIou)}</Td>
+                      <Td numeric>
+                        <CaseMean value={fmt(m.meanIou)} n={m.casesWith.iou} of={m.cases} />
+                      </Td>
                     </Tr>
                   ))}
                 </tbody>

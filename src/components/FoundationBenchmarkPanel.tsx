@@ -70,7 +70,7 @@ import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
 import { InlineMessage } from './ui/Panel';
-import { TOY_DEMO_NOTE, isToyDemo, loadToyDemo } from '../lib/foundation/toy-demo';
+import { TOY_DATASET_NAME, TOY_DEMO_NOTE, isToyDemo, loadToyDemo } from '../lib/foundation/toy-demo';
 import { Prerequisites } from './ui/Prerequisites';
 import { foundationBenchPrerequisites } from '../lib/ui/prerequisites';
 import { FOUNDATION_LABELS_TEMPLATE, FOUNDATION_QUESTIONS_TEMPLATE, OBJECTS_TEMPLATE } from '../lib/ui/templates';
@@ -589,7 +589,7 @@ export function FoundationBenchmarkPanel() {
           }
           accept={mode === 'hallucination' ? '.json,.csv,application/json,text/csv' : '.csv,text/csv'}
           testId="foundation-bench-csv"
-          help={csv ? `Using ${csv.name}.` : undefined}
+          help={csv ? (csv.name === `${TOY_DATASET_NAME}.csv` ? 'Using the toy demo labels (synthetic).' : `Using ${csv.name}.`) : undefined}
           onFiles={(f) => setCsv(f[0] ?? null)}
         />
       )}

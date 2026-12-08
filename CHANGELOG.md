@@ -247,6 +247,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Tester wave A.** Offline mid-session (#68): when the connection drops after the app was opened
+  online and the viewer cannot load what a study needs, an open now says "Connect once…" within
+  seconds instead of spinning, and the viewer reloads itself once back online. A viewer already used
+  online keeps opening studies offline from the files it cached. Results import (#70): a `NaN`,
+  `NA` or empty metric cell is kept as missing and counted ("2 rows have no Dice value (rows 9 and 18)"); a file is refused only
+  when the Dice column has no value or a cell is not a number, naming each row and column. Verdict
+  (#69, #74, #79): a missing HD95 or ASSD is called missing, and "empty prediction" is said only when
+  known (scored in the app with nothing predicted, or Dice 0); Too few cases and Not comparable show
+  "Why no verdict" with the reason, and the p-value moves to Details; simultaneous intervals read
+  "95% CI adjusted for 3 comparisons"; interval ends keep their sign; the runs table and ranking say
+  "case mean" and how many cases a mean uses. Offline use (#77) names all three parts, says
+  "partly", and a late Stop no longer contradicts a finished download. The command palette finds
+  "sample records", "try with example data", "threshold demo" and "verdict" (#78).
 - **"Search the public archive (IDC)" opens the archive (#76).** From Home or the palette it now
   opens Review › Radiology › Open with Public archive (IDC) selected and focus on Collection,
   instead of the Local tab. Nothing is requested until you search.

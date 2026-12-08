@@ -26,6 +26,7 @@ import { RUN_MODEL_EVENT } from '../lib/ui/commands';
 import { failureMessage } from '../lib/ui/templates';
 import { holdFocus } from '../lib/ui/focus';
 import { isTauri } from '../lib/desktop/updater';
+import { CONNECT_ONCE } from '../lib/offline/assets';
 import { Button } from './ui/Button';
 import { CollapsibleSection } from './ui/Collapsible';
 import { Field, Select } from './ui/Input';
@@ -74,6 +75,14 @@ function BundledExample({ onOpenModel }: { onOpenModel?(): void }) {
       setBusy(null);
     }
   }, [pushError]);
+
+  // "Connect once…" no longer applies once the connection is back: the viewer reloads itself.
+  useEffect(() => {
+    if (!error?.endsWith(CONNECT_ONCE)) return;
+    const clear = () => setError(null);
+    window.addEventListener('online', clear);
+    return () => window.removeEventListener('online', clear);
+  }, [error]);
 
   const runModel = useCallback(async () => {
     setBusy('run');
