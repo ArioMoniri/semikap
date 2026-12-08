@@ -108,20 +108,22 @@ Patterns only. No wording or code is copied from any of these, and nothing from 
 
 Eight PRs. P3-1 to P3-4 can start now. P3-5 to P3-8 wait for #90. Each PR is shippable alone and leaves no dead UI. Each follows the common rules: test first, the gate at the final head (typecheck, lint, knip, vitest, build, the full Playwright suite), screenshots at 1440 × 900 in light and dark, and a CHANGELOG line.
 
-| Order | PR | Spec PR | Can start | Main files |
-|---|---|---|---|---|
-| P3-1 | Monitor › Alerts: honest status, empty state, plain names, Home card per alert | 15 | now | `MonitorAlerts.tsx`, `MonitoringAudit.tsx`, `Home.tsx`, `lib/monitor/alert-rules.ts` |
-| P3-2 | Monitor › Inputs: verdict, chart, range, simpler image check | 16 | after P3-1 | `MonitoringPanel.tsx` (inputs tab), `EmbeddingDriftPanel.tsx`, new `components/monitor/InputMix.tsx`, `lib/monitor/drift.ts` |
-| P3-3 | Library › Datasets page (several datasets per profile) | 17 (page) | now | new `components/library/DatasetsPage.tsx`, new `lib/datasets/store.ts`, `LibraryWorkspace.tsx`, `workspace.ts` (one line) |
-| P3-4 | Library › Label lists + Annotate entry in Review › Segment | 19 | after P3-3 | new `components/library/LabelListsPage.tsx`, `lib/labels/store.ts`, `SamPanel.tsx`, `settings-pages.ts` |
-| P3-5 | Leaderboard: choose which files count (#87) | #87 | **after #90** | `lib/benchmark/result-sets.ts`, `BenchmarkWorkspace.tsx`, new `components/evaluate/ResultFilesChooser.tsx` |
-| P3-6 | New comparison step 2: cases from a dataset | 17 (step 2) | **after #90**, P3-3, P3-5 | `NewComparison.tsx`, `comparison-setup.ts`, `comparisons.ts`, `BenchmarkWorkspace.tsx` |
-| P3-7 | Freeze a comparison and download its reproducibility bundle | 18 | **after #90** | `ComparisonPage.tsx`, `BenchmarkGovernancePanel.tsx`, `comparisons.ts`, `bundle.ts`, new `components/evaluate/BundleSheet.tsx` |
-| P3-8 | Evaluate type Readers vs AI (import-based first cut) | 20 | **after #90**, P3-6, decision 1 | `comparison-setup.ts`, `NewComparison.tsx`, `ComparisonPage.tsx`, `BenchmarkReadersPanel.tsx`, new `lib/benchmark/readers-verdict.ts` |
+| Order | PR | Spec PR | Issue | Can start | Main files |
+|---|---|---|---|---|---|
+| P3-1 | Monitor › Alerts: honest status, empty state, plain names, Home card per alert | 15 | #91 | now | `MonitorAlerts.tsx`, `MonitoringAudit.tsx`, `Home.tsx`, `lib/monitor/alert-rules.ts` |
+| P3-2 | Monitor › Inputs: verdict, chart, range, simpler image check | 16 | #92 | after P3-1 | `MonitoringPanel.tsx` (inputs tab), `EmbeddingDriftPanel.tsx`, new `components/monitor/InputMix.tsx`, `lib/monitor/drift.ts` |
+| P3-3 | Library › Datasets page (several datasets per profile) | 17 (page) | #93 | now | new `components/library/DatasetsPage.tsx`, new `lib/datasets/store.ts`, `LibraryWorkspace.tsx`, `workspace.ts` (one line) |
+| P3-4 | Library › Label lists + Annotate entry in Review › Segment | 19 | #94 | after P3-3 | new `components/library/LabelListsPage.tsx`, `lib/labels/store.ts`, `SamPanel.tsx`, `settings-pages.ts` |
+| P3-5 | Leaderboard: choose which files count (#87) | #87 | #95 | **after #90** | `lib/benchmark/result-sets.ts`, `BenchmarkWorkspace.tsx`, new `components/evaluate/ResultFilesChooser.tsx` |
+| P3-6 | New comparison step 2: cases from a dataset | 17 (step 2) | #96 | **after #90**, P3-3, P3-5 | `NewComparison.tsx`, `comparison-setup.ts`, `comparisons.ts`, `BenchmarkWorkspace.tsx` |
+| P3-7 | Freeze a comparison and download its reproducibility bundle | 18 | #97 | **after #90** | `ComparisonPage.tsx`, `BenchmarkGovernancePanel.tsx`, `comparisons.ts`, `bundle.ts`, new `components/evaluate/BundleSheet.tsx` |
+| P3-8 | Evaluate type Readers vs AI (import-based first cut) | 20 | #98 | **after #90**, P3-6, decision 1 | `comparison-setup.ts`, `NewComparison.tsx`, `ComparisonPage.tsx`, `BenchmarkReadersPanel.tsx`, new `lib/benchmark/readers-verdict.ts` |
 
 P3-1 and P3-3 can run in parallel. P3-2 waits for P3-1 because both edit `MonitoringPanel.tsx`. P3-4 waits for P3-3, which adds Library's page list.
 
 ### P3-1. Monitor › Alerts: honest status, empty state, plain names, Home card per alert (spec PR 15)
+
+Issue: #91.
 
 **Scope**
 
@@ -159,6 +161,8 @@ P3-1 and P3-3 can run in parallel. P3-2 waits for P3-1 because both edit `Monito
 
 ### P3-2. Monitor › Inputs: verdict, chart, range, simpler image check (spec PR 16)
 
+Issue: #92.
+
 **Scope**
 
 1. Each check starts with a verdict sentence: "Scanner and protocol mix changed from 5 April 2024: 2 new values" or "No clear change since the reference period".
@@ -192,6 +196,8 @@ P3-1 and P3-3 can run in parallel. P3-2 waits for P3-1 because both edit `Monito
 
 ### P3-3. Library › Datasets page (spec PR 17, page part)
 
+Issue: #93.
+
 **Scope**
 
 1. Library gets a page list on the left, like Monitor: **Models · Datasets** (Label lists comes in P3-4). `PANELS.library` gains `datasets`; `#/library/datasets` and the alias `#/library/manifest` resolve.
@@ -224,6 +230,8 @@ P3-1 and P3-3 can run in parallel. P3-2 waits for P3-1 because both edit `Monito
 
 ### P3-4. Library › Label lists + Annotate entry (spec PR 19)
 
+Issue: #94.
+
 **Scope**
 
 1. Library page list gains **Label lists** (`#/library/labels`). `#/settings/labels` and the palette's "Label schema" now open it; Settings keeps a one-line row, "Label lists are in Library", with a link.
@@ -255,6 +263,8 @@ P3-1 and P3-3 can run in parallel. P3-2 waits for P3-1 because both edit `Monito
 
 ### P3-5. Leaderboard: choose which files count (issue #87)
 
+Issue: #95.
+
 **Scope**
 
 1. A pure rule in `lib/benchmark/result-sets.ts`: `defaultFiles(sets)` picks the newest file with two or more models for the task, and `countedRecords(records, chosen)` uses only the chosen files. Files are never paired unless both are chosen.
@@ -273,6 +283,8 @@ P3-1 and P3-3 can run in parallel. P3-2 waits for P3-1 because both edit `Monito
 **Depends on:** **after #90** (`BenchmarkWorkspace.tsx`, `components/evaluate/*`).
 
 ### P3-6. New comparison step 2: cases from a dataset (spec PR 17, step 2)
+
+Issue: #96.
 
 **Scope**
 
@@ -294,6 +306,8 @@ P3-1 and P3-3 can run in parallel. P3-2 waits for P3-1 because both edit `Monito
 **Depends on:** **after #90**, P3-3, P3-5.
 
 ### P3-7. Freeze a comparison and download its reproducibility bundle (spec PR 18)
+
+Issue: #97.
 
 **Scope**
 
@@ -318,6 +332,8 @@ P3-1 and P3-3 can run in parallel. P3-2 waits for P3-1 because both edit `Monito
 **Depends on:** **after #90**. Better after P3-6 (dataset fingerprint in the freeze), but not blocked by it.
 
 ### P3-8. Evaluate type Readers vs AI (spec PR 20; import-based first cut)
+
+Issue: #98.
 
 **Scope** (subject to decision 1)
 
