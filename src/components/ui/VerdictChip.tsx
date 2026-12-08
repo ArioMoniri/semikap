@@ -12,8 +12,10 @@ const DOT: Record<Chip, string> = {
 const RANK_DOT: Record<RankChip, string> = {
   best: 'bg-success',
   'best-tied': 'bg-success',
+  top: 'bg-subtle',
   similar: 'bg-subtle',
   worse: 'bg-warning',
+  better: 'bg-success',
   'too-few': 'bg-subtle',
   'not-comparable': 'bg-subtle',
 };
@@ -27,11 +29,13 @@ const TIP: Record<Chip, string> = {
 };
 
 const RANK_TIP: Record<RankChip, string> = {
-  best: 'Ranked first on this measure.',
-  'best-tied': 'No clear difference from the first-ranked model; they share rank 1.',
-  similar: 'No clear difference from the best model after correction.',
-  worse: 'Clearly worse than the best model after correction.',
-  'too-few': 'Too few shared cases or patients with the best model to judge.',
+  best: 'Ranked first, clearly better than at least one other model, and no model is unjudged or better.',
+  'best-tied': 'Shares rank 1 with no clear difference between them; clearly better than at least one other model.',
+  top: 'Ranked first, but not shown better than every other: none is clearly worse, or some is unjudged or better.',
+  similar: 'No clear difference from the top-ranked model after correction.',
+  worse: 'Clearly worse than the top-ranked model after correction.',
+  better: 'Clearly better than the top-ranked model on the cases the two share, after correction.',
+  'too-few': 'Too few shared cases or patients with the top-ranked model to judge. Not ranked.',
   'not-comparable': 'A model has no value on too many of the shared cases.',
 };
 

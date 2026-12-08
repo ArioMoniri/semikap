@@ -53,6 +53,7 @@ import { count } from '../../lib/ui/format';
 import { cn } from '../../lib/ui/cn';
 import { Button } from '../ui/Button';
 import { openAddModel } from '../../lib/state/libraryStore';
+import { loadTaskModel } from '../../lib/registry/library-actions';
 import { Checkbox, Field, Input, Select } from '../ui/Input';
 import { FilePicker } from '../ui/FilePicker';
 import { InlineMessage } from '../ui/Panel';
@@ -227,17 +228,23 @@ export function NewComparison({
   onStep,
   onClose,
   onDone,
+  hidden = false,
 }: {
   profileId: string | null;
   step: SetupStep;
   /** Starting choices from the address (`?example=segmentation`, `?source=import`). */
   query: Record<string, string>;
-  /** Show a step; `replace` rewrites the address in place (a redirect, not a move). */
-  onStep(step: SetupStep, replace?: boolean): void;
+  /**
+   * Show a step; `replace` rewrites the address in place (a redirect, not a
+   * move). False when a redirect was dropped because the address moved on.
+   */
+  onStep(step: SetupStep, replace?: boolean): boolean | void;
   /** Close; the draft is kept. */
   onClose(): void;
   /** The comparison was saved: open it. */
   onDone(id: string): void;
+  /** Evaluate is not the view on screen: a choice that needs a yes waits until it is. */
+  hidden?: boolean;
 }) {
   const titleId = useId();
   const nameId = useId();
@@ -273,8 +280,12 @@ export function NewComparison({
   const [replacing, setReplacing] = useState<{ apply(): void } | null>(null);
   useEffect(() => {
     if (!ready || !pendingQuery || applied.current === queryKey) return;
-    applied.current = queryKey;
     const example = query.example === 'segmentation';
+    const current = draftRef.current;
+    const needsYes = current.type !== null && (example || applyQuery(current, query) !== current);
+    // Never ask over another view: the question waits until Evaluate is shown.
+    if (needsYes && hidden) return;
+    applied.current = queryKey;
     const apply = () => {
       if (example) {
         setBusy('Adding the example results…');
@@ -293,17 +304,22 @@ export function NewComparison({
       setDraft((d) => applyQuery(d, query));
       onStep(step, true);
     };
-    const current = draftRef.current;
-    if (current.type !== null && (example || applyQuery(current, query) !== current)) setReplacing({ apply });
+    if (needsYes) setReplacing({ apply });
     else apply();
-  }, [ready, pendingQuery, queryKey, query, profileId, step, onStep]);
+  }, [ready, pendingQuery, queryKey, query, profileId, step, onStep, hidden]);
 
-  // An address never shows a step whose earlier choices are missing.
+  // An address never shows a step whose earlier choices are missing. When the
+  // address moved on before the redirect (a link opened right after a profile
+  // switch), that address is shown and checked again once it arrives.
+  const [recheck, setRecheck] = useState(0);
   useEffect(() => {
     if (!ready || pendingQuery || busy || running) return;
     const to = reachableStep(step, draft, ctx);
-    if (to !== step) onStep(to, true);
-  }, [ready, pendingQuery, busy, running, step, draft, ctx, onStep]);
+    if (to === step || onStep(to, true) !== false) return;
+    const again = () => setRecheck((n) => n + 1);
+    window.addEventListener('hashchange', again, { once: true });
+    return () => window.removeEventListener('hashchange', again);
+  }, [ready, pendingQuery, busy, running, step, draft, ctx, onStep, recheck]);
 
   // A new import (or run) is chosen as it arrives; the newest one before any is
   // chosen, or when the chosen one is gone (a draft from before imports were
@@ -372,6 +388,7 @@ export function NewComparison({
           surface: draft.surface,
           onProgress: setProgress,
           shouldCancel: () => cancelRef.current,
+          loadModel: (hash) => loadTaskModel(profileId, hash),
         });
         if (cancelRef.current) {
           setError('Stopped. Nothing was saved.');

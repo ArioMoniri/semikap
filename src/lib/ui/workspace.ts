@@ -7,7 +7,7 @@
  * (`#/monitor/agreement`) so a workspace can be linked or reloaded.
  */
 
-import { isComparisonId, parseSetupPath, setupPath } from './evaluate-route';
+import { comparisonPath, isComparisonId, parseComparisonPath, parseSetupPath, setupPath } from './evaluate-route';
 import { LEGACY_LIBRARY_TABS, kindsSub, parseKinds } from './library-route';
 import {
   DEFAULT_SETTINGS_PLACE,
@@ -66,7 +66,7 @@ export type PanelId<W extends WorkspaceId = WorkspaceId> = (typeof PANELS)[W][nu
 
 /**
  * Panels that are places, not pages: a workspace's page list leaves them out,
- * and each takes a sub-path (Evaluate's `new/<step>`, a comparison's id).
+ * and each takes a sub-path (Evaluate's `new/<step>`, a comparison's id and tab).
  */
 const ROUTE_PANELS: Partial<Record<WorkspaceId, readonly string[]>> = { evaluate: ['new', 'result'] };
 
@@ -119,7 +119,9 @@ const PANEL_ALIASES: { [W in WorkspaceId]: Record<string, PanelId<W>> } = {
     'model-card': 'analysis',
     trace: 'traces',
     agents: 'traces',
-    // Tab name from UX spec §3.3 (Report); Analysis holds it until PR 11.
+    // Tab names from UX spec §3.3. A comparison's own tabs are under its id
+    // (`#/evaluate/<id>/report`) and show its results only; without an id
+    // these open the pages that show every result in the profile.
     report: 'analysis',
   },
   // Task models and Foundation models were two tabs; the old names open the
@@ -218,7 +220,7 @@ export interface NavState {
   panel: { [W in WorkspaceId]: PanelId<W> | null };
   collapsed: Record<WorkspaceId, boolean>;
   /**
-   * The address below a route panel (`new` → `models`, `result` → its id),
+   * The address below a route panel (`new` → `models`, `result` → its id and tab, `cmp-…/cases`),
    * or Library's filter (`kind=foundation`).
    */
   sub: Partial<Record<WorkspaceId, string>>;
@@ -321,7 +323,10 @@ export function sanitizeNav(raw: unknown): NavState {
 function validSub(panel: string | null, sub: unknown): string | null {
   if (typeof sub !== 'string') return null;
   if (panel === 'models') return kindsSub(parseKinds(sub)) || null;
-  if (panel === 'result') return isComparisonId(sub) ? sub : null;
+  if (panel === 'result') {
+    const r = parseComparisonPath(sub);
+    return r ? comparisonPath(r.id, r.tab) : null;
+  }
   if (panel === 'new') {
     const r = parseSetupPath(sub);
     return setupPath(r.step, r.query);
@@ -419,7 +424,7 @@ export function selectPanel<W extends WorkspaceId>(nav: NavState, ws: W, panel: 
 
 /**
  * Open a route panel at a sub-path: a step of New comparison (`models`,
- * `cases?source=import`) or a saved comparison (its id). An invalid sub-path
+ * `cases?source=import`) or a saved comparison (its id and tab: `cmp-…/cases`). An invalid sub-path
  * opens the setup's first step, or the comparisons list.
  */
 export function selectRoute<W extends WorkspaceId>(nav: NavState, ws: W, panel: PanelId<W>, sub: string): NavState {
@@ -427,6 +432,21 @@ export function selectRoute<W extends WorkspaceId>(nav: NavState, ws: W, panel: 
   const valid = validSub(panel, sub);
   if (valid) return { ...next, sub: { ...next.sub, [ws]: valid } };
   return panel === 'result' ? selectPanel(nav, ws, 'comparisons' as PanelId<W>) : next;
+}
+
+/**
+ * Like selectRoute, but without showing the workspace: a hidden workspace
+ * keeps its page valid (a redirect of New comparison after a profile switch
+ * or a reload) and the view and the address stay where they are.
+ */
+export function rememberRoute<W extends WorkspaceId>(nav: NavState, ws: W, panel: PanelId<W>, sub: string): NavState {
+  const valid = validSub(panel, sub);
+  if (!valid && panel === 'result') return setPanel(nav, ws, 'comparisons' as PanelId<W>);
+  return {
+    ...nav,
+    panel: { ...nav.panel, [ws]: panel },
+    sub: valid ? { ...nav.sub, [ws]: valid } : withoutSub(nav.sub, ws),
+  };
 }
 
 /**
@@ -490,7 +510,8 @@ export function navToHash(nav: NavState): string {
 
 /**
  * Evaluate's addresses (UX spec §3.3): `#/evaluate` is the comparisons list,
- * `#/evaluate/new/<step>` the setup and `#/evaluate/<id>` a comparison. Null
+ * `#/evaluate/new/<step>` the setup and `#/evaluate/<id>/<tab>` a comparison
+ * (`#/evaluate/<id>` is its Summary). Null
  * when the hash names one of its pages (or nothing), which the usual rules handle.
  */
 function evaluateFromHash(nav: NavState, hash: string): NavState | null {
@@ -499,7 +520,7 @@ function evaluateFromHash(nav: NavState, hash: string): NavState | null {
   if (head !== 'evaluate' && legacyView(head) !== 'evaluate') return null;
   const slug = parts[1]?.toLowerCase();
   if (!slug) return selectPanel(nav, 'evaluate', 'comparisons');
-  if (isComparisonId(slug)) return selectRoute(nav, 'evaluate', 'result', slug);
+  if (isComparisonId(slug)) return selectRoute(nav, 'evaluate', 'result', [slug, ...parts.slice(2)].join('/'));
   const panel = resolvePanel('evaluate', slug);
   // A comparison needs its id.
   if (panel === 'result') return selectPanel(nav, 'evaluate', 'comparisons');

@@ -92,7 +92,7 @@ test('an empty profile compares the two example models in four steps and the lis
   await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
 
   // The saved comparison opens, with its verdict sentence.
-  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+$/);
+  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/);
   const result = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
   await expect(result.getByRole('heading', { level: 1, name: 'nnUNet-3d vs UNet-baseline' })).toBeVisible();
   await expect(result.getByTestId('verdict-sentence')).toHaveText(/^nnUNet-3d overlaps the reference better than UNet-baseline/);
@@ -115,7 +115,7 @@ test('an empty profile compares the two example models in four steps and the lis
   await field.fill('nnUNet-3d vs UNet');
   await expect(palette.getByRole('option', { selected: true })).toContainText('nnUNet-3d vs UNet-baseline');
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+$/);
+  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/);
   expect(errors).toEqual([]);
 });
 
@@ -132,7 +132,7 @@ test('"Use the two example models" opens the review step filled in, and Run save
   await page.keyboard.press('Control+Enter');
   await expect(page).toHaveURL(/#\/evaluate\/new\/review$/);
   await page.keyboard.press('Control+Enter');
-  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+$/);
+  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/);
   await expect(page.getByTestId('verdict-sentence').filter({ visible: true })).toContainText('nnUNet-3d');
 });
 
@@ -142,7 +142,7 @@ test('delete and clear ask first in a dialog; Esc keeps everything and focus goe
   await list.getByRole('button', { name: 'Use the two example models' }).click();
   await expect(page).toHaveURL(/#\/evaluate\/new\/review$/);
   await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
-  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+$/);
+  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/);
 
   const result = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
   const remove = result.getByRole('button', { name: 'Delete', exact: true });
@@ -269,6 +269,7 @@ test('two imports of the same file are separate choices, and the Leaderboard cou
   const row = list.getByRole('row', { name: /nnUNet-3d vs UNet-baseline/ });
   await expect(row.locator('[data-chip]')).toHaveText('Clear difference');
   await row.getByRole('link').click();
+  await expect(page).toHaveURL(/\/summary$/);
   const result = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
   await expect(result.getByTestId('verdict-sentence')).toHaveText(leaderboardSentence!);
   await expect(result.locator('[data-chip]').first()).toHaveText('Clear difference');
