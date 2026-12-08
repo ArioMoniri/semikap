@@ -128,6 +128,13 @@ export interface BenchmarkRecord {
   foundation?: FoundationScore;
   /** Reproducibility environment (Phase 3). */
   env?: ReproEnv;
+  /**
+   * The import or batch run this record came from (one id per file imported or
+   * per run), so two imports of the same file name stay apart. Added after
+   * records were first written; older records carry it in their id
+   * (lib/benchmark/result-sets.ts).
+   */
+  importId?: string;
   createdAt: string;
   appVersion: string;
 }

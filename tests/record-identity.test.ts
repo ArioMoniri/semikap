@@ -223,10 +223,14 @@ describe('the example results', () => {
     fakeOpfs();
     vi.stubGlobal('__APP_VERSION__', 'test');
     useBenchmarkStore.getState().setCurrentProfile('ex');
-    await addExampleResults('ex');
-    await addExampleResults('ex');
+    const first = await addExampleResults('ex');
+    const again = await addExampleResults('ex');
     const stored = await listRecords('ex');
     expect(stored).toHaveLength(48);
     expect(stored[0]!.id).toMatch(/:example$/);
+    expect(stored[0]!.importId).toBe('example');
+    // Both loads point step 2 at the one stored copy.
+    expect(first.dataset).toBe('import:example|segmentation-results.csv');
+    expect(again.dataset).toBe(first.dataset);
   });
 });

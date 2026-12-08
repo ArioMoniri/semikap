@@ -45,8 +45,12 @@ async function exampleRecords(): Promise<BenchmarkRecord[]> {
     appVersion: 'test',
     datasetName: f.name,
     createdAt: '2026-01-01T00:00:00Z',
+    importId: 'ex',
   });
 }
+
+/** The example's result set: one import of the file (lib/benchmark/result-sets.ts). */
+const EXAMPLE_SET = 'import:ex|segmentation-results.csv';
 
 const ctx = (over: Partial<SetupContext> = {}): SetupContext => ({
   records: [],
@@ -71,7 +75,7 @@ async function exampleDraft(): Promise<{ d: SetupDraft; c: SetupContext }> {
   const c = ctx({ records: await exampleRecords() });
   let d = chooseType(EMPTY_DRAFT, 'segmentation');
   d = chooseSource(d, 'import');
-  d = chooseDataset(d, 'segmentation-results.csv');
+  d = chooseDataset(d, EXAMPLE_SET);
   d = toggleModel(d, 'nnUNet-3d@imported', true);
   d = toggleModel(d, 'UNet-baseline@imported', true);
   return { d, c };
@@ -113,10 +117,18 @@ describe('step 2: cases', () => {
     const c = ctx({ records: await exampleRecords() });
     expect(stepIssues('cases', d, c)).toEqual(['Choose the results to compare.']);
     expect(datasetsFor('segmentation', c.records)).toEqual([
-      { name: 'segmentation-results.csv', cases: 24, models: 2, newest: '2026-01-01T00:00:00Z' },
+      {
+        key: EXAMPLE_SET,
+        name: 'segmentation-results.csv',
+        label: expect.stringMatching(/^segmentation-results\.csv · imported \S/),
+        kind: 'import',
+        cases: 24,
+        models: 2,
+        newest: '2026-01-01T00:00:00Z',
+      },
     ]);
     expect(datasetsFor('classification', c.records)).toEqual([]);
-    expect(stepIssues('cases', chooseDataset(d, 'segmentation-results.csv'), c)).toEqual([]);
+    expect(stepIssues('cases', chooseDataset(d, EXAMPLE_SET), c)).toEqual([]);
   });
 
   it('run on images: needs images and reference masks, chosen again after a reload', () => {
@@ -311,7 +323,7 @@ describe('the draft', () => {
       cases: 24,
       casesNote: '24 shared',
       models: ['nnUNet-3d', 'UNet-baseline'],
-      dataset: 'segmentation-results.csv',
+      dataset: expect.stringMatching(/^segmentation-results\.csv · imported /),
     });
   });
 

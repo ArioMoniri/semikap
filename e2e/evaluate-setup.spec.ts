@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 /**
  * Evaluate's comparisons list and New comparison (UX spec §3.3, §8): an empty
@@ -70,7 +71,9 @@ test('an empty profile compares the two example models in four steps and the lis
   await withinBudget(page, 'cases');
   await setup(page).getByRole('radio', { name: /^Import results/ }).check();
   await setup(page).getByRole('button', { name: 'Load example' }).click();
-  await expect(setup(page).getByRole('combobox', { name: 'Results to compare' })).toHaveValue('segmentation-results.csv');
+  await expect(setup(page).getByRole('combobox', { name: 'Results to compare' }).locator('option:checked')).toHaveText(
+    /^segmentation-results\.csv · imported [\d:]+ · 24 cases · 2 models$/
+  );
   await withinBudget(page, 'cases, with results');
   await next(page, /^Next: choose the models/);
 
@@ -122,7 +125,7 @@ test('"Use the two example models" opens the review step filled in, and Run save
   await list.getByRole('button', { name: 'Use the two example models' }).click();
   await expect(page).toHaveURL(/#\/evaluate\/new\/review$/);
   await expect(setup(page).getByText('Step 4 of 4')).toBeVisible();
-  await expect(setup(page)).toContainText('segmentation-results.csv · 24 cases');
+  await expect(setup(page)).toContainText(/segmentation-results\.csv · imported [\d:]+ · 24 cases/);
   await setup(page).getByRole('button', { name: 'Edit Models' }).click();
   await expect(page).toHaveURL(/#\/evaluate\/new\/models$/);
   await expect(setup(page).getByRole('checkbox', { name: /^nnUNet-3d/ })).toBeChecked();
@@ -192,4 +195,39 @@ test('a reload keeps the step and the choices; a later step with earlier choices
   await expect(replace).toBeHidden();
   await expect(page).not.toHaveURL(/example/);
   await expect(setup(page).getByRole('listitem').first()).toContainText('Segmentation');
+});
+
+test('two imports of the same file are separate choices, and the Leaderboard counts the newest (issue 85)', async ({ page }) => {
+  const csv = readFileSync('examples/results/segmentation-results.csv', 'utf8').trim();
+  const [head, ...lines] = csv.split('\n');
+  // An edited re-export: the two models' values swapped, same file name.
+  const swappedCsv = [
+    head,
+    ...lines.map((l) => {
+      const c = l.split(',');
+      c[2] = c[2] === 'nnUNet-3d' ? 'UNet-baseline' : 'nnUNet-3d';
+      return c.join(',');
+    }),
+  ].join('\n');
+  await page.goto('/#/evaluate/import');
+  const input = page.getByLabel('Results file (.csv, .tsv or .xlsx)').filter({ visible: true });
+  for (const text of [csv, swappedCsv]) {
+    await input.setInputFiles({ name: 'study.csv', mimeType: 'text/csv', buffer: Buffer.from(text) });
+    await expect(page.getByText(/Imported 48 rows/).filter({ visible: true })).toBeVisible();
+  }
+
+  await page.goto('/#/evaluate/new/type');
+  await setup(page).getByRole('radio', { name: /^Segmentation/ }).check();
+  await next(page, /^Next: choose the cases/);
+  await setup(page).getByRole('radio', { name: /^Import results/ }).check();
+  const options = setup(page).getByRole('combobox', { name: 'Results to compare' }).locator('option');
+  await expect(options).toHaveCount(2);
+  await expect(options.nth(0)).toHaveText(/^study\.csv · imported [\d:]+ · 24 cases · 2 models$/);
+  await expect(options.nth(1)).toHaveText(/^study\.csv · imported [\d:]+ · 24 cases · 2 models$/);
+
+  // The Leaderboard shows both imports: each model's newest result per case counts, and it says so.
+  await page.goto('/#/evaluate/leaderboard');
+  const board = page.getByRole('main', { name: 'Evaluate' });
+  await expect(board.getByText('48 older results for the same model and case are left out', { exact: false })).toBeVisible();
+  await expect(board.getByText('48 runs on 24 cases from 2 models')).toBeVisible();
 });
