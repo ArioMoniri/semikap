@@ -28,6 +28,7 @@ import {
   isAvailable,
   modelOptions,
   readDraft,
+  nextWait,
   reachableStep,
   reviewNotes,
   setupPreview,
@@ -252,6 +253,7 @@ export function NewComparison({
 }) {
   const titleId = useId();
   const nameId = useId();
+  const waitId = useId();
   const backend = useAppStore((s) => s.backend);
   const create = useComparisonStore((s) => s.create);
   const [draft, setDraft] = useState<SetupDraft>(() => readDraft(profileId));
@@ -397,8 +399,10 @@ export function NewComparison({
   }, [step]);
 
   const index = SETUP_STEPS.indexOf(step);
-  // The stored results are read and any starting choices applied: the step's controls can show.
-  const settled = ready && !pendingQuery && !busy;
+  // The stored results are read and any starting choices applied: the step's controls can show,
+  // and Next or Run can be pressed. Until then the button is disabled and says why (#106).
+  const wait = nextWait(step, { ready, pendingQuery, busy });
+  const settled = !wait;
   const issues = stepIssues(step, draft, ctx);
   const options = useMemo(() => modelOptions(draft, ctx), [draft, ctx]);
   const preview = setupPreview(draft, ctx);
@@ -407,7 +411,14 @@ export function NewComparison({
   const go = useCallback((s: SetupStep) => onStep(s), [onStep]);
 
   async function run() {
-    if (!profileId || !draft.type) return;
+    if (!profileId) {
+      setError('No workspace profile is open. Choose one in the profile menu, then try again.');
+      return;
+    }
+    if (!draft.type) {
+      setError('Choose what you are comparing first.');
+      return;
+    }
     // A run saves into the profile it started in; a switch meanwhile stops it.
     const startedIn = profileId;
     const switched = () => useBenchmarkStore.getState().currentProfileId !== startedIn;
@@ -467,9 +478,8 @@ export function NewComparison({
   }
 
   function next() {
-    // Until the stored results and the address's choices are in, Next would
-    // judge an empty draft.
-    if (running || !settled) return;
+    // A press before the setup has settled would be judged against a draft about to change.
+    if (running || wait) return;
     if (issues.length > 0) {
       setShowIssues(true);
       return;
@@ -903,7 +913,11 @@ export function NewComparison({
           ))}
         </ol>
         <div className="shrink-0 space-y-2 border-t border-line p-4">
-          {busy && <InlineMessage role="status">{busy}</InlineMessage>}
+          {wait && (
+            <div id={waitId}>
+              <InlineMessage role="status">{wait}</InlineMessage>
+            </div>
+          )}
           {showIssues && issues.length > 0 && <InlineMessage tone="danger">{issues.join(' ')}</InlineMessage>}
           {error && <InlineMessage tone="danger">{error}</InlineMessage>}
           {running && (
@@ -928,7 +942,8 @@ export function NewComparison({
               size="md"
               variant="primary"
               onClick={next}
-              disabled={running || !settled}
+              disabled={running || !!wait}
+              aria-describedby={wait ? waitId : undefined}
               aria-keyshortcuts={IS_MAC ? 'Meta+Enter' : 'Control+Enter'}
             >
               {nextLabel}
