@@ -384,7 +384,7 @@ describe('the rule list', () => {
     expect(r1).toMatchObject({ status: 'fired', pending: 1, firings: 1, condition: 'Below 0.85 in each of the last 2 months, with at least 10 exams each' });
     expect(rows.find((r) => r.id === 'builtin:embedding')).toMatchObject({ status: 'ok', firings: 0 });
     expect(rows.find((r) => r.id === 'builtin:input')!.condition).toBe(
-      'A new value, a mix shift of 0.25 or more (PSI), or a clear change in a field (chi-square or KS test, p below 0.01 after Holm)',
+      'A new value, a mix shift of 0.25 or more, or a clear change in a field (chi-square or KS test, p below 0.01 after Holm)',
     );
     // Every event belongs to exactly one row.
     expect(rows.reduce((n, r) => n + r.firings, 0)).toBe(entries.length);
@@ -775,6 +775,13 @@ describe('Alerts names the methods as Agreement does (#119)', () => {
     expect(out.parts).toContainEqual({ term: 'cusum', text: 'running-total limit 4' });
     expect(out.parts).toContainEqual({ term: 'page-hinkley', text: 'gradual shift' });
     for (const r of rows) expect(r.condition, r.name).not.toMatch(/CUSUM|Page-Hinkley/);
+  });
+
+  it('the scanner mix rule says "mix shift of 0.25 or more"; PSI is only in the Term', () => {
+    const rows = ruleRows([], [], LIMITS, 'read', CHECKED).filter((r) => r.builtIn);
+    const input = rows.find((r) => r.name === 'Scanner and protocol mix')!;
+    expect(input.parts).toContainEqual({ term: 'psi', text: 'mix shift of 0.25 or more' });
+    for (const r of rows) expect(r.condition, r.name).not.toMatch(/\(PSI\)/);
   });
 
   it("a firing's method is shown by its plain name; the technical name is in the Term", () => {

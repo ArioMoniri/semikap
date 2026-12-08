@@ -135,7 +135,7 @@ test('Monitor › Alerts: the running-total limit and gradual shift by their pla
   expect(shown).toContain('or a gradual shift');
   expect(shown).toMatch(/Method\s+Running-total limit/);
   expect(shown).toMatch(/Method\s+Gradual shift check/);
-  expect(shown).not.toMatch(/CUSUM|Page-Hinkley/);
+  expect(shown).not.toMatch(/CUSUM|Page-Hinkley|\(PSI\)/);
   await expect(stop.getByRole('button', { name: 'Running-total limit', exact: true }).first()).toHaveAccessibleDescription(/CUSUM/);
 });
 
@@ -155,6 +155,17 @@ test.describe('at 1024 px', () => {
     expect(box.height).toBeLessThan(box.lineHeight * 1.5);
     expect(box.align).toBe('left');
     expect(await line.innerText()).toMatch(/^Each reader is scored against the other readers’ majority, and the AI against that same majority/);
+  });
+
+  test('Monitor › Alerts: no Term in the rules table wraps onto a line of its own', async ({ page }) => {
+    await page.goto('/#/monitor/alerts');
+    await page.getByTestId('monitoring-panel').getByRole('button', { name: '4 built-in rules are ready' }).click();
+    const list = page.getByTestId('stop-rule-list');
+    for (const name of ['running-total limit 4', 'gradual shift', 'mix shift of 0.25 or more']) {
+      const t = list.getByRole('button', { name, exact: true }).first();
+      const h = await t.evaluate((el) => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight));
+      expect(h, name).toBeLessThan(1.5);
+    }
   });
 
   test('Library: the models table fits; columns left out say where they are', async ({ page }) => {

@@ -564,7 +564,7 @@ const BUILT_IN: ReadonlyArray<{ layer: DriftLayer; name: string; watches: string
     watches: 'Scanner, software, kernel and slice thickness in the image headers',
     condition: (l) => [
       'A new value, a ',
-      { term: 'psi', text: `mix shift of ${l.psiAlarm} or more (PSI)` },
+      { term: 'psi', text: `mix shift of ${l.psiAlarm} or more` },
       ', or a clear change in a field (',
       { term: 'chi-square', text: 'chi-square' },
       ' or ',

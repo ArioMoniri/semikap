@@ -5,6 +5,7 @@
  * leaves out 0; "Too few cases or readers" below 3 readers or when any
  * reader has fewer than 10 cases with a reference, naming the reader.
  */
+import { term } from '../src/lib/ui/glossary';
 import { describe, expect, it } from 'vitest';
 import { READERS_CHIP_LABELS, READERS_CHIP_STATUS, READERS_MRMC_LINE, readersMeta, readersVerdict } from '../src/lib/benchmark/readers-verdict';
 import type { ReadersVsAi } from '../src/lib/agreement/reader-band';
@@ -129,6 +130,13 @@ describe('the reference line keeps its Term short (#119)', () => {
     const v = readersVerdict(result(0.8, [0.7, 0.9, 0.85]));
     expect(v.referenceTerm).toBe('the other readers’ majority');
     expect(v.reference).toContain(v.referenceTerm!);
+  });
+  it('the Term explains the reference without repeating the sentence it sits in', () => {
+    const v = readersVerdict(result(0.8, [0.7, 0.9, 0.85]));
+    const def = term('leave-one-out').definition;
+    // A screen reader reads the definition as the button's description, right after the sentence.
+    expect(def).not.toContain(v.referenceTerm!);
+    expect(v.reference).not.toContain(def.split(/[,;.]/)[0]!);
   });
   it('has no Term with a reference column', () => {
     expect(readersVerdict({ ...result(0.8, [0.7, 0.9, 0.85]), reference: 'column' }).referenceTerm).toBeUndefined();
