@@ -264,13 +264,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - **Two imports of the same file are no longer mixed (#85).** New comparison › Results to compare
-  lists each import of a file, and each batch run, as its own choice ("study.csv · imported 12:04"),
-  so a comparison binds one import. Results now store the import or run they came from in a new
-  `importId` field (older results are read from their id); export columns are unchanged. Wherever
-  results are shown together (the Leaderboard, or a comparison saved before this fix), every block
-  reads the same records: each model's newest result per case. The verdict, the paired tests, the
-  case means and the run and case counts agree, and the page says how many older results were left
-  out. The CSV and JSON exports still include every result.
+  lists each import of a file, and each batch run, as its own choice ("study.csv · imported 12:04",
+  with "(2)" for two in the same second), so a comparison binds one import. The setup's saved draft
+  keeps which import by its id, never the file name. Results now store the import or run they came
+  from in a new `importId` field (older results are read from their id); export columns are
+  unchanged. Wherever results are shown together (the Leaderboard, or a comparison saved before this
+  fix, in its list row, its page and its report), every block reads the same records: each model's
+  newest result per case. The verdict, the paired tests, the case means and the run and case counts
+  agree, and the page and the HTML report say how many repeated results for the same model and case
+  were left out. Two different files that share case ids (siteA.csv and siteB.csv) keep their cases
+  apart instead of one replacing the other. The CSV and JSON exports still include every result.
 - **Tester wave A.** Offline mid-session (#68): when the connection drops after the app was opened
   online and the viewer cannot load what a study needs, an open now says "Connect once…" within
   seconds instead of spinning, and the viewer reloads itself once back online. A viewer already used

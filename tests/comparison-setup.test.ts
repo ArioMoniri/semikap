@@ -50,7 +50,7 @@ async function exampleRecords(): Promise<BenchmarkRecord[]> {
 }
 
 /** The example's result set: one import of the file (lib/benchmark/result-sets.ts). */
-const EXAMPLE_SET = 'import:ex|segmentation-results.csv';
+const EXAMPLE_SET = 'import:ex';
 
 const ctx = (over: Partial<SetupContext> = {}): SetupContext => ({
   records: [],
@@ -292,6 +292,16 @@ describe('the draft', () => {
     expect(s.keys()).toEqual([profileScope('p1').key('tamias.evaluate.draft.v1')]);
     clearDraft('p1', s);
     expect(readDraft('p1', s)).toEqual(EMPTY_DRAFT);
+  });
+
+  it("keeps no file name: a set is kept by its key, and an older draft's name is dropped", async () => {
+    const s = memStore();
+    const { d } = await exampleDraft();
+    writeDraft('p1', d, s);
+    expect(s.getItem(s.keys()[0]!)).not.toMatch(/\.csv/);
+    for (const dataset of ['import:ex|study.csv', 'study.csv', 'name|study.csv'])
+      expect(sanitizeDraft({ type: 'segmentation', source: 'import', dataset }).dataset).toBeNull();
+    expect(sanitizeDraft({ type: 'segmentation', source: 'import', dataset: EXAMPLE_SET }).dataset).toBe(EXAMPLE_SET);
   });
 
   it('drops anything unknown when read back', () => {

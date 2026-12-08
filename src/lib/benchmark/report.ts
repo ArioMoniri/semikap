@@ -17,6 +17,7 @@ import { exportStudyDate, summarizeDicomManifest } from '../datasets/dicom-manif
 import type { RuntimeSummaryRow } from './runtime-log';
 import { firingTitle } from '../monitor/alert-rules';
 import type { AnswerReport } from './answer';
+import { setAsideText } from './result-sets';
 import { comparedText, decisionLabel, type StopRuleEntry } from '../monitor/stop-rules';
 import { formatP } from '../ui/format';
 
@@ -37,6 +38,8 @@ export interface ReportInput {
   profileName: string;
   generatedAt: string;
   records: BenchmarkRecord[];
+  /** Repeated results for the same model and case left out of `records` (newestPerCase). */
+  setAside?: number;
   summary: ReportSummaryRow[];
   /** Optional real-world monitoring section (concordance, drift, subgroups, checklist). */
   monitoring?: MonitoringReport;
@@ -569,6 +572,7 @@ export function generateHtmlReport(input: ReportInput): string {
     ...(showBenchmark
       ? [
           `<p class="runs">Runs: ${input.records.length}</p>`,
+          ...(input.setAside ? [`<p class="note">${escapeHtml(setAsideText(input.setAside))}</p>`] : []),
           '<table>',
           '<thead><tr>',
           '<th>Model</th><th>Version</th><th>Cases</th><th>Mean Dice</th>',

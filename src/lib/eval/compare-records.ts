@@ -164,7 +164,38 @@ export function recordMetric(r: BenchmarkRecord, m: CompareMetric): number | und
 }
 
 /**
- * model key → (case id → metric value), in record order. Models with no finite value
+ * The key a case is paired by. Usually its id, so model A from one file and
+ * model B from another pair on the cases they share. When two or more files
+ * each hold that case id for two or more models (siteA.csv and siteB.csv,
+ * both case001 to case024), the cases are different and the key is
+ * "<case id> · <file>", so each file's cases pair within that file and none
+ * replaces another.
+ */
+export function casePairing(records: readonly BenchmarkRecord[]): (r: BenchmarkRecord, caseId: string) => string {
+  // case id → dataset → models with that case there.
+  const where = new Map<string, Map<string, Set<string>>>();
+  for (const r of records) {
+    const model = recordModelKey(r);
+    for (const id of r.classificationCases?.length ? r.classificationCases.map((c) => c.caseId) : [r.case.caseId]) {
+      let byDataset = where.get(id);
+      if (!byDataset) where.set(id, (byDataset = new Map()));
+      let models = byDataset.get(r.datasetName);
+      if (!models) byDataset.set(r.datasetName, (models = new Set()));
+      models.add(model);
+    }
+  }
+  const apart = new Set<string>();
+  for (const [id, byDataset] of where) {
+    let paired = 0;
+    for (const models of byDataset.values()) if (models.size >= 2) paired++;
+    if (paired >= 2) apart.add(id);
+  }
+  return (r, caseId) => (apart.has(caseId) ? `${caseId} · ${r.datasetName}` : caseId);
+}
+
+/**
+ * model key → (case key → metric value), in record order; the case key is the
+ * case id, or "<case id> · <file>" for files that share case ids (casePairing). Models with no finite value
  * for this metric (e.g. HD95 was never computed or imported) are left out. For
  * 'brier', stored classification runs contribute one value per case,
  * (score − label)²; for 'auroc' each run contributes one value (its AUROC).
@@ -174,30 +205,32 @@ export function metricMapsByModel(
   metric: CompareMetric,
 ): Map<string, Map<string, number>> {
   const out = new Map<string, Map<string, number>>();
+  const keyOf = casePairing(records);
   for (const r of records) {
     if (metric === 'brier' && r.classificationCases?.length) {
       // Per-case squared error: the paired unit is the case, not the run.
       const k = recordModelKey(r);
       if (!out.has(k)) out.set(k, new Map());
-      for (const c of r.classificationCases) out.get(k)!.set(c.caseId, (c.score - c.label) ** 2);
+      for (const c of r.classificationCases) out.get(k)!.set(keyOf(r, c.caseId), (c.score - c.label) ** 2);
       continue;
     }
     const v = recordMetric(r, metric);
     if (v === undefined) continue;
     const k = recordModelKey(r);
     if (!out.has(k)) out.set(k, new Map());
-    out.get(k)!.set(r.case.caseId, v);
+    out.get(k)!.set(keyOf(r, r.case.caseId), v);
   }
   for (const [k, m] of out) if (![...m.values()].some(Number.isFinite)) out.delete(k);
   return out;
 }
 
-/** Lookup case id → patient id from the records that carry one. */
+/** Lookup case key (as metricMapsByModel keys it) → patient id, from the records that carry one. */
 export function patientOfCase(records: readonly BenchmarkRecord[]): (caseId: string) => string | undefined {
   const m = new Map<string, string>();
+  const keyOf = casePairing(records);
   for (const r of records) {
-    if (r.case.patientId) m.set(r.case.caseId, r.case.patientId);
-    for (const c of r.classificationCases ?? []) if (c.patientId) m.set(c.caseId, c.patientId);
+    if (r.case.patientId) m.set(keyOf(r, r.case.caseId), r.case.patientId);
+    for (const c of r.classificationCases ?? []) if (c.patientId) m.set(keyOf(r, c.caseId), c.patientId);
   }
   return (caseId) => m.get(caseId);
 }

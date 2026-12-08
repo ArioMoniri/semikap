@@ -40,7 +40,7 @@ import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } from '../lib/ui/workspace';
 import { parseSetupPath, setupPath, type SetupStep } from '../lib/ui/evaluate-route';
 import { useComparisonStore } from '../lib/state/comparisonStore';
-import { newestPerCase } from '../lib/benchmark/result-sets';
+import { newestPerCase, setAsideText } from '../lib/benchmark/result-sets';
 import { comparisonsUsing } from '../lib/benchmark/comparison-verdict';
 import type { Comparison } from '../lib/benchmark/comparisons';
 import { ComparisonsList } from './evaluate/ComparisonsList';
@@ -465,6 +465,7 @@ function LeaderboardResults({
       profileName: profileId!,
       generatedAt: now,
       records,
+      ...(counted.setAside > 0 ? { setAside: counted.setAside } : {}),
       summary,
       models: entries.filter((e) => used.has(e.hash)).map((e) => buildModelRecord(e, now)),
       ...(dicomDataset ? { dataset: dicomDataset } : {}),
@@ -513,9 +514,7 @@ function LeaderboardResults({
     <>
             {counted.setAside > 0 && (
               <InlineMessage>
-                {counted.setAside === 1 ? '1 older result' : `${counted.setAside} older results`} for the same model and case{' '}
-                {counted.setAside === 1 ? 'is' : 'are'} left out: each model's newest result per case is used. The CSV and JSON
-                include every result.
+                {setAsideText(counted.setAside)} The CSV and JSON include every result.
               </InlineMessage>
             )}
             <ComparisonAnswer

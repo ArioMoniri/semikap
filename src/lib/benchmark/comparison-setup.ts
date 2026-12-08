@@ -20,7 +20,7 @@ import {
   type NewComparison,
 } from './comparisons';
 import { recordModelKey } from '../eval/compare-records';
-import { resultSetKey, resultSets, type ResultSet } from './result-sets';
+import { isResultSetKey, resultSetKey, resultSets, type ResultSet } from './result-sets';
 import { displayNames, MIN_VERDICT_UNITS } from './verdict';
 import { count } from '../ui/format';
 import { SETUP_STEPS, type SetupStep } from '../ui/evaluate-route';
@@ -144,7 +144,8 @@ export function sanitizeDraft(raw: unknown): SetupDraft {
   return {
     type,
     source: source && typeOption(type).sources.includes(source) ? source : null,
-    dataset: typeof r.dataset === 'string' && r.dataset ? r.dataset : null,
+    // A set's key, never a file name; an older draft's name is dropped.
+    dataset: isResultSetKey(r.dataset) ? r.dataset : null,
     models: [...new Set(strings(r.models))],
     name: typeof r.name === 'string' ? r.name.slice(0, 200) : '',
     nameEdited: r.nameEdited === true,

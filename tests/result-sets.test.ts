@@ -18,8 +18,14 @@ import {
   toggleModel,
   type SetupContext,
 } from '../src/lib/benchmark/comparison-setup';
-import { importKeyOf, newestPerCase, resultSetKey, whenLabel } from '../src/lib/benchmark/result-sets';
-import { pairedAtDefaults } from '../src/lib/benchmark/comparison-verdict';
+import { importKeyOf, isResultSetKey, newestPerCase, resultSetKey, setAsideText, whenLabel } from '../src/lib/benchmark/result-sets';
+import { boundResults, pairedAtDefaults } from '../src/lib/benchmark/comparison-verdict';
+import type { Comparison } from '../src/lib/benchmark/comparisons';
+import { generateHtmlReport } from '../src/lib/benchmark/report';
+import { metricMapsByModel, patientOfCase } from '../src/lib/eval/compare-records';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ComparisonsList } from '../src/components/evaluate/ComparisonsList';
 import { summarizeSegmentation, type BenchmarkRecord } from '../src/lib/benchmark/types';
 import { batchRecordId } from '../src/lib/benchmark/batch-pair';
 
@@ -142,7 +148,19 @@ describe('which import a record came from', () => {
     expect(importKeyOf(rec(runId, { model: { name: 'm', version: '1', sha256: '' } }))).toBe('run12345');
     // Anything else is grouped by its dataset name, as before.
     expect(importKeyOf(rec('3f1c-uuid'))).toBe('');
-    expect(resultSetKey(rec('3f1c-uuid'))).toBe('name|d.csv');
+    expect(resultSetKey(rec('3f1c-uuid'))).toMatch(/^name:[0-9a-f]{8}$/);
+    expect(resultSetKey(rec('3f1c-uuid', { datasetName: 'e.csv' }))).not.toBe(resultSetKey(rec('3f1c-uuid')));
+  });
+
+  it('keys a set without its file name, so a draft can keep the key', () => {
+    const named = rec('x', { importId: 'feedbeef', datasetName: 'Jane Doe study.csv' });
+    expect(resultSetKey(named)).toBe('import:feedbeef');
+    expect(resultSetKey(rec('3f1c-uuid', { datasetName: 'Jane Doe study.csv' }))).not.toMatch(/Jane/);
+    expect(isResultSetKey('import:feedbeef')).toBe(true);
+    expect(isResultSetKey(resultSetKey(rec('3f1c-uuid')))).toBe(true);
+    // What older drafts kept (a key with the name, or the name alone) is not a key.
+    for (const old of ['import:feedbeef|study.csv', 'name|study.csv', 'study.csv', '', 3, null])
+      expect(isResultSetKey(old), String(old)).toBe(false);
   });
 
   it('labels times plainly: the time today, the date before', () => {
@@ -150,5 +168,130 @@ describe('which import a record came from', () => {
     expect(whenLabel(new Date(2026, 2, 2, 12, 4).toISOString(), now)).toBe('12:04');
     expect(whenLabel(new Date(2026, 2, 1, 9, 30).toISOString(), now)).toBe('1 Mar, 09:30');
     expect(whenLabel(new Date(2025, 11, 3, 9, 30).toISOString(), now)).toBe('3 Dec 2025, 09:30');
+  });
+});
+
+/** The re-export as some tools write it: no patient ids and no HD95. */
+const bare = (rows: SegResultRow[]) => rows.map(({ patientId: _p, hd95Mm: _h, ...r }) => r);
+
+const savedOver = (records: BenchmarkRecord[]): Comparison => ({
+  schema: 'tamias.comparison.v1',
+  id: 'cmp-0011223344556677',
+  name: 'nnUNet-3d vs UNet-baseline',
+  type: 'segmentation',
+  source: 'import',
+  models: [
+    { id: 'nnUNet-3d@imported', name: 'nnUNet-3d' },
+    { id: 'UNet-baseline@imported', name: 'UNet-baseline' },
+  ],
+  cases: 24,
+  dataset: 'study.csv',
+  results: { store: 'benchmark-records', recordIds: records.map((r) => r.id) },
+  createdAt: '2026-03-02T12:05:00Z',
+  updatedAt: '2026-03-02T12:05:00Z',
+});
+
+describe('a comparison saved before imports were told apart (bound to both)', () => {
+  async function scenario() {
+    const rows = await exampleRows();
+    const v1 = importOf(rows, 'aaaa1111', '2026-03-02T12:04:00Z');
+    const v2 = importOf(bare(swapped(rows)), 'bbbb2222', '2026-03-02T12:30:00Z');
+    const all = [...v1, ...v2];
+    return { v1, v2, all, c: savedOver(all) };
+  }
+
+  it('counts the newest result per model and case, as the Leaderboard does, and keeps every bound id', async () => {
+    const { v2, all, c } = await scenario();
+    const bound = boundResults(c, all);
+    expect(bound.changed).toBe(false);
+    expect(bound.all.map((r) => r.id)).toEqual(all.map((r) => r.id));
+    expect(bound.records.map((r) => r.id)).toEqual(v2.map((r) => r.id));
+    expect(bound.setAside).toBe(48);
+    expect(c.results.store === 'benchmark-records' && c.results.recordIds).toEqual(all.map((r) => r.id));
+  });
+
+  it("the list's verdict is the page's: the newest import's, on 24 cases with no patients from the older one", async () => {
+    const { v2, all, c } = await scenario();
+    // The page shows bound.all through the results view, which counts newestPerCase of it.
+    const page = pairedAtDefaults(newestPerCase(boundResults(c, all).all).records)!;
+    const list = pairedAtDefaults(boundResults(c, all).records)!;
+    expect(list).toEqual(page);
+    expect(page).toEqual(pairedAtDefaults(v2));
+    expect(page.verdict.sentence).toMatch(/across 24 cases\.$/);
+    // Merging every bound result would pair by the older import's patients instead.
+    expect(pairedAtDefaults(all)!.verdict.sentence).toMatch(/patients/);
+
+    // The list row itself (the real component), against a comparison of the newest import alone.
+    const row = (cmp: Comparison, records: BenchmarkRecord[]) =>
+      renderToStaticMarkup(
+        createElement(ComparisonsList, {
+          list: [cmp],
+          loaded: true,
+          records,
+          onNew() {},
+          onExample() {},
+          onOpenLeaderboard() {},
+          onSaveResults() {},
+        })
+      ).match(/data-chip="([^"]+)"/)?.[1];
+    expect(row(c, all)).toBe(page.verdict.chip);
+    expect(row(c, all)).toBe(row(savedOver(v2), v2));
+  });
+});
+
+describe('two files that share case ids', () => {
+  const asFile = (rows: SegResultRow[], datasetName: string, importId: string, createdAt: string) =>
+    segRowsToRecords(rows, { profileId: 'p', appVersion: 'test', datasetName, createdAt, importId });
+
+  it('are different cases: neither replaces the other, and each pairs within its file', async () => {
+    const rows = await exampleRows();
+    const a = asFile(rows, 'siteA.csv', 'aaaa1111', '2026-03-02T12:04:00Z');
+    const b = asFile(swapped(rows), 'siteB.csv', 'bbbb2222', '2026-03-02T12:30:00Z');
+    const all = [...a, ...b];
+    expect(newestPerCase(all)).toEqual({ records: all, setAside: 0 });
+    const maps = metricMapsByModel(all, 'dice');
+    for (const m of maps.values()) expect(m.size).toBe(48);
+    const nn = maps.get('nnUNet-3d@imported')!;
+    expect(nn.get('case001 · siteA.csv')).toBe(rows.find((r) => r.caseId === 'case001' && r.model === 'nnUNet-3d')!.dice);
+    expect(nn.get('case001 · siteB.csv')).toBe(rows.find((r) => r.caseId === 'case001' && r.model === 'UNet-baseline')!.dice);
+    expect(patientOfCase(all)('case001 · siteB.csv')).toBe(rows.find((r) => r.caseId === 'case001')!.patientId);
+    expect(pairedAtDefaults(all)!.verdict.sentence).toMatch(/48 cases|patients, 48 cases/);
+  });
+
+  it('still pair across files when each file holds one model', async () => {
+    const rows = await exampleRows();
+    const a = asFile(rows.filter((r) => r.model === 'nnUNet-3d'), 'a.csv', 'aaaa1111', '2026-03-02T12:04:00Z');
+    const b = asFile(rows.filter((r) => r.model === 'UNet-baseline'), 'b.csv', 'bbbb2222', '2026-03-02T12:30:00Z');
+    const all = [...a, ...b];
+    const maps = metricMapsByModel(all, 'dice');
+    expect([...maps.values()].map((m) => m.size)).toEqual([24, 24]);
+    expect(maps.get('nnUNet-3d@imported')!.has('case001')).toBe(true);
+    expect(pairedAtDefaults(all)).toEqual(pairedAtDefaults(asFile(rows, 'one.csv', 'cccc3333', '2026-03-02T12:04:00Z')));
+  });
+});
+
+describe('repeated results and their wording', () => {
+  it('a row repeated within one file counts once, and is called repeated, not older', async () => {
+    const rows = await exampleRows();
+    const twice = importOf([...rows, ...rows], 'aaaa1111', '2026-03-02T12:04:00Z');
+    expect(newestPerCase(twice).setAside).toBe(48);
+    expect(setAsideText(48)).toBe("48 repeated results for the same model and case are left out: each model's last result per case is used.");
+    expect(setAsideText(1)).toBe("1 repeated result for the same model and case is left out: each model's last result per case is used.");
+  });
+
+  it('the report says how many were left out', () => {
+    const html = (setAside?: number) =>
+      generateHtmlReport({ profileName: 'Local', generatedAt: '2026-03-02', records: [], summary: [], ...(setAside ? { setAside } : {}) });
+    expect(html(48)).toContain('48 repeated results for the same model and case are left out');
+    expect(html()).not.toContain('repeated result');
+  });
+
+  it('two imports in the same second are numbered', async () => {
+    const rows = (await exampleRows()).slice(0, 4);
+    const a = importOf(rows, 'aaaa1111', '2026-03-02T12:04:05Z');
+    const b = importOf(rows, 'bbbb2222', '2026-03-02T12:04:05Z');
+    const labels = datasetsFor('segmentation', [...a, ...b], new Date('2026-03-02T12:10:00Z')).map((s) => s.label);
+    expect(new Set(labels).size).toBe(2);
+    expect(labels.filter((l) => l.endsWith(' (2)'))).toHaveLength(1);
   });
 });

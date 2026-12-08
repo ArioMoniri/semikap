@@ -12,18 +12,24 @@
  * time, which every record of one import shares. Other results (classification
  * runs, encoder benchmarks) are grouped by their dataset name, as before.
  *
+ * A set's key holds no file name (a draft that keeps it is stored in the
+ * browser): an import or run is keyed by its id, anything else by a short
+ * hash of its dataset name.
+ *
  * Which results count (newestPerCase): one result per model, case and
  * measure, the newest. Results are stored in the order they were added, so
- * the newest is the last. The verdict, the paired tests, the case means and
- * the case and run counts all read the same records; older results for the
- * same model and case stay stored and exported, and the page says how many
- * were left out.
+ * the newest is the last; two files that share case ids both count
+ * (casePairing). The
+ * verdict, the paired tests, the case means and the case and run counts all
+ * read the same records, on the Leaderboard and for a saved comparison (see
+ * boundResults); repeated results for the same model and case stay stored and
+ * exported, and the page and the report say how many were left out.
  *
  * Pure; tests/result-sets.test.ts.
  */
 
 import type { BenchmarkRecord } from './types';
-import { recordModelKey } from '../eval/compare-records';
+import { casePairing, recordModelKey } from '../eval/compare-records';
 
 /** Where a set came from: a file import, a batch run, or anything else (by dataset name). */
 export type ResultSetKind = 'import' | 'run' | 'other';
@@ -50,10 +56,28 @@ function kindOf(r: BenchmarkRecord): ResultSetKind {
   return r.id.startsWith('batch:') ? 'run' : 'import';
 }
 
-/** The set a record belongs to: its dataset name, and its import or run when known. */
+/** FNV-1a, 32 bits, as 8 hex digits: a dataset name's stand-in in a key. */
+function nameHash(name: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < name.length; i++) {
+    h ^= name.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * The set a record belongs to: `import:<id>` for an import or run, else
+ * `name:<hash of the dataset name>`. No file name, so a key may be stored.
+ */
 export function resultSetKey(r: BenchmarkRecord): string {
   const imp = importKeyOf(r);
-  return imp ? `import:${imp}|${r.datasetName}` : `name|${r.datasetName}`;
+  return imp ? `import:${imp}` : `name:${nameHash(r.datasetName)}`;
+}
+
+/** Whether a stored value has the shape of a set key (anything else, such as an older draft's file name, is dropped). */
+export function isResultSetKey(v: unknown): v is string {
+  return typeof v === 'string' && /^(import:[^|]+|name:[0-9a-f]{8})$/.test(v);
 }
 
 export interface ResultSet {
@@ -85,7 +109,7 @@ export function whenLabel(iso: string, now: Date = new Date(), seconds = false):
 /**
  * The sets among `records`, newest first, each with what it covers. Imports
  * and runs are labelled with their time; two that would read the same get
- * seconds too.
+ * seconds too, and two in the same second a number: "(2)" for the later.
  */
 export function resultSets(
   records: readonly BenchmarkRecord[],
@@ -109,11 +133,19 @@ export function resultSets(
     s.kind === 'other' ? s.name : `${s.name} · ${s.kind === 'run' ? 'run' : 'imported'} ${whenLabel(s.first, now, seconds)}`;
   const plain = new Map<string, number>();
   for (const s of by.values()) plain.set(label(s, false), (plain.get(label(s, false)) ?? 0) + 1);
-  return [...by.entries()]
-    .map(([key, s]) => ({
+  const labelled = [...by.entries()].map(([key, s]) => ({ key, s, label: label(s, (plain.get(label(s, false)) ?? 0) > 1) }));
+  // Still the same (imported in the same second): number them in the order they came.
+  const seen = new Map<string, number>();
+  for (const x of [...labelled].sort((a, b) => a.s.first.localeCompare(b.s.first) || a.key.localeCompare(b.key))) {
+    const n = (seen.get(x.label) ?? 0) + 1;
+    seen.set(x.label, n);
+    if (n > 1) x.label = `${x.label} (${n})`;
+  }
+  return labelled
+    .map(({ key, s, label: l }) => ({
       key,
       name: s.name,
-      label: label(s, (plain.get(label(s, false)) ?? 0) > 1),
+      label: l,
       kind: s.kind,
       cases: s.cases.size,
       models: s.models.size,
@@ -122,24 +154,41 @@ export function resultSets(
     .sort((a, b) => b.newest.localeCompare(a.newest) || a.label.localeCompare(b.label));
 }
 
-/** What one result is a result for: task, model, case and (for encoders) the measure. */
-function resultOf(r: BenchmarkRecord): string {
+/**
+ * What one result is a result for: task, model, case and (for encoders) the
+ * measure. The case is keyed as the paired tests key it (casePairing), so two
+ * files that share case ids stay apart and a re-export under another name
+ * replaces the earlier one.
+ */
+function resultOf(r: BenchmarkRecord, caseKey: (r: BenchmarkRecord, caseId: string) => string): string {
   const measure = r.foundation ? `${r.foundation.kind}/${r.foundation.metric}` : '';
-  return `${r.task}\u0000${recordModelKey(r)}\u0000${r.case.caseId}\u0000${measure}`;
+  return [r.task, recordModelKey(r), caseKey(r, r.case.caseId), measure].join('\u0000');
 }
 
 export interface CountedResults {
   /** The newest result per model, case and measure, in stored order. */
   records: BenchmarkRecord[];
-  /** Older results for the same model and case, left out. */
+  /** Repeated results for the same model and case (an earlier import, or a repeated row), left out. */
   setAside: number;
 }
 
 /** The results that count: the newest per model, case and measure (see the file comment). */
 export function newestPerCase(records: readonly BenchmarkRecord[]): CountedResults {
+  const caseKey = casePairing(records);
+  const keys = records.map((r) => resultOf(r, caseKey));
   const last = new Map<string, number>();
-  records.forEach((r, i) => last.set(resultOf(r), i));
+  keys.forEach((k, i) => last.set(k, i));
   if (last.size === records.length) return { records: [...records], setAside: 0 };
-  const kept = records.filter((r, i) => last.get(resultOf(r)) === i);
+  const kept = records.filter((_, i) => last.get(keys[i]!) === i);
   return { records: kept, setAside: records.length - kept.length };
+}
+
+/**
+ * What the page and the report say about the results left out: "3 repeated
+ * results for the same model and case are left out: …". Repeated, not older:
+ * they may be an earlier import or a row repeated within one file.
+ */
+export function setAsideText(n: number): string {
+  const what = n === 1 ? '1 repeated result' : `${n} repeated results`;
+  return `${what} for the same model and case ${n === 1 ? 'is' : 'are'} left out: each model's last result per case is used.`;
 }
