@@ -441,6 +441,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Evaluate › Check a bundle also checks case-level.csv (#110).** The per-case table, and
+  classification-cases.csv when there is one, must be exactly what records.json gives, so an edited
+  value with SHA256SUMS recomputed no longer passes. report.html is a readable rendering: METHODS.txt
+  and the check say it is not verified.
 - **Run comparison is never lost on a slow machine (#106).** Run (and Next, and Ctrl+Enter) could be
   pressed while New comparison was still reading the stored results or adding the example. The press
   was judged against the empty draft and dropped, so Run did nothing. The button now stays disabled
