@@ -20,7 +20,7 @@ import {
   type ComparisonType,
   type NewComparison,
 } from './comparisons';
-import { caseCount, recordModelKey } from '../eval/compare-records';
+import { caseCount, caseIdsOf, recordModelKey } from '../eval/compare-records';
 import { isResultSetKey, resultSetKey, resultSets, type ResultSet } from './result-sets';
 import { displayNames, MIN_VERDICT_UNITS } from './verdict';
 import { count } from '../ui/format';
@@ -237,7 +237,7 @@ export function chooseReads(d: SetupDraft, id: string): SetupDraft {
 
 /** Choose a Library dataset: a different one clears the models. */
 export function chooseLibraryDataset(d: SetupDraft, id: string): SetupDraft {
-  return d.libraryDataset === id ? d : { ...d, libraryDataset: id, models: [] };
+  return d.libraryDataset === id ? d : { ...d, libraryDataset: id, dataset: null, models: [] };
 }
 
 export function chooseDataset(d: SetupDraft, dataset: string): SetupDraft {
@@ -295,6 +295,10 @@ export interface LibraryDatasetChoice {
   version: string;
   fingerprint: string;
   cases: readonly { caseId: string; reference: boolean }[];
+  /** Built from a DICOM folder (case ids are keyed hashes of series UIDs), imported as a manifest, or the example. */
+  kind?: 'dicom' | 'manifest' | 'example';
+  /** When it last changed (ISO): the newest is chosen first. */
+  changedAt?: string;
 }
 
 export function libraryChoice(e: DatasetEntry): LibraryDatasetChoice {
@@ -305,6 +309,8 @@ export function libraryChoice(e: DatasetEntry): LibraryDatasetChoice {
     version: v.id,
     fingerprint: v.fingerprint,
     cases: v.manifest.cases.map((c) => ({ caseId: c.caseId, reference: c.groundTruthAvailable })),
+    kind: e.source === 'dicom-folder' ? 'dicom' : e.source,
+    changedAt: e.updatedAt,
   };
 }
 
@@ -324,6 +330,12 @@ export interface SetupContext {
    * keyed by the original ids still match its cases.
    */
   caseKeys?: ReadonlyMap<string, string>;
+  /**
+   * A stored result's case id → the case id a DICOM folder dataset gives the
+   * series with that UID (lib/datasets/dicom-manifest.ts seriesCaseId), so
+   * results named by series UID match its cases.
+   */
+  seriesKeys?: ReadonlyMap<string, string>;
 }
 
 /** Benchmark-record tasks each type compares. */
@@ -345,10 +357,6 @@ function ofType(type: ComparisonType, records: readonly BenchmarkRecord[]): Benc
   );
 }
 
-/** Case ids a record scores: one, or a classification run's cases. */
-function caseIdsOf(r: BenchmarkRecord): string[] {
-  return r.classificationCases?.length ? r.classificationCases.map((c) => c.caseId) : [r.case.caseId];
-}
 
 /** One import or run of results a comparison can bind (lib/benchmark/result-sets.ts). */
 export type DatasetOption = ResultSet;
@@ -421,8 +429,10 @@ function casesByModel(d: SetupDraft, ctx: SetupContext): Map<string, Set<string>
     for (const r of ofType(d.type, ctx.records)) if (resultSetKey(r) === d.dataset) add(recordModelKey(r), caseIdsOf(r));
   } else if (d.type && usesRecords(d.type) && d.source === 'dataset') {
     const match = datasetMatcher(d, ctx);
-    if (match) {
+    const set = datasetSetKey(d, ctx);
+    if (match && set) {
       for (const r of ofType(d.type, ctx.records)) {
+        if (resultSetKey(r) !== set) continue;
         const k = match(r.case.caseId);
         if (k) add(recordModelKey(r), [k]);
       }
@@ -446,9 +456,59 @@ function datasetMatcher(d: SetupDraft, ctx: SetupContext): ((caseId: string) => 
   const ids = new Set(lib.cases.map((c) => c.caseId));
   return (caseId) => {
     if (ids.has(caseId)) return caseId;
-    const p = ctx.caseKeys?.get(caseId);
-    return p !== undefined && ids.has(p) ? p : null;
+    for (const keys of [ctx.caseKeys, ctx.seriesKeys]) {
+      const p = keys?.get(caseId);
+      if (p !== undefined && ids.has(p)) return p;
+    }
+    return null;
   };
+}
+
+/** A results file (or run) with results on the chosen dataset's cases. */
+export interface DatasetResultSet {
+  key: string;
+  label: string;
+  /** Dataset cases it has a result for. */
+  cases: number;
+  newest: string;
+}
+
+/**
+ * The result sets that cover the chosen dataset, the default first: the one
+ * covering the most cases, then the newest. Two files holding the same case
+ * ids (two sites) are never pooled: a comparison counts one of them.
+ */
+export function datasetResultSets(d: SetupDraft, ctx: SetupContext, now: Date = new Date()): DatasetResultSet[] {
+  if (!d.type || !usesRecords(d.type) || d.source !== 'dataset') return [];
+  const match = datasetMatcher(d, ctx);
+  if (!match) return [];
+  const records = ofType(d.type, ctx.records);
+  // The sets and their labels as everywhere else (lib/benchmark/result-sets.ts): an import or run each, and one "Scored in the app".
+  const labels = new Map(resultSets(records, caseIdsOf, now).map((x) => [x.key, x.label]));
+  const by = new Map<string, { cases: Set<string>; newest: string }>();
+  for (const r of records) {
+    const k = match(r.case.caseId);
+    if (!k) continue;
+    const key = resultSetKey(r);
+    const g = by.get(key) ?? { cases: new Set<string>(), newest: '' };
+    g.cases.add(k);
+    if (r.createdAt > g.newest) g.newest = r.createdAt;
+    by.set(key, g);
+  }
+  return [...by]
+    .map(([key, g]) => ({
+      key,
+      label: labels.get(key) ?? key,
+      cases: g.cases.size,
+      newest: g.newest,
+    }))
+    .sort((a, b) => b.cases - a.cases || b.newest.localeCompare(a.newest));
+}
+
+/** The set a dataset comparison counts: the one chosen, else the default. */
+function datasetSetKey(d: SetupDraft, ctx: SetupContext): string | null {
+  const sets = datasetResultSets(d, ctx);
+  return (d.dataset && sets.find((x) => x.key === d.dataset)?.key) || sets[0]?.key || null;
 }
 
 /** Step 2's live preview for a dataset: its cases, those with a reference, and how many each model covers. */
@@ -564,7 +624,11 @@ export function stepIssues(step: SetupStep, d: SetupDraft, ctx: SetupContext): s
       if (d.source === 'dataset') {
         if (!ctx.datasets?.length) return ['Add a dataset in Library first.'];
         if (!chosenLibrary(d, ctx)) return ['Choose a dataset.'];
-        if (casesByModel(d, ctx).size === 0) return ['No stored results cover these cases. Import results for them first.'];
+        if (casesByModel(d, ctx).size === 0) {
+          return chosenLibrary(d, ctx)!.kind === 'dicom'
+            ? ['Results must name each case by its series UID.']
+            : ['No stored results cover these cases. Import results for them first.'];
+        }
         return [];
       }
       const sets = datasetsFor(d.type, ctx.records);
@@ -610,6 +674,19 @@ export function reachableStep(requested: SetupStep, d: SetupDraft, ctx: SetupCon
   return SETUP_STEPS.indexOf(first) < SETUP_STEPS.indexOf(requested) ? first : requested;
 }
 
+/**
+ * Why Next (Run comparison, on Review) cannot be pressed yet, or null when it
+ * can. Until the stored results are read and the address's starting choices
+ * applied, a press would be judged against a draft that is about to change,
+ * and lost: on a slow machine Run did nothing (#106). The button stays
+ * disabled and shows this instead.
+ */
+export function nextWait(step: SetupStep, s: { ready: boolean; pendingQuery: boolean; busy: string | null }): string | null {
+  if (s.busy) return s.busy;
+  if (!s.ready || s.pendingQuery) return `${step === 'review' ? 'Run' : 'Next'} is available once your results are read.`;
+  return null;
+}
+
 /** Notes for the review step: what is worth knowing but does not block the run. */
 export function reviewNotes(d: SetupDraft, ctx: SetupContext): string[] {
   const out: string[] = [];
@@ -633,6 +710,8 @@ export interface SetupPreview {
   casesNote: string | null;
   models: string[];
   dataset: string | null;
+  /** A dataset's cases no chosen model has results for: "6 cases have no results and are left out." */
+  leftOut?: string | null;
 }
 
 /** The live summary beside the steps. */
@@ -661,11 +740,19 @@ export function setupPreview(d: SetupDraft, ctx: SetupContext): SetupPreview {
   const lib = d.source === 'dataset' ? chosenLibrary(d, ctx) : null;
   if (d.source === 'dataset') {
     const refs = lib ? lib.cases.filter((c) => c.reference).length : 0;
+    // What a run saves: the chosen models' results in the chosen set, counted as the comparison counts them.
+    const covered = new Set<string>();
+    for (const [m, s] of byModel) if (d.models.length === 0 || d.models.includes(m)) for (const c of s) covered.add(c);
+    const bound = d.models.length > 0 ? boundRecords(d, ctx.records, ctx) : [];
+    const saved = bound.length > 0 ? caseCount(bound) : covered.size;
+    const left = lib ? lib.cases.length - covered.size : 0;
     return {
-      cases: lib?.cases.length || null,
+      // Before any results cover it, the dataset's own size.
+      cases: lib ? (covered.size > 0 ? saved : lib.cases.length) : null,
       casesNote: lib ? [`${refs} with a reference`, both === null ? null : `${both} shared`].filter(Boolean).join(' · ') : null,
       models,
       dataset: lib ? `${lib.name}, version ${shortVersion(lib.version)}` : null,
+      leftOut: lib && covered.size > 0 && left > 0 ? `${count(left, 'case')} ${left === 1 ? 'has' : 'have'} no results and ${left === 1 ? 'is' : 'are'} left out.` : null,
     };
   }
   const all = new Set<string>();
@@ -686,6 +773,8 @@ export interface CasesTable {
   rows: { caseId: string; has: boolean[] }[];
   /** All cases, of which `rows` are the first. */
   total: number;
+  /** A dataset's cases with no results, left out of the rows. */
+  uncovered?: number;
 }
 
 export function casesTable(d: SetupDraft, ctx: SetupContext, limit = 8): CasesTable {
@@ -694,11 +783,10 @@ export function casesTable(d: SetupDraft, ctx: SetupContext, limit = 8): CasesTa
   const nameOf = displayNames(ids);
   const all = new Set<string>();
   for (const id of ids) for (const c of byModel.get(id) ?? []) all.add(c);
-  // A dataset lists every one of its cases, scored or not, under the id the results use where one does.
+  // A dataset lists its covered cases, under the id the results use; the rest are a count.
   const lib = d.source === 'dataset' ? chosenLibrary(d, ctx) : null;
   const shownAs = new Map<string, string>();
   if (lib) {
-    for (const c of lib.cases) all.add(c.caseId);
     const match = datasetMatcher(d, ctx)!;
     for (const r of ctx.records) {
       const k = match(r.case.caseId);
@@ -711,6 +799,7 @@ export function casesTable(d: SetupDraft, ctx: SetupContext, limit = 8): CasesTa
     models: ids.map(nameOf),
     rows: cases.slice(0, limit).map((k) => ({ caseId: label(k), has: ids.map((m) => byModel.get(m)?.has(k) ?? false) })),
     total: cases.length,
+    ...(lib ? { uncovered: lib.cases.length - cases.length } : {}),
   };
 }
 
@@ -723,14 +812,16 @@ export function casesTable(d: SetupDraft, ctx: SetupContext, limit = 8): CasesTa
 export function boundRecords(
   d: SetupDraft,
   records: readonly BenchmarkRecord[],
-  ctx?: Pick<SetupContext, 'datasets' | 'caseKeys'>
+  ctx?: Pick<SetupContext, 'datasets' | 'caseKeys' | 'seriesKeys'>
 ): BenchmarkRecord[] {
   if (!d.type || !usesRecords(d.type)) return [];
   const models = new Set(d.models);
   const mine = ofType(d.type, records).filter((r) => models.has(recordModelKey(r)));
   if (d.source === 'dataset') {
-    const match = ctx ? datasetMatcher(d, { records, traces: [], registry: [], files: { images: 0, masks: 0, paired: 0 }, ...ctx }) : null;
-    return match ? mine.filter((r) => match(r.case.caseId) !== null) : [];
+    const full: SetupContext = { traces: [], registry: [], files: { images: 0, masks: 0, paired: 0 }, ...ctx, records };
+    const match = ctx ? datasetMatcher(d, full) : null;
+    const set = match ? datasetSetKey(d, full) : null;
+    return match && set ? mine.filter((r) => resultSetKey(r) === set && match(r.case.caseId) !== null) : [];
   }
   return mine.filter((r) => resultSetKey(r) === d.dataset);
 }

@@ -45,6 +45,8 @@ export function ComparisonDetails({ comparison: c }: { comparison: Comparison })
   return (
     <CollapsibleSection
       title="About this comparison"
+      // Said where it is seen with the section folded; the full sentence is inside.
+      trailing={used?.flag ?? undefined}
       className="mb-3 rounded-sm border border-line bg-panel"
       contentClassName="px-3 pb-3"
     >

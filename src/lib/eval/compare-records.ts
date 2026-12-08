@@ -207,7 +207,7 @@ export function casePairing(records: readonly BenchmarkRecord[]): CasePairing {
 }
 
 /** The case ids a record holds: its case, or a classification run's cases. */
-function caseIdsOf(r: BenchmarkRecord): string[] {
+export function caseIdsOf(r: BenchmarkRecord): string[] {
   return r.classificationCases?.length ? r.classificationCases.map((c) => c.caseId) : [r.case.caseId];
 }
 

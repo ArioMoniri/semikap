@@ -273,8 +273,8 @@ describe('migration of the one stored DICOM dataset', () => {
     expect(e!.history.map((h) => h.what)).toEqual(['added', 'moved']);
     expect(v.fingerprint).toBe((await computeDatasetLockV2(old.manifest, {}, old.builtAt)).fingerprint);
     expect(e!.history[0]!.version).toBe(v.id);
-    // Still readable where Evaluate reads it.
-    expect(d.legacy.getItem(profileScope('p1').key('tamias.dicomdataset.v1'))).not.toBeNull();
+    // The old key is removed once its dataset is in Library: nothing reads it any more.
+    expect(d.legacy.getItem(profileScope('p1').key('tamias.dicomdataset.v1'))).toBeNull();
     // A second read, or two at once, moves nothing again.
     const again = await Promise.all([listDatasets('p1', d), listDatasets('p1', d)]);
     expect(again.map((l) => l.length)).toEqual([1, 1]);
@@ -443,8 +443,10 @@ describe('the version a comparison used', () => {
     const e = await addDicomDataset('p1', 'Liver set', await buildDicomManifest([header('1.1'), seg('1.1')], 'x', SALT), d);
     const v = currentVersion(e);
     const ref = { id: e.id, name: 'Liver set', version: v.id, fingerprint: v.fingerprint };
-    expect(datasetRefText(ref, [e])).toEqual({ text: `Liver set, version ${shortVersion(v.id)}`, note: null });
+    expect(datasetRefText(ref, [e])).toEqual({ text: `Liver set, version ${shortVersion(v.id)}`, note: null, flag: null });
     const more = await rebuildDataset('p1', e.id, await buildDicomManifest([header('1.1'), seg('1.1'), header('1.3')], 'x', SALT), d);
+    // A short flag for the folded header, and the full note inside.
+    expect(datasetRefText(ref, [more.entry]).flag).toBe('Newer dataset version in Library');
     expect(datasetRefText(ref, [more.entry]).note).toBe(
       `The dataset has a newer version (${shortVersion(currentVersion(more.entry).id)}). This comparison keeps the one it used.`
     );
@@ -454,6 +456,7 @@ describe('the version a comparison used', () => {
     expect(datasetRefText(ref, [])).toEqual({
       text: `Liver set, version ${shortVersion(v.id)}`,
       note: 'The dataset was deleted from Library. This comparison keeps its results.',
+      flag: 'Dataset deleted from Library',
     });
   });
 

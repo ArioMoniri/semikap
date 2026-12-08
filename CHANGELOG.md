@@ -18,6 +18,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   Library › Datasets › Details gains "Compare models on it", and Delete names the comparisons
   that use the dataset first. Evaluate › Analysis's "Dataset manifest" block is now one line,
   "Datasets are in Library", and reports and bundles read the dataset from Library (#96).
+  With a dataset in Library, step 2 starts from it and the older sources fold under "Other ways
+  to choose cases". One results file (or run) is counted at a time, the newest covering the most
+  cases unless another is chosen under "Results to count", so two sites' files with the same case
+  ids are never pooled; the cases shown before Run are the cases saved, and cases without results
+  are counted ("6 cases have no results and are left out."). A DICOM folder dataset matches results
+  named by series UID through the same keyed hash it used, and says "Results must name each case by
+  its series UID." when none match. Without a dataset, step 2 offers "Add the example set", and the
+  example set offers "Use example results for it" (two models on its one case, too few for a
+  verdict). "About this comparison" says "Newer dataset version in Library" or "Dataset deleted
+  from Library" while folded. The old stored-dataset key is removed once moved to Library.
+- **Evaluate › Leaderboard: choose which results files count (#95, #87).** By default the
+  Leaderboard counts every results file of a task, except a file for which a newer file reports the
+  same model on some of the same cases: a re-import or re-export replaces the older file, and files
+  that each hold another model (nnunet.csv, then unet.csv) pair. When a task has results in more
+  than one file, a line says "Counting results from …" with Change, which opens a list of the files,
+  and names any older file left out. Nothing is stored until a choice is made in that list; from
+  then on a file added for a chosen task is offered ("A newer file was added. Use it?"), never used
+  on its own, and a task with nothing chosen counts its default files. Results scored in the app
+  (one case at a time) are one set per task, "Scored in the app". The verdict, case means, counts,
+  CSV, JSON and report read the same chosen files; the choice is kept per profile and holds no file
+  names.
+
 - **Library › Label lists, and Annotate in Review › Segment (#94).** A profile now keeps several label
   lists, one of them in use. Library › Label lists (`#/library/labels`; `#/settings/labels` and the
   palette's "labels" open it) lists Name · Labels · Used by · Updated, offers the four bundled example
@@ -365,6 +387,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Run comparison is never lost on a slow machine (#106).** Run (and Next, and Ctrl+Enter) could be
+  pressed while New comparison was still reading the stored results or adding the example. The press
+  was judged against the empty draft and dropped, so Run did nothing. The button now stays disabled
+  until the setup has settled, with the reason under it ("Run is available once your results are
+  read."), and a run with no profile open says so instead of returning silently.
 - **New comparison keeps a link opened right after a profile switch.** Opening
   `#/evaluate/new/cases?kind=foundation` just after switching profile could open the new profile's
   draft at step 1 instead, because the redirect for its empty draft wrote over the address before

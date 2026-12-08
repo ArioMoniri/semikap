@@ -32,7 +32,8 @@ function download(name: string, text: string, type: string): void {
   URL.revokeObjectURL(url);
 }
 
-export function BenchmarkResultsImportPanel() {
+/** `example`: offer the bundled example file (not where the results must name other cases). */
+export function BenchmarkResultsImportPanel({ example = true }: { example?: boolean } = {}) {
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const records = useBenchmarkStore((s) => s.records);
   const setRecords = useBenchmarkStore((s) => s.setRecords);
@@ -111,9 +112,11 @@ export function BenchmarkResultsImportPanel() {
         >
           <FileSpreadsheet className="h-3 w-3" /> Download template
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => void onFile(exampleResultsFile('segmentation'))}>
-          Load example
-        </Button>
+        {example && (
+          <Button size="sm" variant="ghost" onClick={() => void onFile(exampleResultsFile('segmentation'))}>
+            Load example
+          </Button>
+        )}
         {importedCount > 0 && (
           <Button size="sm" variant="ghost" onClick={clearImported}>
             <Trash2 className="h-3 w-3" /> Remove imported ({importedCount})
