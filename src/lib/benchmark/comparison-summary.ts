@@ -10,7 +10,7 @@
 import type { CompareMetricInfo } from '../eval/compare-records';
 import type { Leaderboard } from '../stats/paired-t';
 import type { ComparisonTab } from '../ui/evaluate-route';
-import { metricInfo, rankChips, type RankChip, type VerdictChip } from './verdict';
+import { UNSETTLED_RANK_CHIPS, metricInfo, rankChips, type RankChip, type VerdictChip } from './verdict';
 
 /** One plain line under the verdict: what its chip means for the reader (at most 120 characters). */
 export const CHIP_MEANING: Record<VerdictChip, string> = {
@@ -55,13 +55,15 @@ export function nextSteps(chip: VerdictChip | null): NextStep[] {
 /** One row of the ranking (3 or more models). */
 export interface RankingRow {
   id: string;
-  rank: number;
-  /** Cases with a value. */
+  /** Rank among the settled rows; null when the row is not settled against the top model (not ranked). */
+  rank: number | null;
+  /** The model's own cases with a value. */
   n: number;
   /**
-   * The value the rows are sorted by: the mean over the cases every model
-   * shares (the leaderboard's order), or the model's own mean when no case is
-   * shared by all.
+   * The value the rows are sorted by, as the leaderboard orders them: on the
+   * cases every model shares, the mean of the patients' averages when some
+   * patient has several (as the tests weight them), else the case mean; the
+   * model's own mean when no case is shared by all.
    */
   mean: number;
   chip: RankChip | null;
@@ -69,20 +71,26 @@ export interface RankingRow {
 
 export interface Ranking {
   rows: RankingRow[];
+  /** How the shown mean weights the cases (Leaderboard.orderUnit). */
+  unit: 'case' | 'patient' | 'own';
   /**
-   * Cases every model shares, when the means are over those; null when each
-   * model's mean is over its own cases (they all have the same cases, or none
-   * is shared by all).
+   * Cases every model shares when the means are over those and some model
+   * has other cases too, or when they are patient averages; else null.
    */
   shared: number | null;
+  /** Patients among the shared cases, when the means are patient averages. */
+  patients: number | null;
+  /** Some row is clearly better than the top row on the cases the two share (said under the table). */
+  contradicted: boolean;
 }
 
 /**
  * The ranking for 3 or more models: rank, the mean the rows are sorted by
- * (over the cases all of them share, as the leaderboard orders them) and a
- * chip against the top model, from the same leaderboard and rules as the
- * Statistics tab (rankChips). Null for 2 models or when the comparisons are
- * each against a baseline (no chip can be read then).
+ * (the leaderboard's order) and a chip against the top model, from the same
+ * leaderboard and rules as the Statistics tab (rankChips). Rows not settled
+ * against the top model (Too few cases, Not comparable) are not ranked and go
+ * last, so no test on too few units places a model. Null for 2 models or when
+ * the comparisons are each against a baseline (no chip can be read then).
  */
 export function ranking(
   lb: Leaderboard | null,
@@ -93,11 +101,29 @@ export function ranking(
   if (!lb) return null;
   const chips = rankChips(lb, mode, { metric: metricInfo(meta.key, meta.label, meta.higherIsBetter), margin });
   if (!chips) return null;
-  const common = lb.commonCases > 0 && lb.rows.every((r) => Number.isFinite(r.meanCommon));
+  const top = lb.rows[0]!.id;
+  const unsettled = (id: string) => id !== top && UNSETTLED_RANK_CHIPS.includes(chips.get(id)!);
+  const settledRows = lb.rows.filter((r) => !unsettled(r.id));
+  // Competition ranks among the settled rows, keeping the leaderboard's groups (1, 1, 3).
+  const rankOf = new Map<string, number>();
+  settledRows.forEach((r, i) => {
+    const prev = settledRows[i - 1];
+    rankOf.set(r.id, prev && prev.rank === r.rank ? rankOf.get(prev.id)! : i + 1);
+  });
+  const row = (r: Leaderboard['rows'][number]): RankingRow => ({
+    id: r.id,
+    rank: rankOf.get(r.id) ?? null,
+    n: r.n,
+    mean: r.meanOrder,
+    chip: chips.get(r.id) ?? null,
+  });
   const allShared = lb.rows.every((r) => r.n === lb.commonCases);
   return {
-    rows: lb.rows.map((r) => ({ id: r.id, rank: r.rank, n: r.n, mean: common ? r.meanCommon : r.mean, chip: chips.get(r.id) ?? null })),
-    shared: common && !allShared ? lb.commonCases : null,
+    rows: [...settledRows, ...lb.rows.filter((r) => unsettled(r.id))].map(row),
+    unit: lb.orderUnit,
+    shared: lb.orderUnit === 'patient' || (lb.orderUnit === 'case' && !allShared) ? lb.commonCases : null,
+    patients: lb.orderUnit === 'patient' ? lb.orderUnits : null,
+    contradicted: [...chips.values()].includes('better'),
   };
 }
 

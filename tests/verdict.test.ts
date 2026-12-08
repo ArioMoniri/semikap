@@ -25,6 +25,7 @@ import {
   type MetricEvidence,
 } from '../src/lib/benchmark/verdict';
 import { answerReport, comparisonAnswer, headlineMetrics } from '../src/lib/benchmark/answer';
+import { ranking } from '../src/lib/benchmark/comparison-summary';
 import { pairedLeaderboard, pairedTTest, type LeaderboardModel, type PairComparison } from '../src/lib/stats/paired-t';
 import { mulberry32 } from '../src/lib/stats/paired-tests';
 import { exampleResultsFile } from '../src/lib/benchmark/example-results';
@@ -863,6 +864,142 @@ describe('from the paired leaderboard', () => {
     expect(chips.get(same.rows[1]!.id)).toBe('similar');
     expect(chips.get(same.rows[2]!.id)).toBe('similar');
   });
+
+  const DICE_META = { key: 'dice', label: 'Dice', higherIsBetter: true, task: 'segmentation', perCase: true } as const;
+  /** The answer the Summary would give for a leaderboard of these models (dice, all pairs, Holm). */
+  const answerOf = (lb: ReturnType<typeof pairedLeaderboard>, clusterOf?: (id: string) => string | undefined) =>
+    comparisonAnswer({
+      records: [],
+      lb,
+      metric: 'dice',
+      metricOptions: [DICE_META],
+      models: lb.rows.map((r) => r.id),
+      mode: 'all-pairs',
+      baseline: lb.rows[0]!.id,
+      adjust: 'holm',
+      alpha: 0.05,
+      margin: 0,
+      ...(clusterOf ? { clusterOf } : {}),
+    })!;
+  /** The ranking never calls a model Best while the headline verdict names another better. */
+  const agree = (lb: ReturnType<typeof pairedLeaderboard>, clusterOf?: (id: string) => string | undefined) => {
+    const chips = rankChips(lb, 'all-pairs', { metric: DICE })!;
+    const v = answerOf(lb, clusterOf).verdict.perMetric[0]!;
+    const best = [...chips].filter(([, c]) => c === 'best' || c === 'best-tied').map(([id]) => id);
+    if (v.chip === 'clear') for (const id of best) expect(id === v.betterId || chips.get(v.betterId!) === 'best-tied', id).toBe(true);
+    if ([...chips.values()].includes('better')) expect(best).toEqual([]);
+    return chips;
+  };
+
+  it('ranks by patient averages when clustered, so Best and the verdict agree (review of PR #90, N2)', () => {
+    // 2 patients with 15 cases each favour A; 30 single-case patients favour B; C is far worse.
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const A = new Map<string, number>();
+    const B = new Map<string, number>();
+    const C = new Map<string, number>();
+    const patient = new Map<string, string>();
+    let k = 0;
+    for (let p = 0; p < 32; p++) {
+      for (let j = 0; j < (p < 2 ? 15 : 1); j++) {
+        const id = `k${k++}`;
+        const base = 0.8 + 0.02 * rnd();
+        patient.set(id, `P${p}`);
+        if (p < 2) {
+          A.set(id, base + 0.1);
+          B.set(id, base);
+        } else {
+          A.set(id, base);
+          B.set(id, base + 0.04 + 0.003 * rnd());
+        }
+        C.set(id, base - 0.2 + 0.003 * rnd());
+      }
+    }
+    const clusterOf = (id: string) => patient.get(id);
+    const lb = pairedLeaderboard(
+      [
+        { id: 'A', values: A },
+        { id: 'B', values: B },
+        { id: 'C', values: C },
+      ],
+      { higherIsBetter: true, clusterOf },
+    );
+    // Case means favour A; the tests weigh each of the 32 patients once, and favour B.
+    expect(lb.rows[0]!.meanCommon).toBeLessThan(lb.rows[1]!.meanCommon);
+    expect(lb.orderUnit).toBe('patient');
+    expect(lb.rows.map((r) => r.id)).toEqual(['B', 'A', 'C']);
+    const chips = agree(lb, clusterOf);
+    expect([...chips]).toEqual([
+      ['B', 'best'],
+      ['A', 'worse'],
+      ['C', 'worse'],
+    ]);
+    expect(answerOf(lb, clusterOf).verdict.perMetric[0]!.betterId).toBe('B');
+  });
+
+  it('a row clearly better than #1 on the cases the two share: Better than #1, and no Best', () => {
+    // On the 12 cases all three share A is ahead; on the 42 that A and B share, B is clearly better.
+    const A = new Map<string, number>();
+    const B = new Map<string, number>();
+    const C = new Map<string, number>();
+    for (let i = 0; i < 12; i++) {
+      A.set(`s${i}`, 0.9 + 0.002 * (i % 3));
+      B.set(`s${i}`, 0.85 + 0.002 * (i % 4));
+      C.set(`s${i}`, 0.5 + 0.002 * (i % 5));
+    }
+    for (let i = 0; i < 30; i++) {
+      A.set(`o${i}`, 0.6 + 0.002 * (i % 3));
+      B.set(`o${i}`, 0.9 + 0.002 * (i % 4));
+    }
+    const lb = pairedLeaderboard(
+      [
+        { id: 'A', values: A },
+        { id: 'B', values: B },
+        { id: 'C', values: C },
+      ],
+      {},
+    );
+    expect(lb.rows[0]!.id).toBe('A');
+    const chips = agree(lb);
+    expect(chips.get('A')).toBe('top');
+    expect(chips.get('B')).toBe('better');
+    expect(chips.get('C')).toBe('worse');
+    const r = ranking(lb, 'all-pairs', DICE_META, 0)!;
+    expect(r.contradicted).toBe(true);
+  });
+
+  it('Best needs every other row settled, and a test on too few units places no model (review of PR #90)', () => {
+    // A on 30 cases, B on 6 of them, C clearly worse.
+    const A = new Map<string, number>();
+    const B = new Map<string, number>();
+    const C = new Map<string, number>();
+    for (let i = 0; i < 30; i++) {
+      A.set(`c${i}`, 0.9 + 0.003 * (i % 3));
+      C.set(`c${i}`, 0.7 + 0.003 * (i % 4));
+      if (i < 6) B.set(`c${i}`, 0.6 + 0.003 * (i % 2));
+    }
+    const lb = pairedLeaderboard(
+      [
+        { id: 'A', values: A },
+        { id: 'B', values: B },
+        { id: 'C', values: C },
+      ],
+      {},
+    );
+    // The 6-case test against A is never what places B: no test on fewer than 10 units moves a model down.
+    expect(findPair(lb, 'A', 'B')!.units).toBe(6);
+    const chips = agree(lb);
+    expect(chips.get('A')).toBe('top');
+    expect(chips.get('B')).toBe('too-few');
+    expect(chips.get('C')).toBe('worse');
+    // In the Summary's ranking B is not ranked and goes last; C is second.
+    const r = ranking(lb, 'all-pairs', DICE_META, 0)!;
+    expect(r.rows.map((x) => [x.id, x.rank, x.chip])).toEqual([
+      ['A', 1, 'top'],
+      ['C', 2, 'worse'],
+      ['B', null, 'too-few'],
+    ]);
+  });
 });
 
 // --- null simulation: clustered data (review of PR #63, H1) ---------------------------
@@ -1129,7 +1266,7 @@ describe('scenario E: the ranking never contradicts a pairwise verdict', () => {
 });
 
 describe('ranking order and the patient-mean verdict', () => {
-  it('a note when case means rank one model first but patient means favour the other', () => {
+  it('the ranking orders by patient averages, as the test weighs them, so it and the verdict agree', () => {
     // P0 has 100 cases where A is far better; 30 single-case patients where B is a little better.
     const A = new Map<string, number>();
     const B = new Map<string, number>();
@@ -1150,7 +1287,11 @@ describe('ranking order and the patient-mean verdict', () => {
       { id: 'B', values: B },
     ];
     const lb = pairedLeaderboard(models, { clusterOf });
-    expect(lb.rows[0]!.id).toBe('A');
+    // Case means favour A (100 of P0's cases); each patient weighted once, B is ahead.
+    expect(lb.orderUnit).toBe('patient');
+    expect(lb.orderUnits).toBe(31);
+    expect(lb.rows[0]!.id).toBe('B');
+    expect(lb.rows[0]!.meanCommon).toBeLessThan(lb.rows[1]!.meanCommon);
     const answer = comparisonAnswer({
       records: [],
       lb,
@@ -1166,7 +1307,7 @@ describe('ranking order and the patient-mean verdict', () => {
     })!;
     expect(answer.verdict.chip).toBe('clear');
     expect(answer.pair.a).toBe('B');
-    expect(answer.verdict.notes).toContain('The ranking orders by case means; weighting each patient equally puts B ahead.');
+    expect(answer.verdict.notes.some((n) => n.startsWith('The ranking orders'))).toBe(false);
   });
 });
 

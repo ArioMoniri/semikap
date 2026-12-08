@@ -447,19 +447,22 @@ function SummaryTab({
                 <Th numeric>Rank</Th>
                 <Th>Model</Th>
                 <Th numeric aria-sort={info.higherIsBetter ? 'descending' : 'ascending'} className="whitespace-normal">
-                  Mean <MeasureLabel info={info} />
+                  {ranked.unit === 'patient' ? 'Mean of patient averages, ' : 'Mean '}
+                  <MeasureLabel info={info} />
                   <span className="block font-normal text-muted">
-                    {ranked.shared === null ? direction(info) : `On the ${ranked.shared} shared cases · ${direction(info).toLowerCase()}`}
+                    {ranked.shared === null
+                      ? direction(info)
+                      : `On the ${ranked.shared} shared cases${ranked.patients !== null ? ` (${ranked.patients} patients)` : ''} · ${direction(info).toLowerCase()}`}
                   </span>
                 </Th>
                 <Th numeric>Cases</Th>
-                <Th>Against the best</Th>
+                <Th>Against #1</Th>
               </tr>
             </THead>
             <tbody>
               {ranked.rows.map((r) => (
                 <Tr key={r.id}>
-                  <Td numeric>{r.rank}</Td>
+                  <Td numeric>{r.rank ?? <span title="Not ranked: too few cases or patients, or values missing, to place against #1.">—</span>}</Td>
                   <Td className="font-medium" title={r.id}>
                     {names(r.id)}
                   </Td>
@@ -472,6 +475,14 @@ function SummaryTab({
               ))}
             </tbody>
           </Table>
+          {(ranked.contradicted || ranked.rows.some((r) => r.rank === null)) && (
+            <p className="text-body-sm text-muted" data-testid="ranking-note">
+              {ranked.contradicted &&
+                `${names(ranked.rows.find((r) => r.chip === 'better')!.id)} is clearly better than #1 on the cases the two share, so no model is called best. `}
+              {ranked.rows.some((r) => r.rank === null) &&
+                'Not ranked (—): too few cases or patients, or too many values missing, to place against #1.'}
+            </p>
+          )}
         </section>
       )}
 

@@ -44,7 +44,7 @@
  * Pure: no React, no store. Tests: tests/verdict.test.ts.
  */
 
-import { betterOf, studentTQuantile, type Adjustment, type Leaderboard, type PairComparison } from '../stats/paired-t';
+import { MIN_RANK_UNITS, betterOf, studentTQuantile, type Adjustment, type Leaderboard, type PairComparison } from '../stats/paired-t';
 import { count, pClause, pDigitsFor } from '../ui/format';
 
 export type VerdictChip = 'clear' | 'none' | 'equivalent' | 'too-few' | 'not-comparable';
@@ -58,8 +58,8 @@ export const CHIP_LABEL: Record<VerdictChip, string> = {
   'not-comparable': 'Not comparable',
 };
 
-/** Fewest independent units (patients, or cases) a verdict is given for (rule 1). */
-export const MIN_VERDICT_UNITS = 10;
+/** Fewest independent units (patients, or cases) a verdict is given for (rule 1); the ranking uses the same. */
+export const MIN_VERDICT_UNITS = MIN_RANK_UNITS;
 
 /** Longest verdict sentence and "How we decided" line (one line of text). */
 export const MAX_SENTENCE = 120;
@@ -884,7 +884,7 @@ export function headlinePair(
   return { a: order[0]!, b: order[1]! };
 }
 
-export type RankChip = 'best' | 'best-tied' | 'top' | 'similar' | 'worse' | 'too-few' | 'not-comparable';
+export type RankChip = 'best' | 'best-tied' | 'top' | 'similar' | 'worse' | 'better' | 'too-few' | 'not-comparable';
 
 export const RANK_CHIP_LABEL: Record<RankChip, string> = {
   best: 'Best',
@@ -892,9 +892,13 @@ export const RANK_CHIP_LABEL: Record<RankChip, string> = {
   top: 'Top ranked',
   similar: 'Similar',
   worse: 'Worse',
+  better: 'Better than #1',
   'too-few': 'Too few cases',
   'not-comparable': 'Not comparable',
 };
+
+/** A row's chip does not settle it against the top model. */
+export const UNSETTLED_RANK_CHIPS: readonly RankChip[] = ['too-few', 'not-comparable'];
 
 /**
  * A chip per leaderboard row against the top-ranked model, read from the
@@ -903,29 +907,30 @@ export const RANK_CHIP_LABEL: Record<RankChip, string> = {
  * Null when they are not there (each-vs-baseline mode) or for fewer than 3
  * models.
  *
- * - Another row: Worse when the verdict rules find the top model clearly
- *   better; Similar when no clear difference (Best (tied) when it also shares
- *   rank 1 and some row is Worse); Too few cases or Not comparable as the
- *   verdict would say; no chip when its comparison contradicts the ranking
- *   (it is clearly better on the cases the two share).
- * - The top row: Best only when at least one other row is Worse (Best (tied)
- *   when another row also shares rank 1). With no row Worse there is no
- *   evidence for "Best": Too few cases when every other row is Too few cases
- *   or Not comparable (Not comparable when all are), else Top ranked.
+ * - Another row: Too few cases or Not comparable as the verdict would say;
+ *   Worse when the verdict rules find the top model clearly better; Better
+ *   than #1 when they find this row clearly better (possible when models are
+ *   scored on different cases); otherwise Similar (Best (tied) when it also
+ *   shares rank 1 and the top row is Best (tied)).
+ * - The top row: Best only when every other row is settled (none is Too few
+ *   cases or Not comparable), none is Better than #1, and at least one is
+ *   Worse; Best (tied) when another row also shares rank 1. Otherwise Too few
+ *   cases when every other row is Too few cases or Not comparable (Not
+ *   comparable when all are), else Top ranked.
  */
 export function rankChips(
   lb: Leaderboard,
   mode: 'all-pairs' | 'vs-baseline',
   ctx: { metric: MetricInfo; margin?: number },
-): Map<string, RankChip | null> | null {
+): Map<string, RankChip> | null {
   if (mode !== 'all-pairs' || lb.rows.length < 3) return null;
   const best = lb.rows[0]!.id;
   const family = familySize(lb);
-  const others = new Map<string, RankChip | null>();
+  const others = new Map<string, RankChip>();
   for (const row of lb.rows.slice(1)) {
     const c = findPair(lb, best, row.id);
     if (!c) {
-      others.set(row.id, null);
+      others.set(row.id, 'too-few');
       continue;
     }
     const v = metricVerdict(
@@ -945,22 +950,22 @@ export function rankChips(
         : v.chip === 'clear'
           ? betterOf(c, lb.higherIsBetter) === best
             ? 'worse'
-            : null
+            : 'better'
           : row.rank === 1
             ? 'best-tied'
             : 'similar',
     );
   }
   const chips = [...others.values()];
-  const anyWorse = chips.includes('worse');
-  const out = new Map<string, RankChip | null>();
-  if (anyWorse) {
+  const settled = chips.every((c) => !UNSETTLED_RANK_CHIPS.includes(c));
+  const out = new Map<string, RankChip>();
+  if (settled && !chips.includes('better') && chips.includes('worse')) {
     out.set(best, chips.includes('best-tied') ? 'best-tied' : 'best');
     for (const [id, chip] of others) out.set(id, chip);
     return out;
   }
-  // No evidence that the top model is better than anything: no "Best".
-  const unjudged = chips.every((c) => c === 'too-few' || c === 'not-comparable');
+  // No "Best" without evidence that the top model is better than the rest.
+  const unjudged = chips.every((c) => UNSETTLED_RANK_CHIPS.includes(c));
   out.set(best, !unjudged ? 'top' : chips.every((c) => c === 'not-comparable') ? 'not-comparable' : 'too-few');
   for (const [id, chip] of others) out.set(id, chip === 'best-tied' ? 'similar' : chip);
   return out;

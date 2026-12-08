@@ -14,10 +14,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   verdict means, the analysis settings, the 3 cases where the models disagree most (each with
   "Open Review", which opens Review to open the case's image; there is no link to one case yet) and
   up to 3 next steps for the verdict. With 3 or more models it also ranks them: rank, the mean of
-  the deciding measure with its direction (on the cases every model shares, said in the header,
-  when the models were scored on different cases, so the column reads in order), and a chip per
-  model. The top row is "Best" only when some other model is clearly worse under the verdict's
-  rules; otherwise it is "Top ranked", or "Too few cases" as the verdict says. Cases lists every
+  the deciding measure with its direction on the cases every model shares (the mean of patient
+  averages when a patient has several of those cases, as the paired tests weigh them), a chip per
+  model and how it stands against #1. The top row is "Best" only when some other model is clearly
+  worse, no model is "Too few cases" or "Not comparable", and none is "Better than #1" (clearly
+  better than the top row on the cases the two share); otherwise it is "Top ranked", with a note
+  that says why. A model judged on too few cases against #1 is not ranked ("—") and is listed last;
+  a test on fewer than 10 cases or patients never moves a model down. Cases lists every
   case found today by how much the models disagree, with Previous and Next and a Details inspector
   for the selected case (its patient, reference and measures per model); Details takes focus when it
   opens, Esc closes it from the table too, and focus returns to the case. Statistics holds what the
@@ -322,6 +325,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   again once it is shown, and the page and the address always show the same step.
   Only redirects yield to a newer address: a move you make (a link, a shortcut such as Alt+Shift+2)
   is always written, even while the app has not yet read an address change.
+- **A hidden Evaluate no longer takes over the page.** With a new comparison's setup open in
+  Evaluate and another view on screen, a reload or a profile switch could jump to
+  `#/evaluate/new/type`, because the hidden setup's redirect wrote the address and showed Evaluate.
+  A hidden Evaluate now only remembers its step: the address and the view stay put, and opening
+  Evaluate shows the right step. A replaced draft asks for confirmation once Evaluate is shown.
+- **New comparison runs models through the Library.** A model whose file is not in this browser, or
+  whose settings need confirming for this profile, stops the run with a line that says which, and
+  bundled models count as in the browser.
+- **Imported results are no longer failures after a reload.** More analysis › Failures showed
+  "96 of 96 failed: empty prediction" for imported results, because a missing voxel count (stored
+  as null) was read as 0. A missing count is unknown: without counts a prediction is empty only
+  when its Dice is 0, and a missing imported measure is not a failed metric.
 - **Analysis and subgroups count each case once, as the other views do.** Two results files with the
   same case ids (siteA and siteB) were counted as one set of cases in Subgroups and completeness
   ("24 distinct cases in 96 records"), and a file imported twice counted its older results. They now
