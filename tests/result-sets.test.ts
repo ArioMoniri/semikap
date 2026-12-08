@@ -18,7 +18,27 @@ import {
   toggleModel,
   type SetupContext,
 } from '../src/lib/benchmark/comparison-setup';
-import { importKeyOf, isResultSetKey, newestPerCase, resultSetKey, setAsideText, splitText, whenLabel } from '../src/lib/benchmark/result-sets';
+import {
+  countedRecords,
+  countingText,
+  defaultFiles,
+  importKeyOf,
+  isResultSetKey,
+  keepFiles,
+  leaderboardFiles,
+  newerText,
+  newestPerCase,
+  parseFileChoice,
+  resolveFileChoice,
+  resultSetKey,
+  setAsideText,
+  showsFileChoice,
+  splitText,
+  choiceFromDialog,
+  olderText,
+  adoptNewer,
+  whenLabel,
+} from '../src/lib/benchmark/result-sets';
 import { boundResults, pairedAtDefaults } from '../src/lib/benchmark/comparison-verdict';
 import type { Comparison } from '../src/lib/benchmark/comparisons';
 import { generateHtmlReport } from '../src/lib/benchmark/report';
@@ -147,10 +167,11 @@ describe('which import a record came from', () => {
     expect(importKeyOf(rec('imported:m:c1~2', { createdAt: '2026-02-01T00:00:00Z' }))).toBe('at:2026-02-01T00:00:00Z');
     const runId = batchRecordId({ name: 'm', version: '1' }, 'c1', 'wasm', 'run12345');
     expect(importKeyOf(rec(runId, { model: { name: 'm', version: '1', sha256: '' } }))).toBe('run12345');
-    // Anything else is grouped by its dataset name, as before.
+    // Anything else (scored in the app, one case at a time) is one set per task, whatever its dataset name.
     expect(importKeyOf(rec('3f1c-uuid'))).toBe('');
     expect(resultSetKey(rec('3f1c-uuid'))).toMatch(/^name:[0-9a-f]{8}$/);
-    expect(resultSetKey(rec('3f1c-uuid', { datasetName: 'e.csv' }))).not.toBe(resultSetKey(rec('3f1c-uuid')));
+    expect(resultSetKey(rec('3f1c-uuid', { datasetName: 'e.csv' }))).toBe(resultSetKey(rec('3f1c-uuid')));
+    expect(resultSetKey(rec('3f1c-uuid', { task: 'classification' }))).not.toBe(resultSetKey(rec('3f1c-uuid')));
   });
 
   it('keys a set without its file name, so a draft can keep the key', () => {
@@ -344,5 +365,200 @@ describe('repeated results and their wording', () => {
     const labels = datasetsFor('segmentation', [...a, ...b], new Date('2026-03-02T12:10:00Z')).map((s) => s.label);
     expect(new Set(labels).size).toBe(2);
     expect(labels.filter((l) => l.endsWith(' (2)'))).toHaveLength(1);
+  });
+});
+
+/**
+ * Issue #87 / #95: the Leaderboard counts the files the person chose, never
+ * pairs two files unless both were chosen, and an import never changes its
+ * verdict without saying so.
+ */
+describe('which files the Leaderboard counts', () => {
+  const NOW = new Date('2026-03-02T18:00:00Z');
+  const asFile = (rows: SegResultRow[], datasetName: string, importId: string, createdAt: string) =>
+    segRowsToRecords(rows, { profileId: 'p', appVersion: 'test', datasetName, createdAt, importId });
+  const onlyModel = (rows: SegResultRow[], model: string) => rows.filter((r) => r.model === model);
+  const keyOf = (rs: BenchmarkRecord[]) => resultSetKey(rs[0]!);
+
+  async function sites() {
+    const rows = await exampleRows();
+    const siteA = asFile(rows, 'siteA.csv', 'aaaa1111', '2026-03-02T12:04:00Z');
+    const siteB = asFile(swapped(onlyModel(rows, 'nnUNet-3d')), 'siteB.csv', 'bbbb2222', '2026-03-02T12:30:00Z');
+    return { rows, siteA, siteB, all: [...siteA, ...siteB] };
+  }
+
+  it('the default counts every file, except one a newer file replaces for the same model and cases', async () => {
+    const rows = await exampleRows();
+    // nnunet.csv, then unet.csv: one model each, the same cases. They pair by default.
+    const nn = asFile(onlyModel(rows, 'nnUNet-3d'), 'nnunet.csv', 'aaaa1111', '2026-03-02T12:04:00Z');
+    const un = asFile(onlyModel(rows, 'UNet-baseline'), 'unet.csv', 'bbbb2222', '2026-03-02T12:30:00Z');
+    const sets = leaderboardFiles([...nn, ...un], NOW);
+    expect(defaultFiles(sets)).toEqual([keyOf(un), keyOf(nn)]);
+    const r = resolveFileChoice(sets, null);
+    expect([r.chosen, r.newer, r.leftOut]).toEqual([[keyOf(un), keyOf(nn)], [], []]);
+    const counted = countedRecords([...nn, ...un], r.chosen);
+    expect(summarizeByTask(counted.records).segmentation).toEqual({ runs: 48, models: 2, cases: 24 });
+    expect(pairedAtDefaults(counted.records)).toEqual(pairedAtDefaults(asFile(rows, 'both.csv', 'cccc3333', '2026-03-02T12:00:00Z')));
+    // The same file imported again: the newer import counts, the older is said to be left out.
+    const again = asFile(onlyModel(rows, 'nnUNet-3d'), 'nnunet.csv', 'dddd4444', '2026-03-02T13:00:00Z');
+    const three = leaderboardFiles([...nn, ...un, ...again], NOW);
+    const r3 = resolveFileChoice(three, null);
+    expect(r3.chosen).toEqual([keyOf(again), keyOf(un)]);
+    expect(r3.leftOut).toEqual([keyOf(nn)]);
+    expect(olderText(three, r3.leftOut)).toBe(
+      `An older file reports the same model on the same cases and is not counted: ${three[2]!.label} (1 model).`
+    );
+  });
+
+  it('scenario 1: siteA has A and B, siteB only A; never paired across files unless both are chosen', async () => {
+    const { siteA, siteB, all } = await sites();
+    const sets = leaderboardFiles(all, NOW);
+    expect(sets.map((s) => [s.name, s.models, s.tasks])).toEqual([
+      ['siteB.csv', 1, ['segmentation']],
+      ['siteA.csv', 2, ['segmentation']],
+    ]);
+    expect(showsFileChoice(sets)).toBe(true);
+    // siteB reports model A on siteA's cases, so siteA is left out and said to be; nothing is paired across sites.
+    const r = resolveFileChoice(sets, null);
+    expect(r.chosen).toEqual([keyOf(siteB)]);
+    expect(r.leftOut).toEqual([keyOf(siteA)]);
+    const counted = countedRecords(all, r.chosen);
+    expect(counted.records.every((r) => r.datasetName === 'siteB.csv')).toBe(true);
+    expect(pairedAtDefaults(counted.records)).toBeNull();
+    // The old rule paired model A (siteB) with model B (siteA): that is what is gone.
+    expect(newestPerCase(all).fromOtherFile).toBe(24);
+    // Choosing siteA alone gives siteA's verdict; the report says which file counted.
+    const mine = choiceFromDialog(sets, [keyOf(siteA)]);
+    expect(mine).toEqual({ chosen: [keyOf(siteA)], seen: [keyOf(siteB), keyOf(siteA)] });
+    const picked = resolveFileChoice(sets, mine);
+    expect([picked.chosen, picked.newer, picked.leftOut]).toEqual([[keyOf(siteA)], [], []]);
+    expect(pairedAtDefaults(countedRecords(all, picked.chosen).records)).toEqual(pairedAtDefaults(siteA));
+    expect(countingText(sets, picked.chosen)).toBe(`Counting results from ${sets[1]!.label} (2 models).`);
+    const html = generateHtmlReport({
+      profileName: 'Local',
+      generatedAt: '2026-03-02',
+      records: countedRecords(all, picked.chosen).records,
+      summary: [],
+      countedFrom: countingText(sets, picked.chosen),
+    });
+    expect(html).toContain(`Counting results from ${sets[1]!.label} (2 models).`);
+    // Both chosen: then the page says what was replaced.
+    expect(countedRecords(all, [keyOf(siteA), keyOf(siteB)]).fromOtherFile).toBe(24);
+    expect(countingText(sets, [keyOf(siteA), keyOf(siteB)])).toBe(
+      `Counting results from ${sets[1]!.label} (2 models) and ${sets[0]!.label} (1 model).`
+    );
+  });
+
+  it('scenario 2: once files are chosen, a new file for the task is offered, never used on its own', async () => {
+    const { rows, siteA, all } = await sites();
+    const mine = choiceFromDialog(leaderboardFiles(all, NOW), [keyOf(siteA)])!;
+    const verdict = pairedAtDefaults(countedRecords(all, [keyOf(siteA)]).records);
+
+    // siteB again, now with model B.
+    const siteB2 = asFile(onlyModel(rows, 'UNet-baseline'), 'siteB.csv', 'cccc3333', '2026-03-02T13:00:00Z');
+    const third = [...all, ...siteB2];
+    const sets = leaderboardFiles(third, NOW);
+    const after = resolveFileChoice(sets, mine);
+    expect(after.chosen).toEqual([keyOf(siteA)]);
+    expect(after.newer).toEqual([keyOf(siteB2)]);
+    expect(pairedAtDefaults(countedRecords(third, after.chosen).records)).toEqual(verdict);
+    expect(newerText(sets, after.newer)).toBe(`A newer file was added: ${sets[0]!.label} (1 model). Use it?`);
+    // Keep current: not offered again.
+    expect(resolveFileChoice(sets, keepFiles(mine, after.newer)).newer).toEqual([]);
+    // Use it: added, and a chosen file it replaces for the same model and cases goes.
+    const used = adoptNewer(sets, mine, after.newer);
+    expect(used.chosen).toEqual([keyOf(siteB2)]);
+    expect(resolveFileChoice(sets, used).newer).toEqual([]);
+  });
+
+  it('scenario 3: study.csv then study_v2.csv is not counted twice', async () => {
+    const rows = await exampleRows();
+    const v1 = asFile(rows, 'study.csv', 'aaaa1111', '2026-03-02T12:04:00Z');
+    const v2 = asFile(swapped(rows), 'study_v2.csv', 'bbbb2222', '2026-03-02T12:30:00Z');
+    const all = [...v1, ...v2];
+    const first = resolveFileChoice(leaderboardFiles(all, NOW), null);
+    expect([first.chosen, first.leftOut]).toEqual([[keyOf(v2)], [keyOf(v1)]]);
+    const counted = countedRecords(all, first.chosen);
+    expect(counted.all).toHaveLength(48);
+    expect([counted.setAside, counted.splitFiles]).toEqual([0, []]);
+    expect(summarizeByTask(counted.records).segmentation).toEqual({ runs: 48, models: 2, cases: 24 });
+    // The old rule split the shared case ids and counted 48 cases.
+    expect(summarizeByTask(newestPerCase(all).records).segmentation.cases).toBe(48);
+
+    // study.csv chosen in the dialog, then study_v2.csv arrives: offered, then used in its place.
+    const mine = { chosen: [keyOf(v1)], seen: [keyOf(v1)] };
+    const sets = leaderboardFiles(all, NOW);
+    const later = resolveFileChoice(sets, mine);
+    expect(later.chosen).toEqual([keyOf(v1)]);
+    expect(later.newer).toEqual([keyOf(v2)]);
+    expect(adoptNewer(sets, mine, later.newer).chosen).toEqual([keyOf(v2)]);
+  });
+
+  it('a new task counts on its own: nothing is stored until a choice is made, and only its own task is offered', async () => {
+    const rows = await exampleRows();
+    const seg = asFile(rows, 'seg.csv', 'aaaa1111', '2026-03-02T12:04:00Z');
+    const cls = seg.map((r) => ({ ...r, id: `${r.id}-c`, task: 'classification' as const, importId: 'bbbb2222', datasetName: 'cls.csv' }));
+    const both = [...seg, ...cls];
+    const sets = leaderboardFiles(both, NOW);
+    expect(showsFileChoice(sets)).toBe(false);
+    expect(resolveFileChoice(sets, null).chosen.sort()).toEqual([keyOf(seg), keyOf(cls)].sort());
+    expect(countedRecords(both, resolveFileChoice(sets, null).chosen).records).toHaveLength(96);
+    // A dialog choice equal to the default stores nothing.
+    expect(choiceFromDialog(sets, [keyOf(seg), keyOf(cls)])).toBeNull();
+
+    // Segmentation chosen by hand (two files), then classification arrives: it counts, unasked.
+    const seg2 = asFile(swapped(rows), 'seg2.csv', 'cccc3333', '2026-03-02T12:10:00Z');
+    const mine = choiceFromDialog(leaderboardFiles([...seg, ...seg2], NOW), [keyOf(seg)])!;
+    expect(mine.chosen).toEqual([keyOf(seg)]);
+    const now = leaderboardFiles([...seg, ...seg2, ...cls], NOW);
+    const r = resolveFileChoice(now, mine);
+    expect(r.chosen).toEqual([keyOf(cls), keyOf(seg)]);
+    expect(r.newer).toEqual([]);
+    expect(countedRecords([...seg, ...seg2, ...cls], r.chosen).records).toHaveLength(96);
+  });
+
+  it('results scored in the app (no import) are one set per task, whatever each case file is called', async () => {
+    const rows = (await exampleRows()).filter((r) => ['case001', 'case002', 'case003'].includes(r.caseId));
+    expect(rows).toHaveLength(6);
+    // Scored one case at a time: no import id, and the dataset name is that case's mask file.
+    const scored = rows.map((r, i) => {
+      const [rec] = segRowsToRecords([r], { profileId: 'p', appVersion: 'test', datasetName: `${r.caseId}-mask.nii.gz`, createdAt: `2026-03-02T12:0${i}:00Z`, importId: 'x' });
+      const viewer: BenchmarkRecord = { ...rec!, id: `viewer-${i}` };
+      delete viewer.importId;
+      return viewer;
+    });
+    const sets = leaderboardFiles(scored, NOW);
+    expect(sets.map((s) => [s.label, s.cases, s.models])).toEqual([['Scored in the app', 3, 2]]);
+    expect(showsFileChoice(sets)).toBe(false);
+    const r = resolveFileChoice(sets, null);
+    expect([r.newer, r.leftOut]).toEqual([[], []]);
+    expect(summarizeByTask(countedRecords(scored, r.chosen).records).segmentation).toEqual({ runs: 6, models: 2, cases: 3 });
+  });
+
+  it('every count agrees for any choice: runs line, case means and verdict', async () => {
+    const { siteA, siteB, all } = await sites();
+    for (const chosen of [[keyOf(siteA)], [keyOf(siteB)], [keyOf(siteA), keyOf(siteB)]]) {
+      const counted = countedRecords(all, chosen);
+      const byTask = summarizeByTask(counted.records).segmentation;
+      const means = summarizeSegmentation(counted.records);
+      expect(means.length).toBe(byTask.models);
+      for (const m of means) expect(m.cases).toBeLessThanOrEqual(byTask.cases);
+      const answer = pairedAtDefaults(counted.records);
+      if (byTask.models < 2) expect(answer).toBeNull();
+      else expect(answer!.verdict.perMetric[0]!.evidence.n).toBe(byTask.cases);
+    }
+  });
+
+  it('a stored choice keeps only set keys, and a task whose files are gone counts its default', async () => {
+    const { siteA, siteB, all } = await sites();
+    expect(parseFileChoice(JSON.stringify({ chosen: [keyOf(siteB), 'siteB.csv'], seen: [keyOf(siteA), 3] }))).toEqual({
+      chosen: [keyOf(siteB)],
+      seen: [keyOf(siteA)],
+    });
+    for (const bad of ['', 'nope', '[]', 'null', '{"chosen":"x"}']) expect(parseFileChoice(bad)).toBeNull();
+    const sets = leaderboardFiles(all, NOW);
+    expect(resolveFileChoice(sets, { chosen: ['import:gone'], seen: ['import:gone'] }).chosen).toEqual([keyOf(siteB)]);
+    // Stored keys hold no file name.
+    expect(JSON.stringify(choiceFromDialog(sets, [keyOf(siteA)]))).not.toMatch(/site/);
   });
 });
