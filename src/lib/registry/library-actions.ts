@@ -33,11 +33,12 @@ import { loadToyDemo, toyDemoManifests } from '../foundation/toy-demo';
 import type { FoundationManifest } from '../foundation/manifest';
 import { recommendedFoundationModels } from './recommended';
 import { validateOnnx, type OnnxValidation } from './onnx-validate';
-import { backfillEntryManifest, getEntry, registerModel, removeModel } from './registry';
+import { backfillEntryManifest, getEntry, registerModel, removeModel, sidecarFits } from './registry';
 import { listFoundationRegistry, registerFoundationModel, removeFoundationModel } from './catalog';
 import {
   backfillPathologyManifest,
   listPathologyRegistry,
+  pathologySidecarFits,
   registerPathologyModel,
   removePathologyModel,
 } from './pathology-models';
@@ -106,57 +107,91 @@ export async function addExampleModels(profileId: string): Promise<number> {
   return added;
 }
 
+/** Said when a model's manifest for this profile is not known and has to be chosen again. */
+export const CONFIRM_SETTINGS = 'This model’s settings need to be confirmed for this profile.';
+
 /**
- * A radiology task model of the profile's Library, ready for the viewer; null
- * when its file is gone. It runs with the manifest this profile added it with
- * (its registry entry). Only an entry written before entries kept manifests
- * reads the shared cache sidecar, and keeps that manifest from then on. The
- * example model that comes with the app loads from the app when browser
- * storage does not have it, and is kept there for next time.
+ * Loading a Library model for Review: loaded, its file is gone, or its
+ * settings (manifest) must be confirmed first. `file` is the model file from
+ * browser storage, to give the Add model sheet with nothing else: the shared
+ * sidecar may be another profile's manifest, so it is not offered.
  */
-export async function loadTaskModel(profileId: string, hash: string): Promise<ModelRecord | null> {
+export type ModelLoad<T> = { kind: 'loaded'; model: T } | { kind: 'missing' } | { kind: 'confirm'; file: File };
+
+const asFile = (bytes: Bytes, name: string) => new File([bytes as Uint8Array<ArrayBuffer>], name);
+
+/**
+ * A radiology task model of the profile's Library, ready for the viewer. It
+ * runs with the manifest this profile added it with (its registry entry).
+ * An entry written before entries kept manifests reads the shared cache
+ * sidecar only when the sidecar fits it (same name, version and modality),
+ * and keeps it from then on; otherwise, as for a file the profile has no
+ * entry for, its settings must be confirmed. The example model that comes
+ * with the app loads from the app when browser storage does not have it, and
+ * is kept there for next time.
+ */
+export async function loadTaskModel(profileId: string, hash: string): Promise<ModelLoad<ModelRecord>> {
   const entry = getEntry(profileId, hash);
   let bytes = await loadCachedModelBytes(hash);
   let manifest = entry?.manifest ?? null;
   if (!bytes && isBundledModelHash(hash)) {
     const seg = await bundledModel();
     bytes = seg.bytes;
-    manifest ??= seg.manifest;
-    await cacheModel(seg.bytes, manifest).catch(() => undefined);
+    if (!manifest && (!entry || sidecarFits(entry, seg.manifest))) manifest = seg.manifest;
+    await cacheModel(seg.bytes, seg.manifest).catch(() => undefined);
     addProfileModel(profileId, hash);
   }
-  if (!bytes) return null;
+  if (!bytes) return { kind: 'missing' };
   if (!manifest) {
     const cached = await loadCachedModel(hash).catch(() => null);
-    if (!cached) return null;
-    manifest = cached.meta.manifest;
+    const sidecar = cached?.meta.manifest;
+    if (!entry || !sidecar || !sidecarFits(entry, sidecar)) {
+      return { kind: 'confirm', file: asFile(bytes, `${entry?.name ?? 'model'}.onnx`) };
+    }
+    manifest = sidecar;
     backfillEntryManifest(profileId, hash, manifest);
   }
   return {
-    source: { name: `${manifest.name} (cached)`, hint: `Browser storage · ${hash.slice(0, 12)}`, bytes },
-    bytes,
-    hash,
-    manifest,
+    kind: 'loaded',
+    model: {
+      source: { name: `${manifest.name} (cached)`, hint: `Browser storage · ${hash.slice(0, 12)}`, bytes },
+      bytes,
+      hash,
+      manifest,
+    },
   };
 }
 
-/** A pathology model of the profile's Library, with the manifest this profile added it with; null when its file is gone. */
-export async function loadPathologyModel(profileId: string, hash: string): Promise<PathologyModelRecord | null> {
-  const own = listPathologyRegistry(profileId).find((e) => e.hash === hash)?.manifest;
+/**
+ * A pathology model of the profile's Library, with the manifest this profile
+ * added it with; for an older entry, the shared sidecar only when it fits
+ * (same name, version and task type), as for task models.
+ */
+export async function loadPathologyModel(profileId: string, hash: string): Promise<ModelLoad<PathologyModelRecord>> {
+  const entry = listPathologyRegistry(profileId).find((e) => e.hash === hash);
   let bytes: Bytes | null;
   let manifest: PathologyManifest;
-  if (own) {
+  if (entry?.manifest) {
     bytes = await loadCachedModelBytes(hash);
-    manifest = own;
+    manifest = entry.manifest;
   } else {
+    bytes = await loadCachedModelBytes(hash);
+    if (!bytes) return { kind: 'missing' };
     const cached = await loadCachedPathologyModel(hash).catch(() => null);
-    if (!cached) return null;
-    bytes = cached.bytes;
-    manifest = parsePathologyManifest(cached.manifest as PathologyManifest);
+    let sidecar: PathologyManifest | null = null;
+    try {
+      sidecar = cached ? parsePathologyManifest(cached.manifest as PathologyManifest) : null;
+    } catch {
+      sidecar = null;
+    }
+    if (!entry || !sidecar || !pathologySidecarFits(entry, sidecar)) {
+      return { kind: 'confirm', file: asFile(bytes, `${entry?.name ?? 'model'}.onnx`) };
+    }
+    manifest = sidecar;
     backfillPathologyManifest(profileId, hash, manifest);
   }
-  if (!bytes) return null;
-  return { fileName: `${manifest.name}.onnx`, bytes, hash, manifest };
+  if (!bytes) return { kind: 'missing' };
+  return { kind: 'loaded', model: { fileName: `${manifest.name}.onnx`, bytes, hash, manifest } };
 }
 
 /** The manifest Library knows for a foundation model: its own, or the recommended one with the same repository. */

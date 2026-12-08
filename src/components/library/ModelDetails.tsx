@@ -16,6 +16,7 @@ import { useFoundationStore } from '../../lib/foundation/store';
 import { storedFoundationModels } from '../../lib/foundation/profile-state';
 import { cacheKey } from '../../lib/foundation/cache';
 import { loadMonitorRecords } from '../../lib/state/profile-data';
+import { listRecords } from '../../lib/benchmark/store';
 import { buildModelRecord, modelRecordFileName } from '../../lib/registry/model-record';
 import { foundationManifestOf, removeLibraryModel } from '../../lib/registry/library-actions';
 import {
@@ -130,29 +131,31 @@ export function ModelDetails({
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const bump = useBenchmarkStore((s) => s.bump);
   const comparisons = useComparisonStore((s) => s.list);
+  const comparisonsLoaded = useComparisonStore((s) => s.loaded && s.profileId === profileId);
   const seriesOpen = useAppStore((s) => !!s.volume);
   const slideOpen = useLibraryStore((s) => s.slideOpen);
   const loaded = useFoundationStore((s) => s.models.some((x) => x.info.sha256 === m.key));
   const [confirming, setConfirming] = useState(false);
   const [usage, setUsage] = useState<ModelUsage | null>(null);
 
-  // What uses the model is read when the confirmation opens (monitoring records are read from storage).
+  // What uses the model is read when the confirmation opens: monitoring and
+  // benchmark records from storage, comparisons once their list is read.
+  // Remove stays off until all of it is known.
   useEffect(() => {
     if (!confirming || !profileId) return;
     setUsage(null);
+    if (!comparisonsLoaded) return;
     let cancelled = false;
-    void loadMonitorRecords(profileId)
-      .catch(() => null)
-      .then((r) => {
-        if (cancelled) return;
-        // Benchmark records name the file they ran (SHA-256), whatever the model was called then.
-        const recordHashes = new Map(useBenchmarkStore.getState().records.map((x) => [x.id, x.model.sha256]));
-        setUsage(modelUsage(m, comparisons, (r?.records ?? []).map((x) => x.aiResult.model), recordHashes));
-      });
+    void Promise.all([loadMonitorRecords(profileId).catch(() => null), listRecords(profileId).catch(() => [])]).then(([r, stored]) => {
+      if (cancelled) return;
+      // Benchmark records name the file they ran (SHA-256), whatever the model was called then.
+      const recordHashes = new Map([...stored, ...useBenchmarkStore.getState().records].map((x) => [x.id, x.model.sha256]));
+      setUsage(modelUsage(m, comparisons, (r?.records ?? []).map((x) => x.aiResult.model), recordHashes));
+    });
     return () => {
       cancelled = true;
     };
-  }, [confirming, profileId, m, comparisons]);
+  }, [confirming, profileId, m, comparisons, comparisonsLoaded]);
 
   const manifest = m.family === 'foundation' ? foundationManifestOf(m) : null;
   const inBrowser =

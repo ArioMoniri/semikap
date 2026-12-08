@@ -258,6 +258,61 @@ test('two profiles add the same file with different manifests; each runs its own
   expect(errors).toEqual([]);
 });
 
+test('an older entry whose shared sidecar is another profile’s manifest asks for its settings, and does not take them', async ({ page }) => {
+  const errors = watchErrors(page);
+  page.on('dialog', (d) => void d.accept());
+  // Reader2 adds the file as Liver 2.0 MR first, so the shared sidecar holds Reader2's manifest.
+  await page.goto('/#/library/models');
+  await switchProfile(page, { create: 'Reader2' });
+  await page.evaluate(() => void (window.location.hash = '#/library/models'));
+  await library(page).getByTestId('library-add').click();
+  await addModelInSheet(page, [example('threshold_seg.onnx'), thresholdAs({ name: 'Liver', version: '2.0', modality: 'MR' }, 'liver-mr.json')]);
+  await switchProfile(page, { open: 'Local' });
+  await page.evaluate(() => void (window.location.hash = '#/library/models'));
+  await library(page).getByTestId('library-add').click();
+  await addModelInSheet(page, [example('threshold_seg.onnx'), thresholdAs({ name: 'Liver', version: '1.0', modality: 'CT' }, 'liver-ct.json')]);
+
+  // Local's entry as written before entries kept their manifest.
+  const localEntry = () =>
+    page.evaluate(() => {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i)!;
+        if (!k.startsWith('tamias.registry.v1')) continue;
+        const list = JSON.parse(localStorage.getItem(k)!) as { name: string; version: string; manifest?: { version: string; modality: string } }[];
+        const e = list.find((x) => x.name === 'Liver' && x.version === '1.0');
+        if (e) return { key: k, manifest: e.manifest ?? null };
+      }
+      return null;
+    });
+  const key = (await localEntry())!.key;
+  await page.evaluate((k) => {
+    const list = JSON.parse(localStorage.getItem(k)!) as Record<string, unknown>[];
+    localStorage.setItem(k, JSON.stringify(list.map(({ manifest: _m, ...e }) => e)));
+  }, key);
+  expect((await localEntry())!.manifest).toBeNull();
+  await page.reload();
+
+  // Choosing it does not load Reader2's MR settings: the sheet opens with the file, asking for its manifest.
+  await page.evaluate(() => void (window.location.hash = '#/review/radiology/run'));
+  const picker = page.getByTestId('radiology-run-picker');
+  await picker.getByTestId('run-picker-model').filter({ hasText: 'Liver' }).click();
+  const sheet = addModelSheet(page);
+  await expect(sheet.getByTestId('model-confirm-note')).toContainText('This model’s settings need to be confirmed for this profile.');
+  await expect(sheet.getByRole('list', { name: 'Chosen files' })).toContainText('Liver.onnx');
+  await expect(picker).not.toContainText(/Modality\s*MR/);
+  expect((await localEntry())!.manifest).toBeNull();
+
+  // Confirming with Local's manifest loads it as Local added it, and keeps it.
+  await dropFiles(sheet.getByTestId('model-dropzone'), [thresholdAs({ name: 'Liver', version: '1.0', modality: 'CT' }, 'liver-ct.json')]);
+  await expect(sheet.getByTestId('add-model-save')).toHaveText('Add to Library', { timeout: 30_000 });
+  await sheet.getByTestId('add-model-save').click();
+  await expect(sheet).toBeHidden();
+  await expect(picker.locator('[aria-current="true"]')).toContainText('Liver 1.0');
+  await expect(picker).toContainText(/Modality\s*CT/);
+  expect((await localEntry())!.manifest).toMatchObject({ version: '1.0', modality: 'CT' });
+  expect(errors).toEqual([]);
+});
+
 test('adding a file again says what it replaces, and keeps its date and notes', async ({ page }) => {
   await page.goto('/#/library/models');
   await library(page).getByTestId('library-add').click();

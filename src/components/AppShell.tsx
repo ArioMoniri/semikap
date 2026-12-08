@@ -11,7 +11,7 @@ import {
   type NavTarget,
   type SettingId,
 } from '../lib/ui/commands';
-import { loadTaskModel } from '../lib/registry/library-actions';
+import { CONFIRM_SETTINGS, loadTaskModel } from '../lib/registry/library-actions';
 import { addProfileModel } from '../lib/state/model-cache-index';
 import { updateChecklist, withHidden, withStepDone } from '../lib/ui/getting-started';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
@@ -22,7 +22,7 @@ import { followActiveProfile } from '../lib/state/comparisonStore';
 import { Home } from './Home';
 import { LibraryWorkspace } from './library/LibraryWorkspace';
 import { AddModelSheet } from './library/AddModelSheet';
-import { openAddModel, type AddModelFrom } from '../lib/state/libraryStore';
+import { openAddModel, openConfirmModel, type AddModelFrom } from '../lib/state/libraryStore';
 import { MonitorWorkspace } from './MonitorWorkspace';
 import { usePendingAlarms } from '../lib/monitor/usePendingAlarms';
 import { SettingsPage } from './SettingsPage';
@@ -125,15 +125,20 @@ async function reopenRecent(
   }
   // The profile's own manifest for the file (its Library entry), as Review's picker loads it.
   const profileId = useBenchmarkStore.getState().currentProfileId;
-  const record = profileId ? await loadTaskModel(profileId, a.modelHash).catch(() => null) : null;
-  if (!record || !profileId) {
+  const r = profileId ? await loadTaskModel(profileId, a.modelHash).catch(() => null) : null;
+  if (r?.kind === 'confirm') {
+    toast(CONFIRM_SETTINGS);
+    openConfirmModel('radiology', r.file, CONFIRM_SETTINGS);
+    return;
+  }
+  if (r?.kind !== 'loaded' || !profileId) {
     toast('That model is no longer in browser storage. Choose its files again.');
     focusPicker();
     return;
   }
   addProfileModel(profileId, a.modelHash);
-  useAppStore.getState().setModel(record);
-  toast(`Loaded ${record.manifest.name} again.`, 'success');
+  useAppStore.getState().setModel(r.model);
+  toast(`Loaded ${r.model.manifest.name} again.`, 'success');
 }
 
 /**

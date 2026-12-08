@@ -129,6 +129,9 @@ function FoundationTerms({ manifest, onAck }: { manifest: FoundationManifest; on
   );
 }
 
+/** A new request with other files starts the sheet afresh. */
+const sheetKey = (req: AddModelRequest) => (req.files?.length ? `files:${req.files.map((f) => f.name).join('|')}` : 'sheet');
+
 function SheetBody({ req }: { req: AddModelRequest }) {
   const closeAdd = useLibraryStore((s) => s.closeAdd);
   const notifyAdded = useLibraryStore((s) => s.notifyAdded);
@@ -138,7 +141,7 @@ function SheetBody({ req }: { req: AddModelRequest }) {
   const recommended = useMemo(() => recommendedFoundationModels(), []);
 
   const [mode, setMode] = useState<Mode>('files');
-  const [held, setHeld] = useState<ChosenFile[]>([]);
+  const [held, setHeld] = useState<ChosenFile[]>(() => (req.files ? chosenFiles(req.files) : []));
   const [foundation, setFoundation] = useState<FoundationManifest | null>(req.manifest ?? null);
   const [check, setCheck] = useState<ModelCheck>({ state: 'empty' });
   const [checking, setChecking] = useState(false);
@@ -357,6 +360,11 @@ function SheetBody({ req }: { req: AddModelRequest }) {
 
       {mode === 'files' && (
         <>
+          {req.note && (
+            <div data-testid="model-confirm-note">
+              <InlineMessage role="note">{req.note} Choose its manifest (.json) to add it with.</InlineMessage>
+            </div>
+          )}
           {foundation && (
             <InlineMessage role="note">
               Choose the files of {foundation.name} {foundation.version}.{' '}
@@ -518,5 +526,5 @@ function SheetBody({ req }: { req: AddModelRequest }) {
 /** The sheet, while something asked for it; mounted once in the app shell. */
 export function AddModelSheet() {
   const req = useLibraryStore((s) => s.add);
-  return req ? <SheetBody req={req} /> : null;
+  return req ? <SheetBody key={sheetKey(req)} req={req} /> : null;
 }

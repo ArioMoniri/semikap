@@ -26,6 +26,10 @@ export interface AddModelRequest {
   from: AddModelFrom;
   /** A foundation model whose files are needed again (Library lists it, but it is not in memory). */
   manifest?: FoundationManifest;
+  /** Files to start with (a stored model whose settings must be confirmed for this profile). */
+  files?: File[];
+  /** Why the sheet opened, shown at its top. */
+  note?: string;
 }
 
 /** Try a Library model in Review: the viewer loads it and, for an encoder, embeds the images. */
@@ -57,7 +61,15 @@ let seq = 0;
 
 export const useLibraryStore = create<LibraryState>((set) => ({
   add: null,
-  openAdd: (req = {}) => set({ add: { from: req.from ?? 'library', ...(req.manifest ? { manifest: req.manifest } : {}) } }),
+  openAdd: (req = {}) =>
+    set({
+      add: {
+        from: req.from ?? 'library',
+        ...(req.manifest ? { manifest: req.manifest } : {}),
+        ...(req.files?.length ? { files: req.files } : {}),
+        ...(req.note ? { note: req.note } : {}),
+      },
+    }),
   closeAdd: () => set({ add: null }),
   added: null,
   notifyAdded: (m, from) => set({ added: { ...m, from, seq: ++seq } }),
@@ -71,4 +83,12 @@ export const useLibraryStore = create<LibraryState>((set) => ({
 /** Open the Add model sheet (palette, Home, empty states). */
 export function openAddModel(from: AddModelFrom = 'library', manifest?: FoundationManifest): void {
   useLibraryStore.getState().openAdd({ from, ...(manifest ? { manifest } : {}) });
+}
+
+/**
+ * Open the Add model sheet with a stored model file whose settings this
+ * profile has to confirm (its manifest for this profile is not known).
+ */
+export function openConfirmModel(from: AddModelFrom, file: File, note: string): void {
+  useLibraryStore.getState().openAdd({ from, files: [file], note });
 }

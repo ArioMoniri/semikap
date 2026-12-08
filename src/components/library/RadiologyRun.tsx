@@ -11,11 +11,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAppStore } from '../../lib/state/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
-import { openAddModel, useLibraryStore } from '../../lib/state/libraryStore';
+import { openAddModel, openConfirmModel, useLibraryStore } from '../../lib/state/libraryStore';
 import { useFoundationStore } from '../../lib/foundation/store';
 import { useCurrentSeriesSource } from '../../lib/ohif/use-current-series';
 import { useLibrary } from '../../lib/registry/useLibrary';
-import { ensureFoundationLoaded, loadTaskModel, noteModelUsed } from '../../lib/registry/library-actions';
+import { CONFIRM_SETTINGS, ensureFoundationLoaded, loadTaskModel, noteModelUsed } from '../../lib/registry/library-actions';
 import type { LibraryModel } from '../../lib/registry/library';
 import { RUN_MODEL_EVENT } from '../../lib/ui/commands';
 import { InferencePanel } from '../InferencePanel';
@@ -52,13 +52,18 @@ export function RadiologyRun({ onOpenData }: { onOpenData(): void }) {
       setLoading(m.key);
       try {
         if (m.family === 'task') {
-          const record = profileId ? await loadTaskModel(profileId, m.key) : null;
-          if (!record) {
+          const r = profileId ? await loadTaskModel(profileId, m.key) : ({ kind: 'missing' } as const);
+          if (r.kind === 'confirm') {
+            setError(CONFIRM_SETTINGS);
+            openConfirmModel('radiology', r.file, CONFIRM_SETTINGS);
+            return;
+          }
+          if (r.kind === 'missing') {
             setError(`The file of ${m.name} is not in this browser any more. Add it again.`);
             openAddModel('radiology');
             return;
           }
-          setModel(record);
+          setModel(r.model);
           setFoundation(false);
           noteModelUsed(profileId, m.key);
           // "Try on the open series": run it at once, as "Run the example model" does.

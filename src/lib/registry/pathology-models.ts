@@ -96,7 +96,18 @@ export function removePathologyModel(profileId: string, hash: string, store: KVS
   if (all.some((e) => e.hash === hash)) store?.setItem(keyFor(profileId), JSON.stringify(all.filter((e) => e.hash !== hash)));
 }
 
-/** Keep `manifest` in an entry written before entries kept their manifest; one that has one keeps it. */
+/**
+ * Whether the shared `<hash>.pathology.json` is the manifest this entry was
+ * added with: same name, version and task type (see sidecarFits in ./registry).
+ */
+export function pathologySidecarFits(entry: Pick<PathologyRegistryEntry, 'name' | 'version' | 'task'>, manifest: PathologyManifest): boolean {
+  return entry.name === manifest.name && entry.version === manifest.version && entry.task === manifest.output.type;
+}
+
+/**
+ * Keep `manifest` in an entry written before entries kept their manifest; one
+ * that has one keeps it, and one that does not fit (`pathologySidecarFits`) is not kept.
+ */
 export function backfillPathologyManifest(
   profileId: string,
   hash: string,
@@ -105,7 +116,7 @@ export function backfillPathologyManifest(
 ): void {
   const all = listPathologyRegistry(profileId, store);
   const i = all.findIndex((e) => e.hash === hash);
-  if (i < 0 || all[i]!.manifest) return;
+  if (i < 0 || all[i]!.manifest || !pathologySidecarFits(all[i]!, manifest)) return;
   all[i] = { ...all[i]!, manifest };
   store?.setItem(keyFor(profileId), JSON.stringify(all));
 }

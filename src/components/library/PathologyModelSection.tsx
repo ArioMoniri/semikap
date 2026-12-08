@@ -5,10 +5,10 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { useLibraryStore } from '../../lib/state/libraryStore';
+import { openConfirmModel, useLibraryStore } from '../../lib/state/libraryStore';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { useLibrary } from '../../lib/registry/useLibrary';
-import { loadPathologyModel } from '../../lib/registry/library-actions';
+import { CONFIRM_SETTINGS, loadPathologyModel } from '../../lib/registry/library-actions';
 import type { LibraryModel } from '../../lib/registry/library';
 import type { PathologyModelRecord } from '../../lib/pathology/model-record';
 import { RunModelPicker } from './RunModelPicker';
@@ -30,9 +30,12 @@ export function PathologyModelSection({
       setError(null);
       setLoading(m.key);
       try {
-        const record = profileId ? await loadPathologyModel(profileId, m.key) : null;
-        if (!record) setError(`The file of ${m.name} is not in this browser any more. Add it again.`);
-        else onLoaded(record);
+        const r = profileId ? await loadPathologyModel(profileId, m.key) : ({ kind: 'missing' } as const);
+        if (r.kind === 'confirm') {
+          setError(CONFIRM_SETTINGS);
+          openConfirmModel('pathology', r.file, CONFIRM_SETTINGS);
+        } else if (r.kind === 'missing') setError(`The file of ${m.name} is not in this browser any more. Add it again.`);
+        else onLoaded(r.model);
       } catch (e) {
         setError(`Could not load ${m.name}: ${(e as Error).message}`);
       } finally {

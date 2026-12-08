@@ -273,8 +273,19 @@ export function registerModel(
 }
 
 /**
+ * Whether the shared cache sidecar's manifest is the one this entry was added
+ * with: same name, version and modality. Until round 1 of Library every add
+ * rewrote the sidecar, so for older data it can hold another profile's
+ * manifest for the same file; one that does not fit is never used or kept.
+ */
+export function sidecarFits(entry: Pick<RegistryEntry, 'name' | 'version' | 'modality'>, manifest: ModelManifest): boolean {
+  return entry.name === manifest.name && entry.version === manifest.version && entry.modality === manifest.modality;
+}
+
+/**
  * Keep `manifest` in an entry written before entries kept their manifest
- * (read once from the shared cache sidecar). An entry that has one keeps it.
+ * (read once from the shared cache sidecar). An entry that has one keeps it,
+ * and a manifest that does not fit the entry (`sidecarFits`) is not kept.
  */
 export function backfillEntryManifest(
   profileId: string,
@@ -284,7 +295,7 @@ export function backfillEntryManifest(
 ): void {
   const all = listRegistry(profileId, store);
   const i = all.findIndex((e) => e.hash === hash);
-  if (i < 0 || all[i]!.manifest) return;
+  if (i < 0 || all[i]!.manifest || !sidecarFits(all[i]!, manifest)) return;
   all[i] = { ...all[i]!, manifest };
   write(profileId, all, store);
 }

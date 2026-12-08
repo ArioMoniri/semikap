@@ -26,9 +26,9 @@ import {
   usageSentence,
   type LibraryModel,
 } from '../src/lib/registry/library';
-import { backfillEntryManifest, entryIds, getEntry, listRegistry, registerModel } from '../src/lib/registry/registry';
+import { backfillEntryManifest, entryIds, getEntry, listRegistry, registerModel, sidecarFits } from '../src/lib/registry/registry';
 import { listFoundationRegistry, registerFoundationModel } from '../src/lib/registry/catalog';
-import { backfillPathologyManifest, listPathologyRegistry, registerPathologyModel } from '../src/lib/registry/pathology-models';
+import { backfillPathologyManifest, listPathologyRegistry, pathologySidecarFits, registerPathologyModel } from '../src/lib/registry/pathology-models';
 import { alreadyInLibraryNote } from '../src/lib/registry/add-model';
 import { validateOnnx } from '../src/lib/registry/onnx-validate';
 import { addProfileModel } from '../src/lib/state/model-cache-index';
@@ -219,10 +219,25 @@ describe('each profile runs a file with its own manifest', () => {
     const old = listRegistry(P, store).map(({ manifest: _m, ...e }) => e);
     store.setItem([...Object.keys(store.dump())][0]!, JSON.stringify(old));
     expect(getEntry(P, thresholdHash, store)!.manifest).toBeUndefined();
-    backfillEntryManifest(P, thresholdHash, liver('9.9', 'MR'), store);
-    expect(getEntry(P, thresholdHash, store)!.manifest).toMatchObject({ version: '9.9' });
-    backfillEntryManifest(P, thresholdHash, liver('1.0', 'CT'), store);
-    expect(getEntry(P, thresholdHash, store)!.manifest).toMatchObject({ version: '9.9' });
+    const fits = { ...liver('1.0', 'CT'), license: 'kept' };
+    backfillEntryManifest(P, thresholdHash, fits, store);
+    expect(getEntry(P, thresholdHash, store)!.manifest).toMatchObject({ version: '1.0', license: 'kept' });
+    backfillEntryManifest(P, thresholdHash, { ...fits, license: 'later' }, store);
+    expect(getEntry(P, thresholdHash, store)!.manifest).toMatchObject({ license: 'kept' });
+  });
+
+  it('never copies a sidecar of another name, version or modality (another profile wrote it last)', () => {
+    const store = memStore();
+    registerModel(P, { hash: thresholdHash, manifest: liver('1.0', 'CT'), validation: validateOnnx(thresholdBytes) }, store);
+    const old = listRegistry(P, store).map(({ manifest: _m, ...e }) => e);
+    store.setItem([...Object.keys(store.dump())][0]!, JSON.stringify(old));
+    const entry = getEntry(P, thresholdHash, store)!;
+    for (const other of [liver('2.0', 'CT'), liver('1.0', 'MR'), { ...liver('1.0', 'CT'), name: 'Spleen' }]) {
+      expect(sidecarFits(entry, other)).toBe(false);
+      backfillEntryManifest(P, thresholdHash, other, store);
+      expect(getEntry(P, thresholdHash, store)!.manifest).toBeUndefined();
+    }
+    expect(sidecarFits(entry, liver('1.0', 'CT'))).toBe(true);
   });
 
   it('does the same for pathology models', () => {
@@ -233,6 +248,23 @@ describe('each profile runs a file with its own manifest', () => {
     expect(listPathologyRegistry(P, store)[0]!.manifest!.name).toBe(tissueManifest.name);
     expect(listPathologyRegistry('reader2', store)[0]!.manifest!.name).toBe('Other tissue');
     backfillPathologyManifest(P, 'tissue', { ...tissueManifest, name: 'Overwritten' }, store);
+    expect(listPathologyRegistry(P, store)[0]!.manifest!.name).toBe(tissueManifest.name);
+  });
+
+  it('copies a pathology sidecar into an older entry only when its name, version and task fit', () => {
+    const store = memStore();
+    const v = validateOnnx(tissueBytes);
+    registerPathologyModel(P, { hash: 'tissue', manifest: tissueManifest, validation: v }, store);
+    const old = listPathologyRegistry(P, store).map(({ manifest: _m, ...e }) => e);
+    store.setItem([...Object.keys(store.dump())][0]!, JSON.stringify(old));
+    const entry = listPathologyRegistry(P, store)[0]!;
+    const otherTask = { ...tissueManifest, output: { ...tissueManifest.output, type: 'classification' } } as typeof tissueManifest;
+    for (const other of [{ ...tissueManifest, version: '9.9' }, { ...tissueManifest, name: 'Other tissue' }, otherTask]) {
+      expect(pathologySidecarFits(entry, other)).toBe(false);
+      backfillPathologyManifest(P, 'tissue', other, store);
+      expect(listPathologyRegistry(P, store)[0]!.manifest).toBeUndefined();
+    }
+    backfillPathologyManifest(P, 'tissue', tissueManifest, store);
     expect(listPathologyRegistry(P, store)[0]!.manifest!.name).toBe(tissueManifest.name);
   });
 });

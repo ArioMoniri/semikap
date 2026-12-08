@@ -58,8 +58,11 @@ export async function cacheModel(
   if (!dir) return meta;
 
   // Caching is optional: a refused write (quota, private window) leaves the
-  // model loaded, just not cached. A sidecar already there is kept (see above).
-  const kept = await readMeta(dir, hash);
+  // model loaded, just not cached. A sidecar already there is kept (see
+  // above). Whether it is there is asked of the folder, not of this
+  // session's copy: another tab may have removed the file since.
+  const kept = await hasFile(dir, `${hash}.meta.json`);
+  if (kept) metaCache.delete(hash); // read again when needed: it may be another tab's
   try {
     await writeFileInto(dir, `${hash}.onnx`, bytes);
     if (!kept) await writeFileInto(dir, `${hash}.meta.json`, JSON.stringify(meta, null, 2));
@@ -72,6 +75,15 @@ export async function cacheModel(
   }
   if (!kept) metaCache.set(hash, meta);
   return meta;
+}
+
+async function hasFile(dir: FileSystemDirectoryHandle, name: string): Promise<boolean> {
+  try {
+    await dir.getFileHandle(name);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Sidecars read in this session, by hash: they are never rewritten, so one read is enough. */
