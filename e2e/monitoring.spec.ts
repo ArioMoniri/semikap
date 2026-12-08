@@ -69,7 +69,8 @@ test('Monitor imports records and shows agreement, drift, subgroups and checklis
 
   // Inputs: the software update shows in the scanner and protocol mix.
   await openTab(page, 'Inputs');
-  await expect(panel.getByTestId('monitoring-alarms').getByTestId('monitoring-alarms-input')).toContainText('revo_ct_23');
+  await expect(panel.getByTestId('input-verdict')).toContainText('Scanner and protocol mix changed from');
+  await expect(panel.getByRole('region', { name: 'Software version' }).getByRole('row', { name: /revo_ct_23/ })).toContainText('New');
 
   // Subgroups: NPA by scanner model flags the updated scanner.
   await openTab(page, 'Subgroups');

@@ -10,6 +10,7 @@
 import type { BenchmarkRecord } from './types';
 import type { MonitoringReport } from '../monitor/report';
 import { METRIC_LABELS } from '../monitor/subgroups';
+import { minMax } from '../monitor/stats';
 import { READER_BAND_NOTE, type ModelAgainstReaders, type ReaderBand } from '../agreement/reader-band';
 import type { ModelRecord } from '../registry/model-record';
 import type { StoredDicomDataset } from '../datasets/dicom-manifest';
@@ -412,7 +413,8 @@ function datasetHtml(d: StoredDicomDataset, fullStudyDates = false): string {
   out.push(tr(['Modality', tally(s.byModality)]));
   out.push(tr(['Scanner manufacturer', tally(s.byManufacturer)]));
   out.push(tr(['Study dates', dates.length ? `${escapeHtml(dates[0]!)} to ${escapeHtml(dates[dates.length - 1]!)}` : '—']));
-  out.push(tr(['Slice thickness (mm)', thick.length ? `${Math.min(...thick)} to ${Math.max(...thick)}` : '—']));
+  const thickRange = minMax(thick);
+  out.push(tr(['Slice thickness (mm)', thickRange ? `${thickRange.min} to ${thickRange.max}` : '—']));
   out.push(
     tr([
       'De-identification',

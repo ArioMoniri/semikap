@@ -54,6 +54,8 @@ describe('glossary', () => {
       'psi',
       'chi-square',
       'ks',
+      'domain-classifier-auc',
+      'mmd',
     ]) {
       expect(ids.has(id), id).toBe(true);
     }

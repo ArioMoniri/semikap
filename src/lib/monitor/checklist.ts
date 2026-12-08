@@ -21,6 +21,7 @@ import type { BenchmarkRecord } from '../benchmark/types';
 import { monitorConcordance, type ReferenceKind } from './concordance';
 import type { MonitorDriftResult } from './drift';
 import type { MonitorRecord } from './schema';
+import { minMax } from './stats';
 import { SUBGROUP_FIELDS } from './subgroups';
 import { count } from '../ui/format';
 
@@ -114,8 +115,7 @@ function counts(values: (string | undefined)[]): string {
 function range(nums: (number | undefined)[]): string | null {
   const v = nums.filter((n): n is number => n !== undefined);
   if (v.length === 0) return null;
-  const lo = Math.min(...v);
-  const hi = Math.max(...v);
+  const { min: lo, max: hi } = minMax(v)!;
   return lo === hi ? String(lo) : `${lo}-${hi}`;
 }
 

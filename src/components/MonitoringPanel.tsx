@@ -59,6 +59,8 @@ import {
 import { downloadText } from '../lib/ui/download';
 import { DEFAULT_PROFILE_ID, getProfile, profileSalt } from '../lib/workspace/profiles';
 import { EmbeddingDriftPanel } from './EmbeddingDriftPanel';
+import { InputMix, RangeControl, VerdictLine } from './monitor/InputMix';
+import { inputsView, rangeNote, readInputRange, writeInputRange, type InputRange } from '../lib/monitor/input-verdict';
 import { LineChart } from './plots/Plots';
 import { ReportLabelsPanel } from './ReportLabelsPanel';
 import { Button } from './ui/Button';
@@ -222,15 +224,31 @@ function PeriodChart({ series, metric, label, periodWord }: { series: PeriodPoin
 }
 
 /** A titled section of a Monitor tab, with its one-line plain description. */
-function Section({ title, description, testId, children }: { title: string; description?: ReactNode; testId?: string; children: ReactNode }) {
+function Section({
+  title,
+  description,
+  testId,
+  actions,
+  children,
+}: {
+  title: string;
+  description?: ReactNode;
+  testId?: string;
+  /** Top right of the section, beside the title. */
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
   const id = useId();
   return (
     <section data-testid={testId} aria-labelledby={id} className="space-y-2 rounded-sm border border-line bg-panel p-3">
-      <div>
-        <h2 id={id} className="text-title font-semibold text-fg">
-          {title}
-        </h2>
-        {description && <p className="text-body-sm text-muted">{description}</p>}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h2 id={id} className="text-title font-semibold text-fg">
+            {title}
+          </h2>
+          {description && <p className="text-body-sm text-muted">{description}</p>}
+        </div>
+        {actions}
       </div>
       {children}
     </section>
@@ -717,6 +735,19 @@ export function MonitoringPanel({
   const metricOf = (p: PeriodPoint): Proportion => p[seriesMetric];
   const seriesLabel = SERIES_METRICS.find((m) => m.key === seriesMetric)!.label;
   const periodWord = period === 'month' ? 'month' : 'ISO week';
+
+  // Monitor › Inputs: the range picks what the charts show; the checks use every record.
+  const [inputRange, setInputRange] = useState<{ profile: string; range: InputRange }>(() => ({ profile: pid, range: readInputRange(pid) }));
+  const shownRange = inputRange.profile === pid ? inputRange.range : readInputRange(pid);
+  const pickRange = (range: InputRange) => {
+    setInputRange({ profile: pid, range });
+    writeInputRange(pid, range);
+  };
+  const inputs = useMemo(
+    () => inputsView(monitor, report?.drift ?? null, { range: shownRange, unit: period, params: limits }),
+    [monitor, report, shownRange, period, limits],
+  );
+  const imageRuns = useMemo(() => (audit.log ?? []).filter((r) => r.kind === 'embedding-drift.run'), [audit.log]);
   const counts = report ? checklistCounts(report.checklist) : null;
   const idErrors = errors.filter(isIdError).length;
   const pending = stopRules.filter((r) => r.status === 'pending').length;
@@ -1188,8 +1219,9 @@ export function MonitoringPanel({
           {alertsLink}
           <Section
             title="Scanner and protocol mix"
-            description="Whether the DICOM fields of the exams changed from the baseline: scanner, software, kernel, slice thickness."
-            testId="monitoring-alarms"
+            description="Whether the image headers changed from the reference period: scanner, software, kernel, slice thickness."
+            testId="monitoring-inputs"
+            actions={report?.drift ? <RangeControl value={shownRange} onChange={pickRange} /> : undefined}
           >
             {!report ? (
               <>
@@ -1198,12 +1230,11 @@ export function MonitoringPanel({
               </>
             ) : (
               <>
-                {windowsCaption}
-                {!report.drift ? (
-                  <div className="text-subtle">Not enough exams to compare a baseline with a monitoring window.</div>
-                ) : (
-                  <AlarmGroups alarms={report.drift.alarms} layers={embedding ? ['input', 'embedding'] : ['input']} />
-                )}
+                <VerdictLine verdict={inputs.verdict} testId="input-verdict" />
+                <p className="text-caption text-subtle" data-testid="input-range-note">
+                  {report.drift ? rangeNote(report.drift.windows.monitoring, inputs.shown) : 'Import more exams to compare a reference period with the exams since.'}
+                </p>
+                {report.drift && <InputMix view={inputs} params={report.drift.parameters} periodWord={shownRange === 'all' ? periodWord : 'ISO week'} />}
               </>
             )}
           </Section>
@@ -1213,9 +1244,9 @@ export function MonitoringPanel({
       <div hidden={tab !== 'inputs'}>
         <Section
           title="Input change (images)"
-          description="Whether new images look different to an image encoder from a reference set, not only in the DICOM header."
+          description="Whether new images look different to an image encoder from a reference set, not only in the image headers."
         >
-          <EmbeddingDriftPanel profileId={profileId} onResult={onEmbedding} showAlarms={!report?.drift} />
+          <EmbeddingDriftPanel profileId={profileId} onResult={onEmbedding} runs={imageRuns} />
         </Section>
       </div>
 

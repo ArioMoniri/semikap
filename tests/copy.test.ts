@@ -175,3 +175,23 @@ describe('Monitor › Alerts explains every technical name (UX spec 9.1.6)', () 
     });
   }
 });
+
+describe('Monitor › Inputs explains every technical name (#92)', () => {
+  for (const file of ['src/components/monitor/InputMix.tsx', 'src/components/EmbeddingDriftPanel.tsx']) {
+    it(file, () => {
+      const bare = readFileSync(file, 'utf8')
+        .split('\n')
+        .map((l, i) => [i + 1, l.trim()] as const)
+        .filter(([, l]) => !/^(\/\/|\*|\/\*|import )/.test(l))
+        .filter(([, l]) => MONITOR_ACRONYM.test(l.replace(/<Term\b[^>]*>[^<]*<\/Term>/g, '')));
+      expect(bare).toEqual([]);
+    });
+  }
+
+  it('the old caption with CUSUM, KS and PSI is not on Inputs', () => {
+    const panel = readFileSync('src/components/MonitoringPanel.tsx', 'utf8');
+    const inputsTab = panel.slice(panel.indexOf("{tab === 'inputs' && ("), panel.indexOf("{tab === 'alerts' && ("));
+    expect(inputsTab).not.toContain('windowsCaption');
+    expect(inputsTab).not.toMatch(MONITOR_ACRONYM);
+  });
+});
