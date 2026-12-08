@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { isTauri } from '../desktop/updater';
-import { PACK_PARTS, cacheStorageLookup, loadOfflinePack, packStatus, type OfflinePack, type PackStatus } from './assets';
+import {
+  PACK_PARTS,
+  cacheStorageLookup,
+  loadOfflinePack,
+  packStatus,
+  remainingSize,
+  type OfflinePack,
+  type PackStatus,
+} from './assets';
 
 export type OfflineAvailability =
   | { kind: 'checking' }
@@ -8,7 +16,8 @@ export type OfflineAvailability =
   | { kind: 'desktop' }
   /** No service worker in this window (private window, blocked, or a dev server). */
   | { kind: 'unsupported' }
-  | { kind: 'ready'; pack: OfflinePack; status: PackStatus };
+  /** `remaining`: bytes of the pack not yet kept in this browser. */
+  | { kind: 'ready'; pack: OfflinePack; status: PackStatus; remaining: number };
 
 const CONTROL_WAIT_MS = 10_000;
 
@@ -39,7 +48,12 @@ export function useOfflineAvailability(): [OfflineAvailability, () => Promise<vo
     const controlled = lookup ? await serviceWorkerControl(CONTROL_WAIT_MS) : false;
     const pack = controlled ? await loadOfflinePack() : null;
     if (!lookup || !pack) return setState({ kind: 'unsupported' });
-    setState({ kind: 'ready', pack, status: await packStatus(pack, lookup) });
+    try {
+      const [status, remaining] = await Promise.all([packStatus(pack, lookup), remainingSize(pack, lookup)]);
+      setState({ kind: 'ready', pack, status, remaining });
+    } catch {
+      setState({ kind: 'unsupported' });
+    }
   }, []);
   useEffect(() => {
     void refresh();

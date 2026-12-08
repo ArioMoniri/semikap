@@ -25,6 +25,8 @@ import { describeFetchFailure, hfApiUrl, hfResolveUrl, isHfHost, matchLocalFiles
 import { cacheKey, deleteCachedFile, openCachedFile, readCachedFile } from './cache';
 import { Sha256 } from './sha256';
 import { watchWorker } from '../diagnostics/crash-log';
+import { looksLikeAssetFailure } from '../offline/assets';
+import { FOUNDATION_RUNTIME_LOST } from './store';
 
 export type { LoadedModel, Device };
 
@@ -208,6 +210,10 @@ function throwIfCancelled(signal?: AbortSignal): void {
  */
 export const RUNTIME_START_FAILED = 'The model runtime could not start. Reload the page and try again.';
 
+/** Said when a model was loaded in a runtime that has since been replaced. */
+export const MODEL_GONE = 'The model runtime restarted, so this model is no longer loaded. Load it again.';
+
+
 export interface RuntimeOptions {
   /** Tests pass a fake worker. */
   makeWorker?: () => Worker;
@@ -226,6 +232,8 @@ export class FoundationRuntime {
   private breakNow!: (e: Error) => void;
   private started: Promise<void> | null = null;
   private readonly startTimeoutMs: number;
+  /** Models loaded in this worker. */
+  private readonly loaded = new Set<string>();
   failed = false;
 
   constructor(opts: RuntimeOptions = {}) {
@@ -241,12 +249,16 @@ export class FoundationRuntime {
     this.api = Comlink.wrap<FoundationWorkerApi>(this.worker);
   }
 
-  private fail(): void {
+  /** Stop this worker for good; the next foundationRuntime() call starts a fresh one. */
+  fail(): void {
     if (this.failed) return;
     this.failed = true;
     this.breakNow(new Error(RUNTIME_START_FAILED));
     this.worker.terminate();
-    if (shared === this) shared = null; // the next call starts a fresh worker
+    if (shared === this) shared = null;
+    const ids = [...this.loaded];
+    this.loaded.clear();
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(FOUNDATION_RUNTIME_LOST, { detail: ids }));
   }
 
   /** `p`, or the worker's failure, whichever comes first. */
@@ -275,7 +287,13 @@ export class FoundationRuntime {
   /** A worker call that waits for the worker to start and never outlives its failure. */
   private async call<T>(f: () => Promise<T>): Promise<T> {
     await this.ready();
-    return this.guard(f());
+    try {
+      return await this.guard(f());
+    } catch (e) {
+      // A model id from a runtime that was replaced: say so instead of "unknown model".
+      if (e instanceof Error && /^Model ".*" is not loaded\.$/.test(e.message)) throw new Error(MODEL_GONE);
+      throw e;
+    }
   }
 
   load(
@@ -286,7 +304,19 @@ export class FoundationRuntime {
     onProgress?: (p: LoadProgress) => void,
   ): Promise<LoadedModel> {
     const baseUrl = new URL(import.meta.env.BASE_URL, globalThis.location?.href ?? 'http://localhost/').href;
-    return this.call(() => this.api.load({ id, manifest, files, device, baseUrl }, onProgress ? Comlink.proxy(onProgress) : undefined));
+    return this.call(() => this.api.load({ id, manifest, files, device, baseUrl }, onProgress ? Comlink.proxy(onProgress) : undefined)).then(
+      (info) => {
+        this.loaded.add(id);
+        return info;
+      },
+      (e: unknown) => {
+        // ONNX Runtime keeps a failed fetch of its wasm binary for the life of the
+        // worker. With nothing else loaded, start over with a fresh worker, so a
+        // load offline is not stuck failing once the network is back.
+        if (this.loaded.size === 0 && looksLikeAssetFailure(e)) this.fail();
+        throw e;
+      },
+    );
   }
 
   private jobCounter = 0;
@@ -378,6 +408,7 @@ export class FoundationRuntime {
   }
 
   unload(id: string): Promise<void> {
+    this.loaded.delete(id);
     return this.call(() => this.api.unload(id));
   }
 }

@@ -123,6 +123,8 @@ test('the example pair gets a chip and a sentence that quotes the computed inter
 
   // Leaving the Leaderboard and coming back does not announce the sentence again.
   await page.goto('/#/benchmark/import');
+  // Two hash changes in a row can both land before React renders Import; wait for it to show.
+  await expect(sentence).toBeHidden();
   await page.goto('/#/benchmark/leaderboard');
   await expect(sentence).toBeVisible();
   await expect(live).toHaveText('');

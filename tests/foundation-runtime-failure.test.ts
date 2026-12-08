@@ -5,7 +5,8 @@
  * fresh worker.
  */
 import { describe, expect, it } from 'vitest';
-import { FoundationRuntime, RUNTIME_START_FAILED } from '../src/lib/foundation/runtime';
+import * as Comlink from 'comlink';
+import { FoundationRuntime, MODEL_GONE, RUNTIME_START_FAILED } from '../src/lib/foundation/runtime';
 import { parseFoundationManifest } from '../src/lib/foundation/manifest';
 import manifestA from '../examples/foundation/toy_encoder.json';
 
@@ -48,5 +49,51 @@ describe('FoundationRuntime start failures', () => {
 
   it('keeps the message plain', () => {
     expect(RUNTIME_START_FAILED).toBe('The model runtime could not start. Reload the page and try again.');
+  });
+
+  it('starts a fresh worker after a load fails for a missing runtime file, when nothing else is loaded', async () => {
+    const { port1, port2 } = new MessageChannel();
+    Comlink.expose(
+      {
+        ping: () => 'ok',
+        load: () => {
+          throw new Error('Could not create a session on any provider (tried wasm).');
+        },
+      },
+      port2,
+    );
+    const r = new FoundationRuntime({ makeWorker: () => Object.assign(port1, { terminate() {} }) as unknown as Worker });
+    port1.start();
+    await expect(load(r)).rejects.toThrow(/Could not create a session/);
+    expect(r.failed).toBe(true);
+    port1.close();
+    port2.close();
+  });
+
+  it('keeps the worker when another model is loaded, and names a model lost to a restart', async () => {
+    const { port1, port2 } = new MessageChannel();
+    let calls = 0;
+    Comlink.expose(
+      {
+        ping: () => 'ok',
+        load: (req: { id: string }) => {
+          if (calls++ === 0) return { id: req.id, runtime: 'ort', provider: 'wasm', attempted: ['wasm'], loadMs: 1, sha256: 'a'.repeat(64), hashKind: 'sha256' };
+          throw new Error('Could not create a session on any provider (tried wasm).');
+        },
+        embed: () => {
+          throw new Error('Model "m9" is not loaded.');
+        },
+      },
+      port2,
+    );
+    const r = new FoundationRuntime({ makeWorker: () => Object.assign(port1, { terminate() {} }) as unknown as Worker });
+    port1.start();
+    await load(r);
+    await expect(r.load('m2', manifest, {}, 'wasm')).rejects.toThrow(/Could not create a session/);
+    expect(r.failed).toBe(false);
+    const source = { count: 1, get: async () => ({ id: 'a', name: 'a', bitmap: null }) } as never;
+    await expect(r.embedSource('m9', source)).rejects.toThrow(MODEL_GONE);
+    port1.close();
+    port2.close();
   });
 });

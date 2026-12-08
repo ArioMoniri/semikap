@@ -11,6 +11,8 @@ import { isTauri } from '../lib/desktop/updater';
 /** How long the viewer may take to start offline before the shell checks why. */
 const OFFLINE_START_CHECK_MS = 6_000;
 
+const VIEWER_LOAD_FAILED = 'The viewer could not load. Check the connection, then reload the page.';
+
 /**
  * Offline and not every viewer file is cached, so OHIF cannot finish starting.
  * Never true in the desktop app, which ships the viewer.
@@ -20,7 +22,7 @@ async function viewerMissingOffline(): Promise<boolean> {
   const pack = await loadOfflinePack();
   const lookup = cacheStorageLookup();
   if (!pack || !lookup) return true;
-  return !(await packStatus(pack, lookup)).viewer;
+  return !(await packStatus(pack, lookup).catch(() => ({ viewer: false }))).viewer;
 }
 
 interface Props {
@@ -120,7 +122,8 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
   // it for dragenter and raise a drop target above the iframe.
   const onFrameLoad = useCallback(() => {
     // The browser's own error page (another origin, so no document): /ohif/
-    // could not be fetched. Tell the user, unless the network is up.
+    // could not be fetched. Offline, that means it was never downloaded;
+    // online, it is a server or network error, so say that plainly.
     let page: Document | null = null;
     try {
       page = frameRef.current?.contentDocument ?? null;
@@ -128,7 +131,8 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
       page = null;
     }
     if (!page && !isTauri()) {
-      markUnavailable(true);
+      if (navigator.onLine === false) markUnavailable(true);
+      else pushError(VIEWER_LOAD_FAILED);
       return;
     }
     setLoadKey((k) => k + 1);
@@ -140,7 +144,7 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
     } catch {
       /* cross-origin (should not happen): drop target still works from the shell */
     }
-  }, [markUnavailable]);
+  }, [markUnavailable, pushError]);
 
   const chooseFiles = useCallback(async () => {
     const files = await pickFiles(IMAGE_ACCEPT, { anyFile: true });

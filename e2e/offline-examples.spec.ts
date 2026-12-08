@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { ohifFrame, viewportInk, waitForViewer } from './fixtures/ohif';
+import { dropFiles, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohif';
 
 /**
  * The examples that ship with the app (UX spec §4). Steps 1 and 2 of the
@@ -108,6 +109,28 @@ test.describe('with no third-party hosts', () => {
     expect(external).toEqual([]);
   });
 
+  test('online with no service worker, a broken model shows its real error, not "connect once"', async ({ page }) => {
+    await page.goto('/#/radiology/model');
+    await waitForViewer(page);
+    await page.getByRole('tab', { name: 'Data' }).click();
+    await page.getByRole('radio', { name: 'Examples' }).click();
+    await page.getByRole('button', { name: 'Open the example' }).click();
+    await expect(study(page)).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
+    await page.getByRole('tab', { name: 'Model' }).click();
+    const manifest = JSON.parse(readFileSync('examples/offline/threshold_demo.json', 'utf8')) as Record<string, unknown>;
+    delete manifest.sha256;
+    manifest.name = 'Broken model';
+    await dropFiles(page.getByTestId('model-dropzone'), [
+      { name: 'broken.onnx', base64: Buffer.from('this is not an ONNX model').toString('base64') },
+      { name: 'broken.json', base64: Buffer.from(JSON.stringify(manifest)).toString('base64') },
+    ]);
+    const run = page.getByRole('button', { name: 'Run model on this series' });
+    await expect(run).toBeEnabled({ timeout: 30_000 });
+    await run.click();
+    await expect(page.getByRole('alert').filter({ hasText: /^Inference failed: / }).first()).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText(CONNECT_ONCE)).toHaveCount(0);
+  });
+
   test('Foundation: "Try with example data" embeds the toy images and benchmarks the toy encoders', async ({
     page,
     context,
@@ -169,15 +192,18 @@ test.describe('offline, with the service worker installed', () => {
     }
   });
 
-  test('after a Home-only visit, the Foundation toy demo says to connect once within seconds', async ({ page, context }) => {
+  test('after a Home-only visit, the Foundation toy demo says to connect once, then works back online without a reload', async ({
+    page,
+    context,
+  }) => {
     await page.goto('/');
     await expect(checklist(page)).toBeVisible();
     await serviceWorkerInControl(page);
+    const models = page.getByRole('region', { name: 'Models and runs' });
     await context.setOffline(true);
     try {
       await page.goto('/#/models/foundation');
       await page.reload();
-      const models = page.getByRole('region', { name: 'Models and runs' });
       const t0 = Date.now();
       await models.getByRole('button', { name: 'Try with example data' }).click();
       await expect(models.getByText(`Could not load the example: ${CONNECT_ONCE}`)).toBeVisible({ timeout: 20_000 });
@@ -185,6 +211,12 @@ test.describe('offline, with the service worker installed', () => {
     } finally {
       await context.setOffline(false);
     }
+    // Back online, the same page loads the model runtime afresh: no reload needed.
+    await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(true);
+    await models.getByRole('button', { name: 'Try with example data' }).click();
+    const emb = page.getByTestId('foundation-embedding-results');
+    await expect(emb).toContainText('Toy encoder A (toy demo) 1.0.0 (fp32): 24 images, 16 dimensions', { timeout: 120_000 });
+    await expect(models.getByText(CONNECT_ONCE)).toHaveCount(0);
   });
 
   test('after "Make available offline", the example opens and the example model runs with no network', async ({

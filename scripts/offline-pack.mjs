@@ -51,3 +51,25 @@ export function buildOfflinePack({ ohifDir, assetsDir }) {
     assets.filter((name) => re.test(name)).map((name) => ({ url: `assets/${name}`, size: size(join(assetsDir, name)) }));
   return { viewer, runtime: pick(RUNTIME), foundation: pick(FOUNDATION) };
 }
+
+/** What "Make available offline" may download at most: about 77 MB today. */
+export const PACK_BUDGET = { maxBytes: 90_000_000, maxRuntimeWasm: 1 };
+
+/**
+ * Why the pack is over budget, or [] when it is not. The build fails on any,
+ * so a second ONNX Runtime binary (a WebGPU build, say) cannot slip in unnoticed.
+ * @param {OfflinePack} pack
+ * @returns {string[]}
+ */
+export function packBudgetProblems(pack, budget = PACK_BUDGET) {
+  /** @type {string[]} */
+  const problems = [];
+  const total = [...pack.viewer, ...pack.runtime, ...pack.foundation].reduce((s, f) => s + f.size, 0);
+  const mb = (/** @type {number} */ n) => `${(n / 1_000_000).toFixed(1)} MB`;
+  if (total > budget.maxBytes) problems.push(`The offline download is ${mb(total)}, over the ${mb(budget.maxBytes)} budget.`);
+  const wasm = pack.runtime.filter((f) => /(^|\/)ort-wasm[^/]*\.wasm$/.test(f.url));
+  if (wasm.length > budget.maxRuntimeWasm) {
+    problems.push(`The offline download has ${wasm.length} ONNX Runtime binaries (${wasm.map((f) => f.url).join(', ')}); expected at most ${budget.maxRuntimeWasm}.`);
+  }
+  return problems;
+}

@@ -1,10 +1,13 @@
 import { useCallback, useRef, useState } from 'react';
-import { Check, Download, X } from 'lucide-react';
+import { Download } from 'lucide-react';
 import {
   PACK_PARTS,
+  STORAGE_FULL,
   cacheStorageLookup,
   formatMegabytes,
-  packSize,
+  freeStorage,
+  pruneStaleCaches,
+  storageWarning,
   warmOfflinePack,
   type WarmProgress,
 } from '../lib/offline/assets';
@@ -14,19 +17,7 @@ import { Button } from './ui/Button';
 import { InlineMessage } from './ui/Panel';
 import { Progress } from './ui/Progress';
 
-/** A tick or a cross, read out as "yes" or "not yet". */
-function Mark({ ok }: { ok: boolean }) {
-  return (
-    <>
-      {ok ? (
-        <Check aria-hidden className="inline size-4 align-text-bottom text-success" />
-      ) : (
-        <X aria-hidden className="inline size-4 align-text-bottom text-muted" />
-      )}
-      <span className="sr-only">{ok ? 'yes' : 'not yet'}</span>
-    </>
-  );
-}
+const word = (ok: boolean) => (ok ? 'yes' : 'not yet');
 
 /**
  * Settings › Storage › Offline use. The service worker installs only the small
@@ -37,6 +28,7 @@ export function OfflineAvailabilitySection() {
   const [state, refresh] = useOfflineAvailability();
   const [progress, setProgress] = useState<WarmProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
 
   const start = useCallback(async () => {
@@ -46,9 +38,14 @@ export function OfflineAvailabilitySection() {
     const ctl = new AbortController();
     abort.current = ctl;
     setError(null);
+    setWarning(storageWarning(await freeStorage(), state.remaining));
     setProgress({ done: 0, total: 0 });
     try {
-      await warmOfflinePack(state.pack, { lookup, signal: ctl.signal, onProgress: setProgress });
+      const status = await warmOfflinePack(state.pack, { lookup, signal: ctl.signal, onProgress: setProgress });
+      if (!PACK_PARTS.every((p) => status[p])) setError(STORAGE_FULL);
+      else setWarning(null);
+      // Copies an earlier version left behind are no longer needed.
+      await pruneStaleCaches(state.pack);
     } catch (e) {
       setError(ctl.signal.aborted ? 'Stopped. What was downloaded is kept.' : failureMessage('make the app available offline', e));
     } finally {
@@ -70,15 +67,14 @@ export function OfflineAvailabilitySection() {
     );
   }
 
-  const { pack, status } = state;
+  const { status, remaining: size } = state;
   const missing = PACK_PARTS.filter((p) => !status[p]);
-  const size = packSize(pack, missing);
   const pct = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
 
   return (
     <div className="space-y-2">
       <p className="text-body text-fg" role="status" data-testid="offline-status">
-        Available offline: viewer <Mark ok={status.viewer} />, model runtime <Mark ok={status.runtime} />
+        Available offline: viewer {word(status.viewer)}, model runtime {word(status.runtime)}
       </p>
       {missing.length === 0 ? (
         <p className="text-body-sm text-muted">The viewer, the model runtime and Transformers.js are kept in this browser.</p>
@@ -104,6 +100,11 @@ export function OfflineAvailabilitySection() {
             Downloads {formatMegabytes(size)} once from this app's own site, then keeps it in this browser.
           </p>
         </div>
+      )}
+      {warning && !error && (
+        <InlineMessage tone="warning" role="status">
+          {warning}
+        </InlineMessage>
       )}
       {error && (
         <InlineMessage tone="danger" role="alert">

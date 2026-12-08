@@ -3,11 +3,11 @@
  * (viewer, model runtime, foundation chunks) with their sizes, so Settings can say
  * the download size up front and check what is cached.
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { buildOfflinePack } from '../scripts/offline-pack.mjs';
+import { PACK_BUDGET, buildOfflinePack, packBudgetProblems, type OfflinePack } from '../scripts/offline-pack.mjs';
 
 function fixture(): { ohifDir: string; assetsDir: string } {
   const root = mkdtempSync(join(tmpdir(), 'offline-pack-'));
@@ -62,5 +62,37 @@ describe('buildOfflinePack', () => {
     const pack = buildOfflinePack({ ohifDir: join(assetsDir, 'nope'), assetsDir });
     expect(pack.viewer).toEqual([]);
     expect(pack.runtime).toHaveLength(1);
+  });
+});
+
+describe('offline pack budget', () => {
+  const file = (url: string, size: number) => ({ url, size });
+  const pack = (runtime: OfflinePack['runtime'], viewerBytes = 50_000_000): OfflinePack => ({
+    viewer: [file('ohif/app.bundle.js', viewerBytes)],
+    runtime,
+    foundation: [file('assets/transformers.web-Q1.js', 500_000)],
+  });
+
+  it('allows today\'s pack: about 77 MB with one ONNX Runtime binary', () => {
+    expect(packBudgetProblems(pack([file('assets/ort-wasm-simd-threaded.asyncify-A.wasm', 26_900_000)]))).toEqual([]);
+  });
+
+  it('flags a second ONNX Runtime binary, such as a WebGPU build', () => {
+    const problems = packBudgetProblems(
+      pack([file('assets/ort-wasm-simd-threaded.asyncify-A.wasm', 26_900_000), file('assets/ort-wasm-simd-threaded.jsep-B.wasm', 1_000_000)]),
+    );
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('2 ONNX Runtime binaries');
+  });
+
+  it(`flags a pack over ${PACK_BUDGET.maxBytes / 1_000_000} MB`, () => {
+    const problems = packBudgetProblems(pack([file('assets/ort-wasm-simd-threaded.asyncify-A.wasm', 26_900_000)], 70_000_000));
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('over the 90.0 MB budget');
+  });
+
+  const built = join(__dirname, '..', 'dist', 'offline-pack.json');
+  it.skipIf(!existsSync(built))('the last build is within budget', () => {
+    expect(packBudgetProblems(JSON.parse(readFileSync(built, 'utf-8')) as OfflinePack)).toEqual([]);
   });
 });

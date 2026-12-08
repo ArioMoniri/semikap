@@ -5,7 +5,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Connect, Plugin } from 'vite';
 import { ohifRuntimeCaching } from './scripts/ohif-sw-routes.mjs';
-import { buildOfflinePack } from './scripts/offline-pack.mjs';
+import { buildOfflinePack, packBudgetProblems } from './scripts/offline-pack.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8')) as {
   version: string;
@@ -73,6 +73,8 @@ function offlinePack(): Plugin {
     },
     writeBundle() {
       const pack = buildOfflinePack({ ohifDir: join(outDir, 'ohif'), assetsDir: join(outDir, 'assets') });
+      const problems = packBudgetProblems(pack);
+      if (problems.length) this.error(problems.join(' '));
       writeFileSync(join(outDir, 'offline-pack.json'), JSON.stringify(pack));
     },
   };
