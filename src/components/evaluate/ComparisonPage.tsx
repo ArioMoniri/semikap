@@ -47,6 +47,7 @@ import { CollapsibleSection } from '../ui/Collapsible';
 import { EmptyState } from '../ui/EmptyState';
 import { Input } from '../ui/Input';
 import { InlineMessage, KeyValue, PageHeader, PanelHeader } from '../ui/Panel';
+import { LabelListNote } from '../LabelListNote';
 import { ConfirmDialog } from '../ui/Dialog';
 import { Table, THead, Td, Th, Tr } from '../ui/Table';
 import { Tabs, tabPanelProps } from '../ui/Tabs';
@@ -433,6 +434,7 @@ function SummaryTab({
             'A verdict needs two models scored on the same cases with a measure per case. Statistics shows every test that can run.'}
         </EmptyState>
       )}
+      <LabelListNote records={paired.records} />
       <p className="text-body-sm text-muted">
         Analysis: {options.summary}
         {options.isDefault ? ', the defaults.' : `; changed: ${options.changed.join(', ')}.`}{' '}

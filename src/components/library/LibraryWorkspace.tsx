@@ -1,6 +1,6 @@
 /**
- * Library (UX spec §3.5): a page list on the left, like Monitor: Models and
- * Datasets.
+ * Library (UX spec §3.5): a page list on the left, like Monitor: Models,
+ * Datasets and Label lists.
  *
  * Models: one list of the profile's models (task models for Radiology and
  * Pathology, encoders, world models and vision-language models), filtered by
@@ -32,6 +32,7 @@ import { Table, THead, Td, Th, Tr } from '../ui/Table';
 import { Tag } from '../ui/Tag';
 import { CheckChip, ModelDetails } from './ModelDetails';
 import { DatasetsPage } from './DatasetsPage';
+import { LabelListsPage } from './LabelListsPage';
 
 /** Page titles and hints come from the command registry, so the palette names them alike. */
 const NAV = panelNav('library');
@@ -72,7 +73,7 @@ export function LibraryWorkspace({ nav, hidden, onGo }: { nav: NavState; hidden:
       <LeftPanel width={240} collapsed={nav.collapsed.library} label="Library navigation">
         <SideNav title="Library" items={NAV} value={page} onChange={(p: PanelId<'library'>) => onGo({ view: 'library', panel: p })} />
       </LeftPanel>
-      {page === 'datasets' ? <DatasetsPage /> : <ModelsPage nav={nav} onGo={onGo} />}
+      {page === 'datasets' ? <DatasetsPage /> : page === 'labels' ? <LabelListsPage /> : <ModelsPage nav={nav} onGo={onGo} />}
     </main>
   );
 }

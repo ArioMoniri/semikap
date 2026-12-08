@@ -6,6 +6,7 @@ import {
   WORKSPACES,
   closeSettings,
   defaultNav,
+  hashAsksAnnotate,
   historyUpdate,
   navFromHash,
   navToHash,
@@ -283,10 +284,14 @@ describe('workspace navigation', () => {
       expect(parseHash('#/Review/Radiology/Export')).toEqual({ view: 'radiology', panel: 'Export' });
       expect(navToHash(navFromHash(defaultNav(), '#/Review/Radiology/Export'))).toBe('#/review/radiology/export');
       expect(navToHash(navFromHash(defaultNav(), '#/review/pathology'))).toBe('#/review/pathology/open');
-      // A query is ignored: the Annotate link lands on Segment.
+      // The Annotate link lands on Segment; its query focuses the label list chooser (hashAsksAnnotate).
       expect(navToHash(navFromHash(defaultNav(), '#/review/radiology/segment?annotate=1'))).toBe(
         '#/review/radiology/segment'
       );
+      expect(hashAsksAnnotate('#/review/radiology/segment?annotate=1')).toBe(true);
+      expect(hashAsksAnnotate('#/review/radiology/annotate')).toBe(true);
+      expect(hashAsksAnnotate('#/review/radiology/segment')).toBe(false);
+      expect(hashAsksAnnotate('#/review/pathology/segment?annotate=1')).toBe(false);
     });
 
     it('#/review alone, or with a step only, opens the viewer used last', () => {

@@ -5,7 +5,19 @@ import { useAppStore } from '../../lib/state/store';
 import { cn } from '../../lib/ui/cn';
 import { Button } from './Button';
 
-interface ToastItem {
+interface ToastAction {
+  label: string;
+  run(): void;
+}
+
+interface ToastOptions {
+  /** One button, such as Undo; the toast closes when it is used. */
+  action?: ToastAction;
+  /** How long the toast stays, in ms (5 s by default). */
+  durationMs?: number;
+}
+
+interface ToastItem extends ToastOptions {
   id: number;
   message: string;
   tone: 'neutral' | 'success';
@@ -13,7 +25,7 @@ interface ToastItem {
 
 interface ToastState {
   items: ToastItem[];
-  push(message: string, tone?: ToastItem['tone']): void;
+  push(message: string, tone?: ToastItem['tone'], opts?: ToastOptions): void;
   dismiss(id: number): void;
 }
 
@@ -21,14 +33,14 @@ let nextId = 1;
 
 const useToasts = create<ToastState>((set) => ({
   items: [],
-  push: (message, tone = 'neutral') => set((s) => ({ items: [...s.items.slice(-3), { id: nextId++, message, tone }] })),
+  push: (message, tone = 'neutral', opts = {}) => set((s) => ({ items: [...s.items.slice(-3), { id: nextId++, message, tone, ...opts }] })),
   dismiss: (id) => set((s) => ({ items: s.items.filter((t) => t.id !== id) })),
 }));
 
-/** Announce something that finished (spec 5.9). Errors go through pushError. */
+/** Announce something that finished (spec 5.9), with an optional action such as Undo. Errors go through pushError. */
 // eslint-disable-next-line react-refresh/only-export-components
-export function toast(message: string, tone: ToastItem['tone'] = 'neutral'): void {
-  useToasts.getState().push(message, tone);
+export function toast(message: string, tone: ToastItem['tone'] = 'neutral', opts?: ToastOptions): void {
+  useToasts.getState().push(message, tone, opts);
 }
 
 const TOAST = 'pointer-events-auto w-[360px] rounded-md border border-line bg-panel p-3 text-body text-fg shadow-overlay';
@@ -36,12 +48,24 @@ const TOAST = 'pointer-events-auto w-[360px] rounded-md border border-line bg-pa
 function AutoDismiss({ item }: { item: ToastItem }) {
   const dismiss = useToasts((s) => s.dismiss);
   useEffect(() => {
-    const t = window.setTimeout(() => dismiss(item.id), 5000);
+    const t = window.setTimeout(() => dismiss(item.id), item.durationMs ?? 5000);
     return () => window.clearTimeout(t);
-  }, [item.id, dismiss]);
+  }, [item.id, item.durationMs, dismiss]);
   return (
     <div role="status" className={cn(TOAST, 'flex items-start gap-2')}>
       <span className="flex-1">{item.message}</span>
+      {item.action && (
+        <Button
+          variant="outline"
+          size="xs"
+          onClick={() => {
+            dismiss(item.id);
+            item.action!.run();
+          }}
+        >
+          {item.action.label}
+        </Button>
+      )}
       <Button variant="ghost" size="icon-sm" aria-label="Dismiss" onClick={() => dismiss(item.id)}>
         <X />
       </Button>
@@ -50,8 +74,8 @@ function AutoDismiss({ item }: { item: ToastItem }) {
 }
 
 /**
- * Toasts, bottom-right above the status bar. Success notices dismiss after
- * 5 s; errors from the app store stay until dismissed and offer the stack
+ * Toasts, bottom-right above the status bar. Notices dismiss after 5 s (or
+ * their own time, such as 10 s for one with Undo); errors from the app store stay until dismissed and offer the stack
  * trace behind "Details".
  */
 export function Toaster() {

@@ -451,7 +451,9 @@ export function NewComparison({
   }
 
   function next() {
-    if (running || busy) return;
+    // Until the stored results and the address's choices are in, Next would
+    // judge an empty draft.
+    if (running || !settled) return;
     if (issues.length > 0) {
       setShowIssues(true);
       return;
@@ -886,7 +888,7 @@ export function NewComparison({
               size="md"
               variant="primary"
               onClick={next}
-              disabled={running || !!busy}
+              disabled={running || !settled}
               aria-keyshortcuts={IS_MAC ? 'Meta+Enter' : 'Control+Enter'}
             >
               {nextLabel}
