@@ -224,10 +224,10 @@ function FiringItem({ rule, decidedBy, onDecide }: { rule: StopRuleEntry; decide
           >
             {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
             <span>
-              <span className={pending ? 'font-medium text-danger' : 'font-medium text-fg'}>{decisionLabel(rule.status)}</span>
-              <span className="ml-2 font-normal text-fg">{title}</span>
-              {t.severity === 'warning' && <Tag className="ml-1.5 align-middle">Early warning</Tag>}
-              <span className="ml-2 font-normal text-subtle">fired {minute(rule.raisedAt)}</span>
+              <span className={pending ? 'font-medium text-danger' : 'font-medium text-fg'}>{decisionLabel(rule.status)}</span>{' '}
+              <span className="ml-1 font-normal text-fg">{title}</span>{' '}
+              {t.severity === 'warning' && <Tag className="ml-0.5 align-middle">Early warning</Tag>}{' '}
+              <span className="ml-1 font-normal text-subtle">fired {minute(rule.raisedAt)}</span>
             </span>
           </Button>
           <div id={detailsId} hidden={!open} className="mt-1 space-y-0.5 pl-6">

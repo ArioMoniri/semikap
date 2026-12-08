@@ -385,13 +385,20 @@ detectors and limits are the ones above; they cannot be removed, and their limit
 Agreement › Options.
 
 **Create stop rule** opens a side sheet (Esc closes it and focus returns to the button; a click
-outside closes it only while nothing was changed) with
+outside closes it only while nothing was changed; with a changed draft, focus stays in the sheet) with
 example chips: "Agreement drops below 0.85", "Positive agreement below 0.80", "AI positive rate
 above 0.30" and "Input change detected". A rule of your own either compares a metric with a
 threshold, below or above it in each of the last N months or ISO weeks (agreement, PPA, NPA, AI
 positive rate; the estimate per period as on the Agreement chart, with no new statistic), or fires
 on any input or image change, early warnings included. A metric rule also has **Fewest exams per
-period** (under **More options**; the default is the panel's minimum subgroup n, 10 unless changed).
+period** (under **More options**). The default is 30, its own value, not the Subgroups minimum n:
+for "agreement below 0.85, 2 in a row" with a true agreement of 0.92, the chance of at least one
+false alarm in 12 months is about 29% at 10 exams a period and 8% at 30, and a drop to 0.75 is
+caught 57% against 81% of the time (binomial). A rule saved before rules had a minimum keeps 10,
+the minimum it fired with, so its signature does not change. The sheet's preview says the condition
+with the minimum ("…, with at least 30 exams each", as the rule list does) and the Wilson 95% range
+of one period at the minimum ("At 30 exams, an observed 0.85 could be 0.68 to 0.94"); for a weekly
+rule it adds that it needs that many exams every week, which suits high-volume sites only.
 "In a row" means consecutive calendar periods that each have at least that many exams: a period
 with fewer exams, or none, breaks the run, and so does a gap. The latest period is left out until
 it has that many exams, so a partly filled month does not fire on a handful of cases. The threshold
@@ -401,8 +408,8 @@ suggested one, agreement below 0.85 for 2 months, in one click. The name is opti
 identifiers like a reason. Rules are stored with the profile's monitoring settings; adding or
 removing one is a `settings.change` record (`stopRule.add`, `stopRule.remove`) in the audit log,
 which carries the rule's id and its definition (metric, direction, threshold, periods, unit,
-fewest exams per period, reference) as an extra field. Removing a rule asks first, in place; its
-firings stay in History, marked "(rule removed)".
+fewest exams per period, reference) as an extra field. Removing a rule asks first, on a line below
+the rule; its firings stay in History, marked "(rule removed)".
 
 A rule of your own fires through the same `alarm.raised` record as a built-in one. Its key is
 `rule:<definition>|<first period of the run>`, for example
@@ -423,9 +430,11 @@ alerts waiting" to screen readers; Home shows a card that opens Monitor › Aler
 **History** groups the firings by the rule that opened them, the rule with the newest firing first:
 one line per rule ("AI output drift · 4 waiting · 6 firings · newest …"). **Decide all 4** records
 one decision and one reason for every waiting firing of that rule, one `alarm.acknowledged` record
-each, with the identifier scan run once. The rule's name opens its firings, one line each (status,
+each, with the identifier scan run once. It decides the firings shown when the form opened: one
+that arrives while the form is open is not decided unseen, and one decided on its own meanwhile is
+skipped (`decisionTargets` in `alert-rules.ts`). The rule's name opens its firings, one line each (status,
 what fired, the field, when); the statistics, window, model and every decision sit behind each
-line's own disclosure. Each firing has its own **Record decision** (or **Change decision**) button
+line's own disclosure, the same chevron button as the rule's. Each firing has its own **Record decision** (or **Change decision**) button
 that opens its form in place: **Continue**, **Pause the model** or **Retrain or escalate**, a reason (required) and
 who decided, which is the name of the open profile. A decision can be changed later; every
 decision is kept, and the latest one is the event's status. TAMIAS does not stop the model

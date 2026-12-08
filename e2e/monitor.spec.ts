@@ -190,7 +190,9 @@ test('a stop rule made from a chip with the keyboard fires, shows on Home, and i
   await tabTo(page, chip);
   await page.keyboard.press('Space');
   await expect(chip).toHaveAttribute('aria-pressed', 'true');
-  await expect(sheet.getByRole('status')).toHaveText('Fires when: above 0.30 in the latest month.');
+  await expect(sheet.getByRole('status')).toHaveText('Fires when: above 0.30 in the latest month, with at least 30 exams.');
+  // What one period at the minimum can show by chance (Wilson 95% range).
+  await expect(sheet.getByTestId('rule-range')).toHaveText('At 30 exams, an observed 0.30 could be 0.17 to 0.48 (95% range).');
   await expect(sheet.getByLabel('Threshold (0 to 1)')).toHaveValue('0.3');
   await tabTo(page, sheet.getByRole('button', { name: 'Create rule' }));
   await page.keyboard.press('Enter');
@@ -204,8 +206,8 @@ test('a stop rule made from a chip with the keyboard fires, shows on Home, and i
   await expect(count).toHaveText(new RegExp(`^${before + 1} firings, ${before + 1} waiting`));
   const group = page.getByTestId('stop-rule-group').filter({ hasText: /above 0\.30 for 1 month/ });
   await expect(group).toHaveCount(1);
-  // The group's toggle is named after the rule (the firings' buttons start "Record decision:").
-  const toggle = group.getByRole('button', { name: /^[^:]*above 0\.30 for 1 month/ });
+  // The group's toggle is named after the rule; each firing's own toggle starts with its status.
+  const toggle = group.getByRole('button', { name: /^AI positive rate above 0\.30 for 1 month( \(rule removed\))?$/ });
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(group).toContainText('1 waiting · 1 firing');
   const firing = group.getByTestId('stop-rule');
@@ -214,7 +216,7 @@ test('a stop rule made from a chip with the keyboard fires, shows on Home, and i
   await expect(firing).toHaveCount(1);
   await expect(firing).toContainText('Waiting for a decision');
   // The statistics sit behind the firing's own disclosure: per period, x/n.
-  await firing.locator('summary').click();
+  await firing.getByRole('button', { expanded: false }).click();
   await expect(firing).toContainText(/\(\d+\/\d+, \d{4}-\d{2}\)/);
 
   // Home counts it and links to Monitor › Alerts.
@@ -288,7 +290,7 @@ test('a stop rule made from a chip with the keyboard fires, shows on Home, and i
 
   // Removing the rule keeps its firings, marked as from a removed rule.
   await ruleRow.getByRole('button', { name: /^Remove rule .*above 0\.30/ }).click();
-  await ruleRow.getByRole('button', { name: 'Remove', exact: true }).click();
+  await page.getByTestId('stop-rule-list').getByRole('group', { name: /^Remove rule .*above 0\.30/ }).getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(ruleRow).toHaveCount(0);
   await expect(toggle).toContainText('(rule removed)');
 
@@ -308,7 +310,9 @@ test('the suggested rule is one click, and a rule can be removed', async ({ page
   // Removing asks first, in place; Keep puts focus back on the button.
   const trash = row.getByRole('button', { name: 'Remove rule Agreement below 0.85 for 2 months' });
   await trash.click();
-  const ask = row.getByRole('group', { name: 'Remove rule Agreement below 0.85 for 2 months?' });
+  // The question goes on a line below the rule, so the columns keep their width.
+  await expect(trash).toHaveAttribute('aria-expanded', 'true');
+  const ask = list.getByRole('group', { name: 'Remove rule Agreement below 0.85 for 2 months?' });
   await expect(ask).toContainText('Its firings stay in the history.');
   await expect(ask.getByRole('button', { name: 'Remove', exact: true })).toBeFocused();
   await ask.getByRole('button', { name: 'Keep' }).click();
@@ -363,10 +367,17 @@ test('the sheet keeps a changed draft on an outside click and points the thresho
   await page.mouse.click(20, 450);
   await expect(sheet).toBeVisible();
   await expect(threshold).toHaveValue('2');
+  // Focus stays in the sheet, so Esc still works.
+  await expect(threshold).toBeFocused();
 
-  // The fewest exams per period sits under More options, with the default written in.
+  // The fewest exams per period sits under More options, 30 by default whatever Subgroups uses.
+  await threshold.fill('0.85');
+  await expect(sheet.getByRole('status')).toHaveText('Fires when: below 0.85 in each of the last 2 months, with at least 30 exams each.');
+  await expect(sheet.getByTestId('rule-range')).toHaveText('At 30 exams, an observed 0.85 could be 0.68 to 0.94 (95% range).');
+  await sheet.getByLabel('Periods').selectOption('week');
+  await expect(sheet.getByTestId('rule-range')).toContainText('A weekly rule needs 30 exams every week: high-volume sites only.');
   await sheet.getByText('More options').click();
-  await expect(sheet.getByLabel('Fewest exams per period')).toHaveValue('10');
+  await expect(sheet.getByLabel('Fewest exams per period')).toHaveValue('30');
   await page.keyboard.press('Escape');
   await expect(sheet).toBeHidden();
   expect(errors).toEqual([]);
