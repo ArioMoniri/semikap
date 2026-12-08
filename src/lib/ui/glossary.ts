@@ -464,7 +464,7 @@ const ENTRIES = [
     label: 'Leave-one-out reference',
     technical: 'leave-one-out',
     showTechnical: false,
-    definition: 'Each reader is scored against the majority of the other readers, so no one is scored against themselves.',
+    definition: 'Each reader is scored against the other readers’ majority, not their own; the AI against that same majority.',
     direction: 'n/a',
   },
   {

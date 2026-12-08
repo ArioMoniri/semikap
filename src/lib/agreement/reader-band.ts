@@ -17,6 +17,7 @@
  */
 import type { BenchmarkRecord } from '../benchmark/types';
 import { studentTQuantile } from '../stats/paired-t';
+import { mulberry32 } from '../stats/paired-tests';
 
 /** One case's reader-to-reader Dice, one value per pair of readers. */
 export interface ReaderCaseAgreement {
@@ -200,15 +201,25 @@ export const READER_BAND_NOTE =
 
 /**
  * Case-level reads (a category per case: a finding present or absent, a
- * grade) from several readers and an AI, cases × readers. The reference is a
- * reference column when there is one, else the readers' majority.
+ * grade) from several readers and an AI, cases × readers. Reads come here
+ * normalised (lib/benchmark/reads.ts `normalizeRead`); null is no read.
  *
- * With the readers' majority as the reference, a reader scored against a
- * majority that includes their own read is partly scored against themselves.
- * So each reader is scored against the majority of the other readers
- * (leave-one-out); the AI, which is not in the majority, against the
- * majority of all readers. A tie gives no reference for that case, and the
- * case is left out for whoever it was the reference of.
+ * The reference is a reference column when there is one, else the readers'
+ * majority. With the readers' majority, a reader scored against a majority
+ * that includes their own read is partly scored against themselves, so each
+ * reader j is scored against the majority of the other readers (ref₋ⱼ), and
+ * the AI against that same ref₋ⱼ on the same cases: the cases where reader j
+ * and the AI both read and ref₋ⱼ is not a tie. δⱼ is the AI's agreement
+ * minus reader j's on those cases; the difference is the mean of δⱼ over
+ * the readers, with a 95% case bootstrap (cases resampled, everything
+ * recomputed, seeded). The AI's point on the readers' range is its mean
+ * agreement over the ref₋ⱼ, so the point minus the readers' mean is the
+ * difference. An AI exchangeable with the readers then comes out level with
+ * them (tests/readers-null-sim.test.ts).
+ *
+ * With a reference column, everyone is scored against it on the same cases,
+ * and the difference is per case: the AI right (1) or wrong (0) minus the
+ * share of the readers with a read there who are right, with a t interval.
  */
 export interface ReadsInput {
   readers: string[];
@@ -220,35 +231,47 @@ export interface ReadsInput {
 
 export interface ReaderScore {
   reader: string;
-  /** Share of cases where the read matches the reference. */
+  /** Share of this reader's cases where the read matches the reference. */
   agreement: number;
-  /** Cases with a read and a reference. */
+  /** The AI's agreement with the same reference on the same cases. */
+  ai: number;
+  /** Cases where the reader and the AI both read and there is a reference (no tie). */
   cases: number;
+}
+
+export interface ReadersDifference {
+  /** The AI minus the readers (agreement, 0 to 1). */
+  mean: number;
+  low: number;
+  high: number;
+  /** Cases in the table (bootstrap) or cases with a difference (t). */
+  n: number;
+  method: 'bootstrap' | 't';
 }
 
 export interface ReadersVsAi {
   reference: 'column' | 'consensus';
   readers: ReaderScore[];
+  /** The AI's point: its mean agreement over the readers' references; cases with an AI read and a reference. */
   ai: { agreement: number; cases: number };
   /** Reader-pair agreement: per pair, the share of cases both read where they agree; its range. */
   pairs: ReaderBand | null;
-  /** Per case, the AI right (1) or wrong (0) minus the share of readers right, with a t interval. */
-  difference: PairedDifference | null;
-  /** Cases with an AI read and a reference (what the AI is judged on). */
+  difference: ReadersDifference | null;
+  /** Cases with an AI read and a reference for at least one reader's comparison. */
   sharedCases: number;
 }
 
-/** A read as compared: trimmed, case ignored; blank is no read. */
-const norm = (v: string | null | undefined): string | null => {
-  const t = (v ?? '').trim().toLowerCase();
-  return t === '' ? null : t;
-};
+/** Case resamples for the bootstrap interval, and its fixed seed (the same table gives the same interval). */
+export const READERS_BOOTSTRAP_SAMPLES = 2000;
+export const READERS_BOOTSTRAP_SEED = 12345;
+
+const read = (v: string | null | undefined): string | null => (v === null || v === undefined || v === '' ? null : v);
 
 /** The read most readers gave; null with no read or a tie at the top. */
 export function majorityRead(reads: ReadonlyArray<string | null | undefined>): string | null {
   const n = new Map<string, number>();
   for (const r of reads) {
-    const k = norm(r);
+    const k = read(r);
     if (k !== null) n.set(k, (n.get(k) ?? 0) + 1);
   }
   let best: string | null = null;
@@ -261,67 +284,131 @@ export function majorityRead(reads: ReadonlyArray<string | null | undefined>): s
   return tie ? null : best;
 }
 
-export function readersVsAi(input: ReadsInput, opts: { leaveOneOut?: boolean } = {}): ReadersVsAi {
-  const loo = opts.leaveOneOut ?? true;
+const avg = (xs: readonly number[]) => (xs.length ? mean(xs) : NaN);
+
+export function readersVsAi(input: ReadsInput, opts: { samples?: number; seed?: number } = {}): ReadersVsAi {
   const column = !!input.reference;
   const nCases = input.values.length;
-  const full = (i: number) => (column ? norm(input.reference![i]) : majorityRead(input.values[i] ?? []));
-  const refFor = (i: number, j: number) => {
-    if (column) return norm(input.reference![i]);
-    const row = input.values[i] ?? [];
-    return majorityRead(loo ? row.filter((_, k) => k !== j) : row);
-  };
+  const k = input.readers.length;
+  const refFor = (i: number, j: number) =>
+    column ? read(input.reference![i]) : majorityRead((input.values[i] ?? []).filter((_, other) => other !== j));
 
-  // Per reader, per case: 1 right, 0 wrong, null not judged.
-  const right: Array<Array<number | null>> = input.readers.map((_, j) =>
-    Array.from({ length: nCases }, (_, i) => {
-      const read = norm(input.values[i]?.[j]);
-      const ref = refFor(i, j);
-      return read === null || ref === null ? null : read === ref ? 1 : 0;
-    })
-  );
-  const readers = input.readers.map((reader, j) => {
-    const judged = right[j]!.filter((x): x is number => x !== null);
-    return { reader, agreement: judged.length ? mean(judged) : NaN, cases: judged.length };
-  });
+  // Per case and reader: whether both are judged against reader j's reference, and the AI's and the reader's 1/0.
+  const judged: boolean[][] = [];
+  const aiRight: number[][] = [];
+  const readerRight: number[][] = [];
+  for (let i = 0; i < nCases; i++) {
+    const a = read(input.ai[i]);
+    judged.push([]);
+    aiRight.push([]);
+    readerRight.push([]);
+    for (let j = 0; j < k; j++) {
+      const r = read(input.values[i]?.[j]);
+      const ref = a === null || r === null ? null : refFor(i, j);
+      judged[i]!.push(ref !== null);
+      aiRight[i]!.push(ref !== null && a === ref ? 1 : 0);
+      readerRight[i]!.push(ref !== null && r === ref ? 1 : 0);
+    }
+  }
 
-  const aiRight: Array<number | null> = Array.from({ length: nCases }, (_, i) => {
-    const read = norm(input.ai[i]);
-    const ref = full(i);
-    return read === null || ref === null ? null : read === ref ? 1 : 0;
+  const readers: ReaderScore[] = input.readers.map((reader, j) => {
+    let n = 0;
+    let ai = 0;
+    let own = 0;
+    for (let i = 0; i < nCases; i++) {
+      if (!judged[i]![j]) continue;
+      n++;
+      ai += aiRight[i]![j]!;
+      own += readerRight[i]![j]!;
+    }
+    return { reader, agreement: n ? own / n : NaN, ai: n ? ai / n : NaN, cases: n };
   });
-  const aiJudged = aiRight.filter((x): x is number => x !== null);
+  const scored = readers.filter((x) => x.cases > 0);
+  const sharedCases = judged.filter((row) => row.some(Boolean)).length;
 
   // Reader pairs: 1 when both read the case the same, 0 when not.
   const agreements: ReaderCaseAgreement[] = [];
   for (let i = 0; i < nCases; i++) {
     const pairDice: ReaderCaseAgreement['pairDice'] = [];
     const readBy: string[] = [];
-    for (let a = 0; a < input.readers.length; a++) {
-      const ra = norm(input.values[i]?.[a]);
+    for (let a = 0; a < k; a++) {
+      const ra = read(input.values[i]?.[a]);
       if (ra === null) continue;
       readBy.push(input.readers[a]!);
-      for (let b = a + 1; b < input.readers.length; b++) {
-        const rb = norm(input.values[i]?.[b]);
+      for (let b = a + 1; b < k; b++) {
+        const rb = read(input.values[i]?.[b]);
         if (rb !== null) pairDice.push({ a: input.readers[a]!, b: input.readers[b]!, value: ra === rb ? 1 : 0 });
       }
     }
     if (pairDice.length) agreements.push({ caseId: String(i), readers: readBy, pairDice });
   }
 
-  const diffs: number[] = [];
-  for (let i = 0; i < nCases; i++) {
-    const a = aiRight[i];
-    const rs = right.map((r) => r[i]).filter((x): x is number => x !== null && x !== undefined);
-    if (a !== null && a !== undefined && rs.length) diffs.push(a - mean(rs));
+  let difference: ReadersDifference | null = null;
+  if (column) {
+    // Per case: the AI right minus the share right of the readers with a read there.
+    const diffs: number[] = [];
+    for (let i = 0; i < nCases; i++) {
+      const js = judged[i]!.flatMap((on, j) => (on ? [j] : []));
+      if (js.length) diffs.push(aiRight[i]![js[0]!]! - avg(js.map((j) => readerRight[i]![j]!)));
+    }
+    if (diffs.length) {
+      const d = pairedDifference(diffs);
+      difference = { mean: d.mean, low: d.low, high: d.high, n: d.n, method: 't' };
+    }
+  } else if (scored.length) {
+    difference = { ...consensusBootstrap(judged, aiRight, readerRight, opts), n: nCases, method: 'bootstrap' };
   }
 
   return {
     reference: column ? 'column' : 'consensus',
     readers,
-    ai: { agreement: aiJudged.length ? mean(aiJudged) : NaN, cases: aiJudged.length },
+    ai: { agreement: avg(scored.map((x) => x.ai)), cases: sharedCases },
     pairs: readerBand(agreements),
-    difference: diffs.length ? pairedDifference(diffs) : null,
-    sharedCases: aiJudged.length,
+    difference,
+    sharedCases,
   };
+}
+
+/**
+ * The mean over readers of δⱼ (the AI minus reader j on reader j's cases),
+ * and its 95% percentile interval from resampling the cases with
+ * replacement (seeded mulberry32, the percentile rule of
+ * stats/paired-tests.ts bootstrapDiffCI). A resample where a reader has no
+ * case leaves that reader out of that resample's mean.
+ */
+function consensusBootstrap(
+  judged: readonly (readonly boolean[])[],
+  aiRight: readonly (readonly number[])[],
+  readerRight: readonly (readonly number[])[],
+  opts: { samples?: number; seed?: number }
+): { mean: number; low: number; high: number } {
+  const n = judged.length;
+  const k = judged[0]?.length ?? 0;
+  const statistic = (draw: (i: number) => number): number => {
+    const sum = new Array<number>(k).fill(0);
+    const cnt = new Array<number>(k).fill(0);
+    for (let t = 0; t < n; t++) {
+      const i = draw(t);
+      for (let j = 0; j < k; j++) {
+        if (!judged[i]![j]) continue;
+        cnt[j]!++;
+        sum[j]! += aiRight[i]![j]! - readerRight[i]![j]!;
+      }
+    }
+    const deltas = sum.flatMap((s, j) => (cnt[j]! > 0 ? [s / cnt[j]!] : []));
+    return deltas.length ? mean(deltas) : NaN;
+  };
+  const observed = statistic((t) => t);
+  const rng = mulberry32(opts.seed ?? READERS_BOOTSTRAP_SEED);
+  const samples = opts.samples ?? READERS_BOOTSTRAP_SAMPLES;
+  const stats: number[] = [];
+  for (let b = 0; b < samples; b++) {
+    const draws = Array.from({ length: n }, () => (rng() * n) | 0);
+    const x = statistic((t) => draws[t]!);
+    if (Number.isFinite(x)) stats.push(x);
+  }
+  if (n < 2 || stats.length === 0) return { mean: observed, low: NaN, high: NaN };
+  stats.sort((x, y) => x - y);
+  const q = (p: number) => stats[Math.min(stats.length - 1, Math.max(0, Math.round(p * (stats.length - 1))))]!;
+  return { mean: observed, low: q(0.025), high: q(0.975) };
 }

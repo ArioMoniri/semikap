@@ -63,6 +63,8 @@ test('four readers and an AI column: set up in four steps, placed on the readers
   await setup(page).getByTestId('reads-file').setInputFiles({ name: 'reads.csv', mimeType: 'text/csv', buffer: Buffer.from(readsCsv()) });
   await expect(setup(page).getByRole('combobox', { name: "The AI's column" }).locator('option:checked')).toHaveText('CAD-X');
   await expect(setup(page)).toContainText('12 cases, 4 readers');
+  // The AI's name is what is typed here; a column header is never kept.
+  await setup(page).getByRole('textbox', { name: "The AI's name (optional)" }).fill('CAD-X');
   await setup(page).getByRole('button', { name: 'Add these reads' }).click();
   await expect(setup(page).getByRole('combobox', { name: 'Reads to compare' }).locator('option:checked')).toContainText('CAD-X');
   // The preview names readers by number only.
@@ -87,8 +89,13 @@ test('four readers and an AI column: set up in four steps, placed on the readers
   await expect(summary.getByTestId('readers-range')).toHaveAttribute('aria-label', /CAD-X/);
   // The fixed line, with a Term on MRMC (its definition is in the DOM, shown on demand).
   await expect(summary.getByTestId('readers-mrmc')).toHaveText(/^These readers only\. This is not a multi-reader multi-case \(MRMC\).* analysis\.$/);
-  await expect(summary).toContainText('Each reader is scored against the other readers’ majority');
-  await expect(result.getByRole('table', { name: 'Agreement with the reference' })).toContainText('Reader 1');
+  await expect(summary.getByTestId('readers-reference')).toContainText(
+    'Each reader is scored against the other readers’ majority, and the AI against that same majority on the same cases.'
+  );
+  await expect(summary.getByTestId('readers-reference')).toContainText('The AI’s dot is its mean agreement over those majorities, one per reader.');
+  const table = result.getByRole('table', { name: 'Agreement with the reference' });
+  await expect(table).toContainText('Reader 1');
+  await expect(table.getByRole('columnheader', { name: 'CAD-X on the same cases' })).toBeVisible();
 
   // The export: Reader N, pseudonymous cases, no names.
   const download = page.waitForEvent('download');
@@ -116,5 +123,67 @@ test('fewer than three readers or ten cases says so instead of placing the AI', 
   await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
   const summary = page.getByRole('region', { name: 'Summary', exact: true });
   await expect(summary.locator('[data-chip]')).toHaveText('Too few cases or readers');
-  await expect(summary.getByTestId('readers-sentence')).toContainText('it needs 3 readers and 10 shared cases');
+  // Three readers on three cases: each reader's comparison has fewer than ten cases, and the sentence says which.
+  await expect(summary.getByTestId('readers-sentence')).toHaveText('Reader 1 and 2 other readers have fewer than 10 cases with a reference.');
+});
+
+test('a table with no AI-like header: Next waits until the AI’s column is chosen, and no header becomes the AI’s name', async ({ page }) => {
+  await page.goto('/#/evaluate/new/type');
+  await setup(page).getByRole('radio', { name: /^Readers vs AI/ }).check();
+  await setup(page).getByRole('button', { name: /^Next: choose the cases/ }).click();
+  const rows = Array.from({ length: 12 }, (_, i) => [`MRN-${2000 + i}`, 'yes', i % 4 ? 'yes' : 'no', 'yes', i % 3 ? 'yes' : 'no'].join(','));
+  const csv = ['case,Dr Lee,Dr Kim,Dr Patel,Dr Wong', ...rows, ''].join('\n');
+  await setup(page).getByTestId('reads-file').setInputFiles({ name: 'no-ai.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  const aiColumn = setup(page).getByRole('combobox', { name: "The AI's column" });
+  await expect(aiColumn.locator('option:checked')).toHaveText('Choose a column');
+  const next = setup(page).getByRole('button', { name: /^Next: choose the models/ });
+  await expect(next).toBeDisabled();
+  await expect(setup(page)).toContainText("Choose the AI's column, then add the reads.");
+  await aiColumn.selectOption({ label: 'Dr Wong' });
+  await expect(setup(page)).not.toContainText("Choose the AI's column, then add the reads.");
+  await setup(page).getByRole('button', { name: 'Add these reads' }).click();
+  await expect(setup(page).getByRole('combobox', { name: 'Reads to compare' }).locator('option:checked')).toContainText(/^AI · 12 cases, 3 readers/);
+  await expect(setup(page)).not.toContainText(/Wong|Patel|MRN-/);
+  await next.click();
+  await setup(page).getByRole('checkbox', { name: /^AI/ }).check();
+  await setup(page).getByRole('button', { name: /^Next: review and run/ }).click();
+  await expect(setup(page).getByRole('textbox', { name: 'Name' })).toHaveValue('Readers vs AI');
+  expect(await profileDataDump(page)).not.toMatch(/Wong|Dr Lee|Patel|MRN-/);
+});
+
+test('the example reads: marked as made up, not clearly different from the readers, and a table of reads can be deleted', async ({ page }) => {
+  await page.goto('/#/evaluate/new/type');
+  await setup(page).getByRole('radio', { name: /^Readers vs AI/ }).check();
+  await setup(page).getByRole('button', { name: /^Next: choose the cases/ }).click();
+  await setup(page).getByRole('button', { name: 'Use the example reads' }).click();
+  const chosen = setup(page).getByRole('combobox', { name: 'Reads to compare' });
+  await expect(chosen.locator('option:checked')).toContainText(/^Example AI · Example: 40 cases, 4 readers/);
+  await expect(setup(page)).toContainText('These reads are made up and come with the app');
+  await setup(page).getByRole('button', { name: /^Next: choose the models/ }).click();
+  await setup(page).getByRole('checkbox', { name: /^Example AI/ }).check();
+  await setup(page).getByRole('button', { name: /^Next: review and run/ }).click();
+  await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
+  const summary = page.getByRole('region', { name: 'Summary', exact: true });
+  await expect(summary.locator('[data-chip]')).toHaveText('Not clearly different from the readers');
+  await expect(summary.getByTestId('readers-sentence')).toHaveText(
+    'The AI is outside the 4 readers’ range, but its difference from them is not clear on these cases.'
+  );
+  await expect(summary).toContainText('Example: made-up reads');
+  // Deleting the comparison keeps the reads (there is no Leaderboard for them).
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  const confirm = page.getByRole('alertdialog', { name: 'Delete this comparison?' });
+  await expect(confirm).toContainText('The table of reads it was made from stays.');
+  await expect(confirm).not.toContainText('Leaderboard');
+  await confirm.getByRole('button', { name: 'Keep it' }).click();
+
+  // Delete the table: the dialog says what happens to the comparison made from it.
+  await page.goto('/#/evaluate/new/type');
+  await setup(page).getByRole('radio', { name: /^Readers vs AI/ }).check();
+  await setup(page).getByRole('button', { name: /^Next: choose the cases/ }).click();
+  await setup(page).getByRole('button', { name: 'Delete these reads' }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Delete these reads?' });
+  await expect(dialog).toContainText('1 saved comparison made from them will say their reads are no longer kept.');
+  await dialog.getByRole('button', { name: 'Delete reads' }).click();
+  await expect(chosen).toBeHidden();
+  await expect(setup(page).getByRole('button', { name: 'Use the example reads' })).toBeVisible();
 });

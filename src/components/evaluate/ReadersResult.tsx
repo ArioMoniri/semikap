@@ -10,10 +10,14 @@
  *
  * Method, in plain words: a reader or the AI "agrees" on a case when its
  * read equals the reference read. With no reference column, the reference
- * is the readers' majority: each reader against the other readers'
- * majority (leave-one-out), the AI against all readers' majority; a tie
- * leaves the case out. Limits: these readers and cases only, categories
- * only, no case or reader variance model (that is MRMC, a follow-up).
+ * for reader j is the other readers' majority (leave-one-out), and the AI is
+ * scored against that same majority on the same cases; a tie leaves the
+ * case out for both. The AI's dot is its mean agreement over those
+ * majorities, and the difference is the mean over readers of the AI minus
+ * reader j, with a case bootstrap interval (lib/agreement/reader-band.ts).
+ * With a reference column, everyone against it. Limits: these readers and
+ * cases only, categories only, no reader variance model (that is MRMC, a
+ * follow-up).
  */
 
 import { useMemo } from 'react';
@@ -22,7 +26,7 @@ import type { Comparison } from '../../lib/benchmark/comparisons';
 import { readersVsAi, type ReadersVsAi } from '../../lib/agreement/reader-band';
 import { caseAgreement } from '../../lib/agreement/case-reads';
 import { readsExportCsv, type ReadsTable } from '../../lib/benchmark/reads';
-import { readersVerdict, READERS_MRMC_LINE, type ReadersChip, type ReadersVerdict } from '../../lib/benchmark/readers-verdict';
+import { readersVerdict, READERS_CHIP_STATUS, READERS_MRMC_LINE, type ReadersVerdict } from '../../lib/benchmark/readers-verdict';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { downloadText } from '../../lib/ui/download';
 import { count } from '../../lib/ui/format';
@@ -44,13 +48,6 @@ const coefCi = (lo: number, hi: number) =>
 // The fixed line, verbatim, with its term explained.
 const MRMC_TERM = 'multi-reader multi-case (MRMC)';
 const [MRMC_BEFORE, MRMC_AFTER] = READERS_MRMC_LINE.split(MRMC_TERM) as [string, string];
-
-const CHIP_STATUS: Record<ReadersChip, 'success' | 'warning' | 'neutral'> = {
-  within: 'success',
-  above: 'success',
-  below: 'warning',
-  'too-few': 'neutral',
-};
 
 /** The readers' range as a band, each reader a tick, the AI a dot (0 to 100% agreement). */
 function RangeDot({ r, v, aiName }: { r: ReadersVsAi; v: ReadersVerdict; aiName: string }) {
@@ -107,24 +104,19 @@ function Loaded({ reads, name }: { reads: ReadsTable; name: string }) {
       <section aria-label="Summary" className="space-y-3 rounded-sm border border-line bg-panel p-4">
         <div className="flex flex-wrap items-center gap-2 text-body-sm text-muted">
           <span data-chip={v.chip}>
-            <StatusDot status={CHIP_STATUS[v.chip]}>{v.label}</StatusDot>
+            <StatusDot status={READERS_CHIP_STATUS[v.chip]}>{v.label}</StatusDot>
           </span>
           <span>
             {count(reads.readers.length, 'reader')}, {count(r.sharedCases, 'case')} the AI is judged on
           </span>
+          {reads.example && <span className="text-subtle">· Example: made-up reads</span>}
         </div>
         <p className="text-title font-semibold text-fg" data-testid="readers-sentence">
           {v.sentence}
         </p>
         <RangeDot r={r} v={v} aiName={reads.ai.name} />
-        <p className="text-body-sm text-muted">
-          {r.reference === 'consensus' ? (
-            <>
-              <Term id="leave-one-out">{v.reference}</Term>
-            </>
-          ) : (
-            v.reference
-          )}
+        <p className="text-body-sm text-muted" data-testid="readers-reference">
+          {r.reference === 'consensus' ? <Term id="leave-one-out">{v.reference}</Term> : v.reference} {v.point}
         </p>
         <p className="text-body-sm text-muted" data-testid="readers-mrmc">
           {MRMC_BEFORE}
@@ -149,6 +141,7 @@ function Loaded({ reads, name }: { reads: ReadsTable; name: string }) {
             <tr>
               <Th>Who</Th>
               <Th numeric>Agrees with the reference</Th>
+              <Th numeric>{name} on the same cases</Th>
               <Th numeric>Cases</Th>
             </tr>
           </THead>
@@ -157,6 +150,7 @@ function Loaded({ reads, name }: { reads: ReadsTable; name: string }) {
               <Tr key={s.reader}>
                 <Td>{s.reader}</Td>
                 <Td numeric>{pct(s.agreement)}</Td>
+                <Td numeric>{pct(s.ai)}</Td>
                 <Td numeric>{s.cases}</Td>
               </Tr>
             ))}
@@ -164,6 +158,9 @@ function Loaded({ reads, name }: { reads: ReadsTable; name: string }) {
               <Td className="font-medium">{name}</Td>
               <Td numeric className="font-medium">
                 {pct(r.ai.agreement)}
+              </Td>
+              <Td numeric className="text-subtle">
+                Mean of the column
               </Td>
               <Td numeric>{r.ai.cases}</Td>
             </Tr>
@@ -181,7 +178,7 @@ function Loaded({ reads, name }: { reads: ReadsTable; name: string }) {
                 r.pairs ? `${pct(r.pairs.min)} to ${pct(r.pairs.max)}, mean ${pct(r.pairs.mean)} (${count(r.pairs.pairs, 'pair')})` : '—',
               ],
               [
-                'AI minus readers, per case',
+                r.reference === 'consensus' ? 'AI minus each reader, averaged' : 'AI minus readers, per case',
                 r.difference
                   ? `${signedPts(r.difference.mean)}${
                       Number.isFinite(r.difference.low) ? ` (95% CI ${signedPts(r.difference.low)} to ${signedPts(r.difference.high)})` : ''
@@ -195,8 +192,10 @@ function Loaded({ reads, name }: { reads: ReadsTable; name: string }) {
             ]}
           />
           <p className="pt-2 text-body-sm text-muted">
-            Kappa, AC1 and alpha are between the readers only. The difference is the AI right or wrong on a case minus the share
-            of readers right, with a t interval.
+            Kappa, AC1 and alpha are between the readers only.{' '}
+            {r.reference === 'consensus'
+              ? 'The difference is, for each reader, the AI’s agreement minus theirs on the cases they share against the other readers’ majority, averaged over the readers. Its 95% interval resamples the cases 2,000 times with a fixed seed.'
+              : 'The difference is the AI right or wrong on a case minus the share of the readers with a read there who are right, with a t interval.'}
           </p>
         </CollapsibleSection>
       </div>

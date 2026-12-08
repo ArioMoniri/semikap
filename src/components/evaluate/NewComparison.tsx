@@ -49,7 +49,7 @@ import {
 } from '../../lib/benchmark/comparison-setup';
 import { comparisonProblem, MAX_NAME, type CaseSource } from '../../lib/benchmark/comparisons';
 import { addExampleDataset, shortVersion } from '../../lib/datasets/store';
-import { readsLabel } from '../../lib/benchmark/reads';
+import { deleteReads, readsLabel, type ReadsTable } from '../../lib/benchmark/reads';
 import { ReadsImport } from './ReadsImport';
 import { addExampleDatasetResults, addExampleResults } from '../../lib/benchmark/example-import';
 import { pairImagesAndMasks } from '../../lib/benchmark/batch';
@@ -266,6 +266,14 @@ export function NewComparison({
   const waitId = useId();
   const backend = useAppStore((s) => s.backend);
   const create = useComparisonStore((s) => s.create);
+  const saved = useComparisonStore((s) => s.list);
+  /** What deleting a table of reads does to the comparisons made from it. */
+  const readsUsedBy = (id: string) => {
+    const n = saved.filter((c) => c.results.store === 'reads' && c.results.readsId === id).length;
+    return n === 0
+      ? 'No saved comparison uses them. The file you imported them from is not changed.'
+      : `${count(n, 'saved comparison')} made from them will say their reads are no longer kept.`;
+  };
   const [draft, setDraft] = useState<SetupDraft>(() => readDraft(profileId));
   const [images, setImages] = useState<File[]>([]);
   const [masks, setMasks] = useState<File[]>([]);
@@ -277,6 +285,10 @@ export function NewComparison({
   const { ctx, ready } = useSetupContext(profileId, files);
   const [showIssues, setShowIssues] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  /** Readers vs AI: a table is open in step 2 whose AI column is not chosen yet (ReadsImport). */
+  const [readsPending, setReadsPending] = useState<string | null>(null);
+  /** Readers vs AI: the table of reads waiting for the person to confirm its deletion. */
+  const [deletingReads, setDeletingReads] = useState<ReadsTable | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<BatchProgress | null>(null);
@@ -419,8 +431,9 @@ export function NewComparison({
   const index = SETUP_STEPS.indexOf(step);
   // The stored results are read and any starting choices applied: the step's controls can show,
   // and Next or Run can be pressed. Until then the button is disabled and says why (#106).
-  const wait = nextWait(step, { ready, pendingQuery, busy });
-  const settled = !wait;
+  // Settled: the step's controls can show. Next also waits for a table of reads whose AI column is not chosen.
+  const settled = !nextWait(step, { ready, pendingQuery, busy });
+  const wait = nextWait(step, { ready, pendingQuery, busy: busy ?? (step === 'cases' ? readsPending : null) });
   const issues = stepIssues(step, draft, ctx);
   const options = useMemo(() => modelOptions(draft, ctx), [draft, ctx]);
   const preview = setupPreview(draft, ctx);
@@ -652,15 +665,25 @@ export function NewComparison({
           </>
         ))}
       {draft.type === 'readers' && readsList.length > 0 && (
-        <Field label="Reads to compare" help="Each import of a table is a separate choice.">
-          <Select value={draft.reads ?? ''} onChange={(e) => update((d) => chooseReads(d, e.target.value))}>
-            {readsList.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.ai.name} · {readsLabel(t)}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        <div className="flex items-start gap-2">
+          <Field label="Reads to compare" help="Each import of a table is a separate choice." className="flex-1">
+            <Select value={draft.reads ?? ''} onChange={(e) => update((d) => chooseReads(d, e.target.value))}>
+              {readsList.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.ai.name} · {readsLabel(t)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {reads && (
+            <Button variant="ghost" size="sm" className="mt-6" onClick={() => setDeletingReads(reads)}>
+              Delete these reads
+            </Button>
+          )}
+        </div>
+      )}
+      {draft.type === 'readers' && reads?.example && (
+        <InlineMessage>These reads are made up and come with the app, to try this page. They are not anyone's real reads.</InlineMessage>
       )}
       {draft.source && draft.source !== 'dataset' && draft.type !== 'agent-workups' && draft.type !== 'readers' && !(draft.type === 'segmentation' && draft.source === 'images') &&
         datasets.length > 0 && (
@@ -873,7 +896,7 @@ export function NewComparison({
   // Step 2's tool for bringing cases in: open while there is nothing to choose, folded after.
   const tool =
     draft.type === 'readers' ? (
-      <ReadsImport profileId={profileId} onAdded={(t) => update((d) => chooseReads(d, t.id))} />
+      <ReadsImport profileId={profileId} onAdded={(t) => update((d) => chooseReads(d, t.id))} onPending={setReadsPending} />
     ) : draft.type === 'agent-workups' ? (
       <TraceEvalPanel key={`traces-${profileId ?? ''}`} />
     ) : draft.type === 'classification' ? (
@@ -1147,6 +1170,21 @@ export function NewComparison({
           <p className="text-body-sm text-subtle">Files are read on this device. Nothing is uploaded.</p>
         </div>
       </div>
+      {deletingReads && (
+        <ConfirmDialog
+          title="Delete these reads?"
+          description={readsUsedBy(deletingReads.id)}
+          confirmLabel="Delete reads"
+          cancelLabel="Keep them"
+          onClose={() => setDeletingReads(null)}
+          onConfirm={() => {
+            const t = deletingReads;
+            setDeletingReads(null);
+            // The newest table left is chosen next (the effect above).
+            if (profileId) void deleteReads(profileId, t.id);
+          }}
+        />
+      )}
       {replacing && (
         <ConfirmDialog
           title="Replace the comparison you were setting up?"

@@ -319,7 +319,11 @@ function Loaded({
       {confirming && (
         <ConfirmDialog
           title="Delete this comparison?"
-          description="Its results stay in the Leaderboard."
+          description={
+            c.results.store === 'reads'
+              ? 'The table of reads it was made from stays. Delete it in step 2 of a new Readers vs AI comparison.'
+              : 'Its results stay in the Leaderboard.'
+          }
           confirmLabel="Delete comparison"
           cancelLabel="Keep it"
           onClose={() => setConfirming(false)}
