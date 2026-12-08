@@ -117,9 +117,9 @@ test('a monitoring CSV with several missing columns names them all, as CSV colum
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles('examples/monitoring/sample.ndjson');
   await expect(panel).toContainText('200 exams');
   await page.getByRole('navigation', { name: 'Monitor' }).getByRole('button', { name: /^Inputs/ }).click();
-  const input = panel.getByTestId('monitoring-alarms-input');
-  await expect(input).toContainText('Software version: new value "revo_ct_23"');
-  await expect(input).not.toContainText('softwareVersion:');
+  const input = panel.getByTestId('input-mix');
+  await expect(input.getByRole('region', { name: 'Software version' })).toContainText('revo_ct_23');
+  await expect(input).not.toContainText('softwareVersion');
 });
 
 test('blocked actions list what is missing instead of disabling every button', async ({ page }) => {

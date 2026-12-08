@@ -238,6 +238,27 @@ patient names or accession numbers); the box can be changed after the run, befor
 same name appears in the result and the HTML report. Two sets are compared only when they come from the same
 model (same weights hash, or same name and version when there is no hash) and have the same width.
 
+To try the check without your own encoder, **Use the example encoder and images** loads the toy
+encoder from `examples/foundation/` and compares the 8 central-square images (repeated 3 times) with
+the 16 off-centre ones (repeated twice), all bundled with the app, so it runs offline. Repetition
+only reaches the 20-image minimum and applies to the bundled toy images only (`toyExampleSets`),
+never to your images. The example result is shown only: it writes no audit record, is not checked
+against stop rules, cannot be saved as a set, and ends when you change the encoder or a set. Before a run
+the panel states its expected time: the images to embed times the seconds per image measured on this
+computer for that encoder (a guess of 0.5 s until the first run), plus the tests. Permutations and
+seed sit in the **Options** row. The result leads with one sentence and the classifier's AUC; MMD²
+and the per-component KS table are under **Details**. **Earlier image checks** lists past runs
+from the audit log: date, encoder, set sizes and the verdict (the log holds no set names).
+
+On the same page, **Scanner and protocol mix** opens with a verdict sentence and shows, for each
+header field, the share of each value in the reference period and since, with the chi-square or KS
+test, Holm-adjusted p and PSI under **How we decided**, and a chart of the main values per period
+with the reference period shaded (its numbers under **Values by period**; a value keeps its colour
+in every range). Only categorical fields are checked for new values; numbers are compared by their
+spread (KS). Fields with too few exams to test are listed apart, as "not tested yet". **30 days / 90 days / All** (remembered per profile, counted back
+from the newest exam) changes only what the charts show; the checks always use every record
+(`inputsView` in `src/lib/monitor/input-verdict.ts`).
+
 Three tests run in the foundation evaluation worker (`src/workers/foundation-eval.worker.ts`), so
 the page stays responsive; **Cancel** terminates the worker. Code: `src/lib/monitor/embedding-drift.ts`.
 

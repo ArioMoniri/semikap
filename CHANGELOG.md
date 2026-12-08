@@ -29,6 +29,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   example set offers "Use example results for it" (two models on its one case, too few for a
   verdict; the page says the scores are made up and need no reference in the set). "About this comparison" says "Newer dataset version in Library" or "Dataset deleted
   from Library" while folded. The old stored-dataset key is removed once moved to Library.
+- **Monitor › Inputs leads with a verdict (#92).** Each check opens with one sentence ("Scanner and
+  protocol mix changed from 5 April 2024: 2 new values, 1 field shifted", or "No clear change since
+  the reference period"). The mix is a table per image-header field (value, share in the reference
+  period, share since, change), with the test behind it under "How we decided" and a chart of the
+  main values per period with the reference period shaded; unchanged fields fold away. A 30 days /
+  90 days / All range, remembered per profile, changes the charts only, never a result or an alarm.
+  The image check keeps encoder, sets and Run on top and states its expected time first; permutations
+  and seed sit in an options row. Its result leads with one sentence and the classifier's AUC, with
+  the distance (MMD²) and the per-component tests under Details. Earlier image checks are listed
+  from the audit log, and "Use the example encoder and images" runs the bundled toy demo offline:
+  8 and 16 toy images, each repeated to reach the 20-image minimum (only the bundled toy images are
+  ever repeated). The example is shown only: no audit record, no stop rule, nothing to save. Only
+  categorical fields are tagged "New"; fields with too few exams get their own "not tested yet"
+  line; each chart has a "Values by period" table and keeps a value's colour in every range. Record
+  ranges are found with a loop, so 200,000 records no longer overflow the call stack.
+  New glossary terms: classifier AUC and MMD².
+- **Monitor › Alerts says what it checked (#91).** A rule with nothing to check reads "Not checked
+  yet" with the reason (no exam records, too few exams, no image check run), never OK. With no
+  records, Alerts leads with the import empty state and the 4 built-in rules fold into one line;
+  History and the audit log appear once they have content, and the audit log is collapsed to its
+  status, linked from Settings › Activity log. Conditions and firings use plain names with the
+  technical name once in a glossary term (new terms: running-total limit (CUSUM), gradual shift
+  (Page-Hinkley), mix shift (PSI), chi-square and KS tests). Each firing names the period it covers,
+  then when it was found, and offers next steps: open the exams behind it (Agreement for that
+  period only; the checks still use every exam) and compare with the periods just before, with
+  Wilson 95% ranges. The sheet shows the metric's latest value beside the threshold. Home's alert
+  card lists up to 3 rules with model and date and a Decide button that opens that rule's decision
+  form in Alerts. The alarm rule moved out of the panel into pure, tested functions
+  (`alarmTriggers`, `newAlarmEvents`); audit record kinds and the hash chain are unchanged.
 - **Evaluate › Leaderboard: choose which results files count (#95, #87).** By default the
   Leaderboard counts every results file of a task, except a file for which a newer file reports the
   same model on some of the same cases: a re-import or re-export replaces the older file, and files

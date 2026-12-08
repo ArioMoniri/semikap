@@ -10,12 +10,13 @@
 import type { BenchmarkRecord } from './types';
 import type { MonitoringReport } from '../monitor/report';
 import { METRIC_LABELS } from '../monitor/subgroups';
+import { minMax } from '../monitor/stats';
 import { READER_BAND_NOTE, type ModelAgainstReaders, type ReaderBand } from '../agreement/reader-band';
 import type { ModelRecord } from '../registry/model-record';
 import type { StoredDicomDataset } from '../datasets/dicom-manifest';
 import { exportStudyDate, summarizeDicomManifest } from '../datasets/dicom-manifest';
 import type { RuntimeSummaryRow } from './runtime-log';
-import { firingTitle } from '../monitor/alert-rules';
+import { firingTitle, isCustomRuleKey } from '../monitor/alert-rules';
 import type { AnswerReport } from './answer';
 import { setAsideText, splitText } from './result-sets';
 import { casePairing } from '../eval/compare-records';
@@ -196,7 +197,9 @@ function stopRulesHtml(rules: readonly StopRuleEntry[], head: { seq: number; has
           : `${w.monitoring.n} exams (${day(w.monitoring.from)} to ${day(w.monitoring.to)})`;
       const models =
         t.models.map((x) => `${x.model} ${x.swVersion}`).join(', ') + (t.encoder ? `; computed with ${t.encoder.model} ${t.encoder.swVersion}` : '');
-      const rule = `${firingTitle(t)}${t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}`;
+      // A built-in check keeps its method's technical name beside the plain title.
+      const method = isCustomRuleKey(r.key) ? '' : ` (method: ${t.ruleLabel})`;
+      const rule = `${firingTitle(t)}${method}${t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}`;
       const decisions = r.decisions.length ? r.decisions : [null];
       decisions.forEach((d, i) => {
         out.push(
@@ -410,7 +413,8 @@ function datasetHtml(d: StoredDicomDataset, fullStudyDates = false): string {
   out.push(tr(['Modality', tally(s.byModality)]));
   out.push(tr(['Scanner manufacturer', tally(s.byManufacturer)]));
   out.push(tr(['Study dates', dates.length ? `${escapeHtml(dates[0]!)} to ${escapeHtml(dates[dates.length - 1]!)}` : '—']));
-  out.push(tr(['Slice thickness (mm)', thick.length ? `${Math.min(...thick)} to ${Math.max(...thick)}` : '—']));
+  const thickRange = minMax(thick);
+  out.push(tr(['Slice thickness (mm)', thickRange ? `${thickRange.min} to ${thickRange.max}` : '—']));
   out.push(
     tr([
       'De-identification',

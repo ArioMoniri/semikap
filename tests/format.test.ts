@@ -4,6 +4,7 @@ import {
   formatDate,
   formatDateTime,
   formatLocalDateTime,
+  formatLocalMinute,
   formatP,
   fieldLabel,
   pClause,
@@ -127,5 +128,16 @@ describe('relative time (recent files on Home)', () => {
     expect(full).toMatch(/2026/);
     expect(full).not.toMatch(/UTC/);
     expect(formatLocalDateTime('nope')).toBe('Unknown');
+  });
+});
+
+describe('formatLocalMinute', () => {
+  it('reads the time in the local time zone, to the minute', () => {
+    const iso = '2024-03-01T22:05:00Z';
+    const d = new Date(iso);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const want = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    expect(formatLocalMinute(iso)).toBe(want);
+    expect(formatLocalMinute(undefined)).toBe('Unknown');
   });
 });

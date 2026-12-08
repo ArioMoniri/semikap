@@ -90,6 +90,14 @@ export function relativeTime(v: string | number | Date | undefined | null, now: 
   return localIsoDate(d);
 }
 
+/** Local date and minute ("2026-12-08 14:05"), in the user's time zone: Alerts and Home's alert card. */
+export function formatLocalMinute(v: string | number | Date | undefined | null): string {
+  const d = toDate(v);
+  if (!d) return 'Unknown';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${localIsoDate(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 /** The full local date and time ("Tuesday 8 December 2026 at 14:05"), for a tooltip and screen readers. */
 export function formatLocalDateTime(v: string | number | Date | undefined | null): string {
   const d = toDate(v);
