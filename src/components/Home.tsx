@@ -20,7 +20,7 @@ import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { useAppStore } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { loadMonitoring } from '../lib/state/profile-data';
-import { monitorAuditStore } from '../lib/state/audit-store';
+import { usePendingAlarms } from '../lib/monitor/usePendingAlarms';
 import { profileModelHashes } from '../lib/state/model-cache-index';
 import {
   HOME_LINKS,
@@ -35,7 +35,6 @@ import {
   GETTING_STARTED_EVENT,
   checklistSignals,
   checklistView,
-  pendingStopRules,
   readChecklist,
   stepCommand,
   stepsToRecord,
@@ -140,30 +139,25 @@ function RecentRow({ entry, onRun }: { entry: RecentEntry; onRun(c: Command): vo
   );
 }
 
-/** Reads what the profile has stored that the checklist and the alert card need. */
+/** Reads what the profile has stored that the checklist needs. */
 function useProfileFacts(profileId: string | null) {
   const [facts, setFacts] = useState<{
     profileId: string | null;
     records: BenchmarkRecord[];
     monitoring: number;
-    alarms: number;
-  }>({ profileId: null, records: [], monitoring: 0, alarms: 0 });
+  }>({ profileId: null, records: [], monitoring: 0 });
   useEffect(() => {
     let cancelled = false;
     if (!profileId) return;
-    // All local: the profile's results file, its saved monitoring records and
-    // its monitoring audit log. A read that fails counts as nothing stored.
+    // All local: the profile's results file and its saved monitoring
+    // records. A read that fails counts as nothing stored.
     void Promise.all([
       listRecords(profileId).catch(() => []),
       loadMonitoring(profileId)
         .then((m) => m?.records.length ?? 0)
         .catch(() => 0),
-      monitorAuditStore()
-        .load(profileId)
-        .then(pendingStopRules)
-        .catch(() => 0),
-    ]).then(([records, monitoring, alarms]) => {
-      if (!cancelled) setFacts({ profileId, records, monitoring, alarms });
+    ]).then(([records, monitoring]) => {
+      if (!cancelled) setFacts({ profileId, records, monitoring });
     });
     return () => {
       cancelled = true;
@@ -339,8 +333,9 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
         : [],
     [profileId, recentFor, recentFiles]
   );
-  const alarms = facts?.alarms ?? 0;
-  const monitoring = commandById('task:check-over-time')!;
+  // The same read as the rail's warning dot on Monitor.
+  const alarms = usePendingAlarms(profileId) ?? 0;
+  const alerts = commandById('goto:monitor/alerts')!;
 
   return (
     <main
@@ -426,17 +421,17 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
             >
               <h2 id="home-alert" className="flex items-center gap-2 text-title font-semibold text-fg">
                 <TriangleAlert aria-hidden="true" className="h-4 w-4 shrink-0 stroke-[1.5] text-warning" />
-                {alarms === 1 ? '1 alarm needs a decision' : `${alarms} alarms need a decision`}
+                {alarms === 1 ? '1 alert needs a decision' : `${alarms} alerts need a decision`}
               </h2>
               <p className="mt-1 text-body-sm text-muted">
-                A monitoring stop rule fired. Choose to continue, pause the model, or retrain.
+                A stop rule fired. Choose to continue, pause the model, or retrain.
               </p>
               <button
                 type="button"
-                onClick={() => onRun(monitoring)}
+                onClick={() => onRun(alerts)}
                 className="mt-2 rounded-sm text-body-sm text-accent underline-offset-2 hover:underline"
               >
-                Review in Monitoring
+                Review in Monitor › Alerts
               </button>
             </section>
           )}

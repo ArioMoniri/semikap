@@ -75,8 +75,8 @@ test('benchmark: paired comparison of models on the same cases', async ({ browse
 
 test('monitoring: AI vs reader agreement over time', async ({ browser }) => {
   const page = await newPage(browser);
-  await page.goto('/#/benchmark');
-  await openBenchmarkPage(page, 'Monitoring');
+  await page.goto('/#/monitor/agreement');
+  await expect(page.getByRole('heading', { name: 'Agreement', level: 1 })).toBeVisible();
   const panel = page.getByTestId('monitoring-panel');
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles('examples/monitoring/sample.ndjson');
   await expect(panel).toContainText(/\d+ exams/);

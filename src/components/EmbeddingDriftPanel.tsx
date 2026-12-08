@@ -25,6 +25,7 @@ import { clearEmbeddingSet, loadEmbeddingSets, saveEmbeddingSet } from '../lib/s
 import { count, formatP } from '../lib/ui/format';
 import { Scatter } from './plots/Plots';
 import { Button } from './ui/Button';
+import { EmptyState } from './ui/EmptyState';
 import { FilePicker } from './ui/FilePicker';
 import { Progress } from './ui/Progress';
 
@@ -267,6 +268,28 @@ export function EmbeddingDriftPanel({
     ];
   }, [result]);
 
+  // Nothing to compare with yet: say what is needed, no form (UX spec §5 rule 1).
+  if (models.length === 0 && saved.length === 0 && !result) {
+    return (
+      <div data-testid="monitoring-embedding-drift">
+        <EmptyState
+          compact
+          title="Load an image encoder to compare images"
+          actions={
+            <a
+              href="#/models/foundation"
+              className="inline-flex h-7 items-center rounded-sm border border-line-control px-2.5 text-body-sm text-fg hover:border-muted"
+            >
+              Open Foundation models
+            </a>
+          }
+        >
+          The images are embedded on this device and compared with a reference set you choose.
+        </EmptyState>
+      </div>
+    );
+  }
+
   return (
     <div data-testid="monitoring-embedding-drift" className="space-y-2">
       <div className="font-medium text-fg">Embedding drift</div>
@@ -406,6 +429,9 @@ export function EmbeddingDriftPanel({
               </tr>
             </tbody>
           </table>
+          <p className="text-caption text-subtle">
+            Each dot is one image, placed by its first two principal components. Clouds that separate mean the inputs changed.
+          </p>
           <Scatter
             width={420}
             height={300}

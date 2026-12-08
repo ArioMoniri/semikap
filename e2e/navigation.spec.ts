@@ -13,12 +13,14 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 const VIEWPORT = { width: 1440, height: 900 };
 test.use({ viewport: VIEWPORT });
 
-type View = 'home' | 'radiology' | 'pathology' | 'benchmark' | 'models' | 'settings';
+type View = 'home' | 'radiology' | 'pathology' | 'benchmark' | 'monitor' | 'models' | 'settings';
 
 const VIEWS: ReadonlyArray<{ id: View; label: string; key: string }> = [
   { id: 'radiology', label: 'Radiology', key: 'Alt+Shift+1' },
   { id: 'pathology', label: 'Pathology', key: 'Alt+Shift+2' },
   { id: 'benchmark', label: 'Benchmark', key: 'Alt+Shift+3' },
+  // Rail order; Monitor came after the first four, so it takes the next digit.
+  { id: 'monitor', label: 'Monitor', key: 'Alt+Shift+5' },
   { id: 'models', label: 'Models', key: 'Alt+Shift+4' },
   { id: 'settings', label: 'Settings', key: 'Alt+Shift+0' },
 ];
@@ -40,6 +42,10 @@ async function expectView(page: Page, view: View): Promise<void> {
     case 'benchmark':
       await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
       await expect(page.getByRole('heading', { level: 1, name: 'Score cases' })).toBeVisible();
+      break;
+    case 'monitor':
+      await expect(page.getByRole('main', { name: 'Monitor' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
       break;
     case 'models':
       await expect(page.getByRole('main', { name: 'Models' })).toBeVisible();

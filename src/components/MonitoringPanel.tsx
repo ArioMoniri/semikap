@@ -1,24 +1,29 @@
 /**
- * Real-world monitoring panel (G5): import monitoring records (CSV or NDJSON)
- * or build them from local benchmark runs, then review AI-versus-reader
- * agreement over time, drift alarms, subgroup performance, and export the
- * reporting checklist and an HTML report. Everything is computed on this
- * device; files are read locally and exports are local downloads. Ids are
- * hashed with the profile's salt, which stays in this browser profile.
+ * Real-world monitoring (G5), the content of the Monitor workspace: import
+ * monitoring records (CSV or NDJSON) or build them from local benchmark
+ * runs, then review AI-versus-reader agreement over time, input change, stop
+ * rules and subgroup performance, and export the reporting checklist and an
+ * HTML report. Everything is computed on this device; files are read locally
+ * and exports are local downloads. Ids are hashed with the profile's salt,
+ * which stays in this browser profile.
+ *
+ * One component holds the state of every Monitor tab (`tab` picks what is
+ * shown), so alarms keep opening stop-rule events whichever tab is open and
+ * the embedding-drift run survives switching tabs.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { clearMonitoring, loadMonitorRecords, loadMonitorSettings, saveMonitorSettings, saveMonitoring } from '../lib/state/profile-data';
-import { AlertTriangle, Database, Download, FileJson, FileText, Info, Shield } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Database, Download, FileJson, FileText, Info, Shield } from 'lucide-react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { generateHtmlReport } from '../lib/benchmark/report';
 import { checklistCounts, checklistToJson } from '../lib/monitor/checklist';
 import type { PeriodPoint, PeriodUnit, Proportion, ReferenceKind } from '../lib/monitor/concordance';
-import { DRIFT_DEFAULTS, type DriftAlarm, type DriftLayer, type DriftParameters } from '../lib/monitor/drift';
+import { DRIFT_DEFAULTS, type DriftAlarm, type DriftLayer, type DriftParameters, type WindowConfig } from '../lib/monitor/drift';
 import { auditLogToNdjson, importFileAudit, sha256Hex, type AuditEvent, type ImportFileAudit } from '../lib/monitor/audit-log';
 import {
   alarmRaisedEvents,
-  decisionEvent,
+  decisionEvents,
   embeddingDriftRunEvent,
   embeddingStopRuleAlarms,
   stopRuleTriggers,
@@ -26,6 +31,7 @@ import {
   type ModelVersion,
   type StopDecision,
   type StopRuleEntry,
+  type StopRuleAlarm,
   type StopRuleTrigger,
 } from '../lib/monitor/stop-rules';
 import { useMonitorAudit } from '../lib/monitor/useMonitorAudit';
@@ -62,9 +68,27 @@ import { EmptyState } from './ui/EmptyState';
 import { exampleMonitoringFile, monitoringTemplate } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { count, fieldLabel } from '../lib/ui/format';
-import { AuditLogSection, StopRuleList } from './MonitoringAudit';
+import { AuditLogSection } from './MonitoringAudit';
 import { MonitoringRegistry } from './MonitoringRegistry';
 import { parseMonitorImport } from '../lib/monitor/assess-ai-io';
+import {
+  customRuleTriggers,
+  historyGroups,
+  monitorOverview,
+  parseRules,
+  ruleChange,
+  ruleFromDraft,
+  ruleRows,
+  type CustomRule,
+  type RuleDraft,
+} from '../lib/monitor/alert-rules';
+import type { PanelId } from '../lib/ui/workspace';
+import { MonitorAlerts } from './MonitorAlerts';
+import { MonitorOverview } from './MonitorOverview';
+import { OptionsSummary } from './ui/OptionsSummary';
+
+/** The Monitor workspace's tabs (lib/ui/workspace.ts). */
+export type MonitorTab = PanelId<'monitor'>;
 
 const SELECT =
   'h-7 rounded-sm border border-line-control bg-raised px-2 text-body-sm text-fg hover:border-muted';
@@ -194,6 +218,22 @@ function PeriodChart({ series, metric, label, periodWord }: { series: PeriodPoin
   );
 }
 
+/** A titled section of a Monitor tab, with its one-line plain description. */
+function Section({ title, description, testId, children }: { title: string; description?: ReactNode; testId?: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section data-testid={testId} aria-labelledby={id} className="space-y-2 rounded-sm border border-line bg-panel p-3">
+      <div>
+        <h2 id={id} className="text-title font-semibold text-fg">
+          {title}
+        </h2>
+        {description && <p className="text-body-sm text-muted">{description}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
 /** Subgroup table with an inline CI whisker on a shared 0–1 scale. */
 function SubgroupRows({ table, field }: { table: SubgroupTable; field: string }) {
   const pct = (v: number) => `${Math.max(0, Math.min(100, v * 100))}%`;
@@ -250,10 +290,10 @@ function SubgroupRows({ table, field }: { table: SubgroupTable; field: string })
   );
 }
 
-function AlarmGroups({ alarms, embedding }: { alarms: DriftAlarm[]; embedding: boolean }) {
+function AlarmGroups({ alarms, layers }: { alarms: DriftAlarm[]; layers: readonly DriftLayer[] }) {
   return (
     <div className="space-y-1">
-      {LAYERS.filter((l) => embedding || l.key !== 'embedding').map(({ key, label }) => {
+      {LAYERS.filter((l) => layers.includes(l.key)).map(({ key, label }) => {
         const list = alarms.filter((a) => a.layer === key);
         const nAlarm = list.filter((a) => a.severity === 'alarm').length;
         const nWarn = list.length - nAlarm;
@@ -285,7 +325,17 @@ function AlarmGroups({ alarms, embedding }: { alarms: DriftAlarm[]; embedding: b
   );
 }
 
-export function MonitoringPanel({ records, profileId }: { records: BenchmarkRecord[]; profileId: string | null }) {
+export function MonitoringPanel({
+  records,
+  profileId,
+  tab,
+  onTab,
+}: {
+  records: BenchmarkRecord[];
+  profileId: string | null;
+  tab: MonitorTab;
+  onTab(tab: MonitorTab): void;
+}) {
   const [monitor, setMonitor] = useState<MonitorRecord[]>([]);
   const [source, setSource] = useState<string | null>(null);
   const [errors, setErrors] = useState<MonitorImportError[]>([]);
@@ -303,6 +353,9 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
   const [minN, setMinN] = useState(DEFAULT_MIN_N);
   const [embedding, setEmbedding] = useState<{ result: EmbeddingDriftResult; encoder: ModelVersion } | null>(null);
   const [limits, setLimits] = useState<Limits>(DEFAULT_LIMITS);
+  // Stop rules a person added (Monitor › Alerts); kept with the settings.
+  const [rules, setRules] = useState<CustomRule[]>([]);
+  const rulesRef = useRef<CustomRule[]>([]);
   // Saved settings are applied once read; until then nothing is logged and no alarm is raised.
   const [settingsReady, setSettingsReady] = useState(false);
   const [restored, setRestored] = useState(0);
@@ -337,6 +390,9 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
         if (saved.reference === 'read' || saved.reference === 'truth') setReference(saved.reference);
         if (typeof saved.baselineEnd === 'string' && (saved.baselineEnd === '' || ISO_DATE.test(saved.baselineEnd))) setBaselineText(saved.baselineEnd);
         if (typeof saved.minN === 'number' && Number.isInteger(saved.minN) && saved.minN >= 1) setMinN(saved.minN);
+        const kept = parseRules(saved.stopRules);
+        rulesRef.current = kept;
+        setRules(kept);
         setRestored((n) => n + 1);
       }
       setSettingsReady(true);
@@ -356,7 +412,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     const changes = settingChanges(before, now);
     loggedRef.current = now;
     if (changes.length > 0) {
-      void saveMonitorSettings(pid, { ...now });
+      void saveMonitorSettings(pid, { ...now, stopRules: rulesRef.current });
       await appendAudit([{ kind: 'settings.change', actor, data: { changes } }]);
     }
     setLoggedSettings(now);
@@ -457,18 +513,46 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     if (monitor.length > 0 && loggedRecords !== monitor) return;
     const emb = embedding ? embeddingStopRuleAlarms(embedding.result.alarms, embedding.encoder) : [];
     let triggers: StopRuleTrigger[];
+    let drift: { alarms: StopRuleAlarm[]; windows: { config: WindowConfig } } | null;
     if (report?.drift) {
       const own = report.drift.alarms.filter((a) => a.layer !== 'embedding');
-      triggers = stopRuleTriggers(monitor, { ...report.drift, alarms: [...own, ...emb] });
+      drift = { ...report.drift, alarms: [...own, ...emb] };
+      triggers = stopRuleTriggers(monitor, drift);
     } else if (emb.length > 0) {
-      triggers = stopRuleTriggers(monitor, { alarms: emb, windows: { config: {} } });
+      drift = { alarms: emb, windows: { config: {} } };
+      triggers = stopRuleTriggers(monitor, drift);
     } else {
-      return;
+      drift = null;
+      triggers = [];
     }
+    // Rules a person added, on the same records, estimates and drift results.
+    triggers = [...triggers, ...customRuleTriggers(rules, { records: monitor, reference, drift })];
+    if (triggers.length === 0) return;
     const known = new Set(audit.log.filter((r) => r.kind === 'alarm.raised').map((r) => r.data.key));
     if (triggers.every((t) => known.has(t.key))) return;
     void appendAudit((log) => alarmRaisedEvents(log, triggers, actor));
-  }, [loggedSettings, settings, loggedRecords, report, monitor, embedding, audit.log, appendAudit, actor]);
+  }, [loggedSettings, settings, loggedRecords, report, monitor, embedding, audit.log, appendAudit, actor, rules, reference]);
+
+  /** Keep the rules with the settings, and log the change (a plain-words line). */
+  async function storeRules(next: CustomRule[], change: ReturnType<typeof ruleChange>) {
+    await flushSettings();
+    rulesRef.current = next;
+    await saveMonitorSettings(pid, { ...(loggedRef.current ?? latestRef.current), stopRules: next });
+    await appendAudit([{ kind: 'settings.change', actor, data: { changes: [change] } }]);
+    setRules(next);
+  }
+
+  async function onAddRule(d: RuleDraft) {
+    const rule = ruleFromDraft(d, `r${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`);
+    await storeRules([...rulesRef.current, rule], ruleChange(rule, 'added', reference));
+  }
+
+  async function onRemoveRule(rule: CustomRule) {
+    await storeRules(
+      rulesRef.current.filter((r) => r.id !== rule.id),
+      ruleChange(rule, 'removed', reference),
+    );
+  }
 
   /** A finished embedding-drift run: shown, merged into the report, and logged (without set names). */
   const onEmbedding = useCallback(
@@ -514,11 +598,11 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     downloadText(file, auditLogToNdjson(log, { profile: actor }), 'application/x-ndjson');
   }
 
-  async function onDecide(rule: StopRuleEntry, decision: StopDecision, reason: string, identifiersConfirmed = false) {
-    // Throws ReasonNeedsConfirmation before anything is logged; the form asks.
-    const event = decisionEvent(rule, { decision, reason, decidedBy: actor, identifiersConfirmed });
+  async function onDecide(targets: StopRuleEntry[], decision: StopDecision, reason: string, identifiersConfirmed = false) {
+    // One record per firing. Throws ReasonNeedsConfirmation before anything is logged; the form asks.
+    const events = decisionEvents(targets, { decision, reason, decidedBy: actor, identifiersConfirmed });
     await flushSettings();
-    await appendAudit([event]);
+    await appendAudit(events);
   }
   const subgroups = useMemo(
     () => (monitor.length === 0 ? null : monitorSubgroups(monitor, subField, subMetric, { reference, minN })),
@@ -626,31 +710,46 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
   const periodWord = period === 'month' ? 'month' : 'ISO week';
   const counts = report ? checklistCounts(report.checklist) : null;
   const idErrors = errors.filter(isIdError).length;
+  const pending = stopRules.filter((r) => r.status === 'pending').length;
+  const rows = useMemo(() => ruleRows(rules, stopRules, limits, reference), [rules, stopRules, limits, reference]);
+  const groups = useMemo(() => historyGroups(rules, stopRules, reference), [rules, stopRules, reference]);
+  const overview = useMemo(
+    () =>
+      monitor.length === 0
+        ? []
+        : monitorOverview({ records: monitor, entries: stopRules, driftAlarms: report?.drift?.alarms ?? [], reference }),
+    [monitor, stopRules, report, reference],
+  );
 
-  return (
-    <section data-testid="monitoring-panel" className="space-y-3">
-      <p className="text-muted">
-        One record per exam: scanner fields from the DICOM header, the AI output, and the radiologist read. Agreement with
-        a report-derived read is not clinical accuracy.
-      </p>
+  function resetOptions() {
+    setReference('read');
+    setPeriod('month');
+    setBaselineText('');
+    setLimits(DEFAULT_LIMITS);
+    // The limit fields keep their own text: start them again from the defaults.
+    setRestored((n) => n + 1);
+  }
 
-      {/* Inputs */}
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-        <FilePicker
-          label="Import monitoring records"
-          inputLabel="Import monitoring records (CSV or NDJSON)"
-          help="CSV or NDJSON, one exam per row. Assess-AI AI Results CSV files are read too."
-          accept=".csv,.tsv,.txt,.ndjson,.jsonl,.json"
-          onFiles={(f) => void onFile(f[0])}
-        />
-        {records.length > 0 && (
-          <Button onClick={() => void onFromBenchmark()}>
-            <Database aria-hidden />
-            Build from local benchmark runs
-          </Button>
-        )}
-      </div>
+  const importPicker = (compact: boolean) => (
+    <FilePicker
+      label="Import monitoring records"
+      inputLabel="Import monitoring records (CSV or NDJSON)"
+      hideLabel
+      buttonLabel={compact ? 'Import other records…' : 'Import exam records…'}
+      accept=".csv,.tsv,.txt,.ndjson,.jsonl,.json"
+      onFiles={(f) => void onFile(f[0])}
+    />
+  );
+  const fromBenchmark = records.length > 0 && (
+    <Button onClick={() => void onFromBenchmark()}>
+      <Database aria-hidden />
+      Build from local benchmark runs
+    </Button>
+  );
 
+  /** What went wrong with the last import, and what was done to it. */
+  const feedback = (
+    <>
       {errors.length > 0 && failed && (
         <div role="alert" className="space-y-0.5 rounded border border-line p-2 text-danger">
           <div className="font-medium">
@@ -682,280 +781,426 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
           {built.error}
         </div>
       )}
+    </>
+  );
 
-      {!report || !c ? (
-        <EmptyState
-          compact
-          title="Track a model after it goes live"
-          example={{ label: 'Use the sample records', onLoad: onExample, focusTarget: () => loadedHeading.current }}
-          template={{ file: monitoringTemplate }}
-        >
-          Import exam records exported from your systems, or build them from benchmark runs that carry an AI result.
-        </EmptyState>
-      ) : (
+  /** No records yet: only the empty state, no settings (UX spec §5 rule 1, §8.1). */
+  const empty = (title: string) => (
+    <EmptyState
+      compact
+      title={title}
+      actions={
         <>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted">
-            <span ref={loadedHeading} tabIndex={-1} className="font-medium text-fg">
-              {count(report.nRecords, 'exam')}
-            </span>
-            <span>
-              {report.firstExam?.slice(0, 10)} to {report.lastExam?.slice(0, 10)}
-            </span>
-            <span>from {source}</span>
-            <Button size="sm" variant="ghost" onClick={onForget} title="Remove these records from this profile on this device">
-              Forget records
-            </Button>
-            <label className="inline-flex items-center gap-1">
-              Compare AI with
-              <select aria-label="Reference" value={reference} onChange={(e) => setReference(e.target.value as ReferenceKind)} className={SELECT}>
-                <option value="read">radiologist read</option>
-                <option value="truth">adjudicated truth</option>
-              </select>
-            </label>
-          </div>
+          {importPicker(false)}
+          {fromBenchmark}
+        </>
+      }
+      example={{ label: 'Use the sample records', onLoad: onExample, focusTarget: () => loadedHeading.current }}
+      template={{ file: monitoringTemplate }}
+    >
+      Import exam records as CSV or NDJSON (Assess-AI files too): the AI result and the radiologist read for each exam.
+    </EmptyState>
+  );
 
-          {/* Summary */}
-          <div data-testid="monitoring-summary" className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-caption">
-              <tbody>
-                <tr className="border-t border-line">
-                  <td className="py-0.5 pr-2 text-muted">Exams analysed</td>
-                  <td className="py-0.5 tabular-nums">
-                    {c.n} (AI+/ref+ {c.table.a}, AI+/ref− {c.table.b}, AI−/ref+ {c.table.c}, AI−/ref− {c.table.d})
-                  </td>
-                </tr>
-                {(
-                  [
-                    ['Overall agreement (95% CI)', withCi(c.agreement)],
-                    ['PPA (95% CI)', withCi(c.ppa)],
-                    ['NPA (95% CI)', withCi(c.npa)],
-                    ["Cohen's kappa (95% CI)", kappaCi(c.kappa)],
-                    ['PABAK', f3(c.pabak)],
-                    ...(report.ordinal
-                      ? ([
-                          [
-                            'Graded outputs',
-                            `${count(report.ordinal.n, 'exam')} with AI and read grades, scale 0–${report.ordinal.grades.length - 1}${report.ordinal.declaredLevels ? ' (declared)' : ' (highest grade seen)'}`,
-                          ],
-                          ['Weighted kappa, linear (95% CI)', kappaCi(report.ordinal.linear)],
-                          ['Weighted kappa, quadratic (95% CI)', kappaCi(report.ordinal.quadratic)],
-                        ] as const)
-                      : []),
-                    ['AI / reference positive rate', `${f3(c.aiPositiveRate.estimate)} / ${f3(c.referencePositiveRate.estimate)}`],
-                    [
-                      'Excluded',
-                      `AI indeterminate ${c.excluded.aiIndeterminate}, failed ${c.excluded.aiFailed}; reference uncertain ${c.excluded.referenceUncertain}, missing ${c.excluded.referenceMissing}`,
-                    ],
-                  ] as const
-                ).map(([k, v]) => (
-                  <tr key={k} className="border-t border-line">
-                    <td className="py-0.5 pr-2 text-muted">{k}</td>
-                    <td className="py-0.5 tabular-nums">{v}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <details>
-            <summary className="cursor-pointer text-muted">
-              Discordant exams: AI positive / reference negative {c.aiPositiveReferenceNegative.length}, AI negative /
-              reference positive {c.aiNegativeReferencePositive.length}
-            </summary>
-            <div className="mt-1 grid grid-cols-2 gap-2 font-mono text-caption">
-              <div className="min-w-0">
-                <div className="mb-0.5 font-sans text-muted">AI+ / ref−</div>
-                {c.aiPositiveReferenceNegative.slice(0, 50).map((id) => (
-                  <div key={id} className="truncate" title={id}>
-                    {id}
-                  </div>
-                ))}
-              </div>
-              <div className="min-w-0">
-                <div className="mb-0.5 font-sans text-muted">AI− / ref+</div>
-                {c.aiNegativeReferencePositive.slice(0, 50).map((id) => (
-                  <div key={id} className="truncate" title={id}>
-                    {id}
-                  </div>
-                ))}
-              </div>
+  /** The loaded records: how many, when, from where; focus lands on the count after the sample loads. */
+  const recordsLine = report && (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted">
+      <span ref={loadedHeading} tabIndex={-1} className="font-medium text-fg outline-none">
+        {count(report.nRecords, 'exam')}
+      </span>
+      <span>
+        {report.firstExam?.slice(0, 10)} to {report.lastExam?.slice(0, 10)}
+      </span>
+      <span>from {source}</span>
+      {importPicker(true)}
+      {fromBenchmark}
+      <Button size="sm" variant="ghost" onClick={onForget} title="Remove these records from this profile on this device">
+        Forget records
+      </Button>
+    </div>
+  );
+
+  const alertsLink = pending > 0 && (
+    <div className="flex flex-wrap items-center gap-2 text-body-sm">
+      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
+      <span className="text-fg">{pending === 1 ? '1 alert waits for a decision.' : `${pending} alerts wait for a decision.`}</span>
+      <Button variant="ghost" size="xs" onClick={() => onTab('alerts')}>
+        Review in Alerts <ArrowRight aria-hidden />
+      </Button>
+    </div>
+  );
+
+  const windowsCaption = report?.drift && (
+    <div className="text-caption text-subtle">
+      Baseline {count(report.drift.windows.baseline, 'exam')}
+      {report.drift.windows.baselineEnd ? ` to ${report.drift.windows.baselineEnd.slice(0, 10)}` : ''}
+      {baselineEnd ? '' : ' (earliest third)'}; monitoring {count(report.drift.windows.monitoring, 'exam')}. Bernoulli CUSUM h{' '}
+      {report.drift.parameters.cusumH}, shift ×{report.drift.parameters.shiftRatio}, one alarm per excursion; chi-square and KS at alpha{' '}
+      {report.drift.parameters.alpha} after Holm adjustment across fields; PSI alarm {report.drift.parameters.psiAlarm}. Change them under
+      Agreement › Options.
+    </div>
+  );
+
+  const options = (
+    <OptionsSummary
+      id="monitor.agreement"
+      onReset={resetOptions}
+      settings={[
+        {
+          label: 'Compare AI with',
+          value: reference,
+          defaultValue: 'read',
+          text: reference === 'read' ? 'compared with the radiologist read' : 'compared with adjudicated truth',
+        },
+        { label: 'Period', value: period, defaultValue: 'month', text: period === 'month' ? 'by month' : 'by ISO week' },
+        { label: 'Baseline', value: baselineEnd, defaultValue: '', text: baselineEnd ? `baseline to ${baselineEnd}` : 'baseline: earliest third' },
+        { label: 'CUSUM h', value: limits.cusumH, defaultValue: DEFAULT_LIMITS.cusumH, text: `CUSUM limit ${limits.cusumH}` },
+        { label: 'PSI alarm', value: limits.psiAlarm, defaultValue: DEFAULT_LIMITS.psiAlarm, text: `PSI alarm ${limits.psiAlarm}` },
+        { label: 'alpha', value: limits.alpha, defaultValue: DEFAULT_LIMITS.alpha, text: `α ${limits.alpha}` },
+      ]}
+    >
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-body-sm text-muted">
+        <label className="inline-flex items-center gap-1">
+          Compare AI with
+          <select aria-label="Reference" value={reference} onChange={(e) => setReference(e.target.value as ReferenceKind)} className={SELECT}>
+            <option value="read">radiologist read</option>
+            <option value="truth">adjudicated truth</option>
+          </select>
+        </label>
+        <label className="inline-flex items-center gap-1">
+          Group exams
+          <select aria-label="Period" value={period} onChange={(e) => setPeriod(e.target.value as PeriodUnit)} className={SELECT}>
+            <option value="month">by month</option>
+            <option value="week">by ISO week</option>
+          </select>
+        </label>
+        <label className="inline-flex items-center gap-1">
+          Baseline ends
+          <input
+            inputMode="numeric"
+            aria-label="Baseline window end date"
+            aria-invalid={baselineText !== '' && !ISO_DATE.test(baselineText)}
+            placeholder="YYYY-MM-DD"
+            value={baselineText}
+            onChange={(e) => setBaselineText(e.target.value.trim())}
+            className={`${SELECT} w-32 tabular-nums`}
+          />
+        </label>
+        {LIMITS.map((l) => (
+          <LimitField
+            key={`${l.key}-${restored}`}
+            label={l.label}
+            value={limits[l.key]}
+            valid={l.valid}
+            hint={l.hint}
+            onChange={(v) => setLimits((cur) => (cur[l.key] === v ? cur : { ...cur, [l.key]: v }))}
+          />
+        ))}
+      </div>
+      <p className="mt-2 text-caption text-subtle">Changes to these settings are written to the audit log.</p>
+    </OptionsSummary>
+  );
+
+  return (
+    <section data-testid="monitoring-panel" data-tab={tab} className="space-y-4 text-body">
+      {tab === 'overview' &&
+        (!report ? (
+          <>
+            {feedback}
+            {empty('Track a model after it goes live')}
+          </>
+        ) : (
+          <>
+            {feedback}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted">
+              <span ref={loadedHeading} tabIndex={-1} className="font-medium text-fg outline-none">
+                {count(report.nRecords, 'exam')}
+              </span>
+              <span>
+                {report.firstExam?.slice(0, 10)} to {report.lastExam?.slice(0, 10)}
+              </span>
+              <span>from {source}</span>
             </div>
-          </details>
+            <MonitorOverview models={overview} onAlerts={() => onTab('alerts')} onAgreement={() => onTab('agreement')} />
+            <p className="text-caption text-subtle">
+              Alert: an alert waits for a decision. Watch: an alert was decided since the start of the latest 30 days of data, or a
+              drift check shows a warning.
+            </p>
+          </>
+        ))}
 
-          {/* Time series */}
-          <div className="space-y-1">
+      {tab === 'agreement' &&
+        (!report || !c ? (
+          <>
+            {feedback}
+            {empty('Track a model after it goes live')}
+          </>
+        ) : (
+          <>
+            {recordsLine}
+            {feedback}
+            {alertsLink}
+
+            <Section title="Agreement" description="How often the AI result matches the reader, with 95% confidence intervals." testId="monitoring-summary">
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-caption">
+                  <tbody>
+                    <tr className="border-t border-line">
+                      <td className="py-0.5 pr-2 text-muted">Exams analysed</td>
+                      <td className="py-0.5 tabular-nums">
+                        {c.n} (AI+/ref+ {c.table.a}, AI+/ref− {c.table.b}, AI−/ref+ {c.table.c}, AI−/ref− {c.table.d})
+                      </td>
+                    </tr>
+                    {(
+                      [
+                        ['Overall agreement (95% CI)', withCi(c.agreement)],
+                        ['PPA (95% CI)', withCi(c.ppa)],
+                        ['NPA (95% CI)', withCi(c.npa)],
+                        ["Cohen's kappa (95% CI)", kappaCi(c.kappa)],
+                        ['PABAK', f3(c.pabak)],
+                        ...(report.ordinal
+                          ? ([
+                              [
+                                'Graded outputs',
+                                `${count(report.ordinal.n, 'exam')} with AI and read grades, scale 0–${report.ordinal.grades.length - 1}${report.ordinal.declaredLevels ? ' (declared)' : ' (highest grade seen)'}`,
+                              ],
+                              ['Weighted kappa, linear (95% CI)', kappaCi(report.ordinal.linear)],
+                              ['Weighted kappa, quadratic (95% CI)', kappaCi(report.ordinal.quadratic)],
+                            ] as const)
+                          : []),
+                        ['AI / reference positive rate', `${f3(c.aiPositiveRate.estimate)} / ${f3(c.referencePositiveRate.estimate)}`],
+                        [
+                          'Excluded',
+                          `AI indeterminate ${c.excluded.aiIndeterminate}, failed ${c.excluded.aiFailed}; reference uncertain ${c.excluded.referenceUncertain}, missing ${c.excluded.referenceMissing}`,
+                        ],
+                      ] as const
+                    ).map(([k, v]) => (
+                      <tr key={k} className="border-t border-line">
+                        <td className="py-0.5 pr-2 text-muted">{k}</td>
+                        <td className="py-0.5 tabular-nums">{v}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-caption text-subtle">
+                Compared with the {reference === 'read' ? 'radiologist read' : 'adjudicated truth'}. Agreement with a report-derived read is
+                not clinical accuracy.
+              </p>
+              <details>
+                <summary className="cursor-pointer text-muted">
+                  Discordant exams: AI positive / reference negative {c.aiPositiveReferenceNegative.length}, AI negative /
+                  reference positive {c.aiNegativeReferencePositive.length}
+                </summary>
+                <div className="mt-1 grid grid-cols-2 gap-2 font-mono text-caption">
+                  <div className="min-w-0">
+                    <div className="mb-0.5 font-sans text-muted">AI+ / ref−</div>
+                    {c.aiPositiveReferenceNegative.slice(0, 50).map((id) => (
+                      <div key={id} className="truncate" title={id}>
+                        {id}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="mb-0.5 font-sans text-muted">AI− / ref+</div>
+                    {c.aiNegativeReferencePositive.slice(0, 50).map((id) => (
+                      <div key={id} className="truncate" title={id}>
+                        {id}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </details>
+            </Section>
+
+            {options}
+
+            <Section
+              title="Over time"
+              description={`${seriesLabel} per ${periodWord}; the dashed lines are its 95% range (Wilson).`}
+            >
+              <div className="flex flex-wrap items-center gap-2 text-muted">
+                <select aria-label="Series metric" value={seriesMetric} onChange={(e) => setSeriesMetric(e.target.value as typeof seriesMetric)} className={SELECT}>
+                  {SERIES_METRICS.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {series.length > 0 && <PeriodChart series={series} metric={metricOf} label={seriesLabel} periodWord={periodWord} />}
+              <div data-testid="monitoring-periods" className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-caption">
+                  <thead>
+                    <tr className="text-muted">
+                      <th className="py-1 pr-2">{period === 'month' ? 'Month' : 'Week'}</th>
+                      <th className="py-1 pr-2">x/n</th>
+                      <th className="py-1 pr-2">{seriesLabel} (95% CI)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {series.map((p) => {
+                      const e = metricOf(p);
+                      return (
+                        <tr key={p.period} className="border-t border-line">
+                          <td className="py-0.5 pr-2">{p.period}</td>
+                          <td className="py-0.5 pr-2 tabular-nums">
+                            {e.x}/{e.n}
+                          </td>
+                          <td className="py-0.5 pr-2 tabular-nums">{withCi(e)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </Section>
+
+            <Section
+              title="Drift checks"
+              description="Whether agreement or the AI's output moved away from the baseline. Each alarm opens a stop rule in Alerts."
+              testId="monitoring-alarms"
+            >
+              {windowsCaption}
+              {!report.drift ? (
+                <div className="text-subtle">Not enough exams to compare a baseline with a monitoring window.</div>
+              ) : (
+                <AlarmGroups alarms={report.drift.alarms} layers={['performance', 'output']} />
+              )}
+            </Section>
+
+            <ReportLabelsPanel recordCount={monitor.length} resultIndicators={resultIndicators} onApply={onApplyLabels} />
+
+            <MonitoringRegistry records={monitor} onExport={(file, what, text, mime) => void exportFile(file, what, text, mime)} />
+
+            <Section title="Export" description="Reports and records, saved as files on this computer.">
+              {counts && (
+                <div className="text-muted">
+                  Reporting checklist (CLAIM 2024, STARD-AI, TRIPOD+AI): {counts.filled} filled, {counts.partial} partial,{' '}
+                  {counts.missing} for the author to complete.
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" onClick={onExportChecklist}>
+                  <FileJson className="h-3 w-3" aria-hidden />
+                  Export checklist (JSON)
+                </Button>
+                <Button size="sm" variant="outline" onClick={onExportHtml}>
+                  <FileText className="h-3 w-3" aria-hidden />
+                  Export HTML report
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void exportFile('tamias-monitor.ndjson', 'records-ndjson', monitorRecordsToNdjson(monitor), 'application/x-ndjson')}
+                >
+                  <Download className="h-3 w-3" aria-hidden />
+                  Export records (NDJSON)
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => void exportFile('tamias-monitor.csv', 'records-csv', monitorRecordsToCsv(monitor), 'text/csv')}>
+                  <Download className="h-3 w-3" aria-hidden />
+                  Export records (CSV)
+                </Button>
+              </div>
+            </Section>
+          </>
+        ))}
+
+      {tab === 'inputs' && (
+        <>
+          {alertsLink}
+          <Section
+            title="Scanner and protocol mix"
+            description="Whether the DICOM fields of the exams changed from the baseline: scanner, software, kernel, slice thickness."
+            testId="monitoring-alarms"
+          >
+            {!report ? (
+              <>
+                {feedback}
+                {empty('Scanner checks need exam records')}
+              </>
+            ) : (
+              <>
+                {windowsCaption}
+                {!report.drift ? (
+                  <div className="text-subtle">Not enough exams to compare a baseline with a monitoring window.</div>
+                ) : (
+                  <AlarmGroups alarms={report.drift.alarms} layers={embedding ? ['input', 'embedding'] : ['input']} />
+                )}
+              </>
+            )}
+          </Section>
+        </>
+      )}
+      {/* Input change from images stays mounted on every tab: its sets and result survive switching. */}
+      <div hidden={tab !== 'inputs'}>
+        <Section
+          title="Input change (images)"
+          description="Whether new images look different to an image encoder from a reference set, not only in the DICOM header."
+        >
+          <EmbeddingDriftPanel profileId={profileId} onResult={onEmbedding} showAlarms={!report?.drift} />
+        </Section>
+      </div>
+
+      {tab === 'alerts' && (
+        <MonitorAlerts
+          rows={rows}
+          groups={groups}
+          decidedBy={actor}
+          unit={period}
+          onDecide={onDecide}
+          onAddRule={onAddRule}
+          onRemoveRule={onRemoveRule}
+          audit={<AuditLogSection log={audit.log} verification={audit.verification} persistent={audit.persistent} onExport={() => void onExportAudit()} />}
+        />
+      )}
+
+      {tab === 'subgroups' &&
+        (!subgroups ? (
+          <>
+            {feedback}
+            {empty('Subgroups need exam records')}
+          </>
+        ) : (
+          <Section
+            title="Subgroups"
+            description="Each row's estimate with its 95% range; the grey line is the overall value."
+            testId="monitoring-subgroups"
+          >
             <div className="flex flex-wrap items-center gap-2 text-muted">
-              <span className="font-medium text-fg">Over time</span>
-              <select aria-label="Series metric" value={seriesMetric} onChange={(e) => setSeriesMetric(e.target.value as typeof seriesMetric)} className={SELECT}>
-                {SERIES_METRICS.map((m) => (
-                  <option key={m.key} value={m.key}>
-                    {m.label}
+              <select aria-label="Subgroup field" value={subField} onChange={(e) => setSubField(e.target.value as SubgroupField)} className={SELECT}>
+                {SUBGROUP_FIELDS.map((f) => (
+                  <option key={f} value={f}>
+                    {fieldLabel(f)}
                   </option>
                 ))}
               </select>
-              <select aria-label="Period" value={period} onChange={(e) => setPeriod(e.target.value as PeriodUnit)} className={SELECT}>
-                <option value="month">by month</option>
-                <option value="week">by ISO week</option>
+              <select aria-label="Subgroup metric" value={subMetric} onChange={(e) => setSubMetric(e.target.value as MonitorMetric)} className={SELECT}>
+                {MONITOR_METRICS.map((m) => (
+                  <option key={m} value={m}>
+                    {METRIC_LABELS[m]}
+                  </option>
+                ))}
               </select>
-            </div>
-            {series.length > 0 && <PeriodChart series={series} metric={metricOf} label={seriesLabel} periodWord={periodWord} />}
-            <div data-testid="monitoring-periods" className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-caption">
-                <thead>
-                  <tr className="text-muted">
-                    <th className="py-1 pr-2">{period === 'month' ? 'Month' : 'Week'}</th>
-                    <th className="py-1 pr-2">x/n</th>
-                    <th className="py-1 pr-2">{seriesLabel} (95% CI)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {series.map((p) => {
-                    const e = metricOf(p);
-                    return (
-                      <tr key={p.period} className="border-t border-line">
-                        <td className="py-0.5 pr-2">{p.period}</td>
-                        <td className="py-0.5 pr-2 tabular-nums">
-                          {e.x}/{e.n}
-                        </td>
-                        <td className="py-0.5 pr-2 tabular-nums">{withCi(e)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Drift */}
-          <div data-testid="monitoring-alarms" className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2 text-muted">
-              <span>Drift alarms</span>
               <label className="inline-flex items-center gap-1">
-                Baseline ends
+                Smallest subgroup shown
                 <input
-                  inputMode="numeric"
-                  aria-label="Baseline window end date"
-                  aria-invalid={baselineText !== '' && !ISO_DATE.test(baselineText)}
-                  placeholder="YYYY-MM-DD"
-                  value={baselineText}
-                  onChange={(e) => setBaselineText(e.target.value.trim())}
-                  className={`${SELECT} w-32 tabular-nums`}
+                  type="number"
+                  min={1}
+                  aria-label="Minimum subgroup size"
+                  value={minN}
+                  onChange={(e) => setMinN(Math.max(1, Number(e.target.value) || 1))}
+                  className={`${SELECT} w-14`}
                 />
               </label>
-              {LIMITS.map((l) => (
-                <LimitField
-                  key={`${l.key}-${restored}`}
-                  label={l.label}
-                  value={limits[l.key]}
-                  valid={l.valid}
-                  hint={l.hint}
-                  onChange={(v) => setLimits((cur) => (cur[l.key] === v ? cur : { ...cur, [l.key]: v }))}
-                />
-              ))}
             </div>
-            {report.drift && (
-              <div className="text-caption text-subtle">
-                Baseline {count(report.drift.windows.baseline, 'exam')}
-                {report.drift.windows.baselineEnd ? ` to ${report.drift.windows.baselineEnd.slice(0, 10)}` : ''}
-                {baselineEnd ? '' : ' (earliest third)'}; monitoring {count(report.drift.windows.monitoring, 'exam')}. Bernoulli CUSUM h{' '}
-                {report.drift.parameters.cusumH}, shift ×{report.drift.parameters.shiftRatio}, one alarm per excursion;
-                chi-square and KS at alpha {report.drift.parameters.alpha} after Holm adjustment across fields; PSI alarm{' '}
-                {report.drift.parameters.psiAlarm}.
-              </div>
-            )}
-            {!report.drift ? (
-              <div className="text-subtle">Not enough exams to compare a baseline with a monitoring window.</div>
-            ) : (
-              <AlarmGroups alarms={report.drift.alarms} embedding={embedding !== null} />
-            )}
-            <StopRuleList rules={stopRules} decidedBy={actor} onDecide={onDecide} />
-          </div>
-        </>
-      )}
-
-      {/* Embedding drift sits next to the drift alarms and stays mounted when records change. */}
-      <EmbeddingDriftPanel profileId={profileId} onResult={onEmbedding} showAlarms={!report?.drift} />
-
-      {report && (
-        <>
-
-          {/* Subgroups */}
-          {subgroups && (
-            <div data-testid="monitoring-subgroups" className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2 text-muted">
-                <span>Subgroups</span>
-                <select aria-label="Subgroup field" value={subField} onChange={(e) => setSubField(e.target.value as SubgroupField)} className={SELECT}>
-                  {SUBGROUP_FIELDS.map((f) => (
-                    <option key={f} value={f}>
-                      {fieldLabel(f)}
-                    </option>
-                  ))}
-                </select>
-                <select aria-label="Subgroup metric" value={subMetric} onChange={(e) => setSubMetric(e.target.value as MonitorMetric)} className={SELECT}>
-                  {MONITOR_METRICS.map((m) => (
-                    <option key={m} value={m}>
-                      {METRIC_LABELS[m]}
-                    </option>
-                  ))}
-                </select>
-                <label className="inline-flex items-center gap-1">
-                  min n
-                  <input
-                    type="number"
-                    min={1}
-                    aria-label="Minimum subgroup size"
-                    value={minN}
-                    onChange={(e) => setMinN(Math.max(1, Number(e.target.value) || 1))}
-                    className={`${SELECT} w-12`}
-                  />
-                </label>
-              </div>
-              <div className="text-caption text-subtle">
-                Overall {withCi(subgroups.overall)}, n {subgroups.overall.n} (grey line). Flagged when the subgroup's 95% CI
-                excludes the overall estimate; {count(subgroups.tested, 'subgroup')} estimated, so some flags are expected by chance.
-              </div>
-              <SubgroupRows table={subgroups} field={subField} />
+            <div className="text-caption text-subtle">
+              Overall {withCi(subgroups.overall)}, n {subgroups.overall.n} (grey line). Flagged when the subgroup's 95% CI
+              excludes the overall estimate; {count(subgroups.tested, 'subgroup')} estimated, so some flags are expected by chance.
             </div>
-          )}
-
-          <MonitoringRegistry records={monitor} onExport={(file, what, text, mime) => void exportFile(file, what, text, mime)} />
-
-          {/* Exports */}
-          <div className="space-y-1">
-            {counts && (
-              <div className="text-muted">
-                Reporting checklist (CLAIM 2024, STARD-AI, TRIPOD+AI): {counts.filled} filled, {counts.partial} partial,{' '}
-                {counts.missing} for the author to complete.
-              </div>
-            )}
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" onClick={onExportChecklist}>
-                <FileJson className="h-3 w-3" aria-hidden />
-                Export checklist (JSON)
-              </Button>
-              <Button size="sm" variant="outline" onClick={onExportHtml}>
-                <FileText className="h-3 w-3" aria-hidden />
-                Export HTML report
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void exportFile('tamias-monitor.ndjson', 'records-ndjson', monitorRecordsToNdjson(monitor), 'application/x-ndjson')}
-              >
-                <Download className="h-3 w-3" aria-hidden />
-                Export records (NDJSON)
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => void exportFile('tamias-monitor.csv', 'records-csv', monitorRecordsToCsv(monitor), 'text/csv')}>
-                <Download className="h-3 w-3" aria-hidden />
-                Export records (CSV)
-              </Button>
-            </div>
-          </div>
-        </>
-      )}
-
-      <ReportLabelsPanel recordCount={monitor.length} resultIndicators={resultIndicators} onApply={onApplyLabels} />
-      {!report && stopRules.length > 0 && <StopRuleList rules={stopRules} decidedBy={actor} onDecide={onDecide} />}
-      <AuditLogSection log={audit.log} verification={audit.verification} persistent={audit.persistent} onExport={() => void onExportAudit()} />
+            <SubgroupRows table={subgroups} field={subField} />
+          </Section>
+        ))}
     </section>
   );
 }

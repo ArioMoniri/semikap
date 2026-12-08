@@ -19,6 +19,8 @@ import { PathologyShell } from './pathology/PathologyShell';
 import { BenchmarkWorkspace } from './BenchmarkWorkspace';
 import { Home } from './Home';
 import { ModelsWorkspace } from './ModelsWorkspace';
+import { MonitorWorkspace } from './MonitorWorkspace';
+import { usePendingAlarms } from '../lib/monitor/usePendingAlarms';
 import { SettingsPage } from './SettingsPage';
 import { StorageNotice } from './StorageNotice';
 import { CommandPalette } from './shell/CommandPalette';
@@ -183,6 +185,9 @@ export function AppShell() {
   }, [setPanel]);
   const openBenchmark = useCallback((p: PanelId<'benchmark'>) => openPanel('benchmark', p), [openPanel]);
   const openModels = useCallback((p: PanelId<'models'>) => openPanel('models', p), [openPanel]);
+  const openMonitor = useCallback((p: PanelId<'monitor'>) => openPanel('monitor', p), [openPanel]);
+  // The rail's warning dot on Monitor: stop-rule alarms waiting for a decision.
+  const alerts = usePendingAlarms(useBenchmarkStore((s) => s.currentProfileId)) ?? 0;
   const togglePathologyPanel = useCallback(() => select('pathology'), [select]);
 
   // Commands from the palette: show the place, then put focus in it.
@@ -273,7 +278,7 @@ export function AppShell() {
       />
       <StorageNotice />
       <div className="flex min-h-0 flex-1">
-        <Rail nav={nav} onSelect={select} />
+        <Rail nav={nav} onSelect={select} alerts={alerts} />
         <div className="flex min-h-0 min-w-0 flex-1">
           {view === 'home' && <Home onRun={runCommand} />}
           <RadiologyWorkspace
@@ -296,6 +301,9 @@ export function AppShell() {
           )}
           {shown('benchmark') && (
             <BenchmarkWorkspace nav={nav} hidden={view !== 'benchmark'} onOpenPanel={openBenchmark} />
+          )}
+          {shown('monitor') && (
+            <MonitorWorkspace nav={nav} hidden={view !== 'monitor'} onOpenPanel={openMonitor} />
           )}
           {shown('models') && (
             <ModelsWorkspace nav={nav} hidden={view !== 'models'} onOpenPanel={openModels} />

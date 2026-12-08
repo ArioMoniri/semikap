@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { goTo, isMacPlatform, paletteKeyAction, type NavTarget } from '../../lib/ui/commands';
-import { frameKeyRelay } from '../../lib/ui/frame-keys';
+import { frameKeyRelay, modalBlocksShellKeys } from '../../lib/ui/frame-keys';
 import {
   closeSettings,
   historyUpdate,
@@ -73,9 +73,11 @@ export function useNav({ onPaletteKey }: { onPaletteKey?: () => void } = {}) {
     const onKey = (e: KeyboardEvent) => {
       // Ctrl+K (⌘K on a Mac) works in fields too, as in other apps' palettes.
       const palette = paletteKey.current ? paletteKeyAction(e, IS_MAC) : null;
+      // Under a modal sheet or dialog the shortcuts do nothing (the browser does not get them either).
+      const blocked = modalBlocksShellKeys(document);
       if (palette) {
         e.preventDefault();
-        if (palette === 'toggle') paletteKey.current?.();
+        if (palette === 'toggle' && !blocked) paletteKey.current?.();
         return;
       }
       const view = viewForShortcut({
@@ -88,6 +90,7 @@ export function useNav({ onPaletteKey }: { onPaletteKey?: () => void } = {}) {
       });
       if (!view) return;
       e.preventDefault();
+      if (blocked) return;
       setNav((n) => (n.view === view ? n : selectView(n, view)));
     };
     // Keys pressed inside an iframe never reach this window: listen on

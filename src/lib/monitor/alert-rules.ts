@@ -1,0 +1,618 @@
+/**
+ * Monitor › Alerts and Overview (UX spec §3.4, §12): the stop rules as a
+ * list, rules a person adds, and each monitored model's status.
+ *
+ * Two kinds of rule:
+ * - Built in, one per drift layer: every drift alarm already opens a
+ *   stop-rule event (lib/monitor/stop-rules.ts). Nothing here changes that.
+ * - Added by a person ("Agreement below 0.85 for 2 months", "Input change
+ *   detected"). They read numbers the Agreement and Inputs pages already
+ *   show (the per-period estimates, the drift warnings); nothing new is
+ *   estimated. When one is met it opens a stop-rule event through the same
+ *   `alarm.raised` record, its key starting `rule:<signature>|`, where the
+ *   signature spells out the rule's definition and the reference in force,
+ *   so the same rule added again does not fire the same run twice. The
+ *   trigger also carries the rule's id, name and definition. The audit
+ *   log's record shapes and the hash chain stay as they are.
+ *
+ * Rule status and model status are derived from the stop-rule events read
+ * back from the audit log. Pure module.
+ */
+
+import { wilsonInterval } from '../benchmark/concordance';
+import { scanIdentifierText } from '../benchmark/network-log';
+import { fieldLabel } from '../ui/format';
+import {
+  concordanceSeries,
+  monitorConcordance,
+  periodKey,
+  type PeriodPoint,
+  type PeriodUnit,
+  type Proportion,
+  type ReferenceKind,
+} from './concordance';
+import type { DriftAlarm, DriftLayer, WindowConfig } from './drift';
+import type { MonitorRecord } from './schema';
+import { stopRuleTriggers, type ModelVersion, type StopRuleAlarm, type StopRuleEntry, type StopRuleTrigger } from './stop-rules';
+
+export const RULE_METRICS = ['agreement', 'ppa', 'npa', 'aiPositiveRate'] as const;
+export type RuleMetric = (typeof RULE_METRICS)[number];
+
+/** What each metric is called in a rule. */
+export const RULE_METRIC_LABELS: Record<RuleMetric, string> = {
+  agreement: 'Agreement',
+  ppa: 'Positive agreement (PPA)',
+  npa: 'Negative agreement (NPA)',
+  aiPositiveRate: 'AI positive rate',
+};
+
+export interface MetricRule {
+  id: string;
+  kind: 'metric';
+  name: string;
+  metric: RuleMetric;
+  direction: 'below' | 'above';
+  /** On the 0–1 scale of the estimate. */
+  threshold: number;
+  /** Consecutive periods the estimate has to stay past the threshold. */
+  periods: number;
+  /** Calendar months or ISO weeks, as Agreement groups the exams. */
+  unit: PeriodUnit;
+  /**
+   * Fewest exams (the estimate's n) a period needs to count. A period with
+   * fewer breaks the run, except the latest, which is left out while it fills.
+   */
+  minN: number;
+}
+
+/** Any input change, early warnings included (alarms open a stop rule on their own). */
+export interface InputChangeRule {
+  id: string;
+  kind: 'input-change';
+  name: string;
+}
+
+export type CustomRule = MetricRule | InputChangeRule;
+export type RuleDraft = Omit<MetricRule, 'id'> | Omit<InputChangeRule, 'id'>;
+
+const MAX_RULE_PERIODS = 12;
+const MAX_RULE_MIN_N = 10_000;
+const MAX_NAME = 80;
+/**
+ * Fewest exams per period for a new rule. Its own value, not Subgroups'
+ * minimum n: for "agreement below 0.85, 2 in a row" with a true 0.92, a false
+ * alarm within 12 months is about 29% at 10 exams and 8% at 30, and a drop to
+ * 0.75 is caught 57% against 81% of the time.
+ */
+export const DEFAULT_RULE_MIN_N = 30;
+/** What a rule saved before rules had a minimum fired with; kept so its signature does not change. */
+const LEGACY_RULE_MIN_N = 10;
+
+/** Example chips in the Create stop rule sheet. */
+export const RULE_PRESETS: ReadonlyArray<{ id: string; label: string; draft: RuleDraft }> = [
+  {
+    id: 'agreement-below',
+    label: 'Agreement drops below 0.85',
+    draft: { kind: 'metric', name: '', metric: 'agreement', direction: 'below', threshold: 0.85, periods: 2, unit: 'month', minN: DEFAULT_RULE_MIN_N },
+  },
+  {
+    id: 'ppa-below',
+    label: 'Positive agreement below 0.80',
+    draft: { kind: 'metric', name: '', metric: 'ppa', direction: 'below', threshold: 0.8, periods: 2, unit: 'month', minN: DEFAULT_RULE_MIN_N },
+  },
+  {
+    id: 'positive-rate-above',
+    label: 'AI positive rate above 0.30',
+    draft: { kind: 'metric', name: '', metric: 'aiPositiveRate', direction: 'above', threshold: 0.3, periods: 1, unit: 'month', minN: DEFAULT_RULE_MIN_N },
+  },
+  { id: 'input-change', label: 'Input change detected', draft: { kind: 'input-change', name: '' } },
+];
+
+/** The rule the empty list suggests (UX spec §8.1). */
+export const SUGGESTED_RULE = RULE_PRESETS[0]!;
+
+function periodWord(unit: PeriodUnit, n: number): string {
+  const w = unit === 'month' ? 'month' : 'week';
+  return n === 1 ? w : `${n} ${w}s`;
+}
+
+const two = (n: number) => n.toFixed(2);
+
+/** What a rule watches, in a few words. */
+function ruleWatches(rule: RuleDraft): string {
+  return rule.kind === 'metric' ? RULE_METRIC_LABELS[rule.metric] : 'Scanner, protocol and image inputs';
+}
+
+const exams = (n: number) => `${n} ${n === 1 ? 'exam' : 'exams'}`;
+
+/** The condition in plain words: "Below 0.85 in each of the last 2 months, with at least 30 exams each". */
+export function ruleCondition(rule: RuleDraft): string {
+  if (rule.kind === 'input-change') return 'Any input change, early warnings included';
+  const where =
+    rule.periods === 1 ? `in the latest ${periodWord(rule.unit, 1)}` : `in each of the last ${periodWord(rule.unit, rule.periods)}`;
+  const enough = `with at least ${exams(rule.minN)}${rule.periods === 1 ? '' : ' each'}`;
+  return `${rule.direction === 'below' ? 'Below' : 'Above'} ${two(rule.threshold)} ${where}, ${enough}`;
+}
+
+/**
+ * How far one period's estimate can sit from the truth at the rule's minimum:
+ * the Wilson 95% range of an estimate equal to the threshold. Empty for a
+ * draft that is not valid yet.
+ */
+export function periodRangeText(rule: Omit<MetricRule, 'id'>): string {
+  const { minN: n, threshold: t } = rule;
+  if (!(Number.isInteger(n) && n >= 1 && Number.isFinite(t) && t > 0 && t < 1)) return '';
+  const r = wilsonInterval(t * n, n);
+  return `At ${exams(n)}, an observed ${two(t)} could be ${two(r.low)} to ${two(r.high)} (95% range).`;
+}
+
+/** A name for a rule nobody named: "Agreement below 0.85 for 2 months". */
+export function defaultRuleName(rule: RuleDraft): string {
+  if (rule.kind === 'input-change') return 'Input change detected';
+  const span = rule.periods === 1 ? `1 ${periodWord(rule.unit, 1)}` : periodWord(rule.unit, rule.periods);
+  return `${RULE_METRIC_LABELS[rule.metric]} ${rule.direction} ${two(rule.threshold)} for ${span}`;
+}
+
+/**
+ * Problems with a draft, in the words the sheet shows; empty when it can be
+ * saved. The name goes into the audit log, which cannot be edited, so one
+ * that looks like it holds a patient identifier is refused.
+ */
+export function ruleDraftErrors(d: RuleDraft): string[] {
+  const out: string[] = [];
+  if (d.name.trim().length > MAX_NAME) out.push(`Keep the name under ${MAX_NAME} characters.`);
+  if (d.name.trim() && scanIdentifierText([d.name], 'rule name').length > 0) {
+    out.push('The name looks like it contains a patient identifier. Name the rule after what it watches.');
+  }
+  if (d.kind === 'metric') {
+    if (!RULE_METRICS.includes(d.metric)) out.push('Choose what the rule watches.');
+    if (d.unit !== 'month' && d.unit !== 'week') out.push('Choose months or weeks.');
+    if (!(Number.isFinite(d.threshold) && d.threshold > 0 && d.threshold < 1)) out.push('The threshold must be between 0 and 1, for example 0.85.');
+    if (!(Number.isInteger(d.periods) && d.periods >= 1 && d.periods <= MAX_RULE_PERIODS)) {
+      out.push(`The number of periods must be a whole number from 1 to ${MAX_RULE_PERIODS}.`);
+    }
+    if (!(Number.isInteger(d.minN) && d.minN >= 1 && d.minN <= MAX_RULE_MIN_N)) {
+      out.push('The minimum number of exams per period must be a whole number, 1 or more.');
+    }
+  }
+  return out;
+}
+
+/** The draft as a rule, with its name filled in. Throws when `ruleDraftErrors` is not empty. */
+export function ruleFromDraft(d: RuleDraft, id: string): CustomRule {
+  const errors = ruleDraftErrors(d);
+  if (errors.length) throw new Error(errors.join(' '));
+  const name = d.name.trim() || defaultRuleName(d);
+  return d.kind === 'metric'
+    ? { id, kind: 'metric', name, metric: d.metric, direction: d.direction, threshold: d.threshold, periods: d.periods, unit: d.unit, minN: d.minN }
+    : { id, kind: 'input-change', name };
+}
+
+/** What a rule is, without its id and name; for a metric rule, with the reference in force. */
+export type RuleDefinition =
+  | { kind: 'metric'; metric: RuleMetric; direction: 'below' | 'above'; threshold: number; periods: number; unit: PeriodUnit; minN: number; reference: ReferenceKind }
+  | { kind: 'input-change' };
+
+function ruleDefinition(rule: CustomRule, reference: ReferenceKind): RuleDefinition {
+  if (rule.kind === 'input-change') return { kind: 'input-change' };
+  const { metric, direction, threshold, periods, unit, minN } = rule;
+  return { kind: 'metric', metric, direction, threshold, periods, unit, minN, reference };
+}
+
+/**
+ * The definition spelled out, "metric:agreement:below:0.85:2:month:min10:read".
+ * Firings are keyed by it, so two rules with the same definition share their
+ * firings and the same run never fires twice.
+ */
+export function ruleSignature(rule: CustomRule, reference: ReferenceKind): string {
+  const d = ruleDefinition(rule, reference);
+  return d.kind === 'input-change'
+    ? 'input-change'
+    : ['metric', d.metric, d.direction, d.threshold, d.periods, d.unit, `min${d.minN}`, d.reference].join(':');
+}
+
+/**
+ * The `settings.change` entry that records a rule added or removed: a
+ * plain-words line, and beside it the rule's id, signature and definition so
+ * a firing can be tied to the rule that opened it.
+ */
+export function ruleChange(
+  rule: CustomRule,
+  change: 'added' | 'removed',
+  reference: ReferenceKind,
+): { setting: string; from: string; to: string; rule: { id: string; signature: string; definition: RuleDefinition } } {
+  const text = `${rule.name}: ${ruleCondition(rule)}`;
+  const def = { id: rule.id, signature: ruleSignature(rule, reference), definition: ruleDefinition(rule, reference) };
+  return change === 'added'
+    ? { setting: 'stopRule.add', from: '', to: text, rule: def }
+    : { setting: 'stopRule.remove', from: text, to: '', rule: def };
+}
+
+/** Saved rules, keeping only the ones that still validate. */
+export function parseRules(raw: unknown): CustomRule[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CustomRule[] = [];
+  const ids = new Set<string>();
+  for (const v of raw) {
+    if (!v || typeof v !== 'object') continue;
+    const r = v as Record<string, unknown>;
+    if (typeof r.id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(r.id) || ids.has(r.id) || typeof r.name !== 'string' || !r.name.trim()) continue;
+    let rule: CustomRule | null = null;
+    if (r.kind === 'input-change') rule = { id: r.id, kind: 'input-change', name: r.name };
+    else if (r.kind === 'metric' && (r.direction === 'below' || r.direction === 'above')) {
+      rule = {
+        id: r.id,
+        kind: 'metric',
+        name: r.name,
+        metric: r.metric as RuleMetric,
+        direction: r.direction,
+        threshold: Number(r.threshold),
+        periods: Number(r.periods),
+        unit: r.unit as PeriodUnit,
+        // Saved before rules had a minimum.
+        minN: r.minN === undefined ? LEGACY_RULE_MIN_N : Number(r.minN),
+      };
+    }
+    if (rule && ruleDraftErrors(rule).length === 0) {
+      ids.add(rule.id);
+      out.push(rule);
+    }
+  }
+  return out;
+}
+
+// --- Firing ------------------------------------------------------------------
+
+/** Prefix of the stop-rule event key of a rule added by a person. */
+const RULE_KEY = 'rule:';
+
+function versions(rs: readonly MonitorRecord[]): ModelVersion[] {
+  const seen = new Map<string, ModelVersion>();
+  for (const r of rs) seen.set(`${r.aiResult.model}\u0000${r.aiResult.swVersion}`, { model: r.aiResult.model, swVersion: r.aiResult.swVersion });
+  return [...seen.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, v]) => v);
+}
+
+/** Oldest first by the time each exam date stands for (offsets differ, so not as text). */
+function byTime(rs: readonly MonitorRecord[]): MonitorRecord[] {
+  return [...rs].sort((a, b) => Date.parse(a.examDate) - Date.parse(b.examDate));
+}
+
+export interface RuleInputs {
+  records: readonly MonitorRecord[];
+  /** What the AI is compared with, as Agreement compares it. */
+  reference: ReferenceKind;
+  /** Drift alarms and warnings, embedding ones included, with the windows they were computed on. */
+  drift: { alarms: readonly StopRuleAlarm[]; windows: { config: WindowConfig } } | null;
+}
+
+/** The period after `key`: "2024-12" → "2025-01", "2020-W53" → "2021-W01". */
+function nextPeriod(key: string, unit: PeriodUnit): string {
+  if (unit === 'month') {
+    const [y, m] = key.split('-').map(Number) as [number, number];
+    return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+  }
+  const [, y, w] = /^(\d{4})-W(\d{2})$/.exec(key)!.map(Number) as [number, number, number];
+  // Monday of ISO week 1 is the Monday on or before 4 January.
+  const jan4 = Date.UTC(y, 0, 4);
+  const monday = jan4 - (((new Date(jan4).getUTCDay() || 7) - 1) * 86_400_000);
+  return periodKey(new Date(monday + w * 7 * 86_400_000).toISOString(), 'week');
+}
+
+/**
+ * The run of consecutive periods, latest last, in which `rule` is met; null
+ * when fewer than `rule.periods` of the latest periods in a row cross the
+ * threshold. A period with no exams, or fewer than `rule.minN`, breaks the
+ * run; the latest period is left out while it is under the minimum (it is
+ * still filling). Exactly at the threshold does not cross it.
+ */
+export function metricRun(rule: MetricRule, series: readonly PeriodPoint[]): PeriodPoint[] | null {
+  const counts = (p: PeriodPoint) => p[rule.metric].n >= rule.minN && Number.isFinite(p[rule.metric].estimate);
+  const pts = [...series];
+  if (pts.length && !counts(pts[pts.length - 1]!)) pts.pop();
+  const crosses = (p: PeriodPoint) =>
+    counts(p) && (rule.direction === 'below' ? p[rule.metric].estimate < rule.threshold : p[rule.metric].estimate > rule.threshold);
+  let start = pts.length;
+  while (start > 0 && crosses(pts[start - 1]!) && (start === pts.length || nextPeriod(pts[start - 1]!.period, rule.unit) === pts[start]!.period)) start--;
+  const run = pts.slice(start);
+  return run.length >= rule.periods ? run : null;
+}
+
+function metricTrigger(rule: MetricRule, run: PeriodPoint[], records: readonly MonitorRecord[], reference: ReferenceKind): StopRuleTrigger {
+  const last = run.slice(-rule.periods);
+  const listed = new Set(last.map((p) => p.period));
+  const inListed = byTime(records.filter((r) => listed.has(periodKey(r.examDate, rule.unit))));
+  const keys = new Set(run.map((p) => p.period));
+  // Every model version seen in the run, not only in the listed periods.
+  const models = versions(records.filter((r) => keys.has(periodKey(r.examDate, rule.unit))));
+  const periods = last.map((p) => ({ period: p.period, x: p[rule.metric].x, n: p[rule.metric].n, estimate: p[rule.metric].estimate }));
+  const values = periods.map((p) => `${p.estimate.toFixed(3)} (${p.x}/${p.n}, ${p.period})`).join(', ');
+  return {
+    // One event per run of periods past the threshold, per rule definition: the run's first period names it.
+    key: [`${RULE_KEY}${ruleSignature(rule, reference)}`, run[0]!.period].join('|'),
+    rule: `rule-${rule.metric}-${rule.direction}`,
+    ruleLabel: rule.name,
+    layer: rule.metric === 'aiPositiveRate' ? 'output' : 'performance',
+    direction: rule.direction === 'below' ? 'down' : 'up',
+    statistic: periods[periods.length - 1]!.estimate,
+    threshold: rule.threshold,
+    compared: 'statistic',
+    statisticName: RULE_METRIC_LABELS[rule.metric],
+    message: `${RULE_METRIC_LABELS[rule.metric]} ${values}: ${ruleCondition(rule).toLowerCase()}.`,
+    window: {
+      baseline: { n: 0 },
+      monitoring: { n: inListed.length, ...(inListed.length ? { from: inListed[0]!.examDate, to: inListed[inListed.length - 1]!.examDate } : {}) },
+      config: {},
+    },
+    models,
+    ruleId: rule.id,
+    ruleName: rule.name,
+    ruleDef: ruleDefinition(rule, reference) as unknown as Record<string, unknown>,
+    reference,
+    periods,
+  };
+}
+
+/** Warnings of the input layers (DICOM fields, images), as triggers of an input-change rule. */
+function inputChangeTriggers(rule: InputChangeRule, inputs: RuleInputs): StopRuleTrigger[] {
+  if (!inputs.drift) return [];
+  const warnings = inputs.drift.alarms.filter((a) => a.severity === 'warning' && (a.layer === 'input' || a.layer === 'embedding'));
+  if (warnings.length === 0) return [];
+  // stopRuleTriggers keeps alarms only; a warning is what this rule asks for, and the trigger says it was one.
+  const as = warnings.map((a) => ({ ...a, severity: 'alarm' as const }));
+  return stopRuleTriggers(inputs.records, { alarms: as, windows: inputs.drift.windows }).map((t) => ({
+    ...t,
+    key: `${RULE_KEY}${ruleSignature(rule, inputs.reference)}|${t.key}`,
+    ruleLabel: `${rule.name}: ${t.ruleLabel}`,
+    severity: 'warning' as const,
+    ruleId: rule.id,
+    ruleName: rule.name,
+    ruleDef: ruleDefinition(rule, inputs.reference) as unknown as Record<string, unknown>,
+  }));
+}
+
+/**
+ * Stop-rule triggers of the rules a person added that are met now. A metric
+ * rule reads the same per-period estimates Agreement shows (by month or by
+ * week, as the rule says).
+ */
+export function customRuleTriggers(rules: readonly CustomRule[], inputs: RuleInputs): StopRuleTrigger[] {
+  const out: StopRuleTrigger[] = [];
+  const series = new Map<PeriodUnit, PeriodPoint[]>();
+  for (const rule of rules) {
+    if (rule.kind === 'metric') {
+      if (inputs.records.length === 0) continue;
+      if (!series.has(rule.unit)) series.set(rule.unit, concordanceSeries(inputs.records, { period: rule.unit, reference: inputs.reference }));
+      const run = metricRun(rule, series.get(rule.unit)!);
+      if (run) out.push(metricTrigger(rule, run, inputs.records, inputs.reference));
+    } else out.push(...inputChangeTriggers(rule, inputs));
+  }
+  return out;
+}
+
+// --- The rule list -------------------------------------------------------------
+
+export type RuleStatus = 'ok' | 'fired' | 'paused';
+
+export const RULE_STATUS_LABELS: Record<RuleStatus, string> = {
+  ok: 'OK',
+  fired: 'Fired, awaiting decision',
+  paused: 'Model paused',
+};
+
+export interface RuleRow {
+  /** `builtin:<layer>` or the rule's id. */
+  id: string;
+  builtIn: boolean;
+  name: string;
+  watches: string;
+  condition: string;
+  status: RuleStatus;
+  /** Events of this rule still waiting for a decision. */
+  pending: number;
+  /** Every event this rule opened. */
+  firings: number;
+  /** The rule a person added (absent for built-in rules). */
+  rule?: CustomRule;
+}
+
+/** What a stop-rule event belongs to: `builtin:<layer>`, or the signature of the rule a person added. */
+export function ruleIdOf(e: Pick<StopRuleEntry, 'key' | 'trigger'>): string {
+  if (e.key.startsWith(RULE_KEY)) return e.key.slice(RULE_KEY.length).split('|')[0]!;
+  return `builtin:${e.trigger.layer}`;
+}
+
+/** The rule a person added that opened `e`: same id, or same definition. */
+function ownerOf(e: StopRuleEntry, rules: readonly CustomRule[], reference: ReferenceKind): CustomRule | undefined {
+  if (!e.key.startsWith(RULE_KEY)) return undefined;
+  const sig = ruleIdOf(e);
+  return rules.find((r) => r.id === e.trigger.ruleId) ?? rules.find((r) => ruleSignature(r, reference) === sig);
+}
+
+/**
+ * Status from a rule's events: waiting for a decision when any is; Model paused
+ * when the latest decision on them paused the model; else OK.
+ */
+export function ruleStatus(entries: readonly StopRuleEntry[]): RuleStatus {
+  if (entries.some((e) => e.status === 'pending')) return 'fired';
+  const latest = entries.flatMap((e) => e.decisions).sort((a, b) => a.seq - b.seq).at(-1);
+  return latest?.decision === 'pause' ? 'paused' : 'ok';
+}
+
+/** The limits the built-in rules use, as the Agreement options set them. */
+export interface BuiltInLimits {
+  cusumH: number;
+  psiAlarm: number;
+  alpha: number;
+}
+
+const BUILT_IN: ReadonlyArray<{ layer: DriftLayer; name: string; watches: string; condition: (l: BuiltInLimits) => string }> = [
+  {
+    layer: 'performance',
+    name: 'Agreement drift',
+    watches: 'Agreement with the reader',
+    condition: (l) => `Falls from the baseline (CUSUM limit ${l.cusumH}, or p < ${l.alpha})`,
+  },
+  {
+    layer: 'output',
+    name: 'AI output drift',
+    watches: 'AI positive rate and scores',
+    condition: (l) => `Shift from the baseline (CUSUM limit ${l.cusumH}, Page-Hinkley)`,
+  },
+  {
+    layer: 'input',
+    name: 'Scanner and protocol mix',
+    watches: 'DICOM fields: scanner, software, kernel, slice thickness',
+    condition: (l) => `A new value, PSI ${l.psiAlarm} or more, or p < ${l.alpha} after Holm`,
+  },
+  {
+    layer: 'embedding',
+    name: 'Input change (images)',
+    watches: 'Images compared with a reference set',
+    condition: (l) => `The image sets differ, p < ${l.alpha} (run under Inputs)`,
+  },
+];
+
+/** Which row (built-in layer or rule id) each event belongs to; removed rules keep their signature. */
+function rowIdOf(e: StopRuleEntry, rules: readonly CustomRule[], reference: ReferenceKind): string {
+  return ownerOf(e, rules, reference)?.id ?? ruleIdOf(e);
+}
+
+/** Built-in rules first, then the ones a person added, each with its status. */
+export function ruleRows(
+  rules: readonly CustomRule[],
+  entries: readonly StopRuleEntry[],
+  limits: BuiltInLimits,
+  reference: ReferenceKind,
+): RuleRow[] {
+  const by = new Map<string, StopRuleEntry[]>();
+  for (const e of entries) {
+    const id = rowIdOf(e, rules, reference);
+    by.set(id, [...(by.get(id) ?? []), e]);
+  }
+  const row = (id: string, base: Omit<RuleRow, 'status' | 'pending' | 'firings' | 'id'>): RuleRow => {
+    const es = by.get(id) ?? [];
+    return { id, ...base, status: ruleStatus(es), pending: es.filter((e) => e.status === 'pending').length, firings: es.length };
+  };
+  return [
+    ...BUILT_IN.map((b) =>
+      row(`builtin:${b.layer}`, { builtIn: true, name: b.name, watches: b.watches, condition: b.condition(limits) }),
+    ),
+    ...rules.map((r) => row(r.id, { builtIn: false, name: r.name, watches: ruleWatches(r), condition: ruleCondition(r), rule: r })),
+  ];
+}
+
+/** History, one group per rule: its firings newest first. */
+export interface HistoryGroup {
+  /** `builtin:<layer>`, a rule's id, or the signature of a rule since removed. */
+  id: string;
+  name: string;
+  builtIn: boolean;
+  /** The rule was removed; its firings stay. */
+  removed: boolean;
+  entries: StopRuleEntry[];
+  pending: number;
+}
+
+/** Firings grouped by the rule that opened them, the group with the newest firing first. */
+export function historyGroups(rules: readonly CustomRule[], entries: readonly StopRuleEntry[], reference: ReferenceKind): HistoryGroup[] {
+  const groups = new Map<string, HistoryGroup>();
+  for (const e of [...entries].sort((a, b) => b.seq - a.seq)) {
+    const id = rowIdOf(e, rules, reference);
+    let g = groups.get(id);
+    if (!g) {
+      const builtIn = BUILT_IN.find((b) => `builtin:${b.layer}` === id);
+      const rule = rules.find((r) => r.id === id);
+      const name = builtIn?.name ?? rule?.name ?? e.trigger.ruleName ?? e.trigger.ruleLabel.split(': ')[0]!;
+      g = { id, name, builtIn: !!builtIn, removed: !builtIn && !rule, entries: [], pending: 0 };
+      groups.set(id, g);
+    }
+    g.entries.push(e);
+    if (e.status === 'pending') g.pending++;
+  }
+  return [...groups.values()];
+}
+
+/**
+ * What "Decide all" records: the firings shown when the form opened (a firing
+ * that arrived since is not decided unseen), as they are now, still waiting.
+ */
+export function decisionTargets(snapshot: readonly StopRuleEntry[], entries: readonly StopRuleEntry[]): StopRuleEntry[] {
+  const now = new Map(entries.map((e) => [e.seq, e]));
+  return snapshot.map((e) => now.get(e.seq)).filter((e): e is StopRuleEntry => e?.status === 'pending');
+}
+
+/** A firing's heading: "Kolmogorov-Smirnov test (input: slice thickness)". */
+export function firingTitle(t: StopRuleTrigger): string {
+  const where = [t.field ? fieldLabel(t.field).toLowerCase() : '', t.stratum, t.direction].filter(Boolean).join(', ');
+  return `${t.ruleLabel} (${t.layer}${where ? `: ${where}` : ''})`;
+}
+
+// --- Overview ----------------------------------------------------------------
+
+export type ModelStatus = 'ok' | 'watch' | 'alert';
+
+export const MODEL_STATUS_LABELS: Record<ModelStatus, string> = { ok: 'OK', watch: 'Watch', alert: 'Alert' };
+
+export interface ModelOverview {
+  /** The AI model's name (aiResult.model). */
+  model: string;
+  versions: string[];
+  status: ModelStatus;
+  /** Why, in plain words; empty when OK. */
+  reasons: string[];
+  /** The latest 30 days of data: the 30 days up to this model's latest exam. */
+  last30: { from: string; to: string; exams: number; agreement: Proportion };
+}
+
+const DAY = 86_400_000;
+export const RECENT_DAYS = 30;
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * One row per monitored AI model, from data the app already has:
+ * - Alert: a stop-rule event for it waits for a decision;
+ * - Watch: one was decided since the start of the latest 30 days of data (the
+ *   same window as the numbers shown), or the drift checks show a warning;
+ * - OK otherwise.
+ * Events that name no model (image input change without records) count for every model.
+ * Drift warnings come from checks over all records, so they count for every model too.
+ */
+export function monitorOverview(input: {
+  records: readonly MonitorRecord[];
+  entries: readonly StopRuleEntry[];
+  /** Drift alarms of every layer, warnings included (only warnings are read). */
+  driftAlarms: readonly Pick<DriftAlarm, 'severity'>[];
+  reference: ReferenceKind;
+}): ModelOverview[] {
+  const byModel = new Map<string, MonitorRecord[]>();
+  for (const r of input.records) byModel.set(r.aiResult.model, [...(byModel.get(r.aiResult.model) ?? []), r]);
+  const warnings = input.driftAlarms.filter((a) => a.severity === 'warning').length;
+  return [...byModel.keys()].sort().map((model) => {
+    const rs = byModel.get(model)!;
+    const mine = input.entries.filter((e) => e.trigger.models.length === 0 || e.trigger.models.some((m) => m.model === model));
+    const sorted = byTime(rs);
+    const to = sorted[sorted.length - 1]!.examDate;
+    const since = Date.parse(to) - RECENT_DAYS * DAY;
+    const window = sorted.filter((r) => Date.parse(r.examDate) > since);
+    const pending = mine.filter((e) => e.status === 'pending').length;
+    const recent = mine.filter((e) => e.decisions.some((d) => Date.parse(d.at) > since)).length;
+    const reasons: string[] = [];
+    if (pending) reasons.push(`${plural(pending, 'alert', 'alerts')} waiting for a decision`);
+    if (recent) reasons.push(`${plural(recent, 'alert', 'alerts')} decided in this window`);
+    if (warnings) reasons.push(`${plural(warnings, 'drift warning', 'drift warnings')}`);
+    const status: ModelStatus = pending ? 'alert' : recent || warnings ? 'watch' : 'ok';
+    return {
+      model,
+      versions: [...new Set(sorted.map((r) => r.aiResult.swVersion))],
+      status,
+      reasons,
+      last30: {
+        from: window[0]!.examDate,
+        to,
+        exams: window.length,
+        agreement: monitorConcordance(window, { reference: input.reference }).agreement,
+      },
+    };
+  });
+}

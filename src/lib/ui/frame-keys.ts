@@ -55,3 +55,12 @@ export function frameKeyRelay(onKey: KeyListener) {
     size: () => windows.length,
   };
 }
+
+/**
+ * A modal dialog other than the command palette is open (a sheet, a
+ * confirmation): the shell's shortcuts (Ctrl+K / ⌘K, Alt+Shift+digit) do
+ * nothing until it closes, so nothing opens or switches under it.
+ */
+export function modalBlocksShellKeys(doc: { querySelector(selector: string): unknown }): boolean {
+  return doc.querySelector('[aria-modal="true"]:not([data-command-palette])') !== null;
+}
