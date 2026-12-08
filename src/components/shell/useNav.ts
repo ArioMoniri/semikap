@@ -3,14 +3,17 @@ import { goTo, isMacPlatform, paletteKeyAction, requestReopen, type NavTarget } 
 import { frameKeyRelay, modalBlocksShellKeys } from '../../lib/ui/frame-keys';
 import type { SettingsPlace } from '../../lib/ui/settings-pages';
 import { isEditableTarget, opensShortcuts } from '../../lib/ui/shortcuts';
+import { addressTracker } from '../../lib/ui/address';
 import {
   closeSettings,
   hashAsksAnnotate,
   hashPicksIdc,
   historyUpdate,
   navFromHash,
+  navToHash,
   openSettings,
   readNav,
+  rememberRoute,
   selectPanel,
   selectView,
   setPanel,
@@ -25,11 +28,32 @@ import {
 /** Whether this is a Mac: ⌘K there, Ctrl+K elsewhere; Option for Alt in labels. */
 export const IS_MAC = typeof navigator !== 'undefined' && isMacPlatform(navigator);
 
-function applyHistory(u: ReturnType<typeof historyUpdate>): void {
-  if (!u) return;
-  if (u.mode === 'push') window.history.pushState(null, '', u.hash);
-  else window.history.replaceState(null, '', u.hash);
+/** The window's address bar, tracked (lib/ui/address.ts). */
+const address = addressTracker({
+  hash: () => window.location.hash,
+  push: (h) => window.history.pushState(null, '', h),
+  replace: (h) => window.history.replaceState(window.history.state, '', h),
+});
+
+/**
+ * A redirect from the page on screen, which shows `nav`: replace the address
+ * with `hash`, unless the address moved on outside the app meanwhile (then
+ * false; that address is shown next). User moves never go through this.
+ */
+export function redirectAddress(hash: string, nav: NavState): boolean {
+  return address.redirect(hash, navToHash(nav));
 }
+
+/**
+ * Whether the address names `view` now, before the app has read a change of
+ * it: a page whose view the address has left is hidden, even if the state it
+ * was handled with says otherwise, so it must not write the address.
+ */
+export function addressNames(view: View, nav: NavState): boolean {
+  return navFromHash(nav, window.location.hash).view === view;
+}
+
+const applyHistory = (u: ReturnType<typeof historyUpdate>) => address.apply(u);
 
 /**
  * Shell navigation: restores the last view from localStorage (the URL hash
@@ -52,7 +76,10 @@ export function useNav({
   onShortcutsKey?: () => void;
 } = {}) {
   const initialHash = useRef(window.location.hash);
-  const [nav, setNav] = useState<NavState>(() => navFromHash(readNav(), initialHash.current));
+  const [nav, setNav] = useState<NavState>(() => {
+    address.read();
+    return navFromHash(readNav(), initialHash.current);
+  });
   const prev = useRef<NavState | null>(null);
   const current = useRef(nav);
   const paletteKey = useRef(onPaletteKey);
@@ -160,6 +187,11 @@ export function useNav({
     go: useCallback((to: NavTarget) => setNav((n) => goTo(n, to)), []),
     openPanel: useCallback(
       <W extends WorkspaceId>(ws: W, panel: PanelId<W>) => setNav((n) => selectPanel(n, ws, panel)),
+      []
+    ),
+    /** Change a workspace's route panel and its sub-path without switching to it. */
+    rememberRoute: useCallback(
+      <W extends WorkspaceId>(ws: W, panel: PanelId<W>, sub: string) => setNav((n) => rememberRoute(n, ws, panel, sub)),
       []
     ),
     /** Change a workspace's panel without switching to it. */

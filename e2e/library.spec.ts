@@ -165,7 +165,7 @@ test('removing a model names the comparisons that use it; they keep their result
   await setup.getByRole('checkbox', { name: /^UNet-baseline/ }).check();
   await setup.getByRole('button', { name: /^Next: review and run/ }).click();
   await setup.getByRole('button', { name: /^Run comparison/ }).click();
-  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+$/);
+  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/);
 
   // A model with the same name, added in Library.
   const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8')) as Record<string, unknown>;

@@ -209,6 +209,7 @@ function LeaderboardView({
       </div>
     );
   }
+  const everyModel = lb.unordered.length ? `model but ${lb.unordered.join(', ')}` : 'model';
   return (
     <div className="space-y-2">
       <table className="w-full border-collapse text-left text-caption" aria-label="Model ranking">
@@ -228,7 +229,9 @@ function LeaderboardView({
             <tr key={r.id} className="border-t border-line align-top">
               <td className="py-1 pr-2 tabular-nums">
                 {r.rank}
-                {r.rank > 1 && chips?.get(r.id) === 'too-few' && <span className="block text-muted">not judged</span>}
+                {r.id !== lb.rows[0]!.id && (chips?.get(r.id) === 'too-few' || chips?.get(r.id) === 'not-comparable') && (
+                  <span className="block text-muted">not judged</span>
+                )}
               </td>
               <td className="break-all py-1 pr-2 font-medium text-fg">{r.id}</td>
               <td className="py-1 pr-2 tabular-nums">{r.n}</td>
@@ -247,11 +250,16 @@ function LeaderboardView({
       <div className={MUTED}>
         {hasTies &&
           `Tied ranks: the difference from the higher-ranked model is not significant after ${method} adjustment over all ${count(lb.rankFamilySize, 'pairwise comparison')} at α = ${lb.alpha}. `}
-        {chips && lb.rows.some((r) => r.rank > 1 && chips.get(r.id) === 'too-few') &&
-          'Not judged: too few patients or cases to separate from the first-ranked model, whatever the rank says. '}
-        {lb.commonCases > 0
-          ? `Ordering uses the ${count(lb.commonCases, 'case')} scored by every model.`
-          : 'No case was scored by every model, so the order uses each model’s own mean.'}
+        {chips &&
+          lb.rows.some((r) => r.id !== lb.rows[0]!.id && (chips.get(r.id) === 'too-few' || chips.get(r.id) === 'not-comparable')) &&
+          'Not judged: too few patients or cases, or too many values missing, to separate from the first-ranked model, whatever the rank says. '}
+        {lb.orderUnit === 'patient'
+          ? `Ordering uses the mean of the patients’ averages on the ${count(lb.commonCases, 'case')} scored by every ${everyModel} (${count(lb.orderUnits, 'patient')}), as the tests weight them.`
+          : lb.commonCases > 0
+            ? `Ordering uses the ${count(lb.commonCases, 'case')} scored by every ${everyModel}.`
+            : 'No case was scored by every model, so the order uses each model’s own mean.'}
+        {lb.unordered.length > 0 &&
+          ` ${lb.unordered.join(', ')} ${lb.unordered.length === 1 ? 'shares' : 'share'} too few cases with the others to order, so ${lb.unordered.length === 1 ? 'it is' : 'they are'} listed last, by ${lb.unordered.length === 1 ? 'its' : 'their'} own mean.`}
         {vsBaseline &&
           ` Ranks use the all-pairs family because comparisons against the baseline alone cannot order two other models; the ${count(lb.comparisons.length, 'comparison')} below ${lb.comparisons.length === 1 ? 'is' : 'are'} against the baseline and adjusted as their own family.`}
       </div>

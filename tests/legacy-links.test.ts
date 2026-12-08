@@ -40,6 +40,9 @@ describe('old links (UX spec §3.7)', () => {
   // comparison or a comparison's tabs, the tab still opens the page that holds
   // the same tool: each has tools the setup does not cover (scoring one case,
   // readers, an import without a comparison, detection, traces on their own).
+  // A comparison's Statistics, Subgroups and Report tabs (PR 11) show that
+  // comparison's results only, while Leaderboard and Analysis show every result
+  // in the profile, so no old tab redirects to a comparison's tab.
   it.each([
     ['#/benchmark', '#/evaluate'],
     ['#/benchmark/score', '#/evaluate/score'],
@@ -82,6 +85,12 @@ describe('old links (UX spec §3.7)', () => {
     ['#/evaluate/result', '#/evaluate'],
     ['#/evaluate/statistics', '#/evaluate/leaderboard'],
     ['#/evaluate/report', '#/evaluate/analysis'],
+    ['#/evaluate/subgroups', '#/evaluate/analysis'],
+    ['#/benchmark/governance', '#/evaluate/analysis'],
+    // A comparison's tabs, also under the old workspace name.
+    ['#/evaluate/cmp-0123456789abcdef', '#/evaluate/cmp-0123456789abcdef/summary'],
+    ['#/evaluate/cmp-0123456789abcdef/statistics', '#/evaluate/cmp-0123456789abcdef/statistics'],
+    ['#/benchmark/cmp-0123456789abcdef/subgroups', '#/evaluate/cmp-0123456789abcdef/subgroups'],
     ['#/library', '#/library/models'],
     ['#/library/models', '#/library/models'],
     ['#/library/models?kind=foundation', '#/library/models?kind=foundation'],

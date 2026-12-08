@@ -157,8 +157,10 @@ test('three models: the ranking gets a chip per row against the best, and too fe
   await expect(answer).toContainText('Top two of 3 models');
   const ranking = page.getByRole('table', { name: 'Model ranking' });
   await expect(ranking.locator('th', { hasText: 'Against the best' })).toBeVisible();
-  await expect(ranking.locator('tbody [data-chip]').first()).toHaveText('Best (tied)');
-  await expect(ranking.locator('tbody [data-chip="too-few"]')).toHaveCount(2);
+  // No row is clearly worse, so nothing is "Best": the top row says Too few cases too, as the verdict does.
+  await expect(ranking.locator('tbody [data-chip]').first()).toHaveText('Too few cases');
+  await expect(ranking.locator('tbody [data-chip="too-few"]')).toHaveCount(3);
+  await expect(ranking.locator('tbody [data-chip^="best"]')).toHaveCount(0);
 });
 
 test('two patients with many cases each: too few patients for a verdict', async ({ page }) => {

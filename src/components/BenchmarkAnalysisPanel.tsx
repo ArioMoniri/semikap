@@ -4,9 +4,12 @@
  * active profile's benchmark records.
  */
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { completenessSentence, summarizeCompleteness } from '../lib/benchmark/completeness';
-import { subgroupByModel, type SubgroupCell, type SubgroupKey } from '../lib/benchmark/subgroup';
+import { SUBGROUP_KEYS, subgroupByModel, type SubgroupCell, type SubgroupKey } from '../lib/benchmark/subgroup';
+import { newestPerCase } from '../lib/benchmark/result-sets';
+import { displayNames } from '../lib/benchmark/verdict';
+import { casePairing, recordModelKey } from '../lib/eval/compare-records';
 import { concordanceFromRecords } from '../lib/benchmark/concordance';
 import { auditNetwork, type NetEntry } from '../lib/benchmark/network-log';
 import { caseReviewRows, sortRows, type SortKey } from '../lib/benchmark/case-review';
@@ -24,8 +27,6 @@ import { Term } from './ui/Term';
 
 const ADJ_STATUSES: AdjudicationStatus[] = ['pending', 'agree-ai', 'agree-reference', 'indeterminate'];
 const ADJ_REASONS: DiscordanceReason[] = ['ai-false-positive', 'ai-false-negative', 'labeling-error', 'borderline', 'protocol-difference', 'other'];
-
-const SUBGROUP_KEYS: SubgroupKey[] = ['modality', 'bodyPart', 'contrast', 'manufacturer', 'sex', 'ageBand'];
 
 const SORT_KEYS: SortKey[] = ['dice', 'iou', 'hd95Mm', 'auroc', 'inferMs', 'caseId'];
 
@@ -73,12 +74,21 @@ function macroDice(r: BenchmarkRecord): number {
 }
 
 export function BenchmarkAnalysisPanel({
-  records,
+  records: given,
   profileId,
+  subgroups = true,
 }: {
   records: BenchmarkRecord[];
   profileId: string | null;
+  /**
+   * Show the per-model subgroup table and forest plot. A comparison's
+   * Subgroups tab has its own paired table and leaves them out.
+   */
+  subgroups?: boolean;
 }) {
+  // The results that count: each model's newest per case, keyed as the paired
+  // tests key cases (siteA's and siteB's case001 are two), as every other view.
+  const records = useMemo(() => newestPerCase(given).records, [given]);
   const [subKey, setSubKey] = useState<SubgroupKey>('modality');
   const [sortKey, setSortKey] = useState<SortKey>('dice');
   const [adjTick, setAdjTick] = useState(0);
@@ -92,13 +102,15 @@ export function BenchmarkAnalysisPanel({
   }
 
   const completeness = summarizeCompleteness(records);
+  const caseKey = casePairing(records);
+  const nameOf = displayNames([...new Set(records.map(recordModelKey))]);
   // Subgroups per model, then per group: models are never pooled, each case
   // counts once per model (a re-run replaces the earlier record), and each
   // cell has its n of distinct cases and a 95% CI.
   const byMetric = {
-    dice: subgroupByModel(records, subKey, 'dice'),
-    iou: subgroupByModel(records, subKey, 'iou'),
-    hd95: subgroupByModel(records, subKey, 'hd95Mm'),
+    dice: subgroupByModel(records, subKey, 'dice', { caseKey }),
+    iou: subgroupByModel(records, subKey, 'iou', { caseKey }),
+    hd95: subgroupByModel(records, subKey, 'hd95Mm', { caseKey }),
   };
   const cell = (m: keyof typeof byMetric, model: string, key: string): SubgroupCell | undefined =>
     byMetric[m].find((g) => g.model === model)?.rows.find((r) => r.key === key);
@@ -134,7 +146,7 @@ export function BenchmarkAnalysisPanel({
     if (r.task !== 'segmentation' || !r.segmentation) continue;
     const d = macroDice(r);
     if (!Number.isFinite(d)) continue;
-    const k = severalModels ? `${r.model.name}: ${keyOf(r, subKey)}` : keyOf(r, subKey);
+    const k = severalModels ? `${nameOf(recordModelKey(r))}: ${keyOf(r, subKey)}` : keyOf(r, subKey);
     groupMap.set(k, [...(groupMap.get(k) ?? []), d]);
   }
   const forestRows = forestFromGroups([...groupMap].map(([label, values]) => ({ label, values })));
@@ -170,6 +182,7 @@ export function BenchmarkAnalysisPanel({
       </div>
 
       {/* Subgroup metrics */}
+      {subgroups && (
       <div className="space-y-2">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <h3 className={H3}>Subgroups</h3>
@@ -207,7 +220,7 @@ export function BenchmarkAnalysisPanel({
             <tbody>
               {subgroupRows.map((g) => (
                 <Tr key={`${g.model}|${g.key}`}>
-                  <Td>{g.model}</Td>
+                  <Td>{nameOf(g.model)}</Td>
                   <Td>{g.key === 'unknown' ? 'Not recorded' : g.key}</Td>
                   <Td numeric>{g.dice.n}</Td>
                   <Td numeric>{fmt(g.dice.mean)}</Td>
@@ -222,6 +235,7 @@ export function BenchmarkAnalysisPanel({
           </Table>
         )}
       </div>
+      )}
 
       {/* Concordance (Assess-AI) */}
       <div className="space-y-1">
@@ -376,7 +390,7 @@ export function BenchmarkAnalysisPanel({
             <BarChart bars={runtimeBins.map((b) => ({ label: `${Math.round(b.x0)} ms`, value: b.count }))} />
           </figure>
         )}
-        {forestRows.length > 0 && (
+        {subgroups && forestRows.length > 0 && (
           <figure className="min-w-0 space-y-1">
             <figcaption className="text-body-sm font-medium text-fg">Dice by {fieldLabel(subKey)} (95% CI)</figcaption>
             <ForestPlot rows={forestRows} />
