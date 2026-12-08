@@ -40,7 +40,23 @@ import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } from '../lib/ui/workspace';
 import { comparisonPath, parseComparisonPath, parseSetupPath, setupPath, type SetupStep } from '../lib/ui/evaluate-route';
 import { useComparisonStore } from '../lib/state/comparisonStore';
-import { newestPerCase, setAsideText, splitText, type CountedResults } from '../lib/benchmark/result-sets';
+import {
+  adoptNewerFiles,
+  countedRecords,
+  countingText,
+  defaultFiles,
+  keepFiles,
+  leaderboardFiles,
+  newerText,
+  resolveFileChoice,
+  setAsideText,
+  showsFileChoice,
+  splitText,
+  type CountedResults,
+  type FileChoice,
+} from '../lib/benchmark/result-sets';
+import { readFileChoice, writeFileChoice } from '../lib/benchmark/file-choice-store';
+import { ResultFilesChooser } from './evaluate/ResultFilesChooser';
 import { comparisonsUsing } from '../lib/benchmark/comparison-verdict';
 import type { Comparison } from '../lib/benchmark/comparisons';
 import { ComparisonsList } from './evaluate/ComparisonsList';
@@ -423,9 +439,14 @@ function Page({
 }
 
 /**
- * The Leaderboard page's results: every result in the profile, with its own
- * test settings. While the page is hidden it keeps the records it last
- * showed, so nothing below is recomputed until it is shown again.
+ * The Leaderboard page's results: the results in the files it counts (by
+ * default, per task, the newest file with two or more models; see
+ * lib/benchmark/result-sets.ts and issue #87), with its own test settings.
+ * When some task has results in more than one file, a line says which files
+ * count and Change opens the chooser. The choice is kept per profile; an
+ * import that would change the default is offered, never used on its own.
+ * While the page is hidden it keeps the records it last showed, so nothing
+ * below is recomputed until it is shown again.
  */
 function LeaderboardResults({
   records: stored,
@@ -442,20 +463,76 @@ function LeaderboardResults({
   onClear(): void;
 }) {
   const shown = useLastShown(stored, active);
-  // One rule for every block: each model's newest result per case
-  // (lib/benchmark/result-sets.ts), so the verdict, the paired tests, the case
-  // means and the counts read the same records. The CSV and JSON keep them all.
-  const counted = useMemo(() => newestPerCase(shown), [shown]);
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
+  const sets = useMemo(() => leaderboardFiles(shown), [shown]);
+  const [choice, setChoice] = useState(() => ({ profileId, stored: readFileChoice(profileId) }));
+  if (choice.profileId !== profileId) setChoice({ profileId, stored: readFileChoice(profileId) });
+  const resolved = useMemo(() => resolveFileChoice(sets, choice.stored), [sets, choice.stored]);
+  // What the page shows is what is kept, once it is shown: a later import is
+  // then measured against it (offered, not used).
+  if (active && JSON.stringify(resolved.next) !== JSON.stringify(choice.stored)) setChoice({ profileId, stored: resolved.next });
+  useEffect(() => {
+    if (active && choice.stored) writeFileChoice(choice.profileId, choice.stored);
+  }, [active, choice]);
+  const save = (next: FileChoice) => setChoice({ profileId, stored: next });
+  const [choosing, setChoosing] = useState(false);
+  const chosenKey = resolved.chosen.join('|');
+  // One rule for every block: the chosen files, then each model's newest
+  // result per case, so the verdict, the paired tests, the case means, the
+  // counts and the exports read the same records.
+  const counted = useMemo(() => countedRecords(shown, chosenKey.split('|')), [shown, chosenKey]);
   const paired = usePairedComparison(counted.records);
+  const files = showsFileChoice(sets) ? (
+    <div className="space-y-1.5" data-testid="leaderboard-files">
+      <p className="flex flex-wrap items-center gap-x-2 text-body-sm text-muted">
+        <span>{countingText(sets, resolved.chosen)}</span>
+        <Button variant="ghost" size="xs" onClick={() => setChoosing(true)} aria-label="Change the results files counted">
+          Change
+        </Button>
+      </p>
+      {resolved.newer.length > 0 && (
+        <InlineMessage role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-fg">
+          <span>{newerText(sets, resolved.newer)}</span>
+          <Button
+            size="xs"
+            variant="primary"
+            onClick={() => {
+              const chosen = adoptNewerFiles(sets, resolved.chosen, resolved.newer);
+              save({ chosen, seen: sets.map((s) => s.key) });
+            }}
+          >
+            {resolved.newer.length === 1 ? 'Use it' : 'Use them'}
+          </Button>
+          <Button size="xs" variant="ghost" onClick={() => save(keepFiles(resolved.next, resolved.newer))}>
+            Keep current
+          </Button>
+        </InlineMessage>
+      )}
+      {choosing && (
+        <ResultFilesChooser
+          sets={sets}
+          chosen={resolved.chosen}
+          defaults={defaultFiles(sets)}
+          onClose={() => setChoosing(false)}
+          onChoose={(chosen) => {
+            save({ chosen, seen: sets.map((s) => s.key) });
+            setChoosing(false);
+          }}
+        />
+      )}
+    </div>
+  ) : null;
   return (
     <ResultsDetails
       paired={paired}
       counted={counted}
-      all={shown}
+      all={counted.all}
       active={active}
       entries={entries}
       dicomDataset={dicomDataset}
       onClear={onClear}
+      files={files}
+      countedFrom={showsFileChoice(sets) ? countingText(sets, resolved.chosen) : undefined}
     />
   );
 }
@@ -475,6 +552,8 @@ const ResultsDetails = memo(function ResultsDetails({
   entries,
   dicomDataset,
   onClear,
+  files,
+  countedFrom,
 }: {
   /** The paired comparison of `counted.records`. */
   paired: PairedComparison;
@@ -488,6 +567,10 @@ const ResultsDetails = memo(function ResultsDetails({
   dicomDataset: StoredDicomDataset | null;
   /** Clear every stored result (the Leaderboard only). */
   onClear?: () => void;
+  /** Which files count, and Change (the Leaderboard only, when there is a choice). */
+  files?: ReactNode;
+  /** The same in words, for the report. */
+  countedFrom?: string;
 }) {
   const records = paired.records;
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
@@ -510,6 +593,7 @@ const ResultsDetails = memo(function ResultsDetails({
       generatedAt: now,
       records,
       ...(counted.setAside > 0 ? { setAside: counted.setAside, setAsideFromOtherFile: counted.fromOtherFile } : {}),
+      ...(countedFrom ? { countedFrom } : {}),
       summary,
       models: entries.filter((e) => used.has(e.hash)).map((e) => buildModelRecord(e, now)),
       ...(dicomDataset ? { dataset: dicomDataset } : {}),
@@ -556,6 +640,7 @@ const ResultsDetails = memo(function ResultsDetails({
 
   return (
     <>
+            {files}
             {counted.setAside > 0 && (
               <InlineMessage>
                 {setAsideText(counted.setAside, counted.fromOtherFile)} The CSV and JSON include every result.

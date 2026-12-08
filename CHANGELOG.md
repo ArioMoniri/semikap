@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Evaluate › Leaderboard: choose which results files count (#95, #87).** The Leaderboard counts
+  the files chosen, by default the newest file with two or more models for each task, and never
+  pairs two files unless both are chosen. When a task has results in more than one file, a line
+  says "Counting results from …" with Change, which opens a list of the files. A later import that
+  would change the default is offered ("A newer file was imported. Use it?"), never used on its
+  own. The verdict, case means, counts, CSV, JSON and report read the same chosen files; the choice
+  is kept per profile and holds no file names.
+
 - **Evaluate › A comparison's page.** A saved comparison opens at `#/evaluate/<id>/<tab>` with five
   tabs over its own results (UX spec §3.3). Summary gives the verdict sentence and chip, the
   headline measures with "Higher is better" or "Lower is better", one plain line on what the

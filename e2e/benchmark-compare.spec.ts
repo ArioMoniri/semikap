@@ -186,3 +186,81 @@ test('trace import errors show the field path, and Clear removes them', async ({
   await expect(errors).toHaveCount(0);
   await expect(page.getByText(/No traces loaded/)).toBeVisible();
 });
+
+/** Two models on 12 cases; `better` leads on Dice by about 0.1. */
+function twoModelCsv(better: 'Alpha' | 'Beta'): string {
+  const worse = better === 'Alpha' ? 'Beta' : 'Alpha';
+  const lines = ['caseId,model,dice'];
+  for (let i = 0; i < 12; i++) {
+    const j = ((i * 7) % 5) / 1000;
+    lines.push(`c${i},${better},${(0.9 + j).toFixed(3)}`, `c${i},${worse},${(0.8 - j).toFixed(3)}`);
+  }
+  return lines.join('\n');
+}
+
+async function importCsv(page: Page, name: string, csv: string): Promise<void> {
+  await openPage(page, 'Import results');
+  await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await expect(page.getByText(/Imported 24 rows for 2 models/)).toBeVisible();
+}
+
+test('the Leaderboard counts the files chosen, and an import never changes its verdict on its own', async ({ page }) => {
+  await openBenchmark(page);
+  await importCsv(page, 'first.csv', twoModelCsv('Alpha'));
+  await openPage(page, 'Leaderboard');
+  const sentence = page.getByRole('region', { name: 'Answer' }).getByTestId('verdict-sentence');
+  const runs = page.getByRole('region', { name: 'Segmentation runs' });
+  const files = page.getByTestId('leaderboard-files');
+  await expect(sentence).toHaveText(/^Alpha .* than Beta/);
+  // One file: nothing to choose, so nothing is said.
+  await expect(files).toHaveCount(0);
+
+  // A newer file: offered, not used. The verdict and every count stay.
+  await importCsv(page, 'second.csv', twoModelCsv('Beta'));
+  await openPage(page, 'Leaderboard');
+  await expect(files).toContainText(/Counting results from first\.csv · imported [\d:]+ \(2 models\)\./);
+  await expect(files.getByRole('status')).toContainText(/A newer file was imported: second\.csv · imported [\d:]+ \(2 models\)\. Use it\?/);
+  await expect(sentence).toHaveText(/^Alpha .* than Beta/);
+  await expect(runs).toContainText('24 runs on 12 cases from 2 models');
+
+  await files.getByRole('button', { name: 'Use it' }).click();
+  await expect(files.getByRole('status')).toHaveCount(0);
+  await expect(files).toContainText(/Counting results from second\.csv/);
+  await expect(sentence).toHaveText(/^Beta .* than Alpha/);
+  await expect(runs).toContainText('24 runs on 12 cases from 2 models');
+  const table = page.getByRole('table', { name: 'Mean scores per model' });
+  await expect(table.getByRole('row')).toHaveCount(3);
+
+  // Change: the chooser lists both files, the default marked; choosing both pairs them, and every count follows.
+  await files.getByRole('button', { name: 'Change the results files counted' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Results to count' });
+  await expect(dialog.getByRole('checkbox')).toHaveCount(2);
+  await expect(dialog.getByRole('checkbox', { name: /second\.csv/ })).toBeChecked();
+  await expect(dialog.getByRole('checkbox', { name: /first\.csv/ })).not.toBeChecked();
+  await expect(dialog.getByText('Default', { exact: true })).toHaveCount(1);
+  await dialog.getByRole('checkbox', { name: /first\.csv/ }).check();
+  await expect(dialog).toContainText('Results from the chosen files are paired by case id.');
+  await dialog.getByRole('button', { name: 'Count 2 files' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(files).toContainText(/Counting results from second\.csv · imported [\d:]+ \(2 models\) and first\.csv/);
+  await expect(runs).toContainText('48 runs on 24 cases from 2 models');
+  await expect(page.getByText('Cases with the same id in first.csv and second.csv are counted separately.')).toBeVisible();
+  await expect(table.getByRole('row').nth(1)).toContainText('24');
+
+  // Kept for the profile.
+  await page.reload();
+  await openPage(page, 'Leaderboard');
+  await expect(files).toContainText(/second\.csv · imported [\d:]+ \(2 models\) and first\.csv/);
+  await expect(runs).toContainText('48 runs on 24 cases from 2 models');
+
+  // Back to one file: none chosen is refused, with a reason.
+  await files.getByRole('button', { name: 'Change the results files counted' }).click();
+  await dialog.getByRole('checkbox', { name: /second\.csv/ }).uncheck();
+  await dialog.getByRole('checkbox', { name: /first\.csv/ }).uncheck();
+  await dialog.getByRole('button', { name: 'Count 0 files' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('Choose at least one file.');
+  await dialog.getByRole('checkbox', { name: /first\.csv/ }).check();
+  await dialog.getByRole('button', { name: 'Count 1 file' }).click();
+  await expect(sentence).toHaveText(/^Alpha .* than Beta/);
+  await expect(runs).toContainText('24 runs on 12 cases from 2 models');
+});
