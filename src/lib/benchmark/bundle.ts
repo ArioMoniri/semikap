@@ -195,14 +195,8 @@ export async function buildBenchmarkBundle(raw: BundleInput): Promise<BenchmarkB
     ['records.json', recordsToJson(records)],
     ['case-level.csv', recordsToCsv(records)],
   ];
-  const clsRows = records.flatMap((r) =>
-    (r.classificationCases ?? []).map((c) =>
-      [r.model.name, r.model.version, r.datasetName, c.caseId, c.label, c.score].map(csvCell).join(',')
-    )
-  );
-  if (clsRows.length) {
-    text.push(['classification-cases.csv', ['model,version,dataset,caseId,label,score', ...clsRows].join('\n') + '\n']);
-  }
+  const clsCsv = classificationCasesCsv(records);
+  if (clsCsv) text.push(['classification-cases.csv', clsCsv]);
   if (input.dataset) text.push(['dataset-manifest.json', json(input.dataset)]);
   if (input.runtimeSamples.length) {
     text.push(['runtime-log.json', json(input.runtimeSamples)], ['runtime-log.csv', runtimeSamplesToCsv(input.runtimeSamples)]);
@@ -283,6 +277,16 @@ export async function buildBenchmarkBundle(raw: BundleInput): Promise<BenchmarkB
   return { files, definition, lock, identifierWarnings };
 }
 
+/** Classification scores per case, one row per model and case; null when the results have none. */
+function classificationCasesCsv(records: readonly BenchmarkRecord[]): string | null {
+  const rows = records.flatMap((r) =>
+    (r.classificationCases ?? []).map((c) =>
+      [r.model.name, r.model.version, r.datasetName, c.caseId, c.label, c.score].map(csvCell).join(',')
+    )
+  );
+  return rows.length ? ['model,version,dataset,caseId,label,score', ...rows].join('\n') + '\n' : null;
+}
+
 /** The paired comparison's bootstrap seed, so its intervals repeat (lib/benchmark/comparison-verdict.ts). */
 const BOOTSTRAP_SEED_NOTE = 20240501;
 
@@ -323,6 +327,9 @@ function methods(s: ComparisonSettings, labelLists: string): string {
     `Bootstrap intervals (detail only) use seed ${BOOTSTRAP_SEED_NOTE}.`,
     '',
     'settings.json holds these settings; statistics.json the results; freeze.json the SHA-256 of every input.',
+    'Check a bundle compares settings.json, statistics.json and records.json with those hashes, and',
+    'case-level.csv (and classification-cases.csv) with what records.json gives.',
+    'report.html is a readable rendering of these files; Check a bundle does not verify it.',
     '',
   ].join('\n');
 }
@@ -350,7 +357,7 @@ export const bundleFileNotes: Record<string, string> = {
   'METHODS.txt': 'How the statistics were computed.',
   'privacy-check.json': 'What was pseudonymised or left out, and the identifier check.',
   'environment.json': 'App version, browser and device.',
-  'report.html': 'The report, readable in a browser.',
+  'report.html': 'The report, readable in a browser (a rendering; Check a bundle does not verify it).',
   'README.txt': 'What the bundle holds and how to check it.',
   SHA256SUMS: 'Checksums of every file: sha256sum -c SHA256SUMS.',
 };
@@ -451,6 +458,12 @@ export async function checkBundle(zip: Uint8Array, c: Comparison): Promise<Bundl
       ['settings.json', async () => !!settings && (await settingsSha256(settings as unknown as ComparisonSettings)) === pinned.settingsSha256],
       ['statistics.json', async () => stats !== undefined && (await statisticsSha256(stats)) === pinned.outputsSha256],
       ['records.json', async () => Array.isArray(records) && (await recordsSha256(records)) === pinned.countedSha256],
+      // The tables repeat records.json's numbers: they must be what records.json gives, written the same way.
+      ['case-level.csv', async () => Array.isArray(records) && text('case-level.csv') === recordsToCsv(records as BenchmarkRecord[])],
+      [
+        'classification-cases.csv',
+        async () => Array.isArray(records) && text('classification-cases.csv') === classificationCasesCsv(records as BenchmarkRecord[]),
+      ],
     ];
     for (const [name, same] of checks) if (files.has(name) && !changed.includes(name) && !(await same())) notFrozen.push(name);
   }
@@ -473,9 +486,11 @@ export function checkText(r: BundleCheck): string {
   }
   if (r.notFrozen.length) out.push(`Not what was frozen: ${names(r.notFrozen)}`);
   const files = out.join('. ');
-  return r.sameFreeze && r.notFrozen.length === 0
-    ? `${files}, and the bundle is this comparison's freeze.`
-    : `${files}. The bundle is not this comparison's freeze.`;
+  const verdict =
+    r.sameFreeze && r.notFrozen.length === 0
+      ? `${files}, and the bundle is this comparison's freeze.`
+      : `${files}. The bundle is not this comparison's freeze.`;
+  return `${verdict} report.html is a readable rendering and is not checked against the freeze.`;
 }
 
 function readme(input: BundleInput, def: BenchmarkDefinition, lock: DatasetLockV2, names: string[]): string {

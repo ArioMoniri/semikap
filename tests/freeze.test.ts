@@ -334,7 +334,9 @@ describe('the bundle of a frozen comparison', () => {
     const { zip, bundle } = await bundleOf(records, c);
     const ok = await checkBundle(zip, c);
     expect(ok).toMatchObject({ readable: true, changed: [], missing: [], sameFreeze: true, ok: true });
-    expect(checkText(ok)).toMatch(/^All \d+ files match their checksums, and the bundle is this comparison's freeze\.$/);
+    expect(checkText(ok)).toMatch(
+      /^All \d+ files match their checksums, and the bundle is this comparison's freeze\. report\.html is a readable rendering and is not checked against the freeze\.$/
+    );
 
     const files = bundle.files.map((f) => (f.name === 'records.json' ? { ...f, data: new TextEncoder().encode('{}') } : f));
     const changed = await checkBundle(bundleZip({ ...bundle, files }, new Date(NOW)), c);
@@ -410,6 +412,33 @@ describe('the bundle of a frozen comparison', () => {
     await expect(bundleOf(records, c, { identifiersConfirmed: true })).resolves.toBeTruthy();
   });
 
+  it('Check a bundle re-derives case-level.csv from records.json: an edited value fails (#110)', async () => {
+    const records = await example();
+    const c = comparisonOf(records, { frozen: await frozen(records) });
+    const { zip } = await bundleOf(records, c);
+    const csv = new TextDecoder().decode((await readZip(zip)).get('case-level.csv')!);
+    const [head, first, ...rest] = csv.split('\n');
+    const cells = first!.split(',');
+    const dice = head!.split(',').indexOf('dice');
+    expect(dice).toBeGreaterThan(0);
+    cells[dice] = '0.999';
+    const r = await checkBundle(
+      await forged(zip, (files) => files.set('case-level.csv', new TextEncoder().encode([head, cells.join(','), ...rest].join('\n')))),
+      c
+    );
+    expect(r).toMatchObject({ ok: false, changed: [], missing: [], unlisted: [], notFrozen: ['case-level.csv'] });
+    expect(checkText(r)).toContain('Not what was frozen: case-level.csv');
+    // A row dropped is found too.
+    const dropped = await checkBundle(
+      await forged(zip, (files) => files.set('case-level.csv', new TextEncoder().encode([head, ...rest].join('\n')))),
+      c
+    );
+    expect(dropped.notFrozen).toEqual(['case-level.csv']);
+    // METHODS.txt says what the check covers, and that report.html is not checked.
+    const methods = new TextDecoder().decode((await readZip(zip)).get('METHODS.txt')!);
+    expect(methods).toContain('report.html is a readable rendering of these files; Check a bundle does not verify it.');
+  });
+
   it('Check a bundle is not fooled by a forged file with SHA256SUMS recomputed', async () => {
     const records = await example();
     const c = comparisonOf(records, { frozen: await frozen(records) });
@@ -429,7 +458,8 @@ describe('the bundle of a frozen comparison', () => {
       await forged(zip, (files) => edit(files, 'records.json', (v) => (v as unknown as Record<string, unknown>[]).slice(1))),
       c
     );
-    expect(r).toMatchObject({ ok: false, notFrozen: ['records.json'] });
+    // records.json is not what was frozen, and case-level.csv no longer matches it either.
+    expect(r).toMatchObject({ ok: false, notFrozen: ['records.json', 'case-level.csv'] });
     // An edited setting.
     const s = await checkBundle(await forged(zip, (files) => edit(files, 'settings.json', (v) => ({ ...v, alpha: 0.5 }))), c);
     expect(s).toMatchObject({ ok: false, notFrozen: ['settings.json'] });
