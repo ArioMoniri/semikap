@@ -1,10 +1,9 @@
-import { useEffect, useId, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useId, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { Button } from './Button';
-
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+import { ModalHost } from './ModalHost';
+import { onModalKey, useModalLayer } from './modal';
 
 /**
  * Right-side sheet (UX spec §7.4): 480 px, for a create or edit flow that is
@@ -35,48 +34,16 @@ export function Sheet({
   const ids = { title: useId(), desc: useId() };
   const panelRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const opener = useRef<Element | null>(typeof document === 'undefined' ? null : document.activeElement);
   const close = useRef(onClose);
   close.current = onClose;
   const keep = useRef(keepOnOutsideClick);
   keep.current = keepOnOutsideClick;
-  const first = useRef(initialFocus);
 
   // The page behind is inert while the sheet is open; focus returns on close.
-  useEffect(() => {
-    const host = hostRef.current;
-    const behind = Array.from(document.body.children).filter((el) => el !== host && !el.hasAttribute('inert'));
-    for (const el of behind) el.setAttribute('inert', '');
-    const panel = panelRef.current;
-    const target = first.current?.() ?? panel?.querySelector<HTMLElement>(FOCUSABLE);
-    (target ?? panel)?.focus({ preventScroll: true });
-    const from = opener.current;
-    return () => {
-      for (const el of behind) el.removeAttribute('inert');
-      if (from instanceof HTMLElement && from.isConnected) from.focus({ preventScroll: true });
-    };
-  }, []);
+  useModalLayer(hostRef, panelRef, initialFocus);
 
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      close.current();
-      return;
-    }
-    if (e.key !== 'Tab') return;
-    const els = Array.from(panelRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []).filter(
-      (el) => el.getClientRects().length > 0
-    );
-    if (!els.length) return;
-    const i = els.indexOf(document.activeElement as HTMLElement);
-    if (e.shiftKey && i <= 0) {
-      e.preventDefault();
-      els[els.length - 1]!.focus();
-    } else if (!e.shiftKey && i === els.length - 1) {
-      e.preventDefault();
-      els[0]!.focus();
-    }
+    onModalKey(e, panelRef.current, () => close.current());
   }
 
   /** A click on the overlay closes the sheet, or, while it is kept, leaves focus where it was. */
@@ -90,7 +57,7 @@ export function Sheet({
   const host = hostRef.current;
 
   return createPortal(
-    <SheetHost host={host}>
+    <ModalHost host={host}>
       <div className="fixed inset-0 z-[80] flex justify-end bg-canvas/60" onMouseDown={onOutside}>
         <div
           ref={panelRef}
@@ -123,19 +90,7 @@ export function Sheet({
           <div className="flex justify-end gap-2 border-t border-line px-4 py-3">{footer}</div>
         </div>
       </div>
-    </SheetHost>,
+    </ModalHost>,
     host
   );
-}
-
-/**
- * Puts the portal's host element in <body> while the sheet is open. Its
- * effect runs before the sheet's own, so the sheet can focus its content.
- */
-function SheetHost({ host, children }: { host: HTMLElement; children: ReactNode }) {
-  useEffect(() => {
-    document.body.appendChild(host);
-    return () => host.remove();
-  }, [host]);
-  return <>{children}</>;
 }

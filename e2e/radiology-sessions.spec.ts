@@ -130,7 +130,7 @@ test.describe('study and profile state', () => {
       await expect(loaded.locator('tbody tr')).toHaveCount(1);
     };
 
-    await page.goto('/#/settings');
+    await page.goto('/#/settings/storage');
     await expect(recent).toBeVisible();
 
     // Local: a foundation model, its embeddings and a benchmark setting.
@@ -152,7 +152,7 @@ test.describe('study and profile state', () => {
     await loadToyEncoder();
     await expect(kInput).toHaveValue('5');
     await kInput.fill('9');
-    await go('#/settings');
+    await go('#/settings/storage');
     await expect(page.getByText('Open files and cached model weights.')).toBeVisible();
     await expect(recent).toHaveCount(0);
     const readerId = await page.evaluate(() => localStorage.getItem('tamias.activeProfile.v1'));
@@ -182,7 +182,7 @@ test.describe('study and profile state', () => {
     await go('#/library/foundation');
     await loadToyEncoder();
     await expect(kInput).toHaveValue('7');
-    await go('#/settings');
+    await go('#/settings/storage');
     await expect(recent).toHaveCount(1);
     expect(await page.evaluate(() => localStorage.getItem('tamias.recentFiles.v1'))).toBeNull();
     expect(errors).toEqual([]);

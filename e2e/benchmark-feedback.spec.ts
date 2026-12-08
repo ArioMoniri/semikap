@@ -158,9 +158,11 @@ test('blocked actions list what is missing instead of disabling every button', a
   await expect(page.getByTestId('foundation-bench-run')).toBeDisabled();
 
   // Hugging Face token.
-  await page.goto('/#/settings');
-  await expect(page.getByText('Paste a token to save it.')).toBeVisible();
-  await expect(page.getByText('Paste a token to test it.')).toBeVisible();
+  await page.goto('/#/settings/storage');
+  const tokenRow = page.locator('#setting-huggingface-token');
+  await tokenRow.getByRole('button', { name: 'Add token' }).click();
+  await expect(tokenRow.getByText('Paste a token to save it.')).toBeVisible();
+  await expect(tokenRow.getByRole('button', { name: 'Test' })).toHaveAttribute('title', 'Paste a token to test it.');
 
   // Pathology manifest needs the model first.
   await page.goto('/#/review/pathology/run');

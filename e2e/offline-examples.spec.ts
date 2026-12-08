@@ -325,7 +325,7 @@ test.describe('offline, with the service worker installed', () => {
     page,
     context,
   }) => {
-    await page.goto('/#/settings');
+    await page.goto('/#/settings/storage');
     await serviceWorkerInControl(page);
     // Settings says what is missing and how much it downloads, before anything is fetched.
     const row = page.locator('#setting-offline');

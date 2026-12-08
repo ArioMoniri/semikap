@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Settings, regrouped (UX spec §3.6).** The nav lists General (Appearance, Keyboard, Labels), This
+  computer (Compute, Storage, Viewer tools), Privacy (Network, Activity log, Crash reports) and About,
+  with a search field that finds any setting by name, description or keyword and jumps to it. Each
+  group is one screen at `#/settings/<group-or-page>`; `#/settings` opens General and old section
+  names still work. The keyboard table moved to a Keyboard shortcuts dialog (Settings › Keyboard ›
+  Show shortcuts, or `?` outside a text field). The Hugging Face token row collapses to "Not set ·
+  Add token" or "Set · Change · Remove" and never shows the token. Privacy › Activity log lists the
+  local audit log with export; Network says how many requests this page made and to which sites.
 - **Examples that come with the app.** Review › Radiology › Open › Examples now starts with a synthetic CT
   phantom that ships with the app (`examples/offline/synthetic_ct.nii.gz`, 208 KB, made by
   `scripts/make-example-phantom.mjs`, not patient data) and offers "Run the example model" next
@@ -247,6 +255,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- User prefs (the Hugging Face token, the model folder choice) are read back after a reload. The
+  store read them before their storage key was defined, so every reload started from the defaults.
 - **Tester wave A.** Offline mid-session (#68): when the connection drops after the app was opened
   online and the viewer cannot load what a study needs, an open now says "Connect once…" within
   seconds instead of spinning, and the viewer reloads itself once back online. A viewer already used

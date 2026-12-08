@@ -252,6 +252,9 @@ export interface AppError {
   kind?: 'study';
 }
 
+/** Where the user prefs live (read by loadPrefs while the store below is created, so declared first). */
+const PREFS_KEY = 'tamias.userPrefs.v1';
+
 export const useAppStore = create<AppState>((set) => ({
   backend: null,
   setBackend: (b) => set({ backend: b }),
@@ -444,7 +447,7 @@ export const useAppStore = create<AppState>((set) => ({
 // auto-update self-restart, but each pref is optional so missing keys
 // degrade to safe defaults.
 
-const PREFS_KEY = 'tamias.userPrefs.v1';
+// PREFS_KEY is declared above the store: loadPrefs() runs while the store is created.
 // Phase E.2 — rehydrate the model-download directory handle from IDB once the
 // store is set up. The store creator can't await IDB synchronously so
 // we do this as a fire-and-forget IIFE that calls setPrefs when the

@@ -1,11 +1,21 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { ArrowLeft, Keyboard } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { writeStoredHandle, deleteStoredHandle, MODEL_DIR_KEY } from '../lib/fs/idb-handle';
 import { readStoredTheme, setTheme, THEME_EVENT, type Theme } from '../lib/ui/theme';
 import { setting, settingAnchorId, type SettingId } from '../lib/ui/commands';
-import { IS_MAC } from './shell/useNav';
+import { cn } from '../lib/ui/cn';
+import {
+  SETTINGS_GROUPS,
+  settingsGroupOf,
+  settingsSectionId,
+  type SettingsGroupId,
+  type SettingsPageId,
+  type SettingsPlace,
+} from '../lib/ui/settings-pages';
+import { searchSettings } from '../lib/ui/settings-search';
 import { Button } from './ui/Button';
+import { SearchInput } from './ui/Input';
 import { Segmented } from './ui/Tabs';
 import { AboutPanel } from './AboutPanel';
 import { OhifAiModelSection } from './OhifAiModelSection';
@@ -15,54 +25,18 @@ import {
   AuditLogSection,
   CrashReportsSection,
   FilesBrowserSection,
+  GpuStatus,
   HuggingFaceTokenSection,
   ModelDownloadFolderSection,
+  NetworkSummary,
   WasmIsolationStatus,
 } from './SettingsSections';
-
-const GROUPS = [
-  { id: 'appearance', label: 'Appearance' },
-  { id: 'compute', label: 'Compute' },
-  { id: 'storage', label: 'Storage' },
-  { id: 'viewer', label: 'Viewer' },
-  { id: 'labels', label: 'Labels' },
-  { id: 'keyboard', label: 'Keyboard' },
-  { id: 'privacy', label: 'Privacy and audit' },
-  { id: 'about', label: 'About and updates' },
-] as const;
-
-/** Shell shortcuts (src/lib/ui/workspace.ts viewForShortcut). */
-const SHORTCUTS: Array<[string[], string]> = [
-  [['Alt', 'Shift', '1'], 'Review › Radiology'],
-  [['Alt', 'Shift', '2'], 'Review › Pathology'],
-  [['Alt', 'Shift', '3'], 'Evaluate'],
-  [['Alt', 'Shift', '4'], 'Library'],
-  [['Alt', 'Shift', '5'], 'Monitor'],
-  [['Alt', 'Shift', '0'], 'Settings'],
-  [[IS_MAC ? '⌘' : 'Ctrl', 'K'], 'Search or run a command (works in fields too)'],
-  [['Up', 'Down'], 'Move between workspace buttons in the rail'],
-  [['Left', 'Right'], 'Move between tabs and slide tools; resize a panel when its divider has focus'],
-];
-
-function Keys({ keys }: { keys: string[] }) {
-  return (
-    <span className="inline-flex flex-wrap items-center gap-1">
-      {keys.map((k, i) => (
-        <kbd
-          key={i}
-          className="inline-flex h-5 min-w-5 items-center justify-center rounded-sm border border-line-control bg-raised px-1.5 font-sans text-caption text-fg"
-        >
-          {k}
-        </kbd>
-      ))}
-    </span>
-  );
-}
 
 /**
  * A settings row: label and one-line description left, control right. Label
  * and description come from the command registry, and the row's id is the
- * anchor the command palette jumps to (it focuses and highlights the row).
+ * anchor the command palette and the settings search jump to (they focus
+ * and highlight the row).
  */
 function Row({ id, children }: { id: SettingId; children: ReactNode }) {
   const { label, description } = setting(id);
@@ -72,7 +46,7 @@ function Row({ id, children }: { id: SettingId; children: ReactNode }) {
       tabIndex={-1}
       role="group"
       aria-labelledby={`${settingAnchorId(id)}-label`}
-      className="grid scroll-mt-4 gap-3 border-t border-line px-4 py-3 transition-colors first:border-t-0 data-[highlight=true]:bg-accent-soft md:grid-cols-[minmax(0,240px)_1fr]"
+      className="grid scroll-mt-4 gap-x-6 gap-y-2 border-t border-line px-4 py-2.5 transition-colors first:border-t-0 data-[highlight=true]:bg-accent-soft md:grid-cols-[minmax(0,240px)_1fr]"
     >
       <div>
         <div id={`${settingAnchorId(id)}-label`} className="text-body font-medium text-fg">
@@ -80,29 +54,181 @@ function Row({ id, children }: { id: SettingId; children: ReactNode }) {
         </div>
         <p className="text-body-sm text-muted">{description}</p>
       </div>
-      <div className="min-w-0">{children}</div>
+      <div className="min-w-0 self-center">{children}</div>
     </div>
   );
 }
 
-function Group({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+/**
+ * One page of a group's screen: a small heading and its rows. A page whose
+ * one row has the page's own name (Network, Activity log) keeps the heading
+ * for screen readers only, so the name is not shown twice.
+ */
+function Section({ id, children, quiet }: { id: SettingsPageId; children: ReactNode; quiet?: boolean }) {
   return (
-    <section id={`settings-${id}`} aria-labelledby={`settings-${id}-h`} className="scroll-mt-4 space-y-2">
-      <h2 id={`settings-${id}-h`} className="text-title font-semibold text-fg">
-        {title}
-      </h2>
+    <section
+      id={settingsSectionId(id)}
+      tabIndex={-1}
+      aria-labelledby={`${settingsSectionId(id)}-h`}
+      className="scroll-mt-4 space-y-1.5 outline-none"
+    >
+      <h3 id={`${settingsSectionId(id)}-h`} className={quiet ? 'sr-only' : 'text-title font-semibold text-fg'}>
+        {pageLabel(id)}
+      </h3>
       <div className="rounded-sm border border-line bg-panel">{children}</div>
     </section>
   );
 }
 
-/**
- * Settings, full page over the app (spec 5.10): grouped left nav with
- * "Exit settings", content up to 720px, rows with the control on the right.
- */
-export function SettingsPage({ onExit }: { onExit(): void }) {
-  const prefs = useAppStore((s) => s.prefs);
-  const setPrefs = useAppStore((s) => s.setPrefs);
+function pageLabel(id: SettingsPageId): string {
+  for (const g of SETTINGS_GROUPS) for (const p of g.pages) if (p.id === id) return p.label;
+  return id;
+}
+
+/** The nav entry that stands for a place: a page itself, or its group's first page (the screen's top). */
+function navEntryFor(place: SettingsPlace): SettingsPlace {
+  const g = settingsGroupOf(place);
+  return g.id === place && g.pages.length ? g.pages[0]!.id : place;
+}
+
+function NavLink({
+  place,
+  label,
+  current,
+  onOpen,
+}: {
+  place: SettingsPlace;
+  label: string;
+  current: boolean;
+  onOpen(place: SettingsPlace): void;
+}) {
+  return (
+    <a
+      href={`#/settings/${place}`}
+      aria-current={current ? 'page' : undefined}
+      onClick={(e) => {
+        e.preventDefault();
+        onOpen(place);
+      }}
+      className={cn(
+        'block rounded-sm px-2 py-1 text-body no-underline transition-colors',
+        current ? 'bg-accent-soft font-medium text-fg' : 'text-muted hover:bg-hover hover:text-fg'
+      )}
+    >
+      {label}
+    </a>
+  );
+}
+
+/** The search results that replace the nav while the field has text. */
+function SearchResults({ query, onOpenSetting }: { query: string; onOpenSetting(id: SettingId): void }) {
+  const hits = searchSettings(query);
+  if (!hits.length) {
+    return (
+      <p className="px-2 py-2 text-body-sm text-muted" role="status">
+        No settings match &lsquo;{query.trim()}&rsquo;
+      </p>
+    );
+  }
+  return (
+    <>
+      <p className="sr-only" role="status">
+        {hits.length === 1 ? '1 setting' : `${hits.length} settings`}
+      </p>
+      <ul aria-label="Matching settings" className="space-y-0.5">
+        {hits.map((h) => (
+          <li key={h.id}>
+            <button
+              type="button"
+              onClick={() => onOpenSetting(h.id)}
+              className="flex w-full flex-col items-start rounded-sm px-2 py-1 text-left hover:bg-hover"
+            >
+              <span className="text-body text-fg">{h.label}</span>
+              <span className="text-caption text-subtle">{h.path}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function SettingsNav({
+  place,
+  onPlace,
+  onOpenSetting,
+  onExit,
+}: {
+  place: SettingsPlace;
+  onPlace(place: SettingsPlace): void;
+  onOpenSetting(id: SettingId): void;
+  onExit(): void;
+}) {
+  const [query, setQuery] = useState('');
+  const headingId = useId();
+  const current = navEntryFor(place);
+  const searching = query.trim().length > 0;
+  return (
+    <nav
+      aria-label="Settings sections"
+      className="flex w-60 shrink-0 flex-col gap-2 overflow-y-auto border-r border-line bg-panel p-2"
+    >
+      <Button variant="ghost" className="justify-start" onClick={onExit}>
+        <ArrowLeft /> Exit settings
+      </Button>
+      <h1 className="px-2 text-title font-semibold text-fg">Settings</h1>
+      <SearchInput
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            const first = searchSettings(query)[0];
+            if (first) {
+              e.preventDefault();
+              onOpenSetting(first.id);
+            }
+          } else if (e.key === 'Escape' && query) {
+            e.preventDefault();
+            e.stopPropagation();
+            setQuery('');
+          }
+        }}
+        placeholder="Search settings"
+        aria-label="Search settings"
+        autoComplete="off"
+        spellCheck={false}
+      />
+      {searching ? (
+        <SearchResults query={query} onOpenSetting={onOpenSetting} />
+      ) : (
+        <div className="space-y-3 pt-1">
+          {SETTINGS_GROUPS.map((g) =>
+            g.pages.length ? (
+              <div key={g.id} role="group" aria-labelledby={`${headingId}-${g.id}`}>
+                <p id={`${headingId}-${g.id}`} className="px-2 pb-0.5 text-caption font-medium text-subtle">
+                  {g.label}
+                </p>
+                <ul className="space-y-0.5">
+                  {g.pages.map((p) => (
+                    <li key={p.id}>
+                      <NavLink place={p.id} label={p.label} current={current === p.id} onOpen={onPlace} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <div key={g.id} className="border-t border-line pt-2">
+                <NavLink place={g.id} label={g.label} current={current === g.id} onOpen={onPlace} />
+              </div>
+            )
+          )}
+        </div>
+      )}
+    </nav>
+  );
+}
+
+function GeneralScreen({ onShowShortcuts }: { onShowShortcuts(): void }) {
   const [theme, setThemeState] = useState<Theme>(readStoredTheme);
   // The top-bar toggle changes the theme too; follow it.
   useEffect(() => {
@@ -110,145 +236,205 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
     window.addEventListener(THEME_EVENT, sync);
     return () => window.removeEventListener(THEME_EVENT, sync);
   }, []);
+  return (
+    <>
+      <Section id="appearance">
+        <Row id="theme">
+          <Segmented
+            label="Colour theme"
+            items={[
+              { id: 'dark', label: 'Dark' },
+              { id: 'light', label: 'Light' },
+              { id: 'system', label: 'System' },
+            ]}
+            value={theme}
+            onChange={(t) => {
+              setThemeState(t);
+              setTheme(t);
+            }}
+          />
+        </Row>
+      </Section>
+      <Section id="keyboard">
+        <Row id="shortcuts">
+          <Button onClick={onShowShortcuts} aria-keyshortcuts="?">
+            <Keyboard /> Show shortcuts
+          </Button>
+        </Row>
+      </Section>
+      <Section id="labels">
+        <Row id="label-schema">
+          <LabelSchemaSection />
+        </Row>
+      </Section>
+    </>
+  );
+}
+
+function ComputerScreen() {
+  const prefs = useAppStore((s) => s.prefs);
+  const setPrefs = useAppStore((s) => s.setPrefs);
+  return (
+    <>
+      <Section id="compute">
+        <Row id="gpu">
+          <GpuStatus />
+        </Row>
+        <Row id="cpu-threads">
+          <WasmIsolationStatus />
+        </Row>
+      </Section>
+      <Section id="storage">
+        <Row id="model-download-folder">
+          <ModelDownloadFolderSection
+            handle={prefs.modelDownloadDirHandle}
+            name={prefs.modelDownloadDirName}
+            chosen={prefs.modelStorageChosen || Boolean(prefs.modelDownloadDirName)}
+            onPick={(handle) => {
+              void writeStoredHandle(MODEL_DIR_KEY, handle);
+              setPrefs({ modelDownloadDirHandle: handle, modelDownloadDirName: handle.name, modelStorageChosen: true });
+            }}
+            onForget={() => {
+              void deleteStoredHandle(MODEL_DIR_KEY);
+              setPrefs({ modelDownloadDirHandle: null, modelDownloadDirName: null, modelStorageChosen: true });
+            }}
+            onKeepBrowser={() => setPrefs({ modelStorageChosen: true })}
+          />
+        </Row>
+        <Row id="files">
+          <FilesBrowserSection />
+        </Row>
+        <Row id="offline">
+          <OfflineAvailabilitySection />
+        </Row>
+        <Row id="huggingface-token">
+          <HuggingFaceTokenSection
+            token={prefs.huggingfaceToken}
+            onChange={(huggingfaceToken) => setPrefs({ huggingfaceToken })}
+          />
+        </Row>
+      </Section>
+      <Section id="viewer">
+        <Row id="ohif-ai-tools">
+          <OhifAiModelSection />
+        </Row>
+      </Section>
+    </>
+  );
+}
+
+function PrivacyScreen() {
+  return (
+    <>
+      <Section id="network" quiet>
+        <Row id="network">
+          <div className="space-y-1">
+            <p className="text-body text-fg">
+              Nothing you open, draw or compute is uploaded. The only requests are downloads you start: models,
+              examples and public archive (IDC) series.
+            </p>
+            <NetworkSummary />
+          </div>
+        </Row>
+      </Section>
+      <Section id="activity" quiet>
+        <Row id="audit-log">
+          <AuditLogSection />
+        </Row>
+      </Section>
+      <Section id="crash-reports" quiet>
+        <Row id="crash-reports">
+          <CrashReportsSection />
+        </Row>
+      </Section>
+    </>
+  );
+}
+
+function AboutScreen() {
+  return (
+    <div className="rounded-sm border border-line bg-panel">
+      <div
+        id={settingAnchorId('about')}
+        tabIndex={-1}
+        role="group"
+        aria-label="About and updates"
+        className="px-4 py-3 transition-colors data-[highlight=true]:bg-accent-soft"
+      >
+        <AboutPanel />
+      </div>
+    </div>
+  );
+}
+
+const SCREENS: Record<SettingsGroupId, ComponentType<{ onShowShortcuts(): void }>> = {
+  general: GeneralScreen,
+  computer: ComputerScreen,
+  privacy: PrivacyScreen,
+  about: AboutScreen,
+};
+
+/**
+ * Settings, full page over the app (UX spec §3.6): the nav lists the groups
+ * under small headings with a search field on top; each group is one screen
+ * and its pages are sections of it. `place` is the group or page the address
+ * names (`#/settings/storage`); opening a page shows its group's screen with
+ * that page at the top.
+ */
+export function SettingsPage({
+  place,
+  onPlace,
+  onOpenSetting,
+  onShowShortcuts,
+  onExit,
+}: {
+  place: SettingsPlace;
+  onPlace(place: SettingsPlace): void;
+  onOpenSetting(id: SettingId): void;
+  onShowShortcuts(): void;
+  onExit(): void;
+}) {
+  const group = settingsGroupOf(place);
+  const Screen = SCREENS[group.id];
+  const scroller = useRef<HTMLDivElement>(null);
+  /** A nav link was used: focus follows it to the section, as an in-page link's target would get it. */
+  const focusNext = useRef(false);
+
+  // A page opens at its section; a group at the top. Only the settings content scrolls, never the document.
+  const reveal = useCallback((at: SettingsPlace) => {
+    const box = scroller.current;
+    const target = document.getElementById(settingsSectionId(at));
+    if (box) {
+      const top = !target || settingsGroupOf(at).id === at;
+      box.scrollTop = top ? 0 : box.scrollTop + target.getBoundingClientRect().top - box.getBoundingClientRect().top - 16;
+    }
+    if (focusNext.current) target?.focus({ preventScroll: true });
+    focusNext.current = false;
+  }, []);
+  useLayoutEffect(() => reveal(place), [place, reveal]);
+
+  const openFromNav = (next: SettingsPlace) => {
+    focusNext.current = true;
+    // Already there, the effect does not run again.
+    if (next === place) reveal(next);
+    else onPlace(next);
+  };
 
   return (
     <main aria-label="Settings" data-view="settings" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 bg-canvas outline-none">
-      <nav aria-label="Settings sections" className="flex w-56 shrink-0 flex-col border-r border-line bg-panel p-2">
-        <Button variant="ghost" className="mb-2 justify-start" onClick={onExit}>
-          <ArrowLeft /> Exit settings
-        </Button>
-        <ul className="space-y-0.5">
-          {GROUPS.map((g) => (
-            <li key={g.id}>
-              <a
-                href={`#settings-${g.id}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  document.getElementById(`settings-${g.id}`)?.scrollIntoView({ block: 'start' });
-                }}
-                className="block rounded-sm px-2 py-1.5 text-body text-muted no-underline hover:bg-hover hover:text-fg"
-              >
-                {g.label}
-              </a>
-            </li>
-          ))}
-        </ul>
-      </nav>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[720px] space-y-8 px-6 py-6">
-          <h1 className="text-heading font-semibold text-fg">Settings</h1>
-
-          <Group id="appearance" title="Appearance">
-            <Row id="theme">
-              <Segmented
-                label="Colour theme"
-                items={[
-                  { id: 'dark', label: 'Dark' },
-                  { id: 'light', label: 'Light' },
-                  { id: 'system', label: 'System' },
-                ]}
-                value={theme}
-                onChange={(t) => {
-                  setThemeState(t);
-                  setTheme(t);
-                }}
-              />
-            </Row>
-          </Group>
-
-          <Group id="compute" title="Compute">
-            <Row id="cpu-threads">
-              <WasmIsolationStatus />
-            </Row>
-          </Group>
-
-          <Group id="storage" title="Storage">
-            <Row id="model-download-folder">
-              <ModelDownloadFolderSection
-                handle={prefs.modelDownloadDirHandle}
-                name={prefs.modelDownloadDirName}
-                chosen={prefs.modelStorageChosen || Boolean(prefs.modelDownloadDirName)}
-                onPick={(handle) => {
-                  void writeStoredHandle(MODEL_DIR_KEY, handle);
-                  setPrefs({ modelDownloadDirHandle: handle, modelDownloadDirName: handle.name, modelStorageChosen: true });
-                }}
-                onForget={() => {
-                  void deleteStoredHandle(MODEL_DIR_KEY);
-                  setPrefs({ modelDownloadDirHandle: null, modelDownloadDirName: null, modelStorageChosen: true });
-                }}
-                onKeepBrowser={() => setPrefs({ modelStorageChosen: true })}
-              />
-            </Row>
-            <Row id="files">
-              <FilesBrowserSection />
-            </Row>
-            <Row id="offline">
-              <OfflineAvailabilitySection />
-            </Row>
-            <Row id="huggingface-token">
-              <HuggingFaceTokenSection
-                token={prefs.huggingfaceToken}
-                onChange={(huggingfaceToken) => setPrefs({ huggingfaceToken })}
-              />
-            </Row>
-          </Group>
-
-          <Group id="viewer" title="Viewer">
-            <Row id="ohif-ai-tools">
-              <OhifAiModelSection />
-            </Row>
-          </Group>
-
-          <Group id="labels" title="Labels">
-            <Row id="label-schema">
-              <LabelSchemaSection />
-            </Row>
-          </Group>
-
-          <Group id="keyboard" title="Keyboard">
-            <Row id="shortcuts">
-              <table className="w-full text-body-sm" aria-label="Keyboard shortcuts">
-                <tbody>
-                  {SHORTCUTS.map(([keys, what]) => (
-                    <tr key={what} className="border-b border-line last:border-b-0">
-                      <td className="py-1.5 pr-3 align-top">
-                        <Keys keys={keys} />
-                      </td>
-                      <td className="py-1.5 text-fg">{what}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </Row>
-          </Group>
-
-          <Group id="privacy" title="Privacy and audit">
-            <Row id="network">
-              <p className="text-body text-fg">
-                Nothing you open, draw or compute is uploaded. The only network requests are downloads you start:
-                models, examples and IDC series. A test in the repository (onprem-invariant) and the page's content
-                security policy enforce this.
-              </p>
-            </Row>
-            <Row id="audit-log">
-              <AuditLogSection />
-            </Row>
-            <Row id="crash-reports">
-              <CrashReportsSection />
-            </Row>
-          </Group>
-
-          <Group id="about" title="About and updates">
-            <div
-              id={settingAnchorId('about')}
-              tabIndex={-1}
-              role="group"
-              aria-label="About and updates"
-              className="px-4 py-3 transition-colors data-[highlight=true]:bg-accent-soft"
-            >
-              <AboutPanel />
-            </div>
-          </Group>
+      <SettingsNav place={place} onPlace={openFromNav} onOpenSetting={onOpenSetting} onExit={onExit} />
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" data-settings-scroller="">
+        <div
+          id={settingsSectionId(group.id)}
+          role="region"
+          tabIndex={-1}
+          aria-labelledby={`${settingsSectionId(group.id)}-h`}
+          className="mx-auto max-w-[880px] space-y-5 px-6 py-5 outline-none"
+        >
+          <h2 id={`${settingsSectionId(group.id)}-h`} className="text-heading font-semibold text-fg">
+            {group.label}
+          </h2>
+          <Screen onShowShortcuts={onShowShortcuts} />
         </div>
       </div>
     </main>

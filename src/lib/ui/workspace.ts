@@ -7,6 +7,13 @@
  * (`#/monitor/agreement`) so a workspace can be linked or reloaded.
  */
 
+import {
+  DEFAULT_SETTINGS_PLACE,
+  isSettingsPlace,
+  resolveSettingsPlace,
+  type SettingsPlace,
+} from './settings-pages';
+
 /**
  * The workspaces, in shortcut order: Alt+Shift+1 is the first. Monitor came
  * last (Alt+Shift+5) so the digits people already know keep their meaning;
@@ -190,6 +197,8 @@ export interface NavState {
   lastWorkspace: Place;
   /** The Review viewer shown last: the rail's Review item and `#/review` open it. */
   review: ReviewMode;
+  /** Settings' group or page shown last (`#/settings/storage`); the rail's Settings opens it. */
+  settings: SettingsPlace;
   panel: { [W in WorkspaceId]: PanelId<W> | null };
   collapsed: Record<WorkspaceId, boolean>;
 }
@@ -223,6 +232,7 @@ export function defaultNav(): NavState {
     view: 'home',
     lastWorkspace: 'home',
     review: 'radiology',
+    settings: DEFAULT_SETTINGS_PLACE,
     panel: { radiology: 'open', pathology: 'open', evaluate: 'score', library: 'registry', monitor: 'overview' },
     collapsed: { radiology: false, pathology: false, evaluate: false, library: false, monitor: false },
   };
@@ -251,6 +261,7 @@ export function sanitizeNav(raw: unknown): NavState {
   const last = currentViewId(r.lastWorkspace);
   if (isView(view)) nav.view = view;
   if (isPlace(last)) nav.lastWorkspace = last;
+  if (isSettingsPlace(r.settings)) nav.settings = r.settings;
   if (nav.view !== 'settings') nav.lastWorkspace = nav.view;
   const panel = (r.panel ?? {}) as Record<string, unknown>;
   const collapsed = (r.collapsed ?? {}) as Record<string, unknown>;
@@ -329,6 +340,11 @@ export function showWorkspace(nav: NavState, ws: WorkspaceId): NavState {
   return { ...next, collapsed: withCollapsed(next.collapsed, ws, false) };
 }
 
+/** Show Settings on a group or page (its nav, a search result, a settings command). */
+export function openSettings(nav: NavState, place: SettingsPlace = nav.settings): NavState {
+  return nav.view === 'settings' && nav.settings === place ? nav : { ...nav, view: 'settings', settings: place };
+}
+
 export function closeSettings(nav: NavState): NavState {
   return { ...nav, view: nav.lastWorkspace };
 }
@@ -386,7 +402,8 @@ export function hashPicksIdc(hash: string): boolean {
 }
 
 export function navToHash(nav: NavState): string {
-  if (nav.view === 'settings' || nav.view === 'home') return `#/${nav.view}`;
+  if (nav.view === 'home') return '#/home';
+  if (nav.view === 'settings') return `#/settings/${nav.settings}`;
   const base = isReviewMode(nav.view) ? `#/review/${nav.view}` : `#/${nav.view}`;
   const panel = nav.panel[nav.view];
   return panel ? `${base}/${panel}` : base;
@@ -396,7 +413,9 @@ export function navToHash(nav: NavState): string {
 export function navFromHash(nav: NavState, hash: string): NavState {
   const parsed = parseHash(hash);
   if (!parsed) return nav;
-  if (parsed.view === 'settings') return { ...nav, view: 'settings' };
+  // `#/settings` alone, or a place it does not know, is General (UX spec §3.7).
+  if (parsed.view === 'settings')
+    return { ...nav, view: 'settings', settings: resolveSettingsPlace(parsed.panel) ?? DEFAULT_SETTINGS_PLACE };
   if (parsed.view === 'home') return { ...nav, view: 'home', lastWorkspace: 'home' };
   const ws = parsed.view === 'review' ? nav.review : parsed.view;
   const next = enter(nav, ws);

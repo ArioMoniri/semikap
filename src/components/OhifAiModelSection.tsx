@@ -69,11 +69,7 @@ export function OhifAiModelSection() {
 
   return (
     <div className="space-y-2">
-      <p className="text-body-sm text-muted">
-        The viewer&apos;s Marker Guided Labelmap and Labelmap Assist tools use SAM ViT-B. The viewer does not
-        download it: load the two files from disk. They are kept in this browser only.
-      </p>
-      <ul className="space-y-1 text-body-sm">
+      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-body-sm">
         {OHIF_AI_MODEL_FILES.map((f) => (
           <li key={f.key} className="flex items-center gap-2">
             <StatusDot status={status?.[f.key] ? 'success' : 'neutral'} />
