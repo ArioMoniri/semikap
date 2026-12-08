@@ -127,7 +127,10 @@ test.describe('with no third-party hosts', () => {
     const run = page.getByRole('button', { name: 'Run model on this series' });
     await expect(run).toBeEnabled({ timeout: 30_000 });
     await run.click();
-    await expect(page.getByRole('alert').filter({ hasText: /^Inference failed: / }).first()).toBeVisible({ timeout: 60_000 });
+    // The model was added although its check found problems: a plain sentence, with the runtime's real error under Details.
+    const alert = page.getByRole('alert', { name: 'Errors' });
+    await expect(alert).toContainText('This model could not be started. Library › Details lists the problems found.', { timeout: 60_000 });
+    await expect(alert).toContainText(/Inference failed: /);
     await expect(page.getByText(CONNECT_ONCE)).toHaveCount(0);
   });
 
