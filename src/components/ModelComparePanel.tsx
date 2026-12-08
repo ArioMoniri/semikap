@@ -17,7 +17,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { ArrowDown, FileUp } from 'lucide-react';
+import { ArrowDown, Download, FileUp } from 'lucide-react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import {
   compareMetricsFor,
@@ -42,6 +42,10 @@ import { LineChart } from './plots/Plots';
 import { FilePicker } from './ui/FilePicker';
 import { Button } from './ui/Button';
 import { Checkbox } from './ui/Input';
+import { OptionsSummary } from './ui/OptionsSummary';
+import { decisionOptions, pairedOptions } from '../lib/ui/options-summary';
+import { PROBABILITIES_TEMPLATE } from '../lib/ui/templates';
+import { downloadText } from '../lib/ui/download';
 import { count } from '../lib/ui/format';
 
 const SELECT =
@@ -236,10 +240,14 @@ interface DecisionData {
   note?: string;
 }
 
-function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha: number }) {
+/**
+ * Decision-aware scoring of two classifiers. Exported so the empty Leaderboard
+ * can offer it from a probabilities file before any run is stored.
+ */
+export function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha: number }) {
   const stored = useMemo(() => classificationRunModels(records), [records]);
   const [sourcePick, setSourcePick] = useState<'stored' | 'file' | null>(null);
-  const source = sourcePick ?? (stored.length >= 2 ? 'stored' : 'file');
+  const source = stored.length >= 2 ? (sourcePick ?? 'stored') : 'file';
   const [runA, setRunA] = useState('');
   const [runB, setRunB] = useState('');
   const pickA = stored.includes(runA) ? runA : (stored[0] ?? '');
@@ -359,52 +367,47 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
       <div className="font-medium text-fg">Decision-aware scoring</div>
       <div className={MUTED}>
         Scores two models on the decisions their probabilities would drive: lower S_ν is better; uniform weighting
-        equals half the Brier score. Use two stored classification runs, or a CSV (
-        <code>caseId,label,scoreA,scoreB</code>, optional <code>patientId</code>).
+        equals half the Brier score. Use two stored classification runs, or a file of both models&apos; probabilities.
       </div>
-      <div className="grid grid-cols-2 gap-1">
-        <label className={MUTED}>
-          Source
-          <select
-            value={source}
-            onChange={(e) => setSourcePick(e.target.value as 'stored' | 'file')}
-            className={SELECT}
-            aria-label="Probability source"
-          >
-            <option value="stored">Stored runs ({stored.length})</option>
-            <option value="file">CSV file</option>
-          </select>
-        </label>
-      </div>
+      {stored.length >= 2 && (
+        <div className="grid grid-cols-2 gap-1">
+          <label className={MUTED}>
+            Source
+            <select
+              value={source}
+              onChange={(e) => setSourcePick(e.target.value as 'stored' | 'file')}
+              className={SELECT}
+              aria-label="Probability source"
+            >
+              <option value="stored">Stored runs ({stored.length})</option>
+              <option value="file">CSV file</option>
+            </select>
+          </label>
+        </div>
+      )}
       {source === 'stored' ? (
-        stored.length < 2 ? (
-          <div className="text-subtle">
-            Save at least two classification runs with per-case scores (Benchmark, classification) or use a CSV file.
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-1">
-            <label className={MUTED}>
-              Model A
-              <select value={pickA} onChange={(e) => setRunA(e.target.value)} className={SELECT}>
-                {stored.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className={MUTED}>
-              Model B
-              <select value={pickB} onChange={(e) => setRunB(e.target.value)} className={SELECT}>
-                {stored.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        )
+        <div className="grid grid-cols-2 gap-1">
+          <label className={MUTED}>
+            Model A
+            <select value={pickA} onChange={(e) => setRunA(e.target.value)} className={SELECT}>
+              {stored.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={MUTED}>
+            Model B
+            <select value={pickB} onChange={(e) => setRunB(e.target.value)} className={SELECT}>
+              {stored.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       ) : (
         <div className="flex flex-wrap items-end gap-2">
           <FilePicker
@@ -418,47 +421,71 @@ function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]; alpha
           <Button variant="ghost" size="sm" onClick={() => void onFile(exampleResultsFile('classification'))}>
             Load example
           </Button>
+          {!rows && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => downloadText(PROBABILITIES_TEMPLATE.name, PROBABILITIES_TEMPLATE.text, PROBABILITIES_TEMPLATE.type)}
+            >
+              <Download /> Download a template
+            </Button>
+          )}
         </div>
       )}
-      <div className="flex flex-wrap items-end gap-2">
-        <label className={MUTED}>
-          Threshold weighting
-          <select value={nuKind} onChange={(e) => setNuKind(e.target.value as NuKind)} className={SELECT}>
-            <option value="kernels">Around clinical thresholds</option>
-            <option value="beta">Beta(a, b)</option>
-            <option value="uniform">Uniform (Brier / 2)</option>
-          </select>
-        </label>
-        {nuKind === 'beta' && (
-          <>
+      {d && (
+        <OptionsSummary
+          id="leaderboard.decision"
+          title="Threshold weighting"
+          settings={decisionOptions({ nuKind, centers, width, betaA, betaB })}
+          onReset={() => {
+            setNuKind('kernels');
+            setCenters('0.1, 0.3');
+            setWidth(0.03);
+            setBetaA(2);
+            setBetaB(5);
+          }}
+        >
+          <div className="flex flex-wrap items-end gap-2">
             <label className={MUTED}>
-              a
-              <input type="number" min={0.1} step={0.5} value={betaA} onChange={(e) => setBetaA(Number(e.target.value))} className={NUM} />
+              Threshold weighting
+              <select value={nuKind} onChange={(e) => setNuKind(e.target.value as NuKind)} className={SELECT}>
+                <option value="kernels">Around clinical thresholds</option>
+                <option value="beta">Beta(a, b)</option>
+                <option value="uniform">Uniform (Brier / 2)</option>
+              </select>
             </label>
-            <label className={MUTED}>
-              b
-              <input type="number" min={0.1} step={0.5} value={betaB} onChange={(e) => setBetaB(Number(e.target.value))} className={NUM} />
-            </label>
-          </>
-        )}
-        {nuKind === 'kernels' && (
-          <>
-            <label className={MUTED}>
-              Thresholds
-              <input
-                type="text"
-                value={centers}
-                onChange={(e) => setCenters(e.target.value)}
-                className="mt-0.5 block w-24 rounded border border-line px-1"
-              />
-            </label>
-            <label className={MUTED}>
-              Width (SD)
-              <input type="number" min={0.005} step={0.005} value={width} onChange={(e) => setWidth(Number(e.target.value))} className={NUM} />
-            </label>
-          </>
-        )}
-      </div>
+            {nuKind === 'beta' && (
+              <>
+                <label className={MUTED}>
+                  a
+                  <input type="number" min={0.1} step={0.5} value={betaA} onChange={(e) => setBetaA(Number(e.target.value))} className={NUM} />
+                </label>
+                <label className={MUTED}>
+                  b
+                  <input type="number" min={0.1} step={0.5} value={betaB} onChange={(e) => setBetaB(Number(e.target.value))} className={NUM} />
+                </label>
+              </>
+            )}
+            {nuKind === 'kernels' && (
+              <>
+                <label className={MUTED}>
+                  Thresholds
+                  <input
+                    type="text"
+                    value={centers}
+                    onChange={(e) => setCenters(e.target.value)}
+                    className="mt-0.5 block w-24 rounded border border-line px-1"
+                  />
+                </label>
+                <label className={MUTED}>
+                  Width (SD)
+                  <input type="number" min={0.005} step={0.005} value={width} onChange={(e) => setWidth(Number(e.target.value))} className={NUM} />
+                </label>
+              </>
+            )}
+          </div>
+        </OptionsSummary>
+      )}
       {source === 'file' && fileError && <div className="text-danger">{fileError}</div>}
       {source === 'file' && !rows && !fileError && (
         <div className="text-subtle">Load a probabilities file to see S_ν and the decision curve.</div>
@@ -586,64 +613,87 @@ export function ModelComparePanel({ records, onShowDeLong }: { records: Benchmar
         tests under Statistical comparison below.
       </div>
 
-      <div className="grid grid-cols-2 gap-1">
-        <label className={MUTED}>
-          Metric
-          <select value={metric} onChange={(e) => setMetric(e.target.value as CompareMetric)} className={SELECT}>
-            {metricOptions.map((m) => (
-              <option key={m.key} value={m.key}>
-                {m.label} ({m.higherIsBetter ? 'higher' : 'lower'} is better)
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={MUTED}>
-          Comparisons
-          <select value={mode} onChange={(e) => setMode(e.target.value as 'all-pairs' | 'vs-baseline')} className={SELECT}>
-            <option value="all-pairs">All pairs</option>
-            <option value="vs-baseline">Each model vs baseline</option>
-          </select>
-        </label>
-        {mode === 'vs-baseline' && (
-          <label className={MUTED}>
-            Baseline
-            <select value={base} onChange={(e) => setBaseline(e.target.value)} className={SELECT}>
-              {models.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <label className={MUTED}>
-          Multiplicity
-          <select value={adjust} onChange={(e) => setAdjust(e.target.value as Adjustment)} className={SELECT}>
-            <option value="holm">Holm (family-wise)</option>
-            <option value="bh">Benjamini–Hochberg (FDR)</option>
-            <option value="none">None</option>
-          </select>
-        </label>
-      </div>
-      <div className="flex flex-wrap items-end gap-2">
-        <label className={MUTED}>
-          α
-          <input
-            type="number"
-            min={0.001}
-            max={0.49}
-            step={0.01}
-            value={alpha}
-            aria-label="Significance level α"
-            onChange={(e) => setAlpha(Number(e.target.value))}
-            className={NUM}
-          />
-        </label>
-        <label className={MUTED}>
-          {mode === 'vs-baseline' ? 'Non-inferiority / equivalence margin (0 = off)' : 'Equivalence margin ± (0 = off)'}
-          <input type="number" min={0} step={0.01} value={margin} onChange={(e) => setMargin(Math.max(0, Number(e.target.value) || 0))} className={NUM} />
-        </label>
-      </div>
+      <OptionsSummary
+        id="leaderboard.paired"
+        settings={pairedOptions({
+          metric,
+          metricLabel: meta.label,
+          defaultMetric: defaultCompareMetric(records, { perCase: true }),
+          mode,
+          baseline: base,
+          adjust,
+          alpha,
+          margin,
+        })}
+        onReset={() => {
+          setMetric(null);
+          setMode('all-pairs');
+          setAdjust('holm');
+          setAlpha(0.05);
+          setMargin(0);
+        }}
+      >
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-1">
+            <label className={MUTED}>
+              Metric
+              <select value={metric} onChange={(e) => setMetric(e.target.value as CompareMetric)} className={SELECT}>
+                {metricOptions.map((m) => (
+                  <option key={m.key} value={m.key}>
+                    {m.label} ({m.higherIsBetter ? 'higher' : 'lower'} is better)
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className={MUTED}>
+              Comparisons
+              <select value={mode} onChange={(e) => setMode(e.target.value as 'all-pairs' | 'vs-baseline')} className={SELECT}>
+                <option value="all-pairs">All pairs</option>
+                <option value="vs-baseline">Each model vs baseline</option>
+              </select>
+            </label>
+            {mode === 'vs-baseline' && (
+              <label className={MUTED}>
+                Baseline
+                <select value={base} onChange={(e) => setBaseline(e.target.value)} className={SELECT}>
+                  {models.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className={MUTED}>
+              Multiplicity
+              <select value={adjust} onChange={(e) => setAdjust(e.target.value as Adjustment)} className={SELECT}>
+                <option value="holm">Holm (family-wise)</option>
+                <option value="bh">Benjamini–Hochberg (FDR)</option>
+                <option value="none">None</option>
+              </select>
+            </label>
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className={MUTED}>
+              α
+              <input
+                type="number"
+                min={0.001}
+                max={0.49}
+                step={0.01}
+                value={alpha}
+                aria-label="Significance level α"
+                onChange={(e) => setAlpha(Number(e.target.value))}
+                className={NUM}
+              />
+            </label>
+            <label className={MUTED}>
+              {mode === 'vs-baseline' ? 'Non-inferiority / equivalence margin (0 = off)' : 'Equivalence margin ± (0 = off)'}
+              <input type="number" min={0} step={0.01} value={margin} onChange={(e) => setMargin(Math.max(0, Number(e.target.value) || 0))} className={NUM} />
+            </label>
+          </div>
+        </div>
+      </OptionsSummary>
       {!alphaOk && <div className="text-danger">α must be greater than 0 and less than 0.5.</div>}
 
       {allModels.length > 0 && (

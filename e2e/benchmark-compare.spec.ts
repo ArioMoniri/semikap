@@ -72,6 +72,15 @@ test('paired comparison leaderboard renders for imported records', async ({ page
   expect(await rankOf('Beta@imported')).toBe('3');
   await expect(page.getByText(/over all 3 pairwise comparison/)).toBeVisible();
 
+  // The settings sit in a collapsed Options row that states the defaults.
+  const paired = page.locator('section[aria-label="Paired model comparison"]');
+  const options = paired.getByRole('button', { name: /^Options/ });
+  await expect(options).toHaveAttribute('aria-expanded', 'false');
+  await expect(options).toContainText('Dice · all pairs · Holm correction · α 0.05 · equivalence off');
+  await expect(paired.getByText('Defaults', { exact: true })).toBeVisible();
+  await options.click();
+  await expect(options).toHaveAttribute('aria-expanded', 'true');
+
   // The CI level follows α, and an out-of-range α is refused with a message.
   const alpha = page.getByLabel('Significance level α');
   await alpha.fill('0.1');
@@ -80,9 +89,16 @@ test('paired comparison leaderboard renders for imported records', async ({ page
   await expect(page.getByText('α must be greater than 0 and less than 0.5.')).toBeVisible();
   await alpha.fill('0.05');
   await expect(comparisons).toContainText('95% CI');
+  // A changed setting shows "Changed" and Reset brings back the defaults.
+  await alpha.fill('0.1');
+  await expect(paired.getByText('Changed', { exact: true })).toBeVisible();
+  await paired.getByRole('button', { name: 'Reset options to defaults' }).click();
+  await expect(alpha).toHaveValue('0.05');
+  await expect(paired.getByText('Defaults', { exact: true })).toBeVisible();
 
   // Decision-aware scoring from per-case probabilities.
-  await expect(page.getByLabel('Probability source')).toHaveValue('file');
+  // No stored classification runs, so the file is the only source and no source picker shows.
+  await expect(page.getByLabel('Probability source')).toHaveCount(0);
   await page.getByLabel('Per-case probabilities file').setInputFiles({
     name: 'probs.csv',
     mimeType: 'text/csv',

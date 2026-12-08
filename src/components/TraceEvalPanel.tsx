@@ -26,6 +26,8 @@ import {
   type Verdict,
 } from '../lib/eval/trace';
 import { Button } from './ui/Button';
+import { EmptyState } from './ui/EmptyState';
+import { exampleTraceFile, traceTemplate } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { Field, Input, Select } from './ui/Input';
 import { count } from '../lib/ui/format';
@@ -186,6 +188,11 @@ export function TraceEvalPanel() {
     setErrors(errs);
   }
 
+  async function onExample() {
+    const ex = await exampleTraceFile();
+    await onFiles([new File([ex.text], ex.name, { type: 'application/json' })]);
+  }
+
   const traces = useMemo(() => files.flatMap((f) => f.traces), [files]);
   const models = useMemo(() => [...new Set(traces.map((t) => t.modelId))].sort(), [traces]);
   const fixes = useMemo(
@@ -198,7 +205,7 @@ export function TraceEvalPanel() {
   return (
     <section className="space-y-2 text-body-sm" aria-label="Diagnostic trace evaluation">
       <div className="text-muted">
-        Score a model&apos;s work-up step by step (tamias.trace.v1 JSON): each step against its acceptable answer,
+        Score a model&apos;s work-up step by step: each step against its acceptable answer,
         test choices by value of information, plus coherence and calibration. Runs under prompt variants, retrieval
         and correct upstream inputs show the cheapest fix for each failing step.
       </div>
@@ -227,9 +234,14 @@ export function TraceEvalPanel() {
       )}
 
       {files.length === 0 ? (
-        <div className="text-subtle">
-          No traces loaded. Import a trace file; examples/traces/pe-workup.json in the repository shows the format.
-        </div>
+        <EmptyState
+          compact
+          title="Score an agent's step-by-step work-up"
+          example={{ label: 'Use the example work-up', onLoad: onExample }}
+          template={{ file: traceTemplate }}
+        >
+          No traces loaded. Import trace files to score each step and find the cheapest fix for each failure.
+        </EmptyState>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2 text-muted">
