@@ -20,7 +20,7 @@ import {
   type LabelSchema,
 } from '../src/lib/labels/schema';
 import { EXAMPLE_LABEL_SCHEMAS } from '../src/lib/labels/examples';
-import { applySchemaToSegDataset, hexToDicomLab } from '../src/lib/labels/dicom';
+import { applySchemaToSegDataset, codeItem, hexToDicomLab } from '../src/lib/labels/dicom';
 import { alignToLabelSchema } from '../src/lib/benchmark/label-names';
 import { segDatasetToPart10 } from '../src/lib/ohif/dicom-seg';
 import { parseDicomPart10 } from '../src/lib/ohif/dicom-json';
@@ -140,6 +140,31 @@ describe('matching labels to the schema', () => {
 
 describe('schema codes in DICOM-SEG', () => {
   const dcmjs = dcmjsNs as unknown as { data: { Colors: { rgb2DICOMLAB(rgb: number[]): number[] } } };
+
+  it('writes codes longer than 16 characters as LongCodeValue, and survives a Part-10 round trip', () => {
+    // SNOMED CT ids can be up to 18 digits; CodeValue (SH) holds 16.
+    const long = { scheme: 'SCT', value: '1255074006000103', meaning: 'Sixteen digits' };
+    const longer = { scheme: 'SCT', value: '12345678901234567', meaning: 'Seventeen digits' };
+    expect(codeItem(long)).toEqual({ CodeValue: '1255074006000103', CodingSchemeDesignator: 'SCT', CodeMeaning: 'Sixteen digits' });
+    expect(codeItem(longer)).toEqual({ LongCodeValue: '12345678901234567', CodingSchemeDesignator: 'SCT', CodeMeaning: 'Seventeen digits' });
+    const schema = parseLabelSchema({
+      schema: 'tamias.labelschema.v1',
+      name: 'Long',
+      labels: [{ value: 1, name: 'Thing', color: '#0072b2', type: longer }],
+    });
+    const dataset: Record<string, unknown> = {
+      _meta: { TransferSyntaxUID: { Value: ['1.2.840.10008.1.2.1'] } },
+      SOPClassUID: '1.2.840.10008.5.1.4.1.1.66.4',
+      SOPInstanceUID: '2.25.2',
+      Modality: 'SEG',
+      SegmentSequence: [{ SegmentNumber: '1', SegmentLabel: 'Thing', SegmentAlgorithmType: 'MANUAL' }],
+    };
+    applySchemaToSegDataset(dataset, schema);
+    const md = parseDicomPart10(segDatasetToPart10(dataset));
+    const type = (md.SegmentSequence as Array<Record<string, unknown>>)[0]!.SegmentedPropertyTypeCodeSequence as Array<Record<string, unknown>>;
+    expect(type[0]).toMatchObject({ LongCodeValue: '12345678901234567', CodingSchemeDesignator: 'SCT' });
+    expect(type[0]!.CodeValue).toBeUndefined();
+  });
 
   it('converts colours as OHIF does', () => {
     expect(hexToDicomLab('#ff0000')).toEqual(dcmjs.data.Colors.rgb2DICOMLAB([1, 0, 0]).map(Math.round));

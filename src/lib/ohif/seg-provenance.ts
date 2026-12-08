@@ -155,11 +155,11 @@ export class SegmentProvenance {
 /* ---------------------------- DICOM-SEG dataset --------------------------- */
 
 /** A coded concept as DICOM writes it in a code sequence item. */
-export interface CodeItem {
-  CodeValue: string;
+/** A code sequence item: CodeValue (SH, up to 16 characters) or, for longer codes, LongCodeValue (0008,0119). */
+export type CodeItem = ({ CodeValue: string } | { LongCodeValue: string }) & {
   CodingSchemeDesignator: string;
   CodeMeaning: string;
-}
+};
 
 /**
  * CID 7162 (Surface Processing Algorithm Family), DICOM PS3.16. Both codes
@@ -204,14 +204,17 @@ export function applySegmentOrigins(dataset: Record<string, unknown>, origins: R
       if (typeof item.SegmentAlgorithmName === 'string' && item.SegmentAlgorithmName !== 'OHIF Brush') delete item.SegmentAlgorithmName;
       continue;
     }
-    const { name, version, family } = origin.algorithm;
+    const { family } = origin.algorithm;
+    // Both are Type 1 in DICOM: whitespace-only becomes "unknown".
+    const name = origin.algorithm.name.trim() || 'unknown';
+    const version = origin.algorithm.version.trim() || 'unknown';
     // The name OHIF shows for the series keeps the version ("<model> <version>").
-    item.SegmentAlgorithmName = lo(version ? `${name} ${version}` : name);
+    item.SegmentAlgorithmName = lo(`${name} ${version}`);
     item.SegmentationAlgorithmIdentificationSequence = [
       {
         AlgorithmFamilyCodeSequence: [{ ...(family ?? ALGORITHM_FAMILY.artificialIntelligence) }],
         AlgorithmName: lo(name),
-        AlgorithmVersion: lo(version || 'unknown'),
+        AlgorithmVersion: lo(version),
       },
     ];
   }

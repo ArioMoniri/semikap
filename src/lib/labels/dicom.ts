@@ -18,8 +18,18 @@ const dcmjs = dcmjsNs as unknown as { data: { Colors: { rgb2DICOMLAB(rgb: number
 
 const TISSUE: CodeItem = { CodeValue: '85756007', CodingSchemeDesignator: 'SCT', CodeMeaning: 'Tissue' };
 
-function codeItem(c: CodedConcept): CodeItem {
-  return { CodeValue: c.value, CodingSchemeDesignator: c.scheme, CodeMeaning: c.meaning };
+/**
+ * A code sequence item. CodeValue is SH (at most 16 characters); a longer
+ * code, such as a SNOMED CT id of 17 or 18 digits, goes in LongCodeValue
+ * (0008,0119) instead, as PS3.3 section 8.8 requires.
+ */
+export function codeItem(c: CodedConcept): CodeItem {
+  const value = c.value.trim();
+  return {
+    ...(value.length > 16 ? { LongCodeValue: value } : { CodeValue: value }),
+    CodingSchemeDesignator: c.scheme,
+    CodeMeaning: c.meaning,
+  };
 }
 
 /** `#rrggbb` as DICOM's scaled CIELab triplet (Recommended Display CIELab Value), as OHIF computes it. */
