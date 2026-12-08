@@ -18,6 +18,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   Library › Datasets › Details gains "Compare models on it", and Delete names the comparisons
   that use the dataset first. Evaluate › Analysis's "Dataset manifest" block is now one line,
   "Datasets are in Library", and reports and bundles read the dataset from Library (#96).
+  With a dataset in Library, step 2 starts from it and the older sources fold under "Other ways
+  to choose cases". One results file (or run) is counted at a time, the newest covering the most
+  cases unless another is chosen under "Results to count", so two sites' files with the same case
+  ids are never pooled; the cases shown before Run are the cases saved, and cases without results
+  are counted ("6 cases have no results and are left out."). A DICOM folder dataset matches results
+  named by series UID through the same keyed hash it used, and says "Results must name each case by
+  its series UID." when none match. Without a dataset, step 2 offers "Add the example set", and the
+  example set offers "Use example results for it" (two models on its one case, too few for a
+  verdict). "About this comparison" says "Newer dataset version in Library" or "Dataset deleted
+  from Library" while folded. The old stored-dataset key is removed once moved to Library.
 - **Library › Label lists, and Annotate in Review › Segment (#94).** A profile now keeps several label
   lists, one of them in use. Library › Label lists (`#/library/labels`; `#/settings/labels` and the
   palette's "labels" open it) lists Name · Labels · Used by · Updated, offers the four bundled example

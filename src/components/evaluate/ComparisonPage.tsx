@@ -37,7 +37,7 @@ import { casePairing, defaultCompareMetric, isBuiltinMetric, metricMapsByModel, 
 import type { BenchmarkRecord } from '../../lib/benchmark/types';
 import { useComparisonStore } from '../../lib/state/comparisonStore';
 import { COMPARISON_TABS, COMPARISON_TAB_TITLES, type ComparisonTab } from '../../lib/ui/evaluate-route';
-import { count } from '../../lib/ui/format';
+import { count, formatDate } from '../../lib/ui/format';
 import { directionText } from '../../lib/ui/glossary';
 import { pairedOptions, summarizeOptions } from '../../lib/ui/options-summary';
 import { cn } from '../../lib/ui/cn';
@@ -217,7 +217,7 @@ function Loaded({
     c.name === c.models.map((m) => m.name).join(' vs ') ? null : c.models.map((m) => m.name).join(' vs '),
     count(c.cases, 'case'),
     c.dataset,
-    `saved ${new Date(c.createdAt).toLocaleDateString()}`,
+    `saved ${formatDate(c.createdAt)}`,
   ]
     .filter(Boolean)
     .join(' · ');

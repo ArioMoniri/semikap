@@ -80,7 +80,7 @@ function hasValue(v: unknown): boolean {
 }
 
 /** Case id of a series: the first 12 hex characters of HMAC-SHA-256(salt, series UID). */
-async function seriesPseudonym(uid: string, salt: string): Promise<string> {
+export async function seriesCaseId(uid: string, salt: string): Promise<string> {
   return `s-${(await hmacSha256Hex(salt, `series\u0000${uid}`)).slice(0, 12)}`;
 }
 
@@ -227,7 +227,7 @@ async function caseFor(
       if ((meta as Record<string, unknown>)[k] === undefined) (meta as Record<string, unknown>)[k] = v;
     }
   }
-  const caseId = await seriesPseudonym(uid, salt);
+  const caseId = await seriesCaseId(uid, salt);
   const out: CaseManifest = { caseId, imageName: caseId, groundTruthAvailable: gt !== undefined };
   if (gt) out.referenceLabelName = `${caseId}-${gt}`;
   for (const k of ['modality', 'bodyPart', 'studyDate', 'contrast', 'manufacturer', 'modelName', 'sliceThicknessMm', 'sex', 'ageYears'] as const) {

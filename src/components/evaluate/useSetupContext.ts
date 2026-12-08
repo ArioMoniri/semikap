@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { libraryChoice, type SetupContext, type TraceCase } from '../../lib/benchmark/comparison-setup';
 import { pseudonym } from '../../lib/benchmark/export-privacy';
+import { seriesCaseId } from '../../lib/datasets/dicom-manifest';
 import { profileSalt } from '../../lib/workspace/profiles';
 import { useDatasets } from '../library/useDatasets';
 import { listRecords } from '../../lib/benchmark/store';
@@ -78,33 +79,44 @@ export function useSetupContext(
 
   const library = useDatasets(profileId);
   const datasets = useMemo(() => library.list.map(libraryChoice), [library.list]);
-  const caseKeys = useCaseKeys(profileId, records, datasets.length > 0);
+  const { caseKeys, seriesKeys, done: keysDone } = useCaseKeys(profileId, records, datasets.length > 0);
 
   const ctx = useMemo<SetupContext>(
-    () => ({ records, traces: traces ?? [], registry, files, datasets, caseKeys }),
-    [records, traces, registry, files, datasets, caseKeys]
+    () => ({ records, traces: traces ?? [], registry, files, datasets, caseKeys, seriesKeys }),
+    [records, traces, registry, files, datasets, caseKeys, seriesKeys]
   );
-  return { ctx, ready: recordsRead && traces !== null && library.ready };
+  return { ctx, ready: recordsRead && traces !== null && library.ready && keysDone };
 }
 
 /**
- * Each stored result's case id with this profile's pseudonym of it, as an
- * imported manifest keeps its case ids (lib/datasets/store.ts). Worked out
- * on this device, only while the profile has a dataset to match.
+ * Each stored result's case id with this profile's keys of it: the pseudonym
+ * an imported manifest keeps (lib/datasets/store.ts), and the case id a DICOM
+ * folder gives the series with that UID (lib/datasets/dicom-manifest.ts).
+ * Worked out only while Library has a dataset; `done` is false until the first
+ * keys are in, so step 2 does not flash "no results" on opening (later
+ * results get theirs a moment after they arrive).
  */
-function useCaseKeys(profileId: string | null, records: SetupContext['records'], needed: boolean): ReadonlyMap<string, string> {
-  const [keys, setKeys] = useState<ReadonlyMap<string, string>>(() => new Map());
+function useCaseKeys(
+  profileId: string | null,
+  records: SetupContext['records'],
+  needed: boolean
+): { caseKeys: ReadonlyMap<string, string>; seriesKeys: ReadonlyMap<string, string>; done: boolean } {
+  const [state, setState] = useState<{ of: SetupContext['records'] | null; caseKeys: ReadonlyMap<string, string>; seriesKeys: ReadonlyMap<string, string> }>(
+    () => ({ of: null, caseKeys: new Map(), seriesKeys: new Map() })
+  );
   useEffect(() => {
     if (!profileId || !needed) return;
     let live = true;
     const salt = profileSalt(profileId);
     const ids = [...new Set(records.map((r) => r.case.caseId))];
-    void Promise.all(ids.map(async (id) => [id, await pseudonym(salt, 'case', id)] as const))
-      .then((pairs) => live && setKeys(new Map(pairs)))
-      .catch(() => undefined);
+    void Promise.all(ids.map(async (id) => [id, await pseudonym(salt, 'case', id), await seriesCaseId(id, salt)] as const))
+      .then((rows) => {
+        if (live) setState({ of: records, caseKeys: new Map(rows.map(([id, p]) => [id, p])), seriesKeys: new Map(rows.map(([id, , s]) => [id, s])) });
+      })
+      .catch(() => live && setState({ of: records, caseKeys: new Map(), seriesKeys: new Map() }));
     return () => {
       live = false;
     };
   }, [profileId, records, needed]);
-  return keys;
+  return { caseKeys: state.caseKeys, seriesKeys: state.seriesKeys, done: !needed || !profileId || state.of !== null };
 }

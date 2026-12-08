@@ -17,6 +17,7 @@ import {
   chooseDataset,
   chooseLibraryDataset,
   datasetCoverage,
+  datasetResultSets,
   chooseSource,
   chooseType,
   clearDraft,
@@ -43,8 +44,8 @@ import {
   type SetupDraft,
 } from '../../lib/benchmark/comparison-setup';
 import { comparisonProblem, MAX_NAME, type CaseSource } from '../../lib/benchmark/comparisons';
-import { shortVersion } from '../../lib/datasets/store';
-import { addExampleResults } from '../../lib/benchmark/example-import';
+import { addExampleDataset, shortVersion } from '../../lib/datasets/store';
+import { addExampleDatasetResults, addExampleResults } from '../../lib/benchmark/example-import';
 import { pairImagesAndMasks } from '../../lib/benchmark/batch';
 import type { BatchProgress } from '../../lib/benchmark/batch-runner';
 import { runModelPair, saveRecords } from '../../lib/benchmark/batch-pair';
@@ -343,15 +344,45 @@ export function NewComparison({
   // "Cases from a dataset": the most recently changed Library dataset until one is chosen, or when the chosen one is gone.
   const libraries = ctx.datasets ?? [];
   const library = libraries.find((x) => x.id === draft.libraryDataset) ?? null;
-  const newestLibrary = useMemo(() => {
-    const byChange = (ctx.datasets ?? []).map((x) => x.id);
-    return byChange[byChange.length - 1] ?? null;
-  }, [ctx.datasets]);
+  const newestLibrary = useMemo(
+    () => [...(ctx.datasets ?? [])].sort((a, b) => (b.changedAt ?? '').localeCompare(a.changedAt ?? ''))[0]?.id ?? null,
+    [ctx.datasets]
+  );
+  // With a dataset in Library, step 2 starts from it; the older sources are a click away.
+  useEffect(() => {
+    if (!ready || step !== 'cases' || draft.type !== 'segmentation' || draft.source || libraries.length === 0) return;
+    setDraft((d) => chooseSource(d, 'dataset'));
+  }, [ready, step, draft.type, draft.source, libraries.length]);
   useEffect(() => {
     if (!ready || draft.source !== 'dataset' || library || !newestLibrary) return;
     setDraft((d) => chooseLibraryDataset(d, newestLibrary));
   }, [ready, draft.source, library, newestLibrary]);
   const coverage = datasetCoverage(draft, ctx);
+  // The results a dataset comparison counts: one file (or run) at a time; a new import is chosen as it arrives.
+  const resultSetsForLibrary = useMemo(() => datasetResultSets(draft, ctx), [draft, ctx]);
+  const countedSet = resultSetsForLibrary.find((x) => x.key === draft.dataset) ?? resultSetsForLibrary[0] ?? null;
+  const knownForLibrary = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!ready || draft.source !== 'dataset') return;
+    const keys = resultSetsForLibrary.map((x) => x.key);
+    const before = knownForLibrary.current;
+    knownForLibrary.current = new Set(keys);
+    const fresh = before ? keys.find((k) => !before.has(k)) : undefined;
+    if (fresh) setDraft((d) => chooseDataset(d, fresh));
+  }, [ready, draft.source, resultSetsForLibrary]);
+  const [adding, setAdding] = useState(false);
+  async function addExample(what: 'dataset' | 'results') {
+    setAdding(true);
+    setError(null);
+    try {
+      if (what === 'dataset') await addExampleDataset(profileId!);
+      else await addExampleDatasetResults(profileId);
+    } catch (e) {
+      setError(`The example could not be added: ${(e as Error).message}`);
+    } finally {
+      setAdding(false);
+    }
+  }
 
   // A new step: its issues are hidden until Next is pressed, and focus goes to its title.
   const first = useRef(true);
@@ -492,21 +523,38 @@ export function NewComparison({
   );
 
   const sources = draft.type ? typeOption(draft.type).sources : [];
+  // A Library dataset is the first way in once there is one (spec §5); the others fold away.
+  const datasetFirst = sources.includes('dataset') && libraries.length > 0;
+  const sourceCard = (s: CaseSource) => (
+    <ChoiceCard
+      key={s}
+      name="case-source"
+      checked={draft.source === s}
+      title={SOURCE_OPTIONS[s].title}
+      description={SOURCE_OPTIONS[s].description}
+      onChoose={() => update((d) => chooseSource(d, s))}
+    />
+  );
   const casesControls = (
     <>
       {sources.length > 1 && (
         <fieldset className="space-y-1.5">
           <legend className="sr-only">Where the cases come from</legend>
-          {sources.map((s: CaseSource) => (
-            <ChoiceCard
-              key={s}
-              name="case-source"
-              checked={draft.source === s}
-              title={SOURCE_OPTIONS[s].title}
-              description={SOURCE_OPTIONS[s].description}
-              onChoose={() => update((d) => chooseSource(d, s))}
-            />
-          ))}
+          {datasetFirst ? (
+            <>
+              {sourceCard('dataset')}
+              <CollapsibleSection
+                title="Other ways to choose cases"
+                defaultOpen={draft.source !== null && draft.source !== 'dataset'}
+                className="border-b-0"
+                contentClassName="space-y-1.5 pt-1.5"
+              >
+                {sources.filter((s) => s !== 'dataset').map(sourceCard)}
+              </CollapsibleSection>
+            </>
+          ) : (
+            sources.map(sourceCard)
+          )}
         </fieldset>
       )}
       {draft.type === 'segmentation' && draft.source === 'images' && (
@@ -538,21 +586,39 @@ export function NewComparison({
       {draft.source === 'dataset' &&
         (libraries.length === 0 ? (
           <InlineMessage>
-            No datasets in Library yet.{' '}
-            <a href="#/library/datasets" className="text-accent underline-offset-2 hover:underline">
-              Open datasets
-            </a>
+            <span className="block">No datasets in Library yet.</span>
+            <span className="mt-1.5 flex flex-wrap items-center gap-3">
+              <Button size="xs" variant="primary" disabled={adding || !profileId} onClick={() => void addExample('dataset')}>
+                {adding ? 'Adding…' : 'Add the example set'}
+              </Button>
+              <a href="#/library/datasets" className="text-accent underline-offset-2 hover:underline">
+                Open datasets
+              </a>
+            </span>
           </InlineMessage>
         ) : (
-          <Field label="Dataset" help="The comparison keeps the version it uses, so later changes to the dataset do not alter it.">
-            <Select value={draft.libraryDataset ?? ''} onChange={(e) => update((d) => chooseLibraryDataset(d, e.target.value))}>
-              {libraries.map((x) => (
-                <option key={x.id} value={x.id}>
-                  {x.name} · version {shortVersion(x.version)} · {count(x.cases.length, 'case')}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          <>
+            <Field label="Dataset" help="The comparison keeps the version it uses, so later changes to the dataset do not alter it.">
+              <Select value={draft.libraryDataset ?? ''} onChange={(e) => update((d) => chooseLibraryDataset(d, e.target.value))}>
+                {libraries.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name} · version {shortVersion(x.version)} · {count(x.cases.length, 'case')}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {resultSetsForLibrary.length > 1 && (
+              <Field label="Results to count" help="One file or run at a time, so two sites' files with the same case ids are never pooled.">
+                <Select value={countedSet?.key ?? ''} onChange={(e) => update((d) => chooseDataset(d, e.target.value))}>
+                  {resultSetsForLibrary.map((x) => (
+                    <option key={x.key} value={x.key}>
+                      {x.label} · {count(x.cases, 'case')}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+          </>
         ))}
       {draft.source && draft.source !== 'dataset' && draft.type !== 'agent-workups' && !(draft.type === 'segmentation' && draft.source === 'images') &&
         datasets.length > 0 && (
@@ -746,6 +812,13 @@ export function NewComparison({
                 </Td>
               </Tr>
             )}
+            {(table.uncovered ?? 0) > 0 && (
+              <Tr>
+                <Td colSpan={table.models.length + 1} className="text-muted">
+                  {count(table.uncovered!, 'case')} without results
+                </Td>
+              </Tr>
+            )}
           </tbody>
         </Table>
       )
@@ -759,8 +832,11 @@ export function NewComparison({
       <BenchmarkClassifyPanel />
     ) : draft.type === 'foundation' ? (
       <FoundationBenchmarkPanel />
-    ) : draft.type === 'segmentation' && (draft.source === 'import' || (draft.source === 'dataset' && library)) ? (
+    ) : draft.type === 'segmentation' && draft.source === 'import' ? (
       <BenchmarkResultsImportPanel />
+    ) : draft.type === 'segmentation' && draft.source === 'dataset' && library && library.kind !== 'example' ? (
+      // The example results are for other cases; the example set has its own button above.
+      <BenchmarkResultsImportPanel example={false} />
     ) : null;
   const toolTitle =
     draft.type === 'agent-workups'
@@ -886,13 +962,30 @@ export function NewComparison({
               }
             />
           </div>
+          {step !== 'type' && preview.leftOut && <p className="text-body-sm text-muted">{preview.leftOut}</p>}
           {step !== 'type' && coverage && (
             <section aria-label="Cases each model covers" className="space-y-1.5">
               <h3 className="text-body font-semibold text-fg">Cases each model covers</h3>
               {coverage.models.length === 0 ? (
-                <p className="text-body-sm text-muted">
-                  No stored results cover these {count(coverage.cases, 'case')} yet. Import results for them below.
-                </p>
+                library?.kind === 'example' ? (
+                  <div className="flex flex-wrap items-center gap-3 text-body-sm text-muted">
+                    <span>No stored results cover this example case yet.</span>
+                    <Button size="xs" disabled={adding} onClick={() => void addExample('results')}>
+                      {adding ? 'Adding…' : 'Use example results for it'}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 text-body-sm text-muted">
+                    <p>
+                      {library?.kind === 'dicom'
+                        ? 'Results must name each case by its series UID. Import a results file keyed by series UID below, or run both models on the images.'
+                        : `No stored results cover these ${count(coverage.cases, 'case')} yet. Import results that name these cases below, or run both models on the images.`}
+                    </p>
+                    <Button size="xs" onClick={() => update((d) => chooseSource(d, 'images'))}>
+                      Run on images instead
+                    </Button>
+                  </div>
+                )
               ) : (
                 <ul className="space-y-1">
                   {coverage.models.map((m) => (
