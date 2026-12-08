@@ -35,7 +35,7 @@ import { holdFocus } from '../lib/ui/focus';
  * OHIF's display grid exactly (src/lib/inference/orientation.ts).
  */
 interface Props {
-  /** Switches the left panel to the Data tab. */
+  /** Switches the left panel to the Open step. */
   onOpenData?(): void;
 }
 
@@ -243,7 +243,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
           actions={
             !volume && onOpenData ? (
               <Button size="sm" onClick={onOpenData}>
-                Open data
+                Open a series
               </Button>
             ) : undefined
           }
@@ -254,7 +254,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
           }}
         >
           {!volume
-            ? 'Open a series from the Data tab, then load a model below.'
+            ? 'Open a series in the Open step, then load a model below.'
             : 'Load an ONNX model and its manifest below.'}
         </EmptyState>
       ) : (

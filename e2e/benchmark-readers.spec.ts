@@ -61,7 +61,7 @@ test('readers are compared, fused with STAPLE and set against a model', async ({
   await openCtAvm(page);
 
   // A model result to score against the consensus later.
-  await page.getByRole('tab', { name: 'Model' }).click();
+  await page.getByRole('tab', { name: 'Run' }).click();
   await dropFiles(page.getByTestId('model-dropzone'), [example('threshold_seg.onnx'), example('threshold_seg.json')]);
   const run = page.getByRole('button', { name: 'Run model on this series' });
   await expect(run).toBeEnabled({ timeout: 30_000 });

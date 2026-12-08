@@ -241,7 +241,7 @@ When the user's device has WebGPU, the encoder + decoder run on the GPU; when it
 
 ## End-to-end happy path (current commit)
 
-1. User clicks **SAM (assisted) → Download SAM 2 Tiny** in the sidebar.
+1. User clicks **SAM (assisted) → Download SAM 2 Tiny** in the Segment step.
 2. Loader streams `~30 MB` from `huggingface.co/onnx-community/sam2-hiera-tiny/resolve/main/onnx/{encoder,decoder}.onnx` into OPFS, with a progress bar.
 3. User clicks **Encode current slice** (~1–3 s on WebGPU). Embedding cached in zustand state.
 4. User picks **Point** mode and clicks on the slice → positive prompt added.

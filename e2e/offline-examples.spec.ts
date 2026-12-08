@@ -57,7 +57,7 @@ test.describe('with no third-party hosts', () => {
     await page.goto('/');
     await expect(checklist(page)).toContainText('0 of 5');
 
-    // Step 1's Start lands on Data › Examples with the bundled example's Open button focused.
+    // Step 1's Start lands on Open › Examples with the bundled example's Open button focused.
     await checklist(page).getByRole('button', { name: 'Start' }).click();
     await waitForViewer(page);
     const open = page.getByRole('button', { name: 'Open the example' });
@@ -83,7 +83,7 @@ test.describe('with no third-party hosts', () => {
     // A finished run opens Export, which says the result comes from synthetic data.
     await expect(page.getByRole('tab', { name: 'Export', selected: true })).toBeVisible();
     await expect(page.getByText('Example result from synthetic data')).toBeVisible();
-    await page.getByRole('tab', { name: 'Model' }).click();
+    await page.getByRole('tab', { name: 'Run' }).click();
     await expect(page.getByText(/^Finished on (wasm|webgpu|webnn)/)).toBeVisible();
     await expect(page.getByRole('button', { name: /Run model on this series/ })).toBeEnabled();
 
@@ -112,11 +112,11 @@ test.describe('with no third-party hosts', () => {
   test('online with no service worker, a broken model shows its real error, not "connect once"', async ({ page }) => {
     await page.goto('/#/radiology/model');
     await waitForViewer(page);
-    await page.getByRole('tab', { name: 'Data' }).click();
+    await page.getByRole('tab', { name: 'Open' }).click();
     await page.getByRole('radio', { name: 'Examples' }).click();
     await page.getByRole('button', { name: 'Open the example' }).click();
     await expect(study(page)).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
-    await page.getByRole('tab', { name: 'Model' }).click();
+    await page.getByRole('tab', { name: 'Run' }).click();
     const manifest = JSON.parse(readFileSync('examples/offline/threshold_demo.json', 'utf8')) as Record<string, unknown>;
     delete manifest.sha256;
     manifest.name = 'Broken model';
@@ -241,7 +241,7 @@ test.describe('offline, with the service worker installed', () => {
       await page.goto('/#/radiology');
       await page.reload();
       await waitForViewer(page);
-      await page.getByRole('tab', { name: 'Data' }).click();
+      await page.getByRole('tab', { name: 'Open' }).click();
       await page.getByRole('radio', { name: 'Examples' }).click();
       await page.getByRole('button', { name: 'Open the example' }).click();
       await expect(study(page)).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });

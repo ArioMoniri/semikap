@@ -33,15 +33,15 @@ const GROUPS = [
 
 /** Shell shortcuts (src/lib/ui/workspace.ts viewForShortcut). */
 const SHORTCUTS: Array<[string[], string]> = [
-  [['Alt', 'Shift', '1'], 'Radiology'],
-  [['Alt', 'Shift', '2'], 'Pathology'],
+  [['Alt', 'Shift', '1'], 'Review › Radiology'],
+  [['Alt', 'Shift', '2'], 'Review › Pathology'],
   [['Alt', 'Shift', '3'], 'Evaluate'],
   [['Alt', 'Shift', '4'], 'Library'],
   [['Alt', 'Shift', '5'], 'Monitor'],
   [['Alt', 'Shift', '0'], 'Settings'],
   [[IS_MAC ? '⌘' : 'Ctrl', 'K'], 'Search or run a command (works in fields too)'],
   [['Up', 'Down'], 'Move between workspace buttons in the rail'],
-  [['Left', 'Right'], 'Move between tabs; resize a panel when its divider has focus'],
+  [['Left', 'Right'], 'Move between tabs and slide tools; resize a panel when its divider has focus'],
 ];
 
 function Keys({ keys }: { keys: string[] }) {

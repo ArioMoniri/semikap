@@ -43,9 +43,9 @@ test('the app starts without an error and says once that nothing will be kept', 
   await expect(page.getByText(NOTICE)).toHaveCount(1);
   await notice.getByRole('button', { name: 'Dismiss' }).click();
   await expect(notice).toHaveCount(0);
-  // A first run opens Home; the viewer starts too once Radiology is shown.
+  // A first run opens Home; the viewer starts too once Review › Radiology is shown.
   await expect(page.getByRole('main', { name: 'Home' })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Radiology', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Review', exact: true }).click();
   await waitForViewer(page);
   expect(errors).toEqual([]);
 });
@@ -67,8 +67,8 @@ test('Evaluate, Import results keeps the imported rows for the session', async (
 
 test('Pathology, the bundled example kit loads with no storage', async ({ page }) => {
   const errors = await blockStorage(page);
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Pathology', exact: true }).click();
+  await page.goto('/#/review/pathology/open');
+  await page.getByRole('radio', { name: 'Examples' }).click();
   await page.getByRole('button', { name: 'Load example slide and model' }).click();
   await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('synthetic_he_512.png');
   await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');

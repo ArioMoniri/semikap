@@ -381,7 +381,7 @@ export function PathologySamPanel({
                   key={preset.id}
                   variant="outline"
                   size="sm"
-                  className="justify-between gap-1.5"
+                  className="min-w-0 justify-between gap-1.5"
                   onClick={() => handlePreset(preset.id)}
                   title={
                     byo
@@ -389,7 +389,7 @@ export function PathologySamPanel({
                       : `Download about ${mb.toFixed(0)} MB`
                   }
                 >
-                  <span className="flex items-center gap-1.5">
+                  <span className="flex shrink-0 items-center gap-1.5">
                     {byo ? (
                       <LinkIcon className="h-3.5 w-3.5" />
                     ) : (
@@ -397,7 +397,7 @@ export function PathologySamPanel({
                     )}
                     {preset.manifest.name}
                   </span>
-                  <span className="text-caption text-muted">
+                  <span className="min-w-0 truncate text-caption text-muted">
                     {byo ? 'your URL' : `${mb.toFixed(0)} MB`} · {preset.manifest.license}
                   </span>
                 </Button>

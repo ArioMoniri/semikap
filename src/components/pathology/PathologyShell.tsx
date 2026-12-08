@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Crosshair, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
+import { Crosshair, X } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { CollapsibleSection } from '../ui/Collapsible';
+import { KeyValue, Section } from '../ui/Panel';
+import { Segmented, Tabs, tabPanelProps } from '../ui/Tabs';
+import { LeftPanel } from '../shell/LeftPanel';
+import { InspectorFrame } from '../shell/Inspector';
+import { REOPEN_EVENT, panelNav, type ReopenPicker } from '../../lib/ui/commands';
+import type { PanelId } from '../../lib/ui/workspace';
 import { useAppStore } from '../../lib/state/store';
 import { PathologySlidePicker } from './PathologySlidePicker';
 import { PathologyModelPicker } from './PathologyModelPicker';
@@ -38,15 +44,33 @@ export interface ModelResult {
   model: PathologyModelRecord;
 }
 
+type Step = PanelId<'pathology'>;
+type SlideSource = 'local' | 'examples';
+
+const STEP_TABS = panelNav('pathology').map(({ id, label }) => ({ id, label }));
+
 interface Props {
-  sidebarWidth: number;
-  sidebarCollapsed: boolean;
-  onToggleSidebar(): void;
+  /** The step tab shown (Open, Run, Segment, Export). */
+  step: Step;
+  onStep(step: Step): void;
+  /** Change the step without moving focus there (a finished run readies Export). */
+  readyStep(step: Step): void;
+  /** Left panel width, shared with Radiology. */
+  width: number;
+  onWidth(w: number): void;
+  collapsed: boolean;
+  /** The Details inspector (top bar toggle), shared with Radiology. */
+  inspectorOpen: boolean;
 }
 
-/** Pathology mode: OpenSeadragon viewer for non-DICOM slides, tile-based
- *  ONNX inference, SAM, measurement and export. */
-export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar }: Props) {
+/**
+ * Review › Pathology: the same four steps as Radiology in the left panel
+ * (Open, Run, Segment, Export), the OpenSeadragon viewer for non-DICOM slides
+ * in the centre with its tools as a floating bar, and Details (slide and
+ * model information) on the right. Tile-based ONNX inference, SAM,
+ * measurement and export.
+ */
+export function PathologyShell({ step, onStep, readyStep, width, onWidth, collapsed, inspectorOpen }: Props) {
   const [slide, setSlide] = useState<PickedSlide | null>(null);
   const [meta, setMeta] = useState<SlideMetadata | null>(null);
   const [mpp, setMpp] = useState<SlideCalibration | null>(null);
@@ -60,7 +84,7 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
   const [samMode, setSamMode] = useState<SamMode>('off');
   const [samRoiSize, setSamRoiSize] = useState(2048);
   const [samMask, setSamMask] = useState<SamMaskRecord | null>(null);
-  const [exportOpen, setExportOpen] = useState(false);
+  const [source, setSource] = useState<SlideSource>('local');
   const [error, setError] = useState<string | null>(null);
   const [slideHash, setSlideHash] = useState<Promise<string> | null>(null);
   /** Display window of a slide with more than 8 bits per sample. */
@@ -77,6 +101,15 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
 
   const viewerRef = useRef<PathologyViewerHandle | null>(null);
   const viewer = useCallback(() => viewerRef.current?.viewer() ?? null, []);
+
+  // A recent slide opened again from Home or the palette is chosen from Local.
+  useEffect(() => {
+    const onReopen = (e: Event) => {
+      if ((e as CustomEvent<ReopenPicker>).detail === 'pathology-slide') setSource('local');
+    };
+    window.addEventListener(REOPEN_EVENT, onReopen);
+    return () => window.removeEventListener(REOPEN_EVENT, onReopen);
+  }, []);
 
   const handleSlide = useCallback(
     async (s: PickedSlide) => {
@@ -194,7 +227,7 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
   const handleResult = useCallback(
     (output: PathologyRunOutput, record: PathologyModelRecord) => {
       setResult({ output, model: record });
-      setExportOpen(true);
+      readyStep('export');
       const colors = resolveLabelColors(record.manifest.output);
       viewer()?.setOverlay('model', {
         rgba: labelBufferToRgba(
@@ -210,7 +243,7 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
         opacity: 0.55,
       });
     },
-    [viewer]
+    [viewer, readyStep]
   );
 
   const handleModelLoaded = useCallback((m: PathologyModelRecord) => {
@@ -242,136 +275,124 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
 
   const errors = [...(error ? [error] : []), ...storeErrors.map((e) => e.message)];
 
+  const openExample = () => {
+    setSource('examples');
+    onStep('open');
+  };
+
   return (
-    <main aria-label="Pathology" data-view="pathology" tabIndex={-1} className="flex min-h-0 flex-1 outline-none">
-      <aside
-        className={
-          sidebarCollapsed
-            ? 'hidden'
-            : 'flex min-h-0 shrink-0 flex-col overflow-y-auto border-r border-line bg-panel'
-        }
-        style={sidebarCollapsed ? undefined : { width: sidebarWidth }}
-        aria-label="Pathology controls"
-      >
-        {errors.length > 0 ? (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-sm border border-line p-2 text-body-sm text-danger"
-          >
-            <ul className="min-w-0 flex-1 space-y-1 whitespace-pre-wrap break-words">
-              {errors.map((m, i) => (
-                <li key={i}>{m}</li>
-              ))}
-            </ul>
-            <button
-              type="button"
-              aria-label="Dismiss errors"
-              onClick={() => {
-                setError(null);
-                clearStoreErrors();
-              }}
-              className="rounded p-0.5 hover:bg-hover"
+    <main aria-label="Pathology" data-view="pathology" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none">
+      <LeftPanel width={width} onWidth={onWidth} collapsed={collapsed} label="Pathology panel">
+        <Tabs items={STEP_TABS} value={step} onChange={onStep} label="Pathology steps" idBase="path" />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {errors.length > 0 ? (
+            <div
+              role="alert"
+              className="m-3 flex items-start gap-2 rounded-sm border border-line p-2 text-body-sm text-danger"
             >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        ) : null}
-
-        <CollapsibleSection title="Slide" defaultOpen>
-          <PathologySlidePicker onPicked={handleSlide} onError={setError} current={slide} />
-          {display ? (
-            <DisplayWindowControls
-              auto={display.auto}
-              current={display.current}
-              onApply={handleDisplayRange}
-            />
+              <ul className="min-w-0 flex-1 space-y-1 whitespace-pre-wrap break-words">
+                {errors.map((m, i) => (
+                  <li key={i}>{m}</li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                aria-label="Dismiss errors"
+                onClick={() => {
+                  setError(null);
+                  clearStoreErrors();
+                }}
+                className="rounded p-0.5 hover:bg-hover"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           ) : null}
-        </CollapsibleSection>
 
-        <CollapsibleSection title="Examples" defaultOpen={!slide}>
-          <PathologyExamplesPanel
-            onSlide={handleSlide}
-            onModel={handleModelLoaded}
-            onError={setError}
-          />
-        </CollapsibleSection>
+          <div {...tabPanelProps('path', 'open', step === 'open')}>
+            <div className="px-3 pt-3">
+              <Segmented<SlideSource>
+                label="Slide source"
+                className="w-full [&>button]:flex-1"
+                items={[
+                  { id: 'local', label: 'Local' },
+                  { id: 'examples', label: 'Examples' },
+                ]}
+                value={source}
+                onChange={setSource}
+              />
+            </div>
+            {source === 'local' && (
+              <Section title="Slide">
+                <PathologySlidePicker onPicked={handleSlide} onError={setError} current={slide} />
+              </Section>
+            )}
+            {source === 'examples' && (
+              <Section title="Example">
+                <PathologyExamplesPanel onSlide={handleSlide} onModel={handleModelLoaded} onError={setError} />
+              </Section>
+            )}
+            {display ? (
+              <Section title="Display window">
+                <DisplayWindowControls auto={display.auto} current={display.current} onApply={handleDisplayRange} />
+              </Section>
+            ) : null}
+          </div>
 
-        <CollapsibleSection title="Model" defaultOpen>
-          <PathologyModelPicker onLoaded={handleModelLoaded} current={model} />
-        </CollapsibleSection>
+          <div {...tabPanelProps('path', 'run', step === 'run')}>
+            <Section title="Model">
+              <PathologyModelPicker onLoaded={handleModelLoaded} current={model} />
+            </Section>
+            <Section title="Run">
+              <PathologyInferencePanel
+                slide={slide}
+                meta={meta}
+                mpp={mpp}
+                model={model}
+                onManualMpp={handleManualMpp}
+                getVisibleRegion={() => viewer()?.getVisibleRegion() ?? null}
+                getDisplayRange={() => viewer()?.display?.current() ?? null}
+                onResult={handleResult}
+              />
+            </Section>
+          </div>
 
-        <CollapsibleSection title="Inference" defaultOpen>
-          <PathologyInferencePanel
-            slide={slide}
-            meta={meta}
-            mpp={mpp}
-            model={model}
-            onManualMpp={handleManualMpp}
-            getVisibleRegion={() => viewer()?.getVisibleRegion() ?? null}
-            getDisplayRange={() => viewer()?.display?.current() ?? null}
-            onResult={handleResult}
-          />
-        </CollapsibleSection>
+          <div {...tabPanelProps('path', 'segment', step === 'segment')}>
+            <Section title="Segment with SAM">
+              <PathologySamPanel
+                viewerRef={viewerRef}
+                hasSlide={!!slide}
+                mode={samMode}
+                onModeChange={handleSamMode}
+                roiSize={samRoiSize}
+                onRoiSizeChange={setSamRoiSize}
+                committed={samMask}
+                onCommit={setSamMask}
+              />
+            </Section>
+            <p className="px-3 pb-3 text-caption text-muted">
+              To paint a mask by hand, use the brush and eraser in the bar over the slide.
+            </p>
+          </div>
 
-        <CollapsibleSection title="SAM" defaultOpen={false}>
-          <PathologySamPanel
-            viewerRef={viewerRef}
-            hasSlide={!!slide}
-            mode={samMode}
-            onModeChange={handleSamMode}
-            roiSize={samRoiSize}
-            onRoiSizeChange={setSamRoiSize}
-            committed={samMask}
-            onCommit={setSamMask}
-          />
-        </CollapsibleSection>
-
-        <CollapsibleSection title="Tools" defaultOpen>
-          <PathologyTools
-            viewer={viewer}
-            enabled={!!slide}
-            dragMode={dragMode}
-            onDragMode={handleDragMode}
-            brushLabel={brushLabel}
-            onBrushLabel={handleBrushLabel}
-            brushRadius={brushRadius}
-            onBrushRadius={handleBrushRadius}
-          />
-        </CollapsibleSection>
-
-        <CollapsibleSection title="Export" open={exportOpen} onOpenChange={setExportOpen}>
-          <PathologyExportPanel
-            result={result}
-            slide={slide}
-            meta={meta}
-            mpp={mpp}
-            measurement={measurement}
-            samMask={samMask}
-            slideHash={slideHash}
-            viewer={viewer}
-          />
-        </CollapsibleSection>
-
-        <CollapsibleSection title="Slide info" defaultOpen={false}>
-          <SlideInfo meta={meta} mpp={mpp} />
-        </CollapsibleSection>
-      </aside>
+          <div {...tabPanelProps('path', 'export', step === 'export')}>
+            <Section>
+              <PathologyExportPanel
+                result={result}
+                slide={slide}
+                meta={meta}
+                mpp={mpp}
+                measurement={measurement}
+                samMask={samMask}
+                slideHash={slideHash}
+                viewer={viewer}
+              />
+            </Section>
+          </div>
+        </div>
+      </LeftPanel>
 
       <section className="dark relative flex-1 min-h-0 min-w-0 bg-viewer text-fg" aria-label="Whole-slide viewer">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onToggleSidebar}
-          aria-label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
-          title={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
-          className="absolute left-2 top-2 z-30 h-7 w-7 rounded-sm border border-line bg-viewer p-0 text-muted backdrop-blur hover:bg-viewer"
-        >
-          {sidebarCollapsed ? (
-            <PanelLeftOpen className="h-3.5 w-3.5" />
-          ) : (
-            <PanelLeftClose className="h-3.5 w-3.5" />
-          )}
-        </Button>
         <PathologyViewer ref={viewerRef} />
 
         {samLoaded && slide ? (
@@ -383,62 +404,112 @@ export function PathologyShell({ sidebarWidth, sidebarCollapsed, onToggleSidebar
           />
         ) : null}
 
-        {meta && (
-          <div
-            className="pointer-events-none absolute left-11 top-2 z-20 max-w-[60%] rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted backdrop-blur"
-            role="status"
-            aria-label="Slide metadata"
-          >
-            <div className="truncate font-medium" title={meta.sourceName}>
-              {meta.sourceName}
-            </div>
-            <div className="text-muted">
-              {meta.width.toLocaleString('en')} × {meta.height.toLocaleString('en')} px · {meta.levels}{' '}
-              level{meta.levels === 1 ? '' : 's'} ·{' '}
-              {mpp ? `${mpp.x.toFixed(3)} µm/px` : 'resolution unknown'}
-              {meta.vendor ? ` · ${meta.vendor}` : ''}
-            </div>
-          </div>
-        )}
+        {slide ? (
+          <PathologyTools
+            viewer={viewer}
+            dragMode={dragMode}
+            onDragMode={handleDragMode}
+            brushLabel={brushLabel}
+            onBrushLabel={handleBrushLabel}
+            brushRadius={brushRadius}
+            onBrushRadius={handleBrushRadius}
+          />
+        ) : null}
 
-        {probe && meta && (
-          <div
-            className="pointer-events-none absolute right-2 top-2 z-20 flex items-center gap-2 rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted backdrop-blur"
-            role="status"
-            aria-label="Cursor position"
-          >
-            <Crosshair className="h-3 w-3" />
-            <span className="tabular-nums text-muted">
-              {probe.px[0].toFixed(0)}, {probe.px[1].toFixed(0)} px
-            </span>
-            {probe.mpp ? (
+        {/* Readouts sit bottom left, clear of the tool bar (top) and the navigator (bottom right). */}
+        <div className="pointer-events-none absolute bottom-2 left-2 z-20 flex max-w-[60%] flex-col items-start gap-1">
+          {measurement && (
+            <div
+              className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-warning backdrop-blur"
+              role="status"
+              aria-label="Distance measurement"
+            >
+              {formatLength(measurement)}
+            </div>
+          )}
+          {probe && meta && (
+            <div
+              className="flex items-center gap-2 rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted backdrop-blur"
+              role="status"
+              aria-label="Cursor position"
+            >
+              <Crosshair className="h-3 w-3" />
               <span className="tabular-nums text-muted">
-                {(probe.px[0] * probe.mpp[0]).toFixed(1)}, {(probe.px[1] * probe.mpp[1]).toFixed(1)}{' '}
-                µm
+                {probe.px[0].toFixed(0)}, {probe.px[1].toFixed(0)} px
               </span>
-            ) : null}
-          </div>
-        )}
-
-        {measurement && (
-          <div
-            className="pointer-events-none absolute bottom-2 left-2 z-20 rounded-sm border border-line 0/15 px-2.5 py-1.5 text-caption text-warning backdrop-blur"
-            role="status"
-            aria-label="Distance measurement"
-          >
-            {formatLength(measurement)}
-          </div>
-        )}
+              {probe.mpp ? (
+                <span className="tabular-nums text-muted">
+                  {(probe.px[0] * probe.mpp[0]).toFixed(1)}, {(probe.px[1] * probe.mpp[1]).toFixed(1)}{' '}
+                  µm
+                </span>
+              ) : null}
+            </div>
+          )}
+          {meta && (
+            <div
+              className="max-w-full rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted backdrop-blur"
+              role="status"
+              aria-label="Slide metadata"
+            >
+              <div className="truncate font-medium" title={meta.sourceName}>
+                {meta.sourceName}
+              </div>
+              <div className="text-muted">
+                {meta.width.toLocaleString('en')} × {meta.height.toLocaleString('en')} px · {meta.levels}{' '}
+                level{meta.levels === 1 ? '' : 's'} ·{' '}
+                {mpp ? `${mpp.x.toFixed(3)} µm/px` : 'resolution unknown'}
+                {meta.vendor ? ` · ${meta.vendor}` : ''}
+              </div>
+            </div>
+          )}
+        </div>
 
         {!slide && (
           <div className="pointer-events-none absolute inset-0 grid place-items-center">
-            <EmptyState title="No slide open">
-              Open an OME-TIFF, TIFF, SVS, NDPI, PNG or JPEG from the Slide section, or load the synthetic
-              H&amp;E example. Slides and models stay on this device.
+            <EmptyState
+              title="No slide open"
+              className="pointer-events-auto"
+              actions={
+                <>
+                  <Button
+                    variant="primary"
+                    onClick={() => {
+                      setSource('local');
+                      onStep('open');
+                    }}
+                  >
+                    Choose a slide
+                  </Button>
+                  <Button onClick={openExample}>Open an example</Button>
+                </>
+              }
+            >
+              Open a slide from this computer, or try the synthetic H&amp;E example. Slides and models stay on this
+              device.
             </EmptyState>
           </div>
         )}
       </section>
+
+      {inspectorOpen && (
+        <InspectorFrame>
+          <CollapsibleSection title="Slide" defaultOpen>
+            <SlideInfo meta={meta} mpp={mpp} />
+          </CollapsibleSection>
+          {model && (
+            <CollapsibleSection title="Model" defaultOpen>
+              <KeyValue
+                rows={[
+                  ['Name', model.manifest.name],
+                  ['Version', model.manifest.version],
+                  ['File', <span title={model.fileName}>{model.fileName}</span>],
+                  ['SHA-256', <span className="font-mono" title={model.hash}>{model.hash.slice(0, 12)}</span>],
+                ]}
+              />
+            </CollapsibleSection>
+          )}
+        </InspectorFrame>
+      )}
     </main>
   );
 }
@@ -447,7 +518,7 @@ function SlideInfo({ meta, mpp }: { meta: SlideMetadata | null; mpp: SlideCalibr
   if (!meta) {
     return (
       <div className="text-body-sm text-muted">
-        Load a slide to see its pyramid and calibration.
+        Open a slide to see its pyramid and calibration.
       </div>
     );
   }

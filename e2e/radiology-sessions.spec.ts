@@ -64,14 +64,14 @@ test.describe('study and profile state', () => {
     await page.goto('/#/radiology');
     await waitForViewer(page);
     const frame = await openCtAvm(page);
-    await page.getByRole('tab', { name: 'Model' }).click();
+    await page.getByRole('tab', { name: 'Run' }).click();
     await dropFiles(page.getByTestId('model-dropzone'), thresholdModelFiles());
     const run = page.getByRole('button', { name: 'Run model on this series' });
     await expect(run).toBeEnabled({ timeout: 30_000 });
     await run.click();
     await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
     // The finished run moves to the Export panel; the cached list is under Model.
-    await page.getByRole('tab', { name: 'Model' }).click();
+    await page.getByRole('tab', { name: 'Run' }).click();
     const cachedModel = page.getByRole('button', { name: /Intensity-Threshold-Test 1\.0\.0/ });
     await expect(cachedModel).toBeVisible();
 
@@ -87,8 +87,8 @@ test.describe('study and profile state', () => {
 
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open');
     await expect.poll(() => activeDisplaySets(frame), { timeout: 60_000 }).toBe(0);
-    await page.getByRole('tab', { name: 'Model' }).click();
-    await expect(page.getByRole('tabpanel', { name: 'Model' }).getByText('No series open')).toBeVisible();
+    await page.getByRole('tab', { name: 'Run' }).click();
+    await expect(page.getByRole('tabpanel', { name: 'Run' }).getByText('No series open')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Loaded model' })).toHaveCount(0);
     await expect(run).toHaveCount(0);
     await expect(page.getByText('Models you load are kept in this browser and listed here.')).toBeVisible();
@@ -99,7 +99,7 @@ test.describe('study and profile state', () => {
     const again = await openProfiles(page);
     await again.getByRole('button', { name: 'Local', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Profile: Local' })).toBeVisible();
-    await page.getByRole('tab', { name: 'Model' }).click();
+    await page.getByRole('tab', { name: 'Run' }).click();
     await expect(cachedModel).toBeVisible();
     expect(dialogs).toHaveLength(1);
   });
@@ -248,7 +248,7 @@ test.describe('study and profile state', () => {
     });
     await page.goto('/#/radiology');
     await waitForViewer(page);
-    await page.getByRole('tab', { name: 'Model' }).click();
+    await page.getByRole('tab', { name: 'Run' }).click();
     let choosers = 0;
     page.on('filechooser', () => choosers++);
     const chooser = page.waitForEvent('filechooser');

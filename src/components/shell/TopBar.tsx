@@ -3,11 +3,12 @@ import { PanelRight, Search } from 'lucide-react';
 import { useAppStore } from '../../lib/state/store';
 import { convertLocalStudyAs } from '../../lib/ohif/session';
 import { VIEW_TITLES, paletteShortcutLabel } from '../../lib/ui/commands';
-import type { View } from '../../lib/ui/workspace';
+import { isReviewMode, type ReviewMode, type View } from '../../lib/ui/workspace';
 import { Button } from '../ui/Button';
 import { IS_MAC } from './useNav';
 import { ThemeToggle } from '../ThemeToggle';
 import { WorkspacePicker } from '../WorkspacePicker';
+import { ReviewSwitch } from './ReviewSwitch';
 import { cn } from '../../lib/ui/cn';
 
 
@@ -64,14 +65,17 @@ export function StudyContext() {
 }
 
 /**
- * 40px top bar: wordmark (a link to Home) and current view on the left, the open study in
- * the centre (Radiology), search, profile and theme on the right. No version,
- * badges or links here; those live in the status bar and Settings.
+ * 40px top bar: wordmark (a link to Home) and current view on the left (in
+ * Review, a breadcrumb whose viewer name switches between Radiology and
+ * Pathology), the open study in the centre (Radiology), search, Details,
+ * profile and theme on the right. No version, badges or links here; those
+ * live in the status bar and Settings.
  */
 export function TopBar({
   view,
   onHome,
   onSearch,
+  onReview,
   context,
   inspector,
 }: {
@@ -80,6 +84,8 @@ export function TopBar({
   onHome(): void;
   /** Opens the command palette. */
   onSearch(): void;
+  /** Switches Review between its viewers (the breadcrumb menu). */
+  onReview?(mode: ReviewMode): void;
   context?: ReactNode;
   inspector?: { open: boolean; toggle(): void } | undefined;
 }) {
@@ -96,7 +102,11 @@ export function TopBar({
           TAMIAS
         </button>
         <span aria-hidden="true" className="h-4 w-px bg-line" />
-        <span className="text-body text-muted">{VIEW_TITLES[view]}</span>
+        {isReviewMode(view) && onReview ? (
+          <ReviewSwitch mode={view} onSwitch={onReview} />
+        ) : (
+          <span className="text-body text-muted">{VIEW_TITLES[view]}</span>
+        )}
       </div>
       <div className="flex min-w-0 flex-1 justify-center">{context}</div>
       <div className="flex shrink-0 items-center gap-1">

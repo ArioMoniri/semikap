@@ -876,7 +876,7 @@ export function BenchmarkWorkspace({
                 title="Before you can score"
                 items={scorePrerequisites({ hasPrediction: !!result || !!predSegId, hasReference: !!reference }).map((i) =>
                   i.id === 'prediction' && segmentations.length === 0
-                    ? { ...i, action: <PrerequisiteLink href="#/radiology/model">Open Radiology</PrerequisiteLink> }
+                    ? { ...i, action: <PrerequisiteLink href="#/review/radiology/run">Open Radiology</PrerequisiteLink> }
                     : i
                 )}
               >

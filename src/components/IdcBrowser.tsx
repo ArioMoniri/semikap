@@ -343,7 +343,7 @@ export function IdcBrowser() {
         >
           <div className="col-span-2 flex items-end gap-2">
             <Field label="Collection" className="flex-1">
-              <Select value={collection} onChange={(e) => setCollection(e.target.value)}>
+              <Select value={collection} onChange={(e) => setCollection(e.target.value)} data-reopen="radiology-idc">
                 <option value="">{collectionsStatus === 'loading' ? 'Any (loading the list)' : 'Any'}</option>
                 {(collections ?? []).map((c) => (
                   <option key={c.id} value={c.id}>
