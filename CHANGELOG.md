@@ -8,6 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Verdict sentence on the Leaderboard (UX PR 11, Level 0).** The paired comparison now opens with
+  an answer: a chip (Clear difference, No clear difference, Equivalent within margin, Too few
+  cases, Not comparable), one sentence such as "nnUNet-3d overlaps the reference better than
+  UNet-baseline: Dice +0.034 (95% CI +0.027 to +0.042) across 18 patients.", a one-line "How we
+  decided" with Details behind it, up to four headline measures (the deciding one marked, the others
+  marked Context), and one Export report action; the report now opens with the answer. It reads the
+  existing paired tests (`src/lib/benchmark/verdict.ts`, rules in docs/EVALUATION.md). With 3 or more
+  models the ranking gets Best, Best (tied), Similar or Worse per row (all-pairs mode). Distance
+  measures where one model has no boundary on many cases read Not comparable instead of Clear;
+  cases with no boundary for either model (an empty reference) are only noted. With several
+  corrected comparisons the interval is the Bonferroni simultaneous interval, labelled as such.
+  "Try with example data" now moves focus to the answer.
+
 - **Home and a labelled rail (UX Phase 1, PR 7).** A first run (no address, nothing stored) opens
   Home (`#/home`): four task cards (Compare two models, Check a model over time, Review a study,
   Annotate) and four smaller links, all read from the command registry so Home, the rail and the
@@ -121,6 +134,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - Ages built from years now use the dashboard age groups (<18, 18-29, ..., 70+).
 
 ### Changed
+
+- **Paired comparisons count patients, not cases, when patients have several cases.** The paired
+  t-test, the Holm/BH significance marks, the rank, TOST and the verdict now use per-patient mean
+  differences (df = patients − 1) whenever some patient has more than one shared case. This changes
+  the significance marks for such imports, including the bundled example (18 patients, 24 cases):
+  under the null with 4 correlated cases per patient the case-level test was marked significant in
+  31% to 43% of runs at α = 0.05. The case-level test and the patient bootstrap stay in the details,
+  labelled. A rank no longer contradicts a pairwise result (scenario E ties instead).
 
 - **README rewritten (G9, #16).** Plain description of what each workspace does, what stays
   local, how to run it and how to bring a model, with screenshots of the app in use

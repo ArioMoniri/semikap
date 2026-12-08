@@ -10,7 +10,8 @@
  *    adjusted p-values for a family of comparisons.
  *  - {@link pairedLeaderboard}: all pairwise (or vs-baseline) paired t-tests across
  *    several models, multiplicity-adjusted, with a rank that ties models whose
- *    difference is not significant.
+ *    difference is not significant. With several cases per patient the tests run
+ *    on per-patient mean differences.
  *
  * Cases are aligned by case id ({@link alignByCase}); unpaired and non-finite cases
  * are dropped and reported, never silently imputed.
@@ -69,6 +70,10 @@ export interface PairAlignment {
   onlyB: string[];
   /** Case ids present in both but with a non-finite value on either side. */
   nonFinite: string[];
+  /** Of `nonFinite`, the ids whose A value is non-finite (an empty prediction gives no HD95). */
+  nonFiniteA: string[];
+  /** Of `nonFinite`, the ids whose B value is non-finite. */
+  nonFiniteB: string[];
 }
 
 /** Pair two per-case metric maps by case id; report everything that was dropped. */
@@ -76,7 +81,7 @@ export function alignByCase(
   a: ReadonlyMap<string, number>,
   b: ReadonlyMap<string, number>,
 ): PairAlignment {
-  const out: PairAlignment = { caseIds: [], a: [], b: [], onlyA: [], onlyB: [], nonFinite: [] };
+  const out: PairAlignment = { caseIds: [], a: [], b: [], onlyA: [], onlyB: [], nonFinite: [], nonFiniteA: [], nonFiniteB: [] };
   for (const [id, va] of a) {
     const vb = b.get(id);
     if (vb === undefined) {
@@ -85,6 +90,8 @@ export function alignByCase(
     }
     if (!Number.isFinite(va) || !Number.isFinite(vb)) {
       out.nonFinite.push(id);
+      if (!Number.isFinite(va)) out.nonFiniteA.push(id);
+      if (!Number.isFinite(vb)) out.nonFiniteB.push(id);
       continue;
     }
     out.caseIds.push(id);
@@ -388,15 +395,43 @@ export interface PairComparison {
   /** The better-scoring model of the pair (by mean on the paired cases), or the non-baseline model. */
   a: string;
   b: string;
-  alignment: { n: number; onlyA: string[]; onlyB: string[]; nonFinite: string[] };
+  alignment: {
+    n: number;
+    onlyA: string[];
+    onlyB: string[];
+    nonFinite: string[];
+    /** Of `nonFinite`: A's value is missing (e.g. no HD95 for an empty prediction). */
+    nonFiniteA: string[];
+    nonFiniteB: string[];
+  };
+  /**
+   * The paired t-test on the cases. When some patient has several cases this
+   * ignores that they are correlated, so it is detail only: `inference` decides.
+   */
   test: PairedTResult | null;
-  /** Adjusted two-sided p (NaN when the test could not run). */
+  /**
+   * What the decision is made on: 'patient' when some patient has several of the
+   * shared cases (the test then runs on each patient's mean difference), else 'case'.
+   */
+  unit: 'case' | 'patient';
+  /** Independent units: patients for unit 'patient', else cases. */
+  units: number;
+  /**
+   * The test the significance, the adjustment and the rank use: the paired t-test
+   * on patient means (df = patients − 1) for unit 'patient', else `test`. Null when
+   * it could not run (fewer than 2 cases, or all cases from 1 patient).
+   */
+  inference: PairedTResult | null;
+  /** Largest |A − B| over the paired cases (NaN when none). */
+  maxAbsDiff: number;
+  /** Adjusted two-sided p of `inference` (NaN when it could not run). */
   pAdjusted: number;
   significant: boolean;
+  /** TOST on the same unit as `inference`. */
   tost?: TostResult;
-  /** vs-baseline mode with a margin: is model `a` non-inferior to the baseline `b`? */
+  /** vs-baseline mode with a margin: is model `a` non-inferior to the baseline `b`? (same unit as `inference`) */
   nonInferiority?: NonInferiorityResult;
-  /** Patient-level paired bootstrap of the mean difference (when patient ids are known). */
+  /** Patient-level paired bootstrap of the mean difference (when patient ids are known); detail only. */
   clusterBootstrap?: ClusterBootstrapResult;
   error?: string;
 }
@@ -458,12 +493,23 @@ function compare(x: LeaderboardModel, y: LeaderboardModel, orient: 'better-first
   const base = {
     a: first.id,
     b: second.id,
-    alignment: { n: al.caseIds.length, onlyA: al.onlyA, onlyB: al.onlyB, nonFinite: al.nonFinite },
+    alignment: {
+      n: al.caseIds.length,
+      onlyA: al.onlyA,
+      onlyB: al.onlyB,
+      nonFinite: al.nonFinite,
+      nonFiniteA: al.nonFiniteA,
+      nonFiniteB: al.nonFiniteB,
+    },
+    maxAbsDiff: al.a.reduce((m, v, i) => Math.max(m, Math.abs(v - al.b[i]!)), al.a.length ? 0 : NaN),
   };
   if (al.caseIds.length < 2) {
     return {
       ...base,
       test: null,
+      unit: 'case',
+      units: al.caseIds.length,
+      inference: null,
       pAdjusted: NaN,
       significant: false,
       error:
@@ -473,13 +519,39 @@ function compare(x: LeaderboardModel, y: LeaderboardModel, orient: 'better-first
     };
   }
   const test = pairedTTest(al.a, al.b, { alpha });
-  const out: PairComparison = { ...base, test, pAdjusted: test.pTwoSided, significant: false };
-  if (margin !== undefined && margin > 0) {
-    out.tost = tostPaired(al.a, al.b, -margin, margin, alpha);
-    if (orient === 'vs-baseline') out.nonInferiority = nonInferiorityPaired(al.a, al.b, margin, { higherIsBetter, alpha });
+  const cl = ctx.clusterOf ? al.caseIds.map((id) => ctx.clusterOf!(id) ?? `case:${id}`) : null;
+  const patients = cl ? patientMeans(al.a, al.b, cl) : null;
+  const clustered = patients !== null && patients.a.length < al.caseIds.length;
+  if (clustered && patients.a.length < 2) {
+    return {
+      ...base,
+      test,
+      unit: 'patient',
+      units: patients.a.length,
+      inference: null,
+      pAdjusted: NaN,
+      significant: false,
+      error: `All ${al.caseIds.length} shared cases come from 1 patient; at least 2 patients are needed.`,
+    };
   }
-  if (ctx.clusterOf) {
-    const cl = al.caseIds.map((id) => ctx.clusterOf!(id) ?? `case:${id}`);
+  // With several cases per patient the patient is the independent unit (cases of one patient are correlated).
+  const ua = clustered ? patients.a : al.a;
+  const ub = clustered ? patients.b : al.b;
+  const inference = clustered ? pairedTTest(ua, ub, { alpha }) : test;
+  const out: PairComparison = {
+    ...base,
+    test,
+    unit: clustered ? 'patient' : 'case',
+    units: ua.length,
+    inference,
+    pAdjusted: inference.pTwoSided,
+    significant: false,
+  };
+  if (margin !== undefined && margin > 0) {
+    out.tost = tostPaired(ua, ub, -margin, margin, alpha);
+    if (orient === 'vs-baseline') out.nonInferiority = nonInferiorityPaired(ua, ub, margin, { higherIsBetter, alpha });
+  }
+  if (cl) {
     const k = new Set(cl).size;
     if (k < cl.length && k >= 2) {
       const d = al.a.map((v, i) => v - al.b[i]!);
@@ -489,10 +561,34 @@ function compare(x: LeaderboardModel, y: LeaderboardModel, orient: 'better-first
   return out;
 }
 
+/**
+ * The better model of a comparison by its inference (patient means when clustered),
+ * or null when there is no test or no difference.
+ */
+export function betterOf(c: PairComparison, higherIsBetter: boolean): string | null {
+  const d = c.inference?.meanDiff;
+  if (d === undefined || d === 0 || Number.isNaN(d)) return null;
+  return (higherIsBetter ? d > 0 : d < 0) ? c.a : c.b;
+}
+
+/** Each patient's mean of A and of B over its cases, in first-seen order. */
+function patientMeans(a: readonly number[], b: readonly number[], cluster: readonly string[]): { a: number[]; b: number[] } {
+  const acc = new Map<string, { a: number; b: number; n: number }>();
+  cluster.forEach((c, i) => {
+    const s = acc.get(c) ?? { a: 0, b: 0, n: 0 };
+    s.a += a[i]!;
+    s.b += b[i]!;
+    s.n += 1;
+    acc.set(c, s);
+  });
+  const v = [...acc.values()];
+  return { a: v.map((s) => s.a / s.n), b: v.map((s) => s.b / s.n) };
+}
+
 function adjustFamily(comps: PairComparison[], method: Adjustment, alpha: number): void {
-  const idx = comps.map((c, i) => (c.test ? i : -1)).filter((i) => i >= 0);
+  const idx = comps.map((c, i) => (c.inference ? i : -1)).filter((i) => i >= 0);
   const adj = adjust(
-    idx.map((i) => comps[i]!.test!.pTwoSided),
+    idx.map((i) => comps[i]!.inference!.pTwoSided),
     method,
   );
   idx.forEach((i, k) => {
@@ -511,9 +607,17 @@ function adjustFamily(comps: PairComparison[], method: Adjustment, alpha: number
  *
  * Rank: models are ordered by their mean over the cases every model shares
  * (their own mean if none are shared). Walking down that order, a model joins the
- * current rank group when its all-pairs adjusted comparison with the group's
- * leader is not significant; otherwise it starts a new group whose rank is its
- * position (competition ranking: 1, 1, 3). In vs-baseline mode the rank is still
+ * current rank group unless its all-pairs adjusted comparison shows the group's
+ * leader significantly better on the cases they share; then it starts a new group
+ * whose rank is its position (competition ranking: 1, 1, 3). A significant result
+ * the other way (possible when models are scored on different cases) keeps them
+ * tied rather than contradict the ordering.
+ *
+ * Patients: when `clusterOf` is given and some patient has several of a pair's
+ * shared cases, that pair's test (and so its adjusted p, significance and the rank)
+ * runs on the patients' mean differences, df = patients − 1. Cases of one patient
+ * are correlated, so testing them as independent overstates the evidence; the
+ * case-level test and the patient-level bootstrap stay on the comparison as detail. In vs-baseline mode the rank is still
  * based on the all-pairs family (its size is returned as `rankFamilySize` so the UI
  * can say so), because a baseline-only family cannot order two non-baseline models.
  */
@@ -578,15 +682,18 @@ export function pairedLeaderboard(models: readonly LeaderboardModel[], opts: Lea
     return higherIsBetter ? ky - kx : kx - ky;
   });
 
-  const pairSig = (x: string, y: string): boolean => {
-    const c = allPairs.find((p) => (p.a === x && p.b === y) || (p.a === y && p.b === x));
-    return c?.significant ?? false;
+  // A model drops below the group leader only when the leader is significantly better
+  // on the cases they share. When the shared cases say the opposite of the ordering
+  // (models scored on different cases), the two stay tied rather than contradict.
+  const leaderClearlyBetter = (leader: string, y: string): boolean => {
+    const c = allPairs.find((p) => (p.a === leader && p.b === y) || (p.a === y && p.b === leader));
+    return c !== undefined && c.significant && betterOf(c, higherIsBetter) === leader;
   };
   const rows: LeaderboardRow[] = [];
   let leader = '';
   let groupRank = 0;
   stats.forEach((s, pos) => {
-    if (pos === 0 || pairSig(leader, s.id)) {
+    if (pos === 0 || leaderClearlyBetter(leader, s.id)) {
       leader = s.id;
       groupRank = pos + 1;
     }
@@ -601,6 +708,6 @@ export function pairedLeaderboard(models: readonly LeaderboardModel[], opts: Lea
     alpha,
     higherIsBetter,
     rankFamilySize: allPairs.length,
-    testedPairs: allPairs.filter((c) => c.test !== null).length,
+    testedPairs: allPairs.filter((c) => c.inference !== null).length,
   };
 }

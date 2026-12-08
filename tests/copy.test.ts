@@ -109,6 +109,7 @@ describe('metric headers use Term (UX spec 9.1.6)', () => {
   for (const file of [
     'src/components/BenchmarkWorkspace.tsx',
     'src/components/ModelComparePanel.tsx',
+    'src/components/ComparisonAnswer.tsx',
     'src/components/BenchmarkBatchPanel.tsx',
     'src/components/BenchmarkAnalysisPanel.tsx',
     'src/components/BenchmarkClassifyPanel.tsx',
