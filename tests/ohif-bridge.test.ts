@@ -211,8 +211,9 @@ describe('OhifBridge', () => {
       for (const l of listeners) if (l.type === 'error' && l.capture) l.cb(failed);
     }, 200);
     await expect(opening).rejects.toThrow(CONNECT_ONCE);
-    // Well inside the 8 s stall window: the failed script is the evidence.
-    expect(Date.now() - t0).toBeLessThan(3_000);
+    // Well inside the 8 s stall window: the failed script is the evidence,
+    // checked as soon as it fails rather than at the next one-second tick.
+    expect(Date.now() - t0).toBeLessThan(800);
   });
 
   it('offline with files missing, an open that keeps making progress is not cut short', async () => {

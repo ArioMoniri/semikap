@@ -288,7 +288,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   viewer's page failed before the shell started listening, the shell was never told. Back online,
   a viewer reload that fails because the connection is not quite back is tried again after 1, 2, 4
   and 8 s, and the viewer no longer says "No study open" while it is reloading, so an open waits for
-  it instead of timing out after two minutes.
+  it instead of timing out after two minutes. A viewer file that fails to load offline is acted on at
+  once instead of at the next one-second check.
 - **CI runs the Playwright suite** (Chromium) on the build, and keeps the report when it fails.
 - The model folder choice is read back after a reload. The store read the prefs before their
   storage key was defined, so every reload started from the defaults.

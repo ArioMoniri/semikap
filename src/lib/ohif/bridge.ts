@@ -567,7 +567,8 @@ export class OhifBridge {
       }
       // The connection may drop while OHIF loads the study: if a viewer file
       // then fails to load, or nothing moves for a while, say so plainly.
-      if (this.unavailable || Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
+      // A file that just failed is checked at once, not at the next tick.
+      if (this.unavailable || this.assetFailedAt > checked || Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
         checked = Date.now();
         await this.failIfAssetsMissing(this.assetFailedAt >= t0 || Date.now() - movedAt >= this.offlineStallMs);
       }
