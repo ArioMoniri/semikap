@@ -20,16 +20,13 @@ import { useMemo, useState } from 'react';
 import { ArrowDown, Download, FileUp } from 'lucide-react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import {
-  compareMetricsFor,
   defaultCompareMetric,
   isBuiltinMetric,
   classificationRunModels,
-  metricMapsByModel,
   pairClassificationRuns,
-  patientOfCase,
   type CompareMetric,
 } from '../lib/eval/compare-records';
-import { pairedLeaderboard, type Adjustment, type Leaderboard, type PairComparison } from '../lib/stats/paired-t';
+import type { Adjustment, Leaderboard, PairComparison } from '../lib/stats/paired-t';
 import { parseClsResultsFile, type ClsResultRow } from '../lib/stats/results-import';
 import { exampleResultsFile } from '../lib/benchmark/example-results';
 import {
@@ -49,6 +46,9 @@ import { PROBABILITIES_TEMPLATE } from '../lib/ui/templates';
 import { downloadText } from '../lib/ui/download';
 import { count, formatP } from '../lib/ui/format';
 import { Term } from './ui/Term';
+import type { PairedComparison } from './usePairedComparison';
+import { RankVerdictChip } from './ui/VerdictChip';
+import { ciLabel as intervalLabel, familySize, metricInfo, pairInterval, rankChips } from '../lib/benchmark/verdict';
 
 const SELECT =
   'mt-1 block h-7 w-full rounded-sm border border-line-control bg-raised px-2 text-body text-fg hover:border-muted';
@@ -82,6 +82,8 @@ function buildNu(kind: NuKind, a: number, b: number, centers: string, width: num
 function ComparisonItem({ c, lb, margin }: { c: PairComparison; lb: Leaderboard; margin: number }) {
   const dropped = c.alignment.onlyA.length + c.alignment.onlyB.length + c.alignment.nonFinite.length;
   const ci = ciLabel(lb.alpha);
+  // The interval the Answer prints: simultaneous over the family when it is corrected.
+  const sim = pairInterval(c, lb.alpha, familySize(lb), lb.adjust);
   return (
     <li className="space-y-0.5 border-t border-line pt-1">
       <div className="flex flex-wrap items-baseline justify-between gap-x-2">
@@ -94,29 +96,41 @@ function ComparisonItem({ c, lb, margin }: { c: PairComparison; lb: Leaderboard;
           adj. p {formatP(c.pAdjusted)}
         </span>
       </div>
-      {c.test ? (
+      {c.inference ? (
         <>
           <div className="tabular-nums text-muted">
-            Mean diff {fmt(c.test.meanDiff, 4)}, {ci} [{fmt(c.test.ciLow, 4)}, {fmt(c.test.ciHigh, 4)}] over{' '}
-            {c.alignment.n} pairs
+            {c.unit === 'patient' ? 'Patient means: mean diff' : 'Mean diff'} {fmt(c.inference.meanDiff, 4)}, {ci} [
+            {fmt(c.inference.ciLow, 4)}, {fmt(c.inference.ciHigh, 4)}] over{' '}
+            {c.unit === 'patient' ? `${count(c.units, 'patient')} (${count(c.alignment.n, 'case')})` : `${c.alignment.n} pairs`}
+            {sim?.simultaneous && (
+              <>
+                ; {intervalLabel(sim.level, true)} [{fmt(sim.low, 4)}, {fmt(sim.high, 4)}]
+              </>
+            )}
           </div>
           <div className={`tabular-nums ${MUTED}`}>
-            t({c.test.df}) = {fmt(c.test.t, 2)}, p {formatP(c.test.pTwoSided)} · d_z {fmt(c.test.dz, 2)} · g_av{' '}
-            {fmt(c.test.gav, 2)}
+            t({c.inference.df}) = {fmt(c.inference.t, 2)}, p {formatP(c.inference.pTwoSided)} · d_z {fmt(c.inference.dz, 2)}
+            {c.unit === 'case' && <> · g_av {fmt(c.inference.gav, 2)}</>}
           </div>
         </>
       ) : (
         <div className={MUTED}>{c.alignment.n} pairs</div>
       )}
+      {c.unit === 'patient' && c.test && (
+        <div className={`tabular-nums ${MUTED}`}>
+          Case-level, ignores that some patients have several cases: mean diff {fmt(c.test.meanDiff, 4)}, {ci} [
+          {fmt(c.test.ciLow, 4)}, {fmt(c.test.ciHigh, 4)}], t({c.test.df}) = {fmt(c.test.t, 2)}, p {formatP(c.test.pTwoSided)}
+        </div>
+      )}
       {c.clusterBootstrap && (
         <div className={`tabular-nums ${MUTED}`}>
-          Patient-level bootstrap ({c.clusterBootstrap.clusters} patients): {ci} [{fmt(c.clusterBootstrap.ciLow, 4)},{' '}
-          {fmt(c.clusterBootstrap.ciHigh, 4)}], p {formatP(c.clusterBootstrap.pValue)}
+          Patient-level bootstrap ({c.clusterBootstrap.clusters} patients, not used for the decision): {ci} [
+          {fmt(c.clusterBootstrap.ciLow, 4)}, {fmt(c.clusterBootstrap.ciHigh, 4)}], p {formatP(c.clusterBootstrap.pValue)}
         </div>
       )}
       {margin > 0 && c.tost && (
         <div className={`tabular-nums ${MUTED}`}>
-          Equivalence (TOST, ±{margin}): p {formatP(c.tost.pValue)}
+          Equivalence (TOST, ±{margin}{c.unit === 'patient' ? ', on patient means' : ''}): p {formatP(c.tost.pValue)}
           {c.tost.equivalent ? ', equivalent' : ', not shown equivalent'}
         </div>
       )}
@@ -157,13 +171,20 @@ function LeaderboardView({
   vsBaseline,
   metric,
   metricLabel,
+  higherIsBetter,
 }: {
   lb: Leaderboard;
   margin: number;
   vsBaseline: boolean;
   metric: CompareMetric;
   metricLabel: string;
+  higherIsBetter: boolean;
 }) {
+  // A chip per row against the top model, from the all-pairs comparisons (3+ models only).
+  const chips =
+    lb.testedPairs > 0
+      ? rankChips(lb, vsBaseline ? 'vs-baseline' : 'all-pairs', { metric: metricInfo(metric, metricLabel, higherIsBetter), margin })
+      : null;
   const method = lb.adjust === 'holm' ? 'Holm' : lb.adjust === 'bh' ? 'Benjamini–Hochberg' : 'no';
   const hasTies = new Set(lb.rows.map((r) => r.rank)).size < lb.rows.length;
   if (lb.testedPairs === 0) {
@@ -190,20 +211,29 @@ function LeaderboardView({
             <th className="py-1 pr-2">Rank</th>
             <th className="py-1 pr-2">Model</th>
             <th className="py-1 pr-2">Cases</th>
-            <th className="py-1">
+            <th className={chips ? 'py-1 pr-2' : 'py-1'}>
               <RankingMetricHeader metric={metric} label={metricLabel} />
             </th>
+            {chips && <th className="py-1">Against the best</th>}
           </tr>
         </thead>
         <tbody>
           {lb.rows.map((r) => (
             <tr key={r.id} className="border-t border-line align-top">
-              <td className="py-1 pr-2 tabular-nums">{r.rank}</td>
+              <td className="py-1 pr-2 tabular-nums">
+                {r.rank}
+                {r.rank > 1 && chips?.get(r.id) === 'too-few' && <span className="block text-muted">not judged</span>}
+              </td>
               <td className="break-all py-1 pr-2 font-medium text-fg">{r.id}</td>
               <td className="py-1 pr-2 tabular-nums">{r.n}</td>
-              <td className="py-1 tabular-nums">
+              <td className={chips ? 'py-1 pr-2 tabular-nums' : 'py-1 tabular-nums'}>
                 {fmt(r.mean)} ({fmt(r.sd)})
               </td>
+              {chips && (
+                <td className="py-1">
+                  <RankVerdictChip chip={chips.get(r.id) ?? null} />
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
@@ -211,6 +241,8 @@ function LeaderboardView({
       <div className={MUTED}>
         {hasTies &&
           `Tied ranks: the difference from the higher-ranked model is not significant after ${method} adjustment over all ${count(lb.rankFamilySize, 'pairwise comparison')} at α = ${lb.alpha}. `}
+        {chips && lb.rows.some((r) => r.rank > 1 && chips.get(r.id) === 'too-few') &&
+          'Not judged: too few patients or cases to separate from the first-ranked model, whatever the rank says. '}
         {lb.commonCases > 0
           ? `Ordering uses the ${count(lb.commonCases, 'case')} scored by every model.`
           : 'No case was scored by every model, so the order uses each model’s own mean.'}
@@ -577,65 +609,43 @@ export function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]
 }
 
 /**
- * Paired comparison on the leaderboard. `onShowDeLong` moves to the DeLong
+ * Paired comparison on the leaderboard (its Level 2–3 details). `paired` comes
+ * from {@link usePairedComparison}. `onShowDeLong` moves to the DeLong
  * comparison, offered when the metric (AUROC) has no per-case values.
  */
-export function ModelComparePanel({ records, onShowDeLong }: { records: BenchmarkRecord[]; onShowDeLong?: () => void }) {
-  // Starts on the task's metric (Dice for segmentation, per-case Brier for classification runs).
-  const metricOptions = useMemo(() => compareMetricsFor(records), [records]);
-  const [picked, setMetric] = useState<CompareMetric | null>(null);
-  const metric = picked && metricOptions.some((m) => m.key === picked) ? picked : defaultCompareMetric(records, { perCase: true });
-  const [mode, setMode] = useState<'all-pairs' | 'vs-baseline'>('all-pairs');
-  const [baseline, setBaseline] = useState('');
-  const [adjust, setAdjust] = useState<Adjustment>('holm');
-  const [alpha, setAlpha] = useState(0.05);
-  const [margin, setMargin] = useState(0);
-  const [excluded, setExcluded] = useState<Set<string>>(new Set());
-
-  const meta = metricOptions.find((m) => m.key === metric)!;
-  const maps = useMemo(() => metricMapsByModel(records, metric), [records, metric]);
-  const clusterOf = useMemo(() => patientOfCase(records), [records]);
-  const allModels = useMemo(() => [...maps.keys()].sort(), [maps]);
-  const models = useMemo(() => allModels.filter((m) => !excluded.has(m)), [allModels, excluded]);
-  const base = models.includes(baseline) ? baseline : (models[0] ?? '');
-  const alphaOk = alphaValid(alpha);
-
-  const { lb, error } = useMemo(() => {
-    if (models.length < 2 || !alphaOk || !meta.perCase) return { lb: null, error: null };
-    try {
-      return {
-        lb: pairedLeaderboard(
-          models.map((id) => ({ id, values: maps.get(id)! })),
-          {
-            mode,
-            baseline: base,
-            higherIsBetter: meta.higherIsBetter,
-            alpha,
-            adjust,
-            equivalenceMargin: margin,
-            clusterOf,
-            bootstrap: { seed: 20240501 },
-          },
-        ),
-        error: null,
-      };
-    } catch (e) {
-      return { lb: null, error: (e as Error).message };
-    }
-  }, [maps, models, mode, base, meta.higherIsBetter, meta.perCase, alpha, alphaOk, adjust, margin, clusterOf]);
-
-  function toggle(m: string) {
-    const next = new Set(excluded);
-    if (next.has(m)) next.delete(m);
-    else next.add(m);
-    setExcluded(next);
-  }
+export function ModelComparePanel({ paired, onShowDeLong }: { paired: PairedComparison; onShowDeLong?: () => void }) {
+  const {
+    records,
+    metricOptions,
+    metric,
+    setMetric,
+    meta,
+    mode,
+    setMode,
+    base,
+    setBaseline,
+    adjust,
+    setAdjust,
+    alpha,
+    setAlpha,
+    alphaOk,
+    margin,
+    setMargin,
+    excluded,
+    toggle,
+    allModels,
+    models,
+    lb,
+    error,
+  } = paired;
 
   return (
     <section className="space-y-2 text-body-sm" aria-label="Paired model comparison">
       <div className={MUTED}>
-        Paired t-test on per-case differences, matched by case ID. For cross-validation folds, use the corrected
-        tests under Statistical comparison below.
+        {lb?.comparisons.some((c) => c.unit === 'patient')
+          ? 'Paired t-test matched by case ID; where a patient has several cases, it tests patient means.'
+          : 'Paired t-test on per-case differences, matched by case ID.'}{' '}
+        For cross-validation folds, use the corrected tests under Statistical comparison below.
       </div>
 
       <OptionsSummary
@@ -752,7 +762,16 @@ export function ModelComparePanel({ records, onShowDeLong }: { records: Benchmar
       ) : error ? (
         <div className="text-danger">{error}</div>
       ) : (
-        lb && <LeaderboardView lb={lb} margin={margin} vsBaseline={mode === 'vs-baseline'} metric={metric} metricLabel={meta.label} />
+        lb && (
+          <LeaderboardView
+            lb={lb}
+            margin={margin}
+            vsBaseline={mode === 'vs-baseline'}
+            metric={metric}
+            metricLabel={meta.label}
+            higherIsBetter={meta.higherIsBetter}
+          />
+        )
       )}
 
       <DecisionSection records={records} alpha={alpha} />

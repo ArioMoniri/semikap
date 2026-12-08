@@ -82,6 +82,9 @@ import { profileSalt } from '../lib/workspace/profiles';
 import { BenchmarkBatchPanel } from './BenchmarkBatchPanel';
 import { BenchmarkResultsImportPanel } from './BenchmarkResultsImportPanel';
 import { DecisionSection, ModelComparePanel } from './ModelComparePanel';
+import { useComparisonAnswer, usePairedComparison } from './usePairedComparison';
+import { answerReport } from '../lib/benchmark/answer';
+import { ANSWER_ANCHOR, ComparisonAnswer } from './ComparisonAnswer';
 import { CollapsibleSection } from './ui/Collapsible';
 import { TraceEvalPanel } from './TraceEvalPanel';
 import { Term } from './ui/Term';
@@ -224,6 +227,15 @@ function dicomCaseMeta(volume: VolumeRecord | null): CaseMeta | undefined {
 const STATS_ANCHOR = 'benchmark-statistical-comparison';
 /** The Leaderboard's first result block; focus lands here after "Try with example data". */
 const LEADERBOARD_RUNS_ANCHOR = 'benchmark-segmentation-runs';
+
+/** The first element present among `ids`. */
+function firstElement(ids: string | readonly string[]): HTMLElement | null {
+  for (const id of typeof ids === 'string' ? [ids] : ids) {
+    const el = document.getElementById(id);
+    if (el) return el;
+  }
+  return null;
+}
 
 /** Scroll a block into view and move focus to it. */
 function showBlock(anchor: string): void {
@@ -393,6 +405,9 @@ export function BenchmarkWorkspace({
   const setRecords = useBenchmarkStore((s) => s.setRecords);
   const addRecord = useBenchmarkStore((s) => s.addRecord);
   const readerCases = useBenchmarkStore((s) => s.readerCases);
+  // The Leaderboard's paired comparison: its answer sits at the top, its details further down.
+  const paired = usePairedComparison(records);
+  const answer = useComparisonAnswer(paired, !hidden && page === 'leaderboard');
 
   const result = useAppStore((s) => s.result);
   const volume = useAppStore((s) => s.volume);
@@ -711,9 +726,10 @@ export function BenchmarkWorkspace({
 
   /**
    * Empty state for pages that compare scored runs (Leaderboard, Analysis).
-   * After the example loads, focus moves to the block with id `focusId`.
+   * After the example loads, focus moves to the block with id `focusId` (the
+   * first one present, when several are given).
    */
-  const noRuns = (title: string, sentence: string, focusId?: string) => (
+  const noRuns = (title: string, sentence: string, focusId?: string | readonly string[]) => (
     <EmptyState
       title={title}
       actions={
@@ -721,7 +737,7 @@ export function BenchmarkWorkspace({
           <Upload /> Import results
         </Button>
       }
-      example={{ onLoad: loadExampleResults, ...(focusId ? { focusTarget: () => document.getElementById(focusId) } : {}) }}
+      example={{ onLoad: loadExampleResults, ...(focusId ? { focusTarget: () => firstElement(focusId) } : {}) }}
       template={{ file: RESULTS_TEMPLATE }}
     >
       {sentence}
@@ -754,7 +770,11 @@ export function BenchmarkWorkspace({
       environment: environmentRows(runtimeEnvironment(backend, navigator), backend?.provider ?? 'not resolved', __APP_VERSION__),
       caseLevel: true,
       ...(band ? { readerVariability: { band, models: againstReaders } } : {}),
+      ...(answer ? { verdict: answerReport(answer) } : {}),
     });
+  }
+  function downloadReport() {
+    void fullReport().then((html) => download('tamias-benchmark-report.html', html, 'text/html'));
   }
   // One set of counts per task, so every block describes the same records the same way.
   const byTask = summarizeByTask(records);
@@ -770,9 +790,12 @@ export function BenchmarkWorkspace({
       >
         <Download /> JSON
       </Button>
-      <Button variant="ghost" size="xs" onClick={() => void fullReport().then((html) => download('tamias-benchmark-report.html', html, 'text/html'))}>
-        <Download /> Report
-      </Button>
+      {/* With an answer on the page, its Export report is the one report action. */}
+      {!answer && (
+        <Button variant="ghost" size="xs" onClick={downloadReport}>
+          <Download /> Report
+        </Button>
+      )}
       <Button variant="ghost" size="xs" onClick={() => void fullReport().then(printHtml)}>
         <Printer /> Print or save as PDF
       </Button>
@@ -947,12 +970,20 @@ export function BenchmarkWorkspace({
               {noRuns(
                 'Your comparisons will appear here',
                 'Score cases or import results for two or more models; the ranking and paired tests appear here.',
-                LEADERBOARD_RUNS_ANCHOR
+                [ANSWER_ANCHOR, LEADERBOARD_RUNS_ANCHOR]
               )}
               <ScoresFileTools />
             </>
           ) : (
             <>
+          <ComparisonAnswer
+            answer={answer}
+            action={
+              <Button variant="outline" size="sm" onClick={downloadReport}>
+                <Download /> Export report
+              </Button>
+            }
+          />
           <Block
             title="Segmentation runs"
             anchor={LEADERBOARD_RUNS_ANCHOR}
@@ -1029,7 +1060,7 @@ export function BenchmarkWorkspace({
             </Block>
           )}
           <Block title="Paired model comparison">
-            <ModelComparePanel records={records} onShowDeLong={() => showBlock(STATS_ANCHOR)} />
+            <ModelComparePanel paired={paired} onShowDeLong={() => showBlock(STATS_ANCHOR)} />
           </Block>
           <Block
             anchor={STATS_ANCHOR}
