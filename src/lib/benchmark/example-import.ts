@@ -2,8 +2,10 @@
  * "Try with example data" for results: the bundled segmentation results
  * (lib/benchmark/example-results.ts, two made-up models on 24 cases) go
  * through the normal import path into the profile's stored results. Record
- * ids are stable per row, so loading the example again adds nothing. Works
- * offline: the file is part of the app.
+ * ids are fixed per row (import id `example`), so loading the example again adds nothing. Works
+ * offline: the file is part of the app. A model and case already stored from
+ * the example (under any id, including ids from before they were unique) are
+ * not added again.
  */
 
 import { exampleResultsFile } from './example-results';
@@ -32,11 +34,14 @@ export async function addExampleResults(profileId: string | null): Promise<Loade
     appVersion: __APP_VERSION__,
     datasetName: f.name,
     createdAt: new Date().toISOString(),
+    importId: 'example',
   });
   // What is stored and what is on screen, so a slow first read cannot drop the example.
   const shown = useBenchmarkStore.getState().records;
   const stored = await listRecords(profileId);
-  const fresh = onlyNew([...stored, ...shown], recs);
+  const row = (r: BenchmarkRecord) => `${r.datasetName}\u0000${recordModelKey(r)}\u0000${r.case.caseId}`;
+  const present = new Set([...stored, ...shown].filter((r) => r.datasetName === f.name).map(row));
+  const fresh = onlyNew([...stored, ...shown], recs).filter((r) => !present.has(row(r)));
   await appendRecords(profileId, fresh);
   const byId = new Map([...stored, ...useBenchmarkStore.getState().records].map((r) => [r.id, r]));
   for (const r of fresh) byId.set(r.id, r);

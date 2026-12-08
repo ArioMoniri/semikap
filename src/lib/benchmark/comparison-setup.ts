@@ -6,8 +6,9 @@
  *
  * The draft is kept in the profile's own localStorage namespace, so a reload
  * keeps it and deleting the profile removes it. It holds choices and file
- * names only: the browser keeps no handle to a picked file after a reload,
- * so images picked for "Run on images" are chosen again.
+ * counts only, never a file name (it may name a patient): the browser keeps
+ * no handle to a picked file after a reload, so images picked for "Run on
+ * images" are chosen again.
  */
 
 import type { BenchmarkRecord } from './types';
@@ -107,9 +108,9 @@ export interface SetupDraft {
   name: string;
   /** The user typed the name; it no longer follows the models. */
   nameEdited: boolean;
-  /** File names picked for "Run on images" (the files are not kept across a reload). */
-  images: string[];
-  masks: string[];
+  /** How many files were picked for "Run on images" (the files are not kept across a reload). */
+  images: number;
+  masks: number;
   /** Options: surface distances (HD95, ASSD) when running on images. */
   surface: boolean;
 }
@@ -121,12 +122,16 @@ export const EMPTY_DRAFT: SetupDraft = {
   models: [],
   name: '',
   nameEdited: false,
-  images: [],
-  masks: [],
+  images: 0,
+  masks: 0,
   surface: false,
 };
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+
+/** A count of picked files; a draft from before counts were kept held their names, which are dropped. */
+const fileCount = (v: unknown): number =>
+  Array.isArray(v) ? v.length : typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0;
 
 /** A stored draft, with anything unknown dropped. */
 export function sanitizeDraft(raw: unknown): SetupDraft {
@@ -142,8 +147,8 @@ export function sanitizeDraft(raw: unknown): SetupDraft {
     models: [...new Set(strings(r.models))],
     name: typeof r.name === 'string' ? r.name.slice(0, 200) : '',
     nameEdited: r.nameEdited === true,
-    images: strings(r.images),
-    masks: strings(r.masks),
+    images: fileCount(r.images),
+    masks: fileCount(r.masks),
     surface: r.surface === true,
   };
 }
@@ -196,7 +201,7 @@ export function chooseType(d: SetupDraft, type: ComparisonType): SetupDraft {
 /** Choose where the cases come from: a different source clears the cases and models. */
 export function chooseSource(d: SetupDraft, source: CaseSource): SetupDraft {
   if (d.source === source) return d;
-  return { ...d, source, dataset: null, models: [], images: [], masks: [], ...(d.nameEdited ? {} : { name: '' }) };
+  return { ...d, source, dataset: null, models: [], images: 0, masks: 0, ...(d.nameEdited ? {} : { name: '' }) };
 }
 
 export function chooseDataset(d: SetupDraft, dataset: string): SetupDraft {
@@ -333,7 +338,9 @@ export function registryChecks(m: RegistryModel): ModelCheck[] {
     out.push({ tone: 'danger', text: `Expects ${m.inputShape[1]} channels; the cases have 1.` });
   }
   if (out.length === 0 && m.cached === true) {
-    out.push({ tone: 'ok', text: `Checked: segmentation model${m.modality ? ` for ${m.modality}` : ''}.` });
+    // "for Other" says nothing; an unknown or other modality is left out.
+    const modality = m.modality && !/^(other|unknown)$/i.test(m.modality.trim()) ? m.modality.trim() : null;
+    out.push({ tone: 'ok', text: `Checked: segmentation model${modality ? ` for ${modality}` : ''}.` });
   }
   return out;
 }
@@ -415,7 +422,7 @@ export function stepIssues(step: SetupStep, d: SetupDraft, ctx: SetupContext): s
       if (d.type === 'segmentation' && d.source === 'images') {
         if (ctx.files.images === 0) {
           return [
-            d.images.length
+            d.images
               ? 'Choose the images again. The browser does not keep files after a reload.'
               : 'Choose the images to run on.',
           ];
@@ -509,7 +516,7 @@ export function setupPreview(d: SetupDraft, ctx: SetupContext): SetupPreview {
   const both = d.models.length >= 2 ? shared(byModel, d.models) : null;
   return {
     cases: all.size || null,
-    casesNote: both === null ? null : `${both} shared by the chosen models`,
+    casesNote: both === null ? null : `${both} shared`,
     models,
     dataset: d.type === 'agent-workups' ? null : d.dataset,
   };
@@ -564,19 +571,24 @@ export function comparisonFromDraft(
   if (d.type === 'agent-workups') {
     const models = new Set(d.models);
     const traces = ctx.traces.filter((t) => models.has(t.modelId));
+    const files = [...new Set(traces.map((t) => t.file))];
     return {
       name,
       type: d.type,
       source: d.source,
       models: d.models.map((id) => ({ id, name: id })),
       cases: new Set(traces.map((t) => t.caseId)).size,
-      dataset: [...new Set(traces.map((t) => t.file))].join(', '),
-      results: { store: 'traces', traceFiles: [...new Set(traces.map((t) => t.file))] },
+      // The file keys bind its traces; they hold file names, so the label is a count.
+      dataset: count(files.length, 'trace file'),
+      results: { store: 'traces', traceFiles: files },
     };
   }
-  // In the order they were chosen (the name reads the same way); others after, by name.
-  const rank = (id: string) => (d.models.includes(id) ? d.models.indexOf(id) : d.models.length);
-  const ids = [...new Set(records.map(recordModelKey))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  // In the order they were chosen (the name reads the same way). A run's
+  // records name the models differently from the registry ids chosen, and
+  // come in the run's order: A, then B.
+  const seen = [...new Set(records.map(recordModelKey))];
+  const rank = (id: string) => (d.models.includes(id) ? d.models.indexOf(id) : d.models.length + seen.indexOf(id));
+  const ids = [...seen].sort((a, b) => rank(a) - rank(b));
   const nameOf = displayNames(ids);
   const models: ComparisonModel[] = ids.map((id) => ({ id, name: nameOf(id) }));
   return {

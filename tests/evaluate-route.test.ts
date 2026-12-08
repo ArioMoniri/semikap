@@ -40,6 +40,8 @@ describe('setup steps in the address', () => {
     expect(parseSetupPath('cases?source=import')).toEqual({ step: 'cases', query: { source: 'import' } });
     expect(parseSetupPath('Cases?source=IMPORT&x=1&source2=a')).toEqual({ step: 'cases', query: { source: 'import' } });
     expect(parseSetupPath('type?kind=traces')).toEqual({ step: 'type', query: { kind: 'traces' } });
+    // A malformed escape in a pasted link is ignored, not thrown.
+    expect(parseSetupPath('cases?source=%E0%A4%A&kind=segmentation')).toEqual({ step: 'cases', query: { kind: 'segmentation' } });
     expect(parseSetupPath('review?example=segmentation')).toEqual({ step: 'review', query: { example: 'segmentation' } });
     expect(parseSetupPath('cases?source=ftp')).toEqual({ step: 'cases', query: {} });
     expect(parseSetupPath('nowhere')).toEqual({ step: 'type', query: {} });

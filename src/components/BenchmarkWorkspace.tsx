@@ -40,6 +40,8 @@ import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } from '../lib/ui/workspace';
 import { parseSetupPath, setupPath, type SetupStep } from '../lib/ui/evaluate-route';
 import { useComparisonStore } from '../lib/state/comparisonStore';
+import { comparisonsUsing } from '../lib/benchmark/comparison-verdict';
+import type { Comparison } from '../lib/benchmark/comparisons';
 import { ComparisonsList } from './evaluate/ComparisonsList';
 import { ComparisonPage } from './evaluate/ComparisonPage';
 import { NewComparison } from './evaluate/NewComparison';
@@ -57,6 +59,7 @@ import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
 import { FilePicker } from './ui/FilePicker';
 import { Progress } from './ui/Progress';
 import { Checkbox, Field, Input, Select } from './ui/Input';
+import { ConfirmDialog } from './ui/Sheet';
 import { OptionsSummary } from './ui/OptionsSummary';
 import { useRememberedOpen } from './ui/useRememberedOpen';
 import { InlineMessage, PageHeader } from './ui/Panel';
@@ -387,6 +390,12 @@ function Page({
   children: ReactNode;
 }) {
   const titleId = useId();
+  // A page's content mounts the first time it is shown, then stays mounted
+  // while hidden: unmounting it would stop a run in progress (Score cases,
+  // the classification and encoder benchmarks keep theirs in component
+  // state) and forget the Leaderboard's chosen test settings.
+  const [shown, setShown] = useState(active);
+  if (active && !shown) setShown(true);
   return (
     <div
       hidden={!active}
@@ -395,7 +404,7 @@ function Page({
       className="mx-auto max-w-[1280px] space-y-4 px-6 py-5"
     >
       <PageHeader title={title} description={description} titleId={titleId} />
-      {children}
+      {shown && children}
     </div>
   );
 }
@@ -605,6 +614,8 @@ export function BenchmarkWorkspace({
   const sub = nav.sub.evaluate;
   const comparisons = useComparisonStore((s) => s.list);
   const comparisonsLoaded = useComparisonStore((s) => s.loaded);
+  const removeComparisons = useComparisonStore((s) => s.remove);
+  const [clearing, setClearing] = useState(false);
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const reference = useBenchmarkStore((s) => s.reference);
   const setReference = useBenchmarkStore((s) => s.setReference);
@@ -936,10 +947,22 @@ export function BenchmarkWorkspace({
     </EmptyState>
   );
 
-  async function onClearRecords() {
+  async function onClearRecords(alsoDelete: readonly string[]) {
     await clearRecords(profileId!);
     setRecords([]);
+    if (alsoDelete.length) await removeComparisons(alsoDelete);
   }
+  const clearDialog = clearing && (
+    <ClearResultsDialog
+      records={records.length}
+      using={comparisonsUsing(comparisons, records)}
+      onClose={() => setClearing(false)}
+      onClear={(alsoDelete) => {
+        setClearing(false);
+        void onClearRecords(alsoDelete);
+      }}
+    />
+  );
 
   /** A step of New comparison; `replace` for a redirect (no new history entry). */
   function openStep(step: SetupStep, replace = false) {
@@ -981,6 +1004,10 @@ export function BenchmarkWorkspace({
             records={records}
             onNew={() => openStep('type')}
             onExample={() => onRoute('new', setupPath('review', { example: 'segmentation' }))}
+            onOpenLeaderboard={() => onOpenPanel('leaderboard')}
+            onSaveResults={(kind) =>
+              onRoute('new', setupPath('cases', kind === 'segmentation' ? { kind, source: 'import' } : { kind }))
+            }
           />
         )}
         {page === 'result' && sub && (
@@ -1163,7 +1190,7 @@ export function BenchmarkWorkspace({
               active={!hidden && page === 'leaderboard'}
               entries={entries}
               dicomDataset={dicomDataset}
-              onClear={() => void onClearRecords()}
+              onClear={() => setClearing(true)}
             />
           )}
         </Page>
@@ -1227,6 +1254,49 @@ export function BenchmarkWorkspace({
           </Block>
         </Page>
       </div>
+      {clearDialog}
     </main>
+  );
+}
+
+/**
+ * Clear the Leaderboard's results, after a yes: says how many saved
+ * comparisons use them (they would show "results were cleared") and offers
+ * to delete those too.
+ */
+function ClearResultsDialog({
+  records,
+  using,
+  onClose,
+  onClear,
+}: {
+  records: number;
+  using: readonly Comparison[];
+  onClose(): void;
+  onClear(alsoDelete: string[]): void;
+}) {
+  const [alsoDelete, setAlsoDelete] = useState(false);
+  return (
+    <ConfirmDialog
+      title="Clear all results?"
+      description={`${count(records, 'result')} in this profile are removed from this device. Export them first to keep a copy.`}
+      confirmLabel="Clear results"
+      onClose={onClose}
+      onConfirm={() => onClear(alsoDelete ? using.map((c) => c.id) : [])}
+    >
+      {using.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-body text-fg">
+            {using.length === 1 ? '1 saved comparison uses' : `${using.length} saved comparisons use`} these results. Without
+            them {using.length === 1 ? 'it shows' : 'they show'} no scores.
+          </p>
+          <Checkbox
+            label={using.length === 1 ? 'Delete that comparison too' : `Delete those ${using.length} comparisons too`}
+            checked={alsoDelete}
+            onChange={(e) => setAlsoDelete(e.target.checked)}
+          />
+        </div>
+      )}
+    </ConfirmDialog>
   );
 }

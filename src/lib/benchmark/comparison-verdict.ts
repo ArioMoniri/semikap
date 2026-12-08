@@ -1,9 +1,10 @@
 /**
- * The verdict of a saved comparison at the default settings, for its row in
- * the comparisons list: the same paired comparison the Leaderboard opens
- * with (src/components/usePairedComparison.ts: the task's per-case metric,
- * all pairs, Holm, α 0.05, no margin, no model left out), read through the
- * same answer and verdict code. Nothing new is tested.
+ * The paired comparison's defaults and its leaderboard, shared by the
+ * Leaderboard (src/components/usePairedComparison.ts, which lets you change
+ * the settings) and a saved comparison's row in the list (always the
+ * defaults): the task's per-case metric, all pairs, Holm, α 0.05, no margin,
+ * no model left out. Also the results a saved comparison still finds, and
+ * whether they changed since it was saved. Pure; tests/comparisons.test.ts.
  */
 
 import type { BenchmarkRecord } from './types';
@@ -13,51 +14,112 @@ import {
   defaultCompareMetric,
   metricMapsByModel,
   patientOfCase,
+  recordModelKey,
 } from '../eval/compare-records';
-import { pairedLeaderboard } from '../stats/paired-t';
+import { pairedLeaderboard, type Adjustment, type Leaderboard } from '../stats/paired-t';
+import type { Comparison } from './comparisons';
 
-const DEFAULTS = { mode: 'all-pairs', adjust: 'holm', alpha: 0.05, margin: 0 } as const;
+/** The paired comparison's settings before anything is changed. */
+export const PAIRED_DEFAULTS = {
+  mode: 'all-pairs' as 'all-pairs' | 'vs-baseline',
+  adjust: 'holm' as Adjustment,
+  alpha: 0.05,
+  margin: 0,
+};
+
+/** One seed, so the Leaderboard and the list draw the same bootstrap samples. */
+const BOOTSTRAP_SEED = 20240501;
+
+interface PairedSettings {
+  models: readonly string[];
+  mode: 'all-pairs' | 'vs-baseline';
+  baseline: string;
+  higherIsBetter: boolean;
+  adjust: Adjustment;
+  alpha: number;
+  margin: number;
+}
+
+/** The paired leaderboard for per-model, per-case values. Throws when no test can run. */
+export function pairedLeaderboardOf(
+  maps: ReadonlyMap<string, Map<string, number>>,
+  clusterOf: (caseId: string) => string | undefined,
+  s: PairedSettings
+): Leaderboard {
+  return pairedLeaderboard(
+    s.models.map((id) => ({ id, values: maps.get(id)! })),
+    {
+      mode: s.mode,
+      baseline: s.baseline,
+      higherIsBetter: s.higherIsBetter,
+      alpha: s.alpha,
+      adjust: s.adjust,
+      equivalenceMargin: s.margin,
+      clusterOf,
+      bootstrap: { seed: BOOTSTRAP_SEED },
+    }
+  );
+}
 
 /** The answer at the default settings, or null when there is no pair to compare. */
-export function defaultAnswer(records: readonly BenchmarkRecord[]): Answer | null {
+export function pairedAtDefaults(records: readonly BenchmarkRecord[]): Answer | null {
   if (records.length === 0) return null;
-  const metricOptions = compareMetricsFor([...records]);
+  const all = [...records];
+  const metricOptions = compareMetricsFor(all);
   if (metricOptions.length === 0) return null;
-  const metric = defaultCompareMetric([...records], { perCase: true });
+  const metric = defaultCompareMetric(all, { perCase: true });
   const meta = metricOptions.find((m) => m.key === metric);
   if (!meta?.perCase) return null;
   const maps = metricMapsByModel(records, metric);
   const models = [...maps.keys()].sort();
   if (models.length < 2) return null;
   const clusterOf = patientOfCase(records);
+  const { mode, adjust, alpha, margin } = PAIRED_DEFAULTS;
   try {
-    const lb = pairedLeaderboard(
-      models.map((id) => ({ id, values: maps.get(id)! })),
-      {
-        mode: DEFAULTS.mode,
-        baseline: models[0]!,
-        higherIsBetter: meta.higherIsBetter,
-        alpha: DEFAULTS.alpha,
-        adjust: DEFAULTS.adjust,
-        equivalenceMargin: DEFAULTS.margin,
-        clusterOf,
-        bootstrap: { seed: 20240501 },
-      }
-    );
-    return comparisonAnswer({
-      records,
-      lb,
-      metric,
-      metricOptions,
+    const lb = pairedLeaderboardOf(maps, clusterOf, {
       models,
-      mode: DEFAULTS.mode,
+      mode,
       baseline: models[0]!,
-      adjust: DEFAULTS.adjust,
-      alpha: DEFAULTS.alpha,
-      margin: DEFAULTS.margin,
-      clusterOf,
+      higherIsBetter: meta.higherIsBetter,
+      adjust,
+      alpha,
+      margin,
     });
+    return comparisonAnswer({ records, lb, metric, metricOptions, models, mode, baseline: models[0]!, adjust, alpha, margin, clusterOf });
   } catch {
     return null;
   }
+}
+
+/** What a saved comparison finds of its results now. */
+interface BoundResults {
+  records: BenchmarkRecord[];
+  /**
+   * Some of its results are gone, or they no longer cover the cases and
+   * models it was saved with ("These results changed since the comparison
+   * was saved"). False while it has none at all (that is "cleared").
+   */
+  changed: boolean;
+}
+
+const casesOf = (r: BenchmarkRecord) => (r.classificationCases?.length ? r.classificationCases.map((c) => c.caseId) : [r.case.caseId]);
+
+export function boundResults(c: Comparison, records: readonly BenchmarkRecord[]): BoundResults {
+  if (c.results.store !== 'benchmark-records') return { records: [], changed: false };
+  const ids = new Set(c.results.recordIds);
+  const found = records.filter((r) => ids.has(r.id));
+  if (found.length === 0) return { records: [], changed: false };
+  const models = new Set(found.map(recordModelKey));
+  const cases = new Set(found.flatMap(casesOf));
+  const changed =
+    found.length !== ids.size ||
+    cases.size !== c.cases ||
+    models.size !== c.models.length ||
+    c.models.some((m) => !models.has(m.id));
+  return { records: found, changed };
+}
+
+/** The saved comparisons that use any of these results (what clearing them would empty). */
+export function comparisonsUsing(list: readonly Comparison[], records: readonly BenchmarkRecord[]): Comparison[] {
+  return list.filter((c) => boundResults(c, records).records.length > 0);
 }

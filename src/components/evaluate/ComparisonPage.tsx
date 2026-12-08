@@ -6,9 +6,10 @@
  * (UX spec §3.3, compare-results mockup) follows.
  */
 
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
-import { COMPARISON_TYPE_LABELS, comparisonRecords, MAX_NAME, type Comparison } from '../../lib/benchmark/comparisons';
+import { COMPARISON_TYPE_LABELS, MAX_NAME, type Comparison } from '../../lib/benchmark/comparisons';
+import { boundResults } from '../../lib/benchmark/comparison-verdict';
 import type { BenchmarkRecord } from '../../lib/benchmark/types';
 import { useComparisonStore } from '../../lib/state/comparisonStore';
 import { count } from '../../lib/ui/format';
@@ -16,6 +17,7 @@ import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { Input } from '../ui/Input';
 import { InlineMessage, PageHeader } from '../ui/Panel';
+import { ConfirmDialog } from '../ui/Sheet';
 import { TraceEvalPanel } from '../TraceEvalPanel';
 
 function Shell({ titleId, children }: { titleId: string; children: ReactNode }) {
@@ -96,7 +98,12 @@ function Loaded({
   const [editing, setEditing] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const bound = comparisonRecords(c, records);
+  const bound = boundResults(c, records);
+
+  const traceBinding = useMemo(
+    () => (c.results.store === 'traces' ? { files: c.results.traceFiles, models: c.models.map((m) => m.id) } : undefined),
+    [c]
+  );
 
   async function saveName() {
     if (editing === null) return;
@@ -167,27 +174,27 @@ function Loaded({
       )}
       {error && <InlineMessage tone="danger">{error}</InlineMessage>}
       {confirming && (
-        <div role="alertdialog" aria-label="Delete this comparison" className="flex flex-wrap items-center gap-2 rounded-sm border border-line bg-panel px-3 py-2">
-          <span className="text-body text-fg">
-            Delete this comparison? Its results stay in the Leaderboard.
-          </span>
-          <Button
-            variant="danger"
-            autoFocus
-            onClick={() => {
-              void remove(c.id).then(onBack);
-            }}
-          >
-            Delete comparison
-          </Button>
-          <Button onClick={() => setConfirming(false)}>Keep it</Button>
-        </div>
+        <ConfirmDialog
+          title="Delete this comparison?"
+          description="Its results stay in the Leaderboard."
+          confirmLabel="Delete comparison"
+          cancelLabel="Keep it"
+          onClose={() => setConfirming(false)}
+          onConfirm={() => {
+            void remove(c.id).then(onBack);
+          }}
+        />
+      )}
+      {bound.changed && (
+        <InlineMessage tone="warning">
+          These results changed since the comparison was saved. Some of its scores were removed or replaced.
+        </InlineMessage>
       )}
       {c.results.store === 'traces' ? (
         <section className="rounded-sm border border-line bg-panel p-3" aria-label="Trace scores">
-          <TraceEvalPanel key={`traces-${c.id}`} />
+          <TraceEvalPanel key={`traces-${c.id}`} bound={traceBinding} />
         </section>
-      ) : bound.length === 0 ? (
+      ) : bound.records.length === 0 ? (
         <EmptyState
           title="This comparison's results were cleared"
           actions={
@@ -199,7 +206,7 @@ function Loaded({
           Its scores were removed from this profile. Delete it, or set up a new comparison.
         </EmptyState>
       ) : (
-        renderResults(bound)
+        renderResults(bound.records)
       )}
     </Shell>
   );

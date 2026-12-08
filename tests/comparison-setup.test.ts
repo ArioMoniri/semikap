@@ -122,7 +122,7 @@ describe('step 2: cases', () => {
   it('run on images: needs images and reference masks, chosen again after a reload', () => {
     const d = chooseSource(chooseType(EMPTY_DRAFT, 'segmentation'), 'images');
     expect(stepIssues('cases', d, ctx())).toEqual(['Choose the images to run on.']);
-    expect(stepIssues('cases', { ...d, images: ['a.nii.gz'] }, ctx())[0]).toMatch(/again/);
+    expect(stepIssues('cases', { ...d, images: 1 }, ctx())[0]).toMatch(/again/);
     expect(stepIssues('cases', d, ctx({ files: { images: 3, masks: 0, paired: 0 } }))[0]).toMatch(/reference masks/);
     expect(stepIssues('cases', d, ctx({ files: { images: 3, masks: 3, paired: 3 } }))).toEqual([]);
   });
@@ -171,6 +171,9 @@ describe('step 3: models', () => {
     expect(registryChecks({ hash: 'h', name: 'm', version: '1', cached: true, modality: 'CT', inputShape: [1, 1, 'D', 'H', 'W'] })).toEqual([
       { tone: 'ok', text: 'Checked: segmentation model for CT.' },
     ]);
+    expect(registryChecks({ hash: 'h', name: 'm', version: '1', cached: true, modality: 'Other' })[0]!.text).toBe(
+      'Checked: segmentation model.'
+    );
   });
 
   it('a run on images takes exactly two models, none with a problem', () => {
@@ -218,6 +221,16 @@ describe('step 4: review and run', () => {
     expect(saved.results).toEqual({ store: 'benchmark-records', recordIds: records.map((r) => r.id) });
   });
 
+  it('keeps the order the models were chosen in after a run on images', async () => {
+    // A run's records name the models (name@version), not the registry hashes
+    // chosen, and come as model A then model B: A stays first even when B
+    // sorts first by name.
+    const rows = (await exampleRecords()).slice(0, 4);
+    const records = rows.map((r, i) => ({ ...r, model: { name: i % 2 ? 'Alpha' : 'Zeta', version: '1' } }));
+    const d: SetupDraft = { ...EMPTY_DRAFT, type: 'segmentation', source: 'images', models: ['hash-a', 'hash-b'] };
+    expect(comparisonFromDraft(d, ctx(), records).models.map((m) => m.name)).toEqual(['Zeta', 'Alpha']);
+  });
+
   it('says when too few cases are shared for a verdict', async () => {
     const records = (await exampleRecords()).filter((r) => Number(r.case.caseId.slice(4)) <= 6);
     const { d } = await exampleDraft();
@@ -236,6 +249,8 @@ describe('step 4: review and run', () => {
     expect(firstIncompleteStep(d, c)).toBe('review');
     expect(comparisonFromDraft(d, c, [])).toMatchObject({
       cases: 2,
+      // The keys bind the traces; the label shown is a count, not the file names.
+      dataset: '2 trace files',
       results: { store: 'traces', traceFiles: ['f1', 'f2'] },
     });
   });
@@ -274,6 +289,13 @@ describe('the draft', () => {
     expect(sanitizeDraft('nope')).toEqual(EMPTY_DRAFT);
   });
 
+  it('keeps how many files were picked, never their names', () => {
+    const old = sanitizeDraft({ type: 'segmentation', source: 'images', images: ['p1.nii.gz', 'p2.nii.gz'], masks: ['p1.nii.gz'] });
+    expect(old).toMatchObject({ images: 2, masks: 1 });
+    expect(JSON.stringify(old)).not.toMatch(/p1/);
+    expect(sanitizeDraft({ type: 'segmentation', source: 'images', images: 3, masks: -1 })).toMatchObject({ images: 3, masks: 0 });
+  });
+
   it('takes starting choices from the address', () => {
     expect(applyQuery(EMPTY_DRAFT, { source: 'import' })).toMatchObject({ type: 'segmentation', source: 'import' });
     expect(applyQuery(EMPTY_DRAFT, { kind: 'traces' })).toMatchObject({ type: 'agent-workups', source: 'import' });
@@ -287,7 +309,7 @@ describe('the draft', () => {
     const { d, c } = await exampleDraft();
     expect(setupPreview(d, c)).toEqual({
       cases: 24,
-      casesNote: '24 shared by the chosen models',
+      casesNote: '24 shared',
       models: ['nnUNet-3d', 'UNet-baseline'],
       dataset: 'segmentation-results.csv',
     });

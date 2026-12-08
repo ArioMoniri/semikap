@@ -15,6 +15,13 @@ export const SETUP_STEPS = ['type', 'cases', 'models', 'review'] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 
 /** Each step's heading, as the setup's step list shows it. */
+/** The Next button's words for the step it opens (never the step's id). */
+export const SETUP_STEP_NEXT: Record<Exclude<SetupStep, 'type'>, string> = {
+  cases: 'Next: choose the cases',
+  models: 'Next: choose the models',
+  review: 'Next: review and run',
+};
+
 export const SETUP_STEP_TITLES: Record<SetupStep, string> = {
   type: 'What are you comparing?',
   cases: 'Cases',
@@ -60,12 +67,21 @@ export interface SetupRoute {
  * The step and starting choices in a setup sub-path: `models`,
  * `cases?source=import`. An unknown or missing step is the first one.
  */
+/** One part of the query; a malformed escape (`%E0%A4%A`) is ignored rather than thrown. */
+function decodePart(s: string | undefined): string {
+  try {
+    return decodeURIComponent(s ?? '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
 export function parseSetupPath(sub: string | null | undefined): SetupRoute {
   const [path = '', search = ''] = (sub ?? '').split('?', 2);
   const head = path.split('/').filter(Boolean)[0]?.toLowerCase();
   const query: Record<string, string> = {};
   for (const pair of search.split('&')) {
-    const [k, v] = pair.split('=', 2).map((s) => decodeURIComponent(s ?? '').toLowerCase());
+    const [k, v] = pair.split('=', 2).map(decodePart);
     if (k && v && Object.hasOwn(QUERY, k) && QUERY[k]!.includes(v)) query[k] = v;
   }
   return { step: isSetupStep(head) ? head : 'type', query };

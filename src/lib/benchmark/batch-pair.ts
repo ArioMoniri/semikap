@@ -16,6 +16,7 @@ import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../metrics/mas
 import { scoreSegmentation } from '../metrics/score';
 import { appendRecords } from './store';
 import type { BenchmarkRecord } from './types';
+import { newImportId } from './import-records';
 import type { InferenceApi, InferenceProgressEvent } from '../../workers/inference.worker';
 import type { BackendInfo, Bytes, ModelManifest } from '../../types';
 import { logReadFailure, logRun, type RuntimeTimings } from './runtime-log';
@@ -81,6 +82,14 @@ async function infer(
   }
 }
 
+/**
+ * A batch record's id: the model with its version (two versions of one model
+ * stay apart), the case, the execution provider and the run.
+ */
+export function batchRecordId(model: { name: string; version: string }, caseId: string, provider: string, runId: string): string {
+  return `batch:${model.name}@${model.version}:${caseId}:${provider}:${runId}`;
+}
+
 /** A registry model, as the run needs it. */
 export interface PairModel {
   hash: string;
@@ -119,6 +128,8 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
   const worker = watchWorker(new Worker(new URL('../../workers/inference.worker.ts', import.meta.url), { type: 'module' }), 'inference');
   const api = Comlink.wrap<InferenceApi>(worker);
   const collected: BenchmarkRecord[] = [];
+  // This run, in every record id: two runs of the same pair never share one.
+  const runId = newImportId();
 
   try {
     const a = await loadCachedModel(modelAEntry.hash);
@@ -168,7 +179,7 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
             });
             recs.push({
               schema: 'tamias.benchmark.v1',
-              id: `batch:${model.name}:${bc.caseId}:${res.provider}`,
+              id: batchRecordId(model, bc.caseId, res.provider, runId),
               profileId,
               datasetName: `batch (${count(opts.images.length, 'image')})`,
               task: 'segmentation',
@@ -210,7 +221,7 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
   }
 }
 
-/** Store records for the profile and merge them into the screen's list (a re-run replaces by id). */
+/** Store records for the profile and add them to the screen's list (ids are unique per run). */
 export async function saveRecords(profileId: string, records: readonly BenchmarkRecord[]): Promise<void> {
   if (records.length === 0) return;
   await appendRecords(profileId, records);

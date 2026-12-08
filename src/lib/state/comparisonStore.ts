@@ -28,9 +28,14 @@ interface ComparisonState {
   loaded: boolean;
   /** Read the list of a profile (on start and on a profile switch). */
   load(profileId: string | null): Promise<void>;
-  create(input: NewComparison): Promise<Comparison>;
+  /**
+   * Save a comparison into `profileId` (the profile a run started in), or the
+   * open profile. It is listed only while that profile is still open.
+   */
+  create(input: NewComparison, profileId?: string): Promise<Comparison>;
   rename(id: string, name: string): Promise<void>;
-  remove(id: string): Promise<void>;
+  /** Delete one comparison, or several (clearing their results). */
+  remove(id: string | readonly string[]): Promise<void>;
 }
 
 /** Storage behind the store; tests swap in memoryKV(). */
@@ -49,8 +54,8 @@ export const useComparisonStore = create<ComparisonState>((set, get) => ({
     // A later switch wins over a slow read.
     if (get().profileId === profileId) set({ list, loaded: true });
   },
-  create: async (input) => {
-    const profileId = get().profileId;
+  create: async (input, into) => {
+    const profileId = into ?? get().profileId;
     if (!profileId) throw new Error('No profile is open. Choose one in the profile menu, then try again.');
     const c = await createComparison(profileId, input, { store: backing });
     if (get().profileId === profileId) set({ list: [c, ...get().list.filter((x) => x.id !== c.id)] });
@@ -66,7 +71,8 @@ export const useComparisonStore = create<ComparisonState>((set, get) => ({
     const profileId = get().profileId;
     if (!profileId) return;
     await deleteComparison(profileId, id, backing);
-    if (get().profileId === profileId) set({ list: get().list.filter((x) => x.id !== id) });
+    const gone = new Set(typeof id === 'string' ? [id] : id);
+    if (get().profileId === profileId) set({ list: get().list.filter((x) => !gone.has(x.id)) });
   },
 }));
 

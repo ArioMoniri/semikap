@@ -59,10 +59,10 @@ test('an empty profile compares the two example models in four steps and the lis
   await expect(setup(page).getByText('Step 1 of 4')).toBeVisible();
   await withinBudget(page, 'type');
   // Next before choosing says what is missing.
-  await next(page, /^Next: cases/);
+  await next(page, /^Next: choose the cases/);
   await expect(setup(page).getByRole('alert')).toHaveText('Choose what you are comparing.');
   await setup(page).getByRole('radio', { name: /^Segmentation/ }).check();
-  await next(page, /^Next: cases/);
+  await next(page, /^Next: choose the cases/);
 
   // 2. Cases: import results; the import tool is the preview, with its example.
   await expect(page).toHaveURL(/#\/evaluate\/new\/cases$/);
@@ -72,15 +72,15 @@ test('an empty profile compares the two example models in four steps and the lis
   await setup(page).getByRole('button', { name: 'Load example' }).click();
   await expect(setup(page).getByRole('combobox', { name: 'Results to compare' })).toHaveValue('segmentation-results.csv');
   await withinBudget(page, 'cases, with results');
-  await next(page, /^Next: models/);
+  await next(page, /^Next: choose the models/);
 
   // 3. Models: both, with the cases they share in the preview.
   await expect(page).toHaveURL(/#\/evaluate\/new\/models$/);
   await setup(page).getByRole('checkbox', { name: /^nnUNet-3d/ }).check();
   await setup(page).getByRole('checkbox', { name: /^UNet-baseline/ }).check();
-  await expect(setup(page)).toContainText('24 shared by the chosen models');
+  await expect(setup(page)).toContainText('24 shared');
   await withinBudget(page, 'models');
-  await next(page, /^Next: review/);
+  await next(page, /^Next: review and run/);
 
   // 4. Review and run.
   await expect(page).toHaveURL(/#\/evaluate\/new\/review$/);
@@ -133,12 +133,41 @@ test('"Use the two example models" opens the review step filled in, and Run save
   await expect(page.getByTestId('verdict-sentence').filter({ visible: true })).toContainText('nnUNet-3d');
 });
 
+test('delete and clear ask first in a dialog; Esc keeps everything and focus goes back', async ({ page }) => {
+  await page.goto('/#/evaluate');
+  const list = page.getByRole('region', { name: 'Comparisons', exact: true });
+  await list.getByRole('button', { name: 'Use the two example models' }).click();
+  await expect(page).toHaveURL(/#\/evaluate\/new\/review$/);
+  await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
+  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+$/);
+
+  const result = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
+  const remove = result.getByRole('button', { name: 'Delete', exact: true });
+  await remove.click();
+  const confirm = page.getByRole('alertdialog', { name: 'Delete this comparison?' });
+  await expect(confirm.getByRole('button', { name: 'Keep it' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(confirm).toBeHidden();
+  await expect(remove).toBeFocused();
+
+  // Clearing the Leaderboard says which comparisons use the results, and can delete them too.
+  await page.goto('/#/evaluate/leaderboard');
+  await page.getByRole('button', { name: 'Clear results' }).filter({ visible: true }).click();
+  const clear = page.getByRole('alertdialog', { name: 'Clear all results?' });
+  await expect(clear).toContainText('1 saved comparison uses these results');
+  await clear.getByRole('checkbox', { name: 'Delete that comparison too' }).check();
+  await clear.getByRole('button', { name: 'Clear results' }).click();
+  await expect(clear).toBeHidden();
+  await page.goto('/#/evaluate');
+  await expect(list.getByText('Your comparisons will appear here')).toBeVisible();
+});
+
 test('a reload keeps the step and the choices; a later step with earlier choices missing goes back', async ({ page }) => {
   await page.goto('/#/evaluate/new/models');
   // Nothing chosen yet: the address is corrected to the first step.
   await expect(page).toHaveURL(/#\/evaluate\/new\/type$/);
   await setup(page).getByRole('radio', { name: /^Segmentation/ }).check();
-  await next(page, /^Next: cases/);
+  await next(page, /^Next: choose the cases/);
   await setup(page).getByRole('radio', { name: /^Import results/ }).check();
   await expect(page).toHaveURL(/#\/evaluate\/new\/cases$/);
 
@@ -155,4 +184,12 @@ test('a reload keeps the step and the choices; a later step with earlier choices
   await expect(page).toHaveURL(/#\/evaluate$/);
   await page.getByRole('region', { name: 'Comparisons', exact: true }).getByRole('button', { name: 'Compare two models' }).click();
   await expect(setup(page).getByRole('radio', { name: /^Segmentation/ })).toBeChecked();
+
+  // A link with the example asks before it replaces the setup in progress.
+  await page.goto('/#/evaluate/new/review?example=segmentation');
+  const replace = page.getByRole('alertdialog', { name: 'Replace the comparison you were setting up?' });
+  await replace.getByRole('button', { name: 'Keep my choices' }).click();
+  await expect(replace).toBeHidden();
+  await expect(page).not.toHaveURL(/example/);
+  await expect(setup(page).getByRole('listitem').first()).toContainText('Segmentation');
 });

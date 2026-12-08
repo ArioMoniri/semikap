@@ -15,7 +15,7 @@
  */
 
 import { profileScope } from '../workspace/profiles';
-import { profileDataKV, type AsyncKV } from '../state/profile-data';
+import { profileDataKV, updateKey, type AsyncKV } from '../state/profile-data';
 import { isComparisonId, newComparisonId } from '../ui/evaluate-route';
 
 /** What a comparison compares (spec §3.3 step 1). */
@@ -123,15 +123,22 @@ function newestFirst(list: Comparison[]): Comparison[] {
   return [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-async function write(profileId: string, list: readonly Comparison[], store?: AsyncKV): Promise<void> {
-  if (list.length === 0) await kv(store).delete(keyFor(profileId));
-  else await kv(store).set(keyFor(profileId), [...list]);
+const readList = (v: unknown): Comparison[] => (Array.isArray(v) ? newestFirst(v.filter(isComparison)) : []);
+
+/**
+ * Change the profile's list in one read-and-write (one IndexedDB
+ * transaction), so a save and a delete at once cannot lose either.
+ */
+async function change(profileId: string, store: AsyncKV | undefined, fn: (list: Comparison[]) => Comparison[]): Promise<void> {
+  await updateKey(kv(store), keyFor(profileId), (v) => {
+    const next = fn(readList(v));
+    return next.length === 0 ? undefined : next;
+  });
 }
 
 /** The profile's comparisons, newest first. */
 export async function listComparisons(profileId: string, store?: AsyncKV): Promise<Comparison[]> {
-  const v = await kv(store).get(keyFor(profileId));
-  return Array.isArray(v) ? newestFirst(v.filter(isComparison)) : [];
+  return readList(await kv(store).get(keyFor(profileId)));
 }
 
 export async function getComparison(profileId: string, id: string, store?: AsyncKV): Promise<Comparison | null> {
@@ -168,8 +175,7 @@ export async function createComparison(profileId: string, input: NewComparison, 
     createdAt: now,
     updatedAt: now,
   };
-  const list = await listComparisons(profileId, opts.store);
-  await write(profileId, [c, ...list.filter((x) => x.id !== c.id)], opts.store);
+  await change(profileId, opts.store, (list) => [c, ...list.filter((x) => x.id !== c.id)]);
   return c;
 }
 
@@ -182,25 +188,21 @@ export async function renameComparison(
 ): Promise<Comparison | null> {
   const clean = cleanName(name);
   if (!clean) throw new Error('Give the comparison a name.');
-  const list = await listComparisons(profileId, opts.store);
-  const found = list.find((c) => c.id === id);
-  if (!found) return null;
-  const next = { ...found, name: clean, updatedAt: opts.now ?? new Date().toISOString() };
-  await write(profileId, newestFirst(list.map((c) => (c.id === id ? next : c))), opts.store);
-  return next;
+  let renamed: Comparison | null = null;
+  await change(profileId, opts.store, (list) => {
+    const found = list.find((c) => c.id === id);
+    if (!found) return list;
+    const next = { ...found, name: clean, updatedAt: opts.now ?? new Date().toISOString() };
+    renamed = next;
+    return newestFirst(list.map((c) => (c.id === id ? next : c)));
+  });
+  return renamed;
 }
 
-/** Delete a comparison. Its results stay where they are (other pages use them too). */
-export async function deleteComparison(profileId: string, id: string, store?: AsyncKV): Promise<void> {
-  const list = await listComparisons(profileId, store);
-  await write(profileId, list.filter((c) => c.id !== id), store);
-}
-
-/** The stored records a comparison is bound to (none for agent work-ups). */
-export function comparisonRecords<R extends { id: string }>(c: Comparison, records: readonly R[]): R[] {
-  if (c.results.store !== 'benchmark-records') return [];
-  const ids = new Set(c.results.recordIds);
-  return records.filter((r) => ids.has(r.id));
+/** Delete comparisons. Their results stay where they are (other pages use them too). */
+export async function deleteComparison(profileId: string, id: string | readonly string[], store?: AsyncKV): Promise<void> {
+  const gone = new Set(typeof id === 'string' ? [id] : id);
+  await change(profileId, store, (list) => list.filter((c) => !gone.has(c.id)));
 }
 
 /** What the command palette lists for a comparison. */

@@ -2,20 +2,29 @@
  * Evaluate's front page (`#/evaluate`): the profile's saved comparisons, one
  * row each, newest first, with the verdict at the default settings. Before
  * the first one, the empty state (UX spec §8) offers a new comparison or the
- * two example models.
+ * two example models, and says so when the Leaderboard already has results.
  */
 
 import { useId, useMemo } from 'react';
 import { Plus } from 'lucide-react';
-import { COMPARISON_TYPE_LABELS, comparisonRecords, type Comparison } from '../../lib/benchmark/comparisons';
-import { defaultAnswer } from '../../lib/benchmark/comparison-verdict';
+import { COMPARISON_TYPE_LABELS, type Comparison } from '../../lib/benchmark/comparisons';
+import { boundResults, pairedAtDefaults } from '../../lib/benchmark/comparison-verdict';
+import { recordModelKey } from '../../lib/eval/compare-records';
 import type { BenchmarkRecord } from '../../lib/benchmark/types';
-import { relativeTime } from '../../lib/ui/format';
+import { count, relativeTime } from '../../lib/ui/format';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { PageHeader } from '../ui/Panel';
 import { Table, THead, Th, Td, Tr } from '../ui/Table';
 import { VerdictChip } from '../ui/VerdictChip';
+
+/** The kind of comparison the stored results would make, for "Save them as a comparison". */
+function kindOfResults(records: readonly BenchmarkRecord[]): string | null {
+  if (records.some((r) => r.task === 'segmentation')) return 'segmentation';
+  if (records.some((r) => r.task === 'classification' && r.classificationCases?.length)) return 'classification';
+  if (records.some((r) => r.task === 'embedding')) return 'foundation';
+  return null;
+}
 
 export function ComparisonsList({
   list,
@@ -23,20 +32,30 @@ export function ComparisonsList({
   records,
   onNew,
   onExample,
+  onOpenLeaderboard,
+  onSaveResults,
 }: {
   list: readonly Comparison[];
   loaded: boolean;
   records: readonly BenchmarkRecord[];
   onNew(): void;
   onExample(): void;
+  onOpenLeaderboard(): void;
+  /** Start a comparison from results already stored, of this kind. */
+  onSaveResults(kind: string): void;
 }) {
   const titleId = useId();
   // The verdict at the default settings, per row (agent work-ups have none here).
   const chips = useMemo(() => {
-    const out = new Map<string, ReturnType<typeof defaultAnswer>>();
-    for (const c of list) out.set(c.id, defaultAnswer(comparisonRecords(c, records)));
+    const out = new Map<string, { answer: ReturnType<typeof pairedAtDefaults>; changed: boolean }>();
+    for (const c of list) {
+      const bound = boundResults(c, records);
+      out.set(c.id, { answer: pairedAtDefaults(bound.records), changed: bound.changed });
+    }
     return out;
   }, [list, records]);
+  const storedModels = useMemo(() => new Set(records.map(recordModelKey)).size, [records]);
+  const kind = kindOfResults(records);
   const now = Date.now();
 
   return (
@@ -58,51 +77,80 @@ export function ComparisonsList({
           Reading your comparisons…
         </p>
       ) : list.length === 0 ? (
-        <EmptyState
-          title="Your comparisons will appear here"
-          actions={
-            <Button variant="primary" onClick={onNew}>
-              Compare two models
-            </Button>
-          }
-          example={{ label: 'Use the two example models', onLoad: onExample }}
-        >
-          Choose what to compare, bring in the cases and pick the models. The example works offline.
-        </EmptyState>
+        <>
+          <EmptyState
+            title="Your comparisons will appear here"
+            actions={
+              <Button variant="primary" onClick={onNew}>
+                Compare two models
+              </Button>
+            }
+            example={{ label: 'Use the two example models', onLoad: onExample }}
+          >
+            Choose what to compare, bring in the cases and pick the models. The example works offline.
+          </EmptyState>
+          {storedModels >= 2 && (
+            <div className="mx-auto flex max-w-[64ch] flex-wrap items-center justify-center gap-x-3 gap-y-1 text-body text-muted">
+              <span>You have results for {count(storedModels, 'model')} in the Leaderboard.</span>
+              <Button variant="ghost" size="xs" onClick={onOpenLeaderboard}>
+                Open Leaderboard
+              </Button>
+              {kind && (
+                <Button variant="ghost" size="xs" onClick={() => onSaveResults(kind)}>
+                  Save them as a comparison
+                </Button>
+              )}
+            </div>
+          )}
+        </>
       ) : (
-        <Table>
+        <Table aria-label="Saved comparisons" className="table-fixed">
           <THead>
             <tr>
-              <Th>Name</Th>
-              <Th>Type</Th>
+              <Th className="w-[34%] xl:w-[28%]">Name</Th>
+              <Th className="w-[160px]">Verdict</Th>
               <Th>Models</Th>
-              <Th numeric>Cases</Th>
-              <Th>Updated</Th>
-              <Th>Verdict</Th>
+              <Th numeric className="w-[72px]">
+                Cases
+              </Th>
+              <Th className="hidden w-[130px] xl:table-cell">Type</Th>
+              <Th className="hidden w-[110px] xl:table-cell">Updated</Th>
             </tr>
           </THead>
           <tbody>
             {list.map((c) => {
-              const answer = chips.get(c.id);
+              const row = chips.get(c.id);
+              const models = c.models.map((m) => m.name).join(' vs ');
               return (
                 <Tr key={c.id}>
-                  <Td className="max-w-[320px]">
+                  <Td>
                     <a
                       href={`#/evaluate/${c.id}`}
                       className="block truncate font-medium text-fg underline-offset-2 hover:text-accent hover:underline"
+                      title={c.name}
                     >
                       {c.name}
                     </a>
                   </Td>
-                  <Td className="text-muted">{COMPARISON_TYPE_LABELS[c.type]}</Td>
-                  <Td className="max-w-[320px] truncate text-muted" title={c.models.map((m) => m.name).join(', ')}>
-                    {c.models.map((m) => m.name).join(' vs ')}
+                  <Td>
+                    {row?.changed ? (
+                      <span className="text-body-sm text-warning" title="These results changed since the comparison was saved.">
+                        Results changed
+                      </span>
+                    ) : row?.answer ? (
+                      <VerdictChip chip={row.answer.verdict.chip} />
+                    ) : (
+                      <span className="text-subtle">—</span>
+                    )}
+                  </Td>
+                  <Td className="truncate text-muted" title={models}>
+                    {models}
                   </Td>
                   <Td numeric>{c.cases}</Td>
-                  <Td className="whitespace-nowrap text-muted" title={new Date(c.updatedAt).toLocaleString()}>
+                  <Td className="hidden truncate text-muted xl:table-cell">{COMPARISON_TYPE_LABELS[c.type]}</Td>
+                  <Td className="hidden whitespace-nowrap text-muted xl:table-cell" title={new Date(c.updatedAt).toLocaleString()}>
                     {relativeTime(c.updatedAt, now)}
                   </Td>
-                  <Td>{answer ? <VerdictChip chip={answer.verdict.chip} /> : <span className="text-subtle">—</span>}</Td>
                 </Tr>
               );
             })}

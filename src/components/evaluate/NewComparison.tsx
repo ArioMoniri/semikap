@@ -45,15 +45,17 @@ import { addExampleResults } from '../../lib/benchmark/example-import';
 import { pairImagesAndMasks } from '../../lib/benchmark/batch';
 import type { BatchProgress } from '../../lib/benchmark/batch-runner';
 import { runModelPair, saveRecords } from '../../lib/benchmark/batch-pair';
-import { SETUP_STEPS, SETUP_STEP_TITLES, stepNumber, type SetupStep } from '../../lib/ui/evaluate-route';
+import { SETUP_STEPS, SETUP_STEP_NEXT, SETUP_STEP_TITLES, stepNumber, type SetupStep } from '../../lib/ui/evaluate-route';
 import { useAppStore } from '../../lib/state/store';
 import { useComparisonStore } from '../../lib/state/comparisonStore';
+import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { count } from '../../lib/ui/format';
 import { cn } from '../../lib/ui/cn';
 import { Button } from '../ui/Button';
 import { Checkbox, Field, Input, Select } from '../ui/Input';
 import { FilePicker } from '../ui/FilePicker';
 import { InlineMessage } from '../ui/Panel';
+import { ConfirmDialog } from '../ui/Sheet';
 import { Progress } from '../ui/Progress';
 import { Table, THead, Th, Td, Tr } from '../ui/Table';
 import { CollapsibleSection } from '../ui/Collapsible';
@@ -99,13 +101,22 @@ function CheckLine({ check }: { check: ModelCheck }) {
   );
 }
 
-function Kpi({ label, value, note }: { label: string; value: ReactNode; note?: string | null }) {
+/** A preview card: long names wrap to two lines (the full text in a tooltip) rather than cut at 1024 px. */
+function Kpi({ label, value, note }: { label: string; value: string | number; note?: string | null }) {
   return (
     <div className="min-w-0 rounded-sm border border-line bg-panel px-3 py-2">
       <div className="text-body-sm text-muted">{label}</div>
-      <div className="truncate text-heading font-semibold tabular-nums text-fg">{value}</div>
+      <div
+        className={cn(
+          'line-clamp-2 break-words font-semibold tabular-nums text-fg',
+          typeof value === 'number' || value === '—' ? 'text-heading' : 'text-title'
+        )}
+        title={String(value)}
+      >
+        {value}
+      </div>
       {note && (
-        <div className="truncate text-body-sm text-muted" title={note}>
+        <div className="line-clamp-2 break-words text-body-sm text-muted" title={note}>
           {note}
         </div>
       )}
@@ -255,25 +266,35 @@ export function NewComparison({
   const queryKey = JSON.stringify(query);
   const pendingQuery = Object.keys(query).length > 0;
   const applied = useRef<string | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  /** A starting choice that would replace a setup in progress waits for a yes. */
+  const [replacing, setReplacing] = useState<{ apply(): void } | null>(null);
   useEffect(() => {
     if (!ready || !pendingQuery || applied.current === queryKey) return;
     applied.current = queryKey;
-    if (query.example === 'segmentation') {
-      setBusy('Adding the example results…');
-      void addExampleResults(profileId)
-        .then((ex) => {
-          setDraft({ ...EMPTY_DRAFT, type: 'segmentation', source: 'import', dataset: ex.dataset, models: ex.models });
-          onStep('review', true);
-        })
-        .catch((e: Error) => {
-          setError(`The example could not be added: ${e.message}`);
-          onStep(step, true);
-        })
-        .finally(() => setBusy(null));
-      return;
-    }
-    setDraft((d) => applyQuery(d, query));
-    onStep(step, true);
+    const example = query.example === 'segmentation';
+    const apply = () => {
+      if (example) {
+        setBusy('Adding the example results…');
+        void addExampleResults(profileId)
+          .then((ex) => {
+            setDraft({ ...EMPTY_DRAFT, type: 'segmentation', source: 'import', dataset: ex.dataset, models: ex.models });
+            onStep('review', true);
+          })
+          .catch((e: Error) => {
+            setError(`The example could not be added: ${e.message}`);
+            onStep(step, true);
+          })
+          .finally(() => setBusy(null));
+        return;
+      }
+      setDraft((d) => applyQuery(d, query));
+      onStep(step, true);
+    };
+    const current = draftRef.current;
+    if (current.type !== null && (example || applyQuery(current, query) !== current)) setReplacing({ apply });
+    else apply();
   }, [ready, pendingQuery, queryKey, query, profileId, step, onStep]);
 
   // An address never shows a step whose earlier choices are missing.
@@ -320,6 +341,15 @@ export function NewComparison({
 
   async function run() {
     if (!profileId || !draft.type) return;
+    // A run saves into the profile it started in; a switch meanwhile stops it.
+    const startedIn = profileId;
+    const switched = () => useBenchmarkStore.getState().currentProfileId !== startedIn;
+    // This setup closes with the switch (it is per profile), so report it in the app's errors too.
+    const stopSwitched = () => {
+      const text = 'The profile changed during the run, so nothing was saved. Open the first profile again and run the comparison there.';
+      setError(text);
+      useAppStore.getState().pushError(text);
+    };
     setError(null);
     setRunning(true);
     cancelRef.current = false;
@@ -343,14 +373,22 @@ export function NewComparison({
           setError('Stopped. Nothing was saved.');
           return;
         }
-        await saveRecords(profileId, out.records);
+        if (switched()) {
+          stopSwitched();
+          return;
+        }
+        await saveRecords(startedIn, out.records);
         records = out.records;
       }
       const input = comparisonFromDraft(draft, ctx, records);
       const problem = comparisonProblem(input);
       if (problem) throw new Error(problem);
-      const saved = await create(input);
-      clearDraft(profileId);
+      if (switched()) {
+        stopSwitched();
+        return;
+      }
+      const saved = await create(input, startedIn);
+      clearDraft(startedIn);
       onDone(saved.id);
     } catch (e) {
       setError(`The comparison was not saved: ${(e as Error).message}`);
@@ -442,7 +480,7 @@ export function NewComparison({
             chosen={images.length ? count(images.length, 'image') : null}
             onFiles={(f) => {
               setImages(f);
-              update((d) => ({ ...d, images: f.map((x) => x.name) }));
+              update((d) => ({ ...d, images: f.length }));
             }}
           />
           <FilePicker
@@ -453,7 +491,7 @@ export function NewComparison({
             chosen={masks.length ? count(masks.length, 'mask') : null}
             onFiles={(f) => {
               setMasks(f);
-              update((d) => ({ ...d, masks: f.map((x) => x.name) }));
+              update((d) => ({ ...d, masks: f.length }));
             }}
           />
         </div>
@@ -575,7 +613,7 @@ export function NewComparison({
   const casesPreview =
     draft.source === 'images' ? (
       pairs.length > 0 && (
-        <Table>
+        <Table aria-label="Images and their reference masks">
           <THead>
             <tr>
               <Th>Case</Th>
@@ -605,7 +643,7 @@ export function NewComparison({
       )
     ) : (
       table.total > 0 && (
-        <Table>
+        <Table aria-label="Cases scored by each model">
           <THead>
             <tr>
               <Th>Case</Th>
@@ -668,7 +706,8 @@ export function NewComparison({
   const toolShown = toolOpen ?? !haveCases;
 
   const shortcut = IS_MAC ? '⌘' : 'Ctrl';
-  const nextLabel = step === 'review' ? 'Run comparison' : `Next: ${SETUP_STEPS[index + 1]}`;
+  const following = SETUP_STEPS[index + 1];
+  const nextLabel = !following || following === 'type' ? 'Run comparison' : SETUP_STEP_NEXT[following];
 
   return (
     <div
@@ -763,15 +802,13 @@ export function NewComparison({
             <Kpi
               label={draft.source === 'images' ? 'Cases from' : 'Results'}
               value={
-                <span className="text-title">
-                  {draft.source === 'images'
-                    ? 'This device'
-                    : draft.type === 'agent-workups'
-                      ? ctx.traces.length
-                        ? 'Imported traces'
-                        : '—'
-                      : (preview.dataset ?? '—')}
-                </span>
+                draft.source === 'images'
+                  ? 'This device'
+                  : draft.type === 'agent-workups'
+                    ? ctx.traces.length
+                      ? 'Imported traces'
+                      : '—'
+                    : (preview.dataset ?? '—')
               }
             />
           </div>
@@ -799,6 +836,23 @@ export function NewComparison({
           <p className="text-body-sm text-subtle">Files are read on this device. Nothing is uploaded.</p>
         </div>
       </div>
+      {replacing && (
+        <ConfirmDialog
+          title="Replace the comparison you were setting up?"
+          description="Your choices so far are cleared. Keep them to carry on where you left off."
+          confirmLabel="Replace it"
+          cancelLabel="Keep my choices"
+          onClose={() => {
+            setReplacing(null);
+            onStep(step, true);
+          }}
+          onConfirm={() => {
+            const { apply } = replacing;
+            setReplacing(null);
+            apply();
+          }}
+        />
+      )}
     </div>
   );
 }

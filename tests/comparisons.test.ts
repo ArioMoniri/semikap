@@ -20,7 +20,7 @@ import { clearProfileData, memoryKV } from '../src/lib/state/profile-data';
 import { profileScope } from '../src/lib/workspace/profiles';
 import { useBenchmarkStore } from '../src/lib/state/benchmarkStore';
 import { followActiveProfile, setComparisonStorage, useComparisonStore } from '../src/lib/state/comparisonStore';
-import { defaultAnswer } from '../src/lib/benchmark/comparison-verdict';
+import { pairedAtDefaults } from '../src/lib/benchmark/comparison-verdict';
 import { exampleResultsFile } from '../src/lib/benchmark/example-results';
 import { parseSegResultsFile } from '../src/lib/stats/results-import';
 import { segRowsToRecords } from '../src/lib/benchmark/import-records';
@@ -66,6 +66,19 @@ describe('comparison store', () => {
     await deleteComparison('p1', b.id, kv);
     // The last one gone leaves no empty key behind.
     expect(kv.size).toBe(0);
+  });
+
+  it('two changes at once both land (one read-and-write each)', async () => {
+    const kv = memoryKV();
+    const a = await createComparison('p1', input({ name: 'A' }), { store: kv, id: 'cmp-aaaaaaaaaaaaaaaa' });
+    await Promise.all([
+      createComparison('p1', input({ name: 'B' }), { store: kv, id: 'cmp-bbbbbbbbbbbbbbbb' }),
+      renameComparison('p1', a.id, 'A renamed', { store: kv }),
+      createComparison('p1', input({ name: 'C' }), { store: kv, id: 'cmp-cccccccccccccccc' }),
+    ]);
+    expect((await listComparisons('p1', kv)).map((c) => c.name).sort()).toEqual(['A renamed', 'B', 'C']);
+    await deleteComparison('p1', ['cmp-bbbbbbbbbbbbbbbb', 'cmp-cccccccccccccccc'], kv);
+    expect((await listComparisons('p1', kv)).map((c) => c.name)).toEqual(['A renamed']);
   });
 
   it('keeps each profile to itself, and a deleted profile takes its comparisons with it', async () => {
@@ -132,6 +145,21 @@ describe('the comparisons list follows the active profile', () => {
     stop();
   });
 
+  it('a run saves into the profile it started in, not the one open when it ends', async () => {
+    const kv = memoryKV();
+    setComparisonStorage(kv);
+    useBenchmarkStore.getState().setCurrentProfile('dan');
+    const stop = followActiveProfile();
+    await settle();
+    useBenchmarkStore.getState().setCurrentProfile('erin');
+    await settle();
+    await useComparisonStore.getState().create(input({ name: 'Dan’s run' }), 'dan');
+    expect(useComparisonStore.getState().list).toEqual([]);
+    expect((await listComparisons('erin', kv)).length).toBe(0);
+    expect((await listComparisons('dan', kv)).map((c) => c.name)).toEqual(['Dan’s run']);
+    stop();
+  });
+
   it('renames and removes through the store', async () => {
     useBenchmarkStore.getState().setCurrentProfile('carol');
     const stop = followActiveProfile();
@@ -153,13 +181,13 @@ describe('the verdict in a list row', () => {
       appVersion: 'test',
       datasetName: f.name,
     });
-    const answer = defaultAnswer(records);
+    const answer = pairedAtDefaults(records);
     expect(answer?.verdict.chip).toBe('clear');
     expect(answer?.verdict.sentence).toMatch(/nnUNet-3d/);
     expect(answer?.names).toEqual({ a: 'nnUNet-3d', b: 'UNet-baseline' });
   });
 
   it('has none for one model or no records', () => {
-    expect(defaultAnswer([])).toBeNull();
+    expect(pairedAtDefaults([])).toBeNull();
   });
 });

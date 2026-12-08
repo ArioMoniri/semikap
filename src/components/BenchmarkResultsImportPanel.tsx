@@ -62,8 +62,8 @@ export function BenchmarkResultsImportPanel() {
         datasetName: file.name,
         createdAt: new Date().toISOString(),
       });
-      // Persist + merge into the store, de-duplicating by record id so a
-      // re-import of the same file replaces rather than doubles.
+      // Persist and add to the screen's list. Every import has its own ids
+      // (lib/benchmark/import-records.ts), so the list matches what is stored.
       for (const r of recs) await appendRecord(profileId, r);
       const byId = new Map(records.map((r) => [r.id, r]));
       for (const r of recs) byId.set(r.id, r);
