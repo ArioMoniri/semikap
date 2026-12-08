@@ -315,6 +315,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Benchmarking plan, phases 1, 2 and 4** (status in
+  [docs/benchmark/PLAN_STATUS.md](docs/benchmark/PLAN_STATUS.md)):
+  - Model record (`tamias.modelrecord.v1`) and a browser runtime check of every registered
+    ONNX model: custom domains, external data, opset, operators without a WebGPU kernel,
+    Conv3D, precision, quantisation, layout and normalisation hints. Operators and external
+    data inside If/Loop/Scan subgraphs, Constant values and model-local functions are checked
+    too; WebGPU kernels are matched by opset range (GridSample at opset 20 has none).
+  - Threshold table with the Youden point, FROC score, missed-lesion list, volumes in mL for
+    Bland-Altman. Metrics checked against scikit-learn, SimpleITK and MONAI's surface-distance
+    algorithm (`tests/metrics.reference.test.ts`). The FROC score starts the curve at no false
+    positives and takes the best sensitivity at or below each rate (no interpolation); missed
+    lesions are listed at any threshold or at a chosen operating point.
+  - Runtime log of every model run, failed ones included (unreadable batch images count as
+    failures): stage times, memory, browser, OS, execution provider and GPU; grouped under
+    **Benchmark → Analysis and governance → Runtime and environments**. Kept per profile in
+    IndexedDB; error messages are stored without file paths, at most 300 characters.
+  - Dataset manifest from DICOM headers, one case per series, with ground truth from SEG or
+    RTSTRUCT and the de-identification status (coded methods only); nothing identifying is
+    kept. Case ids are keyed by the profile's salt; exports give the study year and month.
+  - Full HTML report with print to PDF; model card addendum with each model's local results.
+  - Reference-set lock v2 (case list, labels and files), benchmark definitions bound to it, a
+    reproducibility bundle ZIP with SHA256SUMS, and a CLAIM 2024 checklist draft. Everything
+    the Governance block downloads names cases, images, references and datasets by salted
+    pseudonyms of the profile and leaves patient ids out; names that look like identifiers
+    must be confirmed before the bundle is built.
 - **Embedding drift in monitoring.** The Monitoring page compares a reference and a current set
   of images through an image encoder loaded under Models: MMD² with an RBF kernel (median
   bandwidth, seeded permutation p-value, at most 5,000 permutations), a domain classifier on the

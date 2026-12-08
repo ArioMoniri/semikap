@@ -23,11 +23,19 @@ export interface InferenceProgressEvent {
   message?: string;
 }
 
+/** Time per stage inside the worker, in ms (see src/lib/benchmark/runtime-log.ts). */
+export interface WorkerTimings {
+  preprocessMs: number;
+  loadMs: number;
+  inferMs: number;
+  postprocessMs: number;
+}
+
 export interface InferenceApi {
   run(
     inputs: InferenceInputs,
     onProgress: (e: InferenceProgressEvent) => void
-  ): Promise<RunResult & { provider: Provider; attempted: Provider[] }>;
+  ): Promise<RunResult & { provider: Provider; attempted: Provider[]; timings: WorkerTimings }>;
 }
 
 const api: InferenceApi = {
@@ -42,11 +50,13 @@ const api: InferenceApi = {
       inputs.manifest
     );
 
+    const tPre = performance.now();
     onProgress({ stage: 'inference', fraction: 0, message: 'Loading model…' });
     const { session, provider, attempted } = await createSession(
       inputs.modelBytes,
       inputs.manifest.preferredEP ?? 'auto'
     );
+    const tLoad = performance.now();
 
     let modelMask: Bytes;
     let modelDims: [number, number, number];
@@ -102,6 +112,7 @@ const api: InferenceApi = {
       modelDims = sw.dims;
     }
 
+    const tInfer = performance.now();
     onProgress({ stage: 'postprocessing', fraction: 0.5 });
     // Resample mask back to source-volume grid using nearest neighbour.
     const finalMask = resampleNearest(modelMask, modelDims, inputs.dims);
@@ -109,7 +120,8 @@ const api: InferenceApi = {
 
     onProgress({ stage: 'done', fraction: 1 });
 
-    const elapsedMs = performance.now() - t0;
+    const tEnd = performance.now();
+    const elapsedMs = tEnd - t0;
     return {
       mask: finalMask,
       dims: inputs.dims,
@@ -119,6 +131,7 @@ const api: InferenceApi = {
       elapsedMs,
       provider,
       attempted,
+      timings: { preprocessMs: tPre - t0, loadMs: tLoad - tPre, inferMs: tInfer - tLoad, postprocessMs: tEnd - tInfer },
     };
   },
 };
