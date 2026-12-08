@@ -207,6 +207,13 @@ describe('freezing a saved comparison (#97)', () => {
     labelStampsSha256: 'l1',
     settings: { metric: 'dice', mode: 'all-pairs' as const, baseline: '', adjust: 'holm' as const, alpha: 0.05, margin: 0, excluded: [] },
     settingsSha256,
+    countedSha256: 'c1',
+    statistics: {
+      settings: { metric: 'dice', mode: 'all-pairs' as const, baseline: '', adjust: 'holm' as const, alpha: 0.05, margin: 0, excluded: [] },
+      verdict: null,
+      measures: [],
+    },
+    outputsSha256: 'o1',
   });
 
   it('freezes, keeps the freeze through a reload, refuses a second freeze, and unfreezes with history', async () => {
@@ -220,7 +227,10 @@ describe('freezing a saved comparison (#97)', () => {
     expect(read?.history?.map((e) => e.what)).toEqual(['frozen']);
     await expect(freezeComparison('p1', c.id, frozenState('2026-01-03T00:00:00Z'), { store: kv })).rejects.toThrow(/frozen already/);
 
-    const u = await unfreezeComparison('p1', c.id, { store: kv, now: '2026-01-04T00:00:00Z' });
+    // A tab that still shows an older freeze cannot unfreeze a newer one.
+    await expect(unfreezeComparison('p1', c.id, 'def-0', { store: kv, now: '2026-01-04T00:00:00Z' })).rejects.toThrow(/frozen again/);
+    expect((await getComparison('p1', c.id, kv))?.frozen?.definitionId).toBe('def-1');
+    const u = await unfreezeComparison('p1', c.id, 'def-1', { store: kv, now: '2026-01-04T00:00:00Z' });
     expect(u?.frozen).toBeUndefined();
     expect(u?.history?.map((e) => [e.what, e.at])).toEqual([
       ['frozen', '2026-01-02T00:00:00Z'],
@@ -229,7 +239,7 @@ describe('freezing a saved comparison (#97)', () => {
     // Frozen again with other settings: the history keeps both.
     await freezeComparison('p1', c.id, frozenState('2026-01-05T00:00:00Z', 's2'), { store: kv });
     expect((await getComparison('p1', c.id, kv))?.history?.map((e) => e.settingsSha256)).toEqual(['s1', 's1', 's2']);
-    expect(await unfreezeComparison('p1', 'cmp-bbbbbbbbbbbbbbbb', { store: kv })).toBeNull();
+    expect(await unfreezeComparison('p1', 'cmp-bbbbbbbbbbbbbbbb', 'def-1', { store: kv })).toBeNull();
   });
 
   it('old comparisons (no freeze) parse; a damaged freeze does not', async () => {

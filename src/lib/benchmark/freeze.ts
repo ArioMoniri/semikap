@@ -11,7 +11,13 @@
  * - the reference set of the scored cases (case list and labels), as the
  *   bundle's reference-lock.json holds it (salted pseudonyms, as every export);
  * - the active label list's name and a SHA-256 of it, when there is one;
- * - the analysis settings behind the verdict, and their SHA-256.
+ * - the analysis settings behind the verdict, and their SHA-256;
+ * - the results that count (each model's newest per case), pseudonymised as
+ *   the bundle's records.json holds them: their SHA-256, and the reference
+ *   set is fingerprinted on them alone, as the bundle's reference-lock.json;
+ * - the verdict and its evidence (the statistics) at the frozen settings,
+ *   and their SHA-256: the bundle carries these numbers, and a comparison
+ *   whose results are now computed differently says so.
  *
  * Hashes are SHA-256 over canonical JSON (keys sorted), as the dataset store
  * hashes a version (lib/datasets/store.ts contentHash). Everything is
@@ -24,11 +30,16 @@ import type { Comparison } from './comparisons';
 import type { LabelList } from '../labels/lists';
 import type { Adjustment } from '../stats/paired-t';
 import { comparisonModelHashes } from './definition';
-import { resultSetKey } from './result-sets';
+import { newestPerCase, resultSetKey } from './result-sets';
 import { scoredCasesDataset } from './bundle';
 import { sanitizeForExport } from './export-privacy';
 import { computeDatasetLockV2 } from '../datasets/lock';
 import { sha256Hex } from '../monitor/audit-log';
+import { answerReport, type Answer } from './answer';
+import { pairedAtDefaults } from './comparison-verdict';
+import { exportStudyDate } from '../datasets/dicom-manifest';
+import { pairedOptions, summarizeOptions } from '../ui/options-summary';
+import { metricInfo } from './verdict';
 
 /** The analysis settings that produce the verdict (the paired comparison's options). */
 export interface ComparisonSettings {
@@ -101,6 +112,12 @@ export interface FrozenState {
   labelStampsSha256: string;
   settings: ComparisonSettings;
   settingsSha256: string;
+  /** SHA-256 of the results that count, pseudonymised as the bundle's records.json ({@link recordsSha256}). */
+  countedSha256: string;
+  /** The verdict and its evidence at the frozen settings: what the bundle's statistics.json holds. */
+  statistics: ComparisonStatistics;
+  /** SHA-256 of `statistics` ({@link statisticsSha256}). */
+  outputsSha256: string;
 }
 
 /** One line of a comparison's freeze history. */
@@ -177,6 +194,102 @@ export function settingsSha256(s: ComparisonSettings): Promise<string> {
   return sha256Hex(canonical(s));
 }
 
+/** The statistics a frozen comparison's verdict came from: no case or patient ids. */
+export interface ComparisonStatistics {
+  settings: ComparisonSettings;
+  verdict: ReturnType<typeof answerReport> | null;
+  /** Each headline measure for the verdict's pair: means, difference, interval and p. */
+  measures: Array<{
+    metric: string;
+    role: 'primary' | 'context';
+    chip: string;
+    a: string;
+    b: string;
+    n: number;
+    unit: 'case' | 'patient';
+    units: number;
+    meanA: number;
+    meanB: number;
+    meanDiff: number;
+    ciLow: number;
+    ciHigh: number;
+    ciLevel: number;
+    p: number;
+    pRaw: number;
+    correction: string;
+    family: number;
+    significant: boolean;
+  }>;
+}
+
+/** The statistics of a comparison's answer, as the bundle's statistics.json holds them. */
+export function comparisonStatistics(answer: Answer | null, settings: ComparisonSettings): ComparisonStatistics {
+  return {
+    settings,
+    verdict: answer ? answerReport(answer) : null,
+    measures: (answer?.verdict.perMetric ?? []).map((m) => {
+      const e = m.evidence;
+      return {
+        metric: m.metric.key,
+        role: m.role,
+        chip: m.chip,
+        a: e.aId,
+        b: e.bId,
+        n: e.n,
+        unit: e.unit,
+        units: e.units,
+        meanA: e.meanA,
+        meanB: e.meanB,
+        meanDiff: e.meanDiff,
+        ciLow: e.ciLow,
+        ciHigh: e.ciHigh,
+        ciLevel: e.ciLevel,
+        p: e.p,
+        pRaw: e.pRaw,
+        correction: e.correction,
+        family: e.family,
+        significant: e.significant,
+      };
+    }),
+  };
+}
+
+/** The statistics of the results that count, at these settings (as the list and the page compute them). */
+export function statisticsAt(counted: readonly BenchmarkRecord[], settings: ComparisonSettings): ComparisonStatistics {
+  return comparisonStatistics(pairedAtDefaults(counted, settings), settings);
+}
+
+/** A value as JSON stores it (NaN and ±Infinity become null, undefined goes), so a stored or written copy hashes the same. */
+const asStored = (v: unknown): unknown => JSON.parse(JSON.stringify(v) ?? 'null');
+
+/** SHA-256 of statistics (canonical JSON of the value as stored): what statistics.json is checked against. */
+export function statisticsSha256(s: unknown): Promise<string> {
+  return sha256Hex(canonical(asStored(s)));
+}
+
+/**
+ * SHA-256 of exported (pseudonymised) results, as records.json holds them:
+ * in id order, study dates as the year and month (so a bundle with full dates
+ * checks the same).
+ */
+export function recordsSha256(records: readonly unknown[]): Promise<string> {
+  const rows = (asStored(records) as Array<Record<string, unknown>>).map((r) => {
+    const c = r['case'] as Record<string, unknown> | undefined;
+    const meta = c?.['meta'] as Record<string, unknown> | undefined;
+    if (!c || !meta || typeof meta['studyDate'] !== 'string') return r;
+    const { studyDate, ...rest } = meta;
+    const date = exportStudyDate(studyDate as string);
+    return { ...r, case: { ...c, meta: { ...rest, ...(date ? { studyDate: date } : {}) } } };
+  });
+  const id = (r: Record<string, unknown>) => String(r['id']);
+  return sha256Hex(canonical(rows.sort((a, b) => (id(a) < id(b) ? -1 : id(a) > id(b) ? 1 : 0))));
+}
+
+/** Whether the results that count still give the frozen statistics (false: computed differently now). */
+export async function outputsCheck(frozen: FrozenState, counted: readonly BenchmarkRecord[]): Promise<boolean> {
+  return (await statisticsSha256(statisticsAt(counted, frozen.settings))) === frozen.outputsSha256;
+}
+
 async function filesOf(records: readonly BenchmarkRecord[]): Promise<PinnedFile[]> {
   const by = new Map<string, BenchmarkRecord[]>();
   for (const r of records) {
@@ -189,7 +302,7 @@ async function filesOf(records: readonly BenchmarkRecord[]): Promise<PinnedFile[
 
 export interface FreezeInput {
   comparison: Comparison;
-  /** Every result the comparison is bound to. */
+  /** Every result the comparison is bound to (of them, each model's newest per case counts). */
   records: readonly BenchmarkRecord[];
   settings: ComparisonSettings;
   /** The profile's salt: the reference set is fingerprinted on the pseudonymised cases, as the bundle's. */
@@ -202,8 +315,11 @@ export interface FreezeInput {
 
 /** What a comparison is frozen with. */
 export async function freezeState(input: FreezeInput): Promise<FrozenState> {
-  const { records, settings } = input;
-  const clean = await sanitizeForExport(records, null, { salt: input.salt });
+  const { records } = input;
+  const settings = { ...input.settings, excluded: [...input.settings.excluded].sort() };
+  // The reference set and the counted hash are of the results that count, as the bundle holds them.
+  const counted = newestPerCase(records).records;
+  const clean = await sanitizeForExport(counted, null, { salt: input.salt });
   let reference: ReferenceIdentity | undefined;
   try {
     const { dataset, fileHashes } = scoredCasesDataset(clean.records);
@@ -212,6 +328,7 @@ export async function freezeState(input: FreezeInput): Promise<FrozenState> {
   } catch {
     // Two cases with one id: no reference lock (the bundle says the same).
   }
+  const statistics = statisticsAt(counted, settings);
   return {
     at: input.now,
     definitionId: input.definitionId,
@@ -222,8 +339,11 @@ export async function freezeState(input: FreezeInput): Promise<FrozenState> {
     ...(reference ? { reference } : {}),
     ...labelListsOf(records, input.labelLists ?? []),
     labelStampsSha256: await stampsSha256(records),
-    settings: { ...settings, excluded: [...settings.excluded].sort() },
-    settingsSha256: await settingsSha256({ ...settings, excluded: [...settings.excluded].sort() }),
+    settings,
+    settingsSha256: await settingsSha256(settings),
+    countedSha256: await recordsSha256(clean.records),
+    statistics,
+    outputsSha256: await statisticsSha256(statistics),
   };
 }
 
@@ -260,6 +380,60 @@ export async function inputsCheck(frozen: FrozenState, records: readonly Benchma
   return { same: false, missing, changedFiles, labelListChanged };
 }
 
+const upper = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/**
+ * The frozen settings in words, as the Statistics tab says them: "Overlap
+ * (Dice) · all pairs · Holm correction · α 0.05 · equivalence
+ * off", and any model left out. `names` maps model ids to their names.
+ */
+export function settingsText(s: ComparisonSettings, names: ReadonlyMap<string, string> = new Map()): string {
+  const m = metricInfo(s.metric, s.metric || 'the default measure', true);
+  const name = (id: string) => names.get(id) ?? id;
+  const words = summarizeOptions(
+    pairedOptions({
+      metric: s.metric,
+      metricLabel: upper(m.technical ? `${m.plain} (${m.technical})` : m.plain),
+      defaultMetric: s.metric,
+      mode: s.mode,
+      baseline: name(s.baseline),
+      adjust: s.adjust,
+      alpha: s.alpha,
+      margin: s.margin,
+    })
+  ).summary;
+  return s.excluded.length ? `${words} · left out: ${s.excluded.map(name).join(', ')}` : words;
+}
+
+/** A frozen comparison now: are its results the frozen ones, and do they still give the frozen statistics? */
+export interface FrozenCheck {
+  inputs: InputsCheck;
+  /** The results that count give the frozen statistics (true when the inputs changed: that is said instead). */
+  outputsSame: boolean;
+}
+
+/**
+ * Check a frozen comparison against the stored results (`records`, every
+ * stored one) and the results that count for it now (`counted`). Run it only
+ * once the stored results have been read: before that, none are found.
+ */
+export async function frozenCheck(
+  frozen: FrozenState,
+  records: readonly BenchmarkRecord[],
+  counted: readonly BenchmarkRecord[]
+): Promise<FrozenCheck> {
+  const inputs = await inputsCheck(frozen, records);
+  return { inputs, outputsSame: !inputs.same || (await outputsCheck(frozen, counted)) };
+}
+
+/** What the comparisons list says beside "Frozen", or null when all is as frozen. */
+export function frozenNote(check: FrozenCheck | null): string | null {
+  if (!check) return null;
+  if (!check.inputs.same) return 'results changed';
+  if (!check.outputsSame) return 'computed differently now';
+  return null;
+}
+
 /** What changed between two freezes of one comparison, in a line. */
 export function historyChange(before: FreezeEvent, after: FreezeEvent): string {
   const inputs = before.inputsSha256 !== after.inputsSha256;
@@ -288,6 +462,11 @@ function isSettings(v: unknown): v is ComparisonSettings {
   );
 }
 
+function isStatistics(v: unknown): v is ComparisonStatistics {
+  const s = v as Partial<ComparisonStatistics> | null;
+  return !!s && typeof s === 'object' && isSettings(s.settings) && Array.isArray(s.measures) && (s.verdict === null || typeof s.verdict === 'object');
+}
+
 /** A stored value that is a well-formed freeze. */
 export function isFrozenState(v: unknown): v is FrozenState {
   const f = v as Partial<FrozenState> | null;
@@ -314,7 +493,10 @@ export function isFrozenState(v: unknown): v is FrozenState {
     num(f.unstampedRecords) &&
     isStr(f.labelStampsSha256) &&
     isSettings(f.settings) &&
-    isStr(f.settingsSha256)
+    isStr(f.settingsSha256) &&
+    isStr(f.countedSha256) &&
+    isStatistics(f.statistics) &&
+    isStr(f.outputsSha256)
   );
 }
 

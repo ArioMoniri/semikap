@@ -27,8 +27,7 @@ import { buildModelRecord } from '../registry/model-record';
 import { zipStored } from '../export/zip';
 import { scanIdentifierText, type NetworkAudit, type PhiWarning } from './network-log';
 import { pseudonym, sanitizeForExport } from './export-privacy';
-import { answerReport, type Answer } from './answer';
-import type { ComparisonSettings, FrozenState, PinnedLabelList } from './freeze';
+import { recordsSha256, settingsSha256, statisticsSha256, type ComparisonSettings, type FrozenState, type PinnedLabelList } from './freeze';
 import { count } from '../ui/format';
 import type { Comparison } from './comparisons';
 import { readZip } from '../export/zip';
@@ -99,70 +98,10 @@ export interface BundleInput {
   fullStudyDates?: boolean;
   /**
    * A frozen comparison's bundle: its freeze (pinned inputs' hashes), the
-   * settings and statistics behind its verdict, and the method notes. The
-   * definition takes the freeze's id and models.
+   * settings and the frozen statistics behind its verdict, and the method
+   * notes. The definition takes the freeze's id and models.
    */
-  comparison?: { id: string; frozen: FrozenState; statistics: ComparisonStatistics };
-}
-
-/** The statistics a frozen comparison's verdict came from: no case or patient ids. */
-export interface ComparisonStatistics {
-  settings: ComparisonSettings;
-  verdict: ReturnType<typeof answerReport> | null;
-  /** Each headline measure for the verdict's pair: means, difference, interval and p. */
-  measures: Array<{
-    metric: string;
-    role: 'primary' | 'context';
-    chip: string;
-    a: string;
-    b: string;
-    n: number;
-    unit: 'case' | 'patient';
-    units: number;
-    meanA: number;
-    meanB: number;
-    meanDiff: number;
-    ciLow: number;
-    ciHigh: number;
-    ciLevel: number;
-    p: number;
-    pRaw: number;
-    correction: string;
-    family: number;
-    significant: boolean;
-  }>;
-}
-
-/** The statistics of a comparison's answer, as the bundle's statistics.json holds them. */
-export function comparisonStatistics(answer: Answer | null, settings: ComparisonSettings): ComparisonStatistics {
-  return {
-    settings,
-    verdict: answer ? answerReport(answer) : null,
-    measures: (answer?.verdict.perMetric ?? []).map((m) => {
-      const e = m.evidence;
-      return {
-        metric: m.metric.key,
-        role: m.role,
-        chip: m.chip,
-        a: e.aId,
-        b: e.bId,
-        n: e.n,
-        unit: e.unit,
-        units: e.units,
-        meanA: e.meanA,
-        meanB: e.meanB,
-        meanDiff: e.meanDiff,
-        ciLow: e.ciLow,
-        ciHigh: e.ciHigh,
-        ciLevel: e.ciLevel,
-        p: e.p,
-        pRaw: e.pRaw,
-        correction: e.correction,
-        family: e.family,
-        significant: e.significant,
-      };
-    }),
-  };
+  comparison?: { id: string; frozen: FrozenState };
 }
 
 /** Thrown when names look like PHI and the user has not confirmed: nothing is built. */
@@ -184,9 +123,13 @@ export interface BenchmarkBundle {
   identifierWarnings: PhiWarning[];
 }
 
-/** PHI-like strings among the names a bundle carries (redacted samples). */
-export function scanIdentifiers(records: readonly BenchmarkRecord[]): PhiWarning[] {
-  const names = new Set<string>();
+/**
+ * PHI-like strings among the names a bundle carries (redacted samples): case,
+ * image, reference, dataset and patient names, and any other free text it
+ * holds as written (`texts`: a frozen comparison's label-list names).
+ */
+export function scanIdentifiers(records: readonly BenchmarkRecord[], texts: readonly string[] = []): PhiWarning[] {
+  const names = new Set<string>(texts);
   for (const r of records) {
     names.add(r.datasetName);
     names.add(r.case.caseId);
@@ -207,7 +150,7 @@ const json = (v: unknown): string => JSON.stringify(v, null, 2) + '\n';
 
 export async function buildBenchmarkBundle(raw: BundleInput): Promise<BenchmarkBundle> {
   // The PHI check runs on the names as they are, before anything is built.
-  const identifierWarnings = scanIdentifiers(raw.records);
+  const identifierWarnings = scanIdentifiers(raw.records, raw.comparison ? frozenTexts(raw.comparison.frozen) : []);
   if (identifierWarnings.length > 0 && !raw.identifiersConfirmed) throw new IdentifierConfirmationRequired(identifierWarnings);
   const clean = await sanitizeForExport(raw.records, raw.dataset, {
     salt: raw.salt,
@@ -286,9 +229,8 @@ export async function buildBenchmarkBundle(raw: BundleInput): Promise<BenchmarkB
     }),
   ]);
   if (input.comparison) {
-    const { id, frozen, statistics } = input.comparison;
-    // Case and patient ids that any text below might carry become pseudonyms (or go).
-    const scrub = await idScrubber(raw.records, raw.salt);
+    // The statistics are the frozen ones (numbers, model ids and counts: no case or patient ids).
+    const { id, frozen } = input.comparison;
     text.push(
       [
         'freeze.json',
@@ -305,11 +247,13 @@ export async function buildBenchmarkBundle(raw: BundleInput): Promise<BenchmarkB
           unstampedResults: frozen.unstampedRecords,
           labelStampsSha256: frozen.labelStampsSha256,
           settingsSha256: frozen.settingsSha256,
+          countedSha256: frozen.countedSha256,
+          outputsSha256: frozen.outputsSha256,
         }),
       ],
       ['settings.json', json({ ...frozen.settings, bootstrapSeed: BOOTSTRAP_SEED_NOTE })],
-      ['statistics.json', scrub(json(statistics))],
-      ['METHODS.txt', scrub(methods(frozen.settings, labelListText(frozen)))]
+      ['statistics.json', json(frozen.statistics)],
+      ['METHODS.txt', methods(frozen.settings, labelListText(frozen))]
     );
   }
   text.push([
@@ -383,25 +327,9 @@ function methods(s: ComparisonSettings, labelLists: string): string {
   ].join('\n');
 }
 
-/**
- * Replace raw case ids with their pseudonyms and drop patient ids in a text
- * (the statistics and method notes), as sanitizeForExport does for the records.
- */
-async function idScrubber(records: readonly BenchmarkRecord[], salt: string): Promise<(text: string) => string> {
-  const cases = new Set<string>();
-  const patients = new Set<string>();
-  for (const r of records) {
-    cases.add(r.case.caseId);
-    for (const c of r.classificationCases ?? []) cases.add(c.caseId);
-    if (r.case.patientId) patients.add(r.case.patientId);
-  }
-  const map = new Map<string, string>();
-  for (const c of cases) map.set(c, await pseudonym(salt, 'case', c));
-  for (const p of patients) map.set(p, 'patient');
-  const ids = [...map.keys()].filter((k) => k.length > 0).sort((a, b) => b.length - a.length);
-  if (ids.length === 0) return (t) => t;
-  const re = new RegExp(`(?<![\\w-])(${ids.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\w-])`, 'g');
-  return (t) => t.replace(re, (m) => map.get(m) ?? m);
+/** Free text a frozen comparison's bundle carries as written: the label-list names. */
+export function frozenTexts(f: Pick<FrozenState, 'labelLists'>): string[] {
+  return f.labelLists.flatMap((g) => (g.name ? [g.name] : []));
 }
 
 /** What each file of a bundle is, for the download sheet. */
@@ -416,9 +344,9 @@ export const bundleFileNotes: Record<string, string> = {
   'dataset-manifest.json': 'The dataset manifest from DICOM headers, with pseudonyms.',
   'runtime-log.json': 'Run times and providers.',
   'runtime-log.csv': 'The same run times, as a table.',
-  'freeze.json': 'What the comparison was frozen with: SHA-256 of every input file, models, reference set and settings.',
+  'freeze.json': 'What the comparison was frozen with: SHA-256 of its inputs, reference set, settings and results.',
   'settings.json': 'The analysis settings behind the verdict: measure, α, correction, margin.',
-  'statistics.json': 'The verdict, means, differences, intervals and p-values.',
+  'statistics.json': 'The verdict, means, differences, intervals and p-values, as frozen.',
   'METHODS.txt': 'How the statistics were computed.',
   'privacy-check.json': 'What was pseudonymised or left out, and the identifier check.',
   'environment.json': 'App version, browser and device.',
@@ -427,6 +355,24 @@ export const bundleFileNotes: Record<string, string> = {
   SHA256SUMS: 'Checksums of every file: sha256sum -c SHA256SUMS.',
 };
 
+/** The files every frozen comparison's bundle holds (others depend on the results: runtime log, DICOM manifest). */
+const FROZEN_BUNDLE_FILES = [
+  'benchmark-definition.json',
+  'reference-lock.json',
+  'scored-cases.json',
+  'models.json',
+  'records.json',
+  'case-level.csv',
+  'privacy-check.json',
+  'freeze.json',
+  'settings.json',
+  'statistics.json',
+  'METHODS.txt',
+  'environment.json',
+  'report.html',
+  'README.txt',
+];
+
 /** What Check a bundle found. */
 export interface BundleCheck {
   /** The file is a ZIP with a SHA256SUMS. */
@@ -434,18 +380,20 @@ export interface BundleCheck {
   files: number;
   /** Listed files whose contents no longer match their checksum. */
   changed: string[];
-  /** Listed files not in the ZIP. */
+  /** Listed files, or files every frozen comparison's bundle holds, not in the ZIP. */
   missing: string[];
-  /** Files in the ZIP that SHA256SUMS does not list. */
+  /** Files in the ZIP that SHA256SUMS does not list, or that no bundle holds. */
   unlisted: string[];
   /** freeze.json is this comparison's current freeze. */
   sameFreeze: boolean;
+  /** Files that match their checksum but not the hashes freeze.json pinned (settings, statistics, records). */
+  notFrozen: string[];
   ok: boolean;
 }
 
 /** Re-hash a bundle against its SHA256SUMS and this comparison's freeze, on the device. */
 export async function checkBundle(zip: Uint8Array, c: Comparison): Promise<BundleCheck> {
-  const none: BundleCheck = { readable: false, files: 0, changed: [], missing: [], unlisted: [], sameFreeze: false, ok: false };
+  const none: BundleCheck = { readable: false, files: 0, changed: [], missing: [], unlisted: [], sameFreeze: false, notFrozen: [], ok: false };
   let files: Map<string, Uint8Array>;
   try {
     files = await readZip(zip);
@@ -467,22 +415,47 @@ export async function checkBundle(zip: Uint8Array, c: Comparison): Promise<Bundl
     if (!data) missing.push(name);
     else if ((await sha256Hex(data)) !== hex) changed.push(name);
   }
-  const unlisted = [...files.keys()].filter((n) => n !== 'SHA256SUMS' && !listed.has(n));
-  let sameFreeze = false;
-  try {
-    const f = JSON.parse(new TextDecoder().decode(files.get('freeze.json'))) as Record<string, unknown>;
-    sameFreeze =
-      !!c.frozen &&
-      f['comparisonId'] === c.id &&
-      f['definitionId'] === c.frozen.definitionId &&
-      f['inputsSha256'] === c.frozen.inputsSha256 &&
-      f['labelStampsSha256'] === c.frozen.labelStampsSha256 &&
-      f['settingsSha256'] === c.frozen.settingsSha256;
-  } catch {
-    sameFreeze = false;
+  for (const name of FROZEN_BUNDLE_FILES) if (!files.has(name) && !missing.includes(name)) missing.push(name);
+  const unlisted = [...files.keys()].filter((n) => n !== 'SHA256SUMS' && (!listed.has(n) || !(n in bundleFileNotes)));
+  const text = (n: string): string | null => {
+    const d = files.get(n);
+    return d ? new TextDecoder().decode(d) : null;
+  };
+  const parsed = (n: string): unknown => {
+    try {
+      return JSON.parse(text(n) ?? '');
+    } catch {
+      return undefined;
+    }
+  };
+  const f = (parsed('freeze.json') ?? {}) as Record<string, unknown>;
+  const pinned = c.frozen;
+  // freeze.json is this comparison's current freeze: every pinned hash agrees.
+  const sameFreeze =
+    !!pinned &&
+    f['comparisonId'] === c.id &&
+    f['definitionId'] === pinned.definitionId &&
+    f['inputsSha256'] === pinned.inputsSha256 &&
+    f['labelStampsSha256'] === pinned.labelStampsSha256 &&
+    f['settingsSha256'] === pinned.settingsSha256 &&
+    f['countedSha256'] === pinned.countedSha256 &&
+    f['outputsSha256'] === pinned.outputsSha256;
+  // Each file the freeze pins is what it pinned, whatever SHA256SUMS says (it can be recomputed).
+  const notFrozen: string[] = [];
+  if (pinned) {
+    const settings = parsed('settings.json') as Record<string, unknown> | undefined;
+    if (settings && typeof settings === 'object') delete settings['bootstrapSeed'];
+    const stats = parsed('statistics.json');
+    const records = parsed('records.json');
+    const checks: Array<[string, () => Promise<boolean>]> = [
+      ['settings.json', async () => !!settings && (await settingsSha256(settings as unknown as ComparisonSettings)) === pinned.settingsSha256],
+      ['statistics.json', async () => stats !== undefined && (await statisticsSha256(stats)) === pinned.outputsSha256],
+      ['records.json', async () => Array.isArray(records) && (await recordsSha256(records)) === pinned.countedSha256],
+    ];
+    for (const [name, same] of checks) if (files.has(name) && !changed.includes(name) && !(await same())) notFrozen.push(name);
   }
-  const ok = changed.length === 0 && missing.length === 0 && unlisted.length === 0 && sameFreeze;
-  return { readable: true, files: listed.size, changed, missing, unlisted, sameFreeze, ok };
+  const ok = changed.length === 0 && missing.length === 0 && unlisted.length === 0 && notFrozen.length === 0 && sameFreeze;
+  return { readable: true, files: listed.size, changed, missing, unlisted, sameFreeze, notFrozen, ok };
 }
 
 const names = (xs: readonly string[]) => xs.join(', ');
@@ -496,10 +469,13 @@ export function checkText(r: BundleCheck): string {
   else {
     if (r.changed.length) out.push(`Changed since it was made: ${names(r.changed)}`);
     if (r.missing.length) out.push(`Missing: ${names(r.missing)}`);
-    if (r.unlisted.length) out.push(`Not in SHA256SUMS: ${names(r.unlisted)}`);
+    if (r.unlisted.length) out.push(`Not part of the bundle: ${names(r.unlisted)}`);
   }
+  if (r.notFrozen.length) out.push(`Not what was frozen: ${names(r.notFrozen)}`);
   const files = out.join('. ');
-  return r.sameFreeze ? `${files}, and the bundle is this comparison's freeze.` : `${files}. The bundle is not this comparison's freeze.`;
+  return r.sameFreeze && r.notFrozen.length === 0
+    ? `${files}, and the bundle is this comparison's freeze.`
+    : `${files}. The bundle is not this comparison's freeze.`;
 }
 
 function readme(input: BundleInput, def: BenchmarkDefinition, lock: DatasetLockV2, names: string[]): string {

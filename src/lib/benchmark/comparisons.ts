@@ -248,22 +248,33 @@ export async function freezeComparison(
   return out;
 }
 
-/** Unfreeze: its models, cases and settings can change again; the history keeps the freeze. */
+/**
+ * Unfreeze: its models, cases and settings can change again; the history
+ * keeps the freeze. Only the freeze the caller saw (`definitionId`) is
+ * undone, so a page left open on an older freeze cannot undo a newer one.
+ */
 export async function unfreezeComparison(
   profileId: string,
   id: string,
+  definitionId: string,
   opts: { store?: AsyncKV; now?: string } = {}
 ): Promise<Comparison | null> {
   let out: Comparison | null = null;
+  let other = false;
   await change(profileId, opts.store, (list) => {
     const found = list.find((c) => c.id === id);
     if (!found?.frozen) return list;
+    if (found.frozen.definitionId !== definitionId) {
+      other = true;
+      return list;
+    }
     const at = opts.now ?? new Date().toISOString();
     const { frozen, ...rest } = found;
     const next: Comparison = { ...rest, history: [...(found.history ?? []), eventOf(frozen, 'unfrozen', at)], updatedAt: at };
     out = next;
     return newestFirst(list.map((c) => (c.id === id ? next : c)));
   });
+  if (other) throw new Error('This comparison was frozen again in another window. Reload it to see that freeze.');
   return out;
 }
 

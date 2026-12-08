@@ -13,8 +13,17 @@ import {
   historyChange,
   inputsCheck,
   isFrozenState,
+  outputsCheck,
+  frozenCheck,
+  frozenNote,
+  settingsText,
+  recordsSha256,
   settingsSha256,
+  statisticsAt,
+  statisticsSha256,
+  comparisonStatistics,
   type ComparisonSettings,
+  type FrozenState,
 } from '../src/lib/benchmark/freeze';
 import {
   buildBenchmarkBundle,
@@ -22,7 +31,7 @@ import {
   bundleZip,
   checkBundle,
   checkText,
-  comparisonStatistics,
+  IdentifierConfirmationRequired,
   labelListText,
   type BundleInput,
 } from '../src/lib/benchmark/bundle';
@@ -31,7 +40,8 @@ import { exampleResultsFile } from '../src/lib/benchmark/example-results';
 import { parseSegResultsFile } from '../src/lib/stats/results-import';
 import { segRowsToRecords } from '../src/lib/benchmark/import-records';
 import { pairedAtDefaults } from '../src/lib/benchmark/comparison-verdict';
-import { readZip } from '../src/lib/export/zip';
+import { readZip, zipStored } from '../src/lib/export/zip';
+import { newestPerCase } from '../src/lib/benchmark/result-sets';
 import type { BenchmarkRecord } from '../src/lib/benchmark/types';
 import type { LabelList } from '../src/lib/labels/lists';
 import type { LabelSchema } from '../src/lib/labels/schema';
@@ -163,6 +173,74 @@ describe('freezing pins the exact inputs', () => {
     expect(labelListText({ labelLists: [], unstampedRecords: 3 })).toBe('Not recorded on these results');
   });
 
+  it('the reference set and the counted-results hash cover only the results that count', async () => {
+    // An older import whose reference files were named otherwise, then the same cases again: only the newer counts.
+    const older = (await example('old11111')).map((r) => ({ ...r, case: { ...r.case, referenceName: `${r.case.referenceName ?? 'ref'}_old` } }));
+    const newer = (await example('new22222')).map((r) => ({ ...r, createdAt: '2026-12-02T09:00:00Z' }));
+    const all = [...older, ...newer];
+    const counted = newestPerCase(all).records;
+    expect(counted).toHaveLength(48);
+    const f = await frozen(all);
+    const onlyCounted = await frozen(counted);
+    expect(f.reference).toEqual(onlyCounted.reference);
+    expect(f.countedSha256).toBe(onlyCounted.countedSha256);
+    // Every bound result is still pinned (an edit to the older import is found).
+    expect(f.recordIds).toHaveLength(96);
+    expect(f.inputsSha256).not.toBe(onlyCounted.inputsSha256);
+  });
+
+  it('pins the verdict and its evidence (the statistics) and finds a verdict now computed differently', async () => {
+    const records = await example();
+    const f = await frozen(records);
+    expect(f.statistics).toEqual(comparisonStatistics(pairedAtDefaults(records, SETTINGS), SETTINGS));
+    expect(f.statistics).toEqual(statisticsAt(records, SETTINGS));
+    expect(f.statistics.measures[0]).toMatchObject({ a: 'nnUNet-3d@imported', b: 'UNet-baseline@imported', n: 24 });
+    expect(f.outputsSha256).toBe(await statisticsSha256(f.statistics));
+    expect(await outputsCheck(f, records)).toBe(true);
+    // Stored and read back (NaN and undefined as JSON keeps them): still the same.
+    const stored = JSON.parse(JSON.stringify(f)) as FrozenState;
+    expect(await outputsCheck(stored, records)).toBe(true);
+    // Computed differently now: say so.
+    expect(await outputsCheck({ ...f, outputsSha256: await statisticsSha256({ ...f.statistics, verdict: null }) }, records)).toBe(false);
+    expect(await outputsCheck(f, records.filter((r) => r.case.caseId !== 'case001'))).toBe(false);
+  });
+
+  it('one check for the page and the list: results changed, computed differently, or as frozen', async () => {
+    const records = await example();
+    const f = await frozen(records);
+    const same = await frozenCheck(f, records, records);
+    expect(same).toEqual({ inputs: { same: true, missing: 0, changedFiles: [], labelListChanged: false }, outputsSame: true });
+    expect(frozenNote(same)).toBeNull();
+    expect(frozenNote(null)).toBeNull();
+    // Stored results not read yet look like every result removed: the caller waits for them.
+    const none = await frozenCheck(f, [], []);
+    expect(none.inputs).toMatchObject({ same: false, missing: 48 });
+    expect(frozenNote(none)).toBe('results changed');
+    const odd = { ...f, outputsSha256: 'x' };
+    expect(frozenNote(await frozenCheck(odd, records, records))).toBe('computed differently now');
+  });
+
+  it('says the frozen settings in words', () => {
+    expect(settingsText(SETTINGS)).toBe('Overlap (Dice) · all pairs · Holm correction · α 0.05 · equivalence off');
+    const names = new Map([['UNet-baseline@imported', 'UNet-baseline'], ['nnUNet-3d@imported', 'nnUNet-3d']]);
+    expect(
+      settingsText({ ...SETTINGS, mode: 'vs-baseline', baseline: 'UNet-baseline@imported', adjust: 'none', alpha: 0.01, margin: 0.02, excluded: ['nnUNet-3d@imported'] }, names)
+    ).toBe('Overlap (Dice) · each vs UNet-baseline · no correction · α 0.01 · margin ±0.02 · left out: nnUNet-3d');
+  });
+
+  it('hashes canonical JSON: the order of keys never changes a hash', async () => {
+    const reversed = Object.fromEntries(Object.entries(SETTINGS).reverse()) as unknown as ComparisonSettings;
+    expect(JSON.stringify(reversed)).not.toBe(JSON.stringify(SETTINGS));
+    expect(await settingsSha256(reversed)).toBe(await settingsSha256(SETTINGS));
+    const records = await example();
+    const s = statisticsAt(records, SETTINGS);
+    const shuffled = { measures: s.measures.map((m) => Object.fromEntries(Object.entries(m).reverse())), verdict: s.verdict, settings: reversed };
+    expect(await statisticsSha256(shuffled)).toBe(await statisticsSha256(s));
+    const keysReversed = records.map((r) => Object.fromEntries(Object.entries(r).reverse()) as unknown as BenchmarkRecord);
+    expect(await recordsSha256(keysReversed)).toBe(await recordsSha256(records));
+    expect((await frozen(keysReversed)).inputsSha256).toBe((await frozen(records)).inputsSha256);
+  });
+
   it('history says what changed between two freezes', async () => {
     const records = await example();
     const a = await frozen(records);
@@ -176,8 +254,7 @@ describe('freezing pins the exact inputs', () => {
 });
 
 describe('the bundle of a frozen comparison', () => {
-  async function bundleOf(records: BenchmarkRecord[], c: Comparison) {
-    const answer = pairedAtDefaults(records)!;
+  async function bundleOf(records: BenchmarkRecord[], c: Comparison, over: Partial<BundleInput> = {}) {
     const input: BundleInput = {
       profileName: 'local',
       records,
@@ -189,7 +266,8 @@ describe('the bundle of a frozen comparison', () => {
       definitionId: c.frozen!.definitionId,
       surface: true,
       salt: SALT,
-      comparison: { id: c.id, frozen: c.frozen!, statistics: comparisonStatistics(answer, c.frozen!.settings) },
+      comparison: { id: c.id, frozen: c.frozen! },
+      ...over,
     };
     const bundle = await buildBenchmarkBundle(input);
     return { bundle, zip: bundleZip(bundle, new Date(NOW)) };
@@ -216,8 +294,15 @@ describe('the bundle of a frozen comparison', () => {
       inputsSha256: c.frozen!.inputsSha256,
       labelStampsSha256: c.frozen!.labelStampsSha256,
       settingsSha256: c.frozen!.settingsSha256,
+      outputsSha256: c.frozen!.outputsSha256,
+      countedSha256: c.frozen!.countedSha256,
     });
     expect(JSON.parse(text('benchmark-definition.json')).id).toBe('def-0001');
+    // The frozen numbers, and the records that count, as pinned.
+    expect(await statisticsSha256(JSON.parse(text('statistics.json')))).toBe(c.frozen!.outputsSha256);
+    expect(await recordsSha256(JSON.parse(text('records.json')))).toBe(c.frozen!.countedSha256);
+    // The reference set the freeze pinned is the bundle's reference lock.
+    expect(JSON.parse(text('reference-lock.json')).fingerprint).toBe(c.frozen!.reference!.fingerprint);
     const stats = JSON.parse(text('statistics.json'));
     expect(stats.verdict.sentence).toMatch(/nnUNet-3d/);
     expect(stats.measures[0]).toMatchObject({ a: 'nnUNet-3d@imported', b: 'UNet-baseline@imported', n: 24, role: 'primary' });
@@ -255,5 +340,115 @@ describe('the bundle of a frozen comparison', () => {
 
     expect(await checkBundle(new Uint8Array([1, 2, 3]), c)).toMatchObject({ readable: false, ok: false });
     expect(checkText(await checkBundle(new Uint8Array([1, 2, 3]), c))).toBe('This file is not a bundle made by TAMIAS.');
+  });
+  /** The bundle's files with one changed, and SHA256SUMS recomputed to match, as a forger would. */
+  async function forged(zip: Uint8Array, change: (files: Map<string, Uint8Array>) => void): Promise<Uint8Array> {
+    const files = await readZip(zip);
+    change(files);
+    const sums = [...files]
+      .filter(([n]) => n !== 'SHA256SUMS')
+      .map(([n, d]) => `${createHash('sha256').update(d).digest('hex')}  ${n}`)
+      .join('\n');
+    files.set('SHA256SUMS', new TextEncoder().encode(sums + '\n'));
+    return zipStored([...files].map(([name, data]) => ({ name, data })), new Date(NOW));
+  }
+  const edit = (files: Map<string, Uint8Array>, name: string, f: (v: Record<string, unknown>) => unknown) =>
+    files.set(name, new TextEncoder().encode(JSON.stringify(f(JSON.parse(new TextDecoder().decode(files.get(name)!))), null, 2) + '\n'));
+
+  it('numeric case ids (1 to 24) and patient id "1": every file reads, and the numbers are as frozen', async () => {
+    const base = await example();
+    const ids = [...new Set(base.map((r) => r.case.caseId))];
+    const num = new Map(ids.map((id, i) => [id, String(i + 1)]));
+    const records = base.map((r) => {
+      const caseId = num.get(r.case.caseId)!;
+      const { patientId: _p, ...rest } = r.case;
+      return { ...r, case: { ...rest, caseId, ...(caseId === '1' || caseId === '2' ? { patientId: '1' } : {}) } };
+    });
+    const c = comparisonOf(records, { frozen: await frozen(records) });
+    const { zip } = await bundleOf(records, c);
+    const files = await readZip(zip);
+    const text = (n: string) => new TextDecoder().decode(files.get(n)!);
+    for (const [name] of files) if (name.endsWith('.json')) expect(() => JSON.parse(text(name)), name).not.toThrow();
+    expect(JSON.parse(text('statistics.json'))).toEqual(JSON.parse(JSON.stringify(c.frozen!.statistics)));
+    expect(JSON.parse(text('statistics.json')).measures[0].n).toBe(24);
+    expect(text('METHODS.txt')).not.toMatch(/case-[0-9a-f]{16}/);
+    expect(text('METHODS.txt')).toContain("each patient's mean difference");
+    expect((await checkBundle(zip, c)).ok).toBe(true);
+  });
+
+  it('the statistics are the frozen ones, even when the results would now be computed differently', async () => {
+    const records = await example();
+    const f = await frozen(records);
+    const odd = { ...f, statistics: { ...f.statistics, verdict: null } };
+    odd.outputsSha256 = await statisticsSha256(odd.statistics);
+    const c = comparisonOf(records, { frozen: odd });
+    const files = await readZip((await bundleOf(records, c)).zip);
+    expect(JSON.parse(new TextDecoder().decode(files.get('statistics.json')!)).verdict).toBeNull();
+  });
+
+  it('a label-list name that looks like an identifier needs confirming, as case names do', async () => {
+    const records = stamped(await example(), { ...LIVER, schema: { ...LIVER.schema, name: 'Smith, John 1984-03-02' } });
+    const f = await freezeState({
+      comparison: comparisonOf(records),
+      records,
+      settings: SETTINGS,
+      salt: SALT,
+      labelLists: [{ ...LIVER, schema: { ...LIVER.schema, name: 'Smith, John 1984-03-02' } }],
+      now: NOW,
+      definitionId: 'def-0001',
+    });
+    const c = comparisonOf(records, { frozen: f });
+    await expect(bundleOf(records, c)).rejects.toBeInstanceOf(IdentifierConfirmationRequired);
+    await expect(bundleOf(records, c, { identifiersConfirmed: true })).resolves.toBeTruthy();
+  });
+
+  it('Check a bundle is not fooled by a forged file with SHA256SUMS recomputed', async () => {
+    const records = await example();
+    const c = comparisonOf(records, { frozen: await frozen(records) });
+    const { zip } = await bundleOf(records, c);
+
+    // An edited p-value.
+    const p = await checkBundle(
+      await forged(zip, (files) =>
+        edit(files, 'statistics.json', (v) => ({ ...v, measures: (v['measures'] as Record<string, unknown>[]).map((m) => ({ ...m, pRaw: 0.0001, significant: true })) }))
+      ),
+      c
+    );
+    expect(p).toMatchObject({ ok: false, changed: [], missing: [], unlisted: [], notFrozen: ['statistics.json'] });
+    expect(checkText(p)).toContain('Not what was frozen: statistics.json');
+    // An edited result.
+    const r = await checkBundle(
+      await forged(zip, (files) => edit(files, 'records.json', (v) => (v as unknown as Record<string, unknown>[]).slice(1))),
+      c
+    );
+    expect(r).toMatchObject({ ok: false, notFrozen: ['records.json'] });
+    // An edited setting.
+    const s = await checkBundle(await forged(zip, (files) => edit(files, 'settings.json', (v) => ({ ...v, alpha: 0.5 }))), c);
+    expect(s).toMatchObject({ ok: false, notFrozen: ['settings.json'] });
+    // The pinned settings hash changed in freeze.json: not this comparison's freeze.
+    const f = await checkBundle(await forged(zip, (files) => edit(files, 'freeze.json', (v) => ({ ...v, settingsSha256: 'f'.repeat(64) }))), c);
+    expect(f).toMatchObject({ ok: false, sameFreeze: false });
+    for (const key of ['outputsSha256', 'countedSha256', 'inputsSha256', 'labelStampsSha256', 'definitionId', 'comparisonId']) {
+      const x = await checkBundle(await forged(zip, (files) => edit(files, 'freeze.json', (v) => ({ ...v, [key]: 'x' }))), c);
+      expect(x.sameFreeze, key).toBe(false);
+    }
+    // A file added and listed: not part of the bundle; nor is a name outside it.
+    const added = await checkBundle(await forged(zip, (files) => files.set('extra.txt', new Uint8Array([1]))), c);
+    expect(added).toMatchObject({ ok: false, notFrozen: [], unlisted: ['extra.txt'] });
+    const outside = await checkBundle(await forged(zip, (files) => files.set('../../evil.txt', new Uint8Array([1]))), c);
+    expect(outside).toMatchObject({ ok: false, unlisted: ['../../evil.txt'] });
+    // A file removed (and dropped from SHA256SUMS).
+    const removed = await checkBundle(await forged(zip, (files) => files.delete('METHODS.txt')), c);
+    expect(removed).toMatchObject({ ok: false, missing: ['METHODS.txt'] });
+  });
+
+  it('Check a bundle: a file the checksums do not list fails the check, and is named', async () => {
+    const records = await example();
+    const c = comparisonOf(records, { frozen: await frozen(records) });
+    const { bundle } = await bundleOf(records, c);
+    const zip = bundleZip({ ...bundle, files: [...bundle.files, { name: 'notes.txt', data: new Uint8Array([1]) }] }, new Date(NOW));
+    const r = await checkBundle(zip, c);
+    expect(r).toMatchObject({ ok: false, changed: [], missing: [], unlisted: ['notes.txt'], sameFreeze: true });
+    expect(checkText(r)).toContain('Not part of the bundle: notes.txt');
   });
 });

@@ -13,11 +13,10 @@ import {
   buildBenchmarkBundle,
   bundleFileNotes,
   bundleZip,
-  comparisonStatistics,
+  frozenTexts,
   scanIdentifiers,
   type BenchmarkBundle,
 } from '../../lib/benchmark/bundle';
-import type { Answer } from '../../lib/benchmark/answer';
 import type { Comparison } from '../../lib/benchmark/comparisons';
 import type { FrozenState } from '../../lib/benchmark/freeze';
 import type { BenchmarkRecord } from '../../lib/benchmark/types';
@@ -41,7 +40,6 @@ export function BundleSheet({
   comparison: c,
   frozen,
   records,
-  answer,
   profileId,
   entries,
   onClose,
@@ -50,8 +48,6 @@ export function BundleSheet({
   frozen: FrozenState;
   /** The results that count (each model's newest per case). */
   records: BenchmarkRecord[];
-  /** The verdict at the frozen settings. */
-  answer: Answer | null;
   profileId: string;
   entries: readonly RegistryEntry[];
   onClose(): void;
@@ -66,7 +62,7 @@ export function BundleSheet({
   useEffect(() => {
     let live = true;
     // The identifier check runs first; nothing is built until the names are cleared.
-    const warnings = scanIdentifiers(records);
+    const warnings = scanIdentifiers(records, frozenTexts(frozen));
     if (warnings.length > 0 && !confirmed) {
       setStage({ kind: 'confirm', samples: warnings.map((w) => w.sample).slice(0, 3), kinds: identifierKinds(warnings) });
       return;
@@ -92,7 +88,7 @@ export function BundleSheet({
           salt: profileSalt(profileId),
           identifiersConfirmed: confirmed,
           ...(fullDates ? { fullStudyDates: true } : {}),
-          comparison: { id: c.id, frozen, statistics: comparisonStatistics(answer, frozen.settings) },
+          comparison: { id: c.id, frozen },
         });
         if (live) setStage({ kind: 'ready', bundle, zip: bundleZip(bundle, when) });
       } catch (e) {
@@ -102,7 +98,7 @@ export function BundleSheet({
     return () => {
       live = false;
     };
-  }, [records, confirmed, fullDates, profileId, entries, dataset, backend, frozen, answer, c.id, when]);
+  }, [records, confirmed, fullDates, profileId, entries, dataset, backend, frozen, c.id, when]);
 
   function save() {
     if (stage.kind !== 'ready') return;
