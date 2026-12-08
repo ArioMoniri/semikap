@@ -14,21 +14,24 @@
  * The name is the one the person typed, never a folder name.
  *
  * Versions: a saved version never changes, so a comparison that used one can
- * rely on it. Each version carries its fingerprint (the v2 reference-set lock
- * of lock.ts over the case list and references). Reading the folder again
- * adds a version when the content differs; a rename changes only the name.
+ * rely on it. A version's id is the SHA-256 of its whole case list (every
+ * stored field), so two versions never share one. Each version also keeps
+ * its case list fingerprint (the v2 reference-set lock of lock.ts over case
+ * ids and reference names). Neither hashes file contents. Reading the folder
+ * again adds a version when the id changes; a rename changes only the name.
  *
  * Migration: the one DICOM manifest Evaluate › Analysis kept per profile
  * (localStorage, `tamias.dicomdataset.v1`) is moved into the list on first
  * read, unchanged, and stays where Evaluate reads it until that page moves
  * here. A manifest Evaluate builds again later becomes a new version of the
- * moved dataset, so nothing built there is lost.
+ * moved dataset, so nothing built there is lost. An old manifest that cannot
+ * be read is left as it was, and `readDatasets` says so.
  */
 
 import { pseudonym, sanitizeForExport } from '../benchmark/export-privacy';
 import { profileDataKV, updateKey, type AsyncKV } from '../state/profile-data';
 import { profileSalt, profileScope, type KVStore } from '../workspace/profiles';
-import { dicomManifestToCsv, loadDicomDataset, type DicomManifestResult, type StoredDicomDataset } from './dicom-manifest';
+import { AGE_CAP_YEARS, dicomManifestToCsv, loadDicomDataset, type DicomManifestResult, type StoredDicomDataset } from './dicom-manifest';
 import { computeDatasetLockV2 } from './lock';
 import { count } from '../ui/format';
 import { parseDatasetManifest, type CaseManifest, type DatasetManifest, type DeidentificationStatus } from './manifest';
@@ -48,7 +51,9 @@ export const SOURCE_LABELS: Record<DatasetSource, string> = {
 
 /** One saved state of a dataset. Never changed once saved. */
 export interface DatasetVersion {
-  /** SHA-256 of the case list and references (`computeDatasetLockV2(manifest, {}).fingerprint`). */
+  /** SHA-256 of the case list, every stored field (`contentHash`); shown as the version. */
+  id: string;
+  /** Case list fingerprint: case ids and references (`computeDatasetLockV2(manifest, {}).fingerprint`). No file contents. */
   fingerprint: string;
   builtAt: string;
   manifest: DatasetManifest;
@@ -61,8 +66,8 @@ export interface DatasetVersion {
 export interface DatasetEvent {
   at: string;
   what: 'added' | 'rebuilt' | 'renamed' | 'moved';
-  /** The version made, for `added` and `rebuilt`. */
-  fingerprint?: string;
+  /** The id of the version made, for `added` and `rebuilt`. */
+  version?: string;
 }
 
 export interface DatasetEntry {
@@ -123,9 +128,30 @@ export function currentVersion(e: DatasetEntry): DatasetVersion {
   return e.versions[e.versions.length - 1]!;
 }
 
-/** A fingerprint as people read it: "Version a1b2c3". */
-export function shortVersion(fingerprint: string): string {
-  return fingerprint.slice(0, 6);
+/** A version id or fingerprint as people read it: "Version a1b2c3". */
+export function shortVersion(hash: string): string {
+  return hash.slice(0, 6);
+}
+
+/** JSON with object keys sorted, so the same content always gives the same text. */
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(v) ?? 'null';
+}
+
+/** SHA-256 (hex) of the task and the canonical case list: a version's id. */
+async function contentHash(manifest: DatasetManifest): Promise<string> {
+  const bytes = new TextEncoder().encode(canonical({ task: manifest.task, cases: manifest.cases }));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 async function versionOf(
@@ -134,12 +160,18 @@ async function versionOf(
   extra: { derivedObjects?: number; skipped?: Record<string, number> } = {}
 ): Promise<DatasetVersion> {
   const lock = await computeDatasetLockV2(manifest, {}, builtAt);
-  return { fingerprint: lock.fingerprint, builtAt, manifest, derivedObjects: extra.derivedObjects ?? 0, skipped: extra.skipped ?? {} };
+  return {
+    id: await contentHash(manifest),
+    fingerprint: lock.fingerprint,
+    builtAt,
+    manifest,
+    derivedObjects: extra.derivedObjects ?? 0,
+    skipped: extra.skipped ?? {},
+  };
 }
 
-/** Same cases, references and properties. */
-const sameContent = (a: DatasetVersion, b: DatasetVersion) =>
-  a.fingerprint === b.fingerprint && JSON.stringify(a.manifest.cases) === JSON.stringify(b.manifest.cases);
+/** Same cases, references and properties: the same version id. */
+const sameContent = (a: DatasetVersion, b: DatasetVersion) => a.id === b.id;
 
 function checkName(name: string, others: readonly DatasetEntry[], self?: string): string {
   const n = name.trim().replace(/\s+/g, ' ');
@@ -157,16 +189,27 @@ function newId(): string {
 /** The name the dataset moved from Evaluate gets: the manifest there was named after its folder. */
 const MOVED_NAME = 'Dataset from Evaluate';
 
-async function migrateLegacy(profileId: string, deps: DatasetDeps): Promise<void> {
+/**
+ * Move Evaluate's stored manifest in. False when there is one that cannot be
+ * read (no cases, duplicate case ids, a broken record): it is left as it is.
+ */
+async function migrateLegacy(profileId: string, deps: DatasetDeps): Promise<boolean> {
   const legacy: StoredDicomDataset | null = loadDicomDataset(profileId, deps.legacy);
-  if (!legacy) return;
+  if (!legacy) return true;
+  // Already moved: read only, write nothing.
   const record = asRecord(await kv(deps).get(keyFor(profileId)));
-  if (record?.legacyBuiltAt === legacy.builtAt) return;
-  const version = await versionOf(legacy.manifest, legacy.builtAt, { derivedObjects: legacy.derivedObjects, skipped: legacy.skipped });
+  if (record?.legacyBuiltAt === legacy.builtAt) return true;
+  let version: DatasetVersion;
+  try {
+    if (!Array.isArray(legacy.manifest?.cases) || legacy.manifest.cases.length === 0) return false;
+    version = await versionOf(legacy.manifest, legacy.builtAt, { derivedObjects: legacy.derivedObjects, skipped: legacy.skipped });
+  } catch {
+    return false;
+  }
   const at = nowOf(deps);
   await updateKey(kv(deps), keyFor(profileId), (cur) => {
     const r = asRecord(cur) ?? emptyRecord();
-    // Another read moved it in the meantime.
+    // Another read (or tab) moved it in the meantime; it may since have been deleted.
     if (r.legacyBuiltAt === legacy.builtAt) return cur;
     const moved = r.datasets.find((e) => e.fromEvaluate);
     let datasets: DatasetEntry[];
@@ -178,7 +221,7 @@ async function migrateLegacy(profileId: string, deps: DatasetDeps): Promise<void
             ...moved,
             updatedAt: at,
             versions: [...moved.versions, named(version, moved.name)],
-            history: [...moved.history, { at, what: 'rebuilt', fingerprint: version.fingerprint }],
+            history: [...moved.history, { at, what: 'rebuilt', version: version.id }],
           };
       datasets = r.datasets.map((e) => (e === moved ? next : e));
     } else {
@@ -187,6 +230,7 @@ async function migrateLegacy(profileId: string, deps: DatasetDeps): Promise<void
     }
     return { ...r, datasets, legacyBuiltAt: legacy.builtAt } satisfies DatasetsRecord;
   });
+  return true;
 }
 
 /** The manifest under the dataset's name (Evaluate named it after the folder; that name is not copied). */
@@ -203,17 +247,26 @@ function movedEntry(version: DatasetVersion, at: string, others: readonly Datase
     updatedAt: at,
     versions: [named(version, name)],
     history: [
-      { at: version.builtAt, what: 'added', fingerprint: version.fingerprint },
+      { at: version.builtAt, what: 'added', version: version.id },
       { at, what: 'moved' },
     ],
     fromEvaluate: true,
   };
 }
 
-/** The profile's datasets, oldest first. Moves Evaluate's stored manifest in on first read. */
+/**
+ * The profile's datasets, oldest first, moving Evaluate's stored manifest in
+ * on first read. `unreadableLegacy`: that manifest could not be read and was
+ * left as it is.
+ */
+export async function readDatasets(profileId: string, deps: DatasetDeps = {}): Promise<{ datasets: DatasetEntry[]; unreadableLegacy: boolean }> {
+  const ok = await migrateLegacy(profileId, deps);
+  return { datasets: asRecord(await kv(deps).get(keyFor(profileId)))?.datasets ?? [], unreadableLegacy: !ok };
+}
+
+/** The profile's datasets, oldest first (`readDatasets`). */
 export async function listDatasets(profileId: string, deps: DatasetDeps = {}): Promise<DatasetEntry[]> {
-  await migrateLegacy(profileId, deps);
-  return asRecord(await kv(deps).get(keyFor(profileId)))?.datasets ?? [];
+  return (await readDatasets(profileId, deps)).datasets;
 }
 
 async function change(profileId: string, deps: DatasetDeps, fn: (list: DatasetEntry[]) => DatasetEntry[]): Promise<void> {
@@ -251,7 +304,7 @@ async function addEntry(
       addedAt: at,
       updatedAt: at,
       versions: [named(version, n)],
-      history: [{ at, what: 'added', fingerprint: version.fingerprint }],
+      history: [{ at, what: 'added', version: version.id }],
     };
     return [...list, added];
   });
@@ -277,7 +330,8 @@ export async function dicomVersion(result: DicomManifestResult, name: string, bu
 
 /**
  * A `tamias.dataset.v1` manifest as kept: checked by the strict parser, case
- * ids and file names replaced by salted pseudonyms, notes dropped.
+ * ids and file names replaced by salted pseudonyms, notes and label names
+ * (free text) dropped, and an age over 89 kept as 90, as from DICOM headers.
  */
 export async function manifestVersion(raw: unknown, name: string, salt: string, builtAt: string): Promise<DatasetVersion> {
   const m = parseDatasetManifest(raw);
@@ -287,9 +341,11 @@ export async function manifestVersion(raw: unknown, name: string, salt: string, 
       caseId: await pseudonym(salt, 'case', caseId),
       imageName: await pseudonym(salt, 'image', imageName),
       ...(referenceLabelName !== undefined ? { referenceLabelName: await pseudonym(salt, 'ref', referenceLabelName) } : {}),
+      ...(rest.ageYears !== undefined && rest.ageYears > AGE_CAP_YEARS ? { ageYears: AGE_CAP_YEARS } : {}),
     }))
   );
-  return versionOf({ ...m, name, cases }, builtAt);
+  const { labels: _labels, ...kept } = m;
+  return versionOf({ ...kept, name, cases }, builtAt);
 }
 
 /** Import a `tamias.dataset.v1` manifest under the typed name. */
@@ -372,7 +428,7 @@ export async function rebuildDataset(
         ...e,
         updatedAt: at,
         versions: [...e.versions, version],
-        history: [...e.history, { at, what: 'rebuilt', fingerprint: version.fingerprint }],
+        history: [...e.history, { at, what: 'rebuilt', version: version.id }],
       };
       out = { entry: next, changed: true };
       return next;

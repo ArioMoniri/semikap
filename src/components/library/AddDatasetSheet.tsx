@@ -2,7 +2,7 @@
  * Library › Datasets › Add a dataset (UX spec §3.5, §12): pick a folder of
  * DICOM cases (or some files), read each header on this device, see a live
  * preview (cases, modality mix, references, de-identification), type a
- * name, save. Pixel data is not read; file and folder names are not kept,
+ * name, save. Pixel data is not stored; file and folder names are not kept,
  * and the name is never taken from the folder. The same sheet imports a
  * `tamias.dataset.v1` manifest, and reads a saved dataset's folder again
  * (a new version; the saved ones stay as they were).
@@ -104,8 +104,7 @@ export function AddDatasetSheet({
     }
   }
 
-  const unchanged = !!(rebuild && preview && preview.version.fingerprint === currentVersion(rebuild).fingerprint &&
-    JSON.stringify(preview.version.manifest.cases) === JSON.stringify(currentVersion(rebuild).manifest.cases));
+  const unchanged = !!(rebuild && preview && preview.version.id === currentVersion(rebuild).id);
   const canSave = !!preview && !busy && !reading && !unchanged && (!!rebuild || name.trim().length > 0);
 
   async function save() {
@@ -115,7 +114,7 @@ export function AddDatasetSheet({
     try {
       if (rebuild) {
         const r = await rebuildDataset(profileId, rebuild.id, preview.result!);
-        toast(r.changed ? `Saved version ${shortVersion(currentVersion(r.entry).fingerprint)} of ${r.entry.name}.` : 'Nothing changed.', 'success');
+        toast(r.changed ? `Saved version ${shortVersion(currentVersion(r.entry).id)} of ${r.entry.name}.` : 'Nothing changed.', 'success');
         onSaved(rebuild.id);
       } else {
         const e = preview.raw !== undefined
@@ -140,7 +139,7 @@ export function AddDatasetSheet({
       description={
         mode.kind === 'manifest'
           ? 'Read on this device. Case ids and file names are replaced by pseudonyms.'
-          : 'Headers are read on this device. Pixel data is not read; file and folder names are not kept.'
+          : 'Headers are read on this device. Pixel data is not stored; file and folder names are not kept.'
       }
       onClose={onClose}
       keepOnOutsideClick={!!preview || reading || busy}
@@ -237,17 +236,17 @@ export function AddDatasetSheet({
           )}
           <p className="text-caption text-subtle">
             {mode.kind === 'manifest'
-              ? 'Notes are not kept. Case ids are pseudonyms of this profile.'
-              : 'Pixel data is not read. Case ids are pseudonyms of the series, for this profile.'}
+              ? 'Notes and label names are not kept. Case ids are pseudonyms of this profile.'
+              : 'Pixel data is not stored. Case ids are pseudonyms of the series, for this profile.'}
           </p>
           {unchanged && rebuild && (
             <InlineMessage role="status">
-              Same cases as version {shortVersion(currentVersion(rebuild).fingerprint)}. Nothing to save.
+              Same cases as version {shortVersion(currentVersion(rebuild).id)}. Nothing to save.
             </InlineMessage>
           )}
           {rebuild && !unchanged && (
             <p className="text-body-sm text-fg">
-              This becomes a new version. Version {shortVersion(currentVersion(rebuild).fingerprint)} stays as it is.
+              This becomes a new version. Version {shortVersion(currentVersion(rebuild).id)} stays as it is.
             </p>
           )}
         </section>

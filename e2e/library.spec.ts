@@ -440,9 +440,11 @@ test.describe('Datasets', () => {
     await expect(row).toContainText('Example');
 
     await row.getByRole('button', { name: 'Example: synthetic CT' }).click();
+    await expect(row.getByRole('button', { name: 'Example: synthetic CT' })).toHaveAttribute('aria-current', 'true');
     const info = details(page).getByTestId('dataset-details');
     await expect(info).toContainText('1 case');
-    await expect(info).toContainText(/[0-9a-f]{6} · 1 case/);
+    await expect(info).toContainText(/Version [0-9a-f]{6} · 1 case/);
+    await expect(info).toContainText('Case list fingerprint');
     await expect(info).toContainText('ABDOMEN');
     await page.keyboard.press('Escape');
     await expect(info).toHaveCount(0);
@@ -504,7 +506,7 @@ test.describe('Datasets', () => {
     await expect(preview).toContainText('CT 1, MR 1');
     await expect(preview).toContainText('1 case not flagged as de-identified');
     await expect(preview).toContainText('1 file skipped');
-    await expect(preview).toContainText('Pixel data is not read');
+    await expect(preview).toContainText('Pixel data is not stored');
     // The name is typed, never taken from a folder; Add waits for it.
     const name = sheet.getByTestId('dataset-name');
     await expect(name).toHaveValue('');
@@ -533,6 +535,34 @@ test.describe('Datasets', () => {
     const confirm = page.getByRole('alertdialog', { name: 'Delete Chest and brain?' });
     await confirm.getByRole('button', { name: 'Delete' }).click();
     await expect(datasetsPage(page).getByText('No datasets yet')).toBeVisible();
+    // The list is empty: focus goes to the Add button.
+    await expect(datasetsPage(page).getByTestId('datasets-add')).toBeFocused();
+    expect(errors).toEqual([]);
+  });
+
+  test('an older saved dataset that cannot be read is left alone, the page says so, and the example still works', async ({ page }) => {
+    const errors = watchErrors(page);
+    const broken = JSON.stringify({
+      schema: 'tamias.dicomdataset.v1',
+      builtAt: '2026-01-02T03:04:05.000Z',
+      manifest: { schema: 'tamias.dataset.v1', name: 'PATIENT_FOLDER', task: 'segmentation', cases: [] },
+      derivedObjects: 0,
+      skipped: {},
+    });
+    await page.addInitScript((v) => {
+      if (!sessionStorage.getItem('seeded')) {
+        localStorage.setItem('tamias.dicomdataset.v1__u_local-default', v);
+        sessionStorage.setItem('seeded', '1');
+      }
+    }, broken);
+    await page.goto('/#/library/datasets');
+    const region = datasetsPage(page);
+    await expect(region.getByText('An older saved dataset could not be read. It was left as it is.')).toBeVisible();
+    await expect(region.getByText('No datasets yet')).toHaveCount(0);
+    await region.getByRole('button', { name: 'Use the example set' }).click();
+    await expect(region.getByTestId('dataset-row')).toHaveCount(1);
+    await expect(region.getByText('An older saved dataset could not be read. It was left as it is.')).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('tamias.dicomdataset.v1__u_local-default'))).toBe(broken);
     expect(errors).toEqual([]);
   });
 

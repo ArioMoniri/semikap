@@ -10,11 +10,12 @@ import {
   deleteDataset,
   importDatasetManifest,
   listDatasets,
+  readDatasets,
   rebuildDataset,
   renameDataset,
   shortVersion,
 } from '../src/lib/datasets/store';
-import { clearProfileData, memoryKV } from '../src/lib/state/profile-data';
+import { clearProfileData, memoryKV, type AsyncKV } from '../src/lib/state/profile-data';
 import { deleteProfileAndData } from '../src/lib/state/profile-delete';
 import { profileScope } from '../src/lib/workspace/profiles';
 
@@ -138,14 +139,57 @@ describe('dataset store', () => {
     await expect(importDatasetManifest('p1', 'Bad', { schema: 'nope' }, d)).rejects.toThrow(/schema/);
   });
 
-  it('a dataset with references has the fingerprint of computeDatasetLockV2, shown as a short version', async () => {
+  it('an imported manifest reports an age over 89 as 90, as the DICOM path does, and drops its free-text label names', async () => {
+    const d = deps();
+    const e = await importDatasetManifest(
+      'p1',
+      'Ages',
+      {
+        schema: 'tamias.dataset.v1',
+        name: 'n',
+        task: 'segmentation',
+        labels: { 1: 'Tumour of Jane Doe' },
+        cases: [
+          { caseId: 'a', imageName: 'a', ageYears: 97 },
+          { caseId: 'b', imageName: 'b', ageYears: 45 },
+        ],
+      },
+      d
+    );
+    const m = currentVersion(e).manifest;
+    expect(m.cases.map((c) => c.ageYears)).toEqual([90, 45]);
+    expect(m.labels).toBeUndefined();
+    expect(JSON.stringify(e)).not.toContain('Jane Doe');
+  });
+
+  it('a version keeps the case list fingerprint of computeDatasetLockV2, and its own id from the whole content', async () => {
     const d = deps();
     const r = await buildDicomManifest([header('1.1'), seg('1.1'), header('1.2')], 'x', SALT);
     const e = await addDicomDataset('p1', 'Liver set', r, d);
     const v = currentVersion(e);
     const lock = await computeDatasetLockV2(v.manifest, {}, v.builtAt);
     expect(v.fingerprint).toBe(lock.fingerprint);
-    expect(shortVersion(v.fingerprint)).toBe(lock.fingerprint.slice(0, 6));
+    expect(v.id).toMatch(/^[0-9a-f]{64}$/);
+    expect(v.id).not.toBe(v.fingerprint);
+    expect(shortVersion(v.id)).toBe(v.id.slice(0, 6));
+    expect(e.history[0]).toMatchObject({ what: 'added', version: v.id });
+  });
+
+  it('a re-read where only properties change is a new version with its own id; an identical re-read adds nothing', async () => {
+    const d = deps();
+    const e = await addDicomDataset('p1', 'Liver set', await buildDicomManifest([header('1.1'), seg('1.1')], 'x', SALT), d);
+    const first = currentVersion(e);
+    // Same case and reference, so the same case list fingerprint; only the study date and size differ.
+    const props = await rebuildDataset('p1', e.id, await buildDicomManifest([header('1.1', { StudyDate: '20240412', Rows: 128 }), seg('1.1')], 'x', SALT), d);
+    expect(props.changed).toBe(true);
+    const [a, b] = props.entry.versions;
+    expect(b!.fingerprint).toBe(a!.fingerprint);
+    expect(b!.id).not.toBe(a!.id);
+    expect(a).toEqual(first);
+    expect(props.entry.history.map((h) => h.version)).toEqual([a!.id, b!.id]);
+    const again = await rebuildDataset('p1', e.id, await buildDicomManifest([header('1.1', { StudyDate: '20240412', Rows: 128 }), seg('1.1')], 'y', SALT), d);
+    expect(again.changed).toBe(false);
+    expect(again.entry.versions).toHaveLength(2);
   });
 
   it('never changes a saved version: reading the folder again adds a version, and the same content adds none', async () => {
@@ -162,7 +206,7 @@ describe('dataset store', () => {
     expect(more.changed).toBe(true);
     expect(more.entry.versions).toHaveLength(2);
     expect(more.entry.versions[0]).toEqual(before);
-    expect(currentVersion(more.entry).fingerprint).not.toBe(before.fingerprint);
+    expect(currentVersion(more.entry).id).not.toBe(before.id);
     expect(more.entry.history.map((h) => h.what)).toEqual(['added', 'rebuilt']);
     expect(datasetFacts(more.entry).cases).toBe(2);
   });
@@ -225,6 +269,7 @@ describe('migration of the one stored DICOM dataset', () => {
     expect(e!.name).not.toContain('PATIENT_FOLDER');
     expect(e!.history.map((h) => h.what)).toEqual(['added', 'moved']);
     expect(v.fingerprint).toBe((await computeDatasetLockV2(old.manifest, {}, old.builtAt)).fingerprint);
+    expect(e!.history[0]!.version).toBe(v.id);
     // Still readable where Evaluate reads it.
     expect(d.legacy.getItem(profileScope('p1').key('tamias.dicomdataset.v1'))).not.toBeNull();
     // A second read, or two at once, moves nothing again.
@@ -277,5 +322,104 @@ describe('migration of the one stored DICOM dataset', () => {
     // clearProfileData alone sweeps the list too.
     await clearProfileData('p2', d.data);
     expect(await listDatasets('p2', d)).toEqual([]);
+  });
+
+  it('an old manifest that cannot be read is left as it is, and the page can say so; new datasets still work', async () => {
+    for (const broken of [
+      (m: { cases: unknown[] }) => ({ ...m, cases: [] }),
+      (m: { cases: Array<{ caseId: string }> }) => ({ ...m, cases: [m.cases[0], m.cases[0]] }),
+      () => null,
+    ]) {
+      const d = deps();
+      const old = await legacy('p1', d);
+      const key = profileScope('p1').key('tamias.dicomdataset.v1');
+      const bad = JSON.stringify({ ...old, manifest: broken(old.manifest as never) });
+      d.legacy.setItem(key, bad);
+      expect(await readDatasets('p1', d)).toEqual({ datasets: [], unreadableLegacy: true });
+      expect(await listDatasets('p1', d)).toEqual([]);
+      expect(d.legacy.getItem(key)).toBe(bad);
+      // The example set (or any new dataset) is still added.
+      await addExampleDataset('p1', d);
+      const after = await readDatasets('p1', d);
+      expect(after.datasets.map((e) => e.source)).toEqual(['example']);
+      expect(after.unreadableLegacy).toBe(true);
+      expect(d.legacy.getItem(key)).toBe(bad);
+    }
+  });
+});
+
+/** Profile data whose next `update` waits until `release()`; `blocked` resolves once it waits. */
+function gatedKV(inner: AsyncKV & { keys(): string[] }) {
+  let release!: () => void;
+  let onBlocked!: () => void;
+  const blocked = new Promise<void>((r) => (onBlocked = r));
+  const gate = new Promise<void>((r) => (release = r));
+  let armed = true;
+  let updates = 0;
+  const kv: AsyncKV & { keys(): string[] } = {
+    ...inner,
+    keys: () => inner.keys(),
+    update: async (key, fn) => {
+      updates++;
+      if (armed) {
+        armed = false;
+        onBlocked();
+        await gate;
+      }
+      return inner.update(key, fn);
+    },
+  };
+  return { kv, blocked, release, updates: () => updates };
+}
+
+describe('migration under concurrent reads and writes', () => {
+  async function legacy(profileId: string, d: ReturnType<typeof deps>) {
+    const r = await buildDicomManifest([header('1.1'), seg('1.1')], 'PATIENT_FOLDER', SALT);
+    saveDicomDataset(profileId, toStoredDicomDataset(r, '2026-01-02T03:04:05.000Z'), d.legacy);
+  }
+
+  it('two first reads at once move the manifest once', async () => {
+    const g = gatedKV(memoryKV());
+    const d = deps({ data: g.kv });
+    await legacy('p1', d);
+    // The first read stops just before its write; the second reads the same empty record and writes.
+    const first = listDatasets('p1', d);
+    await g.blocked;
+    const second = await listDatasets('p1', d);
+    g.release();
+    const [a] = await Promise.all([first]);
+    expect(second).toHaveLength(1);
+    expect(a).toHaveLength(1);
+    const list = await listDatasets('p1', d);
+    expect(list).toHaveLength(1);
+    expect(list[0]!.history.map((h) => h.what)).toEqual(['added', 'moved']);
+  });
+
+  it('a delete made while a first read is still moving the manifest stays deleted', async () => {
+    const g = gatedKV(memoryKV());
+    const d = deps({ data: g.kv });
+    await legacy('p1', d);
+    const pending = listDatasets('p1', d);
+    await g.blocked;
+    // Another tab moves it, and the person deletes it, before the first read writes.
+    const [moved] = await listDatasets('p1', d);
+    await deleteDataset('p1', moved!.id, d);
+    g.release();
+    await pending;
+    expect(await listDatasets('p1', d)).toEqual([]);
+  });
+
+  it('once moved, a read writes nothing', async () => {
+    const g = gatedKV(memoryKV());
+    const d = deps({ data: g.kv });
+    await legacy('p1', d);
+    const first = listDatasets('p1', d);
+    await g.blocked;
+    g.release();
+    await first;
+    const writes = g.updates();
+    await listDatasets('p1', d);
+    await listDatasets('p1', d);
+    expect(g.updates()).toBe(writes);
   });
 });
