@@ -89,11 +89,12 @@ import { EmptyState } from './ui/EmptyState';
 import { BenchmarkAnalysisPanel } from './BenchmarkAnalysisPanel';
 import { BenchmarkGovernancePanel } from './BenchmarkGovernancePanel';
 import { BenchmarkRuntimePanel } from './BenchmarkRuntimePanel';
-import { BenchmarkDatasetPanel } from './BenchmarkDatasetPanel';
 import { environmentRows, listRuntimeSamples, runtimeEnvironment, summarizeRuntime } from '../lib/benchmark/runtime-log';
 import { buildModelRecord } from '../lib/registry/model-record';
 import { printHtml } from '../lib/ui/print';
-import { caseMetaFromDicom, DICOM_DATASET_EVENT, loadDicomDataset, type StoredDicomDataset } from '../lib/datasets/dicom-manifest';
+import { caseMetaFromDicom, type StoredDicomDataset } from '../lib/datasets/dicom-manifest';
+import { reportDataset } from '../lib/datasets/store';
+import { useDatasets } from './library/useDatasets';
 import type { CaseMeta } from '../lib/datasets/manifest';
 import { parseDicomPart10 } from '../lib/ohif/dicom-json';
 import { BenchmarkClassifyPanel } from './BenchmarkClassifyPanel';
@@ -800,13 +801,10 @@ export function BenchmarkWorkspace({
   const [predSegId, setPredSegId] = useState('');
 
   const entries = useRegistry();
-  const [dicomDataset, setDicomDataset] = useState<StoredDicomDataset | null>(null);
-  useEffect(() => {
-    const refresh = () => setDicomDataset(profileId ? loadDicomDataset(profileId) : null);
-    refresh();
-    globalThis.addEventListener(DICOM_DATASET_EVENT, refresh);
-    return () => globalThis.removeEventListener(DICOM_DATASET_EVENT, refresh);
-  }, [profileId]);
+  // The dataset reports include, from Library (lib/datasets/store.ts reportDataset):
+  // a comparison's own at the version it used, else the one moved from Evaluate.
+  const library = useDatasets(profileId).list;
+  const dicomDataset = useMemo(() => reportDataset(library), [library]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -1166,8 +1164,15 @@ export function BenchmarkWorkspace({
   // A saved comparison's Statistics, Subgroups and Report tabs: today's
   // Leaderboard details, Analysis and Governance, for its own results.
   const comparisonViews: ComparisonViews = {
-    statistics: (paired, counted, all) => (
-      <ResultsDetails paired={paired} counted={counted} all={all} active={!hidden} entries={entries} dicomDataset={dicomDataset} />
+    statistics: (paired, counted, all, c) => (
+      <ResultsDetails
+        paired={paired}
+        counted={counted}
+        all={all}
+        active={!hidden}
+        entries={entries}
+        dicomDataset={c.datasetRef ? reportDataset(library, c.datasetRef) : dicomDataset}
+      />
     ),
     subgroups: (bound) => <BenchmarkAnalysisPanel records={bound} profileId={profileId} subgroups={false} />,
     report: (bound, c) => (
@@ -1178,6 +1183,7 @@ export function BenchmarkWorkspace({
         reference={reference}
         records={bound}
         comparison={{ name: c.name, models: c.models }}
+        dataset={c.datasetRef ? reportDataset(library, c.datasetRef) : dicomDataset}
       />
     ),
   };
@@ -1424,12 +1430,12 @@ export function BenchmarkWorkspace({
           title="Analysis and governance"
           description="Completeness, subgroups, concordance, case review and runtime; model cards, frozen comparisons and reference sets."
         >
-          <Block
-            title="Dataset manifest"
-            description="One case per DICOM series, with modality, anatomy, scanner, ground truth and more, read from headers on this device."
-          >
-            <BenchmarkDatasetPanel profileId={profileId} />
-          </Block>
+          <p className="text-body text-muted">
+            Datasets are in Library.{' '}
+            <a href="#/library/datasets" className="text-accent underline-offset-2 hover:underline">
+              Open datasets
+            </a>
+          </p>
           <Block title="Analysis">
             {records.length === 0 ? (
               noRuns(
@@ -1453,6 +1459,7 @@ export function BenchmarkWorkspace({
               loadedModel={model}
               reference={reference}
               records={records}
+              dataset={dicomDataset}
             />
           </Block>
         </Page>

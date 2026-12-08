@@ -29,9 +29,22 @@ import {
   suggestedName,
   toggleModel,
   writeDraft,
+  chooseLibraryDataset,
+  datasetCoverage,
+  libraryChoice,
+  datasetResultSets,
+  datasetCounted,
+  SOURCE_OPTIONS,
+  typeOption,
+  type LibraryDatasetChoice,
   type SetupContext,
   type SetupDraft,
 } from '../src/lib/benchmark/comparison-setup';
+import { pseudonym } from '../src/lib/benchmark/export-privacy';
+import { seriesCaseId } from '../src/lib/datasets/dicom-manifest';
+import { resultSetKey } from '../src/lib/benchmark/result-sets';
+import { currentVersion, importDatasetManifest } from '../src/lib/datasets/store';
+import { memoryKV } from '../src/lib/state/profile-data';
 import { exampleResultsFile } from '../src/lib/benchmark/example-results';
 import { parseSegResultsFile } from '../src/lib/stats/results-import';
 import { segRowsToRecords } from '../src/lib/benchmark/import-records';
@@ -347,5 +360,311 @@ describe('the draft', () => {
     expect(t.rows[0]).toEqual({ caseId: 'case001', has: [true, true] });
     // Before two models are chosen, every model in the results is a column.
     expect(casesTable({ ...d, models: [] }, c).models).toEqual(['UNet-baseline', 'nnUNet-3d']);
+  });
+});
+
+describe('step 2: cases from a Library dataset', () => {
+  const SALT = 'c'.repeat(64);
+  /** A Library dataset of the example's first `n` cases (ids as a manifest import keeps them: salted pseudonyms). */
+  async function exampleSet(n = 24, withRef = n): Promise<{ choice: LibraryDatasetChoice; keys: Map<string, string> }> {
+    const ids = Array.from({ length: n }, (_, i) => `case${String(i + 1).padStart(3, '0')}`);
+    const keys = new Map<string, string>();
+    for (const id of ids) keys.set(id, await pseudonym(SALT, 'case', id));
+    return {
+      choice: {
+        id: 'ds-1',
+        name: 'Liver set',
+        version: 'a1b2c3d4e5f6',
+        fingerprint: 'f0f1f2f3f4f5',
+        cases: ids.map((id, i) => ({ caseId: keys.get(id)!, reference: i < withRef })),
+      },
+      keys,
+    };
+  }
+
+  async function datasetDraft(n = 24, withRef = n) {
+    const { choice, keys } = await exampleSet(n, withRef);
+    const records = await exampleRecords();
+    const c = ctx({ records, datasets: [choice], caseKeys: keys });
+    let d = chooseSource(chooseType(EMPTY_DRAFT, 'segmentation'), 'dataset');
+    d = chooseLibraryDataset(d, 'ds-1');
+    return { d, c, choice };
+  }
+
+  it('is a third source for segmentation, with one line that fits', () => {
+    expect(typeOption('segmentation').sources).toEqual(['images', 'import', 'dataset']);
+    expect(SOURCE_OPTIONS.dataset.title).toBe('Cases from a dataset');
+    expect(SOURCE_OPTIONS.dataset.description.length).toBeLessThanOrEqual(120);
+    // The older ways stay.
+    expect(SOURCE_OPTIONS.images.title).toBe('Run on images');
+    expect(SOURCE_OPTIONS.import.title).toBe('Import results');
+  });
+
+  it('needs a dataset in Library, then the one chosen, then results on its cases', async () => {
+    const d0 = chooseSource(chooseType(EMPTY_DRAFT, 'segmentation'), 'dataset');
+    expect(stepIssues('cases', d0, ctx())).toEqual(['Add a dataset in Library first.']);
+    const { choice, keys } = await exampleSet();
+    expect(stepIssues('cases', d0, ctx({ datasets: [choice] }))).toEqual(['Choose a dataset.']);
+    const d = chooseLibraryDataset(d0, 'ds-1');
+    expect(stepIssues('cases', d, ctx({ datasets: [choice] }))).toEqual([
+      'No stored results cover these cases. Import results for them first.',
+    ]);
+    expect(stepIssues('cases', d, ctx({ datasets: [choice], caseKeys: keys, records: await exampleRecords() }))).toEqual([]);
+    // A dataset deleted since is not a choice.
+    expect(stepIssues('cases', chooseLibraryDataset(d0, 'ds-gone'), ctx({ datasets: [choice] }))).toEqual(['Choose a dataset.']);
+  });
+
+  it('matches results to the dataset by case id, or by the profile’s pseudonym of it', async () => {
+    const { d, c } = await datasetDraft(10);
+    expect(modelOptions(d, c).map((o) => [o.name, o.cases])).toEqual([
+      ['UNet-baseline', 10],
+      ['nnUNet-3d', 10],
+    ]);
+    // A dataset with plain ids (no pseudonyms) matches the same results.
+    const plain: LibraryDatasetChoice = {
+      ...c.datasets![0]!,
+      cases: ['case001', 'case002', 'nope'].map((caseId) => ({ caseId, reference: true })),
+    };
+    expect(modelOptions(d, ctx({ records: c.records, datasets: [plain] })).map((o) => o.cases)).toEqual([2, 2]);
+  });
+
+  it('previews the cases, how many each model covers and how many have a reference', async () => {
+    const { d, c } = await datasetDraft(12, 9);
+    expect(datasetCoverage(d, c)).toEqual({
+      cases: 12,
+      withReference: 9,
+      models: [
+        { id: 'UNet-baseline@imported', name: 'UNet-baseline', cases: 12 },
+        { id: 'nnUNet-3d@imported', name: 'nnUNet-3d', cases: 12 },
+      ],
+    });
+    const two = toggleModel(toggleModel(d, 'nnUNet-3d@imported', true), 'UNet-baseline@imported', true);
+    expect(setupPreview(two, c)).toEqual({
+      cases: 12,
+      casesNote: '9 with a reference · 12 shared',
+      models: ['nnUNet-3d', 'UNet-baseline'],
+      dataset: 'Liver set, version a1b2c3',
+      leftOut: null,
+    });
+    // The table lists the dataset's covered cases, by the id the results use.
+    const t = casesTable(two, c, 3);
+    expect(t.total).toBe(12);
+    expect(t.rows[0]).toEqual({ caseId: 'case001', has: [true, true] });
+  });
+
+  it('a case in the dataset without results is counted, not listed', async () => {
+    const { choice, keys } = await exampleSet(3);
+    const extra = { ...choice, cases: [...choice.cases, { caseId: 'case-extra', reference: false }] };
+    const c = ctx({ records: await exampleRecords(), datasets: [extra], caseKeys: keys });
+    const d = chooseLibraryDataset(chooseSource(chooseType(EMPTY_DRAFT, 'segmentation'), 'dataset'), 'ds-1');
+    const t = casesTable(d, c);
+    expect(t.total).toBe(3);
+    expect(t.uncovered).toBe(1);
+    expect(t.rows.map((r) => r.caseId)).not.toContain('case-extra');
+  });
+
+  it('binds only the chosen models’ results on the dataset’s cases, and saves the dataset and its version', async () => {
+    const { d: d0, c } = await datasetDraft(10);
+    const d = toggleModel(toggleModel(d0, 'nnUNet-3d@imported', true), 'UNet-baseline@imported', true);
+    expect(stepIssues('models', d, c)).toEqual([]);
+    const records = boundRecords(d, c.records, c);
+    expect(records).toHaveLength(20);
+    expect(new Set(records.map((r) => r.case.caseId)).size).toBe(10);
+    const saved = comparisonFromDraft(d, c, records);
+    expect(saved).toMatchObject({
+      name: 'nnUNet-3d vs UNet-baseline',
+      source: 'dataset',
+      cases: 10,
+      dataset: 'Liver set',
+      datasetRef: { id: 'ds-1', name: 'Liver set', version: 'a1b2c3d4e5f6', fingerprint: 'f0f1f2f3f4f5' },
+    });
+  });
+
+  /** The example's results as another site's file: same case ids, its own import. */
+  async function siteRecords(file: string, importId: string, createdAt: string, n = 24): Promise<BenchmarkRecord[]> {
+    const f = exampleResultsFile('segmentation');
+    const all = segRowsToRecords(await parseSegResultsFile(f.name, f.bytes), { profileId: 'p1', appVersion: 'test', datasetName: file, createdAt, importId });
+    const keep = new Set(Array.from({ length: n }, (_, i) => `case${String(i + 1).padStart(3, '0')}`));
+    return all.filter((r) => keep.has(r.case.caseId));
+  }
+
+  it('two results files on the same cases: the newest is used, only it is bound, and the preview counts what is saved', async () => {
+    const { choice, keys } = await exampleSet(24);
+    const a = await siteRecords('siteA.csv', 'a', '2026-01-01T00:00:00Z');
+    const b = await siteRecords('siteB.csv', 'b', '2026-01-02T00:00:00Z');
+    const c = ctx({ records: [...a, ...b], datasets: [choice], caseKeys: keys });
+    let d = chooseLibraryDataset(chooseSource(chooseType(EMPTY_DRAFT, 'segmentation'), 'dataset'), 'ds-1');
+    const sets = datasetResultSets(d, c);
+    expect(sets.map((x) => [x.key, x.cases])).toEqual([
+      ['import:b', 24],
+      ['import:a', 24],
+    ]);
+    // Both files hold both models on the same cases: the newer replaces the older.
+    expect(datasetCounted(d, c)).toEqual(['import:b']);
+    expect(sets[0]!.label).toMatch(/^siteB\.csv · imported /);
+    d = toggleModel(toggleModel(d, 'nnUNet-3d@imported', true), 'UNet-baseline@imported', true);
+    const bound = boundRecords(d, c.records, c);
+    expect(bound).toHaveLength(48);
+    expect(new Set(bound.map((r) => r.datasetName))).toEqual(new Set(['siteB.csv']));
+    const saved = comparisonFromDraft(d, c, bound);
+    expect(saved.cases).toBe(24);
+    expect(setupPreview(d, c).cases).toBe(saved.cases);
+    // The other file, when chosen.
+    const other = chooseDataset(d, 'import:a');
+    expect(other.models).toEqual([]);
+    const withA = toggleModel(toggleModel(other, 'nnUNet-3d@imported', true), 'UNet-baseline@imported', true);
+    expect(new Set(boundRecords(withA, c.records, c).map((r) => r.datasetName))).toEqual(new Set(['siteA.csv']));
+    // A new dataset starts from its own default again.
+    expect(chooseLibraryDataset(other, 'ds-2').dataset).toBeNull();
+  });
+
+  it('one results file per model pairs: the Leaderboard’s default files, on the dataset’s cases', async () => {
+    const { choice, keys } = await exampleSet(24);
+    const all = await siteRecords('x', 'x', '2026-01-01T00:00:00Z');
+    const a = all.filter((r) => r.model.name === 'nnUNet-3d').map((r) => ({ ...r, datasetName: 'A.csv', importId: 'a', id: `${r.id}-a` }));
+    const b = all
+      .filter((r) => r.model.name === 'UNet-baseline')
+      .map((r) => ({ ...r, datasetName: 'B.csv', importId: 'b', id: `${r.id}-b`, createdAt: '2026-01-02T00:00:00Z' }));
+    const c = ctx({ records: [...a, ...b], datasets: [choice], caseKeys: keys });
+    let d = chooseLibraryDataset(chooseSource(chooseType(EMPTY_DRAFT, 'segmentation'), 'dataset'), 'ds-1');
+    expect(datasetCounted(d, c)).toEqual(['import:b', 'import:a']);
+    expect(modelOptions(d, c).map((o) => [o.name, o.cases])).toEqual([
+      ['UNet-baseline', 24],
+      ['nnUNet-3d', 24],
+    ]);
+    d = toggleModel(toggleModel(d, 'nnUNet-3d@imported', true), 'UNet-baseline@imported', true);
+    expect(stepIssues('models', d, c)).toEqual([]);
+    const bound = boundRecords(d, c.records, c);
+    expect(bound).toHaveLength(48);
+    const saved = comparisonFromDraft(d, c, bound);
+    expect(saved.cases).toBe(24);
+    expect(setupPreview(d, c).cases).toBe(24);
+  });
+
+  it('a newer file with the same model on the same cases replaces the older, as on the Leaderboard; app results are one set', async () => {
+    const { choice, keys } = await exampleSet(24);
+    const a = await siteRecords('siteA.csv', 'a', '2026-01-01T00:00:00Z');
+    const small = await siteRecords('small.csv', 's', '2026-03-01T00:00:00Z', 10);
+    const app = (await siteRecords('run', 'x', '2026-02-01T00:00:00Z', 5)).map((r, i) => ({ ...r, id: `scored-${i}`, importId: undefined }));
+    const c = ctx({ records: [...small, ...app, ...a], datasets: [choice], caseKeys: keys });
+    const d = chooseLibraryDataset(chooseSource(chooseType(EMPTY_DRAFT, 'segmentation'), 'dataset'), 'ds-1');
+    const appKey = resultSetKey(app[0]!);
+    // Newest first, as the Leaderboard lists them.
+    expect(datasetResultSets(d, c).map((x) => [x.key, x.label.split(' · ')[0], x.cases])).toEqual([
+      ['import:s', 'small.csv', 10],
+      [appKey, 'Scored in the app', 5],
+      ['import:a', 'siteA.csv', 24],
+    ]);
+    expect(datasetCounted(d, c)).toEqual(['import:s']);
+    expect(modelOptions(d, c).map((o) => o.cases)).toEqual([10, 10]);
+    // Another file, when chosen; it survives a reload of the draft.
+    const chosen = chooseDataset(d, 'import:a');
+    expect(datasetCounted(chosen, c)).toEqual(['import:a']);
+    expect(modelOptions(chosen, c).map((o) => o.cases)).toEqual([24, 24]);
+    expect(sanitizeDraft(chooseDataset(d, appKey)).dataset).toBe(appKey);
+  });
+
+  it('cases without results are left out, and the preview and table say how many', async () => {
+    const { choice, keys } = await exampleSet(24);
+    const extra = { ...choice, cases: [...choice.cases, ...Array.from({ length: 6 }, (_, i) => ({ caseId: `case-x${i}`, reference: false }))] };
+    const c = ctx({ records: await exampleRecords(), datasets: [extra], caseKeys: keys });
+    const d = toggleModel(
+      toggleModel(chooseLibraryDataset(chooseSource(chooseType(EMPTY_DRAFT, 'segmentation'), 'dataset'), 'ds-1'), 'nnUNet-3d@imported', true),
+      'UNet-baseline@imported',
+      true
+    );
+    const p = setupPreview(d, c);
+    expect(p.cases).toBe(24);
+    expect(p.leftOut).toBe('6 cases have no results and are left out.');
+    const t = casesTable(d, c, 30);
+    // Covered cases only, with the rest as a count.
+    expect(t.total).toBe(24);
+    expect(t.uncovered).toBe(6);
+    expect(t.rows.every((r) => r.has.every(Boolean))).toBe(true);
+    // Nothing covered yet: the dataset's size, and nothing left out to say.
+    const none = ctx({ datasets: [extra], caseKeys: keys });
+    expect(setupPreview(d, none)).toMatchObject({ cases: 30, leftOut: null });
+    // All covered: nothing to say.
+    const full = ctx({ records: await exampleRecords(), datasets: [choice], caseKeys: keys });
+    expect(setupPreview(d, full).leftOut).toBeNull();
+  });
+
+  it('a DICOM folder dataset matches results named by series UID, through the same keyed HMAC', async () => {
+    const uids = Array.from({ length: 24 }, (_, i) => `1.2.826.0.1.${i + 1}`);
+    const series = new Map<string, string>();
+    for (const u of uids) series.set(u, await seriesCaseId(u, SALT));
+    const dicom: LibraryDatasetChoice = {
+      id: 'ds-1',
+      name: 'CT folder',
+      version: 'a1b2c3d4e5f6',
+      fingerprint: 'f0f1f2f3f4f5',
+      kind: 'dicom',
+      cases: uids.map((u) => ({ caseId: series.get(u)!, reference: true })),
+    };
+    const byUid = (await exampleRecords()).map((r) => ({ ...r, case: { ...r.case, caseId: uids[Number(r.case.caseId.slice(4)) - 1]! } }));
+    const d = chooseLibraryDataset(chooseSource(chooseType(EMPTY_DRAFT, 'segmentation'), 'dataset'), 'ds-1');
+    expect(datasetCoverage(d, ctx({ records: byUid, datasets: [dicom], seriesKeys: series }))!.models.map((m) => m.cases)).toEqual([24, 24]);
+    // Results named any other way: say what they must be named by.
+    expect(stepIssues('cases', d, ctx({ records: await exampleRecords(), datasets: [dicom], seriesKeys: series }))).toEqual([
+      'Results must name each case by its series UID.',
+    ]);
+  });
+
+  it('a Library entry says what kind of set it is and when it last changed', async () => {
+    const kv = memoryKV();
+    const entry = await importDatasetManifest(
+      'p1',
+      'Liver set',
+      { schema: 'tamias.dataset.v1', name: 'x', task: 'segmentation', cases: [{ caseId: 'case001', imageName: 'a.nii', groundTruthAvailable: false }] },
+      { data: kv, legacy: null, salt: SALT }
+    );
+    expect(libraryChoice(entry)).toMatchObject({ kind: 'manifest', changedAt: entry.updatedAt });
+    expect(libraryChoice({ ...entry, source: 'dicom-folder' }).kind).toBe('dicom');
+    expect(libraryChoice({ ...entry, source: 'example' }).kind).toBe('example');
+  });
+
+  it('keeps the dataset choice in the draft, by its Library id only', async () => {
+    const store = memStore();
+    const { d } = await datasetDraft();
+    writeDraft('p1', d, store);
+    expect(readDraft('p1', store)).toMatchObject({ source: 'dataset', libraryDataset: 'ds-1' });
+    expect(sanitizeDraft({ ...d, libraryDataset: 'C:/scans/patient' }).libraryDataset).toBeNull();
+    // Another source clears it.
+    expect(chooseSource(d, 'import').libraryDataset).toBeNull();
+    // A different dataset clears the models.
+    expect(chooseLibraryDataset({ ...d, models: ['a'] }, 'ds-2')).toMatchObject({ libraryDataset: 'ds-2', models: [] });
+  });
+
+  it('opens on a dataset from the address (Library › Datasets › Compare models on it)', () => {
+    expect(applyQuery(EMPTY_DRAFT, { source: 'dataset', dataset: 'ds-9' })).toMatchObject({
+      type: 'segmentation',
+      source: 'dataset',
+      libraryDataset: 'ds-9',
+    });
+  });
+
+  it('a Library entry becomes a choice of its current version', async () => {
+    const kv = memoryKV();
+    const entry = await importDatasetManifest(
+      'p1',
+      'Liver set',
+      {
+        schema: 'tamias.dataset.v1',
+        name: 'x',
+        task: 'segmentation',
+        cases: [
+          { caseId: 'case001', imageName: 'a.nii', referenceLabelName: 'a-mask.nii', groundTruthAvailable: true },
+          { caseId: 'case002', imageName: 'b.nii', groundTruthAvailable: false },
+        ],
+      },
+      { data: kv, legacy: null, salt: SALT }
+    );
+    const choice = libraryChoice(entry);
+    expect(choice).toMatchObject({ id: entry.id, name: 'Liver set', version: currentVersion(entry).id });
+    expect(choice.fingerprint).toBe(currentVersion(entry).fingerprint);
+    expect(choice.cases).toEqual([
+      { caseId: await pseudonym(SALT, 'case', 'case001'), reference: true },
+      { caseId: await pseudonym(SALT, 'case', 'case002'), reference: false },
+    ]);
   });
 });

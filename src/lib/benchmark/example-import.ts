@@ -17,6 +17,7 @@ import { onlyNew } from '../ui/templates';
 import { useBenchmarkStore } from '../state/benchmarkStore';
 import { recordModelKey } from '../eval/compare-records';
 import { resultSetKey } from './result-sets';
+import { EXAMPLE_DATASET_CASE } from '../datasets/store';
 
 export interface LoadedExample {
   /** The example's result set (lib/benchmark/result-sets.ts), as step 2 chooses it. */
@@ -27,15 +28,28 @@ export interface LoadedExample {
 }
 
 export async function addExampleResults(profileId: string | null): Promise<LoadedExample> {
+  return importExample(profileId, exampleResultsFile('segmentation'), 'example');
+}
+
+/**
+ * Example results for Library's example set (the bundled synthetic CT, one
+ * case): the two example models' scores on that case, made up like the
+ * rest. One case is too few for a verdict; it shows the steps end to end.
+ */
+export async function addExampleDatasetResults(profileId: string | null): Promise<LoadedExample> {
+  const text = ['caseId,model,dice,iou,hd95,assd', `${EXAMPLE_DATASET_CASE},nnUNet-3d,0.871,0.771,7.90,1.10`, `${EXAMPLE_DATASET_CASE},UNet-baseline,0.842,0.727,9.40,1.40`, ''].join('\n');
+  return importExample(profileId, { name: 'example-ct-results.csv', bytes: new TextEncoder().encode(text) }, 'example-ct');
+}
+
+async function importExample(profileId: string | null, f: { name: string; bytes: Uint8Array }, importId: string): Promise<LoadedExample> {
   if (!profileId) throw new Error('No workspace profile is open. Choose one in the profile menu, then try again.');
-  const f = exampleResultsFile('segmentation');
   const rows = await parseSegResultsFile(f.name, f.bytes);
   const recs = segRowsToRecords(rows, {
     profileId,
     appVersion: __APP_VERSION__,
     datasetName: f.name,
     createdAt: new Date().toISOString(),
-    importId: 'example',
+    importId,
   });
   // What is stored and what is on screen, so a slow first read cannot drop the example.
   const shown = useBenchmarkStore.getState().records;

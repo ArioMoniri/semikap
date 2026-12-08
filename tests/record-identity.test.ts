@@ -11,7 +11,8 @@ import { parseSegResultsFile, readSegResults, type SegResultRow } from '../src/l
 import { segRowsToRecords } from '../src/lib/benchmark/import-records';
 import { batchRecordId } from '../src/lib/benchmark/batch-pair';
 import { listRecords, parseNdjson, serializeNdjson, withUniqueIds } from '../src/lib/benchmark/store';
-import { addExampleResults } from '../src/lib/benchmark/example-import';
+import { addExampleDatasetResults, addExampleResults } from '../src/lib/benchmark/example-import';
+import { EXAMPLE_DATASET_CASE } from '../src/lib/datasets/store';
 import { boundResults, comparisonsUsing, pairedAtDefaults } from '../src/lib/benchmark/comparison-verdict';
 import { createComparison, type NewComparison } from '../src/lib/benchmark/comparisons';
 import { memoryKV } from '../src/lib/state/profile-data';
@@ -232,5 +233,21 @@ describe('the example results', () => {
     // Both loads point step 2 at the one stored copy.
     expect(first.dataset).toBe('import:example');
     expect(again.dataset).toBe(first.dataset);
+  });
+});
+
+describe('the example set’s results', () => {
+  it('score the two example models on the example set’s one case, and are added once', async () => {
+    fakeOpfs();
+    vi.stubGlobal('__APP_VERSION__', 'test');
+    useBenchmarkStore.getState().setCurrentProfile('ct');
+    const first = await addExampleDatasetResults('ct');
+    await addExampleDatasetResults('ct');
+    const stored = await listRecords('ct');
+    expect(stored.map((r) => [r.model.name, r.case.caseId])).toEqual([
+      ['nnUNet-3d', EXAMPLE_DATASET_CASE],
+      ['UNet-baseline', EXAMPLE_DATASET_CASE],
+    ]);
+    expect(first.dataset).toBe('import:example-ct');
   });
 });

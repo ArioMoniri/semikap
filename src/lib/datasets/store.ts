@@ -31,7 +31,7 @@
 import { pseudonym, sanitizeForExport } from '../benchmark/export-privacy';
 import { profileDataKV, updateKey, type AsyncKV } from '../state/profile-data';
 import { profileSalt, profileScope, type KVStore } from '../workspace/profiles';
-import { AGE_CAP_YEARS, dicomManifestToCsv, loadDicomDataset, type DicomManifestResult, type StoredDicomDataset } from './dicom-manifest';
+import { AGE_CAP_YEARS, clearDicomDataset, dicomManifestToCsv, loadDicomDataset, type DicomManifestResult, type StoredDicomDataset } from './dicom-manifest';
 import { computeDatasetLockV2 } from './lock';
 import { count } from '../ui/format';
 import { parseDatasetManifest, type CaseManifest, type DatasetManifest, type DeidentificationStatus } from './manifest';
@@ -128,6 +128,11 @@ export function currentVersion(e: DatasetEntry): DatasetVersion {
   return e.versions[e.versions.length - 1]!;
 }
 
+/** A saved version by its id; null when the dataset has no such version. */
+export function findVersion(e: DatasetEntry, versionId: string): DatasetVersion | null {
+  return e.versions.find((v) => v.id === versionId) ?? null;
+}
+
 /** A version id or fingerprint as people read it: "Version a1b2c3". */
 export function shortVersion(hash: string): string {
   return hash.slice(0, 6);
@@ -198,7 +203,12 @@ async function migrateLegacy(profileId: string, deps: DatasetDeps): Promise<bool
   if (!legacy) return true;
   // Already moved: read only, write nothing.
   const record = asRecord(await kv(deps).get(keyFor(profileId)));
-  if (record?.legacyBuiltAt === legacy.builtAt) return true;
+  // Nothing reads the old key once its dataset is in Library.
+  const done = () => {
+    clearDicomDataset(profileId, deps.legacy);
+    return true;
+  };
+  if (record?.legacyBuiltAt === legacy.builtAt) return done();
   let version: DatasetVersion;
   try {
     if (!Array.isArray(legacy.manifest?.cases) || legacy.manifest.cases.length === 0) return false;
@@ -230,7 +240,7 @@ async function migrateLegacy(profileId: string, deps: DatasetDeps): Promise<bool
     }
     return { ...r, datasets, legacyBuiltAt: legacy.builtAt } satisfies DatasetsRecord;
   });
-  return true;
+  return done();
 }
 
 /** The manifest under the dataset's name (Evaluate named it after the folder; that name is not copied). */
@@ -358,6 +368,9 @@ export async function importDatasetManifest(
   return addEntry(profileId, name, 'manifest', await manifestVersion(raw, name, saltOf(profileId, deps), nowOf(deps)), deps);
 }
 
+/** The example set's one case, as results name it (its id in the set is the profile's pseudonym of this). */
+export const EXAMPLE_DATASET_CASE = 'example:synthetic-ct';
+
 /** What the example set is called. */
 const EXAMPLE_DATASET_NAME = 'Example: synthetic CT';
 
@@ -369,7 +382,7 @@ const EXAMPLE_DATASET_NAME = 'Example: synthetic CT';
 export async function addExampleDataset(profileId: string, deps: DatasetDeps = {}): Promise<DatasetEntry> {
   const existing = (await listDatasets(profileId, deps)).find((e) => e.source === 'example');
   if (existing) return existing;
-  const caseId = await pseudonym(saltOf(profileId, deps), 'case', 'example:synthetic-ct');
+  const caseId = await pseudonym(saltOf(profileId, deps), 'case', EXAMPLE_DATASET_CASE);
   const manifest: DatasetManifest = {
     schema: 'tamias.dataset.v1',
     name: EXAMPLE_DATASET_NAME,
@@ -512,19 +525,71 @@ export function datasetCheck(f: DatasetFacts): { status: 'success' | 'warning' |
   return { status: 'success', word: 'De-identified, complete' };
 }
 
+/** The dataset and version a comparison used (comparisons.ts `DatasetRef`), without importing it here. */
+export interface UsedDataset {
+  id: string;
+  name: string;
+  version: string;
+}
+
 /**
- * The current version as a CSV file to share: one row per case, study year
- * and month only, coded de-identification methods, and no dataset name.
+ * How a comparison names the dataset it used: "Liver set, version a1b2c3",
+ * under its name today, with a note when the dataset has a newer version or
+ * was deleted from Library.
  */
-export async function datasetCsv(e: DatasetEntry, salt: string): Promise<string> {
-  const v = currentVersion(e);
-  const stored: StoredDicomDataset = {
+export function datasetRefText(
+  ref: UsedDataset,
+  list: readonly DatasetEntry[]
+): { text: string; note: string | null; flag: string | null } {
+  const e = list.find((x) => x.id === ref.id);
+  const text = `${e?.name ?? ref.name}, version ${shortVersion(ref.version)}`;
+  if (!e) {
+    return { text, note: 'The dataset was deleted from Library. This comparison keeps its results.', flag: 'Dataset deleted from Library' };
+  }
+  const now = currentVersion(e).id;
+  if (now !== ref.version) {
+    return {
+      text,
+      note: `The dataset has a newer version (${shortVersion(now)}). This comparison keeps the one it used.`,
+      flag: 'Newer dataset version in Library',
+    };
+  }
+  return { text, note: null, flag: null };
+}
+
+/** A version in the shape reports and bundles read (`StoredDicomDataset`). */
+function asStored(v: DatasetVersion): StoredDicomDataset {
+  return {
     schema: 'tamias.dicomdataset.v1',
     builtAt: v.builtAt,
     manifest: v.manifest,
     derivedObjects: v.derivedObjects,
     skipped: v.skipped,
   };
+}
+
+/**
+ * The dataset a report or reproducibility bundle includes: a comparison's own
+ * dataset at the version it used; otherwise, as before Library had datasets,
+ * the one moved from Evaluate › Analysis. Never another dataset: which one
+ * would be a guess.
+ */
+export function reportDataset(list: readonly DatasetEntry[], ref?: UsedDataset): StoredDicomDataset | null {
+  if (ref) {
+    const e = list.find((x) => x.id === ref.id);
+    const v = e ? findVersion(e, ref.version) : null;
+    return v ? asStored(v) : null;
+  }
+  const moved = list.find((x) => x.fromEvaluate);
+  return moved ? asStored(currentVersion(moved)) : null;
+}
+
+/**
+ * The current version as a CSV file to share: one row per case, study year
+ * and month only, coded de-identification methods, and no dataset name.
+ */
+export async function datasetCsv(e: DatasetEntry, salt: string): Promise<string> {
+  const stored = asStored(currentVersion(e));
   const view = (await sanitizeForExport([], stored, { salt })).dataset!;
   return dicomManifestToCsv(view.manifest);
 }

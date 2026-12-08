@@ -7,7 +7,7 @@
  * from the browser; nothing is sent anywhere.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileArchive } from 'lucide-react';
 import {
   buildBenchmarkBundle,
@@ -22,12 +22,13 @@ import type { FrozenState } from '../../lib/benchmark/freeze';
 import type { BenchmarkRecord } from '../../lib/benchmark/types';
 import { auditNetwork } from '../../lib/benchmark/network-log';
 import { environmentRows, listRuntimeSamples, runtimeEnvironment } from '../../lib/benchmark/runtime-log';
-import { loadDicomDataset } from '../../lib/datasets/dicom-manifest';
+import { reportDataset } from '../../lib/datasets/store';
 import type { RegistryEntry } from '../../lib/registry/registry';
 import { useAppStore } from '../../lib/state/store';
 import { count, formatBytes } from '../../lib/ui/format';
 import { identifierKinds } from '../../lib/ui/identifiers';
 import { profileSalt } from '../../lib/workspace/profiles';
+import { useDatasets } from '../library/useDatasets';
 import { Button } from '../ui/Button';
 import { Checkbox } from '../ui/Input';
 import { InlineMessage } from '../ui/Panel';
@@ -56,11 +57,18 @@ export function BundleSheet({
   const [stage, setStage] = useState<Stage>({ kind: 'checking' });
   const [confirmed, setConfirmed] = useState(false);
   const [fullDates, setFullDates] = useState(false);
-  const dataset = useRef(loadDicomDataset(profileId)).current;
+  // From Library, as the report downloads: the comparison's own dataset at the
+  // version it used, or the one moved from Evaluate.
+  const library = useDatasets(profileId);
+  const dataset = useMemo(
+    () => (library.ready ? reportDataset(library.list, c.datasetRef) : null),
+    [library.ready, library.list, c.datasetRef]
+  );
   const when = useRef(new Date()).current;
 
   useEffect(() => {
     let live = true;
+    if (!library.ready) return;
     // The identifier check runs first; nothing is built until the names are cleared.
     const warnings = scanIdentifiers(records, frozenTexts(frozen));
     if (warnings.length > 0 && !confirmed) {
@@ -98,7 +106,7 @@ export function BundleSheet({
     return () => {
       live = false;
     };
-  }, [records, confirmed, fullDates, profileId, entries, dataset, backend, frozen, c.id, when]);
+  }, [records, confirmed, fullDates, profileId, entries, dataset, library.ready, backend, frozen, c.id, when]);
 
   function save() {
     if (stage.kind !== 'ready') return;

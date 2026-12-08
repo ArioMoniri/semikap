@@ -15,6 +15,10 @@ import {
   boundRecords,
   casesTable,
   chooseDataset,
+  chooseLibraryDataset,
+  datasetCoverage,
+  datasetResultSets,
+  datasetCounted,
   chooseSource,
   chooseType,
   clearDraft,
@@ -42,7 +46,8 @@ import {
   type SetupDraft,
 } from '../../lib/benchmark/comparison-setup';
 import { comparisonProblem, MAX_NAME, type CaseSource } from '../../lib/benchmark/comparisons';
-import { addExampleResults } from '../../lib/benchmark/example-import';
+import { addExampleDataset, shortVersion } from '../../lib/datasets/store';
+import { addExampleDatasetResults, addExampleResults } from '../../lib/benchmark/example-import';
 import { pairImagesAndMasks } from '../../lib/benchmark/batch';
 import type { BatchProgress } from '../../lib/benchmark/batch-runner';
 import { runModelPair, saveRecords } from '../../lib/benchmark/batch-pair';
@@ -76,7 +81,7 @@ function stepHelp(step: SetupStep, d: SetupDraft): string {
     case 'type':
       return 'Choose one. The next steps follow from it.';
     case 'cases':
-      if (d.type === 'segmentation') return 'Run both models here, or import scores computed elsewhere.';
+      if (d.type === 'segmentation') return 'Run both models here, import scores computed elsewhere, or use a dataset from Library.';
       if (d.type === 'classification') return 'Import a file with a score and a label per case, once per model.';
       if (d.type === 'agent-workups') return 'Import the trace files your agent wrote, one per model or all in one.';
       return 'Run the encoder benchmark on your images, then choose its results.';
@@ -330,7 +335,7 @@ export function NewComparison({
   const chosenSet = datasets.find((s) => s.key === draft.dataset) ?? null;
   const known = useRef<Set<string> | null>(null);
   useEffect(() => {
-    if (!ready || !usesRecords(draft.type) || !draft.source) return;
+    if (!ready || !usesRecords(draft.type) || !draft.source || draft.source === 'dataset') return;
     const keys = datasets.map((s) => s.key);
     const before = known.current;
     known.current = new Set(keys);
@@ -338,6 +343,48 @@ export function NewComparison({
     if (fresh) setDraft((d) => chooseDataset(d, fresh));
     else if ((!draft.dataset || !keys.includes(draft.dataset)) && keys[0]) setDraft((d) => chooseDataset(d, keys[0]!));
   }, [ready, datasets, draft.type, draft.source, draft.dataset]);
+
+  // "Cases from a dataset": the most recently changed Library dataset until one is chosen, or when the chosen one is gone.
+  const libraries = ctx.datasets ?? [];
+  const library = libraries.find((x) => x.id === draft.libraryDataset) ?? null;
+  const newestLibrary = useMemo(
+    () => [...(ctx.datasets ?? [])].sort((a, b) => (b.changedAt ?? '').localeCompare(a.changedAt ?? ''))[0]?.id ?? null,
+    [ctx.datasets]
+  );
+  // With a dataset in Library, step 2 starts from it; the older sources are a click away.
+  useEffect(() => {
+    if (!ready || step !== 'cases' || draft.type !== 'segmentation' || draft.source || libraries.length === 0) return;
+    setDraft((d) => chooseSource(d, 'dataset'));
+  }, [ready, step, draft.type, draft.source, libraries.length]);
+  useEffect(() => {
+    if (!ready || draft.source !== 'dataset' || library || !newestLibrary) return;
+    setDraft((d) => chooseLibraryDataset(d, newestLibrary));
+  }, [ready, draft.source, library, newestLibrary]);
+  const coverage = datasetCoverage(draft, ctx);
+  // The results files a dataset comparison counts: the Leaderboard's default files on its cases, or the one chosen.
+  const resultSetsForLibrary = useMemo(() => datasetResultSets(draft, ctx), [draft, ctx]);
+  const defaultCounted = useMemo(() => datasetCounted({ ...draft, dataset: null }, ctx), [draft, ctx]);
+  const chosenFile = draft.dataset && resultSetsForLibrary.some((x) => x.key === draft.dataset) ? draft.dataset : '';
+  const defaultLabel =
+    defaultCounted.length === 1
+      ? (() => {
+          const f = resultSetsForLibrary.find((x) => x.key === defaultCounted[0]);
+          return f ? `${f.label} · ${count(f.cases, 'case')}` : '';
+        })()
+      : listNames(defaultCounted.map((k) => resultSetsForLibrary.find((x) => x.key === k)?.label.split(' · ')[0] ?? k));
+  const [adding, setAdding] = useState(false);
+  async function addExample(what: 'dataset' | 'results') {
+    setAdding(true);
+    setError(null);
+    try {
+      if (what === 'dataset') await addExampleDataset(profileId!);
+      else await addExampleDatasetResults(profileId);
+    } catch (e) {
+      setError(`The example could not be added: ${(e as Error).message}`);
+    } finally {
+      setAdding(false);
+    }
+  }
 
   // A new step: its issues are hidden until Next is pressed, and focus goes to its title.
   const first = useRef(true);
@@ -385,7 +432,7 @@ export function NewComparison({
     setRunning(true);
     cancelRef.current = false;
     try {
-      let records = boundRecords(draft, ctx.records);
+      let records = boundRecords(draft, ctx.records, ctx);
       if (draft.type === 'segmentation' && draft.source === 'images') {
         const [a, b] = draft.models;
         const out = await runModelPair({
@@ -486,21 +533,38 @@ export function NewComparison({
   );
 
   const sources = draft.type ? typeOption(draft.type).sources : [];
+  // A Library dataset is the first way in once there is one (spec §5); the others fold away.
+  const datasetFirst = sources.includes('dataset') && libraries.length > 0;
+  const sourceCard = (s: CaseSource) => (
+    <ChoiceCard
+      key={s}
+      name="case-source"
+      checked={draft.source === s}
+      title={SOURCE_OPTIONS[s].title}
+      description={SOURCE_OPTIONS[s].description}
+      onChoose={() => update((d) => chooseSource(d, s))}
+    />
+  );
   const casesControls = (
     <>
       {sources.length > 1 && (
         <fieldset className="space-y-1.5">
           <legend className="sr-only">Where the cases come from</legend>
-          {sources.map((s: CaseSource) => (
-            <ChoiceCard
-              key={s}
-              name="case-source"
-              checked={draft.source === s}
-              title={SOURCE_OPTIONS[s].title}
-              description={SOURCE_OPTIONS[s].description}
-              onChoose={() => update((d) => chooseSource(d, s))}
-            />
-          ))}
+          {datasetFirst ? (
+            <>
+              {sourceCard('dataset')}
+              <CollapsibleSection
+                title="Other ways to choose cases"
+                defaultOpen={draft.source !== null && draft.source !== 'dataset'}
+                className="border-b-0"
+                contentClassName="space-y-1.5 pt-1.5"
+              >
+                {sources.filter((s) => s !== 'dataset').map(sourceCard)}
+              </CollapsibleSection>
+            </>
+          ) : (
+            sources.map(sourceCard)
+          )}
         </fieldset>
       )}
       {draft.type === 'segmentation' && draft.source === 'images' && (
@@ -529,7 +593,47 @@ export function NewComparison({
           />
         </div>
       )}
-      {draft.source && draft.type !== 'agent-workups' && !(draft.type === 'segmentation' && draft.source === 'images') &&
+      {draft.source === 'dataset' &&
+        (libraries.length === 0 ? (
+          <InlineMessage>
+            <span className="block">No datasets in Library yet.</span>
+            <span className="mt-1.5 flex flex-wrap items-center gap-3">
+              <Button size="xs" variant="primary" disabled={adding || !profileId} onClick={() => void addExample('dataset')}>
+                {adding ? 'Adding…' : 'Add the example set'}
+              </Button>
+              <a href="#/library/datasets" className="text-accent underline-offset-2 hover:underline">
+                Open datasets
+              </a>
+            </span>
+          </InlineMessage>
+        ) : (
+          <>
+            <Field label="Dataset" help="The comparison keeps the version it uses, so later changes to the dataset do not alter it.">
+              <Select value={draft.libraryDataset ?? ''} onChange={(e) => update((d) => chooseLibraryDataset(d, e.target.value))}>
+                {libraries.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name} · version {shortVersion(x.version)} · {count(x.cases.length, 'case')}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {resultSetsForLibrary.length > 1 && (
+              <Field label="Results to count" help="As on the Leaderboard: each file counts unless a newer one has the same model on the same cases.">
+                <Select value={chosenFile} onChange={(e) => update((d) => chooseDataset(d, e.target.value))}>
+                  <option value="">{defaultLabel}</option>
+                  {resultSetsForLibrary
+                    .filter((x) => !(defaultCounted.length === 1 && x.key === defaultCounted[0]))
+                    .map((x) => (
+                      <option key={x.key} value={x.key}>
+                        {x.label} · {count(x.cases, 'case')}
+                      </option>
+                    ))}
+                </Select>
+              </Field>
+            )}
+          </>
+        ))}
+      {draft.source && draft.source !== 'dataset' && draft.type !== 'agent-workups' && !(draft.type === 'segmentation' && draft.source === 'images') &&
         datasets.length > 0 && (
           <Field label="Results to compare" help="Each import of a file, and each run, is a separate choice.">
             <Select value={draft.dataset ?? ''} onChange={(e) => update((d) => chooseDataset(d, e.target.value))}>
@@ -636,7 +740,11 @@ export function NewComparison({
     cases:
       draft.source === 'images'
         ? `${count(files.images, 'image')}, ${files.paired} with a reference mask`
-        : draft.type === 'agent-workups'
+        : draft.source === 'dataset'
+          ? library
+            ? `${library.name}, version ${shortVersion(library.version)} · ${count(library.cases.length, 'case')}`
+            : null
+          : draft.type === 'agent-workups'
           ? `${count(new Set(ctx.traces.map((t) => t.caseId)).size, 'case')} in imported traces`
           : chosenSet
             ? `${chosenSet.label} · ${count(chosenSet.cases, 'case')}`
@@ -680,7 +788,9 @@ export function NewComparison({
         </Table>
       )
     ) : (
-      table.total > 0 && (
+      // A dataset no model covers yet is said above, not listed as bare case ids.
+      table.total > 0 &&
+      table.models.length > 0 && (
         <Table aria-label="Cases scored by each model">
           <THead>
             <tr>
@@ -715,6 +825,13 @@ export function NewComparison({
                 </Td>
               </Tr>
             )}
+            {(table.uncovered ?? 0) > 0 && (
+              <Tr>
+                <Td colSpan={table.models.length + 1} className="text-muted">
+                  {count(table.uncovered!, 'case')} without results
+                </Td>
+              </Tr>
+            )}
           </tbody>
         </Table>
       )
@@ -730,6 +847,9 @@ export function NewComparison({
       <FoundationBenchmarkPanel />
     ) : draft.type === 'segmentation' && draft.source === 'import' ? (
       <BenchmarkResultsImportPanel />
+    ) : draft.type === 'segmentation' && draft.source === 'dataset' && library && library.kind !== 'example' ? (
+      // The example results are for other cases; the example set has its own button above.
+      <BenchmarkResultsImportPanel example={false} />
     ) : null;
   const toolTitle =
     draft.type === 'agent-workups'
@@ -739,7 +859,12 @@ export function NewComparison({
         : draft.type === 'foundation'
           ? 'Encoder benchmark'
           : 'Results file';
-  const haveCases = draft.type === 'agent-workups' ? ctx.traces.length > 0 : datasets.length > 0;
+  const haveCases =
+    draft.type === 'agent-workups'
+      ? ctx.traces.length > 0
+      : draft.source === 'dataset'
+        ? (coverage?.models.length ?? 0) > 0
+        : datasets.length > 0;
   const [toolOpen, setToolOpen] = useState<boolean | null>(null);
   const toolShown = toolOpen ?? !haveCases;
 
@@ -843,7 +968,7 @@ export function NewComparison({
             <Kpi label="Cases" value={preview.cases ?? '—'} note={preview.casesNote} />
             <Kpi label="Models" value={preview.models.length || '—'} note={preview.models.length ? suggestedName(preview.models) : null} />
             <Kpi
-              label={draft.source === 'images' ? 'Cases from' : 'Results'}
+              label={draft.source === 'images' ? 'Cases from' : draft.source === 'dataset' ? 'Dataset' : 'Results'}
               value={
                 draft.source === 'images'
                   ? 'This device'
@@ -855,6 +980,61 @@ export function NewComparison({
               }
             />
           </div>
+          {step !== 'type' && preview.leftOut && <p className="text-body-sm text-muted">{preview.leftOut}</p>}
+          {step !== 'type' && coverage && (
+            <section aria-label="Cases each model covers" className="space-y-1.5">
+              <h3 className="text-body font-semibold text-fg">Cases each model covers</h3>
+              {coverage.models.length === 0 ? (
+                library?.kind === 'example' ? (
+                  <div className="flex flex-wrap items-center gap-3 text-body-sm text-muted">
+                    <span>No stored results cover this example case yet.</span>
+                    <Button size="xs" disabled={adding} onClick={() => void addExample('results')}>
+                      {adding ? 'Adding…' : 'Use example results for it'}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 text-body-sm text-muted">
+                    <p>
+                      {library?.kind === 'dicom'
+                        ? 'Results must name each case by its series UID. Import a results file keyed by series UID below, or run both models on the images.'
+                        : `No stored results cover these ${count(coverage.cases, 'case')} yet. Import results that name these cases below, or run both models on the images.`}
+                    </p>
+                    <Button size="xs" onClick={() => update((d) => chooseSource(d, 'images'))}>
+                      Run on images instead
+                    </Button>
+                  </div>
+                )
+              ) : (
+                <ul className="space-y-1">
+                  {coverage.models.map((m) => (
+                    <li key={m.id} className="flex items-center gap-3 text-body-sm">
+                      <span className="w-40 min-w-0 truncate text-fg" title={m.name}>
+                        {m.name}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="relative h-1.5 max-w-[240px] flex-1 overflow-hidden rounded-sm bg-raised forced-colors:border forced-colors:border-[color:CanvasText]"
+                      >
+                        <span
+                          className="absolute inset-y-0 left-0 bg-accent forced-colors:[background-color:Highlight] forced-colors:[forced-color-adjust:none]"
+                          style={{ width: `${(m.cases / Math.max(1, coverage.cases)) * 100}%` }}
+                        />
+                      </span>
+                      <span className="shrink-0 tabular-nums text-muted">
+                        {m.cases} of {coverage.cases}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {library?.kind === 'example' && coverage.models.length > 0 && (
+                // The set has no reference mask, yet its results have Dice: say where those come from.
+                <p className="text-body-sm text-muted">
+                  The example scores are made up. Imported scores were computed elsewhere, so the set needs no reference of its own.
+                </p>
+              )}
+            </section>
+          )}
           {step === 'cases' && tool && (
             <div className="rounded-sm border border-line bg-panel">
               <CollapsibleSection
@@ -898,4 +1078,9 @@ export function NewComparison({
       )}
     </div>
   );
+}
+
+/** "a.csv and b.csv", "a.csv, b.csv and c.csv". */
+function listNames(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }

@@ -30,7 +30,7 @@ import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { downloadText } from '../lib/ui/download';
 import { modelCardAddendum } from '../lib/registry/model-card-addendum';
 import { listRuntimeSamples, summarizeRuntime } from '../lib/benchmark/runtime-log';
-import { loadDicomDataset } from '../lib/datasets/dicom-manifest';
+import type { StoredDicomDataset } from '../lib/datasets/dicom-manifest';
 import { Button } from './ui/Button';
 import { Select } from './ui/Input';
 import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
@@ -50,9 +50,14 @@ interface Props {
    * its name, and `records` are its results that count (newest per model and case).
    */
   comparison?: { name: string; models: readonly { id: string }[] };
+  /**
+   * The dataset manifest downloads include, from Library: a comparison's own
+   * dataset at the version it used, or the one moved from Evaluate.
+   */
+  dataset?: StoredDicomDataset | null;
 }
 
-export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, reference, records, comparison }: Props) {
+export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, reference, records, comparison, dataset = null }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   /** Which model the card is for: the loaded one, or a registered (cached) one. Empty: the default. */
   const [cardHash, setCardHash] = useState('');
@@ -61,7 +66,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
   if (!profileId) return null;
 
   /** Records and DICOM manifest as every download here shows them (pseudonyms, no patient ids). */
-  const exportView = () => sanitizeForExport(records, loadDicomDataset(profileId), { salt: profileSalt(profileId) });
+  const exportView = () => sanitizeForExport(records, dataset, { salt: profileSalt(profileId) });
 
   const environment = () =>
     environmentRows(runtimeEnvironment(backend, navigator), backend?.provider ?? 'not resolved', __APP_VERSION__);
