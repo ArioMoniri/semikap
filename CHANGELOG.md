@@ -16,7 +16,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   marked Context), and one Export report action; the report now opens with the answer. It reads the
   existing paired tests (`src/lib/benchmark/verdict.ts`, rules in docs/EVALUATION.md). With 3 or more
   models the ranking gets Best, Best (tied), Similar or Worse per row (all-pairs mode). Distance
-  measures where one model has no boundary on many cases read Not comparable instead of Clear.
+  measures where one model has no boundary on many cases read Not comparable instead of Clear;
+  cases with no boundary for either model (an empty reference) are only noted. With several
+  corrected comparisons the interval is the Bonferroni simultaneous interval, labelled as such.
   "Try with example data" now moves focus to the answer.
 
 - **Home and a labelled rail (UX Phase 1, PR 7).** A first run (no address, nothing stored) opens

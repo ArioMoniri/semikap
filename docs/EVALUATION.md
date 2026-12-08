@@ -210,27 +210,44 @@ selected metric, in order:
   stays in the details, but below 10 its interval rests on normality that so few
   differences cannot show, and the exact Wilcoxon signed-rank test cannot reach
   p < 0.05 two-sided before 6.
-- **Not comparable** for a distance measure (HD95, ASSD) when cases with no value (an
-  empty prediction has no boundary) are more than 10% of the pair's cases, or at least 2
-  and at least three times as many for one model as the other. Leaving them out would
-  judge the failing model on its successes only; the sentence names that model. The
-  same caveat applies to context rows. Dropped cases are always listed under Details.
+- **Not comparable** for a distance measure (HD95, ASSD) when cases with no value for
+  exactly one model (an empty prediction has no boundary) are more than 10% of the pair's
+  cases, or at least 2 and at least 2% of them with at least three times as many for one
+  model as the other. Leaving them out would judge the failing model on its successes
+  only; the sentence names that model. Cases with no value for either model (for example
+  an empty reference on a lesion-negative case) are not failures: they are left out of
+  the share and only noted. The same caveat applies to context rows. Dropped cases are
+  listed next to the sentence, not only under Details.
 - **Equivalent within margin** only when a margin is set, it is narrower than the
   measure's whole range (a ±2 margin on Dice is refused with a note), and the TOST
   (1 − 2α) interval lies strictly inside ±margin. When the models also differ clearly,
   the sentence names the better one "but by less than the margin". A non-significant p is
   never read as equivalence. Equivalence is not corrected across pairs.
-- **Clear difference** when the adjusted p is below α. The interval printed is the t
-  interval at level 1 − α·p/p_adj, which lies between 1 − α and the Bonferroni
-  1 − α/m and excludes 0 exactly when the adjusted p is below α, so the interval and the
-  chip always agree (one comparison: 95%).
+- **Clear difference** when the adjusted p (Holm or BH) is below α. With one comparison
+  the interval printed is the 95% t interval, which agrees with the test. With m > 1
+  corrected comparisons it is the Bonferroni simultaneous t interval at 1 − α/m for every
+  pair ("98.33% CI (simultaneous)" for m = 3): together the m intervals cover all m true
+  differences with probability at least 1 − α (a seeded simulation in
+  `tests/verdict.test.ts` checks joint coverage of at least 94%). An interval at the
+  per-pair level 1 − α·p/p_adj would exclude 0 exactly when Holm is clear, but it is not
+  a confidence interval at its printed level: its joint coverage was 88–93% in
+  simulation. Holm and BH reject whatever Bonferroni rejects, so an interval excluding 0
+  always comes with a clear chip; in the rare case Holm is clear but the simultaneous
+  interval just reaches 0, Details says "Clear after Holm correction; the simultaneous
+  interval just reaches 0." With BH the chip controls the false discovery rate, not the
+  family-wise error, and Details says so; the interval is still simultaneous.
 - **No clear difference** otherwise; the sentence never says the models are the same. It
   blames the multiplicity correction only when the unadjusted p was below α and the
   adjusted one is not, and Details gives the unadjusted p.
 
 The sentence names the better model and prints the difference as better minus worse, so
 lower-is-better measures (HD95, ASSD, Brier) read negative; the table puts the better
-model first, so its "Difference (A − B)" column reads the same way. Other per-case
+model first, so its "Difference (A − B)" column reads the same way. When the test is on
+patient means, the table's means are patient means too (labelled "Patient mean"), so they
+can differ slightly from the case means in the runs table; when the ranking (by case
+means) and the patient-mean verdict put different models first, a note says so. In the
+ranking, a row whose comparison with the leader has too few patients or cases says
+"not judged" next to its rank. Other per-case
 measures of the same task (IoU left out) are shown as context with the same correction
 and α but no margin, since the margin is in the selected metric's unit; they are not
 corrected for testing several measures, and when they disagree the sentence says so.

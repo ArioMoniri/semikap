@@ -64,7 +64,8 @@ function verdictHtml(v: AnswerReport): string {
     `<p><strong>${escapeHtml(v.chip)}.</strong> ${escapeHtml(v.sentence)}</p>`,
     `<p class="note">How we decided: ${escapeHtml(v.decided)}</p>`,
   ];
-  if (v.notes.length) out.push(`<ul class="note">${v.notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>`);
+  const notes = [...v.caveats, ...v.notes];
+  if (notes.length) out.push(`<ul class="note">${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>`);
   out.push(
     '<table>',
     `<thead><tr>${v.head.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>`,

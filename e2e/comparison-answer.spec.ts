@@ -83,6 +83,8 @@ test('the example pair gets a chip and a sentence that quotes the computed inter
   await expect(table.locator('tbody tr').first()).toContainText('Overlap');
   await expect(table.locator('tbody [data-chip]')).toHaveCount(3);
   await expect(table.locator('thead')).toContainText('Difference (nnUNet-3d − UNet-baseline)');
+  // Means are patient means here (each patient weighted equally), and say so.
+  await expect(table.locator('thead')).toContainText('Patient mean');
   await expect(table.locator('tbody tr').first()).toContainText('Decides the verdict');
   await expect(table.locator('tbody tr').nth(1)).toContainText('Context');
   await expect(answer.getByRole('button', { name: 'Export report' })).toBeVisible();
@@ -93,6 +95,7 @@ test('the example pair gets a chip and a sentence that quotes the computed inter
 
   // Change the metric to HD95: the sentence follows and is announced.
   const paired = page.locator('section[aria-label="Paired model comparison"]');
+  await expect(paired).toContainText('where a patient has several cases, it tests patient means');
   await paired.getByRole('button', { name: /^Options/ }).click();
   await paired.getByLabel('Metric').selectOption('hd95');
   await expect(sentence).toHaveText(/^nnUNet-3d has a smaller boundary error than UNet-baseline: HD95 −\d+\.\d+ mm \(95% CI −/);
@@ -117,6 +120,12 @@ test('the example pair gets a chip and a sentence that quotes the computed inter
   await expect(table.locator('tbody tr').first()).toContainText('95% CI');
   await expect(table.locator('tbody tr').first()).toContainText('90% CI');
   await expect(table.locator('tbody tr').first()).toContainText('(margin ±5)');
+
+  // Leaving the Leaderboard and coming back does not announce the sentence again.
+  await page.goto('/#/benchmark/import');
+  await page.goto('/#/benchmark/leaderboard');
+  await expect(sentence).toBeVisible();
+  await expect(live).toHaveText('');
   expect(errors).toEqual([]);
 });
 
@@ -166,4 +175,35 @@ test('two patients with many cases each: too few patients for a verdict', async 
     'Too few cases to judge overlap: 2 patients (20 cases); a verdict needs at least 10.',
   );
   await expect(answer).toContainText('Alpha vs Beta · 2 patients, 20 cases');
+});
+
+test('cases with no boundary for either model are left out and said, not counted as failures', async ({ page }) => {
+  const lines = ['caseId,model,dice,hd95'];
+  for (let i = 0; i < 30; i++) {
+    for (const m of ['A', 'B']) {
+      const neg = i < 6;
+      const d = neg ? 1 : m === 'A' ? 0.85 + (i % 5) * 0.01 : 0.82 + (i % 4) * 0.01;
+      const h = neg ? '' : (m === 'A' ? 4 + (i % 3) * 0.3 : 5 + (i % 5) * 0.2).toFixed(2);
+      lines.push(`c${i},${m},${d},${h}`);
+    }
+  }
+  await page.goto('/#/benchmark/import');
+  await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({
+    name: 'negatives.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(lines.join('\n')),
+  });
+  await expect(page.getByText(/Imported 60 rows for 2 models/)).toBeVisible();
+  await page.goto('/#/benchmark/leaderboard');
+
+  const answer = page.getByRole('region', { name: 'Answer' });
+  const table = answer.getByRole('table', { name: 'Headline measures' });
+  const hd95 = table.locator('tbody tr').nth(1);
+  await expect(hd95).toContainText('Boundary error (HD95, mm)');
+  await expect(hd95.locator('[data-chip]')).toHaveText('Clear difference');
+  // The caveat is shown next to the sentence, not only behind Details.
+  await expect(answer.getByTestId('verdict-caveat')).toHaveText(
+    '6 cases left out of boundary error: no boundary for either model (for example an empty reference).',
+  );
+  await expect(answer.getByTestId('verdict-caveat')).toBeVisible();
 });

@@ -48,7 +48,7 @@ import { count, formatP } from '../lib/ui/format';
 import { Term } from './ui/Term';
 import type { PairedComparison } from './usePairedComparison';
 import { RankVerdictChip } from './ui/VerdictChip';
-import { metricInfo, rankChips } from '../lib/benchmark/verdict';
+import { ciLabel as intervalLabel, familySize, metricInfo, pairInterval, rankChips } from '../lib/benchmark/verdict';
 
 const SELECT =
   'mt-1 block h-7 w-full rounded-sm border border-line-control bg-raised px-2 text-body text-fg hover:border-muted';
@@ -82,6 +82,8 @@ function buildNu(kind: NuKind, a: number, b: number, centers: string, width: num
 function ComparisonItem({ c, lb, margin }: { c: PairComparison; lb: Leaderboard; margin: number }) {
   const dropped = c.alignment.onlyA.length + c.alignment.onlyB.length + c.alignment.nonFinite.length;
   const ci = ciLabel(lb.alpha);
+  // The interval the Answer prints: simultaneous over the family when it is corrected.
+  const sim = pairInterval(c, lb.alpha, familySize(lb), lb.adjust);
   return (
     <li className="space-y-0.5 border-t border-line pt-1">
       <div className="flex flex-wrap items-baseline justify-between gap-x-2">
@@ -100,6 +102,11 @@ function ComparisonItem({ c, lb, margin }: { c: PairComparison; lb: Leaderboard;
             {c.unit === 'patient' ? 'Patient means: mean diff' : 'Mean diff'} {fmt(c.inference.meanDiff, 4)}, {ci} [
             {fmt(c.inference.ciLow, 4)}, {fmt(c.inference.ciHigh, 4)}] over{' '}
             {c.unit === 'patient' ? `${count(c.units, 'patient')} (${count(c.alignment.n, 'case')})` : `${c.alignment.n} pairs`}
+            {sim?.simultaneous && (
+              <>
+                ; {intervalLabel(sim.level, true)} [{fmt(sim.low, 4)}, {fmt(sim.high, 4)}]
+              </>
+            )}
           </div>
           <div className={`tabular-nums ${MUTED}`}>
             t({c.inference.df}) = {fmt(c.inference.t, 2)}, p {formatP(c.inference.pTwoSided)} · d_z {fmt(c.inference.dz, 2)}
@@ -213,7 +220,10 @@ function LeaderboardView({
         <tbody>
           {lb.rows.map((r) => (
             <tr key={r.id} className="border-t border-line align-top">
-              <td className="py-1 pr-2 tabular-nums">{r.rank}</td>
+              <td className="py-1 pr-2 tabular-nums">
+                {r.rank}
+                {r.rank > 1 && chips?.get(r.id) === 'too-few' && <span className="block text-muted">not judged</span>}
+              </td>
               <td className="break-all py-1 pr-2 font-medium text-fg">{r.id}</td>
               <td className="py-1 pr-2 tabular-nums">{r.n}</td>
               <td className={chips ? 'py-1 pr-2 tabular-nums' : 'py-1 tabular-nums'}>
@@ -231,6 +241,8 @@ function LeaderboardView({
       <div className={MUTED}>
         {hasTies &&
           `Tied ranks: the difference from the higher-ranked model is not significant after ${method} adjustment over all ${count(lb.rankFamilySize, 'pairwise comparison')} at α = ${lb.alpha}. `}
+        {chips && lb.rows.some((r) => r.rank > 1 && chips.get(r.id) === 'too-few') &&
+          'Not judged: too few patients or cases to separate from the first-ranked model, whatever the rank says. '}
         {lb.commonCases > 0
           ? `Ordering uses the ${count(lb.commonCases, 'case')} scored by every model.`
           : 'No case was scored by every model, so the order uses each model’s own mean.'}
@@ -630,8 +642,10 @@ export function ModelComparePanel({ paired, onShowDeLong }: { paired: PairedComp
   return (
     <section className="space-y-2 text-body-sm" aria-label="Paired model comparison">
       <div className={MUTED}>
-        Paired t-test on per-case differences, matched by case ID. For cross-validation folds, use the corrected
-        tests under Statistical comparison below.
+        {lb?.comparisons.some((c) => c.unit === 'patient')
+          ? 'Paired t-test matched by case ID; where a patient has several cases, it tests patient means.'
+          : 'Paired t-test on per-case differences, matched by case ID.'}{' '}
+        For cross-validation folds, use the corrected tests under Statistical comparison below.
       </div>
 
       <OptionsSummary

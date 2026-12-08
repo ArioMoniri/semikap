@@ -7,7 +7,7 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import type { Answer } from '../lib/benchmark/answer';
+import { meanWord, type Answer } from '../lib/benchmark/answer';
 import { ciLabel, decimalsFor, signed, type MetricVerdict } from '../lib/benchmark/verdict';
 import { isBuiltinMetric, type CompareMetric } from '../lib/eval/compare-records';
 import { directionText } from '../lib/ui/glossary';
@@ -29,11 +29,20 @@ function useChangeAnnouncement(text: string): string {
   const [announced, setAnnounced] = useState('');
   const previous = useRef(text);
   useEffect(() => {
+    // Empty while the page is away: clear the region, and returning to the same sentence is not a change.
+    if (text === '') {
+      setAnnounced('');
+      return;
+    }
     if (previous.current === text) return;
     previous.current = text;
     setAnnounced(text);
   }, [text]);
   return announced;
+}
+
+function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 function MeasureName({ v }: { v: MetricVerdict }) {
@@ -84,7 +93,7 @@ function MeasureRow({ v }: { v: MetricVerdict }) {
               {unit}
             </div>
             <div className="text-caption text-muted">
-              {ciLabel(e.ciLevel)} {signed(e.ciLow, d)} to {signed(e.ciHigh, d)}
+              {ciLabel(e.ciLevel, e.simultaneous)} {signed(e.ciLow, d)} to {signed(e.ciHigh, d)}
             </div>
             {eq && Number.isFinite(eq.ciLow) && (
               <div className="text-caption text-muted">
@@ -105,7 +114,7 @@ function MeasureRow({ v }: { v: MetricVerdict }) {
 }
 
 /** "How we decided": one line, the rest behind a Details button. */
-function HowWeDecided({ line, notes }: { line: string; notes: readonly string[] }) {
+function HowWeDecided({ line, caveats, notes }: { line: string; caveats: readonly string[]; notes: readonly string[] }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
   return (
@@ -113,6 +122,11 @@ function HowWeDecided({ line, notes }: { line: string; notes: readonly string[] 
       <p>
         <span className="text-fg">How we decided:</span> {line}
       </p>
+      {caveats.map((c) => (
+        <p key={c} className="text-fg" data-testid="verdict-caveat">
+          {c}
+        </p>
+      ))}
       {notes.length > 0 && (
         <>
           <button
@@ -172,7 +186,7 @@ export function ComparisonAnswer({ answer, action }: { answer: Answer | null; ac
           <h2 className="text-title font-semibold text-fg" data-testid="verdict-sentence">
             {sentence}
           </h2>
-          <HowWeDecided line={verdict.detail} notes={verdict.notes} />
+          <HowWeDecided line={verdict.detail} caveats={verdict.caveats} notes={verdict.notes} />
         </div>
         {action && <div className="flex shrink-0 items-center gap-1">{action}</div>}
       </div>
@@ -183,9 +197,11 @@ export function ComparisonAnswer({ answer, action }: { answer: Answer | null; ac
               <Th>Measure</Th>
               <Th numeric className="max-w-[16ch] truncate" title={answer.pair.a}>
                 {names.a}
+                <span className="block font-normal text-muted">{capitalize(meanWord(answer))}</span>
               </Th>
               <Th numeric className="max-w-[16ch] truncate" title={answer.pair.b}>
                 {names.b}
+                <span className="block font-normal text-muted">{capitalize(meanWord(answer))}</span>
               </Th>
               <Th numeric>
                 Difference <span className="font-normal">({names.a} − {names.b})</span>

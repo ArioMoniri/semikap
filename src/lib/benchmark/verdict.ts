@@ -14,18 +14,21 @@
  *     and stays in the details; below 10 its interval rests on normality that so
  *     few differences cannot show, and the exact Wilcoxon signed-rank test cannot
  *     reach p < 0.05 two-sided before 6.
- *  2. Not comparable: a distance measure (HD95, ASSD) has no value for a model on
- *     some cases (an empty prediction has no boundary), and those cases are more
- *     than 10% of the pair's cases, or at least 2 and mostly one model's. Leaving
- *     them out would judge the failing model on its successes only.
+ *  2. Not comparable: a distance measure (HD95, ASSD) has no value for exactly one
+ *     model on some cases (an empty prediction has no boundary), and those cases
+ *     are more than 10% of the pair's cases, or at least 2 (and at least 2%) and
+ *     mostly one model's. Leaving them out would judge the failing model on its
+ *     successes only. Cases with no value for either model (an empty reference)
+ *     are left out of the share and only noted.
  *  3. Equivalent within margin: a margin is set, it is narrower than the measure's
  *     whole range, and the TOST (1 − 2α) interval lies strictly inside ±margin. A
  *     non-significant p never counts as equivalence. When the models also differ
  *     clearly, the sentence names the better one "but by less than the margin".
- *  4. Clear difference: the adjusted p (Holm or BH, as chosen) is below α. The
- *     interval printed is the t interval at level 1 − α·p/p_adj, which lies
- *     between 1 − α and the Bonferroni 1 − α/m and excludes 0 exactly when the
- *     adjusted p is below α, so the interval and the decision always agree.
+ *  4. Clear difference: the adjusted p (Holm or BH, as chosen) is below α. With one
+ *     comparison the interval is the 95% t interval, which agrees with the test.
+ *     With m > 1 corrected comparisons it is the Bonferroni simultaneous interval
+ *     (1 − α/m), which covers all m differences together; in the rare case Holm or
+ *     BH is clear but that interval just reaches 0, the notes say so.
  *  5. No clear difference otherwise. Never "the same". The correction is named
  *     only when the unadjusted p was below α and the adjusted one is not.
  *
@@ -61,6 +64,8 @@ export const MAX_SENTENCE = 120;
 
 /** Share of a pair's cases a distance measure may lose to failures before it is not comparable. */
 const MAX_FAILED_SHARE = 0.1;
+/** Fewest failures, as a share of the pair's cases, for the one-sided rule. */
+const MIN_ONE_SIDED_SHARE = 0.02;
 
 /** How a measure is named and printed in a sentence. */
 export interface MetricInfo {
@@ -145,11 +150,12 @@ export interface MetricEvidence {
   meanA: number;
   meanB: number;
   meanDiff: number;
-  /** t interval matched to the correction (see rule 4). */
+  /** t interval: 1 − α, or the simultaneous 1 − α/m with m corrected comparisons (rule 4). */
   ciLow: number;
   ciHigh: number;
-  /** 0.95 for α = 0.05 and one comparison; up to 1 − α/m with m comparisons. */
   ciLevel: number;
+  /** The interval is a Bonferroni simultaneous interval over the family. */
+  simultaneous: boolean;
   /** The app's significance call: adjusted two-sided p < α. */
   significant: boolean;
   /** Adjusted two-sided p (equals pRaw for a family of 1). */
@@ -172,8 +178,11 @@ export interface MetricEvidence {
   };
   /** Largest |A − B| over the paired cases. */
   maxAbsDiff: number;
-  /** Cases left out of the pair: scored by one model only, or with no value (failed) for a model. */
-  dropped: { onlyA: number; onlyB: number; failed: number; failedA: number; failedB: number };
+  /**
+   * Cases left out of the pair: scored by one model only; with no value for exactly one
+   * model (failed = failedA + failedB); or with no value for either model (both).
+   */
+  dropped: { onlyA: number; onlyB: number; failed: number; failedA: number; failedB: number; both: number };
   /** Why no test ran, when it did not. */
   reason?: string;
 }
@@ -198,6 +207,8 @@ export interface Verdict {
   sentence: string;
   /** "How we decided", one line (≤ 120 characters). */
   detail: string;
+  /** Cases left out, shown next to the sentence (not behind Details). */
+  caveats: string[];
   /** More on how we decided: caveats, dropped cases, the interval, the margin. */
   notes: string[];
   /** The primary measure first. */
@@ -222,9 +233,14 @@ export function signed(v: number, d: number): string {
   return `${r > 0 ? '+' : MINUS}${Math.abs(r).toFixed(d)}`;
 }
 
-/** "95% CI" for 0.95, "97.5% CI" for 0.975 (as the detailed results print it). */
-export function ciLabel(level: number): string {
-  return `${Number((level * 100).toFixed(2))}% CI`;
+/**
+ * "95% CI" for 0.95; "98.33% CI (simultaneous)" for a simultaneous interval, or
+ * "98.33% simultaneous CI" inside a sentence's parentheses (`inline`).
+ */
+export function ciLabel(level: number, simultaneous = false, inline = false): string {
+  const pct = `${Number((level * 100).toFixed(2))}%`;
+  if (!simultaneous) return `${pct} CI`;
+  return inline ? `${pct} simultaneous CI` : `${pct} CI (simultaneous)`;
 }
 
 /**
@@ -297,10 +313,13 @@ function unitsShort(e: MetricEvidence): string {
 
 /** Failures of a distance measure that make the comparison unfair (rule 2), or null. */
 function failureCaveat(e: MetricEvidence): { who: string | null; failed: number; total: number } | null {
-  const { failed, failedA, failedB } = e.dropped;
+  const { failedA, failedB } = e.dropped;
+  // Only cases where exactly one model has no value; none for either is an empty reference.
+  const failed = failedA + failedB;
   if (!e.metric.distance || failed === 0) return null;
   const total = e.n + failed;
-  const oneSided = failed >= 2 && (failedA >= 3 * failedB || failedB >= 3 * failedA);
+  const oneSided =
+    failed >= 2 && failed / total >= MIN_ONE_SIDED_SHARE && (failedA >= 3 * failedB || failedB >= 3 * failedA);
   if (failed / total <= MAX_FAILED_SHARE && !oneSided) return null;
   const who = failedA >= 3 * failedB ? e.a : failedB >= 3 * failedA ? e.b : null;
   return { who, failed, total };
@@ -352,7 +371,8 @@ function judge(e: MetricEvidence): Omit<MetricVerdict, 'role'> {
   }
 
   const excludesZero = e.ciLow > 0 || e.ciHigh < 0;
-  const clear = excludesZero && e.significant;
+  // One comparison: the interval and the test agree. Simultaneous: the chip follows Holm/BH.
+  const clear = e.significant && (e.simultaneous || excludesZero);
   const aHigher = e.meanDiff > 0;
   const aBetter = m.higherIsBetter ? aHigher : !aHigher;
   const better = aBetter ? e.a : e.b;
@@ -367,7 +387,7 @@ function judge(e: MetricEvidence): Omit<MetricVerdict, 'role'> {
       if (clear) {
         // Equivalent and clearly different: say both, and name the better model.
         const diff = aBetter ? e.meanDiff : -e.meanDiff;
-        const d = decimalsFor(m.decimals, e.ciLow, e.ciHigh, true);
+        const d = decimalsFor(m.decimals, e.ciLow, e.ciHigh, excludesZero);
         const num = `${numberLead(m)}${signed(diff, d)}${unitSuffix(m)}`;
         return {
           metric: m,
@@ -403,8 +423,8 @@ function judge(e: MetricEvidence): Omit<MetricVerdict, 'role'> {
     const diff = aBetter ? e.meanDiff : -e.meanDiff;
     const lo = aBetter ? e.ciLow : -e.ciHigh;
     const hi = aBetter ? e.ciHigh : -e.ciLow;
-    const d = decimalsFor(m.decimals, lo, hi, true);
-    const nums = `${numberLead(m)}${signed(diff, d)}${unitSuffix(m)} (${ciLabel(e.ciLevel)} ${signed(lo, d)} to ${signed(hi, d)})`;
+    const d = decimalsFor(m.decimals, lo, hi, excludesZero);
+    const nums = `${numberLead(m)}${signed(diff, d)}${unitSuffix(m)} (${ciLabel(e.ciLevel, e.simultaneous, true)} ${signed(lo, d)} to ${signed(hi, d)})`;
     return {
       metric: m,
       chip: 'clear',
@@ -424,7 +444,7 @@ function judge(e: MetricEvidence): Omit<MetricVerdict, 'role'> {
   }
 
   const d = decimalsFor(m.decimals, e.ciLow, e.ciHigh, false);
-  const nums = `${numberLead(m)}${signed(e.meanDiff, d)}${unitSuffix(m)}, ${ciLabel(e.ciLevel)} ${signed(e.ciLow, d)} to ${signed(e.ciHigh, d)}, ${casesText(e)}`;
+  const nums = `${numberLead(m)}${signed(e.meanDiff, d)}${unitSuffix(m)}, ${ciLabel(e.ciLevel, e.simultaneous, true)} ${signed(e.ciLow, d)} to ${signed(e.ciHigh, d)}, ${casesText(e)}`;
   const lostToCorrection = e.pRaw < e.alpha && !e.significant && e.family > 1 && e.correction !== 'none';
   const after = lostToCorrection ? ` after correcting for ${e.family} comparisons` : '';
   return {
@@ -507,7 +527,7 @@ function decidedLine(e: MetricEvidence): string {
 
 function droppedNotes(e: MetricEvidence): string[] {
   const out: string[] = [];
-  const { onlyA, onlyB, failed, failedA, failedB } = e.dropped;
+  const { onlyA, onlyB, failed, failedA, failedB, both } = e.dropped;
   if (failed > 0) {
     const whose = [failedA > 0 ? `${e.a} on ${count(failedA, 'case')}` : '', failedB > 0 ? `${e.b} on ${count(failedB, 'case')}` : '']
       .filter(Boolean)
@@ -518,22 +538,36 @@ function droppedNotes(e: MetricEvidence): string[] {
         : `${count(failed, 'case')} left out of ${e.metric.plain}: no value for ${whose}.`,
     );
   }
+  if (both > 0) {
+    out.push(
+      e.metric.distance
+        ? `${count(both, 'case')} left out of ${e.metric.plain}: no boundary for either model (for example an empty reference).`
+        : `${count(both, 'case')} left out of ${e.metric.plain}: no value for either model.`,
+    );
+  }
   if (onlyA + onlyB > 0) out.push(`${count(onlyA + onlyB, 'case')} scored by only one of the two models left out.`);
   return out;
 }
 
-/** Notes for the primary measure, then dropped cases of the context measures. */
+/** Notes for the primary measure (dropped cases are caveats, shown apart). */
 function notesFor(primary: MetricVerdict, context: readonly MetricVerdict[]): string[] {
   const e = primary.evidence;
   const notes: string[] = [];
   const ran = e.units >= 2 && finite(e.meanDiff, e.ciLow, e.ciHigh);
-  notes.push(...droppedNotes(e));
   if (ran) {
     if (e.unit === 'patient') {
       notes.push('Cases of one patient are correlated, so each patient counts once; means weight patients equally.');
     }
-    if (Math.abs(e.ciLevel - (1 - e.alpha)) > 1e-9) {
-      notes.push(`The ${ciLabel(e.ciLevel)} is widened to match the correction: it excludes 0 exactly when the test is clear.`);
+    if (e.simultaneous) {
+      notes.push(`Intervals are simultaneous (Bonferroni, 1 − α/${e.family}): together they cover all ${e.family} differences.`);
+      if (e.correction === 'bh') {
+        notes.push('Benjamini–Hochberg controls the false discovery rate; the chip uses it, the interval does not.');
+      }
+      const reachesZero = !(e.ciLow > 0 || e.ciHigh < 0);
+      if (primary.betterId !== undefined && e.significant && reachesZero) {
+        const name = e.correction === 'holm' ? 'Holm' : 'Benjamini–Hochberg';
+        notes.push(`Clear after ${name} correction; the simultaneous interval just reaches 0.`);
+      }
     }
     if (primary.lostToCorrection) {
       notes.push(`Before the correction ${pClause(e.pRaw, { digits: pDigitsFor(e.alpha) })}; after it the difference is not clear.`);
@@ -555,7 +589,6 @@ function notesFor(primary: MetricVerdict, context: readonly MetricVerdict[]): st
   }
   const contextUsed = context.filter((v) => v.chip !== 'too-few');
   if (contextUsed.length > 0) notes.push('Other measures are context, not corrected for testing several measures.');
-  for (const v of context) notes.push(...droppedNotes(v.evidence));
   return notes;
 }
 
@@ -575,6 +608,7 @@ export function verdict(evidence: readonly MetricEvidence[]): Verdict {
     chip: primary.chip,
     sentence: mixed ? mixedSentence(perMetric) : primary.sentence,
     detail: decidedLine(primary.evidence),
+    caveats: perMetric.flatMap((v) => droppedNotes(v.evidence)),
     notes: notesFor(primary, others),
     perMetric,
     mixed,
@@ -584,14 +618,22 @@ export function verdict(evidence: readonly MetricEvidence[]): Verdict {
 // --- from the app's comparison objects ------------------------------------------
 
 /**
- * Level of the printed interval: 1 − α·p/p_adj. It excludes 0 exactly when the
- * adjusted p is below α, and lies between 1 − α and 1 − α/m (Bonferroni) for
- * Holm and BH. One comparison, or no correction: 1 − α.
+ * The interval printed for a comparison: the (1 − α) t interval, or with m > 1
+ * corrected comparisons the Bonferroni simultaneous (1 − α/m) t interval, which
+ * covers all m differences together. Null when no test ran.
  */
-export function matchedLevel(alpha: number, pRaw: number, pAdj: number, family: number, correction: Adjustment): number {
-  if (family <= 1 || correction === 'none') return 1 - alpha;
-  if (!(pAdj > 0) || !Number.isFinite(pRaw)) return 1 - alpha / family;
-  return 1 - alpha * Math.min(1, Math.max(1 / family, pRaw / pAdj));
+export function pairInterval(
+  c: PairComparison,
+  alpha: number,
+  family: number,
+  adjust: Adjustment,
+): { low: number; high: number; level: number; simultaneous: boolean } | null {
+  const t = c.inference;
+  if (!t) return null;
+  const simultaneous = family > 1 && adjust !== 'none';
+  const level = simultaneous ? 1 - alpha / family : 1 - alpha;
+  const half = t.se === 0 ? 0 : studentTQuantile(1 - (1 - level) / 2, t.df) * t.se;
+  return { low: t.meanDiff - half, high: t.meanDiff + half, level, simultaneous };
 }
 
 /**
@@ -620,12 +662,19 @@ export function evidenceFromPair(
   const bId = flip ? c.a : c.b;
   const s = flip ? -1 : 1;
   const al = c.alignment;
+  const inB = new Set(al.nonFiniteB);
+  const both = al.nonFiniteA.filter((id) => inB.has(id)).length;
+  const onlyANonFinite = al.nonFiniteA.length - both;
+  const onlyBNonFinite = al.nonFiniteB.length - both;
+  const failedA = flip ? onlyBNonFinite : onlyANonFinite;
+  const failedB = flip ? onlyANonFinite : onlyBNonFinite;
   const dropped = {
     onlyA: (flip ? al.onlyB : al.onlyA).length,
     onlyB: (flip ? al.onlyA : al.onlyB).length,
-    failed: al.nonFinite.length,
-    failedA: (flip ? al.nonFiniteB : al.nonFiniteA).length,
-    failedB: (flip ? al.nonFiniteA : al.nonFiniteB).length,
+    failed: failedA + failedB,
+    failedA,
+    failedB,
+    both,
   };
   const t = c.inference;
   const common = {
@@ -655,16 +704,16 @@ export function evidenceFromPair(
       ciLow: NaN,
       ciHigh: NaN,
       ciLevel: 1 - ctx.alpha,
+      simultaneous: false,
       significant: false,
       p: NaN,
       pRaw: NaN,
       ...(c.error ? { reason: c.error } : {}),
     };
   }
-  const level = matchedLevel(ctx.alpha, t.pTwoSided, c.pAdjusted, ctx.family, ctx.adjust);
-  const half = t.se === 0 ? 0 : studentTQuantile(1 - (1 - level) / 2, t.df) * t.se;
-  const lo = t.meanDiff - half;
-  const hi = t.meanDiff + half;
+  const ci = pairInterval(c, ctx.alpha, ctx.family, ctx.adjust)!;
+  const lo = ci.low;
+  const hi = ci.high;
   const out: MetricEvidence = {
     ...common,
     meanA: flip ? t.meanB : t.meanA,
@@ -672,7 +721,8 @@ export function evidenceFromPair(
     meanDiff: s * t.meanDiff,
     ciLow: flip ? -hi : lo,
     ciHigh: flip ? -lo : hi,
-    ciLevel: level,
+    ciLevel: ci.level,
+    simultaneous: ci.simultaneous,
     significant: c.significant,
     p: c.pAdjusted,
     pRaw: t.pTwoSided,

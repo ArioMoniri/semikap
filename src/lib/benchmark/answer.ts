@@ -123,7 +123,8 @@ export function comparisonAnswer(input: AnswerInput): Answer | null {
   let evidence = evidenceFor(pair);
   if (evidence.length === 0) return null;
   // The better model on the primary measure goes first, so the table's a − b reads like the sentence.
-  if (metricVerdict(evidence[0]!).betterId === pair.b) {
+  const swapped = metricVerdict(evidence[0]!).betterId === pair.b;
+  if (swapped) {
     pair = { a: pair.b, b: pair.a };
     evidence = evidenceFor(pair);
   }
@@ -140,6 +141,10 @@ export function comparisonAnswer(input: AnswerInput): Answer | null {
         : `Top two of ${k} models; the ranking is below.`;
   const ranked = k > 2 && input.lb.commonCases > 0 && input.lb.commonCases < n;
   const v = verdict(evidence);
+  if (swapped && input.mode === 'all-pairs' && evidence[0]!.unit === 'patient') {
+    // The ranking orders by case means; the verdict weights patients equally.
+    v.notes.push(`The ranking orders by case means; weighting each patient equally puts ${nameOf(pair.a)} ahead.`);
+  }
   if (ranked) {
     v.notes.push(`The ranking uses the ${count(input.lb.commonCases, 'case')} every model has; this pair shares ${n}.`);
   }
@@ -153,11 +158,21 @@ export function comparisonAnswer(input: AnswerInput): Answer | null {
   };
 }
 
+/**
+ * "patient mean" when the primary measure is tested on patient means (each patient
+ * weighted equally, so it can differ from the runs table's case mean), else "mean".
+ */
+export function meanWord(answer: Answer): string {
+  return answer.verdict.perMetric[0]!.evidence.unit === 'patient' ? 'patient mean' : 'mean';
+}
+
 /** The answer as plain rows for the exported report. */
 export interface AnswerReport {
   chip: string;
   sentence: string;
   decided: string;
+  /** Cases left out, before the notes. */
+  caveats: string[];
   notes: string[];
   head: string[];
   rows: string[][];
@@ -170,8 +185,15 @@ export function answerReport(answer: Answer): AnswerReport {
     chip: CHIP_LABEL[v.chip],
     sentence: v.sentence,
     decided: v.detail,
+    caveats: v.caveats,
     notes: v.notes,
-    head: ['Measure', answer.names.a, answer.names.b, `Difference (${answer.names.a} − ${answer.names.b})`, 'Verdict'],
+    head: [
+      'Measure',
+      `${answer.names.a} (${meanWord(answer)})`,
+      `${answer.names.b} (${meanWord(answer)})`,
+      `Difference (${answer.names.a} − ${answer.names.b})`,
+      'Verdict',
+    ],
     rows: v.perMetric.map((m) => {
       const e = m.evidence;
       const ok = e.units >= 2 && [e.meanDiff, e.ciLow, e.ciHigh].every(Number.isFinite);
@@ -182,7 +204,9 @@ export function answerReport(answer: Answer): AnswerReport {
         name,
         Number.isFinite(e.meanA) ? e.meanA.toFixed(d) : '—',
         Number.isFinite(e.meanB) ? e.meanB.toFixed(d) : '—',
-        ok ? `${signed(e.meanDiff, d)}${unit} (${ciLabel(e.ciLevel)} ${signed(e.ciLow, d)} to ${signed(e.ciHigh, d)})` : '—',
+        ok
+          ? `${signed(e.meanDiff, d)}${unit} (${ciLabel(e.ciLevel, e.simultaneous, true)} ${signed(e.ciLow, d)} to ${signed(e.ciHigh, d)})`
+          : '—',
         `${CHIP_LABEL[m.chip]}${m.role === 'primary' ? ' (decides)' : ' (context)'}`,
       ];
     }),
