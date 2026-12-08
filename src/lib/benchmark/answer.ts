@@ -10,7 +10,7 @@
 
 import type { BenchmarkRecord } from './types';
 import type { CompareMetric, CompareMetricInfo } from '../eval/compare-records';
-import { metricMapsByModel, recordModelKey } from '../eval/compare-records';
+import { casePairing, metricMapsByModel, recordModelKey } from '../eval/compare-records';
 import { count } from '../ui/format';
 import { pairedLeaderboard, type Adjustment, type Leaderboard } from '../stats/paired-t';
 import {
@@ -101,12 +101,13 @@ function otherLeaderboard(input: AnswerInput, m: CompareMetricInfo): Leaderboard
  */
 function emptyPredictions(records: readonly BenchmarkRecord[]): (modelId: string, caseId: string) => boolean {
   const empty = new Set<string>();
+  const keyOf = casePairing(records);
   for (const r of records) {
     const seg = r.segmentation;
     if (!seg?.length) continue;
     const counted = seg.every((l) => Number.isFinite(l.predVoxels));
     const isEmpty = counted ? seg.every((l) => l.predVoxels === 0) : seg.every((l) => l.dice === 0);
-    if (isEmpty) empty.add(`${recordModelKey(r)}\u0000${r.case.caseId}`);
+    if (isEmpty) empty.add(`${recordModelKey(r)}\u0000${keyOf(r, r.case.caseId)}`);
   }
   return (modelId, caseId) => empty.has(`${modelId}\u0000${caseId}`);
 }

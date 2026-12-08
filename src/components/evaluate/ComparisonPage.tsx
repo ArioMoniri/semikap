@@ -206,7 +206,9 @@ function Loaded({
           Its scores were removed from this profile. Delete it, or set up a new comparison.
         </EmptyState>
       ) : (
-        renderResults(bound.records)
+        // Every bound result: the results view counts the newest per model and
+        // case (as bound.records does) and says how many repeated ones it left out.
+        renderResults(bound.all)
       )}
     </Shell>
   );

@@ -196,6 +196,7 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
               },
               segmentation: m.perLabel,
               env: { provider: res.provider, appVersion: __APP_VERSION__ },
+              importId: runId,
               createdAt: new Date().toISOString(),
               appVersion: __APP_VERSION__,
             });
