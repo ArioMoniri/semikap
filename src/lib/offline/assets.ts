@@ -67,6 +67,20 @@ export async function loadOfflinePack(fetcher: Fetcher = (u, i) => fetch(u, i), 
   }
 }
 
+let packOnce: Promise<OfflinePack | null> | null = null;
+
+/**
+ * The build's pack list, read once per session (it does not change while the
+ * page runs); asked again only if it could not be read.
+ */
+function sessionPack(): Promise<OfflinePack | null> {
+  packOnce ??= loadOfflinePack().then((pack) => {
+    if (!pack) packOnce = null;
+    return pack;
+  });
+  return packOnce;
+}
+
 export function packSize(pack: OfflinePack, parts: readonly PackPart[] = PACK_PARTS): number {
   return parts.reduce((sum, p) => sum + pack[p].reduce((s, f) => s + f.size, 0), 0);
 }
@@ -297,7 +311,7 @@ export async function pruneStaleCachesAtStartup(): Promise<void> {
  */
 export async function viewerMissingOffline(): Promise<boolean> {
   if (isTauri() || typeof navigator === 'undefined' || navigator.onLine !== false) return false;
-  const pack = await loadOfflinePack();
+  const pack = await sessionPack();
   const lookup = cacheStorageLookup();
   if (!pack || !lookup) return true;
   return !(await packStatus(pack, lookup).catch(() => ({ viewer: false }))).viewer;

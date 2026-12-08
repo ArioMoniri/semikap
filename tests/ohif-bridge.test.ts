@@ -152,29 +152,38 @@ describe('OhifBridge', () => {
     expect(url.searchParams.get('url')).toBe(`http://app.test/ohif/__tamias__/${id}.json`);
   });
 
-  it('offline with viewer files missing, an open fails at once with "connect once" and marks the viewer unavailable', async () => {
+  it('offline with viewer files missing, a started viewer still tries the open (files cached while used online)', async () => {
     const { win, pushed } = fakeOhif();
-    const { bridge, registry } = bridgeWith(win);
+    const { bridge } = bridgeWith(win);
     const changes: boolean[] = [];
     bridge.onUnavailableChange((on) => changes.push(on));
     bridge.offlineAssetsMissing = async () => true;
     const manifest: DicomJsonManifest = { studies: [{ StudyInstanceUID: 'ST', NumInstances: 2, Modalities: 'CT', series: [] }] };
+    await expect(bridge.openManifest(manifest)).resolves.toMatchObject({ displaySetInstanceUID: 'DS1' });
+    expect(pushed).toHaveLength(1);
+    expect(changes).toEqual([]);
+  });
+
+  it('once the viewer is marked unavailable, every open fails at once with "connect once" until it is reloaded', async () => {
+    const { win, pushed } = fakeOhif();
+    const { bridge, registry } = bridgeWith(win);
+    bridge.setUnavailable(true);
+    const manifest: DicomJsonManifest = { studies: [{ StudyInstanceUID: 'ST', NumInstances: 2, Modalities: 'CT', series: [] }] };
     await expect(bridge.openManifest(manifest)).rejects.toThrow(CONNECT_ONCE);
+    await expect(bridge.openIdcStudy('ST', ['SE'])).rejects.toThrow(CONNECT_ONCE);
     expect(pushed).toHaveLength(0);
     expect(registry.manifests.size).toBe(0);
-    expect(changes).toEqual([true]);
-    // Until the shell reloads the viewer, every open fails the same way.
-    bridge.offlineAssetsMissing = async () => false;
-    await expect(bridge.openIdcStudy('ST', ['SE'])).rejects.toThrow(CONNECT_ONCE);
     bridge.setUnavailable(false);
-    expect(changes).toEqual([true, false]);
     await expect(bridge.openManifest(manifest)).resolves.toMatchObject({ displaySetInstanceUID: 'DS1' });
   });
 
-  it('the connection dropping while a study loads ends the wait within about a second', async () => {
+  it('offline with files missing and nothing moving, the wait ends after the stall window', async () => {
     const { win, state } = fakeOhif();
     const { bridge } = bridgeWith(win);
     state.frozen = true;
+    bridge.offlineStallMs = 400;
+    const changes: boolean[] = [];
+    bridge.onUnavailableChange((on) => changes.push(on));
     let offline = false;
     bridge.offlineAssetsMissing = async () => offline;
     const manifest: DicomJsonManifest = { studies: [{ StudyInstanceUID: 'ST2', NumInstances: 2, Modalities: 'CT', series: [] }] };
@@ -183,6 +192,40 @@ describe('OhifBridge', () => {
     setTimeout(() => (offline = true), 200);
     await expect(opening).rejects.toThrow(CONNECT_ONCE);
     expect(Date.now() - t0).toBeLessThan(3_000);
+    expect(changes).toEqual([true]);
+  });
+
+  it('a viewer script that fails to load offline ends the wait within about a second', async () => {
+    const { win, state } = fakeOhif();
+    const listeners: Array<{ type: string; cb: (e: Event) => void; capture?: boolean }> = [];
+    win.addEventListener = (type, cb, capture) => listeners.push({ type, cb, capture });
+    const { bridge } = bridgeWith(win);
+    state.frozen = true;
+    bridge.offlineAssetsMissing = async () => true;
+    const manifest: DicomJsonManifest = { studies: [{ StudyInstanceUID: 'ST2', NumInstances: 2, Modalities: 'CT', series: [] }] };
+    const t0 = Date.now();
+    const opening = bridge.openManifest(manifest, { timeoutMs: 60_000 });
+    setTimeout(() => {
+      const failed = { target: { tagName: 'SCRIPT' } } as unknown as Event;
+      for (const l of listeners) if (l.type === 'error' && l.capture) l.cb(failed);
+    }, 200);
+    await expect(opening).rejects.toThrow(CONNECT_ONCE);
+    // Well inside the 8 s stall window: the failed script is the evidence.
+    expect(Date.now() - t0).toBeLessThan(3_000);
+  });
+
+  it('offline with files missing, an open that keeps making progress is not cut short', async () => {
+    const { win, state } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    bridge.offlineStallMs = 300;
+    bridge.offlineAssetsMissing = async () => true;
+    state.frozen = true;
+    const manifest: DicomJsonManifest = { studies: [{ StudyInstanceUID: 'ST', NumInstances: 2, Modalities: 'CT', series: [] }] };
+    const opening = bridge.openManifest(manifest, { timeoutMs: 60_000 });
+    // The study arrives after 250 ms, inside the stall window.
+    setTimeout(() => (state.frozen = false), 250);
+    setTimeout(() => win.history.pushState({}, '', '/ohif/segmentation/dicomjson?StudyInstanceUIDs=ST'), 250);
+    await expect(opening).resolves.toMatchObject({ displaySetInstanceUID: 'DS1' });
   });
 
   it('opens IDC studies in segmentation mode through the idc data source', async () => {

@@ -151,7 +151,7 @@ export interface OhifWindowLike {
   history: { pushState(data: unknown, unused: string, url: string): void };
   location: { origin: string; pathname: string; search: string; replace?(url: string): void };
   dispatchEvent(e: Event): boolean;
-  addEventListener?(type: string, listener: (e: Event) => void): void;
+  addEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
   focus?(): void;
   console?: { error(...args: unknown[]): void };
   PopStateEvent?: typeof PopStateEvent;
@@ -239,6 +239,9 @@ function nameSegDataset(dataset: Record<string, unknown>, label: string | undefi
 /** Where the viewer document lives (ohif/app-config.js routerBasename). */
 const OHIF_ROOT = '/ohif/';
 
+/** A lazily loaded part of the viewer (webpack chunk) that could not be fetched. */
+const CHUNK_FAILED = /ChunkLoadError|Loading (CSS )?chunk \S+ failed/i;
+
 /** An open that a newer open replaced before it finished. */
 class SupersededOpenError extends Error {
   constructor() {
@@ -324,26 +327,44 @@ export class OhifBridge {
   }
 
   /**
-   * Offline, and some viewer files are not cached: OHIF's main bundle may have
-   * started, but the parts it loads when a study opens cannot. Set by
-   * instance.ts (lib/offline/assets.ts viewerMissingOffline); never true in a test
-   * unless a test sets it.
+   * Offline, and not every viewer file is cached. On its own this does not
+   * mean an open will fail: files OHIF loaded while online are cached as it
+   * used them. Set by instance.ts (lib/offline/assets.ts viewerMissingOffline);
+   * never true in a test unless a test sets it.
    */
   offlineAssetsMissing: () => Promise<boolean> = async () => false;
 
-  /** How often an open checks, while it waits, whether the connection dropped. */
+  /** How often a wait that shows a sign of trouble asks whether the connection dropped. */
   private static readonly OFFLINE_CHECK_MS = 1_000;
 
+  /** With viewer files missing offline, this long without progress means the open cannot finish. */
+  offlineStallMs = 8_000;
+
+  /** When a viewer script or stylesheet last failed to load (0: never). */
+  private assetFailedAt = 0;
+
   /**
-   * Fail an open at once with the plain "connect once" message when the viewer
-   * cannot load what the study needs. Marks the viewer unavailable, so the
-   * shell reloads it when the connection is back (OhifViewer).
+   * Fail with the plain "connect once" message when there is a sign the open
+   * cannot finish (`evidence`: a viewer file failed to load, or nothing moved
+   * for a while) and the viewer is offline with files missing. Marks the
+   * viewer unavailable, so the shell reloads it when the connection is back
+   * (OhifViewer).
    */
-  private async failIfAssetsMissing(): Promise<void> {
+  private async failIfAssetsMissing(evidence: boolean): Promise<void> {
     if (this.unavailable) throw new OfflineAssetsError();
-    if (await this.offlineAssetsMissing().catch(() => false)) {
+    if (evidence && (await this.offlineAssetsMissing().catch(() => false))) {
       this.setUnavailable(true);
       throw new OfflineAssetsError();
+    }
+  }
+
+  /** Is the iframe showing the browser's error page (another origin) instead of OHIF? */
+  private errorPageShown(): boolean {
+    try {
+      void this.getWindow()?.services;
+      return false;
+    } catch {
+      return true;
     }
   }
 
@@ -353,10 +374,13 @@ export class OhifBridge {
     while (!this.isReady()) {
       if (this.unavailable) throw new OfflineAssetsError();
       if (Date.now() - t0 > timeoutMs) throw new Error('Timed out waiting for the OHIF viewer to start');
-      // Offline while the viewer is still starting: its missing parts will not arrive.
+      this.watchErrors();
+      // Offline while the viewer is still starting: fail once it shows it cannot start.
       if (Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
         checked = Date.now();
-        await this.failIfAssetsMissing();
+        await this.failIfAssetsMissing(
+          this.errorPageShown() || this.assetFailedAt >= t0 || Date.now() - t0 >= this.offlineStallMs
+        );
       }
       await sleep(100);
     }
@@ -387,10 +411,15 @@ export class OhifBridge {
     if (!w.location.replace) return;
     w.location.replace(`${this.origin}${OHIF_ROOT}`);
     const t0 = Date.now();
+    let checked = t0;
     for (;;) {
       const cur = this.getWindow();
       if (cur && cur.__tamiasStudies === undefined && this.isReady()) break;
       if (Date.now() - t0 > 60_000) throw new Error('Timed out waiting for the OHIF viewer to restart');
+      if (Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
+        checked = Date.now();
+        await this.failIfAssetsMissing(this.errorPageShown() || Date.now() - t0 >= this.offlineStallMs);
+      }
       await sleep(100);
     }
     this.checkCurrent(seq);
@@ -402,17 +431,33 @@ export class OhifBridge {
    * explained by its real cause rather than a guess.
    */
   private watchErrors(): void {
-    const w = this.getWindow();
-    if (!w?.addEventListener || this.watched.has(w)) return;
+    let w: OhifWindowLike | null;
+    try {
+      w = this.getWindow();
+      if (!w?.addEventListener || this.watched.has(w)) return;
+    } catch {
+      return; // The browser's error page (another origin): nothing to watch.
+    }
     this.watched.add(w);
     // Also into the crash log (Settings, Crash reports), scrubbed.
     watchWindow(w as unknown as Window, 'viewer');
     const add = (msg: string) => {
       if (!msg) return;
+      if (CHUNK_FAILED.test(msg)) this.assetFailedAt = Date.now();
       this.viewerErrors.push(msg.length > 300 ? `${msg.slice(0, 300)}…` : msg);
       if (this.viewerErrors.length > 20) this.viewerErrors.shift();
     };
     w.addEventListener('error', (e) => add(errorText((e as ErrorEvent).error ?? (e as ErrorEvent).message)));
+    // A script or stylesheet of the viewer that could not be fetched. Its error
+    // event does not bubble, so listen while it travels down to the element.
+    w.addEventListener(
+      'error',
+      (e) => {
+        const el = e.target as { tagName?: string } | null;
+        if (el?.tagName === 'SCRIPT' || el?.tagName === 'LINK') this.assetFailedAt = Date.now();
+      },
+      true
+    );
     w.addEventListener('unhandledrejection', (e) => add(errorText((e as PromiseRejectionEvent).reason)));
     w.addEventListener('securitypolicyviolation', (e) => {
       const v = e as SecurityPolicyViolationEvent;
@@ -483,21 +528,28 @@ export class OhifBridge {
   private async waitForStudy(studyUID: string, seriesUIDs: string[], timeoutMs: number, seq?: number): Promise<OhifDisplaySet> {
     const t0 = Date.now();
     let checked = t0;
+    let progress = '';
+    let movedAt = t0;
     for (;;) {
       this.checkCurrent(seq);
-      // The connection may drop while OHIF loads the study: its lazily loaded
-      // parts then fail and the study never appears. Say so within a second.
-      if (this.unavailable || Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
-        checked = Date.now();
-        await this.failIfAssetsMissing();
-      }
       this.watchErrors();
       const ds = this.tryActiveDisplaySet();
+      const now = `${this.displaySetCount()}|${ds?.displaySetInstanceUID ?? ''}`;
+      if (now !== progress) {
+        progress = now;
+        movedAt = Date.now();
+      }
       if (ds && ds.StudyInstanceUID === studyUID && (seriesUIDs.length === 0 || seriesUIDs.includes(ds.SeriesInstanceUID))) {
         const s = this.win().services;
         const vpId = s?.viewportGridService.getActiveViewportId();
         const vp = vpId ? s?.cornerstoneViewportService?.getCornerstoneViewport(vpId) : undefined;
         if (!s?.cornerstoneViewportService || vp?.getCurrentImageId?.()) return ds;
+      }
+      // The connection may drop while OHIF loads the study: if a viewer file
+      // then fails to load, or nothing moves for a while, say so plainly.
+      if (this.unavailable || Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
+        checked = Date.now();
+        await this.failIfAssetsMissing(this.assetFailedAt >= t0 || Date.now() - movedAt >= this.offlineStallMs);
       }
       const failure = this.proxyFailureSince(t0);
       if (failure) throw failure;
@@ -543,7 +595,9 @@ export class OhifBridge {
     opts: { mode?: OhifMode; timeoutMs?: number; seq?: number }
   ): Promise<OhifDisplaySet> {
     await this.waitForReady();
-    await this.failIfAssetsMissing();
+    // The viewer has started: try the open. Offline it may still work from
+    // the files OHIF cached while it was used online.
+    if (this.unavailable) throw new OfflineAssetsError();
     this.checkCurrent(opts.seq);
     this.viewerErrors = [];
     this.watchErrors();
@@ -569,7 +623,7 @@ export class OhifBridge {
     let ds: OhifDisplaySet;
     try {
       await this.waitForReady();
-      await this.failIfAssetsMissing();
+      if (this.unavailable) throw new OfflineAssetsError();
       if (uids.some((u) => this.win().__tamiasStudies?.includes(u))) {
         // Earlier manifests must not be served to the fresh document.
         for (const k of [...this.registry.manifests.keys()]) if (k !== id) this.registry.manifests.delete(k);
@@ -709,6 +763,15 @@ export class OhifBridge {
   private remember(ds: OhifDisplaySet): OhifDisplaySet {
     this.seriesByDisplaySet.set(ds.displaySetInstanceUID, ds.SeriesInstanceUID);
     return ds;
+  }
+
+  /** How many display sets OHIF has (0 while it restarts). */
+  private displaySetCount(): number {
+    try {
+      return this.getWindow()?.services?.displaySetService.getActiveDisplaySets().length ?? 0;
+    } catch {
+      return 0;
+    }
   }
 
   tryActiveDisplaySet(): OhifDisplaySet | null {
