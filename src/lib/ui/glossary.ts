@@ -360,9 +360,9 @@ const ENTRIES = [
   },
   {
     id: 'fingerprint',
-    label: 'Version',
+    label: 'Case list fingerprint',
     technical: 'fingerprint',
-    definition: 'A short code computed from the case list and references. It changes when they change.',
+    definition: 'A code computed from the case ids and reference names. It does not cover the files themselves.',
     direction: 'n/a',
   },
   {

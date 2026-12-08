@@ -52,7 +52,7 @@ function months(m: DatasetFacts['studyMonths']): string {
 }
 
 function eventText(h: DatasetEvent): string {
-  const v = h.fingerprint ? `, version ${shortVersion(h.fingerprint)}` : '';
+  const v = h.version ? `, version ${shortVersion(h.version)}` : '';
   if (h.what === 'added') return `Added${v}`;
   if (h.what === 'rebuilt') return `Folder read again${v}`;
   if (h.what === 'renamed') return 'Renamed';
@@ -102,7 +102,7 @@ export function DatasetDetails({
   async function exportCsv() {
     try {
       const csv = await datasetCsv(d, profileSalt(profileId));
-      downloadText(`tamias-dataset-${shortVersion(version.fingerprint)}.csv`, csv, 'text/csv');
+      downloadText(`tamias-dataset-${shortVersion(version.id)}.csv`, csv, 'text/csv');
     } catch (e) {
       toast(`Could not export the manifest: ${(e as Error).message}`);
     }
@@ -115,7 +115,7 @@ export function DatasetDetails({
           <div>
             <h2 className="text-title font-semibold text-fg">{d.name}</h2>
             <div className="text-body-sm text-muted">
-              <Term id="fingerprint">Version</Term> {shortVersion(version.fingerprint)} · {count(facts.cases, 'case')}
+              Version {shortVersion(version.id)} · {count(facts.cases, 'case')}
             </div>
           </div>
         ) : (
@@ -175,6 +175,7 @@ export function DatasetDetails({
             ['With a reference', facts.withReference === 0 ? 'None' : facts.withReference === facts.cases ? 'All' : `${facts.withReference} of ${facts.cases}`],
             ['Source', SOURCE_LABELS[d.source]],
             ['Added', formatDate(d.addedAt)],
+            [<Term id="fingerprint">Case list fingerprint</Term>, <span className="font-mono">{shortVersion(version.fingerprint)}</span>],
           ]}
         />
       </div>
@@ -208,7 +209,8 @@ export function DatasetDetails({
           ))}
         </ol>
         <p className="pt-2 text-caption text-subtle">
-          A saved version never changes. Reading the folder again adds a version; a comparison keeps the one it used.
+          A saved version never changes. Reading the folder again adds a version; a comparison keeps the one it used. The
+          case list fingerprint covers case ids and references, not file contents.
         </p>
       </CollapsibleSection>
       <div className="px-3 py-3">

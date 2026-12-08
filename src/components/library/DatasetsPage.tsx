@@ -14,7 +14,7 @@ import {
   addExampleDataset,
   DATASETS_EVENT,
   datasetFacts,
-  listDatasets,
+  readDatasets,
   SOURCE_LABELS,
   type DatasetEntry,
 } from '../../lib/datasets/store';
@@ -27,22 +27,22 @@ import { InspectorFrame } from '../shell/Inspector';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { OverflowMenu } from '../ui/Menu';
-import { PageHeader } from '../ui/Panel';
+import { InlineMessage, PageHeader } from '../ui/Panel';
 import { Table, THead, Td, Th, Tr } from '../ui/Table';
 import { Term } from '../ui/Term';
 import { AddDatasetSheet, type AddDatasetMode } from './AddDatasetSheet';
 import { DatasetCheckChip, DatasetDetails } from './DatasetDetails';
 
-/** The profile's datasets, read again whenever they change. */
-function useDatasets(profileId: string | null): { list: DatasetEntry[]; ready: boolean } {
-  const [state, setState] = useState<{ profileId: string | null; list: DatasetEntry[] } | null>(null);
+/** The profile's datasets, read again whenever they change; `unreadable`: an older saved dataset could not be read. */
+function useDatasets(profileId: string | null): { list: DatasetEntry[]; ready: boolean; unreadable: boolean } {
+  const [state, setState] = useState<{ profileId: string | null; list: DatasetEntry[]; unreadable: boolean } | null>(null);
   useEffect(() => {
     if (!profileId) return;
     let live = true;
     const read = () =>
-      void listDatasets(profileId)
-        .catch(() => [])
-        .then((list) => live && setState({ profileId, list }));
+      void readDatasets(profileId)
+        .catch(() => ({ datasets: [], unreadableLegacy: false }))
+        .then((r) => live && setState({ profileId, list: r.datasets, unreadable: r.unreadableLegacy }));
     read();
     globalThis.addEventListener(DATASETS_EVENT, read);
     return () => {
@@ -51,15 +51,22 @@ function useDatasets(profileId: string | null): { list: DatasetEntry[]; ready: b
     };
   }, [profileId]);
   const ready = !!state && state.profileId === profileId;
-  return { list: ready ? state.list : [], ready };
+  return { list: ready ? state.list : [], ready, unreadable: ready && state.unreadable };
 }
 
 const rowButton = (id: string) => document.querySelector<HTMLElement>(`[data-dataset-id="${CSS.escape(id)}"]`);
 
+/** Focus what `find` returns once it is on screen (the list reloads after a change). Gives up after about a second. */
+function focusSoon(find: () => HTMLElement | null, frames = 60): void {
+  const el = find();
+  if (el && el.getClientRects().length > 0) el.focus();
+  else if (frames > 0) requestAnimationFrame(() => focusSoon(find, frames - 1));
+}
+
 export function DatasetsPage() {
   const titleId = useId();
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
-  const { list, ready } = useDatasets(profileId);
+  const { list, ready, unreadable } = useDatasets(profileId);
   const [selected, setSelected] = useState<string | null>(null);
   const [sheet, setSheet] = useState<AddDatasetMode | null>(null);
   const current = list.find((d) => d.id === selected) ?? null;
@@ -106,6 +113,7 @@ export function DatasetsPage() {
             titleId={titleId}
             title="Datasets"
             description="Case lists read on this device. Pixel data and file names are not kept."
+            wrapActions
             actions={
               !empty && (
                 <>
@@ -127,7 +135,7 @@ export function DatasetsPage() {
           {empty ? (
             <div className="rounded-sm border border-line bg-panel">
               <EmptyState
-                title="No datasets yet"
+                title={unreadable ? 'An older saved dataset could not be read. It was left as it is.' : 'No datasets yet'}
                 actions={
                   <>
                     {addFolder('datasets-add')}
@@ -145,6 +153,7 @@ export function DatasetsPage() {
           ) : (
             ready && (
               <div className="space-y-3">
+                {unreadable && <InlineMessage tone="warning">An older saved dataset could not be read. It was left as it is.</InlineMessage>}
                 <Table aria-label="Datasets">
                   <THead>
                     <tr>
@@ -163,7 +172,6 @@ export function DatasetsPage() {
                       return (
                         <Tr
                           key={d.id}
-                          aria-selected={on}
                           data-testid="dataset-row"
                           onClick={() => setSelected(on ? null : d.id)}
                           className={cn('cursor-pointer hover:bg-hover', on && 'bg-accent-soft')}
@@ -172,6 +180,7 @@ export function DatasetsPage() {
                             <button
                               type="button"
                               data-dataset-id={d.id}
+                              aria-current={on ? 'true' : undefined}
                               className="text-left hover:underline"
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -211,7 +220,21 @@ export function DatasetsPage() {
               profileId={profileId}
               dataset={current}
               onRebuild={(d) => setSheet({ kind: 'rebuild', entry: d })}
-              onDeleted={() => setSelected(null)}
+              onDeleted={() => {
+                // Focus moves to the next row (the one below, else above), or to the Add button once the list is empty.
+                const shown = [...list].reverse();
+                const i = shown.findIndex((d) => d.id === current.id);
+                const next = (shown[i + 1] ?? shown[i - 1])?.id;
+                setSelected(null);
+                focusSoon(() =>
+                  next
+                    ? rowButton(next)
+                    : // The empty state's button, once the list has reloaded (the header's goes with the last row).
+                      document.querySelector('[data-testid="dataset-row"]')
+                      ? null
+                      : document.querySelector<HTMLElement>('[data-testid="datasets-add"]')
+                );
+              }}
             />
           ) : (
             <p className="px-3 py-3 text-body text-muted">Select a dataset to see its details.</p>
