@@ -22,6 +22,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Lock, X } from 'lucide-react';
 import { COMPARISON_TYPE_LABELS, MAX_NAME, type Comparison } from '../../lib/benchmark/comparisons';
 import { boundResults } from '../../lib/benchmark/comparison-verdict';
 import { ComparisonDetails } from './ComparisonDetails';
+import { ReadersResult } from './ReadersResult';
 import { frozenCheck, frozenDay, type FrozenCheck } from '../../lib/benchmark/freeze';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { useRegistry } from '../../lib/registry/useRegistry';
@@ -318,7 +319,11 @@ function Loaded({
       {confirming && (
         <ConfirmDialog
           title="Delete this comparison?"
-          description="Its results stay in the Leaderboard."
+          description={
+            c.results.store === 'reads'
+              ? 'The table of reads it was made from stays. Delete it in step 2 of a new Readers vs AI comparison.'
+              : 'Its results stay in the Leaderboard.'
+          }
           confirmLabel="Delete comparison"
           cancelLabel="Keep it"
           onClose={() => setConfirming(false)}
@@ -356,7 +361,9 @@ function Loaded({
           These results changed since the comparison was saved. Some of its scores were removed or replaced.
         </InlineMessage>
       )}
-      {c.results.store === 'traces' ? (
+      {c.results.store === 'reads' ? (
+        <ReadersResult comparison={c} />
+      ) : c.results.store === 'traces' ? (
         <section className="rounded-sm border border-line bg-panel p-3" aria-label="Trace scores">
           <TraceEvalPanel key={`traces-${c.id}`} bound={traceBinding} />
         </section>

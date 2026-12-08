@@ -14,6 +14,7 @@ import { pseudonym } from '../../lib/benchmark/export-privacy';
 import { seriesCaseId } from '../../lib/datasets/dicom-manifest';
 import { profileSalt } from '../../lib/workspace/profiles';
 import { useDatasets } from '../library/useDatasets';
+import { useReads } from './useReads';
 import { listRecords } from '../../lib/benchmark/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { loadTraceFiles, TRACES_SAVED_EVENT } from '../../lib/state/profile-data';
@@ -77,15 +78,16 @@ export function useSetupContext(
     };
   }, [profileId]);
 
+  const reads = useReads(profileId);
   const library = useDatasets(profileId);
   const datasets = useMemo(() => library.list.map(libraryChoice), [library.list]);
   const { caseKeys, seriesKeys, done: keysDone } = useCaseKeys(profileId, records, datasets.length > 0);
 
   const ctx = useMemo<SetupContext>(
-    () => ({ records, traces: traces ?? [], registry, files, datasets, caseKeys, seriesKeys }),
-    [records, traces, registry, files, datasets, caseKeys, seriesKeys]
+    () => ({ records, traces: traces ?? [], registry, files, datasets, caseKeys, seriesKeys, reads: reads ?? [] }),
+    [records, traces, registry, files, datasets, caseKeys, seriesKeys, reads]
   );
-  return { ctx, ready: recordsRead && traces !== null && library.ready && keysDone };
+  return { ctx, ready: recordsRead && traces !== null && library.ready && keysDone && reads !== null };
 }
 
 /**

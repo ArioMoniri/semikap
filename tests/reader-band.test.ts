@@ -4,11 +4,16 @@ import {
   READER_BAND_NOTE,
   bandVerdict,
   isCaseKey,
+  majorityRead,
   modelsAgainstReaders,
+  readersVsAi,
   pairedDifference,
   readerBand,
+  READERS_BOOTSTRAP_SAMPLES,
+  READERS_BOOTSTRAP_SEED,
   type ReaderCaseAgreement,
 } from '../src/lib/agreement/reader-band';
+import { mulberry32 } from '../src/lib/stats/paired-tests';
 import { generateHtmlReport } from '../src/lib/benchmark/report';
 import type { BenchmarkRecord } from '../src/lib/benchmark/types';
 import type { SegMetrics } from '../src/lib/metrics/segmentation';
@@ -156,5 +161,139 @@ describe('report: models against reader variability', () => {
   it('leaves the section out without reader data', () => {
     const html = generateHtmlReport({ profileName: 'P', generatedAt: '2026-12-01T00:00:00.000Z', records: [], summary: [] });
     expect(html).not.toContain('reader variability');
+  });
+});
+
+describe('readers against a reference, on case-level reads', () => {
+  const names = ['Reader 1', 'Reader 2', 'Reader 3'];
+  // Five cases, three readers, the AI (worked by hand below).
+  //        R1   R2   R3   AI   column
+  // c1     a    a    a    a    a
+  // c2     a    a    b    b    b
+  // c3     a    b    b    b    a
+  // c4     b    b    b    a    b
+  // c5     a    b    a    a    a
+  const values = [
+    ['a', 'a', 'a'],
+    ['a', 'a', 'b'],
+    ['a', 'b', 'b'],
+    ['b', 'b', 'b'],
+    ['a', 'b', 'a'],
+  ];
+  const ai = ['a', 'b', 'b', 'a', 'a'];
+  const column = ['a', 'b', 'a', 'b', 'a'];
+
+  it('the majority of the reads, or none on a tie', () => {
+    expect(majorityRead(['a', 'a', 'b'])).toBe('a');
+    expect(majorityRead(['a', 'b'])).toBeNull();
+    expect(majorityRead([null, 'yes', 'yes'])).toBe('yes');
+    expect(majorityRead([null, null])).toBeNull();
+  });
+
+  it('readers’ majority: each reader and the AI against the other readers’ majority, on the same cases (by hand)', () => {
+    const r = readersVsAi({ readers: names, values, ai });
+    expect(r.reference).toBe('consensus');
+    // Reader 1 against R2+R3: c1 a, c2 tie, c3 b, c4 b, c5 tie -> cases c1 c3 c4.
+    //   R1 right 1,0,1 = 2/3; the AI right 1,1,0 = 2/3; delta 0.
+    // Reader 2 against R1+R3: c1 a, c2 tie, c3 tie, c4 b, c5 a -> c1 c4 c5.
+    //   R2 right 1,1,0 = 2/3; the AI 1,0,1 = 2/3; delta 0.
+    // Reader 3 against R1+R2: c1 a, c2 a, c3 tie, c4 b, c5 tie -> c1 c2 c4.
+    //   R3 right 1,0,1 = 2/3; the AI 1,0,0 = 1/3; delta -1/3.
+    expect(r.readers.map((x) => [x.reader, x.cases])).toEqual([['Reader 1', 3], ['Reader 2', 3], ['Reader 3', 3]]);
+    expect(r.readers.map((x) => x.agreement)).toEqual([2 / 3, 2 / 3, 2 / 3]);
+    expect(r.readers.map((x) => x.ai)).toEqual([2 / 3, 2 / 3, 1 / 3]);
+    // The AI's point: its mean over the three references; the difference: the mean of the deltas.
+    expect(r.ai.agreement).toBeCloseTo(5 / 9, 12);
+    expect(r.difference!.mean).toBeCloseTo(-1 / 9, 12);
+    expect(r.difference!.method).toBe('bootstrap');
+    expect(r.difference!.n).toBe(5);
+  });
+
+  it('the bootstrap interval resamples cases and recomputes every delta (seeded, so the same each time)', () => {
+    const r = readersVsAi({ readers: names, values, ai });
+    // The same interval worked out the slow way: resample the table's rows and score it again.
+    const rng = mulberry32(READERS_BOOTSTRAP_SEED);
+    const stats: number[] = [];
+    for (let b = 0; b < READERS_BOOTSTRAP_SAMPLES; b++) {
+      const rows = values.map(() => (rng() * values.length) | 0);
+      const deltas: number[] = [];
+      for (let j = 0; j < 3; j++) {
+        let n = 0;
+        let sum = 0;
+        for (const i of rows) {
+          const ref = majorityRead(values[i]!.filter((_, k) => k !== j));
+          if (ref === null) continue;
+          n++;
+          sum += (ai[i] === ref ? 1 : 0) - (values[i]![j] === ref ? 1 : 0);
+        }
+        if (n > 0) deltas.push(sum / n);
+      }
+      if (deltas.length) stats.push(deltas.reduce((a, x) => a + x, 0) / deltas.length);
+    }
+    stats.sort((x, y) => x - y);
+    const q = (p: number) => stats[Math.round(p * (stats.length - 1))]!;
+    expect(r.difference!.low).toBeCloseTo(q(0.025), 12);
+    expect(r.difference!.high).toBeCloseTo(q(0.975), 12);
+    expect(readersVsAi({ readers: names, values, ai }).difference).toEqual(r.difference);
+  });
+
+  it('the review’s case: readers a, a, b and the AI a gives no free win to the AI on ties', () => {
+    // Readers 1 and 2 face a tie (left out for them and the AI); Reader 3 faces a and is wrong.
+    const r = readersVsAi({ readers: names, values: [['a', 'a', 'b']], ai: ['a'] });
+    expect(r.readers.map((x) => x.cases)).toEqual([0, 0, 1]);
+    // The AI is scored against the same reference as Reader 3, so its point is 1 on that case only.
+    expect(r.readers[2]).toMatchObject({ agreement: 0, ai: 1 });
+  });
+
+  it('four readers split two and two: the AI meets the same majority as each reader, not the tied full majority', () => {
+    // ref without Reader 1 or 2 is b; without Reader 3 or 4 it is a. All four readers' majority is a tie.
+    const r = readersVsAi({ readers: ['Reader 1', 'Reader 2', 'Reader 3', 'Reader 4'], values: [['a', 'a', 'b', 'b']], ai: ['a'] });
+    expect(r.readers.map((x) => [x.agreement, x.ai, x.cases])).toEqual([
+      [0, 0, 1],
+      [0, 0, 1],
+      [0, 1, 1],
+      [0, 1, 1],
+    ]);
+    expect(r.difference!.mean).toBe(0.5);
+    expect(r.ai.agreement).toBe(0.5);
+  });
+
+  it('reference column: everyone against the column, on the same cases; per case, the AI minus the readers right (t interval, by hand)', () => {
+    const r = readersVsAi({ readers: names, values, ai, reference: column });
+    expect(r.reference).toBe('column');
+    expect(r.readers.map((x) => x.agreement)).toEqual([4 / 5, 2 / 5, 4 / 5]);
+    expect(r.readers.map((x) => x.ai)).toEqual([3 / 5, 3 / 5, 3 / 5]);
+    expect(r.ai).toEqual({ agreement: 3 / 5, cases: 5 });
+    // Per case: 0, 2/3, -1/3, -1, 1/3; mean -1/15, sd 0.641179, t(0.975, 4) = 2.776445.
+    expect(r.difference!.method).toBe('t');
+    expect(r.difference!.mean).toBeCloseTo(-1 / 15, 12);
+    expect(r.difference!.low).toBeCloseTo(-0.862795, 5);
+    expect(r.difference!.high).toBeCloseTo(0.729461, 5);
+    expect(r.difference!.n).toBe(5);
+  });
+
+  it('a reader with no read on a case is not counted as wrong there', () => {
+    // Reader 2 did not read c5 (where it was wrong against the column).
+    const gap = values.map((row, i) => (i === 4 ? [row[0]!, null, row[2]!] : row));
+    const c = readersVsAi({ readers: names, values: gap, ai, reference: column });
+    expect(c.readers[1]).toEqual({ reader: 'Reader 2', agreement: 2 / 4, ai: 2 / 4, cases: 4 });
+    // c5's per-case difference is over Readers 1 and 3 only: 1 - 1 = 0 (was 1 - 2/3).
+    // Per case: 0, 2/3, -1/3, -1, 0.
+    expect(c.difference!.mean).toBeCloseTo(-2 / 3 / 5, 12);
+    // With the readers' majority: Reader 2 is not scored on c5, and its read is not in the others' reference there.
+    const m = readersVsAi({ readers: names, values: gap, ai });
+    expect(m.readers[1]!.cases).toBe(2);
+    // Reader 1 against Reader 3 alone on c5 (a): right; Reader 3 against Reader 1 alone (a): right.
+    expect(m.readers[0]!.cases).toBe(4);
+    expect(m.readers[2]!.cases).toBe(4);
+    expect(m.readers[0]!.agreement).toBe(3 / 4);
+  });
+
+  it('gives reader-pair agreement', () => {
+    const r = readersVsAi({ readers: names, values, ai });
+    expect(r.pairs?.pairs).toBe(3);
+    // R1–R2 agree on c1 c2 c4 (3/5), R1–R3 on c1 c4 c5 (3/5), R2–R3 on c1 c3 c4 (3/5).
+    expect(r.pairs?.min).toBe(3 / 5);
+    expect(r.pairs?.max).toBe(3 / 5);
   });
 });

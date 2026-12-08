@@ -71,7 +71,9 @@ export interface ComparisonModel {
 /** The results a comparison reads. */
 export type ComparisonResults =
   | { store: 'benchmark-records'; recordIds: string[] }
-  | { store: 'traces'; traceFiles: string[] };
+  | { store: 'traces'; traceFiles: string[] }
+  /** Readers vs AI: an imported table of case-level reads (lib/benchmark/reads.ts). */
+  | { store: 'reads'; readsId: string };
 
 export interface Comparison {
   schema: 'tamias.comparison.v1';
@@ -121,10 +123,14 @@ function isModel(v: unknown): v is ComparisonModel {
 }
 
 function isResults(v: unknown): v is ComparisonResults {
-  const r = v as { store?: unknown; recordIds?: unknown; traceFiles?: unknown } | null;
+  const r = v as { store?: unknown; recordIds?: unknown; traceFiles?: unknown; readsId?: unknown } | null;
   if (!r) return false;
   const strings = (a: unknown) => Array.isArray(a) && a.every((x) => typeof x === 'string');
-  return (r.store === 'benchmark-records' && strings(r.recordIds)) || (r.store === 'traces' && strings(r.traceFiles));
+  return (
+    (r.store === 'benchmark-records' && strings(r.recordIds)) ||
+    (r.store === 'traces' && strings(r.traceFiles)) ||
+    (r.store === 'reads' && typeof r.readsId === 'string' && r.readsId.length > 0)
+  );
 }
 
 function isDatasetRef(v: unknown): v is DatasetRef {
@@ -203,7 +209,12 @@ export interface CreateOptions {
 export function comparisonProblem(input: NewComparison): string | null {
   if (!cleanName(input.name)) return 'Give the comparison a name.';
   if (new Set(input.models.map((m) => m.id)).size < 2) return 'A comparison needs two or more different models.';
-  const linked = input.results.store === 'benchmark-records' ? input.results.recordIds : input.results.traceFiles;
+  const linked =
+    input.results.store === 'benchmark-records'
+      ? input.results.recordIds
+      : input.results.store === 'traces'
+        ? input.results.traceFiles
+        : [input.results.readsId].filter(Boolean);
   if (linked.length === 0) return 'There are no results to compare yet.';
   if (input.source === 'dataset' && !isDatasetRef(input.datasetRef)) return 'Choose the dataset the cases come from.';
   return null;
