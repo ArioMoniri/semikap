@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Comlink from 'comlink';
 import { Play, Loader2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
@@ -19,6 +19,10 @@ import { useLabelSchemaStore } from '../lib/labels/store';
 import { schemaSegments } from '../lib/labels/schema';
 import { logRun } from '../lib/benchmark/runtime-log';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
+import { bundledModel, bundledStudy } from '../lib/fs/bundled-examples';
+import { openLocalFiles } from '../lib/ohif/session';
+import { RUN_MODEL_EVENT } from '../lib/ui/commands';
+import { focusSoon } from '../lib/ui/focus';
 
 /**
  * Runs the loaded model on the series shown in OHIF and writes the label map
@@ -190,6 +194,37 @@ export function InferencePanel({ onOpenData }: Props = {}) {
     }
   }, [volume, model, setProgress, setResult, setRunMeta, pushError, backend, profileId]);
 
+  // "Run the example model" (Examples panel): run once the model it loaded
+  // has reached this panel. Ignored unless a study and a model are there.
+  const [runRequested, setRunRequested] = useState(false);
+  useEffect(() => {
+    const onRun = () => {
+      const s = useAppStore.getState();
+      if (s.volume && s.model && !s.progress.active) setRunRequested(true);
+    };
+    window.addEventListener(RUN_MODEL_EVENT, onRun);
+    return () => window.removeEventListener(RUN_MODEL_EVENT, onRun);
+  }, []);
+  useEffect(() => {
+    if (!runRequested || !ready) return;
+    setRunRequested(false);
+    void handleRun();
+  }, [runRequested, ready, handleRun]);
+
+  // "Try with example data": the bundled phantom when no study is open, and
+  // the threshold demo model when no model is loaded.
+  const runButton = useRef<HTMLButtonElement>(null);
+  const loadExample = useCallback(async () => {
+    if (!useAppStore.getState().volume) {
+      const warnings = await openLocalFiles([await bundledStudy()]);
+      for (const w of warnings) pushError(w, { kind: 'study' });
+      if (!useAppStore.getState().volume) throw new Error('the example scan did not open.');
+    }
+    if (!useAppStore.getState().model) useAppStore.getState().setModel(await bundledModel());
+    // Opening a study puts focus in the viewer; the next step is Run.
+    focusSoon(() => runButton.current);
+  }, [pushError]);
+
   // Render the smoothed fraction (monotonic, sticky-determinate), not the
   // raw per-stage value, so the bar only fills upward across the run.
   const pct = smoothed.fraction >= 0 ? Math.round(smoothed.fraction * 100) : 0;
@@ -208,13 +243,24 @@ export function InferencePanel({ onOpenData }: Props = {}) {
               </Button>
             ) : undefined
           }
+          example={{
+            label: volume ? 'Use the example model' : undefined,
+            onLoad: loadExample,
+            focusTarget: () => runButton.current,
+          }}
         >
           {!volume
             ? 'Open a series from the Data tab, then load a model below.'
             : 'Load an ONNX model and its manifest below.'}
         </EmptyState>
       ) : (
-        <Button variant="primary" className="w-full" disabled={!ready} onClick={() => void handleRun()}>
+        <Button
+          ref={runButton}
+          variant="primary"
+          className="w-full"
+          disabled={!ready}
+          onClick={() => void handleRun()}
+        >
           {progress.active ? (
             <>
               <Loader2 className="animate-spin" /> Running

@@ -13,8 +13,9 @@ image instead.
 
 ## Using the kit
 
-In Pathology mode, open **Examples**, click **Download examples**, then
-**Load example slide and model**. The app reads the sidecar, so the ruler
+These files come with the app, so nothing is downloaded and they load offline.
+In Pathology mode, open **Examples** and click **Load example slide and model**.
+The app reads the sidecar, so the ruler
 works in µm and **Run on whole slide** is ready. See
 [docs/PATHOLOGY.md](../../docs/PATHOLOGY.md) for the rest.
 

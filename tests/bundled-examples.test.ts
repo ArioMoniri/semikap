@@ -1,0 +1,159 @@
+/**
+ * Loaders for the examples that ship with the app: the CT phantom and the
+ * threshold demo model (lib/fs/bundled-examples.ts), the pathology example,
+ * and the Foundation toy demo (lib/foundation/toy-demo*.ts). Their bytes are
+ * same-origin assets or inlined data, so they work offline; here fetch is
+ * served from the repository files.
+ */
+import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  BUNDLED_STUDY_HINT,
+  BUNDLED_STUDY_NAME,
+  bundledModel,
+  bundledPathologyExample,
+  bundledStudy,
+  isBundledStudy,
+} from '../src/lib/fs/bundled-examples';
+import { dataUrlBytes, toyDemoFiles } from '../src/lib/foundation/toy-demo-data';
+import { isToyDemo } from '../src/lib/foundation/toy-demo';
+import { parseFoundationManifest } from '../src/lib/foundation/manifest';
+import { parseImageLabels, pairImagesWithLabels } from '../src/lib/foundation/dataset';
+import { recentEntries, STATIC_COMMANDS } from '../src/lib/ui/commands';
+
+const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+
+/** Serve asset URLs (Vite gives /examples/... paths or data: URLs in tests) from the repository. */
+function serveRepo() {
+  const seen: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      seen.push(url);
+      if (url.startsWith('data:')) return new Response(dataUrlBytes(url));
+      const path = decodeURIComponent(url.replace(/^\/@fs/, '').replace(/^\//, '').split('?')[0]!);
+      return new Response(readFileSync(path.startsWith('examples/') ? path : path.slice(path.indexOf('examples/'))));
+    })
+  );
+  return seen;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('bundled radiology example', () => {
+  it('reads the phantom from the app itself, never from another host', async () => {
+    const seen = serveRepo();
+    const study = await bundledStudy();
+    expect(study.name).toBe(BUNDLED_STUDY_NAME);
+    expect(study.hint).toBe(BUNDLED_STUDY_HINT);
+    expect(sha256(study.bytes)).toBe(sha256(readFileSync('examples/offline/synthetic_ct.nii.gz')));
+    expect(seen.every((u) => !/^https?:/.test(u))).toBe(true);
+    expect(isBundledStudy({ source: { hint: study.hint } })).toBe(true);
+    expect(isBundledStudy({ source: { hint: 'CT_AVM.nii.gz' } })).toBe(false);
+    expect(isBundledStudy(null)).toBe(false);
+  });
+
+  it('loads the threshold demo model and checks it against its manifest', async () => {
+    serveRepo();
+    const m = await bundledModel();
+    expect(m.manifest.name).toBe('Example model: threshold demo');
+    expect(m.hash).toBe(sha256(readFileSync('examples/threshold_seg.onnx')));
+    expect(m.source.hint).toMatch(/^example:/);
+  });
+
+  it('says why when the asset cannot be read', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 404 })));
+    await expect(bundledStudy()).rejects.toThrow(/could not be read \(HTTP 404\)/);
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))));
+    await expect(bundledStudy()).rejects.toThrow(/Reload the page/);
+  });
+
+  it('loads the pathology slide, its scale and the tissue model', async () => {
+    serveRepo();
+    const ex = await bundledPathologyExample();
+    expect(ex.slide.mpp).toBe(0.5);
+    expect(sha256(ex.slide.bytes)).toBe(sha256(readFileSync('examples/pathology/synthetic_he_512.png')));
+    expect(sha256(ex.model.bytes)).toBe(sha256(readFileSync('examples/pathology/tissue_mask.onnx')));
+    expect(JSON.parse(new TextDecoder().decode(ex.model.manifest)).name).toBe('Tissue mask (reference manifest)');
+  });
+});
+
+describe('Get started and recent files lead to the bundled example', () => {
+  it('"Open an example study" shows Data › Examples with its Open button', () => {
+    const c = STATIC_COMMANDS.find((x) => x.id === 'task:open-example')!;
+    expect(c.action).toEqual({ kind: 'reopen', to: { view: 'radiology', panel: 'data' }, picker: 'radiology-examples' });
+    expect(c.where).toBe('Radiology');
+  });
+
+  it('a recent example image opens again from Examples; other images from Local', () => {
+    const file = (path: string) => ({
+      id: `1-${path}`,
+      kind: 'image' as const,
+      name: 'x.nii.gz',
+      path,
+      bytes: 1,
+      loadedAt: new Date(0).toISOString(),
+      workspace: 'radiology' as const,
+    });
+    const [ex, local] = recentEntries([file(BUNDLED_STUDY_HINT), file('scan.nii.gz')]);
+    expect(ex!.command.action).toMatchObject({ kind: 'reopen', picker: 'radiology-examples' });
+    expect(local!.command.action).toMatchObject({ kind: 'reopen', picker: 'radiology-data' });
+  });
+});
+
+describe('Foundation toy demo', () => {
+  it('holds the toy encoders and 24 labelled synthetic images, byte for byte', async () => {
+    const d = toyDemoFiles();
+    expect(d.images).toHaveLength(24);
+    expect(d.images.map((f) => f.name)).toEqual([...d.images.map((f) => f.name)].sort());
+    for (const f of d.images) {
+      expect(sha256(new Uint8Array(await f.arrayBuffer()))).toBe(sha256(readFileSync(`examples/foundation/images/${f.name}`)));
+    }
+    const [a, b] = d.encoders;
+    expect(sha256(new Uint8Array(await a.arrayBuffer()))).toBe(
+      JSON.parse(readFileSync('examples/foundation/toy_encoder.json', 'utf8')).files[0].sha256
+    );
+    expect(sha256(new Uint8Array(await b.arrayBuffer()))).toBe(
+      JSON.parse(readFileSync('examples/foundation/toy_encoder_b.json', 'utf8')).files[0].sha256
+    );
+    // Every image has a label: the benchmark skips none.
+    const set = pairImagesWithLabels(d.images, parseImageLabels(await d.labels.text()));
+    expect(set.items).toHaveLength(24);
+    expect(set.classes).toEqual(['central', 'left', 'upper']);
+  });
+
+  it('tells the toy encoders from any other model', () => {
+    const toy = parseFoundationManifest(JSON.parse(readFileSync('examples/foundation/toy_encoder.json', 'utf8')));
+    expect(isToyDemo(toy)).toBe(true);
+    expect(isToyDemo({ ...toy, name: 'Real encoder' })).toBe(false);
+    expect(isToyDemo({ ...toy, license: { ...toy.license, name: 'Apache-2.0' } })).toBe(false);
+  });
+
+  it('rejects data that is not an inlined base64 file', () => {
+    expect(() => dataUrlBytes('/assets/x.onnx')).toThrow(/not part of this build/);
+    expect([...dataUrlBytes('data:application/octet-stream;base64,AAEC')]).toEqual([0, 1, 2]);
+  });
+});
+
+describe('size of what ships with the app', () => {
+  it('the bundled example files stay within 700 KB together', () => {
+    const files = [
+      'examples/offline/synthetic_ct.nii.gz',
+      'examples/offline/threshold_demo.json',
+      'examples/threshold_seg.onnx',
+      'examples/pathology/synthetic_he_512.png',
+      'examples/pathology/synthetic_he_512.json',
+      'examples/pathology/tissue_mask.onnx',
+      'examples/pathology/tissue_mask.json',
+      'examples/foundation/toy_encoder.json',
+      'examples/foundation/toy_encoder.onnx',
+      'examples/foundation/toy_encoder_b.json',
+      'examples/foundation/toy_encoder_b.onnx',
+      'examples/foundation/images/labels.csv',
+      ...toyDemoFiles().images.map((f) => `examples/foundation/images/${f.name}`),
+    ];
+    const total = files.reduce((n, f) => n + statSync(f).size, 0);
+    expect(total).toBeLessThanOrEqual(700 * 1024);
+  });
+});

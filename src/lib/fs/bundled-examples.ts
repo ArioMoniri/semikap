@@ -1,0 +1,107 @@
+/**
+ * The examples that ship inside the app (UX spec §4: the Get started tour runs
+ * offline). Unlike the downloadable kits in examples.ts, these files are part
+ * of the build: same-origin assets the service worker precaches and the
+ * desktop app bundles, so opening them needs no network at all.
+ *
+ *  - A synthetic CT phantom (examples/offline/synthetic_ct.nii.gz), drawn from
+ *    ellipsoids by scripts/make-example-phantom.mjs. Not patient data.
+ *  - "Example model: threshold demo": the 310-byte threshold graph of the
+ *    test kit (examples/threshold_seg.onnx) with a manifest that marks voxels
+ *    over 150 HU on the phantom's grid. Not a clinical model.
+ *  - The pathology example: a synthetic H&E image and a tissue-mask model.
+ */
+
+import type { Bytes, ModelManifest } from '../../types';
+import { asBytes } from '../../types';
+import { parseManifest } from '../inference/manifest';
+import { sha256Hex } from './opfs';
+import type { PickedFile } from './filesystem';
+import phantomUrl from '../../../examples/offline/synthetic_ct.nii.gz?url&no-inline';
+import thresholdModelUrl from '../../../examples/threshold_seg.onnx?url&inline';
+import thresholdManifest from '../../../examples/offline/threshold_demo.json';
+import slideUrl from '../../../examples/pathology/synthetic_he_512.png?url&no-inline';
+import slideSidecar from '../../../examples/pathology/synthetic_he_512.json';
+import tissueModelUrl from '../../../examples/pathology/tissue_mask.onnx?url&inline';
+import tissueManifest from '../../../examples/pathology/tissue_mask.json?raw';
+
+/** File name of the bundled study, as the viewer and recent files show it. */
+export const BUNDLED_STUDY_NAME = 'synthetic_ct.nii.gz';
+
+/** Path hint of the bundled study: Home's recent files reopen it from Examples. */
+export const BUNDLED_STUDY_HINT = 'example:synthetic-ct';
+
+/** What the bundled study is, in one line (Examples panel). */
+export const BUNDLED_STUDY_SUMMARY =
+  'A made-up abdominal CT drawn from simple shapes, 112 × 112 × 56 voxels. Not from a patient. Opens offline.';
+
+const BUNDLED_MODEL_NAME = 'threshold_demo.onnx';
+
+/** Fetch a bundled asset (the service worker answers offline). */
+async function readAsset(url: string, what: string): Promise<Bytes> {
+  let resp: Response;
+  try {
+    resp = await fetch(url);
+  } catch {
+    throw new Error(`The ${what} that comes with the app could not be read. Reload the page and try again.`);
+  }
+  if (!resp.ok) throw new Error(`The ${what} that comes with the app could not be read (HTTP ${resp.status}).`);
+  return asBytes(new Uint8Array(await resp.arrayBuffer()));
+}
+
+/** The synthetic CT phantom, ready for openLocalFiles. */
+export async function bundledStudy(): Promise<PickedFile> {
+  const bytes = await readAsset(phantomUrl, 'example scan');
+  return { name: BUNDLED_STUDY_NAME, hint: BUNDLED_STUDY_HINT, bytes };
+}
+
+/** True when the open study is the bundled phantom. */
+export function isBundledStudy(v: { source: { hint: string } | null } | null): boolean {
+  return v?.source?.hint === BUNDLED_STUDY_HINT;
+}
+
+export interface BundledModel {
+  source: PickedFile;
+  bytes: Bytes;
+  hash: string;
+  manifest: ModelManifest;
+}
+
+/** The threshold demo model and its manifest, checked against the manifest's SHA-256. */
+export async function bundledModel(): Promise<BundledModel> {
+  const bytes = await readAsset(thresholdModelUrl, 'example model');
+  const manifest = parseManifest(thresholdManifest);
+  const hash = await sha256Hex(bytes);
+  if (manifest.sha256 && manifest.sha256.toLowerCase() !== hash) {
+    throw new Error('The example model does not match its manifest.');
+  }
+  return {
+    source: { name: BUNDLED_MODEL_NAME, hint: 'example:threshold-demo', bytes },
+    bytes,
+    hash,
+    manifest,
+  };
+}
+
+// --- Pathology ---------------------------------------------------------------
+
+
+/**
+ * The pathology example: a 512 × 512 synthetic H&E image (CC0, made by
+ * scripts/build-pathology-sample.mjs, 0.5 µm/px from its sidecar) and the
+ * 448-byte tissue-mask model with its manifest. Bundled like the CT phantom.
+ */
+export async function bundledPathologyExample(): Promise<{
+  slide: { name: string; bytes: Bytes; mpp: number | null };
+  model: { name: string; bytes: Bytes; manifest: Bytes };
+}> {
+  const [slide, model] = await Promise.all([
+    readAsset(slideUrl, 'example slide'),
+    readAsset(tissueModelUrl, 'example model'),
+  ]);
+  const mpp = typeof slideSidecar.mpp === 'number' && slideSidecar.mpp > 0 ? slideSidecar.mpp : null;
+  return {
+    slide: { name: 'synthetic_he_512.png', bytes: slide, mpp },
+    model: { name: 'tissue_mask.onnx', bytes: model, manifest: asBytes(new TextEncoder().encode(tissueManifest)) },
+  };
+}

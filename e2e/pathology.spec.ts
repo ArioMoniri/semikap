@@ -28,10 +28,6 @@ async function openPathology(page: Page) {
     delete w.showOpenFilePicker;
     delete w.showSaveFilePicker;
   });
-  await page.route('https://raw.githubusercontent.com/**/examples/pathology/*', async (route) => {
-    const name = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() ?? '');
-    await route.fulfill({ body: readFileSync(join(EXAMPLES, name)) });
-  });
   await page.goto('/');
   await page.getByRole('button', { name: 'Pathology', exact: true }).click();
   await expect(page.getByTestId('pathology-viewer')).toBeVisible();
@@ -39,7 +35,6 @@ async function openPathology(page: Page) {
 }
 
 async function loadExampleKit(page: Page) {
-  await page.getByRole('button', { name: /Download examples/ }).click();
   await page.getByRole('button', { name: 'Load example slide and model' }).click();
   const meta = page.getByRole('status', { name: 'Slide metadata' });
   await expect(meta).toContainText('synthetic_he_512.png');
@@ -352,7 +347,6 @@ test('error states: unsupported files, broken TIFF and rejected manifests', asyn
   await page.getByRole('button', { name: 'Dismiss errors' }).click();
 
   // A failed load keeps the slide that was already open.
-  await page.getByRole('button', { name: /Download examples/ }).click();
   await page.getByRole('button', { name: 'Load example slide and model' }).click();
   const meta = page.getByRole('status', { name: 'Slide metadata' });
   await expect(meta).toContainText('synthetic_he_512.png');

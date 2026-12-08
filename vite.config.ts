@@ -94,9 +94,13 @@ export default defineConfig({
         // via runtimeCaching, so the first install pays only ~1 MB.
         // The JPEG 2000 decoder (OpenJPEG, about 260 KB) is the one WASM file
         // precached, so JPEG 2000 slides open offline from the first visit.
+        // The bundled example study (examples/offline/synthetic_ct.nii.gz,
+        // about 210 KB) is precached so "Open the example" works offline; the
+        // example models, slide and toy-demo files are inside JS chunks or PNGs.
         globPatterns: [
           '**/*.{js,css,html,ico,png,svg,json,webmanifest}',
           '**/openjpegwasm_decode-*.wasm',
+          'assets/synthetic_ct.nii-*.gz',
         ],
         // Not precached, cached at runtime on first use (see runtimeCaching below) so
         // the shell install stays small and both still work offline afterwards:

@@ -8,6 +8,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Examples that work offline.** Radiology › Data › Examples now starts with a synthetic CT
+  phantom that ships with the app (`examples/offline/synthetic_ct.nii.gz`, 208 KB, made by
+  `scripts/make-example-phantom.mjs`, not patient data) and offers "Run the example model" next
+  ("Example model: threshold demo", the test-kit threshold graph marking voxels over 150 HU). Both
+  are precached by the service worker and bundled in the desktop app, so Get started steps 1 and 2
+  complete with no network; "Open an example study" lands on Examples with the button focused.
+  The downloadable real CTs stay below as "Larger real examples". The Run panel's empty state
+  offers the same example. The pathology example kit is bundled too (no more download), and
+  Foundation models gain "Try with example data": a labelled toy demo (two tiny encoders, 24
+  synthetic images) that computes embeddings, or compares the encoders in Benchmark, offline.
+
 - **Home and a labelled rail (UX Phase 1, PR 7).** A first run (no address, nothing stored) opens
   Home (`#/home`): four task cards (Compare two models, Check a model over time, Review a study,
   Annotate) and four smaller links, all read from the command registry so Home, the rail and the

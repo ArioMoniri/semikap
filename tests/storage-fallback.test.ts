@@ -8,11 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDirectory, setStorageEnv } from '../src/lib/fs/storage-probe';
 import { appendRecord, appendRecords, clearRecords, listRecords } from '../src/lib/benchmark/store';
 import { appendAudit, readAuditLog } from '../src/lib/fs/audit';
-import {
-  downloadPathologyExampleKit,
-  listPathologyExamples,
-  readPathologyExample,
-} from '../src/lib/fs/pathology-examples';
 import { downloadExampleKit, listBundleFiles, readExample } from '../src/lib/fs/examples';
 import { cacheModel, listCachedModels, loadCachedModel } from '../src/lib/fs/opfs';
 import { listSamBlobs, readSamBlob, writeSamBlob } from '../src/lib/sam/cache';
@@ -114,18 +109,6 @@ describe('example kits without OPFS', () => {
       'fetch',
       vi.fn(async (url: string) => new Response(new TextEncoder().encode(`bytes of ${url.split('/').pop()}`)))
     );
-
-  it('downloads the pathology kit into memory and loads it', async () => {
-    blockedOpfs();
-    fakeFetch();
-    expect((await listPathologyExamples()).every((f) => f.bytes === null)).toBe(true);
-    const r = await downloadPathologyExampleKit();
-    expect(r.errors).toEqual([]);
-    expect(r.ok).toBe(r.total);
-    expect((await listPathologyExamples()).every((f) => f.bytes !== null)).toBe(true);
-    const slide = await readPathologyExample('synthetic_he_512.png');
-    expect(new TextDecoder().decode(slide!)).toBe('bytes of synthetic_he_512.png');
-  });
 
   it('downloads a radiology example bundle into memory', async () => {
     blockedOpfs();

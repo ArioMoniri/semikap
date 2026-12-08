@@ -32,15 +32,14 @@ viewer. This view uses OpenSeadragon for everything else.
 
 ## Quick start with the example kit
 
-1. Open **Examples** and click **Download examples (about 220 KB)**. The kit
-   is fetched once from the repository into browser storage (OPFS).
-2. Click **Load example slide and model**. This opens a 512 × 512 synthetic
-   H&E image at 0.5 µm/px (from its sidecar) and a 448-byte tissue-mask
-   model.
-3. Click **Run on whole slide** in **Inference**. Pixels darker than the
+1. Open **Examples** and click **Load example slide and model**. The kit comes
+   with the app (nothing is downloaded, it works offline): a 512 × 512
+   synthetic H&E image at 0.5 µm/px (from its sidecar) and a 448-byte
+   tissue-mask model.
+2. Click **Run on whole slide** in **Inference**. Pixels darker than the
    ImageNet mean are painted green. The model is a pipeline check, not a
    tissue detector.
-4. Use **Export** to save the result.
+3. Use **Export** to save the result.
 
 ## Opening your own slides
 

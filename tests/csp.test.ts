@@ -39,7 +39,7 @@ const POLICIES = [
 ] as const;
 
 const ALLOWED_CONNECT_HOSTS = [
-  // Example kit downloads (src/lib/fs/examples.ts, src/lib/fs/pathology-examples.ts).
+  // Example kit downloads (src/lib/fs/examples.ts).
   'https://raw.githubusercontent.com',
   // Model downloads (SAM presets, foundation models) and the storage CDNs they redirect to.
   'https://huggingface.co',
@@ -88,7 +88,7 @@ describe('Content-Security-Policy', () => {
   });
 
   it('every host the example downloaders fetch from is allowed', () => {
-    const urls = ['src/lib/fs/examples.ts', 'src/lib/fs/pathology-examples.ts'].flatMap(
+    const urls = ['src/lib/fs/examples.ts'].flatMap(
       (f) => read(f).match(/https:\/\/[a-z0-9.-]+/g) ?? []
     );
     expect(urls.length).toBeGreaterThan(0);
