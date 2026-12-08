@@ -4,10 +4,15 @@ Whole-slide image viewing, tile-based ONNX inference and Segment Anything
 (SAM) for non-DICOM slides, in the browser and without upload. Research use
 only; not for diagnostic use.
 
-Switch to it with **Pathology** in the header. The sidebar has these
-sections: Slide, Examples, Model, Inference, SAM, Tools, Export and Slide
-info. Errors from any section (an unreadable slide, a failed SAM download)
-appear in a red box at the top of the sidebar until dismissed.
+Open it with **Review** in the rail, then **Pathology** in the breadcrumb
+switch at the top (or Alt+Shift+2). The left panel has the same four steps as
+Radiology: **Open** (a local slide or an example, and the display window),
+**Run** (model and inference), **Segment** (SAM) and **Export**. Pan, Measure,
+Brush and Eraser are in the floating toolbar over the slide; slide and model
+information is under **Details** in the top bar. Errors from any step (an
+unreadable slide, a failed SAM download) appear in a red box at the top of the
+panel until dismissed. Links: `#/review/pathology/open`, `…/run`, `…/segment`,
+`…/export`; the old `#/pathology` still works.
 
 DICOM whole-slide images are not opened here; they belong to the DICOM
 viewer. This view uses OpenSeadragon for everything else.
@@ -32,18 +37,18 @@ viewer. This view uses OpenSeadragon for everything else.
 
 ## Quick start with the example kit
 
-1. Open **Examples** and click **Load example slide and model**. The kit comes
+1. In **Open**, choose **Examples** and click **Load example slide and model**. The kit comes
    with the app (nothing is downloaded): a 512 × 512
    synthetic H&E image at 0.5 µm/px (from its sidecar) and a 448-byte
    tissue-mask model.
-2. Click **Run on whole slide** in **Inference**. Pixels darker than the
+2. Click **Run on whole slide** in **Run**. Pixels darker than the
    ImageNet mean are painted green. The model is a pipeline check, not a
    tissue detector.
-3. Use **Export** to save the result.
+3. Use the **Export** step to save the result.
 
 ## Opening your own slides
 
-Click **Open slide** or drop a file on the Slide section. The format is
+In the **Open** step, click **Open slide** or drop a file on the Slide section. The format is
 detected from the file content, so the extension does not matter. An MRXS
 slide is several files; use **Open folder** or drop the folder (see
 [MRXS](#3dhistech-mrxs)).
@@ -151,8 +156,8 @@ computed one. Inference reads the slide through the same window.
 ### Scan resolution
 
 Models and the ruler need the scan resolution in µm per pixel. The Slide
-info section shows where it came from: the slide file, a sidecar, or manual
-entry. When the file has none, the Inference section asks for it (typical
+section of **Details** shows where it came from: the slide file, a sidecar, or manual
+entry. When the file has none, the **Run** step asks for it (typical
 values: 0.25 µm/px at 40×, 0.5 at 20×, 1.0 at 10×) and the run buttons stay
 disabled until it is entered. The example kit supplies it with a sidecar
 JSON (`{"mpp": 0.5}`).
@@ -160,7 +165,7 @@ JSON (`{"mpp": 0.5}`).
 ## Models
 
 A pathology model is an ONNX file plus a JSON manifest. Load them in the
-**Model** section with **Model .onnx** and then **Manifest .json**, or drop
+**Run** step's Model section with **Model .onnx** and then **Manifest .json**, or drop
 both files together. A rejected manifest shows the first problem found and
 leaves the previous model loaded.
 
@@ -234,7 +239,7 @@ The slide is read at the model's resolution, one patch at a time, from the
 coarsest pyramid level that is still at least as detailed. Patches at the
 slide edge are padded with `padColor` (white by default, like glass), not
 stretched. Progress is shown per patch. When the
-run finishes the result is drawn over the slide and the Export section opens.
+run finishes the result is drawn over the slide and the **Export** step opens.
 
 Results are limited to 16 384 × 16 384 pixels at the model's resolution
 (about 16 mm at 1 µm/px). Larger requests are refused with a message to zoom
@@ -242,8 +247,10 @@ in and run on the visible area.
 
 ## SAM
 
-1. In **SAM**, download a checkpoint (SAM 2.1 Tiny is the smallest, about
-   59 MB) or use **Custom URL** or **Local manifest and ONNX files**.
+1. In the **Segment** step, click **Download** next to the recommended SAM 2.1 Tiny (about
+   59 MB, the smallest). The other checkpoints and **Use your own encoder and decoder
+   URLs** are under **Other SAM models**; **Choose model files** loads a manifest and ONNX
+   files from disk.
    Downloads come from Hugging Face and are cached in browser storage.
 2. Choose a region size (512 to 8192 px), click **Place region**, then click
    the slide. The region is a square around the click, kept inside the

@@ -12,7 +12,7 @@ import { SamPanel } from '../SamPanel';
 import { ExportPanel } from '../ExportPanel';
 import { OhifViewer } from '../OhifViewer';
 import { Segmented, Tabs, tabPanelProps } from '../ui/Tabs';
-import { REOPEN_EVENT, panelNav, type ReopenPicker } from '../../lib/ui/commands';
+import { REOPEN_EVENT, panelNav, takeReopen, type ReopenPicker } from '../../lib/ui/commands';
 import { LeftPanel } from './LeftPanel';
 import { RadiologyInspector } from './Inspector';
 
@@ -20,10 +20,20 @@ const PANEL_TABS = panelNav('radiology').map(({ id, label }) => ({ id, label }))
 
 type DataSource = 'local' | 'examples' | 'idc';
 
+const SOURCE_PICKERS = ['radiology-data', 'radiology-examples', 'radiology-idc'] as const;
+const SOURCE_OF: Record<(typeof SOURCE_PICKERS)[number], DataSource> = {
+  'radiology-data': 'local',
+  'radiology-examples': 'examples',
+  'radiology-idc': 'idc',
+};
+function sourceFor(picker: ReopenPicker | null): DataSource | null {
+  return picker && Object.hasOwn(SOURCE_OF, picker) ? SOURCE_OF[picker as keyof typeof SOURCE_OF] : null;
+}
+
 /**
- * Radiology: one left panel at a time (Data, Model, Segment, Export), OHIF in
- * the centre, and the run inspector on the right (collapsed by default so it
- * does not stack with OHIF's own segmentation panel).
+ * Review › Radiology: the four steps (Open, Run, Segment, Export) in the left
+ * panel, as in Pathology; OHIF in the centre; Details on the right (closed by
+ * default so it does not stack with OHIF's own segmentation panel).
  */
 export function RadiologyWorkspace({
   nav,
@@ -48,19 +58,22 @@ export function RadiologyWorkspace({
   const setModel = useAppStore((s) => s.setModel);
   const result = useAppStore((s) => s.result);
   const pushError = useAppStore((s) => s.pushError);
-  const [source, setSource] = useState<DataSource>('local');
   // A recent image opened again from Home or the palette is chosen from Local;
-  // an example (and "Open an example study") from Examples.
+  // an example (and "Open an example study") from Examples; "Search the public
+  // archive (IDC)" and `#/radiology/idc` show the IDC source. On a first visit
+  // the request came before this mounted, so it is taken here.
+  const [source, setSource] = useState<DataSource>(() => sourceFor(takeReopen(SOURCE_PICKERS)) ?? 'local');
   useEffect(() => {
     const onReopen = (e: Event) => {
-      const picker = (e as CustomEvent<ReopenPicker>).detail;
-      if (picker === 'radiology-data') setSource('local');
-      else if (picker === 'radiology-examples') setSource('examples');
+      const s = sourceFor((e as CustomEvent<ReopenPicker>).detail);
+      if (!s) return;
+      takeReopen(SOURCE_PICKERS);
+      setSource(s);
     };
     window.addEventListener(REOPEN_EVENT, onReopen);
     return () => window.removeEventListener(REOPEN_EVENT, onReopen);
   }, []);
-  const panel = nav.panel.radiology ?? 'data';
+  const panel = nav.panel.radiology ?? 'open';
 
   /** Open picked / dropped files (one volume or a DICOM series) in OHIF. */
   const openFiles = useCallback(
@@ -89,11 +102,11 @@ export function RadiologyWorkspace({
           items={PANEL_TABS}
           value={panel}
           onChange={(id) => onOpenPanel(id)}
-          label="Radiology panels"
+          label="Radiology steps"
           idBase="rad"
         />
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div {...tabPanelProps('rad', 'data', panel === 'data')}>
+          <div {...tabPanelProps('rad', 'open', panel === 'open')}>
             <div className="px-3 pt-3">
               <Segmented<DataSource>
                 label="Data source"
@@ -108,11 +121,11 @@ export function RadiologyWorkspace({
               />
             </div>
             {source === 'local' && <LocalFilePicker onPicked={(f) => void openFiles(f)} current={volume} />}
-            {source === 'examples' && <ExamplesPanel onOpenModel={() => onOpenPanel('model')} />}
+            {source === 'examples' && <ExamplesPanel onOpenModel={() => onOpenPanel('run')} />}
             {source === 'idc' && <IdcBrowser />}
           </div>
-          <div {...tabPanelProps('rad', 'model', panel === 'model')}>
-            <InferencePanel onOpenData={() => onOpenPanel('data')} />
+          <div {...tabPanelProps('rad', 'run', panel === 'run')}>
+            <InferencePanel onOpenData={() => onOpenPanel('open')} />
             <ModelPicker onLoaded={setModel} current={model} />
           </div>
           <div {...tabPanelProps('rad', 'segment', panel === 'segment')}>
@@ -127,11 +140,11 @@ export function RadiologyWorkspace({
         onFilesDropped={(f) => void openFiles(f)}
         onOpenExamples={() => {
           setSource('examples');
-          onOpenPanel('data');
+          onOpenPanel('open');
         }}
         onSearchIdc={() => {
           setSource('idc');
-          onOpenPanel('data');
+          onOpenPanel('open');
         }}
       />
       {inspectorOpen && <RadiologyInspector />}

@@ -4,38 +4,67 @@ import {
   Boxes,
   ChartColumn,
   House,
-  Microscope,
-  ScanLine,
+  ScanEye,
   Settings,
   type LucideIcon,
 } from 'lucide-react';
-import { VIEW_TITLES, railItemLabel, shortcutLabel } from '../../lib/ui/commands';
-import { workspaceShortcut, type NavState, type View, type WorkspaceId } from '../../lib/ui/workspace';
+import { REVIEW_TITLE, VIEW_TITLES, railItemLabel, shortcutLabel } from '../../lib/ui/commands';
+import {
+  REVIEW_MODES,
+  isReviewMode,
+  workspaceShortcut,
+  type NavState,
+  type View,
+  type WorkspaceId,
+} from '../../lib/ui/workspace';
 import { cn } from '../../lib/ui/cn';
 import { IS_MAC } from './useNav';
 
+/** A rail destination: a view, or Review (its two viewers, Radiology and Pathology). */
+type Destination = Exclude<View, 'radiology' | 'pathology'> | 'review';
+
 interface RailItem {
-  view: View;
+  id: Destination;
   icon: LucideIcon;
-  /** Alt+Shift digit (lib/ui/workspace.ts viewForShortcut); Home has none. */
-  key?: string;
+  /** Alt+Shift digits (lib/ui/workspace.ts viewForShortcut); Home has none. */
+  keys: string[];
 }
 
-const ws = (view: WorkspaceId, icon: LucideIcon): RailItem => ({ view, icon, key: workspaceShortcut(view) });
+const ws = (view: WorkspaceId, icon: LucideIcon): RailItem => ({
+  id: view as Destination,
+  icon,
+  keys: [workspaceShortcut(view)],
+});
 
-/** Monitor sits after Evaluate (the job that follows it) but keeps the next free digit, 5. */
+/**
+ * One item per job (UX spec §3.1): Review holds both viewers and answers to
+ * both of their digits. Monitor sits after Evaluate (the job that follows it)
+ * but keeps the next free digit, 5.
+ */
 const ITEMS: RailItem[] = [
-  { view: 'home', icon: House },
-  ws('radiology', ScanLine),
-  ws('pathology', Microscope),
+  { id: 'home', icon: House, keys: [] },
+  { id: 'review', icon: ScanEye, keys: REVIEW_MODES.map(workspaceShortcut) },
   ws('evaluate', ChartColumn),
   ws('monitor', Activity),
   ws('library', Boxes),
 ];
 
-const SETTINGS: RailItem = { view: 'settings', icon: Settings, key: 'Alt+Shift+0' };
+const SETTINGS: RailItem = { id: 'settings', icon: Settings, keys: ['Alt+Shift+0'] };
+
+/** The rail item that shows a view as current. */
+const destinationOf = (v: View): Destination => (isReviewMode(v) ? 'review' : (v as Destination));
+
+/** The view a rail item opens: Review opens the viewer shown last (or the one shown now). */
+const viewOf = (id: Destination, nav: NavState): View =>
+  id === 'review' ? (isReviewMode(nav.view) ? nav.view : nav.review) : id;
 
 const isWorkspace = (v: View): v is WorkspaceId => v !== 'home' && v !== 'settings';
+
+/** "⌥⇧1 Radiology · ⌥⇧2 Pathology" for Review; the one shortcut elsewhere. */
+function tooltip(item: RailItem, isMac: boolean): string {
+  if (item.id !== 'review') return item.keys.map((k) => shortcutLabel(k, isMac)).join(' ');
+  return REVIEW_MODES.map((m) => `${shortcutLabel(workspaceShortcut(m), isMac)} ${VIEW_TITLES[m]}`).join(' · ');
+}
 
 /**
  * The rail is one Tab stop (the item focused last, else the active one).
@@ -74,27 +103,28 @@ export function Rail({
   alerts?: number;
 }) {
   // Roving tab stop: the button focused last, or else the active one.
-  const [stop, setStop] = useState<View | null>(null);
+  const [stop, setStop] = useState<Destination | null>(null);
   useEffect(() => setStop(null), [nav.view]);
-  const tabStop = stop ?? nav.view;
+  const current = destinationOf(nav.view);
+  const tabStop = stop ?? current;
   const button = (item: RailItem) => {
-    const active = nav.view === item.view;
+    const active = current === item.id;
     const Icon = item.icon;
-    const label = VIEW_TITLES[item.view];
-    const dot = item.view === 'monitor' && alerts > 0;
-    const expanded = isWorkspace(item.view) && active ? !nav.collapsed[item.view] : undefined;
+    const label = item.id === 'review' ? REVIEW_TITLE : VIEW_TITLES[item.id];
+    const dot = item.id === 'monitor' && alerts > 0;
+    const expanded = isWorkspace(nav.view) && active ? !nav.collapsed[nav.view] : undefined;
     return (
       <button
-        key={item.view}
+        key={item.id}
         type="button"
-        onClick={() => onSelect(item.view)}
-        aria-label={railItemLabel(item.view, alerts)}
+        onClick={() => onSelect(viewOf(item.id, nav))}
+        aria-label={item.id === 'review' ? REVIEW_TITLE : railItemLabel(item.id, alerts)}
         aria-current={active ? 'page' : undefined}
         aria-expanded={expanded}
-        aria-keyshortcuts={item.key}
-        tabIndex={tabStop === item.view ? 0 : -1}
-        onFocus={() => setStop(item.view)}
-        data-rail-item={item.view}
+        aria-keyshortcuts={item.keys.length ? item.keys.join(' ') : undefined}
+        tabIndex={tabStop === item.id ? 0 : -1}
+        onFocus={() => setStop(item.id)}
+        data-rail-item={item.id}
         className={cn(
           'group relative flex h-12 w-[60px] flex-col items-center justify-center gap-0.5 rounded-md transition-colors motion-reduce:transition-none',
           active
@@ -125,12 +155,12 @@ export function Rail({
         >
           {label}
         </span>
-        {item.key && (
+        {item.keys.length > 0 && (
           <span
             role="tooltip"
             className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 hidden -translate-y-1/2 whitespace-nowrap rounded-md border border-line bg-panel px-2 py-1 font-mono text-caption text-muted shadow-overlay group-hover:block group-focus-visible:block"
           >
-            {shortcutLabel(item.key, IS_MAC)}
+            {tooltip(item, IS_MAC)}
           </span>
         )}
       </button>

@@ -51,7 +51,7 @@ async function segmentationVoxels(frame: Frame): Promise<Record<string, number> 
 async function runThresholdModel(page: Page, frame: Frame): Promise<void> {
   const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8'));
   manifest.spacing = [0.72, 0.721, 1];
-  await page.getByRole('tab', { name: 'Model' }).click();
+  await page.getByRole('tab', { name: 'Run' }).click();
   await dropFiles(page.getByTestId('model-dropzone'), [
     example('threshold_seg.onnx'),
     { name: 'threshold_seg.json', base64: Buffer.from(JSON.stringify(manifest)).toString('base64') },
@@ -95,7 +95,7 @@ test.describe('DICOM-SEG in OHIF', () => {
     expect(series).toHaveLength(154);
 
     // Load the series and the SEG together.
-    await page.getByRole('tab', { name: 'Data' }).click();
+    await page.getByRole('tab', { name: 'Open' }).click();
     await dropFiles(page.getByTestId('image-dropzone'), [
       ...series,
       { name: segName, base64: seg.toString('base64') },
@@ -133,7 +133,7 @@ test.describe('DICOM-SEG in OHIF', () => {
     const seg = { name: 'only_seg.dcm', base64: (await savedFile(page, /_seg\.dcm$/)).toString('base64') };
 
     // CT_AVM is open and the SEG labels it: the study is reopened with it.
-    await page.getByRole('tab', { name: 'Data' }).click();
+    await page.getByRole('tab', { name: 'Open' }).click();
     await dropFiles(page.getByTestId('image-dropzone'), [seg]);
     const modalities = () =>
       frame
@@ -149,7 +149,7 @@ test.describe('DICOM-SEG in OHIF', () => {
     // Nothing open: the SEG alone is refused with the reason.
     await page.reload();
     await waitForViewer(page);
-    await page.getByRole('tab', { name: 'Data' }).click();
+    await page.getByRole('tab', { name: 'Open' }).click();
     await dropFiles(page.getByTestId('image-dropzone'), [seg]);
     await expect(page.getByText(/only_seg\.dcm is a DICOM-SEG and the image series it labels is not loaded/)).toBeVisible();
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open');
@@ -172,7 +172,7 @@ test.describe('DICOM-SEG in OHIF', () => {
     await zipButton.click();
     const series = unzipStored(await savedFile(page, /__dicom_series\.zip$/));
     // Same UIDs as the NIfTI conversion on screen (OHIF has cached them).
-    await page.getByRole('tab', { name: 'Data' }).click();
+    await page.getByRole('tab', { name: 'Open' }).click();
     await dropFiles(page.getByTestId('image-dropzone'), series);
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz (CT, series 1)', { timeout: 120_000 });
     frame = await ohifFrame(page);

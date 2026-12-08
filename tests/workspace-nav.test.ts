@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   PANELS,
+  REVIEW_MODES,
+  REVIEW_STEPS,
   WORKSPACES,
   closeSettings,
   defaultNav,
@@ -67,9 +69,9 @@ describe('workspace navigation', () => {
   it('opening a panel expands a collapsed workspace', () => {
     let nav = selectView(selectView(defaultNav(), 'radiology'), 'radiology');
     expect(nav.collapsed.radiology).toBe(true);
-    nav = selectPanel(nav, 'radiology', 'model');
+    nav = selectPanel(nav, 'radiology', 'run');
     expect(nav.collapsed.radiology).toBe(false);
-    expect(nav.panel.radiology).toBe('model');
+    expect(nav.panel.radiology).toBe('run');
   });
 
   it('Settings remembers where it was opened from', () => {
@@ -106,7 +108,7 @@ describe('workspace navigation', () => {
     expect(navToHash(nav)).toBe('#/monitor/inputs');
     expect(navToHash(navFromHash(defaultNav(), '#/monitor'))).toBe('#/monitor/overview');
     expect(navFromHash(defaultNav(), '#/evaluate/bogus').panel.evaluate).toBe('comparisons');
-    expect(navToHash(navFromHash(defaultNav(), '#/pathology'))).toBe('#/pathology');
+    expect(navToHash(navFromHash(defaultNav(), '#/pathology'))).toBe('#/review/pathology/open');
     expect(navToHash(navFromHash(defaultNav(), '#/settings'))).toBe('#/settings');
   });
 
@@ -212,7 +214,9 @@ describe('workspace navigation', () => {
     expect(navFromHash(defaultNav(), '#/evaluate/compare').panel.evaluate).toBe('leaderboard');
     expect(navFromHash(defaultNav(), '#/evaluate/results').panel.evaluate).toBe('import');
     expect(navFromHash(defaultNav(), '#/radiology/sam').panel.radiology).toBe('segment');
-    expect(navFromHash(defaultNav(), '#/radiology/inference').panel.radiology).toBe('model');
+    expect(navFromHash(defaultNav(), '#/radiology/inference').panel.radiology).toBe('run');
+    expect(navFromHash(defaultNav(), '#/review/radiology/data').panel.radiology).toBe('open');
+    expect(navFromHash(defaultNav(), '#/review/pathology/tools').panel.pathology).toBe('segment');
     expect(navFromHash(defaultNav(), '#/library/task-models').panel.library).toBe('registry');
     expect(navFromHash(defaultNav(), '#/library/foundation-models').panel.library).toBe('foundation');
     expect(navFromHash(defaultNav(), '#/monitor/stop-rules').panel.monitor).toBe('alerts');
@@ -264,30 +268,110 @@ describe('workspace navigation', () => {
     });
   });
 
+  describe('Review (UX spec §3.2)', () => {
+    it('has two viewers with the same four steps', () => {
+      expect(REVIEW_MODES).toEqual(['radiology', 'pathology']);
+      expect(REVIEW_STEPS).toEqual(['open', 'run', 'segment', 'export']);
+      expect(PANELS.radiology).toEqual(REVIEW_STEPS);
+      expect(PANELS.pathology).toEqual(REVIEW_STEPS);
+      expect(defaultNav().panel).toMatchObject({ radiology: 'open', pathology: 'open' });
+      expect(defaultNav().review).toBe('radiology');
+    });
+
+    it('addresses name the viewer and the step', () => {
+      expect(parseHash('#/review/pathology/run')).toEqual({ view: 'pathology', panel: 'run' });
+      expect(parseHash('#/Review/Radiology/Export')).toEqual({ view: 'radiology', panel: 'Export' });
+      expect(navToHash(navFromHash(defaultNav(), '#/Review/Radiology/Export'))).toBe('#/review/radiology/export');
+      expect(navToHash(navFromHash(defaultNav(), '#/review/pathology'))).toBe('#/review/pathology/open');
+      // A query is ignored: the Annotate link lands on Segment.
+      expect(navToHash(navFromHash(defaultNav(), '#/review/radiology/segment?annotate=1'))).toBe(
+        '#/review/radiology/segment'
+      );
+    });
+
+    it('#/review alone, or with a step only, opens the viewer used last', () => {
+      expect(parseHash('#/review')).toEqual({ view: 'review', panel: null });
+      expect(navToHash(navFromHash(defaultNav(), '#/review'))).toBe('#/review/radiology/open');
+      let nav = selectPanel(defaultNav(), 'pathology', 'segment');
+      nav = selectView(nav, 'evaluate');
+      expect(nav.review).toBe('pathology');
+      expect(navToHash(navFromHash(nav, '#/review'))).toBe('#/review/pathology/segment');
+      expect(navToHash(navFromHash(nav, '#/review/export'))).toBe('#/review/pathology/export');
+      expect(navToHash(navFromHash(nav, '#/review/nowhere'))).toBe('#/review/pathology/segment');
+    });
+
+    it('each viewer keeps its own step', () => {
+      let nav = selectPanel(defaultNav(), 'radiology', 'export');
+      nav = selectPanel(nav, 'pathology', 'run');
+      nav = selectView(nav, 'radiology');
+      expect(navToHash(nav)).toBe('#/review/radiology/export');
+      nav = selectView(nav, 'pathology');
+      expect(navToHash(nav)).toBe('#/review/pathology/run');
+    });
+
+    it('the two viewers share one left panel, so switching never moves the layout', () => {
+      let nav = selectView(selectView(defaultNav(), 'radiology'), 'radiology');
+      expect(nav.collapsed).toMatchObject({ radiology: true, pathology: true });
+      nav = selectView(nav, 'pathology');
+      expect(nav.view).toBe('pathology');
+      expect(nav.collapsed).toMatchObject({ radiology: true, pathology: true });
+      nav = selectPanel(nav, 'pathology', 'export');
+      expect(nav.collapsed).toMatchObject({ radiology: false, pathology: false });
+      // Other workspaces keep their own.
+      nav = selectView(selectView(nav, 'evaluate'), 'evaluate');
+      expect(nav.collapsed).toMatchObject({ evaluate: true, radiology: false, pathology: false });
+    });
+
+    it('remembers the viewer used last, and reads it back', () => {
+      const s = memStore();
+      storeNav(selectView(selectView(defaultNav(), 'pathology'), 'settings'), s);
+      const nav = readNav(s);
+      expect(nav.review).toBe('pathology');
+      expect(closeSettings(nav).view).toBe('pathology');
+      expect(sanitizeNav({ view: 'evaluate', review: 'pathology' }).review).toBe('pathology');
+      expect(sanitizeNav({ view: 'evaluate', review: 'dermatology' }).review).toBe('radiology');
+      // The view shown wins over a stale value.
+      expect(sanitizeNav({ view: 'radiology', review: 'pathology' }).review).toBe('radiology');
+    });
+
+    it('Alt+Shift+1 and +2 still open Radiology and Pathology', () => {
+      const base = { altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, targetIsEditable: false };
+      expect(viewForShortcut({ ...base, code: 'Digit1' })).toBe('radiology');
+      expect(viewForShortcut({ ...base, code: 'Digit2' })).toBe('pathology');
+      expect(workspaceShortcut('radiology')).toBe('Alt+Shift+1');
+      expect(workspaceShortcut('pathology')).toBe('Alt+Shift+2');
+    });
+  });
+
   describe('history', () => {
     const at = (hash: string) => navFromHash(defaultNav(), hash);
 
     it('pushes an entry when the view or panel changes', () => {
-      const prev = at('#/radiology/data');
-      expect(historyUpdate('#/radiology/data', prev, selectView(prev, 'evaluate'))).toEqual({
+      const prev = at('#/review/radiology/open');
+      expect(historyUpdate('#/review/radiology/open', prev, selectView(prev, 'evaluate'))).toEqual({
         mode: 'push',
         hash: '#/evaluate',
       });
-      expect(historyUpdate('#/radiology/data', prev, selectPanel(prev, 'radiology', 'export'))).toEqual({
+      expect(historyUpdate('#/review/radiology/open', prev, selectPanel(prev, 'radiology', 'export'))).toEqual({
         mode: 'push',
-        hash: '#/radiology/export',
+        hash: '#/review/radiology/export',
+      });
+      // Switching viewer inside Review is a new entry too.
+      expect(historyUpdate('#/review/radiology/open', prev, selectView(prev, 'pathology'))).toEqual({
+        mode: 'push',
+        hash: '#/review/pathology/open',
       });
     });
 
     it('collapsing a panel does not add an entry', () => {
-      const prev = at('#/radiology/data');
-      expect(historyUpdate('#/radiology/data', prev, selectView(prev, 'radiology'))).toBeNull();
+      const prev = at('#/review/radiology/open');
+      expect(historyUpdate('#/review/radiology/open', prev, selectView(prev, 'radiology'))).toBeNull();
     });
 
     it('replaces a missing or non-canonical hash instead of pushing', () => {
       const nav = defaultNav();
       expect(historyUpdate('', null, nav)).toEqual({ mode: 'replace', hash: '#/home' });
-      expect(historyUpdate('', null, at('#/radiology'))).toEqual({ mode: 'replace', hash: '#/radiology/data' });
+      expect(historyUpdate('', null, at('#/radiology'))).toEqual({ mode: 'replace', hash: '#/review/radiology/open' });
       expect(historyUpdate('#/evaluate/classification', null, at('#/evaluate/classification'))).toEqual({
         mode: 'replace',
         hash: '#/evaluate/tasks',

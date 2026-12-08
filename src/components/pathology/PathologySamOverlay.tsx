@@ -18,15 +18,16 @@ interface Props {
   mode: SamMode;
   onSetRoi(x: number, y: number): void;
   roi: Roi | null;
+  /** A click landed outside the slide. The viewer shows the message with its other readouts. */
+  onMiss(): void;
 }
 
 type Pt = { x: number; y: number };
 
-export function PathologySamOverlay({ viewerRef, mode, onSetRoi, roi }: Props) {
+export function PathologySamOverlay({ viewerRef, mode, onSetRoi, roi, onMiss }: Props) {
   const addPrompt = useAppStore((s) => s.addSamPathologyPrompt);
   const prompts = useAppStore((s) => s.samPathology.prompts);
   const [drag, setDrag] = useState<{ start: Pt; end: Pt } | null>(null);
-  const [missed, setMissed] = useState(false);
   const overlayRef = useRef<HTMLDivElement | null>(null);
 
   // Re-render each frame so markers track the viewport.
@@ -40,12 +41,6 @@ export function PathologySamOverlay({ viewerRef, mode, onSetRoi, roi }: Props) {
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, []);
-
-  useEffect(() => {
-    if (!missed) return;
-    const id = setTimeout(() => setMissed(false), 2500);
-    return () => clearTimeout(id);
-  }, [missed]);
 
   const toLevel0 = useCallback(
     (clientX: number, clientY: number): Pt | null => {
@@ -65,7 +60,7 @@ export function PathologySamOverlay({ viewerRef, mode, onSetRoi, roi }: Props) {
     (e: React.PointerEvent<HTMLDivElement>) => {
       const p = toLevel0(e.clientX, e.clientY);
       if (!p) {
-        setMissed(true);
+        onMiss();
         return;
       }
       e.preventDefault();
@@ -78,7 +73,7 @@ export function PathologySamOverlay({ viewerRef, mode, onSetRoi, roi }: Props) {
         (e.target as Element).setPointerCapture?.(e.pointerId);
       }
     },
-    [mode, toLevel0, onSetRoi, addPrompt]
+    [mode, toLevel0, onSetRoi, addPrompt, onMiss]
   );
 
   const onPointerMove = useCallback(
@@ -176,14 +171,6 @@ export function PathologySamOverlay({ viewerRef, mode, onSetRoi, roi }: Props) {
           return null;
         })}
       </svg>
-      {interactive && missed ? (
-        <div
-          role="status"
-          className="pointer-events-none absolute bottom-10 left-2 rounded-sm border border-line bg-danger px-2 py-1 text-caption text-danger backdrop-blur"
-        >
-          That click was outside the slide.
-        </div>
-      ) : null}
     </div>
   );
 }

@@ -19,7 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and each comparison by name; Home's "Compare two models" and Get started open the new flow. Old
   links to the Evaluate pages keep working. The empty Leaderboard now reads "Your results will
   appear here".
-- **Examples that come with the app.** Radiology › Data › Examples now starts with a synthetic CT
+- **Examples that come with the app.** Review › Radiology › Open › Examples now starts with a synthetic CT
   phantom that ships with the app (`examples/offline/synthetic_ct.nii.gz`, 208 KB, made by
   `scripts/make-example-phantom.mjs`, not patient data) and offers "Run the example model" next
   ("Example model: threshold demo", the test-kit threshold graph marking voxels over 150 HU). Both
@@ -87,7 +87,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the TAMIAS wordmark goes Home. Alt+Shift digits are unchanged; Home has none.
   Review follow-ups: the checklist saves a step only from data read for the active profile, and a
   profile switch clears the previous profile's benchmark records in the same update, so a new
-  profile starts at 0 of 5. Recent files open the page they came from (Radiology › Data, Model or
+  profile starts at 0 of 5. Recent files open the page they came from (Review › Radiology › Open, Run or
   Segment, or Pathology) with its file picker focused ("Open again…"); a model still in browser
   storage loads again at once. Times read "2 h ago" or "yesterday", with the full local time in
   the tooltip and for screen readers. "Choose where models are saved" is done when a choice is
@@ -190,6 +190,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **Radiology and Pathology are one Review destination** (UX spec §3.2). The rail has one
+  "Review" item; the top bar reads "Review › Radiology" with a menu button that switches to
+  Pathology and back, and both viewers stay mounted, so the open study and slide are kept.
+  Both left panels have the same four steps: Open, Run, Segment and Export (Radiology's Data and
+  Model are now Open and Run). In Pathology the slide, example and display window are under Open,
+  the model and inference under Run, SAM under Segment; Pan, Measure, Brush and Eraser moved to a
+  floating toolbar over the slide (arrow keys move between tools), and slide and model information
+  moved to Details. Addresses are `#/review/<radiology|pathology>/<step>`; `#/radiology`,
+  `#/radiology/data`, `#/radiology/model`, `#/pathology` and the other old links still open the
+  matching step and replace the history entry; `#/radiology/idc` opens Open on the public archive.
+  Saved navigation migrates on read. Alt+Shift+1 and Alt+Shift+2 still open Radiology and
+  Pathology. Collapsing the panel keeps the Pathology steps as they were (a run in progress, its
+  last result, typed values), and only one pathology run can go at a time.
+- **Segment offers one recommended SAM model.** Both viewers show SAM 2.1 Tiny with its size, its
+  licence and a Download button; the other checkpoints and your own URLs are under "Other SAM
+  models", with each licence in full, and "Choose model files" is a link under them.
+
 - **Benchmark is now Evaluate, and Models is now Library** (UX spec §9.2). The rail, page titles,
   command palette, Home, getting started, Settings › Keyboard and the copy that names them use the
   new names; the layout is unchanged and Alt+Shift+3 and Alt+Shift+4 still open them. Addresses are
@@ -241,6 +258,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **"Search the public archive (IDC)" opens the archive (#76).** From Home or the palette it now
+  opens Review › Radiology › Open with Public archive (IDC) selected and focus on Collection,
+  instead of the Local tab. Nothing is requested until you search.
 - **Monitor › Alerts: each firing shows what it is based on (#72).** Under every firing, without
   opening anything: the periods with their value and x/n, the rule as it fired (threshold, run
   length, fewest exams, reference) and the exam dates; for built-in checks, the check's own line,
@@ -299,7 +319,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - SAM 3 (BYO URL) no longer claims Apache-2.0 for the user's model.
   - Governance: a registered (cached) model counts for the model card, which can be written for
     it without loading it.
-  - Radiology › Data › Public archive (IDC) makes no network request until the first search or
+  - Review › Radiology › Open › Public archive (IDC) makes no network request until the first search or
     **List collections**.
 
 - **Recent files and foundation-model state are per profile.** They were shared by every

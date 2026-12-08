@@ -81,10 +81,10 @@ describe('bundled radiology example', () => {
 });
 
 describe('Get started and recent files lead to the bundled example', () => {
-  it('"Open an example study" shows Data › Examples with its Open button', () => {
+  it('"Open an example study" shows Open › Examples with its Open button', () => {
     const c = STATIC_COMMANDS.find((x) => x.id === 'task:open-example')!;
-    expect(c.action).toEqual({ kind: 'reopen', to: { view: 'radiology', panel: 'data' }, picker: 'radiology-examples' });
-    expect(c.where).toBe('Radiology');
+    expect(c.action).toEqual({ kind: 'reopen', to: { view: 'radiology', panel: 'open' }, picker: 'radiology-examples' });
+    expect(c.where).toBe('Review › Radiology');
   });
 
   it('a recent example image opens again from Examples; other images from Local', () => {
@@ -113,7 +113,7 @@ describe('Get started and recent files lead to the bundled example', () => {
       workspace: 'radiology' as const,
     });
     const [ex, own] = recentEntries([model('example:threshold-demo', 'threshold_seg.onnx'), model('mine.onnx', 'mine.onnx')]);
-    expect(ex!.command.action).toMatchObject({ kind: 'reopen', to: { view: 'radiology', panel: 'data' }, picker: 'radiology-examples' });
+    expect(ex!.command.action).toMatchObject({ kind: 'reopen', to: { view: 'radiology', panel: 'open' }, picker: 'radiology-examples' });
     expect(own!.command.action).toMatchObject({ kind: 'reopen', picker: 'radiology-model' });
   });
 });

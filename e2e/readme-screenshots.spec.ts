@@ -41,7 +41,7 @@ test('radiology: CT with a model segmentation', async ({ browser }) => {
   await page.goto('/#/radiology');
   await waitForViewer(page);
   const frame = await openCtAvm(page);
-  await page.getByRole('tab', { name: 'Model' }).click();
+  await page.getByRole('tab', { name: 'Run' }).click();
   await dropFiles(page.getByTestId('model-dropzone'), [example('threshold_seg.onnx'), example('threshold_seg.json')]);
   const run = page.getByRole('button', { name: 'Run model on this series' });
   await expect(run).toBeEnabled({ timeout: 30_000 });

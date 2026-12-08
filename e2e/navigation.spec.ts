@@ -15,9 +15,14 @@ test.use({ viewport: VIEWPORT });
 
 type View = 'home' | 'radiology' | 'pathology' | 'evaluate' | 'monitor' | 'library' | 'settings';
 
+/**
+ * `label` is the rail item that shows the view. Radiology and Pathology are
+ * Review's two viewers: one rail item (it opens the viewer used last), and the
+ * breadcrumb switches between them (e2e/review.spec.ts).
+ */
 const VIEWS: ReadonlyArray<{ id: View; label: string; key: string }> = [
-  { id: 'radiology', label: 'Radiology', key: 'Alt+Shift+1' },
-  { id: 'pathology', label: 'Pathology', key: 'Alt+Shift+2' },
+  { id: 'radiology', label: 'Review', key: 'Alt+Shift+1' },
+  { id: 'pathology', label: 'Review', key: 'Alt+Shift+2' },
   { id: 'evaluate', label: 'Evaluate', key: 'Alt+Shift+3' },
   // Rail order; Monitor came after the first four, so it takes the next digit.
   { id: 'monitor', label: 'Monitor', key: 'Alt+Shift+5' },
@@ -70,6 +75,20 @@ function watchErrors(page: Page): string[] {
 }
 
 const rail = (page: Page) => page.getByRole('navigation', { name: 'Workspaces' });
+
+/** Show a view with the mouse: its rail item, then for a Review viewer the breadcrumb switch. */
+async function clickTo(page: Page, v: { id: View; label: string }): Promise<void> {
+  const item = rail(page).getByRole('button', { name: v.label, exact: true });
+  const review = v.id === 'radiology' || v.id === 'pathology';
+  // Clicking the Review item while in Review would fold its left panel.
+  if (!review || (await item.getAttribute('aria-current')) !== 'page') await item.click();
+  if (!review) return;
+  const viewer = v.id === 'radiology' ? 'Radiology' : 'Pathology';
+  const crumb = page.getByRole('button', { name: /^Viewer: / });
+  if ((await crumb.getAttribute('aria-label'))?.includes(viewer)) return;
+  await crumb.click();
+  await page.getByRole('menuitemradio', { name: new RegExp(`^${viewer}`) }).click();
+}
 const mainOf = (page: Page, view: View) => page.locator(`main[data-view="${view}"]`);
 
 /** Waits until OHIF inside the iframe has started (the top bar reports it). */
@@ -84,7 +103,7 @@ test('every workspace is reachable with the mouse', async ({ page }) => {
   await expectView(page, 'home');
   for (const v of [...VIEWS, { id: 'home' as const, label: 'Home' }]) {
     const button = rail(page).getByRole('button', { name: v.label, exact: true });
-    await button.click();
+    await clickTo(page, v);
     await expectView(page, v.id);
     if (v.id !== 'settings') await expect(button).toHaveAttribute('aria-current', 'page');
   }
@@ -99,7 +118,7 @@ test('every workspace is reachable with the mouse', async ({ page }) => {
 
 test('every workspace is reachable with the keyboard', async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto('/#/radiology');
+  await page.goto('/#/review/radiology');
   await expectView(page, 'radiology');
 
   // Alt+Shift+digit shortcuts; each moves focus into the workspace shown.
@@ -117,12 +136,12 @@ test('every workspace is reachable with the keyboard', async ({ page }) => {
 
   // Tab reaches the rail; arrow keys move along it; Enter opens.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  const first = rail(page).getByRole('button', { name: 'Radiology', exact: true });
+  const first = rail(page).getByRole('button', { name: 'Review', exact: true });
   for (let i = 0; i < 40 && !(await first.evaluate((el) => el === document.activeElement)); i++) {
     await page.keyboard.press('Tab');
   }
   await expect(first).toBeFocused();
-  for (const v of VIEWS.slice(1)) {
+  for (const v of VIEWS.slice(2)) {
     await page.keyboard.press('ArrowDown');
     const button = rail(page).getByRole('button', { name: v.label, exact: true });
     await expect(button).toBeFocused();
@@ -157,7 +176,7 @@ test('Back and Forward move between workspaces and panels', async ({ page }) => 
   const errors = watchErrors(page);
   await page.goto('/');
   await expectView(page, 'home');
-  await rail(page).getByRole('button', { name: 'Radiology', exact: true }).click();
+  await rail(page).getByRole('button', { name: 'Review', exact: true }).click();
   await expectView(page, 'radiology');
   await rail(page).getByRole('button', { name: 'Evaluate', exact: true }).click();
   await expectView(page, 'evaluate');
@@ -265,7 +284,7 @@ test('switching workspaces never reloads the OHIF viewer', async ({ page }) => {
   });
   const HOME = { id: 'home' as const, label: 'Home' };
   for (const v of [...VIEWS.slice(1), VIEWS[0]!, HOME, VIEWS[2]!, VIEWS[0]!]) {
-    await rail(page).getByRole('button', { name: v.label, exact: true }).click();
+    await clickTo(page, v);
     await expectView(page, v.id);
   }
   await page.keyboard.press('Alt+Shift+4');

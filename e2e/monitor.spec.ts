@@ -79,7 +79,7 @@ test('Monitor sits after Evaluate on the rail, opens with Alt+Shift+5 and from t
   await page.goto('/#/radiology');
   await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
   const names = await rail(page).getByRole('button').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label') ?? el.textContent?.trim()));
-  expect(names.slice(0, 6)).toEqual(['Home', 'Radiology', 'Pathology', 'Evaluate', 'Monitor', 'Library']);
+  expect(names.slice(0, 5)).toEqual(['Home', 'Review', 'Evaluate', 'Monitor', 'Library']);
   await expect(rail(page).getByRole('button', { name: 'Monitor', exact: true })).toHaveAttribute('aria-keyshortcuts', 'Alt+Shift+5');
 
   await page.keyboard.press('Alt+Shift+5');

@@ -15,9 +15,25 @@ import { isComparisonId, parseSetupPath, setupPath } from './evaluate-route';
  * the rail shows it after Evaluate (src/components/shell/Rail.tsx).
  * Evaluate was called Benchmark and Library was called Models (UX spec §9.2);
  * they kept their digits, 3 and 4. LEGACY_VIEWS maps the old ids.
+ *
+ * Radiology and Pathology are the two viewers of one destination, Review
+ * (UX spec §3.2): one rail item, one address (`#/review/<viewer>/<step>`),
+ * the same four steps. They stay two workspaces here so each keeps its own
+ * step, and Alt+Shift+1 and +2 still open them.
  */
 export const WORKSPACES = ['radiology', 'pathology', 'evaluate', 'library', 'monitor'] as const;
 export type WorkspaceId = (typeof WORKSPACES)[number];
+
+/** Review's two viewers, in the order the switch lists them. */
+export const REVIEW_MODES = ['radiology', 'pathology'] as const;
+export type ReviewMode = (typeof REVIEW_MODES)[number];
+
+export function isReviewMode(v: unknown): v is ReviewMode {
+  return typeof v === 'string' && (REVIEW_MODES as readonly string[]).includes(v);
+}
+
+/** Review's step tabs, the same in both viewers (UX spec §3.2). */
+export const REVIEW_STEPS = ['open', 'run', 'segment', 'export'] as const;
 /**
  * Home (UX spec §4) is a view but not a workspace: it has no panels, no left
  * panel to collapse and no Alt+Shift digit, and the workspace list (and so
@@ -29,8 +45,8 @@ export type Place = Exclude<View, 'settings'>;
 
 /** Panels each workspace offers, in display order; the first is the default. */
 export const PANELS = {
-  radiology: ['data', 'model', 'segment', 'export'],
-  pathology: [],
+  radiology: REVIEW_STEPS,
+  pathology: REVIEW_STEPS,
   // `comparisons` is the list (UX spec §3.3); `new` and `result` are reached by
   // address only (ROUTE_PANELS): the setup and one saved comparison.
   evaluate: ['comparisons', 'score', 'import', 'leaderboard', 'tasks', 'analysis', 'traces', 'new', 'result'],
@@ -55,20 +71,24 @@ export function isRoutePanel(ws: WorkspaceId, panel: string): boolean {
  * Other names people type or link for a panel (`#/evaluate/classification`
  * opens the page whose slug is `tasks`). Lower case; slugs match case-insensitively.
  */
+const REVIEW_ALIASES = {
+  // The Radiology tabs were Data and Model (UX spec §9.2).
+  data: 'open',
+  model: 'run',
+  files: 'open',
+  examples: 'open',
+  inference: 'run',
+  models: 'run',
+  sam: 'segment',
+  segmentation: 'segment',
+  annotate: 'segment',
+  save: 'export',
+} as const satisfies Record<string, PanelId<'radiology'>>;
+
 const PANEL_ALIASES: { [W in WorkspaceId]: Record<string, PanelId<W>> } = {
-  radiology: {
-    open: 'data',
-    files: 'data',
-    examples: 'data',
-    idc: 'data',
-    inference: 'model',
-    run: 'model',
-    models: 'model',
-    sam: 'segment',
-    segmentation: 'segment',
-    save: 'export',
-  },
-  pathology: {},
+  radiology: { ...REVIEW_ALIASES, idc: 'open' },
+  // Pathology's accordion sections, now inside the four steps.
+  pathology: { ...REVIEW_ALIASES, slide: 'open', tools: 'segment' },
   evaluate: {
     list: 'comparisons',
     'new-comparison': 'new',
@@ -186,6 +206,8 @@ export interface NavState {
   view: View;
   /** The view shown before Settings opened (Settings → Exit returns here). */
   lastWorkspace: Place;
+  /** The Review viewer shown last: the rail's Review item and `#/review` open it. */
+  review: ReviewMode;
   panel: { [W in WorkspaceId]: PanelId<W> | null };
   collapsed: Record<WorkspaceId, boolean>;
   /**
@@ -223,7 +245,8 @@ export function defaultNav(): NavState {
   return {
     view: 'home',
     lastWorkspace: 'home',
-    panel: { radiology: 'data', pathology: null, evaluate: 'comparisons', library: 'registry', monitor: 'overview' },
+    review: 'radiology',
+    panel: { radiology: 'open', pathology: 'open', evaluate: 'comparisons', library: 'registry', monitor: 'overview' },
     collapsed: { radiology: false, pathology: false, evaluate: false, library: false, monitor: false },
     sub: {},
   };
@@ -240,6 +263,9 @@ function storedFor(m: Record<string, unknown>, ws: WorkspaceId): unknown {
  * Merge whatever is stored over the defaults, dropping unknown values. State
  * saved under the old ids (`benchmark`, `models`) is read as Evaluate and
  * Library, and written back under the new ids the next time it is stored.
+ * A tab saved under an old name (Radiology's `data` and `model`) is read as
+ * the step it became (`open`, `run`). Review's two viewers share one left
+ * panel state, so switching between them never moves the layout.
  */
 export function sanitizeNav(raw: unknown): NavState {
   const nav = defaultNav();
@@ -255,7 +281,8 @@ export function sanitizeNav(raw: unknown): NavState {
   for (const ws of WORKSPACES) {
     const p = storedFor(panel, ws);
     const c = storedFor(collapsed, ws);
-    if (isPanel(ws, p)) (nav.panel as Record<WorkspaceId, string | null>)[ws] = p;
+    const id = typeof p === 'string' ? resolvePanel(ws, p) : null;
+    if (id) (nav.panel as Record<WorkspaceId, string | null>)[ws] = id;
     if (typeof c === 'boolean') nav.collapsed[ws] = c;
   }
   // A route panel keeps its sub-path only when the sub-path is valid; without
@@ -264,6 +291,9 @@ export function sanitizeNav(raw: unknown): NavState {
   const evalSub = validSub(nav.panel.evaluate, sub.evaluate);
   if (evalSub) nav.sub.evaluate = evalSub;
   else if (nav.panel.evaluate === 'result') nav.panel.evaluate = 'comparisons';
+  if (isReviewMode(nav.lastWorkspace)) nav.review = nav.lastWorkspace;
+  else if (isReviewMode(r.review)) nav.review = r.review;
+  nav.collapsed = withCollapsed(nav.collapsed, nav.review, nav.collapsed[nav.review]);
   // Stored before Monitoring left Benchmark: it reopens where it lives now.
   if (panel.benchmark === 'monitoring') {
     nav.panel.monitor = 'agreement';
@@ -323,9 +353,29 @@ export function selectView(nav: NavState, target: View): NavState {
   }
   if (target === 'home') return nav.view === 'home' ? nav : { ...nav, view: 'home', lastWorkspace: 'home' };
   if (nav.view === target) {
-    return { ...nav, collapsed: { ...nav.collapsed, [target]: !nav.collapsed[target] } };
+    return { ...nav, collapsed: withCollapsed(nav.collapsed, target, !nav.collapsed[target]) };
   }
-  return { ...nav, view: target, lastWorkspace: target };
+  return enter(nav, target);
+}
+
+/**
+ * A workspace's collapsed flag changed. Review's viewers change together:
+ * one left panel state, so switching between them never moves the layout.
+ */
+function withCollapsed(c: Record<WorkspaceId, boolean>, ws: WorkspaceId, value: boolean): Record<WorkspaceId, boolean> {
+  if (!isReviewMode(ws)) return c[ws] === value ? c : { ...c, [ws]: value };
+  return c.radiology === value && c.pathology === value ? c : { ...c, radiology: value, pathology: value };
+}
+
+/** Show a workspace as it was left (its panel, collapsed or not). */
+function enter(nav: NavState, ws: WorkspaceId): NavState {
+  return { ...nav, view: ws, lastWorkspace: ws, review: isReviewMode(ws) ? ws : nav.review };
+}
+
+/** Show a workspace with its left panel expanded (the palette, Home, a link to a step). */
+export function showWorkspace(nav: NavState, ws: WorkspaceId): NavState {
+  const next = enter(nav, ws);
+  return { ...next, collapsed: withCollapsed(next.collapsed, ws, false) };
 }
 
 export function closeSettings(nav: NavState): NavState {
@@ -343,14 +393,7 @@ export function setPanel<W extends WorkspaceId>(nav: NavState, ws: W, panel: Pan
 
 /** Open a panel inside a workspace (and show the workspace, expanded). */
 export function selectPanel<W extends WorkspaceId>(nav: NavState, ws: W, panel: PanelId<W>): NavState {
-  return {
-    ...nav,
-    view: ws,
-    lastWorkspace: ws,
-    panel: { ...nav.panel, [ws]: panel },
-    collapsed: { ...nav.collapsed, [ws]: false },
-    sub: withoutSub(nav.sub, ws),
-  };
+  return { ...showWorkspace(nav, ws), panel: { ...nav.panel, [ws]: panel }, sub: withoutSub(nav.sub, ws) };
 }
 
 /**
@@ -368,16 +411,27 @@ export function selectRoute<W extends WorkspaceId>(nav: NavState, ws: W, panel: 
 /**
  * `#/monitor/agreement` → the view and (optional) panel it names. A page
  * that moved (`#/benchmark/monitoring`) names its new place, and a renamed
- * workspace (`#/benchmark/leaderboard`) its new name.
+ * workspace (`#/benchmark/leaderboard`) its new name. Review's addresses
+ * name the viewer (`#/review/pathology/run`); `#/review` alone, or with a
+ * step and no viewer, is the viewer shown last (view `review`). The old
+ * addresses (`#/radiology/data`, `#/pathology`) name the viewer directly.
+ * A query (`?annotate=1`) is ignored.
  */
-export function parseHash(hash: string): { view: View; panel: string | null } | null {
+export function parseHash(hash: string): { view: View | 'review'; panel: string | null } | null {
   const parts = hashPath(hash);
   // Own keys only: `#/constructor` is not a page.
   const movedTo = (k: string) => (Object.hasOwn(MOVED, k) ? MOVED[k] : undefined);
   const moved = movedTo(parts.slice(0, 2).join('/').toLowerCase()) ?? movedTo((parts[0] ?? '').toLowerCase());
   if (moved) return { ...moved };
   const head = parts[0] ?? '';
-  const view = isView(head) ? head : legacyView(head.toLowerCase());
+  const lower = head.toLowerCase();
+  if (lower === 'review') {
+    const mode = (parts[1] ?? '').toLowerCase();
+    if (isReviewMode(mode)) return { view: mode, panel: parts[2] ?? null };
+    return { view: 'review', panel: parts[1] ?? null };
+  }
+  if (isReviewMode(lower)) return { view: lower, panel: parts[1] ?? null };
+  const view = isView(head) ? head : legacyView(lower);
   if (!view) return null;
   return { view, panel: parts[1] ?? null };
 }
@@ -387,8 +441,19 @@ function hashPath(hash: string): string[] {
   return hash.replace(/^#\/?/, '').split('?', 1)[0]!.split('/').filter(Boolean);
 }
 
+/**
+ * Whether a link names Radiology's public-archive source (`#/radiology/idc`,
+ * `#/review/radiology/idc`). The address becomes `…/open`; the caller shows
+ * the IDC source, which makes no request until the user searches.
+ */
+export function hashPicksIdc(hash: string): boolean {
+  const parsed = parseHash(hash);
+  return parsed?.view === 'radiology' && parsed.panel?.toLowerCase() === 'idc';
+}
+
 export function navToHash(nav: NavState): string {
   if (nav.view === 'settings' || nav.view === 'home') return `#/${nav.view}`;
+  const base = isReviewMode(nav.view) ? `#/review/${nav.view}` : `#/${nav.view}`;
   const panel = nav.panel[nav.view];
   if (nav.view === 'evaluate') {
     // The list is Evaluate's own address; the setup and a comparison have theirs.
@@ -397,7 +462,7 @@ export function navToHash(nav: NavState): string {
     if (panel === 'new') return `#/evaluate/new/${sub ?? setupPath('type')}`;
     if (panel === 'result') return `#/evaluate/${sub}`;
   }
-  return panel ? `#/${nav.view}/${panel}` : `#/${nav.view}`;
+  return panel ? `${base}/${panel}` : base;
 }
 
 /**
@@ -430,8 +495,8 @@ export function navFromHash(nav: NavState, hash: string): NavState {
   if (parsed.view === 'home') return { ...nav, view: 'home', lastWorkspace: 'home' };
   const evaluate = parsed.view === 'evaluate' ? evaluateFromHash(nav, hash) : null;
   if (evaluate) return evaluate;
-  const ws = parsed.view;
-  const next: NavState = { ...nav, view: ws, lastWorkspace: ws };
+  const ws = parsed.view === 'review' ? nav.review : parsed.view;
+  const next = enter(nav, ws);
   const panel = resolvePanel(ws, parsed.panel);
   return panel ? selectPanel(next, ws, panel) : next;
 }
@@ -462,7 +527,8 @@ export function workspaceShortcut(ws: WorkspaceId): string {
 
 /**
  * Keyboard shortcut for a workspace: Alt+Shift+1…5, Alt+Shift+0 for
- * Settings (Option+Shift on a Mac). Home has no digit, so the digits mean
+ * Settings (Option+Shift on a Mac). Review has two: 1 opens its Radiology
+ * viewer and 2 its Pathology viewer, as before the two became one place. Home has no digit, so the digits mean
  * what they always did; the wordmark, the rail and the palette go Home. Plain Alt+digit is left to the browser,
  * which switches tabs with it on Linux and Windows. Matched on the physical
  * key, so it works on any layout, and ignored while typing in a field.
