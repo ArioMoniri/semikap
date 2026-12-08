@@ -16,7 +16,7 @@ async function serviceWorkerInControl(page: Page): Promise<void> {
 }
 
 test('Make available offline and Stop hand focus to each other', async ({ page, context }) => {
-  await page.goto('/#/settings');
+  await page.goto('/#/settings/storage');
   await serviceWorkerInControl(page);
   // Slow the viewer files down, so Stop is still there to press.
   await context.route('**/ohif/**', async (route) => {

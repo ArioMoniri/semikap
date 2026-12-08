@@ -104,7 +104,7 @@ export function OfflineAvailabilitySection() {
         {offlineStatusLine(parts)}
       </p>
       {missing.length === 0 ? (
-        <p className="text-body-sm text-muted">The viewer, the model runtime and Transformers.js are kept in this browser.</p>
+        <p className="text-body-sm text-muted">The viewer and both model runtimes are kept in this browser.</p>
       ) : progress ? (
         <div className="space-y-1">
           <Progress value={pct} aria-label="Downloading for offline use" />

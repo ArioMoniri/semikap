@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { goTo, isMacPlatform, paletteKeyAction, requestReopen, type NavTarget } from '../../lib/ui/commands';
 import { frameKeyRelay, modalBlocksShellKeys } from '../../lib/ui/frame-keys';
+import type { SettingsPlace } from '../../lib/ui/settings-pages';
+import { isEditableTarget, opensShortcuts } from '../../lib/ui/shortcuts';
 import {
   closeSettings,
   hashPicksIdc,
   historyUpdate,
   navFromHash,
+  openSettings,
   readNav,
   selectPanel,
   selectView,
@@ -17,17 +20,6 @@ import {
   type View,
   type WorkspaceId,
 } from '../../lib/ui/workspace';
-
-/**
- * Typing in a field never triggers a shortcut. Duck-typed rather than
- * `instanceof HTMLElement`, because events from the OHIF iframe carry that
- * frame's own element classes.
- */
-function isEditable(t: EventTarget | null): boolean {
-  const el = t as { tagName?: unknown; isContentEditable?: boolean } | null;
-  if (!el || typeof el.tagName !== 'string') return false;
-  return Boolean(el.isContentEditable) || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
-}
 
 /** Whether this is a Mac: ⌘K there, Ctrl+K elsewhere; Option for Alt in labels. */
 export const IS_MAC = typeof navigator !== 'undefined' && isMacPlatform(navigator);
@@ -50,13 +42,22 @@ function applyHistory(u: ReturnType<typeof historyUpdate>): void {
  * whenever they load (a viewer restart), so the keys work while the viewer
  * has focus.
  */
-export function useNav({ onPaletteKey }: { onPaletteKey?: () => void } = {}) {
+export function useNav({
+  onPaletteKey,
+  onShortcutsKey,
+}: {
+  onPaletteKey?: () => void;
+  /** `?` outside a field and outside the viewer: the Keyboard shortcuts dialog. */
+  onShortcutsKey?: () => void;
+} = {}) {
   const initialHash = useRef(window.location.hash);
   const [nav, setNav] = useState<NavState>(() => navFromHash(readNav(), initialHash.current));
   const prev = useRef<NavState | null>(null);
   const current = useRef(nav);
   const paletteKey = useRef(onPaletteKey);
   paletteKey.current = onPaletteKey;
+  const shortcutsKey = useRef(onShortcutsKey);
+  shortcutsKey.current = onShortcutsKey;
 
   useEffect(() => {
     current.current = nav;
@@ -88,13 +89,31 @@ export function useNav({ onPaletteKey }: { onPaletteKey?: () => void } = {}) {
         if (palette === 'toggle' && !blocked) paletteKey.current?.();
         return;
       }
+      const target = e.target as { ownerDocument?: unknown } | null;
+      const fromFrame = !!target?.ownerDocument && target.ownerDocument !== document;
+      if (
+        shortcutsKey.current &&
+        opensShortcuts({
+          key: e.key,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          altKey: e.altKey,
+          repeat: e.repeat,
+          targetIsEditable: isEditableTarget(e.target),
+          fromFrame,
+        })
+      ) {
+        e.preventDefault();
+        if (!blocked) shortcutsKey.current();
+        return;
+      }
       const view = viewForShortcut({
         altKey: e.altKey,
         shiftKey: e.shiftKey,
         ctrlKey: e.ctrlKey,
         metaKey: e.metaKey,
         code: e.code,
-        targetIsEditable: isEditable(e.target),
+        targetIsEditable: isEditableTarget(e.target),
       });
       if (!view) return;
       e.preventDefault();
@@ -132,6 +151,8 @@ export function useNav({ onPaletteKey }: { onPaletteKey?: () => void } = {}) {
     nav,
     select: useCallback((v: View) => setNav((n) => selectView(n, v)), []),
     exitSettings: useCallback(() => setNav((n) => closeSettings(n)), []),
+    /** Show a Settings group or page (its nav and search). */
+    openSettings: useCallback((place: SettingsPlace) => setNav((n) => openSettings(n, place)), []),
     /** Show a view or panel without toggling it (the command palette). */
     go: useCallback((to: NavTarget) => setNav((n) => goTo(n, to)), []),
     openPanel: useCallback(

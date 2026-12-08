@@ -1,7 +1,7 @@
 /**
  * One list of every model a profile has added or loaded, whatever the panel:
  * segmentation models from the Benchmark panel or the Model picker (the
- * registry in ./registry) and foundation models loaded on #/library/foundation, plus
+ * registry in ./registry) and foundation models loaded in Review › Run (Library), plus
  * the curated recommendations not yet loaded. Each row says where it came from.
  *
  * Foundation models are indexed per profile in localStorage (name, version,

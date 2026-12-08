@@ -34,7 +34,7 @@ import { downloadText } from '../../lib/ui/download';
 import { formatBytes, formatDate } from '../../lib/ui/format';
 import { KIND_LABELS } from '../../lib/ui/library-route';
 import { Button } from '../ui/Button';
-import { ConfirmDialog } from '../ui/Sheet';
+import { ConfirmDialog } from '../ui/Dialog';
 import { KeyValue } from '../ui/Panel';
 import { StatusDot, Tag } from '../ui/Tag';
 import { CollapsibleSection } from '../ui/Collapsible';

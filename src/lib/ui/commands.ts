@@ -17,6 +17,7 @@ import {
   WORKSPACES,
   isReviewMode,
   isRoutePanel,
+  openSettings,
   panelAliases,
   selectPanel,
   selectRoute,
@@ -27,6 +28,7 @@ import {
   type View,
   type WorkspaceId,
 } from './workspace';
+import type { SettingsPlace } from './settings-pages';
 
 // ---------------------------------------------------------------- titles
 
@@ -126,64 +128,23 @@ export const SETTINGS = [
   {
     id: 'theme',
     label: 'Theme',
+    page: 'appearance',
     section: 'Appearance',
     description: 'Dark matches the viewer. The viewer itself stays dark in both.',
     keywords: ['dark', 'light', 'appearance', 'colour', 'color', 'mode'],
   },
   {
-    id: 'cpu-threads',
-    label: 'CPU threads',
-    section: 'Compute',
-    description: 'Multi-threaded WASM needs a cross-origin isolated page.',
-    keywords: [
-      'compute',
-      'wasm',
-      'webgpu',
-      'gpu',
-      'acceleration',
-      'performance',
-      'speed',
-      'isolation',
-    ],
-  },
-  {
-    id: 'model-download-folder',
-    label: 'Model download folder',
-    section: 'Storage',
-    description: 'Where downloaded model weights are kept.',
-    keywords: ['storage', 'weights', 'directory', 'cache', 'disk'],
-  },
-  {
-    id: 'files',
-    label: 'Files',
-    section: 'Storage',
-    description: 'Open files and cached model weights.',
-    keywords: ['recent files', 'cached weights', 'browser storage', 'storage', 'sam weights'],
-  },
-  {
-    id: 'offline',
-    label: 'Offline use',
-    section: 'Storage',
-    description: 'Keep the viewer and model runtime in this browser so they work without a network.',
-    keywords: ['offline', 'make available offline', 'no network', 'cache', 'download', 'viewer', 'runtime'],
-  },
-  {
-    id: 'huggingface-token',
-    label: 'Hugging Face token',
-    section: 'Storage',
-    description: 'Only for gated model repositories.',
-    keywords: ['hf', 'huggingface', 'access token', 'gated', 'api key'],
-  },
-  {
-    id: 'ohif-ai-tools',
-    label: 'OHIF AI tools',
-    section: 'Viewer',
-    description: "Model files for the viewer's own AI-assisted labelmap tools.",
-    keywords: ['viewer', 'labelmap', 'ai-assisted'],
+    id: 'shortcuts',
+    label: 'Keyboard shortcuts',
+    page: 'keyboard',
+    section: 'Keyboard',
+    description: 'Press ? anywhere outside a text field to see them.',
+    keywords: ['keyboard', 'keys', 'hotkeys', 'shortcuts', 'show shortcuts'],
   },
   {
     id: 'label-schema',
     label: 'Label schema',
+    page: 'labels',
     section: 'Labels',
     description:
       'Label names, values, colours, guidelines and DICOM codes, used to match model outputs with references.',
@@ -199,32 +160,82 @@ export const SETTINGS = [
     ],
   },
   {
-    id: 'shortcuts',
-    label: 'Shortcuts',
-    title: 'Keyboard shortcuts',
-    section: 'Keyboard',
-    description:
-      'Option+Shift on a Mac. Plain Alt+digit stays with the browser. Works while the viewer has focus.',
-    keywords: ['keyboard', 'keys', 'hotkeys'],
+    id: 'gpu',
+    label: 'Graphics card',
+    page: 'compute',
+    section: 'Compute',
+    description: 'Models use it through WebGPU when the browser offers it, else the CPU.',
+    keywords: ['compute', 'webgpu', 'gpu', 'acceleration', 'backend', 'wasm', 'adapter'],
+  },
+  {
+    id: 'cpu-threads',
+    label: 'CPU threads',
+    page: 'compute',
+    section: 'Compute',
+    description: 'Multi-threaded WASM needs a cross-origin isolated page.',
+    keywords: ['compute', 'wasm', 'performance', 'speed', 'isolation', 'threads', 'coop', 'coep'],
+  },
+  {
+    id: 'model-download-folder',
+    label: 'Model download folder',
+    page: 'storage',
+    section: 'Storage',
+    description: 'Where downloaded model weights are kept.',
+    keywords: ['storage', 'weights', 'directory', 'cache', 'disk'],
+  },
+  {
+    id: 'files',
+    label: 'Files',
+    page: 'storage',
+    section: 'Storage',
+    description: 'Open files and cached model weights.',
+    keywords: ['recent files', 'cached weights', 'browser storage', 'storage', 'sam weights'],
+  },
+  {
+    id: 'offline',
+    label: 'Offline use',
+    page: 'storage',
+    section: 'Storage',
+    description: 'Keep the viewer and the model runtimes in this browser so they work without a network.',
+    keywords: ['offline', 'make available offline', 'no network', 'cache', 'download', 'viewer', 'runtime', 'transformers.js'],
+  },
+  {
+    id: 'huggingface-token',
+    label: 'Hugging Face token',
+    page: 'storage',
+    section: 'Storage',
+    description: 'Only for gated model repositories. Kept in this browser for this profile.',
+    keywords: ['hf', 'huggingface', 'access token', 'gated', 'api key'],
+  },
+  {
+    id: 'ohif-ai-tools',
+    label: 'OHIF AI tools',
+    page: 'viewer',
+    section: 'Viewer tools',
+    description: "SAM ViT-B files for the viewer's AI-assisted labelmap tools, loaded from disk.",
+    keywords: ['viewer', 'labelmap', 'ai-assisted', 'sam vit-b', 'marker guided labelmap'],
   },
   {
     id: 'network',
     label: 'Network',
-    section: 'Privacy and audit',
+    page: 'network',
+    section: 'Network',
     description: 'What leaves this device.',
-    keywords: ['privacy', 'upload', 'offline', 'internet'],
+    keywords: ['privacy', 'upload', 'offline', 'internet', 'requests'],
   },
   {
     id: 'audit-log',
-    label: 'Audit log',
-    section: 'Privacy and audit',
-    description: 'Kept in this browser. Model runs, exports and errors.',
-    keywords: ['activity log', 'history', 'events', 'privacy'],
+    label: 'Activity log',
+    page: 'activity',
+    section: 'Activity log',
+    description: 'Model runs, exports, cached models and errors, kept in this browser.',
+    keywords: ['audit log', 'audit', 'history', 'events', 'privacy'],
   },
   {
     id: 'crash-reports',
     label: 'Crash reports',
-    section: 'Privacy and audit',
+    page: 'crash-reports',
+    section: 'Crash reports',
     description:
       'Unhandled errors, with file names, IDs and dates removed. Save one to attach to a bug report.',
     keywords: ['errors', 'bug report', 'privacy'],
@@ -232,6 +243,7 @@ export const SETTINGS = [
   {
     id: 'about',
     label: 'About and updates',
+    page: 'about',
     section: 'About',
     description: 'Version, licences and updates.',
     keywords: ['version', 'update', 'licence', 'license'],
@@ -240,6 +252,9 @@ export const SETTINGS = [
   id: string;
   label: string;
   title?: string;
+  /** The settings page (or, for About, group) the row is on. */
+  page: SettingsPlace;
+  /** That page's name, as the palette shows it ("Settings › Storage"). */
   section: string;
   description: string;
   keywords: readonly string[];
@@ -271,7 +286,8 @@ export const GROUP_LABELS: Record<CommandGroup, string> = {
 /** A place in the app: Home, Settings, or a workspace and optionally one of its panels. */
 export type NavTarget =
   | { view: 'home' }
-  | { view: 'settings' }
+  /** Settings, on a group or page (its last one when not given). */
+  | { view: 'settings'; place?: SettingsPlace }
   | { [W in WorkspaceId]: { view: W; panel?: PanelId<W>; sub?: string } }[WorkspaceId];
 
 export type CommandAction =
@@ -284,6 +300,8 @@ export type CommandAction =
   | { kind: 'getting-started' }
   /** Open the Add model sheet (Library): the one place a model is added. */
   | { kind: 'add-model' }
+  /** Open the Keyboard shortcuts dialog (also on `?`). */
+  | { kind: 'shortcuts' }
   /**
    * Open a recent file again. A model still in browser storage (`modelHash`)
    * is loaded from there; anything else has to be chosen again, since the
@@ -775,6 +793,13 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     keywords: ['getting started', 'checklist', 'onboarding', 'tour', 'first steps'],
     action: { kind: 'getting-started' },
   },
+  {
+    id: 'task:show-shortcuts',
+    title: 'Show keyboard shortcuts',
+    description: 'Every key the app answers to, in one list',
+    keywords: ['keyboard', 'shortcuts', 'hotkeys', 'keys', 'key bindings'],
+    action: { kind: 'shortcuts' },
+  },
 ];
 
 /** The task cards on Home (UX spec §4), in order; the palette offers them before you type. */
@@ -800,6 +825,7 @@ function whereOf(a: CommandAction): string {
   if (a.kind === 'profiles') return 'Profiles';
   if (a.kind === 'getting-started') return VIEW_TITLES.home;
   if (a.kind === 'add-model') return VIEW_TITLES.library;
+  if (a.kind === 'shortcuts') return 'Help';
   return 'Glossary';
 }
 
@@ -810,7 +836,7 @@ function taskCommands(): Command[] {
 function settingCommands(): Command[] {
   return SETTINGS.map((s) => ({
     id: `setting:${s.id}`,
-    title: 'title' in s ? s.title : s.label,
+    title: s.label,
     description: s.description,
     group: 'settings',
     keywords: [s.label, s.section, ...s.keywords],
@@ -1203,7 +1229,7 @@ export function matchRange(title: string, query: string): [number, number] | nul
  * unlike a rail click) with its left panel expanded, on the named panel.
  */
 export function goTo(nav: NavState, to: NavTarget): NavState {
-  if (to.view === 'settings') return nav.view === 'settings' ? nav : { ...nav, view: 'settings' };
+  if (to.view === 'settings') return openSettings(nav, to.place);
   if (to.view === 'home') return nav.view === 'home' ? nav : { ...nav, view: 'home', lastWorkspace: 'home' };
   if ('panel' in to && to.panel && to.sub !== undefined) return selectRoute(nav, to.view, to.panel as never, to.sub);
   if ('panel' in to && to.panel === 'result') return selectPanel(nav, 'evaluate', 'comparisons');

@@ -4,6 +4,7 @@ import { detectBackend } from '../lib/diagnostics/gpu';
 import { appendAudit } from '../lib/fs/audit';
 import {
   requestReopen,
+  setting,
   settingAnchorId,
   type Command,
   type CommandAction,
@@ -29,6 +30,7 @@ import { StorageNotice } from './StorageNotice';
 import { CommandPalette } from './shell/CommandPalette';
 import { Rail } from './shell/Rail';
 import { RadiologyWorkspace } from './shell/RadiologyWorkspace';
+import { ShortcutsDialog } from './shell/ShortcutsDialog';
 import { StatusBar } from './shell/StatusBar';
 import { StudyContext, TopBar } from './shell/TopBar';
 import { useNav } from './shell/useNav';
@@ -156,7 +158,12 @@ export function AppShell() {
   const pushError = useAppStore((s) => s.pushError);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const togglePalette = useCallback(() => setPaletteOpen((o) => !o), []);
-  const { nav, select, exitSettings, openPanel, setPanel, go } = useNav({ onPaletteKey: togglePalette });
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const showShortcuts = useCallback(() => setShortcutsOpen(true), []);
+  const { nav, select, exitSettings, openSettings, openPanel, setPanel, go } = useNav({
+    onPaletteKey: togglePalette,
+    onShortcutsKey: showShortcuts,
+  });
   const navRef = useRef(nav);
   navRef.current = nav;
   const [width, setWidth] = usePanelWidth();
@@ -216,7 +223,7 @@ export function AppShell() {
   );
   const openSetting = useCallback(
     (id: SettingId) => {
-      go({ view: 'settings' });
+      go({ view: 'settings', place: setting(id).page });
       // After the view switch has focused the Settings page, move on to the row.
       requestAnimationFrame(() => focusWhenReady(`#${settingAnchorId(id)}`, highlightRow));
     },
@@ -243,10 +250,11 @@ export function AppShell() {
       else if (a.kind === 'setting') openSetting(a.setting);
       else if (a.kind === 'profiles') openProfilePicker();
       else if (a.kind === 'getting-started') showGettingStarted();
+      else if (a.kind === 'shortcuts') showShortcuts();
       else if (a.kind === 'reopen') void reopenRecent(a, go);
       else if (a.kind === 'add-model') addModel();
     },
-    [go, goFromPalette, openSetting, showGettingStarted, addModel]
+    [go, goFromPalette, openSetting, showGettingStarted, showShortcuts, addModel]
   );
   const reopen = useCallback(
     (a: Extract<CommandAction, { kind: 'reopen' }>) => void reopenRecent(a, go),
@@ -336,7 +344,15 @@ export function AppShell() {
           {shown('library') && (
             <LibraryWorkspace nav={nav} hidden={view !== 'library'} onGo={go} />
           )}
-          {view === 'settings' && <SettingsPage onExit={exitSettings} />}
+          {view === 'settings' && (
+            <SettingsPage
+              place={nav.settings}
+              onPlace={openSettings}
+              onOpenSetting={openSetting}
+              onShowShortcuts={showShortcuts}
+              onExit={exitSettings}
+            />
+          )}
         </div>
       </div>
       <StatusBar />
@@ -347,10 +363,12 @@ export function AppShell() {
         onSetting={openSetting}
         onProfiles={openProfilePicker}
         onGettingStarted={showGettingStarted}
+        onShortcuts={showShortcuts}
         onReopen={reopen}
         onAddModel={addModel}
       />
       <AddModelSheet />
+      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       <Toaster />
     </div>
   );
