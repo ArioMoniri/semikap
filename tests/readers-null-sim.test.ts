@@ -49,3 +49,25 @@ describe('an AI as good as the readers, against the readers’ majority', () => 
     expect(s.above).toBeLessThanOrEqual(0.025);
   });
 });
+
+describe('3 readers on 30 cases: the interval is BCa (issue #116)', () => {
+  it('“Above” by chance less often than with the percentile interval, and near its nominal 2.5%', () => {
+    const rng = mulberry32(116);
+    const flip = (t: string) => (t === 'pos' ? 'neg' : 'pos');
+    const read = (t: string) => (rng() < ACCURACY ? t : flip(t));
+    const runs = 1000;
+    let usual = 0;
+    let percentile = 0;
+    for (let run = 0; run < runs; run++) {
+      const truth = Array.from({ length: 30 }, () => (rng() < 0.5 ? 'pos' : 'neg'));
+      const values = truth.map((t) => [read(t), read(t), read(t)]);
+      const ai = truth.map(read);
+      const input = { readers: ['Reader 1', 'Reader 2', 'Reader 3'], values, ai };
+      if (readersVsAi(input, { samples: 500 }).difference!.low > 0) usual++;
+      if (readersVsAi(input, { samples: 500, interval: 'percentile' }).difference!.low > 0) percentile++;
+    }
+    console.info(`3 readers, 30 cases, ${runs} tables: above by chance ${((usual / runs) * 100).toFixed(1)}% (percentile ${((percentile / runs) * 100).toFixed(1)}%)`);
+    expect(usual).toBeLessThan(percentile);
+    expect(usual / runs).toBeLessThanOrEqual(0.05);
+  });
+});

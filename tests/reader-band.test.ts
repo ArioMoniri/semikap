@@ -210,7 +210,8 @@ describe('readers against a reference, on case-level reads', () => {
   });
 
   it('the bootstrap interval resamples cases and recomputes every delta (seeded, so the same each time)', () => {
-    const r = readersVsAi({ readers: names, values, ai });
+    // The percentile interval, against a slow version; the BCa interval is pinned on a larger table below.
+    const r = readersVsAi({ readers: names, values, ai }, { interval: 'percentile' });
     // The same interval worked out the slow way: resample the table's rows and score it again.
     const rng = mulberry32(READERS_BOOTSTRAP_SEED);
     const stats: number[] = [];
@@ -234,7 +235,22 @@ describe('readers against a reference, on case-level reads', () => {
     const q = (p: number) => stats[Math.round(p * (stats.length - 1))]!;
     expect(r.difference!.low).toBeCloseTo(q(0.025), 12);
     expect(r.difference!.high).toBeCloseTo(q(0.975), 12);
-    expect(readersVsAi({ readers: names, values, ai }).difference).toEqual(r.difference);
+    expect(readersVsAi({ readers: names, values, ai }, { interval: 'percentile' }).difference).toEqual(r.difference);
+  });
+
+  it('pins the interval on a larger table: 60 cases, 4 readers (issue #116; another seed moves it)', () => {
+    const rng = mulberry32(60);
+    const flip = (t: string) => (t === 'pos' ? 'neg' : 'pos');
+    const read = (t: string, p: number) => (rng() < p ? t : flip(t));
+    const truth = Array.from({ length: 60 }, () => (rng() < 0.5 ? 'pos' : 'neg'));
+    const big = truth.map((t) => [0.85, 0.8, 0.75, 0.8].map((p) => read(t, p)));
+    const bigAi = truth.map((t) => read(t, 0.85));
+    const four = ['Reader 1', 'Reader 2', 'Reader 3', 'Reader 4'];
+    const d = readersVsAi({ readers: four, values: big, ai: bigAi }).difference!;
+    // Exact bounds of the BCa interval with the fixed seed (percentile would give -0.0333 to 0.1458).
+    expect(d).toEqual({ mean: 0.0625, low: -0.04166666666666667, high: 0.1375, n: 60, method: 'bootstrap' });
+    const other = readersVsAi({ readers: four, values: big, ai: bigAi }, { seed: 1 }).difference!;
+    expect([other.low, other.high]).not.toEqual([d.low, d.high]);
   });
 
   it('the review’s case: readers a, a, b and the AI a gives no free win to the AI on ties', () => {

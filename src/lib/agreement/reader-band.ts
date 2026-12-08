@@ -18,6 +18,7 @@
 import type { BenchmarkRecord } from '../benchmark/types';
 import { studentTQuantile } from '../stats/paired-t';
 import { mulberry32 } from '../stats/paired-tests';
+import { normalCdf, normalQuantile } from '../stats/normal';
 
 /** One case's reader-to-reader Dice, one value per pair of readers. */
 export interface ReaderCaseAgreement {
@@ -211,7 +212,7 @@ export const READER_BAND_NOTE =
  * the AI against that same ref₋ⱼ on the same cases: the cases where reader j
  * and the AI both read and ref₋ⱼ is not a tie. δⱼ is the AI's agreement
  * minus reader j's on those cases; the difference is the mean of δⱼ over
- * the readers, with a 95% case bootstrap (cases resampled, everything
+ * the readers, with a 95% BCa case bootstrap (cases resampled, everything
  * recomputed, seeded). The AI's point on the readers' range is its mean
  * agreement over the ref₋ⱼ, so the point minus the readers' mean is the
  * difference. An AI exchangeable with the readers then comes out level with
@@ -286,7 +287,7 @@ export function majorityRead(reads: ReadonlyArray<string | null | undefined>): s
 
 const avg = (xs: readonly number[]) => (xs.length ? mean(xs) : NaN);
 
-export function readersVsAi(input: ReadsInput, opts: { samples?: number; seed?: number } = {}): ReadersVsAi {
+export function readersVsAi(input: ReadsInput, opts: { samples?: number; seed?: number; interval?: 'percentile' | 'bca' } = {}): ReadersVsAi {
   const column = !!input.reference;
   const nCases = input.values.length;
   const k = input.readers.length;
@@ -371,23 +372,27 @@ export function readersVsAi(input: ReadsInput, opts: { samples?: number; seed?: 
 
 /**
  * The mean over readers of δⱼ (the AI minus reader j on reader j's cases),
- * and its 95% percentile interval from resampling the cases with
- * replacement (seeded mulberry32, the percentile rule of
- * stats/paired-tests.ts bootstrapDiffCI). A resample where a reader has no
- * case leaves that reader out of that resample's mean.
+ * and its 95% interval from resampling the cases with replacement (seeded
+ * mulberry32). The interval is BCa: the percentiles (the rule of
+ * stats/paired-tests.ts bootstrapDiffCI) shifted for the resamples' bias
+ * and for skew, from a leave-one-case-out jackknife (Efron 1987). With 3
+ * readers the plain percentile interval said "above" by chance about 6% of
+ * the time on 30 cases, against 2.5% (issue #116); `interval: 'percentile'`
+ * keeps it for comparison. A resample where a reader has no case leaves
+ * that reader out of that resample's mean.
  */
 function consensusBootstrap(
   judged: readonly (readonly boolean[])[],
   aiRight: readonly (readonly number[])[],
   readerRight: readonly (readonly number[])[],
-  opts: { samples?: number; seed?: number }
+  opts: { samples?: number; seed?: number; interval?: 'percentile' | 'bca' }
 ): { mean: number; low: number; high: number } {
   const n = judged.length;
   const k = judged[0]?.length ?? 0;
-  const statistic = (draw: (i: number) => number): number => {
+  const statistic = (draw: (i: number) => number, m = n): number => {
     const sum = new Array<number>(k).fill(0);
     const cnt = new Array<number>(k).fill(0);
-    for (let t = 0; t < n; t++) {
+    for (let t = 0; t < m; t++) {
       const i = draw(t);
       for (let j = 0; j < k; j++) {
         if (!judged[i]![j]) continue;
@@ -410,5 +415,22 @@ function consensusBootstrap(
   if (n < 2 || stats.length === 0) return { mean: observed, low: NaN, high: NaN };
   stats.sort((x, y) => x - y);
   const q = (p: number) => stats[Math.min(stats.length - 1, Math.max(0, Math.round(p * (stats.length - 1))))]!;
-  return { mean: observed, low: q(0.025), high: q(0.975) };
+  if (opts.interval === 'percentile') return { mean: observed, low: q(0.025), high: q(0.975) };
+  // BCa: bias from the share of resamples below the estimate, acceleration from the case jackknife.
+  const below = stats.filter((x) => x < observed).length + 0.5 * stats.filter((x) => x === observed).length;
+  const z0 = normalQuantile(Math.min(1 - 1e-9, Math.max(1e-9, below / stats.length)));
+  const jack: number[] = [];
+  for (let leave = 0; leave < n; leave++) {
+    const x = statistic((t) => (t < leave ? t : t + 1), n - 1);
+    if (Number.isFinite(x)) jack.push(x);
+  }
+  const jm = mean(jack);
+  const s2 = jack.reduce((acc, x) => acc + (jm - x) ** 2, 0);
+  const s3 = jack.reduce((acc, x) => acc + (jm - x) ** 3, 0);
+  const a = s2 > 0 ? s3 / (6 * s2 ** 1.5) : 0;
+  const adj = (alpha: number) => {
+    const z = normalQuantile(alpha);
+    return normalCdf(z0 + (z0 + z) / (1 - a * (z0 + z)));
+  };
+  return { mean: observed, low: q(adj(0.025)), high: q(adj(0.975)) };
 }
