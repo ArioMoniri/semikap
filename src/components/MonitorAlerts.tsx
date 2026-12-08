@@ -12,6 +12,7 @@ import {
   RULE_METRICS,
   RULE_METRIC_LABELS,
   RULE_PRESETS,
+  newFiringsAnnouncement,
   RULE_STATUS_LABELS,
   SUGGESTED_RULE,
   defaultRuleName,
@@ -554,6 +555,13 @@ export function MonitorAlerts({
       setDecideGroup({ id: g.id, request: requests });
     } else if (loaded) clearAlertsFocus();
   }, [groups, loaded, requests]);
+  // One polite line when new firings arrive (not one per firing, and not on the first read).
+  const waiting = groups.reduce((n, g) => n + g.pending, 0);
+  const [arrivals, setArrivals] = useState<{ before: number | null; text: string | null }>({ before: null, text: null });
+  useEffect(() => {
+    if (!loaded) return;
+    setArrivals((a) => (a.before === waiting ? a : { before: waiting, text: newFiringsAnnouncement(a.before, waiting) }));
+  }, [loaded, waiting]);
   const [notice, setNotice] = useState<string | null>(null);
   const own = useMemo(() => rows.filter((r) => !r.builtIn), [rows]);
   const s = SUGGESTED_RULE.draft;
@@ -658,6 +666,9 @@ export function MonitorAlerts({
         </p>
       </section>
 
+      <p role="status" className="sr-only" data-testid="alerts-arrivals">
+        {arrivals.text ?? ''}
+      </p>
       {groups.length > 0 && (
         <StopRuleHistory groups={groups} decidedBy={decidedBy} onDecide={decide} actions={actions} decideGroup={decideGroup} />
       )}

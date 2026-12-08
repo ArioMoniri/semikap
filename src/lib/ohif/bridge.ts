@@ -41,7 +41,8 @@ import type { ConvertModality } from './nifti-to-dicom';
 import { planeFromCamera, type ViewPlane } from './planes';
 import { geometryFromImagePlanes, sliceSpacingWarning, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
 import { applySegmentOrigins, lo, SegmentProvenance, type SegmentAlgorithm, type SegmentOrigin } from './seg-provenance';
-import { applySchemaToSegDataset } from '../labels/dicom';
+import { applySchemaToSegDataset, type SegmentLabelRef } from '../labels/dicom';
+import type { LabelList } from '../labels/lists';
 import type { LabelSchema } from '../labels/schema';
 
 /* ----------------------------- OHIF surface ------------------------------ */
@@ -283,6 +284,8 @@ export class OhifBridge {
   private viewerErrors: string[] = [];
   /** What wrote each segmentation the bridge created, and whether a person may have edited it since. */
   private provenance = new SegmentProvenance();
+  /** By segmentation, then segment index: the label list and value each segment was made from. */
+  private labelRefs = new Map<string, Map<number, SegmentLabelRef>>();
   /** OHIF documents whose segmentation edits are tracked. */
   private editWatched = new WeakSet<object>();
   /**
@@ -1186,7 +1189,7 @@ export class OhifBridge {
     }
     if (input.labels.length !== nx * ny * nz) throw new Error('Mask size does not match its dimensions');
     const segments: Record<number, { label: string; active?: boolean }> = {};
-    const specs = input.segments.length ? input.segments : [{ index: 1, label: 'Segment 1' }];
+    const specs: SegmentSpec[] = input.segments.length ? input.segments : [{ index: 1, label: 'Segment 1' }];
     specs.forEach((seg, i) => {
       segments[seg.index] = { label: seg.label, ...(i === 0 ? { active: true } : {}) };
     });
@@ -1196,6 +1199,11 @@ export class OhifBridge {
     });
     this.trackEdits();
     if (input.algorithm) this.provenance.recordWrite(segmentationId, input.algorithm, input.labels, specs.map((x) => x.index));
+    const refs = new Map<number, SegmentLabelRef>();
+    for (const x of specs) {
+      if (x.labelListId && x.labelValue !== undefined) refs.set(x.index, { labelListId: x.labelListId, labelValue: x.labelValue });
+    }
+    if (refs.size) this.labelRefs.set(segmentationId, refs);
     const seg = s.segmentationService.getSegmentation(segmentationId);
     const lm = seg?.representationData.Labelmap;
     if (!lm?.imageIds) throw new Error('OHIF did not create a labelmap for this series');
@@ -1247,7 +1255,10 @@ export class OhifBridge {
     if (removed) {
       svc.subscribe(removed, (p) => {
         const id = idOf(p);
-        if (id) this.provenance.forget(id);
+        if (id) {
+          this.provenance.forget(id);
+          this.labelRefs.delete(id);
+        }
       });
     }
   }
@@ -1394,12 +1405,21 @@ export class OhifBridge {
     }));
   }
 
+  /** The label list and value each segment of a segmentation was made from (by segment index). */
+  segmentLabelRefs(segmentationId: string): Map<number, SegmentLabelRef> {
+    return new Map(this.labelRefs.get(segmentationId) ?? []);
+  }
+
   /**
    * A segmentation as a DICOM-SEG file (Part-10 bytes), built by OHIF's
-   * `generateSegmentation` command against the series it labels. With a
-   * label schema, segments it knows get its coded concepts and colours.
+   * `generateSegmentation` command against the series it labels. Segments
+   * get the coded concepts and colours of their label: found by the list and
+   * value they were made from (in `lists`), else by name in `schema`.
    */
-  async dicomSegBytes(segmentationId: string, opts: { schema?: LabelSchema | null } = {}): Promise<Uint8Array<ArrayBuffer>> {
+  async dicomSegBytes(
+    segmentationId: string,
+    opts: { schema?: LabelSchema | null; lists?: readonly LabelList[] } = {}
+  ): Promise<Uint8Array<ArrayBuffer>> {
     const cm = this.win().commandsManager;
     if (!cm) throw new Error('OHIF commands are not available');
     if (!this.services().segmentationService.getSegmentation(segmentationId)) throw new Error('Segmentation not found');
@@ -1410,7 +1430,7 @@ export class OhifBridge {
     const dataset = structuredClone(out.dataset);
     const origins = await this.segmentOrigins(segmentationId);
     nameSegDataset(dataset, this.services().segmentationService.getSegmentation(segmentationId)?.label, origins);
-    applySchemaToSegDataset(dataset, opts.schema ?? null);
+    applySchemaToSegDataset(dataset, opts.schema ?? null, { refs: this.segmentLabelRefs(segmentationId), lists: opts.lists ?? [] });
     return segDatasetToPart10(dataset);
   }
 

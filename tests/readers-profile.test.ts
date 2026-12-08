@@ -15,7 +15,8 @@ vi.mock('../src/lib/foundation/runtime', () => ({
 
 const { setStorageEnv } = await import('../src/lib/fs/storage-probe');
 const { createProfile, DEFAULT_PROFILE_ID, ensureLocalDefaultProfile } = await import('../src/lib/workspace/profiles');
-const { labelSchemaKey, loadLabelSchema, saveLabelSchema, useLabelSchemaStore } = await import('../src/lib/labels/store');
+const { labelListsKey, loadLabelLists, saveLabelLists, useLabelSchemaStore } = await import('../src/lib/labels/store');
+const { activeList, addList, emptyLists } = await import('../src/lib/labels/lists');
 const { EXAMPLE_LABEL_SCHEMAS } = await import('../src/lib/labels/examples');
 const { loadReaderCases, memoryKV, saveReaderCases } = await import('../src/lib/state/profile-data');
 const { useBenchmarkStore } = await import('../src/lib/state/benchmarkStore');
@@ -43,6 +44,11 @@ function fakeLocalStorage() {
 }
 
 const [organs, brain] = [EXAMPLE_LABEL_SCHEMAS[0]!, EXAMPLE_LABEL_SCHEMAS[1]!];
+type Schema = (typeof EXAMPLE_LABEL_SCHEMAS)[number];
+/** A profile's label lists: one list, active, or none. */
+const saveLabelSchema = (profileId: string, schema: Schema | null) =>
+  saveLabelLists(profileId, schema ? addList(emptyLists(), schema, { id: 'l1', at: '2026-12-01T00:00:00.000Z' }) : emptyLists());
+const loadLabelSchema = (profileId: string | null) => activeList(loadLabelLists(profileId))?.schema ?? null;
 const caseA: ReaderCaseAgreement = { caseId: 'case-00000000000000a1', readers: ['Reader 1', 'Reader 2'], pairDice: [{ a: 'Reader 1', b: 'Reader 2', value: 0.8 }] };
 const caseB: ReaderCaseAgreement = { caseId: 'case-00000000000000b2', readers: ['Reader 1', 'Reader 2'], pairDice: [{ a: 'Reader 1', b: 'Reader 2', value: 0.7 }] };
 
@@ -65,16 +71,11 @@ describe('label schema per profile', () => {
     saveLabelSchema(other.id, brain);
     expect(loadLabelSchema(DEFAULT_PROFILE_ID)?.name).toBe(organs.name);
     expect(loadLabelSchema(other.id)?.name).toBe(brain.name);
-    expect(labelSchemaKey(other.id).endsWith(`__u_${other.id}`)).toBe(true);
+    expect(labelListsKey(other.id).endsWith(`__u_${other.id}`)).toBe(true);
     saveLabelSchema(other.id, null);
     expect(loadLabelSchema(other.id)).toBeNull();
     expect(loadLabelSchema(DEFAULT_PROFILE_ID)?.name).toBe(organs.name);
     expect(loadLabelSchema(null)).toBeNull();
-  });
-
-  it('ignores a stored schema that no longer parses', () => {
-    ls.setItem(labelSchemaKey(DEFAULT_PROFILE_ID), '{"schema":"other"}');
-    expect(loadLabelSchema(DEFAULT_PROFILE_ID)).toBeNull();
   });
 
   it('shows the active profile’s schema and follows a switch; edits go to the shown profile', async () => {
@@ -87,7 +88,7 @@ describe('label schema per profile', () => {
       expect(useLabelSchemaStore.getState().schema?.name).toBe(organs.name);
       useBenchmarkStore.getState().setCurrentProfile(other.id);
       expect(useLabelSchemaStore.getState().schema).toBeNull();
-      useLabelSchemaStore.getState().setSchema(brain);
+      useLabelSchemaStore.getState().update((r) => addList(r, brain, { id: 'l2', at: '2026-12-01T00:00:00.000Z' }));
       expect(loadLabelSchema(other.id)?.name).toBe(brain.name);
       expect(loadLabelSchema(DEFAULT_PROFILE_ID)?.name).toBe(organs.name);
       useBenchmarkStore.getState().setCurrentProfile(DEFAULT_PROFILE_ID);

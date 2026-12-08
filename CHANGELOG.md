@@ -24,7 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   records, Alerts leads with the import empty state and the 4 built-in rules fold into one line;
   History and the audit log appear once they have content, and the audit log is collapsed to its
   status, linked from Settings › Activity log. Conditions and firings use plain names with the
-  technical name once in a glossary term (new terms: early-warning limit (CUSUM), gradual shift
+  technical name once in a glossary term (new terms: running-total limit (CUSUM), gradual shift
   (Page-Hinkley), mix shift (PSI), chi-square and KS tests). Each firing names the period it covers,
   then when it was found, and offers next steps: open the exams behind it (Agreement for that
   period only; the checks still use every exam) and compare with the periods just before, with
@@ -32,6 +32,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   card lists up to 3 rules with model and date and a Decide button that opens that rule's decision
   form in Alerts. The alarm rule moved out of the panel into pure, tested functions
   (`alarmTriggers`, `newAlarmEvents`); audit record kinds and the hash chain are unchanged.
+- **Library › Label lists, and Annotate in Review › Segment (#94).** A profile now keeps several label
+  lists, one of them in use. Library › Label lists (`#/library/labels`; `#/settings/labels` and the
+  palette's "labels" open it) lists Name · Labels · Used by · Updated, offers the four bundled example
+  lists when empty, and imports or exports `tamias.labelschema.v1` JSON. Details edits labels in place
+  (colour, name, guideline), reorders them by drag, with Move up and Move down, or with the arrow keys
+  on the handle, retires instead of deleting (values are never reused), and shows one Checks chip for
+  codes marked for checking. The single schema a profile kept before moves in as the first list, in
+  use, with every label and value; the old entry is left as it was. Settings keeps one row, "Label
+  lists are in Library". Review › Segment has one "Label list" chooser with "Manage in Library"; it
+  only names new segments ("Only affects new segments"), and the list results are scored with is
+  the one chosen with Library's "Use this list". New SAM segments take the chosen label's name and
+  colour (the first label by default, and again after switching lists) and remember the list and
+  label value, so the segmentation export finds the label's codes after a rename. Renaming a label
+  keeps its old name as a synonym. New scores record the list and a hash of its labels; a
+  comparison's Summary says "Some results were scored with a different label list." when they
+  differ. Retire offers Undo for 10 seconds, retired labels are listed under their count, and
+  moves are announced ("Spleen moved to 3 of 6"). Two tabs editing lists no longer overwrite each
+  other. Home's Annotate (`…/segment?annotate=1`) focuses the chooser, or asks to choose a list or
+  add an example one.
 - **Evaluate › A comparison's page.** A saved comparison opens at `#/evaluate/<id>/<tab>` with five
   tabs over its own results (UX spec §3.3). Summary gives the verdict sentence and chip, the
   headline measures with "Higher is better" or "Lower is better", one plain line on what the

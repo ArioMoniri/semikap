@@ -850,6 +850,47 @@ describe('OhifBridge', () => {
     expect(await bridge.segmentOrigins(segId)).toEqual(new Map());
   });
 
+  it('exports a segment by the label list and value it was made with, after the label is renamed', async () => {
+    const { win, events } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const { EXAMPLE_LABEL_SCHEMAS } = await import('../src/lib/labels/examples');
+    const lists = await import('../src/lib/labels/lists');
+    const at = '2026-12-01T10:00:00.000Z';
+    let rec = lists.addList(lists.emptyLists(), EXAMPLE_LABEL_SCHEMAS[0]!, { id: 'list-1', at });
+    const segId = await bridge.writeLabelmap({
+      labels: new Uint8Array(12).fill(1),
+      dims: [3, 2, 2],
+      segments: [{ index: 1, label: 'Liver', color: '#d55e00', labelListId: 'list-1', labelValue: 1 }],
+      name: 'Annotation',
+    });
+    // Renamed in Library after the segment was made; the segment keeps its old name.
+    rec = lists.updateListLabel(rec, 'list-1', 1, { name: 'Hepatic' }, at);
+    rec = lists.updateListLabel(rec, 'list-1', 1, { synonyms: [] }, at);
+    const dataset = {
+      _meta: { TransferSyntaxUID: { Value: ['1.2.840.10008.1.2.1'] } },
+      SOPClassUID: '1.2.840.10008.5.1.4.1.1.66.4',
+      SOPInstanceUID: '2.25.1234',
+      StudyInstanceUID: '1.2.3',
+      SeriesInstanceUID: '2.25.99',
+      Modality: 'SEG',
+      SegmentSequence: [{ SegmentNumber: '1', SegmentLabel: 'Liver', SegmentAlgorithmType: 'MANUAL' }],
+    };
+    win.commandsManager = { runCommand: () => ({ dataset: structuredClone(dataset) }) };
+    const { parseDicomPart10 } = await import('../src/lib/ohif/dicom-json');
+    const segment = async (opts: Parameters<typeof bridge.dicomSegBytes>[1]) =>
+      (parseDicomPart10(await bridge.dicomSegBytes(segId, opts)).SegmentSequence as Array<Record<string, unknown>>)[0]!;
+    // Even with the synonym removed, the list and value find the label.
+    expect(await segment({ schema: rec.lists[0]!.schema, lists: rec.lists })).toMatchObject({
+      SegmentLabel: 'Hepatic',
+      SegmentedPropertyTypeCodeSequence: [{ CodeValue: '10200004', CodingSchemeDesignator: 'SCT' }],
+    });
+    // Without the list the name no longer matches, and OHIF's segment stands.
+    expect((await segment({ schema: rec.lists[0]!.schema, lists: [] })).SegmentLabel).toBe('Liver');
+    // A removed segmentation is forgotten.
+    for (const cb of events.get('evt:SEGMENTATION_REMOVED') ?? []) cb({ segmentationId: segId });
+    expect(bridge.segmentLabelRefs(segId)).toEqual(new Map());
+  });
+
   it('forwards OHIF events', () => {
     const { win, events } = fakeOhif();
     const { bridge } = bridgeWith(win);

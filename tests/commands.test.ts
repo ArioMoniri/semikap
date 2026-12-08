@@ -112,6 +112,11 @@ describe('command registry', () => {
 
   it('has a Settings entry for every settings row, with a stable anchor id', () => {
     for (const s of SETTINGS) {
+      // Label lists moved to Library (#94): the palette opens them there.
+      if (s.id === 'label-schema') {
+        expect(STATIC_COMMANDS.some((x) => x.id === 'goto:library/labels')).toBe(true);
+        continue;
+      }
       const c = STATIC_COMMANDS.find(
         (x) => x.action.kind === 'setting' && x.action.setting === s.id
       );
@@ -127,7 +132,8 @@ describe('command registry', () => {
   it('marks four Home tasks, in the order Home shows them', () => {
     expect(HOME_TASKS).toHaveLength(4);
     for (const c of HOME_TASKS) expect(c.group).toBe('tasks');
-    expect(HOME_TASKS.map((c) => [c.title, goesTo(c)])).toEqual([
+    const opens = (c: Command) => (c.action.kind === 'reopen' ? c.action.to : goesTo(c));
+    expect(HOME_TASKS.map((c) => [c.title, opens(c)])).toEqual([
       ['Compare two models', { view: 'evaluate', panel: 'new' }],
       ['Check a model over time', { view: 'monitor', panel: 'overview' }],
       ['Review a study', { view: 'radiology', panel: 'open' }],
@@ -306,8 +312,10 @@ describe('search ranking', () => {
     expect(hits.some((c) => c.title === 'Classification and detection')).toBe(true);
   });
 
-  it('finds the Labels settings row and the Readers section', () => {
-    expect(flat('label schema')[0]?.id).toBe('setting:label-schema');
+  it('finds Library › Label lists and the Readers section', () => {
+    expect(flat('label schema')[0]?.id).toBe('goto:library/labels');
+    expect(flat('label list')[0]?.id).toBe('goto:library/labels');
+    expect(flat('label').some((c) => c.id === 'setting:label-schema')).toBe(false);
     const readers = flat('consensus').find((c) => c.id === 'task:readers');
     expect(goesTo(readers)).toEqual({ view: 'evaluate', panel: 'score' });
   });
@@ -404,6 +412,16 @@ describe('Library › Datasets', () => {
   });
 });
 
+describe('Annotate (#94)', () => {
+  it('opens Review › Segment with the label list chooser focused', () => {
+    expect(STATIC_COMMANDS.find((c) => c.id === 'task:annotate')?.action).toEqual({
+      kind: 'reopen',
+      to: { view: 'radiology', panel: 'segment' },
+      picker: 'radiology-annotate',
+    });
+  });
+});
+
 describe('Review (UX spec §3.2)', () => {
   it('lists both viewers with the same four steps, under Review', () => {
     for (const ws of ['radiology', 'pathology'] as const) {
@@ -455,7 +473,7 @@ describe('Enter runs the best match (review M2, M3)', () => {
     ['import', 'task:import-results'],
     ['profile', 'task:profiles'],
     ['delete profile', 'task:profiles'],
-    ['labels', 'setting:label-schema'],
+    ['labels', 'goto:library/labels'],
     ['readers', 'task:readers'],
     ['stapl', 'task:readers'],
     ['kappa', 'task:readers'],

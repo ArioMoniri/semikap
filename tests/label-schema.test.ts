@@ -20,6 +20,7 @@ import {
   type LabelSchema,
 } from '../src/lib/labels/schema';
 import { EXAMPLE_LABEL_SCHEMAS } from '../src/lib/labels/examples';
+import { addList, emptyLists, updateListLabel } from '../src/lib/labels/lists';
 import { applySchemaToSegDataset, codeItem, hexToDicomLab } from '../src/lib/labels/dicom';
 import { alignToLabelSchema } from '../src/lib/benchmark/label-names';
 import { segDatasetToPart10 } from '../src/lib/ohif/dicom-seg';
@@ -212,6 +213,38 @@ describe('schema codes in DICOM-SEG', () => {
       SegmentedPropertyCategoryCodeSequence: [{ CodeValue: '85756007', CodingSchemeDesignator: 'SCT' }],
       SegmentedPropertyTypeCodeSequence: [{ CodeValue: '85756007', CodingSchemeDesignator: 'SCT' }],
     });
+  });
+
+  it('exports an old "Liver" segment with its codes after the label is renamed "Hepatic"', () => {
+    let rec = addList(emptyLists(), organs, { id: 'list-1', at: '2026-12-01T10:00:00.000Z' });
+    rec = updateListLabel(rec, 'list-1', 1, { name: 'Hepatic' }, '2026-12-01T10:01:00.000Z');
+    const renamed = rec.lists[0]!.schema;
+    const dataset = (label: string) => ({ SegmentSequence: [{ SegmentNumber: '1', SegmentLabel: label, SegmentAlgorithmType: 'MANUAL' }] });
+    const liverCodes = {
+      SegmentLabel: 'Hepatic',
+      SegmentedPropertyCategoryCodeSequence: [{ CodeValue: '91723000', CodingSchemeDesignator: 'SCT' }],
+      SegmentedPropertyTypeCodeSequence: [{ CodeValue: '10200004', CodingSchemeDesignator: 'SCT', CodeMeaning: 'Liver' }],
+      RecommendedDisplayCIELabValue: hexToDicomLab('#d55e00'),
+    };
+
+    // By the list and value the segment was made with.
+    const byRef = dataset('Liver');
+    const refs = new Map([[1, { labelListId: 'list-1', labelValue: 1 }]]);
+    expect(applySchemaToSegDataset(byRef, null, { refs, lists: rec.lists })).toEqual({ matched: ['Hepatic'], unmatched: [] });
+    expect(byRef.SegmentSequence[0]).toMatchObject(liverCodes);
+
+    // The list and value win over the name.
+    const misnamed = dataset('Spleen');
+    applySchemaToSegDataset(misnamed, renamed, { refs, lists: rec.lists });
+    expect(misnamed.SegmentSequence[0]).toMatchObject(liverCodes);
+
+    // Without them (an older segment, or a list since deleted), by name: the old name is now a synonym.
+    const byName = dataset('Liver');
+    expect(applySchemaToSegDataset(byName, renamed, { refs, lists: [] })).toEqual({ matched: ['Hepatic'], unmatched: [] });
+    expect(byName.SegmentSequence[0]).toMatchObject(liverCodes);
+    const plain = dataset('Liver');
+    applySchemaToSegDataset(plain, renamed);
+    expect(plain.SegmentSequence[0]).toMatchObject(liverCodes);
   });
 });
 

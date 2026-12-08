@@ -328,7 +328,8 @@ function nextPeriod(key: string, unit: PeriodUnit): string {
 }
 
 /** The period before `key`: "2025-01" → "2024-12", "2021-W01" → "2020-W53". */
-function prevPeriod(key: string, unit: PeriodUnit): string {
+/** The period before `key` ("2024-01" → "2023-12"; "2021-W01" → "2020-W53"). */
+export function prevPeriod(key: string, unit: PeriodUnit): string {
   if (unit === 'month') {
     const [y, m] = key.split('-').map(Number) as [number, number];
     return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
@@ -540,8 +541,10 @@ const BUILT_IN: ReadonlyArray<{ layer: DriftLayer; name: string; watches: string
     watches: 'Agreement with the reader',
     condition: (l) => [
       'Falls from the baseline: past the ',
-      { term: 'cusum', text: `early-warning limit ${l.cusumH} (CUSUM)` },
-      `, or a clear drop (p below ${l.alpha})`,
+      { term: 'cusum', text: `running-total limit ${l.cusumH} (CUSUM)` },
+      ', or a clear drop (',
+      { term: 'alpha', text: `p below ${l.alpha}` },
+      ')',
     ],
   },
   {
@@ -550,7 +553,7 @@ const BUILT_IN: ReadonlyArray<{ layer: DriftLayer; name: string; watches: string
     watches: 'AI positive rate and scores',
     condition: (l) => [
       'Moves from the baseline: past the ',
-      { term: 'cusum', text: `early-warning limit ${l.cusumH} (CUSUM)` },
+      { term: 'cusum', text: `running-total limit ${l.cusumH} (CUSUM)` },
       ', or a ',
       { term: 'page-hinkley', text: 'gradual shift (Page-Hinkley)' },
     ],
@@ -566,7 +569,9 @@ const BUILT_IN: ReadonlyArray<{ layer: DriftLayer; name: string; watches: string
       { term: 'chi-square', text: 'chi-square' },
       ' or ',
       { term: 'ks', text: 'KS' },
-      ` test, p below ${l.alpha} after `,
+      ' test, ',
+      { term: 'alpha', text: `p below ${l.alpha}` },
+      ' after ',
       { term: 'holm', text: 'Holm' },
       ')',
     ],
@@ -575,7 +580,13 @@ const BUILT_IN: ReadonlyArray<{ layer: DriftLayer; name: string; watches: string
     layer: 'embedding',
     name: 'Input change (images)',
     watches: 'Images compared with a reference set',
-    condition: (l) => ['The ', { term: 'input-change', text: 'image check' }, ` finds the sets differ (p below ${l.alpha}). Run it under Inputs`],
+    condition: (l) => [
+      'The ',
+      { term: 'input-change', text: 'image check' },
+      ' finds the sets differ (',
+      { term: 'alpha', text: `p below ${l.alpha}` },
+      '). Run it under Inputs',
+    ],
   },
 ];
 
@@ -655,7 +666,7 @@ export interface HistoryGroup {
 /** The name of the rule that opened `e`, from the event alone: the built-in rule's, or the name the rule had when it fired. */
 export function firingRuleName(e: Pick<StopRuleEntry, 'key' | 'trigger'>): string {
   const builtIn = e.key.startsWith(RULE_KEY) ? undefined : BUILT_IN.find((b) => b.layer === e.trigger.layer);
-  return builtIn?.name ?? e.trigger.ruleName ?? (e.trigger.ruleLabel ?? '').split(': ')[0] ?? 'Stop rule';
+  return builtIn?.name || e.trigger.ruleName || (e.trigger.ruleLabel ?? '').split(': ')[0] || 'Stop rule';
 }
 
 /** Firings grouped by the rule that opened them, the group with the newest firing first. */
@@ -696,7 +707,8 @@ const LAYER_WORDS: Record<DriftLayer, string> = {
 
 /** What each built-in method is called in a firing's heading; its technical name goes in a Term. */
 const PLAIN_METHODS: Readonly<Record<string, string>> = {
-  'bernoulli-cusum': 'Early warning',
+  // "Early warning" is kept for a warning's severity; this method's alarms are full alarms.
+  'bernoulli-cusum': 'Running-total limit',
   'page-hinkley': 'Gradual shift',
   psi: 'Mix shift',
   'chi-square': 'Mix test',
@@ -839,7 +851,51 @@ export function firingPeriod(t: StopRuleTrigger): string | null {
   const keys = (t.periods ?? []).map((p) => p.period);
   if (keys.length) return periodSpan(keys[0]!, keys[keys.length - 1]!);
   const w = t.window?.monitoring;
-  return w?.from && w.to ? periodSpan(w.from.slice(0, 7), w.to.slice(0, 7)) : null;
+  return w?.from && w.to ? periodSpan(periodKey(w.from, 'month'), periodKey(w.to, 'month')) : null;
+}
+
+/** "3 to 17 Mar 2024", "3 Mar to 17 Apr 2024", "3 Dec 2023 to 17 Jan 2024" (UTC days). */
+function daySpan(fromIso: string, toIso: string): string {
+  const a = new Date(fromIso);
+  const b = new Date(toIso);
+  const [da, ma, ya] = [a.getUTCDate(), MONTHS[a.getUTCMonth()], a.getUTCFullYear()];
+  const [db, mb, yb] = [b.getUTCDate(), MONTHS[b.getUTCMonth()], b.getUTCFullYear()];
+  if (ya !== yb) return `${da} ${ma} ${ya} to ${db} ${mb} ${yb}`;
+  if (ma !== mb) return `${da} ${ma} to ${db} ${mb} ${ya}`;
+  return da === db ? `${da} ${ma} ${ya}` : `${da} to ${db} ${ma} ${ya}`;
+}
+
+/**
+ * The exams Agreement shows for "Open the exams behind it": every exam in the
+ * whole periods (months or weeks) the firing's dates touch, so the count, the
+ * table and the per-period chart all describe the same exams. Display only.
+ */
+export function examPeriods(
+  records: readonly MonitorRecord[],
+  range: { from: string; to: string },
+  unit: PeriodUnit,
+): { periods: string[]; records: MonitorRecord[]; label: string } {
+  const first = periodKey(range.from, unit);
+  const periods = [periodKey(range.to, unit)];
+  while (periods[0]! > first && periods.length < 1000) periods.unshift(prevPeriod(periods[0]!, unit));
+  const set = new Set(periods);
+  return {
+    periods,
+    records: records.filter((r) => set.has(periodKey(r.examDate, unit))),
+    label: `Periods touching ${daySpan(range.from, range.to)} (${periodSpan(periods[0]!, periods[periods.length - 1]!)})`,
+  };
+}
+
+/** One polite line when more firings wait than before; null on the first read or when none were added. */
+export function newFiringsAnnouncement(before: number | null, now: number): string | null {
+  if (before === null || now <= before) return null;
+  const n = now - before;
+  return n === 1 ? '1 new alert waits for a decision.' : `${n} new alerts wait for a decision.`;
+}
+
+/** Whether a firing came from a rule a person added (not a built-in check). */
+export function isCustomRuleKey(key: string): boolean {
+  return key.startsWith(RULE_KEY);
 }
 
 /** The dates of the exams a firing is based on, or null when its record holds none. */
@@ -850,11 +906,14 @@ export function examRange(t: StopRuleTrigger): { from: string; to: string } | nu
 
 export type NextStepId = 'open-exams' | 'compare-before' | 'open-inputs';
 
-/** Up to 3 things to do after a firing (UX spec §8.2), only the ones its record supports. */
-export function nextSteps(t: StopRuleTrigger): { id: NextStepId; label: string }[] {
+/**
+ * Up to 3 things to do after a firing (UX spec §8.2), only the ones its
+ * record supports; with no exam records loaded, not the ones that read them.
+ */
+export function nextSteps(t: StopRuleTrigger, opts: { records: boolean } = { records: true }): { id: NextStepId; label: string }[] {
   const out: { id: NextStepId; label: string }[] = [];
-  if (t.layer !== 'embedding' && examRange(t)) out.push({ id: 'open-exams', label: 'Open the exams behind it' });
-  if (t.periods?.length && storedMetricRule(t.ruleDef)) out.push({ id: 'compare-before', label: 'Compare with the period before' });
+  if (opts.records && t.layer !== 'embedding' && examRange(t)) out.push({ id: 'open-exams', label: 'Open the exams behind it' });
+  if (opts.records && t.periods?.length && storedMetricRule(t.ruleDef)) out.push({ id: 'compare-before', label: 'Compare with the period before' });
   if (t.layer === 'input') out.push({ id: 'open-inputs', label: 'Open the scanner and protocol mix' });
   if (t.layer === 'embedding') out.push({ id: 'open-inputs', label: 'Open the image check' });
   return out.slice(0, 3);
