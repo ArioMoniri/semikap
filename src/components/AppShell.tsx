@@ -17,6 +17,7 @@ import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import type { PanelId, View } from '../lib/ui/workspace';
 import { PathologyShell } from './pathology/PathologyShell';
 import { BenchmarkWorkspace } from './BenchmarkWorkspace';
+import { followActiveProfile } from '../lib/state/comparisonStore';
 import { Home } from './Home';
 import { ModelsWorkspace } from './ModelsWorkspace';
 import { MonitorWorkspace } from './MonitorWorkspace';
@@ -184,6 +185,13 @@ export function AppShell() {
     if (viewRef.current !== 'radiology') toast('Model run finished. Review and export it in Radiology.', 'success');
   }, [setPanel]);
   const openEvaluate = useCallback((p: PanelId<'evaluate'>) => openPanel('evaluate', p), [openPanel]);
+  // A step of New comparison, or a saved comparison (`#/evaluate/<id>`).
+  const routeEvaluate = useCallback(
+    (panel: 'new' | 'result', sub: string) => go({ view: 'evaluate', panel, sub }),
+    [go]
+  );
+  // Saved comparisons follow the active profile (the palette lists them by name).
+  useEffect(() => followActiveProfile(), []);
   const openLibrary = useCallback((p: PanelId<'library'>) => openPanel('library', p), [openPanel]);
   const openMonitor = useCallback((p: PanelId<'monitor'>) => openPanel('monitor', p), [openPanel]);
   // The rail's warning dot on Monitor: stop-rule alarms waiting for a decision.
@@ -300,7 +308,7 @@ export function AppShell() {
             </div>
           )}
           {shown('evaluate') && (
-            <BenchmarkWorkspace nav={nav} hidden={view !== 'evaluate'} onOpenPanel={openEvaluate} />
+            <BenchmarkWorkspace nav={nav} hidden={view !== 'evaluate'} onOpenPanel={openEvaluate} onRoute={routeEvaluate} />
           )}
           {shown('monitor') && (
             <MonitorWorkspace nav={nav} hidden={view !== 'monitor'} onOpenPanel={openMonitor} />

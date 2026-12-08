@@ -74,6 +74,8 @@ describe('command registry', () => {
       });
       expect(c?.title, ws).toBe(VIEW_TITLES[ws]);
       for (const p of PANELS[ws] as readonly string[]) {
+        // One saved comparison is a place with an id: the palette lists each by name instead.
+        if (ws === 'evaluate' && p === 'result') continue;
         const pc = goto.find((x) => {
           const to = goesTo(x);
           return to?.view === ws && 'panel' in to && to.panel === p;
@@ -122,7 +124,7 @@ describe('command registry', () => {
     expect(HOME_TASKS).toHaveLength(4);
     for (const c of HOME_TASKS) expect(c.group).toBe('tasks');
     expect(HOME_TASKS.map((c) => [c.title, goesTo(c)])).toEqual([
-      ['Compare two models', { view: 'evaluate', panel: 'leaderboard' }],
+      ['Compare two models', { view: 'evaluate', panel: 'new' }],
       ['Check a model over time', { view: 'monitor', panel: 'overview' }],
       ['Review a study', { view: 'radiology', panel: 'data' }],
       ['Annotate', { view: 'radiology', panel: 'segment' }],
@@ -147,7 +149,7 @@ describe('command registry', () => {
 
   it('says where a command leads, as the page is named in the app', () => {
     expect(HOME_TASKS.map(commandPath)).toEqual([
-      'Evaluate › Leaderboard',
+      'Evaluate › New comparison',
       'Monitor › Overview',
       'Radiology › Data',
       'Radiology › Segment',

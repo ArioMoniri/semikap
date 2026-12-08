@@ -294,9 +294,13 @@ export interface SavedTraceFile<T = unknown> {
   traces: T[];
 }
 
+/** Dispatched on window after a profile's trace files are saved (New comparison re-reads them). */
+export const TRACES_SAVED_EVENT = 'tamias:traces-saved';
+
 export async function saveTraceFiles<T>(profileId: string, files: readonly SavedTraceFile<T>[], store?: AsyncKV): Promise<void> {
   if (files.length === 0) await kv(store).delete(keyFor(profileId, KEYS.traces));
   else await kv(store).set(keyFor(profileId, KEYS.traces), [...files]);
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(TRACES_SAVED_EVENT, { detail: profileId }));
 }
 
 export async function loadTraceFiles<T>(profileId: string, store?: AsyncKV): Promise<SavedTraceFile<T>[]> {

@@ -10,12 +10,15 @@
 import { recentWorkspace, type RecentFile } from '../state/recent-files';
 import { formatLocalDateTime, relativeTime } from './format';
 import { GLOSSARY, termLabel } from './glossary';
+import type { ComparisonSummary } from '../benchmark/comparisons';
 import {
   LEGACY_VIEWS,
   PANELS,
   WORKSPACES,
+  isRoutePanel,
   panelAliases,
   selectPanel,
+  selectRoute,
   workspaceShortcut,
   type NavState,
   type PanelId,
@@ -56,12 +59,15 @@ const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint
   },
   pathology: {},
   evaluate: {
+    comparisons: { title: 'Comparisons', hint: 'Your saved comparisons' },
     score: { title: 'Score cases', hint: 'Reference, score, batch' },
     import: { title: 'Import results', hint: 'From a spreadsheet' },
     leaderboard: { title: 'Leaderboard', hint: 'Paired comparison' },
     tasks: { title: 'Classification and detection', hint: 'ROC, FROC' },
     analysis: { title: 'Analysis and governance', hint: 'Subgroups, model cards' },
     traces: { title: 'Agent traces', hint: 'Step-level scoring' },
+    new: { title: 'New comparison', hint: 'Guided setup in 4 steps' },
+    result: { title: 'Comparison', hint: 'One saved comparison' },
   },
   library: {
     registry: { title: 'Task models', hint: 'ONNX segmentation models' },
@@ -85,11 +91,11 @@ export const PANEL_TITLES = Object.fromEntries(
   ])
 ) as { [W in WorkspaceId]: Record<PanelId<W>, string> };
 
-/** A workspace's page list (title and hint per panel), in display order. */
+/** A workspace's page list (title and hint per panel), in display order. Route panels are left out. */
 export function panelNav<W extends WorkspaceId>(
   ws: W
 ): Array<{ id: PanelId<W>; label: string; hint: string }> {
-  return (PANELS[ws] as readonly PanelId<W>[]).map((id) => {
+  return (PANELS[ws] as readonly PanelId<W>[]).filter((id) => !isRoutePanel(ws, id)).map((id) => {
     const i = (PANEL_INFO[ws] as Record<string, { title: string; hint: string }>)[id]!;
     return { id, label: i.title, hint: i.hint };
   });
@@ -251,7 +257,7 @@ export const GROUP_LABELS: Record<CommandGroup, string> = {
 export type NavTarget =
   | { view: 'home' }
   | { view: 'settings' }
-  | { [W in WorkspaceId]: { view: W; panel?: PanelId<W> } }[WorkspaceId];
+  | { [W in WorkspaceId]: { view: W; panel?: PanelId<W>; sub?: string } }[WorkspaceId];
 
 export type CommandAction =
   | { kind: 'go'; to: NavTarget }
@@ -326,6 +332,7 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
   },
   pathology: {},
   evaluate: {
+    comparisons: ['comparisons', 'saved comparisons', 'list', 'results', 'verdict'],
     score: [
       'score against a reference',
       'dice',
@@ -356,6 +363,8 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
       'bundle',
     ],
     traces: ['agent work-ups', 'agent', 'reasoning'],
+    new: ['new comparison', 'compare two models', 'set up', 'setup', 'guided'],
+    result: [],
   },
   library: {
     registry: ['models', 'onnx', 'add a model', 'segmentation models'],
@@ -412,6 +421,16 @@ function gotoCommands(): Command[] {
         action: { kind: 'go', to: { view: ws, panel } as NavTarget },
       });
     }
+  });
+  // New comparison is reached by address, not from the page list.
+  out.push({
+    id: 'goto:evaluate/new',
+    title: PANEL_INFO.evaluate.new.title,
+    description: PANEL_INFO.evaluate.new.hint,
+    group: 'goto',
+    keywords: ['evaluate', 'benchmark', 'new', ...PANEL_KEYWORDS.evaluate.new],
+    where: VIEW_TITLES.evaluate,
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'new' } },
   });
   out.push({
     id: 'goto:settings',
@@ -506,8 +525,15 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     id: 'task:compare-models',
     title: 'Compare two models',
     description: 'Score both on the same cases and see which is better',
-    keywords: ['compare', 'versus', 'vs', 'benchmark', 'evaluate', 'comparison', 'example pair'],
-    action: { kind: 'go', to: { view: 'evaluate', panel: 'leaderboard' } },
+    keywords: ['compare', 'versus', 'vs', 'benchmark', 'evaluate', 'comparison', 'new comparison'],
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'new' } },
+  },
+  {
+    id: 'task:compare-examples',
+    title: 'Compare the two example models',
+    description: 'Two segmentation models scored on 24 made-up cases; works offline',
+    keywords: ['example pair', 'example models', 'try', 'demo', 'sample', 'offline'],
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=segmentation' } },
   },
   {
     id: 'task:is-difference-real',
@@ -826,6 +852,8 @@ export interface RecentOptions {
   now?: number;
   /** Hashes of the models this profile has in browser storage (lib/state/model-cache-index.ts). */
   cachedModels?: readonly string[];
+  /** The profile's saved comparisons, newest first (lib/benchmark/comparisons.ts). */
+  comparisons?: readonly ComparisonSummary[];
 }
 
 /**
@@ -872,9 +900,28 @@ export function recentCommands(files: readonly RecentFile[], opts: RecentOptions
   return recentEntries(files, opts).map((e) => e.command);
 }
 
-/** Static commands plus the profile's recent files. */
+/** Most saved comparisons the palette lists. */
+const MAX_COMPARISONS = 50;
+
+/**
+ * Each saved comparison by name (spec 6, Recent): opens `#/evaluate/<id>`.
+ * Its type and models find it too.
+ */
+export function comparisonCommands(list: readonly ComparisonSummary[], now = Date.now()): Command[] {
+  return list.slice(0, MAX_COMPARISONS).map((c) => ({
+    id: `comparison:${c.id}`,
+    title: c.name,
+    description: `${c.typeLabel} · ${c.models.join(' vs ')} · ${relativeTime(c.updatedAt, now)}`,
+    group: 'recent',
+    keywords: ['comparison', c.typeLabel, ...c.models],
+    where: `${VIEW_TITLES.evaluate} › Comparisons`,
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'result', sub: c.id } },
+  }));
+}
+
+/** Static commands plus the profile's recent files and saved comparisons. */
 export function commandsWith(files: readonly RecentFile[], opts: RecentOptions = {}): Command[] {
-  return [...STATIC_COMMANDS, ...recentCommands(files, opts)];
+  return [...STATIC_COMMANDS, ...comparisonCommands(opts.comparisons ?? [], opts.now), ...recentCommands(files, opts)];
 }
 
 // ---------------------------------------------------------------- matching
@@ -1074,6 +1121,8 @@ export function matchRange(title: string, query: string): [number, number] | nul
 export function goTo(nav: NavState, to: NavTarget): NavState {
   if (to.view === 'settings') return nav.view === 'settings' ? nav : { ...nav, view: 'settings' };
   if (to.view === 'home') return nav.view === 'home' ? nav : { ...nav, view: 'home', lastWorkspace: 'home' };
+  if ('panel' in to && to.panel && to.sub !== undefined) return selectRoute(nav, to.view, to.panel as never, to.sub);
+  if ('panel' in to && to.panel === 'result') return selectPanel(nav, 'evaluate', 'comparisons');
   if ('panel' in to && to.panel) return selectPanel(nav, to.view, to.panel as never);
   return {
     ...nav,

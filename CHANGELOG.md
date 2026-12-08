@@ -8,6 +8,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Evaluate › Comparisons and New comparison.** `#/evaluate` now lists the profile's saved
+  comparisons (name, type, models, cases, date and the verdict at the default settings). "Compare
+  two models" opens a four-step setup at `#/evaluate/new/<step>`: what you are comparing, the cases
+  (run on images, or import results through the existing import, classification, trace and encoder
+  tools), the models (two or more, with checks) and review. The step is in the address and the
+  choices are kept per profile, so a reload keeps the draft. Run saves the comparison and opens it
+  at `#/evaluate/<id>` with the Leaderboard's answer and statistics for its own results; rename and
+  delete are there. "Use the two example models" works offline. The palette lists "New comparison"
+  and each comparison by name; Home's "Compare two models" and Get started open the new flow. Old
+  links to the Evaluate pages keep working. The empty Leaderboard now reads "Your results will
+  appear here".
 - **Examples that come with the app.** Radiology › Data › Examples now starts with a synthetic CT
   phantom that ships with the app (`examples/offline/synthetic_ct.nii.gz`, 208 KB, made by
   `scripts/make-example-phantom.mjs`, not patient data) and offers "Run the example model" next

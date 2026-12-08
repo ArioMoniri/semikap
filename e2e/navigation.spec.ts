@@ -41,7 +41,7 @@ async function expectView(page: Page, view: View): Promise<void> {
       break;
     case 'evaluate':
       await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
-      await expect(page.getByRole('heading', { level: 1, name: 'Score cases' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'Comparisons' })).toBeVisible();
       break;
     case 'monitor':
       await expect(page.getByRole('main', { name: 'Monitor' })).toBeVisible();
@@ -169,7 +169,7 @@ test('Back and Forward move between workspaces and panels', async ({ page }) => 
   await expect(page).toHaveURL(/#\/evaluate\/leaderboard$/);
 
   await page.goBack();
-  await expect(page.getByRole('heading', { level: 1, name: 'Score cases' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Comparisons' })).toBeVisible();
   await page.goBack();
   await expectView(page, 'radiology');
   await page.goBack();

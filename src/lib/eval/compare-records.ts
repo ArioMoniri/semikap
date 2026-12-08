@@ -133,7 +133,8 @@ export function defaultCompareMetric(records: readonly BenchmarkRecord[], opts: 
   return opts.perCase && first === 'auroc' ? 'brier' : first;
 }
 
-function recordModelKey(r: BenchmarkRecord): string {
+/** The id a model has in comparisons: `name@version`. */
+export function recordModelKey(r: BenchmarkRecord): string {
   return `${r.model.name}@${r.model.version}`;
 }
 

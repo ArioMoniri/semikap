@@ -8,10 +8,10 @@ import { expect, test } from '@playwright/test';
 
 test('the empty Leaderboard loads the example results and lights up', async ({ page }) => {
   await page.goto('/#/evaluate/leaderboard');
-  await expect(page.getByText('Your comparisons will appear here')).toBeVisible();
+  await expect(page.getByText('Your results will appear here')).toBeVisible();
   await page.getByRole('button', { name: 'Try with example data' }).click();
   await expect(page.getByRole('table', { name: 'Model ranking' })).toContainText('nnUNet-3d');
-  await expect(page.getByText('Your comparisons will appear here')).toHaveCount(0);
+  await expect(page.getByText('Your results will appear here')).toHaveCount(0);
 });
 
 test('Options rows are keyboard operable and remembered per profile', async ({ page }) => {

@@ -1,0 +1,165 @@
+/**
+ * Saved comparisons (UX spec §3.3): created, listed, renamed and deleted per
+ * profile; the list follows the active profile; the list row's verdict comes
+ * from the same paired comparison the Leaderboard computes.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  cleanName,
+  comparisonProblem,
+  createComparison,
+  deleteComparison,
+  getComparison,
+  isComparison,
+  listComparisons,
+  renameComparison,
+  summarize,
+  type NewComparison,
+} from '../src/lib/benchmark/comparisons';
+import { clearProfileData, memoryKV } from '../src/lib/state/profile-data';
+import { profileScope } from '../src/lib/workspace/profiles';
+import { useBenchmarkStore } from '../src/lib/state/benchmarkStore';
+import { followActiveProfile, setComparisonStorage, useComparisonStore } from '../src/lib/state/comparisonStore';
+import { defaultAnswer } from '../src/lib/benchmark/comparison-verdict';
+import { exampleResultsFile } from '../src/lib/benchmark/example-results';
+import { parseSegResultsFile } from '../src/lib/stats/results-import';
+import { segRowsToRecords } from '../src/lib/benchmark/import-records';
+import { comparisonCommands } from '../src/lib/ui/commands';
+
+const input = (over: Partial<NewComparison> = {}): NewComparison => ({
+  name: 'nnUNet-3d vs UNet-baseline',
+  type: 'segmentation',
+  source: 'import',
+  models: [
+    { id: 'nnUNet-3d@imported', name: 'nnUNet-3d' },
+    { id: 'UNet-baseline@imported', name: 'UNet-baseline' },
+  ],
+  cases: 24,
+  dataset: 'segmentation-results.csv',
+  results: { store: 'benchmark-records', recordIds: ['a', 'b'] },
+  ...over,
+});
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+describe('comparison store', () => {
+  it('creates, lists (newest first), renames and deletes', async () => {
+    const kv = memoryKV();
+    const a = await createComparison('p1', input({ name: 'First' }), { store: kv, now: '2026-01-01T00:00:00Z', id: 'cmp-aaaaaaaaaaaaaaaa' });
+    const b = await createComparison('p1', input({ name: 'Second' }), { store: kv, now: '2026-01-02T00:00:00Z', id: 'cmp-bbbbbbbbbbbbbbbb' });
+    expect(a.schema).toBe('tamias.comparison.v1');
+    expect(a.createdAt).toBe('2026-01-01T00:00:00Z');
+    expect((await listComparisons('p1', kv)).map((c) => c.name)).toEqual(['Second', 'First']);
+
+    const renamed = await renameComparison('p1', a.id, '  Liver   models  ', { store: kv, now: '2026-01-03T00:00:00Z' });
+    expect(renamed?.name).toBe('Liver models');
+    expect(renamed?.createdAt).toBe('2026-01-01T00:00:00Z');
+    expect(renamed?.updatedAt).toBe('2026-01-03T00:00:00Z');
+    // A rename is a change: it moves to the top.
+    expect((await listComparisons('p1', kv)).map((c) => c.id)).toEqual([a.id, b.id]);
+    expect(await renameComparison('p1', 'cmp-cccccccccccccccc', 'x', { store: kv })).toBeNull();
+    await expect(renameComparison('p1', a.id, '   ', { store: kv })).rejects.toThrow(/name/);
+
+    await deleteComparison('p1', a.id, kv);
+    expect((await listComparisons('p1', kv)).map((c) => c.id)).toEqual([b.id]);
+    expect(await getComparison('p1', a.id, kv)).toBeNull();
+    await deleteComparison('p1', b.id, kv);
+    // The last one gone leaves no empty key behind.
+    expect(kv.size).toBe(0);
+  });
+
+  it('keeps each profile to itself, and a deleted profile takes its comparisons with it', async () => {
+    const kv = memoryKV();
+    await createComparison('p1', input(), { store: kv });
+    await createComparison('p2', input({ name: 'Theirs' }), { store: kv });
+    expect((await listComparisons('p1', kv)).map((c) => c.name)).toEqual(['nnUNet-3d vs UNet-baseline']);
+    expect(kv.keys().every((k) => k.endsWith(profileScope('p1').key('')) || k.endsWith(profileScope('p2').key('')))).toBe(true);
+    await clearProfileData('p1', kv);
+    expect(await listComparisons('p1', kv)).toEqual([]);
+    expect(await listComparisons('p2', kv)).toHaveLength(1);
+  });
+
+  it('refuses a comparison without a name, two models or results', async () => {
+    expect(comparisonProblem(input({ name: '  ' }))).toMatch(/name/);
+    expect(comparisonProblem(input({ models: [{ id: 'a', name: 'a' }, { id: 'a', name: 'a' }] }))).toMatch(/two or more/);
+    expect(comparisonProblem(input({ results: { store: 'benchmark-records', recordIds: [] } }))).toMatch(/no results/);
+    await expect(createComparison('p1', input({ name: '' }), { store: memoryKV() })).rejects.toThrow();
+    expect(cleanName('x'.repeat(200))).toHaveLength(80);
+  });
+
+  it('skips stored values that are not comparisons', async () => {
+    const kv = memoryKV();
+    const good = await createComparison('p1', input(), { store: kv });
+    await kv.set(profileScope('p1').key('tamias.data.comparisons.v1'), [good, { id: 'nope' }, null, { ...good, id: 'bad id' }]);
+    expect(await listComparisons('p1', kv)).toEqual([good]);
+    expect(isComparison({ ...good, models: [good.models[0]] })).toBe(false);
+    expect(isComparison({ ...good, type: 'radiomics' })).toBe(false);
+  });
+
+  it('lists each comparison by name in the command palette', async () => {
+    const c = await createComparison('p1', input({ name: 'Liver models' }), { store: memoryKV(), now: '2026-01-01T00:00:00Z' });
+    const [cmd] = comparisonCommands([summarize(c)], Date.parse('2026-01-01T02:00:00Z'));
+    expect(cmd).toMatchObject({
+      title: 'Liver models',
+      group: 'recent',
+      action: { kind: 'go', to: { view: 'evaluate', panel: 'result', sub: c.id } },
+    });
+    expect(cmd!.description).toMatch(/^Segmentation · nnUNet-3d vs UNet-baseline · /);
+  });
+});
+
+describe('the comparisons list follows the active profile', () => {
+  beforeEach(() => setComparisonStorage(memoryKV()));
+
+  it('a profile switch empties the list at once, then shows the new profile’s', async () => {
+    useBenchmarkStore.getState().setCurrentProfile('alice');
+    const stop = followActiveProfile();
+    await settle();
+    await useComparisonStore.getState().create(input({ name: 'Alice’s' }));
+    expect(useComparisonStore.getState().list.map((c) => c.name)).toEqual(['Alice’s']);
+
+    useBenchmarkStore.getState().setCurrentProfile('bob');
+    // Same tick as the switch: nothing of Alice's is left on screen.
+    expect(useComparisonStore.getState().list).toEqual([]);
+    expect(useComparisonStore.getState().profileId).toBe('bob');
+    await settle();
+    expect(useComparisonStore.getState().loaded).toBe(true);
+    expect(useComparisonStore.getState().list).toEqual([]);
+
+    useBenchmarkStore.getState().setCurrentProfile('alice');
+    await settle();
+    expect(useComparisonStore.getState().list.map((c) => c.name)).toEqual(['Alice’s']);
+    stop();
+  });
+
+  it('renames and removes through the store', async () => {
+    useBenchmarkStore.getState().setCurrentProfile('carol');
+    const stop = followActiveProfile();
+    await settle();
+    const c = await useComparisonStore.getState().create(input());
+    await useComparisonStore.getState().rename(c.id, 'Renamed');
+    expect(useComparisonStore.getState().list[0]!.name).toBe('Renamed');
+    await useComparisonStore.getState().remove(c.id);
+    expect(useComparisonStore.getState().list).toEqual([]);
+    stop();
+  });
+});
+
+describe('the verdict in a list row', () => {
+  it('reads the bundled example pair as a clear difference, as the Leaderboard does', async () => {
+    const f = exampleResultsFile('segmentation');
+    const records = segRowsToRecords(await parseSegResultsFile(f.name, f.bytes), {
+      profileId: 'p1',
+      appVersion: 'test',
+      datasetName: f.name,
+    });
+    const answer = defaultAnswer(records);
+    expect(answer?.verdict.chip).toBe('clear');
+    expect(answer?.verdict.sentence).toMatch(/nnUNet-3d/);
+    expect(answer?.names).toEqual({ a: 'nnUNet-3d', b: 'UNet-baseline' });
+  });
+
+  it('has none for one model or no records', () => {
+    expect(defaultAnswer([])).toBeNull();
+  });
+});

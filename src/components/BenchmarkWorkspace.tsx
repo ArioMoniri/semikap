@@ -31,23 +31,26 @@ import { summarizeSegmentation, type BenchmarkRecord } from '../lib/benchmark/ty
 import { summarizeByTask } from '../lib/benchmark/task-summary';
 import { recordsToCsv, recordsToJson } from '../lib/benchmark/export';
 import { generateHtmlReport } from '../lib/benchmark/report';
-import { appendRecord, appendRecords, listRecords, clearRecords } from '../lib/benchmark/store';
+import { appendRecord, listRecords, clearRecords } from '../lib/benchmark/store';
 import { readNiftiMask } from '../lib/datasets/nifti-mask';
 import { alignToPrediction } from '../lib/metrics/align';
 import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../lib/metrics/mask-diff';
 import { readDicomSeg } from '../lib/datasets/dicom-seg-import';
 import { readRtStruct } from '../lib/datasets/rtstruct-import';
-import type { NavState, PanelId } from '../lib/ui/workspace';
+import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } from '../lib/ui/workspace';
+import { parseSetupPath, setupPath, type SetupStep } from '../lib/ui/evaluate-route';
+import { useComparisonStore } from '../lib/state/comparisonStore';
+import { ComparisonsList } from './evaluate/ComparisonsList';
+import { ComparisonPage } from './evaluate/ComparisonPage';
+import { NewComparison } from './evaluate/NewComparison';
 import { count } from '../lib/ui/format';
 import { alignToLabelSchema, labelName, segmentNameMap, type LabelNames } from '../lib/benchmark/label-names';
 import { describeMatches } from '../lib/labels/schema';
 import { useLabelSchemaStore } from '../lib/labels/store';
 import { scorePrerequisites } from '../lib/ui/prerequisites';
 import { alphaOptions } from '../lib/ui/options-summary';
-import { RESULTS_TEMPLATE, onlyNew } from '../lib/ui/templates';
-import { exampleResultsFile } from '../lib/benchmark/example-results';
-import { parseSegResultsFile } from '../lib/stats/results-import';
-import { segRowsToRecords } from '../lib/benchmark/import-records';
+import { RESULTS_TEMPLATE } from '../lib/ui/templates';
+import { addExampleResults } from '../lib/benchmark/example-import';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
 import { Button } from './ui/Button';
 import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
@@ -229,9 +232,18 @@ const STATS_ANCHOR = 'benchmark-statistical-comparison';
 const LEADERBOARD_RUNS_ANCHOR = 'benchmark-segmentation-runs';
 
 /** The first element present among `ids`. */
+/**
+ * The element with this id on the page shown: a saved comparison and the
+ * Leaderboard (mounted while hidden) can both hold one.
+ */
+function shownElement(id: string): HTMLElement | null {
+  const all = [...document.querySelectorAll<HTMLElement>(`[id="${CSS.escape(id)}"]`)];
+  return all.find((el) => el.getClientRects().length > 0) ?? all[0] ?? null;
+}
+
 function firstElement(ids: string | readonly string[]): HTMLElement | null {
   for (const id of typeof ids === 'string' ? [ids] : ids) {
-    const el = document.getElementById(id);
+    const el = shownElement(id);
     if (el) return el;
   }
   return null;
@@ -239,7 +251,7 @@ function firstElement(ids: string | readonly string[]): HTMLElement | null {
 
 /** Scroll a block into view and move focus to it. */
 function showBlock(anchor: string): void {
-  const el = document.getElementById(anchor);
+  const el = shownElement(anchor);
   if (!el) return;
   el.scrollIntoView({ block: 'start', behavior: 'smooth' });
   el.focus({ preventScroll: true });
@@ -388,16 +400,211 @@ function Page({
   );
 }
 
+/**
+ * The Leaderboard's results: the answer first, then the runs, readers, paired
+ * comparison and statistics, for the given records. The Leaderboard shows all
+ * the profile's records; a saved comparison (`#/evaluate/<id>`) shows its own.
+ */
+function LeaderboardResults({
+  records,
+  active,
+  entries,
+  dicomDataset,
+  onClear,
+}: {
+  records: BenchmarkRecord[];
+  /** The page is shown (hidden pages stay mounted; the answer is computed only while shown). */
+  active: boolean;
+  entries: ReturnType<typeof useRegistry>;
+  dicomDataset: StoredDicomDataset | null;
+  /** Clear every stored result (the Leaderboard only). */
+  onClear?: () => void;
+}) {
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
+  const readerCases = useBenchmarkStore((s) => s.readerCases);
+  const backend = useAppStore((s) => s.backend);
+  // The paired comparison: its answer sits at the top, its details further down.
+  const paired = usePairedComparison(records);
+  const answer = useComparisonAnswer(paired, active);
+  const summary = summarizeSegmentation(records);
+  // Reader-to-reader agreement from Score cases, and each model set against it.
+  const band = readerBand(readerCases);
+  const againstReaders = band ? modelsAgainstReaders(records, readerCases) : [];
+
+  /** The full report: models, data, metrics, case-level outputs, runtime and this environment. */
+  async function fullReport(): Promise<string> {
+    const now = new Date().toISOString();
+    const used = new Set(records.map((r) => r.model.sha256));
+    const runtime = summarizeRuntime(await listRuntimeSamples(profileId!));
+    return generateHtmlReport({
+      profileName: profileId!,
+      generatedAt: now,
+      records,
+      summary,
+      models: entries.filter((e) => used.has(e.hash)).map((e) => buildModelRecord(e, now)),
+      ...(dicomDataset ? { dataset: dicomDataset } : {}),
+      runtime,
+      environment: environmentRows(runtimeEnvironment(backend, navigator), backend?.provider ?? 'not resolved', __APP_VERSION__),
+      caseLevel: true,
+      ...(band ? { readerVariability: { band, models: againstReaders } } : {}),
+      ...(answer ? { verdict: answerReport(answer) } : {}),
+    });
+  }
+  function downloadReport() {
+    void fullReport().then((html) => download('tamias-benchmark-report.html', html, 'text/html'));
+  }
+  // One set of counts per task, so every block describes the same records the same way.
+  const byTask = summarizeByTask(records);
+  const exportButtons = records.length > 0 && (
+    <>
+      <Button variant="ghost" size="xs" onClick={() => download('tamias-benchmark.csv', recordsToCsv(records), 'text/csv')}>
+        <Download /> CSV
+      </Button>
+      <Button
+        variant="ghost"
+        size="xs"
+        onClick={() => download('tamias-benchmark.json', recordsToJson(records), 'application/json')}
+      >
+        <Download /> JSON
+      </Button>
+      {/* With an answer on the page, its Export report is the one report action. */}
+      {!answer && (
+        <Button variant="ghost" size="xs" onClick={downloadReport}>
+          <Download /> Report
+        </Button>
+      )}
+      <Button variant="ghost" size="xs" onClick={() => void fullReport().then(printHtml)}>
+        <Printer /> Print or save as PDF
+      </Button>
+      {onClear && (
+        <Button variant="ghost" size="xs" onClick={onClear}>
+          Clear results
+        </Button>
+      )}
+    </>
+  );
+
+  return (
+    <>
+            <ComparisonAnswer
+              answer={answer}
+              action={
+                <Button variant="outline" size="sm" onClick={downloadReport}>
+                  <Download /> Export report
+                </Button>
+              }
+            />
+            <Block
+              title="Segmentation runs"
+              anchor={LEADERBOARD_RUNS_ANCHOR}
+              description={
+                byTask.segmentation.runs > 0
+                  ? `${count(byTask.segmentation.runs, 'run')} on ${count(byTask.segmentation.cases, 'case')} from ${count(byTask.segmentation.models, 'model')}`
+                  : undefined
+              }
+              actions={exportButtons}
+            >
+              {summary.length === 0 ? (
+                <EmptyState compact title="No segmentation runs yet">
+                  {byTask.sentence} Classification runs are compared under Paired model comparison and Statistical
+                  comparison below.
+                </EmptyState>
+              ) : (
+                <Table aria-label="Mean scores per model">
+                  <THead>
+                    <tr>
+                      <Th>Model</Th>
+                      <Th numeric>Cases</Th>
+                      <Th numeric>
+                        <Term id="dice" variant="short" />
+                      </Th>
+                      <Th numeric>
+                        <Term id="hd95" variant="short" />
+                      </Th>
+                      <Th numeric>
+                        <Term id="assd" variant="short" />
+                      </Th>
+                      <Th numeric>
+                        <Term id="inference-time" variant="short" />
+                      </Th>
+                      <Th numeric>
+                        <Term id="iou" variant="short" />
+                      </Th>
+                    </tr>
+                  </THead>
+                  <tbody>
+                    {summary.map((m) => (
+                      <Tr key={`${m.modelName}@${m.modelVersion}`}>
+                        <Td className="font-medium">
+                          {m.modelName} <span className="font-normal text-muted">{m.modelVersion}</span>
+                        </Td>
+                        <Td numeric>{m.cases}</Td>
+                        <Td numeric>{fmt(m.meanDice)}</Td>
+                        <Td numeric>{fmt(m.meanHd95Mm, 1)}</Td>
+                        <Td numeric>{fmt(m.meanAssdMm, 1)}</Td>
+                        <Td numeric>{fmt(m.meanInferMs, 0)}</Td>
+                        <Td numeric>{fmt(m.meanIou)}</Td>
+                      </Tr>
+                    ))}
+                  </tbody>
+                </Table>
+              )}
+            </Block>
+            {band && (
+              <Block
+                title="Against reader variability"
+                description={`Each reader pair's mean Dice: ${fmt(band.min)} to ${fmt(band.max)}, mean ${fmt(band.mean)} (${count(band.pairs, 'pair')} on ${count(band.cases, 'case')}). Each model is set against the pairs on the cases it shares with them.`}
+              >
+                {againstReaders.length === 0 ? (
+                  <p className="text-body-sm text-muted">No segmentation runs to set against the readers yet.</p>
+                ) : (
+                  <ul className="space-y-1">
+                    {againstReaders.map((m) => (
+                      <li key={`${m.modelName}@${m.modelVersion}`}>
+                        {m.sentence}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p className="text-body-sm text-muted">{READER_BAND_NOTE}</p>
+              </Block>
+            )}
+            <Block title="Paired model comparison">
+              <ModelComparePanel paired={paired} onShowDeLong={() => showBlock(STATS_ANCHOR)} />
+            </Block>
+            <Block
+              anchor={STATS_ANCHOR}
+              title="Statistical comparison"
+              description="DeLong for two runs’ AUROCs; corrected t-tests, Wilcoxon and a Bayesian comparison for two models."
+            >
+              <BenchmarkStatsPanel records={records} />
+            </Block>
+            <Block title="AUROC comparison" description="DeLong test on imported per-case scores; McNemar for paired classifiers.">
+              <BenchmarkRocComparePanel />
+            </Block>
+    </>
+  );
+}
+
 export function BenchmarkWorkspace({
   nav,
   hidden,
   onOpenPanel,
+  onRoute,
 }: {
   nav: NavState;
   hidden: boolean;
   onOpenPanel(p: PanelId<'evaluate'>): void;
+  /**
+   * Open a step of New comparison or a saved comparison (`sub`); `replace`
+   * rewrites the address in place instead of adding a history entry.
+   */
+  onRoute(panel: 'new' | 'result', sub: string, replace?: boolean): void;
 }) {
-  const page = nav.panel.evaluate ?? 'score';
+  const page = nav.panel.evaluate ?? 'comparisons';
+  const sub = nav.sub.evaluate;
+  const comparisons = useComparisonStore((s) => s.list);
+  const comparisonsLoaded = useComparisonStore((s) => s.loaded);
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const reference = useBenchmarkStore((s) => s.reference);
   const setReference = useBenchmarkStore((s) => s.setReference);
@@ -405,9 +612,6 @@ export function BenchmarkWorkspace({
   const setRecords = useBenchmarkStore((s) => s.setRecords);
   const addRecord = useBenchmarkStore((s) => s.addRecord);
   const readerCases = useBenchmarkStore((s) => s.readerCases);
-  // The Leaderboard's paired comparison: its answer sits at the top, its details further down.
-  const paired = usePairedComparison(records);
-  const answer = useComparisonAnswer(paired, !hidden && page === 'leaderboard');
 
   const result = useAppStore((s) => s.result);
   const volume = useAppStore((s) => s.volume);
@@ -709,19 +913,7 @@ export function BenchmarkWorkspace({
 
   /** "Try with example data": the bundled segmentation results, through the normal import path. */
   async function loadExampleResults() {
-    if (!profileId) throw new Error('No workspace profile is open. Choose one in the profile menu, then try again.');
-    const f = exampleResultsFile('segmentation');
-    const rows = await parseSegResultsFile(f.name, f.bytes);
-    const recs = segRowsToRecords(rows, {
-      profileId,
-      appVersion: __APP_VERSION__,
-      datasetName: f.name,
-      createdAt: new Date().toISOString(),
-    });
-    // Record ids are stable per row, so loading the example twice adds nothing.
-    const fresh = onlyNew(useBenchmarkStore.getState().records, recs);
-    await appendRecords(profileId, fresh);
-    setRecords([...useBenchmarkStore.getState().records, ...fresh]);
+    await addExampleResults(profileId);
   }
 
   /**
@@ -749,68 +941,59 @@ export function BenchmarkWorkspace({
     setRecords([]);
   }
 
-  const summary = summarizeSegmentation(records);
-  // Reader-to-reader agreement from Score cases, and each model set against it.
-  const band = readerBand(readerCases);
-  const againstReaders = band ? modelsAgainstReaders(records, readerCases) : [];
-
-  /** The full report: models, data, metrics, case-level outputs, runtime and this environment. */
-  async function fullReport(): Promise<string> {
-    const now = new Date().toISOString();
-    const used = new Set(records.map((r) => r.model.sha256));
-    const runtime = summarizeRuntime(await listRuntimeSamples(profileId!));
-    return generateHtmlReport({
-      profileName: profileId!,
-      generatedAt: now,
-      records,
-      summary,
-      models: entries.filter((e) => used.has(e.hash)).map((e) => buildModelRecord(e, now)),
-      ...(dicomDataset ? { dataset: dicomDataset } : {}),
-      runtime,
-      environment: environmentRows(runtimeEnvironment(backend, navigator), backend?.provider ?? 'not resolved', __APP_VERSION__),
-      caseLevel: true,
-      ...(band ? { readerVariability: { band, models: againstReaders } } : {}),
-      ...(answer ? { verdict: answerReport(answer) } : {}),
-    });
+  /** A step of New comparison; `replace` for a redirect (no new history entry). */
+  function openStep(step: SetupStep, replace = false) {
+    const path = setupPath(step);
+    if (replace) history.replaceState(history.state, '', navToHash(selectRoute(nav, 'evaluate', 'new', path)));
+    onRoute('new', path, replace);
   }
-  function downloadReport() {
-    void fullReport().then((html) => download('tamias-benchmark-report.html', html, 'text/html'));
-  }
-  // One set of counts per task, so every block describes the same records the same way.
-  const byTask = summarizeByTask(records);
-  const exportButtons = records.length > 0 && (
-    <>
-      <Button variant="ghost" size="xs" onClick={() => download('tamias-benchmark.csv', recordsToCsv(records), 'text/csv')}>
-        <Download /> CSV
-      </Button>
-      <Button
-        variant="ghost"
-        size="xs"
-        onClick={() => download('tamias-benchmark.json', recordsToJson(records), 'application/json')}
-      >
-        <Download /> JSON
-      </Button>
-      {/* With an answer on the page, its Export report is the one report action. */}
-      {!answer && (
-        <Button variant="ghost" size="xs" onClick={downloadReport}>
-          <Download /> Report
-        </Button>
-      )}
-      <Button variant="ghost" size="xs" onClick={() => void fullReport().then(printHtml)}>
-        <Printer /> Print or save as PDF
-      </Button>
-      <Button variant="ghost" size="xs" onClick={() => void onClearRecords()}>
-        Clear results
-      </Button>
-    </>
-  );
+  const setup = page === 'new' ? parseSetupPath(sub) : null;
 
   return (
     <main hidden={hidden} data-view="evaluate" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none" aria-label="Evaluate">
-      <LeftPanel width={NAV_WIDTH} collapsed={nav.collapsed.evaluate} label="Evaluate navigation">
-        <SideNav title="Evaluate" items={NAV} value={page} onChange={onOpenPanel} />
-      </LeftPanel>
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">
+      {/* New comparison has its own step list where the page list would be. */}
+      {!setup && (
+        <LeftPanel width={NAV_WIDTH} collapsed={nav.collapsed.evaluate} label="Evaluate navigation">
+          <SideNav
+            title="Evaluate"
+            items={NAV}
+            value={isRoutePanel('evaluate', page) ? 'comparisons' : page}
+            onChange={onOpenPanel}
+          />
+        </LeftPanel>
+      )}
+      {setup && (
+        <NewComparison
+          key={profileId ?? ''}
+          profileId={profileId}
+          step={setup.step}
+          query={setup.query}
+          onStep={openStep}
+          onClose={() => onOpenPanel('comparisons')}
+          onDone={(id) => onRoute('result', id)}
+        />
+      )}
+      <div hidden={!!setup} className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">
+        {page === 'comparisons' && (
+          <ComparisonsList
+            list={comparisons}
+            loaded={comparisonsLoaded}
+            records={records}
+            onNew={() => openStep('type')}
+            onExample={() => onRoute('new', setupPath('review', { example: 'segmentation' }))}
+          />
+        )}
+        {page === 'result' && sub && (
+          <ComparisonPage
+            key={sub}
+            id={sub}
+            records={records}
+            onBack={() => onOpenPanel('comparisons')}
+            renderResults={(bound) => (
+              <LeaderboardResults records={bound} active={!hidden} entries={entries} dicomDataset={dicomDataset} />
+            )}
+          />
+        )}
         <Page
           active={page === 'score'}
           title="Score cases"
@@ -968,111 +1151,20 @@ export function BenchmarkWorkspace({
           {records.length === 0 ? (
             <>
               {noRuns(
-                'Your comparisons will appear here',
+                'Your results will appear here',
                 'Score cases or import results for two or more models; the ranking and paired tests appear here.',
                 [ANSWER_ANCHOR, LEADERBOARD_RUNS_ANCHOR]
               )}
               <ScoresFileTools />
             </>
           ) : (
-            <>
-          <ComparisonAnswer
-            answer={answer}
-            action={
-              <Button variant="outline" size="sm" onClick={downloadReport}>
-                <Download /> Export report
-              </Button>
-            }
-          />
-          <Block
-            title="Segmentation runs"
-            anchor={LEADERBOARD_RUNS_ANCHOR}
-            description={
-              byTask.segmentation.runs > 0
-                ? `${count(byTask.segmentation.runs, 'run')} on ${count(byTask.segmentation.cases, 'case')} from ${count(byTask.segmentation.models, 'model')}`
-                : undefined
-            }
-            actions={exportButtons}
-          >
-            {summary.length === 0 ? (
-              <EmptyState compact title="No segmentation runs yet">
-                {byTask.sentence} Classification runs are compared under Paired model comparison and Statistical
-                comparison below.
-              </EmptyState>
-            ) : (
-              <Table aria-label="Mean scores per model">
-                <THead>
-                  <tr>
-                    <Th>Model</Th>
-                    <Th numeric>Cases</Th>
-                    <Th numeric>
-                      <Term id="dice" variant="short" />
-                    </Th>
-                    <Th numeric>
-                      <Term id="hd95" variant="short" />
-                    </Th>
-                    <Th numeric>
-                      <Term id="assd" variant="short" />
-                    </Th>
-                    <Th numeric>
-                      <Term id="inference-time" variant="short" />
-                    </Th>
-                    <Th numeric>
-                      <Term id="iou" variant="short" />
-                    </Th>
-                  </tr>
-                </THead>
-                <tbody>
-                  {summary.map((m) => (
-                    <Tr key={`${m.modelName}@${m.modelVersion}`}>
-                      <Td className="font-medium">
-                        {m.modelName} <span className="font-normal text-muted">{m.modelVersion}</span>
-                      </Td>
-                      <Td numeric>{m.cases}</Td>
-                      <Td numeric>{fmt(m.meanDice)}</Td>
-                      <Td numeric>{fmt(m.meanHd95Mm, 1)}</Td>
-                      <Td numeric>{fmt(m.meanAssdMm, 1)}</Td>
-                      <Td numeric>{fmt(m.meanInferMs, 0)}</Td>
-                      <Td numeric>{fmt(m.meanIou)}</Td>
-                    </Tr>
-                  ))}
-                </tbody>
-              </Table>
-            )}
-          </Block>
-          {band && (
-            <Block
-              title="Against reader variability"
-              description={`Each reader pair's mean Dice: ${fmt(band.min)} to ${fmt(band.max)}, mean ${fmt(band.mean)} (${count(band.pairs, 'pair')} on ${count(band.cases, 'case')}). Each model is set against the pairs on the cases it shares with them.`}
-            >
-              {againstReaders.length === 0 ? (
-                <p className="text-body-sm text-muted">No segmentation runs to set against the readers yet.</p>
-              ) : (
-                <ul className="space-y-1">
-                  {againstReaders.map((m) => (
-                    <li key={`${m.modelName}@${m.modelVersion}`}>
-                      {m.sentence}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <p className="text-body-sm text-muted">{READER_BAND_NOTE}</p>
-            </Block>
-          )}
-          <Block title="Paired model comparison">
-            <ModelComparePanel paired={paired} onShowDeLong={() => showBlock(STATS_ANCHOR)} />
-          </Block>
-          <Block
-            anchor={STATS_ANCHOR}
-            title="Statistical comparison"
-            description="DeLong for two runs’ AUROCs; corrected t-tests, Wilcoxon and a Bayesian comparison for two models."
-          >
-            <BenchmarkStatsPanel records={records} />
-          </Block>
-          <Block title="AUROC comparison" description="DeLong test on imported per-case scores; McNemar for paired classifiers.">
-            <BenchmarkRocComparePanel />
-          </Block>
-            </>
+            <LeaderboardResults
+              records={records}
+              active={!hidden && page === 'leaderboard'}
+              entries={entries}
+              dicomDataset={dicomDataset}
+              onClear={() => void onClearRecords()}
+            />
           )}
         </Page>
 

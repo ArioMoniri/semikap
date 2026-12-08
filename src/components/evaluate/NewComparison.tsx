@@ -1,0 +1,804 @@
+/**
+ * New comparison (UX spec §3.3, docs/design/mockups/compare-setup.png): four
+ * steps on the left (what, cases, models, review), a live preview on the
+ * right and Back / Next pinned at the foot. The step is in the address
+ * (`#/evaluate/new/<step>`) and the choices are kept per profile, so a
+ * reload or Back in the browser lands on the same step with the same
+ * choices. The tools that bring cases in are the existing panels (results
+ * import, classification, traces, encoder benchmark), shown as the
+ * preview of step 2.
+ */
+
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Check, CheckCircle2, AlertTriangle, XCircle, X } from 'lucide-react';
+import {
+  boundRecords,
+  casesTable,
+  chooseDataset,
+  chooseSource,
+  chooseType,
+  clearDraft,
+  comparisonFromDraft,
+  datasetsFor,
+  draftName,
+  EMPTY_DRAFT,
+  isAvailable,
+  modelOptions,
+  readDraft,
+  reachableStep,
+  reviewNotes,
+  setupPreview,
+  SOURCE_OPTIONS,
+  stepIssues,
+  suggestedName,
+  toggleModel,
+  TYPE_OPTIONS,
+  typeOption,
+  usesRecords,
+  writeDraft,
+  applyQuery,
+  type ModelCheck,
+  type SetupDraft,
+} from '../../lib/benchmark/comparison-setup';
+import { comparisonProblem, MAX_NAME, type CaseSource } from '../../lib/benchmark/comparisons';
+import { addExampleResults } from '../../lib/benchmark/example-import';
+import { pairImagesAndMasks } from '../../lib/benchmark/batch';
+import type { BatchProgress } from '../../lib/benchmark/batch-runner';
+import { runModelPair, saveRecords } from '../../lib/benchmark/batch-pair';
+import { SETUP_STEPS, SETUP_STEP_TITLES, stepNumber, type SetupStep } from '../../lib/ui/evaluate-route';
+import { useAppStore } from '../../lib/state/store';
+import { useComparisonStore } from '../../lib/state/comparisonStore';
+import { count } from '../../lib/ui/format';
+import { cn } from '../../lib/ui/cn';
+import { Button } from '../ui/Button';
+import { Checkbox, Field, Input, Select } from '../ui/Input';
+import { FilePicker } from '../ui/FilePicker';
+import { InlineMessage } from '../ui/Panel';
+import { Progress } from '../ui/Progress';
+import { Table, THead, Th, Td, Tr } from '../ui/Table';
+import { CollapsibleSection } from '../ui/Collapsible';
+import { BenchmarkResultsImportPanel } from '../BenchmarkResultsImportPanel';
+import { BenchmarkClassifyPanel } from '../BenchmarkClassifyPanel';
+import { TraceEvalPanel } from '../TraceEvalPanel';
+import { FoundationBenchmarkPanel } from '../FoundationBenchmarkPanel';
+import { useSetupContext } from './useSetupContext';
+
+import { IS_MAC } from '../shell/useNav';
+
+/** What each step asks, under its title while it is the current one. */
+function stepHelp(step: SetupStep, d: SetupDraft): string {
+  switch (step) {
+    case 'type':
+      return 'Choose one. The next steps follow from it.';
+    case 'cases':
+      if (d.type === 'segmentation') return 'Run both models here, or import scores computed elsewhere.';
+      if (d.type === 'classification') return 'Import a file with a score and a label per case, once per model.';
+      if (d.type === 'agent-workups') return 'Import the trace files your agent wrote, one per model or all in one.';
+      return 'Run the encoder benchmark on your images, then choose its results.';
+    case 'models':
+      return d.source === 'images'
+        ? 'Each model runs on every case. Choose two from Library.'
+        : 'Choose two or more. The verdict uses the cases they share.';
+    case 'review':
+      return 'Check the name and the summary, then run. Results stay on this device.';
+  }
+}
+
+function CheckLine({ check }: { check: ModelCheck }) {
+  const Icon = check.tone === 'ok' ? CheckCircle2 : check.tone === 'warning' ? AlertTriangle : XCircle;
+  return (
+    <span
+      className={cn(
+        'flex items-start gap-1 text-body-sm',
+        check.tone === 'ok' ? 'text-success' : check.tone === 'warning' ? 'text-warning' : 'text-danger'
+      )}
+    >
+      <Icon aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 stroke-[1.5]" />
+      {check.text}
+    </span>
+  );
+}
+
+function Kpi({ label, value, note }: { label: string; value: ReactNode; note?: string | null }) {
+  return (
+    <div className="min-w-0 rounded-sm border border-line bg-panel px-3 py-2">
+      <div className="text-body-sm text-muted">{label}</div>
+      <div className="truncate text-heading font-semibold tabular-nums text-fg">{value}</div>
+      {note && (
+        <div className="truncate text-body-sm text-muted" title={note}>
+          {note}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One step in the list: done (summary and Edit), current (its controls) or later (muted). */
+function StepItem({
+  step,
+  state,
+  summary,
+  help,
+  headingRef,
+  onEdit,
+  children,
+}: {
+  step: SetupStep;
+  state: 'done' | 'current' | 'later';
+  summary?: ReactNode;
+  help?: string;
+  headingRef?: React.Ref<HTMLHeadingElement>;
+  onEdit?: () => void;
+  children?: ReactNode;
+}) {
+  const n = stepNumber(step);
+  return (
+    <li
+      className={cn('border-b border-line py-3 last:border-b-0', state === 'later' && 'text-subtle')}
+      aria-current={state === 'current' ? 'step' : undefined}
+    >
+      <div className="flex items-start gap-3">
+        <span
+          aria-hidden="true"
+          className={cn(
+            'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-caption font-semibold',
+            state === 'done' && 'bg-success/15 text-success',
+            state === 'current' && 'bg-accent-fill text-accent-contrast',
+            state === 'later' && 'border border-line text-subtle'
+          )}
+        >
+          {state === 'done' ? <Check className="h-3 w-3 stroke-[2.5]" /> : n}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <h2
+              ref={headingRef}
+              tabIndex={state === 'current' ? -1 : undefined}
+              className={cn('text-body font-semibold outline-none', state === 'later' ? 'text-subtle' : 'text-fg')}
+            >
+              <span className="sr-only">
+                Step {n}
+                {state === 'done' ? ', done' : ''}:{' '}
+              </span>
+              {SETUP_STEP_TITLES[step]}
+            </h2>
+            {state === 'done' && onEdit && (
+              <Button variant="ghost" size="xs" onClick={onEdit} aria-label={`Edit ${SETUP_STEP_TITLES[step]}`}>
+                Edit
+              </Button>
+            )}
+          </div>
+          {state === 'done' && summary && <p className="text-body-sm text-muted">{summary}</p>}
+          {state === 'current' && help && <p className="text-body-sm text-muted">{help}</p>}
+        </div>
+      </div>
+      {state === 'current' && children && <div className="mt-3 space-y-3">{children}</div>}
+    </li>
+  );
+}
+
+/** A choice card: a native radio with a title and one line. */
+function ChoiceCard({
+  name,
+  checked,
+  title,
+  description,
+  onChoose,
+}: {
+  name: string;
+  checked: boolean;
+  title: string;
+  description: string;
+  onChoose(): void;
+}) {
+  return (
+    <label
+      className={cn(
+        'flex cursor-pointer items-start gap-2 rounded-sm border bg-raised px-2.5 py-2 hover:border-muted',
+        'has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus',
+        checked ? 'border-accent' : 'border-line-control'
+      )}
+    >
+      <input type="radio" name={name} checked={checked} onChange={onChoose} className="mt-1 accent-accent-fill focus-visible:outline-none" />
+      <span className="min-w-0">
+        <span className="block text-body font-medium text-fg">{title}</span>
+        <span className="block text-body-sm text-muted">{description}</span>
+      </span>
+    </label>
+  );
+}
+
+export function NewComparison({
+  profileId,
+  step,
+  query,
+  onStep,
+  onClose,
+  onDone,
+}: {
+  profileId: string | null;
+  step: SetupStep;
+  /** Starting choices from the address (`?example=segmentation`, `?source=import`). */
+  query: Record<string, string>;
+  /** Show a step; `replace` rewrites the address in place (a redirect, not a move). */
+  onStep(step: SetupStep, replace?: boolean): void;
+  /** Close; the draft is kept. */
+  onClose(): void;
+  /** The comparison was saved: open it. */
+  onDone(id: string): void;
+}) {
+  const titleId = useId();
+  const nameId = useId();
+  const backend = useAppStore((s) => s.backend);
+  const create = useComparisonStore((s) => s.create);
+  const [draft, setDraft] = useState<SetupDraft>(() => readDraft(profileId));
+  const [images, setImages] = useState<File[]>([]);
+  const [masks, setMasks] = useState<File[]>([]);
+  const pairs = useMemo(() => pairImagesAndMasks(images.map((f) => f.name), masks.map((f) => f.name)), [images, masks]);
+  const files = useMemo(
+    () => ({ images: images.length, masks: masks.length, paired: pairs.filter((c) => c.referenceName).length }),
+    [images, masks, pairs]
+  );
+  const { ctx, ready } = useSetupContext(profileId, files);
+  const [showIssues, setShowIssues] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<BatchProgress | null>(null);
+  const cancelRef = useRef(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  // The draft is kept per profile on every change.
+  useEffect(() => writeDraft(profileId, draft), [profileId, draft]);
+
+  // Starting choices from the address: applied once, then the address is tidied.
+  const queryKey = JSON.stringify(query);
+  const pendingQuery = Object.keys(query).length > 0;
+  const applied = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready || !pendingQuery || applied.current === queryKey) return;
+    applied.current = queryKey;
+    if (query.example === 'segmentation') {
+      setBusy('Adding the example results…');
+      void addExampleResults(profileId)
+        .then((ex) => {
+          setDraft({ ...EMPTY_DRAFT, type: 'segmentation', source: 'import', dataset: ex.dataset, models: ex.models });
+          onStep('review', true);
+        })
+        .catch((e: Error) => {
+          setError(`The example could not be added: ${e.message}`);
+          onStep(step, true);
+        })
+        .finally(() => setBusy(null));
+      return;
+    }
+    setDraft((d) => applyQuery(d, query));
+    onStep(step, true);
+  }, [ready, pendingQuery, queryKey, query, profileId, step, onStep]);
+
+  // An address never shows a step whose earlier choices are missing.
+  useEffect(() => {
+    if (!ready || pendingQuery || busy || running) return;
+    const to = reachableStep(step, draft, ctx);
+    if (to !== step) onStep(to, true);
+  }, [ready, pendingQuery, busy, running, step, draft, ctx, onStep]);
+
+  // A new results file (or batch) is chosen as it arrives; the newest one before any is chosen.
+  const datasets = useMemo(() => datasetsFor(draft.type, ctx.records), [draft.type, ctx.records]);
+  const known = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!ready || !usesRecords(draft.type) || !draft.source) return;
+    const names = datasets.map((s) => s.name);
+    const before = known.current;
+    known.current = new Set(names);
+    const fresh = before ? names.find((n) => !before.has(n)) : undefined;
+    if (fresh) setDraft((d) => chooseDataset(d, fresh));
+    else if (!draft.dataset && names[0]) setDraft((d) => chooseDataset(d, names[0]!));
+  }, [ready, datasets, draft.type, draft.source, draft.dataset]);
+
+  // A new step: its issues are hidden until Next is pressed, and focus goes to its title.
+  const first = useRef(true);
+  useEffect(() => {
+    setShowIssues(false);
+    setError(null);
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    headingRef.current?.focus();
+  }, [step]);
+
+  const index = SETUP_STEPS.indexOf(step);
+  // The stored results are read and any starting choices applied: the step's controls can show.
+  const settled = ready && !pendingQuery && !busy;
+  const issues = stepIssues(step, draft, ctx);
+  const options = useMemo(() => modelOptions(draft, ctx), [draft, ctx]);
+  const preview = setupPreview(draft, ctx);
+  const name = draftName(draft, ctx);
+
+  const go = useCallback((s: SetupStep) => onStep(s), [onStep]);
+
+  async function run() {
+    if (!profileId || !draft.type) return;
+    setError(null);
+    setRunning(true);
+    cancelRef.current = false;
+    try {
+      let records = boundRecords(draft, ctx.records);
+      if (draft.type === 'segmentation' && draft.source === 'images') {
+        const [a, b] = draft.models;
+        const out = await runModelPair({
+          profileId,
+          backend,
+          images,
+          masks,
+          cases: pairs,
+          modelA: { hash: a! },
+          modelB: { hash: b! },
+          surface: draft.surface,
+          onProgress: setProgress,
+          shouldCancel: () => cancelRef.current,
+        });
+        if (cancelRef.current) {
+          setError('Stopped. Nothing was saved.');
+          return;
+        }
+        await saveRecords(profileId, out.records);
+        records = out.records;
+      }
+      const input = comparisonFromDraft(draft, ctx, records);
+      const problem = comparisonProblem(input);
+      if (problem) throw new Error(problem);
+      const saved = await create(input);
+      clearDraft(profileId);
+      onDone(saved.id);
+    } catch (e) {
+      setError(`The comparison was not saved: ${(e as Error).message}`);
+    } finally {
+      setRunning(false);
+      setProgress(null);
+    }
+  }
+
+  function next() {
+    if (running || busy) return;
+    if (issues.length > 0) {
+      setShowIssues(true);
+      return;
+    }
+    if (step === 'review') void run();
+    else go(SETUP_STEPS[index + 1]!);
+  }
+
+  function back() {
+    if (running) return;
+    if (index === 0) onClose();
+    else go(SETUP_STEPS[index - 1]!);
+  }
+
+  const update = (fn: (d: SetupDraft) => SetupDraft) => {
+    setShowIssues(false);
+    setDraft(fn);
+  };
+
+  // ---------------------------------------------------------------- step controls
+
+  const typeControls = (
+    <>
+      <fieldset className="space-y-1.5">
+        <legend className="sr-only">{SETUP_STEP_TITLES.type}</legend>
+        {TYPE_OPTIONS.filter((o) => isAvailable(o.id)).map((o) => (
+          <ChoiceCard
+            key={o.id}
+            name="comparison-type"
+            checked={draft.type === o.id}
+            title={o.title}
+            description={o.description}
+            onChoose={() => update((d) => chooseType(d, o.id))}
+          />
+        ))}
+      </fieldset>
+      <div className="space-y-1 text-body-sm text-muted">
+        <div className="text-caption font-semibold uppercase tracking-wide text-subtle">Not available yet</div>
+        {TYPE_OPTIONS.filter((o) => !isAvailable(o.id)).map((o) => (
+          <p key={o.id}>
+            <span className="text-fg">{o.title}.</span> {o.unavailable}{' '}
+            {o.tool && (
+              <a href={o.tool.href} className="text-accent underline-offset-2 hover:underline">
+                {o.tool.label}
+              </a>
+            )}
+          </p>
+        ))}
+      </div>
+    </>
+  );
+
+  const sources = draft.type ? typeOption(draft.type).sources : [];
+  const casesControls = (
+    <>
+      {sources.length > 1 && (
+        <fieldset className="space-y-1.5">
+          <legend className="sr-only">Where the cases come from</legend>
+          {sources.map((s: CaseSource) => (
+            <ChoiceCard
+              key={s}
+              name="case-source"
+              checked={draft.source === s}
+              title={SOURCE_OPTIONS[s].title}
+              description={SOURCE_OPTIONS[s].description}
+              onChoose={() => update((d) => chooseSource(d, s))}
+            />
+          ))}
+        </fieldset>
+      )}
+      {draft.type === 'segmentation' && draft.source === 'images' && (
+        <div className="space-y-3">
+          <FilePicker
+            label="Images"
+            help="NIfTI (.nii, .nii.gz). Choose several."
+            multiple
+            accept=".nii,.nii.gz,.gz"
+            chosen={images.length ? count(images.length, 'image') : null}
+            onFiles={(f) => {
+              setImages(f);
+              update((d) => ({ ...d, images: f.map((x) => x.name) }));
+            }}
+          />
+          <FilePicker
+            label="Reference masks"
+            help="Matched to the images by file name."
+            multiple
+            accept=".nii,.nii.gz,.gz"
+            chosen={masks.length ? count(masks.length, 'mask') : null}
+            onFiles={(f) => {
+              setMasks(f);
+              update((d) => ({ ...d, masks: f.map((x) => x.name) }));
+            }}
+          />
+        </div>
+      )}
+      {draft.source && draft.type !== 'agent-workups' && !(draft.type === 'segmentation' && draft.source === 'images') &&
+        datasets.length > 0 && (
+          <Field label="Results to compare" help="Each imported file or run is kept apart.">
+            <Select value={draft.dataset ?? ''} onChange={(e) => update((d) => chooseDataset(d, e.target.value))}>
+              {datasets.map((s) => (
+                <option key={s.name} value={s.name}>
+                  {s.name} · {count(s.cases, 'case')} · {count(s.models, 'model')}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+    </>
+  );
+
+  const modelsControls =
+    options.length === 0 ? (
+      <InlineMessage>
+        {draft.source === 'images' ? (
+          <>
+            No models in Library yet.{' '}
+            <a href="#/library" className="text-accent underline-offset-2 hover:underline">
+              Add a model in Library
+            </a>
+          </>
+        ) : (
+          'These results have no models yet. Go back and choose other results.'
+        )}
+      </InlineMessage>
+    ) : (
+      <fieldset className="space-y-1.5">
+        <legend className="sr-only">Models</legend>
+        {options.map((o) => {
+          const on = draft.models.includes(o.id);
+          return (
+            <div
+              key={o.id}
+              className={cn('rounded-sm border bg-raised px-2.5 py-2', on ? 'border-accent' : 'border-line-control')}
+            >
+              <Checkbox
+                label={
+                  <span className="min-w-0">
+                    <span className="font-medium">{o.name}</span>
+                    {o.detail && <span className="ml-2 text-body-sm text-muted">{o.detail}</span>}
+                  </span>
+                }
+                checked={on}
+                onChange={(e) => update((d) => toggleModel(d, o.id, e.target.checked))}
+              />
+              {o.checks.length > 0 && (
+                <div className="mt-1 space-y-0.5 pl-6">
+                  {o.checks.map((c) => (
+                    <CheckLine key={c.text} check={c} />
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </fieldset>
+    );
+
+  const notes = reviewNotes(draft, ctx);
+  const reviewControls = (
+    <>
+      <Field label="Name" help="Shown in the list of comparisons and in the command palette.">
+        <Input
+          id={nameId}
+          value={name}
+          maxLength={MAX_NAME}
+          onChange={(e) => update((d) => ({ ...d, name: e.target.value, nameEdited: true }))}
+        />
+      </Field>
+      {draft.type === 'segmentation' && draft.source === 'images' && (
+        <Checkbox
+          label="Boundary distances (HD95, ASSD), slower"
+          checked={draft.surface}
+          onChange={(e) => update((d) => ({ ...d, surface: e.target.checked }))}
+        />
+      )}
+      {notes.map((n) => (
+        <InlineMessage key={n} tone="warning">
+          {n}
+        </InlineMessage>
+      ))}
+    </>
+  );
+
+  const controls: Record<SetupStep, ReactNode> = {
+    type: typeControls,
+    cases: casesControls,
+    models: modelsControls,
+    review: reviewControls,
+  };
+
+  // ---------------------------------------------------------------- summaries of done steps
+
+  const summaries: Record<SetupStep, ReactNode> = {
+    type: draft.type ? typeOption(draft.type).title : null,
+    cases:
+      draft.source === 'images'
+        ? `${count(files.images, 'image')}, ${files.paired} with a reference mask`
+        : draft.type === 'agent-workups'
+          ? `${count(new Set(ctx.traces.map((t) => t.caseId)).size, 'case')} in imported traces`
+          : draft.dataset
+            ? `${draft.dataset} · ${count(datasets.find((s) => s.name === draft.dataset)?.cases ?? 0, 'case')}`
+            : null,
+    models: preview.models.length ? suggestedName(preview.models) : null,
+    review: null,
+  };
+
+  // ---------------------------------------------------------------- the preview
+
+  const table = casesTable(draft, ctx);
+  const casesPreview =
+    draft.source === 'images' ? (
+      pairs.length > 0 && (
+        <Table>
+          <THead>
+            <tr>
+              <Th>Case</Th>
+              <Th>Image</Th>
+              <Th>Reference mask</Th>
+            </tr>
+          </THead>
+          <tbody>
+            {pairs.slice(0, 8).map((c) => (
+              <Tr key={c.caseId}>
+                <Td>{c.caseId}</Td>
+                <Td className="font-mono text-body-sm">{c.imageName}</Td>
+                <Td className={c.referenceName ? 'font-mono text-body-sm' : 'text-warning'}>
+                  {c.referenceName ?? 'None with this name'}
+                </Td>
+              </Tr>
+            ))}
+            {pairs.length > 8 && (
+              <Tr>
+                <Td colSpan={3} className="text-muted">
+                  {pairs.length - 8} more
+                </Td>
+              </Tr>
+            )}
+          </tbody>
+        </Table>
+      )
+    ) : (
+      table.total > 0 && (
+        <Table>
+          <THead>
+            <tr>
+              <Th>Case</Th>
+              {table.models.map((m) => (
+                <Th key={m}>{m}</Th>
+              ))}
+            </tr>
+          </THead>
+          <tbody>
+            {table.rows.map((r) => (
+              <Tr key={r.caseId}>
+                <Td>{r.caseId}</Td>
+                {r.has.map((h, i) => (
+                  <Td key={i} className={h ? 'text-fg' : 'text-subtle'}>
+                    {h ? (
+                      <>
+                        <Check aria-hidden="true" className="mr-1 inline h-3.5 w-3.5 text-success" />
+                        Scored
+                      </>
+                    ) : (
+                      'No result'
+                    )}
+                  </Td>
+                ))}
+              </Tr>
+            ))}
+            {table.total > table.rows.length && (
+              <Tr>
+                <Td colSpan={table.models.length + 1} className="text-muted">
+                  {table.total - table.rows.length} more
+                </Td>
+              </Tr>
+            )}
+          </tbody>
+        </Table>
+      )
+    );
+
+  // Step 2's tool for bringing cases in: open while there is nothing to choose, folded after.
+  const tool =
+    draft.type === 'agent-workups' ? (
+      <TraceEvalPanel key={`traces-${profileId ?? ''}`} />
+    ) : draft.type === 'classification' ? (
+      <BenchmarkClassifyPanel />
+    ) : draft.type === 'foundation' ? (
+      <FoundationBenchmarkPanel />
+    ) : draft.type === 'segmentation' && draft.source === 'import' ? (
+      <BenchmarkResultsImportPanel />
+    ) : null;
+  const toolTitle =
+    draft.type === 'agent-workups'
+      ? 'Trace files'
+      : draft.type === 'classification'
+        ? 'Classification results'
+        : draft.type === 'foundation'
+          ? 'Encoder benchmark'
+          : 'Results file';
+  const haveCases = draft.type === 'agent-workups' ? ctx.traces.length > 0 : datasets.length > 0;
+  const [toolOpen, setToolOpen] = useState<boolean | null>(null);
+  const toolShown = toolOpen ?? !haveCases;
+
+  const shortcut = IS_MAC ? '⌘' : 'Ctrl';
+  const nextLabel = step === 'review' ? 'Run comparison' : `Next: ${SETUP_STEPS[index + 1]}`;
+
+  return (
+    <div
+      role="region"
+      aria-labelledby={titleId}
+      className="flex min-h-0 min-w-0 flex-1"
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          next();
+        }
+      }}
+    >
+      <div className="flex w-[400px] shrink-0 flex-col border-r border-line bg-panel xl:w-[440px]">
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
+          <Button variant="ghost" size="icon" aria-label="Close new comparison" title="Close. Your choices are kept." onClick={onClose}>
+            <X />
+          </Button>
+          <h1 id={titleId} className="min-w-0 flex-1 truncate text-title font-semibold text-fg">
+            New comparison
+          </h1>
+          <span className="shrink-0 text-body-sm text-muted">
+            Step {index + 1} of {SETUP_STEPS.length}
+          </span>
+        </div>
+        <ol className="min-h-0 flex-1 overflow-y-auto px-4">
+          {SETUP_STEPS.map((s, i) => (
+            <StepItem
+              key={s}
+              step={s}
+              state={i < index ? 'done' : i === index ? 'current' : 'later'}
+              summary={summaries[s]}
+              help={stepHelp(s, draft)}
+              {...(i === index ? { headingRef } : {})}
+              onEdit={() => go(s)}
+            >
+              {i !== index ? null : settled ? (
+                controls[s]
+              ) : (
+                <InlineMessage role="status">Reading your results…</InlineMessage>
+              )}
+            </StepItem>
+          ))}
+        </ol>
+        <div className="shrink-0 space-y-2 border-t border-line p-4">
+          {busy && <InlineMessage role="status">{busy}</InlineMessage>}
+          {showIssues && issues.length > 0 && <InlineMessage tone="danger">{issues.join(' ')}</InlineMessage>}
+          {error && <InlineMessage tone="danger">{error}</InlineMessage>}
+          {running && (
+            <div className="space-y-1" role="status">
+              <Progress value={progress ? ((progress.index + 1) / progress.total) * 100 : undefined} aria-label="Run progress" />
+              <span className="text-body-sm text-muted">
+                {progress ? `Case ${progress.index + 1} of ${progress.total} · ${progress.caseId}` : 'Saving…'}
+              </span>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            {running && draft.source === 'images' ? (
+              <Button size="md" onClick={() => (cancelRef.current = true)}>
+                Stop
+              </Button>
+            ) : (
+              <Button size="md" onClick={back} disabled={running}>
+                {index === 0 ? 'Cancel' : 'Back'}
+              </Button>
+            )}
+            <Button
+              size="md"
+              variant="primary"
+              onClick={next}
+              disabled={running || !!busy}
+              aria-keyshortcuts={IS_MAC ? 'Meta+Enter' : 'Control+Enter'}
+            >
+              {nextLabel}
+              <kbd aria-hidden="true" className="hidden rounded-sm border border-current px-1 text-caption font-normal opacity-70 xl:inline">
+                {shortcut} ↵
+              </kbd>
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">
+        <div className="mx-auto max-w-[1040px] space-y-4 px-6 py-5">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 className="text-title font-semibold text-fg">Preview</h2>
+            <span className="text-body-sm text-muted">Updates as you choose</span>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <Kpi label="Cases" value={preview.cases ?? '—'} note={preview.casesNote} />
+            <Kpi label="Models" value={preview.models.length || '—'} note={preview.models.length ? suggestedName(preview.models) : null} />
+            <Kpi
+              label={draft.source === 'images' ? 'Cases from' : 'Results'}
+              value={
+                <span className="text-title">
+                  {draft.source === 'images'
+                    ? 'This device'
+                    : draft.type === 'agent-workups'
+                      ? ctx.traces.length
+                        ? 'Imported traces'
+                        : '—'
+                      : (preview.dataset ?? '—')}
+                </span>
+              }
+            />
+          </div>
+          {step === 'cases' && tool && (
+            <div className="rounded-sm border border-line bg-panel">
+              <CollapsibleSection
+                className="border-b-0"
+                open={toolShown}
+                onOpenChange={setToolOpen}
+                keepMounted
+                title={toolTitle}
+                trailing={haveCases ? 'Add more' : undefined}
+                contentClassName="border-t border-line pt-3"
+              >
+                {tool}
+              </CollapsibleSection>
+            </div>
+          )}
+          {step !== 'type' && casesPreview}
+          {step === 'type' && (
+            <p className="text-body text-muted">
+              The cases and models you choose appear here, with how many cases the models share.
+            </p>
+          )}
+          <p className="text-body-sm text-subtle">Files are read on this device. Nothing is uploaded.</p>
+        </div>
+      </div>
+    </div>
+  );
+}

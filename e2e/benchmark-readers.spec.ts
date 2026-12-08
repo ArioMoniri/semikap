@@ -69,6 +69,7 @@ test('readers are compared, fused with STAPLE and set against a model', async ({
   await expect((await ohifFrame(page)).getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
 
   await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Evaluate' }).click();
+  await page.getByRole('navigation', { name: 'Evaluate' }).getByRole('button', { name: /^Score cases/ }).click();
   await page.getByRole('button', { name: 'Readers: agreement and consensus' }).click();
   const readers = page.getByRole('region', { name: 'Readers of this case' });
   await readers.locator('input[type=file]').setInputFiles(

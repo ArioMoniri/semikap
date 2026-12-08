@@ -30,12 +30,13 @@ function memStore() {
 const landsOn = (hash: string) => navToHash(navFromHash(defaultNav(), hash));
 
 describe('old links (UX spec §3.7)', () => {
-  // The Benchmark, Models and Foundation rows of the §3.7 table. Where the
-  // table names a page a later PR adds (the comparisons list, New comparison,
-  // a comparison's tabs, Library › Models), the link opens the current page
-  // that holds the same tool.
+  // The Benchmark, Models and Foundation rows of the §3.7 table. `#/benchmark`
+  // opens the comparisons list (PR 10). Where the table sends a tab to New
+  // comparison or a comparison's tabs, the tab still opens the page that holds
+  // the same tool: each has tools the setup does not cover (scoring one case,
+  // readers, an import without a comparison, detection, traces on their own).
   it.each([
-    ['#/benchmark', '#/evaluate/score'],
+    ['#/benchmark', '#/evaluate'],
     ['#/benchmark/score', '#/evaluate/score'],
     ['#/benchmark/import', '#/evaluate/import'],
     ['#/benchmark/leaderboard', '#/evaluate/leaderboard'],
@@ -59,7 +60,15 @@ describe('old links (UX spec §3.7)', () => {
     ['#/Benchmark/Leaderboard', '#/evaluate/leaderboard'],
     ['#/MODELS/', '#/library/registry'],
     // The new names.
-    ['#/evaluate', '#/evaluate/score'],
+    ['#/evaluate', '#/evaluate'],
+    ['#/evaluate/comparisons', '#/evaluate'],
+    ['#/evaluate/list', '#/evaluate'],
+    ['#/evaluate/new', '#/evaluate/new/type'],
+    ['#/benchmark/new', '#/evaluate/new/type'],
+    ['#/evaluate/setup', '#/evaluate/new/type'],
+    ['#/evaluate/new-comparison', '#/evaluate/new/type'],
+    // A comparison needs its id.
+    ['#/evaluate/result', '#/evaluate'],
     ['#/evaluate/statistics', '#/evaluate/leaderboard'],
     ['#/evaluate/report', '#/evaluate/analysis'],
     ['#/library', '#/library/registry'],
@@ -68,7 +77,7 @@ describe('old links (UX spec §3.7)', () => {
     expect(landsOn(hash)).toBe(target);
     // The address is rewritten in place: Back does not return to the old link.
     const nav = navFromHash(defaultNav(), hash);
-    expect(historyUpdate(hash, null, nav)).toEqual({ mode: 'replace', hash: target });
+    expect(historyUpdate(hash, null, nav)).toEqual(hash === target ? null : { mode: 'replace', hash: target });
   });
 
   it('maps the two renamed workspaces and nothing else', () => {
@@ -78,8 +87,10 @@ describe('old links (UX spec §3.7)', () => {
   });
 
   // Every tab that exists today, and every other name it answers to, under the old workspace id.
+  // The list, the setup and a comparison have addresses of their own (above).
+  const ownAddress = (ws: WorkspaceId, tab: string) => ws === 'evaluate' && ['comparisons', 'new', 'result'].includes(tab);
   const oldTabs = Object.entries(LEGACY_VIEWS).flatMap(([old, ws]) =>
-    (PANELS[ws] as readonly string[]).flatMap((tab) => [
+    (PANELS[ws] as readonly string[]).filter((tab) => !ownAddress(ws, tab)).flatMap((tab) => [
       [old, ws, tab, tab],
       ...panelAliases(ws, tab as PanelId<typeof ws>).map((alias) => [old, ws, alias, tab]),
     ])
@@ -96,13 +107,18 @@ describe('old links (UX spec §3.7)', () => {
 
   it('covers every tab of Evaluate and Library', () => {
     expect(new Set(oldTabs.map(([, ws, , tab]) => `${ws}/${tab}`))).toEqual(
-      new Set([...PANELS.evaluate.map((t) => `evaluate/${t}`), ...PANELS.library.map((t) => `library/${t}`)])
+      new Set([
+        ...PANELS.evaluate.filter((t) => !ownAddress('evaluate', t)).map((t) => `evaluate/${t}`),
+        ...PANELS.library.map((t) => `library/${t}`),
+      ])
     );
   });
 
-  it('an old link with no tab keeps the tab last used there', () => {
-    const nav = navFromHash(navFromHash(defaultNav(), '#/evaluate/traces'), '#/benchmark');
-    expect(navToHash(nav)).toBe('#/evaluate/traces');
+  it('an old Benchmark link with no tab opens the comparisons list; Models keeps its last tab', () => {
+    const evaluate = navFromHash(navFromHash(defaultNav(), '#/evaluate/traces'), '#/benchmark');
+    expect(navToHash(evaluate)).toBe('#/evaluate');
+    const library = navFromHash(navFromHash(defaultNav(), '#/library/foundation'), '#/models');
+    expect(navToHash(library)).toBe('#/library/foundation');
   });
 
   it('still ignores links to nothing', () => {
@@ -161,7 +177,7 @@ describe('navigation saved by an older version', () => {
   it('drops an old tab that no longer exists, keeping the default', () => {
     const nav = sanitizeNav({ view: 'benchmark', panel: { benchmark: 'nope', models: 7 } });
     expect(nav.view).toBe('evaluate');
-    expect(nav.panel.evaluate).toBe('score');
+    expect(nav.panel.evaluate).toBe('comparisons');
     expect(nav.panel.library).toBe('registry');
   });
 });

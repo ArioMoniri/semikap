@@ -1,0 +1,90 @@
+/**
+ * The active profile's saved comparisons, for the Evaluate list, a
+ * comparison's page and the command palette. A profile switch empties the
+ * list in the same update as the switch (no screen shows another profile's
+ * comparisons) and then reads the new profile's.
+ *
+ * Tests: tests/comparisons.test.ts.
+ */
+
+import { create } from 'zustand';
+import {
+  createComparison,
+  deleteComparison,
+  listComparisons,
+  renameComparison,
+  type Comparison,
+  type NewComparison,
+} from '../benchmark/comparisons';
+import type { AsyncKV } from './profile-data';
+import { useBenchmarkStore } from './benchmarkStore';
+
+interface ComparisonState {
+  /** Whose list this is. */
+  profileId: string | null;
+  /** Newest first. */
+  list: Comparison[];
+  /** The list has been read for `profileId`. */
+  loaded: boolean;
+  /** Read the list of a profile (on start and on a profile switch). */
+  load(profileId: string | null): Promise<void>;
+  create(input: NewComparison): Promise<Comparison>;
+  rename(id: string, name: string): Promise<void>;
+  remove(id: string): Promise<void>;
+}
+
+/** Storage behind the store; tests swap in memoryKV(). */
+let backing: AsyncKV | undefined;
+export function setComparisonStorage(kv: AsyncKV | undefined): void {
+  backing = kv;
+}
+
+export const useComparisonStore = create<ComparisonState>((set, get) => ({
+  profileId: null,
+  list: [],
+  loaded: false,
+  load: async (profileId) => {
+    set({ profileId, list: [], loaded: false });
+    const list = profileId ? await listComparisons(profileId, backing).catch(() => []) : [];
+    // A later switch wins over a slow read.
+    if (get().profileId === profileId) set({ list, loaded: true });
+  },
+  create: async (input) => {
+    const profileId = get().profileId;
+    if (!profileId) throw new Error('No profile is open. Choose one in the profile menu, then try again.');
+    const c = await createComparison(profileId, input, { store: backing });
+    if (get().profileId === profileId) set({ list: [c, ...get().list.filter((x) => x.id !== c.id)] });
+    return c;
+  },
+  rename: async (id, name) => {
+    const profileId = get().profileId;
+    if (!profileId) return;
+    const c = await renameComparison(profileId, id, name, { store: backing });
+    if (c && get().profileId === profileId) set({ list: [c, ...get().list.filter((x) => x.id !== id)] });
+  },
+  remove: async (id) => {
+    const profileId = get().profileId;
+    if (!profileId) return;
+    await deleteComparison(profileId, id, backing);
+    if (get().profileId === profileId) set({ list: get().list.filter((x) => x.id !== id) });
+  },
+}));
+
+/**
+ * Follow the active profile: the switch clears the list at once, then the
+ * new profile's comparisons are read. Started once, by the first screen that
+ * shows comparisons (and by tests).
+ */
+let following: (() => void) | null = null;
+export function followActiveProfile(): () => void {
+  if (following) return following;
+  const unsubscribe = useBenchmarkStore.subscribe((s, prev) => {
+    if (s.currentProfileId !== prev.currentProfileId) void useComparisonStore.getState().load(s.currentProfileId);
+  });
+  void useComparisonStore.getState().load(useBenchmarkStore.getState().currentProfileId);
+  following = () => {
+    unsubscribe();
+    following = null;
+  };
+  return following;
+}

@@ -46,9 +46,10 @@ describe('getting started checklist', () => {
       // One line of help under the next step.
       expect(s.hint.length, s.id).toBeLessThanOrEqual(120);
     }
+    // New comparison, with the two example models filled in, at Review and run.
     expect(stepCommand('compare').action).toEqual({
       kind: 'go',
-      to: { view: 'evaluate', panel: 'leaderboard' },
+      to: { view: 'evaluate', panel: 'new', sub: 'review?example=segmentation' },
     });
     expect(stepCommand('monitor').action).toEqual({
       kind: 'go',
