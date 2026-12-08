@@ -69,7 +69,8 @@ test('Monitor imports records and shows agreement, drift, subgroups and checklis
 
   // Inputs: the software update shows in the scanner and protocol mix.
   await openTab(page, 'Inputs');
-  await expect(panel.getByTestId('monitoring-alarms').getByTestId('monitoring-alarms-input')).toContainText('revo_ct_23');
+  await expect(panel.getByTestId('input-verdict')).toContainText('Scanner and protocol mix changed from');
+  await expect(panel.getByRole('region', { name: 'Software version' }).getByRole('row', { name: /revo_ct_23/ })).toContainText('New');
 
   // Subgroups: NPA by scanner model flags the updated scanner.
   await openTab(page, 'Subgroups');
@@ -126,6 +127,8 @@ test('alarms open stop-rule events that need a decision, and everything lands in
 
   // A limit change (under Agreement › Options) is logged; the chain stays intact and the head is shown.
   const audit = panel.getByTestId('monitoring-audit');
+  // The audit log sits collapsed; its status stays in view.
+  await audit.getByRole('button', { name: 'Export and verify' }).click();
   const status = audit.getByTestId('audit-status');
   await expect(status).toContainText('hash chain intact');
   const before = (await status.textContent())!;
@@ -156,7 +159,7 @@ test('alarms open stop-rule events that need a decision, and everything lands in
   expect(html).toMatch(/Audit log head: record \d+, SHA-256 <code>[0-9a-f]{64}<\/code>/);
 
   // The audit export carries the head hash and every kind of event, including its own export.
-  const [file] = await Promise.all([page.waitForEvent('download'), audit.getByRole('button', { name: 'Export audit log (NDJSON)' }).click()]);
+  const [file] = await Promise.all([page.waitForEvent('download'), audit.getByRole('button', { name: 'Export audit log' }).click()]);
   const lines = readFileSync((await file.path())!, 'utf8').trimEnd().split('\n').map((l) => JSON.parse(l));
   const [header, ...records] = lines;
   expect(header.schema).toBe('tamias.audit.v1');
@@ -232,7 +235,9 @@ test('monitoring panel pseudonymises raw accession numbers on request', async ({
   await expect(forget).toHaveCount(0);
   await openTab(page, 'Alerts');
   const audit = panel.getByTestId('monitoring-audit');
-  const [file] = await Promise.all([page.waitForEvent('download'), audit.getByRole('button', { name: 'Export audit log (NDJSON)' }).click()]);
+  // The audit log sits collapsed; its status stays in view.
+  await audit.getByRole('button', { name: 'Export and verify' }).click();
+  const [file] = await Promise.all([page.waitForEvent('download'), audit.getByRole('button', { name: 'Export audit log' }).click()]);
   const log = readFileSync((await file.path())!, 'utf8');
   expect(log).not.toContain('MRN123');
   const records = log.trimEnd().split('\n').slice(1).map((l) => JSON.parse(l));

@@ -3,6 +3,19 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_RULE_MIN_N,
   RULE_PRESETS,
+  RULE_STATUS_LABELS,
+  alarmTriggers,
+  compareWithBefore,
+  examPeriods,
+  examRange,
+  firingPeriod,
+  firingRuleName,
+  newFiringsAnnouncement,
+  prevPeriod,
+  firingTerms,
+  latestValue,
+  nextSteps,
+  type RuleChecks,
   SUGGESTED_RULE,
   customRuleTriggers,
   decisionTargets,
@@ -38,12 +51,15 @@ import {
   decisionEvents,
   stopRuleTriggers,
   stopRulesFromLog,
+  type StopRuleAlarm,
   type StopRuleEntry,
 } from '../src/lib/monitor/stop-rules';
 
 const sample = parseMonitorNdjson(readFileSync('examples/monitoring/sample.ndjson', 'utf8')).records;
 const drift = monitorDrift(sample, { stratifyBy: 'modelName' });
 const LIMITS = { cusumH: 4, psiAlarm: 0.25, alpha: 0.01 };
+/** Records, the built-in checks and an image check have all run. */
+const CHECKED = { records: sample, drift: true, imageCheck: true };
 
 const agreementRule: MetricRule = {
   id: 'r1',
@@ -307,7 +323,8 @@ describe('what a firing shows', () => {
     expect(firingTitle(kernel!)).toMatch(/^[\w -]+ \(input: [a-z ]+\)$/);
     // The agreement CUSUM counts disagreements: its "up" is agreement falling.
     const cusum = { ...kernel!, layer: 'performance' as const, rule: 'bernoulli-cusum', ruleLabel: 'Bernoulli CUSUM', field: undefined, direction: 'up' as const };
-    expect(firingTitle(cusum)).toBe('Bernoulli CUSUM (agreement fell)');
+    // "Early warning" is a severity; the running-total method has its own plain name.
+    expect(firingTitle(cusum)).toBe('Running-total limit (agreement fell)');
     for (const x of builtIn) expect(firingTitle(x)).not.toMatch(/performance|: (up|down)\)/);
   });
 
@@ -358,13 +375,15 @@ describe('the rule list', () => {
 
   it('lists the built-in rules, then the ones a person added, each with its status', async () => {
     const { entries } = await logWith();
-    const rows = ruleRows([agreementRule], entries, LIMITS, 'read');
+    const rows = ruleRows([agreementRule], entries, LIMITS, 'read', CHECKED);
     expect(rows.map((r) => r.id)).toEqual(['builtin:performance', 'builtin:output', 'builtin:input', 'builtin:embedding', 'r1']);
     expect(rows.map((r) => r.builtIn)).toEqual([true, true, true, true, false]);
     const r1 = rows.find((r) => r.id === 'r1')!;
     expect(r1).toMatchObject({ status: 'fired', pending: 1, firings: 1, condition: 'Below 0.85 in each of the last 2 months, with at least 10 exams each' });
     expect(rows.find((r) => r.id === 'builtin:embedding')).toMatchObject({ status: 'ok', firings: 0 });
-    expect(rows.find((r) => r.id === 'builtin:input')!.condition).toBe('A new value, PSI 0.25 or more, or p < 0.01 after Holm');
+    expect(rows.find((r) => r.id === 'builtin:input')!.condition).toBe(
+      'A new value, a mix shift of 0.25 or more (PSI), or a clear change in a field (chi-square or KS test, p below 0.01 after Holm)',
+    );
     // Every event belongs to exactly one row.
     expect(rows.reduce((n, r) => n + r.firings, 0)).toBe(entries.length);
   });
@@ -375,12 +394,12 @@ describe('the rule list', () => {
     const mine = entries.find((e) => ruleIdOf(e) === sig)!;
     log = await appendAll(log, [decisionEvent(mine, { decision: 'pause', reason: 'Checking 20 cases.', decidedBy: 'Dr A' })]);
     entries = stopRulesFromLog(log);
-    expect(ruleRows([agreementRule], entries, LIMITS, 'read').find((r) => r.id === 'r1')).toMatchObject({ status: 'paused', pending: 0 });
+    expect(ruleRows([agreementRule], entries, LIMITS, 'read', CHECKED).find((r) => r.id === 'r1')).toMatchObject({ status: 'paused', pending: 0 });
     // The same rule added again (new id) carries its history.
-    expect(ruleRows([{ ...agreementRule, id: 'r7' }], entries, LIMITS, 'read').find((r) => r.id === 'r7')).toMatchObject({ status: 'paused', firings: 1 });
+    expect(ruleRows([{ ...agreementRule, id: 'r7' }], entries, LIMITS, 'read', CHECKED).find((r) => r.id === 'r7')).toMatchObject({ status: 'paused', firings: 1 });
     log = await appendAll(log, [decisionEvent(mine, { decision: 'continue', reason: 'Cases reviewed, fine.', decidedBy: 'Dr A' })]);
     entries = stopRulesFromLog(log);
-    expect(ruleStatus(entries.filter((e) => ruleIdOf(e) === sig))).toBe('ok');
+    expect(ruleStatus(entries.filter((e) => ruleIdOf(e) === sig), true)).toBe('ok');
     // The chain with rule firings and decisions still verifies: same record shapes.
     expect((await verifyAuditLog(log)).ok).toBe(true);
   });
@@ -418,7 +437,7 @@ describe('the rule list', () => {
 
   it('keeps reading events of a rule that was removed (they stay in the history)', async () => {
     const { entries } = await logWith();
-    const rows = ruleRows([], entries, LIMITS, 'read');
+    const rows = ruleRows([], entries, LIMITS, 'read', CHECKED);
     expect(rows.every((r) => r.builtIn)).toBe(true);
     expect(entries.some((e) => ruleIdOf(e) === ruleSignature(agreementRule, 'read'))).toBe(true);
   });
@@ -492,5 +511,220 @@ describe('overview status', () => {
     const rs = [exam(1, '2024-03-10T23:00:00-05:00', 'positive', 'positive'), exam(2, '2024-03-11T01:00:00Z', 'positive', 'positive')];
     // 23:00 at UTC-5 is 04:00 UTC on the 11th: later than 01:00 UTC.
     expect(monitorOverview({ records: rs, entries: [], driftAlarms: [], reference: 'read' })[0]!.last30.to).toBe('2024-03-10T23:00:00-05:00');
+  });
+});
+
+describe('honest rule status (Phase 3, #91)', () => {
+  const none: RuleChecks = { records: [], drift: false, imageCheck: false };
+  const all: RuleChecks = { records: sample, drift: true, imageCheck: true };
+
+  it('is "no-data" for a rule with nothing to check, never OK', () => {
+    expect(ruleStatus([], false)).toBe('no-data');
+    expect(ruleStatus([], true)).toBe('ok');
+    expect(RULE_STATUS_LABELS['no-data']).toBe('Not checked yet');
+    expect(RULE_STATUS_LABELS['no-data']).not.toMatch(/OK/);
+  });
+
+  it('keeps a waiting firing or a pause visible even without data', () => {
+    const pending = { status: 'pending', decisions: [] } as unknown as StopRuleEntry;
+    const paused = {
+      status: 'pause',
+      decisions: [{ seq: 2, at: '2026-12-01T00:00:00Z', decision: 'pause', reason: 'r', decidedBy: 'd' }],
+    } as unknown as StopRuleEntry;
+    expect(ruleStatus([pending], false)).toBe('fired');
+    expect(ruleStatus([paused], false)).toBe('paused');
+  });
+
+  it('with no records, no rule reads OK, and each says why in plain words', () => {
+    const rows = ruleRows([agreementRule, { id: 'in1', kind: 'input-change', name: 'Inputs' }], [], LIMITS, 'read', none);
+    expect(rows.map((r) => r.status)).toEqual(Array(6).fill('no-data'));
+    expect(rows.find((r) => r.id === 'builtin:performance')!.unchecked).toBe('No exam records yet');
+    expect(rows.find((r) => r.id === 'builtin:embedding')!.unchecked).toBe('No image check run yet');
+    expect(rows.find((r) => r.id === 'r1')!.unchecked).toBe('No exam records yet');
+    for (const r of rows) expect(r.unchecked!.length).toBeLessThanOrEqual(60);
+  });
+
+  it('is OK once there is something to check and nothing fired', () => {
+    const rows = ruleRows([], [], LIMITS, 'read', all);
+    expect(rows.map((r) => r.status)).toEqual(['ok', 'ok', 'ok', 'ok']);
+    expect(rows.every((r) => r.unchecked === undefined)).toBe(true);
+  });
+
+  it('says when the records are too few for the built-in checks, or for a rule’s minimum', () => {
+    const few = sample.slice(0, 12);
+    const rows = ruleRows([{ ...agreementRule, minN: DEFAULT_RULE_MIN_N }], [], LIMITS, 'read', { records: few, drift: false, imageCheck: false });
+    expect(rows.find((r) => r.id === 'builtin:input')!.unchecked).toBe('Too few exams to compare with a baseline yet');
+    expect(rows.find((r) => r.id === 'r1')).toMatchObject({ status: 'no-data', unchecked: 'No month with 30 exams yet' });
+    // The same rule with a minimum the records meet is checked.
+    expect(ruleRows([{ ...agreementRule, minN: 1 }], [], LIMITS, 'read', { records: few, drift: false, imageCheck: false }).find((r) => r.id === 'r1')!.status).toBe('ok');
+  });
+});
+
+describe('plain names with the technical name once in a Term', () => {
+  const ACRONYM = /\b(CUSUM|Page-Hinkley|PSI|KS|chi-square|Holm|MMD|AUC|PCA|NDJSON)\b/;
+
+  it('builds each built-in condition from plain words, with every technical name inside a term part', () => {
+    const rows = ruleRows([], [], LIMITS, 'read', { records: sample, drift: true, imageCheck: true }).filter((r) => r.builtIn);
+    for (const r of rows) {
+      expect(r.parts, r.id).toBeTruthy();
+      const text = r.parts!.map((p) => (typeof p === 'string' ? p : p.text)).join('');
+      expect(text).toBe(r.condition);
+      for (const p of r.parts!) if (typeof p === 'string') expect(p, `${r.id}: "${p}"`).not.toMatch(ACRONYM);
+    }
+    const terms = rows.flatMap((r) => r.parts!.flatMap((p) => (typeof p === 'string' ? [] : [p.term])));
+    for (const id of ['cusum', 'page-hinkley', 'psi', 'chi-square', 'ks', 'holm']) expect(terms).toContain(id);
+    expect(rows.find((r) => r.id === 'builtin:performance')!.condition).toContain('limit 4');
+    expect(rows.find((r) => r.id === 'builtin:input')!.condition).toContain('0.25 or more');
+  });
+
+  it('titles built-in firings in plain words and names the method with a Term', () => {
+    const builtIn = stopRuleTriggers(sample, drift);
+    for (const t of builtIn) {
+      expect(firingTitle(t), t.rule).not.toMatch(ACRONYM);
+      if (ACRONYM.test(t.ruleLabel)) expect(firingTerms(t).length, t.rule).toBeGreaterThan(0);
+    }
+    const kernel = builtIn.find((x) => x.rule === 'new-category' && x.field === 'convolutionKernel');
+    expect(firingTitle(kernel!)).toBe('New value (input: convolution kernel)');
+    const ks = builtIn.find((x) => x.rule === 'ks');
+    if (ks) expect(firingTerms(ks)).toEqual(ks.pAdjustment === 'holm' ? ['ks', 'holm'] : ['ks']);
+  });
+});
+
+describe('the period a firing covers', () => {
+  it('names the months of a metric rule, then the monitoring window of a built-in check', () => {
+    const [t] = customRuleTriggers([{ ...agreementRule, minN: 30 }], { records: sample, reference: 'read', drift: null });
+    expect(firingPeriod(t!)).toBe('Apr to May 2024');
+    const one = { ...t!, periods: [t!.periods![0]!] };
+    expect(firingPeriod(one)).toBe('Apr 2024');
+    const span = { ...t!, periods: [{ ...t!.periods![0]!, period: '2023-12' }, { ...t!.periods![1]!, period: '2024-01' }] };
+    expect(firingPeriod(span)).toBe('Dec 2023 to Jan 2024');
+    const weeks = { ...t!, periods: [{ ...t!.periods![0]!, period: '2024-W14' }, { ...t!.periods![1]!, period: '2024-W15' }] };
+    expect(firingPeriod(weeks)).toBe('Weeks 14 to 15, 2024');
+    const [b] = stopRuleTriggers(sample, drift);
+    expect(firingPeriod(b!)).toMatch(/^[A-Z][a-z]{2} to [A-Z][a-z]{2} 2024$/);
+    const noDates = { ...b!, window: { baseline: { n: 0 }, monitoring: { n: 0 }, config: {} } };
+    expect(firingPeriod(noDates)).toBeNull();
+  });
+});
+
+describe('next steps after a firing (§8.2)', () => {
+  it('offers the exams behind it and the period before for a metric rule, at most 3', () => {
+    const [t] = customRuleTriggers([{ ...agreementRule, minN: 30 }], { records: sample, reference: 'read', drift: null });
+    expect(nextSteps(t!).map((s) => s.label)).toEqual(['Open the exams behind it', 'Compare with the period before']);
+    const [b] = stopRuleTriggers(sample, drift).filter((x) => x.layer === 'input');
+    expect(nextSteps(b!).map((s) => s.id)).toEqual(['open-exams', 'open-inputs']);
+    const image = { ...b!, layer: 'embedding' as const, window: { baseline: { n: 0 }, monitoring: { n: 0 }, config: {} } };
+    expect(nextSteps(image).map((s) => s.id)).toEqual(['open-inputs']);
+    for (const x of stopRuleTriggers(sample, drift)) expect(nextSteps(x).length).toBeLessThanOrEqual(3);
+  });
+
+  it('compares the fired periods with as many periods just before, each with its 95% range', () => {
+    const [t] = customRuleTriggers([{ ...agreementRule, minN: 30 }], { records: sample, reference: 'read', drift: null });
+    const c = compareWithBefore(sample, t!, 'read')!;
+    expect(c.fired.label).toBe('Apr to May 2024');
+    expect(c.before.label).toBe('Feb to Mar 2024');
+    expect(c.fired.n).toBe(61);
+    expect(c.fired.x).toBe(45);
+    expect(c.before.n).toBeGreaterThan(0);
+    expect(c.before.low).toBeLessThanOrEqual(c.before.estimate);
+    expect(c.before.high).toBeGreaterThanOrEqual(c.before.estimate);
+    // A built-in check already compares its baseline with its monitoring window.
+    expect(compareWithBefore(sample, stopRuleTriggers(sample, drift)[0]!, 'read')).toBeNull();
+  });
+
+  it('gives the dates of the exams behind a firing', () => {
+    const [t] = customRuleTriggers([{ ...agreementRule, minN: 30 }], { records: sample, reference: 'read', drift: null });
+    const r = examRange(t!)!;
+    expect(r.from.slice(0, 7)).toBe('2024-04');
+    expect(r.to.slice(0, 7)).toBe('2024-05');
+  });
+});
+
+describe('the sheet shows the latest value beside the threshold', () => {
+  it('reads the latest period that has the minimum number of exams', () => {
+    const series = concordanceSeries(sample, { period: 'month', reference: 'read' });
+    const v = latestValue(series, 'agreement', 30)!;
+    expect(v.period).toBe('2024-05');
+    expect(v.estimate).toBeCloseTo(22 / 30, 6);
+    expect(latestValue(series, 'agreement', 10)!.period).toBe('2024-06');
+    expect(latestValue(series, 'agreement', 10_000)).toBeNull();
+    expect(latestValue([], 'agreement', 1)).toBeNull();
+  });
+});
+
+describe('the alarm-raising rule, out of the effect', () => {
+  it('collects built-in, image and person-added triggers, as the panel did', () => {
+    const emb: StopRuleAlarm[] = [];
+    const ts = alarmTriggers({ records: sample, drift, embeddingAlarms: emb, rules: [agreementRule], reference: 'read' });
+    const expected = [...stopRuleTriggers(sample, drift), ...customRuleTriggers([agreementRule], { records: sample, reference: 'read', drift })];
+    expect(ts.map((t) => t.key)).toEqual(expected.map((t) => t.key));
+    expect(alarmTriggers({ records: [], drift: null, embeddingAlarms: [], rules: [agreementRule], reference: 'read' })).toEqual([]);
+  });
+
+  it('raises image alarms without records, naming the encoder', () => {
+    const a: StopRuleAlarm = { layer: 'embedding', severity: 'alarm', method: 'mmd', statistic: 0.2, threshold: 0.01, message: 'm', encoder: { model: 'enc', swVersion: '1' } };
+    const ts = alarmTriggers({ records: [], drift: null, embeddingAlarms: [a], rules: [], reference: 'read' });
+    expect(ts).toHaveLength(1);
+    expect(ts[0]!.encoder).toEqual({ model: 'enc', swVersion: '1' });
+  });
+});
+
+describe('review round 2 (#101)', () => {
+  it('no built-in condition calls the running-total limit an early warning; "p below" is a Term', () => {
+    const rows = ruleRows([], [], LIMITS, 'read', CHECKED).filter((r) => r.builtIn);
+    for (const r of rows) {
+      const text = (r.parts ?? []).map((p) => (typeof p === 'string' ? p : p.text)).join('');
+      expect(text).not.toMatch(/early.warning/i);
+    }
+    const perf = rows.find((r) => r.name === 'Agreement drift')!;
+    expect(perf.parts).toContainEqual({ term: 'cusum', text: 'running-total limit 4 (CUSUM)' });
+    for (const r of rows) {
+      for (const p of r.parts ?? []) if (typeof p === 'string') expect(p).not.toMatch(/p below/);
+    }
+    expect(perf.parts).toContainEqual({ term: 'alpha', text: 'p below 0.01' });
+  });
+
+  it('names a period from the exam date in UTC, whatever offset it was written with', () => {
+    const [b] = stopRuleTriggers(sample, drift);
+    const t = { ...b!, window: { ...b!.window, monitoring: { n: 5, from: '2024-03-01T01:00:00+03:00', to: '2024-04-10T00:00:00Z' } } };
+    expect(firingPeriod(t)).toBe('Feb to Apr 2024');
+  });
+
+  it('a firing with no rule name and an empty label is a "Stop rule"', () => {
+    const [b] = stopRuleTriggers(sample, drift);
+    const e = { key: 'rule:x|1', trigger: { ...b!, ruleName: '', ruleLabel: '' } };
+    expect(firingRuleName(e)).toBe('Stop rule');
+  });
+
+  it('with no exam records loaded, the steps that need them are not offered', () => {
+    const [t] = customRuleTriggers([{ ...agreementRule, minN: 30 }], { records: sample, reference: 'read', drift: null });
+    expect(nextSteps(t!, { records: false })).toEqual([]);
+    const [b] = stopRuleTriggers(sample, drift).filter((x) => x.layer === 'input');
+    expect(nextSteps(b!, { records: false }).map((s) => s.id)).toEqual(['open-inputs']);
+  });
+
+  it('the week before week 1 of 2021 is week 53 of 2020', () => {
+    expect(prevPeriod('2021-W01', 'week')).toBe('2020-W53');
+    expect(prevPeriod('2024-W01', 'week')).toBe('2023-W52');
+    expect(prevPeriod('2024-01', 'month')).toBe('2023-12');
+  });
+
+  it('the exams behind a firing are whole periods, so the count, the table and the chart agree', () => {
+    const range = { from: '2024-03-03T00:00:00Z', to: '2024-03-17T00:00:00Z' };
+    const r = examPeriods(sample, range, 'month');
+    expect(r.periods).toEqual(['2024-03']);
+    expect(r.label).toBe('Periods touching 3 to 17 Mar 2024 (Mar 2024)');
+    expect(r.records.length).toBe(sample.filter((x) => x.examDate.startsWith('2024-03')).length);
+    const weeks = examPeriods(sample, range, 'week');
+    expect(weeks.periods).toEqual(['2024-W09', '2024-W10', '2024-W11']);
+    expect(weeks.label).toBe('Periods touching 3 to 17 Mar 2024 (Weeks 9 to 11, 2024)');
+  });
+
+  it('announces new firings once, in one short line', () => {
+    expect(newFiringsAnnouncement(null, 3)).toBeNull();
+    expect(newFiringsAnnouncement(3, 3)).toBeNull();
+    expect(newFiringsAnnouncement(3, 2)).toBeNull();
+    expect(newFiringsAnnouncement(2, 3)).toBe('1 new alert waits for a decision.');
+    expect(newFiringsAnnouncement(0, 4)).toBe('4 new alerts wait for a decision.');
   });
 });

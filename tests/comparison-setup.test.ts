@@ -33,6 +33,7 @@ import {
   datasetCoverage,
   libraryChoice,
   datasetResultSets,
+  datasetCounted,
   SOURCE_OPTIONS,
   typeOption,
   chooseReads,
@@ -503,6 +504,8 @@ describe('step 2: cases from a Library dataset', () => {
       ['import:b', 24],
       ['import:a', 24],
     ]);
+    // Both files hold both models on the same cases: the newer replaces the older.
+    expect(datasetCounted(d, c)).toEqual(['import:b']);
     expect(sets[0]!.label).toMatch(/^siteB\.csv · imported /);
     d = toggleModel(toggleModel(d, 'nnUNet-3d@imported', true), 'UNet-baseline@imported', true);
     const bound = boundRecords(d, c.records, c);
@@ -520,7 +523,30 @@ describe('step 2: cases from a Library dataset', () => {
     expect(chooseLibraryDataset(other, 'ds-2').dataset).toBeNull();
   });
 
-  it('the default set is the one covering the most cases, then the newest; results scored in the app are one set', async () => {
+  it('one results file per model pairs: the Leaderboard’s default files, on the dataset’s cases', async () => {
+    const { choice, keys } = await exampleSet(24);
+    const all = await siteRecords('x', 'x', '2026-01-01T00:00:00Z');
+    const a = all.filter((r) => r.model.name === 'nnUNet-3d').map((r) => ({ ...r, datasetName: 'A.csv', importId: 'a', id: `${r.id}-a` }));
+    const b = all
+      .filter((r) => r.model.name === 'UNet-baseline')
+      .map((r) => ({ ...r, datasetName: 'B.csv', importId: 'b', id: `${r.id}-b`, createdAt: '2026-01-02T00:00:00Z' }));
+    const c = ctx({ records: [...a, ...b], datasets: [choice], caseKeys: keys });
+    let d = chooseLibraryDataset(chooseSource(chooseType(EMPTY_DRAFT, 'segmentation'), 'dataset'), 'ds-1');
+    expect(datasetCounted(d, c)).toEqual(['import:b', 'import:a']);
+    expect(modelOptions(d, c).map((o) => [o.name, o.cases])).toEqual([
+      ['UNet-baseline', 24],
+      ['nnUNet-3d', 24],
+    ]);
+    d = toggleModel(toggleModel(d, 'nnUNet-3d@imported', true), 'UNet-baseline@imported', true);
+    expect(stepIssues('models', d, c)).toEqual([]);
+    const bound = boundRecords(d, c.records, c);
+    expect(bound).toHaveLength(48);
+    const saved = comparisonFromDraft(d, c, bound);
+    expect(saved.cases).toBe(24);
+    expect(setupPreview(d, c).cases).toBe(24);
+  });
+
+  it('a newer file with the same model on the same cases replaces the older, as on the Leaderboard; app results are one set', async () => {
     const { choice, keys } = await exampleSet(24);
     const a = await siteRecords('siteA.csv', 'a', '2026-01-01T00:00:00Z');
     const small = await siteRecords('small.csv', 's', '2026-03-01T00:00:00Z', 10);
@@ -528,13 +554,18 @@ describe('step 2: cases from a Library dataset', () => {
     const c = ctx({ records: [...small, ...app, ...a], datasets: [choice], caseKeys: keys });
     const d = chooseLibraryDataset(chooseSource(chooseType(EMPTY_DRAFT, 'segmentation'), 'dataset'), 'ds-1');
     const appKey = resultSetKey(app[0]!);
+    // Newest first, as the Leaderboard lists them.
     expect(datasetResultSets(d, c).map((x) => [x.key, x.label.split(' · ')[0], x.cases])).toEqual([
-      ['import:a', 'siteA.csv', 24],
       ['import:s', 'small.csv', 10],
       [appKey, 'Scored in the app', 5],
+      ['import:a', 'siteA.csv', 24],
     ]);
-    expect(modelOptions(d, c).map((o) => o.cases)).toEqual([24, 24]);
-    // The app's set is a stored set key, so it survives a reload of the draft.
+    expect(datasetCounted(d, c)).toEqual(['import:s']);
+    expect(modelOptions(d, c).map((o) => o.cases)).toEqual([10, 10]);
+    // Another file, when chosen; it survives a reload of the draft.
+    const chosen = chooseDataset(d, 'import:a');
+    expect(datasetCounted(chosen, c)).toEqual(['import:a']);
+    expect(modelOptions(chosen, c).map((o) => o.cases)).toEqual([24, 24]);
     expect(sanitizeDraft(chooseDataset(d, appKey)).dataset).toBe(appKey);
   });
 

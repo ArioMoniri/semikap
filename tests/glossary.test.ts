@@ -48,6 +48,14 @@ describe('glossary', () => {
       'npv',
       'f1',
       'youden-j',
+      // Monitor › Alerts (Phase 3, #91)
+      'cusum',
+      'page-hinkley',
+      'psi',
+      'chi-square',
+      'ks',
+      'domain-classifier-auc',
+      'mmd',
     ]) {
       expect(ids.has(id), id).toBe(true);
     }

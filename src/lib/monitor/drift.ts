@@ -23,7 +23,7 @@
  * and climbs back. Pure functions.
  */
 
-import { binaryPairs, proportion, type Proportion, type ReferenceKind } from './concordance';
+import { binaryPairs, periodKey, proportion, type PeriodUnit, type Proportion, type ReferenceKind } from './concordance';
 import type { MonitorRecord } from './schema';
 // Holm step-down adjustment shared with the paired model comparison.
 import { holmAdjust } from '../stats/paired-t';
@@ -528,6 +528,91 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
     f.warning = !alarm && warning;
   }
   return { fields, alarms };
+}
+
+/** A DICOM field the input checks compare. */
+export type InputField = FieldDrift['field'];
+
+/** The reference (baseline) period: first and last exam, and how many exams. */
+export interface ReferencePeriod {
+  from: string;
+  to: string;
+  n: number;
+}
+
+/** Share of each main value of a field per period, for the Inputs chart. */
+export interface FieldShares {
+  field: InputField;
+  /** Main values, most common first; the rest pooled as "Other values" (last). */
+  values: string[];
+  /** Periods in order; `shares` follows `values` and sums to 1 when n > 0. */
+  periods: { key: string; n: number; shares: number[] }[];
+  reference: ReferencePeriod | null;
+}
+
+const OTHER_VALUES = 'Other values';
+
+/** A record's value for an input field, as text: "(missing)" when absent. */
+export function inputValue(r: MonitorRecord, field: InputField): string {
+  const v = r[field];
+  return v === undefined || v === null ? MISSING : String(v);
+}
+
+/** The baseline window's first and last exam (null when it is empty). */
+export function referencePeriod(records: readonly MonitorRecord[], windows: WindowConfig = {}): ReferencePeriod | null {
+  const base = splitWindows(records, windows).baseline;
+  return base.length ? { from: base[0]!.examDate, to: base[base.length - 1]!.examDate, n: base.length } : null;
+}
+
+/**
+ * Share of each of a field's main values per period. The `maxValues` most
+ * common values over all the records given are kept; the rest are pooled as
+ * "Other values". The reference period comes from `splitWindows` over the
+ * same records unless `reference` is given (for a chart that shows fewer
+ * records than the checks used). Display only: no test reads this.
+ */
+export function fieldSharesByPeriod(
+  records: readonly MonitorRecord[],
+  field: InputField,
+  unit: PeriodUnit,
+  opts: { windows?: WindowConfig; maxValues?: number; reference?: ReferencePeriod | null; values?: readonly string[] } = {},
+): FieldShares {
+  const maxValues = opts.maxValues ?? 4;
+  let values: string[];
+  if (opts.values) {
+    // Given (ranked over more records): keep them; "Other values" only if a record needs it.
+    values = [...opts.values];
+    const known = new Set(values);
+    if (!known.has(OTHER_VALUES) && records.some((r) => !known.has(inputValue(r, field)))) values.push(OTHER_VALUES);
+  } else {
+    const totals = new Map<string, number>();
+    for (const r of records) {
+      const v = inputValue(r, field);
+      totals.set(v, (totals.get(v) ?? 0) + 1);
+    }
+    const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([v]) => v);
+    const main = ranked.length > maxValues + 1 ? ranked.slice(0, maxValues) : ranked;
+    values = main.length < ranked.length ? [...main, OTHER_VALUES] : main;
+  }
+  const main = values.filter((v) => v !== OTHER_VALUES);
+  const index = new Map(main.map((v, i) => [v, i]));
+  const byPeriod = new Map<string, number[]>();
+  for (const r of records) {
+    const key = periodKey(r.examDate, unit);
+    let counts = byPeriod.get(key);
+    if (!counts) byPeriod.set(key, (counts = values.map(() => 0)));
+    const i = index.get(inputValue(r, field));
+    if (i !== undefined) counts[i]! += 1;
+    else counts[values.length - 1]! += 1;
+  }
+  const periods = [...byPeriod.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([key, counts]) => {
+      const n = counts.reduce((a, b) => a + b, 0);
+      return { key, n, shares: counts.map((c) => (n > 0 ? c / n : 0)) };
+    });
+  const reference = opts.reference !== undefined ? opts.reference : referencePeriod(records, opts.windows);
+  return { field, values, periods, reference };
 }
 
 // ---------------------------------------------------------------------------
