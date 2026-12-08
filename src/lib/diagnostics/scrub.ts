@@ -39,7 +39,7 @@ const DATA_EXTENSIONS = [
 
 const RULES: Array<[RegExp, string | ((m: string, ...g: string[]) => string)]> = [
   // Tokens first, before anything else can split them.
-  [/\bhf_[A-Za-z0-9]{16,}\b/g, '<token>'],
+  [/\bhf_[A-Za-z0-9]{10,}\b/g, '<token>'],
   [/\b(Bearer|Token)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 <token>'],
   // blob: and data: URLs carry nothing useful and can be long.
   [/\bblob:[^\s"'`)]+/g, 'blob:<url>'],

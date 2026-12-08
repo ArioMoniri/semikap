@@ -59,7 +59,7 @@ import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
 import { FilePicker } from './ui/FilePicker';
 import { Progress } from './ui/Progress';
 import { Checkbox, Field, Input, Select } from './ui/Input';
-import { ConfirmDialog } from './ui/Sheet';
+import { ConfirmDialog } from './ui/Dialog';
 import { OptionsSummary } from './ui/OptionsSummary';
 import { useRememberedOpen } from './ui/useRememberedOpen';
 import { InlineMessage, PageHeader } from './ui/Panel';

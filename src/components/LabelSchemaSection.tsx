@@ -165,7 +165,7 @@ export function LabelSchemaSection() {
         )}
       </p>
       <div className="flex flex-wrap items-end gap-2">
-        <FilePicker label="Import a schema" help="A tamias.labelschema.v1 JSON file." accept=".json,application/json" onFiles={(f) => void onImport(f[0])} />
+        <FilePicker label="Import a schema" help="A label schema (.json) saved from TAMIAS." accept=".json,application/json" onFiles={(f) => void onImport(f[0])} />
         <Field label="Or start from an example">
           <Select
             value=""

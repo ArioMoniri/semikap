@@ -44,7 +44,7 @@ import { CollapsibleSection } from '../ui/Collapsible';
 import { EmptyState } from '../ui/EmptyState';
 import { Input } from '../ui/Input';
 import { InlineMessage, KeyValue, PageHeader, PanelHeader } from '../ui/Panel';
-import { ConfirmDialog } from '../ui/Sheet';
+import { ConfirmDialog } from '../ui/Dialog';
 import { Table, THead, Td, Th, Tr } from '../ui/Table';
 import { Tabs, tabPanelProps } from '../ui/Tabs';
 import { Term } from '../ui/Term';

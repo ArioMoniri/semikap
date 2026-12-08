@@ -136,6 +136,7 @@ interface PaletteProps {
   onProfiles(): void;
   /** Show the Getting started checklist on Home again. */
   onGettingStarted(): void;
+  onShortcuts(): void;
   /** Open a recent file again. */
   onReopen(action: Extract<CommandAction, { kind: 'reopen' }>): void;
 }
@@ -152,6 +153,7 @@ function PaletteDialog({
   onSetting,
   onProfiles,
   onGettingStarted,
+  onShortcuts,
   onReopen,
   onAnnounce,
 }: PaletteProps & { onAnnounce(text: string): void }) {
@@ -237,6 +239,7 @@ function PaletteDialog({
     if (a.kind === 'go') onGo(a.to);
     else if (a.kind === 'setting') onSetting(a.setting);
     else if (a.kind === 'getting-started') onGettingStarted();
+    else if (a.kind === 'shortcuts') onShortcuts();
     else if (a.kind === 'reopen') onReopen(a);
     else onProfiles();
   };

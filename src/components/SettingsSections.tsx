@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Copy, FileDown, Trash2, FolderOpen } from 'lucide-react';
 import { clearAuditLog, exportAuditLog, readAuditLog, type AuditEntry } from '../lib/fs/audit';
 import { saveBytes, pickDirectory } from '../lib/fs/filesystem';
@@ -13,6 +13,7 @@ import { StatusDot } from './ui/Tag';
 import { count, fieldLabel, formatDateTime } from '../lib/ui/format';
 import { CRASH_LOG_EVENT, clearCrashLog, readCrashLog, type CrashEntry, type CrashSource } from '../lib/diagnostics/crash-log';
 import { crashReportText, saveCrashReport } from '../lib/diagnostics/save-report';
+import { auditNetwork } from '../lib/benchmark/network-log';
 
 /**
  * The controls inside Settings rows. Each row in SettingsPage already names
@@ -20,15 +21,28 @@ import { crashReportText, saveCrashReport } from '../lib/diagnostics/save-report
  * help.
  */
 
-const PREVIEW_LIMIT = 8;
+const ACTIVITY_LIMIT = 50;
 
 function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Local audit log: recent entries, export and clear. */
+const AUDIT_KIND: Record<AuditEntry['kind'], string> = {
+  inference: 'Model run',
+  export: 'Export',
+  'model-cache': 'Model saved',
+  'model-cache-delete': 'Model removed',
+  'app-start': 'App started',
+  'app-error': 'Error',
+};
+
+/**
+ * Activity log: the local audit log (src/lib/fs/audit.ts), newest first.
+ * Read-only here; export saves the whole log as NDJSON, and clear empties it.
+ * Nothing in it leaves this browser.
+ */
 export function AuditLogSection() {
-  const [entries, setEntries] = useState<AuditEntry[]>([]);
+  const [entries, setEntries] = useState<AuditEntry[] | null>(null);
 
   const refresh = useCallback(async () => {
     setEntries(await readAuditLog());
@@ -50,37 +64,97 @@ export function AuditLogSection() {
     await refresh();
   }, [refresh]);
 
+  const empty = !entries || entries.length === 0;
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2">
-        <Button onClick={() => void handleExport()}>
-          <FileDown /> Export audit log
+        <Button disabled={empty} onClick={() => void handleExport()}>
+          <FileDown /> Export log
         </Button>
-        <Button variant="danger" onClick={() => void handleClear()}>
-          <Trash2 /> Clear audit log
+        <Button variant="danger" disabled={empty} onClick={() => void handleClear()}>
+          <Trash2 /> Clear log
         </Button>
       </div>
-      {entries.length === 0 ? (
-        <p className="text-body-sm text-muted">No entries yet. Model runs, exports and errors are recorded here.</p>
+      {entries === null ? (
+        <p className="text-body-sm text-muted">Reading the log</p>
+      ) : entries.length === 0 ? (
+        <p className="text-body-sm text-muted">
+          No activity yet. Model runs, exports, saved models and errors will be listed here.
+        </p>
       ) : (
         <>
-          <ul className="divide-y divide-line rounded-sm border border-line">
+          <ul
+            aria-label="Recent activity"
+            tabIndex={0}
+            className="max-h-32 divide-y divide-line overflow-y-auto rounded-sm border border-line [@media(min-height:820px)]:max-h-48"
+          >
             {entries
-              .slice(-PREVIEW_LIMIT)
+              .slice(-ACTIVITY_LIMIT)
               .reverse()
               .map((e, i) => (
-                <li key={i} className="grid grid-cols-[auto_auto_1fr] items-baseline gap-2 px-2 py-1 text-body-sm">
-                  <span className="font-mono text-caption text-subtle tabular-nums">
-                    {formatDateTime(e.ts)}
+                <li
+                  key={i}
+                  // Narrower windows: date and kind on one line, the message under them.
+                  className="grid grid-cols-[auto_1fr] items-baseline gap-x-2 px-2 py-1 text-body-sm min-[1200px]:grid-cols-[auto_7rem_1fr]"
+                >
+                  <span className="font-mono text-caption text-subtle tabular-nums">{formatDateTime(e.ts)}</span>
+                  <span className="text-caption text-muted">{AUDIT_KIND[e.kind] ?? e.kind}</span>
+                  <span className="col-span-2 min-w-0 break-words text-fg min-[1200px]:col-span-1">
+                    {e.message}
                   </span>
-                  <span className="font-mono text-caption text-muted">{e.kind}</span>
-                  <span className="min-w-0 break-words text-fg">{e.message}</span>
                 </li>
               ))}
           </ul>
-          <p className="text-caption text-subtle">The most recent {PREVIEW_LIMIT} entries. Export for the full log.</p>
+          <p className="text-caption text-subtle">
+            {entries.length > ACTIVITY_LIMIT
+              ? `The latest ${ACTIVITY_LIMIT} of ${count(entries.length, 'entry', 'entries')}, newest first. Export for all of them.`
+              : `${count(entries.length, 'entry', 'entries')}, newest first.`}
+          </p>
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * The requests this page made since it loaded, from the browser's own
+ * resource timing (no extra logging): how many, and which other sites. The
+ * viewer's frame keeps its own list and is not counted.
+ */
+export function NetworkSummary() {
+  const [audit] = useState(() => {
+    if (typeof performance === 'undefined' || typeof performance.getEntriesByType !== 'function') return null;
+    const entries = performance.getEntriesByType('resource').map((e) => ({ url: e.name, method: 'GET' }));
+    // The browser stops recording at its buffer size (250 by default), so a full buffer is a floor.
+    return { ...auditNetwork(entries, window.location.origin), floor: entries.length >= RESOURCE_BUFFER };
+  });
+  if (!audit) return null;
+  // Only what this window's resource timing recorded: the viewer frame, workers and the
+  // service worker keep their own, so their requests are not in it.
+  return (
+    <p className="text-body-sm text-muted" data-testid="network-summary">
+      This window made {audit.floor ? 'at least ' : ''}
+      {count(audit.total, 'request')},{' '}
+      {audit.external.length === 0
+        ? "all to this app's own site."
+        : `${audit.external.length} to other sites (${audit.externalHosts.join(', ')}).`}{' '}
+      The viewer and background downloads are not counted.
+    </p>
+  );
+}
+
+const RESOURCE_BUFFER = 250;
+
+/** The model runtime found at start: WebGPU and its adapter, or the CPU. */
+export function GpuStatus() {
+  const backend = useAppStore((s) => s.backend);
+  if (!backend) return <p className="text-body-sm text-muted">Checking</p>;
+  const gpu = backend.provider === 'webgpu';
+  const vendor = backend.adapter?.vendor && backend.adapter.vendor !== 'unknown' ? backend.adapter.vendor : null;
+  return (
+    <div className="flex items-center gap-2 text-body text-fg">
+      <StatusDot status={gpu ? 'success' : 'neutral'} />
+      {gpu ? `WebGPU${vendor ? ` · ${vendor}` : ''}` : 'Not available: models run on the CPU'}
     </div>
   );
 }
@@ -179,7 +253,6 @@ export function CrashReportsSection() {
         </Button>
         <Button
           disabled={empty}
-         
           onClick={async () => {
             await navigator.clipboard.writeText(crashReportText());
             setCopied(true);
@@ -191,7 +264,6 @@ export function CrashReportsSection() {
         <Button
           variant="danger"
           disabled={empty}
-         
           onClick={() => clearCrashLog()}
         >
           <Trash2 /> Clear
@@ -201,7 +273,11 @@ export function CrashReportsSection() {
         <p className="text-body-sm text-muted">No crashes recorded.</p>
       ) : (
         <>
-          <ul aria-label="Crash reports" className="divide-y divide-line rounded-sm border border-line">
+          <ul
+            aria-label="Crash reports"
+            tabIndex={0}
+            className="max-h-32 divide-y divide-line overflow-y-auto rounded-sm border border-line [@media(min-height:820px)]:max-h-48"
+          >
             {[...log.entries].reverse().map((e) => (
               <CrashEntryRow key={e.id} entry={e} />
             ))}
@@ -294,9 +370,12 @@ export function ModelDownloadFolderSection({
 }
 
 /**
- * Hugging Face token. "Test" calls huggingface.co/api/whoami-v2 with the
- * token and shows the account name or the error; the token is never logged
- * and is only sent to huggingface.co.
+ * Hugging Face token, collapsed to one line: "Not set · Add token" or
+ * "Set · Change · Remove". The field appears on demand and starts empty: the
+ * saved token is never put back on screen, not even in a password field.
+ * It is kept per profile (src/lib/state/hf-token.ts). "Test" calls
+ * huggingface.co/api/whoami-v2 with it and shows the account name or the
+ * error; the token is never logged and is only sent to huggingface.co.
  */
 export function HuggingFaceTokenSection({
   token,
@@ -305,25 +384,36 @@ export function HuggingFaceTokenSection({
   token: string;
   onChange: (next: string) => void;
 }) {
-  const [draft, setDraft] = useState(token);
+  const saved = token.trim();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [note, setNote] = useState<string | null>(null);
   const [testState, setTestState] = useState<
     { kind: 'idle' } | { kind: 'testing' } | { kind: 'ok'; user: string } | { kind: 'err'; message: string }
   >({ kind: 'idle' });
-
-  // Follow changes made elsewhere (another tab clearing the token).
+  // Focus follows the controls that replace each other: the field when it opens, the row's button when it closes.
+  const fieldRef = useRef<HTMLInputElement>(null);
+  const openRef = useRef<HTMLButtonElement>(null);
+  const [refocus, setRefocus] = useState<'field' | 'open' | null>(null);
   useEffect(() => {
-    setDraft(token);
-  }, [token]);
+    if (refocus === 'field') fieldRef.current?.focus();
+    if (refocus === 'open') openRef.current?.focus();
+    setRefocus(null);
+  }, [refocus]);
 
-  const test = useCallback(async () => {
-    if (!draft.trim()) {
-      setTestState({ kind: 'err', message: 'Enter a token first.' });
-      return;
-    }
+  const close = (message: string | null) => {
+    setEditing(false);
+    setDraft('');
+    setNote(message);
+    setRefocus('open');
+  };
+
+  const test = useCallback(async (value: string) => {
+    setNote(null);
     setTestState({ kind: 'testing' });
     try {
       const res = await fetch('https://huggingface.co/api/whoami-v2', {
-        headers: { Authorization: `Bearer ${draft.trim()}` },
+        headers: { Authorization: `Bearer ${value}` },
       });
       if (!res.ok) {
         setTestState({ kind: 'err', message: `Hugging Face rejected the token (HTTP ${res.status}).` });
@@ -334,64 +424,130 @@ export function HuggingFaceTokenSection({
     } catch (e) {
       setTestState({ kind: 'err', message: (e as Error).message });
     }
-  }, [draft]);
+  }, []);
 
-  const dirty = draft.trim() !== token.trim();
-
+  const value = draft.trim();
   return (
     <div className="space-y-2">
-      <Input
-        type="password"
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        placeholder="hf_"
-        spellCheck={false}
-        autoComplete="off"
-        className="font-mono"
-        aria-label="Hugging Face access token"
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <ActionButton
-          variant="primary"
-          onClick={() => onChange(draft.trim())}
-          disabled={!dirty}
-          reason={draft.trim() ? 'This token is already saved.' : 'Paste a token to save it.'}
+      {editing ? (
+        <form
+          className="space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!value) return;
+            onChange(value);
+            setTestState({ kind: 'idle' });
+            close('Token saved.');
+          }}
         >
-          Save
-        </ActionButton>
-        <ActionButton
-          onClick={() => void test()}
-          disabled={!draft.trim() || testState.kind === 'testing'}
-          reason={testState.kind === 'testing' ? null : 'Paste a token to test it.'}
-        >
-          {testState.kind === 'testing' ? 'Testing' : 'Test'}
-        </ActionButton>
-        {token.trim() && (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              setDraft('');
-              onChange('');
-              setTestState({ kind: 'idle' });
+          <Input
+            ref={fieldRef}
+            type="password"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                close(null);
+              }
             }}
-          >
-            Remove
-          </Button>
-        )}
-      </div>
+            placeholder="hf_"
+            spellCheck={false}
+            autoComplete="off"
+            className="max-w-sm font-mono"
+            aria-label="Hugging Face access token"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <ActionButton type="submit" variant="primary" disabled={!value} reason="Paste a token to save it.">
+              Save
+            </ActionButton>
+            <Button
+              onClick={() => void test(value)}
+              disabled={!value || testState.kind === 'testing'}
+              title={value ? undefined : 'Paste a token to test it.'}
+            >
+              {testState.kind === 'testing' ? 'Testing' : 'Test'}
+            </Button>
+            <Button variant="ghost" onClick={() => close(null)}>
+              Cancel
+            </Button>
+          </div>
+          <p className="text-caption text-subtle">
+            Create a read token at{' '}
+            <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">
+              huggingface.co/settings/tokens
+            </a>
+            . Sent only to huggingface.co.
+          </p>
+        </form>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2" data-testid="hf-token-state">
+          {saved ? (
+            <>
+              <span className="text-body text-fg">Set</span>
+              <span aria-hidden="true" className="font-mono text-caption tracking-widest text-subtle">
+                ••••••••
+              </span>
+              <Button
+                ref={openRef}
+               
+                onClick={() => {
+                  setNote(null);
+                  setTestState({ kind: 'idle' });
+                  setEditing(true);
+                  setRefocus('field');
+                }}
+              >
+                Change
+              </Button>
+              <Button
+               
+                variant="ghost"
+                onClick={() => void test(saved)}
+                disabled={testState.kind === 'testing'}
+              >
+                {testState.kind === 'testing' ? 'Testing' : 'Test'}
+              </Button>
+              <Button
+               
+                variant="ghost"
+                onClick={() => {
+                  onChange('');
+                  setTestState({ kind: 'idle' });
+                  close('Token removed.');
+                }}
+              >
+                Remove
+              </Button>
+            </>
+          ) : (
+            <>
+              <span className="text-body text-muted">Not set</span>
+              <Button
+                ref={openRef}
+               
+                onClick={() => {
+                  setNote(null);
+                  setTestState({ kind: 'idle' });
+                  setEditing(true);
+                  setRefocus('field');
+                }}
+              >
+                Add token
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      <p role="status" className={cn('text-body-sm text-success', !note && 'sr-only')}>
+        {note ?? ''}
+      </p>
       {testState.kind === 'ok' && (
         <InlineMessage tone="success" role="status">
           Signed in as {testState.user}
         </InlineMessage>
       )}
       {testState.kind === 'err' && <InlineMessage tone="danger">{testState.message}</InlineMessage>}
-      <p className="text-caption text-subtle">
-        Create a read token at{' '}
-        <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">
-          huggingface.co/settings/tokens
-        </a>
-        . Stored in this browser and sent only to huggingface.co.
-      </p>
     </div>
   );
 }
@@ -477,7 +633,7 @@ function FileGroup({ title, action, children }: { title: string; action?: ReactN
         <span className="text-caption font-medium text-muted">{title}</span>
         {action}
       </div>
-      <ul className="divide-y divide-line rounded-sm border border-line">{children}</ul>
+      <ul className="max-h-40 divide-y divide-line overflow-y-auto rounded-sm border border-line">{children}</ul>
     </div>
   );
 }
@@ -526,86 +682,118 @@ export function FilesBrowserSection() {
 
   const volumePath = activeVolume?.source ? (activeVolume.source.hint ?? activeVolume.source.name) : null;
   const modelPath = activeModel?.source ? (activeModel.source.hint ?? activeModel.source.name) : null;
+  const openCount = (volumePath ? 1 : 0) + (modelPath ? 1 : 0);
+  const listId = useId();
+  // Collapsed to one line so the page fits on a screen however much is stored.
+  const [shown, setShown] = useState(false);
+  const summary = [
+    openCount > 0 ? `${openCount} open now` : null,
+    loading ? 'Loading cached weights' : count(files.length, 'cached weight'),
+    count(recentFiles.length, 'recent file'),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const empty = !loading && openCount === 0 && files.length === 0 && recentFiles.length === 0;
+
+  if (empty) {
+    return (
+      <p className="text-body-sm text-muted">
+        No cached weights or recent files. SAM weights you download in Segment are listed here.
+      </p>
+    );
+  }
 
   return (
     <div className="space-y-3">
-      {(volumePath || modelPath) && (
-        <FileGroup title="Open now">
-          {volumePath && (
-            <FileRow
-              kind="Image"
-              path={volumePath}
-              bytes={activeVolume?.source?.bytes?.byteLength ?? 0}
-              onReveal={() => void reveal('active-image', volumePath)}
-              note={notes['active-image'] ?? null}
-            />
+      <div className="flex min-h-7 items-center gap-2">
+        <span className="text-body text-fg" data-testid="files-summary">
+          {summary}
+        </span>
+        <Button size="xs" variant="outline" aria-expanded={shown} aria-controls={listId} onClick={() => setShown((v) => !v)}>
+          {shown ? 'Hide' : 'Show'}
+        </Button>
+      </div>
+      {shown && (
+        <div id={listId} className="space-y-3">
+          {(volumePath || modelPath) && (
+            <FileGroup title="Open now">
+              {volumePath && (
+                <FileRow
+                  kind="Image"
+                  path={volumePath}
+                  bytes={activeVolume?.source?.bytes?.byteLength ?? 0}
+                  onReveal={() => void reveal('active-image', volumePath)}
+                  note={notes['active-image'] ?? null}
+                />
+              )}
+              {modelPath && (
+                <FileRow
+                  kind="Model"
+                  path={modelPath}
+                  bytes={activeModel?.bytes?.byteLength ?? 0}
+                  onReveal={() => void reveal('active-model', modelPath)}
+                  note={notes['active-model'] ?? null}
+                />
+              )}
+            </FileGroup>
           )}
-          {modelPath && (
-            <FileRow
-              kind="Model"
-              path={modelPath}
-              bytes={activeModel?.bytes?.byteLength ?? 0}
-              onReveal={() => void reveal('active-model', modelPath)}
-              note={notes['active-model'] ?? null}
-            />
+
+          {loading ? null : files.length === 0 ? (
+            <p className="text-body-sm text-muted">
+              No cached weights. SAM weights you download in Segment are listed here.
+            </p>
+          ) : (
+            <FileGroup
+              title="Cached weights"
+              action={
+                <Button size="xs" variant="ghost" onClick={() => void refresh()}>
+                  Refresh
+                </Button>
+              }
+            >
+              {files.map((f) => {
+                const path =
+                  f.backend === 'user-folder'
+                    ? `${userDir?.name ?? 'folder'}/sam-cache/${f.sha256}.bin`
+                    : `sam/${f.sha256}.bin`;
+                return (
+                  <FileRow
+                    key={`${f.backend}-${f.sha256}`}
+                    kind={f.backend === 'user-folder' ? 'Your folder' : 'Browser storage'}
+                    path={path}
+                    bytes={f.bytes}
+                    canReveal={f.backend === 'user-folder'}
+                    onReveal={() => void reveal(f.sha256, path)}
+                    note={notes[f.sha256] ?? null}
+                    onDelete={() => void onDelete(f.sha256)}
+                  />
+                );
+              })}
+            </FileGroup>
           )}
-        </FileGroup>
-      )}
 
-      {loading ? (
-        <p className="text-body-sm text-muted">Loading cached weights</p>
-      ) : files.length === 0 ? (
-        <p className="text-body-sm text-muted">No cached weights. SAM weights you download in Segment are listed here.</p>
-      ) : (
-        <FileGroup
-          title="Cached weights"
-          action={
-            <Button size="xs" variant="ghost" onClick={() => void refresh()}>
-              Refresh
-            </Button>
-          }
-        >
-          {files.map((f) => {
-            const path =
-              f.backend === 'user-folder'
-                ? `${userDir?.name ?? 'folder'}/sam-cache/${f.sha256}.bin`
-                : `sam/${f.sha256}.bin`;
-            return (
-              <FileRow
-                key={`${f.backend}-${f.sha256}`}
-                kind={f.backend === 'user-folder' ? 'Your folder' : 'Browser storage'}
-                path={path}
-                bytes={f.bytes}
-                canReveal={f.backend === 'user-folder'}
-                onReveal={() => void reveal(f.sha256, path)}
-                note={notes[f.sha256] ?? null}
-                onDelete={() => void onDelete(f.sha256)}
-              />
-            );
-          })}
-        </FileGroup>
-      )}
-
-      {recentFiles.length > 0 && (
-        <FileGroup
-          title={recentFiles.length > 20 ? `Recent files (20 of ${recentFiles.length})` : 'Recent files'}
-          action={
-            <Button size="xs" variant="ghost" onClick={() => clearRecentFiles()}>
-              Clear
-            </Button>
-          }
-        >
-          {recentFiles.slice(0, 20).map((f) => (
-            <FileRow
-              key={f.id}
-              kind={f.kind.charAt(0).toUpperCase() + f.kind.slice(1)}
-              path={f.path || f.name}
-              bytes={f.bytes}
-              onReveal={() => void reveal(`recent-${f.id}`, f.path || f.name)}
-              note={notes[`recent-${f.id}`] ?? null}
-            />
-          ))}
-        </FileGroup>
+          {recentFiles.length > 0 && (
+            <FileGroup
+              title={recentFiles.length > 20 ? `Recent files (20 of ${recentFiles.length})` : 'Recent files'}
+              action={
+                <Button size="xs" variant="ghost" onClick={() => clearRecentFiles()}>
+                  Clear
+                </Button>
+              }
+            >
+              {recentFiles.slice(0, 20).map((f) => (
+                <FileRow
+                  key={f.id}
+                  kind={f.kind.charAt(0).toUpperCase() + f.kind.slice(1)}
+                  path={f.path || f.name}
+                  bytes={f.bytes}
+                  onReveal={() => void reveal(`recent-${f.id}`, f.path || f.name)}
+                  note={notes[`recent-${f.id}`] ?? null}
+                />
+              ))}
+            </FileGroup>
+          )}
+        </div>
       )}
     </div>
   );
