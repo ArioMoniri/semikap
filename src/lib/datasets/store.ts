@@ -128,6 +128,11 @@ export function currentVersion(e: DatasetEntry): DatasetVersion {
   return e.versions[e.versions.length - 1]!;
 }
 
+/** A saved version by its id; null when the dataset has no such version. */
+export function findVersion(e: DatasetEntry, versionId: string): DatasetVersion | null {
+  return e.versions.find((v) => v.id === versionId) ?? null;
+}
+
 /** A version id or fingerprint as people read it: "Version a1b2c3". */
 export function shortVersion(hash: string): string {
   return hash.slice(0, 6);
@@ -512,19 +517,62 @@ export function datasetCheck(f: DatasetFacts): { status: 'success' | 'warning' |
   return { status: 'success', word: 'De-identified, complete' };
 }
 
+/** The dataset and version a comparison used (comparisons.ts `DatasetRef`), without importing it here. */
+export interface UsedDataset {
+  id: string;
+  name: string;
+  version: string;
+}
+
 /**
- * The current version as a CSV file to share: one row per case, study year
- * and month only, coded de-identification methods, and no dataset name.
+ * How a comparison names the dataset it used: "Liver set, version a1b2c3",
+ * under its name today, with a note when the dataset has a newer version or
+ * was deleted from Library.
  */
-export async function datasetCsv(e: DatasetEntry, salt: string): Promise<string> {
-  const v = currentVersion(e);
-  const stored: StoredDicomDataset = {
+export function datasetRefText(ref: UsedDataset, list: readonly DatasetEntry[]): { text: string; note: string | null } {
+  const e = list.find((x) => x.id === ref.id);
+  const text = `${e?.name ?? ref.name}, version ${shortVersion(ref.version)}`;
+  if (!e) return { text, note: 'The dataset was deleted from Library. This comparison keeps its results.' };
+  const now = currentVersion(e).id;
+  if (now !== ref.version) {
+    return { text, note: `The dataset has a newer version (${shortVersion(now)}). This comparison keeps the one it used.` };
+  }
+  return { text, note: null };
+}
+
+/** A version in the shape reports and bundles read (`StoredDicomDataset`). */
+function asStored(v: DatasetVersion): StoredDicomDataset {
+  return {
     schema: 'tamias.dicomdataset.v1',
     builtAt: v.builtAt,
     manifest: v.manifest,
     derivedObjects: v.derivedObjects,
     skipped: v.skipped,
   };
+}
+
+/**
+ * The dataset a report or reproducibility bundle includes: a comparison's own
+ * dataset at the version it used; otherwise, as before Library had datasets,
+ * the one moved from Evaluate › Analysis. Never another dataset: which one
+ * would be a guess.
+ */
+export function reportDataset(list: readonly DatasetEntry[], ref?: UsedDataset): StoredDicomDataset | null {
+  if (ref) {
+    const e = list.find((x) => x.id === ref.id);
+    const v = e ? findVersion(e, ref.version) : null;
+    return v ? asStored(v) : null;
+  }
+  const moved = list.find((x) => x.fromEvaluate);
+  return moved ? asStored(currentVersion(moved)) : null;
+}
+
+/**
+ * The current version as a CSV file to share: one row per case, study year
+ * and month only, coded de-identification methods, and no dataset name.
+ */
+export async function datasetCsv(e: DatasetEntry, salt: string): Promise<string> {
+  const stored = asStored(currentVersion(e));
   const view = (await sanitizeForExport([], stored, { salt })).dataset!;
   return dicomManifestToCsv(view.manifest);
 }

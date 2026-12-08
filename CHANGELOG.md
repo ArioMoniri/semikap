@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **New comparison › Cases from a dataset.** Step 2 offers a third source beside Run on images and
+  Import results: a Library dataset. Choosing one previews its cases, how many have a reference
+  and how many each model's stored results cover; results are matched to its cases on this device
+  (by case id, or by the profile's pseudonym of it, as an imported manifest keeps them). The
+  saved comparison keeps the dataset's id, the version used and its case list fingerprint, so a
+  later read of the folder adds a version without changing it; "About this comparison" shows
+  "Dataset: name, version a1b2c3" and says when the dataset has a newer version or was deleted.
+  Library › Datasets › Details gains "Compare models on it", and Delete names the comparisons
+  that use the dataset first. Evaluate › Analysis's "Dataset manifest" block is now one line,
+  "Datasets are in Library", and reports and bundles read the dataset from Library (#96).
 - **Evaluate › A comparison's page.** A saved comparison opens at `#/evaluate/<id>/<tab>` with five
   tabs over its own results (UX spec §3.3). Summary gives the verdict sentence and chip, the
   headline measures with "Higher is better" or "Lower is better", one plain line on what the

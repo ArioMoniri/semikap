@@ -625,6 +625,13 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     action: { kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=segmentation' } },
   },
   {
+    id: 'task:compare-on-dataset',
+    title: 'Compare models on a dataset',
+    description: 'Use a case list from Library, scored with the results you have for it',
+    keywords: ['dataset', 'case list', 'manifest', 'library dataset', 'compare on dataset', 'cohort'],
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'cases?source=dataset' } },
+  },
+  {
     id: 'task:is-difference-real',
     title: 'See which model is better',
     description: 'Rank stored runs and test whether the difference is real',

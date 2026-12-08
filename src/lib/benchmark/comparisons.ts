@@ -38,8 +38,27 @@ export const COMPARISON_TYPE_LABELS: Record<ComparisonType, string> = {
   readers: 'Readers vs AI',
 };
 
-/** Where the cases' results come from: models run here on images, or a results file. */
-export type CaseSource = 'images' | 'import';
+/**
+ * Where the cases' results come from: models run here on images, a results
+ * file, or the case list of a Library dataset (scored with stored results).
+ */
+export type CaseSource = 'images' | 'import' | 'dataset';
+
+export const CASE_SOURCES: readonly CaseSource[] = ['images', 'import', 'dataset'];
+
+/**
+ * The Library dataset a comparison's cases came from, as it was then: its id,
+ * the version used (the SHA-256 of its case list, lib/datasets/store.ts) and
+ * that version's case list fingerprint. A saved version never changes, so a
+ * later read of the folder adds a version and this comparison keeps its own.
+ */
+export interface DatasetRef {
+  id: string;
+  /** The name when the comparison was saved (the dataset may be renamed or deleted since). */
+  name: string;
+  version: string;
+  fingerprint: string;
+}
 
 export interface ComparisonModel {
   /** The id the results use: `name@version` for benchmark records, the trace's model id for work-ups. */
@@ -63,8 +82,10 @@ export interface Comparison {
   models: ComparisonModel[];
   /** Cases the models were compared on. */
   cases: number;
-  /** The results file, the batch or the trace files the cases came from (a name only). */
+  /** The results file, the batch, the trace files or the Library dataset the cases came from (a name only). */
   dataset: string;
+  /** The Library dataset and version, for a comparison made from one (`source: 'dataset'`). */
+  datasetRef?: DatasetRef;
   results: ComparisonResults;
   createdAt: string;
   updatedAt: string;
@@ -96,6 +117,18 @@ function isResults(v: unknown): v is ComparisonResults {
   return (r.store === 'benchmark-records' && strings(r.recordIds)) || (r.store === 'traces' && strings(r.traceFiles));
 }
 
+function isDatasetRef(v: unknown): v is DatasetRef {
+  const r = v as Partial<DatasetRef> | null;
+  return (
+    !!r &&
+    typeof r.id === 'string' &&
+    typeof r.name === 'string' &&
+    typeof r.version === 'string' &&
+    r.version.length > 0 &&
+    typeof r.fingerprint === 'string'
+  );
+}
+
 /** A stored value that is a well-formed comparison (anything else is skipped on read). */
 export function isComparison(v: unknown): v is Comparison {
   const c = v as Partial<Comparison> | null;
@@ -106,7 +139,9 @@ export function isComparison(v: unknown): v is Comparison {
     typeof c.name === 'string' &&
     c.name.length > 0 &&
     (COMPARISON_TYPES as readonly string[]).includes(c.type as string) &&
-    (c.source === 'images' || c.source === 'import') &&
+    CASE_SOURCES.includes(c.source as CaseSource) &&
+    // Made from a dataset: it names the dataset and version. Older comparisons have none.
+    (c.source === 'dataset' ? isDatasetRef(c.datasetRef) : c.datasetRef === undefined || isDatasetRef(c.datasetRef)) &&
     Array.isArray(c.models) &&
     c.models.length >= 2 &&
     c.models.every(isModel) &&
@@ -158,6 +193,7 @@ export function comparisonProblem(input: NewComparison): string | null {
   if (new Set(input.models.map((m) => m.id)).size < 2) return 'A comparison needs two or more different models.';
   const linked = input.results.store === 'benchmark-records' ? input.results.recordIds : input.results.traceFiles;
   if (linked.length === 0) return 'There are no results to compare yet.';
+  if (input.source === 'dataset' && !isDatasetRef(input.datasetRef)) return 'Choose the dataset the cases come from.';
   return null;
 }
 
@@ -172,6 +208,16 @@ export async function createComparison(profileId: string, input: NewComparison, 
     ...input,
     name: cleanName(input.name),
     models: input.models.map((m) => ({ id: m.id, name: m.name })),
+    ...(input.datasetRef
+      ? {
+          datasetRef: {
+            id: input.datasetRef.id,
+            name: input.datasetRef.name,
+            version: input.datasetRef.version,
+            fingerprint: input.datasetRef.fingerprint,
+          },
+        }
+      : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -203,6 +249,11 @@ export async function renameComparison(
 export async function deleteComparison(profileId: string, id: string | readonly string[], store?: AsyncKV): Promise<void> {
   const gone = new Set(typeof id === 'string' ? [id] : id);
   await change(profileId, store, (list) => list.filter((c) => !gone.has(c.id)));
+}
+
+/** Names of the comparisons whose cases came from a Library dataset (any of its versions). */
+export function comparisonsUsingDataset(list: readonly Comparison[], datasetId: string): string[] {
+  return list.filter((c) => c.datasetRef?.id === datasetId).map((c) => c.name);
 }
 
 /** What the command palette lists for a comparison. */

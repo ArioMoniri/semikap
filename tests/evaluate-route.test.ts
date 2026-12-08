@@ -49,6 +49,12 @@ describe('setup steps in the address', () => {
     expect(parseSetupPath('cases?source=%E0%A4%A&kind=segmentation')).toEqual({ step: 'cases', query: { kind: 'segmentation' } });
     expect(parseSetupPath('review?example=segmentation')).toEqual({ step: 'review', query: { example: 'segmentation' } });
     expect(parseSetupPath('cases?source=ftp')).toEqual({ step: 'cases', query: {} });
+    // A Library dataset by its id only; anything else (a name, a path) is dropped.
+    expect(parseSetupPath('cases?source=dataset&dataset=ds-1a2b-3c')).toEqual({
+      step: 'cases',
+      query: { source: 'dataset', dataset: 'ds-1a2b-3c' },
+    });
+    expect(parseSetupPath('cases?source=dataset&dataset=C%3A%2Fscans')).toEqual({ step: 'cases', query: { source: 'dataset' } });
     expect(parseSetupPath('nowhere')).toEqual({ step: 'type', query: {} });
     expect(parseSetupPath('')).toEqual({ step: 'type', query: {} });
     expect(parseSetupPath(null)).toEqual({ step: 'type', query: {} });

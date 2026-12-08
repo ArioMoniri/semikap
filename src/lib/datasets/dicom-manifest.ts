@@ -386,8 +386,8 @@ export interface StoredDicomDataset {
 }
 
 const DATASET_KEY = 'tamias.dicomdataset.v1';
-/** Fired on `globalThis` after the stored dataset changes. */
-export const DICOM_DATASET_EVENT = 'tamias:dicom-dataset';
+/** Fired on `globalThis` after the stored dataset changes (the one Evaluate kept, before Library had datasets). */
+const DICOM_DATASET_EVENT = 'tamias:dicom-dataset';
 
 function defaultStore(): KVStore | null {
   try {

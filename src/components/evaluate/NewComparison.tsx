@@ -15,6 +15,8 @@ import {
   boundRecords,
   casesTable,
   chooseDataset,
+  chooseLibraryDataset,
+  datasetCoverage,
   chooseSource,
   chooseType,
   clearDraft,
@@ -41,6 +43,7 @@ import {
   type SetupDraft,
 } from '../../lib/benchmark/comparison-setup';
 import { comparisonProblem, MAX_NAME, type CaseSource } from '../../lib/benchmark/comparisons';
+import { shortVersion } from '../../lib/datasets/store';
 import { addExampleResults } from '../../lib/benchmark/example-import';
 import { pairImagesAndMasks } from '../../lib/benchmark/batch';
 import type { BatchProgress } from '../../lib/benchmark/batch-runner';
@@ -75,7 +78,7 @@ function stepHelp(step: SetupStep, d: SetupDraft): string {
     case 'type':
       return 'Choose one. The next steps follow from it.';
     case 'cases':
-      if (d.type === 'segmentation') return 'Run both models here, or import scores computed elsewhere.';
+      if (d.type === 'segmentation') return 'Run both models here, import scores computed elsewhere, or use a dataset from Library.';
       if (d.type === 'classification') return 'Import a file with a score and a label per case, once per model.';
       if (d.type === 'agent-workups') return 'Import the trace files your agent wrote, one per model or all in one.';
       return 'Run the encoder benchmark on your images, then choose its results.';
@@ -328,7 +331,7 @@ export function NewComparison({
   const chosenSet = datasets.find((s) => s.key === draft.dataset) ?? null;
   const known = useRef<Set<string> | null>(null);
   useEffect(() => {
-    if (!ready || !usesRecords(draft.type) || !draft.source) return;
+    if (!ready || !usesRecords(draft.type) || !draft.source || draft.source === 'dataset') return;
     const keys = datasets.map((s) => s.key);
     const before = known.current;
     known.current = new Set(keys);
@@ -336,6 +339,19 @@ export function NewComparison({
     if (fresh) setDraft((d) => chooseDataset(d, fresh));
     else if ((!draft.dataset || !keys.includes(draft.dataset)) && keys[0]) setDraft((d) => chooseDataset(d, keys[0]!));
   }, [ready, datasets, draft.type, draft.source, draft.dataset]);
+
+  // "Cases from a dataset": the most recently changed Library dataset until one is chosen, or when the chosen one is gone.
+  const libraries = ctx.datasets ?? [];
+  const library = libraries.find((x) => x.id === draft.libraryDataset) ?? null;
+  const newestLibrary = useMemo(() => {
+    const byChange = (ctx.datasets ?? []).map((x) => x.id);
+    return byChange[byChange.length - 1] ?? null;
+  }, [ctx.datasets]);
+  useEffect(() => {
+    if (!ready || draft.source !== 'dataset' || library || !newestLibrary) return;
+    setDraft((d) => chooseLibraryDataset(d, newestLibrary));
+  }, [ready, draft.source, library, newestLibrary]);
+  const coverage = datasetCoverage(draft, ctx);
 
   // A new step: its issues are hidden until Next is pressed, and focus goes to its title.
   const first = useRef(true);
@@ -374,7 +390,7 @@ export function NewComparison({
     setRunning(true);
     cancelRef.current = false;
     try {
-      let records = boundRecords(draft, ctx.records);
+      let records = boundRecords(draft, ctx.records, ctx);
       if (draft.type === 'segmentation' && draft.source === 'images') {
         const [a, b] = draft.models;
         const out = await runModelPair({
@@ -517,7 +533,26 @@ export function NewComparison({
           />
         </div>
       )}
-      {draft.source && draft.type !== 'agent-workups' && !(draft.type === 'segmentation' && draft.source === 'images') &&
+      {draft.source === 'dataset' &&
+        (libraries.length === 0 ? (
+          <InlineMessage>
+            No datasets in Library yet.{' '}
+            <a href="#/library/datasets" className="text-accent underline-offset-2 hover:underline">
+              Open datasets
+            </a>
+          </InlineMessage>
+        ) : (
+          <Field label="Dataset" help="The comparison keeps the version it uses, so later changes to the dataset do not alter it.">
+            <Select value={draft.libraryDataset ?? ''} onChange={(e) => update((d) => chooseLibraryDataset(d, e.target.value))}>
+              {libraries.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name} · version {shortVersion(x.version)} · {count(x.cases.length, 'case')}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ))}
+      {draft.source && draft.source !== 'dataset' && draft.type !== 'agent-workups' && !(draft.type === 'segmentation' && draft.source === 'images') &&
         datasets.length > 0 && (
           <Field label="Results to compare" help="Each import of a file, and each run, is a separate choice.">
             <Select value={draft.dataset ?? ''} onChange={(e) => update((d) => chooseDataset(d, e.target.value))}>
@@ -624,7 +659,11 @@ export function NewComparison({
     cases:
       draft.source === 'images'
         ? `${count(files.images, 'image')}, ${files.paired} with a reference mask`
-        : draft.type === 'agent-workups'
+        : draft.source === 'dataset'
+          ? library
+            ? `${library.name}, version ${shortVersion(library.version)} · ${count(library.cases.length, 'case')}`
+            : null
+          : draft.type === 'agent-workups'
           ? `${count(new Set(ctx.traces.map((t) => t.caseId)).size, 'case')} in imported traces`
           : chosenSet
             ? `${chosenSet.label} · ${count(chosenSet.cases, 'case')}`
@@ -668,7 +707,9 @@ export function NewComparison({
         </Table>
       )
     ) : (
-      table.total > 0 && (
+      // A dataset no model covers yet is said above, not listed as bare case ids.
+      table.total > 0 &&
+      table.models.length > 0 && (
         <Table aria-label="Cases scored by each model">
           <THead>
             <tr>
@@ -716,7 +757,7 @@ export function NewComparison({
       <BenchmarkClassifyPanel />
     ) : draft.type === 'foundation' ? (
       <FoundationBenchmarkPanel />
-    ) : draft.type === 'segmentation' && draft.source === 'import' ? (
+    ) : draft.type === 'segmentation' && (draft.source === 'import' || (draft.source === 'dataset' && library)) ? (
       <BenchmarkResultsImportPanel />
     ) : null;
   const toolTitle =
@@ -727,7 +768,12 @@ export function NewComparison({
         : draft.type === 'foundation'
           ? 'Encoder benchmark'
           : 'Results file';
-  const haveCases = draft.type === 'agent-workups' ? ctx.traces.length > 0 : datasets.length > 0;
+  const haveCases =
+    draft.type === 'agent-workups'
+      ? ctx.traces.length > 0
+      : draft.source === 'dataset'
+        ? (coverage?.models.length ?? 0) > 0
+        : datasets.length > 0;
   const [toolOpen, setToolOpen] = useState<boolean | null>(null);
   const toolShown = toolOpen ?? !haveCases;
 
@@ -826,7 +872,7 @@ export function NewComparison({
             <Kpi label="Cases" value={preview.cases ?? '—'} note={preview.casesNote} />
             <Kpi label="Models" value={preview.models.length || '—'} note={preview.models.length ? suggestedName(preview.models) : null} />
             <Kpi
-              label={draft.source === 'images' ? 'Cases from' : 'Results'}
+              label={draft.source === 'images' ? 'Cases from' : draft.source === 'dataset' ? 'Dataset' : 'Results'}
               value={
                 draft.source === 'images'
                   ? 'This device'
@@ -838,6 +884,38 @@ export function NewComparison({
               }
             />
           </div>
+          {step !== 'type' && coverage && (
+            <section aria-label="Cases each model covers" className="space-y-1.5">
+              <h3 className="text-body font-semibold text-fg">Cases each model covers</h3>
+              {coverage.models.length === 0 ? (
+                <p className="text-body-sm text-muted">
+                  No stored results cover these {count(coverage.cases, 'case')} yet. Import results for them below.
+                </p>
+              ) : (
+                <ul className="space-y-1">
+                  {coverage.models.map((m) => (
+                    <li key={m.id} className="flex items-center gap-3 text-body-sm">
+                      <span className="w-40 min-w-0 truncate text-fg" title={m.name}>
+                        {m.name}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="relative h-1.5 max-w-[240px] flex-1 overflow-hidden rounded-sm bg-raised forced-colors:border forced-colors:border-[color:CanvasText]"
+                      >
+                        <span
+                          className="absolute inset-y-0 left-0 bg-accent forced-colors:[background-color:Highlight] forced-colors:[forced-color-adjust:none]"
+                          style={{ width: `${(m.cases / Math.max(1, coverage.cases)) * 100}%` }}
+                        />
+                      </span>
+                      <span className="shrink-0 tabular-nums text-muted">
+                        {m.cases} of {coverage.cases}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
           {step === 'cases' && tool && (
             <div className="rounded-sm border border-line bg-panel">
               <CollapsibleSection

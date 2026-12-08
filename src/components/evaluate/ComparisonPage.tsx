@@ -21,6 +21,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { ArrowLeft, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { COMPARISON_TYPE_LABELS, MAX_NAME, type Comparison } from '../../lib/benchmark/comparisons';
 import { boundResults } from '../../lib/benchmark/comparison-verdict';
+import { ComparisonDetails } from './ComparisonDetails';
 import { newestPerCase, setAsideText, splitText, type CountedResults } from '../../lib/benchmark/result-sets';
 import {
   CHIP_MEANING,
@@ -70,7 +71,7 @@ export interface ComparisonViews {
    * are the results that count (newest per model and case), `all` every
    * bound result (what its CSV and JSON export).
    */
-  statistics(paired: PairedComparison, counted: CountedResults, all: readonly BenchmarkRecord[]): ReactNode;
+  statistics(paired: PairedComparison, counted: CountedResults, all: readonly BenchmarkRecord[], c: Comparison): ReactNode;
   /** Under Subgroups' "More analysis": completeness, concordance, failures, case review, plots. */
   subgroups(records: BenchmarkRecord[]): ReactNode;
   /** Governance: model card, Freeze comparison (of this comparison's models, under its name), the reproducibility bundle. */
@@ -266,6 +267,7 @@ function Loaded({
         />
       )}
       {error && <InlineMessage tone="danger">{error}</InlineMessage>}
+      <ComparisonDetails comparison={c} />
       {confirming && (
         <ConfirmDialog
           title="Delete this comparison?"
@@ -329,7 +331,7 @@ function Loaded({
                 ) : t === 'cases' ? (
                   <CasesTab paired={paired} />
                 ) : t === 'statistics' ? (
-                  views.statistics(paired, counted, boundAll)
+                  views.statistics(paired, counted, boundAll, c)
                 ) : t === 'subgroups' ? (
                   <SubgroupsTab paired={paired} more={views.subgroups(boundRecords)} />
                 ) : (

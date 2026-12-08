@@ -13,6 +13,7 @@
 
 import type { BenchmarkRecord } from './types';
 import {
+  CASE_SOURCES,
   COMPARISON_TYPES,
   type CaseSource,
   type ComparisonModel,
@@ -25,6 +26,7 @@ import { displayNames, MIN_VERDICT_UNITS } from './verdict';
 import { count } from '../ui/format';
 import { SETUP_STEPS, type SetupStep } from '../ui/evaluate-route';
 import { profileScope, type KVStore } from '../workspace/profiles';
+import { currentVersion, shortVersion, type DatasetEntry } from '../datasets/store';
 
 // ---------------------------------------------------------------- types offered
 
@@ -46,7 +48,7 @@ export const TYPE_OPTIONS: readonly TypeOption[] = [
     id: 'segmentation',
     title: 'Segmentation',
     description: 'Masks scored against reference masks: overlap and boundary error',
-    sources: ['images', 'import'],
+    sources: ['images', 'import', 'dataset'],
   },
   {
     id: 'classification',
@@ -95,6 +97,7 @@ export function isAvailable(id: ComparisonType | null): boolean {
 export const SOURCE_OPTIONS: Record<CaseSource, { title: string; description: string }> = {
   images: { title: 'Run on images', description: 'Both models run on this computer; nothing is uploaded' },
   import: { title: 'Import results', description: 'Per-case scores from a spreadsheet or another tool' },
+  dataset: { title: 'Cases from a dataset', description: 'A case list from Library, scored with the results you have for it' },
 };
 
 // ---------------------------------------------------------------- the draft
@@ -104,6 +107,8 @@ export interface SetupDraft {
   source: CaseSource | null;
   /** The cases: one import of a results file, or one run (its result-set key). */
   dataset: string | null;
+  /** The cases: a Library dataset (its id), for "Cases from a dataset". */
+  libraryDataset: string | null;
   /** Ids of the chosen models: registry hashes before a run on images, else result ids. */
   models: string[];
   name: string;
@@ -120,6 +125,7 @@ export const EMPTY_DRAFT: SetupDraft = {
   type: null,
   source: null,
   dataset: null,
+  libraryDataset: null,
   models: [],
   name: '',
   nameEdited: false,
@@ -140,12 +146,14 @@ export function sanitizeDraft(raw: unknown): SetupDraft {
   const r = raw as Record<string, unknown>;
   const type = (COMPARISON_TYPES as readonly unknown[]).includes(r.type) ? (r.type as ComparisonType) : null;
   if (!type) return { ...EMPTY_DRAFT };
-  const source = r.source === 'images' || r.source === 'import' ? r.source : null;
+  const source = CASE_SOURCES.includes(r.source as CaseSource) ? (r.source as CaseSource) : null;
+  const kept = source && typeOption(type).sources.includes(source) ? source : null;
   return {
     type,
-    source: source && typeOption(type).sources.includes(source) ? source : null,
+    source: kept,
     // A set's key, never a file name; an older draft's name is dropped.
     dataset: isResultSetKey(r.dataset) ? r.dataset : null,
+    libraryDataset: kept === 'dataset' && isLibraryId(r.libraryDataset) ? r.libraryDataset : null,
     models: [...new Set(strings(r.models))],
     name: typeof r.name === 'string' ? r.name.slice(0, 200) : '',
     nameEdited: r.nameEdited === true,
@@ -154,6 +162,9 @@ export function sanitizeDraft(raw: unknown): SetupDraft {
     surface: r.surface === true,
   };
 }
+
+/** A Library dataset id (`ds-<uuid>`), never a name or path. */
+const isLibraryId = (v: unknown): v is string => typeof v === 'string' && /^ds-[\w-]{1,64}$/.test(v);
 
 const DRAFT_KEY = 'tamias.evaluate.draft.v1';
 const draftKey = (profileId: string) => profileScope(profileId).key(DRAFT_KEY);
@@ -203,7 +214,21 @@ export function chooseType(d: SetupDraft, type: ComparisonType): SetupDraft {
 /** Choose where the cases come from: a different source clears the cases and models. */
 export function chooseSource(d: SetupDraft, source: CaseSource): SetupDraft {
   if (d.source === source) return d;
-  return { ...d, source, dataset: null, models: [], images: 0, masks: 0, ...(d.nameEdited ? {} : { name: '' }) };
+  return {
+    ...d,
+    source,
+    dataset: null,
+    libraryDataset: null,
+    models: [],
+    images: 0,
+    masks: 0,
+    ...(d.nameEdited ? {} : { name: '' }),
+  };
+}
+
+/** Choose a Library dataset: a different one clears the models. */
+export function chooseLibraryDataset(d: SetupDraft, id: string): SetupDraft {
+  return d.libraryDataset === id ? d : { ...d, libraryDataset: id, models: [] };
 }
 
 export function chooseDataset(d: SetupDraft, dataset: string): SetupDraft {
@@ -225,7 +250,8 @@ export function applyQuery(d: SetupDraft, query: Record<string, string>): SetupD
   }
   const source = query.source as CaseSource | undefined;
   if (source && next.type && typeOption(next.type).sources.includes(source)) next = chooseSource(next, source);
-  else if (source && !next.type) next = { ...chooseType(next, 'segmentation'), source };
+  else if (source && !next.type && CASE_SOURCES.includes(source)) next = { ...chooseType(next, 'segmentation'), source };
+  if (next.source === 'dataset' && isLibraryId(query.dataset)) next = chooseLibraryDataset(next, query.dataset);
   return next;
 }
 
@@ -252,12 +278,41 @@ export interface TraceCase {
   file: string;
 }
 
+/** A Library dataset as step 2 offers it: its current version's case list. */
+export interface LibraryDatasetChoice {
+  id: string;
+  name: string;
+  /** The current version's id (SHA-256 of its case list) and case list fingerprint. */
+  version: string;
+  fingerprint: string;
+  cases: readonly { caseId: string; reference: boolean }[];
+}
+
+export function libraryChoice(e: DatasetEntry): LibraryDatasetChoice {
+  const v = currentVersion(e);
+  return {
+    id: e.id,
+    name: e.name,
+    version: v.id,
+    fingerprint: v.fingerprint,
+    cases: v.manifest.cases.map((c) => ({ caseId: c.caseId, reference: c.groundTruthAvailable })),
+  };
+}
+
 export interface SetupContext {
   records: readonly BenchmarkRecord[];
   traces: readonly TraceCase[];
   registry: readonly RegistryModel[];
   /** Files picked for "Run on images" in this session. */
   files: { images: number; masks: number; paired: number };
+  /** The profile's Library datasets. */
+  datasets?: readonly LibraryDatasetChoice[];
+  /**
+   * A stored result's case id → this profile's salted pseudonym of it. An
+   * imported manifest keeps pseudonyms (lib/datasets/store.ts), so results
+   * keyed by the original ids still match its cases.
+   */
+  caseKeys?: ReadonlyMap<string, string>;
 }
 
 /** Benchmark-record tasks each type compares. */
@@ -353,8 +408,56 @@ function casesByModel(d: SetupDraft, ctx: SetupContext): Map<string, Set<string>
     for (const r of ofType(d.type, ctx.records)) if (resultSetKey(r) === d.dataset) add(recordModelKey(r), caseIdsOf(r));
   } else if (d.type === 'foundation') {
     for (const r of ofType(d.type, ctx.records)) if (resultSetKey(r) === d.dataset) add(recordModelKey(r), caseIdsOf(r));
+  } else if (d.type && usesRecords(d.type) && d.source === 'dataset') {
+    const match = datasetMatcher(d, ctx);
+    if (match) {
+      for (const r of ofType(d.type, ctx.records)) {
+        const k = match(r.case.caseId);
+        if (k) add(recordModelKey(r), [k]);
+      }
+    }
   }
   return out;
+}
+
+/** The chosen Library dataset, while it is still in Library. */
+function chosenLibrary(d: SetupDraft, ctx: SetupContext): LibraryDatasetChoice | null {
+  return (d.libraryDataset && ctx.datasets?.find((x) => x.id === d.libraryDataset)) || null;
+}
+
+/**
+ * The dataset case a stored result's case id is: the same id, or the
+ * profile's pseudonym of it. Null when no dataset is chosen.
+ */
+function datasetMatcher(d: SetupDraft, ctx: SetupContext): ((caseId: string) => string | null) | null {
+  const lib = chosenLibrary(d, ctx);
+  if (!lib) return null;
+  const ids = new Set(lib.cases.map((c) => c.caseId));
+  return (caseId) => {
+    if (ids.has(caseId)) return caseId;
+    const p = ctx.caseKeys?.get(caseId);
+    return p !== undefined && ids.has(p) ? p : null;
+  };
+}
+
+/** Step 2's live preview for a dataset: its cases, those with a reference, and how many each model covers. */
+export interface DatasetCoverage {
+  cases: number;
+  withReference: number;
+  models: { id: string; name: string; cases: number }[];
+}
+
+export function datasetCoverage(d: SetupDraft, ctx: SetupContext): DatasetCoverage | null {
+  const lib = d.source === 'dataset' ? chosenLibrary(d, ctx) : null;
+  if (!lib) return null;
+  const byModel = casesByModel(d, ctx);
+  const ids = [...byModel.keys()].sort();
+  const nameOf = displayNames(ids);
+  return {
+    cases: lib.cases.length,
+    withReference: lib.cases.filter((c) => c.reference).length,
+    models: ids.map((id) => ({ id, name: nameOf(id), cases: byModel.get(id)!.size })),
+  };
 }
 
 /** Cases every one of `models` has results for. */
@@ -425,6 +528,12 @@ export function stepIssues(step: SetupStep, d: SetupDraft, ctx: SetupContext): s
         return [];
       }
       if (d.type === 'agent-workups') return ctx.traces.length ? [] : ['Import trace files, or use the example.'];
+      if (d.source === 'dataset') {
+        if (!ctx.datasets?.length) return ['Add a dataset in Library first.'];
+        if (!chosenLibrary(d, ctx)) return ['Choose a dataset.'];
+        if (casesByModel(d, ctx).size === 0) return ['No stored results cover these cases. Import results for them first.'];
+        return [];
+      }
       const sets = datasetsFor(d.type, ctx.records);
       if (sets.length === 0) {
         return [d.type === 'foundation' ? 'Run the encoder benchmark first.' : 'Import a results file, or use the example.'];
@@ -442,7 +551,7 @@ export function stepIssues(step: SetupStep, d: SetupDraft, ctx: SetupContext): s
       if (picked.some((o) => o.checks.some((c) => c.tone === 'danger'))) {
         return ['Fix the problems marked on the chosen models, or choose others.'];
       }
-      if (d.source === 'import' || d.type === 'agent-workups' || d.type === 'foundation') {
+      if (d.source === 'import' || d.source === 'dataset' || d.type === 'agent-workups' || d.type === 'foundation') {
         if (shared(casesByModel(d, ctx), d.models) === 0) return ['The chosen models have no cases in common.'];
       }
       return [];
@@ -505,9 +614,19 @@ export function setupPreview(d: SetupDraft, ctx: SetupContext): SetupPreview {
     };
   }
   const byModel = casesByModel(d, ctx);
+  const both = d.models.length >= 2 ? shared(byModel, d.models) : null;
+  const lib = d.source === 'dataset' ? chosenLibrary(d, ctx) : null;
+  if (d.source === 'dataset') {
+    const refs = lib ? lib.cases.filter((c) => c.reference).length : 0;
+    return {
+      cases: lib?.cases.length || null,
+      casesNote: lib ? [`${refs} with a reference`, both === null ? null : `${both} shared`].filter(Boolean).join(' · ') : null,
+      models,
+      dataset: lib ? `${lib.name}, version ${shortVersion(lib.version)}` : null,
+    };
+  }
   const all = new Set<string>();
   for (const s of byModel.values()) for (const c of s) all.add(c);
-  const both = d.models.length >= 2 ? shared(byModel, d.models) : null;
   return {
     cases: all.size || null,
     casesNote: both === null ? null : `${both} shared`,
@@ -532,19 +651,45 @@ export function casesTable(d: SetupDraft, ctx: SetupContext, limit = 8): CasesTa
   const nameOf = displayNames(ids);
   const all = new Set<string>();
   for (const id of ids) for (const c of byModel.get(id) ?? []) all.add(c);
-  const cases = [...all].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  // A dataset lists every one of its cases, scored or not, under the id the results use where one does.
+  const lib = d.source === 'dataset' ? chosenLibrary(d, ctx) : null;
+  const shownAs = new Map<string, string>();
+  if (lib) {
+    for (const c of lib.cases) all.add(c.caseId);
+    const match = datasetMatcher(d, ctx)!;
+    for (const r of ctx.records) {
+      const k = match(r.case.caseId);
+      if (k && !shownAs.has(k)) shownAs.set(k, r.case.caseId);
+    }
+  }
+  const label = (k: string) => shownAs.get(k) ?? k;
+  const cases = [...all].sort((a, b) => label(a).localeCompare(label(b), undefined, { numeric: true }));
   return {
     models: ids.map(nameOf),
-    rows: cases.slice(0, limit).map((caseId) => ({ caseId, has: ids.map((m) => byModel.get(m)!.has(caseId)) })),
+    rows: cases.slice(0, limit).map((k) => ({ caseId: label(k), has: ids.map((m) => byModel.get(m)?.has(k) ?? false) })),
     total: cases.length,
   };
 }
 
-/** The draft's records for a comparison made from results already stored. */
-export function boundRecords(d: SetupDraft, records: readonly BenchmarkRecord[]): BenchmarkRecord[] {
+/**
+ * The draft's records for a comparison made from results already stored: the
+ * chosen import or run, or, for a Library dataset, every stored result of the
+ * chosen models on its cases (the comparison counts each model's newest per
+ * case, as the Leaderboard does).
+ */
+export function boundRecords(
+  d: SetupDraft,
+  records: readonly BenchmarkRecord[],
+  ctx?: Pick<SetupContext, 'datasets' | 'caseKeys'>
+): BenchmarkRecord[] {
   if (!d.type || !usesRecords(d.type)) return [];
   const models = new Set(d.models);
-  return ofType(d.type, records).filter((r) => resultSetKey(r) === d.dataset && models.has(recordModelKey(r)));
+  const mine = ofType(d.type, records).filter((r) => models.has(recordModelKey(r)));
+  if (d.source === 'dataset') {
+    const match = ctx ? datasetMatcher(d, { records, traces: [], registry: [], files: { images: 0, masks: 0, paired: 0 }, ...ctx }) : null;
+    return match ? mine.filter((r) => match(r.case.caseId) !== null) : [];
+  }
+  return mine.filter((r) => resultSetKey(r) === d.dataset);
 }
 
 
@@ -582,13 +727,16 @@ export function comparisonFromDraft(
   const ids = [...seen].sort((a, b) => rank(a) - rank(b));
   const nameOf = displayNames(ids);
   const models: ComparisonModel[] = ids.map((id) => ({ id, name: nameOf(id) }));
+  const lib = d.source === 'dataset' ? chosenLibrary(d, ctx) : null;
+  if (d.source === 'dataset' && !lib) throw new Error('The dataset is no longer in Library. Choose another.');
   return {
     name,
     type: d.type,
     source: d.source,
     models,
     cases: caseCount(records),
-    dataset: records[0]?.datasetName ?? '',
+    dataset: lib ? lib.name : (records[0]?.datasetName ?? ''),
+    ...(lib ? { datasetRef: { id: lib.id, name: lib.name, version: lib.version, fingerprint: lib.fingerprint } } : {}),
     results: { store: 'benchmark-records', recordIds: records.map((r) => r.id) },
   };
 }
