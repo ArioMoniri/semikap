@@ -2,26 +2,27 @@
  * Benchmark governance sub-panel (Phase 4): generate a model card for the
  * loaded model and a local-results addendum per scored model, freeze the
  * scored reference set (case list and labels) and a versioned comparison
- * definition bound to it, download the reproducibility bundle, and draft the
- * CLAIM 2024 checklist from what TAMIAS measured. Each output shows once what
+ * definition bound to it, and draft the CLAIM 2024 checklist. The
+ * reproducibility bundle comes from a frozen comparison (its Report,
+ * evaluate/FreezePanel.tsx); a saved comparison's Report shows its freeze
+ * there instead of the definition row. The checklist is drafted from what
+ * TAMIAS measured. Each output shows once what
  * it needs is there; a checklist says what is missing (UX spec §5, rule 3).
  */
 
 import { useState, type ReactNode } from 'react';
-import { ClipboardList, FileArchive, FileText, Fingerprint, Lock } from 'lucide-react';
+import { ClipboardList, FileText, Fingerprint, Lock } from 'lucide-react';
 import { buildModelCard, modelCardFromRegistry, modelCardToMarkdown, type ModelCard } from '../lib/registry/model-card';
 import { validateOnnx } from '../lib/registry/onnx-validate';
 import { comparisonModelHashes, lockDefinition, type BenchmarkDefinition } from '../lib/benchmark/definition';
 import { computeDatasetLockV2 } from '../lib/datasets/lock';
-import { buildBenchmarkBundle, bundleZip, scanIdentifiers, scoredCasesDataset } from '../lib/benchmark/bundle';
+import { scoredCasesDataset } from '../lib/benchmark/bundle';
 import { sanitizeForExport } from '../lib/benchmark/export-privacy';
-import type { PhiWarning } from '../lib/benchmark/network-log';
 import { profileSalt } from '../lib/workspace/profiles';
 import { buildClaimChecklist, claimChecklistToMarkdown } from '../lib/benchmark/claim-checklist';
 import { buildModelRecord } from '../lib/registry/model-record';
 import { environmentRows, runtimeEnvironment } from '../lib/benchmark/runtime-log';
 import { useAppStore } from '../lib/state/store';
-import { auditNetwork } from '../lib/benchmark/network-log';
 import type { RegistryEntry } from '../lib/registry/registry';
 import type { ModelRecord } from '../lib/state/store';
 import type { ReferenceSnapshot } from '../lib/state/benchmarkStore';
@@ -36,7 +37,6 @@ import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
 import { governancePrerequisites } from '../lib/ui/prerequisites';
 import { InlineMessage } from './ui/Panel';
 import { count } from '../lib/ui/format';
-import { identifierKinds } from '../lib/ui/identifiers';
 
 
 interface Props {
@@ -56,8 +56,6 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
   const [notice, setNotice] = useState<string | null>(null);
   /** Which model the card is for: the loaded one, or a registered (cached) one. Empty: the default. */
   const [cardHash, setCardHash] = useState('');
-  /** Identifier warnings of the names, waiting for the user to confirm the bundle. */
-  const [pendingBundle, setPendingBundle] = useState<PhiWarning[] | null>(null);
   const backend = useAppStore((st) => st.backend);
 
   if (!profileId) return null;
@@ -145,48 +143,6 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     setNotice(`Froze the reference set: ${count(lock.caseCount, 'case')}, fingerprint ${lock.fingerprint.slice(0, 12)}…`);
   }
 
-  async function onBundle(confirmed: boolean) {
-    // The names are checked before anything is built; nothing downloads until the user confirms.
-    const warnings = scanIdentifiers(records);
-    if (warnings.length > 0 && !confirmed) {
-      setNotice(null);
-      setPendingBundle(warnings);
-      return;
-    }
-    setPendingBundle(null);
-    const now = new Date();
-    const dataset = loadDicomDataset(profileId!);
-    const bundle = await buildBenchmarkBundle({
-      profileName: profileId!,
-      records,
-      entries,
-      runtimeSamples: await listRuntimeSamples(profileId!),
-      ...(dataset ? { dataset } : {}),
-      environment: environment(),
-      appVersion: __APP_VERSION__,
-      generatedAt: now.toISOString(),
-      definitionId: crypto.randomUUID(),
-      surface: true,
-      network: auditNetwork(
-        performance.getEntriesByType('resource').map((e) => ({ url: e.name, method: 'GET' })),
-        location.origin
-      ),
-      salt: profileSalt(profileId!),
-      identifiersConfirmed: confirmed,
-    });
-    const zip = bundleZip(bundle, now);
-    const url = URL.createObjectURL(new Blob([zip as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `tamias-benchmark-bundle-${now.toISOString().slice(0, 10)}.zip`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setNotice(
-      `Bundle written: ${count(bundle.files.length, 'file')}, reference set ${bundle.lock.fingerprint.slice(0, 12)}…` +
-        ' Case, image and dataset names are pseudonyms of this profile.'
-    );
-  }
-
   async function onClaim() {
     const now = new Date().toISOString();
     const { records: view, dataset } = await exportView();
@@ -220,7 +176,10 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     loadedModel: ready['model-card'],
     registered: entries.length,
     records: records.length,
-  }).map((i) => ({ ...i, action: links[i.id as keyof typeof ready] }));
+  })
+    // A saved comparison freezes itself (FreezePanel), so the definition's step is not listed there.
+    .filter((i) => !(comparison && i.id === 'definition'))
+    .map((i) => ({ ...i, action: links[i.id as keyof typeof ready] }));
 
   // Each output names the checklist item it needs (null: always available).
   const actions: { needs: keyof typeof ready | null; title: string; description: string; button: ReactNode }[] = [
@@ -263,7 +222,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
         `A frozen, versioned JSON of the task, ${comparison ? "this comparison's models" : 'the registered models'} and the metric settings, bound to the frozen reference set of the scored cases.`,
       button: (
         <Button onClick={() => void onBenchmarkDefinition()}>
-          <Lock /> Freeze comparison
+          <Lock /> Download definition
         </Button>
       ),
     },
@@ -282,11 +241,11 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
       needs: 'reference-set',
       title: 'Reproducibility bundle',
       description:
-        `One ZIP with the frozen definition and reference set, model records, dataset manifest, ${comparison ? `the ${count(records.length, 'result')} that count (newest per model and case)` : 'every result'}, the runtime log, the environment, the report and SHA-256 checksums. No images.`,
+        'One ZIP with the frozen comparison, its settings, statistics and SHA-256 checksums. Made from a frozen comparison, under Report.',
       button: (
-        <Button onClick={() => void onBundle(false)}>
-          <FileArchive /> Download bundle
-        </Button>
+        <a className="text-body text-accent underline-offset-2 hover:underline" href="#/evaluate">
+          Open comparisons
+        </a>
       ),
     },
     {
@@ -301,7 +260,10 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
       ),
     },
   ];
-  const shown = actions.filter((a) => a.needs === null || ready[a.needs]);
+  // A saved comparison freezes and bundles itself (evaluate/FreezePanel.tsx), so those rows are not repeated here.
+  const shown = actions.filter(
+    (a) => (a.needs === null || ready[a.needs]) && !(comparison && (a.title === 'Benchmark definition' || a.title === 'Reproducibility bundle'))
+  );
 
   return (
     <section className="space-y-3">
@@ -317,24 +279,6 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
           </li>
         ))}
       </ul>
-      {pendingBundle && (
-        <InlineMessage tone="warning" role="alert">
-          <p>
-            Some case, image or dataset names look like{' '}
-            {identifierKinds(pendingBundle)} (for example{' '}
-            {pendingBundle.map((w) => w.sample).slice(0, 3).join(', ')}). The bundle replaces every name with a
-            pseudonym of this profile and leaves patient ids out, but check the names before sharing it.
-          </p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Button size="xs" onClick={() => void onBundle(true)}>
-              <FileArchive /> Download bundle with pseudonyms
-            </Button>
-            <Button size="xs" variant="ghost" onClick={() => setPendingBundle(null)}>
-              Cancel
-            </Button>
-          </div>
-        </InlineMessage>
-      )}
       {notice && (
         <InlineMessage tone="success" role="status">
           {notice}

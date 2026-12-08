@@ -8,6 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Evaluate › Freeze a comparison and download its reproducibility bundle (#97).** A comparison's
+  Report tab has "Freeze and reproduce". Freeze comparison pins the results it counts (their record
+  ids and the SHA-256 of each results file), the reference set, the label list and the settings
+  (measure, models, test, adjustment, alpha, margin). A frozen comparison shows "Frozen" with the
+  day, its settings can no longer change, and Unfreeze asks first; each freeze and unfreeze is kept
+  in its history. If its results change after the freeze (an edit or re-import), the page says so
+  and withholds the bundle instead of showing a different result as the frozen one. Only a frozen
+  comparison offers "Download reproducibility bundle": one local ZIP with the pinned hashes, the
+  settings, the statistics, the method notes and the existing definition, reference lock and
+  checksums, with pseudonymised case ids and no images or patient identifiers. "Check a bundle"
+  re-hashes a bundle and says whether it is this comparison's freeze. The bundle is no longer made
+  under Analysis › Governance, which links to the comparisons instead.
+
 - **Evaluate › Leaderboard: choose which results files count (#95, #87).** The Leaderboard counts
   the files chosen, by default the newest file with two or more models for each task, and never
   pairs two files unless both are chosen. When a task has results in more than one file, a line

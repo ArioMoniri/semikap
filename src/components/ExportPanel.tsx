@@ -194,11 +194,11 @@ export function ExportPanel() {
       });
       const bytes = bundleToBytes(bundle);
       const suggested = `${baseName}__${modelTag}__repro.json`;
-      const ok = await saveBytes(bytes, suggested, 'TAMIAS reproducibility bundle', '.json');
+      const ok = await saveBytes(bytes, suggested, 'TAMIAS run details', '.json');
       if (ok) {
         await appendAudit({
           kind: 'export',
-          message: `Exported reproducibility bundle ${suggested}`,
+          message: `Saved run details ${suggested}`,
           details: { model: model.manifest.name, modelHash: model.hash },
         });
       }
@@ -298,7 +298,7 @@ export function ExportPanel() {
         {segmentPicker}
         {segButtons}
         <Button variant="ghost" size="sm" onClick={handleExportRepro} disabled={busy !== null} title="Input and model hashes, run settings and per-label counts">
-          <FileJson /> {busy === 'repro' ? 'Saving' : 'Reproducibility record (.json)'}
+          <FileJson /> {busy === 'repro' ? 'Saving' : 'Save run details (JSON)'}
         </Button>
       </Section>
       <Section title="Result">

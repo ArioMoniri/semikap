@@ -1,9 +1,11 @@
 /**
  * Minimal ZIP writer (stored entries, no compression, no ZIP64) for
- * exporting a converted DICOM series as one file. DICOM pixel data barely
+ * exporting a converted DICOM series as one file, and a reader for checking
+ * a bundle (readZip). DICOM pixel data barely
  * compresses with deflate, so storing keeps it simple and fast.
  */
 import type { Bytes } from '../../types';
+import { readCentralDirectory, readEntryBytes } from '../stats/xlsx';
 
 let table: Uint32Array | null = null;
 
@@ -81,4 +83,14 @@ export function zipStored(files: { name: string; data: Uint8Array }[], when: Dat
   v.setUint32(p + 12, p - central, true);
   v.setUint32(p + 16, central, true);
   return out as Bytes;
+}
+
+/** Every file in a ZIP (stored or deflated entries), by name. Throws when it is not a ZIP. */
+export async function readZip(zip: Uint8Array): Promise<Map<string, Uint8Array>> {
+  const out = new Map<string, Uint8Array>();
+  for (const [name, e] of readCentralDirectory(zip)) {
+    if (name.endsWith('/')) continue;
+    out.set(name, await readEntryBytes(zip, e));
+  }
+  return out;
 }

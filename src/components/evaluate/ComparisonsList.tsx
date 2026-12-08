@@ -46,12 +46,12 @@ export function ComparisonsList({
   onSaveResults(kind: string): void;
 }) {
   const titleId = useId();
-  // The verdict at the default settings, per row (agent work-ups have none here).
+  // The verdict at the default settings, or a frozen comparison's, per row (agent work-ups have none here).
   const chips = useMemo(() => {
     const out = new Map<string, { answer: ReturnType<typeof pairedAtDefaults>; changed: boolean }>();
     for (const c of list) {
       const bound = boundResults(c, records);
-      out.set(c.id, { answer: pairedAtDefaults(bound.records), changed: bound.changed });
+      out.set(c.id, { answer: pairedAtDefaults(bound.records, c.frozen?.settings), changed: bound.changed });
     }
     return out;
   }, [list, records]);
@@ -132,6 +132,7 @@ export function ComparisonsList({
                     >
                       {c.name}
                     </a>
+                    {c.frozen && <span className="text-caption text-muted">Frozen</span>}
                   </Td>
                   <Td>
                     {row?.changed ? (

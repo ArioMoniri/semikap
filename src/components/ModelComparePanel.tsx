@@ -41,7 +41,7 @@ import { FilePicker } from './ui/FilePicker';
 import { Button } from './ui/Button';
 import { Checkbox } from './ui/Input';
 import { OptionsSummary } from './ui/OptionsSummary';
-import { decisionOptions, pairedOptions } from '../lib/ui/options-summary';
+import { decisionOptions, pairedOptions, summarizeOptions } from '../lib/ui/options-summary';
 import { PROBABILITIES_TEMPLATE } from '../lib/ui/templates';
 import { downloadText } from '../lib/ui/download';
 import { count, formatP } from '../lib/ui/format';
@@ -622,6 +622,22 @@ export function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]
   );
 }
 
+/** "Dice · all pairs · Holm correction · α 0.05 · equivalence off." */
+function frozenSummary(p: PairedComparison): string {
+  return `${summarizeOptions(
+    pairedOptions({
+      metric: p.metric,
+      metricLabel: p.meta.label,
+      defaultMetric: p.metric,
+      mode: p.mode,
+      baseline: p.base,
+      adjust: p.adjust,
+      alpha: p.alpha,
+      margin: p.margin,
+    })
+  ).summary}.`;
+}
+
 /**
  * Paired comparison on the leaderboard (its Level 2–3 details). `paired` comes
  * from {@link usePairedComparison}. `onShowDeLong` moves to the DeLong
@@ -662,6 +678,12 @@ export function ModelComparePanel({ paired, onShowDeLong }: { paired: PairedComp
         For cross-validation folds, use the corrected tests under Statistical comparison below.
       </div>
 
+      {paired.fixed ? (
+        <p className={MUTED} data-testid="frozen-settings">
+          Settings frozen with the comparison: {frozenSummary(paired)}
+          {excluded.size > 0 && ` Left out: ${[...excluded].join(', ')}.`} Unfreeze the comparison to change them.
+        </p>
+      ) : (
       <OptionsSummary
         id="leaderboard.paired"
         settings={pairedOptions({
@@ -743,9 +765,10 @@ export function ModelComparePanel({ paired, onShowDeLong }: { paired: PairedComp
           </div>
         </div>
       </OptionsSummary>
+      )}
       {!alphaOk && <div className="text-danger">α must be greater than 0 and less than 0.5.</div>}
 
-      {allModels.length > 0 && (
+      {!paired.fixed && allModels.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {allModels.map((m) => (
             <Checkbox key={m} className="break-all" checked={!excluded.has(m)} onChange={() => toggle(m)} label={m} />

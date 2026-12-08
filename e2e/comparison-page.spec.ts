@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -99,7 +100,9 @@ test('Cases steps through the disagreements with a Details inspector; the other 
   await tabs.getByRole('tab', { name: 'Report' }).click();
   await expect(page).toHaveURL(/\/report$/);
   await expect(result.getByRole('button', { name: 'Freeze reference set' })).toBeVisible();
-  await expect(result).toContainText('to freeze the comparison');
+  // Before freezing, one prerequisite line instead of a bundle button.
+  await expect(result.getByTestId('bundle-prerequisite')).toHaveText('Freeze the comparison first to download its reproducibility bundle.');
+  await expect(result.getByRole('button', { name: /reproducibility bundle/ })).toHaveCount(0);
 
   // The address opens the tab after a reload.
   await page.reload();
@@ -305,3 +308,163 @@ async function importAndRun(page: Page, name: string, rows: string[]) {
   await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
   await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/);
 }
+
+/** Every file of a stored (uncompressed) ZIP, as bytes. */
+function unzipBytes(zip: Buffer): Map<string, Buffer> {
+  const out = new Map<string, Buffer>();
+  let p = 0;
+  while (zip.readUInt32LE(p) === 0x04034b50) {
+    const size = zip.readUInt32LE(p + 18);
+    const n = zip.readUInt16LE(p + 26);
+    const e = zip.readUInt16LE(p + 28);
+    out.set(zip.subarray(p + 30, p + 30 + n).toString('utf8'), zip.subarray(p + 30 + n + e, p + 30 + n + e + size));
+    p += 30 + n + e + size;
+  }
+  return out;
+}
+
+test('freezing pins the settings, offers the bundle, checks it, and unfreezing asks first (#97)', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  let requests = 0;
+  page.on('request', (r) => {
+    if (!r.url().startsWith('http://127.0.0.1') && !r.url().startsWith('blob:') && !r.url().startsWith('data:')) requests++;
+  });
+  const result = await runExample(page);
+  const tabs = result.getByRole('tablist', { name: 'Comparison' });
+
+  // A changed setting before freezing is what gets frozen.
+  await tabs.getByRole('tab', { name: 'Statistics' }).click();
+  await result.getByRole('button', { name: /^Options/ }).click();
+  await result.getByLabel('Significance level α').fill('0.1');
+  await tabs.getByRole('tab', { name: 'Report' }).click();
+  const freeze = result.getByRole('region', { name: 'Freeze and reproduce' });
+  await expect(freeze.getByTestId('bundle-prerequisite')).toBeVisible();
+  await freeze.getByRole('button', { name: 'Freeze comparison' }).click();
+  await expect(result.getByTestId('frozen-chip')).toHaveText(/^\s*Frozen \d{1,2} [A-Z][a-z]{2} \d{4}$/);
+  await expect(freeze).toContainText('48 results from 1 file');
+  await expect(freeze.getByTestId('bundle-prerequisite')).toHaveCount(0);
+
+  // Read-only settings in Statistics, at the frozen α.
+  await tabs.getByRole('tab', { name: 'Statistics' }).click();
+  await expect(result.getByTestId('frozen-settings')).toContainText('α 0.1');
+  await expect(result.getByLabel('Significance level α')).toHaveCount(0);
+
+  // The download sheet lists every file and its size; the ZIP's SHA256SUMS verifies.
+  await tabs.getByRole('tab', { name: 'Report' }).click();
+  await freeze.getByRole('button', { name: 'Download reproducibility bundle' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Reproducibility bundle' });
+  const list = sheet.getByRole('table', { name: 'Files in the bundle' });
+  for (const name of ['freeze.json', 'settings.json', 'statistics.json', 'METHODS.txt', 'SHA256SUMS'])
+    await expect(list.getByRole('row', { name: new RegExp(`^${name.replace('.', '\\.')}`) })).toBeVisible();
+  const rowsShown = (await list.getByRole('row').count()) - 1;
+  await expect(sheet.getByTestId('bundle-total')).toHaveText(new RegExp(`^${rowsShown} files · \\d+ KB$`));
+  const download = page.waitForEvent('download');
+  await sheet.getByRole('button', { name: 'Download' }).click();
+  const path = await (await download).path();
+  const zip = readFileSync(path);
+  const files = unzipBytes(zip);
+  expect(files.size).toBe(rowsShown);
+  const sums = files.get('SHA256SUMS')!.toString('utf8').trim().split('\n');
+  expect(sums).toHaveLength(files.size - 1);
+  for (const line of sums) {
+    const [hex, name] = line.split('  ') as [string, string];
+    expect(createHash('sha256').update(files.get(name)!).digest('hex'), name).toBe(hex);
+  }
+  expect(JSON.parse(files.get('settings.json')!.toString('utf8'))).toMatchObject({ alpha: 0.1, adjust: 'holm' });
+  for (const [name, data] of files) expect(data.toString('utf8'), name).not.toMatch(/\bcase0\d\d\b|\bP0\d\d\b/);
+
+  // Check a bundle: the intact one matches; one changed byte names its file.
+  const picker = freeze.getByLabel('Bundle to check');
+  await picker.setInputFiles({ name: 'bundle.zip', mimeType: 'application/zip', buffer: zip });
+  await expect(freeze.getByRole('status')).toHaveText(/^All \d+ files match their checksums, and the bundle is this comparison's freeze\.$/);
+  const changed = Buffer.from(zip);
+  const at = changed.indexOf('"alpha": 0.1');
+  changed.write('"alpha": 0.2', at);
+  await picker.setInputFiles({ name: 'bundle.zip', mimeType: 'application/zip', buffer: changed });
+  await expect(freeze.getByRole('status')).toContainText('Changed since it was made: settings.json');
+
+  // Unfreeze asks first; keeping it frozen changes nothing.
+  await result.getByRole('button', { name: 'Unfreeze' }).click();
+  const confirm = page.getByRole('alertdialog', { name: 'Unfreeze this comparison?' });
+  await confirm.getByRole('button', { name: 'Keep it frozen' }).click();
+  await expect(result.getByTestId('frozen-chip')).toBeVisible();
+  await result.getByRole('button', { name: 'Unfreeze' }).click();
+  await confirm.getByRole('button', { name: 'Unfreeze' }).click();
+  await expect(result.getByTestId('frozen-chip')).toHaveCount(0);
+  await expect(freeze.getByTestId('bundle-prerequisite')).toBeVisible();
+  await freeze.getByRole('button', { name: /^History/ }).click();
+  const history = freeze.getByRole('list', { name: 'Freeze history' }).getByRole('listitem');
+  await expect(history).toHaveCount(2);
+  await expect(history.first()).toContainText('Unfrozen');
+  expect(requests).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('an edited result never changes a frozen comparison silently (#97)', async ({ page }) => {
+  const result = await runExample(page);
+  const tabs = result.getByRole('tablist', { name: 'Comparison' });
+  await tabs.getByRole('tab', { name: 'Report' }).click();
+  const freeze = result.getByRole('region', { name: 'Freeze and reproduce' });
+  await freeze.getByRole('button', { name: 'Freeze comparison' }).click();
+  await expect(result.getByTestId('frozen-chip')).toBeVisible();
+  await expect(freeze.getByRole('button', { name: 'Download reproducibility bundle' })).toBeEnabled();
+
+  // Change one stored value in place (same record id), as an edit would.
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle('tamias-benchmarks');
+    for await (const [name, handle] of dir as unknown as AsyncIterable<[string, FileSystemHandle]>) {
+      if (!/^runs__u_.+\.ndjson$/.test(name) || handle.kind !== 'file') continue;
+      const file = handle as FileSystemFileHandle;
+      const lines = (await (await file.getFile()).text()).trim().split('\n');
+      const first = JSON.parse(lines[0]!) as { segmentation: { dice: number }[] };
+      first.segmentation[0]!.dice = 0.01;
+      lines[0] = JSON.stringify(first);
+      const w = await file.createWritable();
+      await w.write(`${lines.join('\n')}\n`);
+      await w.close();
+    }
+  });
+  await page.reload();
+  await expect(result.getByTestId('frozen-chip')).toBeVisible();
+  await expect(result.getByRole('alert')).toContainText('The results this comparison was frozen with changed');
+  await tabs.getByRole('tab', { name: 'Report' }).click();
+  await expect(freeze).toContainText('a bundle would not match the freeze');
+  await expect(freeze.getByRole('button', { name: 'Download reproducibility bundle' })).toHaveCount(0);
+});
+
+test('the bundle asks before using names that look like identifiers, and ships only pseudonyms', async ({ page }) => {
+  const rows = ['caseId,model,dice,hd95'];
+  for (const [i, id] of ['DOE_JANE_19650412', 'MRN_1234567', 'c3', 'c4'].entries())
+    rows.push(`${id},Alpha,${0.9 - i * 0.01},3`, `${id},Beta,${0.8 - i * 0.01},4`);
+  await page.goto('/#/evaluate/new/cases?kind=segmentation&source=import');
+  await setup(page)
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles({ name: 'r.csv', mimeType: 'text/csv', buffer: Buffer.from(rows.join('\n')) });
+  await expect(setup(page).getByRole('combobox', { name: 'Results to compare' }).locator('option:checked')).toHaveText(/^r\.csv/);
+  await setup(page).getByRole('button', { name: /^Next: choose the models/ }).click();
+  for (const m of ['Alpha', 'Beta']) await setup(page).getByRole('checkbox', { name: new RegExp(`^${m}`) }).check();
+  await setup(page).getByRole('button', { name: /^Next: review and run/ }).click();
+  await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
+  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/);
+  const result = page.getByRole('region', { name: 'Alpha vs Beta', exact: true });
+  await result.getByRole('tablist', { name: 'Comparison' }).getByRole('tab', { name: 'Report' }).click();
+  await result.getByRole('button', { name: 'Freeze comparison' }).click();
+  await result.getByRole('button', { name: 'Download reproducibility bundle' }).click();
+
+  const sheet = page.getByRole('dialog', { name: 'Reproducibility bundle' });
+  await expect(sheet.getByRole('alert')).toContainText(/look like .*dates/);
+  // Nothing is built, and there is no Download, until the names are cleared.
+  await expect(sheet.getByRole('button', { name: 'Download' })).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Continue with pseudonyms' }).click();
+  const download = page.waitForEvent('download');
+  await sheet.getByRole('button', { name: 'Download' }).click();
+  const files = unzipBytes(readFileSync(await (await download).path()));
+  expect(files.size).toBeGreaterThan(5);
+  for (const [name, data] of files) {
+    for (const phi of ['DOE', 'JANE', '19650412', '1234567']) expect(data.toString('utf8'), `${name} carries ${phi}`).not.toContain(phi);
+  }
+  expect(files.get('records.json')!.toString('utf8')).toMatch(/"caseId": "case-[0-9a-f]{16}"/);
+});

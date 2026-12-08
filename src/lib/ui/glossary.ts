@@ -332,7 +332,7 @@ const ENTRIES = [
     label: 'Freeze comparison',
     technical: 'lock',
     showTechnical: false,
-    definition: 'Saves models, cases and settings so anyone can reproduce the result.',
+    definition: "Pins a comparison's results, reference set and settings by their SHA-256, so its result can be checked later.",
     direction: 'n/a',
   },
   {

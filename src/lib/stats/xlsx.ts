@@ -31,7 +31,7 @@ function u32(b: Uint8Array, o: number): number {
   return (b[o]! | (b[o + 1]! << 8) | (b[o + 2]! << 16) | (b[o + 3]! << 24)) >>> 0;
 }
 
-function readCentralDirectory(b: Uint8Array): Map<string, ZipEntry> {
+export function readCentralDirectory(b: Uint8Array): Map<string, ZipEntry> {
   let eocd = -1;
   for (let i = b.length - 22; i >= Math.max(0, b.length - 22 - 0xffff); i--) {
     if (u32(b, i) === 0x06054b50) {
@@ -71,15 +71,18 @@ async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-async function readEntry(b: Uint8Array, e: ZipEntry): Promise<string> {
+/** An entry's bytes: stored, or deflated (inflated with the platform's decompressor). */
+export async function readEntryBytes(b: Uint8Array, e: ZipEntry): Promise<Uint8Array> {
   if (u32(b, e.localOffset) !== 0x04034b50) throw new Error(`corrupt ZIP entry ${e.name}`);
   const start = e.localOffset + 30 + u16(b, e.localOffset + 26) + u16(b, e.localOffset + 28);
   const raw = b.subarray(start, start + e.compressedSize);
-  let bytes: Uint8Array;
-  if (e.method === 0) bytes = raw;
-  else if (e.method === 8) bytes = await inflateRaw(raw);
-  else throw new Error(`unsupported ZIP compression method ${e.method}`);
-  return new TextDecoder('utf-8').decode(bytes);
+  if (e.method === 0) return raw;
+  if (e.method === 8) return inflateRaw(raw);
+  throw new Error(`unsupported ZIP compression method ${e.method}`);
+}
+
+async function readEntry(b: Uint8Array, e: ZipEntry): Promise<string> {
+  return new TextDecoder('utf-8').decode(await readEntryBytes(b, e));
 }
 
 function decodeXml(s: string): string {

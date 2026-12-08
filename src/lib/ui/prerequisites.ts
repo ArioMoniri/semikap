@@ -80,12 +80,12 @@ export function governancePrerequisites(s: {
     },
     {
       id: 'definition',
-      label: 'Add a model under Library to freeze the comparison',
+      label: 'Add a model under Library to download a benchmark definition',
       done: s.registered > 0,
     },
     {
       id: 'reference-set',
-      label: 'Score or import results to freeze the reference set, write the addendum and the bundle',
+      label: 'Score or import results to freeze the reference set and write the addendum',
       done: s.records > 0,
     },
   ];
