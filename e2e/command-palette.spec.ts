@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 
 /**
- * The command palette (docs/design/UX_SIMPLIFICATION.md §6): Ctrl+K and ⌘K
- * open it anywhere, the OHIF viewer frame included; typing finds pages,
+ * The command palette (docs/design/UX_SIMPLIFICATION.md §6): Ctrl+K (⌘K on a
+ * Mac) opens it anywhere, the OHIF viewer frame included; typing finds pages,
  * tasks, settings rows and glossary terms by plain names, old names and
  * synonyms; Enter goes there; Esc closes it and gives focus back.
  */
@@ -31,23 +31,39 @@ function watchErrors(page: Page): string[] {
   return errors;
 }
 
-test('Ctrl+K and ⌘K open it as an accessible combobox', async ({ page }) => {
+test('Ctrl+K opens it as an accessible combobox', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/#/benchmark/score');
   await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
 
-  for (const key of ['Control+K', 'Meta+K']) {
-    await openPalette(page, key);
-    await expect(palette(page)).toBeVisible();
-    await expect(palette(page)).toHaveAttribute('aria-modal', 'true');
-    await expect(field(page)).toBeFocused();
-    const list = palette(page).getByRole('listbox', { name: 'Results' });
-    await expect(field(page)).toHaveAttribute('aria-controls', (await list.getAttribute('id'))!);
-    // Before typing: the Home tasks.
-    await expect(list.getByRole('option').first()).toHaveText(/Open a study/);
-    await page.keyboard.press('Escape');
-    await expect(palette(page)).toBeHidden();
-  }
+  await openPalette(page);
+  await expect(palette(page)).toBeVisible();
+  await expect(palette(page)).toHaveAttribute('aria-modal', 'true');
+  await expect(field(page)).toBeFocused();
+  const list = palette(page).getByRole('listbox', { name: 'Results' });
+  await expect(field(page)).toHaveAttribute('aria-controls', (await list.getAttribute('id'))!);
+  await expect(field(page)).toHaveAccessibleDescription(/Enter opens/);
+  // Before typing: the Home tasks.
+  await expect(list.getByRole('option').first()).toHaveText(/Open a study/);
+  // The shell behind is inert; a polite live region counts the results.
+  await expect(
+    page.locator('main[data-view="benchmark"]').locator('xpath=ancestor::*[@inert]')
+  ).toHaveCount(1);
+  await field(page).fill('theme');
+  await expect(page.locator('[data-palette-live]')).toHaveText('1 result.');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('[data-palette-live]')).toHaveText('No results in Tasks.');
+  await page.keyboard.press('Escape');
+  await expect(palette(page)).toBeHidden();
+  await expect(page.locator('[inert]')).toHaveCount(0);
+
+  // ⌘K is not the shortcut off a Mac; the top bar says Ctrl K.
+  await page.keyboard.press('Meta+K');
+  await page.waitForTimeout(200);
+  await expect(palette(page)).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Search or run a command' })).toContainText(
+    'Ctrl K'
+  );
 
   // The same key closes it again.
   await page.keyboard.press('Control+K');
@@ -55,6 +71,49 @@ test('Ctrl+K and ⌘K open it as an accessible combobox', async ({ page }) => {
   await page.keyboard.press('Control+K');
   await expect(palette(page)).toBeHidden();
   expect(errors).toEqual([]);
+});
+
+test.describe('on a Mac', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() =>
+      Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' })
+    );
+  });
+
+  test('⌘K opens it, Ctrl+K does not, and labels say Option', async ({ page }) => {
+    await page.goto('/#/benchmark');
+    await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Search or run a command' })).toContainText('⌘K');
+    await openPalette(page, 'Meta+K');
+    await field(page).fill('pathology');
+    await expect(palette(page).getByRole('option').first()).toBeVisible();
+    await page.keyboard.press('ArrowDown');
+    await expect(palette(page)).toContainText('Option+Shift+2');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+K');
+    await page.waitForTimeout(200);
+    await expect(palette(page)).toBeHidden();
+  });
+});
+
+test('Enter runs the best match: "files" opens Settings › Files', async ({ page }) => {
+  await page.goto('/#/radiology');
+  await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
+  await openPalette(page);
+  await field(page).fill('files');
+  await expect(palette(page).getByRole('option', { selected: true })).toContainText('Files');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#setting-files')).toBeFocused();
+});
+
+test('the profile task opens the profile picker', async ({ page }) => {
+  await page.goto('/#/benchmark');
+  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await openPalette(page);
+  await field(page).fill('switch profile');
+  await page.keyboard.press('Enter');
+  await expect(palette(page)).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'Profiles' })).toBeVisible();
 });
 
 test('"drift" then Enter lands on Monitoring', async ({ page }) => {
@@ -144,6 +203,13 @@ test('a glossary term shows its definition', async ({ page }) => {
     await page.keyboard.press('Tab');
     expect(await palette(page).evaluate((d) => d.contains(document.activeElement))).toBe(true);
   }
+  // Esc goes back to the results first; so does the Back button.
+  await page.keyboard.press('Escape');
+  await expect(palette(page)).toBeVisible();
+  await expect(field(page)).toBeFocused();
+  await expect(palette(page).getByRole('option').first()).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(heading).toBeFocused();
   await palette(page).getByRole('button', { name: 'Back to results' }).click();
   await expect(field(page)).toBeFocused();
   await expect(palette(page).getByRole('option').first()).toBeVisible();
@@ -205,11 +271,61 @@ test('works while the OHIF viewer has focus, and gives focus back to it', async 
   await expect(palette(page)).toBeHidden();
   await expect(frame).toBeFocused();
 
-  // ⌘K from the frame, then a command.
-  await page.frameLocator('iframe[title="OHIF viewer"]').locator('body').press('Meta+K');
+  // Again from the frame, then a command.
+  await page.frameLocator('iframe[title="OHIF viewer"]').locator('body').press('Control+K');
   await expect(field(page)).toBeFocused();
   await field(page).fill('drift');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Monitoring' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('shortcuts still work in the viewer after it restarts', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/');
+  const study = page.getByRole('status', { name: 'Study' });
+  await expect(study).toContainText('No study open', { timeout: 90_000 });
+  const frame = page.locator('iframe[title="OHIF viewer"]');
+  const body = page.frameLocator('iframe[title="OHIF viewer"]').locator('body');
+  await frame.evaluate((el: HTMLIFrameElement) => {
+    el.focus();
+    el.contentWindow?.focus();
+  });
+  await page.waitForTimeout(100);
+  await body.press('Control+K');
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(frame).toBeFocused();
+
+  // What the app does on a profile switch (bridge.clearViewer): the same
+  // frame window loads a fresh document, and its old listeners are gone.
+  await frame.evaluate((el: HTMLIFrameElement) => {
+    const w = el.contentWindow as (Window & { __beforeRestart?: boolean }) | null;
+    if (!w) throw new Error('no viewer window');
+    w.__beforeRestart = true;
+    w.location.replace(`${location.origin}/ohif/`);
+  });
+  await expect
+    .poll(() =>
+      frame.evaluate((el: HTMLIFrameElement) => {
+        const w = el.contentWindow as (Window & { __beforeRestart?: boolean }) | null;
+        return !w?.__beforeRestart && w?.document.readyState === 'complete';
+      })
+    )
+    .toBe(true);
+  await expect(body).toBeVisible();
+  await frame.evaluate((el: HTMLIFrameElement) => {
+    el.focus();
+    el.contentWindow?.focus();
+  });
+  await expect(frame).toBeFocused();
+
+  await body.press('Control+K');
+  await expect(palette(page)).toBeVisible();
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(frame).toBeFocused();
+  await body.press('Alt+Shift+3');
+  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
   expect(errors).toEqual([]);
 });

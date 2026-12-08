@@ -97,7 +97,16 @@ export const SETTINGS = [
     label: 'CPU threads',
     section: 'Compute',
     description: 'Multi-threaded WASM needs a cross-origin isolated page.',
-    keywords: ['compute', 'wasm', 'performance', 'speed', 'isolation'],
+    keywords: [
+      'compute',
+      'wasm',
+      'webgpu',
+      'gpu',
+      'acceleration',
+      'performance',
+      'speed',
+      'isolation',
+    ],
   },
   {
     id: 'model-download-folder',
@@ -222,7 +231,9 @@ export type NavTarget =
 export type CommandAction =
   | { kind: 'go'; to: NavTarget }
   | { kind: 'setting'; setting: SettingId }
-  | { kind: 'term'; term: string };
+  | { kind: 'term'; term: string }
+  /** Open the profile picker in the top bar. */
+  | { kind: 'profiles' };
 
 export interface Command {
   id: string;
@@ -276,7 +287,16 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
       'more tests',
     ],
     tasks: ['comparison types', 'auroc', 'delong', 'mcnemar', 'classifier', 'detector'],
-    analysis: ['subgroups', 'report', 'freeze', 'lock', 'model card', 'concordance'],
+    analysis: [
+      'subgroups',
+      'report',
+      'freeze',
+      'lock',
+      'model card',
+      'concordance',
+      'bland altman',
+      'bundle',
+    ],
     monitoring: [
       'monitor',
       'agreement',
@@ -348,7 +368,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     id: 'task:open-example',
     title: 'Open an example study',
     description: 'Try the app on a public example scan',
-    keywords: ['example', 'demo', 'sample', 'try'],
+    keywords: ['example', 'demo', 'try'],
     action: { kind: 'go', to: { view: 'radiology', panel: 'data' } },
   },
   {
@@ -404,7 +424,16 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     id: 'task:is-difference-real',
     title: 'See which model is better',
     description: 'Rank stored runs and test whether the difference is real',
-    keywords: ['leaderboard', 'ranking', 'paired comparison', 'significance', 'statistics'],
+    keywords: [
+      'leaderboard',
+      'ranking',
+      'paired comparison',
+      'significance',
+      'statistics',
+      'bootstrap',
+      'confidence interval',
+      'wilcoxon',
+    ],
     action: { kind: 'go', to: { view: 'benchmark', panel: 'leaderboard' } },
   },
   {
@@ -427,6 +456,11 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
       'consensus',
       'staple',
       'annotators',
+      'kappa',
+      'icc',
+      'fleiss',
+      'krippendorff',
+      'inter-rater',
     ],
     action: { kind: 'go', to: { view: 'benchmark', panel: 'score' } },
   },
@@ -474,6 +508,13 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     action: { kind: 'go', to: { view: 'benchmark', panel: 'analysis' } },
   },
   {
+    id: 'task:bundle',
+    title: 'Export a reproducibility bundle',
+    description: 'One zip with the definition, the scored cases and the results',
+    keywords: ['bundle', 'reproducibility bundle', 'export bundle', 'zip', 'reproduce', 'archive'],
+    action: { kind: 'go', to: { view: 'benchmark', panel: 'analysis' } },
+  },
+  {
     id: 'task:model-card',
     title: 'Write a model card',
     description: 'Intended use, data and results in one document',
@@ -501,6 +542,24 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     keywords: ['foundation', 'encoder', 'vlm', 'jepa', 'embedding', 'florence'],
     action: { kind: 'go', to: { view: 'models', panel: 'foundation' } },
   },
+  {
+    id: 'task:profiles',
+    title: 'Switch, create or delete a profile',
+    description: 'Each profile keeps its own models, results and recent files',
+    keywords: [
+      'profile',
+      'profiles',
+      'switch profile',
+      'create profile',
+      'new profile',
+      'delete profile',
+      'user',
+      'account',
+      'sign out',
+      'passphrase',
+    ],
+    action: { kind: 'profiles' },
+  },
 ];
 
 /** The tasks Home shows and the palette offers before you type. */
@@ -514,6 +573,7 @@ const HOME_TASK_IDS = [
 function whereOf(a: CommandAction): string {
   if (a.kind === 'go') return VIEW_TITLES[a.to.view];
   if (a.kind === 'setting') return 'Settings';
+  if (a.kind === 'profiles') return 'Profiles';
   return 'Glossary';
 }
 
@@ -533,13 +593,31 @@ function settingCommands(): Command[] {
   }));
 }
 
+/** Other names people search a glossary term by. */
+const TERM_KEYWORDS: Record<string, string[]> = {
+  hd95: ['hausdorff', 'hausdorff distance'],
+  assd: ['surface distance'],
+  brier: ['calibration', 'ece', 'expected calibration error'],
+  alpha: ['p value', 'significance'],
+  'paired-comparison': ['bootstrap', 'confidence interval', 'wilcoxon'],
+  'input-change': ['drift'],
+};
+
 function helpCommands(): Command[] {
   return GLOSSARY.map((t) => ({
     id: `help:${t.id}`,
     title: termLabel(t),
     description: t.definition,
     group: 'help',
-    keywords: [t.technical, t.label, ...(t.short ? [t.short] : []), t.id.replace(/-/g, ' ')],
+    keywords: [
+      t.technical,
+      t.label,
+      ...(t.short ? [t.short] : []),
+      t.id.replace(/-/g, ' '),
+      ...(TERM_KEYWORDS[t.id] ?? []),
+      'glossary',
+      'help',
+    ],
     where: 'Glossary',
     action: { kind: 'term', term: t.id },
   }));
@@ -616,14 +694,21 @@ const STOP = new Set([
   'mean',
 ]);
 
+/** Queries shorter than this match only whole words and word starts. */
+const MIN_LOOSE = 4;
+/** A typo match must span at most 1/0.6 of the query's length. */
+const MIN_TIGHTNESS = 0.6;
+
 /** 0..1: how well normalised query `q` matches normalised text `t`. */
 function scoreText(q: string, t: string, fuzzy: boolean): number {
   if (!q || !t) return 0;
   if (t === q) return 1;
   if (t.startsWith(q)) return 0.9;
   if (t.includes(` ${q}`)) return 0.8;
+  // Short queries match whole words and word starts only: "icc" is not "accuracy".
+  if (q.length < MIN_LOOSE) return 0;
   if (t.includes(q)) return 0.6;
-  if (!fuzzy || q.length < 3) return 0;
+  if (!fuzzy) return 0;
   // Characters in order (a typo-tolerant subsequence), scored by how tight the match is.
   let best = 0;
   for (let start = t.indexOf(q[0]!); start >= 0; start = t.indexOf(q[0]!, start + 1)) {
@@ -638,14 +723,19 @@ function scoreText(q: string, t: string, fuzzy: boolean): number {
     if (j < q.length) break;
     best = Math.max(best, q.length / (end - start + 1));
   }
-  return best > 0 ? 0.45 * best : 0;
+  // A loose subsequence ("undo" in "foundation") is not a match.
+  return best >= MIN_TIGHTNESS ? 0.45 * best : 0;
 }
 
-/** Best score of one query against a command's title, keywords and description. */
-function scoreFields(c: Command, q: string): number {
+/**
+ * Best score of one query against a command's title and keywords, and (for
+ * the whole query, not single words of it) its description at half weight.
+ */
+function scoreFields(c: Command, q: string, withDescription: boolean): number {
   let s = scoreText(q, normalize(c.title), true);
   for (const k of c.keywords) s = Math.max(s, 0.95 * scoreText(q, normalize(k), true));
-  if (c.description) s = Math.max(s, 0.5 * scoreText(q, normalize(c.description), false));
+  if (withDescription && c.description)
+    s = Math.max(s, 0.5 * scoreText(q, normalize(c.description), false));
   return s;
 }
 
@@ -653,14 +743,15 @@ function scoreFields(c: Command, q: string): number {
 export function scoreCommand(c: Command, query: string): number {
   const q = normalize(query);
   if (!q) return 0;
-  let s = scoreFields(c, q);
+  let s = scoreFields(c, q, true);
   const words = q.split(' ');
-  const meaningful = words.filter((w) => !STOP.has(w));
+  // Stop words and single letters ("p" in "p value") carry no meaning on their own.
+  const meaningful = words.filter((w) => !STOP.has(w) && w.length > 1);
   const tokens = meaningful.length ? meaningful : words;
   if (tokens.length > 1 || tokens[0] !== q) {
     let sum = 0;
     for (const w of tokens) {
-      const ws = scoreFields(c, w);
+      const ws = scoreFields(c, w, false);
       if (ws === 0) return s;
       sum += ws;
     }
@@ -729,6 +820,25 @@ export function searchCommands(
   return groups;
 }
 
+/**
+ * Index (in display order) of the result Enter should run: the best match,
+ * even when its group is listed below others. -1 when there are none.
+ */
+export function bestHit(groups: readonly CommandResultGroup[]): number {
+  let best = -1;
+  let bestScore = -Infinity;
+  let i = 0;
+  for (const g of groups)
+    for (const h of g.items) {
+      if (h.score > bestScore) {
+        best = i;
+        bestScore = h.score;
+      }
+      i++;
+    }
+  return best;
+}
+
 /** Tab / Shift+Tab: All → Tasks → … → Help → All. */
 export function nextFilter(f: CommandFilter, dir: 1 | -1): CommandFilter {
   const all: CommandFilter[] = ['all', ...COMMAND_GROUPS];
@@ -760,17 +870,47 @@ export function goTo(nav: NavState, to: NavTarget): NavState {
   };
 }
 
-/** Ctrl+K or ⌘K, matched on the physical key so it works on any layout. */
-export function isPaletteShortcut(e: {
-  key: string;
-  code: string;
-  ctrlKey: boolean;
-  metaKey: boolean;
-  altKey: boolean;
-  shiftKey: boolean;
+/** Whether the browser runs on a Mac (or iPad): the palette uses ⌘K there. */
+export function isMacPlatform(n: {
+  platform?: string;
+  userAgent?: string;
+  userAgentData?: { platform?: string };
 }): boolean {
-  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return false;
-  return e.code === 'KeyK' || (!e.code && e.key.toLowerCase() === 'k');
+  const p = n.userAgentData?.platform || n.platform || '';
+  if (p) return /mac|iphone|ipad|ipod/i.test(p);
+  return /Macintosh|Mac OS X|iPhone|iPad/.test(n.userAgent ?? '');
+}
+
+/**
+ * The palette shortcut: ⌘K on a Mac, Ctrl+K elsewhere (the other one stays
+ * with the system: Ctrl+K deletes to the end of a line in Mac text fields).
+ * Matched on the letter, so Dvorak and Colemak use their own K; layouts
+ * without Latin letters fall back to the physical key. A held key repeats
+ * nothing ('ignore'), but the browser does not get it either.
+ */
+export function paletteKeyAction(
+  e: {
+    key: string;
+    code: string;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    altKey: boolean;
+    shiftKey: boolean;
+    repeat?: boolean;
+  },
+  isMac: boolean
+): 'toggle' | 'ignore' | null {
+  const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  if (!mod || e.altKey || e.shiftKey) return null;
+  const key = e.key.toLowerCase();
+  const isK = key === 'k' || (!/^[a-z]$/.test(key) && e.code === 'KeyK');
+  if (!isK) return null;
+  return e.repeat ? 'ignore' : 'toggle';
+}
+
+/** A shortcut as the platform names it: Option instead of Alt on a Mac. */
+export function shortcutLabel(shortcut: string, isMac: boolean): string {
+  return isMac ? shortcut.replace(/\bAlt\b/g, 'Option') : shortcut;
 }
 
 export function paletteShortcutLabel(isMac: boolean): string {

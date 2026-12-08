@@ -4,6 +4,7 @@ import { useAppStore } from '../lib/state/store';
 import { writeStoredHandle, deleteStoredHandle, MODEL_DIR_KEY } from '../lib/fs/idb-handle';
 import { readStoredTheme, setTheme, THEME_EVENT, type Theme } from '../lib/ui/theme';
 import { setting, settingAnchorId, type SettingId } from '../lib/ui/commands';
+import { IS_MAC } from './shell/useNav';
 import { Button } from './ui/Button';
 import { Segmented } from './ui/Tabs';
 import { AboutPanel } from './AboutPanel';
@@ -36,6 +37,7 @@ const SHORTCUTS: Array<[string[], string]> = [
   [['Alt', 'Shift', '3'], 'Benchmark'],
   [['Alt', 'Shift', '4'], 'Models'],
   [['Alt', 'Shift', '0'], 'Settings'],
+  [[IS_MAC ? '⌘' : 'Ctrl', 'K'], 'Search or run a command (works in fields too)'],
   [['Up', 'Down'], 'Move between workspace buttons in the rail'],
   [['Left', 'Right'], 'Move between tabs; resize a panel when its divider has focus'],
 ];
@@ -66,12 +68,14 @@ function Row({ id, children }: { id: SettingId; children: ReactNode }) {
     <div
       id={settingAnchorId(id)}
       tabIndex={-1}
-      aria-label={label}
       role="group"
+      aria-labelledby={`${settingAnchorId(id)}-label`}
       className="grid scroll-mt-4 gap-3 border-t border-line px-4 py-3 transition-colors first:border-t-0 data-[highlight=true]:bg-accent-soft md:grid-cols-[minmax(0,240px)_1fr]"
     >
       <div>
-        <div className="text-body font-medium text-fg">{label}</div>
+        <div id={`${settingAnchorId(id)}-label`} className="text-body font-medium text-fg">
+          {label}
+        </div>
         <p className="text-body-sm text-muted">{description}</p>
       </div>
       <div className="min-w-0">{children}</div>
@@ -135,7 +139,7 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
           <Group id="appearance" title="Appearance">
             <Row id="theme">
               <Segmented
-                label="Theme"
+                label="Colour theme"
                 items={[
                   { id: 'dark', label: 'Dark' },
                   { id: 'light', label: 'Light' },
@@ -231,6 +235,8 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
             <div
               id={settingAnchorId('about')}
               tabIndex={-1}
+              role="group"
+              aria-label="About and updates"
               className="px-4 py-3 transition-colors data-[highlight=true]:bg-accent-soft"
             >
               <AboutPanel />

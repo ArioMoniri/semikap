@@ -22,10 +22,12 @@ import {
 import { useAppStore } from '../../lib/state/store';
 import {
   GROUP_LABELS,
+  bestHit,
   commandsWith,
   matchRange,
   nextFilter,
   searchCommands,
+  shortcutLabel,
   type Command,
   type CommandFilter,
   type CommandGroup,
@@ -35,6 +37,7 @@ import {
 import { DOCS_BASE, GLOSSARY, directionText, termLabel } from '../../lib/ui/glossary';
 import { cn } from '../../lib/ui/cn';
 import { ExternalLink } from '../ExternalLink';
+import { IS_MAC } from './useNav';
 
 const ICONS: Record<CommandGroup, LucideIcon> = {
   tasks: Sparkles,
@@ -121,21 +124,35 @@ function HelpSheet({ id, onBack }: { id: string; onBack(): void }) {
   );
 }
 
+interface PaletteProps {
+  onClose(): void;
+  onGo(to: NavTarget): void;
+  onSetting(id: SettingId): void;
+  /** Open the profile picker. */
+  onProfiles(): void;
+}
+
+/** What the live region says: the number of results and the group shown. */
+function announce(count: number, filter: CommandFilter): string {
+  const n = count === 0 ? 'No results' : count === 1 ? '1 result' : `${count} results`;
+  return filter === 'all' ? `${n}.` : `${n} in ${GROUP_LABELS[filter]}.`;
+}
+
 function PaletteDialog({
   onClose,
   onGo,
   onSetting,
-}: {
-  onClose(): void;
-  onGo(to: NavTarget): void;
-  onSetting(id: SettingId): void;
-}) {
+  onProfiles,
+  onAnnounce,
+}: PaletteProps & { onAnnounce(text: string): void }) {
   const recentFiles = useAppStore((s) => s.recentFiles);
   const commands = useMemo(() => commandsWith(recentFiles), [recentFiles]);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<CommandFilter>('all');
-  const [active, setActive] = useState(0);
+  // null: the best match (what Enter runs until the user moves).
+  const [active, setActive] = useState<number | null>(null);
   const [help, setHelp] = useState<string | null>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   // Where focus was when the palette opened; it goes back there on close,
@@ -144,20 +161,33 @@ function PaletteDialog({
   const restore = useRef(true);
   const uid = useId();
   const listId = `${uid}-list`;
-  const optionId = (i: number) => `${uid}-opt-${i}`;
+  const hintId = `${uid}-hint`;
+  const optionId = (c: Command) => `${uid}-opt-${encodeURIComponent(c.id)}`;
 
   const groups = useMemo(() => searchCommands(commands, query, filter), [commands, query, filter]);
   const flat = useMemo(() => groups.flatMap((g) => g.items.map((i) => i.command)), [groups]);
-  const current = flat.length ? Math.min(active, flat.length - 1) : -1;
-  const activeId = !help && current >= 0 ? optionId(current) : undefined;
+  const best = useMemo(() => bestHit(groups), [groups]);
+  const current = flat.length ? Math.min(active ?? best, flat.length - 1) : -1;
+  const activeId = !help && current >= 0 ? optionId(flat[current]!) : undefined;
+  const announcement = help ? '' : announce(flat.length, filter);
+
+  useEffect(() => onAnnounce(announcement), [announcement, onAnnounce]);
 
   useLayoutEffect(() => {
     inputRef.current?.focus();
   }, []);
 
+  // The shell behind is inert while the palette is open; on close, focus
+  // goes back to where it was (after the shell is live again).
   useEffect(() => {
     const from = opener.current;
+    const overlay = overlayRef.current;
+    const behind = Array.from(overlay?.parentElement?.children ?? []).filter(
+      (el) => el !== overlay && !el.hasAttribute('inert') && !el.hasAttribute('data-palette-live')
+    );
+    for (const el of behind) el.setAttribute('inert', '');
     return () => {
+      for (const el of behind) el.removeAttribute('inert');
       if (restore.current) restoreFocus(from);
     };
   }, []);
@@ -186,7 +216,8 @@ function PaletteDialog({
     restore.current = false;
     onClose();
     if (a.kind === 'go') onGo(a.to);
-    else onSetting(a.setting);
+    else if (a.kind === 'setting') onSetting(a.setting);
+    else onProfiles();
   };
 
   const onInputKey = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -214,7 +245,7 @@ function PaletteDialog({
         // Tab narrows the results to one group (spec 6); focus stays in the field.
         e.preventDefault();
         setFilter((f) => nextFilter(f, e.shiftKey ? -1 : 1));
-        setActive(0);
+        setActive(null);
         return;
     }
   };
@@ -223,7 +254,11 @@ function PaletteDialog({
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      onClose();
+      // From a definition, Esc goes back to the results first.
+      if (help) {
+        setHelp(null);
+        inputRef.current?.focus();
+      } else onClose();
       return;
     }
     if (e.key !== 'Tab' || (e.target === inputRef.current && !help)) return;
@@ -239,6 +274,7 @@ function PaletteDialog({
   let index = -1;
   return (
     <div
+      ref={overlayRef}
       className="fixed inset-0 z-[90] flex items-start justify-center bg-canvas/70 px-4 pt-[10vh]"
       onMouseDown={onClose}
     >
@@ -257,7 +293,8 @@ function PaletteDialog({
             ref={inputRef}
             role="combobox"
             aria-expanded={!help}
-            aria-controls={listId}
+            aria-controls={help ? undefined : listId}
+            aria-describedby={hintId}
             aria-autocomplete="list"
             aria-activedescendant={activeId}
             aria-label="Search or run a command"
@@ -267,18 +304,21 @@ function PaletteDialog({
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
-              setActive(0);
+              setActive(null);
               setHelp(null);
             }}
             onKeyDown={onInputKey}
             className="h-12 min-w-0 flex-1 !bg-transparent text-body text-fg outline-none placeholder:text-subtle"
           />
+          <span id={hintId} className="sr-only">
+            Up and down arrows move, Enter opens, Tab changes the group, Escape closes.
+          </span>
           <button
             type="button"
             tabIndex={-1}
             onClick={() => {
               setFilter((f) => nextFilter(f, 1));
-              setActive(0);
+              setActive(null);
               inputRef.current?.focus();
             }}
             aria-label={`Showing ${filter === 'all' ? 'all results' : GROUP_LABELS[filter]}. Tab changes it.`}
@@ -301,7 +341,7 @@ function PaletteDialog({
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto">
             {groups.length === 0 && (
-              <p role="status" className="px-3 py-6 text-center text-body-sm text-muted">
+              <p className="px-3 py-6 text-center text-body-sm text-muted">
                 Nothing matches “{query.trim()}”. Try another word, or press Tab to search one
                 group.
               </p>
@@ -329,7 +369,7 @@ function PaletteDialog({
                     return (
                       <div
                         key={c.id}
-                        id={optionId(i)}
+                        id={optionId(c)}
                         role="option"
                         aria-selected={selected}
                         onMouseMove={() => !selected && setActive(i)}
@@ -357,7 +397,9 @@ function PaletteDialog({
                         ) : (
                           <span className="shrink-0 text-body-sm text-subtle">
                             {c.shortcut ? (
-                              <span className="font-mono text-caption">{c.shortcut}</span>
+                              <span className="font-mono text-caption">
+                                {shortcutLabel(c.shortcut, IS_MAC)}
+                              </span>
                             ) : (
                               c.where
                             )}
@@ -396,22 +438,22 @@ function PaletteDialog({
 }
 
 /**
- * The command palette (UX spec 6): Ctrl+K / ⌘K, or the top-bar Search button.
- * An accessible combobox in a modal dialog: the field keeps focus, ↑ ↓ move
- * through the options (aria-activedescendant), ↵ runs one, Tab filters by
- * group, Esc closes and returns focus to where it was, the OHIF viewer
- * included. Mounted only while open, so each opening starts empty.
+ * The command palette (UX spec 6): Ctrl+K (⌘K on a Mac), or the top-bar
+ * Search button. An accessible combobox in a modal dialog: the field keeps
+ * focus, ↑ ↓ move through the options (aria-activedescendant), ↵ runs the
+ * selected one (the best match until you move), Tab filters by group, Esc
+ * closes and returns focus to where it was, the OHIF viewer included. The
+ * dialog mounts only while open, so each opening starts empty; the polite
+ * live region stays mounted so screen readers hear the result count.
  */
-export function CommandPalette({
-  open,
-  onClose,
-  onGo,
-  onSetting,
-}: {
-  open: boolean;
-  onClose(): void;
-  onGo(to: NavTarget): void;
-  onSetting(id: SettingId): void;
-}) {
-  return open ? <PaletteDialog onClose={onClose} onGo={onGo} onSetting={onSetting} /> : null;
+export function CommandPalette({ open, ...props }: PaletteProps & { open: boolean }) {
+  const [announcement, setAnnouncement] = useState('');
+  return (
+    <>
+      <div role="status" aria-live="polite" className="sr-only" data-palette-live="">
+        {open ? announcement : ''}
+      </div>
+      {open && <PaletteDialog {...props} onAnnounce={setAnnouncement} />}
+    </>
+  );
 }

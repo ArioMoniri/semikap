@@ -5,11 +5,11 @@ import { convertLocalStudyAs } from '../../lib/ohif/session';
 import { VIEW_TITLES, paletteShortcutLabel } from '../../lib/ui/commands';
 import type { View } from '../../lib/ui/workspace';
 import { Button } from '../ui/Button';
+import { IS_MAC } from './useNav';
 import { ThemeToggle } from '../ThemeToggle';
 import { WorkspacePicker } from '../WorkspacePicker';
 import { cn } from '../../lib/ui/cn';
 
-const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /** Study and series open in the viewer (centre of the top bar in Radiology). */
 export function StudyContext() {
@@ -90,7 +90,7 @@ export function TopBar({
           type="button"
           onClick={onSearch}
           aria-label="Search or run a command"
-          aria-keyshortcuts="Control+K Meta+K"
+          aria-keyshortcuts={IS_MAC ? 'Meta+K' : 'Control+K'}
           aria-haspopup="dialog"
           title="Search or run a command"
           className="mr-1 inline-flex h-7 items-center gap-2 rounded-sm border border-line-control bg-raised pl-2 pr-1 text-body-sm text-muted transition-colors hover:bg-hover hover:text-fg"

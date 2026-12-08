@@ -8,10 +8,13 @@ import {
   VIEW_TITLES,
   commandsWith,
   goTo,
-  isPaletteShortcut,
+  bestHit,
+  isMacPlatform,
+  paletteKeyAction,
   matchRange,
   nextFilter,
   paletteShortcutLabel,
+  shortcutLabel,
   recentCommands,
   scoreCommand,
   searchCommands,
@@ -171,7 +174,7 @@ describe('search ranking', () => {
   });
 
   it('matches typos as a subsequence, but ranks contiguous matches higher', () => {
-    expect(flat('hgface')[0]?.id).toBe('setting:huggingface-token');
+    expect(top('hugface')?.id).toBe('setting:huggingface-token');
     const exact = scoreCommand(STATIC_COMMANDS.find((c) => c.id === 'setting:theme')!, 'theme');
     const fuzzy = scoreCommand(STATIC_COMMANDS.find((c) => c.id === 'setting:theme')!, 'thme');
     expect(exact).toBeGreaterThan(fuzzy);
@@ -234,6 +237,88 @@ describe('search ranking', () => {
   });
 });
 
+/** The command Enter runs: the best match, wherever its group is shown. */
+const top = (q: string) => {
+  const groups = searchCommands(STATIC_COMMANDS, q, 'all');
+  return groups.flatMap((g) => g.items)[bestHit(groups)]?.command;
+};
+
+describe('Enter runs the best match (review M2, M3)', () => {
+  it('"files" runs Settings › Files, though Tasks are listed first', () => {
+    expect(top('files')?.id).toBe('setting:files');
+  });
+
+  it('bestHit is the first of the highest scores in display order, or -1', () => {
+    expect(bestHit([])).toBe(-1);
+    const groups = searchCommands(STATIC_COMMANDS, 'drift', 'all');
+    expect(bestHit(groups)).toBe(0);
+  });
+
+  const EXPECTED: Array<[string, string | { view: string; panel?: string }]> = [
+    ['dice', { view: 'benchmark', panel: 'score' }],
+    ['hd95', 'help:hd95'],
+    ['hausdorff', 'help:hd95'],
+    ['auroc', 'task:compare-auroc'],
+    ['export seg', { view: 'radiology', panel: 'export' }],
+    ['import', 'task:import-results'],
+    ['profile', 'task:profiles'],
+    ['delete profile', 'task:profiles'],
+    ['labels', 'setting:label-schema'],
+    ['readers', 'task:readers'],
+    ['stapl', 'task:readers'],
+    ['kappa', 'task:readers'],
+    ['icc', 'task:readers'],
+    ['fleiss', 'task:readers'],
+    ['krippendorff', 'task:readers'],
+    ['freeze', 'task:freeze'],
+    ['bundle', 'task:bundle'],
+    ['audit', 'setting:audit-log'],
+    ['token', 'setting:huggingface-token'],
+    ['theme', 'setting:theme'],
+    ['sam', 'task:segment-sam'],
+    ['bootstrap', { view: 'benchmark', panel: 'leaderboard' }],
+    ['confidence interval', { view: 'benchmark', panel: 'leaderboard' }],
+    ['wilcoxon', { view: 'benchmark', panel: 'leaderboard' }],
+    ['bland altman', { view: 'benchmark', panel: 'analysis' }],
+    ['webgpu', 'setting:cpu-threads'],
+    ['gpu', 'setting:cpu-threads'],
+    ['ece', 'help:brier'],
+    ['calibration', 'help:brier'],
+    ['p value', 'help:alpha'],
+  ];
+  for (const [q, want] of EXPECTED) {
+    it(`"${q}"`, () => {
+      const c = top(q);
+      if (typeof want === 'string') expect(c?.id).toBe(want);
+      else expect(goesTo(c)).toEqual(want);
+    });
+  }
+
+  it('"glossary" and "help" list the Help group', () => {
+    for (const q of ['glossary', 'help']) {
+      const groups = searchCommands(STATIC_COMMANDS, q, 'all');
+      expect(groups.map((g) => g.group)).toContain('help');
+      expect(top(q)?.group).toBe('help');
+    }
+  });
+
+  it('short or loose queries do not return junk', () => {
+    expect(flat('undo')).toEqual([]);
+    expect(flat('sam').some((c) => c.id === 'task:open-example')).toBe(false);
+    // Three letters only match whole words or word starts, never mid-word.
+    expect(flat('ece').every((c) => c.id === 'help:brier')).toBe(true);
+    expect(flat('icc').every((c) => c.id === 'task:readers')).toBe(true);
+    // A loose subsequence (under 60% tight) is not a match.
+    expect(flat('fndtn')).toEqual([]);
+  });
+
+  it('the profile task opens the profile picker', () => {
+    expect(STATIC_COMMANDS.find((c) => c.id === 'task:profiles')?.action).toEqual({
+      kind: 'profiles',
+    });
+  });
+});
+
 describe('navigation', () => {
   it('goes to a panel, showing and expanding its workspace', () => {
     const start = { ...defaultNav(), collapsed: { ...defaultNav().collapsed, benchmark: true } };
@@ -259,32 +344,66 @@ describe('navigation', () => {
 });
 
 describe('palette shortcut', () => {
-  const key = (over: Partial<Parameters<typeof isPaletteShortcut>[0]>) => ({
+  const key = (over: Partial<Parameters<typeof paletteKeyAction>[0]>) => ({
     key: 'k',
     code: 'KeyK',
     ctrlKey: false,
     metaKey: false,
     altKey: false,
     shiftKey: false,
+    repeat: false,
     ...over,
   });
 
-  it('is Ctrl+K or Cmd+K, on any layout', () => {
-    expect(isPaletteShortcut(key({ ctrlKey: true }))).toBe(true);
-    expect(isPaletteShortcut(key({ metaKey: true }))).toBe(true);
-    expect(isPaletteShortcut(key({ ctrlKey: true, key: 'л' }))).toBe(true);
-    expect(isPaletteShortcut(key({ ctrlKey: true, code: '', key: 'K' }))).toBe(true);
+  it('is Ctrl+K off a Mac and ⌘K on a Mac, never the other', () => {
+    expect(paletteKeyAction(key({ ctrlKey: true }), false)).toBe('toggle');
+    expect(paletteKeyAction(key({ metaKey: true }), false)).toBeNull();
+    expect(paletteKeyAction(key({ metaKey: true }), true)).toBe('toggle');
+    expect(paletteKeyAction(key({ ctrlKey: true }), true)).toBeNull();
+    expect(paletteKeyAction(key({ ctrlKey: true, metaKey: true }), false)).toBeNull();
+  });
+
+  it('a held key repeats nothing, but the browser does not get it either', () => {
+    expect(paletteKeyAction(key({ ctrlKey: true, repeat: true }), false)).toBe('ignore');
+  });
+
+  it('matches the letter K on any layout', () => {
+    // Upper case (Caps Lock) is still K.
+    expect(paletteKeyAction(key({ ctrlKey: true, key: 'K' }), false)).toBe('toggle');
+    // Dvorak / Colemak: the letter K sits on another physical key.
+    expect(paletteKeyAction(key({ ctrlKey: true, key: 'k', code: 'KeyV' }), false)).toBe('toggle');
+    expect(paletteKeyAction(key({ ctrlKey: true, key: 't', code: 'KeyK' }), false)).toBeNull();
+    // Non-Latin layouts fall back to the physical key.
+    expect(paletteKeyAction(key({ ctrlKey: true, key: 'л', code: 'KeyK' }), false)).toBe('toggle');
+    expect(paletteKeyAction(key({ ctrlKey: true, key: 'л', code: 'KeyJ' }), false)).toBeNull();
   });
 
   it('ignores plain K and other modifier combinations', () => {
-    expect(isPaletteShortcut(key({}))).toBe(false);
-    expect(isPaletteShortcut(key({ ctrlKey: true, shiftKey: true }))).toBe(false);
-    expect(isPaletteShortcut(key({ ctrlKey: true, altKey: true }))).toBe(false);
-    expect(isPaletteShortcut(key({ ctrlKey: true, key: 'j', code: 'KeyJ' }))).toBe(false);
+    expect(paletteKeyAction(key({}), false)).toBeNull();
+    expect(paletteKeyAction(key({ ctrlKey: true, shiftKey: true }), false)).toBeNull();
+    expect(paletteKeyAction(key({ ctrlKey: true, altKey: true }), false)).toBeNull();
+    expect(paletteKeyAction(key({ ctrlKey: true, key: 'j', code: 'KeyJ' }), false)).toBeNull();
+  });
+
+  it('detects a Mac from the platform, or the user agent when there is none', () => {
+    expect(isMacPlatform({ platform: 'MacIntel', userAgent: '' })).toBe(true);
+    expect(isMacPlatform({ platform: 'iPad', userAgent: '' })).toBe(true);
+    expect(isMacPlatform({ platform: 'Linux x86_64', userAgent: 'Mozilla/5.0 (Macintosh)' })).toBe(
+      false
+    );
+    expect(isMacPlatform({ platform: 'Win32', userAgent: '' })).toBe(false);
+    expect(
+      isMacPlatform({ platform: '', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)' })
+    ).toBe(true);
+    expect(
+      isMacPlatform({ userAgentData: { platform: 'macOS' }, platform: '', userAgent: '' })
+    ).toBe(true);
   });
 
   it('is labelled for the platform', () => {
     expect(paletteShortcutLabel(true)).toBe('⌘K');
     expect(paletteShortcutLabel(false)).toBe('Ctrl K');
+    expect(shortcutLabel('Alt+Shift+3', true)).toBe('Option+Shift+3');
+    expect(shortcutLabel('Alt+Shift+3', false)).toBe('Alt+Shift+3');
   });
 });

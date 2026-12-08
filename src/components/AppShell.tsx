@@ -32,11 +32,29 @@ function focusWhenReady(selector: string, then?: (el: HTMLElement) => void, fram
   if (frames > 0) requestAnimationFrame(() => focusWhenReady(selector, then, frames - 1));
 }
 
+/** The row highlighted last and its timer: a new highlight ends the old one. */
+let highlighted: { el: HTMLElement; timer: number } | null = null;
+
 /** Scroll a settings row into view and highlight it briefly. */
 function highlightRow(el: HTMLElement): void {
+  if (highlighted) {
+    window.clearTimeout(highlighted.timer);
+    delete highlighted.el.dataset.highlight;
+  }
   el.scrollIntoView({ block: 'center' });
   el.dataset.highlight = 'true';
-  window.setTimeout(() => delete el.dataset.highlight, 2000);
+  const timer = window.setTimeout(() => {
+    delete el.dataset.highlight;
+    highlighted = null;
+  }, 2000);
+  highlighted = { el, timer };
+}
+
+/** Open the profile picker in the top bar (focus on its button, then its menu). */
+function openProfilePicker(): void {
+  focusWhenReady('[data-profile-picker]', (el) => {
+    if (el.getAttribute('aria-expanded') !== 'true') el.click();
+  });
 }
 
 /**
@@ -174,6 +192,7 @@ export function AppShell() {
         onClose={() => setPaletteOpen(false)}
         onGo={goFromPalette}
         onSetting={openSetting}
+        onProfiles={openProfilePicker}
       />
       <Toaster />
     </div>
