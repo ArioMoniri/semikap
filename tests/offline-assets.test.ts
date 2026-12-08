@@ -87,13 +87,13 @@ describe('status after a partial download (issue 77)', () => {
       runtime: { kept: 20_000, total: 20_000 },
       foundation: { kept: 0, total: 3_000 },
     });
-    expect(offlineStatusLine(parts)).toBe('Available offline: viewer partly, model runtime yes, Transformers.js not yet');
+    expect(offlineStatusLine(parts)).toBe('Available offline: viewer partly, model runtime yes, foundation model runtime not yet');
   });
 
-  it('Transformers.js missing alone is said, not hidden behind "viewer yes, model runtime yes"', async () => {
+  it('The foundation model runtime missing alone is said, not hidden behind "viewer yes, model runtime yes"', async () => {
     const lookup = memoryCache(['/ohif/index.html', '/ohif/app.bundle.0123456789abcdef.js', '/assets/ort-wasm-simd-threaded.asyncify-A.wasm']);
     expect(offlineStatusLine(await packParts(PACK, lookup, '/'))).toBe(
-      'Available offline: viewer yes, model runtime yes, Transformers.js not yet',
+      'Available offline: viewer yes, model runtime yes, foundation model runtime not yet',
     );
   });
 

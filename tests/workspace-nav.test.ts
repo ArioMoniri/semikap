@@ -109,7 +109,7 @@ describe('workspace navigation', () => {
     expect(navToHash(navFromHash(defaultNav(), '#/monitor'))).toBe('#/monitor/overview');
     expect(navFromHash(defaultNav(), '#/evaluate/bogus').panel.evaluate).toBe('comparisons');
     expect(navToHash(navFromHash(defaultNav(), '#/pathology'))).toBe('#/review/pathology/open');
-    expect(navToHash(navFromHash(defaultNav(), '#/settings'))).toBe('#/settings');
+    expect(navToHash(navFromHash(defaultNav(), '#/settings'))).toBe('#/settings/general');
   });
 
   describe('Home', () => {

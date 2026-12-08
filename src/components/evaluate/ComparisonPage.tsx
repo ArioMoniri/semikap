@@ -17,7 +17,7 @@ import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { Input } from '../ui/Input';
 import { InlineMessage, PageHeader } from '../ui/Panel';
-import { ConfirmDialog } from '../ui/Sheet';
+import { ConfirmDialog } from '../ui/Dialog';
 import { TraceEvalPanel } from '../TraceEvalPanel';
 
 function Shell({ titleId, children }: { titleId: string; children: ReactNode }) {

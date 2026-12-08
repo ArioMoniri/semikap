@@ -109,6 +109,22 @@ test('Enter runs the best match: "files" opens Settings › Files', async ({ pag
   await expect(page.locator('#setting-files')).toBeFocused();
 });
 
+test('"Show keyboard shortcuts" opens the shortcuts dialog', async ({ page }) => {
+  await page.goto('/#/radiology');
+  await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
+  await openPalette(page);
+  await field(page).fill('show keyboard shortcuts');
+  await expect(palette(page).getByRole('option', { selected: true })).toContainText(
+    'Show keyboard shortcuts'
+  );
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  await expect(dialog).toBeVisible();
+  await expect(palette(page)).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+});
+
 test('the profile task opens the profile picker', async ({ page }) => {
   await page.goto('/#/evaluate');
   await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
