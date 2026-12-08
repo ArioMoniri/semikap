@@ -8,6 +8,7 @@ import { encoderVersion } from '../src/lib/monitor/embedding-sets';
 import {
   STOP_DECISIONS,
   alarmRaisedEvents,
+  comparedText,
   decisionEvent,
   embeddingDriftRunEvent,
   embeddingStopRuleAlarms,
@@ -236,5 +237,59 @@ describe('stop-rule log', () => {
       { kind: 'alarm.acknowledged', actor: 'x', data: { stopRuleSeq: 5, key: 'k', decision: 'continue', reason: 'r', decidedBy: 'x' } },
     ]);
     expect(stopRulesFromLog(log)).toEqual([]);
+  });
+});
+
+describe('what a window-test alarm compares (#57)', () => {
+  const triggers = stopRuleTriggers(sample, drift);
+
+  it('records the p-value compared with alpha, and names the statistic, for KS and chi-square', () => {
+    const window = triggers.filter((t) => t.rule === 'ks' || t.rule === 'chi-square');
+    expect(window.length).toBeGreaterThan(0);
+    for (const t of window) {
+      expect(t.compared).toBe('p-value');
+      expect(t.pValue).not.toBeNull();
+      expect(t.pValue!).toBeLessThan(t.threshold!);
+      expect(t.statisticName).toMatch(/^(KS D|chi-square)$/);
+      if (t.layer === 'input') {
+        expect(t.pAdjustment).toBe('holm');
+        expect(t.pUnadjusted!).toBeLessThanOrEqual(t.pValue!);
+      }
+      const text = comparedText(t);
+      expect(text).toMatch(/p = (< 0\.001|0\.\d{3}) \(alarm when p < α = 0\.01\)/);
+      expect(text).toContain(`${t.statisticName} = ${t.statistic!.toFixed(3)}`);
+      expect(text).not.toMatch(/threshold/);
+    }
+  });
+
+  it('marks sequential and PSI alarms as comparing the statistic itself', () => {
+    for (const t of triggers.filter((x) => ['bernoulli-cusum', 'page-hinkley', 'psi', 'new-category'].includes(x.rule))) {
+      expect(t.compared).toBe('statistic');
+      expect(comparedText(t)).toMatch(/^Statistic [\d.]+, threshold [\d.]+$/);
+    }
+  });
+
+  it('records the agreement z-test p-value', () => {
+    const alarms: DriftAlarm[] = [
+      { layer: 'performance', severity: 'alarm', method: 'two-proportion-z', statistic: -3.1, threshold: 0.01, compared: 'p-value', pValue: 0.002, statisticName: 'z', message: 'm' },
+    ];
+    const [t] = stopRuleTriggers(sample, { ...drift, alarms });
+    expect(comparedText(t!)).toBe('p = 0.002 (alarm when p < α = 0.01); z = -3.100');
+  });
+
+  it('reads older records without the new fields and does not imply the statistic crossed alpha', async () => {
+    const [t] = triggers.filter((x) => x.rule === 'ks');
+    const { compared: _c, pValue: _p, pUnadjusted: _u, pAdjustment: _a, statisticName: _n, ...old } = t!;
+    const log = await appendAll([], [{ kind: 'alarm.raised', actor: 'a', data: { key: old.key, trigger: old as unknown as Record<string, unknown> } }]);
+    const [e] = stopRulesFromLog(log);
+    expect(comparedText(e!.trigger)).toMatch(/^Statistic [\d.]+; α 0\.01 applies to the p-value, which this record does not hold\.?$/);
+  });
+
+  it('keeps the existing audit fields (statistic and threshold) next to the new ones', async () => {
+    const log = await appendAll([], alarmRaisedEvents([], triggers, 'p'));
+    const ks = log.find((r) => (r.data.trigger as { rule: string }).rule === 'ks')!;
+    const tr = ks.data.trigger as Record<string, unknown>;
+    expect(Object.keys(tr)).toEqual(expect.arrayContaining(['statistic', 'threshold', 'compared', 'pValue', 'statisticName']));
+    expect((await verifyAuditLog(log)).ok).toBe(true);
   });
 });

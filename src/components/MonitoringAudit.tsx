@@ -8,16 +8,12 @@ import { useState } from 'react';
 import { AlertTriangle, CheckCircle2, Copy, Download, ShieldCheck } from 'lucide-react';
 import type { AuditRecord, AuditVerification } from '../lib/monitor/audit-log';
 import { verifyAuditLog } from '../lib/monitor/audit-log';
-import { STOP_DECISIONS, decisionLabel, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
+import { STOP_DECISIONS, comparedText, decisionLabel, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
 import { count } from '../lib/ui/format';
 import { Button } from './ui/Button';
 
 const FIELD =
   'rounded-sm border border-line-control bg-raised px-2 text-body-sm text-fg hover:border-muted';
-
-function num(n: number | null): string {
-  return n === null ? '—' : Number.isInteger(n) ? String(n) : n.toFixed(3);
-}
 
 function day(s: string | undefined): string {
   return s ? s.slice(0, 10) : '?';
@@ -119,7 +115,7 @@ function StopRuleItem({
         <span className="text-subtle">fired {minute(rule.raisedAt)}</span>
       </div>
       <div className="text-subtle">
-        Statistic {num(t.statistic)}, threshold {num(t.threshold)}
+        {comparedText(t)}
         {t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}. Baseline {count(w.baseline.n, 'exam')} ({day(w.baseline.from)} to{' '}
         {day(w.baseline.to)}), monitoring {count(w.monitoring.n, 'exam')} ({day(w.monitoring.from)} to {day(w.monitoring.to)}). Model{' '}
         {t.models.map((m) => `${m.model} ${m.swVersion}`).join(', ') || 'unknown'}

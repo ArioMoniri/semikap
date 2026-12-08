@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { count, formatDate, formatDateTime, fieldLabel } from '../src/lib/ui/format';
+import { count, formatDate, formatDateTime, formatP, fieldLabel } from '../src/lib/ui/format';
 
 describe('count (plural copy)', () => {
   it('uses the singular for exactly one', () => {
@@ -60,5 +60,17 @@ describe('fieldLabel', () => {
   it('splits an unknown camelCase or snake_case name into words', () => {
     expect(fieldLabel('scannerModel')).toBe('Scanner model');
     expect(fieldLabel('site_name')).toBe('Site name');
+  });
+});
+
+describe('formatP', () => {
+  it('never prints p 0.0000', () => {
+    expect(formatP(0)).toBe('< 0.001');
+    expect(formatP(0.00004)).toBe('< 0.001');
+    expect(formatP(0.001)).toBe('0.001');
+    expect(formatP(0.0072)).toBe('0.007');
+    expect(formatP(1)).toBe('1.000');
+    expect(formatP(NaN)).toBe('—');
+    expect(formatP(null)).toBe('—');
   });
 });

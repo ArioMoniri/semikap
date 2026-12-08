@@ -10,6 +10,15 @@ export function count(n: number, singular: string, plural = `${singular}s`): str
   return `${NUMBER.format(n)} ${n === 1 ? singular : plural}`;
 }
 
+/**
+ * A p-value for display: three decimals, "< 0.001" below that (never
+ * "0.0000"), and "—" when it is missing or not a finite number.
+ */
+export function formatP(p: number | null | undefined): string {
+  if (p === null || p === undefined || !Number.isFinite(p)) return '—';
+  return p < 0.001 ? '< 0.001' : p.toFixed(3);
+}
+
 function toDate(v: string | number | Date | undefined | null): Date | null {
   if (v === undefined || v === null || v === '') return null;
   const d = v instanceof Date ? v : new Date(v);

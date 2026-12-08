@@ -17,6 +17,7 @@ import type { AuditEvent, AuditRecord } from './audit-log';
 import { splitWindows, type DriftAlarm, type DriftLayer, type WindowConfig } from './drift';
 import type { EmbeddingDriftResult } from './embedding-drift';
 import type { MonitorRecord } from './schema';
+import { formatP } from '../ui/format';
 
 export type StopDecision = 'continue' | 'pause' | 'retrain-escalate';
 
@@ -45,6 +46,12 @@ export interface StopRuleAlarm {
   direction?: 'up' | 'down';
   statistic: number;
   threshold: number;
+  /** See {@link DriftAlarm.compared}; absent means "statistic". */
+  compared?: DriftAlarm['compared'];
+  pValue?: number;
+  pUnadjusted?: number;
+  pAdjustment?: DriftAlarm['pAdjustment'];
+  statisticName?: string;
   /** Exam at which a sequential detector crossed its limit; absent for window tests and embedding drift. */
   accessionNumber?: string;
   at?: string;
@@ -73,7 +80,25 @@ export interface StopRuleTrigger {
   direction?: 'up' | 'down';
   /** Null when the statistic was not a finite number. */
   statistic: number | null;
+  /** The limit: on the scale of `statistic`, or α (a p-value limit) when `compared` is "p-value". */
   threshold: number | null;
+  /**
+   * Which quantity was compared with `threshold`: "statistic" (CUSUM,
+   * Page–Hinkley, PSI, new category, domain-classifier AUC) or "p-value"
+   * (KS, chi-square, agreement z-test, MMD, KS on PCA: alarm when
+   * `pValue` < α). Added in 0.15.1; records written before have no
+   * `compared`, and for their window tests `threshold` is α while the
+   * p-value was not stored.
+   */
+  compared?: 'statistic' | 'p-value';
+  /** The p-value compared with α (adjusted when `pAdjustment` is set); null when not finite. */
+  pValue?: number | null;
+  /** The p-value before adjustment. */
+  pUnadjusted?: number | null;
+  /** Multiple-testing adjustment applied to `pValue`. */
+  pAdjustment?: 'holm' | 'bonferroni';
+  /** Name of `statistic`: "KS D", "chi-square", "z", "PSI", "MMD²", "AUC". */
+  statisticName?: string;
   /** Exam (pseudonymised id) and date at which a sequential detector crossed its limit. */
   onsetExamId?: string;
   onsetAt?: string;
@@ -124,6 +149,33 @@ function methodLabel(method: string): string {
 
 export function decisionLabel(d: StopDecision | 'pending'): string {
   return d === 'pending' ? 'Waiting for a decision' : STOP_DECISIONS.find((x) => x.value === d)!.label;
+}
+
+/** Rules whose `threshold` was α in records written before `compared` was added. */
+const LEGACY_ALPHA_RULES = new Set(['ks', 'chi-square', 'two-proportion-z', 'ks-pca']);
+
+const num3 = (n: number | null | undefined) =>
+  n === null || n === undefined || !Number.isFinite(n) ? 'n/a' : Number.isInteger(n) ? String(n) : n.toFixed(3);
+/** α as typed (0.01, not 0.010). */
+const alphaText = (n: number | null) => (n === null ? 'n/a' : String(Number(n.toPrecision(3))));
+
+/**
+ * What the alarm compared, for the stop-rule card and the report. A window
+ * test reads "Holm-adjusted p = 0.007 (alarm when p < α = 0.01); KS D =
+ * 0.291": the p-value is what crossed α, the statistic is context. Other
+ * rules read "Statistic 4.210, threshold 4.000". A record written before the
+ * p-value was stored says that α applies to a p-value it does not hold.
+ */
+export function comparedText(t: StopRuleTrigger): string {
+  if (t.compared === 'p-value') {
+    const adj = t.pAdjustment === 'holm' ? 'Holm-adjusted ' : t.pAdjustment === 'bonferroni' ? 'Bonferroni-adjusted ' : '';
+    return `${adj}p = ${formatP(t.pValue)} (alarm when p < α = ${alphaText(t.threshold)}); ${t.statisticName ?? 'statistic'} = ${num3(t.statistic)}`;
+  }
+  if (t.compared === undefined && LEGACY_ALPHA_RULES.has(t.rule)) {
+    return `Statistic ${num3(t.statistic)}; α ${alphaText(t.threshold)} applies to the p-value, which this record does not hold.`;
+  }
+  const p = t.pValue !== undefined && t.pValue !== null ? `; p = ${formatP(t.pValue)}` : '';
+  return `Statistic ${num3(t.statistic)}, threshold ${num3(t.threshold)}${p}`;
 }
 
 function finite(n: number): number | null {
@@ -179,6 +231,11 @@ export function stopRuleTriggers(
         ...(a.direction !== undefined ? { direction: a.direction } : {}),
         statistic: finite(a.statistic),
         threshold: finite(a.threshold),
+        compared: a.compared ?? 'statistic',
+        ...(a.pValue !== undefined ? { pValue: finite(a.pValue) } : {}),
+        ...(a.pUnadjusted !== undefined ? { pUnadjusted: finite(a.pUnadjusted) } : {}),
+        ...(a.pAdjustment !== undefined ? { pAdjustment: a.pAdjustment } : {}),
+        ...(a.statisticName !== undefined ? { statisticName: a.statisticName } : {}),
         ...(a.accessionNumber !== undefined ? { onsetExamId: a.accessionNumber } : {}),
         ...(a.at !== undefined ? { onsetAt: a.at } : {}),
         message: a.message,

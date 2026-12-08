@@ -685,7 +685,10 @@ export function embeddingDrift(X0: Embeddings, Y0: Embeddings, opts: EmbeddingDr
       severity: sm,
       method: 'mmd',
       statistic: mmd.mmd2,
-      threshold: mmd.nullQuantile95,
+      threshold: sm === 'alarm' ? parameters.alpha : parameters.pWarning,
+      compared: 'p-value',
+      pValue: mmd.pValue,
+      statisticName: 'MMD²',
       message: `Embedding distribution shifted (MMD): ${sets}, MMD² ${fmt(mmd.mmd2, 4)} (95th percentile under no change ${fmt(mmd.nullQuantile95, 4)}), permutation p ${fmtP(mmd.pValue)} from ${mmd.permutations} permutations.`,
     });
   }
@@ -698,6 +701,9 @@ export function embeddingDrift(X0: Embeddings, Y0: Embeddings, opts: EmbeddingDr
       method: 'domain-classifier',
       statistic: classifier.auc,
       threshold: parameters.aucAlarm,
+      compared: 'statistic',
+      pValue: classifier.pValue,
+      statisticName: 'AUC',
       message: `A classifier tells ${current} from ${reference}: cross-validated AUC ${fmt(classifier.auc)} (95% CI ${fmt(classifier.low)}–${fmt(classifier.high)}), p ${fmtP(classifier.pValue)}${strong ? '' : `; below ${parameters.aucAlarm}, so a small shift`}.`,
     });
   }
@@ -709,7 +715,12 @@ export function embeddingDrift(X0: Embeddings, Y0: Embeddings, opts: EmbeddingDr
       severity: sk,
       method: 'ks-pca',
       statistic: worst.d,
-      threshold: parameters.alpha,
+      threshold: sk === 'alarm' ? parameters.alpha : parameters.pWarning,
+      compared: 'p-value',
+      pValue: worst.pAdjusted,
+      pUnadjusted: worst.p,
+      pAdjustment: 'bonferroni',
+      statisticName: 'KS D',
       message: `Principal component ${worst.component} (${fmt(100 * worst.varianceShare, 1)}% of variance) differs between ${current} and ${reference}: KS D ${fmt(worst.d)}, p ${fmtP(worst.p)}, Bonferroni-adjusted over ${ks.components.length} components ${fmtP(worst.pAdjusted)}.`,
     });
   }

@@ -327,7 +327,8 @@ Bernoulli CUSUM and Page–Hinkley on the AI positive rate or on discordance, th
 PSI, chi-square, KS and a new scanner category. The event records:
 
 - the rule (detector, layer, field or stratum, direction) and the alarm message;
-- the statistic and the threshold it crossed (null when the statistic was not a finite number);
+- the statistic and the threshold, and **which of the two was compared** (`compared`, below; null
+  when the statistic was not a finite number);
 - the onset exam (pseudonymised id) and date for sequential detectors;
 - the window: number of exams and first and last exam date of the baseline and the monitoring
   window, and how they were set (baseline end date or earliest third);
@@ -337,6 +338,25 @@ PSI, chi-square, KS and a new scanner category. The event records:
   uses an image encoder), that model and version as `encoder`. Embedding drift alarms are labelled
   "Input change: MMD", "Input change: domain classifier AUC" and "Input change: KS on PCA";
   detectors without a label are shown by their method name.
+
+What was compared depends on the rule (`compared` in the record):
+
+| Rule | `compared` | `threshold` | The card reads |
+|---|---|---|---|
+| Bernoulli CUSUM, Page–Hinkley, PSI, new category | `statistic` | h, λ, the PSI limit or the minimum count, on the statistic's scale | "Statistic 4.210, threshold 4.000" |
+| Domain classifier (embedding drift) | `statistic` | the AUC limit; the p-value is kept as `pValue` | "Statistic 0.810, threshold 0.700; p = 0.003" |
+| KS, chi-square (input fields) | `p-value` | α; `pValue` is the Holm-adjusted p, `pUnadjusted` the raw p | "Holm-adjusted p = 0.007 (alarm when p < α = 0.01); KS D = 0.291" |
+| KS on the AI score, agreement z-test, MMD | `p-value` | α (the warning level for a warning) | "p = 0.002 (alarm when p < α = 0.01); z = -3.100" |
+| KS on PCA (embedding drift) | `p-value` | α; `pValue` is Bonferroni-adjusted over the components | "Bonferroni-adjusted p = … (alarm when p < α = 0.01); KS D = …" |
+
+`statisticName` names the statistic ("KS D", "chi-square", "z", "PSI", "MMD²", "AUC").
+`compared`, `pValue`, `pUnadjusted`, `pAdjustment` and `statisticName` were added in 0.15.1; no
+field was renamed or removed, so older logs still verify and read. An older record has no
+`compared`: for its KS, chi-square, z-test and KS-on-PCA events `threshold` is α and the p-value was
+not stored, and the card says so ("α 0.01 applies to the p-value, which this record does not
+hold") rather than suggest the statistic crossed α. (Older MMD events stored the 95th percentile
+of MMD² under no change as `threshold`, on the statistic's scale.) The p-value is shown as "<
+0.001" below 0.001.
 
 The panel lists the events under **Stop rules**, newest first. Each one waiting for a decision
 has a form: **Continue**, **Pause the model** or **Retrain or escalate**, a reason (required) and
@@ -353,7 +373,7 @@ before the new value has been logged (so a half-typed "1" on the way to "10" rai
 
 Events and decisions are stored in the audit log (`alarm.raised` and `alarm.acknowledged`
 records, below), so the list is read back from the hash chain. The HTML report has a
-**Stop-rule decisions** table (rule, statistic and threshold, window, model, each decision with
+**Stop-rule decisions** table (rule, what crossed the threshold as on the card, window, model, each decision with
 its reason and who decided) and the audit log head hash; the audit log export holds every event.
 
 Code: `src/lib/monitor/stop-rules.ts`, `src/components/MonitoringAudit.tsx`.
