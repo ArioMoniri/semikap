@@ -75,9 +75,12 @@ test('Ctrl+K opens it as an accessible combobox', async ({ page }) => {
 
 test.describe('on a Mac', () => {
   test.beforeEach(async ({ page }) => {
-    await page.addInitScript(() =>
-      Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' })
-    );
+    await page.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' });
+      Object.defineProperty(Navigator.prototype, 'userAgentData', {
+        get: () => ({ platform: 'macOS' }),
+      });
+    });
   });
 
   test('⌘K opens it, Ctrl+K does not, and labels say Option', async ({ page }) => {
@@ -313,19 +316,23 @@ test('shortcuts still work in the viewer after it restarts', async ({ page }) =>
       })
     )
     .toBe(true);
-  await expect(body).toBeVisible();
   await frame.evaluate((el: HTMLIFrameElement) => {
     el.focus();
     el.contentWindow?.focus();
   });
   await expect(frame).toBeFocused();
 
-  await body.press('Control+K');
+  // Keys go to the frame's new document, which has focus.
+  const frameHasFocus = () =>
+    frame.evaluate((el: HTMLIFrameElement) => el.contentDocument?.hasFocus() ?? false);
+  await expect.poll(frameHasFocus).toBe(true);
+  await page.keyboard.press('Control+K');
   await expect(palette(page)).toBeVisible();
   await expect(field(page)).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(frame).toBeFocused();
-  await body.press('Alt+Shift+3');
+  await expect.poll(frameHasFocus).toBe(true);
+  await page.keyboard.press('Alt+Shift+3');
   await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
   expect(errors).toEqual([]);
 });
