@@ -175,8 +175,8 @@ test.describe('offline, with the service worker installed', () => {
     await serviceWorkerInControl(page);
     await context.setOffline(true);
     try {
-      await page.reload();
       await page.goto('/#/models/foundation');
+      await page.reload();
       const models = page.getByRole('region', { name: 'Models and runs' });
       const t0 = Date.now();
       await models.getByRole('button', { name: 'Try with example data' }).click();
@@ -195,10 +195,12 @@ test.describe('offline, with the service worker installed', () => {
     await serviceWorkerInControl(page);
     // Settings says what is missing and how much it downloads, before anything is fetched.
     const row = page.locator('#setting-offline');
-    await expect(row).toContainText('Available offline: viewer ✗ model runtime ✗');
+    await expect(row.getByTestId('offline-status')).toHaveText('Available offline: viewer not yet, model runtime not yet');
     await expect(row).toContainText(/Downloads \d+ MB once from this app's own site/);
     await row.getByRole('button', { name: 'Make available offline' }).click();
-    await expect(row).toContainText('Available offline: viewer ✓ model runtime ✓', { timeout: 240_000 });
+    await expect(row.getByTestId('offline-status')).toHaveText('Available offline: viewer yes, model runtime yes', {
+      timeout: 240_000,
+    });
     await expect(row.getByRole('button', { name: 'Make available offline' })).toHaveCount(0);
 
     await context.setOffline(true);

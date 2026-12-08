@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { Download } from 'lucide-react';
+import { Check, Download, X } from 'lucide-react';
 import {
   PACK_PARTS,
   cacheStorageLookup,
@@ -14,7 +14,19 @@ import { Button } from './ui/Button';
 import { InlineMessage } from './ui/Panel';
 import { Progress } from './ui/Progress';
 
-const mark = (ok: boolean) => (ok ? '✓' : '✗');
+/** A tick or a cross, read out as "yes" or "not yet". */
+function Mark({ ok }: { ok: boolean }) {
+  return (
+    <>
+      {ok ? (
+        <Check aria-hidden className="inline size-4 align-text-bottom text-success" />
+      ) : (
+        <X aria-hidden className="inline size-4 align-text-bottom text-muted" />
+      )}
+      <span className="sr-only">{ok ? 'yes' : 'not yet'}</span>
+    </>
+  );
+}
 
 /**
  * Settings › Storage › Offline use. The service worker installs only the small
@@ -65,12 +77,8 @@ export function OfflineAvailabilitySection() {
 
   return (
     <div className="space-y-2">
-      <p
-        className="text-body text-fg"
-        role="status"
-        aria-label={`Available offline: viewer ${status.viewer ? 'yes' : 'no'}, model runtime ${status.runtime ? 'yes' : 'no'}`}
-      >
-        Available offline: viewer {mark(status.viewer)} model runtime {mark(status.runtime)}
+      <p className="text-body text-fg" role="status" data-testid="offline-status">
+        Available offline: viewer <Mark ok={status.viewer} />, model runtime <Mark ok={status.runtime} />
       </p>
       {missing.length === 0 ? (
         <p className="text-body-sm text-muted">The viewer, the model runtime and Transformers.js are kept in this browser.</p>
