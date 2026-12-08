@@ -15,6 +15,7 @@ import type { ModelRecord } from '../registry/model-record';
 import type { StoredDicomDataset } from '../datasets/dicom-manifest';
 import { exportStudyDate, summarizeDicomManifest } from '../datasets/dicom-manifest';
 import type { RuntimeSummaryRow } from './runtime-log';
+import type { AnswerReport } from './answer';
 import { comparedText, decisionLabel, type StopRuleEntry } from '../monitor/stop-rules';
 import { formatP } from '../ui/format';
 
@@ -38,6 +39,8 @@ export interface ReportInput {
   summary: ReportSummaryRow[];
   /** Optional real-world monitoring section (concordance, drift, subgroups, checklist). */
   monitoring?: MonitoringReport;
+  /** Optional: the comparison's verdict (the Leaderboard's answer), first in the report. */
+  verdict?: AnswerReport;
   /** Optional: reader-to-reader agreement, and each model set against it. */
   readerVariability?: { band: ReaderBand; models: ModelAgainstReaders[] };
   /** Registered models (metadata section). */
@@ -52,6 +55,24 @@ export interface ReportInput {
   caseLevel?: boolean;
   /** Show full study dates (YYYYMMDD); by default the data section shows year and month. */
   fullStudyDates?: boolean;
+}
+
+/** The comparison's verdict: chip, sentence, how it was decided, headline measures. */
+function verdictHtml(v: AnswerReport): string {
+  const out = [
+    '<h2>Answer</h2>',
+    `<p><strong>${escapeHtml(v.chip)}.</strong> ${escapeHtml(v.sentence)}</p>`,
+    `<p class="note">How we decided: ${escapeHtml(v.decided)}</p>`,
+  ];
+  const notes = [...v.caveats, ...v.notes];
+  if (notes.length) out.push(`<ul class="note">${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>`);
+  out.push(
+    '<table>',
+    `<thead><tr>${v.head.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>`,
+    `<tbody>${v.rows.map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join('')}</tr>`).join('')}</tbody>`,
+    '</table>',
+  );
+  return out.join('\n');
 }
 
 /** Case-level rows are capped so a very large run still opens and prints. */
@@ -539,6 +560,7 @@ export function generateHtmlReport(input: ReportInput): string {
     '<body>',
     `<h1>${title}</h1>`,
     `<p class="meta">Profile: ${escapeHtml(input.profileName)} &middot; Generated: ${escapeHtml(input.generatedAt)}</p>`,
+    ...(input.verdict ? [verdictHtml(input.verdict)] : []),
     ...(input.models?.length ? [modelsHtml(input.models)] : []),
     ...(input.dataset ? [datasetHtml(input.dataset, input.fullStudyDates)] : []),
     ...(showBenchmark

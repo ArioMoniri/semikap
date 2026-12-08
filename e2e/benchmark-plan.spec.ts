@@ -242,8 +242,10 @@ test('the report has models, case-level outputs and runtime, prints, and each mo
 
   await openBenchmarkPage(page, 'Leaderboard');
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Report', exact: true }).click();
+  await page.getByRole('button', { name: 'Export report', exact: true }).click();
   const html = readFileSync(await (await download).path(), 'utf8');
+  // The report opens with the Leaderboard's answer.
+  expect(html).toContain('Too few cases to judge overlap: the models share 1 case.');
   for (const h of ['Case-level outputs', 'Runtime and environment']) expect(html).toContain(`<h2>${h}</h2>`);
   expect(html).toContain('<td>Alpha</td><td>c2</td><td>1</td><td>0.620</td>');
   expect(html).toContain('This report was made on');

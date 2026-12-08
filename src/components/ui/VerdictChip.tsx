@@ -1,0 +1,71 @@
+import { cn } from '../../lib/ui/cn';
+import { CHIP_LABEL, RANK_CHIP_LABEL, type RankChip, type VerdictChip as Chip } from '../../lib/benchmark/verdict';
+
+const DOT: Record<Chip, string> = {
+  clear: 'bg-success',
+  none: 'bg-subtle',
+  equivalent: 'bg-accent',
+  'too-few': 'bg-warning',
+  'not-comparable': 'bg-warning',
+};
+
+const RANK_DOT: Record<RankChip, string> = {
+  best: 'bg-success',
+  'best-tied': 'bg-success',
+  similar: 'bg-subtle',
+  worse: 'bg-warning',
+  'too-few': 'bg-subtle',
+  'not-comparable': 'bg-subtle',
+};
+
+const TIP: Record<Chip, string> = {
+  clear: 'The corrected test is clear, and the interval for the difference excludes 0.',
+  none: 'The difference could be zero. This does not show the models are the same.',
+  equivalent: 'The whole equivalence interval lies inside the margin you set.',
+  'too-few': 'Fewer than 10 patients or paired cases, or no test could run.',
+  'not-comparable': 'A model has no value on too many cases (for example an empty prediction).',
+};
+
+const RANK_TIP: Record<RankChip, string> = {
+  best: 'Ranked first on this measure.',
+  'best-tied': 'No clear difference from the first-ranked model; they share rank 1.',
+  similar: 'No clear difference from the best model after correction.',
+  worse: 'Clearly worse than the best model after correction.',
+  'too-few': 'Too few shared cases or patients with the best model to judge.',
+  'not-comparable': 'A model has no value on too many of the shared cases.',
+};
+
+const CHIP =
+  'inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-line bg-raised px-1.5 text-caption font-medium text-fg';
+
+function Dot({ className }: { className: string }) {
+  return <span aria-hidden="true" className={cn('h-1.5 w-1.5 shrink-0 rounded-full', className)} />;
+}
+
+/**
+ * A verdict chip (spec §9.1 rule 3): a word, never colour alone; the dot only
+ * repeats it. `muted` for a context measure that does not decide the verdict.
+ */
+export function VerdictChip({ chip, muted, className }: { chip: Chip; muted?: boolean; className?: string }) {
+  return (
+    <span
+      className={cn(CHIP, muted && 'border-dashed bg-transparent font-normal text-muted', className)}
+      title={TIP[chip]}
+      data-chip={chip}
+    >
+      <Dot className={muted ? 'bg-subtle' : DOT[chip]} />
+      {CHIP_LABEL[chip]}
+    </span>
+  );
+}
+
+/** A leaderboard row's chip against the top model; a dash when there is none. */
+export function RankVerdictChip({ chip }: { chip: RankChip | null }) {
+  if (!chip) return <span className="text-subtle">—</span>;
+  return (
+    <span className={CHIP} title={RANK_TIP[chip]} data-chip={chip}>
+      <Dot className={RANK_DOT[chip]} />
+      {RANK_CHIP_LABEL[chip]}
+    </span>
+  );
+}

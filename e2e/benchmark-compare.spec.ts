@@ -66,10 +66,13 @@ test('paired comparison leaderboard renders for imported records', async ({ page
   await expect(comparisons).toContainText('Unpaired, dropped');
   // Alpha and Gamma are tied (rank 1); Beta is ranked third.
   const rankOf = async (model: string) =>
-    (await ranking.locator('tr', { hasText: model }).locator('td').first().textContent())?.trim();
+    // The rank number; a rank the verdict cannot judge also says "not judged".
+    /^\d+/.exec((await ranking.locator('tr', { hasText: model }).locator('td').first().textContent()) ?? '')?.[0];
   expect(await rankOf('Alpha@imported')).toBe('1');
   expect(await rankOf('Gamma@imported')).toBe('1');
   expect(await rankOf('Beta@imported')).toBe('3');
+  // Too few cases for the verdict to separate Beta from the leader, so its rank says so.
+  await expect(ranking.locator('tr', { hasText: 'Beta@imported' }).locator('td').first()).toContainText('not judged');
   await expect(page.getByText(/over all 3 pairwise comparison/)).toBeVisible();
 
   // The settings sit in a collapsed Options row that states the defaults.
