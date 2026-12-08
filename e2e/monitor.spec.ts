@@ -159,7 +159,7 @@ test('example records fill Overview and the Agreement charts', async ({ page }) 
   const options = panel(page).getByRole('button', { name: /^Options/ });
   await expect(options).toHaveAttribute('aria-expanded', 'false');
   await expect(options).toContainText('compared with the radiologist read');
-  await expect(panel(page).getByLabel('Alarm limit: CUSUM h')).toHaveCount(0);
+  await expect(panel(page).getByLabel('Alarm limit: Running-total limit (CUSUM h)')).toHaveCount(0);
 
   // Subgroups: the forest chart has its description too.
   await openTab(page, 'Subgroups');

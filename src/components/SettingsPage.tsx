@@ -113,7 +113,8 @@ function NavLink({
       }}
       className={cn(
         'block rounded-sm px-2 py-1 text-body no-underline transition-colors',
-        current ? 'bg-accent-soft font-medium text-fg' : 'text-muted hover:bg-hover hover:text-fg'
+        // The current page in the accent colour, as on the rail, so a hovered page never looks current too.
+        current ? 'bg-accent-soft font-medium text-accent' : 'text-muted hover:bg-hover hover:text-fg'
       )}
     >
       {label}

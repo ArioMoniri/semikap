@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_RULE_MIN_N,
+  alarmMessageParts,
   RULE_PRESETS,
   RULE_STATUS_LABELS,
   alarmTriggers,
@@ -726,5 +727,42 @@ describe('review round 2 (#101)', () => {
     expect(newFiringsAnnouncement(3, 2)).toBeNull();
     expect(newFiringsAnnouncement(2, 3)).toBe('1 new alert waits for a decision.');
     expect(newFiringsAnnouncement(0, 4)).toBe('4 new alerts wait for a decision.');
+  });
+});
+
+/** Monitor › Agreement › Drift checks (#119): the same plain names as Alerts. */
+describe('drift alarm messages in plain words', () => {
+  const ACRONYM = /\b(CUSUM|Page-Hinkley)\b/;
+  const d = monitorDrift(sample, { stratifyBy: 'modelName' });
+  const sequential = d.alarms.filter((a) => a.method === 'bernoulli-cusum' || a.method === 'page-hinkley');
+
+  it('the running-total limit and the gradual shift check are named plainly', () => {
+    expect(sequential.length).toBeGreaterThan(0);
+    for (const a of sequential) expect(a.message, a.message).not.toMatch(ACRONYM);
+    expect(sequential.find((a) => a.method === 'bernoulli-cusum' && a.layer === 'output' && a.stratum === undefined)!.message).toMatch(
+      /^AI positive rate rose: running-total limit passed on \d{4}-\d{2}-\d{2} \(baseline /
+    );
+    expect(sequential.find((a) => a.method === 'page-hinkley' && a.stratum === undefined)!.message).toMatch(/^AI positive rate rose: gradual shift check fired on \d{4}-\d{2}-\d{2} /);
+    expect(sequential.find((a) => a.layer === 'performance')!.message).toMatch(/^Discordance with the radiologist read rose: running-total limit passed on /);
+  });
+
+  it('splits a message into words and Terms, the technical name in the Term', () => {
+    expect(alarmMessageParts('AI positive rate rose: running-total limit passed on 2024-05-14 (baseline 0.14).')).toEqual([
+      'AI positive rate rose: ',
+      { term: 'cusum', text: 'running-total limit' },
+      ' passed on 2024-05-14 (baseline 0.14).',
+    ]);
+    expect(alarmMessageParts('AI positive rate fell: gradual shift check fired on 2024-05-14.')).toEqual([
+      'AI positive rate fell: ',
+      { term: 'page-hinkley', text: 'gradual shift check' },
+      ' fired on 2024-05-14.',
+    ]);
+    // A message without either is one string.
+    expect(alarmMessageParts('PSI 0.31 on scanner model.')).toEqual(['PSI 0.31 on scanner model.']);
+    for (const a of sequential) {
+      const parts = alarmMessageParts(a.message);
+      expect(parts.map((p) => (typeof p === 'string' ? p : p.text)).join('')).toBe(a.message);
+      expect(parts.some((p) => typeof p !== 'string')).toBe(true);
+    }
   });
 });

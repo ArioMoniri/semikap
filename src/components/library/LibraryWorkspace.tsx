@@ -236,7 +236,10 @@ function ModelsPage({ nav, onGo }: { nav: NavState; onGo(to: NavTarget): void })
                           <Td className="text-muted">{m.what}</Td>
                           <Td>
                             <span className="inline-flex flex-wrap items-center gap-1">
-                              <span className="text-muted">{m.license || 'Not stated'}</span>
+                              {/* A licence id ("CC0-1.0") never breaks at its hyphen. */}
+                              <span className="whitespace-nowrap text-muted" data-testid="library-licence">
+                                {m.license || 'Not stated'}
+                              </span>
                               {m.licenseFlags.map((f) => (
                                 <Tag key={f} className="text-warning">
                                   {f}

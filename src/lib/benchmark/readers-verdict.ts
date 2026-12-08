@@ -31,6 +31,14 @@ export const READERS_CHIP_STATUS: Record<ReadersChip, 'success' | 'warning' | 'n
   'too-few': 'neutral',
 };
 
+/**
+ * The parts of the line beside the chip, each shown after a "·": who and how
+ * many cases the AI is judged on, then whether the reads are the made-up example.
+ */
+export function readersMeta(readers: number, cases: number, example: boolean): string[] {
+  return [`${count(readers, 'reader')}, ${count(cases, 'case')} the AI is judged on`, ...(example ? ['Example: made-up reads'] : [])];
+}
+
 /** Fewest readers, and fewest cases with a reference for each reader, for a verdict. */
 const MIN_READERS = 3;
 const MIN_READER_CASES = 10;

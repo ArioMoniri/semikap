@@ -480,28 +480,31 @@ export function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]
           </label>
         </div>
       ) : (
-        <div className="flex flex-wrap items-end gap-2">
-          <FilePicker
-            label="Probabilities file (.csv, .tsv or .xlsx)"
-            inputLabel="Per-case probabilities file"
-            help="Columns caseId, label, scoreA, scoreB; add patientId for a patient-level bootstrap."
-            accept=".csv,.tsv,.txt,.xlsx,text/csv"
-            onFiles={(f) => void onFile(f[0])}
-            chosen={fileName || null}
-          />
-          <Button variant="ghost" size="sm" onClick={() => void onFile(exampleResultsFile('classification'))}>
-            Load example
-          </Button>
-          {!rows && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => downloadText(PROBABILITIES_TEMPLATE.name, PROBABILITIES_TEMPLATE.text, PROBABILITIES_TEMPLATE.type)}
-            >
-              <Download /> Download a template
-            </Button>
-          )}
-        </div>
+        // The example and template buttons sit on the Choose file… line, above the help.
+        <FilePicker
+          label="Probabilities file (.csv, .tsv or .xlsx)"
+          inputLabel="Per-case probabilities file"
+          help="Columns caseId, label, scoreA, scoreB; add patientId for a patient-level bootstrap."
+          accept=".csv,.tsv,.txt,.xlsx,text/csv"
+          onFiles={(f) => void onFile(f[0])}
+          chosen={fileName || null}
+          actions={
+            <>
+              <Button variant="ghost" size="sm" onClick={() => void onFile(exampleResultsFile('classification'))}>
+                Load example
+              </Button>
+              {!rows && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => downloadText(PROBABILITIES_TEMPLATE.name, PROBABILITIES_TEMPLATE.text, PROBABILITIES_TEMPLATE.type)}
+                >
+                  <Download /> Download a template
+                </Button>
+              )}
+            </>
+          }
+        />
       )}
       {d && (
         <OptionsSummary

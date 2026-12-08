@@ -41,6 +41,14 @@ export function longDate(iso: string): string {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
+/** A span of days, short enough for one line: "1 Jan to 22 Feb 2024", or "20 Dec 2023 to 18 Jan 2024" across a new year. */
+export function dateSpan(from: string, to: string): string {
+  const a = longDate(from).split(' ');
+  const b = longDate(to).split(' ');
+  const short = (p: string[]) => `${p[0]} ${p[1]!.slice(0, 3)}`;
+  return a[2] === b[2] ? `${short(a)} to ${short(b)} ${b[2]}` : `${short(a)} ${a[2]} to ${short(b)} ${b[2]}`;
+}
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**

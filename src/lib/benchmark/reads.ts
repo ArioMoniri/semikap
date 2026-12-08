@@ -161,6 +161,16 @@ export async function saveReads(profileId: string, t: ReadsTable, store?: AsyncK
 export const READS_EVENT = 'tamias:reads';
 
 /** How a table of reads is offered: "24 cases, 4 readers, imported 13:20". */
+/** How a saved Readers vs AI comparison names its reads ("Reads: Example: 40 cases, 4 readers, imported 18:54"). */
+export function readsSourceLabel(t: ReadsTable, now: Date = new Date()): string {
+  return `Reads: ${readsLabel(t, now)}`;
+}
+
+/** Whether a saved comparison's reads label is the example that comes with the app. */
+export function isExampleReadsLabel(label: string): boolean {
+  return label.startsWith('Reads: Example: ');
+}
+
 export function readsLabel(t: ReadsTable, now: Date = new Date()): string {
   // The same time format as a results file's label in step 2 ("12:04", "3 Dec, 12:04").
   const when = whenLabel(t.importedAt, now);

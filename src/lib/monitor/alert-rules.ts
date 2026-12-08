@@ -590,6 +590,32 @@ const BUILT_IN: ReadonlyArray<{ layer: DriftLayer; name: string; watches: string
   },
 ];
 
+/** The plain names of the sequential checks in drift alarm messages, and the Term that explains each. */
+const MESSAGE_TERMS: readonly { text: string; term: TermId }[] = [
+  { text: 'running-total limit', term: 'cusum' },
+  { text: 'gradual shift check', term: 'page-hinkley' },
+];
+
+/**
+ * A drift alarm's message as words and Terms (Monitor › Agreement › Drift
+ * checks): each plain name of a sequential check becomes a Term that names
+ * the technical method. The parts joined are the message.
+ */
+export function alarmMessageParts(message: string): ConditionPart[] {
+  const parts: ConditionPart[] = [];
+  let rest = message;
+  for (;;) {
+    const hits = MESSAGE_TERMS.map((t) => ({ ...t, at: rest.indexOf(t.text) })).filter((t) => t.at >= 0);
+    if (!hits.length) break;
+    const first = hits.reduce((a, b) => (b.at < a.at ? b : a));
+    if (first.at > 0) parts.push(rest.slice(0, first.at));
+    parts.push({ term: first.term, text: first.text });
+    rest = rest.slice(first.at + first.text.length);
+  }
+  if (rest) parts.push(rest);
+  return parts;
+}
+
 const partsText = (parts: readonly ConditionPart[]) => parts.map((p) => (typeof p === 'string' ? p : p.text)).join('');
 
 /** Why a rule had nothing to check, or undefined when it had. */

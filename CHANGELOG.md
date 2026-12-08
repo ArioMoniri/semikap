@@ -469,6 +469,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Layout and wording polish (#119).** Library's table keeps a licence id such as "CC0-1.0" on
+  one line. In Settings only the current section looks current: it takes the accent colour, as in
+  the rail, so a section under the pointer no longer looks selected too. A Readers vs AI
+  comparison's header line is short: "Readers vs AI · 4 readers · 40 cases · Example reads · saved
+  date", without the list of readers or a second "Reads:" description. The Summary's chip line
+  separates each part with "·". Monitor › Agreement uses the plain names: Options reads
+  "running-total limit 4" and its field "Running-total limit (CUSUM h)", the drift caption says
+  "Running-total limit 4", and each alarm reads "running-total limit passed on…" or "gradual shift
+  check fired on…", with CUSUM and Page-Hinkley in the glossary Term. New alarms are stored with
+  that wording; existing ones keep theirs. In Leaderboard › Decision-aware scoring, "Load example"
+  and "Download a template" sit on the line of "Choose file…". Monitor › Overview shows the latest
+  30 days as one line, "28 May to 26 Jun 2024".
 - **An opened study is drawn, or the app says it was not (#112).** Under load the viewer could
   finish an open with the image loaded but nothing drawn, and the app named the study over a black
   viewport. Each open now checks that the viewport drew the image; if not, the viewer restarts and

@@ -1,0 +1,111 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { addModelSheet, dropFiles, example } from './fixtures/ohif';
+
+/**
+ * UI polish after Phase 3 (#119), at the default 1440 × 900: a licence id on
+ * one line, one Settings group that looks current, the Readers vs AI header
+ * and chip line, Monitor's plain names, the Decision-aware buttons on one
+ * line and the Overview's date range on one line.
+ */
+
+/** Line boxes of an inline element's text: 1 when it does not wrap. */
+const lines = (l: Locator) => l.evaluate((el) => el.getClientRects().length);
+
+test('Library: a licence id stays on one line in the table', async ({ page }) => {
+  await page.goto('/#/library/models');
+  const library = page.getByRole('main', { name: 'Library' });
+  for (const f of ['liver_vessel_band', 'avm_vessel_bandpass', 'threshold_seg']) {
+    await page.getByTestId('library-add').first().click();
+    const sheet = addModelSheet(page);
+    await dropFiles(sheet.getByTestId('model-dropzone'), [example(`${f}.onnx`), example(`${f}.json`)]);
+    await expect(sheet.getByTestId('add-model-save')).toHaveText('Add to Library', { timeout: 30_000 });
+    await sheet.getByTestId('add-model-save').click();
+    await expect(sheet).toBeHidden();
+  }
+  // With Details open the table is at its narrowest.
+  await library.getByTestId('library-row').first().getByRole('button').first().click();
+  await expect(page.getByRole('complementary', { name: 'Details' }).getByTestId('model-details')).toBeVisible();
+  const licences = library.getByTestId('library-licence');
+  await expect(licences).toHaveCount(3);
+  for (const l of await licences.all()) {
+    await expect(l).toHaveText('CC0-1.0');
+    expect(await lines(l)).toBe(1);
+  }
+});
+
+test('Settings: only the current page looks current, also while another is under the pointer', async ({ page }) => {
+  await page.goto('/#/settings');
+  const nav = page.getByRole('navigation', { name: 'Settings sections' });
+  const current = nav.getByRole('link', { name: 'Appearance', exact: true });
+  const other = nav.getByRole('link', { name: 'Labels', exact: true });
+  await expect(current).toHaveAttribute('aria-current', 'page');
+  await other.hover();
+  const style = (l: Locator) => l.evaluate((el) => ({ color: getComputedStyle(el).color, background: getComputedStyle(el).backgroundColor }));
+  const [cur, hov] = [await style(current), await style(other)];
+  // The current page is the only one in the accent colour; a hovered page is not.
+  const accent = await page.locator('[data-rail-item="settings"]').evaluate((el) => getComputedStyle(el).color);
+  expect(cur.color).toBe(accent);
+  expect(hov.color).not.toBe(accent);
+  expect(hov.background).not.toBe(cur.background);
+});
+
+async function runExampleReads(page: Page): Promise<Locator> {
+  const setup = page.getByRole('region', { name: 'New comparison', exact: true });
+  await page.goto('/#/evaluate/new/type');
+  await setup.getByRole('radio', { name: /^Readers vs AI/ }).check();
+  await setup.getByRole('button', { name: /^Next: choose the cases/ }).click();
+  await setup.getByRole('button', { name: 'Use the example reads' }).click();
+  await setup.getByRole('button', { name: /^Next: choose the models/ }).click();
+  await setup.getByRole('checkbox', { name: /^Example AI/ }).check();
+  await setup.getByRole('button', { name: /^Next: review and run/ }).click();
+  await setup.getByRole('button', { name: /^Run comparison/ }).click();
+  const result = page.getByRole('region', { name: 'Readers vs Example AI', exact: true });
+  await expect(result.getByTestId('readers-sentence')).toBeVisible();
+  return result;
+}
+
+test('Readers vs AI: a short header line and a separator before each part of the chip line', async ({ page }) => {
+  const result = await runExampleReads(page);
+  await expect(page.locator('[data-testid="page-description"]:visible')).toHaveText(/^Readers vs AI · 4 readers · 40 cases · Example reads · saved \d{4}-\d{2}-\d{2}$/);
+  const meta = result.getByTestId('readers-meta');
+  await expect(meta).toHaveText('Not clearly different from the readers · 4 readers, 40 cases the AI is judged on · Example: made-up reads');
+});
+
+test('Monitor › Agreement: the running-total limit and gradual shift check by their plain names', async ({ page }) => {
+  await page.goto('/#/monitor/agreement');
+  const panel = page.getByTestId('monitoring-panel');
+  await panel.getByRole('button', { name: 'Use the sample records' }).click();
+  await expect(panel).toContainText('200 exams');
+  const options = panel.getByRole('button', { name: /^Options/ });
+  await expect(options).toContainText('running-total limit 4');
+  await expect(options).not.toContainText('CUSUM');
+  const drift = panel.getByTestId('monitoring-alarms-output');
+  // innerText leaves out the closed glossary tips, so this is the text on screen.
+  await expect.poll(() => drift.innerText()).toContain('running-total limit passed on');
+  await expect.poll(() => drift.innerText()).toContain('gradual shift check fired on');
+  expect(await panel.innerText()).not.toMatch(/CUSUM limit|Bernoulli CUSUM|Page-Hinkley/);
+  // The technical name is one step away, in the Term.
+  await expect(drift.getByRole('button', { name: /running-total limit/i }).first()).toBeVisible();
+  await options.click();
+  await expect(panel.getByLabel('Alarm limit: Running-total limit (CUSUM h)')).toHaveValue('4');
+});
+
+test('Leaderboard › Decision-aware scoring: Load example sits beside Choose file…', async ({ page }) => {
+  await page.goto('/#/evaluate/leaderboard');
+  await page.getByRole('button', { name: 'Try with example data' }).click();
+  const paired = page.locator('section[aria-label="Paired model comparison"]');
+  const choose = paired.getByRole('button', { name: 'Choose file…' });
+  const load = paired.getByRole('button', { name: 'Load example' });
+  await load.scrollIntoViewIfNeeded();
+  const [a, b] = [(await choose.boundingBox())!, (await load.boundingBox())!];
+  expect(Math.abs(a.y + a.height / 2 - (b.y + b.height / 2))).toBeLessThanOrEqual(2);
+});
+
+test('Monitor › Overview: the latest 30 days fit on one line', async ({ page }) => {
+  await page.goto('/#/monitor/overview');
+  const panel = page.getByTestId('monitoring-panel');
+  await panel.getByRole('button', { name: 'Use the sample records' }).click();
+  const range = page.getByTestId('monitor-last30');
+  await expect(range).toHaveText('28 May to 26 Jun 2024');
+  expect(await lines(range)).toBe(1);
+});
