@@ -410,12 +410,55 @@ export function newerText(sets: readonly ResultSet[], newer: readonly string[]):
   return `${newer.length === 1 ? 'A newer file was' : 'Newer files were'} added: ${filesText(sets, newer)}. Use ${newer.length === 1 ? 'it' : 'them'}?`;
 }
 
-/** What the page says about default files a newer file replaces. */
+/** A cover key's parts: task, model key ("name@version") and case id. */
+function coverParts(k: string): { taskCase: string; model: string } {
+  const [task = '', model = '', caseId = ''] = k.split('\u0000');
+  const at = model.lastIndexOf('@');
+  return { taskCase: `${task}\u0000${caseId}`, model: at > 0 ? model.slice(0, at) : model };
+}
+
+const modelList = (names: Iterable<string>) => listOf([...new Set(names)].sort((a, b) => a.localeCompare(b)));
+
+/**
+ * What the page says about default files a newer file replaces, with the
+ * numbers: "An older file, old.csv · imported 12:04, is not counted: it
+ * reports A and B on 24 cases, and a newer file reports them on 5 of these.
+ * Choose Change to count it as well." The last sentence only when results of
+ * the older file count nowhere (other cases, or another model).
+ */
 export function olderText(sets: readonly LeaderboardFile[], leftOut: readonly string[]): string {
-  const byKey = new Map(sets.map((s) => [s.key, s]));
-  const models = Math.max(0, ...leftOut.map((k) => byKey.get(k)?.models ?? 0));
-  const what = models > 1 ? 'the same models' : 'the same model';
-  return leftOut.length === 1
-    ? `An older file reports ${what} on the same cases and is not counted: ${filesText(sets, leftOut)}.`
-    : `Older files report ${what} on the same cases and are not counted: ${filesText(sets, leftOut)}.`;
+  let lost = 0;
+  const parts = leftOut.flatMap((key) => {
+    const at = sets.findIndex((s) => s.key === key);
+    const s = sets[at];
+    if (!s) return [];
+    const newer = sets.slice(0, at).filter((n) => overlaps(n.covers, s.covers));
+    const cases = new Set<string>();
+    const models = new Set<string>();
+    const sharedCases = new Set<string>();
+    const sharedModels = new Set<string>();
+    let unshared = 0;
+    for (const k of s.covers) {
+      const { taskCase, model } = coverParts(k);
+      cases.add(taskCase);
+      models.add(model);
+      if (newer.some((n) => n.covers.has(k))) {
+        sharedCases.add(taskCase);
+        sharedModels.add(model);
+      } else unshared++;
+    }
+    if (unshared > 0) lost++;
+    const n = cases.size;
+    const k = sharedCases.size;
+    const same = sharedModels.size === models.size ? (models.size === 1 ? 'it' : 'them') : modelList(sharedModels);
+    const where = k === n ? (n === 1 ? 'on the same case' : `on all ${n}`) : `on ${k} of these`;
+    const who = newer.length === 1 ? 'a newer file reports' : 'newer files report';
+    return [{ label: s.label, body: `reports ${modelList(models)} on ${count(n, 'case')}, and ${who} ${same} ${where}.` }];
+  });
+  if (parts.length === 0) return '';
+  const head =
+    parts.length === 1
+      ? `An older file, ${parts[0]!.label}, is not counted: it ${parts[0]!.body}`
+      : `Older files are not counted. ${parts.map((p) => `${p.label} ${p.body}`).join(' ')}`;
+  return lost === 0 ? head : `${head} Choose Change to count ${lost === 1 && parts.length === 1 ? 'it' : 'them'} as well.`;
 }

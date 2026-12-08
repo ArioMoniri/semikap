@@ -17,6 +17,7 @@
 import { profileScope } from '../workspace/profiles';
 import { profileDataKV, updateKey, type AsyncKV } from '../state/profile-data';
 import { isComparisonId, newComparisonId } from '../ui/evaluate-route';
+import { isFreezeEvent, isFrozenState, type FreezeEvent, type FrozenState } from './freeze';
 
 /** What a comparison compares (spec §3.3 step 1). */
 export const COMPARISON_TYPES = [
@@ -89,9 +90,18 @@ export interface Comparison {
   results: ComparisonResults;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Set while the comparison is frozen (lib/benchmark/freeze.ts): its exact
+   * inputs, their SHA-256 and the settings behind the verdict. Its models,
+   * cases and settings are then read-only, and it can make a reproducibility
+   * bundle.
+   */
+  frozen?: FrozenState;
+  /** Every freeze and unfreeze, oldest first. */
+  history?: FreezeEvent[];
 }
 
-export type NewComparison = Omit<Comparison, 'schema' | 'id' | 'createdAt' | 'updatedAt'>;
+export type NewComparison = Omit<Comparison, 'schema' | 'id' | 'createdAt' | 'updatedAt' | 'frozen' | 'history'>;
 
 /** Longest name kept. */
 export const MAX_NAME = 80;
@@ -149,7 +159,9 @@ export function isComparison(v: unknown): v is Comparison {
     typeof c.dataset === 'string' &&
     isResults(c.results) &&
     typeof c.createdAt === 'string' &&
-    typeof c.updatedAt === 'string'
+    typeof c.updatedAt === 'string' &&
+    (c.frozen === undefined || isFrozenState(c.frozen)) &&
+    (c.history === undefined || (Array.isArray(c.history) && c.history.every(isFreezeEvent)))
   );
 }
 
@@ -243,6 +255,73 @@ export async function renameComparison(
     return newestFirst(list.map((c) => (c.id === id ? next : c)));
   });
   return renamed;
+}
+
+const eventOf = (f: FrozenState, what: FreezeEvent['what'], at: string): FreezeEvent => ({
+  at,
+  what,
+  definitionId: f.definitionId,
+  inputsSha256: f.inputsSha256,
+  settingsSha256: f.settingsSha256,
+});
+
+/** Freeze a comparison (lib/benchmark/freeze.ts freezeState); null when it is not there. Refused when it is frozen already. */
+export async function freezeComparison(
+  profileId: string,
+  id: string,
+  frozen: FrozenState,
+  opts: { store?: AsyncKV } = {}
+): Promise<Comparison | null> {
+  let out: Comparison | null = null;
+  let already = false;
+  await change(profileId, opts.store, (list) => {
+    const found = list.find((c) => c.id === id);
+    if (!found) return list;
+    if (found.frozen) {
+      already = true;
+      return list;
+    }
+    const next: Comparison = {
+      ...found,
+      frozen,
+      history: [...(found.history ?? []), eventOf(frozen, 'frozen', frozen.at)],
+      updatedAt: frozen.at,
+    };
+    out = next;
+    return newestFirst(list.map((c) => (c.id === id ? next : c)));
+  });
+  if (already) throw new Error('This comparison is frozen already.');
+  return out;
+}
+
+/**
+ * Unfreeze: its models, cases and settings can change again; the history
+ * keeps the freeze. Only the freeze the caller saw (`definitionId`) is
+ * undone, so a page left open on an older freeze cannot undo a newer one.
+ */
+export async function unfreezeComparison(
+  profileId: string,
+  id: string,
+  definitionId: string,
+  opts: { store?: AsyncKV; now?: string } = {}
+): Promise<Comparison | null> {
+  let out: Comparison | null = null;
+  let other = false;
+  await change(profileId, opts.store, (list) => {
+    const found = list.find((c) => c.id === id);
+    if (!found?.frozen) return list;
+    if (found.frozen.definitionId !== definitionId) {
+      other = true;
+      return list;
+    }
+    const at = opts.now ?? new Date().toISOString();
+    const { frozen, ...rest } = found;
+    const next: Comparison = { ...rest, history: [...(found.history ?? []), eventOf(frozen, 'unfrozen', at)], updatedAt: at };
+    out = next;
+    return newestFirst(list.map((c) => (c.id === id ? next : c)));
+  });
+  if (other) throw new Error('This comparison was frozen again in another window. Reload it to see that freeze.');
+  return out;
 }
 
 /** Delete comparisons. Their results stay where they are (other pages use them too). */

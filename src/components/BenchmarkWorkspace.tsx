@@ -785,6 +785,7 @@ export function BenchmarkWorkspace({
   const reference = useBenchmarkStore((s) => s.reference);
   const setReference = useBenchmarkStore((s) => s.setReference);
   const records = useBenchmarkStore((s) => s.records);
+  const recordsRead = useBenchmarkStore((s) => s.recordsRead);
   const setRecords = useBenchmarkStore((s) => s.setRecords);
   const addRecord = useBenchmarkStore((s) => s.addRecord);
   const readerCases = useBenchmarkStore((s) => s.readerCases);
@@ -1218,6 +1219,7 @@ export function BenchmarkWorkspace({
             list={comparisons}
             loaded={comparisonsLoaded}
             records={records}
+            recordsRead={recordsRead}
             onNew={() => openStep('type')}
             onExample={() => onRoute('new', setupPath('review', { example: 'segmentation' }))}
             onOpenLeaderboard={() => onOpenPanel('leaderboard')}

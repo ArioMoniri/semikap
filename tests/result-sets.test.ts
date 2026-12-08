@@ -406,7 +406,7 @@ describe('which files the Leaderboard counts', () => {
     expect(r3.chosen).toEqual([keyOf(again), keyOf(un)]);
     expect(r3.leftOut).toEqual([keyOf(nn)]);
     expect(olderText(three, r3.leftOut)).toBe(
-      `An older file reports the same model on the same cases and is not counted: ${three[2]!.label} (1 model).`
+      `An older file, ${three[2]!.label}, is not counted: it reports nnUNet-3d on 24 cases, and a newer file reports it on all 24.`
     );
   });
 
@@ -422,6 +422,11 @@ describe('which files the Leaderboard counts', () => {
     const r = resolveFileChoice(sets, null);
     expect(r.chosen).toEqual([keyOf(siteB)]);
     expect(r.leftOut).toEqual([keyOf(siteA)]);
+    // siteB re-reports one of siteA's two models: the notice says which, and that the other is not counted.
+    expect(olderText(sets, r.leftOut)).toBe(
+      `An older file, ${sets[1]!.label}, is not counted: it reports nnUNet-3d and UNet-baseline on 24 cases, ` +
+        'and a newer file reports UNet-baseline on all 24. Choose Change to count it as well.'
+    );
     const counted = countedRecords(all, r.chosen);
     expect(counted.records.every((r) => r.datasetName === 'siteB.csv')).toBe(true);
     expect(pairedAtDefaults(counted.records)).toBeNull();
@@ -492,6 +497,73 @@ describe('which files the Leaderboard counts', () => {
     expect(later.chosen).toEqual([keyOf(v1)]);
     expect(later.newer).toEqual([keyOf(v2)]);
     expect(adoptNewer(sets, mine, later.newer).chosen).toEqual([keyOf(v2)]);
+  });
+
+  it('old A+B, then new A+C on the same cases: A is counted once, from the newer file', async () => {
+    const rows = await exampleRows();
+    const old = asFile(rows, 'old.csv', 'aaaa1111', '2026-03-02T12:04:00Z');
+    const renamed = rows.map((r) => (r.model === 'UNet-baseline' ? { ...r, model: 'C' } : r));
+    const fresh = asFile(renamed, 'new.csv', 'bbbb2222', '2026-03-02T12:30:00Z');
+    const all = [...old, ...fresh];
+    const sets = leaderboardFiles(all, NOW);
+    const r = resolveFileChoice(sets, null);
+    expect([r.chosen, r.leftOut]).toEqual([[keyOf(fresh)], [keyOf(old)]]);
+    const counted = countedRecords(all, r.chosen);
+    expect(summarizeByTask(counted.records).segmentation).toEqual({ runs: 48, models: 2, cases: 24 });
+    expect(counted.records.filter((x) => x.model.name === 'nnUNet-3d')).toHaveLength(24);
+    expect(counted.records.every((x) => x.datasetName === 'new.csv')).toBe(true);
+    expect(pairedAtDefaults(counted.records)).toEqual(pairedAtDefaults(fresh));
+    expect(olderText(sets, r.leftOut)).toBe(
+      `An older file, ${sets[1]!.label}, is not counted: it reports nnUNet-3d and UNet-baseline on 24 cases, ` +
+        'and a newer file reports nnUNet-3d on all 24. Choose Change to count it as well.'
+    );
+  });
+
+  it('a newer file that fixes 5 of 24 cases: the notice gives the numbers', async () => {
+    const rows = await exampleRows();
+    const old = asFile(rows, 'old.csv', 'aaaa1111', '2026-03-02T12:04:00Z');
+    const five = new Set([...new Set(rows.map((r) => r.caseId))].slice(0, 5));
+    const fix = asFile(rows.filter((r) => five.has(r.caseId)), 'fix.csv', 'bbbb2222', '2026-03-02T12:30:00Z');
+    const all = [...old, ...fix];
+    const sets = leaderboardFiles(all, NOW);
+    const r = resolveFileChoice(sets, null);
+    expect([r.chosen, r.leftOut]).toEqual([[keyOf(fix)], [keyOf(old)]]);
+    expect(summarizeByTask(countedRecords(all, r.chosen).records).segmentation.cases).toBe(5);
+    expect(olderText(sets, r.leftOut)).toBe(
+      `An older file, ${sets[1]!.label}, is not counted: it reports nnUNet-3d and UNet-baseline on 24 cases, ` +
+        'and a newer file reports them on 5 of these. Choose Change to count it as well.'
+    );
+  });
+
+  it('three files in a row: A+B, then A, then B; then a fourth A+B', async () => {
+    const rows = await exampleRows();
+    const f1 = asFile(rows, 'a.csv', 'aaaa1111', '2026-03-02T12:04:00Z');
+    const f2 = asFile(onlyModel(rows, 'nnUNet-3d'), 'b.csv', 'bbbb2222', '2026-03-02T12:10:00Z');
+    const f3 = asFile(onlyModel(rows, 'UNet-baseline'), 'c.csv', 'cccc3333', '2026-03-02T12:20:00Z');
+    const all = [...f1, ...f2, ...f3];
+    const sets = leaderboardFiles(all, NOW);
+    const r = resolveFileChoice(sets, null);
+    expect([r.chosen, r.leftOut]).toEqual([[keyOf(f3), keyOf(f2)], [keyOf(f1)]]);
+    const counted = countedRecords(all, r.chosen);
+    expect([counted.setAside, counted.splitFiles]).toEqual([0, []]);
+    expect(summarizeByTask(counted.records).segmentation).toEqual({ runs: 48, models: 2, cases: 24 });
+    expect(pairedAtDefaults(counted.records)).toEqual(pairedAtDefaults(f1));
+    expect(olderText(sets, r.leftOut)).toBe(
+      `An older file, ${sets[2]!.label}, is not counted: it reports nnUNet-3d and UNet-baseline on 24 cases, ` +
+        'and newer files report them on all 24.'
+    );
+    // A fourth file with both models: it alone counts, and each older file is named once.
+    const f4 = asFile(rows, 'd.csv', 'dddd4444', '2026-03-02T12:30:00Z');
+    const four = leaderboardFiles([...all, ...f4], NOW);
+    const r4 = resolveFileChoice(four, null);
+    expect([r4.chosen, r4.leftOut]).toEqual([[keyOf(f4)], [keyOf(f3), keyOf(f2), keyOf(f1)]]);
+    expect(olderText(four, r4.leftOut)).toBe(
+      [
+        `Older files are not counted. ${four[1]!.label} reports UNet-baseline on 24 cases, and a newer file reports it on all 24.`,
+        `${four[2]!.label} reports nnUNet-3d on 24 cases, and a newer file reports it on all 24.`,
+        `${four[3]!.label} reports nnUNet-3d and UNet-baseline on 24 cases, and newer files report them on all 24.`,
+      ].join(' ')
+    );
   });
 
   it('a new task counts on its own: nothing is stored until a choice is made, and only its own task is offered', async () => {

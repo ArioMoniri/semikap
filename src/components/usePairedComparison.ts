@@ -15,6 +15,7 @@ import {
 import type { Adjustment } from '../lib/stats/paired-t';
 import { PAIRED_DEFAULTS, pairedLeaderboardOf } from '../lib/benchmark/comparison-verdict';
 import { comparisonAnswer, type Answer } from '../lib/benchmark/answer';
+import type { ComparisonSettings } from '../lib/benchmark/freeze';
 
 function alphaValid(alpha: number): boolean {
   return alpha > 0 && alpha < 0.5;
@@ -28,17 +29,29 @@ export type PairedComparison = ReturnType<typeof usePairedComparison>;
  * excluded models, and the leaderboard they give. Lifted out of the panel so the
  * page's answer (ComparisonAnswer) reads the same results the details show.
  */
-export function usePairedComparison(records: BenchmarkRecord[]) {
+export function usePairedComparison(records: BenchmarkRecord[], fixed: ComparisonSettings | null = null) {
   // Starts on the task's metric (Dice for segmentation, per-case Brier for classification runs).
   const metricOptions = useMemo(() => compareMetricsFor(records), [records]);
-  const [picked, setMetric] = useState<CompareMetric | null>(null);
+  const [pickedState, setMetric] = useState<CompareMetric | null>(null);
+  const [modeState, setMode] = useState<'all-pairs' | 'vs-baseline'>(PAIRED_DEFAULTS.mode);
+  const [baselineState, setBaseline] = useState('');
+  const [adjustState, setAdjust] = useState<Adjustment>(PAIRED_DEFAULTS.adjust);
+  const [alphaState, setAlpha] = useState(PAIRED_DEFAULTS.alpha);
+  const [marginState, setMargin] = useState(PAIRED_DEFAULTS.margin);
+  const [excludedState, setExcluded] = useState<Set<string>>(new Set());
+  // A frozen comparison's settings win over anything chosen here (they are read-only).
+  const picked = fixed ? (fixed.metric as CompareMetric) : pickedState;
   const metric = picked && metricOptions.some((m) => m.key === picked) ? picked : defaultCompareMetric(records, { perCase: true });
-  const [mode, setMode] = useState<'all-pairs' | 'vs-baseline'>(PAIRED_DEFAULTS.mode);
-  const [baseline, setBaseline] = useState('');
-  const [adjust, setAdjust] = useState<Adjustment>(PAIRED_DEFAULTS.adjust);
-  const [alpha, setAlpha] = useState(PAIRED_DEFAULTS.alpha);
-  const [margin, setMargin] = useState(PAIRED_DEFAULTS.margin);
-  const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const mode = fixed?.mode ?? modeState;
+  const baseline = fixed?.baseline ?? baselineState;
+  const adjust = fixed?.adjust ?? adjustState;
+  const alpha = fixed?.alpha ?? alphaState;
+  const margin = fixed?.margin ?? marginState;
+  const fixedExcluded = fixed?.excluded.join('\u0000');
+  const excluded = useMemo(
+    () => (fixedExcluded === undefined ? excludedState : new Set(fixedExcluded ? fixedExcluded.split('\u0000') : [])),
+    [fixedExcluded, excludedState]
+  );
 
   const meta = metricOptions.find((m) => m.key === metric)!;
   const maps = useMemo(() => metricMapsByModel(records, metric), [records, metric]);
@@ -103,8 +116,20 @@ export function usePairedComparison(records: BenchmarkRecord[]) {
       clusterOf,
       lb,
       error,
+      /** The settings are a frozen comparison's: shown, not changed. */
+      fixed: !!fixed,
+      /** The settings as a frozen comparison keeps them. */
+      settings: {
+        metric,
+        mode,
+        baseline: mode === 'vs-baseline' ? base : '',
+        adjust,
+        alpha,
+        margin,
+        excluded: [...excluded].sort(),
+      } satisfies ComparisonSettings,
     }),
-    [records, metricOptions, metric, meta, mode, base, adjust, alpha, alphaOk, margin, excluded, toggle, allModels, models, clusterOf, lb, error]
+    [records, metricOptions, metric, meta, mode, base, adjust, alpha, alphaOk, margin, excluded, toggle, allModels, models, clusterOf, lb, error, fixed]
   );
 }
 

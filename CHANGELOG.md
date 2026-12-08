@@ -29,6 +29,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   example set offers "Use example results for it" (two models on its one case, too few for a
   verdict; the page says the scores are made up and need no reference in the set). "About this comparison" says "Newer dataset version in Library" or "Dataset deleted
   from Library" while folded. The old stored-dataset key is removed once moved to Library.
+- **Evaluate › Freeze a comparison and download its reproducibility bundle (#97).** A comparison's
+  Report tab has "Freeze and reproduce". Freeze comparison pins the results it counts (their record
+  ids and the SHA-256 of each results file), the reference set, the label list and version each
+  result was scored with (its stamp; results from before stamps are counted as not recorded) and the
+  settings (measure, models, test, adjustment, alpha, margin), and the verdict with its evidence (the
+  statistics) and the counted results by SHA-256; the reference set is fingerprinted on the results
+  that count. A frozen comparison shows "Frozen" with the day, its settings (in words; the full
+  hashes under Fingerprints) can no longer change, and Unfreeze asks first and undoes only the
+  freeze it was shown; each freeze and unfreeze is kept in its history. If the same results now give
+  other statistics, the page and the comparisons list say so, and the bundle keeps the frozen
+  numbers. If its results change after the freeze (an edit or re-import), the page
+  says so and withholds the bundle instead of showing a different result as the frozen one; a result
+  scored again under another label list is named as such. Only a frozen comparison offers "Download
+  reproducibility bundle": one local ZIP with the pinned hashes, the settings, the statistics, the
+  method notes and the existing definition, reference lock and checksums, with pseudonymised case
+  ids and no images or patient identifiers; label-list names go through the identifier check.
+  "Check a bundle" re-hashes every file, requires each bundle file and names any other, re-hashes
+  the settings, statistics and records against the freeze (a file edited with SHA256SUMS recomputed
+  fails), and says whether it is this comparison's freeze. It reads at most 50 MB a file and 200 MB
+  in all, and refuses a ZIP that names a file twice. Analysis › Governance's "Freeze reference
+  set" is now "Download reference set". The bundle is no longer made under Analysis › Governance, which links
+  to the comparisons instead.
+
 - **Monitor › Inputs leads with a verdict (#92).** Each check opens with one sentence ("Scanner and
   protocol mix changed from 5 April 2024: 2 new values, 1 field shifted", or "No clear change since
   the reference period"). The mix is a table per image-header field (value, share in the reference
@@ -63,7 +86,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   same model on some of the same cases: a re-import or re-export replaces the older file, and files
   that each hold another model (nnunet.csv, then unet.csv) pair. When a task has results in more
   than one file, a line says "Counting results from …" with Change, which opens a list of the files,
-  and names any older file left out. Nothing is stored until a choice is made in that list; from
+  and names any older file left out, with the numbers ("it reports A and B on 24 cases, and a newer
+  file reports them on 5 of these"). Nothing is stored until a choice is made in that list; from
   then on a file added for a chosen task is offered ("A newer file was added. Use it?"), never used
   on its own, and a task with nothing chosen counts its default files. Results scored in the app
   (one case at a time) are one set per task, "Scored in the app". The verdict, case means, counts,
