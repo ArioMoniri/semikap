@@ -23,6 +23,20 @@ function uuidOid(hash: Uint8Array): string {
 }
 
 /**
+ * A new random UID: `2.25.` and the decimal value of 128 random bits
+ * (ITU-T X.667, PS3.5 B.2). At most 39 digits after the root, so at most 44
+ * characters, no leading zeros, and always below 2^128 — unlike dcmjs's
+ * `DicomMetaDictionary.uid()`, which writes 39 random digits and is above
+ * 2^128 about three times in four.
+ */
+export function randomUid(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  let n = 0n;
+  for (const x of b) n = (n << 8n) | BigInt(x);
+  return `2.25.${n.toString()}`;
+}
+
+/**
  * `count` UIDs derived from `content` (and `salt`, e.g. the modality the file
  * was converted as), in a fixed order.
  */
