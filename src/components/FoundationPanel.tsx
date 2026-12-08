@@ -14,7 +14,7 @@
  * (lib/foundation/store.ts, lib/foundation/profile-state.ts).
  */
 
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Boxes, Cpu, Download, HardDrive, Play, Square, Trash2 } from 'lucide-react';
 import { licenseAttention, licenseWarnings, parseFoundationManifest, type FoundationManifest, type LicenseInfo } from '../lib/foundation/manifest';
 import {
@@ -48,6 +48,9 @@ import { Checkbox, Field, Select } from './ui/Input';
 import { recommendedFoundationModels } from '../lib/registry/recommended';
 import { count } from '../lib/ui/format';
 import { Progress } from './ui/Progress';
+import { EmptyState } from './ui/EmptyState';
+import { InlineMessage } from './ui/Panel';
+import { TOY_DEMO_NOTE, isToyDemo, loadToyDemo } from '../lib/foundation/toy-demo';
 
 function fmt(n: number | undefined, d = 3): string {
   return n !== undefined && Number.isFinite(n) ? n.toFixed(d) : '—';
@@ -351,10 +354,23 @@ function ModelLoader() {
   );
 }
 
-function LoadedModels() {
+function LoadedModels({ onTryExample }: { onTryExample(): Promise<void> }) {
   const models = useFoundationStore((s) => s.models);
   const remove = useFoundationStore((s) => s.remove);
-  if (models.length === 0) return <div className="text-body-sm text-muted">No foundation model loaded. Choose its manifest under Load a model.</div>;
+  if (models.length === 0) {
+    return (
+      <EmptyState
+        compact
+        title="No foundation model loaded"
+        example={{
+          onLoad: onTryExample,
+          focusTarget: () => document.querySelector<HTMLElement>('[data-testid="foundation-embedding-results"]'),
+        }}
+      >
+        Choose a recommended model or a manifest under Load a model. The example is a toy demo.
+      </EmptyState>
+    );
+  }
   return (
     <table className="w-full text-caption" data-testid="foundation-loaded-models">
       <thead className="text-left text-muted">
@@ -374,6 +390,11 @@ function LoadedModels() {
           <tr key={m.id} className="border-t border-line">
             <td>
               {m.label}
+              {isToyDemo(m.manifest) && (
+                <Badge variant="outline" className="ml-1">
+                  toy demo
+                </Badge>
+              )}
               {licenseAttention(m.manifest.license).length > 0 && (
                 <Badge variant="warn" className="ml-1" title={licenseAttention(m.manifest.license).map((w) => w.text).join(' ')}>
                   licence terms
@@ -559,7 +580,7 @@ function WorldModelTable({ r }: { r: WorldModelReport }) {
   );
 }
 
-function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
+function ModelRunner({ imageSource, example }: { imageSource?: ImageSource | null; example: File[] | null }) {
   const models = useFoundationStore((s) => s.models);
   const runModel = useFoundationStore((s) => s.settings.runModel);
   const setSettings = useFoundationStore((s) => s.setSettings);
@@ -587,6 +608,7 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
   const model: LoadedFoundationModel | undefined = models.find((m) => m.info.sha256 === runModel) ?? models[0];
   const source: ImageSource | null = useSeries && imageSource ? imageSource : files.length > 0 ? fileImageSource('folder', files) : null;
 
+
   async function guarded(fn: (signal: AbortSignal) => Promise<void>) {
     const ctl = new AbortController();
     abortRef.current = ctl;
@@ -605,12 +627,12 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
     }
   }
 
-  const runEmbedding = () =>
+  const runEmbedding = (on: ImageSource | null = source) =>
     guarded(async (signal) => {
-      if (!model || !source) return;
+      if (!model || !on) return;
       const owner = useFoundationStore.getState().profileId;
       setEmbedding(null);
-      const r = await foundationRuntime().embedSource(model.id, source, {
+      const r = await foundationRuntime().embedSource(model.id, on, {
         signal,
         onProgress: (p) => setProgress(p.done / Math.max(1, p.total)),
       });
@@ -627,6 +649,16 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
         pooling: r.pooling,
       });
     });
+
+  // The toy demo's images replace the folder pick and their embeddings are computed at once
+  // (this render already has the toy encoder as the run model).
+  useEffect(() => {
+    if (!example) return;
+    setFiles(example);
+    setUseSeries(false);
+    if (model?.manifest.task === 'embedding') void runEmbedding(fileImageSource('folder', example));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per example load
+  }, [example]);
 
   const runWorld = () =>
     guarded(async (signal) => {
@@ -688,6 +720,11 @@ function ModelRunner({ imageSource }: { imageSource?: ImageSource | null }) {
 
   return (
     <Section title="Run">
+      {model && isToyDemo(model.manifest) && (
+        <InlineMessage role="note">
+          {TOY_DEMO_NOTE}
+        </InlineMessage>
+      )}
       <label className="flex items-center gap-2 text-body-sm">
         <Boxes className="h-3 w-3 text-subtle" />
         Model
@@ -933,11 +970,22 @@ export interface FoundationPanelProps {
 }
 
 export function FoundationPanel({ imageSource = null }: FoundationPanelProps) {
+  const device = useFoundationStore((s) => s.settings.device);
+  const setSettings = useFoundationStore((s) => s.setSettings);
+  const [example, setExample] = useState<File[] | null>(null);
+
+  // "Try with example data": load toy encoder A and embed the toy images.
+  async function tryExample() {
+    const demo = await loadToyDemo(1, device);
+    setSettings({ runModel: demo.models[0]!.info.sha256 });
+    setExample(demo.images);
+  }
+
   return (
     <div className="space-y-3 text-body" data-testid="foundation-panel">
-      <LoadedModels />
+      <LoadedModels onTryExample={tryExample} />
       <ModelLoader />
-      <ModelRunner imageSource={imageSource} />
+      <ModelRunner imageSource={imageSource} example={example} />
     </div>
   );
 }

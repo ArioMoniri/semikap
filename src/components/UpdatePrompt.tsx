@@ -3,6 +3,7 @@ import { useRegisterSW } from 'virtual:pwa-register/react';
 import { X } from 'lucide-react';
 import { Button } from './ui/Button';
 import { checkDesktopUpdate, isTauri, type DesktopUpdateInfo } from '../lib/desktop/updater';
+import { allOffline, useOfflineAvailability } from '../lib/offline/useOfflineAvailability';
 
 const DESKTOP_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6h
 
@@ -181,7 +182,7 @@ function UpdateBanner({ sw }: { sw: SwState }) {
           ) : (
             <>
               <div className="text-title font-semibold text-fg">Ready to work offline</div>
-              <p className="text-muted">TAMIAS is installed and works without a network connection.</p>
+              <OfflineReadyText />
             </>
           )}
         </div>
@@ -190,5 +191,21 @@ function UpdateBanner({ sw }: { sw: SwState }) {
         </Button>
       </div>
     </div>
+  );
+}
+
+/**
+ * The service worker installs the app shell only. Unless the viewer and model
+ * runtime are cached too, say so and point to Settings.
+ */
+function OfflineReadyText() {
+  const [state] = useOfflineAvailability();
+  if (state.kind === 'ready' && allOffline(state.status)) {
+    return <p className="text-muted">TAMIAS, its viewer and its model runtime work without a network connection.</p>;
+  }
+  return (
+    <p className="text-muted">
+      The app works offline. For the viewer and models, use Settings › Storage › Make available offline.
+    </p>
   );
 }

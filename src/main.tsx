@@ -9,6 +9,8 @@ import { startCrashReporting, startDesktopNotices } from './lib/diagnostics/star
 import { startModelRegistrySync } from './lib/registry/sync';
 import { startProfileSwitchReset } from './lib/state/profile-switch';
 import { migrateSharedProfileData } from './lib/state/profile-migration';
+import { removeLegacyExampleFolders } from './lib/fs/legacy-cleanup';
+import { pruneStaleCachesAtStartup } from './lib/offline/assets';
 import '@fontsource-variable/inter/wght.css';
 import './index.css';
 
@@ -24,6 +26,10 @@ void migrateSharedProfileData();
 // A profile change closes the study and unloads the models: nothing leaks to the next user.
 // Each profile sees its own recent files and foundation-model state.
 startProfileSwitchReset();
+// The pathology example kit comes with the app now: drop the copy older versions downloaded.
+void removeLegacyExampleFolders();
+// Offline copies of the viewer and model runtime from an earlier version are no longer needed.
+window.setTimeout(() => void pruneStaleCachesAtStartup(), 5_000);
 
 const container = document.getElementById('root');
 if (!container) throw new Error('Missing #root element in index.html');

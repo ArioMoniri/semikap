@@ -19,6 +19,7 @@ import { Progress } from '../ui/Progress';
 import { summarizePathologyRun, type PathologySummary } from '../../lib/ui/pathology-summary';
 import { appendAudit } from '../../lib/fs/audit';
 import { watchWorker } from '../../lib/diagnostics/crash-log';
+import { offlineExplanation } from '../../lib/offline/assets';
 
 interface Props {
   slide: PickedSlide | null;
@@ -109,7 +110,9 @@ export function PathologyInferencePanel({
           },
         });
       } catch (e) {
-        setError((e as Error).message);
+        // Offline before the model runtime was downloaded: one plain sentence.
+        const offline = await offlineExplanation(e);
+        setError(offline ?? `Inference failed: ${(e as Error).message}`);
       } finally {
         setActive(false);
         worker.terminate();
@@ -174,7 +177,7 @@ export function PathologyInferencePanel({
 
       {error ? (
         <div role="alert" className="rounded-sm border border-line p-2 text-danger">
-          Inference failed: {error}
+          {error}
         </div>
       ) : null}
     </div>

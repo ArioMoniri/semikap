@@ -146,7 +146,7 @@ test.describe('study and profile state', () => {
     await profiles.getByLabel('New profile name').fill('Reader2');
     await profiles.getByRole('button', { name: 'Create profile' }).click();
     await expect(page.getByRole('button', { name: 'Profile: Reader2' })).toBeVisible();
-    await expect(page.getByText('No foundation model loaded.')).toBeVisible();
+    await expect(page.getByText('No foundation model loaded', { exact: true })).toBeVisible();
     await expect(loaded).toHaveCount(0);
     await expect(embeddings).toHaveCount(0);
     await loadToyEncoder();

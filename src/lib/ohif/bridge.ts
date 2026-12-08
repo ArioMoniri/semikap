@@ -35,6 +35,7 @@ import type { DicomJsonManifest } from './dicom-json';
 import { segDatasetToPart10 } from './dicom-seg';
 import { proxyFailure, type IdcProxyError } from '../idc/proxy-errors';
 import { watchWindow } from '../diagnostics/crash-log';
+import { OfflineAssetsError } from '../offline/assets';
 import { prepareLocalStudy, type LocalStudy, type LocalStudyFile } from './local-study';
 import type { ConvertModality } from './nifti-to-dicom';
 import { planeFromCamera, type ViewPlane } from './planes';
@@ -297,13 +298,26 @@ export class OhifBridge {
   }
 
   isReady(): boolean {
-    const w = this.getWindow();
-    return !!(w?.services && w.commandsManager && w.cornerstone && w.cornerstoneTools);
+    try {
+      const w = this.getWindow();
+      return !!(w?.services && w.commandsManager && w.cornerstone && w.cornerstoneTools);
+    } catch {
+      // The browser's error page (another origin) when /ohif/ could not load.
+      return false;
+    }
+  }
+
+  /** Set by the viewer component when /ohif/ cannot load (offline, never downloaded). */
+  private unavailable = false;
+
+  setUnavailable(on: boolean): void {
+    this.unavailable = on;
   }
 
   async waitForReady(timeoutMs = 60_000): Promise<void> {
     const t0 = Date.now();
     while (!this.isReady()) {
+      if (this.unavailable) throw new OfflineAssetsError();
       if (Date.now() - t0 > timeoutMs) throw new Error('Timed out waiting for the OHIF viewer to start');
       await sleep(100);
     }

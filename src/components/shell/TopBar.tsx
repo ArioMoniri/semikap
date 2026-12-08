@@ -15,6 +15,7 @@ import { cn } from '../../lib/ui/cn';
 export function StudyContext() {
   const volume = useAppStore((s) => s.volume);
   const ready = useAppStore((s) => s.viewerReady);
+  const unavailable = useAppStore((s) => s.viewerUnavailable);
   const pushError = useAppStore((s) => s.pushError);
   const meta = volume?.meta;
   // NIfTI / NRRD files carry no modality: the converter guesses CT or MR.
@@ -34,7 +35,9 @@ export function StudyContext() {
             )}
           </>
         ) : (
-          <span className="text-muted">{ready ? 'No study open' : 'Starting viewer…'}</span>
+          <span className="text-muted">
+            {ready ? 'No study open' : unavailable ? 'Viewer not available offline' : 'Starting viewer…'}
+          </span>
         )}
       </div>
       {converted && convertedAs && (

@@ -8,6 +8,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Examples that come with the app.** Radiology › Data › Examples now starts with a synthetic CT
+  phantom that ships with the app (`examples/offline/synthetic_ct.nii.gz`, 208 KB, made by
+  `scripts/make-example-phantom.mjs`, not patient data) and offers "Run the example model" next
+  ("Example model: threshold demo", the test-kit threshold graph marking voxels over 150 HU). Both
+  are precached by the service worker and bundled in the desktop app, so Get started steps 1 and 2
+  need no download. In a browser they work offline after the viewer and model runtime have loaded
+  once; the desktop app works offline from the start. The downloadable real CTs stay below as
+  "Larger real examples". The Run panel's empty state offers the same example. The pathology
+  example kit is bundled too (no more download), and Foundation models gain "Try with example
+  data": a labelled toy demo (two tiny encoders, 24 synthetic images) that computes embeddings, or
+  compares the encoders in Benchmark. Toy results are named "(toy demo)" in every export.
+- **Settings › Storage › Offline use.** "Make available offline" downloads the viewer, the model
+  runtime and Transformers.js (size shown first) from the app's own site, with progress, and says
+  what is available offline. Offline before they were downloaded, the viewer and model runs say
+  "Connect once to download the viewer and model runtime, then this works offline." instead of a
+  browser error, and the foundation runtime fails with a plain message instead of waiting forever.
+  Online, only a failed fetch of the app's own files that are known not to be cached gets that
+  message: a broken model or any other error shows its real text, also with no service worker.
+  After a failed offline load the foundation runtime starts afresh, so the toy demo works once back
+  online without a reload; a model that was in the old runtime asks to be loaded again. The size
+  shown is what is left to download. Settings warns when the browser reports less free space than
+  that, and says "Some files could not be kept. Storage may be full." when a download ends
+  incomplete. Copies an earlier version left in the offline caches are removed after a download
+  and once at startup. The build fails if the offline download goes over 90 MB or carries more
+  than one ONNX Runtime binary. Online, a viewer that cannot load shows a plain error.
 - **Monitor workspace and stop rules (UX Phase 2, PR 8; Alerts from PR 15).** Monitoring moves out
   of Benchmark into its own rail item after Benchmark (Alt+Shift+5), with tabs Overview (each
   model OK, Watch or Alert, and its latest 30 days of data), Agreement, Inputs (scanner mix and image input

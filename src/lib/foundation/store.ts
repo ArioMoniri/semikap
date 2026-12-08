@@ -100,6 +100,13 @@ interface FoundationState {
 /** Embeddings per profile, for this session (never written to storage). */
 const embeddings = new Map<string, CachedEmbedding>();
 
+/**
+ * Fired on window when the foundation runtime's worker is discarded
+ * (lib/foundation/runtime.ts); `detail` lists the model ids it held. They are
+ * gone with the worker, so the store drops them.
+ */
+export const FOUNDATION_RUNTIME_LOST = 'tamias:foundation-runtime-lost';
+
 export const useFoundationStore = create<FoundationState>((set, get) => ({
   profileId: null,
   models: [],
@@ -137,3 +144,10 @@ export const useFoundationStore = create<FoundationState>((set, get) => ({
     if (get().profileId === id) set({ embedding: null });
   },
 }));
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(FOUNDATION_RUNTIME_LOST, (e) => {
+    const ids = (e as CustomEvent<string[]>).detail ?? [];
+    if (ids.length) useFoundationStore.setState((s) => ({ models: s.models.filter((m) => !ids.includes(m.id)) }));
+  });
+}

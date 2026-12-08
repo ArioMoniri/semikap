@@ -69,6 +69,8 @@ import { downloadText } from '../lib/ui/download';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
+import { InlineMessage } from './ui/Panel';
+import { TOY_DEMO_NOTE, isToyDemo, loadToyDemo } from '../lib/foundation/toy-demo';
 import { Prerequisites } from './ui/Prerequisites';
 import { foundationBenchPrerequisites } from '../lib/ui/prerequisites';
 import { FOUNDATION_LABELS_TEMPLATE, FOUNDATION_QUESTIONS_TEMPLATE, OBJECTS_TEMPLATE } from '../lib/ui/templates';
@@ -143,6 +145,7 @@ export function FoundationBenchmarkPanel() {
   // Mode, ticked models (by identity), k and folds are the profile's settings.
   const bench = useFoundationStore((s) => s.settings.benchmark);
   const setSettings = useFoundationStore((s) => s.setSettings);
+  const device = useFoundationStore((s) => s.settings.device);
   const { mode, models: selected, k, folds } = bench;
   const setBench = (patch: Partial<typeof bench>) => setSettings({ benchmark: { ...bench, ...patch } });
   const [images, setImages] = useState<File[]>([]);
@@ -163,6 +166,15 @@ export function FoundationBenchmarkPanel() {
   const task = mode === 'encoder' ? 'embedding' : mode === 'vqa' || mode === 'hallucination' ? 'vlm' : 'world-model';
   const eligible = models.filter((m) => m.manifest.task === task);
   const chosen = eligible.filter((m) => selected.includes(m.info.sha256));
+
+  // "Try with example data" (encoders): the toy demo, compared at once.
+  async function tryExample() {
+    const demo = await loadToyDemo(2, device);
+    setBench({ mode: 'encoder', models: demo.models.map((m) => m.info.sha256) });
+    setImages(demo.images);
+    setCsv(demo.labels);
+    await runEncoders({ images: demo.images, csv: demo.labels, chosen: demo.models });
+  }
 
   function toggle(m: LoadedFoundationModel) {
     const id = m.info.sha256;
@@ -187,23 +199,26 @@ export function FoundationBenchmarkPanel() {
     }
   }
 
-  const runEncoders = () =>
+  /** `input` runs the toy demo before its picks have reached state. */
+  const runEncoders = (input?: { images: File[]; csv: File; chosen: LoadedFoundationModel[] }) =>
     guarded(async (signal) => {
-      if (!csv) throw new Error('Pick the label CSV (file,label).');
+      const pick = input ?? { images, csv, chosen };
+      const labelsFile = pick.csv;
+      if (!labelsFile) throw new Error('Pick the label CSV (file,label).');
       setEnc(null);
-      const set = pairImagesWithLabels(images, parseImageLabels(await csv.text()));
+      const set = pairImagesWithLabels(pick.images, parseImageLabels(await labelsFile.text()));
       if (set.items.length === 0) throw new Error('No image in the folder is listed in the label CSV.');
       const files = set.items.map((i) => i.file);
       const ids = set.items.map((i) => i.id);
       setProgress({ text: 'Checking for duplicate images', fraction: 0 });
       const dupes = duplicateNotice(await findDuplicateImages(files));
-      const name = csv.name.replace(/\.csv$/i, '');
+      const name = labelsFile.name.replace(/\.csv$/i, '');
       const embedded: { model: LoadedFoundationModel; emb: ReturnType<typeof fromFlat>; inferMs: number; pooling?: string }[] = [];
-      for (const [mi, m] of chosen.entries()) {
+      for (const [mi, m] of pick.chosen.entries()) {
         const r = await foundationRuntime().embedSource(m.id, fileImageSource('benchmark', files), {
           signal,
           onProgress: (p) =>
-            setProgress({ text: `${m.label}: ${p.stage} ${p.done} of ${p.total}`, fraction: (mi + p.done / Math.max(1, p.total)) / chosen.length }),
+            setProgress({ text: `${m.label}: ${p.stage} ${p.done} of ${p.total}`, fraction: (mi + p.done / Math.max(1, p.total)) / pick.chosen.length }),
         });
         embedded.push({ model: m, emb: fromFlat(r.data, r.n, r.d), inferMs: r.inferMs, pooling: r.pooling });
       }
@@ -520,8 +535,18 @@ export function FoundationBenchmarkPanel() {
           compact
           title={`No ${kindWord} model loaded`}
           template={template ? { file: template } : undefined}
+          example={
+            mode === 'encoder'
+              ? {
+                  onLoad: tryExample,
+                  focusTarget: () =>
+                    document.querySelector<HTMLElement>('[data-testid="foundation-bench-encoder-results"]'),
+                }
+              : undefined
+          }
         >
           Load one under Models and runs above, then compare it with others on the same images.
+          {mode === 'encoder' && ' The example is a toy demo.'}
         </EmptyState>
       )}
       {eligible.length === 0 && cancelButton}
@@ -564,6 +589,7 @@ export function FoundationBenchmarkPanel() {
           }
           accept={mode === 'hallucination' ? '.json,.csv,application/json,text/csv' : '.csv,text/csv'}
           testId="foundation-bench-csv"
+          help={csv ? `Using ${csv.name}.` : undefined}
           onFiles={(f) => setCsv(f[0] ?? null)}
         />
       )}
@@ -630,6 +656,7 @@ export function FoundationBenchmarkPanel() {
 
       {mode === 'encoder' && enc && (
         <div className="space-y-2" data-testid="foundation-bench-encoder-results">
+          {enc.results.some((r) => isToyDemo(r.model.manifest)) && <InlineMessage role="note">{TOY_DEMO_NOTE}</InlineMessage>}
           <div className="text-body-sm text-muted">
             <BarChart3 className="mr-1 inline h-3 w-3" />
             {datasetName}: {count(enc.results[0]?.metrics.n ?? 0, 'image')}, {count(enc.classes.length, 'class', 'classes')} ({enc.classes.join(', ')})

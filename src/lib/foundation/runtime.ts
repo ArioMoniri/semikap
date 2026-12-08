@@ -25,6 +25,8 @@ import { describeFetchFailure, hfApiUrl, hfResolveUrl, isHfHost, matchLocalFiles
 import { cacheKey, deleteCachedFile, openCachedFile, readCachedFile } from './cache';
 import { Sha256 } from './sha256';
 import { watchWorker } from '../diagnostics/crash-log';
+import { looksLikeAssetFailure } from '../offline/assets';
+import { FOUNDATION_RUNTIME_LOST } from './store';
 
 export type { LoadedModel, Device };
 
@@ -201,13 +203,97 @@ function throwIfCancelled(signal?: AbortSignal): void {
   if (signal?.aborted) throw new Error('Cancelled.');
 }
 
+/**
+ * Said when the worker script could not start (offline before it was ever
+ * downloaded, or a crash) or did not answer. lib/offline/assets.ts turns it
+ * into "Connect once…" when the device is offline.
+ */
+export const RUNTIME_START_FAILED = 'The model runtime could not start. Reload the page and try again.';
+
+/** Said when a model was loaded in a runtime that has since been replaced. */
+export const MODEL_GONE = 'The model runtime restarted, so this model is no longer loaded. Load it again.';
+
+
+export interface RuntimeOptions {
+  /** Tests pass a fake worker. */
+  makeWorker?: () => Worker;
+  /** How long the worker may take to answer its first ping (default 20 s). */
+  startTimeoutMs?: number;
+}
+
+const newFoundationWorker = () =>
+  new Worker(new URL('../../workers/foundation.worker.ts', import.meta.url), { type: 'module' });
+
 export class FoundationRuntime {
   private readonly worker: Worker;
   private readonly api: Comlink.Remote<FoundationWorkerApi>;
+  /** Rejects when the worker fails; every call races it, so none waits forever. */
+  private readonly broken: Promise<never>;
+  private breakNow!: (e: Error) => void;
+  private started: Promise<void> | null = null;
+  private readonly startTimeoutMs: number;
+  /** Models loaded in this worker. */
+  private readonly loaded = new Set<string>();
+  failed = false;
 
-  constructor() {
-    this.worker = watchWorker(new Worker(new URL('../../workers/foundation.worker.ts', import.meta.url), { type: 'module' }), 'foundation');
+  constructor(opts: RuntimeOptions = {}) {
+    this.startTimeoutMs = opts.startTimeoutMs ?? 20_000;
+    this.broken = new Promise<never>((_, reject) => {
+      this.breakNow = reject;
+    });
+    this.broken.catch(() => undefined);
+    this.worker = watchWorker((opts.makeWorker ?? newFoundationWorker)(), 'foundation');
+    // A module worker whose script cannot be fetched fires "error" and never runs:
+    // Comlink would wait for its answers forever.
+    this.worker.addEventListener('error', () => this.fail());
     this.api = Comlink.wrap<FoundationWorkerApi>(this.worker);
+  }
+
+  /** Stop this worker for good; the next foundationRuntime() call starts a fresh one. */
+  fail(): void {
+    if (this.failed) return;
+    this.failed = true;
+    this.breakNow(new Error(RUNTIME_START_FAILED));
+    this.worker.terminate();
+    if (shared === this) shared = null;
+    const ids = [...this.loaded];
+    this.loaded.clear();
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(FOUNDATION_RUNTIME_LOST, { detail: ids }));
+  }
+
+  /** `p`, or the worker's failure, whichever comes first. */
+  private guard<T>(p: Promise<T>): Promise<T> {
+    return Promise.race([p, this.broken]);
+  }
+
+  /** Resolves once the worker answers; fails after `startTimeoutMs` without an answer. */
+  private ready(): Promise<void> {
+    this.started ??= new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => this.fail(), this.startTimeoutMs);
+      this.guard(this.api.ping()).then(
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        (e: unknown) => {
+          clearTimeout(timer);
+          reject(e instanceof Error ? e : new Error(String(e)));
+        },
+      );
+    });
+    return this.guard(this.started);
+  }
+
+  /** A worker call that waits for the worker to start and never outlives its failure. */
+  private async call<T>(f: () => Promise<T>): Promise<T> {
+    await this.ready();
+    try {
+      return await this.guard(f());
+    } catch (e) {
+      // A model id from a runtime that was replaced: say so instead of "unknown model".
+      if (e instanceof Error && /^Model ".*" is not loaded\.$/.test(e.message)) throw new Error(MODEL_GONE);
+      throw e;
+    }
   }
 
   load(
@@ -217,8 +303,20 @@ export class FoundationRuntime {
     device: Device,
     onProgress?: (p: LoadProgress) => void,
   ): Promise<LoadedModel> {
-    const baseUrl = new URL(import.meta.env.BASE_URL, window.location.href).href;
-    return this.api.load({ id, manifest, files, device, baseUrl }, onProgress ? Comlink.proxy(onProgress) : undefined);
+    const baseUrl = new URL(import.meta.env.BASE_URL, globalThis.location?.href ?? 'http://localhost/').href;
+    return this.call(() => this.api.load({ id, manifest, files, device, baseUrl }, onProgress ? Comlink.proxy(onProgress) : undefined)).then(
+      (info) => {
+        this.loaded.add(id);
+        return info;
+      },
+      (e: unknown) => {
+        // ONNX Runtime keeps a failed fetch of its wasm binary for the life of the
+        // worker. With nothing else loaded, start over with a fresh worker, so a
+        // load offline is not stuck failing once the network is back.
+        if (this.loaded.size === 0 && looksLikeAssetFailure(e)) this.fail();
+        throw e;
+      },
+    );
   }
 
   private jobCounter = 0;
@@ -226,7 +324,7 @@ export class FoundationRuntime {
   /** A worker job key wired to `signal`: aborting it tells the worker to stop. */
   private job(signal?: AbortSignal): { key: string; done: () => void } {
     const key = `job-${++this.jobCounter}`;
-    const onAbort = () => void this.api.cancel(key);
+    const onAbort = () => void this.call(() => this.api.cancel(key)).catch(() => undefined);
     signal?.addEventListener('abort', onAbort);
     return { key, done: () => signal?.removeEventListener('abort', onAbort) };
   }
@@ -255,7 +353,7 @@ export class FoundationRuntime {
       const job = this.job(opts.signal);
       let r: EmbedResult;
       try {
-        r = await this.api.embed(id, items, job.key);
+        r = await this.call(() => this.api.embed(id, items, job.key));
       } finally {
         job.done();
       }
@@ -284,7 +382,7 @@ export class FoundationRuntime {
       throwIfCancelled(signal);
       frames.push(await source.get(i));
     }
-    return this.api.worldModel(id, frames, opts);
+    return this.call(() => this.api.worldModel(id, frames, opts));
   }
 
   /** Generation stops at the next token when `signal` aborts; the partial answer is returned with `cancelled: true`. */
@@ -292,7 +390,7 @@ export class FoundationRuntime {
     throwIfCancelled(signal);
     const job = this.job(signal);
     try {
-      return await this.api.generate(id, req, onText ? Comlink.proxy(onText) : undefined, job.key);
+      return await this.call(() => this.api.generate(id, req, onText ? Comlink.proxy(onText) : undefined, job.key));
     } finally {
       job.done();
     }
@@ -303,14 +401,15 @@ export class FoundationRuntime {
     throwIfCancelled(signal);
     const job = this.job(signal);
     try {
-      return await this.api.florence(id, req, job.key);
+      return await this.call(() => this.api.florence(id, req, job.key));
     } finally {
       job.done();
     }
   }
 
   unload(id: string): Promise<void> {
-    return this.api.unload(id);
+    this.loaded.delete(id);
+    return this.call(() => this.api.unload(id));
   }
 }
 

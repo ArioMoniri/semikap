@@ -9,9 +9,10 @@ import { buildMrxs } from './fixtures/mrxs';
 import { buildPyramidalOmeTiff } from './fixtures/ome-tiff';
 import { solidJpeg } from './fixtures/raster';
 
-// Pathology mode end to end, against the production build. Example files are
-// served from the repository checkout instead of raw.githubusercontent.com so
-// the suite runs offline. The real SAM download test only runs with E2E_SAM=1.
+// Pathology mode end to end, against the production build. The example kit
+// comes with the app; other slides are built here or read from the repository
+// checkout, so the suite needs no network. The real SAM download test only
+// runs with E2E_SAM=1.
 
 const EXAMPLES = join(process.cwd(), 'examples/pathology');
 
@@ -28,10 +29,6 @@ async function openPathology(page: Page) {
     delete w.showOpenFilePicker;
     delete w.showSaveFilePicker;
   });
-  await page.route('https://raw.githubusercontent.com/**/examples/pathology/*', async (route) => {
-    const name = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() ?? '');
-    await route.fulfill({ body: readFileSync(join(EXAMPLES, name)) });
-  });
   await page.goto('/');
   await page.getByRole('button', { name: 'Pathology', exact: true }).click();
   await expect(page.getByTestId('pathology-viewer')).toBeVisible();
@@ -39,7 +36,6 @@ async function openPathology(page: Page) {
 }
 
 async function loadExampleKit(page: Page) {
-  await page.getByRole('button', { name: /Download examples/ }).click();
   await page.getByRole('button', { name: 'Load example slide and model' }).click();
   const meta = page.getByRole('status', { name: 'Slide metadata' });
   await expect(meta).toContainText('synthetic_he_512.png');
@@ -352,7 +348,6 @@ test('error states: unsupported files, broken TIFF and rejected manifests', asyn
   await page.getByRole('button', { name: 'Dismiss errors' }).click();
 
   // A failed load keeps the slide that was already open.
-  await page.getByRole('button', { name: /Download examples/ }).click();
   await page.getByRole('button', { name: 'Load example slide and model' }).click();
   const meta = page.getByRole('status', { name: 'Slide metadata' });
   await expect(meta).toContainText('synthetic_he_512.png');

@@ -480,6 +480,8 @@ test('the offline notice sits clear of the rail', async ({ page }) => {
   await page.goto('/');
   const note = page.getByRole('status').filter({ hasText: 'Ready to work offline' });
   await expect(note).toBeVisible({ timeout: 60_000 });
+  // Only the app shell is installed: the note points to where the viewer and models are made offline.
+  await expect(note).toContainText('Make available offline');
   const n = (await note.boundingBox())!;
   const r = (await rail(page).boundingBox())!;
   expect(n.x).toBeGreaterThanOrEqual(r.x + r.width);

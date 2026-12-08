@@ -25,13 +25,13 @@ export const GETTING_STARTED_STEPS = [
   {
     id: 'open-example',
     title: 'Open an example study',
-    hint: 'Opens Radiology. Use the example scan, or a scan from this computer.',
+    hint: 'Opens Radiology › Examples. The synthetic CT comes with the app; no download.',
     command: 'task:open-example',
   },
   {
     id: 'run-model',
     title: 'Run a model on it',
-    hint: 'Load a model and run it on the open study. It runs on this computer.',
+    hint: 'Choose “Run the example model”. In a browser, needs one online visit to download the model runtime (27 MB).',
     command: 'task:run-model',
   },
   {

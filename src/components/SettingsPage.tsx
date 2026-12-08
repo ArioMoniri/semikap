@@ -10,6 +10,7 @@ import { Segmented } from './ui/Tabs';
 import { AboutPanel } from './AboutPanel';
 import { OhifAiModelSection } from './OhifAiModelSection';
 import { LabelSchemaSection } from './LabelSchemaSection';
+import { OfflineAvailabilitySection } from './OfflineAvailabilitySection';
 import {
   AuditLogSection,
   CrashReportsSection,
@@ -180,6 +181,9 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
             </Row>
             <Row id="files">
               <FilesBrowserSection />
+            </Row>
+            <Row id="offline">
+              <OfflineAvailabilitySection />
             </Row>
             <Row id="huggingface-token">
               <HuggingFaceTokenSection

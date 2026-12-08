@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { ohifFrame, openCtAvm, waitForViewer } from './fixtures/ohif';
 
@@ -67,16 +65,10 @@ test('Benchmark, Import results keeps the imported rows for the session', async 
   expect(errors).toEqual([]);
 });
 
-test('Pathology, the example kit downloads into memory and loads', async ({ page }) => {
+test('Pathology, the bundled example kit loads with no storage', async ({ page }) => {
   const errors = await blockStorage(page);
-  const examples = join(process.cwd(), 'examples/pathology');
-  await page.route('https://raw.githubusercontent.com/**/examples/pathology/*', async (route) => {
-    const name = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() ?? '');
-    await route.fulfill({ body: readFileSync(join(examples, name)) });
-  });
   await page.goto('/');
   await page.getByRole('button', { name: 'Pathology', exact: true }).click();
-  await page.getByRole('button', { name: /Download examples/ }).click();
   await page.getByRole('button', { name: 'Load example slide and model' }).click();
   await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('synthetic_he_512.png');
   await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');

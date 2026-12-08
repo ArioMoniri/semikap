@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, Trash2, Loader2, Play } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Download, Trash2, Loader2, Play, FolderOpen } from 'lucide-react';
 import {
   EXAMPLE_BUNDLES,
   deleteAllExamples,
@@ -9,27 +9,141 @@ import {
   readExample,
   type ExampleFile,
 } from '../lib/fs/examples';
+import {
+  BUNDLED_STUDY_SUMMARY,
+  ensureBundledModel,
+  bundledStudy,
+  isBundledStudy,
+  OFFLINE_AFTER_FIRST_LOAD,
+} from '../lib/fs/bundled-examples';
 import { parseManifest } from '../lib/inference/manifest';
 import { sha256Hex } from '../lib/fs/opfs';
 import { useAppStore } from '../lib/state/store';
+import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import type { ModelManifest } from '../types';
 import { openLocalFiles } from '../lib/ohif/session';
+import { RUN_MODEL_EVENT } from '../lib/ui/commands';
+import { failureMessage } from '../lib/ui/templates';
+import { holdFocus } from '../lib/ui/focus';
+import { isTauri } from '../lib/desktop/updater';
 import { Button } from './ui/Button';
+import { CollapsibleSection } from './ui/Collapsible';
 import { Field, Select } from './ui/Input';
 import { InlineMessage, Section } from './ui/Panel';
+import { useRememberedOpen } from './ui/useRememberedOpen';
 
 /**
- * Bundle-aware Examples panel. The user picks which example
- * workflow to download via a dropdown, then sees that bundle's files,
- * cache status, and a one-click "Open example" button.
+ * Radiology › Data › Examples. First the example that comes with the app (a
+ * synthetic CT phantom and a threshold demo model, both bundled, so they work
+ * offline), then the larger real examples, downloaded once into browser
+ * storage.
+ */
+export function ExamplesPanel({ onOpenModel }: { onOpenModel?(): void } = {}) {
+  return (
+    <>
+      <BundledExample onOpenModel={onOpenModel} />
+      <DownloadableExamples />
+    </>
+  );
+}
+
+/**
+ * The bundled phantom: "Open the example", then "Run the example model" as
+ * the next step once it is open (UX spec §8.2).
+ */
+function BundledExample({ onOpenModel }: { onOpenModel?(): void }) {
+  const volume = useAppStore((s) => s.volume);
+  const setModel = useAppStore((s) => s.setModel);
+  const pushError = useAppStore((s) => s.pushError);
+  const [busy, setBusy] = useState<'open' | 'run' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const open = isBundledStudy(volume);
+  const nextStep = useRef<HTMLButtonElement>(null);
+
+  const openStudy = useCallback(async () => {
+    setBusy('open');
+    setError(null);
+    try {
+      const warnings = await openLocalFiles([await bundledStudy()]);
+      for (const w of warnings) pushError(w, { kind: 'study' });
+      // Opening a study puts focus in the viewer; the next step is right here.
+      holdFocus(() => nextStep.current);
+    } catch (e) {
+      setError(failureMessage('open the example', e));
+    } finally {
+      setBusy(null);
+    }
+  }, [pushError]);
+
+  const runModel = useCallback(async () => {
+    setBusy('run');
+    setError(null);
+    try {
+      await ensureBundledModel(() => useAppStore.getState().model, setModel);
+      onOpenModel?.();
+      // The Run panel starts as soon as it has re-rendered with the model.
+      window.dispatchEvent(new Event(RUN_MODEL_EVENT));
+    } catch (e) {
+      setError(failureMessage('load the example model', e));
+    } finally {
+      setBusy(null);
+    }
+  }, [setModel, onOpenModel]);
+
+  return (
+    <Section title="Comes with the app" aria-label="Example that comes with the app">
+      <div className="space-y-0.5">
+        <div className="text-body font-medium text-fg">Synthetic CT phantom</div>
+        <p className="text-body-sm text-muted">{BUNDLED_STUDY_SUMMARY}</p>
+        {!isTauri() && <p className="text-body-sm text-muted">{OFFLINE_AFTER_FIRST_LOAD}</p>}
+      </div>
+      {!open ? (
+        <Button
+          variant="primary"
+          onClick={() => void openStudy()}
+          disabled={busy !== null}
+          aria-busy={busy === 'open' || undefined}
+          data-reopen="radiology-examples"
+        >
+          {busy === 'open' ? <Loader2 className="animate-spin" /> : <FolderOpen />}
+          Open the example
+        </Button>
+      ) : (
+        <div className="space-y-1" role="group" aria-labelledby="bundled-next-step">
+          <div id="bundled-next-step" className="text-caption font-medium text-muted">
+            Next step
+          </div>
+          <Button
+            ref={nextStep}
+            variant="primary"
+            onClick={() => void runModel()}
+            disabled={busy !== null}
+            aria-busy={busy === 'run' || undefined}
+            data-reopen="radiology-examples"
+          >
+            {busy === 'run' ? <Loader2 className="animate-spin" /> : <Play />}
+            Run the example model
+          </Button>
+          <p className="text-caption text-subtle">
+            Example model: threshold demo. It marks voxels over 150 HU and is not a clinical model.
+          </p>
+        </div>
+      )}
+      {error && <InlineMessage tone="danger">{error}</InlineMessage>}
+    </Section>
+  );
+}
+
+/**
+ * The downloadable examples: the user picks a bundle, downloads its files
+ * once into browser storage (OPFS), then opens it.
  *
  * Files cached in OPFS are SHARED across bundles by filename, so two
  * bundles that include the same image won't re-download it. The
  * cache-status check is per-bundle though, so the "Cached / Download"
  * indicator reflects the active bundle's completeness.
  */
-
-export function ExamplesPanel() {
+function DownloadableExamples() {
   const [bundleId, setBundleId] = useState<string>(EXAMPLE_BUNDLES[0]!.id);
   const [files, setFiles] = useState<ExampleFile[]>([]);
   const [busy, setBusy] = useState<'download' | 'apply' | 'clear' | null>(null);
@@ -37,6 +151,8 @@ export function ExamplesPanel() {
 
   const setModel = useAppStore((s) => s.setModel);
   const pushError = useAppStore((s) => s.pushError);
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
+  const expanded = useRememberedOpen('radiology-examples-downloads', profileId);
 
   const bundle = useMemo(
     () => EXAMPLE_BUNDLES.find((b) => b.id === bundleId) ?? EXAMPLE_BUNDLES[0]!,
@@ -130,8 +246,15 @@ export function ExamplesPanel() {
   }, [refresh]);
 
   return (
-    <>
-      <Section title="Example">
+    <CollapsibleSection
+      title="Larger real examples"
+      trailing="Download once"
+      open={expanded.value}
+      onOpenChange={expanded.set}
+      className="border-t"
+      contentClassName="space-y-3"
+    >
+      <div className="space-y-2">
         <Field label="Bundle">
           <Select value={bundleId} onChange={(e) => setBundleId(e.currentTarget.value)}>
             {EXAMPLE_BUNDLES.map((b) => (
@@ -144,20 +267,21 @@ export function ExamplesPanel() {
         {bundle.longDescription && <p className="text-body-sm text-muted">{bundle.longDescription}</p>}
         <div className="flex gap-2">
           {allCached ? (
-            <Button variant="primary" onClick={() => void handleApply()} disabled={busy !== null}>
+            <Button onClick={() => void handleApply()} disabled={busy !== null}>
               {busy === 'apply' ? <Loader2 className="animate-spin" /> : <Play />}
               Open example
             </Button>
           ) : (
-            <Button variant="primary" onClick={() => void handleDownload()} disabled={busy !== null}>
+            <Button onClick={() => void handleDownload()} disabled={busy !== null}>
               {busy === 'download' ? <Loader2 className="animate-spin" /> : <Download />}
               {busy === 'download' ? 'Downloading' : 'Download'}
             </Button>
           )}
         </div>
         {error && <InlineMessage tone="danger">{error}</InlineMessage>}
-      </Section>
-      <Section title="Files">
+      </div>
+      <div className="space-y-2">
+        <h4 className="text-caption font-medium tracking-[0.02em] text-muted">Files</h4>
         <ul className="space-y-px">
           {files.map((f) => (
             <li key={f.name} className="flex items-center gap-2 py-0.5 text-body-sm">
@@ -193,8 +317,8 @@ export function ExamplesPanel() {
         <p className="text-caption text-subtle">
           Sources: github.com/ArioMoniri/semikap/examples and github.com/niivue/niivue-demo-images
         </p>
-      </Section>
-    </>
+      </div>
+    </CollapsibleSection>
   );
 }
 

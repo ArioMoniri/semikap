@@ -49,10 +49,13 @@ export function RadiologyWorkspace({
   const result = useAppStore((s) => s.result);
   const pushError = useAppStore((s) => s.pushError);
   const [source, setSource] = useState<DataSource>('local');
-  // A recent image opened again from Home or the palette is chosen from Local.
+  // A recent image opened again from Home or the palette is chosen from Local;
+  // an example (and "Open an example study") from Examples.
   useEffect(() => {
     const onReopen = (e: Event) => {
-      if ((e as CustomEvent<ReopenPicker>).detail === 'radiology-data') setSource('local');
+      const picker = (e as CustomEvent<ReopenPicker>).detail;
+      if (picker === 'radiology-data') setSource('local');
+      else if (picker === 'radiology-examples') setSource('examples');
     };
     window.addEventListener(REOPEN_EVENT, onReopen);
     return () => window.removeEventListener(REOPEN_EVENT, onReopen);
@@ -105,7 +108,7 @@ export function RadiologyWorkspace({
               />
             </div>
             {source === 'local' && <LocalFilePicker onPicked={(f) => void openFiles(f)} current={volume} />}
-            {source === 'examples' && <ExamplesPanel />}
+            {source === 'examples' && <ExamplesPanel onOpenModel={() => onOpenPanel('model')} />}
             {source === 'idc' && <IdcBrowser />}
           </div>
           <div {...tabPanelProps('rad', 'model', panel === 'model')}>

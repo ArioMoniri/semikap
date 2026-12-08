@@ -139,6 +139,13 @@ export const SETTINGS = [
     keywords: ['recent files', 'cached weights', 'browser storage', 'storage', 'sam weights'],
   },
   {
+    id: 'offline',
+    label: 'Offline use',
+    section: 'Storage',
+    description: 'Keep the viewer and model runtime in this browser so they work without a network.',
+    keywords: ['offline', 'make available offline', 'no network', 'cache', 'download', 'viewer', 'runtime'],
+  },
+  {
     id: 'huggingface-token',
     label: 'Hugging Face token',
     section: 'Storage',
@@ -266,9 +273,17 @@ export type CommandAction =
  */
 export const REOPEN_EVENT = 'tamias:reopen';
 
+/**
+ * Dispatched on window to run the loaded model on the open study as soon as
+ * both are ready (Radiology's Run panel listens). "Run the example model".
+ */
+export const RUN_MODEL_EVENT = 'tamias:run-model';
+
 /** The file pickers a recent file is opened again from (`data-reopen` on the control). */
 export type ReopenPicker =
   | 'radiology-data'
+  /** Radiology › Data › Examples: the bundled example's Open button. */
+  | 'radiology-examples'
   | 'radiology-model'
   | 'radiology-segment'
   | 'pathology-slide'
@@ -436,9 +451,10 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   {
     id: 'task:open-example',
     title: 'Open an example study',
-    description: 'Try the app on a public example scan',
-    keywords: ['example', 'demo', 'try'],
-    action: { kind: 'go', to: { view: 'radiology', panel: 'data' } },
+    description: 'A synthetic CT that comes with the app, no download',
+    keywords: ['example', 'demo', 'try', 'phantom', 'synthetic', 'offline'],
+    // Shows Data › Examples with its Open button focused.
+    action: { kind: 'reopen', to: { view: 'radiology', panel: 'data' }, picker: 'radiology-examples' },
   },
   {
     id: 'task:search-idc',
@@ -617,6 +633,8 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
       'jepa',
       'embedding',
       'florence',
+      'toy demo',
+      'example data',
     ],
     action: { kind: 'go', to: { view: 'models', panel: 'foundation' } },
   },
@@ -664,7 +682,7 @@ const HOME_LINK_IDS = [
 ];
 
 function whereOf(a: CommandAction): string {
-  if (a.kind === 'go') return VIEW_TITLES[a.to.view];
+  if (a.kind === 'go' || a.kind === 'reopen') return VIEW_TITLES[a.to.view];
   if (a.kind === 'setting') return 'Settings';
   if (a.kind === 'profiles') return 'Profiles';
   if (a.kind === 'getting-started') return VIEW_TITLES.home;
@@ -766,13 +784,17 @@ function reopenTarget(f: RecentFile): { to: NavTarget; picker: ReopenPicker } {
   const pathology = recentWorkspace(f) === 'pathology';
   switch (f.kind) {
     case 'image':
-      return pathology
-        ? { to: { view: 'pathology' }, picker: 'pathology-slide' }
-        : { to: { view: 'radiology', panel: 'data' }, picker: 'radiology-data' };
+      if (pathology) return { to: { view: 'pathology' }, picker: 'pathology-slide' };
+      // An example (bundled, or downloaded into browser storage) opens again from Examples.
+      return {
+        to: { view: 'radiology', panel: 'data' },
+        picker: f.path.startsWith('example:') ? 'radiology-examples' : 'radiology-data',
+      };
     case 'model':
-      return pathology
-        ? { to: { view: 'pathology' }, picker: 'pathology-model' }
-        : { to: { view: 'radiology', panel: 'model' }, picker: 'radiology-model' };
+      if (pathology) return { to: { view: 'pathology' }, picker: 'pathology-model' };
+      // The bundled example model is loaded again by "Run the example model".
+      if (f.path.startsWith('example:')) return { to: { view: 'radiology', panel: 'data' }, picker: 'radiology-examples' };
+      return { to: { view: 'radiology', panel: 'model' }, picker: 'radiology-model' };
     default:
       // Masks and SAM models.
       return { to: { view: 'radiology', panel: 'segment' }, picker: 'radiology-segment' };

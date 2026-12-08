@@ -1,0 +1,116 @@
+import { useCallback, useRef, useState } from 'react';
+import { Download } from 'lucide-react';
+import {
+  PACK_PARTS,
+  STORAGE_FULL,
+  cacheStorageLookup,
+  formatMegabytes,
+  freeStorage,
+  pruneStaleCaches,
+  storageWarning,
+  warmOfflinePack,
+  type WarmProgress,
+} from '../lib/offline/assets';
+import { useOfflineAvailability } from '../lib/offline/useOfflineAvailability';
+import { failureMessage } from '../lib/ui/templates';
+import { Button } from './ui/Button';
+import { InlineMessage } from './ui/Panel';
+import { Progress } from './ui/Progress';
+
+const word = (ok: boolean) => (ok ? 'yes' : 'not yet');
+
+/**
+ * Settings › Storage › Offline use. The service worker installs only the small
+ * app shell; this fetches the viewer, the model runtime and Transformers.js
+ * from the app's own origin, once, when the user asks.
+ */
+export function OfflineAvailabilitySection() {
+  const [state, refresh] = useOfflineAvailability();
+  const [progress, setProgress] = useState<WarmProgress | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
+  const abort = useRef<AbortController | null>(null);
+
+  const start = useCallback(async () => {
+    if (state.kind !== 'ready') return;
+    const lookup = cacheStorageLookup();
+    if (!lookup) return;
+    const ctl = new AbortController();
+    abort.current = ctl;
+    setError(null);
+    setWarning(storageWarning(await freeStorage(), state.remaining));
+    setProgress({ done: 0, total: 0 });
+    try {
+      const status = await warmOfflinePack(state.pack, { lookup, signal: ctl.signal, onProgress: setProgress });
+      if (!PACK_PARTS.every((p) => status[p])) setError(STORAGE_FULL);
+      else setWarning(null);
+      // Copies an earlier version left behind are no longer needed.
+      await pruneStaleCaches(state.pack);
+    } catch (e) {
+      setError(ctl.signal.aborted ? 'Stopped. What was downloaded is kept.' : failureMessage('make the app available offline', e));
+    } finally {
+      abort.current = null;
+      setProgress(null);
+      await refresh();
+    }
+  }, [state, refresh]);
+
+  if (state.kind === 'checking') return <p className="text-body-sm text-muted">Checking…</p>;
+  if (state.kind === 'desktop') {
+    return <p className="text-body text-fg">The desktop app includes the viewer and model runtime, so everything works offline.</p>;
+  }
+  if (state.kind === 'unsupported') {
+    return (
+      <p className="text-body text-fg">
+        Not available in this window: it cannot keep files for offline use (a private window, or a development server).
+      </p>
+    );
+  }
+
+  const { status, remaining: size } = state;
+  const missing = PACK_PARTS.filter((p) => !status[p]);
+  const pct = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
+
+  return (
+    <div className="space-y-2">
+      <p className="text-body text-fg" role="status" data-testid="offline-status">
+        Available offline: viewer {word(status.viewer)}, model runtime {word(status.runtime)}
+      </p>
+      {missing.length === 0 ? (
+        <p className="text-body-sm text-muted">The viewer, the model runtime and Transformers.js are kept in this browser.</p>
+      ) : progress ? (
+        <div className="space-y-1">
+          <Progress value={pct} aria-label="Downloading for offline use" />
+          <div className="flex items-center gap-2 text-body-sm text-muted">
+            <span>
+              {formatMegabytes(progress.done)} of {formatMegabytes(progress.total || size)}
+            </span>
+            <Button size="sm" variant="ghost" onClick={() => abort.current?.abort()}>
+              Stop
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-1">
+          <Button onClick={() => void start()}>
+            <Download />
+            Make available offline
+          </Button>
+          <p className="text-body-sm text-muted">
+            Downloads {formatMegabytes(size)} once from this app's own site, then keeps it in this browser.
+          </p>
+        </div>
+      )}
+      {warning && !error && (
+        <InlineMessage tone="warning" role="status">
+          {warning}
+        </InlineMessage>
+      )}
+      {error && (
+        <InlineMessage tone="danger" role="alert">
+          {error}
+        </InlineMessage>
+      )}
+    </div>
+  );
+}
