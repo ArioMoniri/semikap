@@ -193,7 +193,7 @@ const META_TAGS: Record<string, string> = {
 };
 
 /** Ages above this are reported as this value (HIPAA Safe Harbor: "90 or older"). */
-const AGE_CAP_YEARS = 90;
+export const AGE_CAP_YEARS = 90;
 
 /**
  * Assess-AI case metadata from one naturalized DICOM header, through
