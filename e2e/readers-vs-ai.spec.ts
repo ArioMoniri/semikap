@@ -89,10 +89,33 @@ test('four readers and an AI column: set up in four steps, placed on the readers
   await expect(summary.getByTestId('readers-range')).toHaveAttribute('aria-label', /CAD-X/);
   // The fixed line, with a Term on MRMC (its definition is in the DOM, shown on demand).
   await expect(summary.getByTestId('readers-mrmc')).toHaveText(/^These readers only\. This is not a multi-reader multi-case \(MRMC\).* analysis\.$/);
-  await expect(summary.getByTestId('readers-reference')).toContainText(
-    'Each reader is scored against the other readers’ majority, and the AI against that same majority on the same cases.'
+  // The reference line, with a Term on "the other readers’ majority" (its definition is in the DOM, shown on demand).
+  const reference = summary.getByTestId('readers-reference');
+  await expect(reference).toHaveText(
+    /^Each reader is scored against the other readers’ majority.*, and the AI against that same majority on the same cases\. The AI’s dot is its mean agreement over those majorities, one per reader\.$/
   );
-  await expect(summary.getByTestId('readers-reference')).toContainText('The AI’s dot is its mean agreement over those majorities, one per reader.');
+  const loo = reference.getByRole('button', { name: 'the other readers’ majority', exact: true });
+  await expect(loo).toHaveAccessibleName('the other readers’ majority');
+  // Read as the button's description, the definition explains the reference; it does not say the sentence again.
+  await expect(loo).toHaveAccessibleDescription(/^Leave-one-out reference/);
+  await expect(loo).not.toHaveAccessibleDescription(/Each reader is scored against the other readers’ majority/);
+  // A screen reader reads the line once: the closed definition is out of the reading order, as MRMC's is.
+  for (const line of [reference, summary.getByTestId('readers-mrmc')]) {
+    await expect(line.getByRole('tooltip', { includeHidden: true })).toBeHidden();
+    expect(await line.ariaSnapshot()).not.toContain('tooltip');
+  }
+  expect(await reference.ariaSnapshot()).toBe(
+    [
+      '- paragraph:',
+      '  - text: Each reader is scored against',
+      '  - button "the other readers’ majority"',
+      '  - text: ", and the AI against that same majority on the same cases. The AI’s dot is its mean agreement over those majorities, one per reader."',
+    ].join('\n')
+  );
+  await loo.focus();
+  await expect(page.getByRole('tooltip')).toContainText('Leave-one-out reference');
+  await expect(page.getByRole('tooltip')).toContainText('their own');
+  await loo.blur();
   const table = result.getByRole('table', { name: 'Agreement with the reference' });
   await expect(table).toContainText('Reader 1');
   await expect(table.getByRole('columnheader', { name: 'CAD-X on the same cases' })).toBeVisible();

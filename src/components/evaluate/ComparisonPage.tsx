@@ -19,7 +19,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, Lock, X } from 'lucide-react';
-import { COMPARISON_TYPE_LABELS, MAX_NAME, type Comparison } from '../../lib/benchmark/comparisons';
+import { MAX_NAME, type Comparison } from '../../lib/benchmark/comparisons';
 import { boundResults } from '../../lib/benchmark/comparison-verdict';
 import { ComparisonDetails } from './ComparisonDetails';
 import { ReadersResult } from './ReadersResult';
@@ -30,6 +30,7 @@ import { leaderboardFiles, newestPerCase, setAsideText, splitText, type CountedR
 import {
   CHIP_MEANING,
   casesByDisagreement,
+  comparisonDescription,
   nextSteps,
   ranking,
   topDisagreements,
@@ -41,7 +42,7 @@ import { casePairing, defaultCompareMetric, isBuiltinMetric, metricMapsByModel, 
 import type { BenchmarkRecord } from '../../lib/benchmark/types';
 import { useComparisonStore } from '../../lib/state/comparisonStore';
 import { COMPARISON_TABS, COMPARISON_TAB_TITLES, type ComparisonTab } from '../../lib/ui/evaluate-route';
-import { count, formatDate } from '../../lib/ui/format';
+import { count } from '../../lib/ui/format';
 import { directionText } from '../../lib/ui/glossary';
 import { pairedOptions, summarizeOptions } from '../../lib/ui/options-summary';
 import { cn } from '../../lib/ui/cn';
@@ -247,16 +248,7 @@ function Loaded({
     }
   }
 
-  const description = [
-    COMPARISON_TYPE_LABELS[c.type],
-    // The models, unless the name already says them.
-    c.name === c.models.map((m) => m.name).join(' vs ') ? null : c.models.map((m) => m.name).join(' vs '),
-    count(c.cases, 'case'),
-    c.dataset,
-    `saved ${formatDate(c.createdAt)}`,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const description = comparisonDescription(c);
 
   return (
     <Shell titleId={titleId}>

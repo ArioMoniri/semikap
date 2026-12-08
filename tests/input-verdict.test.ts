@@ -14,6 +14,7 @@ import {
   imageVerdict,
   inputVerdict,
   inputsView,
+  dateSpan,
   longDate,
   rangeNote,
   splitFields,
@@ -253,5 +254,16 @@ describe('review of #102', () => {
     expect(sets.current).toHaveLength(32);
     expect(() => toyExampleSets([...toy, new File(['x'], 'IMG_0001.png')])).toThrow();
     expect(() => toyExampleSets(toy.slice(1))).toThrow();
+  });
+});
+
+/** A short span of days (#119): Monitor's Inputs chart and Overview read it on one line. */
+describe('dateSpan', () => {
+  it('names the year once when both days are in it', () => {
+    expect(dateSpan('2024-05-28T00:00:00Z', '2024-06-26T23:00:00Z')).toBe('28 May to 26 Jun 2024');
+    expect(dateSpan('2024-01-02', '2024-02-22')).toBe('2 Jan to 22 Feb 2024');
+  });
+  it('names both years across a new year', () => {
+    expect(dateSpan('2023-12-20', '2024-01-18')).toBe('20 Dec 2023 to 18 Jan 2024');
   });
 });

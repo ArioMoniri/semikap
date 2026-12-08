@@ -11,6 +11,9 @@ import type { CompareMetricInfo } from '../eval/compare-records';
 import type { Leaderboard } from '../stats/paired-t';
 import type { ComparisonTab } from '../ui/evaluate-route';
 import { UNSETTLED_RANK_CHIPS, metricInfo, rankChips, type RankChip, type VerdictChip } from './verdict';
+import { COMPARISON_TYPE_LABELS, type Comparison } from './comparisons';
+import { isExampleReadsLabel } from './reads';
+import { count, formatDate } from '../ui/format';
 
 /** One plain line under the verdict: what its chip means for the reader (at most 120 characters). */
 export const CHIP_MEANING: Record<VerdictChip, string> = {
@@ -161,4 +164,25 @@ export function casesByDisagreement(maps: ReadonlyMap<string, ReadonlyMap<string
 /** The cases where the models disagree most: at most `k`, each with a gap above 0. */
 export function topDisagreements(rows: readonly CaseRow[], k = 3): CaseRow[] {
   return rows.filter((r) => r.gap > 0).slice(0, k);
+}
+
+/**
+ * The line under a comparison's name: its type, the models unless the name
+ * says them, the cases, where they came from and the day it was saved. For
+ * Readers vs AI the readers are counted, not named, and the reads are only
+ * marked when they are the example (the About section names them in full).
+ */
+export function comparisonDescription(c: Comparison): string {
+  const names = c.models.map((m) => m.name).join(' vs ');
+  const parts =
+    c.type === 'readers'
+      ? [
+          COMPARISON_TYPE_LABELS[c.type],
+          // The models are the AI, then Reader 1, 2…
+          count(Math.max(0, c.models.length - 1), 'reader'),
+          count(c.cases, 'case'),
+          isExampleReadsLabel(c.dataset) ? 'Example reads' : null,
+        ]
+      : [COMPARISON_TYPE_LABELS[c.type], c.name === names ? null : names, count(c.cases, 'case'), c.dataset];
+  return [...parts, `saved ${formatDate(c.createdAt)}`].filter(Boolean).join(' · ');
 }

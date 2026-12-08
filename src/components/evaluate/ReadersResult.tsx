@@ -26,7 +26,7 @@ import type { Comparison } from '../../lib/benchmark/comparisons';
 import { readersVsAi, type ReadersVsAi } from '../../lib/agreement/reader-band';
 import { caseAgreement } from '../../lib/agreement/case-reads';
 import { readsExportCsv, type ReadsTable } from '../../lib/benchmark/reads';
-import { readersVerdict, READERS_CHIP_STATUS, READERS_MRMC_LINE, type ReadersVerdict } from '../../lib/benchmark/readers-verdict';
+import { readersMeta, readersVerdict, READERS_CHIP_STATUS, READERS_MRMC_LINE, type ReadersVerdict } from '../../lib/benchmark/readers-verdict';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { downloadText } from '../../lib/ui/download';
 import { count } from '../../lib/ui/format';
@@ -37,6 +37,7 @@ import { KeyValue } from '../ui/Panel';
 import { StatusDot } from '../ui/Tag';
 import { Table, THead, Th, Td, Tr } from '../ui/Table';
 import { Term } from '../ui/Term';
+import type { TermId } from '../../lib/ui/glossary';
 import { useReads } from './useReads';
 
 const pct = (x: number) => (Number.isFinite(x) ? `${(x * 100).toFixed(1)}%` : '—');
@@ -102,21 +103,23 @@ function Loaded({ reads, name }: { reads: ReadsTable; name: string }) {
   return (
     <div className="space-y-4">
       <section aria-label="Summary" className="space-y-3 rounded-sm border border-line bg-panel p-4">
-        <div className="flex flex-wrap items-center gap-2 text-body-sm text-muted">
+        <div className="flex flex-wrap items-center gap-2 text-body-sm text-muted" data-testid="readers-meta">
           <span data-chip={v.chip}>
             <StatusDot status={READERS_CHIP_STATUS[v.chip]}>{v.label}</StatusDot>
           </span>
-          <span>
-            {count(reads.readers.length, 'reader')}, {count(r.sharedCases, 'case')} the AI is judged on
-          </span>
-          {reads.example && <span className="text-subtle">· Example: made-up reads</span>}
+          {readersMeta(reads.readers.length, r.sharedCases, !!reads.example).map((part, i) => (
+            <span key={part} className={i > 0 ? 'text-subtle' : undefined}>
+              {' · '}
+              {part}
+            </span>
+          ))}
         </div>
         <p className="text-title font-semibold text-fg" data-testid="readers-sentence">
           {v.sentence}
         </p>
         <RangeDot r={r} v={v} aiName={reads.ai.name} />
         <p className="text-body-sm text-muted" data-testid="readers-reference">
-          {r.reference === 'consensus' ? <Term id="leave-one-out">{v.reference}</Term> : v.reference} {v.point}
+          {v.referenceTerm ? <TermIn text={v.reference} words={v.referenceTerm} id="leave-one-out" /> : v.reference} {v.point}
         </p>
         <p className="text-body-sm text-muted" data-testid="readers-mrmc">
           {MRMC_BEFORE}
@@ -219,4 +222,17 @@ export function ReadersResult({ comparison: c }: { comparison: Comparison }) {
     return <EmptyState title="This comparison's reads are no longer kept">Import the table again and set up a new comparison.</EmptyState>;
   }
   return <Loaded reads={reads} name={c.models[0]?.name ?? reads.ai.name} />;
+}
+
+/** `text` with a Term on `words`, so a long sentence wraps as text and only a short phrase is the Term. */
+function TermIn({ text, words, id }: { text: string; words: string; id: TermId }) {
+  const at = text.indexOf(words);
+  if (at < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, at)}
+      <Term id={id}>{words}</Term>
+      {text.slice(at + words.length)}
+    </>
+  );
 }
