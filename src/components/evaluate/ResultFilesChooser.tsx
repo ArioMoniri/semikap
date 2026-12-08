@@ -1,8 +1,8 @@
 /**
  * Which results files count (issue #87): a dialog listing each import, run or
  * dataset with what it holds, one checkbox each. The Leaderboard opens it from
- * "Counting results from …"; files are paired only when more than one is
- * chosen, which the dialog says. New comparison step 2 picks one file from the
+ * "Counting results from …"; results from two chosen files are paired by case
+ * id, which the dialog says. New comparison step 2 picks one file from the
  * same list (lib/benchmark/result-sets.ts) and labels it the same way.
  */
 
@@ -51,8 +51,10 @@ export function ResultFilesChooser({
   const pairs = sets.some((s) => s.tasks.some((t) => sets.some((o) => o !== s && picked.has(o.key) && picked.has(s.key) && o.tasks.includes(t))));
 
   function apply() {
-    if (picked.size === 0) {
-      setIssue('Choose at least one file.');
+    const tasks = [...new Set(sets.flatMap((s) => s.tasks))];
+    const missing = tasks.filter((t) => !sets.some((s) => picked.has(s.key) && s.tasks.includes(t)));
+    if (missing.length > 0) {
+      setIssue(tasks.length === 1 ? 'Choose at least one file.' : 'Choose at least one file for each task.');
       return;
     }
     onChoose(sets.filter((s) => picked.has(s.key)).map((s) => s.key));
@@ -109,7 +111,7 @@ export function ResultFilesChooser({
       <p id={descId} className="text-body-sm text-muted">
         {pairs
           ? 'Results from the chosen files are paired by case id. Where a model has a result in two files, the newer one counts.'
-          : 'The default is the newest file with two or more models. Results from two files are paired only if you choose both.'}
+          : 'By default every file counts, except one that a newer file replaces for the same model and cases.'}
       </p>
       {issue && <InlineMessage tone="danger">{issue}</InlineMessage>}
     </Dialog>
