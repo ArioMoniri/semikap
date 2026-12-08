@@ -15,7 +15,7 @@ import type { ModelRecord } from '../registry/model-record';
 import type { StoredDicomDataset } from '../datasets/dicom-manifest';
 import { exportStudyDate, summarizeDicomManifest } from '../datasets/dicom-manifest';
 import type { RuntimeSummaryRow } from './runtime-log';
-import { firingTitle } from '../monitor/alert-rules';
+import { firingTitle, isCustomRuleKey } from '../monitor/alert-rules';
 import type { AnswerReport } from './answer';
 import { setAsideText, splitText } from './result-sets';
 import { casePairing } from '../eval/compare-records';
@@ -196,7 +196,9 @@ function stopRulesHtml(rules: readonly StopRuleEntry[], head: { seq: number; has
           : `${w.monitoring.n} exams (${day(w.monitoring.from)} to ${day(w.monitoring.to)})`;
       const models =
         t.models.map((x) => `${x.model} ${x.swVersion}`).join(', ') + (t.encoder ? `; computed with ${t.encoder.model} ${t.encoder.swVersion}` : '');
-      const rule = `${firingTitle(t)}${t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}`;
+      // A built-in check keeps its method's technical name beside the plain title.
+      const method = isCustomRuleKey(r.key) ? '' : ` (method: ${t.ruleLabel})`;
+      const rule = `${firingTitle(t)}${method}${t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}`;
       const decisions = r.decisions.length ? r.decisions : [null];
       decisions.forEach((d, i) => {
         out.push(

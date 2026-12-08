@@ -152,3 +152,26 @@ describe('hand-checked helper paragraphs stay one line', () => {
     expect(intro.replace(/&apos;/g, "'").length).toBeLessThanOrEqual(MAX);
   });
 });
+
+/**
+ * Monitor › Alerts (Phase 3, #91): no technical name on the page without a
+ * Term. A line that shows one of these names must also open a <Term> (or be
+ * a comment, an import or a Term id); built-in conditions and firing titles
+ * are checked in tests/monitor.alert-rules.test.ts.
+ */
+const MONITOR_ACRONYM = /\b(CUSUM|Page-Hinkley|PSI|KS|MMD|AUC|PCA|NDJSON)\b/;
+
+describe('Monitor › Alerts explains every technical name (UX spec 9.1.6)', () => {
+  for (const file of ['src/components/MonitorAlerts.tsx', 'src/components/MonitoringAudit.tsx']) {
+    it(file, () => {
+      const bare = readFileSync(file, 'utf8')
+        .split('\n')
+        .map((l, i) => [i + 1, l.trim()] as const)
+        .filter(([, l]) => !/^(\/\/|\*|\/\*|import )/.test(l))
+        .filter(([, l]) => MONITOR_ACRONYM.test(l.replace(/<Term\b[^>]*>[^<]*<\/Term>/g, '')))
+        // A tooltip that names the file format is the one place it goes.
+        .filter(([, l]) => !/^title="[^"]*\(NDJSON\)"$/.test(l));
+      expect(bare).toEqual([]);
+    });
+  }
+});

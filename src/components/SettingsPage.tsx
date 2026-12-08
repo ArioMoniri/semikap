@@ -6,6 +6,7 @@ import { writeStoredHandle, deleteStoredHandle, MODEL_DIR_KEY } from '../lib/fs/
 import { readStoredTheme, setTheme, THEME_EVENT, type Theme } from '../lib/ui/theme';
 import { setting, settingAnchorId, type SettingId } from '../lib/ui/commands';
 import { cn } from '../lib/ui/cn';
+import { requestAlertsFocus } from '../lib/monitor/focus-firing';
 import {
   SETTINGS_GROUPS,
   settingsGroupOf,
@@ -341,7 +342,20 @@ function PrivacyScreen() {
       </Section>
       <Section id="activity" quiet>
         <Row id="audit-log">
-          <AuditLogSection />
+          <div className="space-y-2">
+            <AuditLogSection />
+            <p className="text-body-sm text-muted">
+              Stop-rule decisions and imports of exam records have their own audit log, in{' '}
+              <a
+                href="#/monitor/alerts"
+                onClick={() => requestAlertsFocus({ kind: 'audit' })}
+                className="rounded-sm text-accent underline-offset-2 hover:underline"
+              >
+                Monitor › Alerts
+              </a>
+              .
+            </p>
+          </div>
         </Row>
       </Section>
       <Section id="crash-reports" quiet>

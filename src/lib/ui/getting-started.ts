@@ -15,6 +15,7 @@
  * Pure apart from storage, which is injectable (tests/getting-started.test.ts).
  */
 
+import { firingRuleName, ruleIdOf } from '../monitor/alert-rules';
 import { stopRulesFromLog } from '../monitor/stop-rules';
 import { recentWorkspace, type RecentFile } from '../state/recent-files';
 import type { AuditRecord } from '../monitor/audit-log';
@@ -158,6 +159,49 @@ export function stepsToRecord(
 /** Alarms in the monitoring audit log still waiting for someone's decision. */
 export function pendingStopRules(log: readonly AuditRecord[]): number {
   return stopRulesFromLog(log).filter((e) => e.status === 'pending').length;
+}
+
+/** One row of Home's alert card: a rule with alerts waiting, for one decision. */
+export interface PendingAlarmSummary {
+  /** Key of the newest waiting firing: Decide hands it to Monitor › Alerts. */
+  key: string;
+  /** The rule, as Alerts names it. */
+  rule: string;
+  /** The model versions of its waiting firings, or "Any model" when they name none. */
+  model: string;
+  /** When the first of its waiting firings was raised. */
+  since: string;
+  /** How many of its firings wait. */
+  count: number;
+}
+
+/**
+ * The alerts waiting for a decision, one row per rule, the rule with the
+ * newest waiting firing first; at most `max` rows, and how many waiting
+ * alerts the rows leave out.
+ */
+export function pendingAlarmSummaries(
+  log: readonly AuditRecord[],
+  max = 3
+): { rows: PendingAlarmSummary[]; more: number; total: number } {
+  const pending = stopRulesFromLog(log).filter((e) => e.status === 'pending');
+  const groups = new Map<string, typeof pending>();
+  for (const e of [...pending].sort((a, b) => b.seq - a.seq)) {
+    const id = ruleIdOf(e);
+    groups.set(id, [...(groups.get(id) ?? []), e]);
+  }
+  const all = [...groups.values()].map((es): PendingAlarmSummary => {
+    const models = [...new Set(es.flatMap((e) => (e.trigger.models ?? []).map((m) => `${m.model} ${m.swVersion}`)))];
+    return {
+      key: es[0]!.key,
+      rule: firingRuleName(es[0]!),
+      model: models.length ? models.join(', ') : 'Any model',
+      since: es[es.length - 1]!.raisedAt,
+      count: es.length,
+    };
+  });
+  const rows = all.slice(0, max);
+  return { rows, more: pending.length - rows.reduce((n, r) => n + r.count, 0), total: pending.length };
 }
 
 // --- Storage -----------------------------------------------------------------

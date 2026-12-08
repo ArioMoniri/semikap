@@ -13,6 +13,7 @@ import {
   decisionEvent,
   embeddingDriftRunEvent,
   embeddingStopRuleAlarms,
+  newAlarmEvents,
   stopRuleTriggers,
   stopRulesFromLog,
   type StopRuleAlarm,
@@ -375,5 +376,25 @@ describe('the reason check catches common ways of writing a person or a date', (
     'Version 0.15.0 baseline, alpha 0.01, window of 200 exams.',
   ])('records at once: %s', (reason) => {
     expect(flagged(reason)).toBe(false);
+  });
+});
+
+describe('newAlarmEvents: the alarm-raising rule, unit-tested (#91)', () => {
+  it('returns one event per new key and nothing for keys already in the log', async () => {
+    const triggers = stopRuleTriggers(sample, drift);
+    expect(triggers.length).toBeGreaterThan(1);
+    const first = newAlarmEvents([], triggers, 'Local');
+    expect(first).toHaveLength(new Set(triggers.map((t) => t.key)).size);
+    expect(first.every((e) => e.kind === 'alarm.raised')).toBe(true);
+    const log = await appendAll([], first);
+    expect(newAlarmEvents(log, triggers, 'Local')).toEqual([]);
+    // A trigger listed twice opens one event.
+    const fresh = { ...triggers[0]!, key: 'new|key' };
+    const again = newAlarmEvents(log, [fresh, fresh, ...triggers], 'Local');
+    expect(again).toHaveLength(1);
+    expect(again[0]!.data.key).toBe('new|key');
+    // The same records as alarmRaisedEvents writes: the record kinds and the chain are unchanged.
+    expect(first).toEqual(alarmRaisedEvents([], triggers, 'Local'));
+    expect((await verifyAuditLog(await appendAll(log, again))).ok).toBe(true);
   });
 });

@@ -8,6 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Monitor › Alerts says what it checked (#91).** A rule with nothing to check reads "Not checked
+  yet" with the reason (no exam records, too few exams, no image check run), never OK. With no
+  records, Alerts leads with the import empty state and the 4 built-in rules fold into one line;
+  History and the audit log appear once they have content, and the audit log is collapsed to its
+  status, linked from Settings › Activity log. Conditions and firings use plain names with the
+  technical name once in a glossary term (new terms: running-total limit (CUSUM), gradual shift
+  (Page-Hinkley), mix shift (PSI), chi-square and KS tests). Each firing names the period it covers,
+  then when it was found, and offers next steps: open the exams behind it (Agreement for that
+  period only; the checks still use every exam) and compare with the periods just before, with
+  Wilson 95% ranges. The sheet shows the metric's latest value beside the threshold. Home's alert
+  card lists up to 3 rules with model and date and a Decide button that opens that rule's decision
+  form in Alerts. The alarm rule moved out of the panel into pure, tested functions
+  (`alarmTriggers`, `newAlarmEvents`); audit record kinds and the hash chain are unchanged.
 - **Evaluate › Leaderboard: choose which results files count (#95, #87).** By default the
   Leaderboard counts every results file of a task, except a file for which a newer file reports the
   same model on some of the same cases: a re-import or re-export replaces the older file, and files

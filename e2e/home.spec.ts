@@ -545,3 +545,34 @@ test('nothing on Home leaves the origin', async ({ page, baseURL }) => {
   await page.waitForLoadState('networkidle');
   expect(outside).toEqual([]);
 });
+
+test('the alert card names up to 3 waiting rules with model and date, then how many more', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/#/monitor/overview');
+  const panel = page.getByTestId('monitoring-panel');
+  await panel.getByRole('button', { name: 'Use the sample records' }).click();
+  await expect(panel).toContainText('200 exams');
+  await expect(rail(page).locator('[data-rail-dot]')).toHaveCount(1);
+  // The built-in checks fire under 3 rules; a rule of one's own makes a fourth.
+  await page.getByRole('navigation', { name: 'Monitor' }).getByRole('button', { name: /^Alerts/ }).click();
+  await panel.getByRole('button', { name: /^Add the suggested rule/ }).click();
+  await expect(page.getByTestId('stop-rule-group')).toHaveCount(4);
+  await rail(page).getByRole('button', { name: 'Home', exact: true }).click();
+  const alert = home(page).getByRole('region', { name: /need.? a decision/ });
+  const heading = (await alert.getByRole('heading').textContent())!;
+  const total = Number(heading.match(/^(\d+) alerts/)![1]);
+  const rows = alert.getByRole('listitem');
+  await expect(rows).toHaveCount(3);
+  // Newest first: the rule just added.
+  await expect(rows.first().getByTestId('home-alert-rule')).toHaveText('Agreement below 0.85 for 2 months');
+  for (const row of await rows.all()) {
+    await expect(row.getByTestId('home-alert-rule')).not.toBeEmpty();
+    await expect(row).toContainText('ich-triage');
+    await expect(row).toContainText(/waiting since \d{4}-\d\d-\d\d/);
+    await expect(row.getByRole('button', { name: /^Decide: / })).toBeVisible();
+  }
+  // The rows and "and N more" add up to the count in the heading.
+  const shown = await rows.evaluateAll((els) => els.reduce((n, el) => n + Number(el.getAttribute('data-count')), 0));
+  await expect(alert.getByTestId('home-alert-more')).toHaveText(`and ${total - shown} more`);
+  expect(errors).toEqual([]);
+});

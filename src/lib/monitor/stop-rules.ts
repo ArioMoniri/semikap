@@ -340,6 +340,19 @@ export function alarmRaisedEvents(log: readonly AuditRecord[], triggers: readonl
 }
 
 /**
+ * The rule Monitor raises alarms by: one `alarm.raised` event per trigger
+ * whose key the log has not seen, and none when every key is known (so a
+ * report rebuilt with the same results writes nothing). Pure; the panel only
+ * appends what this returns. Same records as {@link alarmRaisedEvents}.
+ */
+export function newAlarmEvents(log: readonly AuditRecord[], triggers: readonly StopRuleTrigger[], actor: string): AuditEvent[] {
+  if (triggers.length === 0) return [];
+  const seen = raisedKeys(log);
+  if (triggers.every((t) => seen.has(t.key))) return [];
+  return alarmRaisedEvents(log, triggers, actor);
+}
+
+/**
  * A decision reason that looks like it holds a patient identifier (a record
  * number, a date, a name, …; the identifier scan of the benchmark bundle).
  * The audit log cannot be edited later, so the person confirms first.

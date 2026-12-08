@@ -18,22 +18,20 @@ import { AlertTriangle, ArrowRight, Database, Download, FileJson, FileText, Info
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { generateHtmlReport } from '../lib/benchmark/report';
 import { checklistCounts, checklistToJson } from '../lib/monitor/checklist';
-import type { PeriodPoint, PeriodUnit, Proportion, ReferenceKind } from '../lib/monitor/concordance';
-import { DRIFT_DEFAULTS, type DriftAlarm, type DriftLayer, type DriftParameters, type WindowConfig } from '../lib/monitor/drift';
+import { concordanceSeries, monitorConcordance, type PeriodPoint, type PeriodUnit, type Proportion, type ReferenceKind } from '../lib/monitor/concordance';
+import { DRIFT_DEFAULTS, type DriftAlarm, type DriftLayer, type DriftParameters } from '../lib/monitor/drift';
 import { auditLogToNdjson, importFileAudit, sha256Hex, type AuditEvent, type ImportFileAudit } from '../lib/monitor/audit-log';
 import {
-  alarmRaisedEvents,
   decisionEvents,
   embeddingDriftRunEvent,
   embeddingStopRuleAlarms,
-  stopRuleTriggers,
+  newAlarmEvents,
   stopRulesFromLog,
   type ModelVersion,
   type StopDecision,
   type StopRuleEntry,
-  type StopRuleAlarm,
-  type StopRuleTrigger,
 } from '../lib/monitor/stop-rules';
+import { clearAlertsFocus, onAlertsFocus, peekAlertsFocus } from '../lib/monitor/focus-firing';
 import { useMonitorAudit } from '../lib/monitor/useMonitorAudit';
 import { monitorAuditStore } from '../lib/state/audit-store';
 import type { EmbeddingDriftResult } from '../lib/monitor/embedding-drift';
@@ -68,12 +66,17 @@ import { EmptyState } from './ui/EmptyState';
 import { exampleMonitoringFile, monitoringTemplate } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { count, fieldLabel } from '../lib/ui/format';
-import { AuditLogSection } from './MonitoringAudit';
+import { AuditLogSection, type FiringActions } from './MonitoringAudit';
 import { MonitoringRegistry } from './MonitoringRegistry';
 import { parseMonitorImport } from '../lib/monitor/assess-ai-io';
 import {
-  customRuleTriggers,
+  alarmTriggers,
+  compareWithBefore,
+  examPeriods,
+  examRange,
+  firingTitle,
   historyGroups,
+  latestValue,
   monitorOverview,
   parseRules,
   ruleChange,
@@ -83,7 +86,7 @@ import {
   type RuleDraft,
 } from '../lib/monitor/alert-rules';
 import type { PanelId } from '../lib/ui/workspace';
-import { MonitorAlerts } from './MonitorAlerts';
+import { MonitorAlerts, type LatestValue } from './MonitorAlerts';
 import { MonitorOverview } from './MonitorOverview';
 import { OptionsSummary } from './ui/OptionsSummary';
 
@@ -353,6 +356,15 @@ export function MonitoringPanel({
   const [minN, setMinN] = useState(DEFAULT_MIN_N);
   const [embedding, setEmbedding] = useState<{ result: EmbeddingDriftResult; encoder: ModelVersion } | null>(null);
   const [limits, setLimits] = useState<Limits>(DEFAULT_LIMITS);
+  /** Agreement shows only the exams behind a firing ("Open the exams behind it"); display only. */
+  // "Open the exams behind it": kept with the records it was opened on, so an import or the sample drops it.
+  const [examFocusState, setExamFocus] = useState<{ from: string; to: string; title: string; data: MonitorRecord[] } | null>(null);
+  const examFocus = examFocusState && examFocusState.data === monitor ? examFocusState : null;
+  const examFocusRef = useRef<HTMLDivElement>(null);
+  /** The audit log's details (export, head, checks) are open; kept across tabs. */
+  const [auditOpen, setAuditOpen] = useState(false);
+  const auditHeading = useRef<HTMLHeadingElement>(null);
+  const rulesHeading = useRef<HTMLHeadingElement>(null);
   // Stop rules a person added (Monitor › Alerts); kept with the settings.
   const [rules, setRules] = useState<CustomRule[]>([]);
   const rulesRef = useRef<CustomRule[]>([]);
@@ -508,29 +520,20 @@ export function MonitoringPanel({
   // Every alarm opens a stop-rule event in the audit log, once, after the
   // import and the settings that produced it are in the log. Embedding-drift
   // alarms do too, naming the encoder, with or without monitoring records.
+  // The rule itself is pure: alarmTriggers (alert-rules.ts) and newAlarmEvents (stop-rules.ts).
   useEffect(() => {
     if (loggedSettings !== settings || audit.log === null) return;
     if (monitor.length > 0 && loggedRecords !== monitor) return;
-    const emb = embedding ? embeddingStopRuleAlarms(embedding.result.alarms, embedding.encoder) : [];
-    let triggers: StopRuleTrigger[];
-    let drift: { alarms: StopRuleAlarm[]; windows: { config: WindowConfig } } | null;
-    if (report?.drift) {
-      const own = report.drift.alarms.filter((a) => a.layer !== 'embedding');
-      drift = { ...report.drift, alarms: [...own, ...emb] };
-      triggers = stopRuleTriggers(monitor, drift);
-    } else if (emb.length > 0) {
-      drift = { alarms: emb, windows: { config: {} } };
-      triggers = stopRuleTriggers(monitor, drift);
-    } else {
-      drift = null;
-      triggers = [];
-    }
-    // Rules a person added, on the same records, estimates and drift results.
-    triggers = [...triggers, ...customRuleTriggers(rules, { records: monitor, reference, drift })];
-    if (triggers.length === 0) return;
-    const known = new Set(audit.log.filter((r) => r.kind === 'alarm.raised').map((r) => r.data.key));
-    if (triggers.every((t) => known.has(t.key))) return;
-    void appendAudit((log) => alarmRaisedEvents(log, triggers, actor));
+    const triggers = alarmTriggers({
+      records: monitor,
+      drift: report?.drift ?? null,
+      embeddingAlarms: embedding ? embeddingStopRuleAlarms(embedding.result.alarms, embedding.encoder) : [],
+      rules,
+      reference,
+    });
+    if (newAlarmEvents(audit.log, triggers, actor).length === 0) return;
+    // Read the log again at append time, so a key logged meanwhile is not logged twice.
+    void appendAudit((log) => newAlarmEvents(log, triggers, actor));
   }, [loggedSettings, settings, loggedRecords, report, monitor, embedding, audit.log, appendAudit, actor, rules, reference]);
 
   /** Keep the rules with the settings, and log the change (a plain-words line). */
@@ -703,15 +706,66 @@ export function MonitoringPanel({
     void exportFile('tamias-monitoring-report.html', 'html-report', html, 'text/html');
   }
 
-  const c = report?.concordance;
-  const series = report?.series ?? [];
+  /** The exams Agreement shows: every record, or only those behind a firing. */
+  // Whole periods, so the count, the table and the chart describe the same exams.
+  const shown = useMemo(() => (examFocus ? examPeriods(monitor, examFocus, period) : null), [monitor, examFocus, period]);
+  const shownRecords = shown?.records ?? null;
+  // Display only: drift checks and alarms always use every record.
+  const c = report && shownRecords ? monitorConcordance(shownRecords, { reference }) : report?.concordance;
+  const shownPeriods = shown ? new Set(shown.periods) : null;
+  const series = (report?.series ?? []).filter((p) => !shownPeriods || shownPeriods.has(p.period));
   const metricOf = (p: PeriodPoint): Proportion => p[seriesMetric];
   const seriesLabel = SERIES_METRICS.find((m) => m.key === seriesMetric)!.label;
   const periodWord = period === 'month' ? 'month' : 'ISO week';
   const counts = report ? checklistCounts(report.checklist) : null;
   const idErrors = errors.filter(isIdError).length;
   const pending = stopRules.filter((r) => r.status === 'pending').length;
-  const rows = useMemo(() => ruleRows(rules, stopRules, limits, reference), [rules, stopRules, limits, reference]);
+  // An image check has run: one finished in this session, or a run recorded in the audit log.
+  const imageCheck = embedding !== null || (audit.log ?? []).some((r) => r.kind === 'embedding-drift.run');
+  const rows = useMemo(
+    () => ruleRows(rules, stopRules, limits, reference, { records: monitor, drift: !!report?.drift, imageCheck }),
+    [rules, stopRules, limits, reference, monitor, report, imageCheck],
+  );
+  const seriesByUnit = useMemo(
+    () => ({
+      month: monitor.length ? concordanceSeries(monitor, { period: 'month', reference }) : [],
+      week: monitor.length ? concordanceSeries(monitor, { period: 'week', reference }) : [],
+    }),
+    [monitor, reference],
+  );
+  const latest = useCallback<LatestValue>((metric, unit, n) => latestValue(seriesByUnit[unit], metric, n), [seriesByUnit]);
+
+  /** Next steps after a firing (§8.2): what the history's buttons do. */
+  const firingActions: FiringActions = {
+    onStep(step, entry) {
+      const range = examRange(entry.trigger);
+      if (step === 'open-exams' && range) {
+        setExamFocus({ ...range, title: firingTitle(entry.trigger), data: monitor });
+        onTab('agreement');
+      } else onTab('inputs');
+    },
+    compare: (entry) => compareWithBefore(monitor, entry.trigger, reference),
+    records: monitor.length > 0,
+  };
+  // The range banner takes focus when it opens, so the change of tab is announced.
+  useEffect(() => {
+    if (examFocus && tab === 'agreement') examFocusRef.current?.focus();
+  }, [examFocus, tab]);
+
+  // Settings › Activity log links to the audit log: open it once the log is read.
+  const [focusRequests, setFocusRequests] = useState(0);
+  useEffect(() => onAlertsFocus(() => setFocusRequests((n) => n + 1)), []);
+  useEffect(() => {
+    if (tab !== 'alerts' || audit.log === null || peekAlertsFocus()?.kind !== 'audit') return;
+    clearAlertsFocus();
+    if (audit.log.length === 0) return void rulesHeading.current?.focus();
+    setAuditOpen(true);
+    requestAnimationFrame(() => {
+      auditHeading.current?.scrollIntoView?.({ block: 'start' });
+      auditHeading.current?.focus({ preventScroll: true });
+    });
+  }, [tab, audit.log, focusRequests]);
+
   const groups = useMemo(() => historyGroups(rules, stopRules, reference), [rules, stopRules, reference]);
   const overview = useMemo(
     () =>
@@ -785,7 +839,7 @@ export function MonitoringPanel({
   );
 
   /** No records yet: only the empty state, no settings (UX spec §5 rule 1, §8.1). */
-  const empty = (title: string) => (
+  const empty = (title: string, focusTarget: () => HTMLElement | null = () => loadedHeading.current) => (
     <EmptyState
       compact
       title={title}
@@ -795,10 +849,10 @@ export function MonitoringPanel({
           {fromBenchmark}
         </>
       }
-      example={{ label: 'Use the sample records', onLoad: onExample, focusTarget: () => loadedHeading.current }}
+      example={{ label: 'Use the sample records', onLoad: onExample, focusTarget }}
       template={{ file: monitoringTemplate }}
     >
-      Import exam records as CSV or NDJSON (Assess-AI files too): the AI result and the radiologist read for each exam.
+      Import exam records from a spreadsheet file (CSV; Assess-AI files too): the AI result and the radiologist read for each exam.
     </EmptyState>
   );
 
@@ -940,6 +994,29 @@ export function MonitoringPanel({
             {recordsLine}
             {feedback}
             {alertsLink}
+            {examFocus && shown && (
+              <div
+                ref={examFocusRef}
+                tabIndex={-1}
+                data-testid="exam-range"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm border border-line bg-raised px-3 py-2 text-body-sm text-fg outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              >
+                <span className="min-w-0 flex-1 break-words">
+                  The exams behind {examFocus.title}: {shown.label}, {count(shown.records.length, 'exam')}. Drift checks and alarms still
+                  use every exam.
+                </span>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    setExamFocus(null);
+                    loadedHeading.current?.focus();
+                  }}
+                >
+                  Show all exams
+                </Button>
+              </div>
+            )}
 
             <Section title="Agreement" description="How often the AI result matches the reader, with 95% confidence intervals." testId="monitoring-summary">
               <div className="overflow-x-auto">
@@ -1143,16 +1220,34 @@ export function MonitoringPanel({
       </div>
 
       {tab === 'alerts' && (
-        <MonitorAlerts
-          rows={rows}
-          groups={groups}
-          decidedBy={actor}
-          unit={period}
-          onDecide={onDecide}
-          onAddRule={onAddRule}
-          onRemoveRule={onRemoveRule}
-          audit={<AuditLogSection log={audit.log} verification={audit.verification} persistent={audit.persistent} onExport={() => void onExportAudit()} />}
-        />
+        <>
+          {feedback}
+          <MonitorAlerts
+            rows={rows}
+            groups={groups}
+            loaded={audit.log !== null}
+            empty={monitor.length === 0 ? empty('Stop rules need exam records', () => rulesHeading.current) : undefined}
+            decidedBy={actor}
+            unit={period}
+            latest={latest}
+            actions={firingActions}
+            onDecide={onDecide}
+            onAddRule={onAddRule}
+            onRemoveRule={onRemoveRule}
+            headingRef={rulesHeading}
+            audit={
+              <AuditLogSection
+                log={audit.log}
+                verification={audit.verification}
+                persistent={audit.persistent}
+                onExport={() => void onExportAudit()}
+                open={auditOpen}
+                onOpenChange={setAuditOpen}
+                headingRef={auditHeading}
+              />
+            }
+          />
+        </>
       )}
 
       {tab === 'subgroups' &&
