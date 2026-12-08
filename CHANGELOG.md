@@ -8,6 +8,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Library › Label lists, and Annotate in Review › Segment (#94).** A profile now keeps several label
+  lists, one of them in use. Library › Label lists (`#/library/labels`; `#/settings/labels` and the
+  palette's "labels" open it) lists Name · Labels · Used by · Updated, offers the four bundled example
+  lists when empty, and imports or exports `tamias.labelschema.v1` JSON. Details edits labels in place
+  (colour, name, guideline), reorders them by drag, with Move up and Move down, or with the arrow keys
+  on the handle, retires instead of deleting (values are never reused), and shows one Checks chip for
+  codes marked for checking. The single schema a profile kept before moves in as the first list, in
+  use, with every label and value; the old entry is left as it was. Settings keeps one row, "Label
+  lists are in Library". Review › Segment has one "Label list" chooser with "Manage in Library"; new
+  SAM segments take the chosen label's name and colour (the first label by default). Home's Annotate
+  (`…/segment?annotate=1`) focuses the chooser, or asks to choose a list or add an example one.
 - **Library › Datasets: several datasets per profile (#93).** Library has a page list, Models and
   Datasets (`#/library/datasets`, also `#/library/manifest`). "Add a folder of cases" reads DICOM
   headers on this device and shows a preview (cases, modality mix, references, de-identification)

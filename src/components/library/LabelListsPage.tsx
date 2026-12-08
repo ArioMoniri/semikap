@@ -6,7 +6,7 @@
  * bundled example lists. The active list is chosen in Review › Segment.
  */
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useState, type KeyboardEvent } from 'react';
 import { FileJson, Plus } from 'lucide-react';
 import { useLabelSchemaStore } from '../../lib/labels/store';
 import { addList, newListId, uniqueListName, type LabelList, type LabelListsRecord } from '../../lib/labels/lists';
@@ -17,6 +17,7 @@ import { count, formatDate } from '../../lib/ui/format';
 import { InspectorFrame } from '../shell/Inspector';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
+import { FilePicker } from '../ui/FilePicker';
 import { Field, Input } from '../ui/Input';
 import { OverflowMenu } from '../ui/Menu';
 import { InlineMessage, PageHeader } from '../ui/Panel';
@@ -48,10 +49,22 @@ function ExampleButtons({ onAdd }: { onAdd(schema: LabelSchema): void }) {
   );
 }
 
-function AddLabelListSheet({ onClose, onAdded }: { onClose(): void; onAdded(id: string): void }) {
+function AddLabelListSheet({ focusImport, onClose, onAdded }: { focusImport: boolean; onClose(): void; onAdded(id: string): void }) {
   const update = useLabelSchemaStore((s) => s.update);
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
+
+  async function onImport(file: File | undefined) {
+    if (!file) return;
+    try {
+      const schema = parseLabelSchemaJson(await file.text());
+      const id = addAsNew(update, schema);
+      toast(`Added ${schema.name} (${count(activeLabels(schema).length, 'label')}).`, 'success');
+      onAdded(id);
+    } catch (e) {
+      setError(`Could not read ${file.name}: ${(e as Error).message}`);
+    }
+  }
 
   function add(schema: LabelSchema, unique: boolean) {
     try {
@@ -69,8 +82,9 @@ function AddLabelListSheet({ onClose, onAdded }: { onClose(): void; onAdded(id: 
   return (
     <Sheet
       title="Add a label list"
-      description="Start empty and add labels in Details, or start from an example."
+      description="Start empty and add labels in Details, start from an example, or import a file."
       onClose={onClose}
+      initialFocus={focusImport ? () => document.querySelector<HTMLElement>('[data-reopen="label-list-import"]') : undefined}
       keepOnOutsideClick={!!name}
       footer={
         <>
@@ -100,6 +114,14 @@ function AddLabelListSheet({ onClose, onAdded }: { onClose(): void; onAdded(id: 
           <h3 className="text-body font-medium text-fg">Or start from an example</h3>
           <ExampleButtons onAdd={(s) => add(s, true)} />
         </div>
+        <FilePicker
+          label="Or import a file"
+          help="A label list (.json) exported from TAMIAS. It is added as a new list."
+          accept=".json,application/json"
+          testId="label-list-file"
+          reopen="label-list-import"
+          onFiles={(f) => void onImport(f[0])}
+        />
       </div>
     </Sheet>
   );
@@ -112,8 +134,7 @@ export function LabelListsPage() {
   const profileId = useLabelSchemaStore((s) => s.profileId);
   const update = useLabelSchemaStore((s) => s.update);
   const [selected, setSelected] = useState<string | null>(null);
-  const [sheet, setSheet] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const [sheet, setSheet] = useState<'add' | 'import' | null>(null);
   const current = lists.find((l) => l.id === selected) ?? null;
   const empty = lists.length === 0;
 
@@ -131,23 +152,12 @@ export function LabelListsPage() {
     setSelected(addAsNew(update, schema));
   }
 
-  async function onImport(file: File | undefined) {
-    if (!file) return;
-    try {
-      const schema = parseLabelSchemaJson(await file.text());
-      setSelected(addAsNew(update, schema));
-      toast(`Added ${schema.name} (${count(activeLabels(schema).length, 'label')}).`, 'success');
-    } catch (e) {
-      toast(`Could not read ${file.name}: ${(e as Error).message}`);
-    }
-  }
-
   const addButton = (
-    <Button variant="primary" onClick={() => setSheet(true)}>
+    <Button variant="primary" onClick={() => setSheet('add')}>
       <Plus /> Add label list
     </Button>
   );
-  const importItem = { label: 'Import a file…', icon: <FileJson aria-hidden />, onSelect: () => fileInput.current?.click() };
+  const importItem = { label: 'Import a file…', icon: <FileJson aria-hidden />, onSelect: () => setSheet('import') };
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1" onKeyDown={onKey}>
@@ -157,24 +167,13 @@ export function LabelListsPage() {
             titleId={titleId}
             title="Label lists"
             description="Names, colours and guidelines for segments. Choose the list to use in Review › Segment."
+            wrapActions
             actions={
               <>
                 {!empty && addButton}
                 <OverflowMenu items={[importItem]} />
               </>
             }
-          />
-          <input
-            ref={fileInput}
-            type="file"
-            accept=".json,application/json"
-            className="hidden"
-            tabIndex={-1}
-            aria-hidden
-            onChange={(e) => {
-              void onImport(e.target.files?.[0]);
-              e.target.value = '';
-            }}
           />
           {empty ? (
             <div className="rounded-sm border border-line bg-panel">
@@ -246,9 +245,10 @@ export function LabelListsPage() {
       )}
       {sheet && (
         <AddLabelListSheet
-          onClose={() => setSheet(false)}
+          focusImport={sheet === 'import'}
+          onClose={() => setSheet(null)}
           onAdded={(id) => {
-            setSheet(false);
+            setSheet(null);
             setSelected(id);
           }}
         />

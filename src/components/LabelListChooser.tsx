@@ -43,8 +43,8 @@ export function LabelListChooser() {
   return (
     <div className="space-y-1.5">
       {lists.length > 0 && (
-        <div className="flex items-end gap-2">
-          <Field label="Label list" className="min-w-0 flex-1">
+        <div className="space-y-1">
+          <Field label="Label list">
             <Select
               ref={(el) => {
                 target.current = el;
@@ -61,7 +61,7 @@ export function LabelListChooser() {
               ))}
             </Select>
           </Field>
-          <a href={LIBRARY_LABELS} className={`${LINK} shrink-0 pb-1.5 text-body-sm`}>
+          <a href={LIBRARY_LABELS} className={`${LINK} inline-block text-body-sm`}>
             Manage in Library
           </a>
         </div>

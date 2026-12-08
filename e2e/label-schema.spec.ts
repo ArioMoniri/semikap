@@ -41,8 +41,8 @@ test('an example list is added, edited, reordered with the keyboard, exported an
   await expect(row).toContainText('6');
   await expect(row).toContainText('Review and Evaluate');
   await expect(details(page)).toBeVisible();
-  // One code in this example is marked for checking.
-  await expect(details(page)).toContainText(/\d codes? to check/);
+  // No code in this example is marked for checking (the Brain AVM list has one; see below).
+  await expect(details(page)).toContainText('No codes to check');
 
   // Edit in place: name and guideline are saved when the field is left.
   await details(page).getByLabel('Name of label 1').fill('Liver parenchyma');
@@ -77,8 +77,11 @@ test('an example list is added, edited, reordered with the keyboard, exported an
 
   // Import the file: a second list with its own name; the first stays active.
   await region(page).getByRole('button', { name: 'More actions' }).click();
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: 'Import a file…' }).click()]);
-  await chooser.setFiles(first.path);
+  await page.getByRole('menuitem', { name: 'Import a file…' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Add a label list' });
+  await expect(sheet.getByRole('button', { name: 'Choose file…' })).toBeFocused();
+  await sheet.getByTestId('label-list-file').setInputFiles(first.path);
+  await expect(sheet).toBeHidden();
   const second = listTable(page).getByRole('row', { name: /Abdominal organs \(CT\) 2/ });
   await expect(second).toBeVisible();
   await expect(second).not.toContainText('Review and Evaluate');
@@ -95,6 +98,11 @@ test('the old Settings address opens Label lists, and Settings keeps one row tha
   await page.goto('/#/settings/labels');
   await expect(page.getByRole('heading', { level: 1, name: 'Label lists' })).toBeVisible();
   await expect(page).toHaveURL(/#\/library\/labels$/);
+  // The Brain AVM example marks one code for checking.
+  await region(page).getByRole('button', { name: 'Brain AVM (CT angiography)' }).click();
+  await expect(details(page)).toContainText('1 code to check');
+  await details(page).getByRole('button', { name: 'Checks' }).click();
+  await expect(details(page)).toContainText('AVM nidus:');
 
   await page.keyboard.press('Alt+Shift+0');
   await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
