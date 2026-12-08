@@ -150,7 +150,9 @@ test.describe('with no third-party hosts', () => {
     await expect(page.getByText('Toy demo: tiny made-up encoders on 24 synthetic images.')).toBeVisible();
 
     // The benchmark's own example (Evaluate, foundation encoders) loads both toy encoders and compares them at once.
+    // It is offered while no encoder is loaded, so reload first (a reload unloads models; Library keeps them).
     await page.goto('/#/evaluate/new/cases?kind=foundation');
+    await page.reload();
     const bench = page.getByTestId('foundation-benchmark-panel');
     await bench.getByRole('button', { name: 'Try with example data' }).click();
     const results = page.getByTestId('foundation-bench-encoder-results');

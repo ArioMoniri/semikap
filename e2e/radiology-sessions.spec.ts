@@ -115,7 +115,15 @@ test.describe('study and profile state', () => {
       const old = { id: 'old-1', kind: 'image', name: 'legacy-scan.nii.gz', path: 'legacy-scan.nii.gz', bytes: 4096, loadedAt: '2026-01-01T00:00:00Z' };
       localStorage.setItem('tamias.recentFiles.v1', JSON.stringify([old]));
     });
-    const go = (hash: string) => page.evaluate((h) => void (window.location.hash = h), hash);
+    // Show a page without reloading. A profile switch can change the page while the address
+    // stays the same, so step through Home when the hash would not change.
+    const go = async (hash: string) => {
+      if (new URL(page.url()).hash === hash) {
+        await page.evaluate(() => void (window.location.hash = '#/home'));
+        await expect(page).toHaveURL(/#\/home$/);
+      }
+      await page.evaluate((h) => void (window.location.hash = h), hash);
+    };
     const recent = page.getByText('legacy-scan.nii.gz');
     // Settings › Files is one summary line; Show opens its lists.
     const showFiles = async () => {
@@ -140,7 +148,16 @@ test.describe('study and profile state', () => {
       await expect(current).toContainText('Toy encoder A');
     };
     // Benchmark settings show once a model of the kind is loaded (no configuration before data).
-    const benchmark = () => go('#/evaluate/new/cases?kind=foundation');
+    // Right after a profile switch the new profile's draft can open at step 1; choose the type then.
+    const benchmark = async () => {
+      await go('#/evaluate/new/cases?kind=foundation');
+      const type = page.getByRole('radio', { name: /^Foundation encoders/ });
+      await expect(bench.or(type).first()).toBeVisible();
+      if (await type.isVisible()) {
+        await type.check();
+        await page.getByRole('button', { name: 'Next: choose the cases' }).click();
+      }
+    };
 
     await page.goto('/#/settings/storage');
     await showFiles();
@@ -159,6 +176,8 @@ test.describe('study and profile state', () => {
     await profiles.getByLabel('New profile name').fill('Reader2');
     await profiles.getByRole('button', { name: 'Create profile' }).click();
     await expect(page.getByRole('button', { name: 'Profile: Reader2' })).toBeVisible();
+    // The comparison draft is per profile; open the benchmark again for Reader2.
+    await benchmark();
     await expect(bench.getByText('No embedding model loaded')).toBeVisible();
     await go('#/review/radiology/run');
     await expect(picker.getByText('No models in Library yet. Add one to run it here.')).toBeVisible();
@@ -178,6 +197,8 @@ test.describe('study and profile state', () => {
     const again = await openProfiles(page);
     await again.getByRole('button', { name: 'Local', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Profile: Local' })).toBeVisible();
+    // Local's comparison draft (the benchmark) may reopen on the switch; Storage is where the files are listed.
+    await go('#/settings/storage');
     await showFiles();
     await expect(recent).toBeVisible();
     await go('#/review/radiology/run');

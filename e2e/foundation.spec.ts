@@ -24,7 +24,8 @@ async function loadModel(page: Page, manifest: string, files: string[], name: st
   await expect(sheet.getByTestId('foundation-license')).toContainText('Apache-2.0');
   await sheet.getByTestId('add-model-save').click();
   await expect(sheet).toBeHidden({ timeout: 60_000 });
-  await expect(page.getByText(`Added ${name} to Library.`)).toBeVisible();
+  // The toast names the model as the runner does, with its precision ("… 1.0.0 (fp32)").
+  await expect(page.getByRole('status').filter({ hasText: `Added ${name}` }).first()).toContainText('to Library.');
 }
 
 /** Evaluate › New comparison › Cases for "foundation encoders": the benchmark. */
@@ -58,6 +59,8 @@ test('toy encoders: load from local files, compare by kNN, probe and CKA', async
   // Benchmark: all three encoders on the labelled set.
   await openBenchmark(page);
   const bench = page.getByTestId('foundation-benchmark-panel');
+  // The page shows without a reload, so wait for its model list before ticking.
+  await expect(bench.getByRole('checkbox', { name: /^Toy encoder/ })).toHaveCount(3);
   for (const box of await bench.locator('input[type="checkbox"]').all()) await box.check();
   await page.getByTestId('foundation-bench-images').setInputFiles(join(FX, 'images'));
   await page.getByTestId('foundation-bench-csv').setInputFiles(join(FX, 'images', 'labels.csv'));
