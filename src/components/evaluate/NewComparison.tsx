@@ -16,6 +16,8 @@ import {
   casesTable,
   chooseDataset,
   chooseLibraryDataset,
+  chooseReads,
+  chosenReads,
   datasetCoverage,
   chooseSource,
   chooseType,
@@ -44,6 +46,8 @@ import {
 } from '../../lib/benchmark/comparison-setup';
 import { comparisonProblem, MAX_NAME, type CaseSource } from '../../lib/benchmark/comparisons';
 import { shortVersion } from '../../lib/datasets/store';
+import { readsLabel } from '../../lib/benchmark/reads';
+import { ReadsImport } from './ReadsImport';
 import { addExampleResults } from '../../lib/benchmark/example-import';
 import { pairImagesAndMasks } from '../../lib/benchmark/batch';
 import type { BatchProgress } from '../../lib/benchmark/batch-runner';
@@ -81,8 +85,10 @@ function stepHelp(step: SetupStep, d: SetupDraft): string {
       if (d.type === 'segmentation') return 'Run both models here, import scores computed elsewhere, or use a dataset from Library.';
       if (d.type === 'classification') return 'Import a file with a score and a label per case, once per model.';
       if (d.type === 'agent-workups') return 'Import the trace files your agent wrote, one per model or all in one.';
+      if (d.type === 'readers') return 'Import a table of reads: a row per case, a column per reader and one for the AI.';
       return 'Run the encoder benchmark on your images, then choose its results.';
     case 'models':
+      if (d.type === 'readers') return 'The AI comes from the table. Readers are shown as Reader 1, 2… here and in exports.';
       return d.source === 'images'
         ? 'Each model runs on every case. Choose two from Library.'
         : 'Choose two or more. The verdict uses the cases they share.';
@@ -353,6 +359,15 @@ export function NewComparison({
   }, [ready, draft.source, library, newestLibrary]);
   const coverage = datasetCoverage(draft, ctx);
 
+  // Readers vs AI: the newest table of reads until one is chosen, or when the chosen one is gone.
+  const readsList = ctx.reads ?? [];
+  const reads = chosenReads(draft, ctx);
+  const newestReads = readsList[readsList.length - 1]?.id ?? null;
+  useEffect(() => {
+    if (!ready || draft.type !== 'readers' || reads || !newestReads) return;
+    setDraft((d) => chooseReads(d, newestReads));
+  }, [ready, draft.type, reads, newestReads]);
+
   // A new step: its issues are hidden until Next is pressed, and focus goes to its title.
   const first = useRef(true);
   useEffect(() => {
@@ -552,7 +567,18 @@ export function NewComparison({
             </Select>
           </Field>
         ))}
-      {draft.source && draft.source !== 'dataset' && draft.type !== 'agent-workups' && !(draft.type === 'segmentation' && draft.source === 'images') &&
+      {draft.type === 'readers' && readsList.length > 0 && (
+        <Field label="Reads to compare" help="Each import of a table is a separate choice.">
+          <Select value={draft.reads ?? ''} onChange={(e) => update((d) => chooseReads(d, e.target.value))}>
+            {readsList.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.ai.name} · {readsLabel(t)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
+      {draft.source && draft.source !== 'dataset' && draft.type !== 'agent-workups' && draft.type !== 'readers' && !(draft.type === 'segmentation' && draft.source === 'images') &&
         datasets.length > 0 && (
           <Field label="Results to compare" help="Each import of a file, and each run, is a separate choice.">
             <Select value={draft.dataset ?? ''} onChange={(e) => update((d) => chooseDataset(d, e.target.value))}>
@@ -663,6 +689,10 @@ export function NewComparison({
           ? library
             ? `${library.name}, version ${shortVersion(library.version)} · ${count(library.cases.length, 'case')}`
             : null
+          : draft.type === 'readers'
+            ? reads
+              ? readsLabel(reads)
+              : null
           : draft.type === 'agent-workups'
           ? `${count(new Set(ctx.traces.map((t) => t.caseId)).size, 'case')} in imported traces`
           : chosenSet
@@ -751,7 +781,9 @@ export function NewComparison({
 
   // Step 2's tool for bringing cases in: open while there is nothing to choose, folded after.
   const tool =
-    draft.type === 'agent-workups' ? (
+    draft.type === 'readers' ? (
+      <ReadsImport profileId={profileId} onAdded={(t) => update((d) => chooseReads(d, t.id))} />
+    ) : draft.type === 'agent-workups' ? (
       <TraceEvalPanel key={`traces-${profileId ?? ''}`} />
     ) : draft.type === 'classification' ? (
       <BenchmarkClassifyPanel />
@@ -761,7 +793,9 @@ export function NewComparison({
       <BenchmarkResultsImportPanel />
     ) : null;
   const toolTitle =
-    draft.type === 'agent-workups'
+    draft.type === 'readers'
+      ? 'Table of reads'
+      : draft.type === 'agent-workups'
       ? 'Trace files'
       : draft.type === 'classification'
         ? 'Classification results'
@@ -771,7 +805,9 @@ export function NewComparison({
   const haveCases =
     draft.type === 'agent-workups'
       ? ctx.traces.length > 0
-      : draft.source === 'dataset'
+      : draft.type === 'readers'
+        ? readsList.length > 0
+        : draft.source === 'dataset'
         ? (coverage?.models.length ?? 0) > 0
         : datasets.length > 0;
   const [toolOpen, setToolOpen] = useState<boolean | null>(null);
@@ -872,7 +908,7 @@ export function NewComparison({
             <Kpi label="Cases" value={preview.cases ?? '—'} note={preview.casesNote} />
             <Kpi label="Models" value={preview.models.length || '—'} note={preview.models.length ? suggestedName(preview.models) : null} />
             <Kpi
-              label={draft.source === 'images' ? 'Cases from' : draft.source === 'dataset' ? 'Dataset' : 'Results'}
+              label={draft.source === 'images' ? 'Cases from' : draft.source === 'dataset' ? 'Dataset' : draft.type === 'readers' ? 'Reads' : 'Results'}
               value={
                 draft.source === 'images'
                   ? 'This device'
@@ -930,6 +966,39 @@ export function NewComparison({
                 {tool}
               </CollapsibleSection>
             </div>
+          )}
+          {step !== 'type' && draft.type === 'readers' && reads && (
+            <Table aria-label="First cases with each reader's read and the AI's">
+              <THead>
+                <tr>
+                  <Th>Case</Th>
+                  {reads.readers.map((r) => (
+                    <Th key={r}>{r}</Th>
+                  ))}
+                  <Th>{reads.ai.name}</Th>
+                </tr>
+              </THead>
+              <tbody>
+                {reads.cases.slice(0, 8).map((c, i) => (
+                  <Tr key={c}>
+                    <Td className="font-mono text-body-sm">{c}</Td>
+                    {reads.values[i]!.map((v, j) => (
+                      <Td key={j} className={v === null ? 'text-subtle' : undefined}>
+                        {v ?? 'Not read'}
+                      </Td>
+                    ))}
+                    <Td>{reads.ai.values[i] ?? 'Not read'}</Td>
+                  </Tr>
+                ))}
+                {reads.cases.length > 8 && (
+                  <Tr>
+                    <Td colSpan={reads.readers.length + 2} className="text-muted">
+                      {reads.cases.length - 8} more
+                    </Td>
+                  </Tr>
+                )}
+              </tbody>
+            </Table>
           )}
           {step !== 'type' && casesPreview}
           {step === 'type' && (

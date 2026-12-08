@@ -4,7 +4,9 @@ import {
   READER_BAND_NOTE,
   bandVerdict,
   isCaseKey,
+  majorityRead,
   modelsAgainstReaders,
+  readersVsAi,
   pairedDifference,
   readerBand,
   type ReaderCaseAgreement,
@@ -156,5 +158,65 @@ describe('report: models against reader variability', () => {
   it('leaves the section out without reader data', () => {
     const html = generateHtmlReport({ profileName: 'P', generatedAt: '2026-12-01T00:00:00.000Z', records: [], summary: [] });
     expect(html).not.toContain('reader variability');
+  });
+});
+
+describe('readers against a reference, on case-level reads', () => {
+  // 12 cases, 4 readers, an AI. Reader 4 disagrees with the others on cases 0–3.
+  const N = 12;
+  const truth = Array.from({ length: N }, (_, i) => (i % 2 === 0 ? 'present' : 'absent'));
+  const flip = (v: string) => (v === 'present' ? 'absent' : 'present');
+  const values = truth.map((t, i) => ['Reader 1', 'Reader 2', 'Reader 3', 'Reader 4'].map((_, j) => (j === 3 && i < 4 ? flip(t) : t)));
+
+  it('the majority of the reads, or none on a tie', () => {
+    expect(majorityRead(['a', 'a', 'b'])).toBe('a');
+    expect(majorityRead(['a', 'b'])).toBeNull();
+    expect(majorityRead([null, 'Yes', ' yes '])).toBe('yes');
+    expect(majorityRead([null, null])).toBeNull();
+  });
+
+  it('with a consensus reference, each reader is scored against the others (leave-one-out); the AI against all readers', () => {
+    const ai = truth.map((t, i) => (i < 2 ? flip(t) : t));
+    const r = readersVsAi({ readers: ['Reader 1', 'Reader 2', 'Reader 3', 'Reader 4'], values, ai });
+    expect(r.reference).toBe('consensus');
+    // Reader 4 against Readers 1–3: wrong on 4 of 12.
+    expect(r.readers.find((x) => x.reader === 'Reader 4')).toEqual({ reader: 'Reader 4', agreement: 8 / 12, cases: 12 });
+    // Reader 1 against Readers 2–4: on cases 0–3 that is a tie (2 against 1 is not a tie: 2 of 3 agree), so it counts.
+    expect(r.readers.find((x) => x.reader === 'Reader 1')!.agreement).toBe(1);
+    // The AI against the full consensus (all four readers).
+    expect(r.ai).toEqual({ agreement: 10 / 12, cases: 12 });
+    expect(r.sharedCases).toBe(12);
+  });
+
+  it('leave-one-out changes a reader’s score; the AI uses the full consensus either way', () => {
+    // Reader 2 flips cases 0–5, Reader 3 cases 0–2. With itself in the consensus Reader 1 looks right on every case it can be judged on.
+    const four = truth.map((t, i) => [t, i < 6 ? flip(t) : t, i < 3 ? flip(t) : t, t]);
+    const names = ['Reader 1', 'Reader 2', 'Reader 3', 'Reader 4'];
+    const loo = readersVsAi({ readers: names, values: four, ai: truth });
+    const full = readersVsAi({ readers: names, values: four, ai: truth }, { leaveOneOut: false });
+    expect(loo.readers[0]).toEqual({ reader: 'Reader 1', agreement: 9 / 12, cases: 12 });
+    expect(full.readers[0]).toEqual({ reader: 'Reader 1', agreement: 1, cases: 9 });
+    // The AI: the full consensus (a tie on cases 0–2 leaves them out), the same either way.
+    expect(loo.ai).toEqual({ agreement: 1, cases: 9 });
+    expect(full.ai).toEqual(loo.ai);
+  });
+
+  it('with a reference column, everyone is scored against it', () => {
+    const ai = truth.slice();
+    const reference = truth.map((t, i) => (i === 0 ? flip(t) : t));
+    const r = readersVsAi({ readers: ['Reader 1', 'Reader 2', 'Reader 3', 'Reader 4'], values, ai, reference });
+    expect(r.reference).toBe('column');
+    expect(r.ai.agreement).toBe(11 / 12);
+    expect(r.readers[0]!.agreement).toBe(11 / 12);
+  });
+
+  it('gives reader-pair agreement and the paired difference, AI minus the readers, with an interval', () => {
+    const r = readersVsAi({ readers: ['Reader 1', 'Reader 2', 'Reader 3', 'Reader 4'], values, ai: truth.slice() });
+    expect(r.pairs?.pairs).toBe(6);
+    expect(r.pairs?.max).toBe(1);
+    expect(r.pairs?.min).toBe(8 / 12);
+    expect(r.difference?.n).toBe(12);
+    expect(r.difference!.mean).toBeGreaterThan(0);
+    expect(r.difference!.low).toBeLessThan(r.difference!.high);
   });
 });

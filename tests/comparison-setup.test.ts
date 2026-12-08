@@ -34,6 +34,8 @@ import {
   libraryChoice,
   SOURCE_OPTIONS,
   typeOption,
+  chooseReads,
+  isAvailable,
   type LibraryDatasetChoice,
   type SetupContext,
   type SetupDraft,
@@ -41,6 +43,8 @@ import {
 import { pseudonym } from '../src/lib/benchmark/export-privacy';
 import { currentVersion, importDatasetManifest } from '../src/lib/datasets/store';
 import { memoryKV } from '../src/lib/state/profile-data';
+import { readsFromTable, type ReadsTable } from '../src/lib/benchmark/reads';
+import type { Table } from '../src/lib/stats/table-import';
 import { exampleResultsFile } from '../src/lib/benchmark/example-results';
 import { parseSegResultsFile } from '../src/lib/stats/results-import';
 import { segRowsToRecords } from '../src/lib/benchmark/import-records';
@@ -91,7 +95,7 @@ async function exampleDraft(): Promise<{ d: SetupDraft; c: SetupContext }> {
 }
 
 describe('step 1: what are you comparing?', () => {
-  it('offers the comparison types, with Detection and Readers vs AI not available yet', () => {
+  it('offers the comparison types, with Detection not available yet', () => {
     expect(TYPE_OPTIONS.map((t) => t.id)).toEqual([
       'segmentation',
       'classification',
@@ -100,13 +104,14 @@ describe('step 1: what are you comparing?', () => {
       'detection',
       'readers',
     ]);
-    expect(TYPE_OPTIONS.filter((t) => t.sources.length === 0).map((t) => t.id)).toEqual(['detection', 'readers']);
+    expect(TYPE_OPTIONS.filter((t) => t.sources.length === 0).map((t) => t.id)).toEqual(['detection']);
+    expect(TYPE_OPTIONS.find((t) => t.id === 'readers')?.unavailable).toBeUndefined();
     for (const t of TYPE_OPTIONS) expect(t.description.length).toBeLessThanOrEqual(120);
   });
 
   it('needs an available type', () => {
     expect(stepIssues('type', EMPTY_DRAFT, ctx())).toEqual(['Choose what you are comparing.']);
-    expect(stepIssues('type', { ...EMPTY_DRAFT, type: 'readers' }, ctx())[0]).toMatch(/not available/);
+    expect(stepIssues('type', { ...EMPTY_DRAFT, type: 'detection' }, ctx())[0]).toMatch(/not available/);
     expect(stepIssues('type', chooseType(EMPTY_DRAFT, 'segmentation'), ctx())).toEqual([]);
   });
 
@@ -516,5 +521,67 @@ describe('step 2: cases from a Library dataset', () => {
       { caseId: await pseudonym(SALT, 'case', 'case001'), reference: true },
       { caseId: await pseudonym(SALT, 'case', 'case002'), reference: false },
     ]);
+  });
+});
+
+describe('Readers vs AI', () => {
+  const SALT2 = 'e'.repeat(64);
+  async function readsCtx(): Promise<{ c: SetupContext; reads: ReadsTable }> {
+    const t = {
+      header: ['case', 'A', 'B', 'C', 'D', 'AI'],
+      rows: Array.from({ length: 12 }, (_, i) => [`c${i}`, 'yes', 'yes', i < 2 ? 'no' : 'yes', 'yes', 'yes']),
+      rowNumbers: Array.from({ length: 12 }, (_, i) => i + 2),
+      decimalComma: false,
+    } as unknown as Table;
+    const reads = await readsFromTable(t, { ai: 5, reference: null }, SALT2, '2026-12-08T10:00:00Z');
+    return { c: ctx({ reads: [reads] }), reads };
+  }
+
+  it('is available, from a table of reads', () => {
+    expect(isAvailable('readers')).toBe(true);
+    expect(typeOption('readers').sources).toEqual(['import']);
+    expect(chooseType(EMPTY_DRAFT, 'readers').source).toBe('import');
+    expect(applyQuery(EMPTY_DRAFT, { kind: 'readers' })).toMatchObject({ type: 'readers', source: 'import' });
+  });
+
+  it('step 2 needs a table of reads, then the one chosen', async () => {
+    const d = chooseType(EMPTY_DRAFT, 'readers');
+    expect(stepIssues('cases', d, ctx())).toEqual(['Import a table of reads.']);
+    const { c, reads } = await readsCtx();
+    expect(stepIssues('cases', d, c)).toEqual(['Choose the reads to compare.']);
+    expect(stepIssues('cases', chooseReads(d, reads.id), c)).toEqual([]);
+    expect(setupPreview(chooseReads(d, reads.id), c)).toMatchObject({ cases: 12, casesNote: '4 readers' });
+  });
+
+  it('step 3 offers the AI column and needs it', async () => {
+    const { c, reads } = await readsCtx();
+    const d = chooseReads(chooseType(EMPTY_DRAFT, 'readers'), reads.id);
+    expect(modelOptions(d, c).map((o) => [o.id, o.name, o.detail])).toEqual([['ai', 'AI', '12 cases']]);
+    expect(stepIssues('models', d, c)).toEqual(['Choose the AI to set against the readers.']);
+    expect(stepIssues('models', toggleModel(d, 'ai', true), c)).toEqual([]);
+  });
+
+  it('saves the AI and the readers by "Reader N", and points at the reads', async () => {
+    const { c, reads } = await readsCtx();
+    const d = toggleModel(chooseReads(chooseType(EMPTY_DRAFT, 'readers'), reads.id), 'ai', true);
+    expect(draftName(d, c)).toBe('Readers vs AI');
+    const saved = comparisonFromDraft(d, c, []);
+    expect(saved).toMatchObject({
+      name: 'Readers vs AI',
+      type: 'readers',
+      source: 'import',
+      cases: 12,
+      models: [
+        { id: 'ai', name: 'AI' },
+        { id: 'reader-1', name: 'Reader 1' },
+        { id: 'reader-2', name: 'Reader 2' },
+        { id: 'reader-3', name: 'Reader 3' },
+        { id: 'reader-4', name: 'Reader 4' },
+      ],
+      results: { store: 'reads', readsId: reads.id },
+    });
+    // The draft keeps the reads by id only.
+    expect(sanitizeDraft({ ...d, reads: 'C:/my reads.csv' }).reads).toBeNull();
+    expect(sanitizeDraft(d).reads).toBe(reads.id);
   });
 });
