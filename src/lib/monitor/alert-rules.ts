@@ -22,7 +22,7 @@
 import { wilsonInterval } from '../benchmark/concordance';
 import { scanIdentifierText } from '../benchmark/network-log';
 import { fieldLabel } from '../ui/format';
-import type { TermId } from '../ui/glossary';
+import { term, type TermId } from '../ui/glossary';
 import {
   concordanceSeries,
   monitorConcordance,
@@ -541,7 +541,7 @@ const BUILT_IN: ReadonlyArray<{ layer: DriftLayer; name: string; watches: string
     watches: 'Agreement with the reader',
     condition: (l) => [
       'Falls from the baseline: past the ',
-      { term: 'cusum', text: `running-total limit ${l.cusumH} (CUSUM)` },
+      { term: 'cusum', text: `running-total limit ${l.cusumH}` },
       ', or a clear drop (',
       { term: 'alpha', text: `p below ${l.alpha}` },
       ')',
@@ -553,9 +553,9 @@ const BUILT_IN: ReadonlyArray<{ layer: DriftLayer; name: string; watches: string
     watches: 'AI positive rate and scores',
     condition: (l) => [
       'Moves from the baseline: past the ',
-      { term: 'cusum', text: `running-total limit ${l.cusumH} (CUSUM)` },
+      { term: 'cusum', text: `running-total limit ${l.cusumH}` },
       ', or a ',
-      { term: 'page-hinkley', text: 'gradual shift (Page-Hinkley)' },
+      { term: 'page-hinkley', text: 'gradual shift' },
     ],
   },
   {
@@ -763,6 +763,14 @@ export function firingTerms(t: StopRuleTrigger): TermId[] {
   if (Object.hasOwn(METHOD_TERMS, t.rule)) out.push(METHOD_TERMS[t.rule]!);
   if (t.pAdjustment === 'holm') out.push('holm');
   return out;
+}
+
+/**
+ * How a firing was found, by plain name ("Running-total limit"), each with the
+ * Term that holds its technical name (CUSUM), as Agreement shows them.
+ */
+export function firingMethods(t: StopRuleTrigger): { term: TermId; text: string }[] {
+  return firingTerms(t).map((id) => ({ term: id, text: term(id).label }));
 }
 
 /**

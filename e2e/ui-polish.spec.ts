@@ -11,7 +11,8 @@ import { addModelSheet, dropFiles, example } from './fixtures/ohif';
 /** Line boxes of an inline element's text: 1 when it does not wrap. */
 const lines = (l: Locator) => l.evaluate((el) => el.getClientRects().length);
 
-test('Library: a licence id stays on one line in the table', async ({ page }) => {
+/** Library › Models with the three example models, the first open in Details (the table at its narrowest). */
+async function libraryWithModels(page: Page): Promise<Locator> {
   await page.goto('/#/library/models');
   const library = page.getByRole('main', { name: 'Library' });
   for (const f of ['liver_vessel_band', 'avm_vessel_bandpass', 'threshold_seg']) {
@@ -22,9 +23,13 @@ test('Library: a licence id stays on one line in the table', async ({ page }) =>
     await sheet.getByTestId('add-model-save').click();
     await expect(sheet).toBeHidden();
   }
-  // With Details open the table is at its narrowest.
   await library.getByTestId('library-row').first().getByRole('button').first().click();
   await expect(page.getByRole('complementary', { name: 'Details' }).getByTestId('model-details')).toBeVisible();
+  return library;
+}
+
+test('Library: a licence id stays on one line in the table', async ({ page }) => {
+  const library = await libraryWithModels(page);
   const licences = library.getByTestId('library-licence');
   await expect(licences).toHaveCount(3);
   for (const l of await licences.all()) {
@@ -108,4 +113,66 @@ test('Monitor › Overview: the latest 30 days fit on one line', async ({ page }
   const range = page.getByTestId('monitor-last30');
   await expect(range).toHaveText('28 May to 26 Jun 2024');
   expect(await lines(range)).toBe(1);
+});
+
+test('Monitor › Alerts: the running-total limit and gradual shift by their plain names, as in Agreement', async ({ page }) => {
+  await page.goto('/#/monitor/agreement');
+  const panel = page.getByTestId('monitoring-panel');
+  await panel.getByRole('button', { name: 'Use the sample records' }).click();
+  await expect(panel).toContainText('200 exams');
+  await panel.getByRole('button', { name: /Review in Alerts/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Alerts' })).toBeVisible();
+  const stop = panel.getByTestId('monitoring-stop-rules');
+  for (const g of await stop.getByTestId('stop-rule-group').all()) {
+    const closed = g.getByRole('button', { expanded: false }).first();
+    if (await closed.count()) await closed.click();
+  }
+  const methods = stop.getByTestId('firing-evidence');
+  await expect(methods.first()).toBeVisible();
+  // innerText leaves out the closed glossary tips, which keep the technical names.
+  const shown = await page.locator('body').innerText();
+  expect(shown).toContain('running-total limit 4');
+  expect(shown).toContain('or a gradual shift');
+  expect(shown).toMatch(/Method\s+Running-total limit/);
+  expect(shown).toMatch(/Method\s+Gradual shift check/);
+  expect(shown).not.toMatch(/CUSUM|Page-Hinkley/);
+  await expect(stop.getByRole('button', { name: 'Running-total limit', exact: true }).first()).toHaveAccessibleDescription(/CUSUM/);
+});
+
+test.describe('at 1024 px', () => {
+  test.use({ viewport: { width: 1024, height: 768 } });
+
+  test('Readers vs AI: the reference line wraps as left-aligned text, its Term on a short phrase', async ({ page }) => {
+    const result = await runExampleReads(page);
+    const line = result.getByTestId('readers-reference');
+    const term = line.getByRole('button', { name: 'the other readers’ majority', exact: true });
+    await expect(term).toBeVisible();
+    const box = await term.evaluate((el) => ({
+      height: el.getBoundingClientRect().height,
+      lineHeight: parseFloat(getComputedStyle(el).lineHeight),
+      align: getComputedStyle(el).textAlign,
+    }));
+    expect(box.height).toBeLessThan(box.lineHeight * 1.5);
+    expect(box.align).toBe('left');
+    expect(await line.innerText()).toMatch(/^Each reader is scored against the other readers’ majority, and the AI against that same majority/);
+  });
+
+  test('Library: the models table fits; columns left out say where they are', async ({ page }) => {
+    const library = await libraryWithModels(page);
+    const table = library.getByRole('table', { name: 'Models' });
+    const fits = await table.evaluate((t) => t.parentElement!.scrollWidth <= t.parentElement!.clientWidth);
+    expect(fits).toBe(true);
+    for (const name of ['Name', 'Kind', 'Licence', 'Check']) await expect(table.getByRole('columnheader', { name })).toBeVisible();
+    await expect(table.getByRole('columnheader', { name: 'Source' })).toBeHidden();
+    await expect(table.getByRole('columnheader', { name: 'Added' })).toBeHidden();
+    await expect(library.getByTestId('library-hidden-columns')).toHaveText('Source and date added are in Details.');
+  });
+});
+
+test('Library at 1440 px: all six columns fit, with no note', async ({ page }) => {
+  const library = await libraryWithModels(page);
+  const table = library.getByRole('table', { name: 'Models' });
+  expect(await table.evaluate((t) => t.parentElement!.scrollWidth <= t.parentElement!.clientWidth)).toBe(true);
+  for (const name of ['Name', 'Kind', 'Licence', 'Source', 'Added', 'Check']) await expect(table.getByRole('columnheader', { name })).toBeVisible();
+  await expect(library.getByTestId('library-hidden-columns')).toBeHidden();
 });

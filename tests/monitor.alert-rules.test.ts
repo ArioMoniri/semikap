@@ -14,6 +14,7 @@ import {
   newFiringsAnnouncement,
   prevPeriod,
   firingTerms,
+  firingMethods,
   latestValue,
   nextSteps,
   type RuleChecks,
@@ -678,7 +679,7 @@ describe('review round 2 (#101)', () => {
       expect(text).not.toMatch(/early.warning/i);
     }
     const perf = rows.find((r) => r.name === 'Agreement drift')!;
-    expect(perf.parts).toContainEqual({ term: 'cusum', text: 'running-total limit 4 (CUSUM)' });
+    expect(perf.parts).toContainEqual({ term: 'cusum', text: 'running-total limit 4' });
     for (const r of rows) {
       for (const p of r.parts ?? []) if (typeof p === 'string') expect(p).not.toMatch(/p below/);
     }
@@ -763,6 +764,28 @@ describe('drift alarm messages in plain words', () => {
       const parts = alarmMessageParts(a.message);
       expect(parts.map((p) => (typeof p === 'string' ? p : p.text)).join('')).toBe(a.message);
       expect(parts.some((p) => typeof p !== 'string')).toBe(true);
+    }
+  });
+});
+
+describe('Alerts names the methods as Agreement does (#119)', () => {
+  it('built-in conditions say "running-total limit" and "gradual shift"; CUSUM and Page-Hinkley are only in the Term', () => {
+    const rows = ruleRows([], [], LIMITS, 'read', CHECKED).filter((r) => r.builtIn);
+    const out = rows.find((r) => r.name === 'AI output drift')!;
+    expect(out.parts).toContainEqual({ term: 'cusum', text: 'running-total limit 4' });
+    expect(out.parts).toContainEqual({ term: 'page-hinkley', text: 'gradual shift' });
+    for (const r of rows) expect(r.condition, r.name).not.toMatch(/CUSUM|Page-Hinkley/);
+  });
+
+  it("a firing's method is shown by its plain name; the technical name is in the Term", () => {
+    const ts = stopRuleTriggers(sample, drift);
+    const cusum = ts.find((t) => t.rule === 'bernoulli-cusum')!;
+    expect(firingMethods(cusum)).toEqual([{ term: 'cusum', text: 'Running-total limit' }]);
+    const ph = ts.find((t) => t.rule === 'page-hinkley')!;
+    expect(firingMethods(ph)).toEqual([{ term: 'page-hinkley', text: 'Gradual shift check' }]);
+    for (const t of ts) {
+      expect(firingMethods(t).map((m) => m.term)).toEqual(firingTerms(t));
+      for (const m of firingMethods(t)) expect(m.text, t.rule).not.toMatch(/CUSUM|Page-Hinkley|\(/);
     }
   });
 });

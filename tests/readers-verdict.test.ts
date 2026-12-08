@@ -123,3 +123,14 @@ describe('readersMeta', () => {
     expect(readersMeta(1, 1, false)).toEqual(['1 reader, 1 case the AI is judged on']);
   });
 });
+
+describe('the reference line keeps its Term short (#119)', () => {
+  it('puts the leave-one-out Term on "the other readers’ majority", inside the sentence', () => {
+    const v = readersVerdict(result(0.8, [0.7, 0.9, 0.85]));
+    expect(v.referenceTerm).toBe('the other readers’ majority');
+    expect(v.reference).toContain(v.referenceTerm!);
+  });
+  it('has no Term with a reference column', () => {
+    expect(readersVerdict({ ...result(0.8, [0.7, 0.9, 0.85]), reference: 'column' }).referenceTerm).toBeUndefined();
+  });
+});

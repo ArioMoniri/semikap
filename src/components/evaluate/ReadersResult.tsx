@@ -37,6 +37,7 @@ import { KeyValue } from '../ui/Panel';
 import { StatusDot } from '../ui/Tag';
 import { Table, THead, Th, Td, Tr } from '../ui/Table';
 import { Term } from '../ui/Term';
+import type { TermId } from '../../lib/ui/glossary';
 import { useReads } from './useReads';
 
 const pct = (x: number) => (Number.isFinite(x) ? `${(x * 100).toFixed(1)}%` : '—');
@@ -118,7 +119,7 @@ function Loaded({ reads, name }: { reads: ReadsTable; name: string }) {
         </p>
         <RangeDot r={r} v={v} aiName={reads.ai.name} />
         <p className="text-body-sm text-muted" data-testid="readers-reference">
-          {r.reference === 'consensus' ? <Term id="leave-one-out">{v.reference}</Term> : v.reference} {v.point}
+          {v.referenceTerm ? <TermIn text={v.reference} words={v.referenceTerm} id="leave-one-out" /> : v.reference} {v.point}
         </p>
         <p className="text-body-sm text-muted" data-testid="readers-mrmc">
           {MRMC_BEFORE}
@@ -221,4 +222,17 @@ export function ReadersResult({ comparison: c }: { comparison: Comparison }) {
     return <EmptyState title="This comparison's reads are no longer kept">Import the table again and set up a new comparison.</EmptyState>;
   }
   return <Loaded reads={reads} name={c.models[0]?.name ?? reads.ai.name} />;
+}
+
+/** `text` with a Term on `words`, so a long sentence wraps as text and only a short phrase is the Term. */
+function TermIn({ text, words, id }: { text: string; words: string; id: TermId }) {
+  const at = text.indexOf(words);
+  if (at < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, at)}
+      <Term id={id}>{words}</Term>
+      {text.slice(at + words.length)}
+    </>
+  );
 }
