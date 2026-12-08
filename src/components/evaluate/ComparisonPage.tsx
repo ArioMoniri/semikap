@@ -17,7 +17,7 @@
  * comparisons keep their single trace view. Rename and delete are here.
  */
 
-import { useId, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { COMPARISON_TYPE_LABELS, MAX_NAME, type Comparison } from '../../lib/benchmark/comparisons';
 import { boundResults } from '../../lib/benchmark/comparison-verdict';
@@ -32,7 +32,7 @@ import {
 } from '../../lib/benchmark/comparison-summary';
 import { headlineMetrics } from '../../lib/benchmark/answer';
 import { displayNames, metricInfo, type MetricInfo } from '../../lib/benchmark/verdict';
-import { defaultCompareMetric, isBuiltinMetric, metricMapsByModel, type CompareMetric } from '../../lib/eval/compare-records';
+import { casePairing, defaultCompareMetric, isBuiltinMetric, metricMapsByModel, type CompareMetric } from '../../lib/eval/compare-records';
 import type { BenchmarkRecord } from '../../lib/benchmark/types';
 import { useComparisonStore } from '../../lib/state/comparisonStore';
 import { COMPARISON_TABS, COMPARISON_TAB_TITLES, type ComparisonTab } from '../../lib/ui/evaluate-route';
@@ -56,8 +56,12 @@ import { SubgroupsTab } from './ComparisonSubgroups';
 import { useComparisonAnswer, usePairedComparison, type PairedComparison } from '../usePairedComparison';
 import { useLastShown, useSameItems } from '../useSteady';
 
-/** Where "Open in viewer" goes: Review's Open step, to open the case's image from this device. */
+/**
+ * Where "Open Review" goes: Review's Open step, to open the case's image from
+ * this device. There is no link to one case yet, so the label says Review.
+ */
 const VIEWER_HREF = '#/review/radiology/open';
+const VIEWER_TIP = "Opens Review, where you open this case's image from this device. It does not open the case itself.";
 
 /** The tabs drawn from today's Evaluate pages, for this comparison's results. */
 export interface ComparisonViews {
@@ -186,6 +190,8 @@ function Loaded({
   const counted = useMemo(() => newestPerCase(boundAll), [boundAll]);
   const boundRecords = counted.records;
   const paired = usePairedComparison(boundRecords);
+  // The Cases tab counts the rows it shows today, which can differ from the saved count.
+  const casesFound = useDeciding(paired).rows.length;
 
   const traceBinding = useMemo(
     () => (c.results.store === 'traces' ? { files: c.results.traceFiles, models: c.models.map((m) => m.id) } : undefined),
@@ -297,6 +303,7 @@ function Loaded({
           <Tabs
             label="Comparison"
             idBase={tabsId}
+            activation="manual"
             value={tab}
             onChange={onTab}
             className="px-0"
@@ -306,10 +313,10 @@ function Loaded({
                     id: t,
                     label: (
                       <>
-                        {COMPARISON_TAB_TITLES[t]} <span className="text-muted">{c.cases}</span>
+                        {COMPARISON_TAB_TITLES[t]} <span className="text-muted">{casesFound}</span>
                       </>
                     ),
-                    ariaLabel: `${COMPARISON_TAB_TITLES[t]}, ${count(c.cases, 'case')}`,
+                    ariaLabel: `${COMPARISON_TAB_TITLES[t]}, ${count(casesFound, 'case')}`,
                   }
                 : { id: t, label: COMPARISON_TAB_TITLES[t] }
             )}
@@ -326,7 +333,10 @@ function Loaded({
                 ) : t === 'subgroups' ? (
                   <SubgroupsTab paired={paired} more={views.subgroups(boundRecords)} />
                 ) : (
-                  views.report(boundRecords, c)
+                  <>
+                    <h2 className={H2}>Report</h2>
+                    {views.report(boundRecords, c)}
+                  </>
                 ))}
             </div>
           ))}
@@ -358,9 +368,13 @@ function direction(info: MetricInfo): string {
   return directionText(info.higherIsBetter ? 'higher' : 'lower');
 }
 
-/** A per-case value or mean: 3 decimals for a score from 0 to 1 (Dice 0.871), as a difference elsewhere (HD95 7.4). */
+/** Decimals for a per-case value, mean or difference: 3 for a score from 0 to 1 (Dice 0.871), as a difference elsewhere (HD95 7.4). */
+function decimalsOf(info: MetricInfo): number {
+  return info.range ? Math.max(3, info.decimals) : info.decimals;
+}
+
 function shownValue(v: number | undefined, info: MetricInfo): string {
-  return v === undefined || !Number.isFinite(v) ? '—' : v.toFixed(info.range ? Math.max(3, info.decimals) : info.decimals);
+  return v === undefined || !Number.isFinite(v) ? '—' : v.toFixed(decimalsOf(info));
 }
 
 const LINK = 'text-accent underline-offset-2 hover:underline';
@@ -528,11 +542,14 @@ function CaseTable({
               </span>
             </Th>
           ))}
-          <Th numeric className="whitespace-normal">
+          {/* A short header, so the table fits beside Details at 1024 px; the pair is in the title and the text above. */}
+          <Th numeric title={two ? `${names(order[0]!)} − ${names(order[1]!)}` : undefined}>
             {two ? 'Difference' : 'Gap'}
-            <span className="block font-normal text-muted">
-              {two ? `${names(order[0]!)} − ${names(order[1]!)}` : 'Largest − smallest'}
-            </span>
+            {two ? (
+              <span className="sr-only"> ({`${names(order[0]!)} − ${names(order[1]!)}`})</span>
+            ) : (
+              <span className="block font-normal text-muted">Largest − smallest</span>
+            )}
           </Th>
           {viewer && (
             <Th>
@@ -549,7 +566,7 @@ function CaseTable({
             <Tr key={r.caseId} aria-current={isSelected || undefined} className={cn(isSelected && 'bg-accent-soft')}>
               <Td className="max-w-[18ch] truncate font-medium" title={r.caseId}>
                 {onSelect ? (
-                  <button type="button" className={cn(LINK, 'text-left')} onClick={() => onSelect(r.caseId)}>
+                  <button type="button" data-case={r.caseId} className={cn(LINK, 'text-left')} onClick={() => onSelect(r.caseId)}>
                     {r.caseId}
                   </button>
                 ) : (
@@ -564,17 +581,12 @@ function CaseTable({
               <Td numeric>
                 {!Number.isFinite(diff)
                   ? '—'
-                  : `${two && diff > 0 ? '+' : ''}${diff < 0 ? '−' : ''}${Math.abs(diff).toFixed(info.decimals)}`}
+                  : `${two && diff > 0 ? '+' : ''}${diff < 0 ? '−' : ''}${Math.abs(diff).toFixed(decimalsOf(info))}`}
               </Td>
               {viewer && (
                 <Td>
-                  <a
-                    className={LINK}
-                    href={VIEWER_HREF}
-                    aria-label={`Open ${r.caseId} in the viewer`}
-                    title="Open this case's image from this device in Review"
-                  >
-                    Open in viewer
+                  <a className={LINK} href={VIEWER_HREF} aria-label={`Open Review for ${r.caseId}`} title={VIEWER_TIP}>
+                    Open Review
                   </a>
                 </Td>
               )}
@@ -589,8 +601,18 @@ function CaseTable({
 // ---------------------------------------------------------------- Cases
 
 function CasesTab({ paired }: { paired: PairedComparison }) {
-  const { info, rows } = useDeciding(paired);
+  const { info, rows, order, names } = useDeciding(paired);
+  const titleId = useId();
   const [selected, setSelected] = useState<string | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  // Closing Details returns focus to the case's button in the table.
+  const close = () => {
+    const id = selected;
+    setSelected(null);
+    requestAnimationFrame(() =>
+      [...(list.current?.querySelectorAll<HTMLButtonElement>('button[data-case]') ?? [])].find((b) => b.dataset.case === id)?.focus()
+    );
+  };
   const at = selected === null ? -1 : rows.findIndex((r) => r.caseId === selected);
   const step = (by: number) => {
     const next = at < 0 ? (by > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, at + by));
@@ -599,10 +621,20 @@ function CasesTab({ paired }: { paired: PairedComparison }) {
 
   return (
     <div className="flex items-start gap-4">
-      <div className="min-w-0 flex-1 space-y-2">
+      <div
+        ref={list}
+        className="min-w-0 flex-1 space-y-2"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && selected !== null) close();
+        }}
+      >
+        <h2 id={titleId} className={H2}>
+          Cases
+        </h2>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-body text-muted">
             Each model's <MeasureLabel info={info} /> per case ({direction(info).toLowerCase()}), where they disagree most first.
+            {order.length === 2 && ` Difference is ${names(order[0]!)} − ${names(order[1]!)}.`}
           </p>
           <div className="flex items-center gap-1" role="group" aria-label="Step through the cases">
             <Button size="xs" variant="ghost" onClick={() => step(-1)} disabled={at === 0}>
@@ -618,7 +650,7 @@ function CasesTab({ paired }: { paired: PairedComparison }) {
         </div>
         <CaseTable rows={rows} paired={paired} label="Cases" selected={selected} onSelect={setSelected} />
       </div>
-      {selected !== null && <CaseDetails caseId={selected} paired={paired} onClose={() => setSelected(null)} />}
+      {selected !== null && <CaseDetails caseId={selected} paired={paired} onClose={close} />}
     </div>
   );
 }
@@ -635,7 +667,15 @@ function CaseDetails({ caseId, paired, onClose }: { caseId: string; paired: Pair
       })),
     [records, metricOptions, metric]
   );
-  const ref = records.find((r) => r.case.caseId === caseId)?.case;
+  // The case key, as the table keys it: "case001 · siteA.csv" when files share case ids.
+  const ref = useMemo(() => {
+    const keyOf = casePairing(records);
+    return records.find((r) => keyOf(r, r.case.caseId) === caseId)?.case;
+  }, [records, caseId]);
+  const panel = useRef<HTMLElement>(null);
+  const panelId = useId();
+  // Focus moves into Details when it opens (not on Previous and Next, which keep it).
+  useEffect(() => panel.current?.focus(), []);
   const facts: [ReactNode, ReactNode][] = [['Case', <span title={caseId}>{caseId}</span>]];
   if (ref?.imageName && ref.imageName !== caseId) facts.push(['Image', <span title={ref.imageName}>{ref.imageName}</span>]);
   if (ref?.referenceName) facts.push(['Reference', <span title={ref.referenceName}>{ref.referenceName}</span>]);
@@ -643,8 +683,10 @@ function CaseDetails({ caseId, paired, onClose }: { caseId: string; paired: Pair
 
   return (
     <aside
+      ref={panel}
+      tabIndex={-1}
       aria-label="Details"
-      className="sticky top-0 flex w-80 shrink-0 flex-col rounded-sm border border-line bg-panel"
+      className="sticky top-0 flex w-80 shrink-0 flex-col rounded-sm border border-line bg-panel outline-none focus-visible:ring-2 focus-visible:ring-accent"
       onKeyDown={(e) => {
         if (e.key === 'Escape') onClose();
       }}
@@ -670,10 +712,13 @@ function CaseDetails({ caseId, paired, onClose }: { caseId: string; paired: Pair
           />
         </CollapsibleSection>
       ))}
-      <div className="p-3">
-        <a className={LINK} href={VIEWER_HREF} title="Open this case's image from this device in Review">
-          Open in viewer
+      <div className="space-y-0.5 p-3">
+        <a className={LINK} href={VIEWER_HREF} aria-describedby={`${panelId}-viewer`}>
+          Open Review
         </a>
+        <p id={`${panelId}-viewer`} className="text-caption text-muted">
+          Open this case&apos;s image from this device there. A link to the case itself is not available yet.
+        </p>
       </div>
     </aside>
   );

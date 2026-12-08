@@ -12,13 +12,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   tabs over its own results (UX spec §3.3). Summary gives the verdict sentence and chip, the
   headline measures with "Higher is better" or "Lower is better", one plain line on what the
   verdict means, the analysis settings, the 3 cases where the models disagree most (each with
-  "Open in viewer") and up to 3 next steps for the verdict. With 3 or more models it also ranks
-  them: rank, the mean of the deciding measure with its direction, and a Best, Similar or Worse
-  chip per model. Cases lists every case by how much the models disagree, with Previous and Next
-  and a Details inspector for the selected case (its measures per model). Statistics holds what
-  the Leaderboard shows, unchanged; Subgroups is Analysis and Report is Governance, for this
-  comparison's results. The Summary reads the settings changed in Statistics. Only the open tab
-  is on the page, and a hidden comparison or Leaderboard does not recompute its tests.
+  "Open Review", which opens Review to open the case's image; there is no link to one case yet) and
+  up to 3 next steps for the verdict. With 3 or more models it also ranks them: rank, the mean of
+  the deciding measure with its direction (on the cases every model shares, said in the header,
+  when the models were scored on different cases, so the column reads in order), and a chip per
+  model. The top row is "Best" only when some other model is clearly worse under the verdict's
+  rules; otherwise it is "Top ranked", or "Too few cases" as the verdict says. Cases lists every
+  case found today by how much the models disagree, with Previous and Next and a Details inspector
+  for the selected case (its patient, reference and measures per model); Details takes focus when it
+  opens, Esc closes it from the table too, and focus returns to the case. Statistics holds what the
+  Leaderboard shows, unchanged. Subgroups compares the verdict's two models within each group with
+  the same paired test, "Too few cases" and no interval below 10 units, and says it is exploratory;
+  completeness, concordance, failures, case review and the plots are under More analysis. Report is
+  Governance: Freeze comparison freezes this comparison's models under its name. The tabs open on
+  Enter or Space; arrows only move focus. The Summary reads the settings changed in Statistics. Only
+  the open tab is on the page, and a hidden comparison or Leaderboard does not recompute its tests.
   `#/evaluate/<id>` opens the Summary; the old Leaderboard and Analysis links still open those
   pages, which show every result in the profile.
 - **Settings, regrouped (UX spec §3.6).** The nav lists General (Appearance, Keyboard, Labels), This
@@ -298,6 +306,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   draft at step 1 instead, because the redirect for its empty draft wrote over the address before
   the app had read it. An address opened meanwhile now wins over a redirect, the step is checked
   again once it is shown, and the page and the address always show the same step.
+  Only redirects yield to a newer address: a move you make (a link, a shortcut such as Alt+Shift+2)
+  is always written, even while the app has not yet read an address change.
+- **Analysis and subgroups count each case once, as the other views do.** Two results files with the
+  same case ids (siteA and siteB) were counted as one set of cases in Subgroups and completeness
+  ("24 distinct cases in 96 records"), and a file imported twice counted its older results. They now
+  key cases by file when files share case ids and read each model's newest result per case.
 - **A DICOM-SEG opened with its series lands on the segment.** TAMIAS moved to the segment while
   OHIF was still replacing the SEG viewport with the image series, so the move could be lost and
   the study stayed on the SEG's first segmented slice (often an almost empty edge slice). It now

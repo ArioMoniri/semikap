@@ -6,6 +6,7 @@ import {
   lockDefinition,
   type BenchmarkDefinition,
 } from '../src/lib/benchmark/definition';
+import type { BenchmarkRecord } from '../src/lib/benchmark/types';
 
 function validRaw(): Record<string, unknown> {
   return {
@@ -151,7 +152,7 @@ describe('lockDefinition with a reference-set lock', () => {
 
 describe('comparisonModelHashes', () => {
   const rec = (name: string, sha256: string) =>
-    ({ model: { name, version: 'imported', sha256 }, case: { caseId: 'c1' } }) as unknown as import('../src/lib/benchmark/types').BenchmarkRecord;
+    ({ model: { name, version: 'imported', sha256 }, case: { caseId: 'c1' } }) as unknown as BenchmarkRecord;
   it("names only the comparison's models: the weights hash, or name@version for imported results", () => {
     const records = [rec('A', 'aaa'), rec('B', ''), rec('C', 'ccc')];
     expect(comparisonModelHashes([{ id: 'A@imported' }, { id: 'B@imported' }], records)).toEqual(['aaa', 'B@imported']);

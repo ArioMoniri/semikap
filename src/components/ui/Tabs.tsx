@@ -8,21 +8,31 @@ export interface TabItem<T extends string> {
   ariaLabel?: string;
 }
 
-function moveFocus(e: KeyboardEvent<HTMLDivElement>, onSelect: (i: number) => void, count: number, current: number) {
+function moveFocus(
+  e: KeyboardEvent<HTMLDivElement>,
+  onSelect: ((i: number) => void) | null,
+  count: number,
+  selected: number
+) {
+  const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  // From the focused tab (manual activation moves focus without selecting).
+  const focused = buttons.findIndex((b) => b === document.activeElement);
+  const current = focused >= 0 ? focused : selected;
   const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
   let next = step ? (current + step + count) % count : -1;
   if (e.key === 'Home') next = 0;
   if (e.key === 'End') next = count - 1;
   if (next < 0) return;
   e.preventDefault();
-  onSelect(next);
-  const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+  onSelect?.(next);
   buttons[next]?.focus();
 }
 
 /**
  * Page tabs (spec 5.5): 13px text, 2px accent underline on the active tab,
- * muted inactive. Arrow keys move between tabs (WAI-ARIA tabs pattern).
+ * muted inactive. Arrow keys move between tabs (WAI-ARIA tabs pattern): with
+ * `activation="manual"` they move focus only, and Enter or Space opens the
+ * focused tab (for tabs that change the address or are slow to draw).
  * The caller renders the matching tabpanel with `tabPanelProps`.
  */
 export function Tabs<T extends string>({
@@ -32,6 +42,7 @@ export function Tabs<T extends string>({
   label,
   idBase,
   className,
+  activation = 'automatic',
 }: {
   items: readonly TabItem<T>[];
   value: T;
@@ -39,6 +50,7 @@ export function Tabs<T extends string>({
   label: string;
   idBase: string;
   className?: string;
+  activation?: 'automatic' | 'manual';
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const current = Math.max(0, items.findIndex((t) => t.id === value));
@@ -48,7 +60,9 @@ export function Tabs<T extends string>({
       role="tablist"
       aria-label={label}
       className={cn('flex h-8 shrink-0 items-stretch gap-4 border-b border-line px-3', className)}
-      onKeyDown={(e) => moveFocus(e, (i) => onChange(items[i]!.id), items.length, current)}
+      onKeyDown={(e) =>
+        moveFocus(e, activation === 'manual' ? null : (i) => onChange(items[i]!.id), items.length, current)
+      }
     >
       {items.map((t) => {
         const selected = t.id === value;
