@@ -16,7 +16,9 @@ import {
   metricMapsByModel,
   patientOfCase,
   recordModelKey,
+  type CompareMetric,
 } from '../eval/compare-records';
+import type { ComparisonSettings } from './freeze';
 import { pairedLeaderboard, type Adjustment, type Leaderboard } from '../stats/paired-t';
 import type { Comparison } from './comparisons';
 import { newestPerCase } from './result-sets';
@@ -63,31 +65,36 @@ export function pairedLeaderboardOf(
   );
 }
 
-/** The answer at the default settings, or null when there is no pair to compare. */
-export function pairedAtDefaults(records: readonly BenchmarkRecord[]): Answer | null {
+/**
+ * The answer at the default settings, or at a frozen comparison's settings
+ * when given; null when there is no pair to compare.
+ */
+export function pairedAtDefaults(records: readonly BenchmarkRecord[], fixed?: ComparisonSettings | null): Answer | null {
   if (records.length === 0) return null;
   const all = [...records];
   const metricOptions = compareMetricsFor(all);
   if (metricOptions.length === 0) return null;
-  const metric = defaultCompareMetric(all, { perCase: true });
+  const metric =
+    fixed && metricOptions.some((m) => m.key === fixed.metric) ? (fixed.metric as CompareMetric) : defaultCompareMetric(all, { perCase: true });
   const meta = metricOptions.find((m) => m.key === metric);
   if (!meta?.perCase) return null;
   const maps = metricMapsByModel(records, metric);
-  const models = [...maps.keys()].sort();
+  const models = [...maps.keys()].sort().filter((m) => !fixed?.excluded.includes(m));
   if (models.length < 2) return null;
   const clusterOf = patientOfCase(records);
-  const { mode, adjust, alpha, margin } = PAIRED_DEFAULTS;
+  const { mode, adjust, alpha, margin } = fixed ?? PAIRED_DEFAULTS;
+  const baseline = fixed && models.includes(fixed.baseline) ? fixed.baseline : models[0]!;
   try {
     const lb = pairedLeaderboardOf(maps, clusterOf, {
       models,
       mode,
-      baseline: models[0]!,
+      baseline,
       higherIsBetter: meta.higherIsBetter,
       adjust,
       alpha,
       margin,
     });
-    return comparisonAnswer({ records, lb, metric, metricOptions, models, mode, baseline: models[0]!, adjust, alpha, margin, clusterOf });
+    return comparisonAnswer({ records, lb, metric, metricOptions, models, mode, baseline, adjust, alpha, margin, clusterOf });
   } catch {
     return null;
   }

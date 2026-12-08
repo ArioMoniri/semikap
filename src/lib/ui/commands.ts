@@ -706,7 +706,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   {
     id: 'task:freeze',
     title: 'Freeze this comparison',
-    description: 'Save models, cases and settings so anyone can reproduce the result',
+    description: "Pin a comparison's results, reference set and settings, under its Report",
     keywords: [
       'freeze',
       'lock',
@@ -715,14 +715,14 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
       'reproducibility',
       'governance',
     ],
-    action: { kind: 'go', to: { view: 'evaluate', panel: 'analysis' } },
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'comparisons' } },
   },
   {
     id: 'task:bundle',
     title: 'Export a reproducibility bundle',
-    description: 'One zip with the definition, the scored cases and the results',
+    description: "From a frozen comparison's Report: hashes, settings, statistics and method notes",
     keywords: ['bundle', 'reproducibility bundle', 'export bundle', 'zip', 'reproduce', 'archive'],
-    action: { kind: 'go', to: { view: 'evaluate', panel: 'analysis' } },
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'comparisons' } },
   },
   {
     id: 'task:model-card',

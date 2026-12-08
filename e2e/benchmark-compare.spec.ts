@@ -224,7 +224,7 @@ test('the Leaderboard counts the default until files are chosen; then a new file
   await openPage(page, 'Leaderboard');
   await expect(files).toContainText(/Counting results from second\.csv · imported [\d:]+ \(2 models\)\./);
   await expect(files.getByTestId('leaderboard-files-older')).toHaveText(
-    /^An older file reports the same models on the same cases and is not counted: first\.csv · imported [\d:]+ \(2 models\)\.$/
+    /^An older file, first\.csv · imported [\d:]+, is not counted: it reports Alpha and Beta on 12 cases, and a newer file reports them on all 12\.$/
   );
   await expect(files.getByRole('status')).toHaveCount(0);
   await expect(sentence).toHaveText(/^Beta .* than Alpha/);

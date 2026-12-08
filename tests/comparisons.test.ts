@@ -10,11 +10,13 @@ import {
   comparisonsUsingDataset,
   createComparison,
   deleteComparison,
+  freezeComparison,
   getComparison,
   isComparison,
   listComparisons,
   renameComparison,
   summarize,
+  unfreezeComparison,
   type NewComparison,
 } from '../src/lib/benchmark/comparisons';
 import { clearProfileData, memoryKV } from '../src/lib/state/profile-data';
@@ -225,5 +227,62 @@ describe('a comparison made from a Library dataset', () => {
     const list = await listComparisons('p1', kv);
     expect(comparisonsUsingDataset(list, 'ds-1')).toEqual(['On the set']);
     expect(comparisonsUsingDataset(list, 'ds-2')).toEqual([]);
+  });
+});
+
+describe('freezing a saved comparison (#97)', () => {
+  const frozenState = (at: string, settingsSha256 = 's1') => ({
+    at,
+    definitionId: 'def-1',
+    recordIds: ['a', 'b'],
+    inputsSha256: 'i1',
+    files: [{ key: 'import:aaaa1111', records: 2, sha256: 'f1' }],
+    modelHashes: ['UNet-baseline@imported', 'nnUNet-3d@imported'],
+    labelLists: [{ labelListId: 'list-1', labelSchemaHash: '0a1b2c3d', name: 'Liver', records: 2 }],
+    unstampedRecords: 0,
+    labelStampsSha256: 'l1',
+    settings: { metric: 'dice', mode: 'all-pairs' as const, baseline: '', adjust: 'holm' as const, alpha: 0.05, margin: 0, excluded: [] },
+    settingsSha256,
+    countedSha256: 'c1',
+    statistics: {
+      settings: { metric: 'dice', mode: 'all-pairs' as const, baseline: '', adjust: 'holm' as const, alpha: 0.05, margin: 0, excluded: [] },
+      verdict: null,
+      measures: [],
+    },
+    outputsSha256: 'o1',
+  });
+
+  it('freezes, keeps the freeze through a reload, refuses a second freeze, and unfreezes with history', async () => {
+    const kv = memoryKV();
+    const c = await createComparison('p1', input(), { store: kv, now: '2026-01-01T00:00:00Z', id: 'cmp-aaaaaaaaaaaaaaaa' });
+    expect(c.frozen).toBeUndefined();
+    const f = await freezeComparison('p1', c.id, frozenState('2026-01-02T00:00:00Z'), { store: kv });
+    expect(f?.frozen?.definitionId).toBe('def-1');
+    const read = await getComparison('p1', c.id, kv);
+    expect(read?.frozen).toEqual(frozenState('2026-01-02T00:00:00Z'));
+    expect(read?.history?.map((e) => e.what)).toEqual(['frozen']);
+    await expect(freezeComparison('p1', c.id, frozenState('2026-01-03T00:00:00Z'), { store: kv })).rejects.toThrow(/frozen already/);
+
+    // A tab that still shows an older freeze cannot unfreeze a newer one.
+    await expect(unfreezeComparison('p1', c.id, 'def-0', { store: kv, now: '2026-01-04T00:00:00Z' })).rejects.toThrow(/frozen again/);
+    expect((await getComparison('p1', c.id, kv))?.frozen?.definitionId).toBe('def-1');
+    const u = await unfreezeComparison('p1', c.id, 'def-1', { store: kv, now: '2026-01-04T00:00:00Z' });
+    expect(u?.frozen).toBeUndefined();
+    expect(u?.history?.map((e) => [e.what, e.at])).toEqual([
+      ['frozen', '2026-01-02T00:00:00Z'],
+      ['unfrozen', '2026-01-04T00:00:00Z'],
+    ]);
+    // Frozen again with other settings: the history keeps both.
+    await freezeComparison('p1', c.id, frozenState('2026-01-05T00:00:00Z', 's2'), { store: kv });
+    expect((await getComparison('p1', c.id, kv))?.history?.map((e) => e.settingsSha256)).toEqual(['s1', 's1', 's2']);
+    expect(await unfreezeComparison('p1', 'cmp-bbbbbbbbbbbbbbbb', 'def-1', { store: kv })).toBeNull();
+  });
+
+  it('old comparisons (no freeze) parse; a damaged freeze does not', async () => {
+    const base = await createComparison('p1', input(), { store: memoryKV(), id: 'cmp-aaaaaaaaaaaaaaaa' });
+    expect(isComparison(JSON.parse(JSON.stringify(base)))).toBe(true);
+    expect(isComparison({ ...base, frozen: frozenState('2026-01-02T00:00:00Z') })).toBe(true);
+    expect(isComparison({ ...base, frozen: { at: 'x' } })).toBe(false);
+    expect(isComparison({ ...base, history: [{ what: 'melted' }] })).toBe(false);
   });
 });
