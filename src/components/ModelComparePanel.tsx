@@ -20,16 +20,13 @@ import { useMemo, useState } from 'react';
 import { ArrowDown, Download, FileUp } from 'lucide-react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import {
-  compareMetricsFor,
   defaultCompareMetric,
   isBuiltinMetric,
   classificationRunModels,
-  metricMapsByModel,
   pairClassificationRuns,
-  patientOfCase,
   type CompareMetric,
 } from '../lib/eval/compare-records';
-import { pairedLeaderboard, type Adjustment, type Leaderboard, type PairComparison } from '../lib/stats/paired-t';
+import type { Adjustment, Leaderboard, PairComparison } from '../lib/stats/paired-t';
 import { parseClsResultsFile, type ClsResultRow } from '../lib/stats/results-import';
 import { exampleResultsFile } from '../lib/benchmark/example-results';
 import {
@@ -49,6 +46,9 @@ import { PROBABILITIES_TEMPLATE } from '../lib/ui/templates';
 import { downloadText } from '../lib/ui/download';
 import { count, formatP } from '../lib/ui/format';
 import { Term } from './ui/Term';
+import type { PairedComparison } from './usePairedComparison';
+import { RankVerdictChip } from './ui/VerdictChip';
+import { metricInfo, rankChips } from '../lib/benchmark/verdict';
 
 const SELECT =
   'mt-1 block h-7 w-full rounded-sm border border-line-control bg-raised px-2 text-body text-fg hover:border-muted';
@@ -157,13 +157,20 @@ function LeaderboardView({
   vsBaseline,
   metric,
   metricLabel,
+  higherIsBetter,
 }: {
   lb: Leaderboard;
   margin: number;
   vsBaseline: boolean;
   metric: CompareMetric;
   metricLabel: string;
+  higherIsBetter: boolean;
 }) {
+  // A chip per row against the top model, from the all-pairs comparisons (3+ models only).
+  const chips =
+    lb.testedPairs > 0
+      ? rankChips(lb, vsBaseline ? 'vs-baseline' : 'all-pairs', { metric: metricInfo(metric, metricLabel, higherIsBetter), margin })
+      : null;
   const method = lb.adjust === 'holm' ? 'Holm' : lb.adjust === 'bh' ? 'Benjamini–Hochberg' : 'no';
   const hasTies = new Set(lb.rows.map((r) => r.rank)).size < lb.rows.length;
   if (lb.testedPairs === 0) {
@@ -190,9 +197,10 @@ function LeaderboardView({
             <th className="py-1 pr-2">Rank</th>
             <th className="py-1 pr-2">Model</th>
             <th className="py-1 pr-2">Cases</th>
-            <th className="py-1">
+            <th className={chips ? 'py-1 pr-2' : 'py-1'}>
               <RankingMetricHeader metric={metric} label={metricLabel} />
             </th>
+            {chips && <th className="py-1">Against the best</th>}
           </tr>
         </thead>
         <tbody>
@@ -201,9 +209,14 @@ function LeaderboardView({
               <td className="py-1 pr-2 tabular-nums">{r.rank}</td>
               <td className="break-all py-1 pr-2 font-medium text-fg">{r.id}</td>
               <td className="py-1 pr-2 tabular-nums">{r.n}</td>
-              <td className="py-1 tabular-nums">
+              <td className={chips ? 'py-1 pr-2 tabular-nums' : 'py-1 tabular-nums'}>
                 {fmt(r.mean)} ({fmt(r.sd)})
               </td>
+              {chips && (
+                <td className="py-1">
+                  <RankVerdictChip chip={chips.get(r.id) ?? null} />
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
@@ -577,59 +590,35 @@ export function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]
 }
 
 /**
- * Paired comparison on the leaderboard. `onShowDeLong` moves to the DeLong
+ * Paired comparison on the leaderboard (its Level 2–3 details). `paired` comes
+ * from {@link usePairedComparison}. `onShowDeLong` moves to the DeLong
  * comparison, offered when the metric (AUROC) has no per-case values.
  */
-export function ModelComparePanel({ records, onShowDeLong }: { records: BenchmarkRecord[]; onShowDeLong?: () => void }) {
-  // Starts on the task's metric (Dice for segmentation, per-case Brier for classification runs).
-  const metricOptions = useMemo(() => compareMetricsFor(records), [records]);
-  const [picked, setMetric] = useState<CompareMetric | null>(null);
-  const metric = picked && metricOptions.some((m) => m.key === picked) ? picked : defaultCompareMetric(records, { perCase: true });
-  const [mode, setMode] = useState<'all-pairs' | 'vs-baseline'>('all-pairs');
-  const [baseline, setBaseline] = useState('');
-  const [adjust, setAdjust] = useState<Adjustment>('holm');
-  const [alpha, setAlpha] = useState(0.05);
-  const [margin, setMargin] = useState(0);
-  const [excluded, setExcluded] = useState<Set<string>>(new Set());
-
-  const meta = metricOptions.find((m) => m.key === metric)!;
-  const maps = useMemo(() => metricMapsByModel(records, metric), [records, metric]);
-  const clusterOf = useMemo(() => patientOfCase(records), [records]);
-  const allModels = useMemo(() => [...maps.keys()].sort(), [maps]);
-  const models = useMemo(() => allModels.filter((m) => !excluded.has(m)), [allModels, excluded]);
-  const base = models.includes(baseline) ? baseline : (models[0] ?? '');
-  const alphaOk = alphaValid(alpha);
-
-  const { lb, error } = useMemo(() => {
-    if (models.length < 2 || !alphaOk || !meta.perCase) return { lb: null, error: null };
-    try {
-      return {
-        lb: pairedLeaderboard(
-          models.map((id) => ({ id, values: maps.get(id)! })),
-          {
-            mode,
-            baseline: base,
-            higherIsBetter: meta.higherIsBetter,
-            alpha,
-            adjust,
-            equivalenceMargin: margin,
-            clusterOf,
-            bootstrap: { seed: 20240501 },
-          },
-        ),
-        error: null,
-      };
-    } catch (e) {
-      return { lb: null, error: (e as Error).message };
-    }
-  }, [maps, models, mode, base, meta.higherIsBetter, meta.perCase, alpha, alphaOk, adjust, margin, clusterOf]);
-
-  function toggle(m: string) {
-    const next = new Set(excluded);
-    if (next.has(m)) next.delete(m);
-    else next.add(m);
-    setExcluded(next);
-  }
+export function ModelComparePanel({ paired, onShowDeLong }: { paired: PairedComparison; onShowDeLong?: () => void }) {
+  const {
+    records,
+    metricOptions,
+    metric,
+    setMetric,
+    meta,
+    mode,
+    setMode,
+    base,
+    setBaseline,
+    adjust,
+    setAdjust,
+    alpha,
+    setAlpha,
+    alphaOk,
+    margin,
+    setMargin,
+    excluded,
+    toggle,
+    allModels,
+    models,
+    lb,
+    error,
+  } = paired;
 
   return (
     <section className="space-y-2 text-body-sm" aria-label="Paired model comparison">
@@ -752,7 +741,16 @@ export function ModelComparePanel({ records, onShowDeLong }: { records: Benchmar
       ) : error ? (
         <div className="text-danger">{error}</div>
       ) : (
-        lb && <LeaderboardView lb={lb} margin={margin} vsBaseline={mode === 'vs-baseline'} metric={metric} metricLabel={meta.label} />
+        lb && (
+          <LeaderboardView
+            lb={lb}
+            margin={margin}
+            vsBaseline={mode === 'vs-baseline'}
+            metric={metric}
+            metricLabel={meta.label}
+            higherIsBetter={meta.higherIsBetter}
+          />
+        )
       )}
 
       <DecisionSection records={records} alpha={alpha} />

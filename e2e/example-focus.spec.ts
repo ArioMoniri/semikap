@@ -17,12 +17,12 @@ const active = (page: Page) =>
     return { tag: a?.tagName ?? null, id: a?.id ?? '', label: a?.getAttribute('aria-label') ?? '', text: (a?.textContent ?? '').trim().slice(0, 40) };
   });
 
-test('Leaderboard: focus moves to the segmentation runs after "Try with example data"', async ({ page }) => {
+test('Leaderboard: focus moves to the answer after "Try with example data"', async ({ page }) => {
   await page.goto('/#/benchmark/leaderboard');
   await pressExample(page, page.getByRole('button', { name: 'Try with example data' }));
   await expect(page.getByRole('table', { name: 'Model ranking' })).toContainText('nnUNet-3d');
-  await expect.poll(async () => (await active(page)).id).toBe('benchmark-segmentation-runs');
-  await expect(page.getByRole('region', { name: 'Segmentation runs' })).toBeFocused();
+  await expect.poll(async () => (await active(page)).id).toBe('comparison-answer');
+  await expect(page.getByRole('region', { name: 'Answer' })).toBeFocused();
 });
 
 test('Classification: focus moves to the score-column choice after "Try with example data"', async ({ page }) => {

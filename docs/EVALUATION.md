@@ -184,6 +184,32 @@ direction comes from the record's `higherIsBetter`, so CHAIR ranks ascending. CH
 undefined for an image whose caption names no object; such images are missing for that
 model rather than zero. See [FOUNDATION_MODELS.md](FOUNDATION_MODELS.md#object-hallucination-a-folder--the-objects-in-each-image).
 
+### The verdict sentence
+
+The Leaderboard opens with one chip and one sentence (`src/lib/benchmark/verdict.ts`),
+read from the comparisons above; it runs no new test. For the selected metric, in order:
+
+- **Too few cases** when the two models share fewer than 10 paired cases, or no interval
+  could be computed. The paired t-test runs from 2 cases and stays in the details, but
+  below 10 its interval rests on normality that so few differences cannot show, and the
+  exact Wilcoxon signed-rank test cannot reach p < 0.05 two-sided before 6 cases.
+- **Equivalent within margin** only when a margin is set and the TOST (1 − 2α) interval
+  lies strictly inside ±margin. With several cases per patient the patient-level
+  (1 − α) interval must lie inside too, since TOST treats cases as independent. A
+  non-significant p is never read as equivalence.
+- **Clear difference** when the interval excludes 0 (a bound at exactly 0 does not) and
+  the adjusted p is below α. The interval is the patient-level bootstrap when some patient
+  has several cases, otherwise the paired t interval.
+- **No clear difference** otherwise; the sentence never says the models are the same.
+
+The sentence names the better model and prints the difference as better minus worse, so
+lower-is-better measures (HD95, ASSD, Brier) read negative. Other per-case measures of the
+same task (IoU left out) are shown for context with the same correction and α but no
+margin, since the margin is in the selected metric's unit; they are not corrected for
+testing several measures, and when they disagree the sentence says so. With 3 or more
+models the sentence compares the top two (or the best model against the baseline), and in
+all-pairs mode each ranking row gets Best, Similar or Worse against the top model.
+
 ## 2. Decision-aware scoring
 
 A probability is only useful through the action it triggers. At threshold `t`

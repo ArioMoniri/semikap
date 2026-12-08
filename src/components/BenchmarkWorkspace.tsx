@@ -83,6 +83,8 @@ import { BenchmarkBatchPanel } from './BenchmarkBatchPanel';
 import { BenchmarkResultsImportPanel } from './BenchmarkResultsImportPanel';
 import { MonitoringPanel } from './MonitoringPanel';
 import { DecisionSection, ModelComparePanel } from './ModelComparePanel';
+import { usePairedComparison } from './usePairedComparison';
+import { ANSWER_ANCHOR, ComparisonAnswer } from './ComparisonAnswer';
 import { CollapsibleSection } from './ui/Collapsible';
 import { TraceEvalPanel } from './TraceEvalPanel';
 import { Term } from './ui/Term';
@@ -225,6 +227,15 @@ function dicomCaseMeta(volume: VolumeRecord | null): CaseMeta | undefined {
 const STATS_ANCHOR = 'benchmark-statistical-comparison';
 /** The Leaderboard's first result block; focus lands here after "Try with example data". */
 const LEADERBOARD_RUNS_ANCHOR = 'benchmark-segmentation-runs';
+
+/** The first element present among `ids`. */
+function firstElement(ids: string | readonly string[]): HTMLElement | null {
+  for (const id of typeof ids === 'string' ? [ids] : ids) {
+    const el = document.getElementById(id);
+    if (el) return el;
+  }
+  return null;
+}
 
 /** Scroll a block into view and move focus to it. */
 function showBlock(anchor: string): void {
@@ -394,6 +405,8 @@ export function BenchmarkWorkspace({
   const setRecords = useBenchmarkStore((s) => s.setRecords);
   const addRecord = useBenchmarkStore((s) => s.addRecord);
   const readerCases = useBenchmarkStore((s) => s.readerCases);
+  // The Leaderboard's paired comparison: its answer sits at the top, its details further down.
+  const paired = usePairedComparison(records);
 
   const result = useAppStore((s) => s.result);
   const volume = useAppStore((s) => s.volume);
@@ -712,9 +725,10 @@ export function BenchmarkWorkspace({
 
   /**
    * Empty state for pages that compare scored runs (Leaderboard, Analysis).
-   * After the example loads, focus moves to the block with id `focusId`.
+   * After the example loads, focus moves to the block with id `focusId` (the
+   * first one present, when several are given).
    */
-  const noRuns = (title: string, sentence: string, focusId?: string) => (
+  const noRuns = (title: string, sentence: string, focusId?: string | readonly string[]) => (
     <EmptyState
       title={title}
       actions={
@@ -722,7 +736,7 @@ export function BenchmarkWorkspace({
           <Upload /> Import results
         </Button>
       }
-      example={{ onLoad: loadExampleResults, ...(focusId ? { focusTarget: () => document.getElementById(focusId) } : {}) }}
+      example={{ onLoad: loadExampleResults, ...(focusId ? { focusTarget: () => firstElement(focusId) } : {}) }}
       template={{ file: RESULTS_TEMPLATE }}
     >
       {sentence}
@@ -948,12 +962,20 @@ export function BenchmarkWorkspace({
               {noRuns(
                 'Your comparisons will appear here',
                 'Score cases or import results for two or more models; the ranking and paired tests appear here.',
-                LEADERBOARD_RUNS_ANCHOR
+                [ANSWER_ANCHOR, LEADERBOARD_RUNS_ANCHOR]
               )}
               <ScoresFileTools />
             </>
           ) : (
             <>
+          <ComparisonAnswer
+            paired={paired}
+            action={
+              <Button variant="outline" size="sm" onClick={() => void fullReport().then((html) => download('tamias-benchmark-report.html', html, 'text/html'))}>
+                <Download /> Export report
+              </Button>
+            }
+          />
           <Block
             title="Segmentation runs"
             anchor={LEADERBOARD_RUNS_ANCHOR}
@@ -1030,7 +1052,7 @@ export function BenchmarkWorkspace({
             </Block>
           )}
           <Block title="Paired model comparison">
-            <ModelComparePanel records={records} onShowDeLong={() => showBlock(STATS_ANCHOR)} />
+            <ModelComparePanel paired={paired} onShowDeLong={() => showBlock(STATS_ANCHOR)} />
           </Block>
           <Block
             anchor={STATS_ANCHOR}

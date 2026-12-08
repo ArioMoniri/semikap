@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Verdict sentence on the Leaderboard (UX PR 11, Level 0).** The paired comparison now opens with
+  an answer: a chip (Clear difference, No clear difference, Equivalent within margin, Too few
+  cases), one sentence such as "nnUNet-3d overlaps the reference better than UNet-baseline: Dice
+  +0.035 (95% CI +0.026 to +0.043) across 24 cases.", a "How we decided" line, up to four headline
+  measures with their own chips, and Export report. It reads the existing paired tests
+  (`src/lib/benchmark/verdict.ts`, rules in docs/EVALUATION.md); the detailed statistics below are
+  unchanged. With 3 or more models the ranking gets Best, Similar or Worse per row (all-pairs mode).
+  "Try with example data" now moves focus to the answer.
+
 - **Home and a labelled rail (UX Phase 1, PR 7).** A first run (no address, nothing stored) opens
   Home (`#/home`): four task cards (Compare two models, Check a model over time, Review a study,
   Annotate) and four smaller links, all read from the command registry so Home, the rail and the
