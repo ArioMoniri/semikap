@@ -444,8 +444,8 @@ function Page({
 
 /**
  * The Leaderboard page's results: the results in the files it counts (by
- * default every file, except one a newer file replaces with all its models on
- * the cases they share; see lib/benchmark/result-sets.ts and issues #87, #95), with its own
+ * default every file, except one a newer file replaces for the same model and
+ * cases; see lib/benchmark/result-sets.ts and issues #87, #95), with its own
  * test settings. When some task has results in more than one file, a line
  * says which files count and Change opens the chooser. A choice is kept per
  * profile only once the person makes one; a file added later for a chosen

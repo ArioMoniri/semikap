@@ -387,7 +387,7 @@ describe('which files the Leaderboard counts', () => {
     return { rows, siteA, siteB, all: [...siteA, ...siteB] };
   }
 
-  it('the default counts every file, except one a newer file replaces: every model of it on the cases they share', async () => {
+  it('the default counts every file, except one a newer file replaces for the same model and cases', async () => {
     const rows = await exampleRows();
     // nnunet.csv, then unet.csv: one model each, the same cases. They pair by default.
     const nn = asFile(onlyModel(rows, 'nnUNet-3d'), 'nnunet.csv', 'aaaa1111', '2026-03-02T12:04:00Z');
@@ -410,7 +410,7 @@ describe('which files the Leaderboard counts', () => {
     );
   });
 
-  it('scenario 1: siteA has A and B, siteB only A; both count, each model its newest result per case', async () => {
+  it('scenario 1: siteA has A and B, siteB only A; never paired across files unless both are chosen', async () => {
     const { siteA, siteB, all } = await sites();
     const sets = leaderboardFiles(all, NOW);
     expect(sets.map((s) => [s.name, s.models, s.tasks])).toEqual([
@@ -418,19 +418,15 @@ describe('which files the Leaderboard counts', () => {
       ['siteA.csv', 2, ['segmentation']],
     ]);
     expect(showsFileChoice(sets)).toBe(true);
-    // siteB re-reports model A only: it does not replace siteA, which still holds model B.
+    // siteB reports model A on siteA's cases, so siteA is left out and said to be; nothing is paired across sites.
     const r = resolveFileChoice(sets, null);
-    expect([r.chosen, r.newer, r.leftOut]).toEqual([[keyOf(siteB), keyOf(siteA)], [], []]);
+    expect(r.chosen).toEqual([keyOf(siteB)]);
+    expect(r.leftOut).toEqual([keyOf(siteA)]);
     const counted = countedRecords(all, r.chosen);
-    const from = (model: string) => [...new Set(counted.records.filter((x) => x.model.name === model).map((x) => x.datasetName))];
-    // siteB's one model (UNet-baseline, its values swapped in) comes from siteB; the other from siteA.
-    expect(from('UNet-baseline')).toEqual(['siteB.csv']);
-    expect(from('nnUNet-3d')).toEqual(['siteA.csv']);
-    expect([counted.setAside, counted.fromOtherFile, counted.splitFiles]).toEqual([24, 24, []]);
-    expect(summarizeByTask(counted.records).segmentation).toEqual({ runs: 48, models: 2, cases: 24 });
-    expect(pairedAtDefaults(counted.records)).not.toBeNull();
-    expect(pairedAtDefaults(counted.records)).toEqual(pairedAtDefaults(newestPerCase(all).records));
-    expect(countingText(sets, r.chosen)).toBe(`Counting results from ${sets[0]!.label} (1 model) and ${sets[1]!.label} (2 models).`);
+    expect(counted.records.every((r) => r.datasetName === 'siteB.csv')).toBe(true);
+    expect(pairedAtDefaults(counted.records)).toBeNull();
+    // The old rule paired model A (siteB) with model B (siteA): that is what is gone.
+    expect(newestPerCase(all).fromOtherFile).toBe(24);
     // Choosing siteA alone gives siteA's verdict; the report says which file counted.
     const mine = choiceFromDialog(sets, [keyOf(siteA)]);
     expect(mine).toEqual({ chosen: [keyOf(siteA)], seen: [keyOf(siteB), keyOf(siteA)] });
@@ -446,13 +442,11 @@ describe('which files the Leaderboard counts', () => {
       countedFrom: countingText(sets, picked.chosen),
     });
     expect(html).toContain(`Counting results from ${sets[1]!.label} (2 models).`);
-    // A newer file with both models replaces siteA entirely, and the page names it.
-    const { rows } = await sites();
-    const siteC = asFile(swapped(rows), 'siteC.csv', 'cccc3333', '2026-03-02T13:00:00Z');
-    const four = leaderboardFiles([...all, ...siteC], NOW);
-    const r4 = resolveFileChoice(four, null);
-    expect([r4.chosen, r4.leftOut]).toEqual([[keyOf(siteC)], [keyOf(siteB), keyOf(siteA)]]);
-    expect(olderText(four, r4.leftOut)).toMatch(/^Older files report the same models on the same cases and are not counted: /);
+    // Both chosen: then the page says what was replaced.
+    expect(countedRecords(all, [keyOf(siteA), keyOf(siteB)]).fromOtherFile).toBe(24);
+    expect(countingText(sets, [keyOf(siteA), keyOf(siteB)])).toBe(
+      `Counting results from ${sets[1]!.label} (2 models) and ${sets[0]!.label} (1 model).`
+    );
   });
 
   it('scenario 2: once files are chosen, a new file for the task is offered, never used on its own', async () => {
@@ -471,9 +465,9 @@ describe('which files the Leaderboard counts', () => {
     expect(newerText(sets, after.newer)).toBe(`A newer file was added: ${sets[0]!.label} (1 model). Use it?`);
     // Keep current: not offered again.
     expect(resolveFileChoice(sets, keepFiles(mine, after.newer)).newer).toEqual([]);
-    // Use it: added beside siteA, which still holds model A (siteB2 re-reports only B).
+    // Use it: added, and a chosen file it replaces for the same model and cases goes.
     const used = adoptNewer(sets, mine, after.newer);
-    expect(used.chosen).toEqual([keyOf(siteB2), keyOf(siteA)]);
+    expect(used.chosen).toEqual([keyOf(siteB2)]);
     expect(resolveFileChoice(sets, used).newer).toEqual([]);
   });
 
@@ -563,7 +557,7 @@ describe('which files the Leaderboard counts', () => {
     });
     for (const bad of ['', 'nope', '[]', 'null', '{"chosen":"x"}']) expect(parseFileChoice(bad)).toBeNull();
     const sets = leaderboardFiles(all, NOW);
-    expect(resolveFileChoice(sets, { chosen: ['import:gone'], seen: ['import:gone'] }).chosen).toEqual([keyOf(siteB), keyOf(siteA)]);
+    expect(resolveFileChoice(sets, { chosen: ['import:gone'], seen: ['import:gone'] }).chosen).toEqual([keyOf(siteB)]);
     // Stored keys hold no file name.
     expect(JSON.stringify(choiceFromDialog(sets, [keyOf(siteA)]))).not.toMatch(/site/);
   });

@@ -243,12 +243,10 @@ export function splitText(files: readonly string[]): string {
 
 /*
  * Which files the Leaderboard counts (issues #87, #95). By default, for each
- * task, every file counts, except a file that a newer file replaces: on the
- * cases they share, the newer file reports every model the older one does. A
- * re-import or a re-export replaces the older file; files that each hold
- * other models (nnunet.csv, then unet.csv) pair; a newer file that re-reports
- * only some models counts beside the older one, each model's newest result
- * per case counting. A replaced file is named on the page. Nothing is
+ * task, every file counts, except a file for which a newer file reports the
+ * same model on some of the same cases: a re-import or a re-export replaces
+ * the older file, and files that each hold other models (nnunet.csv, then
+ * unet.csv) pair. A file left out that way is named on the page. Nothing is
  * stored until the person changes the files of a task in the dialog; from
  * then on that task counts what they chose, and a file added later for it is
  * offered ("Use it?"), never used on its own. A task with nothing chosen
@@ -285,32 +283,15 @@ export function showsFileChoice(sets: readonly ResultSet[]): boolean {
   return false;
 }
 
-/** "task\0case" of a "task\0model\0case" cover key. */
-function taskCase(k: string): string {
-  const parts = k.split('\u0000');
-  return `${parts[0]}\u0000${parts[parts.length - 1]}`;
-}
+const overlaps = (a: ReadonlySet<string>, b: ReadonlySet<string>) => {
+  const [small, big] = a.size <= b.size ? [a, b] : [b, a];
+  for (const k of small) if (big.has(k)) return true;
+  return false;
+};
 
-/**
- * Whether `newer` replaces `older`: they share cases, and on those cases
- * `newer` reports every model `older` reports. A newer file that re-reports
- * only some of the models does not; both then count, and each model keeps its
- * newest result per case (newestPerCase).
- */
-function replaces(newer: LeaderboardFile, older: LeaderboardFile): boolean {
-  const cases = new Set([...newer.covers].map(taskCase));
-  let shared = false;
-  for (const k of older.covers) {
-    if (!cases.has(taskCase(k))) continue;
-    shared = true;
-    if (!newer.covers.has(k)) return false;
-  }
-  return shared;
-}
-
-/** The files counted before any choice: every file no newer file replaces. */
+/** The files counted before any choice: every file no newer file replaces (same task, model and case). */
 export function defaultFiles(sets: readonly LeaderboardFile[]): string[] {
-  return sets.filter((s, i) => !sets.slice(0, i).some((newer) => replaces(newer, s))).map((s) => s.key);
+  return sets.filter((s, i) => !sets.slice(0, i).some((newer) => overlaps(newer.covers, s.covers))).map((s) => s.key);
 }
 
 export interface ChosenResults extends CountedResults {
@@ -396,13 +377,13 @@ export function keepFiles(choice: FileChoice, newer: readonly string[]): FileCho
   return { chosen: choice.chosen, seen: [...new Set([...choice.seen, ...newer])] };
 }
 
-/** "Use it": the offered files are added, and a chosen file one of them replaces goes. */
+/** "Use it": the offered files are added, and a chosen file one of them replaces (same model and cases) goes. */
 export function adoptNewer(sets: readonly LeaderboardFile[], choice: FileChoice, newer: readonly string[]): FileChoice {
   const byKey = new Map(sets.map((s) => [s.key, s]));
   const added = newer.flatMap((k) => byKey.get(k) ?? []);
   const keep = choice.chosen.filter((k) => {
     const s = byKey.get(k);
-    return !!s && !added.some((n) => replaces(n, s));
+    return !!s && !added.some((n) => overlaps(n.covers, s.covers));
   });
   const out = new Set([...newer, ...keep]);
   return { chosen: sets.filter((s) => out.has(s.key)).map((s) => s.key), seen: [...new Set([...choice.seen, ...sets.map((s) => s.key)])] };

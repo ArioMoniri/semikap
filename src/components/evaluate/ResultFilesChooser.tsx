@@ -111,7 +111,7 @@ export function ResultFilesChooser({
       <p id={descId} className="text-body-sm text-muted">
         {pairs
           ? 'Results from the chosen files are paired by case id. Where a model has a result in two files, the newer one counts.'
-          : 'By default every file counts, except one a newer file replaces with all its models on the same cases.'}
+          : 'By default every file counts, except one that a newer file replaces for the same model and cases.'}
       </p>
       {issue && <InlineMessage tone="danger">{issue}</InlineMessage>}
     </Dialog>
