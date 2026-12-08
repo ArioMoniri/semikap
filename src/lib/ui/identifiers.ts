@@ -7,6 +7,9 @@ import type { PhiKind, PhiWarning } from '../benchmark/network-log';
 /** The hint next to a field whose text is kept or shared. */
 export const NO_IDENTIFIERS_HINT = "Don't type patient names or IDs.";
 
+/** Under a field that is checked: the check is a pattern match, not a guarantee. */
+export const IDENTIFIER_CHECK_NOTE = 'A pattern check looks for names, dates and ID numbers, but it can miss some.';
+
 const KIND: Record<PhiKind, string> = {
   mrn: 'record numbers',
   ssn: 'social security numbers',
@@ -14,6 +17,8 @@ const KIND: Record<PhiKind, string> = {
   'name-like': 'names',
   phone: 'phone numbers',
   email: 'email addresses',
+  nhs: 'NHS-style numbers',
+  labelled: 'labelled patient details',
 };
 
 /** "record numbers, names": what the scan found, in words. */

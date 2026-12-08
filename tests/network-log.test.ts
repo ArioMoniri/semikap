@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   auditNetwork,
   scanForPhi,
+  scanIdentifierText,
   type NetEntry,
 } from '../src/lib/benchmark/network-log';
 
@@ -126,5 +127,17 @@ describe('scanForPhi', () => {
 
   it('returns [] for empty text', () => {
     expect(scanForPhi('')).toEqual([]);
+  });
+});
+
+describe('scanIdentifierText free-text option', () => {
+  it('flags first-last name pairs only in free text', () => {
+    expect(scanIdentifierText(['Reviewed by Jane Doe'], 'reason', { freeText: true }).map((w) => w.kind)).toContain('name-like');
+    expect(scanIdentifierText(['Jane Doe'], 'name')).toEqual([]);
+  });
+  it('names the field and redacts the sample', () => {
+    const [w] = scanIdentifierText(['NHS 943 476 5919'], 'reason');
+    expect(w).toMatchObject({ field: 'reason', kind: 'nhs' });
+    expect(w!.sample).not.toContain('476');
   });
 });
