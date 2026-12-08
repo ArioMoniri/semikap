@@ -432,6 +432,69 @@ describe('OhifBridge', () => {
     expect(jumps).toEqual(['center:seg1:1:vp1', 'slice:2']);
   });
 
+  it('moves to the segment on the viewport OHIF mounts when it hydrates the SEG, not on the one it replaces', async () => {
+    // OHIF shows a SEG in a viewport of its own, loads it (the segmentation
+    // appears), then hydrates it: it stores that viewport's position (the
+    // first segmented slice), mounts the viewport again on the image series
+    // at that position and broadcasts VIEWPORT_DATA_CHANGED. A jump made in
+    // between lands on the viewport being replaced and is lost: the reopened
+    // study stayed on an almost empty edge slice. Here the remount finishes
+    // only after a jump (or 200 ms), so a jump made too early always loses.
+    const { win, ds } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const seg = { displaySetInstanceUID: 'DS9', StudyInstanceUID: 'ST', SeriesInstanceUID: 'SEG1', Modality: 'SEG' };
+    win.services!.displaySetService.getActiveDisplaySets = () => [ds, seg];
+    const FIRST_SEGMENTED = 1;
+    const CENTER = 87;
+    let viewport = { index: 0 };
+    let viewportData: { data: Array<{ displaySetInstanceUID: string }> } = { data: [{ displaySetInstanceUID: 'DS1' }] };
+    const dataChanged = new Set<(p: unknown) => void>();
+    let finishRemount: (() => void) | null = null;
+    win.services!.cornerstoneViewportService = {
+      EVENTS: { VIEWPORT_DATA_CHANGED: 'evt:VIEWPORT_DATA_CHANGED' },
+      subscribe: (_ev: string, cb: (p: unknown) => void) => {
+        dataChanged.add(cb);
+        return { unsubscribe: () => void dataChanged.delete(cb) };
+      },
+      getViewportInfo: () => ({ getViewportData: () => viewportData }),
+      getCornerstoneViewport: () => ({
+        element: {} as HTMLElement,
+        getCurrentImageId: () => `img:${viewport.index}`,
+        getCurrentImageIdIndex: () => viewport.index,
+        getImageIds: () => Array.from({ length: 154 }, (_, i) => `img:${i}`),
+      }),
+    };
+    const mount = (data: typeof viewportData, index: number) => {
+      viewport = { index };
+      viewportData = data;
+      for (const cb of [...dataChanged]) cb({ viewportId: 'vp1', viewportData: data });
+    };
+    win.services!.viewportGridService.setDisplaySetsForViewport = () => {
+      // The SEG viewport: the image series with the SEG on top, on the first segmented slice.
+      mount({ data: [{ displaySetInstanceUID: 'DS1' }, { displaySetInstanceUID: 'DS9' }] }, FIRST_SEGMENTED);
+      void win.services!.segmentationService.createLabelmapForDisplaySet(ds, { label: 'Nodule', segments: { 1: { label: 'n' } } }).then((id) => {
+        const s = win.services!.segmentationService.getSegmentation(id)!;
+        s.segments['1'] = { ...s.segments['1'], segmentIndex: 1, cachedStats: { center: { world: [0, 0, 5] } } };
+        // Hydration: the position is stored now, the new mount lands later.
+        const stored = viewport.index;
+        let done = false;
+        finishRemount = () => {
+          if (done) return;
+          done = true;
+          mount({ data: [{ displaySetInstanceUID: 'DS1' }] }, stored);
+        };
+        setTimeout(() => finishRemount?.(), 200);
+      });
+    };
+    win.services!.segmentationService.jumpToSegmentCenter = () => {
+      viewport.index = CENTER;
+      finishRemount?.();
+    };
+    await bridge.showAnnotationSeries('SEG1');
+    expect(viewport.index).toBe(CENTER);
+    expect(dataChanged.size).toBe(0);
+  });
+
   it('revokes blob URLs of an open that failed or was superseded, and of local studies replaced by IDC', async () => {
     const { win, state } = fakeOhif();
     const { bridge } = bridgeWith(win);

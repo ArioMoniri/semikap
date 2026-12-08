@@ -247,6 +247,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **A DICOM-SEG opened with its series lands on the segment.** TAMIAS moved to the segment while
+  OHIF was still replacing the SEG viewport with the image series, so the move could be lost and
+  the study stayed on the SEG's first segmented slice (often an almost empty edge slice). It now
+  waits for OHIF to finish that viewport, then moves. Seen as an intermittent e2e failure under load.
 - **"Search the public archive (IDC)" opens the archive (#76).** From Home or the palette it now
   opens Review › Radiology › Open with Public archive (IDC) selected and focus on Collection,
   instead of the Local tab. Nothing is requested until you search.

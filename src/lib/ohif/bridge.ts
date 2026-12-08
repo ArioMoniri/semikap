@@ -118,7 +118,9 @@ export interface OhifWindowLike {
       ): void;
     };
     measurementService?: PubSub & { getMeasurements(): Array<Record<string, unknown>> };
-    cornerstoneViewportService?: {
+    cornerstoneViewportService?: Partial<PubSub> & {
+      /** What a viewport was last mounted with (`getViewportData().data`: its display sets). */
+      getViewportInfo?(viewportId: string): { getViewportData?(): unknown } | undefined;
       getCornerstoneViewport(
         viewportId: string
       ):
@@ -767,26 +769,74 @@ export class OhifBridge {
     const better = annotationSeriesLabel({ ...(ds.instance ?? {}), Modality: ds.Modality, SeriesDescription: ds.SeriesDescription });
     if (better) ds.SeriesDescription = better;
     const known = new Set(s.segmentationService.getSegmentations().map((x) => x.segmentationId));
-    const before = known.size;
+    const viewportId = s.viewportGridService.getActiveViewportId();
     this.viewerErrors = [];
-    s.viewportGridService.setDisplaySetsForViewport?.({
-      viewportId: s.viewportGridService.getActiveViewportId(),
-      displaySetInstanceUIDs: [ds.displaySetInstanceUID],
-    });
-    if (ds.Modality !== 'SEG' && ds.Modality !== 'RTSTRUCT') return;
-    const t0 = Date.now();
-    for (;;) {
-      if (this.services().segmentationService.getSegmentations().length > before) {
-        await this.showNewSegment(known);
-        return;
+    const hydration =
+      ds.Modality === 'SEG' || ds.Modality === 'RTSTRUCT' ? this.watchHydration(viewportId, ds.displaySetInstanceUID, known) : null;
+    try {
+      s.viewportGridService.setDisplaySetsForViewport?.({ viewportId, displaySetInstanceUIDs: [ds.displaySetInstanceUID] });
+      if (!hydration) return;
+      const t0 = Date.now();
+      for (;;) {
+        if (hydration.loaded()) {
+          // Move to the segment only on the viewport OHIF keeps: a jump made
+          // on the annotation viewport it is replacing is lost, and the new
+          // one opens where that viewport was when OHIF hydrated it (the
+          // SEG's first segmented slice, often an almost empty edge slice).
+          if (hydration.settled() !== false || Date.now() - t0 > timeoutMs) {
+            await this.showNewSegment(known);
+            return;
+          }
+        } else {
+          const errors = [...new Set(this.viewerErrors)].slice(-3).join('; ');
+          if (errors && Date.now() - t0 > 2_000) throw new Error(`The viewer could not load the ${ds.Modality} series (${errors}).`);
+          if (Date.now() - t0 > timeoutMs) {
+            throw new Error(`The viewer did not load the ${ds.Modality} series within ${Math.round(timeoutMs / 1000)} s.`);
+          }
+        }
+        await sleep(150);
       }
-      const errors = [...new Set(this.viewerErrors)].slice(-3).join('; ');
-      if (errors && Date.now() - t0 > 2_000) throw new Error(`The viewer could not load the ${ds.Modality} series (${errors}).`);
-      if (Date.now() - t0 > timeoutMs) {
-        throw new Error(`The viewer did not load the ${ds.Modality} series within ${Math.round(timeoutMs / 1000)} s.`);
-      }
-      await sleep(150);
+    } finally {
+      hydration?.stop();
     }
+  }
+
+  /**
+   * Follow OHIF while it shows a SEG / RTSTRUCT in `viewportId`. OHIF mounts
+   * an annotation viewport, loads the series into a segmentation, then
+   * hydrates it: the viewport is mounted again on the image series it labels,
+   * at the position the annotation viewport had at that moment, and
+   * VIEWPORT_DATA_CHANGED is broadcast once that mount (position included)
+   * is done. `loaded()`: a segmentation not in `known` exists. `settled()`:
+   * that last mount has finished; null when this OHIF has no such event.
+   * Subscribe before showing the series, so the event cannot be missed.
+   */
+  private watchHydration(
+    viewportId: string,
+    annotationUID: string,
+    known: ReadonlySet<string>
+  ): { loaded(): boolean; settled(): boolean | null; stop(): void } {
+    const s = this.services();
+    const loaded = () => s.segmentationService.getSegmentations().some((x) => !known.has(x.segmentationId));
+    const cvs = s.cornerstoneViewportService;
+    const event = cvs?.EVENTS?.VIEWPORT_DATA_CHANGED;
+    if (!cvs?.subscribe || !event) return { loaded, settled: () => null, stop: () => undefined };
+    let settled = false;
+    const sub = cvs.subscribe(event, (payload) => {
+      const p = (payload ?? {}) as { viewportId?: string; viewportData?: { data?: unknown } };
+      // Only the mount that follows the load: the annotation viewport's own
+      // mount lists the annotation series, and the image viewport shown
+      // before it can finish late, before anything is loaded.
+      if (p.viewportId !== viewportId || !loaded()) return;
+      const data = p.viewportData?.data;
+      const shown = (Array.isArray(data) ? data : data ? [data] : []) as Array<{ displaySetInstanceUID?: string }>;
+      if (shown.some((d) => d.displaySetInstanceUID === annotationUID)) return;
+      // A mount that was replaced by a newer one before it finished.
+      const current = cvs.getViewportInfo?.(viewportId)?.getViewportData?.();
+      if (current && current !== p.viewportData) return;
+      settled = true;
+    });
+    return { loaded, settled: () => settled, stop: () => sub.unsubscribe() };
   }
 
   /**
