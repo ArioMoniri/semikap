@@ -45,6 +45,10 @@ import {
   type ViewPlane,
 } from '../lib/ohif/planes';
 import { watchWorker } from '../lib/diagnostics/crash-log';
+import { useLabelSchemaStore } from '../lib/labels/store';
+import { activeList, orderedLabels, segmentLabel } from '../lib/labels/lists';
+import type { SchemaLabel } from '../lib/labels/schema';
+import { LabelListChooser } from './LabelListChooser';
 
 const SAM_DOC_URL = 'https://github.com/ArioMoniri/semikap/blob/main/docs/SAM.md';
 
@@ -113,6 +117,12 @@ export function SamPanel() {
   >([]);
 
   const [maskColor, setMaskColor] = useState<string>(MASK_COLORS[0]!.id);
+  /** The active label list names and colours new segments (#94); without one, "SAM mask" in the chosen colour. */
+  const labelList = useLabelSchemaStore((s) => activeList(s.record));
+  const [labelValue, setLabelValue] = useState<number | null>(null);
+  const fromList = labelList ? segmentLabel(labelList, labelValue) : null;
+  const segLabel = fromList?.label ?? 'SAM mask';
+  const segColor = fromList?.color ?? maskColor;
   /** Pixel data of the displayed series, read once per series. */
   const volRef = useRef<OhifVolume | null>(null);
   const loadVolume = useCallback(async (): Promise<OhifVolume> => {
@@ -561,7 +571,7 @@ export function SamPanel() {
         labels: full,
         dims: vol.dims,
         name: `SAM ${plane.orientation} slice ${plane.index + 1}`,
-        segments: [{ index: 1, label: 'SAM mask', color: maskColor }],
+        segments: [{ index: 1, label: segLabel, color: segColor }],
         // Prompted by a person: SEMIAUTOMATIC even before any edit.
         ...(sam.manifest ? { algorithm: { name: sam.manifest.name, version: sam.manifest.version, type: 'SEMIAUTOMATIC' as const } } : {}),
         displaySetInstanceUID: vol.displaySetInstanceUID,
@@ -572,7 +582,7 @@ export function SamPanel() {
     }
     setSam({ preview: null });
     void appendAudit({ kind: 'export', message: 'SAM mask added to the viewer as a segmentation' });
-  }, [sam, setSam, pushError, maskColor, loadVolume]);
+  }, [sam, setSam, pushError, segLabel, segColor, loadVolume]);
 
   /**
    * Phase D — cross-slice propagation. Given the user has a committed
@@ -691,7 +701,7 @@ export function SamPanel() {
           labels: multi,
           dims: vol.dims,
           name: `SAM propagated (${startPlane.orientation} slice ${startZ + 1} ±${radius})`,
-          segments: [{ index: 1, label: 'SAM mask', color: maskColor }],
+          segments: [{ index: 1, label: segLabel, color: segColor }],
           ...(sam.manifest ? { algorithm: { name: sam.manifest.name, version: sam.manifest.version, type: 'SEMIAUTOMATIC' as const } } : {}),
           displaySetInstanceUID: vol.displaySetInstanceUID,
         });
@@ -704,7 +714,7 @@ export function SamPanel() {
         message: `SAM propagated mask across ${sliceOrder.length + 1} slices (z=${startZ} ±${radius})`,
       });
     },
-    [sam, setSam, pushError, maskColor, loadVolume]
+    [sam, setSam, pushError, segLabel, segColor, loadVolume]
   );
 
   const handleForget = useCallback(() => {
@@ -732,6 +742,7 @@ export function SamPanel() {
         <p className="text-body-sm text-muted">
           Place points or a box in the viewer and SAM draws the mask on that slice. Runs on this device.
         </p>
+        <LabelListChooser />
           {/*
             Same flash guard as InferencePanel: cached encode/decode can
             finish in under 100 ms, so BusyView only shows after 150 ms and
@@ -805,6 +816,9 @@ export function SamPanel() {
               onPropagate={handlePropagate}
               maskColor={maskColor}
               setMaskColor={setMaskColor}
+              labels={labelList ? orderedLabels(labelList) : null}
+              labelValue={labelValue}
+              setLabelValue={setLabelValue}
               writePaths={lastWritePaths}
               volumeLoaded={volumeLoaded}
             />
@@ -921,6 +935,11 @@ function ReadyView(props: {
   /** Colour of the OHIF segment created on commit (CSS hex). */
   maskColor: string;
   setMaskColor: (c: string) => void;
+  /** The active label list's labels, in its order; null without one (then the colour is chosen). */
+  labels: SchemaLabel[] | null;
+  /** The label new segments take; null for the first. */
+  labelValue: number | null;
+  setLabelValue: (v: number | null) => void;
   /** v0.8.2 — every cache path the loader wrote (or hit) for the
    *  currently loaded model. Surfaced as a small "Saved to:" chip so
    *  the user knows where the bytes live. Empty when the model came
@@ -951,6 +970,9 @@ function ReadyView(props: {
     onPropagate,
     maskColor,
     setMaskColor,
+    labels,
+    labelValue,
+    setLabelValue,
     writePaths,
     volumeLoaded,
   } = props;
@@ -1039,25 +1061,51 @@ function ReadyView(props: {
             prompts are not supported by the registered models.
           </div>
 
-          {/* Colour of the segment added to the viewer on commit. */}
-          <div className="flex items-center gap-1.5">
-            <label className="text-caption text-muted" htmlFor="sam-mask-color">
-              Mask color
-            </label>
-            <select
-              id="sam-mask-color"
-              value={maskColor}
-              onChange={(e) => setMaskColor(e.target.value)}
-              className="rounded border border-line bg-raised px-1.5 py-0.5 text-caption"
-              aria-label="SAM mask color"
-            >
-              {MASK_COLORS.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          {labels && labels.length > 0 ? (
+            /* The label (name and colour) of the segment added on commit, from the active list. */
+            <div className="flex items-center gap-1.5">
+              <label className="text-caption text-muted" htmlFor="sam-label">
+                Label
+              </label>
+              <select
+                id="sam-label"
+                value={labels.some((l) => l.value === labelValue) ? String(labelValue) : String(labels[0]!.value)}
+                onChange={(e) => setLabelValue(Number(e.target.value))}
+                className="rounded border border-line bg-raised px-1.5 py-0.5 text-caption"
+              >
+                {labels.map((l) => (
+                  <option key={l.value} value={l.value}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+              <span
+                aria-hidden
+                className="h-3 w-3 shrink-0 rounded-sm border border-line"
+                style={{ backgroundColor: (labels.find((l) => l.value === labelValue) ?? labels[0]!).color }}
+              />
+            </div>
+          ) : (
+            /* Without a list: the colour of the "SAM mask" segment added on commit. */
+            <div className="flex items-center gap-1.5">
+              <label className="text-caption text-muted" htmlFor="sam-mask-color">
+                Mask color
+              </label>
+              <select
+                id="sam-mask-color"
+                value={maskColor}
+                onChange={(e) => setMaskColor(e.target.value)}
+                className="rounded border border-line bg-raised px-1.5 py-0.5 text-caption"
+                aria-label="SAM mask color"
+              >
+                {MASK_COLORS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="space-y-1">
             <div className="flex items-center justify-between text-caption font-medium text-muted">

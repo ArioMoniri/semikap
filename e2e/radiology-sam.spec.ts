@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { openCtAvm, waitForViewer } from './fixtures/ohif';
 
@@ -7,6 +8,13 @@ import { openCtAvm, waitForViewer } from './fixtures/ohif';
  * slice, a Probe from OHIF's Measurement tools as the point prompt, accept the mask, and
  * check the segment OHIF shows against the bright structure under the Probe.
  */
+
+/** The colour of "Vessels", the first label of the Brain AVM example list, as RGB. */
+const VESSELS_RGB = (() => {
+  const json = JSON.parse(readFileSync('examples/label-schemas/brain-avm-ct-angiography.json', 'utf8')) as { labels: Array<{ name: string; color: string }> };
+  const hex = json.labels.find((l) => l.name === 'Vessels')!.color;
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+})();
 
 /** A bright structure on the displayed slice and where to click it. */
 interface Target {
@@ -183,8 +191,15 @@ async function samSegmentOnSlice(frame: Frame, target: Target) {
       const d = scalars(other);
       for (let i = 0; i < d.length; i++) if (d[i]) elsewhere++;
     }
+    const vpId = w.services.viewportGridService.getActiveViewportId();
+    const color =
+      typeof w.services.segmentationService.getSegmentColor === 'function'
+        ? (w.services.segmentationService.getSegmentColor(vpId, seg.segmentationId, 1) as number[] | undefined)
+        : undefined;
     return {
       label: seg.label as string,
+      segmentLabel: (seg.segments?.[1]?.label ?? null) as string | null,
+      segmentColor: color ? color.slice(0, 3) : null,
       area,
       containsProbe: !!lab[seed],
       coreRecall: core / component.length,
@@ -215,6 +230,50 @@ async function placeProbe(page: Page, frame: Frame, target: Target): Promise<voi
   await expect.poll(() => probeCount(frame)).toBe(1);
 }
 
+/** Add a bundled example label list in Library › Label lists; the first one added becomes active. */
+async function addExampleList(page: Page, name: string): Promise<void> {
+  await page.goto('/#/library/labels');
+  const region = page.getByRole('region', { name: 'Label lists' });
+  const table = page.getByRole('table', { name: 'Label lists' });
+  await expect(region.getByText('No label lists yet').or(table)).toBeVisible();
+  if (await table.isVisible()) {
+    await region.getByRole('button', { name: 'Add label list' }).click();
+    await page.getByRole('dialog', { name: 'Add a label list' }).getByRole('button', { name, exact: true }).click();
+  } else {
+    await region.getByRole('button', { name, exact: true }).click();
+  }
+  await expect(table.getByRole('button', { name, exact: true })).toBeVisible();
+}
+
+test.describe('Annotate: the label list in Review › Segment (#94)', () => {
+  test('?annotate=1 asks for a label list, then focuses the chooser once there is one', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/#/review/radiology/segment?annotate=1');
+    const segment = page.getByRole('main', { name: 'Radiology' });
+    await expect(segment.getByText('Choose a label list, or add an example list')).toBeVisible();
+    await expect(segment.getByRole('link', { name: 'add an example list' })).toBeFocused();
+    await segment.getByRole('link', { name: 'add an example list' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Label lists' })).toBeVisible();
+
+    await addExampleList(page, 'Brain AVM (CT angiography)');
+    await addExampleList(page, 'Lung nodules (CT)');
+    await page.goto('/#/home');
+    await page.getByRole('list', { name: 'Tasks' }).getByRole('button', { name: 'Annotate', exact: true }).click();
+    await expect(page).toHaveURL(/#\/review\/radiology\/segment$/);
+    const chooser = segment.getByLabel('Label list');
+    await expect(chooser).toBeFocused();
+    await expect(chooser.locator('option:checked')).toHaveText('Brain AVM (CT angiography)');
+    await expect(segment.getByText('Choose a label list, or add an example list')).toHaveCount(0);
+
+    // Choosing another list makes it the active one, in Library too.
+    await chooser.selectOption({ label: 'Lung nodules (CT)' });
+    await segment.getByRole('link', { name: 'Manage in Library' }).click();
+    await expect(page.getByRole('table', { name: 'Label lists' }).getByRole('row', { name: /Lung nodules/ })).toContainText('Review and Evaluate');
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
   test.skip(!process.env.E2E_SAM, 'set E2E_SAM=1 (network access to huggingface.co) to run');
   const proxy = process.env.HTTPS_PROXY ?? process.env.https_proxy;
@@ -226,6 +285,8 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
     page.on('pageerror', (e) => errors.push(e.message));
     const requests: string[] = [];
     page.on('request', (r) => requests.push(r.url()));
+    // New segments take the first label's name and colour from the active list.
+    await addExampleList(page, 'Brain AVM (CT angiography)');
     await page.goto('/#/radiology');
     await waitForViewer(page);
     const frame = await openCtAvm(page);
@@ -262,6 +323,8 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
     );
     // The segment covers the probed structure, stays on it, is about its size, and sits
     // on the encoded slice only. (Measured: 100 %, 92 %, 1.6×, best IoU 74 %.)
+    expect(seg!.segmentLabel).toBe('Vessels');
+    if (seg!.segmentColor) expect(seg!.segmentColor).toEqual(VESSELS_RGB);
     expect(seg!.containsProbe).toBe(true);
     expect(seg!.coreRecall).toBeGreaterThan(0.95);
     expect(seg!.brightShare).toBeGreaterThan(0.85);
