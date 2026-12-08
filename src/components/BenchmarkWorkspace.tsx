@@ -66,6 +66,8 @@ import { count } from '../lib/ui/format';
 import { alignToLabelSchema, labelName, segmentNameMap, type LabelNames } from '../lib/benchmark/label-names';
 import { describeMatches } from '../lib/labels/schema';
 import { useLabelSchemaStore } from '../lib/labels/store';
+import { activeList } from '../lib/labels/lists';
+import { labelListStamp } from '../lib/labels/stamp';
 import { scorePrerequisites } from '../lib/ui/prerequisites';
 import { alphaOptions } from '../lib/ui/options-summary';
 import { RESULTS_TEMPLATE } from '../lib/ui/templates';
@@ -808,6 +810,8 @@ export function BenchmarkWorkspace({
   const [lastScore, setLastScore] = useState<{ result: MultiLabelResult; names: (LabelNames | undefined)[] } | null>(null);
   const [scoring, setScoring] = useState<AbortController | null>(null);
   const labelSchema = useLabelSchemaStore((st) => st.schema);
+  /** The list `labelSchema` belongs to, stamped on each result (Evaluate notes results scored with another). */
+  const scoringList = useLabelSchemaStore((st) => activeList(st.record));
 
   /** Set the reference, mapped onto the label schema when one is active, and say how its labels matched. */
   function adoptReference(r: ReferenceSnapshot, message: string) {
@@ -1035,6 +1039,7 @@ export function BenchmarkWorkspace({
           ...(!predSegId && runMeta?.timings ? stageTimes(runMeta.timings) : {}),
         },
         segmentation: metrics.perLabel,
+        ...labelListStamp(scoringList),
         env: captureEnv(backend, __APP_VERSION__),
         createdAt: new Date().toISOString(),
         appVersion: __APP_VERSION__,

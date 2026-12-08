@@ -103,6 +103,11 @@ describe('old links (UX spec §3.7)', () => {
     ['#/library/manifest', '#/library/datasets'],
     ['#/library/datasets?kind=encoder', '#/library/datasets'],
     ['#/models/datasets', '#/library/datasets'],
+    // Label lists moved from Settings › Labels to Library (#94).
+    ['#/library/labels', '#/library/labels'],
+    ['#/library/label-lists', '#/library/labels'],
+    ['#/settings/labels', '#/library/labels'],
+    ['#/settings/label-schema', '#/library/labels'],
     // Review (§3.2): the Radiology and Pathology rows, the old tab names
     // Data and Model, and the aliases those tabs answered to.
     ['#/radiology', '#/review/radiology/open'],

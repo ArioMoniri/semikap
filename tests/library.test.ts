@@ -147,8 +147,16 @@ describe('kind filter and search', () => {
 });
 
 describe('page list', () => {
-  it('lists Models and Datasets, in that order', () => {
-    expect(panelNav('library').map((p) => p.label)).toEqual(['Models', 'Datasets']);
+  it('lists Models, Datasets and Label lists, in that order', () => {
+    expect(panelNav('library').map((p) => p.label)).toEqual(['Models', 'Datasets', 'Label lists']);
+  });
+
+  it('opens Label lists from its address, its old Settings address and the palette', () => {
+    for (const hash of ['#/library/labels', '#/settings/labels', '#/settings/label-schema', '#/library/label-lists']) {
+      const nav = navFromHash(defaultNav(), hash);
+      expect(nav.view, hash).toBe('library');
+      expect(navToHash(nav), hash).toBe('#/library/labels');
+    }
   });
 
   it('opens Datasets by its address and its alias, and a kind filter stays with Models', () => {

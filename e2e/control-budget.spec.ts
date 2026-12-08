@@ -66,12 +66,13 @@ test('every empty Monitor page stays within the control budget', async ({ page }
 });
 
 test('every empty Library page stays within the control budget', async ({ page }) => {
-  // Library's page list: Models and Datasets.
-  await checkPages(page, 'Library', '/#/library/models', 2);
+  // Library's page list: Models, Datasets and Label lists.
+  await checkPages(page, 'Library', '/#/library/models', 3);
   // Empty pages offer no disabled control.
   for (const [url, title, empty] of [
     ['/#/library/models', 'Models', 'No models yet'],
     ['/#/library/datasets', 'Datasets', 'No datasets yet'],
+    ['/#/library/labels', 'Label lists', 'No label lists yet'],
   ] as const) {
     await page.goto(url);
     const region = page.getByRole('region', { name: title, exact: true });

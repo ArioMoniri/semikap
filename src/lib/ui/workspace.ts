@@ -58,7 +58,7 @@ export const PANELS = {
   // address only (ROUTE_PANELS): the setup and one saved comparison.
   evaluate: ['comparisons', 'score', 'import', 'leaderboard', 'tasks', 'analysis', 'traces', 'new', 'result'],
   // One list of every model (UX spec §3.5); `?kind=` filters it (library-route.ts).
-  library: ['models', 'datasets'],
+  library: ['models', 'datasets', 'labels'],
   monitor: ['overview', 'agreement', 'inputs', 'alerts', 'subgroups'],
 } as const satisfies Record<WorkspaceId, readonly string[]>;
 
@@ -130,6 +130,9 @@ const PANEL_ALIASES: { [W in WorkspaceId]: Record<string, PanelId<W>> } = {
     ...(Object.fromEntries(Object.keys(LEGACY_LIBRARY_TABS).map((k) => [k, 'models'])) as Record<string, PanelId<'library'>>),
     manifest: 'datasets',
     dataset: 'datasets',
+    'label-lists': 'labels',
+    'label-list': 'labels',
+    'label-schema': 'labels',
   },
   monitor: {
     status: 'overview',
@@ -456,7 +459,7 @@ export function rememberRoute<W extends WorkspaceId>(nav: NavState, ws: W, panel
  * name the viewer (`#/review/pathology/run`); `#/review` alone, or with a
  * step and no viewer, is the viewer shown last (view `review`). The old
  * addresses (`#/radiology/data`, `#/pathology`) name the viewer directly.
- * A query (`?annotate=1`) is ignored.
+ * A query is ignored here; `?annotate=1` is read by `hashAsksAnnotate`.
  */
 export function parseHash(hash: string): { view: View | 'review'; panel: string | null } | null {
   const parts = hashPath(hash);
@@ -490,6 +493,19 @@ function hashPath(hash: string): string[] {
 export function hashPicksIdc(hash: string): boolean {
   const parsed = parseHash(hash);
   return parsed?.view === 'radiology' && parsed.panel?.toLowerCase() === 'idc';
+}
+
+/**
+ * Whether a link is Home's Annotate entry (`#/review/radiology/segment?annotate=1`,
+ * or the `annotate` alias): Segment opens with the label list chooser focused.
+ */
+export function hashAsksAnnotate(hash: string): boolean {
+  const parsed = parseHash(hash);
+  if (parsed?.view !== 'radiology') return false;
+  const slug = parsed.panel?.toLowerCase();
+  if (slug === 'annotate') return true;
+  const query = new URLSearchParams(hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '');
+  return resolvePanel('radiology', slug ?? null) === 'segment' && query.get('annotate') === '1';
 }
 
 export function navToHash(nav: NavState): string {
@@ -557,8 +573,12 @@ export function navFromHash(nav: NavState, hash: string): NavState {
   const parsed = parseHash(hash);
   if (!parsed) return nav;
   // `#/settings` alone, or a place it does not know, is General (UX spec §3.7).
-  if (parsed.view === 'settings')
-    return { ...nav, view: 'settings', settings: resolveSettingsPlace(parsed.panel) ?? DEFAULT_SETTINGS_PLACE };
+  if (parsed.view === 'settings') {
+    const place = resolveSettingsPlace(parsed.panel) ?? DEFAULT_SETTINGS_PLACE;
+    // Label lists moved to Library (#94); Settings keeps a row that links there.
+    if (place === 'labels') return selectPanel(nav, 'library', 'labels');
+    return { ...nav, view: 'settings', settings: place };
+  }
   if (parsed.view === 'home') return { ...nav, view: 'home', lastWorkspace: 'home' };
   const evaluate = parsed.view === 'evaluate' ? evaluateFromHash(nav, hash) : null;
   if (evaluate) return evaluate;

@@ -59,7 +59,9 @@ describe('settings addresses', () => {
 
   it('names a group or a page, in any case', () => {
     for (const g of SETTINGS_GROUPS) expect(navToHash(at(`#/settings/${g.id}`))).toBe(`#/settings/${g.id}`);
-    for (const p of PAGES) expect(navToHash(at(`#/settings/${p}`))).toBe(`#/settings/${p}`);
+    // Labels moved to Library › Label lists (#94); its old address opens them there.
+    for (const p of PAGES.filter((x) => x !== 'labels')) expect(navToHash(at(`#/settings/${p}`))).toBe(`#/settings/${p}`);
+    expect(navToHash(at('#/settings/labels'))).toBe('#/library/labels');
     expect(at('#/settings/Storage').settings).toBe('storage');
   });
 
@@ -130,7 +132,8 @@ describe('every setting is findable (UX spec §6)', () => {
   });
 
   it('every settings row id has a palette command that opens it', () => {
-    for (const id of rendered) {
+    // Label lists moved to Library (#94): the palette opens them there.
+    for (const id of rendered.filter((x) => x !== 'label-schema')) {
       const c = STATIC_COMMANDS.find((x) => x.action.kind === 'setting' && x.action.setting === id);
       expect(c, id).toBeDefined();
       expect(c!.group).toBe('settings');
