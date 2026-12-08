@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import {
   PACK_PARTS,
@@ -30,6 +30,20 @@ export function OfflineAvailabilitySection() {
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
+  // The start button and Stop replace each other: when the one with focus goes, focus moves to the other.
+  const stopRef = useRef<HTMLButtonElement>(null);
+  const startRef = useRef<HTMLButtonElement>(null);
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  const [refocus, setRefocus] = useState(0);
+  useEffect(() => {
+    if (refocus) (startRef.current ?? statusRef.current)?.focus();
+  }, [refocus]);
+  const focusStop = useRef(false);
+  const downloading = progress !== null;
+  useEffect(() => {
+    if (downloading && focusStop.current) stopRef.current?.focus();
+    focusStop.current = false;
+  }, [downloading]);
 
   const start = useCallback(async () => {
     if (state.kind !== 'ready') return;
@@ -39,6 +53,7 @@ export function OfflineAvailabilitySection() {
     abort.current = ctl;
     setError(null);
     setWarning(storageWarning(await freeStorage(), state.remaining));
+    focusStop.current = !!startRef.current && startRef.current === document.activeElement;
     setProgress({ done: 0, total: 0 });
     try {
       const status = await warmOfflinePack(state.pack, { lookup, signal: ctl.signal, onProgress: setProgress });
@@ -50,8 +65,10 @@ export function OfflineAvailabilitySection() {
       setError(ctl.signal.aborted ? 'Stopped. What was downloaded is kept.' : failureMessage('make the app available offline', e));
     } finally {
       abort.current = null;
+      const hadFocus = !!stopRef.current && stopRef.current === document.activeElement;
       setProgress(null);
       await refresh();
+      if (hadFocus) setRefocus((n) => n + 1);
     }
   }, [state, refresh]);
 
@@ -73,7 +90,7 @@ export function OfflineAvailabilitySection() {
 
   return (
     <div className="space-y-2">
-      <p className="text-body text-fg" role="status" data-testid="offline-status">
+      <p ref={statusRef} tabIndex={-1} className="text-body text-fg" role="status" data-testid="offline-status">
         Available offline: viewer {word(status.viewer)}, model runtime {word(status.runtime)}
       </p>
       {missing.length === 0 ? (
@@ -85,14 +102,14 @@ export function OfflineAvailabilitySection() {
             <span>
               {formatMegabytes(progress.done)} of {formatMegabytes(progress.total || size)}
             </span>
-            <Button size="sm" variant="ghost" onClick={() => abort.current?.abort()}>
+            <Button ref={stopRef} size="sm" variant="ghost" onClick={() => abort.current?.abort()}>
               Stop
             </Button>
           </div>
         </div>
       ) : (
         <div className="space-y-1">
-          <Button onClick={() => void start()}>
+          <Button ref={startRef} onClick={() => void start()}>
             <Download />
             Make available offline
           </Button>

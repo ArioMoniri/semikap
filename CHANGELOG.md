@@ -246,6 +246,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   opens Review › Radiology › Open with Public archive (IDC) selected and focus on Collection,
   instead of the Local tab. Nothing is requested until you search.
 
+- **Monitor › Alerts: each firing shows what it is based on (#72).** Under every firing, without
+  opening anything: the periods with their value and x/n, the rule as it fired (threshold, run
+  length, fewest exams, reference) and the exam dates; for built-in checks, the check's own line,
+  its test and both windows' dates. The time TAMIAS noticed it reads "detected", apart from the
+  data dates. Read from the `alarm.raised` records; the audit log format is unchanged.
+- **Stop-rule decisions start with nothing chosen (#73).** The decision form, for one firing and
+  for "Decide all", no longer preselects Continue; it records nothing until a decision and a
+  reason are given. "Decide all" still decides only the firings waiting when it opened.
+- **Create stop rule: More options stays open while the fewest exams is retyped (#71),** and
+  focus stays in the field. An error in it still opens it.
+- **Focus after a control goes away (#75).** After "Add the suggested rule", focus moves to the
+  new rule's row. In Settings › Offline use, Stop and "Make available offline" hand focus to
+  each other.
+- **Monitor wording and numbers (#79).** The rule preview reads "With 30 exams, an observed 0.85
+  is consistent with a true agreement of 0.68 to 0.94 (95% range)." A threshold is shown as typed
+  (0.0001, not 0.00), and 0 or 1 is refused as "greater than 0 and less than 1". History titles
+  say "agreement fell" instead of "performance: down". Overview shows agreement as Agreement
+  does, a fraction with its 95% range, then x of n. "Rule created" clears on the next action.
 - **IDC browser retries the image proxy check and the collection list (#62).** After a failed
   proxy check, a later search checks again once a short back-off has passed (2 s, doubling up
   to 30 s; `src/lib/idc/retry.ts`), and a Retry button sits next to "Image proxy not

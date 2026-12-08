@@ -138,6 +138,8 @@ test('example records fill Overview and the Agreement charts', async ({ page }) 
   await expect(row).toContainText('ich-triage');
   await expect(row.getByTestId('monitor-status')).toHaveText('Alert');
   await expect(row).toContainText('Latest 30 days of data');
+  // Agreement as the Agreement tab shows it: a fraction with its 95% range, then x of n.
+  await expect(row.getByTestId('monitor-agreement')).toHaveText(/^0\.\d{3} \(0\.\d{3}–0\.\d{3}\), \d+ of \d+ exams$/);
 
   // Agreement: the chart, with its one-line description, and the options collapsed with their defaults written out.
   await openTab(page, 'Agreement');
@@ -192,7 +194,9 @@ test('a stop rule made from a chip with the keyboard fires, shows on Home, and i
   await expect(chip).toHaveAttribute('aria-pressed', 'true');
   await expect(sheet.getByRole('status')).toHaveText('Fires when: above 0.30 in the latest month, with at least 30 exams.');
   // What one period at the minimum can show by chance (Wilson 95% range).
-  await expect(sheet.getByTestId('rule-range')).toHaveText('At 30 exams, an observed 0.30 could be 0.17 to 0.48 (95% range).');
+  await expect(sheet.getByTestId('rule-range')).toHaveText(
+    'With 30 exams, an observed 0.30 is consistent with a true AI positive rate of 0.17 to 0.48 (95% range).',
+  );
   await expect(sheet.getByLabel('Threshold (0 to 1)')).toHaveValue('0.3');
   await tabTo(page, sheet.getByRole('button', { name: 'Create rule' }));
   await page.keyboard.press('Enter');
@@ -215,9 +219,8 @@ test('a stop rule made from a chip with the keyboard fires, shows on Home, and i
   await toggle.click();
   await expect(firing).toHaveCount(1);
   await expect(firing).toContainText('Waiting for a decision');
-  // The statistics sit behind the firing's own disclosure: per period, x/n.
-  await firing.getByRole('button', { expanded: false }).click();
-  await expect(firing).toContainText(/\(\d+\/\d+, \d{4}-\d{2}\)/);
+  // What it is based on shows without opening anything: per period, x/n.
+  await expect(firing.getByTestId('firing-evidence')).toContainText(/\(\d+\/\d+, \d{4}-\d{2}\)/);
 
   // Home counts it and links to Monitor › Alerts.
   await rail(page).getByRole('button', { name: 'Home', exact: true }).click();
@@ -362,7 +365,7 @@ test('the sheet keeps a changed draft on an outside click and points the thresho
   const threshold = sheet.getByLabel('Threshold (0 to 1)');
   await threshold.fill('2');
   await expect(threshold).toHaveAttribute('aria-invalid', 'true');
-  await expect(threshold).toHaveAccessibleDescription('The threshold must be between 0 and 1, for example 0.85.');
+  await expect(threshold).toHaveAccessibleDescription('The threshold must be greater than 0 and less than 1, for example 0.85.');
   await expect(sheet.getByRole('status')).toContainText('threshold');
   await page.mouse.click(20, 450);
   await expect(sheet).toBeVisible();
@@ -373,12 +376,133 @@ test('the sheet keeps a changed draft on an outside click and points the thresho
   // The fewest exams per period sits under More options, 30 by default whatever Subgroups uses.
   await threshold.fill('0.85');
   await expect(sheet.getByRole('status')).toHaveText('Fires when: below 0.85 in each of the last 2 months, with at least 30 exams each.');
-  await expect(sheet.getByTestId('rule-range')).toHaveText('At 30 exams, an observed 0.85 could be 0.68 to 0.94 (95% range).');
+  await expect(sheet.getByTestId('rule-range')).toHaveText(
+    'With 30 exams, an observed 0.85 is consistent with a true agreement of 0.68 to 0.94 (95% range).',
+  );
   await sheet.getByLabel('Periods').selectOption('week');
   await expect(sheet.getByTestId('rule-range')).toContainText('A weekly rule needs 30 exams every week: high-volume sites only.');
   await sheet.getByText('More options').click();
   await expect(sheet.getByLabel('Fewest exams per period')).toHaveValue('30');
   await page.keyboard.press('Escape');
   await expect(sheet).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+/** Load the sample records on Overview, then go to Alerts. */
+async function sampleOnAlerts(page: Page) {
+  await page.goto('/#/monitor/overview');
+  await panel(page).getByRole('button', { name: 'Use the sample records' }).click();
+  await expect(panel(page)).toContainText('200 exams');
+  await openTab(page, 'Alerts');
+}
+
+test('More options stays open and keeps focus while the fewest exams is retyped', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/#/monitor/alerts');
+  await page.getByRole('button', { name: 'Create stop rule' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Create stop rule' });
+  const more = sheet.locator('details');
+  await sheet.getByText('More options').click();
+  await expect(more).toHaveJSProperty('open', true);
+  const minN = sheet.getByLabel('Fewest exams per period');
+  await minN.focus();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.press('Backspace');
+  await expect(minN).toHaveAccessibleDescription('The minimum number of exams per period must be a whole number, 1 or more.');
+  // Typing clears the error; the section stays open and every key lands in the field.
+  await page.keyboard.type('2');
+  await expect(minN).toHaveAttribute('aria-invalid', 'false');
+  await expect(more).toHaveJSProperty('open', true);
+  await expect(minN).toBeFocused();
+  await page.keyboard.type('5');
+  await expect(minN).toHaveValue('25');
+  await expect(minN).toBeFocused();
+  await expect(sheet.getByRole('status')).toHaveText('Fires when: below 0.85 in each of the last 2 months, with at least 25 exams each.');
+  // It still closes when the person closes it.
+  await sheet.getByText('More options').click();
+  await expect(more).toHaveJSProperty('open', false);
+  // Created rule keeps the 25.
+  await sheet.getByRole('button', { name: 'Create rule' }).click();
+  await expect(page.getByTestId('stop-rule-list')).toContainText('with at least 25 exams each');
+  expect(errors).toEqual([]);
+});
+
+test('each firing shows the periods with x/n, the rule and the data dates, apart from when it was detected', async ({ page }) => {
+  const errors = watchErrors(page);
+  await sampleOnAlerts(page);
+  await page.getByRole('button', { name: /^Add the suggested rule/ }).click();
+  const group = page.getByTestId('stop-rule-group').filter({ hasText: 'Agreement below 0.85 for 2 months' });
+  await group.getByRole('button', { name: /^Agreement below 0\.85 for 2 months/ }).click();
+  const firing = group.getByTestId('stop-rule');
+  await expect(firing.getByRole('button', { expanded: false })).toContainText('Agreement below 0.85 for 2 months (agreement fell)');
+  await expect(firing).not.toContainText('performance');
+  const evidence = firing.getByTestId('firing-evidence');
+  await expect(evidence.getByRole('term')).toHaveText(['Evidence', 'Rule', 'Data']);
+  // June has fewer than 30 exams and is still filling, so April and May are the run.
+  await expect(evidence).toContainText('Agreement 0.742 (23/31, 2024-04), 0.733 (22/30, 2024-05)');
+  await expect(evidence).toContainText('Below 0.85 in each of the last 2 months, with at least 30 exams each; compared with the radiologist read');
+  await expect(evidence).toContainText(/Exams from 2024-04-\d\d to 2024-05-\d\d$/);
+  // The time TAMIAS noticed it is labelled as such, apart from the data dates.
+  await expect(firing).toContainText(/detected \d{4}-\d\d-\d\d \d\d:\d\d/);
+  await expect(firing).not.toContainText(/fired \d{4}/);
+
+  // A built-in check shows its own line and its test.
+  const scanner = page.getByTestId('stop-rule-group').filter({ hasText: 'Scanner and protocol mix' });
+  await scanner.getByRole('button', { name: /^Scanner and protocol mix/ }).click();
+  const kernel = scanner.getByTestId('stop-rule').filter({ hasText: 'New category (input: convolution kernel)' });
+  await expect(kernel.getByTestId('firing-evidence')).toContainText('Convolution kernel: new value "BONEPLUS" first seen 2024-04-05');
+  await expect(kernel.getByTestId('firing-evidence')).toContainText('Statistic 39, threshold 5');
+  await expect(kernel.getByTestId('firing-evidence')).toContainText(/Baseline 2024-01-02 to 2024-02-22 \(66 exams\), monitoring .*; limit crossed on 2024-04-05/);
+  expect(errors).toEqual([]);
+});
+
+test('the decision form starts with no decision; Decide all needs one chosen', async ({ page }) => {
+  const errors = watchErrors(page);
+  await sampleOnAlerts(page);
+  const group = page.getByTestId('stop-rule-group').filter({ hasText: 'Scanner and protocol mix' });
+  const decideAll = group.getByRole('button', { name: /^Decide all \d+$/ });
+  const label = (await decideAll.textContent())!.trim();
+  await decideAll.click();
+  const decision = group.getByRole('combobox', { name: /^Decision for Scanner and protocol mix/ });
+  await expect(decision).toBeFocused();
+  await expect(decision).toHaveValue('');
+  await expect(decision.locator('option:checked')).toHaveText('Choose…');
+  // What each firing is based on is listed with the form.
+  await expect(group.getByTestId('firing-evidence').first()).toBeVisible();
+  await group.getByRole('textbox').fill('Checked the scanner change with physics.');
+  const submit = group.getByRole('button', { name: label, exact: true });
+  await expect(submit).toBeDisabled();
+  await decision.selectOption('pause');
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(group).toContainText('all decided');
+  await expect(group.getByTestId('stop-rule').first()).toContainText('Pause the model');
+
+  // One firing's own form starts empty too.
+  const other = waitingGroups(page).first();
+  await other.getByRole('button', { name: /^(Decide all \d+|Record decision)$/ }).click();
+  await expect(other.getByRole('combobox')).toHaveValue('');
+  await other.getByRole('textbox').fill('Reviewed.');
+  await expect(other.getByRole('button', { name: /^(Decide all \d+|Record decision)$/ }).last()).toBeDisabled();
+  expect(errors).toEqual([]);
+});
+
+test('after Add the suggested rule, focus is on the new rule, not lost; the notice clears on the next action', async ({ page }) => {
+  const errors = watchErrors(page);
+  await sampleOnAlerts(page);
+  const add = page.getByRole('button', { name: /^Add the suggested rule/ });
+  await add.focus();
+  await page.keyboard.press('Enter');
+  const row = page.getByTestId('stop-rule-list').getByRole('row', { name: /Agreement below 0\.85 for 2 months/ });
+  await expect(row).toBeFocused();
+  expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('TR');
+  const notice = page.getByRole('status').filter({ hasText: 'Rule created.' });
+  await expect(notice).toBeVisible();
+  // Tab goes on from the row to its Remove button.
+  await page.keyboard.press('Tab');
+  await expect(row.getByRole('button', { name: /^Remove rule/ })).toBeFocused();
+  // Starting a removal clears the old notice.
+  await page.keyboard.press('Enter');
+  await expect(notice).toHaveCount(0);
   expect(errors).toEqual([]);
 });

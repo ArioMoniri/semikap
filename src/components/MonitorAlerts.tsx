@@ -4,7 +4,7 @@
  * with the decisions, and the audit log they are kept in.
  */
 
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import {
   RULE_METRICS,
@@ -41,7 +41,18 @@ type Watch = RuleMetric | 'input-change';
  * The rules. Remove asks first, in place, on a line below the rule, so the
  * columns keep their width (no browser dialog). Focus moves in and back.
  */
-function RuleTable({ rows, onRemove }: { rows: RuleRow[]; onRemove(rule: CustomRule): Promise<void> }) {
+function RuleTable({
+  rows,
+  onRemove,
+  onAsk,
+  tableRef,
+}: {
+  rows: RuleRow[];
+  onRemove(rule: CustomRule): Promise<void>;
+  /** Remove was asked about (the question opened). */
+  onAsk(): void;
+  tableRef: RefObject<HTMLTableElement>;
+}) {
   const [asking, setAsking] = useState<string | null>(null);
   const trash = useRef(new Map<string, HTMLButtonElement>());
   const confirm = useRef<HTMLButtonElement>(null);
@@ -58,7 +69,7 @@ function RuleTable({ rows, onRemove }: { rows: RuleRow[]; onRemove(rule: CustomR
     }
   }, [asking]);
   return (
-    <table data-testid="stop-rule-list" className="w-full table-fixed border-collapse text-left text-body-sm">
+    <table ref={tableRef} data-testid="stop-rule-list" className="w-full table-fixed border-collapse text-left text-body-sm">
       <colgroup>
         <col className="w-[26%]" />
         <col className="w-[22%]" />
@@ -80,7 +91,8 @@ function RuleTable({ rows, onRemove }: { rows: RuleRow[]; onRemove(rule: CustomR
       <tbody>
         {rows.map((r) => (
           <Fragment key={r.id}>
-            <tr data-rule={r.id} className="border-t border-line align-top">
+            {/* A rule of one's own can take focus: it gets it once added. */}
+            <tr data-rule={r.id} tabIndex={r.rule ? -1 : undefined} className="border-t border-line align-top">
               <td className="break-words py-1.5 pr-2 text-fg">
                 {r.name}
                 {r.builtIn && <Tag className="ml-1.5 align-middle">Built in</Tag>}
@@ -106,7 +118,10 @@ function RuleTable({ rows, onRemove }: { rows: RuleRow[]; onRemove(rule: CustomR
                     aria-expanded={asking === r.id}
                     aria-controls={asking === r.id ? confirmId : undefined}
                     title="Remove rule"
-                    onClick={() => setAsking((cur) => (cur === r.id ? null : r.id))}
+                    onClick={() => {
+                      if (asking !== r.id) onAsk();
+                      setAsking((cur) => (cur === r.id ? null : r.id));
+                    }}
                   >
                     <Trash2 />
                   </Button>
@@ -258,6 +273,11 @@ function CreateRuleSheet({
   const thresholdError = fieldError(errors, 'threshold');
   const periodsError = fieldError(errors, 'number of periods');
   const minNError = fieldError(errors, 'minimum number of exams');
+  // More options is the person's to open and close; an error in it opens it, and it never closes on its own.
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => {
+    if (minNError) setMoreOpen(true);
+  }, [minNError]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -375,7 +395,7 @@ function CreateRuleSheet({
                 <option value="week">weeks in a row</option>
               </select>
             </Field>
-            <details className="col-span-2" open={!!minNError || undefined}>
+            <details className="col-span-2" open={moreOpen} onToggle={(e) => setMoreOpen(e.currentTarget.open)}>
               <summary className="cursor-pointer text-body-sm text-muted">More options</summary>
               <div className="mt-2">
                 <Field
@@ -467,12 +487,28 @@ export function MonitorAlerts({
   const suggested: RuleDraft = s.kind === 'metric' ? { ...s, unit } : s;
   const titleId = useId();
   const createRef = useRef<HTMLButtonElement>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
+  /** The ids of one's own rules before the suggested rule was added: the new one gets focus. */
+  const focusNew = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const before = focusNew.current;
+    const added = before && own.find((r) => !before.has(r.id));
+    if (!added) return;
+    focusNew.current = null;
+    tableRef.current?.querySelector<HTMLElement>(`tr[data-rule="${CSS.escape(added.id)}"]`)?.focus();
+  }, [own]);
 
   async function create(d: RuleDraft) {
     await onAddRule(d);
     setCreating(false);
     setNotice('Rule created. It is checked whenever the records or settings change.');
   }
+
+  /** A decision clears the last notice, so it does not read as about the decision. */
+  const decide: OnDecide = async (...args) => {
+    setNotice(null);
+    await onDecide(...args);
+  };
 
   async function remove(rule: CustomRule) {
     await onRemoveRule(rule);
@@ -482,7 +518,14 @@ export function MonitorAlerts({
   }
 
   async function addSuggested() {
-    await onAddRule(suggested);
+    // The button goes away once the rule is listed: focus moves to the new rule's row.
+    focusNew.current = new Set(own.map((r) => r.id));
+    try {
+      await onAddRule(suggested);
+    } catch (e) {
+      focusNew.current = null;
+      throw e;
+    }
     setNotice('Rule created. It is checked whenever the records or settings change.');
   }
 
@@ -496,11 +539,18 @@ export function MonitorAlerts({
             </h2>
             <p className="text-body-sm text-muted">A rule fires when its condition is met. Each firing waits for a decision.</p>
           </div>
-          <Button ref={createRef} variant="primary" onClick={() => setCreating(true)}>
+          <Button
+            ref={createRef}
+            variant="primary"
+            onClick={() => {
+              setNotice(null);
+              setCreating(true);
+            }}
+          >
             <Plus aria-hidden /> Create stop rule
           </Button>
         </div>
-        <RuleTable rows={rows} onRemove={remove} />
+        <RuleTable rows={rows} onRemove={remove} onAsk={() => setNotice(null)} tableRef={tableRef} />
         {own.length === 0 && (
           <div className="flex flex-wrap items-center gap-2 text-body-sm text-muted">
             <span>No rules of your own yet.</span>
@@ -514,7 +564,7 @@ export function MonitorAlerts({
         </p>
       </section>
 
-      <StopRuleHistory groups={groups} decidedBy={decidedBy} onDecide={onDecide} />
+      <StopRuleHistory groups={groups} decidedBy={decidedBy} onDecide={decide} />
 
       {audit}
 

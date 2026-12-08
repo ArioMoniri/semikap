@@ -7,6 +7,8 @@ import {
   customRuleTriggers,
   decisionTargets,
   defaultRuleName,
+  firingEvidence,
+  firingTitle,
   periodRangeText,
   historyGroups,
   metricRun,
@@ -89,9 +91,26 @@ describe('rules in plain words', () => {
 
   it('says how far one period can be from the threshold by chance, at the minimum', () => {
     // Wilson 95% range of an observed 0.85 at 30 exams.
-    expect(periodRangeText({ ...agreementRule, minN: 30 })).toBe('At 30 exams, an observed 0.85 could be 0.68 to 0.94 (95% range).');
-    expect(periodRangeText({ ...agreementRule, minN: 1 })).toMatch(/^At 1 exam, an observed 0\.85 could be 0\.\d\d to \d\.\d\d/);
+    expect(periodRangeText({ ...agreementRule, minN: 30 })).toBe(
+      'With 30 exams, an observed 0.85 is consistent with a true agreement of 0.68 to 0.94 (95% range).',
+    );
+    expect(periodRangeText({ ...agreementRule, minN: 1 })).toMatch(/^With 1 exam, an observed 0\.85 is consistent with a true agreement of 0\.\d\d to \d\.\d\d/);
     expect(periodRangeText({ ...agreementRule, minN: 0 })).toBe('');
+    expect(periodRangeText({ ...agreementRule, metric: 'aiPositiveRate', direction: 'above', threshold: 0.3, minN: 30 })).toBe(
+      'With 30 exams, an observed 0.30 is consistent with a true AI positive rate of 0.17 to 0.48 (95% range).',
+    );
+  });
+
+  it('shows a threshold as typed, never rounded away', () => {
+    // 0.0001 used to read "below 0.00" and "observed 0.00".
+    const tiny = { ...agreementRule, threshold: 0.0001, minN: 30 };
+    expect(ruleCondition(tiny)).toBe('Below 0.0001 in each of the last 2 months, with at least 30 exams each');
+    expect(defaultRuleName({ ...tiny, name: '' })).toBe('Agreement below 0.0001 for 2 months');
+    expect(periodRangeText(tiny)).toMatch(/^With 30 exams, an observed 0\.0001 is consistent with a true agreement of 0\.0000 to 0\.\d{4} \(95% range\)\.$/);
+    expect(ruleCondition({ ...agreementRule, threshold: 0.855 })).toMatch(/^Below 0\.855 /);
+    expect(ruleCondition({ ...agreementRule, threshold: 0.3 })).toMatch(/^Below 0\.30 /);
+    // The signature keeps the number itself, so saved rules keep theirs.
+    expect(ruleSignature({ ...agreementRule, threshold: 0.0001 }, 'read')).toBe('metric:agreement:below:0.0001:2:month:min10:read');
   });
 
   it('offers example chips that are valid rules, the suggested one first, at 30 exams a period', () => {
@@ -112,7 +131,9 @@ describe('rules in plain words', () => {
     expect(ruleDraftErrors({ ...d, minN: 0 })[0]).toMatch(/minimum number of exams/);
     expect(ruleDraftErrors({ ...d, minN: 2.5 })).toHaveLength(1);
     expect(ruleDraftErrors({ ...d, name: 'MRN 1234567 follow-up' })[0]).toMatch(/patient identifier/);
-    expect(() => ruleFromDraft({ ...d, threshold: 2 }, 'r2')).toThrow(/between 0 and 1/);
+    expect(() => ruleFromDraft({ ...d, threshold: 2 }, 'r2')).toThrow(/greater than 0 and less than 1/);
+    expect(ruleDraftErrors({ ...d, threshold: 0 })).toEqual(['The threshold must be greater than 0 and less than 1, for example 0.85.']);
+    expect(ruleDraftErrors({ ...d, threshold: 1 })).toHaveLength(1);
     expect(ruleFromDraft(d, 'r2').name).toBe('Agreement below 0.85 for 2 months');
     expect(ruleFromDraft({ ...d, name: '  Night shift  ' }, 'r2').name).toBe('Night shift');
   });
@@ -268,6 +289,62 @@ describe('when a metric rule fires', () => {
     // Its key can never be one of the built-in events'.
     const builtIn = stopRuleTriggers(sample, { alarms: [warn, alarm], windows: drift.windows }).map((t) => t.key);
     expect(builtIn).not.toContain(ts[0]!.key);
+  });
+});
+
+describe('what a firing shows', () => {
+  it('names the rule in plain words, not layer and direction codes', () => {
+    const [t] = customRuleTriggers([agreementRule], { records: sample, reference: 'read', drift: null });
+    expect(firingTitle(t!)).toBe('Agreement below 0.85 for 2 months (agreement fell)');
+    const rate = customRuleTriggers([{ ...agreementRule, metric: 'aiPositiveRate', direction: 'above', threshold: 0.05, name: 'Rate' }], {
+      records: sample,
+      reference: 'read',
+      drift: null,
+    });
+    expect(firingTitle(rate[0]!)).toBe('Rate (AI positive rate rose)');
+    const builtIn = stopRuleTriggers(sample, drift);
+    const kernel = builtIn.find((x) => x.layer === 'input' && x.field);
+    expect(firingTitle(kernel!)).toMatch(/^[\w -]+ \(input: [a-z ]+\)$/);
+    // The agreement CUSUM counts disagreements: its "up" is agreement falling.
+    const cusum = { ...kernel!, layer: 'performance' as const, rule: 'bernoulli-cusum', ruleLabel: 'Bernoulli CUSUM', field: undefined, direction: 'up' as const };
+    expect(firingTitle(cusum)).toBe('Bernoulli CUSUM (agreement fell)');
+    for (const x of builtIn) expect(firingTitle(x)).not.toMatch(/performance|: (up|down)\)/);
+  });
+
+  it('lists each period with x/n, the rule as it fired and the data dates, from the audit record', async () => {
+    const [t] = customRuleTriggers([agreementRule], { records: sample, reference: 'read', drift: null });
+    // Read back from the hash-chained log, as History does.
+    const log = await appendAll([], alarmRaisedEvents([], [t!], 'Local'));
+    expect((await verifyAuditLog(log)).ok).toBe(true);
+    const [entry] = stopRulesFromLog(log);
+    const e = firingEvidence(entry!.trigger);
+    expect(e.evidence).toBe('Agreement 0.733 (22/30, 2024-05), 0.652 (15/23, 2024-06)');
+    expect(e.limitLabel).toBe('Rule');
+    expect(e.limit).toBe('Below 0.85 in each of the last 2 months, with at least 10 exams each; compared with the radiologist read');
+    const listed = sample.filter((r) => r.examDate >= '2024-05');
+    expect(e.data).toBe(`Exams from ${listed[0]!.examDate.slice(0, 10)} to ${listed.at(-1)!.examDate.slice(0, 10)}`);
+    // The detection time is not part of it.
+    expect(JSON.stringify(e)).not.toContain(entry!.raisedAt.slice(0, 10));
+  });
+
+  it('reads the rule from the firing, as it was when it fired', () => {
+    const [t] = customRuleTriggers([agreementRule], { records: sample, reference: 'read', drift: null });
+    const stored = { ...t!, reference: 'truth', ruleDef: { ...t!.ruleDef, minN: 20, reference: 'truth' } };
+    expect(firingEvidence(stored).limit).toBe('Below 0.85 in each of the last 2 months, with at least 20 exams each; compared with the adjudicated truth');
+    // A record without the definition still says which way and where the line was.
+    const { ruleDef: _d, reference: _r, ...old } = t!;
+    expect(firingEvidence(old).limit).toBe('Below 0.85');
+  });
+
+  it("shows a built-in check's own line, its test and both windows' dates", () => {
+    const [t] = stopRuleTriggers(sample, drift);
+    const e = firingEvidence(t!);
+    expect(e.evidence).toBe(t!.message);
+    expect(e.limitLabel).toBe('Test');
+    expect(e.limit).toBe(comparedText(t!));
+    expect(e.data).toMatch(/^Baseline \d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d \(\d+ exams\), monitoring \d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d \(\d+ exams\)/);
+    const onset = stopRuleTriggers(sample, drift).find((x) => x.onsetAt);
+    expect(firingEvidence(onset!).data).toMatch(new RegExp(`; limit crossed on ${onset!.onsetAt!.slice(0, 10)}$`));
   });
 });
 

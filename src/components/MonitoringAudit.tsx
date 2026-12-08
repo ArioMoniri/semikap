@@ -7,10 +7,10 @@
 
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, ShieldCheck } from 'lucide-react';
-import { decisionTargets, firingTitle, type HistoryGroup } from '../lib/monitor/alert-rules';
+import { decisionTargets, firingEvidence, firingTitle, type HistoryGroup } from '../lib/monitor/alert-rules';
 import { recordNumber, type AuditRecord, type AuditVerification } from '../lib/monitor/audit-log';
 import { checkAuditAnchor, verifyAuditFile, type AuditFileCheck } from '../lib/monitor/audit-check';
-import { ReasonNeedsConfirmation, STOP_DECISIONS, comparedText, decisionLabel, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
+import { ReasonNeedsConfirmation, STOP_DECISIONS, decisionLabel, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
 import type { PhiWarning } from '../lib/benchmark/network-log';
 import { IDENTIFIER_CHECK_NOTE, NO_IDENTIFIERS_HINT, identifierKinds } from '../lib/ui/identifiers';
 import { count } from '../lib/ui/format';
@@ -20,10 +20,6 @@ import { Tag } from './ui/Tag';
 
 const FIELD =
   'rounded-sm border border-line-control bg-raised px-2 text-body-sm text-fg hover:border-muted';
-
-function day(s: string | undefined): string {
-  return s ? s.slice(0, 10) : '?';
-}
 
 function minute(s: string): string {
   return s.slice(0, 16).replace('T', ' ');
@@ -59,8 +55,9 @@ export type OnDecide = (rules: StopRuleEntry[], decision: StopDecision, reason: 
 
 /**
  * The decision form: one decision and one reason, for one firing or for every
- * waiting firing of a rule ("Decide all 4"). The reason is checked for
- * identifiers once before anything is logged.
+ * waiting firing of a rule ("Decide all 4"). Nothing is chosen at first: for a
+ * stop rule, carrying on is a choice the person makes, not a default. The
+ * reason is checked for identifiers once before anything is logged.
  */
 function DecisionForm({
   targets,
@@ -78,7 +75,7 @@ function DecisionForm({
   onDecide: OnDecide;
   onDone: () => void;
 }) {
-  const [decision, setDecision] = useState<StopDecision>('continue');
+  const [decision, setDecision] = useState<StopDecision | ''>('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   /** The reason looked like it holds an identifier: shown until confirmed or edited. */
@@ -90,7 +87,7 @@ function DecisionForm({
   useEffect(() => first.current?.focus(), []);
 
   async function submit(identifiersConfirmed: boolean) {
-    if (!reason.trim() || busy) return;
+    if (!decision || !reason.trim() || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -121,9 +118,13 @@ function DecisionForm({
             ref={first}
             aria-label={`Decision for ${name}`}
             value={decision}
-            onChange={(e) => setDecision(e.target.value as StopDecision)}
+            required
+            onChange={(e) => setDecision(e.target.value as StopDecision | '')}
             className={`${FIELD} h-7`}
           >
+            <option value="" disabled>
+              Choose…
+            </option>
             {STOP_DECISIONS.map((d) => (
               <option key={d.value} value={d.value}>
                 {d.label}
@@ -154,7 +155,7 @@ function DecisionForm({
             The reason looks like it contains {identifierKinds(flagged)} (for example {flagged.map((w) => w.sample).slice(0, 3).join(', ')}).
             Edit it, or record it as it is.
           </div>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void submit(true)}>
+          <Button size="sm" variant="outline" disabled={!decision || busy} onClick={() => void submit(true)}>
             Record anyway
           </Button>
         </div>
@@ -165,7 +166,7 @@ function DecisionForm({
         </div>
       )}
       <div className="flex gap-2">
-        <Button size="sm" variant="outline" type="submit" disabled={!reason.trim() || busy}>
+        <Button size="sm" variant="outline" type="submit" disabled={!decision || !reason.trim() || busy}>
           {submitLabel}
         </Button>
         <Button size="sm" variant="ghost" onClick={onDone}>
@@ -188,17 +189,28 @@ function useFocusBack(open: boolean, ref: RefObject<HTMLElement | null>, fallbac
   }, [open, ref, fallback]);
 }
 
-/** The window a firing was computed on, in words. */
-function windowText(t: StopRuleEntry['trigger']): string {
-  const w = t.window;
-  const monitoring = `${count(w.monitoring.n, 'exam')} (${day(w.monitoring.from)} to ${day(w.monitoring.to)})`;
-  // A rule a person added compares with a threshold, not with a baseline window.
-  return w.baseline.n > 0 ? `Baseline ${count(w.baseline.n, 'exam')} (${day(w.baseline.from)} to ${day(w.baseline.to)}), monitoring ${monitoring}` : monitoring;
+/**
+ * What a firing is based on, always shown under its heading: the evidence
+ * (each period with x/n, or the check's line), the rule or test it crossed and
+ * the dates of the exams, kept apart from when TAMIAS noticed it.
+ */
+function FiringEvidenceList({ rule }: { rule: StopRuleEntry }) {
+  const e = firingEvidence(rule.trigger);
+  return (
+    <dl data-testid="firing-evidence" className="grid grid-cols-[auto_1fr] gap-x-2 text-caption">
+      <dt className="text-subtle">Evidence</dt>
+      <dd className="break-words tabular-nums text-fg">{e.evidence}</dd>
+      <dt className="text-subtle">{e.limitLabel}</dt>
+      <dd className="break-words tabular-nums text-muted">{e.limit}</dd>
+      <dt className="text-subtle">Data</dt>
+      <dd className="break-words tabular-nums text-muted">{e.data}</dd>
+    </dl>
+  );
 }
 
 /**
- * One firing on one line: status, what fired, when. The statistics, the
- * window, the model and every decision sit behind a disclosure.
+ * One firing: status, what fired and when TAMIAS detected it, then what it is
+ * based on. The model and every decision sit behind a disclosure.
  */
 function FiringItem({ rule, decidedBy, onDecide }: { rule: StopRuleEntry; decidedBy: string; onDecide: OnDecide }) {
   const [open, setOpen] = useState(false);
@@ -227,17 +239,17 @@ function FiringItem({ rule, decidedBy, onDecide }: { rule: StopRuleEntry; decide
               <span className={pending ? 'font-medium text-danger' : 'font-medium text-fg'}>{decisionLabel(rule.status)}</span>{' '}
               <span className="ml-1 font-normal text-fg">{title}</span>{' '}
               {t.severity === 'warning' && <Tag className="ml-0.5 align-middle">Early warning</Tag>}{' '}
-              <span className="ml-1 font-normal text-subtle">fired {minute(rule.raisedAt)}</span>
+              <span className="ml-1 font-normal text-subtle">detected {minute(rule.raisedAt)}</span>
             </span>
           </Button>
+          <div className="mt-0.5 pl-6">
+            <FiringEvidenceList rule={rule} />
+          </div>
           <div id={detailsId} hidden={!open} className="mt-1 space-y-0.5 pl-6">
             <div className="text-subtle">
-              {comparedText(t)}
-              {t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}. {windowText(t)}. Model{' '}
-              {t.models.map((m) => `${m.model} ${m.swVersion}`).join(', ') || 'unknown'}
+              Model {t.models.map((m) => `${m.model} ${m.swVersion}`).join(', ') || 'unknown'}
               {t.encoder ? `; computed with ${t.encoder.model} ${t.encoder.swVersion}` : ''}.
             </div>
-            <div className="break-words">{t.message}</div>
             {rule.decisions.length > 0 && (
               <ul className="space-y-0.5">
                 {rule.decisions.map((d) => (
@@ -313,7 +325,7 @@ function HistoryGroupItem({ group, decidedBy, onDecide }: { group: HistoryGroup;
         <span className="text-body-sm text-muted">
           {waiting.length > 0 ? <span className="text-danger">{waiting.length} waiting</span> : 'all decided'}
           {' · '}
-          {count(n, 'firing')} · newest {minute(group.entries[0]!.raisedAt)}
+          {count(n, 'firing')} · newest detected {minute(group.entries[0]!.raisedAt)}
         </span>
         {waiting.length > 0 && !deciding && (
           <Button
@@ -324,6 +336,8 @@ function HistoryGroupItem({ group, decidedBy, onDecide }: { group: HistoryGroup;
             onClick={() => {
               setSnapshot(waiting);
               setDeciding(true);
+              // What each firing is based on is listed below the form.
+              setOpen(true);
             }}
           >
             {decideLabel}
