@@ -446,6 +446,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   viewport. Each open now checks that the viewport drew the image; if not, the viewer restarts and
   opens the study again, and if that is not drawn either the open fails with "The viewer loaded the
   study but did not draw it, even after restarting" and no study is named.
+- **Results are no longer lost when two tabs of one profile save at once (#113).** Every change to
+  a profile's results file now waits for a Web Lock on that file, so it also takes turns with changes
+  from other tabs. The in-tab queue still applies where the browser has no Web Locks. After a change,
+  the other tabs of that profile read the results again, so they never show or export old results.
 - **Importing two results files at once keeps both.** The second file picked before the first was
   stored could drop the first file's results, on screen or in storage. Writes to a profile's results
   file now happen one at a time.
