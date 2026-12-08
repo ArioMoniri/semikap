@@ -17,7 +17,7 @@ import { useEffect, useId, useState, type ReactNode } from 'react';
 import * as Comlink from 'comlink';
 import { Crosshair, Download, Play, Printer, Trash2, Upload, X } from 'lucide-react';
 import { useAppStore, type VolumeRecord } from '../lib/state/store';
-import { useBenchmarkStore } from '../lib/state/benchmarkStore';
+import { useBenchmarkStore, type ReferenceSnapshot } from '../lib/state/benchmarkStore';
 import { ohifBridge } from '../lib/ohif/instance';
 import { resampleLabelsToGeometry } from '../lib/ohif/bridge-core';
 import { readVolumeFile } from '../lib/ohif/volume-readers';
@@ -39,13 +39,15 @@ import { readDicomSeg } from '../lib/datasets/dicom-seg-import';
 import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import type { NavState, PanelId } from '../lib/ui/workspace';
 import { count } from '../lib/ui/format';
+import { alignToLabelSchema, labelName, segmentNameMap, type LabelNames } from '../lib/benchmark/label-names';
+import { describeMatches } from '../lib/labels/schema';
+import { useLabelSchemaStore } from '../lib/labels/store';
 import { scorePrerequisites } from '../lib/ui/prerequisites';
 import { alphaOptions } from '../lib/ui/options-summary';
 import { RESULTS_TEMPLATE, onlyNew } from '../lib/ui/templates';
 import { exampleResultsFile } from '../lib/benchmark/example-results';
 import { parseSegResultsFile } from '../lib/stats/results-import';
 import { segRowsToRecords } from '../lib/benchmark/import-records';
-import { labelName, segmentNameMap, type LabelNames } from '../lib/benchmark/label-names';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
 import { Button } from './ui/Button';
 import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
@@ -72,6 +74,10 @@ import { BenchmarkDetectionPanel } from './BenchmarkDetectionPanel';
 import { BenchmarkStatsPanel } from './BenchmarkStatsPanel';
 import { BenchmarkRocComparePanel } from './BenchmarkRocComparePanel';
 import { BenchmarkGuide } from './BenchmarkGuide';
+import { BenchmarkReadersPanel } from './BenchmarkReadersPanel';
+import { modelsAgainstReaders, readerBand, READER_BAND_NOTE } from '../lib/agreement/reader-band';
+import { volumeCaseKey } from '../lib/agreement/case-key';
+import { profileSalt } from '../lib/workspace/profiles';
 import { BenchmarkBatchPanel } from './BenchmarkBatchPanel';
 import { BenchmarkResultsImportPanel } from './BenchmarkResultsImportPanel';
 import { MonitoringPanel } from './MonitoringPanel';
@@ -391,6 +397,7 @@ export function BenchmarkWorkspace({
   const records = useBenchmarkStore((s) => s.records);
   const setRecords = useBenchmarkStore((s) => s.setRecords);
   const addRecord = useBenchmarkStore((s) => s.addRecord);
+  const readerCases = useBenchmarkStore((s) => s.readerCases);
 
   const result = useAppStore((s) => s.result);
   const volume = useAppStore((s) => s.volume);
@@ -417,6 +424,19 @@ export function BenchmarkWorkspace({
   const [diffSlice, setDiffSlice] = useState<DiffSlice | null>(null);
   const [lastScore, setLastScore] = useState<{ result: MultiLabelResult; names: (LabelNames | undefined)[] } | null>(null);
   const [scoring, setScoring] = useState<AbortController | null>(null);
+  const labelSchema = useLabelSchemaStore((st) => st.schema);
+
+  /** Set the reference, mapped onto the label schema when one is active, and say how its labels matched. */
+  function adoptReference(r: ReferenceSnapshot, message: string) {
+    if (!labelSchema) {
+      setReference(r);
+      setNotice(message);
+      return;
+    }
+    const [a] = alignToLabelSchema([{ mask: r.mask, ...(r.segmentNames ? { names: r.segmentNames } : {}) }], labelSchema);
+    setReference({ ...r, mask: a!.mask, segmentNames: a!.names });
+    setNotice(`${message} ${describeMatches(a!.matches, labelSchema.name)}`);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -436,15 +456,17 @@ export function BenchmarkWorkspace({
       setError('No inference result to capture. Run a model first.');
       return;
     }
-    setReference({
-      source: 'result',
-      label: `${model?.manifest.name ?? 'model'} output`,
-      mask: new Uint8Array(result.mask),
-      dims: result.dims,
-      spacing: result.spacing,
-      ...(model ? { segmentNames: { ...model.manifest.output.labels } } : {}),
-    });
-    setNotice('Captured current result as the reference.');
+    adoptReference(
+      {
+        source: 'result',
+        label: `${model?.manifest.name ?? 'model'} output`,
+        mask: new Uint8Array(result.mask),
+        dims: result.dims,
+        spacing: result.spacing,
+        ...(model ? { segmentNames: { ...model.manifest.output.labels } } : {}),
+      },
+      'Captured current result as the reference.'
+    );
   }
 
   async function onImportReferenceFile(file: File | undefined) {
@@ -475,15 +497,17 @@ export function BenchmarkWorkspace({
           });
           out = { mask: rt.mask, dims: rt.dims, spacing: volume.meta.spacing };
         }
-        setReference({
-          source: 'volume',
-          label: file.name,
-          mask: out.mask,
-          dims: out.dims,
-          spacing: out.spacing ?? (volume?.meta.spacing ?? [1, 1, 1]),
-          ...(out.segmentNames && Object.keys(out.segmentNames).length ? { segmentNames: out.segmentNames } : {}),
-        });
-        setNotice(`Loaded DICOM reference "${file.name}" (${out.dims.join('×')}).`);
+        adoptReference(
+          {
+            source: 'volume',
+            label: file.name,
+            mask: out.mask,
+            dims: out.dims,
+            spacing: out.spacing ?? (volume?.meta.spacing ?? [1, 1, 1]),
+            ...(out.segmentNames && Object.keys(out.segmentNames).length ? { segmentNames: out.segmentNames } : {}),
+          },
+          `Loaded DICOM reference "${file.name}" (${out.dims.join('×')}).`
+        );
         return;
       }
       if (volume) {
@@ -499,13 +523,17 @@ export function BenchmarkWorkspace({
         const res = resampleLabelsToGeometry({ labels, dims: src.dims, affineRas: src.affineRas }, grid);
         const mask = new Uint8Array(res.length);
         for (let i = 0; i < res.length; i++) mask[i] = Math.min(255, res[i]!);
-        setReference({ source: 'volume', label: file.name, mask, dims: grid.dims, spacing: grid.spacing });
-        setNotice(`Loaded reference mask "${file.name}" on the viewer grid (${grid.dims.join('×')}).`);
+        adoptReference(
+          { source: 'volume', label: file.name, mask, dims: grid.dims, spacing: grid.spacing },
+          `Loaded reference mask "${file.name}" on the viewer grid (${grid.dims.join('×')}).`
+        );
         return;
       }
       const nm = await readNiftiMask(bytes, file.name);
-      setReference({ source: 'volume', label: file.name, mask: nm.mask, dims: nm.dims, spacing: nm.spacing });
-      setNotice(`Loaded reference mask "${file.name}" (${nm.dims.join('×')}).`);
+      adoptReference(
+        { source: 'volume', label: file.name, mask: nm.mask, dims: nm.dims, spacing: nm.spacing },
+        `Loaded reference mask "${file.name}" (${nm.dims.join('×')}).`
+      );
     } catch (e) {
       setError(`Could not read reference mask: ${(e as Error).message}`);
     } finally {
@@ -531,8 +559,10 @@ export function BenchmarkWorkspace({
     }
     try {
       const m = await readViewerMask(id);
-      setReference({ source: 'volume', label: m.label, mask: m.mask, dims: m.dims, spacing: m.spacing, segmentNames: m.names });
-      setNotice(`Captured viewer segmentation "${m.label}" as the reference.`);
+      adoptReference(
+        { source: 'volume', label: m.label, mask: m.mask, dims: m.dims, spacing: m.spacing, segmentNames: m.names },
+        `Captured viewer segmentation "${m.label}" as the reference.`
+      );
     } catch (e) {
       setError(`Could not read the segmentation: ${(e as Error).message}`);
     }
@@ -555,20 +585,34 @@ export function BenchmarkWorkspace({
     try {
       // Prediction: the latest model output, or a segmentation from the viewer
       // (for example the model output after manual correction).
-      const pred = predSegId
+      const raw = predSegId
         ? { ...(await readViewerMask(predSegId)), elapsedMs: 0 }
         : {
             mask: result!.mask,
             dims: result!.dims,
             spacing: result!.spacing,
             elapsedMs: result!.elapsedMs,
-            names: model?.manifest.output.labels,
+            names: model?.manifest.output.labels as LabelNames | undefined,
           };
-      const labelSet = new Set<number>([...uniqueLabels(reference.mask), ...uniqueLabels(pred.mask)]);
+      // Under a label schema both sides are mapped onto its values first.
+      let pred = raw;
+      let ref = { mask: reference.mask, names: reference.segmentNames as LabelNames | undefined };
+      if (labelSchema) {
+        const [p, r] = alignToLabelSchema(
+          [
+            { mask: raw.mask, ...(raw.names ? { names: raw.names } : {}) },
+            { mask: reference.mask, ...(reference.segmentNames ? { names: reference.segmentNames } : {}) },
+          ],
+          labelSchema
+        );
+        pred = { ...raw, mask: p!.mask, names: p!.names };
+        ref = { mask: r!.mask, names: r!.names };
+      }
+      const labelSet = new Set<number>([...uniqueLabels(ref.mask), ...uniqueLabels(pred.mask)]);
       const labels = [...labelSet].sort((a, b) => a - b);
       const t0 = performance.now();
       const metrics = await runScoring({
-        refMask: reference.mask,
+        refMask: ref.mask,
         refGrid: { dims: reference.dims, spacing: reference.spacing },
         predMask: pred.mask,
         predGrid: { dims: pred.dims, spacing: pred.spacing },
@@ -577,6 +621,8 @@ export function BenchmarkWorkspace({
       }, abort.signal);
       const metricMs = performance.now() - t0;
       const caseMeta = dicomCaseMeta(volume);
+      // Pseudonymous key, to match this case with the readers' range.
+      const caseKey = await volumeCaseKey(profileSalt(profileId!), volume);
 
       const record: BenchmarkRecord = {
         schema: 'tamias.benchmark.v1',
@@ -593,6 +639,8 @@ export function BenchmarkWorkspace({
           caseId: volume?.name ?? 'current-case',
           imageName: volume?.name ?? 'current-case',
           referenceName: reference.label,
+          ...(caseKey ? { caseKey } : {}),
+          ...(reference.consensus ? { referenceFingerprint: reference.consensus.fingerprint } : {}),
           ...(caseMeta ? { meta: caseMeta } : {}),
         },
         runtime: {
@@ -610,7 +658,7 @@ export function BenchmarkWorkspace({
       };
       await appendRecord(profileId!, record);
       addRecord(record);
-      setLastScore({ result: metrics, names: [pred.names, reference.segmentNames] });
+      setLastScore({ result: metrics, names: [pred.names, ref.names] });
       setNotice(
         `Scored ${count(labels.length, 'label')}: mean Dice ${fmt(metrics.macroDice)}. Saved to the leaderboard.`
       );
@@ -688,6 +736,9 @@ export function BenchmarkWorkspace({
   }
 
   const summary = summarizeSegmentation(records);
+  // Reader-to-reader agreement from Score cases, and each model set against it.
+  const band = readerBand(readerCases);
+  const againstReaders = band ? modelsAgainstReaders(records, readerCases) : [];
 
   /** The full report: models, data, metrics, case-level outputs, runtime and this environment. */
   async function fullReport(): Promise<string> {
@@ -704,6 +755,7 @@ export function BenchmarkWorkspace({
       runtime,
       environment: environmentRows(runtimeEnvironment(backend, navigator), backend?.provider ?? 'not resolved', __APP_VERSION__),
       caseLevel: true,
+      ...(band ? { readerVariability: { band, models: againstReaders } } : {}),
     });
   }
   // One set of counts per task, so every block describes the same records the same way.
@@ -785,7 +837,7 @@ export function BenchmarkWorkspace({
                   <span className="min-w-0 truncate">
                     <span className="text-fg">{reference.label}</span>
                     <span className="ml-2 text-body-sm text-muted tabular-nums">
-                      {reference.dims.join(' × ')} · {reference.source === 'result' ? 'model output' : 'mask'}
+                      {reference.dims.join(' × ')} · {reference.source === 'result' ? 'model output' : reference.consensus ? 'consensus' : 'mask'}
                     </span>
                   </span>
                   <Button variant="ghost" size="icon-sm" onClick={() => setReference(null)} aria-label="Clear the reference">
@@ -867,6 +919,14 @@ export function BenchmarkWorkspace({
           <Block title="Batch" description="Two models over many cases. Step through cases to see where they disagree.">
             <BenchmarkBatchPanel profileId={profileId!} entries={entries} />
           </Block>
+          <CollapsibleSection
+            title="Readers: agreement and consensus"
+            trailing={readerCases.length > 0 ? count(readerCases.length, 'case') : undefined}
+            className="rounded-sm border border-line bg-panel"
+            keepMounted
+          >
+            <BenchmarkReadersPanel onUseAsReference={adoptReference} />
+          </CollapsibleSection>
         </Page>
 
         <Page
@@ -949,6 +1009,25 @@ export function BenchmarkWorkspace({
               </Table>
             )}
           </Block>
+          {band && (
+            <Block
+              title="Against reader variability"
+              description={`Each reader pair's mean Dice: ${fmt(band.min)} to ${fmt(band.max)}, mean ${fmt(band.mean)} (${count(band.pairs, 'pair')} on ${count(band.cases, 'case')}). Each model is set against the pairs on the cases it shares with them.`}
+            >
+              {againstReaders.length === 0 ? (
+                <p className="text-body-sm text-muted">No segmentation runs to set against the readers yet.</p>
+              ) : (
+                <ul className="space-y-1">
+                  {againstReaders.map((m) => (
+                    <li key={`${m.modelName}@${m.modelVersion}`}>
+                      {m.sentence}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="text-body-sm text-muted">{READER_BAND_NOTE}</p>
+            </Block>
+          )}
           <Block title="Paired model comparison">
             <ModelComparePanel records={records} onShowDeLong={() => showBlock(STATS_ANCHOR)} />
           </Block>

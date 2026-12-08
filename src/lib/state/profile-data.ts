@@ -16,6 +16,7 @@ import { warnStorage } from '../fs/storage-probe';
 import { isEmbeddingSet, type EmbeddingSet } from '../monitor/embedding-sets';
 import { migrateMonitorRecord, parseMonitorRecord, type MonitorRecord } from '../monitor/schema';
 import { profileScope } from '../workspace/profiles';
+import { isCaseKey, type ReaderCaseAgreement } from '../agreement/reader-band';
 
 /** Minimal async key/value surface. */
 export interface AsyncKV {
@@ -134,6 +135,7 @@ const KEYS = {
   model: 'tamias.data.lastModel.v1',
   embeddingSets: 'tamias.data.embeddingSets.v1',
   monitorSettings: 'tamias.data.monitorSettings.v1',
+  readerCases: 'tamias.data.readerCases.v1',
 } as const;
 
 const keyFor = (profileId: string, base: string) => profileScope(profileId).key(base);
@@ -248,6 +250,39 @@ export async function saveMonitorSettings(profileId: string, settings: Record<st
 export async function loadMonitorSettings(profileId: string, store?: AsyncKV): Promise<Record<string, unknown> | null> {
   const v = await kv(store).get(keyFor(profileId, KEYS.monitorSettings));
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+// --- Reader agreement per case (the reader range) -----------------------------
+
+function isReaderCase(v: unknown): v is ReaderCaseAgreement {
+  if (!v || typeof v !== 'object') return false;
+  const c = v as Partial<ReaderCaseAgreement>;
+  return (
+    // Only pseudonymous case keys are kept; an entry keyed on a name is dropped.
+    isCaseKey(c.caseId) &&
+    Array.isArray(c.readers) &&
+    c.readers.every((r) => typeof r === 'string') &&
+    Array.isArray(c.pairDice) &&
+    c.pairDice.every((p) => p && typeof p.a === 'string' && typeof p.b === 'string' && typeof p.value === 'number')
+  );
+}
+
+/**
+ * The cases whose readers were compared, for the reader range. Cases are
+ * kept under their pseudonymous case key (`caseKeyOf`); entries keyed on
+ * anything else are neither written nor read. Reader names are the
+ * pseudonymous labels ("Reader 1") or names the user typed, never file names.
+ */
+export async function saveReaderCases(profileId: string, all: readonly ReaderCaseAgreement[], store?: AsyncKV): Promise<void> {
+  // Never write a case keyed on anything but a pseudonym.
+  const cases = all.filter(isReaderCase);
+  if (cases.length === 0) await kv(store).delete(keyFor(profileId, KEYS.readerCases));
+  else await kv(store).set(keyFor(profileId, KEYS.readerCases), [...cases]);
+}
+
+export async function loadReaderCases(profileId: string, store?: AsyncKV): Promise<ReaderCaseAgreement[]> {
+  const v = await kv(store).get(keyFor(profileId, KEYS.readerCases));
+  return Array.isArray(v) ? v.filter(isReaderCase) : [];
 }
 
 // --- Reasoning traces -----------------------------------------------------------

@@ -10,6 +10,7 @@
 import type { BenchmarkRecord } from './types';
 import type { MonitoringReport } from '../monitor/report';
 import { METRIC_LABELS } from '../monitor/subgroups';
+import { READER_BAND_NOTE, type ModelAgainstReaders, type ReaderBand } from '../agreement/reader-band';
 import type { ModelRecord } from '../registry/model-record';
 import type { StoredDicomDataset } from '../datasets/dicom-manifest';
 import { exportStudyDate, summarizeDicomManifest } from '../datasets/dicom-manifest';
@@ -36,6 +37,8 @@ export interface ReportInput {
   summary: ReportSummaryRow[];
   /** Optional real-world monitoring section (concordance, drift, subgroups, checklist). */
   monitoring?: MonitoringReport;
+  /** Optional: reader-to-reader agreement, and each model set against it. */
+  readerVariability?: { band: ReaderBand; models: ModelAgainstReaders[] };
   /** Registered models (metadata section). */
   models?: ModelRecord[];
   /** Dataset manifest built from DICOM headers (data summary section). */
@@ -99,6 +102,44 @@ function est(e: { estimate: number; low: number; high: number }): string {
 /** "15/20: 0.750 (0.531–0.888)" — numerator and denominator first. */
 function estN(p: { x: number; n: number; estimate: number; low: number; high: number }): string {
   return p.n > 0 ? `${p.x}/${p.n}: ${est(p)}` : '—';
+}
+
+/**
+ * Models against reader variability: the readers' band over all their cases,
+ * then each model against the band on the cases it shares with the readers.
+ */
+function readerVariabilityHtml({ band, models }: { band: ReaderBand; models: ModelAgainstReaders[] }): string {
+  const out: string[] = ['<h2>Models against reader variability</h2>'];
+  out.push(
+    `<p class="meta">${band.readers.length} readers (${escapeHtml(band.readers.join(', '))}) on ${band.cases} case${band.cases === 1 ? '' : 's'}; ` +
+      `${band.pairs} reader pair${band.pairs === 1 ? '' : 's'}. Each pair's mean Dice over the cases: mean ${fmt(band.mean, 3)}, range ${fmt(band.min, 3)} to ${fmt(band.max, 3)}. ` +
+      'Each model below is set against the reader pairs on the cases it shares with the readers.</p>',
+  );
+  out.push(
+    '<table>',
+    thead(['Model', 'Version', 'Shared cases', 'Mean Dice with reference', 'Reader-pair means: range (mean)', 'Model minus readers (95% CI)', 'Verdict']),
+    '<tbody>',
+  );
+  const verdicts = { below: 'Below reader range', within: 'Within reader range', above: 'Above reader range', 'no-overlap': 'No shared cases' };
+  for (const m of models) {
+    const d = m.difference;
+    out.push(
+      tr([
+        escapeHtml(m.modelName),
+        escapeHtml(m.modelVersion),
+        String(m.cases),
+        m.band ? fmt(m.meanDice, 3) : '—',
+        m.band ? `${fmt(m.band.min, 3)}–${fmt(m.band.max, 3)} (${fmt(m.band.mean, 3)})` : '—',
+        d ? `${fmt(d.mean, 3)}${Number.isFinite(d.low) ? ` (${fmt(d.low, 3)} to ${fmt(d.high, 3)})` : ''}` : '—',
+        verdicts[m.verdict],
+      ]),
+    );
+  }
+  if (models.length === 0) out.push('<tr><td colspan="7">No segmentation runs to compare.</td></tr>');
+  out.push('</tbody></table>');
+  for (const m of models) out.push(`<p>${escapeHtml(m.sentence)}</p>`);
+  out.push(`<p class="note">${escapeHtml(READER_BAND_NOTE)}</p>`);
+  return out.join('\n');
 }
 
 /**
@@ -514,6 +555,7 @@ export function generateHtmlReport(input: ReportInput): string {
           classificationHtml(input.records),
         ]
       : []),
+    ...(input.readerVariability ? [readerVariabilityHtml(input.readerVariability)] : []),
     ...(input.caseLevel ? [caseLevelHtml(input.records)] : []),
     ...(input.runtime || input.environment ? [runtimeHtml(input.runtime ?? [], input.environment)] : []),
     ...(input.monitoring ? [monitoringHtml(input.monitoring)] : []),

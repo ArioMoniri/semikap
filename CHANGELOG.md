@@ -8,6 +8,68 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Segment provenance in DICOM-SEG exports.** Each segment's Segment Algorithm Type now says
+  where it came from: AUTOMATIC for model output nobody changed, SEMIAUTOMATIC for model output a
+  person edited (and for SAM masks, which a person prompts), MANUAL for segments drawn by hand.
+  The bridge fingerprints the labels a model wrote, marks the segmentation as possibly edited
+  when OHIF reports a data change (`SEGMENTATION_DATA_MODIFIED`), and at export compares the
+  segments again, so an edit that is undone exactly reads as untouched. Non-manual segments carry
+  the Segmentation Algorithm Identification Sequence (family, name and version)
+  (`src/lib/ohif/seg-provenance.ts`). Blank algorithm names become "unknown", and codes longer
+  than 16 characters are written as LongCodeValue (0008,0119).
+
+- **Label schemas (`tamias.labelschema.v1`).** One list of labels with stable values (never
+  reused once retired), colours, reader guidelines, synonyms and coded concepts: Segmented
+  Property Category and Type as code triplets, plus a type modifier and an anatomic region
+  (`src/lib/labels/`). Settings, Labels imports and exports the JSON, starts from an example and
+  edits names, colours, synonyms and guidelines. Under a schema, a model result is shown in the
+  viewer with the schema's values, names and colours; a reference is mapped onto it when loaded;
+  scoring maps both sides first (`alignToLabelSchema` in `src/lib/benchmark/label-names.ts`), so
+  labels pair by meaning rather than by number; and DICOM-SEG exports carry the schema's codes
+  and colours. OHIF's retired SNOMED RT tissue code becomes SNOMED CT 85756007. Four example
+  schemas are in `examples/label-schemas/`; every code in them was checked against the code
+  dictionary of pydicom 3.0.2, and the one without a fitting code (AVM nidus) is marked for
+  checking.
+
+- **Agreement between readers.** Benchmark, Score cases, *Readers: agreement and consensus*
+  (closed by default) compares two or more readers' segmentations of a case: pairwise Dice per
+  label with its range and each reader's volume (`src/lib/agreement/segmentation.ts`; the
+  per-pair metric list is open for more metrics). Readers are named "Reader 1", "Reader 2", …
+  or as typed; file and segmentation names are never kept. A table of case-level reads, one column per
+  reader, gives Fleiss' kappa, Gwet's AC1 and Krippendorff's alpha for categories, and ICC(2,1),
+  ICC(3,1) and Krippendorff's alpha for numbers, with confidence intervals
+  (`src/lib/agreement/`). Every statistic is checked against published worked examples and
+  reference software (irrCAC, krippendorff, pingouin); see `docs/EVALUATION.md` §4. Edge cases
+  are reported rather than thrown: when every reader gave the same answer, percent agreement is
+  1, kappa and alpha are shown as undefined with the reason, and AC1 is 1 once the categories are
+  declared in the reads table; an ICC with no residual gives ICC(3,1) = 1 with [1, 1] and leaves
+  the ICC(2,1) interval blank with a note; an interval that does not contain its estimate is
+  blanked; kappa and AC1 intervals are shown within −1 to 1; numeric categories such as `1` and
+  `1.0` count as one.
+
+- **Consensus reference.** Majority vote, intersection, union or STAPLE (Warfield et al. 2004,
+  with each reader's estimated sensitivity and specificity) fuse the readers into one mask
+  (`src/lib/consensus/`). Each consensus has a fingerprinted record (`tamias.consensus.v1`:
+  method, parameters, SHA-256 of every reader's mask and of the result). It can be used as the
+  benchmark reference (scores then carry its fingerprint), added to the viewer for DICOM-SEG or
+  NIfTI export, or saved as JSON. STAPLE works per decision pattern, so it needs about 9 bytes
+  per voxel plus the readers' masks whatever the number of labels; the probability map is built
+  only on request, and the masks are transferred to the worker rather than copied. Labels outside
+  1 to 255 are refused with a message, never clamped. A worker crash or running out of memory
+  ends the run with a message, and Cancel stops it. STAPLE with fewer than three readers warns.
+
+- **Models against reader variability.** Once readers have been compared, the Leaderboard and
+  the HTML report set each model against the readers on the cases they share: the band is the
+  range of each reader pair's mean Dice over those cases, the model is placed by its own mean
+  over them, and the paired per-case difference (model minus the readers' mean agreement) comes
+  with a t interval. One sentence says whether the model is below, within or above reader
+  variability, with a note on why agreeing with a consensus is easier than agreeing with one
+  reader (`src/lib/agreement/reader-band.ts`). Cases are matched on a case key: the
+  HMAC-SHA-256 pseudonym, under the profile's salt, of the series UID or the image file's
+  SHA-256 (`src/lib/agreement/case-key.ts`), so no file name is stored and two series with the
+  same description do not collide. The reader range and the active label schema are kept per
+  profile and removed with the profile.
+
 - **Monitoring audit log.** Imports, Forget, alarm-limit and setting changes, alarms, stop-rule
   decisions and exports are written to a per-profile, append-only log (`tamias.audit.v1`) in which
   each record holds the SHA-256 of the previous hash plus its own canonical JSON.
