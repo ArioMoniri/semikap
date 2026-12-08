@@ -44,6 +44,8 @@ export interface ReportInput {
   setAside?: number;
   /** Of `setAside`, those from an earlier file than the result that counts. */
   setAsideFromOtherFile?: number;
+  /** Which results files count, when there was a choice ("Counting results from …"). */
+  countedFrom?: string;
   summary: ReportSummaryRow[];
   /** Optional real-world monitoring section (concordance, drift, subgroups, checklist). */
   monitoring?: MonitoringReport;
@@ -581,6 +583,7 @@ export function generateHtmlReport(input: ReportInput): string {
     ...(showBenchmark
       ? [
           `<p class="runs">Runs: ${input.records.length}</p>`,
+          ...(input.countedFrom ? [`<p class="note">${escapeHtml(input.countedFrom)}</p>`] : []),
           ...(input.setAside
             ? [`<p class="note">${escapeHtml(setAsideText(input.setAside, input.setAsideFromOtherFile ?? 0))}</p>`]
             : []),

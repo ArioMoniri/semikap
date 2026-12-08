@@ -47,6 +47,7 @@ const { startProfileSwitchReset } = await import('../src/lib/state/profile-switc
 const { deleteProfileAndData } = await import('../src/lib/state/profile-delete');
 const { addProfileModel, visibleCachedModels } = await import('../src/lib/state/model-cache-index');
 const { clearProfileData, memoryKV, saveOpenStudy, loadOpenStudy } = await import('../src/lib/state/profile-data');
+const { readFileChoice, writeFileChoice } = await import('../src/lib/benchmark/file-choice-store');
 
 /** A localStorage stand-in (getItem/setItem/removeItem/key/length). */
 function fakeLocalStorage(opts: { refuseWrites?: boolean } = {}) {
@@ -291,6 +292,11 @@ describe('deleting a profile', () => {
     setLicenseAck(DEFAULT_PROFILE_ID, nc, true);
     await saveOpenStudy(reader.id, { origin: 'local', name: 'r.nii', openedAt: 'now' }, data);
     await saveOpenStudy(DEFAULT_PROFILE_ID, { origin: 'local', name: 'l.nii', openedAt: 'now' }, data);
+    // The Leaderboard's chosen files (tamias.leaderboard-files.v1).
+    const files = { chosen: ['import:aaaa1111'], seen: ['import:aaaa1111', 'import:bbbb2222'] };
+    writeFileChoice(reader.id, files, ls);
+    writeFileChoice(DEFAULT_PROFILE_ID, files, ls);
+    expect([...ls.map.keys()].some((k) => k.includes(reader.id) && k.includes('tamias.leaderboard-files.v1'))).toBe(true);
     useFoundationStore.getState().showProfile(reader.id);
     useFoundationStore.getState().setEmbedding({ model: 'm', ids: [], names: [], n: 0, d: 0, data: new Float32Array(0), msPerImage: 0 });
     useFoundationStore.getState().showProfile(DEFAULT_PROFILE_ID);
@@ -314,6 +320,7 @@ describe('deleting a profile', () => {
     expect(listLicenseAcks(reader.id)).toEqual([]);
     expect(listLicenseAcks(DEFAULT_PROFILE_ID)).toHaveLength(1);
     expect(await loadOpenStudy(reader.id, data)).toBeNull();
+    expect(readFileChoice(reader.id, ls)).toBeNull();
     expect(removedFoundation).toEqual(['only-reader']);
     expect(removedModels).toEqual(['seg-reader']);
     expect(clearedRecords).toEqual([reader.id]);
@@ -326,6 +333,7 @@ describe('deleting a profile', () => {
     expect(loadRecentFiles(DEFAULT_PROFILE_ID).map((f) => f.name)).toEqual(['l.nii']);
     expect(storedFoundationModels(DEFAULT_PROFILE_ID)).toEqual(['shared']);
     expect((await loadOpenStudy(DEFAULT_PROFILE_ID, data))?.name).toBe('l.nii');
+    expect(readFileChoice(DEFAULT_PROFILE_ID, ls)).toEqual(files);
   });
 
   it('deleting Local also removes the models cached before profiles had their own lists', async () => {

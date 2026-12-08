@@ -19,7 +19,7 @@ import {
   type ComparisonType,
   type NewComparison,
 } from './comparisons';
-import { caseCount, recordModelKey } from '../eval/compare-records';
+import { caseCount, caseIdsOf, recordModelKey } from '../eval/compare-records';
 import { isResultSetKey, resultSetKey, resultSets, type ResultSet } from './result-sets';
 import { displayNames, MIN_VERDICT_UNITS } from './verdict';
 import { count } from '../ui/format';
@@ -279,10 +279,6 @@ function ofType(type: ComparisonType, records: readonly BenchmarkRecord[]): Benc
   );
 }
 
-/** Case ids a record scores: one, or a classification run's cases. */
-function caseIdsOf(r: BenchmarkRecord): string[] {
-  return r.classificationCases?.length ? r.classificationCases.map((c) => c.caseId) : [r.case.caseId];
-}
 
 /** One import or run of results a comparison can bind (lib/benchmark/result-sets.ts). */
 export type DatasetOption = ResultSet;

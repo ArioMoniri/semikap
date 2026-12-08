@@ -237,10 +237,11 @@ test('two imports of the same file are separate choices, and the Leaderboard cou
   await setup(page).getByRole('combobox', { name: 'Results to compare' }).selectOption({ index: 1 });
   expect(await page.evaluate(() => JSON.stringify(Object.entries(localStorage)))).not.toContain('study.csv');
 
-  // The Leaderboard shows both imports: each model's newest result per case counts, and it says so.
+  // The Leaderboard counts the newest import alone (issue 87), and says which.
   await page.goto('/#/evaluate/leaderboard');
   const board = page.getByRole('main', { name: 'Evaluate' });
-  await expect(board.getByText('48 repeated results for the same model and case are left out', { exact: false })).toBeVisible();
+  await expect(board.getByTestId('leaderboard-files')).toContainText(/^Counting results from study\.csv · imported [\d:]+( \(2\))? \(2 models\)\./);
+  await expect(board.getByText('repeated results for the same model and case', { exact: false })).toHaveCount(0);
   await expect(board.getByText('48 runs on 24 cases from 2 models')).toBeVisible();
   // The verdict and the case means are the newest import's: 24 cases, no patients
   // and no HD95 from the older import.
@@ -277,7 +278,7 @@ test('two imports of the same file are separate choices, and the Leaderboard cou
   await expect(result).not.toContainText('changed since the comparison was saved');
 });
 
-test('two files that share case ids are counted separately, and the page says so', async ({ page }) => {
+test('two files that share case ids are counted separately once both are chosen, and the page says so', async ({ page }) => {
   const csv = readFileSync('examples/results/segmentation-results.csv', 'utf8').trim();
   await page.goto('/#/evaluate/import');
   const input = page.getByLabel('Results file (.csv, .tsv or .xlsx)').filter({ visible: true });
@@ -287,6 +288,14 @@ test('two files that share case ids are counted separately, and the page says so
   }
   await page.goto('/#/evaluate/leaderboard');
   const board = page.getByRole('main', { name: 'Evaluate' });
+  // The newest file counts alone until both are chosen (issue 87).
+  const files = board.getByTestId('leaderboard-files');
+  await expect(files).toContainText(/^Counting results from siteB\.csv/);
+  await expect(board.getByText('48 runs on 24 cases from 2 models')).toBeVisible();
+  await files.getByRole('button', { name: 'Change the results files counted' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Results to count' });
+  await dialog.getByRole('checkbox', { name: /siteA\.csv/ }).check();
+  await dialog.getByRole('button', { name: 'Count 2 files' }).click();
   await expect(board.getByText('Cases with the same id in siteA.csv and siteB.csv are counted separately.')).toBeVisible();
   await expect(board.getByText('96 runs on 48 cases from 2 models')).toBeVisible();
   await expect(board.getByText('left out', { exact: false })).toHaveCount(0);

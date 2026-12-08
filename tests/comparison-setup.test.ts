@@ -124,6 +124,7 @@ describe('step 2: cases', () => {
         kind: 'import',
         cases: 24,
         models: 2,
+        tasks: ['segmentation'],
         newest: '2026-01-01T00:00:00Z',
       },
     ]);
