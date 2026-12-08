@@ -8,6 +8,7 @@
 
 import * as Comlink from 'comlink';
 import { loadCachedModel } from '../fs/opfs';
+import { backfillEntryManifest, getEntry, sidecarFits } from '../registry/registry';
 import { readNiftiVolume, type VolumeVoxels } from '../datasets/nifti-volume';
 import { readNiftiMask } from '../datasets/nifti-mask';
 import type { BatchCase } from './batch';
@@ -118,6 +119,22 @@ export interface ModelPairResult {
   records: BenchmarkRecord[];
 }
 
+/**
+ * The manifest a model runs with in this profile: its Library entry's, or
+ * the cache sidecar when it fits the entry (kept on the entry from then on).
+ * Otherwise the sidecar may be another profile's settings, so the run stops.
+ */
+function profileManifest(profileId: string, hash: string, sidecar: ModelManifest): ModelManifest {
+  const entry = getEntry(profileId, hash);
+  if (entry?.manifest) return entry.manifest;
+  if (entry && sidecarFits(entry, sidecar)) {
+    backfillEntryManifest(profileId, hash, sidecar);
+    return sidecar;
+  }
+  const name = entry ? `${entry.name} ${entry.version}` : 'A selected model';
+  throw new Error(`${name}: this model’s settings need to be confirmed for this profile. In Library, add it again with its manifest.`);
+}
+
 /** Run both models over the cases. Records are returned, not stored (see saveRecords). */
 export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult> {
   const { profileId, backend, surface, modelA: modelAEntry, modelB: modelBEntry } = opts;
@@ -135,8 +152,12 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
     const a = await loadCachedModel(modelAEntry.hash);
     const b = await loadCachedModel(modelBEntry.hash);
     if (!a || !b) throw new Error('A selected model is not in the local cache — re-register it.');
-    const mA: LoadedModel = { hash: modelAEntry.hash, name: a.meta.name, version: a.meta.manifest.version, bytes: a.bytes, manifest: a.meta.manifest as LoadedModel['manifest'] };
-    const mB: LoadedModel = { hash: modelBEntry.hash, name: b.meta.name, version: b.meta.manifest.version, bytes: b.bytes, manifest: b.meta.manifest as LoadedModel['manifest'] };
+    // Each runs with the manifest this profile added it with; for an older
+    // entry, the shared sidecar only when it is this entry's model.
+    const manA = profileManifest(profileId, modelAEntry.hash, a.meta.manifest);
+    const manB = profileManifest(profileId, modelBEntry.hash, b.meta.manifest);
+    const mA: LoadedModel = { hash: modelAEntry.hash, name: manA.name, version: manA.version, bytes: a.bytes, manifest: manA as LoadedModel['manifest'] };
+    const mB: LoadedModel = { hash: modelBEntry.hash, name: manB.name, version: manB.version, bytes: b.bytes, manifest: manB as LoadedModel['manifest'] };
 
     const runOne = async (bc: BatchCase) => {
       const imgFile = imageByName.get(bc.imageName);

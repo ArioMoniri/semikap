@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { resolve } from 'node:path';
-import { dropFiles, example, ohifFrame, waitForViewer } from './fixtures/ohif';
+import { addModelInReview, addModelSheet, dropFiles, example, ohifFrame, waitForViewer } from './fixtures/ohif';
 
 /**
  * Fixes from the second round of user testing: a classification file without a
@@ -146,15 +146,20 @@ test('blocked actions list what is missing instead of disabling every button', a
   await expect(governance.getByRole('button', { disabled: true })).toHaveCount(0);
 
   // Foundation benchmark: nothing loaded shows an empty state, then the checklist.
-  await page.goto('/#/library/foundation');
+  await page.goto('/#/evaluate/new/cases?kind=foundation');
   const bench = page.getByTestId('foundation-benchmark-panel');
   await expect(bench.getByText('No embedding model loaded')).toBeVisible();
   await expect(page.getByTestId('foundation-bench-run')).toHaveCount(0);
   await expect(bench.getByRole('button', { name: 'Download a template' })).toBeVisible();
-  await page.getByTestId('foundation-manifest-input').setInputFiles('examples/foundation/toy_encoder.json');
-  await page.getByTestId('foundation-model-files').setInputFiles('examples/foundation/toy_encoder.onnx');
-  await page.getByTestId('foundation-load-files').click();
-  await expect(page.getByTestId('foundation-load-notice')).toContainText('Toy encoder A');
+  // Add the toy encoder in Review › Run (no reload, so it stays loaded), then come back.
+  await page.evaluate(() => void (window.location.hash = '#/review/radiology/run'));
+  await page.getByTestId('radiology-run-picker').getByTestId('run-add-model').click();
+  const sheet = addModelSheet(page);
+  await sheet.getByTestId('model-files').setInputFiles(['examples/foundation/toy_encoder.json', 'examples/foundation/toy_encoder.onnx']);
+  await expect(sheet.getByTestId('add-model-save')).toHaveText('Add to Library', { timeout: 30_000 });
+  await sheet.getByTestId('add-model-save').click();
+  await expect(sheet).toBeHidden({ timeout: 30_000 });
+  await page.evaluate(() => void (window.location.hash = '#/evaluate/new/cases?kind=foundation'));
   await expect(bench.getByRole('list', { name: /^Before you can run the benchmark/ })).toContainText('Tick at least one model');
   await expect(page.getByTestId('foundation-bench-run')).toBeDisabled();
 
@@ -165,10 +170,9 @@ test('blocked actions list what is missing instead of disabling every button', a
   await expect(tokenRow.getByText('Paste a token to save it.')).toBeVisible();
   await expect(tokenRow.getByRole('button', { name: 'Test' })).toHaveAttribute('title', 'Paste a token to test it.');
 
-  // Pathology manifest needs the model first.
+  // Pathology: no disabled file buttons; models are added through the sheet.
   await page.goto('/#/review/pathology/run');
-  await expect(page.getByRole('button', { name: 'Manifest .json' })).toBeDisabled();
-  await expect(page.getByText('Pick the .onnx model first.')).toBeVisible();
+  await expect(page.getByTestId('pathology-run-picker').getByTestId('run-add-model')).toBeEnabled();
 });
 
 test('the per-label score table names the segment, not its number', async ({ page }) => {
@@ -177,7 +181,7 @@ test('the per-label score table names the segment, not its number', async ({ pag
   await dropFiles(page.getByTestId('image-dropzone'), [example('CT_AVM.nii.gz')]);
   await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
   await page.getByRole('tab', { name: 'Run' }).click();
-  await dropFiles(page.getByTestId('model-dropzone'), [example('threshold_seg.onnx'), example('threshold_seg.json')]);
+  await addModelInReview(page, [example('threshold_seg.onnx'), example('threshold_seg.json')]);
   const run = page.getByRole('button', { name: 'Run model on this series' });
   await expect(run).toBeEnabled({ timeout: 30_000 });
   await run.click();

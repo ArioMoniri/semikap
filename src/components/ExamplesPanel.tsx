@@ -32,6 +32,7 @@ import { CollapsibleSection } from './ui/Collapsible';
 import { Field, Select } from './ui/Input';
 import { InlineMessage, Section } from './ui/Panel';
 import { useRememberedOpen } from './ui/useRememberedOpen';
+import { formatBytes } from '../lib/ui/format';
 
 /**
  * Review › Radiology › Open › Examples. First the example that comes with the app (a
@@ -329,9 +330,4 @@ function DownloadableExamples() {
       </div>
     </CollapsibleSection>
   );
-}
-
-function formatBytes(n: number): string {
-  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(n / 1024))} KB`;
 }

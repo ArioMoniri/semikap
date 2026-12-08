@@ -68,6 +68,7 @@ import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { downloadText } from '../lib/ui/download';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
+import { openAddModel } from '../lib/state/libraryStore';
 import { EmptyState } from './ui/EmptyState';
 import { InlineMessage } from './ui/Panel';
 import { TOY_DATASET_NAME, TOY_DEMO_NOTE, isToyDemo, loadToyDemo } from '../lib/foundation/toy-demo';
@@ -534,6 +535,11 @@ export function FoundationBenchmarkPanel() {
         <EmptyState
           compact
           title={`No ${kindWord} model loaded`}
+          actions={
+            <Button size="sm" onClick={() => openAddModel('evaluate')}>
+              Add a model…
+            </Button>
+          }
           template={template ? { file: template } : undefined}
           example={
             mode === 'encoder'
@@ -545,7 +551,7 @@ export function FoundationBenchmarkPanel() {
               : undefined
           }
         >
-          Load one under Models and runs above, then compare it with others on the same images.
+          Add one, or try one from Library in Review, then compare it with others on the same images.
           {mode === 'encoder' && ' The example is a toy demo.'}
         </EmptyState>
       )}

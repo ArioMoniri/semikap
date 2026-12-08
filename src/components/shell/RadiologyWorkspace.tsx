@@ -6,8 +6,7 @@ import type { NavState, PanelId } from '../../lib/ui/workspace';
 import { LocalFilePicker } from '../LocalFilePicker';
 import { ExamplesPanel } from '../ExamplesPanel';
 import { IdcBrowser } from '../IdcBrowser';
-import { ModelPicker } from '../ModelPicker';
-import { InferencePanel } from '../InferencePanel';
+import { RadiologyRun } from '../library/RadiologyRun';
 import { SamPanel } from '../SamPanel';
 import { ExportPanel } from '../ExportPanel';
 import { OhifViewer } from '../OhifViewer';
@@ -54,8 +53,6 @@ export function RadiologyWorkspace({
   onResultReady(): void;
 }) {
   const volume = useAppStore((s) => s.volume);
-  const model = useAppStore((s) => s.model);
-  const setModel = useAppStore((s) => s.setModel);
   const result = useAppStore((s) => s.result);
   const pushError = useAppStore((s) => s.pushError);
   // A recent image opened again from Home or the palette is chosen from Local;
@@ -125,8 +122,7 @@ export function RadiologyWorkspace({
             {source === 'idc' && <IdcBrowser />}
           </div>
           <div {...tabPanelProps('rad', 'run', panel === 'run')}>
-            <InferencePanel onOpenData={() => onOpenPanel('open')} />
-            <ModelPicker onLoaded={setModel} current={model} />
+            <RadiologyRun onOpenData={() => onOpenPanel('open')} />
           </div>
           <div {...tabPanelProps('rad', 'segment', panel === 'segment')}>
             <SamPanel />

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { expect, test, type Frame } from '@playwright/test';
-import { captureSaves, dropFiles, example, ohifFrame, savedFile, viewportInk, waitForViewer } from './fixtures/ohif';
+import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, savedFile, viewportInk, waitForViewer } from './fixtures/ohif';
 
 /**
  * Radiology viewer (OHIF) end to end: local NIfTI → OHIF viewport, model
@@ -130,7 +130,7 @@ test.describe('radiology viewer (OHIF)', () => {
 
     // 2) threshold_seg.onnx → result appears in OHIF's segmentation panel.
     await page.getByRole('tab', { name: 'Run' }).click();
-    await dropFiles(page.getByTestId('model-dropzone'), [
+    await addModelInReview(page, [
       example('threshold_seg.onnx'),
       example('threshold_seg.json'),
     ]);
@@ -233,7 +233,7 @@ test.describe('radiology viewer (OHIF)', () => {
     const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8'));
     manifest.spacing = [0.72, 0.721, 1];
     await page.getByRole('tab', { name: 'Run' }).click();
-    await dropFiles(page.getByTestId('model-dropzone'), [
+    await addModelInReview(page, [
       example('threshold_seg.onnx'),
       { name: 'threshold_seg.json', base64: Buffer.from(JSON.stringify(manifest)).toString('base64') },
     ]);

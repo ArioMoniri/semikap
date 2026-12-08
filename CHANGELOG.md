@@ -29,6 +29,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the open tab is on the page, and a hidden comparison or Leaderboard does not recompute its tests.
   `#/evaluate/<id>` opens the Summary; the old Leaderboard and Analysis links still open those
   pages, which show every result in the profile.
+- **Library: one place to add and manage models.** Library › Models is one list of every model in
+  the profile (task, pathology, encoder and vision-language) with kind chips, search and a Details
+  inspector (inputs, outputs, ONNX check, licence, source, try and remove). One Add model sheet,
+  opened from Library, both Review › Run pickers, Evaluate, Home and the palette, takes local files
+  or a folder, or a recommended download, and shows the ONNX check before anything is saved. The
+  Run pickers read Library (search, recent first, "Add a model…"); the old Cached models list is
+  migrated into the registry on read, never wiped. The Foundation page is gone: its runs are in
+  Review › Radiology › Run, its benchmark in Evaluate, and `#/foundation` and `#/library/foundation`
+  open `#/library/models?kind=foundation`. Removing a model names the comparisons and monitored
+  models that use it (by file and by every name it has had); their records are kept. Each profile
+  keeps its own manifest for a model file, so two profiles can add the same file differently; an
+  older entry takes the shared stored manifest only when its name, version and modality (task, for
+  pathology) match, and otherwise opens Add model with the file to confirm its settings. Adding
+  a file that is already in Library says what it replaces and keeps its date and notes.
 - **Settings, regrouped (UX spec §3.6).** The nav lists General (Appearance, Keyboard, Labels), This
   computer (Compute, Storage, Viewer tools), Privacy (Network, Activity log, Crash reports) and About,
   with a search field that finds any setting by name, description or keyword and jumps to it. Each

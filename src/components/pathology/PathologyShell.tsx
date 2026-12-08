@@ -10,7 +10,10 @@ import { REOPEN_EVENT, panelNav, type ReopenPicker } from '../../lib/ui/commands
 import type { PanelId } from '../../lib/ui/workspace';
 import { useAppStore } from '../../lib/state/store';
 import { PathologySlidePicker } from './PathologySlidePicker';
-import { PathologyModelPicker } from './PathologyModelPicker';
+import { PathologyModelSection } from '../library/PathologyModelSection';
+import { useLibraryStore } from '../../lib/state/libraryStore';
+import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
+import { noteModelUsed, rememberPathologyModel } from '../../lib/registry/library-actions';
 import type { PathologyModelRecord } from '../../lib/pathology/model-record';
 import { PathologyExamplesPanel } from './PathologyExamplesPanel';
 import { PathologyTools } from './PathologyTools';
@@ -250,6 +253,14 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
 
   const handleModelLoaded = useCallback((m: PathologyModelRecord) => {
     setModel(m);
+    // Every model loaded here is in Library (the example's tissue mask too), listed first in the picker.
+    const profileId = useBenchmarkStore.getState().currentProfileId;
+    noteModelUsed(profileId, m.hash);
+    if (profileId) {
+      void rememberPathologyModel(profileId, m)
+        .then((added) => added && useBenchmarkStore.getState().bump())
+        .catch(() => undefined);
+    }
     useAppStore.getState().addRecentFile({
       id: `${Date.now()}-pathmodel-${m.fileName.slice(-12)}`,
       kind: 'model',
@@ -260,6 +271,10 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       workspace: 'pathology',
     });
   }, []);
+
+  // Library's Details says "Try on the open slide" while one is open.
+  const setSlideOpen = useLibraryStore((s) => s.setSlideOpen);
+  useEffect(() => setSlideOpen(!!slide), [slide, setSlideOpen]);
 
   const samPlacing = samMode === 'roi' || samMode === 'point' || samMode === 'box';
   const handleSamMiss = useCallback(() => setSamMissed((n) => n + 1), []);
@@ -350,9 +365,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
           </div>
 
           <div {...tabPanelProps('path', 'run', step === 'run')}>
-            <Section title="Model">
-              <PathologyModelPicker onLoaded={handleModelLoaded} current={model} />
-            </Section>
+            <PathologyModelSection current={model} onLoaded={handleModelLoaded} />
             <Section title="Run">
               <PathologyInferencePanel
                 slide={slide}

@@ -277,10 +277,10 @@ export function EmbeddingDriftPanel({
           title="Load an image encoder to compare images"
           actions={
             <a
-              href="#/library/foundation"
+              href="#/library/models?kind=foundation"
               className="inline-flex h-7 items-center rounded-sm border border-line-control px-2.5 text-body-sm text-fg hover:border-muted"
             >
-              Open Foundation models
+              Open encoders in Library
             </a>
           }
         >

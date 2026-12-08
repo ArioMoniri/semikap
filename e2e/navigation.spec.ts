@@ -54,7 +54,7 @@ async function expectView(page: Page, view: View): Promise<void> {
       break;
     case 'library':
       await expect(page.getByRole('main', { name: 'Library' })).toBeVisible();
-      await expect(page.getByRole('heading', { level: 1, name: 'Task models' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'Models' })).toBeVisible();
       break;
     case 'settings':
       await expect(page.getByRole('main', { name: 'Settings' })).toBeVisible();
@@ -226,8 +226,8 @@ test('old Benchmark and Models links open Evaluate and Library', async ({ page }
 
   await page.goto('/#/models');
   await expect(page.getByRole('main', { name: 'Library' })).toBeVisible();
-  await expect(page.getByRole('heading', { level: 1, name: 'Task models' })).toBeVisible();
-  await expect(page).toHaveURL(/#\/library\/registry$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Models' })).toBeVisible();
+  await expect(page).toHaveURL(/#\/library\/models$/);
   await expect(rail(page).getByRole('button', { name: 'Library', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(rail(page).getByRole('button', { name: 'Evaluate', exact: true })).not.toHaveAttribute('aria-current', 'page');
   expect(errors).toEqual([]);
@@ -244,12 +244,13 @@ test('navigation saved by an older version reopens under the new names', async (
   });
   await page.goto('/');
   await expect(page.getByRole('main', { name: 'Library' })).toBeVisible();
-  await expect(page).toHaveURL(/#\/library\/foundation$/);
+  // The Foundation page is now Library's Models list filtered to encoders and vision-language models.
+  await expect(page).toHaveURL(/#\/library\/models\?kind=foundation$/);
   await rail(page).getByRole('button', { name: 'Evaluate', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Agent traces' })).toBeVisible();
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('tamias.nav.v1') ?? '{}') as { view: string; panel: Record<string, unknown> });
   expect(saved.view).toBe('evaluate');
-  expect(saved.panel).toMatchObject({ evaluate: 'traces', library: 'foundation' });
+  expect(saved.panel).toMatchObject({ evaluate: 'traces', library: 'models' });
   expect(saved.panel).not.toHaveProperty('benchmark');
 });
 

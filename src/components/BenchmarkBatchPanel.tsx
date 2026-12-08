@@ -146,7 +146,7 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
           title="Before you can run a batch"
           items={batchPrerequisites({ models: entries.length }).map((i) => ({
             ...i,
-            action: <PrerequisiteLink href="#/library/registry">Open Library</PrerequisiteLink>,
+            action: <PrerequisiteLink href="#/library/models">Open Library</PrerequisiteLink>,
           }))}
         />
       ) : (

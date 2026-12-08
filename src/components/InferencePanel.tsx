@@ -24,6 +24,10 @@ import { openLocalFiles } from '../lib/ohif/session';
 import { RUN_MODEL_EVENT } from '../lib/ui/commands';
 import { offlineExplanation } from '../lib/offline/assets';
 import { holdFocus } from '../lib/ui/focus';
+import { getEntry } from '../lib/registry/registry';
+
+/** Said when a model whose check found problems fails to run. */
+const MODEL_PROBLEMS_FAILED = 'This model could not be started. Library › Details lists the problems found.';
 
 /**
  * Runs the loaded model on the series shown in OHIF and writes the label map
@@ -175,7 +179,11 @@ export function InferencePanel({ onOpenData }: Props = {}) {
       const opts = stack !== undefined ? { stack } : undefined;
       // Offline before the model runtime (or viewer) was downloaded: one plain sentence.
       const offline = await offlineExplanation(e);
+      // A model added although its check found problems ("Add anyway"): say so plainly; the provider's error stays under Details.
+      const entry = profileId ? getEntry(profileId, model.hash) : null;
+      const flagged = !!entry && (!entry.validation.ok || entry.validation.errorCount > 0);
       if (offline) pushError(offline);
+      else if (flagged) pushError(MODEL_PROBLEMS_FAILED, { stack: `Inference failed: ${msg}${stack ? `\n${stack}` : ''}` });
       else pushError(`Inference failed: ${msg}`, opts);
       if (profileId) {
         void logRun(profileId, backend, {
@@ -254,8 +262,8 @@ export function InferencePanel({ onOpenData }: Props = {}) {
           }}
         >
           {!volume
-            ? 'Open a series in the Open step, then load a model below.'
-            : 'Load an ONNX model and its manifest below.'}
+            ? 'Open a series in the Open step, then choose a model above.'
+            : 'Choose a model above, or add one to Library.'}
         </EmptyState>
       ) : (
         <Button

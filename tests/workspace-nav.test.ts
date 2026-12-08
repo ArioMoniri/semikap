@@ -100,7 +100,7 @@ describe('workspace navigation', () => {
   it('maps the URL hash both ways', () => {
     expect(parseHash('#/monitor/alerts')).toEqual({ view: 'monitor', panel: 'alerts' });
     expect(parseHash('#/nowhere')).toBeNull();
-    expect(parseHash('#/foundation')).toEqual({ view: 'library', panel: 'foundation' });
+    expect(parseHash('#/foundation')).toEqual({ view: 'library', panel: 'models' });
     expect(parseHash('')).toBeNull();
     const nav = navFromHash(defaultNav(), '#/monitor/inputs');
     expect(nav.view).toBe('monitor');
@@ -217,8 +217,8 @@ describe('workspace navigation', () => {
     expect(navFromHash(defaultNav(), '#/radiology/inference').panel.radiology).toBe('run');
     expect(navFromHash(defaultNav(), '#/review/radiology/data').panel.radiology).toBe('open');
     expect(navFromHash(defaultNav(), '#/review/pathology/tools').panel.pathology).toBe('segment');
-    expect(navFromHash(defaultNav(), '#/library/task-models').panel.library).toBe('registry');
-    expect(navFromHash(defaultNav(), '#/library/foundation-models').panel.library).toBe('foundation');
+    expect(navFromHash(defaultNav(), '#/library/task-models').panel.library).toBe('models');
+    expect(navFromHash(defaultNav(), '#/library/foundation-models').sub.library).toBe('kind=foundation');
     expect(navFromHash(defaultNav(), '#/monitor/stop-rules').panel.monitor).toBe('alerts');
     expect(navFromHash(defaultNav(), '#/monitor/drift').panel.monitor).toBe('inputs');
     expect(navFromHash(defaultNav(), '#/monitor/Monitoring').panel.monitor).toBe('agreement');
@@ -385,8 +385,8 @@ describe('workspace navigation', () => {
     });
 
     it('does nothing when the hash already matches (back and forward)', () => {
-      const nav = at('#/library/foundation');
-      expect(historyUpdate('#/library/foundation', nav, nav)).toBeNull();
+      const nav = at('#/library/models?kind=foundation');
+      expect(historyUpdate('#/library/models?kind=foundation', nav, nav)).toBeNull();
     });
   });
 });

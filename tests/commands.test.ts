@@ -137,19 +137,21 @@ describe('command registry', () => {
     for (const c of HOME_TASKS) expect(c.description, c.id).toBeTruthy();
   });
 
-  it('marks the four smaller Home links, from the same registry', () => {
+  it('marks the five smaller Home links, from the same registry', () => {
     expect(HOME_LINKS.map((c) => c.title)).toEqual([
       'Import results from a spreadsheet',
       "Score an agent's work-up",
       'Try a foundation model',
       'Search the public archive (IDC)',
+      // Opens the one Add model sheet (PR 13).
+      'Add a model…',
     ]);
     for (const c of [...HOME_TASKS, ...HOME_LINKS]) {
       expect(STATIC_COMMANDS).toContain(c);
       // "Search the public archive (IDC)" reopens Open on the IDC source (#76).
-      expect(['go', 'reopen'], c.id).toContain(c.action.kind);
+      expect(['go', 'reopen', 'add-model'], c.id).toContain(c.action.kind);
     }
-    expect(new Set([...HOME_TASKS, ...HOME_LINKS]).size).toBe(8);
+    expect(new Set([...HOME_TASKS, ...HOME_LINKS]).size).toBe(9);
   });
 
   it('says where a command leads, as the page is named in the app', () => {
