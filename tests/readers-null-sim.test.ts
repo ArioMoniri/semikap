@@ -11,6 +11,12 @@ import { mulberry32 } from '../src/lib/stats/paired-tests';
 
 const RUNS = 300;
 const CASES = 100;
+/**
+ * Each test is a seeded Monte Carlo run: deterministic, but CPU-bound (hundreds of
+ * tables, each with a case bootstrap). It is not waiting on anything, so it gets a
+ * fixed budget instead of the 5 s default, which slower CI runners overrun.
+ */
+const SIMULATION_MS = 60_000;
 const ACCURACY = 0.8;
 
 function simulate(readers: number, seed: number, aiAccuracy = ACCURACY) {
@@ -39,7 +45,7 @@ describe('an AI as good as the readers, against the readers’ majority', () => 
       console.info(`null simulation, ${readers} readers, ${RUNS} tables of ${CASES} cases: mean ${s.mean.toFixed(4)}, CI excludes 0 in ${(s.excludesZero * 100).toFixed(1)}%`);
       expect(Math.abs(s.mean)).toBeLessThan(0.01);
       expect(s.excludesZero).toBeLessThanOrEqual(0.1);
-    });
+    }, SIMULATION_MS);
   }
 
   it('3 readers: a worse AI (0.75 against 0.8) is not called better', () => {
@@ -47,7 +53,7 @@ describe('an AI as good as the readers, against the readers’ majority', () => 
     console.info(`worse AI, 3 readers: mean ${s.mean.toFixed(4)}, CI above 0 in ${(s.above * 100).toFixed(1)}%`);
     expect(s.mean).toBeLessThan(0);
     expect(s.above).toBeLessThanOrEqual(0.025);
-  });
+  }, SIMULATION_MS);
 });
 
 describe('3 readers on 30 cases: the interval is BCa (issue #116)', () => {
@@ -69,5 +75,5 @@ describe('3 readers on 30 cases: the interval is BCa (issue #116)', () => {
     console.info(`3 readers, 30 cases, ${runs} tables: above by chance ${((usual / runs) * 100).toFixed(1)}% (percentile ${((percentile / runs) * 100).toFixed(1)}%)`);
     expect(usual).toBeLessThan(percentile);
     expect(usual / runs).toBeLessThanOrEqual(0.05);
-  });
+  }, SIMULATION_MS);
 });
