@@ -202,6 +202,17 @@ test.describe('offline, with the service worker installed', () => {
     await page.goto('/');
     await expect(checklist(page)).toBeVisible();
     await serviceWorkerInControl(page);
+    // As in the report: the viewer has started (it reports ready) before the connection drops.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const frame = document.querySelector<HTMLIFrameElement>('iframe[title="OHIF viewer"]');
+            return !!(frame?.contentWindow as unknown as { services?: unknown } | null)?.services;
+          }),
+        { timeout: 90_000 },
+      )
+      .toBe(true);
     await context.setOffline(true);
     const open = page.getByRole('button', { name: 'Open the example' });
     try {
@@ -260,10 +271,11 @@ test.describe('offline, with the service worker installed', () => {
     await serviceWorkerInControl(page);
     // Settings says what is missing and how much it downloads, before anything is fetched.
     const row = page.locator('#setting-offline');
+    // The viewer's start page may already be kept from this visit: then it is "partly".
     await expect(row.getByTestId('offline-status')).toHaveText(
-      'Available offline: viewer not yet, model runtime not yet, Transformers.js not yet',
+      /^Available offline: viewer (not yet|partly), model runtime not yet, Transformers\.js not yet$/,
     );
-    await expect(row).toContainText(/Downloads \d+ MB once from this app's own site/);
+    await expect(row).toContainText(/Downloads (\d+ MB once|the remaining \d+ MB) from this app's own site/);
     await row.getByRole('button', { name: 'Make available offline' }).click();
     await expect(row.getByTestId('offline-status')).toHaveText('Available offline: viewer yes, model runtime yes, Transformers.js yes', {
       timeout: 240_000,

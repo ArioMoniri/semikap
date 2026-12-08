@@ -36,4 +36,12 @@ describe('OhifBridge when the viewer cannot load', () => {
     bridge.setUnavailable(false);
     await expect(bridge.waitForReady(10)).rejects.toThrow(/Timed out/);
   });
+
+  it('offline while the viewer is still starting, with viewer files missing, the wait ends within about a second', async () => {
+    const bridge = new OhifBridge(() => null, registry, 'http://app.test');
+    bridge.offlineAssetsMissing = async () => true;
+    const t0 = Date.now();
+    await expect(bridge.waitForReady(60_000)).rejects.toThrow(CONNECT_ONCE);
+    expect(Date.now() - t0).toBeLessThan(3_000);
+  });
 });

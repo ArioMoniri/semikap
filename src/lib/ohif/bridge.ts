@@ -349,9 +349,15 @@ export class OhifBridge {
 
   async waitForReady(timeoutMs = 60_000): Promise<void> {
     const t0 = Date.now();
+    let checked = t0;
     while (!this.isReady()) {
       if (this.unavailable) throw new OfflineAssetsError();
       if (Date.now() - t0 > timeoutMs) throw new Error('Timed out waiting for the OHIF viewer to start');
+      // Offline while the viewer is still starting: its missing parts will not arrive.
+      if (Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
+        checked = Date.now();
+        await this.failIfAssetsMissing();
+      }
       await sleep(100);
     }
   }
