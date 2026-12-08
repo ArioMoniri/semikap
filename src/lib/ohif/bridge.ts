@@ -152,6 +152,7 @@ export interface OhifWindowLike {
   location: { origin: string; pathname: string; search: string; replace?(url: string): void };
   dispatchEvent(e: Event): boolean;
   addEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
+  performance?: { timeOrigin: number };
   focus?(): void;
   console?: { error(...args: unknown[]): void };
   PopStateEvent?: typeof PopStateEvent;
@@ -368,6 +369,16 @@ export class OhifBridge {
     }
   }
 
+  /** When the viewer's current document started loading (`fallback` when unknown). */
+  private startedAt(fallback: number): number {
+    try {
+      const origin = this.getWindow()?.performance?.timeOrigin;
+      return typeof origin === 'number' && origin > 0 ? Math.min(origin, fallback) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
   async waitForReady(timeoutMs = 60_000): Promise<void> {
     const t0 = Date.now();
     let checked = t0;
@@ -379,7 +390,7 @@ export class OhifBridge {
       if (Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
         checked = Date.now();
         await this.failIfAssetsMissing(
-          this.errorPageShown() || this.assetFailedAt >= t0 || Date.now() - t0 >= this.offlineStallMs
+          this.errorPageShown() || this.assetFailedAt >= t0 || Date.now() - this.startedAt(t0) >= this.offlineStallMs
         );
       }
       await sleep(100);
@@ -413,8 +424,8 @@ export class OhifBridge {
     const t0 = Date.now();
     let checked = t0;
     for (;;) {
-      const cur = this.getWindow();
-      if (cur && cur.__tamiasStudies === undefined && this.isReady()) break;
+      // isReady() first: it reads nothing from the browser's error page (another origin).
+      if (this.isReady() && this.getWindow()?.__tamiasStudies === undefined) break;
       if (Date.now() - t0 > 60_000) throw new Error('Timed out waiting for the OHIF viewer to restart');
       if (Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
         checked = Date.now();
