@@ -17,6 +17,8 @@ import { exportStudyDate, summarizeDicomManifest } from '../datasets/dicom-manif
 import type { RuntimeSummaryRow } from './runtime-log';
 import { firingTitle } from '../monitor/alert-rules';
 import type { AnswerReport } from './answer';
+import { setAsideText, splitText } from './result-sets';
+import { casePairing } from '../eval/compare-records';
 import { comparedText, decisionLabel, type StopRuleEntry } from '../monitor/stop-rules';
 import { formatP } from '../ui/format';
 
@@ -37,6 +39,10 @@ export interface ReportInput {
   profileName: string;
   generatedAt: string;
   records: BenchmarkRecord[];
+  /** Repeated results for the same model and case left out of `records` (newestPerCase). */
+  setAside?: number;
+  /** Of `setAside`, those from an earlier file than the result that counts. */
+  setAsideFromOtherFile?: number;
   summary: ReportSummaryRow[];
   /** Optional real-world monitoring section (concordance, drift, subgroups, checklist). */
   monitoring?: MonitoringReport;
@@ -524,6 +530,8 @@ function runtimeHtml(rows: RuntimeSummaryRow[], env?: Array<[string, string]>): 
  * total run count, and a research-use-only disclaimer footer.
  */
 export function generateHtmlReport(input: ReportInput): string {
+  // Files that share case ids are counted separately (as on the page).
+  const splitFiles = casePairing(input.records).files;
   // A monitoring-only report omits the empty model-comparison table.
   const showBenchmark = input.summary.length > 0 || !input.monitoring;
   const title = `TAMIAS ${showBenchmark ? 'Benchmark' : 'Monitoring'} Report — ${escapeHtml(input.profileName)}`;
@@ -569,6 +577,10 @@ export function generateHtmlReport(input: ReportInput): string {
     ...(showBenchmark
       ? [
           `<p class="runs">Runs: ${input.records.length}</p>`,
+          ...(input.setAside
+            ? [`<p class="note">${escapeHtml(setAsideText(input.setAside, input.setAsideFromOtherFile ?? 0))}</p>`]
+            : []),
+          ...(splitFiles.length > 0 ? [`<p class="note">${escapeHtml(splitText(splitFiles))}</p>`] : []),
           '<table>',
           '<thead><tr>',
           '<th>Model</th><th>Version</th><th>Cases</th><th>Mean Dice</th>',

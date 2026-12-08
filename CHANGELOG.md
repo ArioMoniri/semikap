@@ -291,6 +291,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   it instead of timing out after two minutes. A viewer file that fails to load offline is acted on at
   once instead of at the next one-second check.
 - **CI runs the Playwright suite** (Chromium) on the build, and keeps the report when it fails.
+- **Two imports of the same file are no longer mixed (#85).** New comparison › Results to compare
+  lists each import of a file, and each batch run, as its own choice ("study.csv · imported 12:04",
+  with "(2)" for two in the same second), so a comparison binds one import. The setup's saved draft
+  keeps which import by its id, never the file name. Results now store the import or run they came
+  from in a new `importId` field (older results are read from their id); export columns are
+  unchanged. Wherever results are shown together (the Leaderboard, or a comparison saved before this
+  fix, in its list row, its page and its report), every block reads the same records: each model's
+  newest result per case. The verdict, the paired tests, the case means and the run and case counts
+  agree, and the page and the HTML report say how many repeated results for the same model and case
+  were left out ("from an earlier file" when a re-export under another name replaced them). Two
+  different files that share case ids, each with two or more models (siteA.csv and siteB.csv), keep
+  their cases and patients apart instead of one replacing the other; the run and case counts, the
+  case means and the verdict count both, and the page and the report say "Cases with the same id in
+  siteA.csv and siteB.csv are counted separately." The CSV and JSON exports still include every
+  result.
 - The model folder choice is read back after a reload. The store read the prefs before their
   storage key was defined, so every reload started from the defaults.
 - **Tester wave A.** Offline mid-session (#68): when the connection drops after the app was opened
