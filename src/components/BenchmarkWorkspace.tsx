@@ -75,6 +75,7 @@ import { BenchmarkStatsPanel } from './BenchmarkStatsPanel';
 import { BenchmarkRocComparePanel } from './BenchmarkRocComparePanel';
 import { BenchmarkGuide } from './BenchmarkGuide';
 import { BenchmarkReadersPanel } from './BenchmarkReadersPanel';
+import { panelNav } from '../lib/ui/commands';
 import { modelsAgainstReaders, readerBand, READER_BAND_NOTE } from '../lib/agreement/reader-band';
 import { volumeCaseKey } from '../lib/agreement/case-key';
 import { profileSalt } from '../lib/workspace/profiles';
@@ -234,15 +235,8 @@ function showBlock(anchor: string): void {
 /** The page list is a fixed-width column; it has no resize handle. */
 const NAV_WIDTH = 240;
 
-const NAV: ReadonlyArray<{ id: PanelId<'benchmark'>; label: string; hint: string }> = [
-  { id: 'score', label: 'Score cases', hint: 'Reference, score, batch' },
-  { id: 'import', label: 'Import results', hint: 'From a spreadsheet' },
-  { id: 'leaderboard', label: 'Leaderboard', hint: 'Paired comparison' },
-  { id: 'tasks', label: 'Classification and detection', hint: 'ROC, FROC' },
-  { id: 'analysis', label: 'Analysis and governance', hint: 'Subgroups, model cards' },
-  { id: 'monitoring', label: 'Monitoring', hint: 'AI vs reader over time' },
-  { id: 'traces', label: 'Agent traces', hint: 'Step-level scoring' },
-];
+/** Page titles and hints come from the command registry, so the palette names them alike. */
+const NAV = panelNav('benchmark');
 
 /** A titled block on a benchmark page. */
 function Block({

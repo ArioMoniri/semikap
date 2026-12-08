@@ -189,10 +189,7 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
           </Group>
 
           <Group id="labels" title="Labels">
-            <Row
-              label="Label schema"
-              description="Label names, values, colours, guidelines and DICOM codes, used to match model outputs with references."
-            >
+            <Row id="label-schema">
               <LabelSchemaSection />
             </Row>
           </Group>

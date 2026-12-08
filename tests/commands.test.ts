@@ -19,11 +19,20 @@ import {
   type Command,
 } from '../src/lib/ui/commands';
 import { GLOSSARY } from '../src/lib/ui/glossary';
-import { PANELS, WORKSPACES, defaultNav, selectPanel, type WorkspaceId } from '../src/lib/ui/workspace';
+import {
+  PANELS,
+  WORKSPACES,
+  defaultNav,
+  selectPanel,
+  type WorkspaceId,
+} from '../src/lib/ui/workspace';
 import type { RecentFile } from '../src/lib/state/recent-files';
 
-const flat = (q: string, cmds: readonly Command[] = STATIC_COMMANDS, filter: Parameters<typeof searchCommands>[2] = 'all') =>
-  searchCommands(cmds, q, filter).flatMap((g) => g.items.map((i) => i.command));
+const flat = (
+  q: string,
+  cmds: readonly Command[] = STATIC_COMMANDS,
+  filter: Parameters<typeof searchCommands>[2] = 'all'
+) => searchCommands(cmds, q, filter).flatMap((g) => g.items.map((i) => i.command));
 
 const goesTo = (c: Command | undefined) => (c?.action.kind === 'go' ? c.action.to : null);
 
@@ -87,7 +96,9 @@ describe('command registry', () => {
 
   it('has a Settings entry for every settings row, with a stable anchor id', () => {
     for (const s of SETTINGS) {
-      const c = STATIC_COMMANDS.find((x) => x.action.kind === 'setting' && x.action.setting === s.id);
+      const c = STATIC_COMMANDS.find(
+        (x) => x.action.kind === 'setting' && x.action.setting === s.id
+      );
       expect(c?.group, s.id).toBe('settings');
       expect(settingAnchorId(s.id)).toMatch(/^setting-[a-z0-9-]+$/);
     }
@@ -142,6 +153,12 @@ describe('search ranking', () => {
   it('"roc" finds Classification and detection through the alias table', () => {
     const hits = flat('roc');
     expect(hits.some((c) => c.title === 'Classification and detection')).toBe(true);
+  });
+
+  it('finds the Labels settings row and the Readers section', () => {
+    expect(flat('label schema')[0]?.id).toBe('setting:label-schema');
+    const readers = flat('consensus').find((c) => c.id === 'task:readers');
+    expect(goesTo(readers)).toEqual({ view: 'benchmark', panel: 'score' });
   });
 
   it('"theme" puts the Theme setting first', () => {

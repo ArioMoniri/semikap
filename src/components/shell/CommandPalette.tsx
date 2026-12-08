@@ -239,7 +239,7 @@ function PaletteDialog({
   let index = -1;
   return (
     <div
-      className="fixed inset-0 z-[90] flex items-start justify-center bg-black/40 px-4 pt-[10vh]"
+      className="fixed inset-0 z-[90] flex items-start justify-center bg-canvas/70 px-4 pt-[10vh]"
       onMouseDown={onClose}
     >
       <div
@@ -271,7 +271,7 @@ function PaletteDialog({
               setHelp(null);
             }}
             onKeyDown={onInputKey}
-            className="h-12 min-w-0 flex-1 bg-transparent text-body text-fg outline-none placeholder:text-subtle"
+            className="h-12 min-w-0 flex-1 !bg-transparent text-body text-fg outline-none placeholder:text-subtle"
           />
           <button
             type="button"

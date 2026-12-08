@@ -35,7 +35,10 @@ export const VIEW_TITLES: Record<View, string> = {
 /** Title and one-line hint of every panel, as its workspace lists it. */
 const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint: string }> } = {
   radiology: {
-    data: { title: 'Data', hint: 'Open a study from this computer, the examples or the public archive' },
+    data: {
+      title: 'Data',
+      hint: 'Open a study from this computer, the examples or the public archive',
+    },
     model: { title: 'Model', hint: 'Run a segmentation model on the open study' },
     segment: { title: 'Segment', hint: 'Outline a structure with a click or a box (SAM)' },
     export: { title: 'Export', hint: 'Save the result and a report' },
@@ -59,12 +62,16 @@ const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint
 export const PANEL_TITLES = Object.fromEntries(
   WORKSPACES.map((ws) => [
     ws,
-    Object.fromEntries(Object.entries(PANEL_INFO[ws]).map(([p, i]) => [p, (i as { title: string }).title])),
+    Object.fromEntries(
+      Object.entries(PANEL_INFO[ws]).map(([p, i]) => [p, (i as { title: string }).title])
+    ),
   ])
 ) as { [W in WorkspaceId]: Record<PanelId<W>, string> };
 
 /** A workspace's page list (title and hint per panel), in display order. */
-export function panelNav<W extends WorkspaceId>(ws: W): Array<{ id: PanelId<W>; label: string; hint: string }> {
+export function panelNav<W extends WorkspaceId>(
+  ws: W
+): Array<{ id: PanelId<W>; label: string; hint: string }> {
   return (PANELS[ws] as readonly PanelId<W>[]).map((id) => {
     const i = (PANEL_INFO[ws] as Record<string, { title: string; hint: string }>)[id]!;
     return { id, label: i.title, hint: i.hint };
@@ -121,11 +128,29 @@ export const SETTINGS = [
     keywords: ['viewer', 'labelmap', 'ai-assisted'],
   },
   {
+    id: 'label-schema',
+    label: 'Label schema',
+    section: 'Labels',
+    description:
+      'Label names, values, colours, guidelines and DICOM codes, used to match model outputs with references.',
+    keywords: [
+      'labels',
+      'label list',
+      'label names',
+      'colours',
+      'colors',
+      'codes',
+      'snomed',
+      'annotation',
+    ],
+  },
+  {
     id: 'shortcuts',
     label: 'Shortcuts',
     title: 'Keyboard shortcuts',
     section: 'Keyboard',
-    description: 'Option+Shift on a Mac. Plain Alt+digit stays with the browser. Works while the viewer has focus.',
+    description:
+      'Option+Shift on a Mac. Plain Alt+digit stays with the browser. Works while the viewer has focus.',
     keywords: ['keyboard', 'keys', 'hotkeys'],
   },
   {
@@ -146,7 +171,8 @@ export const SETTINGS = [
     id: 'crash-reports',
     label: 'Crash reports',
     section: 'Privacy and audit',
-    description: 'Unhandled errors, with file names, IDs and dates removed. Save one to attach to a bug report.',
+    description:
+      'Unhandled errors, with file names, IDs and dates removed. Save one to attach to a bug report.',
     keywords: ['errors', 'bug report', 'privacy'],
   },
   {
@@ -231,12 +257,35 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
   },
   pathology: {},
   benchmark: {
-    score: ['score against a reference', 'dice', 'reference', 'ground truth', 'batch'],
+    score: [
+      'score against a reference',
+      'dice',
+      'reference',
+      'ground truth',
+      'batch',
+      'readers',
+      'consensus',
+    ],
     import: ['import results from a spreadsheet', 'csv', 'scores file'],
-    leaderboard: ['ranking', 'summary', 'is the difference real', 'paired comparison', 'statistics', 'more tests'],
+    leaderboard: [
+      'ranking',
+      'summary',
+      'is the difference real',
+      'paired comparison',
+      'statistics',
+      'more tests',
+    ],
     tasks: ['comparison types', 'auroc', 'delong', 'mcnemar', 'classifier', 'detector'],
     analysis: ['subgroups', 'report', 'freeze', 'lock', 'model card', 'concordance'],
-    monitoring: ['monitor', 'agreement', 'input change', 'embedding drift', 'stop rule', 'over time', 'readers'],
+    monitoring: [
+      'monitor',
+      'agreement',
+      'input change',
+      'embedding drift',
+      'stop rule',
+      'over time',
+      'readers',
+    ],
     traces: ['agent work-ups', 'agent', 'reasoning'],
   },
   models: {
@@ -366,6 +415,22 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     action: { kind: 'go', to: { view: 'benchmark', panel: 'leaderboard' } },
   },
   {
+    id: 'task:readers',
+    title: 'Compare readers and build a consensus',
+    description:
+      'Agreement between readers on the same case, and a consensus mask to score against',
+    keywords: [
+      'readers',
+      'reader study',
+      'inter-reader',
+      'agreement',
+      'consensus',
+      'staple',
+      'annotators',
+    ],
+    action: { kind: 'go', to: { view: 'benchmark', panel: 'score' } },
+  },
+  {
     id: 'task:import-results',
     title: 'Import results from a spreadsheet',
     description: 'Per-case scores from another tool',
@@ -383,14 +448,29 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     id: 'task:check-over-time',
     title: 'Check a model over time',
     description: 'Agreement with readers and input change, month by month',
-    keywords: ['monitor', 'monitoring', 'drift', 'input change', 'embedding drift', 'agreement', 'stop rule'],
+    keywords: [
+      'monitor',
+      'monitoring',
+      'drift',
+      'input change',
+      'embedding drift',
+      'agreement',
+      'stop rule',
+    ],
     action: { kind: 'go', to: { view: 'benchmark', panel: 'monitoring' } },
   },
   {
     id: 'task:freeze',
     title: 'Freeze this comparison',
     description: 'Save models, cases and settings so anyone can reproduce the result',
-    keywords: ['freeze', 'lock', 'lock definition', 'reference set', 'reproducibility', 'governance'],
+    keywords: [
+      'freeze',
+      'lock',
+      'lock definition',
+      'reference set',
+      'reproducibility',
+      'governance',
+    ],
     action: { kind: 'go', to: { view: 'benchmark', panel: 'analysis' } },
   },
   {
@@ -424,7 +504,12 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
 ];
 
 /** The tasks Home shows and the palette offers before you type. */
-const HOME_TASK_IDS = ['task:open-study', 'task:run-model', 'task:compare-models', 'task:check-over-time'];
+const HOME_TASK_IDS = [
+  'task:open-study',
+  'task:run-model',
+  'task:compare-models',
+  'task:check-over-time',
+];
 
 function whereOf(a: CommandAction): string {
   if (a.kind === 'go') return VIEW_TITLES[a.to.view];
@@ -468,7 +553,9 @@ export const STATIC_COMMANDS: readonly Command[] = [
   ...helpCommands(),
 ];
 
-export const HOME_TASKS: readonly Command[] = HOME_TASK_IDS.map((id) => STATIC_COMMANDS.find((c) => c.id === id)!);
+export const HOME_TASKS: readonly Command[] = HOME_TASK_IDS.map(
+  (id) => STATIC_COMMANDS.find((c) => c.id === id)!
+);
 
 const MAX_RECENT = 8;
 
@@ -513,7 +600,21 @@ function normalize(s: string): string {
 }
 
 /** Words that carry no meaning in a question such as "what is HD95?". */
-const STOP = new Set(['what', 'is', 'are', 'the', 'a', 'an', 'how', 'do', 'i', 'to', 'of', 'does', 'mean']);
+const STOP = new Set([
+  'what',
+  'is',
+  'are',
+  'the',
+  'a',
+  'an',
+  'how',
+  'do',
+  'i',
+  'to',
+  'of',
+  'does',
+  'mean',
+]);
 
 /** 0..1: how well normalised query `q` matches normalised text `t`. */
 function scoreText(q: string, t: string, fuzzy: boolean): number {
@@ -600,7 +701,10 @@ export function searchCommands(
   if (!normalize(query)) {
     hits =
       filter === 'all'
-        ? [...HOME_TASKS, ...commands.filter((c) => c.group === 'recent')].map((command) => ({ command, score: 1 }))
+        ? [...HOME_TASKS, ...commands.filter((c) => c.group === 'recent')].map((command) => ({
+            command,
+            score: 1,
+          }))
         : commands.filter(inFilter).map((command) => ({ command, score: 1 }));
   } else {
     hits = commands
@@ -617,7 +721,10 @@ export function searchCommands(
       // Stable: equal scores keep registry order.
       .sort((a, b) => b.score - a.score);
     if (!items.length) continue;
-    groups.push({ group, items: filter === 'all' && normalize(query) ? items.slice(0, PER_GROUP) : items });
+    groups.push({
+      group,
+      items: filter === 'all' && normalize(query) ? items.slice(0, PER_GROUP) : items,
+    });
   }
   return groups;
 }
@@ -645,7 +752,12 @@ export function matchRange(title: string, query: string): [number, number] | nul
 export function goTo(nav: NavState, to: NavTarget): NavState {
   if (to.view === 'settings') return nav.view === 'settings' ? nav : { ...nav, view: 'settings' };
   if ('panel' in to && to.panel) return selectPanel(nav, to.view, to.panel as never);
-  return { ...nav, view: to.view, lastWorkspace: to.view, collapsed: { ...nav.collapsed, [to.view]: false } };
+  return {
+    ...nav,
+    view: to.view,
+    lastWorkspace: to.view,
+    collapsed: { ...nav.collapsed, [to.view]: false },
+  };
 }
 
 /** Ctrl+K or ⌘K, matched on the physical key so it works on any layout. */
