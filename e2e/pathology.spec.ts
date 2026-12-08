@@ -9,9 +9,10 @@ import { buildMrxs } from './fixtures/mrxs';
 import { buildPyramidalOmeTiff } from './fixtures/ome-tiff';
 import { solidJpeg } from './fixtures/raster';
 
-// Pathology mode end to end, against the production build. Example files are
-// served from the repository checkout instead of raw.githubusercontent.com so
-// the suite runs offline. The real SAM download test only runs with E2E_SAM=1.
+// Pathology mode end to end, against the production build. The example kit
+// comes with the app; other slides are built here or read from the repository
+// checkout, so the suite needs no network. The real SAM download test only
+// runs with E2E_SAM=1.
 
 const EXAMPLES = join(process.cwd(), 'examples/pathology');
 

@@ -13,6 +13,7 @@ import { affineSpacing } from '../lib/inference/orientation';
 import { convertedSeriesFor, ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
 import { zipStored } from '../lib/export/zip';
 import { labelStats, type LabelStat } from '../lib/export/stats';
+import { isBundledStudy } from '../lib/fs/bundled-examples';
 import { EmptyState } from './ui/EmptyState';
 import { Field, Select } from './ui/Input';
 import { Section } from './ui/Panel';
@@ -301,6 +302,7 @@ export function ExportPanel() {
         </Button>
       </Section>
       <Section title="Result">
+        {isBundledStudy(volume) && <p className="text-body-sm font-medium text-fg">Example result from synthetic data</p>}
         <p className="text-body-sm text-muted">
           Finished in {(result.elapsedMs / 1000).toFixed(1)} s{runMeta ? ` on ${runMeta.provider.toUpperCase()}` : ''}.
         </p>

@@ -1,6 +1,6 @@
 /**
  * The bytes of the Foundation toy demo, inlined into this chunk so it is
- * precached with the app and works offline: two tiny made-up ONNX encoders
+ * precached with the app (no download): two tiny made-up ONNX encoders
  * (examples/foundation, built by scripts/build_foundation_fixtures.py) and
  * 24 synthetic 32 × 32 images with their labels. Loaded on demand by
  * toy-demo.ts; about 120 KB.
@@ -35,6 +35,7 @@ export function toyDemoFiles(): { encoders: [Blob, Blob]; images: File[]; labels
   return {
     encoders: [new Blob([dataUrlBytes(encoderA)]), new Blob([dataUrlBytes(encoderB)])],
     images,
-    labels: new File([labelsCsv], 'toy-demo-labels.csv', { type: 'text/csv' }),
+    // The benchmark names the dataset after this file: "Toy demo (synthetic, not real models)".
+    labels: new File([labelsCsv], 'Toy demo (synthetic, not real models).csv', { type: 'text/csv' }),
   };
 }

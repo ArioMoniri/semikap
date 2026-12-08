@@ -14,8 +14,8 @@ interface Props {
 /**
  * The pathology example: a 512 × 512 synthetic H&E image (CC0, 0.5 µm/px from
  * its sidecar) and a 448-byte tissue-mask model with its manifest. Both come
- * with the app (lib/fs/bundled-examples.ts), so it loads offline with nothing
- * to download.
+ * with the app (lib/fs/bundled-examples.ts): nothing to download. Running the
+ * model needs the model runtime, cached on first use (lib/offline/assets.ts).
  */
 export function PathologyExamplesPanel({ onSlide, onModel, onError }: Props) {
   const [busy, setBusy] = useState(false);
@@ -44,7 +44,7 @@ export function PathologyExamplesPanel({ onSlide, onModel, onError }: Props) {
       <p className="text-muted">
         Synthetic H&amp;E image (512 × 512 px, 0.5 µm/px, CC0) and a minimal tissue-mask model for
         checking the workflow end to end. Not real tissue; the model is not clinically meaningful.
-        Both come with the app and load offline.
+        Both come with the app; nothing to download.
       </p>
       <Button size="sm" onClick={() => void handleApply()} disabled={busy} className="w-full gap-1.5">
         {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}

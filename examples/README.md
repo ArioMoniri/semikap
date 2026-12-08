@@ -98,10 +98,13 @@ Swap the toy threshold model for a real medical AI:
 
 Pair any of these with a matching modality + spacing + normalisation in your manifest, and TAMIAS will run them. See **[Bring your own model](../README.md#-bring-your-own-model)** for the full manifest schema.
 
-## Bundled with the app (works offline)
+## Bundled with the app (no download)
 
-The examples the app opens first ship inside the build, so they need no download and work
-offline (Radiology › Data › Examples, and Home's Get started steps 1 and 2):
+The examples the app opens first ship inside the build, so they need no download (Radiology ›
+Data › Examples, and Home's Get started steps 1 and 2). The desktop app works offline from the
+start. In a browser, the viewer (~50 MB) and the model runtime (~27 MB) are cached the first time
+they load, or all at once with Settings › Storage › Make available offline; after that the
+examples open and run offline.
 
 | File | Size | What it is |
 |---|---|---|
@@ -110,7 +113,10 @@ offline (Radiology › Data › Examples, and Home's Get started steps 1 and 2):
 
 The pathology kit in [`pathology/`](pathology/) and the Foundation toy demo in
 [`foundation/`](foundation/) (two toy encoders and 24 labelled 32 × 32 images) are bundled the same
-way. The CT above (`CT_AVM.nii.gz`) and the other bundles in the Examples panel stay downloads:
+way. The 24 images (`foundation/images/*.png`, with `labels.csv`) are synthetic: random noise with a
+brighter left band, upper band or central square (the three labels), drawn with a fixed seed by
+`scripts/build_foundation_fixtures.py`. Apache-2.0 like the toy encoders and the rest of the
+repository; no patient data. The CT above (`CT_AVM.nii.gz`) and the other bundles in the Examples panel stay downloads:
 "Larger real examples, download once".
 
 ## Benchmark result tables

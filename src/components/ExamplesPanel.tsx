@@ -11,9 +11,10 @@ import {
 } from '../lib/fs/examples';
 import {
   BUNDLED_STUDY_SUMMARY,
-  bundledModel,
+  ensureBundledModel,
   bundledStudy,
   isBundledStudy,
+  OFFLINE_AFTER_FIRST_LOAD,
 } from '../lib/fs/bundled-examples';
 import { parseManifest } from '../lib/inference/manifest';
 import { sha256Hex } from '../lib/fs/opfs';
@@ -23,7 +24,8 @@ import type { ModelManifest } from '../types';
 import { openLocalFiles } from '../lib/ohif/session';
 import { RUN_MODEL_EVENT } from '../lib/ui/commands';
 import { failureMessage } from '../lib/ui/templates';
-import { focusSoon } from '../lib/ui/focus';
+import { holdFocus } from '../lib/ui/focus';
+import { isTauri } from '../lib/desktop/updater';
 import { Button } from './ui/Button';
 import { CollapsibleSection } from './ui/Collapsible';
 import { Field, Select } from './ui/Input';
@@ -65,7 +67,7 @@ function BundledExample({ onOpenModel }: { onOpenModel?(): void }) {
       const warnings = await openLocalFiles([await bundledStudy()]);
       for (const w of warnings) pushError(w, { kind: 'study' });
       // Opening a study puts focus in the viewer; the next step is right here.
-      focusSoon(() => nextStep.current);
+      holdFocus(() => nextStep.current);
     } catch (e) {
       setError(failureMessage('open the example', e));
     } finally {
@@ -77,7 +79,7 @@ function BundledExample({ onOpenModel }: { onOpenModel?(): void }) {
     setBusy('run');
     setError(null);
     try {
-      setModel(await bundledModel());
+      await ensureBundledModel(() => useAppStore.getState().model, setModel);
       onOpenModel?.();
       // The Run panel starts as soon as it has re-rendered with the model.
       window.dispatchEvent(new Event(RUN_MODEL_EVENT));
@@ -93,6 +95,7 @@ function BundledExample({ onOpenModel }: { onOpenModel?(): void }) {
       <div className="space-y-0.5">
         <div className="text-body font-medium text-fg">Synthetic CT phantom</div>
         <p className="text-body-sm text-muted">{BUNDLED_STUDY_SUMMARY}</p>
+        {!isTauri() && <p className="text-body-sm text-muted">{OFFLINE_AFTER_FIRST_LOAD}</p>}
       </div>
       {!open ? (
         <Button

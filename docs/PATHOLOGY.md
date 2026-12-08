@@ -33,7 +33,7 @@ viewer. This view uses OpenSeadragon for everything else.
 ## Quick start with the example kit
 
 1. Open **Examples** and click **Load example slide and model**. The kit comes
-   with the app (nothing is downloaded, it works offline): a 512 × 512
+   with the app (nothing is downloaded): a 512 × 512
    synthetic H&E image at 0.5 µm/px (from its sidecar) and a 448-byte
    tissue-mask model.
 2. Click **Run on whole slide** in **Inference**. Pixels darker than the
@@ -318,7 +318,7 @@ an export made before it finishes waits for it.
 ## Privacy
 
 No upload and no server. Slides, models and results stay on the device.
-The only network requests are the ones you start: the example kit from
-`raw.githubusercontent.com` and SAM checkpoints from Hugging Face. The
+The only network requests are the ones you start: SAM checkpoints from
+Hugging Face. The example kit comes with the app. The
 local audit log records slide names, model SHA-256, provider and timing,
 never image data.

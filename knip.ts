@@ -18,6 +18,8 @@ const config: KnipConfig = {
     'scripts/*.mjs',
     // Type declarations for scripts/ohif-sw-routes.mjs (imported by vite.config.ts).
     'scripts/ohif-sw-routes.d.mts',
+    // Type declarations for scripts/offline-pack.mjs (imported by vite.config.ts and a test).
+    'scripts/offline-pack.d.mts',
     // Copied into public/ohif/ by scripts/vendor-ohif.mjs and loaded by the
     // OHIF page, never imported.
     'ohif/app-config.js',

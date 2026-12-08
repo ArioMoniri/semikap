@@ -1,15 +1,46 @@
 /**
- * Move focus to an element that is about to render (the next step after an
- * example loads). Opening a study puts focus inside the OHIF viewer's iframe,
- * which the empty-state focus hand-off leaves alone, so the panel that opened
- * it asks for its next control here. Tries for about a second of frames and
- * gives up quietly if the element never appears.
+ * Move focus to the next step after an example loads, and keep it there while
+ * the viewer settles. Opening a study puts focus inside the OHIF viewer's
+ * iframe, sometimes a second or more after the study is shown, and the
+ * empty-state focus hand-off leaves focus in an iframe alone. So for `ms`
+ * the target takes focus back whenever it sits on the page body or in an
+ * iframe, until the user presses a key or a pointer anywhere (in the page or
+ * in the viewer), which ends the hold at once.
  */
-export function focusSoon(target: () => HTMLElement | null | undefined, frames = 60): void {
-  const el = target();
-  if (el?.isConnected && el.getClientRects().length > 0) {
-    el.focus();
-    return;
-  }
-  if (frames > 0) requestAnimationFrame(() => focusSoon(target, frames - 1));
+export function holdFocus(target: () => HTMLElement | null | undefined, ms = 4_000): () => void {
+  const t0 = performance.now();
+  let stopped = false;
+  const listening: EventTarget[] = [];
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    for (const t of listening) {
+      t.removeEventListener('pointerdown', stop, true);
+      t.removeEventListener('keydown', stop, true);
+    }
+  };
+  const listen = (t: EventTarget | null | undefined) => {
+    if (!t || listening.includes(t)) return;
+    try {
+      t.addEventListener('pointerdown', stop, true);
+      t.addEventListener('keydown', stop, true);
+      listening.push(t);
+    } catch {
+      /* a cross-origin frame: nothing to listen to */
+    }
+  };
+  listen(document);
+  const tick = () => {
+    if (stopped) return;
+    if (performance.now() - t0 > ms) return stop();
+    // The viewer's document can be replaced while it starts: listen to the current one.
+    for (const f of document.querySelectorAll('iframe')) listen(f.contentWindow);
+    const el = target();
+    const active = document.activeElement;
+    const lost = !active || active === document.body || active.tagName === 'IFRAME';
+    if (el?.isConnected && el.getClientRects().length > 0 && active !== el && lost) el.focus();
+    requestAnimationFrame(tick);
+  };
+  tick();
+  return stop;
 }

@@ -124,6 +124,13 @@ export const SETTINGS = [
     keywords: ['recent files', 'cached weights', 'browser storage', 'storage', 'sam weights'],
   },
   {
+    id: 'offline',
+    label: 'Offline use',
+    section: 'Storage',
+    description: 'Keep the viewer and model runtime in this browser so they work without a network.',
+    keywords: ['offline', 'make available offline', 'no network', 'cache', 'download', 'viewer', 'runtime'],
+  },
+  {
     id: 'huggingface-token',
     label: 'Hugging Face token',
     section: 'Storage',
@@ -428,7 +435,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   {
     id: 'task:open-example',
     title: 'Open an example study',
-    description: 'A synthetic CT that comes with the app and opens offline',
+    description: 'A synthetic CT that comes with the app, no download',
     keywords: ['example', 'demo', 'try', 'phantom', 'synthetic', 'offline'],
     // Shows Data › Examples with its Open button focused.
     action: { kind: 'reopen', to: { view: 'radiology', panel: 'data' }, picker: 'radiology-examples' },
@@ -768,9 +775,10 @@ function reopenTarget(f: RecentFile): { to: NavTarget; picker: ReopenPicker } {
         picker: f.path.startsWith('example:') ? 'radiology-examples' : 'radiology-data',
       };
     case 'model':
-      return pathology
-        ? { to: { view: 'pathology' }, picker: 'pathology-model' }
-        : { to: { view: 'radiology', panel: 'model' }, picker: 'radiology-model' };
+      if (pathology) return { to: { view: 'pathology' }, picker: 'pathology-model' };
+      // The bundled example model is loaded again by "Run the example model".
+      if (f.path.startsWith('example:')) return { to: { view: 'radiology', panel: 'data' }, picker: 'radiology-examples' };
+      return { to: { view: 'radiology', panel: 'model' }, picker: 'radiology-model' };
     default:
       // Masks and SAM models.
       return { to: { view: 'radiology', panel: 'segment' }, picker: 'radiology-segment' };

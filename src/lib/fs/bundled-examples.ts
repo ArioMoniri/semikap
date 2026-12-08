@@ -1,8 +1,10 @@
 /**
- * The examples that ship inside the app (UX spec §4: the Get started tour runs
- * offline). Unlike the downloadable kits in examples.ts, these files are part
- * of the build: same-origin assets the service worker precaches and the
- * desktop app bundles, so opening them needs no network at all.
+ * The examples that ship inside the app (UX spec §4). Unlike the downloadable
+ * kits in examples.ts, these files are part of the build: same-origin assets
+ * the service worker precaches and the desktop app bundles, so they need no
+ * download. In the browser, showing them needs the viewer and running a model
+ * needs the ONNX Runtime binary, both cached on first use or by Settings ›
+ * "Make available offline" (lib/offline/assets.ts).
  *
  *  - A synthetic CT phantom (examples/offline/synthetic_ct.nii.gz), drawn from
  *    ellipsoids by scripts/make-example-phantom.mjs. Not patient data.
@@ -33,7 +35,10 @@ export const BUNDLED_STUDY_HINT = 'example:synthetic-ct';
 
 /** What the bundled study is, in one line (Examples panel). */
 export const BUNDLED_STUDY_SUMMARY =
-  'A made-up abdominal CT drawn from simple shapes, 112 × 112 × 56 voxels. Not from a patient. Opens offline.';
+  'A made-up abdominal CT drawn from simple shapes, 112 × 112 × 56 voxels. Not from a patient. Comes with the app.';
+
+/** Said under the bundled examples in the browser (the desktop app ships the viewer and runtime). */
+export const OFFLINE_AFTER_FIRST_LOAD = 'Works offline after the viewer and model runtime have loaded once.';
 
 const BUNDLED_MODEL_NAME = 'threshold_demo.onnx';
 
@@ -81,6 +86,20 @@ export async function bundledModel(): Promise<BundledModel> {
     hash,
     manifest,
   };
+}
+
+/**
+ * Load the example model unless it is the model already loaded, so "Run the
+ * example model" or "Try with example data" clicked again keeps the same model
+ * (and its result) instead of loading a copy. True when it loaded the model.
+ */
+export async function ensureBundledModel(
+  current: () => { hash: string } | null,
+  set: (m: BundledModel) => void,
+): Promise<boolean> {
+  if (current()?.hash === parseManifest(thresholdManifest).sha256?.toLowerCase()) return false;
+  set(await bundledModel());
+  return true;
 }
 
 // --- Pathology ---------------------------------------------------------------

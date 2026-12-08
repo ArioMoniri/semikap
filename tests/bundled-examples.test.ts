@@ -14,10 +14,11 @@ import {
   bundledModel,
   bundledPathologyExample,
   bundledStudy,
+  ensureBundledModel,
   isBundledStudy,
 } from '../src/lib/fs/bundled-examples';
 import { dataUrlBytes, toyDemoFiles } from '../src/lib/foundation/toy-demo-data';
-import { isToyDemo } from '../src/lib/foundation/toy-demo';
+import { TOY_DATASET_NAME, isToyDemo, toyDemoManifests } from '../src/lib/foundation/toy-demo';
 import { parseFoundationManifest } from '../src/lib/foundation/manifest';
 import { parseImageLabels, pairImagesWithLabels } from '../src/lib/foundation/dataset';
 import { recentEntries, STATIC_COMMANDS } from '../src/lib/ui/commands';
@@ -100,6 +101,41 @@ describe('Get started and recent files lead to the bundled example', () => {
     expect(ex!.command.action).toMatchObject({ kind: 'reopen', picker: 'radiology-examples' });
     expect(local!.command.action).toMatchObject({ kind: 'reopen', picker: 'radiology-data' });
   });
+
+  it('the recent example model opens again from Examples, not the model file chooser', () => {
+    const model = (path: string, name: string) => ({
+      id: `2-${path}`,
+      kind: 'model' as const,
+      name,
+      path,
+      bytes: 310,
+      loadedAt: new Date(0).toISOString(),
+      workspace: 'radiology' as const,
+    });
+    const [ex, own] = recentEntries([model('example:threshold-demo', 'threshold_seg.onnx'), model('mine.onnx', 'mine.onnx')]);
+    expect(ex!.command.action).toMatchObject({ kind: 'reopen', to: { view: 'radiology', panel: 'data' }, picker: 'radiology-examples' });
+    expect(own!.command.action).toMatchObject({ kind: 'reopen', picker: 'radiology-model' });
+  });
+});
+
+describe('ensureBundledModel', () => {
+  it('loads the example model once; clicking again keeps the same model', async () => {
+    serveRepo();
+    let current: { hash: string } | null = null;
+    const set = vi.fn((m: { hash: string }) => {
+      current = m;
+    });
+    expect(await ensureBundledModel(() => current, set)).toBe(true);
+    expect(await ensureBundledModel(() => current, set)).toBe(false);
+    expect(set).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces a different model', async () => {
+    serveRepo();
+    const set = vi.fn();
+    expect(await ensureBundledModel(() => ({ hash: 'f'.repeat(64) }), set)).toBe(true);
+    expect(set).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('Foundation toy demo', () => {
@@ -121,6 +157,14 @@ describe('Foundation toy demo', () => {
     const set = pairImagesWithLabels(d.images, parseImageLabels(await d.labels.text()));
     expect(set.items).toHaveLength(24);
     expect(set.classes).toEqual(['central', 'left', 'upper']);
+  });
+
+  it('names the toy models and dataset so exports and reports say what they are', () => {
+    expect(toyDemoManifests().map((m) => m.name)).toEqual(['Toy encoder A (toy demo)', 'Toy encoder B (toy demo)']);
+    expect(TOY_DATASET_NAME).toBe('Toy demo (synthetic, not real models)');
+    // The benchmark takes the dataset name from the label file's name.
+    expect(toyDemoFiles().labels.name).toBe(`${TOY_DATASET_NAME}.csv`);
+    for (const m of toyDemoManifests()) expect(isToyDemo(m)).toBe(true);
   });
 
   it('tells the toy encoders from any other model', () => {

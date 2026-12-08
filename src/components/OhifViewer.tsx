@@ -5,6 +5,23 @@ import { onViewerLoaded, syncActiveSeries, syncSegmentations } from '../lib/ohif
 import { pickFiles, readDroppedFiles, type PickedFile } from '../lib/fs/filesystem';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
+import { CONNECT_ONCE, cacheStorageLookup, loadOfflinePack, offlineExplanation, packStatus } from '../lib/offline/assets';
+import { isTauri } from '../lib/desktop/updater';
+
+/** How long the viewer may take to start offline before the shell checks why. */
+const OFFLINE_START_CHECK_MS = 6_000;
+
+/**
+ * Offline and not every viewer file is cached, so OHIF cannot finish starting.
+ * Never true in the desktop app, which ships the viewer.
+ */
+async function viewerMissingOffline(): Promise<boolean> {
+  if (isTauri() || navigator.onLine !== false) return false;
+  const pack = await loadOfflinePack();
+  const lookup = cacheStorageLookup();
+  if (!pack || !lookup) return true;
+  return !(await packStatus(pack, lookup)).viewer;
+}
 
 interface Props {
   /** Files dropped anywhere on the viewer, or chosen from the empty state. */
@@ -31,9 +48,27 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
   const volume = useAppStore((s) => s.volume);
   const ready = useAppStore((s) => s.viewerReady);
   const setViewerReady = useAppStore((s) => s.setViewerReady);
+  const unavailable = useAppStore((s) => s.viewerUnavailable);
   const pushError = useAppStore((s) => s.pushError);
   const [dragging, setDragging] = useState(false);
   const [loadKey, setLoadKey] = useState(0);
+
+  // Offline before /ohif/ was ever downloaded: say so (CONNECT_ONCE) instead of
+  // "Starting viewer…" forever or the browser's cross-origin error.
+  const markUnavailable = useCallback((on: boolean) => {
+    ohifBridge.setUnavailable(on);
+    useAppStore.getState().setViewerUnavailable(on);
+  }, []);
+  const retry = useCallback(() => {
+    markUnavailable(false);
+    const frame = frameRef.current;
+    if (frame) frame.src = '/ohif/';
+  }, [markUnavailable]);
+  useEffect(() => {
+    if (!unavailable) return;
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [unavailable, retry]);
 
   const setFrame = useCallback((el: HTMLIFrameElement | null) => {
     frameRef.current = el;
@@ -64,18 +99,38 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
           if (msg && !cancelled) pushError(msg, { kind: 'study' });
         });
       })
-      .catch((e: Error) => {
-        if (!cancelled) pushError(`Viewer: ${e.message}`);
+      .catch(async (e: Error) => {
+        if (cancelled) return;
+        if (await offlineExplanation(e)) markUnavailable(true);
+        else pushError(`Viewer: ${e.message}`);
       });
+    const check = window.setTimeout(() => {
+      void viewerMissingOffline().then((missing) => {
+        if (missing && !cancelled && !ohifBridge.isReady()) markUnavailable(true);
+      });
+    }, OFFLINE_START_CHECK_MS);
     return () => {
       cancelled = true;
+      window.clearTimeout(check);
       off?.();
     };
-  }, [loadKey, setViewerReady, pushError]);
+  }, [loadKey, setViewerReady, pushError, markUnavailable]);
 
   // Drag-and-drop: drops over the iframe land in OHIF's document, so watch
   // it for dragenter and raise a drop target above the iframe.
   const onFrameLoad = useCallback(() => {
+    // The browser's own error page (another origin, so no document): /ohif/
+    // could not be fetched. Tell the user, unless the network is up.
+    let page: Document | null = null;
+    try {
+      page = frameRef.current?.contentDocument ?? null;
+    } catch {
+      page = null;
+    }
+    if (!page && !isTauri()) {
+      markUnavailable(true);
+      return;
+    }
     setLoadKey((k) => k + 1);
     try {
       const doc = frameRef.current?.contentDocument;
@@ -85,7 +140,7 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
     } catch {
       /* cross-origin (should not happen): drop target still works from the shell */
     }
-  }, []);
+  }, [markUnavailable]);
 
   const chooseFiles = useCallback(async () => {
     const files = await pickFiles(IMAGE_ACCEPT, { anyFile: true });
@@ -113,7 +168,18 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
         {!volume && (
           // The viewer area stays dark in both themes, so this uses the dark tokens.
           <div className="dark absolute inset-0 grid place-items-center bg-viewer">
-            {ready ? (
+            {unavailable && !ready ? (
+              <EmptyState
+                title="Viewer not available offline yet"
+                actions={
+                  <Button variant="primary" onClick={retry}>
+                    Try again
+                  </Button>
+                }
+              >
+                {CONNECT_ONCE}
+              </EmptyState>
+            ) : ready ? (
               <EmptyState
                 title="No series open"
                 actions={

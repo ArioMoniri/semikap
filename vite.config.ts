@@ -1,10 +1,11 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Connect, Plugin } from 'vite';
 import { ohifRuntimeCaching } from './scripts/ohif-sw-routes.mjs';
+import { buildOfflinePack } from './scripts/offline-pack.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8')) as {
   version: string;
@@ -56,6 +57,27 @@ function ohifSpaFallback(): Plugin {
   };
 }
 
+/**
+ * dist/offline-pack.json: the files Settings › Storage › "Make available
+ * offline" fetches (scripts/offline-pack.mjs). Written in writeBundle, before
+ * the PWA plugin's closeBundle generates the service worker, so the list
+ * itself is precached.
+ */
+function offlinePack(): Plugin {
+  let outDir = 'dist';
+  return {
+    name: 'tamias-offline-pack',
+    apply: 'build',
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    writeBundle() {
+      const pack = buildOfflinePack({ ohifDir: join(outDir, 'ohif'), assetsDir: join(outDir, 'assets') });
+      writeFileSync(join(outDir, 'offline-pack.json'), JSON.stringify(pack));
+    },
+  };
+}
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
@@ -63,6 +85,7 @@ export default defineConfig({
   plugins: [
     ohifSpaFallback(),
     react(),
+    offlinePack(),
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
@@ -95,8 +118,10 @@ export default defineConfig({
         // The JPEG 2000 decoder (OpenJPEG, about 260 KB) is the one WASM file
         // precached, so JPEG 2000 slides open offline from the first visit.
         // The bundled example study (examples/offline/synthetic_ct.nii.gz,
-        // about 210 KB) is precached so "Open the example" works offline; the
-        // example models, slide and toy-demo files are inside JS chunks or PNGs.
+        // about 210 KB) is precached; the example models, slide and toy-demo
+        // files are inside JS chunks or PNGs. The study still needs the viewer,
+        // and the models the ORT binary: Settings › "Make available offline"
+        // fetches those (the list is offline-pack.json, written above).
         globPatterns: [
           '**/*.{js,css,html,ico,png,svg,json,webmanifest}',
           '**/openjpegwasm_decode-*.wasm',
@@ -104,16 +129,11 @@ export default defineConfig({
         ],
         // Not precached, cached at runtime on first use (see runtimeCaching below) so
         // the shell install stays small and both still work offline afterwards:
-        //  - the vendored OHIF viewer (~30 MB);
-        //  - foundation-model chunks (Transformers.js and the workers that import it),
-        //    only needed on #/foundation.
-        globIgnores: [
-          'ohif/**',
-          '**/transformers.web-*.js',
-          '**/tjs-engine-*.js',
-          '**/foundation.worker-*.js',
-          '**/foundation-eval.worker-*.js',
-        ],
+        //  - the vendored OHIF viewer (~50 MB);
+        //  - Transformers.js and the chunk that loads it (~480 KB), only needed for
+        //    Hugging Face model folders. The foundation workers themselves are small
+        //    and precached, so the toy demo's worker always starts.
+        globIgnores: ['ohif/**', '**/transformers.web-*.js', '**/tjs-engine-*.js'],
         navigateFallbackDenylist: [/^\/ohif(\/|$)/],
         // Some shell assets (sourcemaps in dev builds, large JS chunks) can
         // breach the default 2 MB cap; lift it to 8 MB so precache succeeds.

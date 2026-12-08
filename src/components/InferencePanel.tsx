@@ -19,10 +19,11 @@ import { useLabelSchemaStore } from '../lib/labels/store';
 import { schemaSegments } from '../lib/labels/schema';
 import { logRun } from '../lib/benchmark/runtime-log';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
-import { bundledModel, bundledStudy } from '../lib/fs/bundled-examples';
+import { ensureBundledModel, bundledStudy } from '../lib/fs/bundled-examples';
 import { openLocalFiles } from '../lib/ohif/session';
 import { RUN_MODEL_EVENT } from '../lib/ui/commands';
-import { focusSoon } from '../lib/ui/focus';
+import { offlineExplanation } from '../lib/offline/assets';
+import { holdFocus } from '../lib/ui/focus';
 
 /**
  * Runs the loaded model on the series shown in OHIF and writes the label map
@@ -172,7 +173,10 @@ export function InferencePanel({ onOpenData }: Props = {}) {
       const msg = err.message;
       const stack = err.stack;
       const opts = stack !== undefined ? { stack } : undefined;
-      pushError(`Inference failed: ${msg}`, opts);
+      // Offline before the model runtime (or viewer) was downloaded: one plain sentence.
+      const offline = await offlineExplanation(e);
+      if (offline) pushError(offline);
+      else pushError(`Inference failed: ${msg}`, opts);
       if (profileId) {
         void logRun(profileId, backend, {
           at: startedAt,
@@ -220,9 +224,9 @@ export function InferencePanel({ onOpenData }: Props = {}) {
       for (const w of warnings) pushError(w, { kind: 'study' });
       if (!useAppStore.getState().volume) throw new Error('the example scan did not open.');
     }
-    if (!useAppStore.getState().model) useAppStore.getState().setModel(await bundledModel());
+    if (!useAppStore.getState().model) await ensureBundledModel(() => useAppStore.getState().model, useAppStore.getState().setModel);
     // Opening a study puts focus in the viewer; the next step is Run.
-    focusSoon(() => runButton.current);
+    holdFocus(() => runButton.current);
   }, [pushError]);
 
   // Render the smoothed fraction (monotonic, sticky-determinate), not the

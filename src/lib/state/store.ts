@@ -72,6 +72,9 @@ interface AppState {
   /** True once the embedded OHIF viewer has started. */
   viewerReady: boolean;
   setViewerReady(ready: boolean): void;
+  /** /ohif/ could not load: offline before the viewer was ever downloaded. */
+  viewerUnavailable: boolean;
+  setViewerUnavailable(on: boolean): void;
 
   /** OHIF segmentations (labelmaps) currently loaded, for panel pickers. */
   segmentations: SegmentationSummary[];
@@ -325,6 +328,8 @@ export const useAppStore = create<AppState>((set) => ({
 
   viewerReady: false,
   setViewerReady: (ready) => set({ viewerReady: ready }),
+  viewerUnavailable: false,
+  setViewerUnavailable: (on) => set({ viewerUnavailable: on }),
 
   segmentations: [],
   setSegmentations: (list) => set({ segmentations: list }),

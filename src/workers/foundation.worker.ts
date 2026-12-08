@@ -63,6 +63,8 @@ export interface LoadProgress {
 }
 
 export interface FoundationWorkerApi {
+  /** Answers once the worker script has started (lib/foundation/runtime.ts waits for it). */
+  ping(): 'ok';
   load(req: LoadRequest, onProgress?: (p: LoadProgress) => void): Promise<LoadedModel>;
   /** `job`: a key the caller can pass to `cancel`. */
   embed(id: string, items: ImageItem[], job?: string): Promise<EmbedResult>;
@@ -117,6 +119,9 @@ function get(id: string): Entry {
 }
 
 const api: FoundationWorkerApi = {
+  ping() {
+    return 'ok';
+  },
   async load(req, onProgress) {
     const old = models.get(req.id);
     if (old) await api.unload(req.id);
