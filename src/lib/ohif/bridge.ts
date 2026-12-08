@@ -24,6 +24,7 @@ import {
   copyLabelSlice,
   gatherLabelSlices,
   hexToRgba,
+  looksUndrawn,
   type AnnotationLike,
   type OhifMode,
   type OhifVolume,
@@ -83,6 +84,10 @@ export interface OhifSegmentation {
 
 interface CsImage {
   getPixelData(): ArrayLike<number>;
+  rows?: number;
+  columns?: number;
+  rowPixelSpacing?: number;
+  columnPixelSpacing?: number;
   slope?: number;
   intercept?: number;
   preScale?: { scaled?: boolean };
@@ -132,6 +137,11 @@ export interface OhifWindowLike {
             getImageIds?(): string[];
             setImageIdIndex?(index: number): unknown;
             getCamera?(): { viewPlaneNormal?: number[]; focalPoint?: number[] };
+            /** The on-screen canvas cornerstone draws into. */
+            canvas?: { width: number; height: number; getContext(type: '2d'): { getImageData(x: number, y: number, w: number, h: number): { data: ArrayLike<number> } } | null };
+            /** The image the viewport has loaded for its current slice. */
+            csImage?: CsImage & { imageId?: string; color?: boolean; rgba?: boolean };
+            getProperties?(): { voiRange?: { lower: number; upper: number }; invert?: boolean };
           }
         | undefined;
     };
@@ -157,6 +167,9 @@ export interface OhifWindowLike {
   addEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
   removeEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
   performance?: { timeOrigin: number };
+  /** Paused in a background tab, as cornerstone's drawing is. */
+  requestAnimationFrame?(callback: () => void): unknown;
+  document?: { visibilityState?: string };
   focus?(): void;
   console?: { error(...args: unknown[]): void };
   PopStateEvent?: typeof PopStateEvent;
@@ -259,6 +272,80 @@ export function isSupersededOpen(e: unknown): boolean {
   return e instanceof SupersededOpenError;
 }
 
+/** Errors of opens that failed after the viewer restarted: the previous study is gone from it too. */
+const lostStudies = new WeakSet<object>();
+
+/** Mark `e` as the failure of an open after the viewer restarted (see {@link lostStudy}). */
+export function markLostStudy(e: unknown): Error {
+  const err = e instanceof Object ? (e as Error) : new Error(String(e));
+  lostStudies.add(err);
+  return err;
+}
+
+/** The open failed after the viewer let go of the previous study, so nothing is open any more. */
+export function lostStudy(e: unknown): boolean {
+  return e instanceof Object && lostStudies.has(e);
+}
+
+/** An opened study the viewer did not draw, even in a fresh viewer document (#112). */
+export class NotDrawnError extends Error {
+  constructor() {
+    super('The viewer loaded the study but did not draw it, even after restarting. Open it again, or reload the page.');
+    this.name = 'NotDrawnError';
+    markLostStudy(this);
+  }
+}
+
+/** How often an open checks that the viewport drew its image. */
+const DRAW_POLL_MS = 150;
+
+type ViewportCanvas = NonNullable<ReturnType<NonNullable<NonNullable<OhifWindowLike['services']>['cornerstoneViewportService']>['getCornerstoneViewport']>>['canvas'];
+
+/** Counts the animation frames a viewer window runs (none in a background tab). */
+interface FrameBeat {
+  frames(): number;
+  stop(): void;
+}
+
+function frameBeat(w: OhifWindowLike | null): FrameBeat | null {
+  if (typeof w?.requestAnimationFrame !== 'function') return null;
+  let frames = 0;
+  let on = true;
+  const tick = () => {
+    if (!on) return;
+    frames++;
+    try {
+      w.requestAnimationFrame?.(tick);
+    } catch {
+      // The document is going away.
+    }
+  };
+  try {
+    w.requestAnimationFrame(tick);
+  } catch {
+    return null;
+  }
+  return { frames: () => frames, stop: () => void (on = false) };
+}
+
+function isVisible(w: OhifWindowLike | null): boolean {
+  try {
+    return (w?.document?.visibilityState ?? 'visible') === 'visible';
+  } catch {
+    return true;
+  }
+}
+
+/** Share of a `canvas` an image covers when fitted to it (as a viewport shows a new image). */
+function fittedCoverage(image: CsImage, canvas: { width: number; height: number }): number {
+  const { rows, columns } = image;
+  if (!rows || !columns) return 1;
+  const imageAspect = (columns * (image.columnPixelSpacing || 1)) / (rows * (image.rowPixelSpacing || 1));
+  const canvasAspect = canvas.width / canvas.height;
+  if (!(imageAspect > 0) || !(canvasAspect > 0)) return 1;
+  return Math.min(imageAspect / canvasAspect, canvasAspect / imageAspect);
+}
+
 /* --------------------------------- Bridge -------------------------------- */
 
 export class OhifBridge {
@@ -299,6 +386,19 @@ export class OhifBridge {
   lateSettleMs = 15_000;
   /** Stops the watch for a late hydration (see showAnnotationSeries). */
   private stopLateSettle: (() => void) | null = null;
+  /**
+   * How long an opened study's image may stay loaded but undrawn (or its
+   * viewport gone) before the open counts as failed and the viewer restarts.
+   */
+  undrawnMs = 3_000;
+  /**
+   * How long the shown slice's image may load before it is left to the
+   * viewer, and how long OHIF may take to build a missing viewport before
+   * the viewer restarts.
+   */
+  drawLoadMs = 15_000;
+  /** Reused for a small copy of the viewport canvas. */
+  private drawSample: { canvas: OffscreenCanvas; ctx: OffscreenCanvasRenderingContext2D } | null = null;
 
   constructor(
     private readonly getWindow: () => OhifWindowLike | null,
@@ -444,6 +544,10 @@ export class OhifBridge {
   private async restartViewer(seq?: number): Promise<void> {
     const w = this.win();
     if (!w.location.replace) return;
+    // The new document starts without __tamiasStudies; mark the old one so it
+    // is never taken for the new one while it is still on screen (a document
+    // that only showed an IDC study has none).
+    w.__tamiasStudies ??= [];
     w.location.replace(`${this.origin}${OHIF_ROOT}`);
     const t0 = Date.now();
     let checked = t0;
@@ -656,37 +760,197 @@ export class OhifBridge {
     this.registry.manifests.set(id, JSON.stringify(manifest));
     const manifestUrl = manifestUrlFor(this.origin, id);
     const uids = manifest.studies.map((s) => s.StudyInstanceUID);
-    let ds: OhifDisplaySet;
-    try {
+    // A SEG / RTSTRUCT is shown next and replaces the viewport: scrolling
+    // this one now races its teardown ("The stack viewport has been
+    // destroyed"), and OHIF jumps to the first segmented slice anyway.
+    const annotated = manifest.studies.some((st) => st.series.some((x) => SHOWN_ON_IMAGES.has(String(x.Modality ?? ''))));
+    const attempt = async (restart: boolean): Promise<OhifDisplaySet> => {
       await this.waitForReady();
       if (this.unavailable) throw new OfflineAssetsError();
-      if (uids.some((u) => this.win().__tamiasStudies?.includes(u))) {
+      if (restart || uids.some((u) => this.win().__tamiasStudies?.includes(u))) {
         // Earlier manifests must not be served to the fresh document.
         for (const k of [...this.registry.manifests.keys()]) if (k !== id) this.registry.manifests.delete(k);
         await this.restartViewer(opts.seq);
       }
       const w = this.win();
       w.__tamiasStudies = [...(w.__tamiasStudies ?? []), ...uids];
-      ds = await this.openPath(
+      const shown = await this.openPath(
         study.StudyInstanceUID,
         study.series.map((s) => s.SeriesInstanceUID),
         (mode) => buildViewerPath({ mode, dataSource: 'dicomjson', studyInstanceUIDs: uids, manifestUrl }),
         opts
       );
+      // Keep only the manifest of the study on screen: an iframe reload
+      // fetches it again.
+      for (const k of [...this.registry.manifests.keys()]) if (k !== id) this.registry.manifests.delete(k);
+      if (!annotated) await this.jumpToMiddleSlice();
+      return shown;
+    };
+    let ds: OhifDisplaySet;
+    try {
+      ds = await this.openUntilDrawn(attempt, opts.seq);
     } catch (e) {
       this.registry.manifests.delete(id);
       throw e;
     }
-    // Keep only the manifest of the study on screen: an iframe reload
-    // fetches it again.
-    for (const k of [...this.registry.manifests.keys()]) if (k !== id) this.registry.manifests.delete(k);
-    // A SEG / RTSTRUCT is shown next and replaces the viewport: scrolling
-    // this one now races its teardown ("The stack viewport has been
-    // destroyed"), and OHIF jumps to the first segmented slice anyway.
-    const annotated = manifest.studies.some((st) => st.series.some((x) => SHOWN_ON_IMAGES.has(String(x.Modality ?? ''))));
-    if (!annotated) await this.jumpToMiddleSlice();
     this.focusViewer();
     return ds;
+  }
+
+  /**
+   * Open with `attempt`, then make sure the viewport drew the image: OHIF
+   * could finish an open under load with the series in the viewport and its
+   * image loaded, but nothing drawn, or the viewport gone (#112). The open
+   * then counted as done and the viewer stayed black with no message. Once,
+   * the viewer restarts and the study opens again in the fresh document;
+   * if that is not drawn either, the open fails and says so.
+   */
+  private async openUntilDrawn(attempt: (restart: boolean) => Promise<OhifDisplaySet>, seq?: number): Promise<OhifDisplaySet> {
+    const ds = await attempt(false);
+    if (await this.waitUntilDrawn(seq)) return ds;
+    try {
+      const again = await attempt(true);
+      if (await this.waitUntilDrawn(seq)) return again;
+    } catch (e) {
+      // The viewer restarted: whatever failed, the previous study is gone too.
+      throw isSupersededOpen(e) ? e : markLostStudy(e);
+    }
+    throw new NotDrawnError();
+  }
+
+  /**
+   * What the active viewport shows: `drawn`; `blank` (its image is loaded
+   * but nothing is drawn); `missing` (no viewport: OHIF is building it, or
+   * it is gone); `loading` (the image of its slice is not loaded yet);
+   * `unknown` (a viewer that cannot tell, or a colour image).
+   */
+  private drawState(): 'drawn' | 'blank' | 'missing' | 'loading' | 'unknown' {
+    let s: OhifWindowLike['services'];
+    try {
+      s = this.getWindow()?.services;
+    } catch {
+      return 'unknown';
+    }
+    const cvs = s?.cornerstoneViewportService;
+    if (!s || !cvs) return 'unknown';
+    let vp: ReturnType<typeof cvs.getCornerstoneViewport>;
+    try {
+      vp = cvs.getCornerstoneViewport(s.viewportGridService.getActiveViewportId());
+    } catch {
+      return 'loading';
+    }
+    if (!vp) return 'missing';
+    const { canvas, csImage } = vp;
+    if (!canvas || !vp.getProperties) return 'unknown';
+    const current = vp.getCurrentImageId?.();
+    if (!csImage || !current || csImage.imageId !== current) return 'loading';
+    if (csImage.color || csImage.rgba) return 'unknown';
+    const props = vp.getProperties();
+    if (!props?.voiRange || !canvas.width || !canvas.height) return 'loading';
+    try {
+      const rgba = this.canvasPixels(canvas);
+      if (!rgba) return 'unknown';
+      const undrawn = looksUndrawn({
+        pixels: csImage.getPixelData(),
+        scaled: !!csImage.preScale?.scaled,
+        ...(csImage.slope !== undefined ? { slope: csImage.slope } : {}),
+        ...(csImage.intercept !== undefined ? { intercept: csImage.intercept } : {}),
+        voi: props.voiRange,
+        invert: !!props.invert,
+        rgba,
+        coverage: fittedCoverage(csImage, canvas),
+      });
+      return undrawn ? 'blank' : 'drawn';
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  /**
+   * The viewport canvas's pixels: a copy at most 128 px on its long side
+   * where the browser can make one (reading a 4K canvas every poll would
+   * copy tens of megabytes), else the canvas itself.
+   */
+  private canvasPixels(canvas: NonNullable<ViewportCanvas>): ArrayLike<number> | null {
+    const Offscreen = (globalThis as { OffscreenCanvas?: typeof OffscreenCanvas }).OffscreenCanvas;
+    if (Offscreen) {
+      const scale = Math.min(1, 128 / Math.max(canvas.width, canvas.height));
+      const w = Math.max(1, Math.round(canvas.width * scale));
+      const h = Math.max(1, Math.round(canvas.height * scale));
+      try {
+        let sample = this.drawSample;
+        if (!sample || sample.canvas.width !== w || sample.canvas.height !== h) {
+          const small = new Offscreen(w, h);
+          const ctx = small.getContext('2d', { willReadFrequently: true });
+          sample = ctx ? { canvas: small, ctx } : null;
+          this.drawSample = sample;
+        }
+        if (sample) {
+          sample.ctx.clearRect?.(0, 0, w, h);
+          sample.ctx.drawImage(canvas as unknown as CanvasImageSource, 0, 0, w, h);
+          return sample.ctx.getImageData(0, 0, w, h).data;
+        }
+      } catch {
+        // Fall back to reading the canvas itself.
+      }
+    }
+    return canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data ?? null;
+  }
+
+  /**
+   * Wait until the active viewport has drawn its image. False when it stayed
+   * blank for undrawnMs, or had no viewport for drawLoadMs; true when drawn,
+   * when this viewer cannot tell, or when the image is still loading after
+   * drawLoadMs (a slow server is reported by the open's own checks, not here).
+   *
+   * Time counts only while the viewer produces frames: cornerstone draws on
+   * animation frames, which a background tab pauses and a busy main thread
+   * delays. Meanwhile nothing is drawn and nothing is wrong, so the wait goes
+   * on until the tab is visible and frames run again.
+   */
+  private async waitUntilDrawn(seq?: number): Promise<boolean> {
+    let win: OhifWindowLike | null = null;
+    let beat: FrameBeat | null = null;
+    let seen = 0;
+    let last = Date.now();
+    let liveMs = 0;
+    let blankMs = 0;
+    let missingMs = 0;
+    try {
+      for (;;) {
+        this.checkCurrent(seq);
+        const now = Date.now();
+        // A long task delays this poll as much as the frames: count one poll's worth at most.
+        const step = Math.min(now - last, 2 * DRAW_POLL_MS);
+        last = now;
+        const current = this.getWindow();
+        if (current !== win) {
+          beat?.stop();
+          win = current;
+          beat = frameBeat(current);
+          seen = beat?.frames() ?? 0;
+        }
+        const state = this.drawState();
+        if (state === 'drawn' || state === 'unknown') return true;
+        // Without requestAnimationFrame (a viewer that cannot tell), every poll counts.
+        const frames = beat ? beat.frames() : seen + 1;
+        const live = frames !== seen && isVisible(win);
+        seen = frames;
+        if (!live) {
+          blankMs = 0;
+          missingMs = 0;
+        } else {
+          liveMs += step;
+          blankMs = state === 'blank' ? blankMs + step : 0;
+          missingMs = state === 'missing' ? missingMs + step : 0;
+          if (blankMs >= this.undrawnMs || missingMs >= this.drawLoadMs) return false;
+          if (state === 'loading' && liveMs > this.drawLoadMs) return true;
+        }
+        await sleep(DRAW_POLL_MS);
+      }
+    } finally {
+      beat?.stop();
+    }
   }
 
   /**
@@ -756,21 +1020,28 @@ export class OhifBridge {
     this.opening++;
     let ds: OhifDisplaySet;
     try {
-      ds = await this.openPath(
-        studyInstanceUID,
-        seriesInstanceUIDs,
-        (mode) =>
-          buildViewerPath({ mode, dataSource: 'idc', studyInstanceUIDs: [studyInstanceUID], seriesInstanceUIDs }),
-        { ...opts, seq }
-      );
+      ds = await this.openUntilDrawn(async (restart) => {
+        if (restart) {
+          await this.waitForReady();
+          await this.restartViewer(seq);
+        }
+        const shown = await this.openPath(
+          studyInstanceUID,
+          seriesInstanceUIDs,
+          (mode) =>
+            buildViewerPath({ mode, dataSource: 'idc', studyInstanceUIDs: [studyInstanceUID], seriesInstanceUIDs }),
+          { ...opts, seq }
+        );
+        // The local study it replaced is gone from the viewer.
+        this.replaceShownUrls([]);
+        this.clearManifests();
+        // Not when an annotation series is shown next (see openManifest).
+        if (opts.jumpToMiddle !== false) await this.jumpToMiddleSlice();
+        return shown;
+      }, seq);
     } finally {
       this.opening--;
     }
-    // The local study it replaced is gone from the viewer.
-    this.replaceShownUrls([]);
-    this.clearManifests();
-    // Not when an annotation series is shown next (see openManifest).
-    if (opts.jumpToMiddle !== false) await this.jumpToMiddleSlice();
     this.focusViewer();
     return ds;
   }

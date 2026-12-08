@@ -469,6 +469,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **An opened study is drawn, or the app says it was not (#112).** Under load the viewer could
+  finish an open with the image loaded but nothing drawn, and the app named the study over a black
+  viewport. Each open now checks that the viewport drew the image; if not, the viewer restarts and
+  opens the study again, and if that is not drawn either the open fails with "The viewer loaded the
+  study but did not draw it, even after restarting" and no study is named. A viewer that draws
+  nothing because its tab is in the background is waited for, not restarted.
 - **Results are no longer lost when two tabs of one profile save at once (#113).** Every change to
   a profile's results file now waits for a Web Lock on that file, so it also takes turns with changes
   from other tabs. The in-tab queue still applies where the browser has no Web Locks. After a change,
