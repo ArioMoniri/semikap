@@ -15,7 +15,7 @@ import { MetricRangeError, missingCellsNote, readSegResultsFile, type FractionMe
 import { exampleResultsFile } from '../lib/benchmark/example-results';
 import { segRowsToRecords } from '../lib/benchmark/import-records';
 import { RESULTS_TEMPLATE } from '../lib/ui/templates';
-import { appendRecord } from '../lib/benchmark/store';
+import { appendRecords } from '../lib/benchmark/store';
 import { Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count } from '../lib/ui/format';
@@ -65,8 +65,10 @@ export function BenchmarkResultsImportPanel({ example = true }: { example?: bool
       });
       // Persist and add to the screen's list. Every import has its own ids
       // (lib/benchmark/import-records.ts), so the list matches what is stored.
-      for (const r of recs) await appendRecord(profileId, r);
-      const byId = new Map(records.map((r) => [r.id, r]));
+      // The list is read after the write, not when the file was picked: another
+      // file imported meanwhile is kept.
+      await appendRecords(profileId, recs);
+      const byId = new Map(useBenchmarkStore.getState().records.map((r) => [r.id, r]));
       for (const r of recs) byId.set(r.id, r);
       setRecords([...byId.values()]);
       const models = [...new Set(rows.map((r) => r.model))];
