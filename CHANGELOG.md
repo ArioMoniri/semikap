@@ -380,6 +380,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Run comparison is never lost on a slow machine (#106).** Run (and Next, and Ctrl+Enter) could be
+  pressed while New comparison was still reading the stored results or adding the example. The press
+  was judged against the empty draft and dropped, so Run did nothing. The button now stays disabled
+  until the setup has settled, with the reason under it ("Run is available once your results are
+  read."), and a run with no profile open says so instead of returning silently.
 - **New comparison keeps a link opened right after a profile switch.** Opening
   `#/evaluate/new/cases?kind=foundation` just after switching profile could open the new profile's
   draft at step 1 instead, because the redirect for its empty draft wrote over the address before
