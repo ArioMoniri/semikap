@@ -130,6 +130,14 @@ describe('freezing pins the exact inputs', () => {
       expect(isFrozenState(bad)).toBe(false);
   });
 
+  it('results read back from storage (NaN stored as null) are the frozen ones: no false alarm after a reload', async () => {
+    const records = (await example()).map((r, i) => (i === 0 ? { ...r, segmentation: r.segmentation!.map((s) => ({ ...s, hd95Mm: NaN, assdMm: Infinity })) } : r));
+    const f = await frozen(records);
+    const reread = records.map((r) => JSON.parse(JSON.stringify(r)) as BenchmarkRecord);
+    expect(await inputsCheck(f, reread)).toEqual({ same: true, missing: 0, changedFiles: [], labelListChanged: false });
+    expect(await outputsCheck(f, reread)).toBe(true);
+  });
+
   it('the same inputs give the same hashes; another order of the same records too', async () => {
     const records = await example();
     const a = await frozen(records);

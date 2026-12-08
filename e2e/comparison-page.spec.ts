@@ -342,7 +342,16 @@ test('freezing pins the settings, offers the bundle, checks it, and unfreezing a
   await expect(freeze.getByTestId('bundle-prerequisite')).toBeVisible();
   await freeze.getByRole('button', { name: 'Freeze comparison' }).click();
   await expect(result.getByTestId('frozen-chip')).toHaveText(/^\s*Frozen \d{1,2} [A-Z][a-z]{2} \d{4}$/);
+  await expect(result.getByTestId('frozen-chip')).toHaveAccessibleDescription(/results, reference set, settings and verdict are pinned/);
+  // Focus moves to the frozen status, which says what was pinned.
+  await expect(freeze.getByTestId('frozen-status')).toBeFocused();
+  await expect(freeze.getByTestId('frozen-status')).toContainText('Its results, reference set, settings and verdict are pinned.');
   await expect(freeze).toContainText('48 results from 1 file');
+  // The settings in words; the full hashes only under Fingerprints.
+  await expect(freeze.getByTestId('frozen-settings-text')).toHaveText(/^Overlap \(Dice\) · all pairs · Holm correction · α 0\.1 · equivalence off$/);
+  await expect(freeze.getByText(/^[0-9a-f]{64}$/)).toHaveCount(0);
+  await freeze.getByRole('button', { name: /^Fingerprints/ }).click();
+  await expect(freeze.getByRole('definition').filter({ hasText: /^[0-9a-f]{64}$/ })).toHaveCount(6);
   // Imported results carry no label-list stamp; the freeze says so rather than guess.
   await expect(freeze.getByTestId('frozen-label-list')).toHaveText('Not recorded on these results');
   await expect(freeze.getByTestId('bundle-prerequisite')).toHaveCount(0);
@@ -437,6 +446,41 @@ test('an edited result never changes a frozen comparison silently (#97)', async 
   await tabs.getByRole('tab', { name: 'Report' }).click();
   await expect(freeze).toContainText('a bundle would not match the freeze');
   await expect(freeze.getByRole('button', { name: 'Download reproducibility bundle' })).toHaveCount(0);
+  // The comparisons list says it too, beside Frozen.
+  await page.goto('/#/evaluate');
+  await expect(page.getByTestId('list-frozen')).toHaveText('Frozen · results changed');
+});
+
+test('a frozen comparison reloads without a false alarm, here and in the list (#97)', async ({ page }) => {
+  // Note any alert about changed results from the first paint on, so a brief one is caught too.
+  await page.addInitScript(() => {
+    const w = window as unknown as { sawDrift: boolean };
+    w.sawDrift = false;
+    new MutationObserver(() => {
+      if (Array.from(document.querySelectorAll('[role="alert"]')).some((n) => /frozen with changed/.test(n.textContent ?? ''))) w.sawDrift = true;
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+  const result = await runExample(page);
+  const tabs = result.getByRole('tablist', { name: 'Comparison' });
+  await tabs.getByRole('tab', { name: 'Report' }).click();
+  const freeze = result.getByRole('region', { name: 'Freeze and reproduce' });
+  await freeze.getByRole('button', { name: 'Freeze comparison' }).click();
+  await expect(result.getByTestId('frozen-chip')).toBeVisible();
+
+  await page.reload();
+  await expect(result.getByTestId('frozen-chip')).toBeVisible();
+  // The check has run once the bundle can be downloaded.
+  await expect(freeze.getByRole('button', { name: 'Download reproducibility bundle' })).toBeEnabled();
+  await expect(result.getByRole('alert')).toHaveCount(0);
+  await expect(result.getByTestId('frozen-outputs-changed')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { sawDrift: boolean }).sawDrift)).toBe(false);
+
+  await page.goto('/#/evaluate');
+  await page.reload();
+  await expect(page.getByTestId('list-frozen')).toHaveText('Frozen');
+  // Give the list's check time to run against the stored results: it stays plain.
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId('list-frozen')).toHaveText('Frozen');
 });
 
 test('the bundle asks before using names that look like identifiers, and ships only pseudonyms', async ({ page }) => {

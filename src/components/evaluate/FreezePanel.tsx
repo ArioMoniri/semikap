@@ -134,7 +134,7 @@ export function FreezePanel({
             <dt className="text-muted">Label list</dt>
             <dd data-testid="frozen-label-list">{labelListText(f)}</dd>
             <dt className="text-muted">Settings</dt>
-            <dd data-testid="frozen-settings">{settingsText(f.settings, names)}</dd>
+            <dd data-testid="frozen-settings-text">{settingsText(f.settings, names)}</dd>
           </dl>
           <CollapsibleSection title="Fingerprints" className="max-w-[72ch] rounded-sm border border-line">
             <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 text-body-sm" aria-label="SHA-256 of what was frozen">

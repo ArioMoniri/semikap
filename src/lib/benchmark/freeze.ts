@@ -145,11 +145,18 @@ function canonical(v: unknown): string {
   return JSON.stringify(v) ?? 'null';
 }
 
+/** A value as JSON stores it (NaN and ±Infinity become null, undefined goes), so a stored or written copy hashes the same. */
+const asStored = (v: unknown): unknown => JSON.parse(JSON.stringify(v) ?? 'null');
+
 const byId = (a: BenchmarkRecord, b: BenchmarkRecord) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
-/** SHA-256 of some results' contents, whatever order they come in. */
+/**
+ * SHA-256 of some results' contents as they are stored (NDJSON: NaN and
+ * ±Infinity read back as null), whatever order they come in, so the results
+ * in memory at the freeze and the same results read back after a reload agree.
+ */
 function contentSha256(records: readonly BenchmarkRecord[]): Promise<string> {
-  return sha256Hex(canonical([...records].sort(byId)));
+  return sha256Hex(canonical(asStored([...records].sort(byId))));
 }
 
 type Stamp = { labelListId: string | null; labelSchemaHash?: string };
@@ -258,9 +265,6 @@ export function comparisonStatistics(answer: Answer | null, settings: Comparison
 export function statisticsAt(counted: readonly BenchmarkRecord[], settings: ComparisonSettings): ComparisonStatistics {
   return comparisonStatistics(pairedAtDefaults(counted, settings), settings);
 }
-
-/** A value as JSON stores it (NaN and ±Infinity become null, undefined goes), so a stored or written copy hashes the same. */
-const asStored = (v: unknown): unknown => JSON.parse(JSON.stringify(v) ?? 'null');
 
 /** SHA-256 of statistics (canonical JSON of the value as stored): what statistics.json is checked against. */
 export function statisticsSha256(s: unknown): Promise<string> {
