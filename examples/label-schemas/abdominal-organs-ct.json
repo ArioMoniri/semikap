@@ -1,0 +1,137 @@
+{
+  "schema": "tamias.labelschema.v1",
+  "name": "Abdominal organs (CT)",
+  "version": "1",
+  "description": "Solid abdominal organs and the hepatic vessels on portal venous CT.",
+  "labels": [
+    {
+      "value": 1,
+      "name": "Liver",
+      "color": "#d55e00",
+      "description": "Liver parenchyma. Include intrahepatic vessels narrower than 3 mm; exclude the gallbladder and the IVC.",
+      "synonyms": [
+        "liver mask",
+        "hepar"
+      ],
+      "category": {
+        "scheme": "SCT",
+        "value": "91723000",
+        "meaning": "Anatomical Structure"
+      },
+      "type": {
+        "scheme": "SCT",
+        "value": "10200004",
+        "meaning": "Liver"
+      }
+    },
+    {
+      "value": 2,
+      "name": "Spleen",
+      "color": "#0072b2",
+      "description": "Whole spleen, including splenules that touch it; exclude the hilar vessels.",
+      "category": {
+        "scheme": "SCT",
+        "value": "91723000",
+        "meaning": "Anatomical Structure"
+      },
+      "type": {
+        "scheme": "SCT",
+        "value": "78961009",
+        "meaning": "Spleen"
+      }
+    },
+    {
+      "value": 3,
+      "name": "Right kidney",
+      "color": "#009e73",
+      "description": "Cortex, medulla and renal sinus fat inside the hilum; exclude the ureter outside the hilum.",
+      "synonyms": [
+        "kidney right",
+        "kidney r",
+        "r kidney"
+      ],
+      "category": {
+        "scheme": "SCT",
+        "value": "91723000",
+        "meaning": "Anatomical Structure"
+      },
+      "type": {
+        "scheme": "SCT",
+        "value": "64033007",
+        "meaning": "Kidney"
+      },
+      "typeModifier": {
+        "scheme": "SCT",
+        "value": "24028007",
+        "meaning": "Right"
+      }
+    },
+    {
+      "value": 4,
+      "name": "Left kidney",
+      "color": "#56b4e9",
+      "description": "As for the right kidney.",
+      "synonyms": [
+        "kidney left",
+        "kidney l",
+        "l kidney"
+      ],
+      "category": {
+        "scheme": "SCT",
+        "value": "91723000",
+        "meaning": "Anatomical Structure"
+      },
+      "type": {
+        "scheme": "SCT",
+        "value": "64033007",
+        "meaning": "Kidney"
+      },
+      "typeModifier": {
+        "scheme": "SCT",
+        "value": "7771000",
+        "meaning": "Left"
+      }
+    },
+    {
+      "value": 5,
+      "name": "Pancreas",
+      "color": "#e69f00",
+      "description": "Head, uncinate process, body and tail; exclude the splenic vein and peripancreatic fat.",
+      "category": {
+        "scheme": "SCT",
+        "value": "91723000",
+        "meaning": "Anatomical Structure"
+      },
+      "type": {
+        "scheme": "SCT",
+        "value": "15776009",
+        "meaning": "Pancreas"
+      }
+    },
+    {
+      "value": 6,
+      "name": "Hepatic vessels",
+      "color": "#cc79a7",
+      "description": "Portal and hepatic veins inside the liver, from the first branching onwards.",
+      "synonyms": [
+        "liver vessels",
+        "hepatic vessel"
+      ],
+      "category": {
+        "scheme": "SCT",
+        "value": "91723000",
+        "meaning": "Anatomical Structure"
+      },
+      "type": {
+        "scheme": "SCT",
+        "value": "59820001",
+        "meaning": "Blood Vessel"
+      },
+      "anatomicRegion": {
+        "scheme": "SCT",
+        "value": "10200004",
+        "meaning": "Liver"
+      }
+    }
+  ]
+}

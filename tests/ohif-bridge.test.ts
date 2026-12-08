@@ -25,10 +25,10 @@ function fakeOhif() {
   const segImages: Record<string, Uint8Array> = {};
   const segs = new Map<string, { segmentationId: string; label: string; segments: Record<string, { label: string }>; representationData: { Labelmap: { imageIds: string[]; referencedImageIds: string[] } } }>();
   const calls: string[] = [];
-  const events = new Map<string, Array<() => void>>();
+  const events = new Map<string, Array<(payload?: unknown) => void>>();
   const pubsub = (names: string[]) => ({
     EVENTS: Object.fromEntries(names.map((n) => [n, `evt:${n}`])),
-    subscribe(ev: string, cb: () => void) {
+    subscribe(ev: string, cb: (payload?: unknown) => void) {
       events.set(ev, [...(events.get(ev) ?? []), cb]);
       return { unsubscribe: () => events.set(ev, (events.get(ev) ?? []).filter((c) => c !== cb)) };
     },
@@ -66,7 +66,7 @@ function fakeOhif() {
         getDisplaySetsUIDsForViewport: () => [ds.displaySetInstanceUID],
       },
       segmentationService: {
-        ...pubsub(['SEGMENTATION_ADDED', 'SEGMENTATION_MODIFIED']),
+        ...pubsub(['SEGMENTATION_ADDED', 'SEGMENTATION_MODIFIED', 'SEGMENTATION_DATA_MODIFIED', 'SEGMENTATION_REMOVED']),
         async createLabelmapForDisplaySet(d, opts) {
           const id = `seg${segs.size + 1}`;
           const ids = d.imageIds!.map((r) => `${id}:${r}`);
@@ -492,7 +492,7 @@ describe('OhifBridge', () => {
       dims: [3, 2, 2],
       segments: [],
       name: 'Threshold output',
-      algorithm: 'Threshold 1.0',
+      algorithm: { name: 'Threshold', version: '1.0' },
     });
     const dataset = {
       _meta: { TransferSyntaxUID: { Value: ['1.2.840.10008.1.2.1'] } },
@@ -523,10 +523,98 @@ describe('OhifBridge', () => {
     expect(md).toMatchObject({ Modality: 'SEG', SOPInstanceUID: '2.25.1234', StudyInstanceUID: '1.2.3', Rows: 2, Columns: 3 });
     // Named after the segmentation, and the segments after the model that made them.
     expect(md.SeriesDescription).toBe('Threshold output');
-    expect(md.SegmentSequence).toMatchObject([{ SegmentAlgorithmName: 'Threshold 1.0', SegmentAlgorithmType: 'AUTOMATIC' }]);
+    expect(md.SegmentSequence).toMatchObject([
+      {
+        SegmentAlgorithmName: 'Threshold 1.0',
+        SegmentAlgorithmType: 'AUTOMATIC',
+        SegmentationAlgorithmIdentificationSequence: [
+          {
+            AlgorithmFamilyCodeSequence: [{ CodeValue: '123110', CodingSchemeDesignator: 'DCM', CodeMeaning: 'Artificial Intelligence' }],
+            AlgorithmName: 'Threshold',
+            AlgorithmVersion: '1.0',
+          },
+        ],
+      },
+    ]);
     await expect(bridge.dicomSegBytes('nope')).rejects.toThrow(/not found/);
     win.commandsManager = { runCommand: () => ({ dataset: { ...dataset, Modality: 'CT' } }) };
     await expect(bridge.dicomSegBytes(segId)).rejects.toThrow(/DICOM-SEG/);
+  });
+
+  it('marks edited model segments SEMIAUTOMATIC and hand-drawn ones MANUAL in the DICOM-SEG', async () => {
+    const { win, events, segImages } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    // Slice 0 (img:0): label 1 on voxels 0-1, label 2 on voxel 5; slice 1 empty.
+    const labels = new Uint8Array([1, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0]);
+    const segId = await bridge.writeLabelmap({
+      labels,
+      dims: [3, 2, 2],
+      segments: [
+        { index: 1, label: 'Liver' },
+        { index: 2, label: 'Spleen' },
+      ],
+      name: 'Organs',
+      algorithm: { name: 'OrganNet', version: '2.3.1' },
+    });
+    const item = (n: number) => ({ SegmentNumber: String(n), SegmentLabel: `S${n}`, SegmentAlgorithmType: 'MANUAL', SegmentAlgorithmName: 'OHIF Brush' });
+    const dataset = {
+      _meta: { TransferSyntaxUID: { Value: ['1.2.840.10008.1.2.1'] } },
+      SOPClassUID: '1.2.840.10008.5.1.4.1.1.66.4',
+      SOPInstanceUID: '2.25.1234',
+      StudyInstanceUID: '1.2.3',
+      SeriesInstanceUID: '2.25.99',
+      Modality: 'SEG',
+      SegmentSequence: [item(1), item(2), item(3)],
+    };
+    win.commandsManager = { runCommand: () => ({ dataset }) };
+    const { parseDicomPart10 } = await import('../src/lib/ohif/dicom-json');
+    const types = async () => {
+      const md = parseDicomPart10(await bridge.dicomSegBytes(segId));
+      return (md.SegmentSequence as Array<Record<string, unknown>>).map((x) => ({
+        type: x.SegmentAlgorithmType,
+        name: x.SegmentAlgorithmName,
+        version: (x.SegmentationAlgorithmIdentificationSequence as Array<Record<string, unknown>> | undefined)?.[0]?.AlgorithmVersion,
+      }));
+    };
+    const announce = (payload: unknown) => {
+      for (const cb of events.get('evt:SEGMENTATION_DATA_MODIFIED') ?? []) cb(payload);
+    };
+
+    // Untouched model output, plus a segment 3 the person added (still empty).
+    const seg = win.services!.segmentationService.getSegmentation(segId)!;
+    seg.segments['3'] = { label: 'Lesion' };
+    expect(await types()).toEqual([
+      { type: 'AUTOMATIC', name: 'OrganNet 2.3.1', version: '2.3.1' },
+      { type: 'AUTOMATIC', name: 'OrganNet 2.3.1', version: '2.3.1' },
+      { type: 'MANUAL', name: 'OHIF Brush', version: undefined },
+    ]);
+
+    // The person grows the liver by one voxel and paints segment 3 on slice 1;
+    // OHIF announces the change.
+    segImages[`${segId}:img:0`]![2] = 1;
+    segImages[`${segId}:img:1`]![0] = 3;
+    announce({ segmentationId: segId });
+    expect(await types()).toEqual([
+      { type: 'SEMIAUTOMATIC', name: 'OrganNet 2.3.1', version: '2.3.1' },
+      { type: 'AUTOMATIC', name: 'OrganNet 2.3.1', version: '2.3.1' },
+      { type: 'MANUAL', name: 'OHIF Brush', version: undefined },
+    ]);
+
+    // Undoing the edit exactly makes the liver untouched model output again.
+    segImages[`${segId}:img:0`]![2] = 0;
+    announce({ segmentationId: segId });
+    expect((await types())[0]).toEqual({ type: 'AUTOMATIC', name: 'OrganNet 2.3.1', version: '2.3.1' });
+
+    // A segmentation the person drew from scratch keeps OHIF's MANUAL.
+    const drawn = await bridge.writeLabelmap({ labels: new Uint8Array(12), dims: [3, 2, 2], segments: [], name: 'Mine' });
+    win.commandsManager = { runCommand: () => ({ dataset: { ...dataset, SegmentSequence: [item(1)] } }) };
+    const md = parseDicomPart10(await bridge.dicomSegBytes(drawn));
+    expect(md.SegmentSequence).toMatchObject([{ SegmentAlgorithmType: 'MANUAL', SegmentAlgorithmName: 'OHIF Brush' }]);
+    expect((md.SegmentSequence as Array<Record<string, unknown>>)[0]!.SegmentationAlgorithmIdentificationSequence).toBeUndefined();
+
+    // A removed segmentation is forgotten.
+    for (const cb of events.get('evt:SEGMENTATION_REMOVED') ?? []) cb({ segmentationId: segId });
+    expect(await bridge.segmentOrigins(segId)).toEqual(new Map());
   });
 
   it('forwards OHIF events', () => {

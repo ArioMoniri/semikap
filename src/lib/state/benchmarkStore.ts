@@ -14,7 +14,10 @@
 
 import { create } from 'zustand';
 import type { BenchmarkRecord } from '../benchmark/types';
+import type { ReaderCaseAgreement } from '../agreement/reader-band';
+import type { ConsensusRecord } from '../consensus/record';
 import { ensureLocalDefaultProfile } from '../workspace/profiles';
+import { loadReaderCases, saveReaderCases } from './profile-data';
 
 export interface ReferenceSnapshot {
   /** Where the reference came from. */
@@ -27,6 +30,8 @@ export interface ReferenceSnapshot {
   spacing: [number, number, number];
   /** Label value → name (from the model manifest or the viewer segmentation), when known. */
   segmentNames?: Record<number, string>;
+  /** Set when the reference is a consensus of readers: its fingerprinted record. */
+  consensus?: ConsensusRecord;
 }
 
 interface BenchmarkState {
@@ -35,6 +40,14 @@ interface BenchmarkState {
 
   reference: ReferenceSnapshot | null;
   setReference(r: ReferenceSnapshot | null): void;
+
+  /** Reader-to-reader agreement per case, for the reader band; kept per profile. */
+  readerCases: ReaderCaseAgreement[];
+  /** Add a case's reader agreement (keyed by its pseudonymous case key), replacing an earlier one for the same case. */
+  addReaderCase(c: ReaderCaseAgreement): void;
+  clearReaderCases(): void;
+  /** Read the profile's saved reader cases (on start and on a profile switch). */
+  showReaderCasesOf(profileId: string | null): Promise<void>;
 
   records: BenchmarkRecord[];
   setRecords(r: BenchmarkRecord[]): void;
@@ -45,12 +58,34 @@ interface BenchmarkState {
   bump(): void;
 }
 
-export const useBenchmarkStore = create<BenchmarkState>((set) => ({
+/** Save a profile's reader cases; storage trouble keeps them for the session only. */
+function persistReaderCases(profileId: string | null, cases: readonly ReaderCaseAgreement[]): void {
+  if (!profileId) return;
+  saveReaderCases(profileId, cases).catch((e: unknown) => console.warn('[TAMIAS] Could not save the reader range:', e));
+}
+
+export const useBenchmarkStore = create<BenchmarkState>((set, get) => ({
   currentProfileId: ensureLocalDefaultProfile(),
-  setCurrentProfile: (id) => set({ currentProfileId: id, reference: null }),
+  setCurrentProfile: (id) => set({ currentProfileId: id, reference: null, readerCases: [] }),
 
   reference: null,
   setReference: (r) => set({ reference: r }),
+
+  readerCases: [],
+  addReaderCase: (c) => {
+    const next = [...get().readerCases.filter((x) => x.caseId !== c.caseId), c];
+    set({ readerCases: next });
+    persistReaderCases(get().currentProfileId, next);
+  },
+  clearReaderCases: () => {
+    set({ readerCases: [] });
+    persistReaderCases(get().currentProfileId, []);
+  },
+  showReaderCasesOf: async (profileId) => {
+    const cases = profileId ? await loadReaderCases(profileId).catch(() => []) : [];
+    // A later switch wins over a slow read.
+    if (get().currentProfileId === profileId) set({ readerCases: cases });
+  },
 
   records: [],
   setRecords: (r) => set({ records: r }),

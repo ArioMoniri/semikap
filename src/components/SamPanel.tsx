@@ -561,6 +561,8 @@ export function SamPanel() {
         dims: vol.dims,
         name: `SAM ${plane.orientation} slice ${plane.index + 1}`,
         segments: [{ index: 1, label: 'SAM mask', color: maskColor }],
+        // Prompted by a person: SEMIAUTOMATIC even before any edit.
+        ...(sam.manifest ? { algorithm: { name: sam.manifest.name, version: sam.manifest.version, type: 'SEMIAUTOMATIC' as const } } : {}),
         displaySetInstanceUID: vol.displaySetInstanceUID,
       });
     } catch (e) {
@@ -689,6 +691,7 @@ export function SamPanel() {
           dims: vol.dims,
           name: `SAM propagated (${startPlane.orientation} slice ${startZ + 1} ±${radius})`,
           segments: [{ index: 1, label: 'SAM mask', color: maskColor }],
+          ...(sam.manifest ? { algorithm: { name: sam.manifest.name, version: sam.manifest.version, type: 'SEMIAUTOMATIC' as const } } : {}),
           displaySetInstanceUID: vol.displaySetInstanceUID,
         });
       } catch (e) {
