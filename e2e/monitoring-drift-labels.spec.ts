@@ -74,7 +74,7 @@ test('embedding drift: two image folders, alarms with the other drift alarms, sa
 
   // Each embedding alarm opens a stop-rule event that waits for a decision and names the encoder.
   await openTab(page, 'Alerts');
-  const embRule = panel.getByTestId('monitoring-stop-rules').getByTestId('stop-rule').filter({ hasText: 'Input change: ' }).first();
+  const embRule = panel.getByTestId('monitoring-stop-rules').getByTestId('stop-rule').filter({ hasText: 'Image check' }).first();
   await expect(embRule).toContainText('Waiting for a decision');
   await expect(embRule).toContainText(/computed with \S.* \d\S*/);
 
@@ -105,7 +105,8 @@ test('embedding drift: two image folders, alarms with the other drift alarms, sa
 
   // The audit log has each run, with the encoder but no set names, and the stop-rule events.
   await openTab(page, 'Alerts');
-  const [auditFile] = await Promise.all([page.waitForEvent('download'), panel.getByTestId('monitoring-audit').getByRole('button', { name: 'Export audit log (NDJSON)' }).click()]);
+  await panel.getByTestId('monitoring-audit').getByRole('button', { name: 'Export and verify' }).click();
+  const [auditFile] = await Promise.all([page.waitForEvent('download'), panel.getByTestId('monitoring-audit').getByRole('button', { name: 'Export audit log' }).click()]);
   const auditText = readFileSync((await auditFile.path())!, 'utf8');
   const auditRecords = auditText.trimEnd().split('\n').slice(1).map((l) => JSON.parse(l) as { kind: string; data: Record<string, unknown> });
   const runs = auditRecords.filter((r) => r.kind === 'embedding-drift.run');

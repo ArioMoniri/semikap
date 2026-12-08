@@ -21,7 +21,8 @@ import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { useAppStore } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { loadMonitoring } from '../lib/state/profile-data';
-import { usePendingAlarms } from '../lib/monitor/usePendingAlarms';
+import { usePendingAlarmSummaries } from '../lib/monitor/usePendingAlarms';
+import { requestAlertsFocus } from '../lib/monitor/focus-firing';
 import { profileModelHashes } from '../lib/state/model-cache-index';
 import {
   HOME_LINKS,
@@ -47,6 +48,7 @@ import {
   type StepId,
 } from '../lib/ui/getting-started';
 import { PRIVACY_NOTE } from '../lib/ui/privacy';
+import { formatDate } from '../lib/ui/format';
 import { cn } from '../lib/ui/cn';
 import { Button } from './ui/Button';
 import { Progress } from './ui/Progress';
@@ -335,8 +337,8 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
         : [],
     [profileId, recentFor, recentFiles]
   );
-  // The same read as the rail's warning dot on Monitor.
-  const alarms = usePendingAlarms(profileId) ?? 0;
+  // The same read as the rail's warning dot on Monitor, one row per rule.
+  const alarms = usePendingAlarmSummaries(profileId);
   const alerts = commandById('goto:monitor/alerts')!;
 
   return (
@@ -416,18 +418,49 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
               ? 'Checklist hidden. Search for “Show getting started” to bring it back.'
               : ''}
           </p>
-          {alarms > 0 && (
+          {alarms && alarms.total > 0 && (
             <section
               aria-labelledby="home-alert"
               className="rounded-md border border-warning/50 bg-panel p-4"
             >
               <h2 id="home-alert" className="flex items-center gap-2 text-title font-semibold text-fg">
                 <TriangleAlert aria-hidden="true" className="h-4 w-4 shrink-0 stroke-[1.5] text-warning" />
-                {alarms === 1 ? '1 alert needs a decision' : `${alarms} alerts need a decision`}
+                {alarms.total === 1 ? '1 alert needs a decision' : `${alarms.total} alerts need a decision`}
               </h2>
-              <p className="mt-1 text-body-sm text-muted">
-                A stop rule fired. Choose to continue, pause the model, or retrain.
-              </p>
+              <ul className="mt-2 divide-y divide-line">
+                {alarms.rows.map((r) => (
+                  <li key={r.key} data-count={r.count} className="flex items-center gap-2 py-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-body-sm text-fg">
+                        <span data-testid="home-alert-rule" className="font-medium">
+                          {r.rule}
+                        </span>
+                        {r.count > 1 && <span className="text-muted"> · {r.count} alerts</span>}
+                      </div>
+                      <div className="break-words text-caption text-muted">
+                        {r.model} · waiting since {formatDate(r.since)}
+                      </div>
+                    </div>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      aria-label={`Decide: ${r.rule}`}
+                      onClick={() => {
+                        // Alerts opens this rule's waiting alerts with the decision in focus.
+                        requestAlertsFocus({ kind: 'firing', key: r.key });
+                        onRun(alerts);
+                      }}
+                    >
+                      Decide
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+              {alarms.more > 0 && (
+                <p data-testid="home-alert-more" className="text-caption text-muted">
+                  and {alarms.more} more
+                </p>
+              )}
               <button
                 type="button"
                 onClick={() => onRun(alerts)}

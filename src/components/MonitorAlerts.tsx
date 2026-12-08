@@ -1,11 +1,13 @@
 /**
- * Monitor › Alerts (UX spec §3.4, §12): the stop rules as one list, a
+ * Monitor › Alerts (UX spec §3.4, §8.1, §12): the stop rules as one list, a
  * "Create stop rule" side sheet with example chips, the history of firings
- * with the decisions, and the audit log they are kept in.
+ * with the decisions, and the audit log they are kept in. With no records
+ * the page leads with the empty state, the built-in rules fold into one line,
+ * and a rule with nothing to check says so instead of reading OK.
  */
 
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import {
   RULE_METRICS,
   RULE_METRIC_LABELS,
@@ -17,6 +19,7 @@ import {
   periodRangeText,
   DEFAULT_RULE_MIN_N,
   ruleDraftErrors,
+  type ConditionPart,
   type CustomRule,
   type HistoryGroup,
   type RuleDraft,
@@ -25,15 +28,37 @@ import {
   type RuleStatus,
 } from '../lib/monitor/alert-rules';
 import type { PeriodUnit } from '../lib/monitor/concordance';
+import { clearAlertsFocus, onAlertsFocus, peekAlertsFocus } from '../lib/monitor/focus-firing';
 import { cn } from '../lib/ui/cn';
 import { Button } from './ui/Button';
 import { Sheet } from './ui/Sheet';
 import { StatusDot, Tag, type Status } from './ui/Tag';
-import { StopRuleHistory, type OnDecide } from './MonitoringAudit';
+import { Term } from './ui/Term';
+import { StopRuleHistory, type FiringActions, type OnDecide } from './MonitoringAudit';
 
 const FIELD = 'h-7 rounded-sm border border-line-control bg-raised px-2 text-body-sm text-fg hover:border-muted';
 
-const STATUS_DOT: Record<RuleStatus, Status> = { ok: 'success', fired: 'danger', paused: 'warning' };
+const STATUS_DOT: Record<RuleStatus, Status> = { ok: 'success', fired: 'danger', paused: 'warning', 'no-data': 'neutral' };
+
+/** The value a rule would read now (Agreement's per-period estimate), for the sheet. */
+export type LatestValue = (metric: RuleMetric, unit: PeriodUnit, minN: number) => { period: string; estimate: number; x: number; n: number } | null;
+
+/** A condition in plain words, each technical name once as a Term that explains itself. */
+function ConditionText({ parts }: { parts: readonly ConditionPart[] }) {
+  return (
+    <>
+      {parts.map((p, i) =>
+        typeof p === 'string' ? (
+          <Fragment key={i}>{p}</Fragment>
+        ) : (
+          <Term key={i} id={p.term}>
+            {p.text}
+          </Term>
+        )
+      )}
+    </>
+  );
+}
 
 type Watch = RuleMetric | 'input-change';
 
@@ -98,11 +123,12 @@ function RuleTable({
                 {r.builtIn && <Tag className="ml-1.5 align-middle">Built in</Tag>}
               </td>
               <td className="break-words py-1.5 pr-2 text-muted">{r.watches}</td>
-              <td className="break-words py-1.5 pr-2 text-muted">{r.condition}</td>
+              <td className="break-words py-1.5 pr-2 text-muted">{r.parts ? <ConditionText parts={r.parts} /> : r.condition}</td>
               <td className="py-1.5 pr-2">
                 <StatusDot status={STATUS_DOT[r.status]} className="text-fg">
                   {RULE_STATUS_LABELS[r.status]}
                 </StatusDot>
+                {r.unchecked && <div className="text-caption text-subtle">{r.unchecked}</div>}
                 {r.firings > 0 && <div className="text-caption text-subtle">{r.firings === 1 ? 'Fired once' : `Fired ${r.firings} times`}</div>}
               </td>
               <td className="py-1 text-right">
@@ -187,6 +213,14 @@ function Field({
   );
 }
 
+/** The metric's latest value beside the threshold: "Latest month: 0.733 (2024-05, 22 of 30 exams)". */
+function latestText(latest: LatestValue, d: Extract<RuleDraft, { kind: 'metric' }>, hasRecords: boolean): string {
+  if (!hasRecords) return 'No exam records yet, so there is no latest value to compare.';
+  const v = latest(d.metric, d.unit, d.minN);
+  if (!v) return `No ${d.unit} with ${d.minN} exams yet.`;
+  return `Latest ${d.unit}: ${v.estimate.toFixed(3)} (${v.period}, ${v.x} of ${v.n} exams)`;
+}
+
 /** The draft's error for one field, matched by the words ruleDraftErrors uses. */
 const fieldError = (errors: string[], word: string) => errors.find((e) => e.includes(word));
 
@@ -200,10 +234,14 @@ const BLANK: RuleDraft = { ...SUGGESTED_RULE.draft };
  */
 function CreateRuleSheet({
   unit,
+  latest,
+  hasRecords,
   onClose,
   onCreate,
 }: {
   unit: PeriodUnit;
+  latest: LatestValue;
+  hasRecords: boolean;
   onClose(): void;
   onCreate(d: RuleDraft): Promise<void>;
 }) {
@@ -445,6 +483,11 @@ function CreateRuleSheet({
               {draft.unit === 'week' && ` A weekly rule needs ${draft.minN} exams every week: high-volume sites only.`}
             </p>
           )}
+          {draft.kind === 'metric' && !errors.length && (
+            <p data-testid="rule-latest" className="text-caption text-fg">
+              {latestText(latest, draft, hasRecords)}
+            </p>
+          )}
         </div>
         {shown.length > 0 && (
           <ul role="alert" className="space-y-0.5 text-body-sm text-danger">
@@ -461,26 +504,56 @@ function CreateRuleSheet({
 export function MonitorAlerts({
   rows,
   groups,
+  loaded,
+  empty,
   decidedBy,
   unit,
+  latest,
+  actions,
   onDecide,
   onAddRule,
   onRemoveRule,
   audit,
+  headingRef,
 }: {
   rows: RuleRow[];
   /** The history, grouped by rule. */
   groups: HistoryGroup[];
+  /** The audit log has been read, so `groups` is complete. */
+  loaded: boolean;
+  /** The §8.1 empty state, when there are no exam records; the built-in rules then fold into one line. */
+  empty?: ReactNode;
   decidedBy: string;
   /** Months or weeks, as Agreement groups the exams; a new rule starts with it. */
   unit: PeriodUnit;
+  latest: LatestValue;
+  /** Next steps after a firing. */
+  actions: FiringActions;
   onDecide: OnDecide;
   onAddRule(d: RuleDraft): Promise<void>;
   onRemoveRule(rule: CustomRule): Promise<void>;
-  /** The audit log section, below the history. */
+  /** The audit log section, below the history; null until it has records. */
   audit: ReactNode;
+  /** The "Stop rules" heading: focus lands here after the sample records load. */
+  headingRef?: RefObject<HTMLHeadingElement>;
 }) {
   const [creating, setCreating] = useState(false);
+  const [showBuiltIn, setShowBuiltIn] = useState(false);
+  const builtInId = useId();
+  /** The history group Home asked to decide on (focus-firing.ts). */
+  const [decideGroup, setDecideGroup] = useState<{ id: string; request: number } | null>(null);
+  // Monitor can stay mounted while Home is shown: a new request arrives as a tick.
+  const [requests, setRequests] = useState(0);
+  useEffect(() => onAlertsFocus(() => setRequests((n) => n + 1)), []);
+  useEffect(() => {
+    const req = peekAlertsFocus();
+    if (req?.kind !== 'firing') return;
+    const g = groups.find((x) => x.entries.some((e) => e.key === req.key));
+    if (g) {
+      clearAlertsFocus();
+      setDecideGroup({ id: g.id, request: requests });
+    } else if (loaded) clearAlertsFocus();
+  }, [groups, loaded, requests]);
   const [notice, setNotice] = useState<string | null>(null);
   const own = useMemo(() => rows.filter((r) => !r.builtIn), [rows]);
   const s = SUGGESTED_RULE.draft;
@@ -529,12 +602,16 @@ export function MonitorAlerts({
     setNotice('Rule created. It is checked whenever the records or settings change.');
   }
 
+  const builtIn = rows.filter((r) => r.builtIn);
+  const folded = !!empty && !showBuiltIn;
+  const listed = folded ? own : rows;
   return (
     <div className="space-y-6">
+      {empty}
       <section aria-labelledby={titleId} className="space-y-2">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h2 id={titleId} className="text-title font-semibold text-fg">
+            <h2 id={titleId} ref={headingRef} tabIndex={-1} className="text-title font-semibold text-fg outline-none">
               Stop rules
             </h2>
             <p className="text-body-sm text-muted">A rule fires when its condition is met. Each firing waits for a decision.</p>
@@ -550,7 +627,24 @@ export function MonitorAlerts({
             <Plus aria-hidden /> Create stop rule
           </Button>
         </div>
-        <RuleTable rows={rows} onRemove={remove} onAsk={() => setNotice(null)} tableRef={tableRef} />
+        {empty && (
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-expanded={showBuiltIn}
+            aria-controls={showBuiltIn ? builtInId : undefined}
+            onClick={() => setShowBuiltIn((v) => !v)}
+            className="-ml-1.5"
+          >
+            {showBuiltIn ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+            {builtIn.length} built-in rules are ready
+          </Button>
+        )}
+        {listed.length > 0 && (
+          <div id={builtInId}>
+            <RuleTable rows={listed} onRemove={remove} onAsk={() => setNotice(null)} tableRef={tableRef} />
+          </div>
+        )}
         {own.length === 0 && (
           <div className="flex flex-wrap items-center gap-2 text-body-sm text-muted">
             <span>No rules of your own yet.</span>
@@ -564,11 +658,15 @@ export function MonitorAlerts({
         </p>
       </section>
 
-      <StopRuleHistory groups={groups} decidedBy={decidedBy} onDecide={decide} />
+      {groups.length > 0 && (
+        <StopRuleHistory groups={groups} decidedBy={decidedBy} onDecide={decide} actions={actions} decideGroup={decideGroup} />
+      )}
 
       {audit}
 
-      {creating && <CreateRuleSheet unit={unit} onClose={() => setCreating(false)} onCreate={create} />}
+      {creating && (
+        <CreateRuleSheet unit={unit} latest={latest} hasRecords={!empty} onClose={() => setCreating(false)} onCreate={create} />
+      )}
     </div>
   );
 }

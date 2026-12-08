@@ -283,6 +283,50 @@ const ENTRIES = [
     direction: 'n/a',
     docs: 'MONITORING.md#3-drift-alarms',
   },
+  {
+    id: 'cusum',
+    label: 'Early-warning limit',
+    technical: 'CUSUM',
+    definition:
+      'Adds up small changes exam by exam and fires once the running total passes the limit.',
+    whenToUse: 'Catches a slow, steady drop that no single month shows on its own.',
+    direction: 'n/a',
+    docs: 'MONITORING.md#performance-drift-has-agreement-changed',
+  },
+  {
+    id: 'page-hinkley',
+    label: 'Gradual shift check',
+    technical: 'Page-Hinkley',
+    definition: 'Follows the running average of the AI scores and fires when it moves away from where it started.',
+    direction: 'n/a',
+    docs: 'MONITORING.md#output-drift-has-what-the-model-says-changed',
+  },
+  {
+    id: 'psi',
+    label: 'Mix shift',
+    technical: 'PSI',
+    definition:
+      'How much the share of each value changed between two periods. 0.25 or more is usually a real shift.',
+    direction: 'lower',
+    range: '0 and up',
+    docs: 'MONITORING.md#input-drift-has-what-the-model-sees-changed',
+  },
+  {
+    id: 'chi-square',
+    label: 'Mix test',
+    technical: 'chi-square',
+    definition: "Tests whether the shares of a field's values differ between two periods by more than chance.",
+    direction: 'n/a',
+    docs: 'MONITORING.md#input-drift-has-what-the-model-sees-changed',
+  },
+  {
+    id: 'ks',
+    label: 'Spread test',
+    technical: 'KS',
+    definition: 'Tests whether a number, such as slice thickness, is spread differently in two periods.',
+    direction: 'n/a',
+    docs: 'MONITORING.md#input-drift-has-what-the-model-sees-changed',
+  },
   // Foundation models
   {
     id: 'encoders-vlms',

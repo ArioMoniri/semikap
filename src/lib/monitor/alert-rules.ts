@@ -22,6 +22,7 @@
 import { wilsonInterval } from '../benchmark/concordance';
 import { scanIdentifierText } from '../benchmark/network-log';
 import { fieldLabel } from '../ui/format';
+import type { TermId } from '../ui/glossary';
 import {
   concordanceSeries,
   monitorConcordance,
@@ -33,7 +34,14 @@ import {
 } from './concordance';
 import type { DriftAlarm, DriftLayer, WindowConfig } from './drift';
 import type { MonitorRecord } from './schema';
-import { comparedText, stopRuleTriggers, type ModelVersion, type StopRuleAlarm, type StopRuleEntry, type StopRuleTrigger } from './stop-rules';
+import {
+  comparedText,
+  stopRuleTriggers,
+  type ModelVersion,
+  type StopRuleAlarm,
+  type StopRuleEntry,
+  type StopRuleTrigger,
+} from './stop-rules';
 
 export const RULE_METRICS = ['agreement', 'ppa', 'npa', 'aiPositiveRate'] as const;
 export type RuleMetric = (typeof RULE_METRICS)[number];
@@ -319,6 +327,19 @@ function nextPeriod(key: string, unit: PeriodUnit): string {
   return periodKey(new Date(monday + w * 7 * 86_400_000).toISOString(), 'week');
 }
 
+/** The period before `key`: "2025-01" → "2024-12", "2021-W01" → "2020-W53". */
+function prevPeriod(key: string, unit: PeriodUnit): string {
+  if (unit === 'month') {
+    const [y, m] = key.split('-').map(Number) as [number, number];
+    return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+  }
+  const [, y, w] = /^(\d{4})-W(\d{2})$/.exec(key)!.map(Number) as [number, number, number];
+  const jan4 = Date.UTC(y, 0, 4);
+  const monday = jan4 - (((new Date(jan4).getUTCDay() || 7) - 1) * 86_400_000);
+  // Monday of week `w` is (w - 1) weeks after week 1's; a week before it is (w - 2).
+  return periodKey(new Date(monday + (w - 2) * 7 * 86_400_000).toISOString(), 'week');
+}
+
 /**
  * The run of consecutive periods, latest last, in which `rule` is met; null
  * when fewer than `rule.periods` of the latest periods in a row cross the
@@ -410,15 +431,55 @@ export function customRuleTriggers(rules: readonly CustomRule[], inputs: RuleInp
   return out;
 }
 
+/**
+ * Every stop-rule trigger the records, settings and image check give now:
+ * the built-in drift alarms, the image check's alarms (naming the encoder,
+ * with or without records) and the rules a person added, on the same records,
+ * estimates and drift results. What Monitor raised in an effect before; pure,
+ * so it is unit-tested. `newAlarmEvents` (stop-rules.ts) keeps the new ones.
+ */
+export function alarmTriggers(input: {
+  records: readonly MonitorRecord[];
+  /** The records' drift result (alarms of the image check left out), or null with too few exams. */
+  drift: { alarms: readonly StopRuleAlarm[]; windows: { config: WindowConfig } } | null;
+  /** Image-check alarms, each naming its encoder (`embeddingStopRuleAlarms`). */
+  embeddingAlarms: readonly StopRuleAlarm[];
+  rules: readonly CustomRule[];
+  reference: ReferenceKind;
+}): StopRuleTrigger[] {
+  const emb = input.embeddingAlarms;
+  let drift: RuleInputs['drift'];
+  if (input.drift) drift = { ...input.drift, alarms: [...input.drift.alarms.filter((a) => a.layer !== 'embedding'), ...emb] };
+  else if (emb.length > 0) drift = { alarms: emb, windows: { config: {} } };
+  else drift = null;
+  const builtIn = drift ? stopRuleTriggers(input.records, drift) : [];
+  return [...builtIn, ...customRuleTriggers(input.rules, { records: input.records, reference: input.reference, drift })];
+}
+
 // --- The rule list -------------------------------------------------------------
 
-export type RuleStatus = 'ok' | 'fired' | 'paused';
+/** `no-data`: the rule had nothing to check (no records, too few, no image check run). Never OK without data. */
+export type RuleStatus = 'ok' | 'fired' | 'paused' | 'no-data';
 
 export const RULE_STATUS_LABELS: Record<RuleStatus, string> = {
   ok: 'OK',
   fired: 'Fired, awaiting decision',
   paused: 'Model paused',
+  'no-data': 'Not checked yet',
 };
+
+/** A condition in plain words; a technical name sits in a term part, shown as a `<Term>`. */
+export type ConditionPart = string | { term: TermId; text: string };
+
+/** What the rules had to check, for their status. */
+export interface RuleChecks {
+  /** The exam records the rules read. */
+  records: readonly MonitorRecord[];
+  /** The built-in checks over the records ran: enough exams for a baseline and a monitoring window. */
+  drift: boolean;
+  /** An image check has run (its run is in the audit log, or one finished in this session). */
+  imageCheck: boolean;
+}
 
 export interface RuleRow {
   /** `builtin:<layer>` or the rule's id. */
@@ -427,7 +488,11 @@ export interface RuleRow {
   name: string;
   watches: string;
   condition: string;
+  /** The condition with its technical names as term parts (built-in rules). */
+  parts?: ConditionPart[];
   status: RuleStatus;
+  /** Why the rule was not checked, in plain words; set when the status is `no-data`. */
+  unchecked?: string;
   /** Events of this rule still waiting for a decision. */
   pending: number;
   /** Every event this rule opened. */
@@ -451,12 +516,14 @@ function ownerOf(e: StopRuleEntry, rules: readonly CustomRule[], reference: Refe
 
 /**
  * Status from a rule's events: waiting for a decision when any is; Model paused
- * when the latest decision on them paused the model; else OK.
+ * when the latest decision on them paused the model; else OK if the rule had
+ * something to check (`checked`), and "no-data" if not.
  */
-export function ruleStatus(entries: readonly StopRuleEntry[]): RuleStatus {
+export function ruleStatus(entries: readonly StopRuleEntry[], checked: boolean): RuleStatus {
   if (entries.some((e) => e.status === 'pending')) return 'fired';
   const latest = entries.flatMap((e) => e.decisions).sort((a, b) => a.seq - b.seq).at(-1);
-  return latest?.decision === 'pause' ? 'paused' : 'ok';
+  if (latest?.decision === 'pause') return 'paused';
+  return checked ? 'ok' : 'no-data';
 }
 
 /** The limits the built-in rules use, as the Agreement options set them. */
@@ -466,58 +533,109 @@ export interface BuiltInLimits {
   alpha: number;
 }
 
-const BUILT_IN: ReadonlyArray<{ layer: DriftLayer; name: string; watches: string; condition: (l: BuiltInLimits) => string }> = [
+const BUILT_IN: ReadonlyArray<{ layer: DriftLayer; name: string; watches: string; condition: (l: BuiltInLimits) => ConditionPart[] }> = [
   {
     layer: 'performance',
     name: 'Agreement drift',
     watches: 'Agreement with the reader',
-    condition: (l) => `Falls from the baseline (CUSUM limit ${l.cusumH}, or p < ${l.alpha})`,
+    condition: (l) => [
+      'Falls from the baseline: past the ',
+      { term: 'cusum', text: `early-warning limit ${l.cusumH} (CUSUM)` },
+      `, or a clear drop (p below ${l.alpha})`,
+    ],
   },
   {
     layer: 'output',
     name: 'AI output drift',
     watches: 'AI positive rate and scores',
-    condition: (l) => `Shift from the baseline (CUSUM limit ${l.cusumH}, Page-Hinkley)`,
+    condition: (l) => [
+      'Moves from the baseline: past the ',
+      { term: 'cusum', text: `early-warning limit ${l.cusumH} (CUSUM)` },
+      ', or a ',
+      { term: 'page-hinkley', text: 'gradual shift (Page-Hinkley)' },
+    ],
   },
   {
     layer: 'input',
     name: 'Scanner and protocol mix',
-    watches: 'DICOM fields: scanner, software, kernel, slice thickness',
-    condition: (l) => `A new value, PSI ${l.psiAlarm} or more, or p < ${l.alpha} after Holm`,
+    watches: 'Scanner, software, kernel and slice thickness in the image headers',
+    condition: (l) => [
+      'A new value, a ',
+      { term: 'psi', text: `mix shift of ${l.psiAlarm} or more (PSI)` },
+      ', or a clear change in a field (',
+      { term: 'chi-square', text: 'chi-square' },
+      ' or ',
+      { term: 'ks', text: 'KS' },
+      ` test, p below ${l.alpha} after `,
+      { term: 'holm', text: 'Holm' },
+      ')',
+    ],
   },
   {
     layer: 'embedding',
     name: 'Input change (images)',
     watches: 'Images compared with a reference set',
-    condition: (l) => `The image sets differ, p < ${l.alpha} (run under Inputs)`,
+    condition: (l) => ['The ', { term: 'input-change', text: 'image check' }, ` finds the sets differ (p below ${l.alpha}). Run it under Inputs`],
   },
 ];
+
+const partsText = (parts: readonly ConditionPart[]) => parts.map((p) => (typeof p === 'string' ? p : p.text)).join('');
+
+/** Why a rule had nothing to check, or undefined when it had. */
+function uncheckedReason(id: string, rule: CustomRule | undefined, checks: RuleChecks, series: (u: PeriodUnit) => readonly PeriodPoint[]): string | undefined {
+  const records = checks.records.length > 0;
+  if (id === 'builtin:embedding') return checks.imageCheck ? undefined : 'No image check run yet';
+  if (rule?.kind === 'input-change') return checks.drift || checks.imageCheck ? undefined : records ? 'No input check run yet' : 'No exam records yet';
+  if (!records) return 'No exam records yet';
+  if (!rule) return checks.drift ? undefined : 'Too few exams to compare with a baseline yet';
+  const counted = series(rule.unit).some((p) => p[rule.metric].n >= rule.minN && Number.isFinite(p[rule.metric].estimate));
+  return counted ? undefined : `No ${rule.unit} with ${exams(rule.minN)} yet`;
+}
 
 /** Which row (built-in layer or rule id) each event belongs to; removed rules keep their signature. */
 function rowIdOf(e: StopRuleEntry, rules: readonly CustomRule[], reference: ReferenceKind): string {
   return ownerOf(e, rules, reference)?.id ?? ruleIdOf(e);
 }
 
-/** Built-in rules first, then the ones a person added, each with its status. */
+/**
+ * Built-in rules first, then the ones a person added, each with its status.
+ * A rule with nothing to check reads "Not checked yet" and says why, never OK.
+ */
 export function ruleRows(
   rules: readonly CustomRule[],
   entries: readonly StopRuleEntry[],
   limits: BuiltInLimits,
   reference: ReferenceKind,
+  checks: RuleChecks,
 ): RuleRow[] {
   const by = new Map<string, StopRuleEntry[]>();
   for (const e of entries) {
     const id = rowIdOf(e, rules, reference);
     by.set(id, [...(by.get(id) ?? []), e]);
   }
+  const cache = new Map<PeriodUnit, PeriodPoint[]>();
+  const series = (unit: PeriodUnit) => {
+    if (!cache.has(unit)) cache.set(unit, concordanceSeries(checks.records, { period: unit, reference }));
+    return cache.get(unit)!;
+  };
   const row = (id: string, base: Omit<RuleRow, 'status' | 'pending' | 'firings' | 'id'>): RuleRow => {
     const es = by.get(id) ?? [];
-    return { id, ...base, status: ruleStatus(es), pending: es.filter((e) => e.status === 'pending').length, firings: es.length };
+    const why = uncheckedReason(id, base.rule, checks, series);
+    const status = ruleStatus(es, why === undefined);
+    return {
+      id,
+      ...base,
+      status,
+      ...(status === 'no-data' ? { unchecked: why } : {}),
+      pending: es.filter((e) => e.status === 'pending').length,
+      firings: es.length,
+    };
   };
   return [
-    ...BUILT_IN.map((b) =>
-      row(`builtin:${b.layer}`, { builtIn: true, name: b.name, watches: b.watches, condition: b.condition(limits) }),
-    ),
+    ...BUILT_IN.map((b) => {
+      const parts = b.condition(limits);
+      return row(`builtin:${b.layer}`, { builtIn: true, name: b.name, watches: b.watches, condition: partsText(parts), parts });
+    }),
     ...rules.map((r) => row(r.id, { builtIn: false, name: r.name, watches: ruleWatches(r), condition: ruleCondition(r), rule: r })),
   ];
 }
@@ -534,6 +652,12 @@ export interface HistoryGroup {
   pending: number;
 }
 
+/** The name of the rule that opened `e`, from the event alone: the built-in rule's, or the name the rule had when it fired. */
+export function firingRuleName(e: Pick<StopRuleEntry, 'key' | 'trigger'>): string {
+  const builtIn = e.key.startsWith(RULE_KEY) ? undefined : BUILT_IN.find((b) => b.layer === e.trigger.layer);
+  return builtIn?.name ?? e.trigger.ruleName ?? (e.trigger.ruleLabel ?? '').split(': ')[0] ?? 'Stop rule';
+}
+
 /** Firings grouped by the rule that opened them, the group with the newest firing first. */
 export function historyGroups(rules: readonly CustomRule[], entries: readonly StopRuleEntry[], reference: ReferenceKind): HistoryGroup[] {
   const groups = new Map<string, HistoryGroup>();
@@ -543,7 +667,7 @@ export function historyGroups(rules: readonly CustomRule[], entries: readonly St
     if (!g) {
       const builtIn = BUILT_IN.find((b) => `builtin:${b.layer}` === id);
       const rule = rules.find((r) => r.id === id);
-      const name = builtIn?.name ?? rule?.name ?? e.trigger.ruleName ?? e.trigger.ruleLabel.split(': ')[0]!;
+      const name = rule?.name ?? firingRuleName(e);
       g = { id, name, builtIn: !!builtIn, removed: !builtIn && !rule, entries: [], pending: 0 };
       groups.set(id, g);
     }
@@ -570,9 +694,42 @@ const LAYER_WORDS: Record<DriftLayer, string> = {
   embedding: 'images',
 };
 
+/** What each built-in method is called in a firing's heading; its technical name goes in a Term. */
+const PLAIN_METHODS: Readonly<Record<string, string>> = {
+  'bernoulli-cusum': 'Early warning',
+  'page-hinkley': 'Gradual shift',
+  psi: 'Mix shift',
+  'chi-square': 'Mix test',
+  ks: 'Spread test',
+  'new-category': 'New value',
+  'two-proportion-z': 'Agreement test',
+  mmd: 'Image check',
+  'domain-classifier': 'Image check',
+  'ks-pca': 'Image check',
+};
+
+const METHOD_TERMS: Readonly<Record<string, TermId>> = {
+  'bernoulli-cusum': 'cusum',
+  'page-hinkley': 'page-hinkley',
+  psi: 'psi',
+  'chi-square': 'chi-square',
+  ks: 'ks',
+  mmd: 'input-change',
+  'domain-classifier': 'input-change',
+  'ks-pca': 'input-change',
+};
+
+/** The glossary terms that explain how a firing was found: its method, and the correction when one was applied. */
+export function firingTerms(t: StopRuleTrigger): TermId[] {
+  const out: TermId[] = [];
+  if (Object.hasOwn(METHOD_TERMS, t.rule)) out.push(METHOD_TERMS[t.rule]!);
+  if (t.pAdjustment === 'holm') out.push('holm');
+  return out;
+}
+
 /**
- * A firing's heading in plain words: "Kolmogorov-Smirnov test (input: slice
- * thickness)", "Agreement below 0.85 for 2 months (agreement fell)".
+ * A firing's heading in plain words: "Spread test (input: slice thickness)",
+ * "Agreement below 0.85 for 2 months (agreement fell)".
  */
 export function firingTitle(t: StopRuleTrigger): string {
   const metric = t.ruleDef?.metric;
@@ -588,7 +745,9 @@ export function firingTitle(t: StopRuleTrigger): string {
   const up = flip ? t.direction === 'down' : t.direction === 'up';
   const down = flip ? t.direction === 'up' : t.direction === 'down';
   const moved = down ? ' fell' : up ? ' rose' : '';
-  return `${t.ruleLabel} (${layer}${where ? `: ${where}${moved ? ',' : ''}` : ''}${moved})`;
+  const plain = Object.hasOwn(PLAIN_METHODS, t.rule) ? PLAIN_METHODS[t.rule] : undefined;
+  const name = plain ? (t.ruleName ? `${t.ruleName}: ${plain}` : plain) : t.ruleLabel;
+  return `${name} (${layer}${where ? `: ${where}${moved ? ',' : ''}` : ''}${moved})`;
 }
 
 /** What a firing is based on, for the person who decides on it. */
@@ -648,6 +807,112 @@ export function firingEvidence(t: StopRuleTrigger): FiringEvidence {
     limit: comparedText(t),
     data: t.onsetAt ? `${windows}; limit crossed on ${day(t.onsetAt)}` : windows,
   };
+}
+
+// --- The period a firing covers, and what to do next --------------------------
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "Apr 2024", "Apr to May 2024", "Dec 2023 to Jan 2024"; weeks "Week 14, 2024", "Weeks 14 to 15, 2024". */
+function periodSpan(first: string, last: string): string {
+  const week = /^(\d{4})-W(\d{2})$/;
+  const a = week.exec(first);
+  const b = week.exec(last);
+  if (a && b) {
+    const [wa, wb] = [Number(a[2]), Number(b[2])];
+    if (first === last) return `Week ${wa}, ${a[1]}`;
+    return a[1] === b[1] ? `Weeks ${wa} to ${wb}, ${a[1]}` : `Week ${wa}, ${a[1]} to week ${wb}, ${b[1]}`;
+  }
+  const [ya, ma] = first.split('-');
+  const [yb, mb] = last.split('-');
+  const m = (s: string | undefined) => MONTHS[Number(s) - 1] ?? s ?? '?';
+  if (first === last) return `${m(ma)} ${ya}`;
+  return ya === yb ? `${m(ma)} to ${m(mb)} ${ya}` : `${m(ma)} ${ya} to ${m(mb)} ${yb}`;
+}
+
+/**
+ * The period a firing covers, from its record: the months (or weeks) a rule
+ * a person added fired on, else the months of the check's monitoring window.
+ * Null when the record holds no dates (an image check without records).
+ */
+export function firingPeriod(t: StopRuleTrigger): string | null {
+  const keys = (t.periods ?? []).map((p) => p.period);
+  if (keys.length) return periodSpan(keys[0]!, keys[keys.length - 1]!);
+  const w = t.window?.monitoring;
+  return w?.from && w.to ? periodSpan(w.from.slice(0, 7), w.to.slice(0, 7)) : null;
+}
+
+/** The dates of the exams a firing is based on, or null when its record holds none. */
+export function examRange(t: StopRuleTrigger): { from: string; to: string } | null {
+  const w = t.window?.monitoring;
+  return w?.from && w.to ? { from: w.from, to: w.to } : null;
+}
+
+export type NextStepId = 'open-exams' | 'compare-before' | 'open-inputs';
+
+/** Up to 3 things to do after a firing (UX spec §8.2), only the ones its record supports. */
+export function nextSteps(t: StopRuleTrigger): { id: NextStepId; label: string }[] {
+  const out: { id: NextStepId; label: string }[] = [];
+  if (t.layer !== 'embedding' && examRange(t)) out.push({ id: 'open-exams', label: 'Open the exams behind it' });
+  if (t.periods?.length && storedMetricRule(t.ruleDef)) out.push({ id: 'compare-before', label: 'Compare with the period before' });
+  if (t.layer === 'input') out.push({ id: 'open-inputs', label: 'Open the scanner and protocol mix' });
+  if (t.layer === 'embedding') out.push({ id: 'open-inputs', label: 'Open the image check' });
+  return out.slice(0, 3);
+}
+
+/** One side of "Compare with the period before": the pooled estimate with its Wilson 95% range. */
+export interface PeriodEstimate {
+  label: string;
+  x: number;
+  n: number;
+  estimate: number;
+  low: number;
+  high: number;
+}
+
+/**
+ * A metric rule's firing next to as many periods just before it: the
+ * estimate pooled over the fired periods and over the ones before, each with
+ * its Wilson 95% range, compared with the reference the rule fired with. Null
+ * for a built-in check (its evidence already compares baseline and monitoring
+ * windows) or when the periods before hold no usable exams.
+ */
+export function compareWithBefore(
+  records: readonly MonitorRecord[],
+  t: StopRuleTrigger,
+  reference: ReferenceKind,
+): { metric: string; before: PeriodEstimate; fired: PeriodEstimate } | null {
+  const rule = storedMetricRule(t.ruleDef);
+  if (!rule || !t.periods?.length) return null;
+  const keys = t.periods.map((p) => p.period);
+  const before: string[] = [];
+  let k = keys[0]!;
+  for (let i = 0; i < keys.length; i++) before.unshift((k = prevPeriod(k, rule.unit)));
+  const ref: ReferenceKind = t.reference === 'read' || t.reference === 'truth' ? t.reference : reference;
+  const pooled = (ks: readonly string[]): PeriodEstimate => {
+    const set = new Set(ks);
+    const p = monitorConcordance(records.filter((r) => set.has(periodKey(r.examDate, rule.unit))), { reference: ref })[rule.metric];
+    return { label: periodSpan(ks[0]!, ks[ks.length - 1]!), x: p.x, n: p.n, estimate: p.estimate, low: p.low, high: p.high };
+  };
+  const b = pooled(before);
+  if (!(b.n > 0)) return null;
+  return { metric: RULE_METRIC_LABELS[rule.metric], before: b, fired: pooled(keys) };
+}
+
+/**
+ * The latest value a rule would read: the newest period with at least `minN`
+ * exams for `metric` (a period still filling is left out, as the rule does).
+ */
+export function latestValue(
+  series: readonly PeriodPoint[],
+  metric: RuleMetric,
+  minN: number,
+): { period: string; estimate: number; x: number; n: number } | null {
+  for (let i = series.length - 1; i >= 0; i--) {
+    const p = series[i]![metric];
+    if (p.n >= minN && Number.isFinite(p.estimate)) return { period: series[i]!.period, estimate: p.estimate, x: p.x, n: p.n };
+  }
+  return null;
 }
 
 // --- Overview ----------------------------------------------------------------

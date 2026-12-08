@@ -6,6 +6,7 @@ import {
   checklistSignals,
   checklistView,
   parseChecklist,
+  pendingAlarmSummaries,
   pendingStopRules,
   readChecklist,
   stepCommand,
@@ -245,4 +246,46 @@ describe('open stop-rule events', () => {
       ])
     ).toBe(0);
   });
+
+  const model = (m: string) => [{ model: m, swVersion: '1.0' }];
+  const raised = (seq: number, key: string, trigger: Record<string, unknown>) =>
+    rec(seq, 'alarm.raised', { key, trigger: { message: 'x', window: { baseline: { n: 0 }, monitoring: { n: 0 } }, ...trigger } });
+
+  it('names each waiting alert by rule and model, with the date it started waiting, newest first', () => {
+    const log = [
+      raised(1, 'input|psi|a', { layer: 'input', rule: 'psi', ruleLabel: 'PSI', models: model('ich-triage') }),
+      raised(2, 'input|ks|b', { layer: 'input', rule: 'ks', ruleLabel: 'KS', models: model('ich-triage') }),
+      raised(3, 'performance|cusum', { layer: 'performance', rule: 'bernoulli-cusum', ruleLabel: 'CUSUM', models: model('ich-triage') }),
+      raised(4, 'rule:metric:agreement|2024-04', { layer: 'performance', rule: 'rule-agreement-below', ruleLabel: 'Mine', ruleName: 'Agreement below 0.85', models: model('pe-detect') }),
+      rec(5, 'alarm.acknowledged', { stopRuleSeq: 3, decision: 'continue', reason: 'ok' }),
+    ];
+    const s = pendingAlarmSummaries(log);
+    expect(s.total).toBe(3);
+    expect(s.more).toBe(0);
+    expect(s.rows).toEqual([
+      { key: 'rule:metric:agreement|2024-04', rule: 'Agreement below 0.85', model: 'pe-detect 1.0', since: '2026-12-04T10:00:00.000Z', count: 1 },
+      // Two waiting firings of one rule are one row, waiting since the first; the row hands over the newest.
+      { key: 'input|ks|b', rule: 'Scanner and protocol mix', model: 'ich-triage 1.0', since: '2026-12-01T10:00:00.000Z', count: 2 },
+    ]);
+  });
+
+  it('shows at most 3 rows and counts the alerts left over', () => {
+    const log = [
+      raised(1, 'a', { layer: 'input', rule: 'psi', models: model('m') }),
+      raised(2, 'b', { layer: 'output', rule: 'page-hinkley', models: model('m') }),
+      raised(3, 'c', { layer: 'performance', rule: 'bernoulli-cusum', models: model('m') }),
+      raised(4, 'rule:x|1', { layer: 'performance', rule: 'r', ruleName: 'Rule four', models: model('m') }),
+      raised(5, 'rule:y|1', { layer: 'performance', rule: 'r', ruleName: 'Rule five', models: model('m') }),
+      raised(6, 'd', { layer: 'input', rule: 'ks', models: model('m') }),
+      raised(7, 'e', { layer: 'embedding', rule: 'mmd', models: [] }),
+    ];
+    const s = pendingAlarmSummaries(log);
+    expect(s.total).toBe(7);
+    expect(s.rows.map((r) => r.rule)).toEqual(['Input change (images)', 'Scanner and protocol mix', 'Rule five']);
+    expect(s.rows[0]!.model).toBe('Any model');
+    // 7 alerts: 1 + 2 + 1 shown in rows, 3 more.
+    expect(s.more).toBe(3);
+    expect(pendingAlarmSummaries([])).toEqual({ rows: [], more: 0, total: 0 });
+  });
 });
+

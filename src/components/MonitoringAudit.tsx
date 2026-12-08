@@ -1,13 +1,24 @@
 /**
  * Monitor › Alerts parts for the audit log: the history of stop-rule firings
- * (each waits for a person's decision) and the audit log summary with its
- * head hash, export, a check against a head hash written down earlier and a
- * check of an exported audit log file.
+ * (each waits for a person's decision; each names the period it covers and
+ * offers up to 3 next steps) and the audit log, collapsed to its status, with
+ * its head hash, export, a check against a head hash written down earlier and
+ * a check of an exported audit log file behind one disclosure.
  */
 
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, ShieldCheck } from 'lucide-react';
-import { decisionTargets, firingEvidence, firingTitle, type HistoryGroup } from '../lib/monitor/alert-rules';
+import {
+  decisionTargets,
+  firingEvidence,
+  firingPeriod,
+  firingTerms,
+  firingTitle,
+  nextSteps,
+  type HistoryGroup,
+  type NextStepId,
+  type PeriodEstimate,
+} from '../lib/monitor/alert-rules';
 import { recordNumber, type AuditRecord, type AuditVerification } from '../lib/monitor/audit-log';
 import { checkAuditAnchor, verifyAuditFile, type AuditFileCheck } from '../lib/monitor/audit-check';
 import { ReasonNeedsConfirmation, STOP_DECISIONS, decisionLabel, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
@@ -17,6 +28,7 @@ import { count } from '../lib/ui/format';
 import { Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { Tag } from './ui/Tag';
+import { Term } from './ui/Term';
 
 const FIELD =
   'rounded-sm border border-line-control bg-raised px-2 text-body-sm text-fg hover:border-muted';
@@ -49,6 +61,17 @@ function HashWithCopy({ hash, testId }: { hash: string; testId: string }) {
     </div>
   );
 }
+
+/** What to do after a firing (UX spec §8.2), handled by the panel that holds the records. */
+export interface FiringActions {
+  /** Open the exams behind it (Agreement, that period only), or Inputs. */
+  onStep(step: Exclude<NextStepId, 'compare-before'>, entry: StopRuleEntry): void;
+  /** The firing's periods next to as many periods just before, or null when there are none to compare. */
+  compare(entry: StopRuleEntry): { metric: string; before: PeriodEstimate; fired: PeriodEstimate } | null;
+}
+
+const f3 = (n: number) => (Number.isFinite(n) ? n.toFixed(3) : 'n/a');
+const estimateText = (e: PeriodEstimate) => `${e.label}: ${f3(e.estimate)} (${f3(e.low)}–${f3(e.high)}), ${e.x} of ${e.n}`;
 
 /** Record one decision for each firing in `rules` (one audit record each). */
 export type OnDecide = (rules: StopRuleEntry[], decision: StopDecision, reason: string, identifiersConfirmed?: boolean) => Promise<void>;
@@ -196,8 +219,22 @@ function useFocusBack(open: boolean, ref: RefObject<HTMLElement | null>, fallbac
  */
 function FiringEvidenceList({ rule }: { rule: StopRuleEntry }) {
   const e = firingEvidence(rule.trigger);
+  const terms = firingTerms(rule.trigger);
   return (
     <dl data-testid="firing-evidence" className="grid grid-cols-[auto_1fr] gap-x-2 text-caption">
+      {terms.length > 0 && (
+        <>
+          <dt className="text-subtle">Method</dt>
+          <dd className="break-words text-muted">
+            {terms.map((id, i) => (
+              <span key={id}>
+                {i > 0 && ', '}
+                <Term id={id} />
+              </span>
+            ))}
+          </dd>
+        </>
+      )}
       <dt className="text-subtle">Evidence</dt>
       <dd className="break-words tabular-nums text-fg">{e.evidence}</dd>
       <dt className="text-subtle">{e.limitLabel}</dt>
@@ -212,8 +249,10 @@ function FiringEvidenceList({ rule }: { rule: StopRuleEntry }) {
  * One firing: status, what fired and when TAMIAS detected it, then what it is
  * based on. The model and every decision sit behind a disclosure.
  */
-function FiringItem({ rule, decidedBy, onDecide }: { rule: StopRuleEntry; decidedBy: string; onDecide: OnDecide }) {
+function FiringItem({ rule, decidedBy, onDecide, actions }: { rule: StopRuleEntry; decidedBy: string; onDecide: OnDecide; actions: FiringActions }) {
   const [open, setOpen] = useState(false);
+  const [comparing, setComparing] = useState(false);
+  const compareId = useId();
   const detailsId = useId();
   const [deciding, setDeciding] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -221,6 +260,9 @@ function FiringItem({ rule, decidedBy, onDecide }: { rule: StopRuleEntry; decide
   const t = rule.trigger;
   const pending = rule.status === 'pending';
   const title = firingTitle(t);
+  const period = firingPeriod(t);
+  const steps = nextSteps(t);
+  const compared = comparing ? actions.compare(rule) : null;
   return (
     <li className="border-t border-line py-1.5" data-testid="stop-rule">
       <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
@@ -239,13 +281,45 @@ function FiringItem({ rule, decidedBy, onDecide }: { rule: StopRuleEntry; decide
               <span className={pending ? 'font-medium text-danger' : 'font-medium text-fg'}>{decisionLabel(rule.status)}</span>{' '}
               <span className="ml-1 font-normal text-fg">{title}</span>{' '}
               {t.severity === 'warning' && <Tag className="ml-0.5 align-middle">Early warning</Tag>}{' '}
-              <span className="ml-1 font-normal text-subtle">detected {minute(rule.raisedAt)}</span>
+              <span className="ml-1 font-normal text-subtle">
+                {period ? `${period}, ` : ''}found {minute(rule.raisedAt)}
+              </span>
             </span>
           </Button>
           <div className="mt-0.5 pl-6">
             <FiringEvidenceList rule={rule} />
           </div>
           <div id={detailsId} hidden={!open} className="mt-1 space-y-0.5 pl-6">
+            {steps.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
+                <span className="text-subtle">Next:</span>
+                {steps.map((step) =>
+                  step.id === 'compare-before' ? (
+                    <Button
+                      key={step.id}
+                      size="xs"
+                      variant="ghost"
+                      aria-expanded={comparing}
+                      aria-controls={comparing ? compareId : undefined}
+                      onClick={() => setComparing((v) => !v)}
+                    >
+                      {step.label}
+                    </Button>
+                  ) : (
+                    <Button key={step.id} size="xs" variant="ghost" onClick={() => actions.onStep(step.id as Exclude<NextStepId, 'compare-before'>, rule)}>
+                      {step.label}
+                    </Button>
+                  )
+                )}
+              </div>
+            )}
+            {comparing && (
+              <p id={compareId} data-testid="firing-compare" className="break-words tabular-nums text-fg">
+                {compared
+                  ? `${compared.metric}, ${estimateText(compared.before)}; ${estimateText(compared.fired)}. Pooled over each period, with the 95% range.`
+                  : 'No exams in the periods just before, so there is nothing to compare.'}
+              </p>
+            )}
             <div className="text-subtle">
               Model {t.models.map((m) => `${m.model} ${m.swVersion}`).join(', ') || 'unknown'}
               {t.encoder ? `; computed with ${t.encoder.model} ${t.encoder.swVersion}` : ''}.
@@ -291,8 +365,22 @@ function FiringItem({ rule, decidedBy, onDecide }: { rule: StopRuleEntry; decide
  * One rule's firings: a header line ("AI output drift · 4 waiting · newest
  * …"), "Decide all 4" for the waiting ones, and the firings behind a toggle.
  */
-function HistoryGroupItem({ group, decidedBy, onDecide }: { group: HistoryGroup; decidedBy: string; onDecide: OnDecide }) {
+function HistoryGroupItem({
+  group,
+  decidedBy,
+  onDecide,
+  actions,
+  decideNow,
+}: {
+  group: HistoryGroup;
+  decidedBy: string;
+  onDecide: OnDecide;
+  actions: FiringActions;
+  /** Home's Decide asked for this group (a new number each time): open it with its decision form in focus. */
+  decideNow: number | null;
+}) {
   const [open, setOpen] = useState(false);
+  const itemRef = useRef<HTMLLIElement>(null);
   const [deciding, setDeciding] = useState(false);
   const decideRef = useRef<HTMLButtonElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -306,8 +394,22 @@ function HistoryGroupItem({ group, decidedBy, onDecide }: { group: HistoryGroup;
   const [snapshot, setSnapshot] = useState<StopRuleEntry[]>([]);
   const targets = decisionTargets(snapshot, group.entries);
   const submitLabel = snapshot.length === 1 ? 'Record decision' : `Decide all ${snapshot.length}`;
+  const newestPeriod = firingPeriod(group.entries[0]!.trigger);
+  useEffect(() => {
+    if (decideNow === null) return;
+    setOpen(true);
+    const waitingNow = group.entries.filter((e) => e.status === 'pending');
+    if (waitingNow.length) {
+      // The form focuses its decision on mount.
+      setSnapshot(waitingNow);
+      setDeciding(true);
+    } else toggleRef.current?.focus();
+    itemRef.current?.scrollIntoView?.({ block: 'center' });
+    // Once, when Home's request arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [decideNow]);
   return (
-    <li data-testid="stop-rule-group" data-group={group.id} className="border-t border-line py-2">
+    <li ref={itemRef} data-testid="stop-rule-group" data-group={group.id} className="border-t border-line py-2">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Button
           ref={toggleRef}
@@ -325,7 +427,7 @@ function HistoryGroupItem({ group, decidedBy, onDecide }: { group: HistoryGroup;
         <span className="text-body-sm text-muted">
           {waiting.length > 0 ? <span className="text-danger">{waiting.length} waiting</span> : 'all decided'}
           {' · '}
-          {count(n, 'firing')} · newest detected {minute(group.entries[0]!.raisedAt)}
+          {count(n, 'firing')} · newest {newestPeriod ? `${newestPeriod}, ` : ''}found {minute(group.entries[0]!.raisedAt)}
         </span>
         {waiting.length > 0 && !deciding && (
           <Button
@@ -356,7 +458,7 @@ function HistoryGroupItem({ group, decidedBy, onDecide }: { group: HistoryGroup;
       )}
       <ul id={listId} hidden={!open} className="mt-1">
         {group.entries.map((r) => (
-          <FiringItem key={r.seq} rule={r} decidedBy={decidedBy} onDecide={onDecide} />
+          <FiringItem key={r.seq} rule={r} decidedBy={decidedBy} onDecide={onDecide} actions={actions} />
         ))}
       </ul>
     </li>
@@ -368,7 +470,20 @@ function HistoryGroupItem({ group, decidedBy, onDecide }: { group: HistoryGroup;
  * the newest firing first. A group decides all its waiting firings at once
  * (one audit record each, same reason) or one at a time.
  */
-export function StopRuleHistory({ groups, decidedBy, onDecide }: { groups: HistoryGroup[]; decidedBy: string; onDecide: OnDecide }) {
+export function StopRuleHistory({
+  groups,
+  decidedBy,
+  onDecide,
+  actions,
+  decideGroup,
+}: {
+  groups: HistoryGroup[];
+  decidedBy: string;
+  onDecide: OnDecide;
+  actions: FiringActions;
+  /** The group Home's Decide asked for, with the request's number. */
+  decideGroup: { id: string; request: number } | null;
+}) {
   const total = groups.reduce((n, g) => n + g.entries.length, 0);
   const pending = groups.reduce((n, g) => n + g.pending, 0);
   const id = useId();
@@ -385,7 +500,7 @@ export function StopRuleHistory({ groups, decidedBy, onDecide }: { groups: Histo
       ) : (
         <ul className="text-body-sm">
           {groups.map((g) => (
-            <HistoryGroupItem key={g.id} group={g} decidedBy={decidedBy} onDecide={onDecide} />
+            <HistoryGroupItem key={g.id} group={g} decidedBy={decidedBy} onDecide={onDecide} actions={actions} decideNow={decideGroup?.id === g.id ? decideGroup.request : null} />
           ))}
         </ul>
       )}
@@ -393,21 +508,33 @@ export function StopRuleHistory({ groups, decidedBy, onDecide }: { groups: Histo
   );
 }
 
-/** Audit log summary: chain status, head hash, export, and a check against a recorded head. */
+/**
+ * The audit log, collapsed to its status line ("57 records, hash chain
+ * intact"); the head hash, export and the checks sit behind one disclosure.
+ * Hidden until the log has a record. Settings › Activity log links here.
+ */
 export function AuditLogSection({
   log,
   verification,
   persistent,
   onExport,
+  open,
+  onOpenChange,
+  headingRef,
 }: {
   log: AuditRecord[] | null;
   verification: AuditVerification | null;
   persistent: boolean;
   onExport: () => void;
+  /** The details are shown; kept by the panel so they stay open across tabs. */
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  headingRef?: RefObject<HTMLHeadingElement>;
 }) {
   const [anchorText, setAnchorText] = useState('');
   const [anchorResult, setAnchorResult] = useState<string | null>(null);
   const head = verification?.head ?? null;
+  const detailsId = useId();
 
   const [fileCheck, setFileCheck] = useState<(AuditFileCheck & { name: string }) | null>(null);
 
@@ -426,27 +553,33 @@ export function AuditLogSection({
     }
   }
 
+  // Nothing to show until there is a record (UX spec §8.1).
+  if (!log || log.length === 0 || !verification) return null;
   return (
     <section data-testid="monitoring-audit" aria-labelledby="monitor-audit-title" className="space-y-1 text-caption">
-      <h2 id="monitor-audit-title" className="text-title font-semibold text-fg">
+      <h2 id="monitor-audit-title" ref={headingRef} tabIndex={-1} className="text-title font-semibold text-fg outline-none">
         Audit log
       </h2>
-      {!log || !verification ? (
-        <div className="text-subtle">Reading the audit log…</div>
-      ) : (
-        <>
-          <div className="flex items-start gap-1">
-            {verification.ok ? (
-              <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-success" aria-hidden />
-            ) : (
-              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-danger" aria-hidden />
-            )}
-            <span data-testid="audit-status" className={verification.ok ? '' : 'text-danger'}>
-              {verification.ok
-                ? `${count(log.length, 'record')}, hash chain intact.`
-                : `Hash chain broken at record ${recordNumber(verification.broken?.index ?? 0)}: ${verification.broken?.message}.`}
-            </span>
-          </div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <div className="flex items-start gap-1">
+          {verification.ok ? (
+            <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-success" aria-hidden />
+          ) : (
+            <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-danger" aria-hidden />
+          )}
+          <span data-testid="audit-status" className={verification.ok ? '' : 'text-danger'}>
+            {verification.ok
+              ? `${count(log.length, 'record')}, hash chain intact.`
+              : `Hash chain broken at record ${recordNumber(verification.broken?.index ?? 0)}: ${verification.broken?.message}.`}
+          </span>
+        </div>
+        <Button size="xs" variant="ghost" aria-expanded={open} aria-controls={detailsId} onClick={() => onOpenChange(!open)}>
+          {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+          Export and verify
+        </Button>
+      </div>
+      {!persistent && <div className="text-warning">This window cannot keep data: the audit log lasts until it is closed.</div>}
+      <div id={detailsId} hidden={!open} className="space-y-1 pl-1">
           {head && (
             <div className="space-y-0.5">
               <div className="text-subtle">
@@ -456,11 +589,15 @@ export function AuditLogSection({
               <HashWithCopy hash={head.hash} testId="audit-head-hash" />
             </div>
           )}
-          {!persistent && <div className="text-warning">This window cannot keep data: the audit log lasts until it is closed.</div>}
           <div>
-            <Button size="sm" variant="outline" onClick={onExport}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={onExport}
+              title="Saves the log as a file, one record per line (NDJSON)"
+            >
               <Download className="h-3 w-3" aria-hidden />
-              Export audit log (NDJSON)
+              Export audit log
             </Button>
           </div>
           <details data-testid="audit-check" className="pt-1">
@@ -508,8 +645,7 @@ export function AuditLogSection({
               )}
             </div>
           </details>
-        </>
-      )}
+      </div>
     </section>
   );
 }
