@@ -20,7 +20,6 @@ import { SearchInput } from './ui/Input';
 import { Segmented } from './ui/Tabs';
 import { AboutPanel } from './AboutPanel';
 import { OhifAiModelSection } from './OhifAiModelSection';
-import { LabelSchemaSection } from './LabelSchemaSection';
 import { OfflineAvailabilitySection } from './OfflineAvailabilitySection';
 import {
   AuditLogSection,
@@ -265,7 +264,10 @@ function GeneralScreen({ onShowShortcuts }: { onShowShortcuts(): void }) {
       </Section>
       <Section id="labels">
         <Row id="label-schema">
-          <LabelSchemaSection />
+          {/* Label lists moved to Library (#94). */}
+          <a href="#/library/labels" className="text-body text-accent underline-offset-2 hover:underline">
+            Open Label lists
+          </a>
         </Row>
       </Section>
     </>

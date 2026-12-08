@@ -30,6 +30,11 @@ describe('settings search', () => {
     expect(ids('this computer')).toContain('gpu');
   });
 
+  it('finds the row that points to Library › Label lists', () => {
+    expect(searchSettings('label schema')[0]).toMatchObject({ id: 'label-schema', place: 'labels' });
+    expect(searchSettings('label lists')[0]?.id).toBe('label-schema');
+  });
+
   it('tolerates a typo', () => {
     expect(ids('offlne')[0]).toBe('offline');
   });

@@ -6,6 +6,7 @@ import { isEditableTarget, opensShortcuts } from '../../lib/ui/shortcuts';
 import { addressTracker } from '../../lib/ui/address';
 import {
   closeSettings,
+  hashAsksAnnotate,
   hashPicksIdc,
   historyUpdate,
   navFromHash,
@@ -95,8 +96,10 @@ export function useNav({
 
   useEffect(() => {
     // `#/radiology/idc` opens Open on the public archive (the address loses `idc`).
+    // `…/segment?annotate=1` (Home's Annotate) focuses Segment's label list chooser.
     const pickIdc = (hash: string) => {
       if (hashPicksIdc(hash)) requestReopen('radiology-idc');
+      if (hashAsksAnnotate(hash)) requestReopen('radiology-annotate');
     };
     pickIdc(initialHash.current);
     const onHash = () => {

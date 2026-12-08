@@ -90,6 +90,7 @@ const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint
   library: {
     models: { title: 'Models', hint: 'Task models, encoders and vision-language models' },
     datasets: { title: 'Datasets', hint: 'Cases read on this device, with what each holds' },
+    labels: { title: 'Label lists', hint: 'Label names, colours and guidelines for segments' },
   },
   monitor: {
     overview: { title: 'Overview', hint: 'Status of each model' },
@@ -144,21 +145,11 @@ export const SETTINGS = [
   },
   {
     id: 'label-schema',
-    label: 'Label schema',
+    label: 'Label lists',
     page: 'labels',
     section: 'Labels',
-    description:
-      'Label names, values, colours, guidelines and DICOM codes, used to match model outputs with references.',
-    keywords: [
-      'labels',
-      'label list',
-      'label names',
-      'colours',
-      'colors',
-      'codes',
-      'snomed',
-      'annotation',
-    ],
+    description: 'Label lists are in Library, next to models and datasets.',
+    keywords: ['labels', 'label schema', 'label names', 'colours', 'colors', 'codes', 'snomed', 'annotation'],
   },
   {
     id: 'gpu',
@@ -348,6 +339,8 @@ export type ReopenPicker =
   | 'radiology-idc'
   | 'radiology-model'
   | 'radiology-segment'
+  /** Review › Radiology › Segment: the label list chooser (Home's Annotate). */
+  | 'radiology-annotate'
   | 'pathology-slide'
   | 'pathology-model'
   /** Library › Datasets: the Add a dataset sheet's folder button. */
@@ -443,6 +436,8 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
       'cached models',
     ],
     datasets: ['open datasets', 'dataset manifest', 'cases', 'case list', 'dicom folder', 'reference set', 'test set'],
+    // The Settings row Label schema moved here (#94).
+    labels: ['labels', 'label list', 'label schema', 'label names', 'colours', 'colors', 'codes', 'snomed', 'guidelines'],
   },
   monitor: {
     overview: ['status', 'ok', 'watch', 'alert', 'last 30 days', 'monitored models', 'sample records'],
@@ -543,8 +538,9 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     id: 'task:annotate',
     title: 'Annotate',
     description: 'Outline structures with a click or a box, then export the masks',
-    keywords: ['label', 'draw', 'outline', 'mask', 'segment', 'label list'],
-    action: { kind: 'go', to: { view: 'radiology', panel: 'segment' } },
+    keywords: ['label', 'draw', 'outline', 'mask', 'segment'],
+    // Segment with the label list chooser focused (#94).
+    action: { kind: 'reopen', to: { view: 'radiology', panel: 'segment' }, picker: 'radiology-annotate' },
   },
   {
     id: 'task:open-example',
@@ -844,8 +840,11 @@ function taskCommands(): Command[] {
   return TASKS.map((t) => ({ ...t, group: 'tasks', where: whereOf(t.action) }));
 }
 
+/** Settings rows that only point elsewhere; the palette goes there directly. */
+const MOVED_SETTINGS: ReadonlySet<SettingId> = new Set(['label-schema']);
+
 function settingCommands(): Command[] {
-  return SETTINGS.map((s) => ({
+  return SETTINGS.filter((s) => !MOVED_SETTINGS.has(s.id)).map((s) => ({
     id: `setting:${s.id}`,
     title: s.label,
     description: s.description,
