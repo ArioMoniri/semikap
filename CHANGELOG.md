@@ -24,6 +24,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   what is available offline. Offline before they were downloaded, the viewer and model runs say
   "Connect once to download the viewer and model runtime, then this works offline." instead of a
   browser error, and the foundation runtime fails with a plain message instead of waiting forever.
+- **Monitor workspace and stop rules (UX Phase 2, PR 8; Alerts from PR 15).** Monitoring moves out
+  of Benchmark into its own rail item after Benchmark (Alt+Shift+5), with tabs Overview (each
+  model OK, Watch or Alert, and its latest 30 days of data), Agreement, Inputs (scanner mix and image input
+  change), Alerts and Subgroups (`#/monitor/<tab>`). `#/benchmark/monitoring`, `#/benchmark/drift`
+  and `#/benchmark/stop-rules` redirect, and a stored Benchmark › Monitoring opens Agreement. With
+  no records each tab shows one empty state and no settings; Agreement's settings sit under a
+  collapsed Options row that says the values in force. Alerts lists the stop rules (four built in,
+  plus your own from a "Create stop rule" sheet with example chips), the history of firings with
+  their decisions and the audit log; a rule of your own fires through the existing `alarm.raised`
+  record, so no audit record shape changed. The rail shows a dot ("Monitor, 2 alerts waiting")
+  while a firing waits for a decision, and Home's alert card opens Monitor › Alerts. Each chart has
+  a one-line description. The palette finds tabs by workspace and tab name ("monitor alerts").
+  A metric rule counts only periods with at least the fewest exams per period (default 30, its own
+  constant, under More options in the sheet; rules saved without one keep 10); a period with fewer, or a gap, breaks "in a row", and the latest
+  partial period waits until it has enough. Firings are keyed by the rule's definition and the run's
+  first period (not by model version), list x/n per period, and carry the rule definition;
+  `stopRule.add`/`remove` carry it too. History groups firings by rule with "Decide all N" (one
+  audit record each) for the firings shown when the form opened. While a modal sheet is open, Ctrl/Cmd+K and Alt+Shift+digit do nothing.
+
 - **Verdict sentence on the Leaderboard (UX PR 11, Level 0).** The paired comparison now opens with
   an answer: a chip (Clear difference, No clear difference, Equivalent within margin, Too few
   cases, Not comparable), one sentence such as "nnUNet-3d overlaps the reference better than

@@ -14,11 +14,17 @@ const FX = 'examples/foundation';
 async function openMonitoring(page: Page) {
   // Change the hash in place so the foundation models loaded earlier stay loaded.
   await page.evaluate(() => {
-    window.location.hash = '#/benchmark/monitoring';
+    window.location.hash = '#/monitor/agreement';
   });
   const panel = page.getByTestId('monitoring-panel');
   await expect(panel).toBeVisible();
   return panel;
+}
+
+/** Switch Monitor tabs in place: records, image sets and results stay. */
+async function openTab(page: Page, name: string) {
+  await page.getByRole('navigation', { name: 'Monitor' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 }
 
 /** A folder holding `copies` copies of each image whose name starts with one of `prefixes`. */
@@ -43,6 +49,7 @@ test('embedding drift: two image folders, alarms with the other drift alarms, sa
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles(SAMPLE);
   await expect(panel).toContainText('200 exams');
 
+  await openTab(page, 'Inputs');
   const drift = panel.getByTestId('monitoring-embedding-drift');
   await expect(drift.getByLabel('Image encoder')).toContainText('Toy encoder A');
   await drift.getByTestId('embedding-reference-folder').setInputFiles(imageFolder('central', ['central_'], 3));
@@ -62,11 +69,13 @@ test('embedding drift: two image folders, alarms with the other drift alarms, sa
   await expect(layer).toContainText('MMD');
 
   // Each embedding alarm opens a stop-rule event that waits for a decision and names the encoder.
+  await openTab(page, 'Alerts');
   const embRule = panel.getByTestId('monitoring-stop-rules').getByTestId('stop-rule').filter({ hasText: 'Input change: ' }).first();
   await expect(embRule).toContainText('Waiting for a decision');
   await expect(embRule).toContainText(/computed with \S.* \d\S*/);
 
   // The HTML report includes the embedding drift section.
+  await openTab(page, 'Agreement');
   const [report] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Export HTML report' }).click()]);
   const html = readFileSync((await report.path())!, 'utf8');
   expect(html).toContain('Embedding drift');
@@ -75,8 +84,10 @@ test('embedding drift: two image folders, alarms with the other drift alarms, sa
   expect(html).not.toContain('central');
   expect(html).not.toContain('edges');
 
-  // Save the reference set and pick it again from the profile.
   // Save the reference set under a name the user types, and pick it again from the profile.
+  // The run above survived the tab switches.
+  await openTab(page, 'Inputs');
+  await expect(drift.getByTestId('embedding-drift-result')).toContainText('MMD²');
   await drift.getByLabel('Reference set: name').fill('Baseline Q3');
   await drift.getByRole('button', { name: 'Save reference set' }).click();
   await expect(drift).toContainText('Saved "Baseline Q3"');
@@ -89,6 +100,7 @@ test('embedding drift: two image folders, alarms with the other drift alarms, sa
   await expect(drift.getByTestId('embedding-drift-result')).toContainText('against Baseline Q3');
 
   // The audit log has each run, with the encoder but no set names, and the stop-rule events.
+  await openTab(page, 'Alerts');
   const [auditFile] = await Promise.all([page.waitForEvent('download'), panel.getByTestId('monitoring-audit').getByRole('button', { name: 'Export audit log (NDJSON)' }).click()]);
   const auditText = readFileSync((await auditFile.path())!, 'utf8');
   const auditRecords = auditText.trimEnd().split('\n').slice(1).map((l) => JSON.parse(l) as { kind: string; data: Record<string, unknown> });

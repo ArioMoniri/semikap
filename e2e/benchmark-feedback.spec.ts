@@ -97,7 +97,7 @@ test('ROC compare runs DeLong on one file with two score columns, from the bundl
 });
 
 test('a monitoring CSV with several missing columns names them all, as CSV columns', async ({ page }) => {
-  await page.goto('/#/benchmark/monitoring');
+  await page.goto('/#/monitor/agreement');
   const panel = page.getByTestId('monitoring-panel');
   await expect(panel).toBeVisible();
   const csv = ['exam_id,exam_datetime,ai_model_id,ai_result,read_result', 'e000000000000010,2024-02-01,m,positive,negative'].join(
@@ -113,8 +113,10 @@ test('a monitoring CSV with several missing columns names them all, as CSV colum
   await expect(alert).toContainText('line 1: missing required columns: ai_sw_version, read_source');
   await expect(alert).not.toContainText('aiResult.swVersion');
 
-  // Drift alarms name DICOM fields in words.
+  // Drift alarms name DICOM fields in words (Monitor › Inputs).
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles('examples/monitoring/sample.ndjson');
+  await expect(panel).toContainText('200 exams');
+  await page.getByRole('navigation', { name: 'Monitor' }).getByRole('button', { name: /^Inputs/ }).click();
   const input = panel.getByTestId('monitoring-alarms-input');
   await expect(input).toContainText('Software version: new value "revo_ct_23"');
   await expect(input).not.toContainText('softwareVersion:');

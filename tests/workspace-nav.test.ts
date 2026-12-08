@@ -15,6 +15,7 @@ import {
   setPanel,
   storeNav,
   viewForShortcut,
+  workspaceShortcut,
 } from '../src/lib/ui/workspace';
 
 function memStore() {
@@ -23,8 +24,11 @@ function memStore() {
 }
 
 describe('workspace navigation', () => {
-  it('has four workspaces, each with a valid default panel', () => {
-    expect(WORKSPACES).toEqual(['radiology', 'pathology', 'benchmark', 'models']);
+  it('has five workspaces, each with a valid default panel', () => {
+    // Monitor came last so Alt+Shift+1…4 keep their meaning; the rail shows it after Benchmark.
+    expect(WORKSPACES).toEqual(['radiology', 'pathology', 'benchmark', 'models', 'monitor']);
+    expect(PANELS.monitor).toEqual(['overview', 'agreement', 'inputs', 'alerts', 'subgroups']);
+    expect(PANELS.benchmark).not.toContain('monitoring');
     const nav = defaultNav();
     // Home is a view, not a workspace: it has no panels and no shortcut digit.
     expect(nav.view).toBe('home');
@@ -39,10 +43,12 @@ describe('workspace navigation', () => {
     let nav = selectPanel(defaultNav(), 'radiology', 'export');
     nav = selectView(nav, 'benchmark');
     expect(nav.view).toBe('benchmark');
-    nav = selectPanel(nav, 'benchmark', 'monitoring');
+    nav = selectPanel(nav, 'benchmark', 'traces');
+    nav = selectPanel(nav, 'monitor', 'alerts');
     nav = selectView(nav, 'radiology');
     expect(nav.panel.radiology).toBe('export');
-    expect(nav.panel.benchmark).toBe('monitoring');
+    expect(nav.panel.benchmark).toBe('traces');
+    expect(nav.panel.monitor).toBe('alerts');
   });
 
   it('clicking the active workspace toggles its left panel only', () => {
@@ -89,14 +95,15 @@ describe('workspace navigation', () => {
   });
 
   it('maps the URL hash both ways', () => {
-    expect(parseHash('#/benchmark/monitoring')).toEqual({ view: 'benchmark', panel: 'monitoring' });
+    expect(parseHash('#/monitor/alerts')).toEqual({ view: 'monitor', panel: 'alerts' });
     expect(parseHash('#/nowhere')).toBeNull();
     expect(parseHash('#/foundation')).toEqual({ view: 'models', panel: 'foundation' });
     expect(parseHash('')).toBeNull();
-    const nav = navFromHash(defaultNav(), '#/benchmark/monitoring');
-    expect(nav.view).toBe('benchmark');
-    expect(nav.panel.benchmark).toBe('monitoring');
-    expect(navToHash(nav)).toBe('#/benchmark/monitoring');
+    const nav = navFromHash(defaultNav(), '#/monitor/inputs');
+    expect(nav.view).toBe('monitor');
+    expect(nav.panel.monitor).toBe('inputs');
+    expect(navToHash(nav)).toBe('#/monitor/inputs');
+    expect(navToHash(navFromHash(defaultNav(), '#/monitor'))).toBe('#/monitor/overview');
     expect(navFromHash(defaultNav(), '#/benchmark/bogus').panel.benchmark).toBe('score');
     expect(navToHash(navFromHash(defaultNav(), '#/pathology'))).toBe('#/pathology');
     expect(navToHash(navFromHash(defaultNav(), '#/settings'))).toBe('#/settings');
@@ -112,7 +119,7 @@ describe('workspace navigation', () => {
 
     it('the hash wins over first run and over what is stored', () => {
       const s = memStore();
-      expect(navFromHash(readNav(s), '#/benchmark/monitoring').view).toBe('benchmark');
+      expect(navFromHash(readNav(s), '#/benchmark/traces').view).toBe('benchmark');
       storeNav(selectView(defaultNav(), 'models'), s);
       expect(navFromHash(readNav(s), '#/pathology').view).toBe('pathology');
       expect(navFromHash(readNav(s), '#/home').view).toBe('home');
@@ -172,8 +179,12 @@ describe('workspace navigation', () => {
     expect(viewForShortcut({ ...base, code: 'Digit2' })).toBe('pathology');
     expect(viewForShortcut({ ...base, code: 'Digit3' })).toBe('benchmark');
     expect(viewForShortcut({ ...base, code: 'Digit4' })).toBe('models');
+    expect(viewForShortcut({ ...base, code: 'Digit5' })).toBe('monitor');
     expect(viewForShortcut({ ...base, code: 'Digit0' })).toBe('settings');
-    expect(viewForShortcut({ ...base, code: 'Digit5' })).toBeNull();
+    expect(viewForShortcut({ ...base, code: 'Digit6' })).toBeNull();
+    expect(viewForShortcut({ ...base, code: 'Digit5', targetIsEditable: true })).toBeNull();
+    expect(workspaceShortcut('monitor')).toBe('Alt+Shift+5');
+    expect(workspaceShortcut('models')).toBe('Alt+Shift+4');
     expect(viewForShortcut({ ...base, code: 'Digit2', targetIsEditable: true })).toBeNull();
     expect(viewForShortcut({ ...base, altKey: false, code: 'Digit2' })).toBeNull();
   });
@@ -199,11 +210,55 @@ describe('workspace navigation', () => {
     expect(navFromHash(defaultNav(), '#/benchmark/governance').panel.benchmark).toBe('analysis');
     expect(navFromHash(defaultNav(), '#/benchmark/compare').panel.benchmark).toBe('leaderboard');
     expect(navFromHash(defaultNav(), '#/benchmark/results').panel.benchmark).toBe('import');
-    expect(navFromHash(defaultNav(), '#/benchmark/Monitoring').panel.benchmark).toBe('monitoring');
     expect(navFromHash(defaultNav(), '#/radiology/sam').panel.radiology).toBe('segment');
     expect(navFromHash(defaultNav(), '#/radiology/inference').panel.radiology).toBe('model');
     expect(navFromHash(defaultNav(), '#/models/task-models').panel.models).toBe('registry');
     expect(navFromHash(defaultNav(), '#/models/foundation-models').panel.models).toBe('foundation');
+    expect(navFromHash(defaultNav(), '#/monitor/stop-rules').panel.monitor).toBe('alerts');
+    expect(navFromHash(defaultNav(), '#/monitor/drift').panel.monitor).toBe('inputs');
+    expect(navFromHash(defaultNav(), '#/monitor/Monitoring').panel.monitor).toBe('agreement');
+  });
+
+  describe('old Monitoring links (UX spec §3.7)', () => {
+    it.each([
+      ['#/benchmark/monitoring', 'agreement'],
+      ['#/benchmark/Monitoring', 'agreement'],
+      ['#/benchmark/monitoring/extra', 'agreement'],
+      ['#/benchmark/drift', 'inputs'],
+      ['#/benchmark/stop-rules', 'alerts'],
+      // Top-level names someone might type.
+      ['#/monitoring', 'agreement'],
+      ['#/Monitoring/', 'agreement'],
+      ['#/drift', 'inputs'],
+      ['#/stop-rules', 'alerts'],
+    ] as const)('%s opens Monitor › %s', (hash, panel) => {
+      const nav = navFromHash(defaultNav(), hash);
+      expect(nav.view).toBe('monitor');
+      expect(nav.lastWorkspace).toBe('monitor');
+      expect(nav.panel.monitor).toBe(panel);
+      // The address is rewritten in place, not pushed.
+      expect(historyUpdate(hash, null, nav)).toEqual({ mode: 'replace', hash: `#/monitor/${panel}` });
+    });
+
+    it('leaves the other Benchmark pages where they are', () => {
+      const nav = navFromHash(defaultNav(), '#/benchmark/leaderboard');
+      expect(nav.view).toBe('benchmark');
+      expect(nav.panel.benchmark).toBe('leaderboard');
+    });
+
+    it('reopens Monitoring stored by an older version in Monitor', () => {
+      const s = memStore();
+      s.setItem('tamias.nav.v1', JSON.stringify({ view: 'benchmark', lastWorkspace: 'benchmark', panel: { benchmark: 'monitoring' } }));
+      const nav = readNav(s);
+      expect(nav.view).toBe('monitor');
+      expect(nav.panel.monitor).toBe('agreement');
+      expect(nav.panel.benchmark).toBe('score');
+      const fromSettings = sanitizeNav({ view: 'settings', lastWorkspace: 'benchmark', panel: { benchmark: 'monitoring' } });
+      expect(fromSettings.view).toBe('settings');
+      expect(fromSettings.lastWorkspace).toBe('monitor');
+      // Benchmark stored on another page stays Benchmark.
+      expect(sanitizeNav({ view: 'benchmark', panel: { benchmark: 'traces' } }).view).toBe('benchmark');
+    });
   });
 
   describe('history', () => {
@@ -237,9 +292,9 @@ describe('workspace navigation', () => {
     });
 
     it('rewrites a bad hash to the current view', () => {
-      const nav = at('#/benchmark/monitoring');
+      const nav = at('#/monitor/agreement');
       expect(navFromHash(nav, '#/nonsense')).toBe(nav);
-      expect(historyUpdate('#/nonsense', nav, nav)).toEqual({ mode: 'replace', hash: '#/benchmark/monitoring' });
+      expect(historyUpdate('#/nonsense', nav, nav)).toEqual({ mode: 'replace', hash: '#/monitor/agreement' });
     });
 
     it('does nothing when the hash already matches (back and forward)', () => {

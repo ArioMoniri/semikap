@@ -69,19 +69,23 @@ test('each task card and link opens the page it names', async ({ page }) => {
     await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
   };
+  const monitorPage = (title: string) => async () => {
+    await expect(page.getByRole('main', { name: 'Monitor' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+  };
   const radiologyTab = (tab: string) => async () => {
     await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
     await expect(selectedTab(page, 'Radiology panels')).toHaveText(tab);
   };
   const cards: Array<[string, () => Promise<void>, RegExp]> = [
     ['Compare two models', benchmarkPage('Leaderboard'), /#\/benchmark\/leaderboard$/],
-    ['Check a model over time', benchmarkPage('Monitoring'), /#\/benchmark\/monitoring$/],
+    ['Check a model over time', monitorPage('Overview'), /#\/monitor\/overview$/],
     ['Review a study', radiologyTab('Data'), /#\/radiology\/data$/],
     ['Annotate', radiologyTab('Segment'), /#\/radiology\/segment$/],
   ];
   for (const [name, landed, url] of cards) {
     await gotoHome(page);
-    await expect(card(page, name)).toContainText(/Opens (Benchmark|Radiology) › /);
+    await expect(card(page, name)).toContainText(/Opens (Benchmark|Monitor|Radiology) › /);
     await card(page, name).click();
     await landed();
     await expect(page).toHaveURL(url);
@@ -385,7 +389,8 @@ test('the rail is one Tab stop; arrows, Home and End move along it', async ({ pa
   await page.goto('/#/benchmark');
   await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
   const items = rail(page).getByRole('button');
-  await expect(items).toHaveCount(6);
+  // Home, Radiology, Pathology, Benchmark, Monitor, Models, Settings.
+  await expect(items).toHaveCount(7);
   // Only the active item is in the Tab order.
   const stops = await items.evaluateAll((els) => els.filter((el) => (el as HTMLElement).tabIndex === 0).length);
   expect(stops).toBe(1);

@@ -52,7 +52,8 @@ describe('getting started checklist', () => {
     });
     expect(stepCommand('monitor').action).toEqual({
       kind: 'go',
-      to: { view: 'benchmark', panel: 'monitoring' },
+      // Monitor › Overview offers "Use the sample records" while it is empty.
+      to: { view: 'monitor', panel: 'overview' },
     });
     expect(stepCommand('model-folder').action).toEqual({
       kind: 'setting',

@@ -119,7 +119,7 @@ test('the profile task opens the profile picker', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: 'Profiles' })).toBeVisible();
 });
 
-test('"drift" then Enter lands on Monitoring', async ({ page }) => {
+test('"drift" then Enter lands on Monitor › Inputs', async ({ page }) => {
   await page.goto('/#/models');
   await expect(page.getByRole('main', { name: 'Models' })).toBeVisible();
   await openPalette(page);
@@ -132,9 +132,9 @@ test('"drift" then Enter lands on Monitoring', async ({ page }) => {
   );
   await page.keyboard.press('Enter');
   await expect(palette(page)).toBeHidden();
-  await expect(page.getByRole('heading', { level: 1, name: 'Monitoring' })).toBeVisible();
-  await expect(page).toHaveURL(/#\/benchmark\/monitoring$/);
-  await expect(page.locator('main[data-view="benchmark"]')).toBeFocused();
+  await expect(page.getByRole('heading', { level: 1, name: 'Inputs' })).toBeVisible();
+  await expect(page).toHaveURL(/#\/monitor\/inputs$/);
+  await expect(page.locator('main[data-view="monitor"]')).toBeFocused();
 });
 
 test('arrow keys move the selection and Tab filters without leaving the field', async ({
@@ -279,7 +279,7 @@ test('works while the OHIF viewer has focus, and gives focus back to it', async 
   await expect(field(page)).toBeFocused();
   await field(page).fill('drift');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { level: 1, name: 'Monitoring' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Inputs' })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

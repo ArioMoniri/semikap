@@ -5,7 +5,8 @@ import { Button } from './Button';
 
 /**
  * File picker (spec 5.2): a visible label, a "Choose file…" button, the
- * chosen file's name (or a muted "No file chosen") and help text. The native
+ * chosen file's name (before one is picked, "No file chosen" for screen
+ * readers only) and help text. The native
  * <input type="file"> is visually hidden and out of the tab order; it keeps
  * its label (so tests and assistive tech can still reach it by name) and is
  * reset after every change, so choosing the same file again re-reads it.
@@ -97,7 +98,9 @@ export function FilePicker({
         </Button>
         <span
           id={ids.status}
-          className={cn('min-w-0 truncate text-body-sm', shown ? 'text-fg' : 'text-subtle')}
+          // Until a file is picked the status is for screen readers only: a visible
+          // "No file chosen" beside every import button is noise.
+          className={cn('min-w-0 truncate text-body-sm', shown ? 'text-fg' : 'sr-only')}
           title={shown ?? undefined}
         >
           {shown ?? (directory ? 'No folder chosen' : 'No file chosen')}

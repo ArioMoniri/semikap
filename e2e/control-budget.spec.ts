@@ -1,17 +1,13 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 /**
  * Density rule (docs/design/UX_SIMPLIFICATION.md §10, rule 2): an empty page
  * shows at most 12 controls beyond the shell and its page list, and no
  * configuration before there is data (§5, rule 1). Each page is a region
  * named by its title; controls are counted by role, so hidden content and
- * collapsed options do not count. The pages come from the Benchmark page
+ * collapsed options do not count. The pages come from each workspace's page
  * list itself, so a new page is covered the day it is added.
  */
-
-// Monitoring is left out for now: its embedding-drift, report-label and audit
-// sections show their forms before any record is imported (32 controls).
-const EXCLUDED = new Set(['Monitoring']);
 
 const CONTROL_ROLES = [
   'button',
@@ -38,19 +34,17 @@ async function countControls(region: Locator): Promise<{ controls: number; disab
   return { controls, disabled };
 }
 
-test('every empty Benchmark page stays within the control budget', async ({ page }) => {
-  await page.goto('/#/benchmark/score');
-  const nav = page.getByRole('navigation', { name: 'Benchmark' });
+async function checkPages(page: Page, workspace: string, url: string, atLeast: number) {
+  await page.goto(url);
+  const nav = page.getByRole('navigation', { name: workspace });
   await expect(nav.getByRole('button').first()).toBeVisible();
   // The first line of each entry is the page's title; the second is its hint.
   const titles = await nav
     .getByRole('button')
     .evaluateAll((els) => els.map((el) => el.querySelector('span')?.textContent?.trim() ?? ''));
-  expect(titles.length).toBeGreaterThanOrEqual(7);
-  for (const name of EXCLUDED) expect(titles, `${name} is still a page`).toContain(name);
+  expect(titles.length).toBeGreaterThanOrEqual(atLeast);
 
   for (const title of titles) {
-    if (EXCLUDED.has(title)) continue;
     await test.step(title, async () => {
       await nav.getByRole('button', { name: new RegExp(`^${title}`) }).click();
       const region = page.getByRole('region', { name: title, exact: true });
@@ -61,4 +55,12 @@ test('every empty Benchmark page stays within the control budget', async ({ page
       expect(counts.disabled, `${title}: disabled controls`).toBeLessThanOrEqual(1);
     });
   }
+}
+
+test('every empty Benchmark page stays within the control budget', async ({ page }) => {
+  await checkPages(page, 'Benchmark', '/#/benchmark/score', 6);
+});
+
+test('every empty Monitor page stays within the control budget', async ({ page }) => {
+  await checkPages(page, 'Monitor', '/#/monitor/overview', 5);
 });
