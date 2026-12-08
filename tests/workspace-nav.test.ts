@@ -91,7 +91,8 @@ describe('workspace navigation', () => {
     expect(readNav(s)).toEqual(defaultNav());
     const odd = sanitizeNav({ view: 'billing', panel: { evaluate: 'nope', radiology: 'segment' }, collapsed: { library: 'yes' } });
     expect(odd.view).toBe('home');
-    expect(odd.panel.evaluate).toBe('score');
+    // Evaluate opens on its comparisons list.
+    expect(odd.panel.evaluate).toBe('comparisons');
     expect(odd.panel.radiology).toBe('segment');
     expect(odd.collapsed.library).toBe(false);
   });
@@ -106,7 +107,7 @@ describe('workspace navigation', () => {
     expect(nav.panel.monitor).toBe('inputs');
     expect(navToHash(nav)).toBe('#/monitor/inputs');
     expect(navToHash(navFromHash(defaultNav(), '#/monitor'))).toBe('#/monitor/overview');
-    expect(navFromHash(defaultNav(), '#/evaluate/bogus').panel.evaluate).toBe('score');
+    expect(navFromHash(defaultNav(), '#/evaluate/bogus').panel.evaluate).toBe('comparisons');
     expect(navToHash(navFromHash(defaultNav(), '#/pathology'))).toBe('#/review/pathology/open');
     expect(navToHash(navFromHash(defaultNav(), '#/settings'))).toBe('#/settings');
   });
@@ -256,7 +257,7 @@ describe('workspace navigation', () => {
       const nav = readNav(s);
       expect(nav.view).toBe('monitor');
       expect(nav.panel.monitor).toBe('agreement');
-      expect(nav.panel.evaluate).toBe('score');
+      expect(nav.panel.evaluate).toBe('comparisons');
       const fromSettings = sanitizeNav({ view: 'settings', lastWorkspace: 'benchmark', panel: { benchmark: 'monitoring' } });
       expect(fromSettings.view).toBe('settings');
       expect(fromSettings.lastWorkspace).toBe('monitor');
@@ -349,7 +350,7 @@ describe('workspace navigation', () => {
       const prev = at('#/review/radiology/open');
       expect(historyUpdate('#/review/radiology/open', prev, selectView(prev, 'evaluate'))).toEqual({
         mode: 'push',
-        hash: '#/evaluate/score',
+        hash: '#/evaluate',
       });
       expect(historyUpdate('#/review/radiology/open', prev, selectPanel(prev, 'radiology', 'export'))).toEqual({
         mode: 'push',

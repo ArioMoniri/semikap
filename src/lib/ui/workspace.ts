@@ -7,6 +7,8 @@
  * (`#/monitor/agreement`) so a workspace can be linked or reloaded.
  */
 
+import { isComparisonId, parseSetupPath, setupPath } from './evaluate-route';
+
 /**
  * The workspaces, in shortcut order: Alt+Shift+1 is the first. Monitor came
  * last (Alt+Shift+5) so the digits people already know keep their meaning;
@@ -45,12 +47,25 @@ export type Place = Exclude<View, 'settings'>;
 export const PANELS = {
   radiology: REVIEW_STEPS,
   pathology: REVIEW_STEPS,
-  evaluate: ['score', 'import', 'leaderboard', 'tasks', 'analysis', 'traces'],
+  // `comparisons` is the list (UX spec §3.3); `new` and `result` are reached by
+  // address only (ROUTE_PANELS): the setup and one saved comparison.
+  evaluate: ['comparisons', 'score', 'import', 'leaderboard', 'tasks', 'analysis', 'traces', 'new', 'result'],
   library: ['registry', 'foundation'],
   monitor: ['overview', 'agreement', 'inputs', 'alerts', 'subgroups'],
 } as const satisfies Record<WorkspaceId, readonly string[]>;
 
 export type PanelId<W extends WorkspaceId = WorkspaceId> = (typeof PANELS)[W][number];
+
+/**
+ * Panels that are places, not pages: a workspace's page list leaves them out,
+ * and each takes a sub-path (Evaluate's `new/<step>`, a comparison's id).
+ */
+const ROUTE_PANELS: Partial<Record<WorkspaceId, readonly string[]>> = { evaluate: ['new', 'result'] };
+
+/** Whether a panel is reached by address only (not listed in its workspace's page list). */
+export function isRoutePanel(ws: WorkspaceId, panel: string): boolean {
+  return ROUTE_PANELS[ws]?.includes(panel) ?? false;
+}
 
 /**
  * Other names people type or link for a panel (`#/evaluate/classification`
@@ -75,6 +90,9 @@ const PANEL_ALIASES: { [W in WorkspaceId]: Record<string, PanelId<W>> } = {
   // Pathology's accordion sections, now inside the four steps.
   pathology: { ...REVIEW_ALIASES, slide: 'open', tools: 'segment' },
   evaluate: {
+    list: 'comparisons',
+    'new-comparison': 'new',
+    setup: 'new',
     scoring: 'score',
     cases: 'score',
     batch: 'score',
@@ -192,6 +210,11 @@ export interface NavState {
   review: ReviewMode;
   panel: { [W in WorkspaceId]: PanelId<W> | null };
   collapsed: Record<WorkspaceId, boolean>;
+  /**
+   * The address below a route panel (`new` → `models`, `result` → its id).
+   * Only Evaluate has one today.
+   */
+  sub: Partial<Record<WorkspaceId, string>>;
 }
 
 interface NavStore {
@@ -223,8 +246,9 @@ export function defaultNav(): NavState {
     view: 'home',
     lastWorkspace: 'home',
     review: 'radiology',
-    panel: { radiology: 'open', pathology: 'open', evaluate: 'score', library: 'registry', monitor: 'overview' },
+    panel: { radiology: 'open', pathology: 'open', evaluate: 'comparisons', library: 'registry', monitor: 'overview' },
     collapsed: { radiology: false, pathology: false, evaluate: false, library: false, monitor: false },
+    sub: {},
   };
 }
 
@@ -261,6 +285,12 @@ export function sanitizeNav(raw: unknown): NavState {
     if (id) (nav.panel as Record<WorkspaceId, string | null>)[ws] = id;
     if (typeof c === 'boolean') nav.collapsed[ws] = c;
   }
+  // A route panel keeps its sub-path only when the sub-path is valid; without
+  // one it falls back to the list.
+  const sub = (r.sub ?? {}) as Record<string, unknown>;
+  const evalSub = validSub(nav.panel.evaluate, sub.evaluate);
+  if (evalSub) nav.sub.evaluate = evalSub;
+  else if (nav.panel.evaluate === 'result') nav.panel.evaluate = 'comparisons';
   if (isReviewMode(nav.lastWorkspace)) nav.review = nav.lastWorkspace;
   else if (isReviewMode(r.review)) nav.review = r.review;
   nav.collapsed = withCollapsed(nav.collapsed, nav.review, nav.collapsed[nav.review]);
@@ -271,6 +301,25 @@ export function sanitizeNav(raw: unknown): NavState {
     if (nav.lastWorkspace === 'evaluate') nav.lastWorkspace = 'monitor';
   }
   return nav;
+}
+
+/** The sub-path a route panel keeps, normalised; null when it has none or it is not valid. */
+function validSub(panel: string | null, sub: unknown): string | null {
+  if (typeof sub !== 'string') return null;
+  if (panel === 'result') return isComparisonId(sub) ? sub : null;
+  if (panel === 'new') {
+    const r = parseSetupPath(sub);
+    return setupPath(r.step, r.query);
+  }
+  return null;
+}
+
+/** A copy of `sub` without the workspace's entry. */
+function withoutSub(sub: NavState['sub'], ws: WorkspaceId): NavState['sub'] {
+  if (!(ws in sub)) return sub;
+  const next = { ...sub };
+  delete next[ws];
+  return next;
 }
 
 function defaultStore(): NavStore | null {
@@ -344,7 +393,19 @@ export function setPanel<W extends WorkspaceId>(nav: NavState, ws: W, panel: Pan
 
 /** Open a panel inside a workspace (and show the workspace, expanded). */
 export function selectPanel<W extends WorkspaceId>(nav: NavState, ws: W, panel: PanelId<W>): NavState {
-  return { ...showWorkspace(nav, ws), panel: { ...nav.panel, [ws]: panel } };
+  return { ...showWorkspace(nav, ws), panel: { ...nav.panel, [ws]: panel }, sub: withoutSub(nav.sub, ws) };
+}
+
+/**
+ * Open a route panel at a sub-path: a step of New comparison (`models`,
+ * `cases?source=import`) or a saved comparison (its id). An invalid sub-path
+ * opens the setup's first step, or the comparisons list.
+ */
+export function selectRoute<W extends WorkspaceId>(nav: NavState, ws: W, panel: PanelId<W>, sub: string): NavState {
+  const next = selectPanel(nav, ws, panel);
+  const valid = validSub(panel, sub);
+  if (valid) return { ...next, sub: { ...next.sub, [ws]: valid } };
+  return panel === 'result' ? selectPanel(nav, ws, 'comparisons' as PanelId<W>) : next;
 }
 
 /**
@@ -357,7 +418,7 @@ export function selectPanel<W extends WorkspaceId>(nav: NavState, ws: W, panel: 
  * A query (`?annotate=1`) is ignored.
  */
 export function parseHash(hash: string): { view: View | 'review'; panel: string | null } | null {
-  const parts = (hash.replace(/^#\/?/, '').split('?')[0] ?? '').split('/').filter(Boolean);
+  const parts = hashPath(hash);
   // Own keys only: `#/constructor` is not a page.
   const movedTo = (k: string) => (Object.hasOwn(MOVED, k) ? MOVED[k] : undefined);
   const moved = movedTo(parts.slice(0, 2).join('/').toLowerCase()) ?? movedTo((parts[0] ?? '').toLowerCase());
@@ -375,6 +436,11 @@ export function parseHash(hash: string): { view: View | 'review'; panel: string 
   return { view, panel: parts[1] ?? null };
 }
 
+/** The path parts of a hash, without its `?query`. */
+function hashPath(hash: string): string[] {
+  return hash.replace(/^#\/?/, '').split('?', 1)[0]!.split('/').filter(Boolean);
+}
+
 /**
  * Whether a link names Radiology's public-archive source (`#/radiology/idc`,
  * `#/review/radiology/idc`). The address becomes `…/open`; the caller shows
@@ -389,7 +455,36 @@ export function navToHash(nav: NavState): string {
   if (nav.view === 'settings' || nav.view === 'home') return `#/${nav.view}`;
   const base = isReviewMode(nav.view) ? `#/review/${nav.view}` : `#/${nav.view}`;
   const panel = nav.panel[nav.view];
+  if (nav.view === 'evaluate') {
+    // The list is Evaluate's own address; the setup and a comparison have theirs.
+    const sub = nav.sub.evaluate;
+    if (panel === 'comparisons' || (panel === 'result' && !sub)) return '#/evaluate';
+    if (panel === 'new') return `#/evaluate/new/${sub ?? setupPath('type')}`;
+    if (panel === 'result') return `#/evaluate/${sub}`;
+  }
   return panel ? `${base}/${panel}` : base;
+}
+
+/**
+ * Evaluate's addresses (UX spec §3.3): `#/evaluate` is the comparisons list,
+ * `#/evaluate/new/<step>` the setup and `#/evaluate/<id>` a comparison. Null
+ * when the hash names one of its pages (or nothing), which the usual rules handle.
+ */
+function evaluateFromHash(nav: NavState, hash: string): NavState | null {
+  const parts = hashPath(hash);
+  const head = (parts[0] ?? '').toLowerCase();
+  if (head !== 'evaluate' && legacyView(head) !== 'evaluate') return null;
+  const slug = parts[1]?.toLowerCase();
+  if (!slug) return selectPanel(nav, 'evaluate', 'comparisons');
+  if (isComparisonId(slug)) return selectRoute(nav, 'evaluate', 'result', slug);
+  const panel = resolvePanel('evaluate', slug);
+  // A comparison needs its id.
+  if (panel === 'result') return selectPanel(nav, 'evaluate', 'comparisons');
+  if (panel === 'new') {
+    const query = hash.includes('?') ? `?${hash.split('?').slice(1).join('?')}` : '';
+    return selectRoute(nav, 'evaluate', 'new', `${parts.slice(2).join('/')}${query}`);
+  }
+  return null;
 }
 
 /** Apply a URL hash on top of the stored state; unknown parts are ignored. */
@@ -398,6 +493,8 @@ export function navFromHash(nav: NavState, hash: string): NavState {
   if (!parsed) return nav;
   if (parsed.view === 'settings') return { ...nav, view: 'settings' };
   if (parsed.view === 'home') return { ...nav, view: 'home', lastWorkspace: 'home' };
+  const evaluate = parsed.view === 'evaluate' ? evaluateFromHash(nav, hash) : null;
+  if (evaluate) return evaluate;
   const ws = parsed.view === 'review' ? nav.review : parsed.view;
   const next = enter(nav, ws);
   const panel = resolvePanel(ws, parsed.panel);

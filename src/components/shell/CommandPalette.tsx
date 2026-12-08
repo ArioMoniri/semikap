@@ -40,6 +40,8 @@ import { DOCS_BASE, GLOSSARY, directionText, termLabel } from '../../lib/ui/glos
 import { cn } from '../../lib/ui/cn';
 import { ExternalLink } from '../ExternalLink';
 import { IS_MAC } from './useNav';
+import { useComparisonStore } from '../../lib/state/comparisonStore';
+import { summarize } from '../../lib/benchmark/comparisons';
 
 const ICONS: Record<CommandGroup, LucideIcon> = {
   tasks: Sparkles,
@@ -155,9 +157,14 @@ function PaletteDialog({
 }: PaletteProps & { onAnnounce(text: string): void }) {
   const recentFiles = useAppStore((s) => s.recentFiles);
   const recentFor = useAppStore((s) => s.recentFilesProfile);
+  const comparisons = useComparisonStore((s) => s.list);
   const commands = useMemo(
-    () => commandsWith(recentFiles, { cachedModels: recentFor ? profileModelHashes(recentFor) : [] }),
-    [recentFiles, recentFor]
+    () =>
+      commandsWith(recentFiles, {
+        cachedModels: recentFor ? profileModelHashes(recentFor) : [],
+        comparisons: comparisons.map(summarize),
+      }),
+    [recentFiles, recentFor, comparisons]
   );
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<CommandFilter>('all');

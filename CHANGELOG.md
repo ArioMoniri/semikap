@@ -8,6 +8,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Evaluate › Comparisons and New comparison.** `#/evaluate` now lists the profile's saved
+  comparisons (name, type, models, cases, date and the verdict at the default settings). "Compare
+  two models" opens a four-step setup at `#/evaluate/new/<step>`: what you are comparing, the cases
+  (run on images, or import results through the existing import, classification, trace and encoder
+  tools), the models (two or more, with checks) and review. The step is in the address and the
+  choices are kept per profile, so a reload keeps the draft. Run saves the comparison and opens it
+  at `#/evaluate/<id>` with the Leaderboard's answer and statistics for its own results; rename and
+  delete are there. "Use the two example models" works offline. The palette lists "New comparison"
+  and each comparison by name; Home's "Compare two models" and Get started open the new flow. Old
+  links to the Evaluate pages keep working. The empty Leaderboard now reads "Your results will
+  appear here". A comparison keeps exactly the results it was made from: it shows "These results
+  changed since the comparison was saved" if some are gone, and an agent work-ups comparison scores
+  only its own trace files and models. Delete asks in a dialog; "Clear results" on the Leaderboard
+  asks first, says how many comparisons use the results and can delete them too. With results but
+  no comparisons, the list offers to open the Leaderboard or save them as a comparison. The draft
+  keeps file counts, never file names.
 - **Examples that come with the app.** Review › Radiology › Open › Examples now starts with a synthetic CT
   phantom that ships with the app (`examples/offline/synthetic_ct.nii.gz`, 208 KB, made by
   `scripts/make-example-phantom.mjs`, not patient data) and offers "Run the example model" next
@@ -260,6 +276,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   "case mean" and how many cases a mean uses. Offline use (#77) names all three parts, says
   "partly", and a late Stop no longer contradicts a finished download. The command palette finds
   "sample records", "try with example data", "threshold demo" and "verdict" (#78).
+- **Each stored result has its own id.** Two imports with the same model and case names, two runs
+  of the same model pair, and one model at two versions no longer share an id (the in-app list used
+  to keep only one of them until a reload). Imported results get a per-import id
+  (`imported:<model>:<case>:<import>`), batch runs a per-run id with the model's version
+  (`batch:<name>@<version>:<case>:<provider>:<run>`). Results stored before this that shared an id
+  are all kept: later ones read as `<id>~2`, `<id>~3`, the same on every read. The export formats
+  are unchanged. The bundled example is still added only once.
 - **"Search the public archive (IDC)" opens the archive (#76).** From Home or the palette it now
   opens Review › Radiology › Open with Public archive (IDC) selected and focus on Collection,
   instead of the Local tab. Nothing is requested until you search.

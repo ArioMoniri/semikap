@@ -37,6 +37,11 @@ function rowToSegMetrics(row: SegResultRow): SegMetrics {
   };
 }
 
+/** A short random id for one import or run (8 hex digits). */
+export function newImportId(): string {
+  return [...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /** Options for {@link segRowsToRecords}. */
 export interface ImportRecordOptions {
   /** Owning local profile id. */
@@ -45,7 +50,13 @@ export interface ImportRecordOptions {
   appVersion: string;
   /** Human label for the imported dataset (e.g. the file name). */
   datasetName?: string;
-  /** Deterministic id generator; defaults to a stable `imported:model:case`. */
+  /**
+   * This import, in every record id (`imported:model:case:<importId>`), so two
+   * files with the same model and case names never share an id. Defaults to a
+   * new random one; the bundled example passes a fixed one.
+   */
+  importId?: string;
+  /** Custom id generator (overrides the default and `importId`). */
   idFor?: (row: SegResultRow, index: number) => string;
   /** ISO timestamp stamped onto each record (defaults left to the caller). */
   createdAt?: string;
@@ -66,8 +77,8 @@ export function segRowsToRecords(
 ): BenchmarkRecord[] {
   const dataset = opts.datasetName ?? 'imported results';
   const createdAt = opts.createdAt ?? '1970-01-01T00:00:00.000Z';
-  const idFor =
-    opts.idFor ?? ((row: SegResultRow) => `imported:${row.model}:${row.caseId}`);
+  const importId = opts.importId ?? newImportId();
+  const idFor = opts.idFor ?? ((row: SegResultRow) => `imported:${row.model}:${row.caseId}:${importId}`);
 
   return rows.map((row, i) => ({
     schema: 'tamias.benchmark.v1',

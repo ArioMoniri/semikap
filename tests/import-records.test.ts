@@ -45,10 +45,14 @@ describe('segRowsToRecords', () => {
     expect(alpha.meanDice).toBeCloseTo(0.85, 6);
   });
 
-  it('uses a stable default id and honors a custom id generator', () => {
+  it('puts the import in every id, so two imports never share one; honors a custom id generator', () => {
     const rows = parseSegResultsCsv(['caseId,model,dice', 'c1,alpha,0.5'].join('\n'));
-    const def = segRowsToRecords(rows, { profileId: 'p', appVersion: '1' });
-    expect(def[0]!.id).toBe('imported:alpha:c1');
+    const def = segRowsToRecords(rows, { profileId: 'p', appVersion: '1', importId: 'abc' });
+    expect(def[0]!.id).toBe('imported:alpha:c1:abc');
+    const a = segRowsToRecords(rows, { profileId: 'p', appVersion: '1' });
+    const b = segRowsToRecords(rows, { profileId: 'p', appVersion: '1' });
+    expect(a[0]!.id).toMatch(/^imported:alpha:c1:[0-9a-f]{8}$/);
+    expect(a[0]!.id).not.toBe(b[0]!.id);
     const custom = segRowsToRecords(rows, {
       profileId: 'p',
       appVersion: '1',
