@@ -33,6 +33,9 @@ export interface SegMetrics {
   predVoxels: number;
   /** (pred − ref) volume in mL (cm³); positive = over-segmentation. */
   volumeDiffMl: number;
+  /** Reference and predicted volumes in mL (absent on records written before they existed). */
+  refVolumeMl?: number;
+  predVolumeMl?: number;
   /** 1 − |FN − FP| / (2·TP + FP + FN); 1 = identical volumes regardless of overlap. */
   volumetricSimilarity: number;
   /** 95th-percentile symmetric Hausdorff distance in mm; NaN if a surface is empty. */
@@ -257,6 +260,8 @@ export function segmentationMetrics(
     refVoxels,
     predVoxels,
     volumeDiffMl,
+    refVolumeMl: refVoxels * voxelMl,
+    predVolumeMl: predVoxels * voxelMl,
     volumetricSimilarity,
     hd95Mm,
     assdMm,

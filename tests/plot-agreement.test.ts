@@ -1,5 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { blandAltman, pearson, type Pair } from '../src/lib/plots/agreement';
+import { blandAltman, pearson, volumePairs, type Pair } from '../src/lib/plots/agreement';
+
+describe('volumePairs', () => {
+  it('uses mL when every label carries volumes', () => {
+    const v = volumePairs([
+      { refVoxels: 10, predVoxels: 12, refVolumeMl: 1, predVolumeMl: 1.2 },
+      { refVoxels: 20, predVoxels: 18, refVolumeMl: 2, predVolumeMl: 1.8 },
+    ]);
+    expect(v.unit).toBe('mL');
+    expect(v.pairs).toEqual([
+      { ref: 1, pred: 1.2 },
+      { ref: 2, pred: 1.8 },
+    ]);
+  });
+
+  it('falls back to voxel counts when any label lacks volumes, and drops non-finite pairs', () => {
+    const v = volumePairs([
+      { refVoxels: 10, predVoxels: 12, refVolumeMl: 1, predVolumeMl: 1.2 },
+      { refVoxels: 20, predVoxels: 18 },
+      { refVoxels: NaN, predVoxels: NaN },
+    ]);
+    expect(v.unit).toBe('voxels');
+    expect(v.pairs).toEqual([
+      { ref: 10, pred: 12 },
+      { ref: 20, pred: 18 },
+    ]);
+  });
+});
 
 describe('blandAltman', () => {
   it('identical pairs -> zero bias, zero SD, degenerate LoA', () => {

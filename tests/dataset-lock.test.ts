@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DatasetManifest } from '../src/lib/datasets/manifest';
-import { computeDatasetLock, verifyDatasetLock } from '../src/lib/datasets/lock';
+import { checkDatasetLock, computeDatasetLock, computeDatasetLockV2, verifyDatasetLock } from '../src/lib/datasets/lock';
 
 /** Manifest with cases deliberately out of caseId order (b2 before a1). */
 function makeDataset(): DatasetManifest {
@@ -76,5 +76,59 @@ describe('verifyDatasetLock', () => {
     const lock = await computeDatasetLock(ds, HASHES, 'now');
     const fewer: DatasetManifest = { ...ds, cases: [ds.cases[0]!] };
     expect(await verifyDatasetLock(fewer, HASHES, lock)).toBe(false);
+  });
+});
+
+describe('computeDatasetLockV2', () => {
+  // Expected hashes computed independently with Python hashlib over the same canonical JSON
+  // (scratch script, json.dumps with separators=(',', ':')).
+  it('hashes the case list, the labels and the whole set', async () => {
+    const lock = await computeDatasetLockV2(makeDataset(), HASHES, '2026-07-12T00:00:00Z');
+    expect(lock).toEqual({
+      schema: 'tamias.datasetlock.v2',
+      datasetName: 'demo',
+      task: 'segmentation',
+      caseCount: 2,
+      caseListSha256: '9ad54e3fd3139b917d1b0676cf4b7aad7a718aa0703da41afebf66e488799ff3',
+      labelsSha256: '26940d03cab62d2b81c65d1d92b7910090f372b814eae650be1dc23a337a7b8e',
+      fingerprint: '8aa81ba14ef8e6f6cfc106405e3a8bbfcfe80df13d0cebd31dc32cbdc225e731',
+      lockedAt: '2026-07-12T00:00:00Z',
+    });
+  });
+
+  const cls = (label: 0 | 1): DatasetManifest => ({
+    schema: 'tamias.dataset.v1',
+    name: 'cxr',
+    task: 'classification',
+    cases: [
+      { caseId: 'x', imageName: 'x.png', referenceClass: label, groundTruthAvailable: true },
+      { caseId: 'y', imageName: 'y.png', referenceClass: 0, groundTruthAvailable: true },
+    ],
+  });
+
+  it('catches a relabelled classification case, which a v1 lock does not', async () => {
+    const v1 = await computeDatasetLock(cls(1), {}, 't');
+    expect(await verifyDatasetLock(cls(0), {}, v1)).toBe(true);
+    const v2 = await computeDatasetLockV2(cls(1), {}, 't');
+    expect(await verifyDatasetLock(cls(1), {}, v2)).toBe(true);
+    expect(await checkDatasetLock(cls(0), {}, v2)).toEqual({ ok: false, changed: ['labels'] });
+  });
+
+  it('says whether the case list or an image file changed', async () => {
+    const v2 = await computeDatasetLockV2(makeDataset(), HASHES, 't');
+    const fewer = { ...makeDataset(), cases: makeDataset().cases.slice(0, 1) };
+    expect((await checkDatasetLock(fewer, HASHES, v2)).changed).toContain('cases');
+    expect(await checkDatasetLock(makeDataset(), { ...HASHES, 'b.nii': 'changed' }, v2)).toEqual({ ok: false, changed: ['files'] });
+  });
+});
+
+describe('computeDatasetLockV2 input checks', () => {
+  it('rejects duplicate case ids, naming them', async () => {
+    const dup: DatasetManifest = {
+      ...makeDataset(),
+      cases: [...makeDataset().cases, { ...makeDataset().cases[0]!, imageName: 'other.nii' }],
+    };
+    const id = makeDataset().cases[0]!.caseId;
+    await expect(computeDatasetLockV2(dup, HASHES, 't')).rejects.toThrow(new RegExp(`duplicate case id.*${id}`, 'i'));
   });
 });

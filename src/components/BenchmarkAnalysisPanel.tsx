@@ -12,7 +12,7 @@ import { auditNetwork, type NetEntry } from '../lib/benchmark/network-log';
 import { caseReviewRows, sortRows, type SortKey } from '../lib/benchmark/case-review';
 import { summarizeFailures } from '../lib/benchmark/failure';
 import { setAdjudication, getAdjudication, type AdjudicationStatus, type DiscordanceReason } from '../lib/benchmark/adjudication';
-import { blandAltman, pearson, type Pair } from '../lib/plots/agreement';
+import { blandAltman, pearson, volumePairs } from '../lib/plots/agreement';
 import { histogram, forestFromGroups } from '../lib/plots/distributions';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { count, fieldLabel } from '../lib/ui/format';
@@ -114,17 +114,11 @@ export function BenchmarkAnalysisPanel({
       : [];
   const netAudit = auditNetwork(netEntries, selfOrigin);
 
-  // Volume agreement (Bland-Altman + correlation) over per-label voxel counts.
-  // Imported (metric-only) records carry NaN voxel counts, so drop non-finite
-  // pairs — they have no voxel data to plot.
-  const volPairs: Pair[] = [];
-  for (const r of records) {
-    for (const s of r.segmentation ?? []) {
-      if (Number.isFinite(s.refVoxels) && Number.isFinite(s.predVoxels)) {
-        volPairs.push({ ref: s.refVoxels, pred: s.predVoxels });
-      }
-    }
-  }
+  // Volume agreement (Bland-Altman + correlation) per scored label: in mL when
+  // every label carries volumes, otherwise voxel counts. Imported (metric-only)
+  // records carry NaN voxel counts and are left out.
+  const volume = volumePairs(records.flatMap((r) => r.segmentation ?? []));
+  const volPairs = volume.pairs;
   const ba = volPairs.length >= 2 ? blandAltman(volPairs) : null;
   const corr = volPairs.length >= 2 ? pearson(volPairs) : NaN;
 
@@ -346,12 +340,13 @@ export function BenchmarkAnalysisPanel({
         {ba && (
           <figure className="min-w-0 space-y-1">
             <figcaption className="text-body-sm font-medium text-fg">
-              Volume agreement (Bland-Altman): bias {fmt(ba.bias, 0)} voxels, r = {fmt(corr, 2)}
+              Volume agreement (Bland-Altman): bias {fmt(ba.bias, volume.unit === 'mL' ? 2 : 0)} {volume.unit}, r ={' '}
+              {fmt(corr, 2)}
             </figcaption>
             <Scatter
               points={ba.points.map((p) => ({ x: p.mean, y: p.diff }))}
-              xLabel="Mean of model and reference (voxels)"
-              yLabel="Model minus reference (voxels)"
+              xLabel={`Mean of model and reference (${volume.unit})`}
+              yLabel={`Model minus reference (${volume.unit})`}
               refLines={[
                 { y: ba.bias, color: 2, label: 'Bias' },
                 { y: ba.loaLow, color: 'ref', dash: true, label: '95% limits of agreement' },

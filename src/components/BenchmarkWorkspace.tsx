@@ -15,8 +15,8 @@
 
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import * as Comlink from 'comlink';
-import { Crosshair, Download, Play, Trash2, X } from 'lucide-react';
-import { useAppStore } from '../lib/state/store';
+import { Crosshair, Download, Play, Printer, Trash2, X } from 'lucide-react';
+import { useAppStore, type VolumeRecord } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { ohifBridge } from '../lib/ohif/instance';
 import { resampleLabelsToGeometry } from '../lib/ohif/bridge-core';
@@ -26,6 +26,7 @@ import { scoreSegmentation, type ScoreInputs } from '../lib/metrics/score';
 import type { MultiLabelResult } from '../lib/metrics/segmentation';
 import type { MetricsApi } from '../workers/metrics.worker';
 import { captureEnv } from '../lib/benchmark/env';
+import type { RuntimeTimings } from '../lib/benchmark/runtime-log';
 import { summarizeSegmentation, type BenchmarkRecord } from '../lib/benchmark/types';
 import { summarizeByTask } from '../lib/benchmark/task-summary';
 import { recordsToCsv, recordsToJson } from '../lib/benchmark/export';
@@ -49,6 +50,14 @@ import { Table, THead, Td, Th, Tr } from './ui/Table';
 import { EmptyState } from './ui/EmptyState';
 import { BenchmarkAnalysisPanel } from './BenchmarkAnalysisPanel';
 import { BenchmarkGovernancePanel } from './BenchmarkGovernancePanel';
+import { BenchmarkRuntimePanel } from './BenchmarkRuntimePanel';
+import { BenchmarkDatasetPanel } from './BenchmarkDatasetPanel';
+import { environmentRows, listRuntimeSamples, runtimeEnvironment, summarizeRuntime } from '../lib/benchmark/runtime-log';
+import { buildModelRecord } from '../lib/registry/model-record';
+import { printHtml } from '../lib/ui/print';
+import { caseMetaFromDicom, DICOM_DATASET_EVENT, loadDicomDataset, type StoredDicomDataset } from '../lib/datasets/dicom-manifest';
+import type { CaseMeta } from '../lib/datasets/manifest';
+import { parseDicomPart10 } from '../lib/ohif/dicom-json';
 import { BenchmarkClassifyPanel } from './BenchmarkClassifyPanel';
 import { BenchmarkDetectionPanel } from './BenchmarkDetectionPanel';
 import { BenchmarkStatsPanel } from './BenchmarkStatsPanel';
@@ -113,6 +122,15 @@ function download(name: string, text: string, type: string): void {
   URL.revokeObjectURL(url);
 }
 
+/** The stage times a benchmark record keeps from a logged run. */
+function stageTimes(t: RuntimeTimings): Partial<BenchmarkRecord['runtime']> {
+  const out: Partial<BenchmarkRecord['runtime']> = {};
+  for (const k of ['readMs', 'preprocessMs', 'loadMs', 'postprocessMs', 'renderMs'] as const) {
+    if (Number.isFinite(t[k])) out[k] = t[k];
+  }
+  return out;
+}
+
 function fmt(n: number, digits = 3): string {
   return Number.isFinite(n) ? n.toFixed(digits) : 'n/a';
 }
@@ -160,6 +178,20 @@ function ScoreTable({ result, names }: { result: MultiLabelResult; names: readon
   );
 }
 
+
+/**
+ * Assess-AI case metadata (modality, anatomy, scanner, contrast, sex, age) of
+ * the open study when it came from a local DICOM file; nothing identifying.
+ */
+function dicomCaseMeta(volume: VolumeRecord | null): CaseMeta | undefined {
+  if (volume?.sourceFormat !== 'dicom' || !volume.source) return undefined;
+  try {
+    const meta = caseMetaFromDicom(parseDicomPart10(volume.source.bytes));
+    return Object.keys(meta).length ? meta : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Id of the Statistical comparison block, where DeLong compares two runs' AUROCs. */
 const STATS_ANCHOR = 'benchmark-statistical-comparison';
@@ -270,6 +302,13 @@ export function BenchmarkWorkspace({
   const [predSegId, setPredSegId] = useState('');
 
   const entries = useRegistry();
+  const [dicomDataset, setDicomDataset] = useState<StoredDicomDataset | null>(null);
+  useEffect(() => {
+    const refresh = () => setDicomDataset(profileId ? loadDicomDataset(profileId) : null);
+    refresh();
+    globalThis.addEventListener(DICOM_DATASET_EVENT, refresh);
+    return () => globalThis.removeEventListener(DICOM_DATASET_EVENT, refresh);
+  }, [profileId]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -436,6 +475,7 @@ export function BenchmarkWorkspace({
         options: { surface },
       }, abort.signal);
       const metricMs = performance.now() - t0;
+      const caseMeta = dicomCaseMeta(volume);
 
       const record: BenchmarkRecord = {
         schema: 'tamias.benchmark.v1',
@@ -452,12 +492,15 @@ export function BenchmarkWorkspace({
           caseId: volume?.name ?? 'current-case',
           imageName: volume?.name ?? 'current-case',
           referenceName: reference.label,
+          ...(caseMeta ? { meta: caseMeta } : {}),
         },
         runtime: {
           provider: runMeta?.provider ?? 'wasm',
           inferMs: pred.elapsedMs,
           metricMs,
           totalMs: pred.elapsedMs + metricMs,
+          // Stage times of the run being scored (not of a viewer segmentation).
+          ...(!predSegId && runMeta?.timings ? stageTimes(runMeta.timings) : {}),
         },
         segmentation: metrics.perLabel,
         env: captureEnv(backend, __APP_VERSION__),
@@ -511,6 +554,24 @@ export function BenchmarkWorkspace({
   }
 
   const summary = summarizeSegmentation(records);
+
+  /** The full report: models, data, metrics, case-level outputs, runtime and this environment. */
+  async function fullReport(): Promise<string> {
+    const now = new Date().toISOString();
+    const used = new Set(records.map((r) => r.model.sha256));
+    const runtime = summarizeRuntime(await listRuntimeSamples(profileId!));
+    return generateHtmlReport({
+      profileName: profileId!,
+      generatedAt: now,
+      records,
+      summary,
+      models: entries.filter((e) => used.has(e.hash)).map((e) => buildModelRecord(e, now)),
+      ...(dicomDataset ? { dataset: dicomDataset } : {}),
+      runtime,
+      environment: environmentRows(runtimeEnvironment(backend, navigator), backend?.provider ?? 'not resolved', __APP_VERSION__),
+      caseLevel: true,
+    });
+  }
   // One set of counts per task, so every block describes the same records the same way.
   const byTask = summarizeByTask(records);
   const exportButtons = records.length > 0 && (
@@ -525,18 +586,11 @@ export function BenchmarkWorkspace({
       >
         <Download /> JSON
       </Button>
-      <Button
-        variant="ghost"
-        size="xs"
-        onClick={() =>
-          download(
-            'tamias-benchmark-report.html',
-            generateHtmlReport({ profileName: profileId!, generatedAt: new Date().toISOString(), records, summary }),
-            'text/html'
-          )
-        }
-      >
+      <Button variant="ghost" size="xs" onClick={() => void fullReport().then((html) => download('tamias-benchmark-report.html', html, 'text/html'))}>
         <Download /> Report
+      </Button>
+      <Button variant="ghost" size="xs" onClick={() => void fullReport().then(printHtml)}>
+        <Printer /> Print or save as PDF
       </Button>
       <Button variant="ghost" size="xs" onClick={() => void onClearRecords()}>
         Clear results
@@ -788,10 +842,22 @@ export function BenchmarkWorkspace({
         <Page
           active={page === 'analysis'}
           title="Analysis and governance"
-          description="Completeness, subgroups, concordance and case review; model cards, benchmark definitions and reference-set locking."
+          description="Completeness, subgroups, concordance, case review and runtime; model cards, benchmark definitions and reference-set locking."
         >
+          <Block
+            title="Dataset manifest"
+            description="One case per DICOM series: modality, anatomy, study date, scanner, size, contrast, ground truth and de-identification, read from the headers on this device."
+          >
+            <BenchmarkDatasetPanel profileId={profileId} />
+          </Block>
           <Block title="Analysis">
             <BenchmarkAnalysisPanel records={records} profileId={profileId} />
+          </Block>
+          <Block
+            title="Runtime and environments"
+            description="Every model run on this profile, by browser, operating system, execution provider and GPU, with failures."
+          >
+            <BenchmarkRuntimePanel profileId={profileId} />
           </Block>
           <Block title="Governance">
             <BenchmarkGovernancePanel
