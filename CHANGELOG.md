@@ -13,7 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   records, Alerts leads with the import empty state and the 4 built-in rules fold into one line;
   History and the audit log appear once they have content, and the audit log is collapsed to its
   status, linked from Settings › Activity log. Conditions and firings use plain names with the
-  technical name once in a glossary term (new terms: early-warning limit (CUSUM), gradual shift
+  technical name once in a glossary term (new terms: running-total limit (CUSUM), gradual shift
   (Page-Hinkley), mix shift (PSI), chi-square and KS tests). Each firing names the period it covers,
   then when it was found, and offers next steps: open the exams behind it (Agreement for that
   period only; the checks still use every exam) and compare with the periods just before, with

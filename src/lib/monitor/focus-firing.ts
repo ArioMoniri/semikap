@@ -10,12 +10,17 @@
 
 export type AlertsFocus = { kind: 'firing'; key: string } | { kind: 'audit' };
 
+/** A request no one took within this long is dropped, so it cannot act later unasked. */
+export const FOCUS_TTL_MS = 10_000;
+
 let request: AlertsFocus | null = null;
+let requestedAt = 0;
 const listeners = new Set<() => void>();
 
 /** Ask Alerts to open and focus this the next time it shows. */
-export function requestAlertsFocus(r: AlertsFocus): void {
+export function requestAlertsFocus(r: AlertsFocus, now: number = Date.now()): void {
   request = r;
+  requestedAt = now;
   for (const l of [...listeners]) l();
 }
 
@@ -26,7 +31,8 @@ export function onAlertsFocus(listener: () => void): () => void {
 }
 
 /** The waiting request, without taking it (Alerts may still be reading the audit log). */
-export function peekAlertsFocus(): AlertsFocus | null {
+export function peekAlertsFocus(now: number = Date.now()): AlertsFocus | null {
+  if (request && now - requestedAt > FOCUS_TTL_MS) request = null;
   return request;
 }
 

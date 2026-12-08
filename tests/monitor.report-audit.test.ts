@@ -45,6 +45,8 @@ describe('stop rules and audit head in the HTML report', () => {
     expect(html).toContain('Waiting for a decision');
     expect(html).toContain(head.hash);
     expect(html).toContain('ich-triage 3.1.0');
+    // The report keeps each built-in method's technical name beside its plain title.
+    for (const t of triggers) expect(html).toContain(`method: ${t.ruleLabel}`);
   });
 
   it('says when no stop rule has fired and leaves the section out when no log was passed', () => {

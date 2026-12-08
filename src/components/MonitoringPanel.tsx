@@ -18,7 +18,7 @@ import { AlertTriangle, ArrowRight, Database, Download, FileJson, FileText, Info
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { generateHtmlReport } from '../lib/benchmark/report';
 import { checklistCounts, checklistToJson } from '../lib/monitor/checklist';
-import { concordanceSeries, monitorConcordance, periodKey, type PeriodPoint, type PeriodUnit, type Proportion, type ReferenceKind } from '../lib/monitor/concordance';
+import { concordanceSeries, monitorConcordance, type PeriodPoint, type PeriodUnit, type Proportion, type ReferenceKind } from '../lib/monitor/concordance';
 import { DRIFT_DEFAULTS, type DriftAlarm, type DriftLayer, type DriftParameters } from '../lib/monitor/drift';
 import { auditLogToNdjson, importFileAudit, sha256Hex, type AuditEvent, type ImportFileAudit } from '../lib/monitor/audit-log';
 import {
@@ -72,6 +72,7 @@ import { parseMonitorImport } from '../lib/monitor/assess-ai-io';
 import {
   alarmTriggers,
   compareWithBefore,
+  examPeriods,
   examRange,
   firingTitle,
   historyGroups,
@@ -356,7 +357,9 @@ export function MonitoringPanel({
   const [embedding, setEmbedding] = useState<{ result: EmbeddingDriftResult; encoder: ModelVersion } | null>(null);
   const [limits, setLimits] = useState<Limits>(DEFAULT_LIMITS);
   /** Agreement shows only the exams behind a firing ("Open the exams behind it"); display only. */
-  const [examFocus, setExamFocus] = useState<{ from: string; to: string; title: string } | null>(null);
+  // "Open the exams behind it": kept with the records it was opened on, so an import or the sample drops it.
+  const [examFocusState, setExamFocus] = useState<{ from: string; to: string; title: string; data: MonitorRecord[] } | null>(null);
+  const examFocus = examFocusState && examFocusState.data === monitor ? examFocusState : null;
   const examFocusRef = useRef<HTMLDivElement>(null);
   /** The audit log's details (export, head, checks) are open; kept across tabs. */
   const [auditOpen, setAuditOpen] = useState(false);
@@ -704,18 +707,12 @@ export function MonitoringPanel({
   }
 
   /** The exams Agreement shows: every record, or only those behind a firing. */
-  const shownRecords = useMemo(() => {
-    if (!examFocus) return null;
-    const from = Date.parse(examFocus.from);
-    const to = Date.parse(examFocus.to);
-    return monitor.filter((r) => {
-      const t = Date.parse(r.examDate);
-      return t >= from && t <= to;
-    });
-  }, [monitor, examFocus]);
+  // Whole periods, so the count, the table and the chart describe the same exams.
+  const shown = useMemo(() => (examFocus ? examPeriods(monitor, examFocus, period) : null), [monitor, examFocus, period]);
+  const shownRecords = shown?.records ?? null;
   // Display only: drift checks and alarms always use every record.
   const c = report && shownRecords ? monitorConcordance(shownRecords, { reference }) : report?.concordance;
-  const shownPeriods = shownRecords ? new Set(shownRecords.map((r) => periodKey(r.examDate, period))) : null;
+  const shownPeriods = shown ? new Set(shown.periods) : null;
   const series = (report?.series ?? []).filter((p) => !shownPeriods || shownPeriods.has(p.period));
   const metricOf = (p: PeriodPoint): Proportion => p[seriesMetric];
   const seriesLabel = SERIES_METRICS.find((m) => m.key === seriesMetric)!.label;
@@ -743,11 +740,12 @@ export function MonitoringPanel({
     onStep(step, entry) {
       const range = examRange(entry.trigger);
       if (step === 'open-exams' && range) {
-        setExamFocus({ ...range, title: firingTitle(entry.trigger) });
+        setExamFocus({ ...range, title: firingTitle(entry.trigger), data: monitor });
         onTab('agreement');
       } else onTab('inputs');
     },
     compare: (entry) => compareWithBefore(monitor, entry.trigger, reference),
+    records: monitor.length > 0,
   };
   // The range banner takes focus when it opens, so the change of tab is announced.
   useEffect(() => {
@@ -996,7 +994,7 @@ export function MonitoringPanel({
             {recordsLine}
             {feedback}
             {alertsLink}
-            {examFocus && shownRecords && (
+            {examFocus && shown && (
               <div
                 ref={examFocusRef}
                 tabIndex={-1}
@@ -1004,8 +1002,8 @@ export function MonitoringPanel({
                 className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm border border-line bg-raised px-3 py-2 text-body-sm text-fg outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 <span className="min-w-0 flex-1 break-words">
-                  The exams behind {examFocus.title}: {examFocus.from.slice(0, 10)} to {examFocus.to.slice(0, 10)},{' '}
-                  {count(shownRecords.length, 'exam')}. Drift checks and alarms still use every exam.
+                  The exams behind {examFocus.title}: {shown.label}, {count(shown.records.length, 'exam')}. Drift checks and alarms still
+                  use every exam.
                 </span>
                 <Button
                   size="xs"

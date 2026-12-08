@@ -6,8 +6,12 @@ import {
   RULE_STATUS_LABELS,
   alarmTriggers,
   compareWithBefore,
+  examPeriods,
   examRange,
   firingPeriod,
+  firingRuleName,
+  newFiringsAnnouncement,
+  prevPeriod,
   firingTerms,
   latestValue,
   nextSteps,
@@ -319,7 +323,8 @@ describe('what a firing shows', () => {
     expect(firingTitle(kernel!)).toMatch(/^[\w -]+ \(input: [a-z ]+\)$/);
     // The agreement CUSUM counts disagreements: its "up" is agreement falling.
     const cusum = { ...kernel!, layer: 'performance' as const, rule: 'bernoulli-cusum', ruleLabel: 'Bernoulli CUSUM', field: undefined, direction: 'up' as const };
-    expect(firingTitle(cusum)).toBe('Early warning (agreement fell)');
+    // "Early warning" is a severity; the running-total method has its own plain name.
+    expect(firingTitle(cusum)).toBe('Running-total limit (agreement fell)');
     for (const x of builtIn) expect(firingTitle(x)).not.toMatch(/performance|: (up|down)\)/);
   });
 
@@ -661,5 +666,65 @@ describe('the alarm-raising rule, out of the effect', () => {
     const ts = alarmTriggers({ records: [], drift: null, embeddingAlarms: [a], rules: [], reference: 'read' });
     expect(ts).toHaveLength(1);
     expect(ts[0]!.encoder).toEqual({ model: 'enc', swVersion: '1' });
+  });
+});
+
+describe('review round 2 (#101)', () => {
+  it('no built-in condition calls the running-total limit an early warning; "p below" is a Term', () => {
+    const rows = ruleRows([], [], LIMITS, 'read', CHECKED).filter((r) => r.builtIn);
+    for (const r of rows) {
+      const text = (r.parts ?? []).map((p) => (typeof p === 'string' ? p : p.text)).join('');
+      expect(text).not.toMatch(/early.warning/i);
+    }
+    const perf = rows.find((r) => r.name === 'Agreement drift')!;
+    expect(perf.parts).toContainEqual({ term: 'cusum', text: 'running-total limit 4 (CUSUM)' });
+    for (const r of rows) {
+      for (const p of r.parts ?? []) if (typeof p === 'string') expect(p).not.toMatch(/p below/);
+    }
+    expect(perf.parts).toContainEqual({ term: 'alpha', text: 'p below 0.01' });
+  });
+
+  it('names a period from the exam date in UTC, whatever offset it was written with', () => {
+    const [b] = stopRuleTriggers(sample, drift);
+    const t = { ...b!, window: { ...b!.window, monitoring: { n: 5, from: '2024-03-01T01:00:00+03:00', to: '2024-04-10T00:00:00Z' } } };
+    expect(firingPeriod(t)).toBe('Feb to Apr 2024');
+  });
+
+  it('a firing with no rule name and an empty label is a "Stop rule"', () => {
+    const [b] = stopRuleTriggers(sample, drift);
+    const e = { key: 'rule:x|1', trigger: { ...b!, ruleName: '', ruleLabel: '' } };
+    expect(firingRuleName(e)).toBe('Stop rule');
+  });
+
+  it('with no exam records loaded, the steps that need them are not offered', () => {
+    const [t] = customRuleTriggers([{ ...agreementRule, minN: 30 }], { records: sample, reference: 'read', drift: null });
+    expect(nextSteps(t!, { records: false })).toEqual([]);
+    const [b] = stopRuleTriggers(sample, drift).filter((x) => x.layer === 'input');
+    expect(nextSteps(b!, { records: false }).map((s) => s.id)).toEqual(['open-inputs']);
+  });
+
+  it('the week before week 1 of 2021 is week 53 of 2020', () => {
+    expect(prevPeriod('2021-W01', 'week')).toBe('2020-W53');
+    expect(prevPeriod('2024-W01', 'week')).toBe('2023-W52');
+    expect(prevPeriod('2024-01', 'month')).toBe('2023-12');
+  });
+
+  it('the exams behind a firing are whole periods, so the count, the table and the chart agree', () => {
+    const range = { from: '2024-03-03T00:00:00Z', to: '2024-03-17T00:00:00Z' };
+    const r = examPeriods(sample, range, 'month');
+    expect(r.periods).toEqual(['2024-03']);
+    expect(r.label).toBe('Periods touching 3 to 17 Mar 2024 (Mar 2024)');
+    expect(r.records.length).toBe(sample.filter((x) => x.examDate.startsWith('2024-03')).length);
+    const weeks = examPeriods(sample, range, 'week');
+    expect(weeks.periods).toEqual(['2024-W09', '2024-W10', '2024-W11']);
+    expect(weeks.label).toBe('Periods touching 3 to 17 Mar 2024 (Weeks 9 to 11, 2024)');
+  });
+
+  it('announces new firings once, in one short line', () => {
+    expect(newFiringsAnnouncement(null, 3)).toBeNull();
+    expect(newFiringsAnnouncement(3, 3)).toBeNull();
+    expect(newFiringsAnnouncement(3, 2)).toBeNull();
+    expect(newFiringsAnnouncement(2, 3)).toBe('1 new alert waits for a decision.');
+    expect(newFiringsAnnouncement(0, 4)).toBe('4 new alerts wait for a decision.');
   });
 });

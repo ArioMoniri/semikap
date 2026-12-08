@@ -48,7 +48,7 @@ import {
   type StepId,
 } from '../lib/ui/getting-started';
 import { PRIVACY_NOTE } from '../lib/ui/privacy';
-import { formatDate } from '../lib/ui/format';
+import { formatLocalMinute } from '../lib/ui/format';
 import { cn } from '../lib/ui/cn';
 import { Button } from './ui/Button';
 import { Progress } from './ui/Progress';
@@ -438,7 +438,7 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
                         {r.count > 1 && <span className="text-muted"> · {r.count} alerts</span>}
                       </div>
                       <div className="break-words text-caption text-muted">
-                        {r.model} · waiting since {formatDate(r.since)}
+                        {r.model} · waiting since {formatLocalMinute(r.since)}
                       </div>
                     </div>
                     <Button

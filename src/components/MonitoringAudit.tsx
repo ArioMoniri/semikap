@@ -24,7 +24,7 @@ import { checkAuditAnchor, verifyAuditFile, type AuditFileCheck } from '../lib/m
 import { ReasonNeedsConfirmation, STOP_DECISIONS, decisionLabel, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
 import type { PhiWarning } from '../lib/benchmark/network-log';
 import { IDENTIFIER_CHECK_NOTE, NO_IDENTIFIERS_HINT, identifierKinds } from '../lib/ui/identifiers';
-import { count } from '../lib/ui/format';
+import { count, formatLocalMinute } from '../lib/ui/format';
 import { Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { Tag } from './ui/Tag';
@@ -33,9 +33,8 @@ import { Term } from './ui/Term';
 const FIELD =
   'rounded-sm border border-line-control bg-raised px-2 text-body-sm text-fg hover:border-muted';
 
-function minute(s: string): string {
-  return s.slice(0, 16).replace('T', ' ');
-}
+/** When it happened, in local time, the same way as Home's alert card. */
+const minute = formatLocalMinute;
 
 /** A full SHA-256 the user can select or copy, to write down or compare. */
 function HashWithCopy({ hash, testId }: { hash: string; testId: string }) {
@@ -68,6 +67,8 @@ export interface FiringActions {
   onStep(step: Exclude<NextStepId, 'compare-before'>, entry: StopRuleEntry): void;
   /** The firing's periods next to as many periods just before, or null when there are none to compare. */
   compare(entry: StopRuleEntry): { metric: string; before: PeriodEstimate; fired: PeriodEstimate } | null;
+  /** Exam records are loaded: the steps that read them can be offered. */
+  records: boolean;
 }
 
 const f3 = (n: number) => (Number.isFinite(n) ? n.toFixed(3) : 'n/a');
@@ -261,7 +262,7 @@ function FiringItem({ rule, decidedBy, onDecide, actions }: { rule: StopRuleEntr
   const pending = rule.status === 'pending';
   const title = firingTitle(t);
   const period = firingPeriod(t);
-  const steps = nextSteps(t);
+  const steps = nextSteps(t, { records: actions.records });
   const compared = comparing ? actions.compare(rule) : null;
   return (
     <li className="border-t border-line py-1.5" data-testid="stop-rule">

@@ -526,6 +526,8 @@ test('after Add the suggested rule, focus is on the new rule, not lost; the noti
   expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('TR');
   const notice = page.getByRole('status').filter({ hasText: 'Rule created.' });
   await expect(notice).toBeVisible();
+  // The new firing is announced once, politely, in one line.
+  await expect(page.getByTestId('alerts-arrivals')).toHaveText('1 new alert waits for a decision.');
   // Tab goes on from the row to its Remove button.
   await page.keyboard.press('Tab');
   await expect(row.getByRole('button', { name: /^Remove rule/ })).toBeFocused();
@@ -604,11 +606,23 @@ test('Open the exams behind it shows Agreement for that period only, until Show 
   await firing.getByRole('button', { name: 'Open the exams behind it' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Agreement' })).toBeVisible();
   const range = panel(page).getByTestId('exam-range');
-  await expect(range).toContainText(/2024-04-\d\d to 2024-05-\d\d/);
+  // Whole periods, so the count, the table and the chart agree.
+  await expect(range).toContainText(/Periods touching \d{1,2} Apr to \d{1,2} May 2024 \(Apr to May 2024\), \d+ exams/);
   await expect(range).toBeFocused();
   await expect(panel(page).getByTestId('monitoring-periods').getByRole('row')).toHaveCount(3);
   await expect(panel(page).getByTestId('monitoring-summary')).toContainText(/Exams analysed\s*61 /);
   await range.getByRole('button', { name: 'Show all exams' }).click();
+  await expect(range).toHaveCount(0);
+  await expect(panel(page).getByTestId('monitoring-periods').getByRole('row')).toHaveCount(7);
+
+  // Importing records again drops the filter: it belonged to the exams it was opened on.
+  await openTab(page, 'Alerts');
+  await group.getByRole('button', { name: /^Agreement below 0\.85 for 2 months/ }).click();
+  await firing.getByRole('button', { name: /^Waiting for a decision/ }).click();
+  await firing.getByRole('button', { name: 'Open the exams behind it' }).click();
+  await expect(range).toBeVisible();
+  await panel(page).getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles('examples/monitoring/sample.ndjson');
+  await expect(panel(page)).toContainText('200 exams');
   await expect(range).toHaveCount(0);
   await expect(panel(page).getByTestId('monitoring-periods').getByRole('row')).toHaveCount(7);
   expect(errors).toEqual([]);

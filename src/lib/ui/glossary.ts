@@ -285,7 +285,7 @@ const ENTRIES = [
   },
   {
     id: 'cusum',
-    label: 'Early-warning limit',
+    label: 'Running-total limit',
     technical: 'CUSUM',
     definition:
       'Adds up small changes exam by exam and fires once the running total passes the limit.',
