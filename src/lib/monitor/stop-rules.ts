@@ -18,6 +18,7 @@ import { splitWindows, type DriftAlarm, type DriftLayer, type WindowConfig } fro
 import type { EmbeddingDriftResult } from './embedding-drift';
 import type { MonitorRecord } from './schema';
 import { formatP } from '../ui/format';
+import { scanIdentifierText, type PhiWarning } from '../benchmark/network-log';
 
 export type StopDecision = 'continue' | 'pause' | 'retrain-escalate';
 
@@ -308,19 +309,38 @@ export function alarmRaisedEvents(log: readonly AuditRecord[], triggers: readonl
 }
 
 /**
+ * A decision reason that looks like it holds a patient identifier (a record
+ * number, a date, a name, …; the identifier scan of the benchmark bundle).
+ * The audit log cannot be edited later, so the person confirms first.
+ * `warnings` carry redacted samples only.
+ */
+export class ReasonNeedsConfirmation extends Error {
+  constructor(readonly warnings: PhiWarning[]) {
+    super('The reason looks like it contains a patient identifier; confirm before it goes into the audit log.');
+    this.name = 'ReasonNeedsConfirmation';
+  }
+}
+
+/**
  * The `alarm.acknowledged` event that records a person's decision on a
  * stop-rule event. Throws when the decision is not one of
- * {@link STOP_DECISIONS}, or the reason or the decider is blank.
+ * {@link STOP_DECISIONS}, or the reason or the decider is blank, and throws
+ * {@link ReasonNeedsConfirmation} when the reason looks like it holds an
+ * identifier and `identifiersConfirmed` is not set.
  */
 export function decisionEvent(
   rule: Pick<StopRuleEntry, 'seq' | 'key'>,
-  input: { decision: StopDecision; reason: string; decidedBy: string },
+  input: { decision: StopDecision; reason: string; decidedBy: string; identifiersConfirmed?: boolean },
 ): AuditEvent {
   if (!STOP_DECISIONS.some((d) => d.value === input.decision)) throw new Error(`unknown decision "${String(input.decision)}"`);
   const reason = input.reason.trim();
   const decidedBy = input.decidedBy.trim();
   if (!reason) throw new Error('a reason is required');
   if (!decidedBy) throw new Error('who decided is required');
+  if (!input.identifiersConfirmed) {
+    const warnings = scanIdentifierText([reason], 'decision reason');
+    if (warnings.length > 0) throw new ReasonNeedsConfirmation(warnings);
+  }
   return {
     kind: 'alarm.acknowledged',
     actor: decidedBy,

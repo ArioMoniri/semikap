@@ -93,7 +93,15 @@ test('alarms open stop-rule events that need a decision, and everything lands in
   await first.getByRole('combobox').selectOption('pause');
   const record = first.getByRole('button', { name: 'Record decision' });
   await expect(record).toBeDisabled();
+  await expect(first).toContainText("Don't type patient names or IDs.");
+  // A reason that looks like it names a patient is held back until confirmed or edited.
+  await first.getByRole('textbox').fill('Checked with Smith, John, MRN 1234567.');
+  await record.click();
+  await expect(first.getByRole('alert')).toContainText('looks like it contains record numbers, names');
+  await expect(first.getByRole('button', { name: 'Record anyway' })).toBeVisible();
+  await expect(first).toContainText('Waiting for a decision');
   await first.getByRole('textbox').fill('Positive rate rose on one scanner; paused while 20 cases are reviewed.');
+  await expect(first.getByRole('button', { name: 'Record anyway' })).toHaveCount(0);
   await record.click();
   await expect(first).toContainText(/Pause the model by .+: Positive rate rose on one scanner/);
   await expect(stop.locator('summary')).toHaveText(/(\d+) events, \d+ waiting/);

@@ -514,9 +514,11 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     downloadText(file, auditLogToNdjson(log, { profile: actor }), 'application/x-ndjson');
   }
 
-  async function onDecide(rule: StopRuleEntry, decision: StopDecision, reason: string) {
+  async function onDecide(rule: StopRuleEntry, decision: StopDecision, reason: string, identifiersConfirmed = false) {
+    // Throws ReasonNeedsConfirmation before anything is logged; the form asks.
+    const event = decisionEvent(rule, { decision, reason, decidedBy: actor, identifiersConfirmed });
     await flushSettings();
-    await appendAudit([decisionEvent(rule, { decision, reason, decidedBy: actor })]);
+    await appendAudit([event]);
   }
   const subgroups = useMemo(
     () => (monitor.length === 0 ? null : monitorSubgroups(monitor, subField, subMetric, { reference, minN })),

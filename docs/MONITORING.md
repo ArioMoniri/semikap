@@ -365,6 +365,13 @@ who decided, which is the name of the open profile. A decision can be changed la
 decision is kept, and the latest one is the event's status. TAMIAS does not stop the model
 itself: it records what the people responsible decided.
 
+The reason goes into the audit log, which cannot be edited, so the form says "Don't type patient
+names or IDs." and runs the bundle's identifier scan on the reason before it is logged
+(`decisionEvent` in `stop-rules.ts`, `scanIdentifierText` in `src/lib/benchmark/network-log.ts`:
+record numbers, dates, names written "Surname, Given", phone numbers, email addresses). When it
+matches, nothing is logged until the person edits the reason or chooses **Record anyway**; the
+warning shows redacted samples only.
+
 An alarm with the same rule, layer, field, stratum, direction, onset exam, model version and
 encoder is recorded once, however often the report is rebuilt or the file re-imported. Changing a limit or
 the baseline can make new alarms fire, and those open new events. Alarms are only raised once the

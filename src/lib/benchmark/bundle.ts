@@ -25,7 +25,7 @@ import type { StoredDicomDataset } from '../datasets/dicom-manifest';
 import type { RegistryEntry } from '../registry/registry';
 import { buildModelRecord } from '../registry/model-record';
 import { zipStored } from '../export/zip';
-import { scanForPhi, type NetworkAudit, type PhiWarning } from './network-log';
+import { scanIdentifierText, type NetworkAudit, type PhiWarning } from './network-log';
 import { pseudonym, sanitizeForExport } from './export-privacy';
 
 /** The scored cases as a dataset manifest, with the image hashes the records carry. */
@@ -124,8 +124,7 @@ export function scanIdentifiers(records: readonly BenchmarkRecord[]): PhiWarning
     if (r.case.patientId) names.add(r.case.patientId);
     for (const c of r.classificationCases ?? []) names.add(c.caseId);
   }
-  // File names separate words with underscores, which regex word boundaries do not.
-  return scanForPhi([...names].map((n) => n.replace(/_/g, ' ')).join('\n')).map((w) => ({ ...w, field: 'case, image or dataset name' }));
+  return scanIdentifierText(names, 'case, image or dataset name');
 }
 
 async function sha256Hex(data: Uint8Array): Promise<string> {

@@ -9,7 +9,9 @@ import { useState } from 'react';
 import { AlertTriangle, CheckCircle2, Copy, Download, ShieldCheck } from 'lucide-react';
 import type { AuditRecord, AuditVerification } from '../lib/monitor/audit-log';
 import { checkAuditAnchor, verifyAuditFile, type AuditFileCheck } from '../lib/monitor/audit-check';
-import { STOP_DECISIONS, comparedText, decisionLabel, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
+import { ReasonNeedsConfirmation, STOP_DECISIONS, comparedText, decisionLabel, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
+import type { PhiWarning } from '../lib/benchmark/network-log';
+import { NO_IDENTIFIERS_HINT, identifierKinds } from '../lib/ui/identifiers';
 import { count } from '../lib/ui/format';
 import { Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
@@ -33,24 +35,39 @@ function DecisionForm({
 }: {
   rule: StopRuleEntry;
   decidedBy: string;
-  onDecide: (rule: StopRuleEntry, decision: StopDecision, reason: string) => Promise<void>;
+  onDecide: (rule: StopRuleEntry, decision: StopDecision, reason: string, identifiersConfirmed?: boolean) => Promise<void>;
   onCancel?: () => void;
 }) {
   const [decision, setDecision] = useState<StopDecision>('continue');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  /** The reason looked like it holds an identifier: shown until confirmed or edited. */
+  const [flagged, setFlagged] = useState<PhiWarning[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(identifiersConfirmed: boolean) {
+    if (!reason.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onDecide(rule, decision, reason, identifiersConfirmed);
+      setReason('');
+      setFlagged(null);
+      onCancel?.();
+    } catch (e) {
+      if (e instanceof ReasonNeedsConfirmation) setFlagged(e.warnings);
+      else setError(`Could not record the decision: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <form
       className="mt-1 space-y-1 border-l border-line pl-2"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!reason.trim() || busy) return;
-        setBusy(true);
-        void onDecide(rule, decision, reason).finally(() => {
-          setBusy(false);
-          setReason('');
-          onCancel?.();
-        });
+        void submit(false);
       }}
     >
       <div className="flex flex-wrap items-center gap-2">
@@ -75,10 +92,33 @@ function DecisionForm({
         aria-label={`Reason for stop rule ${rule.seq}`}
         placeholder="Reason (required): what you checked and why"
         value={reason}
-        onChange={(e) => setReason(e.target.value)}
+        onChange={(e) => {
+          setReason(e.target.value);
+          setFlagged(null);
+        }}
         rows={2}
+        aria-describedby={`stop-rule-${rule.seq}-hint`}
         className={`${FIELD} block w-full py-1`}
       />
+      <div id={`stop-rule-${rule.seq}-hint`} className="text-subtle">
+        {NO_IDENTIFIERS_HINT} The reason goes into the audit log, which cannot be edited.
+      </div>
+      {flagged && (
+        <div role="alert" className="space-y-1 text-warning">
+          <div>
+            The reason looks like it contains {identifierKinds(flagged)} (for example {flagged.map((w) => w.sample).slice(0, 3).join(', ')}).
+            Edit it, or record it as it is.
+          </div>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void submit(true)}>
+            Record anyway
+          </Button>
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="text-danger">
+          {error}
+        </div>
+      )}
       <div className="flex gap-2">
         <Button size="sm" variant="outline" type="submit" disabled={!reason.trim() || busy}>
           Record decision
@@ -100,7 +140,7 @@ function StopRuleItem({
 }: {
   rule: StopRuleEntry;
   decidedBy: string;
-  onDecide: (rule: StopRuleEntry, decision: StopDecision, reason: string) => Promise<void>;
+  onDecide: (rule: StopRuleEntry, decision: StopDecision, reason: string, identifiersConfirmed?: boolean) => Promise<void>;
 }) {
   const [again, setAgain] = useState(false);
   const t = rule.trigger;
@@ -154,7 +194,7 @@ export function StopRuleList({
 }: {
   rules: StopRuleEntry[];
   decidedBy: string;
-  onDecide: (rule: StopRuleEntry, decision: StopDecision, reason: string) => Promise<void>;
+  onDecide: (rule: StopRuleEntry, decision: StopDecision, reason: string, identifiersConfirmed?: boolean) => Promise<void>;
 }) {
   const pending = rules.filter((r) => r.status === 'pending').length;
   return (

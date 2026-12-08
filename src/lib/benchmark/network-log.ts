@@ -135,6 +135,16 @@ function overlaps(
 }
 
 /**
+ * The identifier scan for names and short free text (case and file names,
+ * reasons typed into the audit log): {@link scanForPhi} with underscores read
+ * as spaces, since file names separate words with them and regex word
+ * boundaries do not. Each warning names `field`.
+ */
+export function scanIdentifierText(texts: Iterable<string>, field: string): PhiWarning[] {
+  return scanForPhi([...texts].map((n) => n.replace(/_/g, ' ')).join('\n')).map((w) => ({ ...w, field }));
+}
+
+/**
  * Scan free text for strings that look like protected health information.
  * @param text the text about to be exported.
  * @returns at most {@link MAX_WARNINGS} warnings, one per distinct matched

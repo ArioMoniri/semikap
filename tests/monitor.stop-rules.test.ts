@@ -6,6 +6,7 @@ import { parseMonitorNdjson, type MonitorRecord } from '../src/lib/monitor/schem
 import { embeddingDrift } from '../src/lib/monitor/embedding-drift';
 import { encoderVersion } from '../src/lib/monitor/embedding-sets';
 import {
+  ReasonNeedsConfirmation,
   STOP_DECISIONS,
   alarmRaisedEvents,
   comparedText,
@@ -291,5 +292,31 @@ describe('what a window-test alarm compares (#57)', () => {
     const tr = ks.data.trigger as Record<string, unknown>;
     expect(Object.keys(tr)).toEqual(expect.arrayContaining(['statistic', 'threshold', 'compared', 'pValue', 'statisticName']));
     expect((await verifyAuditLog(log)).ok).toBe(true);
+  });
+});
+
+describe('decision reasons are scanned for identifiers', () => {
+  const rule = { seq: 3, key: 'k' };
+
+  it('asks for confirmation when the reason looks like it holds a patient identifier', () => {
+    let err: unknown;
+    try {
+      decisionEvent(rule, { decision: 'pause', reason: 'Checked MRN 1234567 with Smith, John.', decidedBy: 'Dr A' });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ReasonNeedsConfirmation);
+    const kinds = (err as ReasonNeedsConfirmation).warnings.map((w) => w.kind);
+    expect(kinds).toEqual(expect.arrayContaining(['mrn', 'name-like']));
+    // Samples are redacted; the reason itself is not in the error.
+    expect(JSON.stringify((err as ReasonNeedsConfirmation).warnings)).not.toContain('1234567');
+  });
+
+  it('records the reason once the person confirms, and a clean reason at once', () => {
+    const e = decisionEvent(rule, { decision: 'pause', reason: 'Checked MRN 12345678.', decidedBy: 'Dr A', identifiersConfirmed: true });
+    expect(e.data.reason).toBe('Checked MRN 12345678.');
+    expect(decisionEvent(rule, { decision: 'continue', reason: 'Positive rate rose on one scanner; paused while 20 cases are reviewed.', decidedBy: 'Dr A' }).kind).toBe(
+      'alarm.acknowledged',
+    );
   });
 });

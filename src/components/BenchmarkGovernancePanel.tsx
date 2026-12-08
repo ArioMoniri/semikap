@@ -36,15 +36,8 @@ import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
 import { governancePrerequisites } from '../lib/ui/prerequisites';
 import { InlineMessage } from './ui/Panel';
 import { count } from '../lib/ui/format';
+import { identifierKinds } from '../lib/ui/identifiers';
 
-const PHI_KIND = {
-  mrn: 'record numbers',
-  ssn: 'social security numbers',
-  date: 'dates',
-  'name-like': 'names',
-  phone: 'phone numbers',
-  email: 'email addresses',
-} as const;
 
 interface Props {
   profileId: string | null;
@@ -320,7 +313,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
         <InlineMessage tone="warning" role="alert">
           <p>
             Some case, image or dataset names look like{' '}
-            {[...new Set(pendingBundle.map((w) => PHI_KIND[w.kind]))].join(', ')} (for example{' '}
+            {identifierKinds(pendingBundle)} (for example{' '}
             {pendingBundle.map((w) => w.sample).slice(0, 3).join(', ')}). The bundle replaces every name with a
             pseudonym of this profile and leaves patient ids out, but check the names before sharing it.
           </p>
