@@ -280,6 +280,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **A DICOM-SEG opened with its series lands on the segment.** TAMIAS moved to the segment while
+  OHIF was still replacing the SEG viewport with the image series, so the move could be lost and
+  the study stayed on the SEG's first segmented slice (often an almost empty edge slice). It now
+  waits for OHIF to finish that viewport, then moves; if OHIF has not finished it within 4 s it moves
+  anyway, and once more when OHIF finishes, unless the view was moved by hand. Seen as an
+  intermittent e2e failure under load.
+- **Offline, the viewer says "connect once" instead of "Starting viewer…" for good.** When the
+  viewer's page failed before the shell started listening, the shell was never told. Back online,
+  a viewer reload that fails because the connection is not quite back is tried again after 1, 2, 4
+  and 8 s, and the viewer no longer says "No study open" while it is reloading, so an open waits for
+  it instead of timing out after two minutes. A viewer file that fails to load offline is acted on at
+  once instead of at the next one-second check.
+- **CI runs the Playwright suite** (Chromium) on the build, and keeps the report when it fails.
 - **Two imports of the same file are no longer mixed (#85).** New comparison › Results to compare
   lists each import of a file, and each batch run, as its own choice ("study.csv · imported 12:04",
   with "(2)" for two in the same second), so a comparison binds one import. The setup's saved draft

@@ -32,6 +32,16 @@ export type PackStatus = Record<PackPart, boolean>;
 
 export const CONNECT_ONCE = 'Connect once to download the viewer and model runtime, then this works offline.';
 
+/**
+ * Delay before reloading the viewer again when a reload made because the
+ * connection came back still failed (null: stop and say so). The browser
+ * fires "online" before every request can get through: the first reload often
+ * reached the service worker while it was still offline. 1, 2, 4, 8 s.
+ */
+export function viewerReloadDelayMs(failedAttempts: number): number | null {
+  return failedAttempts >= 1 && failedAttempts <= 4 ? 1_000 * 2 ** (failedAttempts - 1) : null;
+}
+
 /** A viewer or model runtime file is missing offline. Its message is CONNECT_ONCE. */
 export class OfflineAssetsError extends Error {
   constructor() {

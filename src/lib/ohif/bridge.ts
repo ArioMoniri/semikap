@@ -118,7 +118,9 @@ export interface OhifWindowLike {
       ): void;
     };
     measurementService?: PubSub & { getMeasurements(): Array<Record<string, unknown>> };
-    cornerstoneViewportService?: {
+    cornerstoneViewportService?: Partial<PubSub> & {
+      /** What a viewport was last mounted with (`getViewportData().data`: its display sets). */
+      getViewportInfo?(viewportId: string): { getViewportData?(): unknown } | undefined;
       getCornerstoneViewport(
         viewportId: string
       ):
@@ -152,6 +154,7 @@ export interface OhifWindowLike {
   location: { origin: string; pathname: string; search: string; replace?(url: string): void };
   dispatchEvent(e: Event): boolean;
   addEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
+  removeEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
   performance?: { timeOrigin: number };
   focus?(): void;
   console?: { error(...args: unknown[]): void };
@@ -282,6 +285,17 @@ export class OhifBridge {
   private provenance = new SegmentProvenance();
   /** OHIF documents whose segmentation edits are tracked. */
   private editWatched = new WeakSet<object>();
+  /**
+   * How long, once a SEG / RTSTRUCT is loaded, to wait for OHIF to finish the
+   * viewport it hydrates before moving to the segment anyway. OHIF may never
+   * report it: no hydration, or no remount because the image series is
+   * already the one shown.
+   */
+  settleCapMs = 4_000;
+  /** How long after such a move a late hydration still brings the view back to the segment. */
+  lateSettleMs = 15_000;
+  /** Stops the watch for a late hydration (see showAnnotationSeries). */
+  private stopLateSettle: (() => void) | null = null;
 
   constructor(
     private readonly getWindow: () => OhifWindowLike | null,
@@ -321,9 +335,16 @@ export class OhifBridge {
     this.unavailableListeners.forEach((cb) => cb(on));
   }
 
-  /** Called whenever the viewer becomes unavailable or available again. Returns an unsubscribe. */
+  /**
+   * Called at once with whether the viewer is unavailable now, then whenever
+   * that changes. Returns an unsubscribe. The current state matters: the
+   * viewer iframe can fail (the browser's error page offline) and be marked
+   * unavailable before the shell subscribes; told only of later changes, the
+   * shell then showed "Starting viewer…" for good.
+   */
   onUnavailableChange(cb: (on: boolean) => void): () => void {
     this.unavailableListeners.add(cb);
+    cb(this.unavailable);
     return () => this.unavailableListeners.delete(cb);
   }
 
@@ -558,7 +579,8 @@ export class OhifBridge {
       }
       // The connection may drop while OHIF loads the study: if a viewer file
       // then fails to load, or nothing moves for a while, say so plainly.
-      if (this.unavailable || Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
+      // A file that just failed is checked at once, not at the next tick.
+      if (this.unavailable || this.assetFailedAt > checked || Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
         checked = Date.now();
         await this.failIfAssetsMissing(this.assetFailedAt >= t0 || Date.now() - movedAt >= this.offlineStallMs);
       }
@@ -889,26 +911,116 @@ export class OhifBridge {
     const better = annotationSeriesLabel({ ...(ds.instance ?? {}), Modality: ds.Modality, SeriesDescription: ds.SeriesDescription });
     if (better) ds.SeriesDescription = better;
     const known = new Set(s.segmentationService.getSegmentations().map((x) => x.segmentationId));
-    const before = known.size;
+    const viewportId = s.viewportGridService.getActiveViewportId();
     this.viewerErrors = [];
-    s.viewportGridService.setDisplaySetsForViewport?.({
-      viewportId: s.viewportGridService.getActiveViewportId(),
-      displaySetInstanceUIDs: [ds.displaySetInstanceUID],
-    });
-    if (ds.Modality !== 'SEG' && ds.Modality !== 'RTSTRUCT') return;
-    const t0 = Date.now();
-    for (;;) {
-      if (this.services().segmentationService.getSegmentations().length > before) {
-        await this.showNewSegment(known);
-        return;
+    this.stopLateSettle?.();
+    const hydration =
+      ds.Modality === 'SEG' || ds.Modality === 'RTSTRUCT' ? this.watchHydration(viewportId, ds.displaySetInstanceUID, known) : null;
+    let handedOver = false;
+    try {
+      s.viewportGridService.setDisplaySetsForViewport?.({ viewportId, displaySetInstanceUIDs: [ds.displaySetInstanceUID] });
+      if (!hydration) return;
+      const t0 = Date.now();
+      let loadedAt = 0;
+      for (;;) {
+        if (hydration.loaded()) {
+          // Move to the segment only on the viewport OHIF keeps: a jump made
+          // on the annotation viewport it is replacing is lost, and the new
+          // one opens where that viewport was when OHIF hydrated it (the
+          // SEG's first segmented slice, often an almost empty edge slice).
+          // OHIF may never report that viewport, so not longer than
+          // settleCapMs; if it does report it later, move again then.
+          loadedAt ||= Date.now();
+          const settled = hydration.settled();
+          if (settled !== false || Date.now() - loadedAt > this.settleCapMs) {
+            await this.showNewSegment(known);
+            if (settled === false) handedOver = this.jumpAgainOnLateSettle(hydration, known);
+            return;
+          }
+        } else {
+          const errors = [...new Set(this.viewerErrors)].slice(-3).join('; ');
+          if (errors && Date.now() - t0 > 2_000) throw new Error(`The viewer could not load the ${ds.Modality} series (${errors}).`);
+          if (Date.now() - t0 > timeoutMs) {
+            throw new Error(`The viewer did not load the ${ds.Modality} series within ${Math.round(timeoutMs / 1000)} s.`);
+          }
+        }
+        await sleep(150);
       }
-      const errors = [...new Set(this.viewerErrors)].slice(-3).join('; ');
-      if (errors && Date.now() - t0 > 2_000) throw new Error(`The viewer could not load the ${ds.Modality} series (${errors}).`);
-      if (Date.now() - t0 > timeoutMs) {
-        throw new Error(`The viewer did not load the ${ds.Modality} series within ${Math.round(timeoutMs / 1000)} s.`);
-      }
-      await sleep(150);
+    } finally {
+      if (!handedOver) hydration?.stop();
     }
+  }
+
+  /**
+   * After a move made without OHIF reporting the hydrated viewport: if it
+   * reports it within lateSettleMs, move to the segment again, since that
+   * mount put the view back where the annotation viewport was. Not once the
+   * person scrolls, clicks or types in the viewer, opens something else, or
+   * the segmentation is gone. Owns `hydration` from here and stops it.
+   */
+  private jumpAgainOnLateSettle(
+    hydration: { loaded(): boolean; settled(): boolean | null; stop(): void },
+    known: ReadonlySet<string>
+  ): boolean {
+    const w = this.getWindow();
+    const seq = this.openSeq;
+    const inputs = ['wheel', 'keydown', 'pointerdown', 'touchstart'];
+    let moved = false;
+    const onInput = () => void (moved = true);
+    for (const t of inputs) w?.addEventListener?.(t, onInput, true);
+    const deadline = Date.now() + this.lateSettleMs;
+    const stop = () => {
+      clearInterval(timer);
+      for (const t of inputs) w?.removeEventListener?.(t, onInput, true);
+      hydration.stop();
+      if (this.stopLateSettle === stop) this.stopLateSettle = null;
+    };
+    const timer = setInterval(() => {
+      if (moved || this.openSeq !== seq || this.getWindow() !== w || !hydration.loaded() || Date.now() > deadline) return stop();
+      if (!hydration.settled()) return;
+      stop();
+      void this.showNewSegment(known);
+    }, 150);
+    this.stopLateSettle = stop;
+    return true;
+  }
+
+  /**
+   * Follow OHIF while it shows a SEG / RTSTRUCT in `viewportId`. OHIF mounts
+   * an annotation viewport, loads the series into a segmentation, then
+   * hydrates it: the viewport is mounted again on the image series it labels,
+   * at the position the annotation viewport had at that moment, and
+   * VIEWPORT_DATA_CHANGED is broadcast once that mount (position included)
+   * is done. `loaded()`: a segmentation not in `known` exists. `settled()`:
+   * that last mount has finished; null when this OHIF has no such event.
+   * Subscribe before showing the series, so the event cannot be missed.
+   */
+  private watchHydration(
+    viewportId: string,
+    annotationUID: string,
+    known: ReadonlySet<string>
+  ): { loaded(): boolean; settled(): boolean | null; stop(): void } {
+    const s = this.services();
+    const loaded = () => s.segmentationService.getSegmentations().some((x) => !known.has(x.segmentationId));
+    const cvs = s.cornerstoneViewportService;
+    const event = cvs?.EVENTS?.VIEWPORT_DATA_CHANGED;
+    if (!cvs?.subscribe || !event) return { loaded, settled: () => null, stop: () => undefined };
+    let settled = false;
+    const sub = cvs.subscribe(event, (payload) => {
+      const p = (payload ?? {}) as { viewportId?: string; viewportData?: { data?: unknown } };
+      // Only the mount that follows the load: the annotation viewport's own
+      // mount lists the annotation series, and the image viewport shown
+      // before it can finish late, before anything is loaded.
+      if (p.viewportId !== viewportId || !loaded()) return;
+      const data = p.viewportData?.data;
+      const shown = (Array.isArray(data) ? data : data ? [data] : []) as Array<{ displaySetInstanceUID?: string }>;
+      if (shown.some((d) => d.displaySetInstanceUID === annotationUID)) return;
+      // A mount that was replaced by a newer one before it finished.
+      const current = cvs.getViewportInfo?.(viewportId)?.getViewportData?.();
+      if (current && current !== p.viewportData) return;
+      settled = true;
+    });
+    return { loaded, settled: () => settled, stop: () => sub.unsubscribe() };
   }
 
   /**
@@ -968,6 +1080,7 @@ export class OhifBridge {
 
   /** Scroll the active viewport to `index`: cornerstone's jumpToSlice, else the viewport's own API. */
   private async scrollActiveViewport(index: number): Promise<void> {
+    this.stopLateSettle?.();
     const vp = this.activeViewport();
     if (!vp?.element) return;
     try {
