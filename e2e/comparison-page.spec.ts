@@ -343,6 +343,8 @@ test('freezing pins the settings, offers the bundle, checks it, and unfreezing a
   await freeze.getByRole('button', { name: 'Freeze comparison' }).click();
   await expect(result.getByTestId('frozen-chip')).toHaveText(/^\s*Frozen \d{1,2} [A-Z][a-z]{2} \d{4}$/);
   await expect(freeze).toContainText('48 results from 1 file');
+  // Imported results carry no label-list stamp; the freeze says so rather than guess.
+  await expect(freeze.getByTestId('frozen-label-list')).toHaveText('Not recorded on these results');
   await expect(freeze.getByTestId('bundle-prerequisite')).toHaveCount(0);
 
   // Read-only settings in Statistics, at the frozen α.
@@ -410,7 +412,7 @@ test('an edited result never changes a frozen comparison silently (#97)', async 
   await expect(result.getByTestId('frozen-chip')).toBeVisible();
   await expect(freeze.getByRole('button', { name: 'Download reproducibility bundle' })).toBeEnabled();
 
-  // Change one stored value in place (same record id), as an edit would.
+  // Change one stored value in place (same record id), as an edit would, and score it under a label list.
   await page.evaluate(async () => {
     const root = await navigator.storage.getDirectory();
     const dir = await root.getDirectoryHandle('tamias-benchmarks');
@@ -418,8 +420,10 @@ test('an edited result never changes a frozen comparison silently (#97)', async 
       if (!/^runs__u_.+\.ndjson$/.test(name) || handle.kind !== 'file') continue;
       const file = handle as FileSystemFileHandle;
       const lines = (await (await file.getFile()).text()).trim().split('\n');
-      const first = JSON.parse(lines[0]!) as { segmentation: { dice: number }[] };
+      const first = JSON.parse(lines[0]!) as { segmentation: { dice: number }[]; labelListId?: string; labelSchemaHash?: string };
       first.segmentation[0]!.dice = 0.01;
+      first.labelListId = 'list-other';
+      first.labelSchemaHash = '0badc0de';
       lines[0] = JSON.stringify(first);
       const w = await file.createWritable();
       await w.write(`${lines.join('\n')}\n`);
@@ -429,6 +433,7 @@ test('an edited result never changes a frozen comparison silently (#97)', async 
   await page.reload();
   await expect(result.getByTestId('frozen-chip')).toBeVisible();
   await expect(result.getByRole('alert')).toContainText('The results this comparison was frozen with changed');
+  await expect(result.getByRole('alert')).toContainText('some were scored with another label list');
   await tabs.getByRole('tab', { name: 'Report' }).click();
   await expect(freeze).toContainText('a bundle would not match the freeze');
   await expect(freeze.getByRole('button', { name: 'Download reproducibility bundle' })).toHaveCount(0);

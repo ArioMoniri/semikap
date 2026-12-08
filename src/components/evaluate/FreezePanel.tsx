@@ -10,11 +10,11 @@
 import { useId, useState } from 'react';
 import { FileArchive, Lock } from 'lucide-react';
 import type { Answer } from '../../lib/benchmark/answer';
-import { checkBundle, checkText, type BundleCheck } from '../../lib/benchmark/bundle';
+import { checkBundle, checkText, labelListText, type BundleCheck } from '../../lib/benchmark/bundle';
 import type { Comparison } from '../../lib/benchmark/comparisons';
 import { freezeState, frozenTime, historyChange, type ComparisonSettings, type InputsCheck } from '../../lib/benchmark/freeze';
 import type { BenchmarkRecord } from '../../lib/benchmark/types';
-import { loadLabelSchema } from '../../lib/labels/store';
+import { loadLabelLists } from '../../lib/labels/store';
 import type { RegistryEntry } from '../../lib/registry/registry';
 import { useComparisonStore } from '../../lib/state/comparisonStore';
 import { count } from '../../lib/ui/format';
@@ -68,7 +68,7 @@ export function FreezePanel({
         records: all,
         settings,
         salt: profileSalt(profileId),
-        labelList: loadLabelSchema(profileId),
+        labelLists: loadLabelLists(profileId).lists,
         now: new Date().toISOString(),
         definitionId: crypto.randomUUID(),
       });
@@ -131,17 +131,8 @@ export function FreezePanel({
                 </dd>
               </>
             )}
-            {f.labelList && (
-              <>
-                <dt className="text-muted">Label list</dt>
-                <dd>
-                  {f.labelList.name} ·{' '}
-                  <span className="font-mono" title={f.labelList.sha256}>
-                    {short(f.labelList.sha256)}
-                  </span>
-                </dd>
-              </>
-            )}
+            <dt className="text-muted">Label list</dt>
+            <dd data-testid="frozen-label-list">{labelListText(f)}</dd>
             <dt className="text-muted">Settings</dt>
             <dd>
               <span className="font-mono" title={f.settingsSha256}>

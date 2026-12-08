@@ -21,7 +21,7 @@
 
 import type { BenchmarkRecord } from './types';
 import type { Comparison } from './comparisons';
-import type { LabelSchema } from '../labels/schema';
+import type { LabelList } from '../labels/lists';
 import type { Adjustment } from '../stats/paired-t';
 import { comparisonModelHashes } from './definition';
 import { resultSetKey } from './result-sets';
@@ -71,6 +71,17 @@ export interface ReferenceIdentity {
   labelsSha256: string;
 }
 
+/** The label list a group of pinned results was scored with (lib/labels/stamp.ts). */
+export interface PinnedLabelList {
+  /** The list's id, or null when the results were scored with no list. */
+  labelListId: string | null;
+  /** Hash of the list's labels when they were scored. */
+  labelSchemaHash?: string;
+  /** The list's name at the freeze, when it was still kept. */
+  name?: string;
+  records: number;
+}
+
 export interface FrozenState {
   at: string;
   /** The benchmark definition's id, as the bundle names it. */
@@ -82,7 +93,12 @@ export interface FrozenState {
   files: PinnedFile[];
   modelHashes: string[];
   reference?: ReferenceIdentity;
-  labelList?: { name: string; sha256: string };
+  /** The label list each pinned result was scored with, grouped by list and version. */
+  labelLists: PinnedLabelList[];
+  /** Pinned results stored before label lists were recorded on results. */
+  unstampedRecords: number;
+  /** SHA-256 over every pinned result's id and label-list stamp, in id order. */
+  labelStampsSha256: string;
   settings: ComparisonSettings;
   settingsSha256: string;
 }
@@ -119,6 +135,44 @@ function contentSha256(records: readonly BenchmarkRecord[]): Promise<string> {
   return sha256Hex(canonical([...records].sort(byId)));
 }
 
+type Stamp = { labelListId: string | null; labelSchemaHash?: string };
+
+/** A result's label-list stamp, or null when it carries none (stored before stamps). */
+function stampOf(r: BenchmarkRecord): Stamp | null {
+  if (r.labelListId === undefined) return null;
+  return { labelListId: r.labelListId, ...(r.labelSchemaHash ? { labelSchemaHash: r.labelSchemaHash } : {}) };
+}
+
+const stampKey = (s: Stamp) => `${s.labelListId ?? ''}:${s.labelSchemaHash ?? ''}`;
+
+/** SHA-256 over each result's id and stamp: what label lists the pinned results were scored with. */
+function stampsSha256(records: readonly BenchmarkRecord[]): Promise<string> {
+  return sha256Hex(canonical([...records].sort(byId).map((r) => [r.id, stampOf(r)])));
+}
+
+function labelListsOf(
+  records: readonly BenchmarkRecord[],
+  lists: readonly LabelList[]
+): { labelLists: PinnedLabelList[]; unstampedRecords: number } {
+  const by = new Map<string, PinnedLabelList>();
+  let unstampedRecords = 0;
+  for (const r of records) {
+    const s = stampOf(r);
+    if (!s) {
+      unstampedRecords++;
+      continue;
+    }
+    const g = by.get(stampKey(s));
+    if (g) g.records++;
+    else {
+      const name = s.labelListId === null ? undefined : lists.find((l) => l.id === s.labelListId)?.schema.name;
+      by.set(stampKey(s), { ...s, ...(name ? { name } : {}), records: 1 });
+    }
+  }
+  const labelLists = [...by.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, g]) => g);
+  return { labelLists, unstampedRecords };
+}
+
 export function settingsSha256(s: ComparisonSettings): Promise<string> {
   return sha256Hex(canonical(s));
 }
@@ -140,7 +194,8 @@ export interface FreezeInput {
   settings: ComparisonSettings;
   /** The profile's salt: the reference set is fingerprinted on the pseudonymised cases, as the bundle's. */
   salt: string;
-  labelList?: LabelSchema | null;
+  /** The profile's label lists, to name the lists the results were scored with. */
+  labelLists?: readonly LabelList[];
   now: string;
   definitionId: string;
 }
@@ -165,7 +220,8 @@ export async function freezeState(input: FreezeInput): Promise<FrozenState> {
     files: await filesOf(records),
     modelHashes: comparisonModelHashes(input.comparison.models, records).sort(),
     ...(reference ? { reference } : {}),
-    ...(input.labelList ? { labelList: { name: input.labelList.name, sha256: await sha256Hex(canonical(input.labelList)) } } : {}),
+    ...labelListsOf(records, input.labelLists ?? []),
+    labelStampsSha256: await stampsSha256(records),
     settings: { ...settings, excluded: [...settings.excluded].sort() },
     settingsSha256: await settingsSha256({ ...settings, excluded: [...settings.excluded].sort() }),
   };
@@ -178,6 +234,8 @@ export interface InputsCheck {
   missing: number;
   /** Keys of the files whose pinned results changed or went. */
   changedFiles: string[];
+  /** Some pinned results now carry a label list (or version) none of them was frozen with. */
+  labelListChanged: boolean;
 }
 
 /** Whether a frozen comparison's results are still exactly what it was frozen with. */
@@ -186,7 +244,7 @@ export async function inputsCheck(frozen: FrozenState, records: readonly Benchma
   const found = records.filter((r) => ids.has(r.id));
   const missing = ids.size - new Set(found.map((r) => r.id)).size;
   if (missing === 0 && found.length === ids.size && (await contentSha256(found)) === frozen.inputsSha256)
-    return { same: true, missing: 0, changedFiles: [] };
+    return { same: true, missing: 0, changedFiles: [], labelListChanged: false };
   const now = new Map((await filesOf(found)).map((f) => [f.key, f]));
   const changedFiles = frozen.files
     .filter((f) => {
@@ -194,7 +252,12 @@ export async function inputsCheck(frozen: FrozenState, records: readonly Benchma
       return !n || n.sha256 !== f.sha256 || n.records !== f.records;
     })
     .map((f) => f.key);
-  return { same: false, missing, changedFiles };
+  const pinned = new Set(frozen.labelLists.map(stampKey));
+  const labelListChanged = found.some((r) => {
+    const s = stampOf(r);
+    return s !== null && !pinned.has(stampKey(s));
+  });
+  return { same: false, missing, changedFiles, labelListChanged };
 }
 
 /** What changed between two freezes of one comparison, in a line. */
@@ -230,7 +293,6 @@ export function isFrozenState(v: unknown): v is FrozenState {
   const f = v as Partial<FrozenState> | null;
   if (!f || typeof f !== 'object') return false;
   const ref = f.reference as Partial<ReferenceIdentity> | undefined;
-  const labels = f.labelList as { name?: unknown; sha256?: unknown } | undefined;
   return (
     isStr(f.at) &&
     isStr(f.definitionId) &&
@@ -240,7 +302,17 @@ export function isFrozenState(v: unknown): v is FrozenState {
     f.files.every((x: Partial<PinnedFile>) => !!x && isStr(x.key) && num(x.records) && isStr(x.sha256)) &&
     strings(f.modelHashes) &&
     (ref === undefined || (num(ref.caseCount) && isStr(ref.fingerprint) && isStr(ref.caseListSha256) && isStr(ref.labelsSha256))) &&
-    (labels === undefined || (isStr(labels.name) && isStr(labels.sha256))) &&
+    Array.isArray(f.labelLists) &&
+    f.labelLists.every(
+      (g: Partial<PinnedLabelList>) =>
+        !!g &&
+        (g.labelListId === null || isStr(g.labelListId)) &&
+        (g.labelSchemaHash === undefined || isStr(g.labelSchemaHash)) &&
+        (g.name === undefined || isStr(g.name)) &&
+        num(g.records)
+    ) &&
+    num(f.unstampedRecords) &&
+    isStr(f.labelStampsSha256) &&
     isSettings(f.settings) &&
     isStr(f.settingsSha256)
   );

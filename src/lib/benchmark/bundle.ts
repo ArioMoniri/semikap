@@ -28,7 +28,8 @@ import { zipStored } from '../export/zip';
 import { scanIdentifierText, type NetworkAudit, type PhiWarning } from './network-log';
 import { pseudonym, sanitizeForExport } from './export-privacy';
 import { answerReport, type Answer } from './answer';
-import type { ComparisonSettings, FrozenState } from './freeze';
+import type { ComparisonSettings, FrozenState, PinnedLabelList } from './freeze';
+import { count } from '../ui/format';
 import type { Comparison } from './comparisons';
 import { readZip } from '../export/zip';
 
@@ -300,13 +301,15 @@ export async function buildBenchmarkBundle(raw: BundleInput): Promise<BenchmarkB
           files: frozen.files,
           modelHashes: frozen.modelHashes,
           ...(frozen.reference ? { referenceSet: frozen.reference } : {}),
-          ...(frozen.labelList ? { labelList: frozen.labelList } : {}),
+          labelLists: frozen.labelLists,
+          unstampedResults: frozen.unstampedRecords,
+          labelStampsSha256: frozen.labelStampsSha256,
           settingsSha256: frozen.settingsSha256,
         }),
       ],
       ['settings.json', json({ ...frozen.settings, bootstrapSeed: BOOTSTRAP_SEED_NOTE })],
       ['statistics.json', scrub(json(statistics))],
-      ['METHODS.txt', scrub(methods(frozen.settings))]
+      ['METHODS.txt', scrub(methods(frozen.settings, labelListText(frozen)))]
     );
   }
   text.push([
@@ -345,8 +348,20 @@ const ADJUST: Record<string, string> = {
   none: 'none',
 };
 
+/** "Liver CT (version 1a2b3c4d)", or each list with its count when there are several. */
+export function labelListText(f: Pick<FrozenState, 'labelLists' | 'unstampedRecords'>): string {
+  const one = (g: PinnedLabelList) =>
+    `${g.name ?? (g.labelListId === null ? 'No label list' : 'A list no longer kept')}${g.labelSchemaHash ? ` (version ${g.labelSchemaHash})` : ''}`;
+  if (f.labelLists.length === 0) return 'Not recorded on these results';
+  if (f.labelLists.length === 1 && f.unstampedRecords === 0) return one(f.labelLists[0]!);
+  return [
+    ...f.labelLists.map((g) => `${one(g)}: ${count(g.records, 'result')}`),
+    ...(f.unstampedRecords ? [`not recorded: ${count(f.unstampedRecords, 'result')}`] : []),
+  ].join('; ');
+}
+
 /** The method notes: how the statistics in statistics.json were computed. */
-function methods(s: ComparisonSettings): string {
+function methods(s: ComparisonSettings, labelLists: string): string {
   return [
     'How the comparison was computed',
     '',
@@ -360,6 +375,7 @@ function methods(s: ComparisonSettings): string {
       : 'Equivalence margin: off.',
     s.excluded.length ? `Models left out: ${s.excluded.join(', ')}.` : 'No model left out.',
     'Counted results: each model\'s newest result per case.',
+    `Label list the results were scored with: ${labelLists}.`,
     `Bootstrap intervals (detail only) use seed ${BOOTSTRAP_SEED_NOTE}.`,
     '',
     'settings.json holds these settings; statistics.json the results; freeze.json the SHA-256 of every input.',
@@ -460,6 +476,7 @@ export async function checkBundle(zip: Uint8Array, c: Comparison): Promise<Bundl
       f['comparisonId'] === c.id &&
       f['definitionId'] === c.frozen.definitionId &&
       f['inputsSha256'] === c.frozen.inputsSha256 &&
+      f['labelStampsSha256'] === c.frozen.labelStampsSha256 &&
       f['settingsSha256'] === c.frozen.settingsSha256;
   } catch {
     sameFreeze = false;

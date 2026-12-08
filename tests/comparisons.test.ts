@@ -202,6 +202,9 @@ describe('freezing a saved comparison (#97)', () => {
     inputsSha256: 'i1',
     files: [{ key: 'import:aaaa1111', records: 2, sha256: 'f1' }],
     modelHashes: ['UNet-baseline@imported', 'nnUNet-3d@imported'],
+    labelLists: [{ labelListId: 'list-1', labelSchemaHash: '0a1b2c3d', name: 'Liver', records: 2 }],
+    unstampedRecords: 0,
+    labelStampsSha256: 'l1',
     settings: { metric: 'dice', mode: 'all-pairs' as const, baseline: '', adjust: 'holm' as const, alpha: 0.05, margin: 0, excluded: [] },
     settingsSha256,
   });

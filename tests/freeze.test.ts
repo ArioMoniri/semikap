@@ -23,6 +23,7 @@ import {
   checkBundle,
   checkText,
   comparisonStatistics,
+  labelListText,
   type BundleInput,
 } from '../src/lib/benchmark/bundle';
 import type { Comparison } from '../src/lib/benchmark/comparisons';
@@ -32,7 +33,9 @@ import { segRowsToRecords } from '../src/lib/benchmark/import-records';
 import { pairedAtDefaults } from '../src/lib/benchmark/comparison-verdict';
 import { readZip } from '../src/lib/export/zip';
 import type { BenchmarkRecord } from '../src/lib/benchmark/types';
+import type { LabelList } from '../src/lib/labels/lists';
 import type { LabelSchema } from '../src/lib/labels/schema';
+import { labelListStamp } from '../src/lib/labels/stamp';
 
 const SALT = 'a'.repeat(64);
 const NOW = '2026-12-08T10:00:00.000Z';
@@ -68,15 +71,26 @@ const comparisonOf = (records: BenchmarkRecord[], over: Partial<Comparison> = {}
 
 const SETTINGS: ComparisonSettings = { ...DEFAULT_SETTINGS, metric: 'dice' };
 
-const LABELS: LabelSchema = { schema: 'tamias.labelschema.v1', name: 'Liver', labels: [{ value: 1, name: 'liver' }] } as LabelSchema;
+const listOf = (labels: LabelSchema['labels']): LabelList => ({
+  id: 'list-liver',
+  schema: { schema: 'tamias.labelschema.v1', name: 'Liver', labels } as LabelSchema,
+  order: labels.map((l) => l.value),
+  addedAt: NOW,
+  updatedAt: NOW,
+});
+const LIVER = listOf([{ value: 1, name: 'liver' }] as LabelSchema['labels']);
+const LIVER_V2 = listOf([{ value: 1, name: 'liver', synonyms: ['hepar'] }] as LabelSchema['labels']);
 
-async function frozen(records: BenchmarkRecord[], over: { labelList?: LabelSchema | null; settings?: ComparisonSettings } = {}) {
+/** Results scored with a label list (as Evaluate's scoring stamps them). */
+const stamped = (records: BenchmarkRecord[], list: LabelList | null) => records.map((r) => ({ ...r, ...labelListStamp(list) }));
+
+async function frozen(records: BenchmarkRecord[], over: { settings?: ComparisonSettings } = {}) {
   return freezeState({
     comparison: comparisonOf(records),
     records,
     settings: over.settings ?? SETTINGS,
     salt: SALT,
-    labelList: 'labelList' in over ? over.labelList : LABELS,
+    labelLists: [LIVER],
     now: NOW,
     definitionId: 'def-0001',
   });
@@ -93,14 +107,16 @@ describe('freezing pins the exact inputs', () => {
     expect(f.files).toEqual([{ key: 'import:aaaa1111', records: 48, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
     expect(f.modelHashes).toEqual(['UNet-baseline@imported', 'nnUNet-3d@imported']);
     expect(f.reference).toMatchObject({ caseCount: 24, fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/) });
-    expect(f.labelList).toEqual({ name: 'Liver', sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    // Imported results carry no label-list stamp: counted, not invented.
+    expect(f.labelLists).toEqual([]);
+    expect(f.unstampedRecords).toBe(48);
+    expect(f.labelStampsSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(f.settings).toEqual(SETTINGS);
     expect(f.settingsSha256).toBe(await settingsSha256(SETTINGS));
     expect(isFrozenState(f)).toBe(true);
-    // Stored as it is; no label list when the profile has none.
+    // Stored as it is.
     expect(isFrozenState(JSON.parse(JSON.stringify(f)))).toBe(true);
-    expect((await frozen(records, { labelList: null })).labelList).toBeUndefined();
-    for (const bad of [null, {}, { ...f, recordIds: 'x' }, { ...f, settings: { ...SETTINGS, alpha: 'x' } }, { ...f, files: [{ key: 1 }] }])
+    for (const bad of [null, {}, { ...f, recordIds: 'x' }, { ...f, settings: { ...SETTINGS, alpha: 'x' } }, { ...f, files: [{ key: 1 }] }, { ...f, labelLists: [{ labelListId: 1, records: 1 }] }])
       expect(isFrozenState(bad)).toBe(false);
   });
 
@@ -116,14 +132,35 @@ describe('freezing pins the exact inputs', () => {
   it('an edit or a re-import under the same ids is found, file by file; a new import beside it is not a change', async () => {
     const records = await example();
     const f = await frozen(records);
-    expect(await inputsCheck(f, records)).toEqual({ same: true, missing: 0, changedFiles: [] });
+    expect(await inputsCheck(f, records)).toEqual({ same: true, missing: 0, changedFiles: [], labelListChanged: false });
     // Another file imported beside it: the frozen inputs are as they were.
     expect((await inputsCheck(f, [...records, ...(await example('bbbb2222'))])).same).toBe(true);
     // One score edited in place (same id).
     const edited = records.map((r, i) => (i === 3 ? { ...r, segmentation: r.segmentation!.map((s) => ({ ...s, dice: 0.1 })) } : r));
-    expect(await inputsCheck(f, edited)).toEqual({ same: false, missing: 0, changedFiles: ['import:aaaa1111'] });
+    expect(await inputsCheck(f, edited)).toEqual({ same: false, missing: 0, changedFiles: ['import:aaaa1111'], labelListChanged: false });
     // Results removed.
-    expect(await inputsCheck(f, records.slice(2))).toEqual({ same: false, missing: 2, changedFiles: ['import:aaaa1111'] });
+    expect(await inputsCheck(f, records.slice(2))).toEqual({ same: false, missing: 2, changedFiles: ['import:aaaa1111'], labelListChanged: false });
+  });
+
+  it("pins each result's label-list stamp, and finds results scored again with another list or version", async () => {
+    const records = stamped(await example(), LIVER);
+    const f = await frozen(records);
+    expect(f.labelLists).toEqual([{ ...labelListStamp(LIVER), name: 'Liver', records: 48 }]);
+    expect(f.unstampedRecords).toBe(0);
+    expect(labelListText(f)).toBe(`Liver (version ${labelListStamp(LIVER).labelSchemaHash})`);
+    // The same results, another order: the same pin.
+    expect((await frozen([...records].reverse())).labelStampsSha256).toBe(f.labelStampsSha256);
+    // One result re-scored under a new version of the list (same id, same scores).
+    const restamped = records.map((r, i) => (i === 5 ? { ...r, ...labelListStamp(LIVER_V2) } : r));
+    expect(labelListStamp(LIVER_V2).labelSchemaHash).not.toBe(labelListStamp(LIVER).labelSchemaHash);
+    expect(await inputsCheck(f, restamped)).toEqual({ same: false, missing: 0, changedFiles: ['import:aaaa1111'], labelListChanged: true });
+    expect((await frozen(restamped)).labelStampsSha256).not.toBe(f.labelStampsSha256);
+    // A list deleted since: its id and version stay pinned, without a name.
+    const plain = await example();
+    const mixed = [...stamped(plain.slice(0, 40), LIVER), ...stamped(plain.slice(40), null)];
+    const g = await freezeState({ comparison: comparisonOf(mixed), records: mixed, settings: SETTINGS, salt: SALT, labelLists: [], now: NOW, definitionId: 'd' });
+    expect(labelListText(g)).toBe(`No label list: 8 results; A list no longer kept (version ${labelListStamp(LIVER).labelSchemaHash}): 40 results`);
+    expect(labelListText({ labelLists: [], unstampedRecords: 3 })).toBe('Not recorded on these results');
   });
 
   it('history says what changed between two freezes', async () => {
@@ -173,12 +210,19 @@ describe('the bundle of a frozen comparison', () => {
     }
     expect(JSON.parse(text('settings.json'))).toMatchObject({ alpha: 0.05, adjust: 'holm', margin: 0, mode: 'all-pairs', metric: 'dice' });
     const freeze = JSON.parse(text('freeze.json'));
-    expect(freeze).toMatchObject({ comparisonId: c.id, definitionId: 'def-0001', inputsSha256: c.frozen!.inputsSha256, settingsSha256: c.frozen!.settingsSha256 });
+    expect(freeze).toMatchObject({
+      comparisonId: c.id,
+      definitionId: 'def-0001',
+      inputsSha256: c.frozen!.inputsSha256,
+      labelStampsSha256: c.frozen!.labelStampsSha256,
+      settingsSha256: c.frozen!.settingsSha256,
+    });
     expect(JSON.parse(text('benchmark-definition.json')).id).toBe('def-0001');
     const stats = JSON.parse(text('statistics.json'));
     expect(stats.verdict.sentence).toMatch(/nnUNet-3d/);
     expect(stats.measures[0]).toMatchObject({ a: 'nnUNet-3d@imported', b: 'UNet-baseline@imported', n: 24, role: 'primary' });
     expect(text('METHODS.txt')).toMatch(/Holm/);
+    expect(text('METHODS.txt')).toContain('Label list the results were scored with: Not recorded on these results.');
     // Neither the raw case ids, the patient ids nor the record ids are anywhere in the bundle.
     for (const [name] of files) {
       if (name === 'SHA256SUMS') continue;

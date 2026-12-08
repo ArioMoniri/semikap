@@ -334,7 +334,7 @@ function Loaded({
       )}
       {inputsNow && !inputsNow.same && (
         <InlineMessage tone="warning" role="alert">
-          {`The results this comparison was frozen with changed${changedFiles ? ` (${changedFiles})` : ''}${inputsNow.missing ? `; ${count(inputsNow.missing, 'result')} removed` : ''}. What is shown is not the frozen result.`}
+          {`The results this comparison was frozen with changed${changedFiles ? ` (${changedFiles})` : ''}${inputsNow.missing ? `; ${count(inputsNow.missing, 'result')} removed` : ''}${inputsNow.labelListChanged ? '; some were scored with another label list' : ''}. What is shown is not the frozen result.`}
         </InlineMessage>
       )}
       {bound.changed && !c.frozen && (
