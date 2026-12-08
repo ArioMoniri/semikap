@@ -33,8 +33,8 @@ function watchErrors(page: Page): string[] {
 
 test('Ctrl+K opens it as an accessible combobox', async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto('/#/benchmark/score');
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await page.goto('/#/evaluate/score');
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
 
   await openPalette(page);
   await expect(palette(page)).toBeVisible();
@@ -47,7 +47,7 @@ test('Ctrl+K opens it as an accessible combobox', async ({ page }) => {
   await expect(list.getByRole('option').first()).toHaveText(/Compare two models/);
   // The shell behind is inert; a polite live region counts the results.
   await expect(
-    page.locator('main[data-view="benchmark"]').locator('xpath=ancestor::*[@inert]')
+    page.locator('main[data-view="evaluate"]').locator('xpath=ancestor::*[@inert]')
   ).toHaveCount(1);
   await field(page).fill('theme');
   await expect(page.locator('[data-palette-live]')).toHaveText('1 result.');
@@ -84,8 +84,8 @@ test.describe('on a Mac', () => {
   });
 
   test('⌘K opens it, Ctrl+K does not, and labels say Option', async ({ page }) => {
-    await page.goto('/#/benchmark');
-    await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+    await page.goto('/#/evaluate');
+    await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Search or run a command' })).toContainText('⌘K');
     await openPalette(page, 'Meta+K');
     await field(page).fill('pathology');
@@ -110,8 +110,8 @@ test('Enter runs the best match: "files" opens Settings › Files', async ({ pag
 });
 
 test('the profile task opens the profile picker', async ({ page }) => {
-  await page.goto('/#/benchmark');
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await page.goto('/#/evaluate');
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
   await openPalette(page);
   await field(page).fill('switch profile');
   await page.keyboard.press('Enter');
@@ -120,8 +120,8 @@ test('the profile task opens the profile picker', async ({ page }) => {
 });
 
 test('"drift" then Enter lands on Monitor › Inputs', async ({ page }) => {
-  await page.goto('/#/models');
-  await expect(page.getByRole('main', { name: 'Models' })).toBeVisible();
+  await page.goto('/#/library');
+  await expect(page.getByRole('main', { name: 'Library' })).toBeVisible();
   await openPalette(page);
   await field(page).fill('drift');
   const first = palette(page).getByRole('option').first();
@@ -140,9 +140,9 @@ test('"drift" then Enter lands on Monitor › Inputs', async ({ page }) => {
 test('arrow keys move the selection and Tab filters without leaving the field', async ({
   page,
 }) => {
-  await page.goto('/#/benchmark');
+  await page.goto('/#/evaluate');
   // The shortcut is bound once the shell has rendered.
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
   await openPalette(page);
   await field(page).fill('compare');
   const options = palette(page).getByRole('option');
@@ -189,9 +189,9 @@ test('a settings row is focused and highlighted after choosing it', async ({ pag
 });
 
 test('a glossary term shows its definition', async ({ page }) => {
-  await page.goto('/#/benchmark');
+  await page.goto('/#/evaluate');
   // The shortcut is bound once the shell has rendered.
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
   await openPalette(page);
   await field(page).fill('what is hd95');
   await page.keyboard.press('Enter');
@@ -227,11 +227,11 @@ test('a glossary term shows its definition', async ({ page }) => {
 });
 
 test('Esc closes it and gives focus back to where it was', async ({ page }) => {
-  await page.goto('/#/benchmark');
+  await page.goto('/#/evaluate');
   // The shortcut is bound once the shell has rendered.
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
   const rail = page.getByRole('navigation', { name: 'Workspaces' });
-  const models = rail.getByRole('button', { name: 'Models', exact: true });
+  const models = rail.getByRole('button', { name: 'Library', exact: true });
   await models.focus();
   await openPalette(page);
   await expect(field(page)).toBeFocused();
@@ -333,6 +333,6 @@ test('shortcuts still work in the viewer after it restarts', async ({ page }) =>
   await expect(frame).toBeFocused();
   await expect.poll(frameHasFocus).toBe(true);
   await page.keyboard.press('Alt+Shift+3');
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
   expect(errors).toEqual([]);
 });

@@ -5,7 +5,7 @@
  *  - a model loaded in the Model picker is registered (source `viewer`) in the
  *    active profile and becomes selectable in Batch runs, and is remembered as
  *    the profile's last used model;
- *  - a foundation model loaded on #/foundation is added to the profile's list;
+ *  - a foundation model loaded on #/library/foundation is added to the profile's list;
  *  - the open study is remembered (IDC: study/series UIDs; local: name only).
  *
  * Started once from main.tsx. The pure steps are exported for tests.

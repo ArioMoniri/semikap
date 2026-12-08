@@ -6,7 +6,7 @@ import { PANEL_MAX as MAX, PANEL_MIN as MIN, PANEL_DEFAULT as DEFAULT } from './
 /**
  * The left panel of a workspace. With `onWidth` it has a resize handle: a
  * focusable separator you drag, or move with the arrow keys (Home resets).
- * Without it the panel is a fixed-width column (the Benchmark and Models
+ * Without it the panel is a fixed-width column (the Evaluate and Library
  * page lists) with a plain border, so it never changes the width other
  * workspaces share.
  */

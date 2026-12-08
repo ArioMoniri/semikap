@@ -42,7 +42,7 @@ function clusteredCsv(patients: number, per: number): string {
 test('the example pair gets a chip and a sentence that quotes the computed interval; it follows the metric', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#/benchmark/leaderboard');
+  await page.goto('/#/evaluate/leaderboard');
   await page.getByRole('button', { name: 'Try with example data' }).click();
 
   const answer = page.getByRole('region', { name: 'Answer' });
@@ -122,10 +122,10 @@ test('the example pair gets a chip and a sentence that quotes the computed inter
   await expect(table.locator('tbody tr').first()).toContainText('(margin ±5)');
 
   // Leaving the Leaderboard and coming back does not announce the sentence again.
-  await page.goto('/#/benchmark/import');
+  await page.goto('/#/evaluate/import');
   // Two hash changes in a row can both land before React renders Import; wait for it to show.
   await expect(sentence).toBeHidden();
-  await page.goto('/#/benchmark/leaderboard');
+  await page.goto('/#/evaluate/leaderboard');
   await expect(sentence).toBeVisible();
   await expect(live).toHaveText('');
   expect(errors).toEqual([]);
@@ -140,14 +140,14 @@ test('three models: the ranking gets a chip per row against the best, and too fe
       `${c},Gamma,${(0.9 - i * 0.01 + (i % 2 ? 0.002 : -0.002)).toFixed(3)},${3.1 + i * 0.1}`,
     ]),
   ].join('\n');
-  await page.goto('/#/benchmark/import');
+  await page.goto('/#/evaluate/import');
   await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({
     name: 'three-models.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(rows),
   });
   await expect(page.getByText(/Imported 24 rows for 3 models/)).toBeVisible();
-  await page.goto('/#/benchmark/leaderboard');
+  await page.goto('/#/evaluate/leaderboard');
 
   const answer = page.getByRole('region', { name: 'Answer' });
   await expect(answer.locator('[data-chip]').first()).toHaveText('Too few cases');
@@ -162,14 +162,14 @@ test('three models: the ranking gets a chip per row against the best, and too fe
 });
 
 test('two patients with many cases each: too few patients for a verdict', async ({ page }) => {
-  await page.goto('/#/benchmark/import');
+  await page.goto('/#/evaluate/import');
   await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({
     name: 'two-patients.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(clusteredCsv(2, 10)),
   });
   await expect(page.getByText(/Imported 40 rows for 2 models/)).toBeVisible();
-  await page.goto('/#/benchmark/leaderboard');
+  await page.goto('/#/evaluate/leaderboard');
 
   const answer = page.getByRole('region', { name: 'Answer' });
   await expect(answer.locator('[data-chip]').first()).toHaveText('Too few cases');
@@ -189,14 +189,14 @@ test('cases with no boundary for either model are left out and said, not counted
       lines.push(`c${i},${m},${d},${h}`);
     }
   }
-  await page.goto('/#/benchmark/import');
+  await page.goto('/#/evaluate/import');
   await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({
     name: 'negatives.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(lines.join('\n')),
   });
   await expect(page.getByText(/Imported 60 rows for 2 models/)).toBeVisible();
-  await page.goto('/#/benchmark/leaderboard');
+  await page.goto('/#/evaluate/leaderboard');
 
   const answer = page.getByRole('region', { name: 'Answer' });
   const table = answer.getByRole('table', { name: 'Headline measures' });

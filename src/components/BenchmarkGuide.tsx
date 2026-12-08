@@ -6,7 +6,7 @@
 import { CollapsibleSection } from './ui/Collapsible';
 
 const IMAGE_STEPS = [
-  'Add two models in Models, or open an example that ships a model.',
+  'Add two models in Library, or open an example that ships a model.',
   'One case: open a series, run a model, set a reference (a ground-truth mask or another model’s output), then score the result.',
   'Many cases: under Batch, choose the images (and ground-truth masks with matching names), Model A and Model B, then run the batch.',
   'Step through cases to see where the models disagree, then read the leaderboard and the paired statistics.',

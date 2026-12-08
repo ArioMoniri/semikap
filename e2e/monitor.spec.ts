@@ -66,20 +66,20 @@ test('old Benchmark links land on the matching Monitor tab', async ({ page }) =>
     await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
     await expect(page).toHaveURL(to);
   }
-  // Benchmark no longer lists Monitoring.
-  await page.goto('/#/benchmark/score');
-  const nav = page.getByRole('navigation', { name: 'Benchmark' });
+  // Evaluate (was Benchmark) no longer lists Monitoring.
+  await page.goto('/#/evaluate/score');
+  const nav = page.getByRole('navigation', { name: 'Evaluate' });
   await expect(nav.getByRole('button').first()).toBeVisible();
   await expect(nav.getByRole('button', { name: /^Monitoring/ })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
-test('Monitor sits after Benchmark on the rail, opens with Alt+Shift+5 and from the palette', async ({ page }) => {
+test('Monitor sits after Evaluate on the rail, opens with Alt+Shift+5 and from the palette', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/#/radiology');
   await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
   const names = await rail(page).getByRole('button').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label') ?? el.textContent?.trim()));
-  expect(names.slice(0, 6)).toEqual(['Home', 'Radiology', 'Pathology', 'Benchmark', 'Monitor', 'Models']);
+  expect(names.slice(0, 6)).toEqual(['Home', 'Radiology', 'Pathology', 'Evaluate', 'Monitor', 'Library']);
   await expect(rail(page).getByRole('button', { name: 'Monitor', exact: true })).toHaveAttribute('aria-keyshortcuts', 'Alt+Shift+5');
 
   await page.keyboard.press('Alt+Shift+5');
@@ -88,9 +88,9 @@ test('Monitor sits after Benchmark on the rail, opens with Alt+Shift+5 and from 
   await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
   // 1 to 4 are unchanged.
   await page.keyboard.press('Alt+Shift+4');
-  await expect(page.getByRole('main', { name: 'Models' })).toBeVisible();
+  await expect(page.getByRole('main', { name: 'Library' })).toBeVisible();
   await page.keyboard.press('Alt+Shift+3');
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
 
   // The palette goes to any Monitor tab.
   const palette = page.getByRole('dialog', { name: 'Command palette' });
@@ -341,7 +341,7 @@ test('while the sheet is open, Ctrl+K and Alt+Shift+digit do nothing', async ({ 
   await page.keyboard.press('Escape');
   await expect(sheet).toBeHidden();
   await page.keyboard.press('Alt+Shift+3');
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

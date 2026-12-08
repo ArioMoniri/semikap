@@ -18,7 +18,7 @@ const active = (page: Page) =>
   });
 
 test('Leaderboard: focus moves to the answer after "Try with example data"', async ({ page }) => {
-  await page.goto('/#/benchmark/leaderboard');
+  await page.goto('/#/evaluate/leaderboard');
   await pressExample(page, page.getByRole('button', { name: 'Try with example data' }));
   await expect(page.getByRole('table', { name: 'Model ranking' })).toContainText('nnUNet-3d');
   await expect.poll(async () => (await active(page)).id).toBe('comparison-answer');
@@ -26,7 +26,7 @@ test('Leaderboard: focus moves to the answer after "Try with example data"', asy
 });
 
 test('Classification: focus moves to the score-column choice after "Try with example data"', async ({ page }) => {
-  await page.goto('/#/benchmark/tasks');
+  await page.goto('/#/evaluate/tasks');
   const classify = page.getByRole('region', { name: 'Classification', exact: true });
   await pressExample(page, classify.getByRole('button', { name: 'Try with example data' }));
   await expect(classify.getByRole('group', { name: 'Choose the score column' })).toBeFocused();
@@ -42,7 +42,7 @@ for (const tab of ['overview', 'agreement']) {
 }
 
 test('Agent traces: focus moves to the loaded traces after "Use the example work-up"', async ({ page }) => {
-  await page.goto('/#/benchmark/traces');
+  await page.goto('/#/evaluate/traces');
   const traces = page.getByRole('region', { name: 'Diagnostic trace evaluation' });
   await pressExample(page, traces.getByRole('button', { name: 'Use the example work-up' }));
   await expect.poll(async () => (await active(page)).text).toBe('8 traces from 1 file');

@@ -45,7 +45,7 @@ compare them on the same cases:
 
 Methods and references: [docs/EVALUATION.md](docs/EVALUATION.md).
 
-![Benchmark workspace: paired comparison of three models](docs/assets/screenshots/readme-benchmark.png)
+![Evaluate workspace: paired comparison of three models](docs/assets/screenshots/readme-benchmark.png)
 
 **Monitoring a deployed model.** Import AI results and the radiologist's read, and
 TAMIAS reports agreement (kappa, PABAK, PPA/NPA with Wilson intervals), drift over

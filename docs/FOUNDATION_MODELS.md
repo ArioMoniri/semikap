@@ -49,7 +49,7 @@ diagnoses.
 | `src/lib/foundation/eval/*` | Metrics, benchmark orchestration, benchmark records, reasoning-trace export |
 | `src/components/FoundationPanel.tsx` | Load a model, licence badge, run on the current series or a folder |
 | `src/components/FoundationBenchmarkPanel.tsx` | Compare models on a labelled image set, a VQA set or a clip |
-| `#/foundation` | Stand-alone page with both panels (`FoundationWorkbench.tsx`) |
+| `#/library/foundation` | Library › Foundation models, with both panels (`ModelsWorkspace.tsx`). The old `#/foundation` link still opens it |
 | `examples/foundation/` | Toy ONNX models, manifests and a 24-image labelled set (built by `scripts/build_foundation_fixtures.py`) |
 
 ### Mounting in the viewer shell
@@ -592,7 +592,7 @@ on principal components between a reference and a current set of embeddings); se
   to minutes.
 - **Offline use.** The service worker does not precache the foundation chunks
   (Transformers.js, `tjs-engine`, the two foundation workers); they are cached on first use
-  (`foundation-chunks`), so open `#/foundation` once online before going offline.
+  (`foundation-chunks`), so open `#/library/foundation` once online before going offline.
 - **VLM scoring** uses generated text, not option likelihoods, so calibration (ECE) and
   likelihood-based closed VQA are not available yet.
 - Gated models (MedSigLIP, MedGemma, CONCH …) cannot be downloaded from inside TAMIAS:

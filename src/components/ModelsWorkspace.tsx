@@ -13,10 +13,10 @@ import { SideNav } from './shell/SideNav';
 import { PageHeader } from './ui/Panel';
 
 /** Page titles and hints come from the command registry, so the palette names them alike. */
-const NAV = panelNav('models');
+const NAV = panelNav('library');
 
 /**
- * Models workspace: the task-model registry (with the selected model's card in
+ * Library workspace (was Models): the task-model registry (with the selected model's card in
  * the inspector) and the foundation models (encoders, world models, VLMs) with
  * their benchmark. Foundation models run on the series open in Radiology or on
  * a folder of images.
@@ -28,9 +28,9 @@ export function ModelsWorkspace({
 }: {
   nav: NavState;
   hidden: boolean;
-  onOpenPanel(p: PanelId<'models'>): void;
+  onOpenPanel(p: PanelId<'library'>): void;
 }) {
-  const panel = nav.panel.models ?? 'registry';
+  const panel = nav.panel.library ?? 'registry';
   const foundationProfile = useFoundationStore((s) => s.profileId);
   const entries = useRegistry();
   const [selected, setSelected] = useState<string | null>(null);
@@ -38,15 +38,15 @@ export function ModelsWorkspace({
   const imageSource = useCurrentSeriesSource();
 
   return (
-    <main hidden={hidden} data-view="models" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none" aria-label="Models">
-      <LeftPanel width={240} collapsed={nav.collapsed.models} label="Models navigation">
-        <SideNav title="Models" items={NAV} value={panel} onChange={onOpenPanel} />
+    <main hidden={hidden} data-view="library" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none" aria-label="Library">
+      <LeftPanel width={240} collapsed={nav.collapsed.library} label="Library navigation">
+        <SideNav title="Library" items={NAV} value={panel} onChange={onOpenPanel} />
       </LeftPanel>
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">
         <div hidden={panel !== 'registry'} className="mx-auto max-w-[1200px] px-6 py-5">
           <PageHeader
             title="Task models"
-            description="ONNX models to run in Radiology and compare in Benchmark. Each is checked when added."
+            description="ONNX models to run in Radiology and compare in Evaluate. Each is checked when added."
           />
           <ModelRegistry entries={entries} selected={selected} onSelect={setSelected} />
         </div>

@@ -23,14 +23,14 @@ interface RailItem {
 
 const ws = (view: WorkspaceId, icon: LucideIcon): RailItem => ({ view, icon, key: workspaceShortcut(view) });
 
-/** Monitor sits after Benchmark (the job that follows it) but keeps the next free digit, 5. */
+/** Monitor sits after Evaluate (the job that follows it) but keeps the next free digit, 5. */
 const ITEMS: RailItem[] = [
   { view: 'home', icon: House },
   ws('radiology', ScanLine),
   ws('pathology', Microscope),
-  ws('benchmark', ChartColumn),
+  ws('evaluate', ChartColumn),
   ws('monitor', Activity),
-  ws('models', Boxes),
+  ws('library', Boxes),
 ];
 
 const SETTINGS: RailItem = { view: 'settings', icon: Settings, key: 'Alt+Shift+0' };

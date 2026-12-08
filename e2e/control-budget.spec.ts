@@ -57,8 +57,8 @@ async function checkPages(page: Page, workspace: string, url: string, atLeast: n
   }
 }
 
-test('every empty Benchmark page stays within the control budget', async ({ page }) => {
-  await checkPages(page, 'Benchmark', '/#/benchmark/score', 6);
+test('every empty Evaluate page stays within the control budget', async ({ page }) => {
+  await checkPages(page, 'Evaluate', '/#/evaluate/score', 6);
 });
 
 test('every empty Monitor page stays within the control budget', async ({ page }) => {

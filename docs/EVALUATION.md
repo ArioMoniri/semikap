@@ -6,16 +6,16 @@ of it runs on the device; nothing is uploaded.
 
 | Question | Method | Code | UI |
 |---|---|---|---|
-| Is model A better than model B on these cases, and by how much? | Paired t-test on per-case differences | `src/lib/stats/paired-t.ts` | Benchmark → Paired model comparison |
+| Is model A better than model B on these cases, and by how much? | Paired t-test on per-case differences | `src/lib/stats/paired-t.ts` | Evaluate → Paired model comparison |
 | Which of several models is best, with multiple testing handled? | Paired t leaderboard, Holm or Benjamini–Hochberg | `pairedLeaderboard` | same |
 | Are A and B interchangeable within a margin? Is a new model not worse? | TOST equivalence, non-inferiority | `tostPaired`, `nonInferiorityPaired` | same (margin; non-inferiority in vs-baseline mode) |
 | Several cases (lesions, studies) come from the same patient | Patient-level paired bootstrap | `pairedClusterBootstrap` | same, when a `patientId` column was imported |
-| Is classifier A's AUROC higher than B's on the same cases, and by how much? | DeLong ΔAUC with its CI, and each AUC with its CI | `deLongTest` (`src/lib/stats/roc-compare.ts`), `compareClassificationRuns` | Benchmark → Leaderboard → AUROC comparison (one file with a score column per model, or one file per model); Statistical comparison on two classification runs |
+| Is classifier A's AUROC higher than B's on the same cases, and by how much? | DeLong ΔAUC with its CI, and each AUC with its CI | `deLongTest` (`src/lib/stats/roc-compare.ts`), `compareClassificationRuns` | Evaluate → Leaderboard → AUROC comparison (one file with a score column per model, or one file per model); Statistical comparison on two classification runs |
 | Results come from cross-validation folds, not independent cases | Corrected resampled / k-fold t | `src/lib/stats/corrected-tests.ts` | Statistical comparison ([STATS.md](benchmark/STATS.md)) |
 | Do the probabilities lead to good decisions at the thresholds we act on? | Threshold-weighted score S_ν, decision curves | `src/lib/eval/decision.ts` | Paired model comparison → Decision-aware scoring |
 | Are the probabilities too extreme or systematically too low? | Calibration slope and intercept | `src/lib/eval/calibration.ts` | same, next to S_ν |
-| Where in its reasoning does a diagnostic agent fail, and what is the cheapest fix? | Step-level trace scoring | `src/lib/eval/trace.ts`, `trace-schema.ts` | Benchmark → Diagnostic reasoning traces |
-| How much do readers agree, what is the reference when there are several, and is a model within reader variability? | Pairwise Dice, Fleiss' kappa, Gwet's AC1, Krippendorff's alpha, ICC; majority, STAPLE; reader range | `src/lib/agreement/`, `src/lib/consensus/` | Benchmark → Score cases → Readers ([§4](#4-readers-consensus-and-reader-variability)) |
+| Where in its reasoning does a diagnostic agent fail, and what is the cheapest fix? | Step-level trace scoring | `src/lib/eval/trace.ts`, `trace-schema.ts` | Evaluate → Diagnostic reasoning traces |
+| How much do readers agree, what is the reference when there are several, and is a model within reader variability? | Pairwise Dice, Fleiss' kappa, Gwet's AC1, Krippendorff's alpha, ICC; majority, STAPLE; reader range | `src/lib/agreement/`, `src/lib/consensus/` | Evaluate → Score cases → Readers ([§4](#4-readers-consensus-and-reader-variability)) |
 
 ## 1. Paired comparison on the same cases
 
@@ -298,7 +298,7 @@ on the per-case score differences.
 
 ### Where the probabilities come from
 
-Either two **stored classification runs** or a CSV. In Benchmark → Classification,
+Either two **stored classification runs** or a CSV. In Evaluate → Classification,
 "Save as benchmark run" stores the imported cases under a model name; the record keeps
 the aggregate metrics and, in `classificationCases`, each case's `caseId`, `label`,
 `score` (and `patientId` if known), so S_ν, decision curves and calibration can be
@@ -535,7 +535,7 @@ does not follow from its own prior and likelihood ratio (coherence issue).
 Several people segmenting or grading the same cases rarely agree exactly. TAMIAS
 measures how much they agree, can fuse their segmentations into one reference, and
 sets each model's agreement with the reference against the readers' agreement with
-each other. All of it is under Benchmark → Score cases → *Readers: agreement and
+each other. All of it is under Evaluate → Score cases → *Readers: agreement and
 consensus* (closed by default).
 
 The idea for these workflows came from a product comparison

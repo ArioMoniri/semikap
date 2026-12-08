@@ -1,8 +1,8 @@
 /**
- * Benchmark workspace: full width, one page at a time from the left nav.
+ * Evaluate workspace (was Benchmark): full width, one page at a time from the left nav.
  *
  * Flow (all local, nothing uploaded):
- *  1. Add ONNX models in Models (validated and checked before registration).
+ *  1. Add ONNX models in Library (validated and checked before registration).
  *  2. Set a reference: a ground-truth mask, a viewer segmentation, or the
  *     current model output (to measure model-vs-model agreement).
  *  3. Run a model in Radiology, then score the result against the reference
@@ -249,7 +249,7 @@ function showBlock(anchor: string): void {
 const NAV_WIDTH = 240;
 
 /** Page titles and hints come from the command registry, so the palette names them alike. */
-const NAV = panelNav('benchmark');
+const NAV = panelNav('evaluate');
 
 /** A titled block on a benchmark page. */
 function Block({
@@ -395,9 +395,9 @@ export function BenchmarkWorkspace({
 }: {
   nav: NavState;
   hidden: boolean;
-  onOpenPanel(p: PanelId<'benchmark'>): void;
+  onOpenPanel(p: PanelId<'evaluate'>): void;
 }) {
-  const page = nav.panel.benchmark ?? 'score';
+  const page = nav.panel.evaluate ?? 'score';
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const reference = useBenchmarkStore((s) => s.reference);
   const setReference = useBenchmarkStore((s) => s.setReference);
@@ -806,9 +806,9 @@ export function BenchmarkWorkspace({
   );
 
   return (
-    <main hidden={hidden} data-view="benchmark" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none" aria-label="Benchmark">
-      <LeftPanel width={NAV_WIDTH} collapsed={nav.collapsed.benchmark} label="Benchmark navigation">
-        <SideNav title="Benchmark" items={NAV} value={page} onChange={onOpenPanel} />
+    <main hidden={hidden} data-view="evaluate" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none" aria-label="Evaluate">
+      <LeftPanel width={NAV_WIDTH} collapsed={nav.collapsed.evaluate} label="Evaluate navigation">
+        <SideNav title="Evaluate" items={NAV} value={page} onChange={onOpenPanel} />
       </LeftPanel>
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">
         <Page

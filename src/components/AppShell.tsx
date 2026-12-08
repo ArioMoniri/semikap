@@ -183,8 +183,8 @@ export function AppShell() {
     markStepDone('run-model');
     if (viewRef.current !== 'radiology') toast('Model run finished. Review and export it in Radiology.', 'success');
   }, [setPanel]);
-  const openBenchmark = useCallback((p: PanelId<'benchmark'>) => openPanel('benchmark', p), [openPanel]);
-  const openModels = useCallback((p: PanelId<'models'>) => openPanel('models', p), [openPanel]);
+  const openEvaluate = useCallback((p: PanelId<'evaluate'>) => openPanel('evaluate', p), [openPanel]);
+  const openLibrary = useCallback((p: PanelId<'library'>) => openPanel('library', p), [openPanel]);
   const openMonitor = useCallback((p: PanelId<'monitor'>) => openPanel('monitor', p), [openPanel]);
   // The rail's warning dot on Monitor: stop-rule alarms waiting for a decision.
   const alerts = usePendingAlarms(useBenchmarkStore((s) => s.currentProfileId)) ?? 0;
@@ -299,14 +299,14 @@ export function AppShell() {
               />
             </div>
           )}
-          {shown('benchmark') && (
-            <BenchmarkWorkspace nav={nav} hidden={view !== 'benchmark'} onOpenPanel={openBenchmark} />
+          {shown('evaluate') && (
+            <BenchmarkWorkspace nav={nav} hidden={view !== 'evaluate'} onOpenPanel={openEvaluate} />
           )}
           {shown('monitor') && (
             <MonitorWorkspace nav={nav} hidden={view !== 'monitor'} onOpenPanel={openMonitor} />
           )}
-          {shown('models') && (
-            <ModelsWorkspace nav={nav} hidden={view !== 'models'} onOpenPanel={openModels} />
+          {shown('library') && (
+            <ModelsWorkspace nav={nav} hidden={view !== 'library'} onOpenPanel={openLibrary} />
           )}
           {view === 'settings' && <SettingsPage onExit={exitSettings} />}
         </div>

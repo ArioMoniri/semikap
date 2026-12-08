@@ -10,9 +10,11 @@
 /**
  * The workspaces, in shortcut order: Alt+Shift+1 is the first. Monitor came
  * last (Alt+Shift+5) so the digits people already know keep their meaning;
- * the rail shows it after Benchmark (src/components/shell/Rail.tsx).
+ * the rail shows it after Evaluate (src/components/shell/Rail.tsx).
+ * Evaluate was called Benchmark and Library was called Models (UX spec §9.2);
+ * they kept their digits, 3 and 4. LEGACY_VIEWS maps the old ids.
  */
-export const WORKSPACES = ['radiology', 'pathology', 'benchmark', 'models', 'monitor'] as const;
+export const WORKSPACES = ['radiology', 'pathology', 'evaluate', 'library', 'monitor'] as const;
 export type WorkspaceId = (typeof WORKSPACES)[number];
 /**
  * Home (UX spec §4) is a view but not a workspace: it has no panels, no left
@@ -27,15 +29,15 @@ export type Place = Exclude<View, 'settings'>;
 export const PANELS = {
   radiology: ['data', 'model', 'segment', 'export'],
   pathology: [],
-  benchmark: ['score', 'import', 'leaderboard', 'tasks', 'analysis', 'traces'],
-  models: ['registry', 'foundation'],
+  evaluate: ['score', 'import', 'leaderboard', 'tasks', 'analysis', 'traces'],
+  library: ['registry', 'foundation'],
   monitor: ['overview', 'agreement', 'inputs', 'alerts', 'subgroups'],
 } as const satisfies Record<WorkspaceId, readonly string[]>;
 
 export type PanelId<W extends WorkspaceId = WorkspaceId> = (typeof PANELS)[W][number];
 
 /**
- * Other names people type or link for a panel (`#/benchmark/classification`
+ * Other names people type or link for a panel (`#/evaluate/classification`
  * opens the page whose slug is `tasks`). Lower case; slugs match case-insensitively.
  */
 const PANEL_ALIASES: { [W in WorkspaceId]: Record<string, PanelId<W>> } = {
@@ -52,7 +54,7 @@ const PANEL_ALIASES: { [W in WorkspaceId]: Record<string, PanelId<W>> } = {
     save: 'export',
   },
   pathology: {},
-  benchmark: {
+  evaluate: {
     scoring: 'score',
     cases: 'score',
     batch: 'score',
@@ -71,8 +73,12 @@ const PANEL_ALIASES: { [W in WorkspaceId]: Record<string, PanelId<W>> } = {
     'model-card': 'analysis',
     trace: 'traces',
     agents: 'traces',
+    // Tab name from UX spec §3.3 (Report); Analysis holds it until PR 11.
+    report: 'analysis',
   },
-  models: {
+  library: {
+    // §3.5 calls this tab Models (#/library/models); until it exists it is Task models.
+    models: 'registry',
     tasks: 'registry',
     'task-models': 'registry',
     onnx: 'registry',
@@ -102,6 +108,30 @@ const PANEL_ALIASES: { [W in WorkspaceId]: Record<string, PanelId<W>> } = {
 };
 
 /**
+ * Workspaces that were renamed (UX spec §9.2): an old link or stored state
+ * that names one opens the new one, on the same panel. Panel ids did not
+ * change, so `#/benchmark/leaderboard` is `#/evaluate/leaderboard`.
+ *
+ * UX spec §3.7 sends some of these to pages later PRs add (`#/evaluate/new/…`,
+ * a comparison's tabs, `#/library/models?kind=foundation`). Until those exist
+ * each opens the current page that holds the same tool.
+ */
+export const LEGACY_VIEWS: Readonly<Record<string, WorkspaceId>> = {
+  benchmark: 'evaluate',
+  models: 'library',
+};
+
+/** The workspace an old id now names, if it is one. */
+function legacyView(id: string): WorkspaceId | undefined {
+  return Object.hasOwn(LEGACY_VIEWS, id) ? LEGACY_VIEWS[id] : undefined;
+}
+
+/** A view id as stored by any version: old ids become their new names. */
+function currentViewId(v: unknown): unknown {
+  return (typeof v === 'string' && legacyView(v)) || v;
+}
+
+/**
  * Pages that moved to another workspace (UX spec §3.7): an old link opens
  * the page in its new place. `#/benchmark/monitoring` was Monitoring before
  * it became its own workspace.
@@ -115,7 +145,7 @@ const MOVED: Record<string, { view: WorkspaceId; panel: string | null }> = {
   drift: { view: 'monitor', panel: 'inputs' },
   'stop-rules': { view: 'monitor', panel: 'alerts' },
   // Older link to the stand-alone foundation-model page.
-  foundation: { view: 'models', panel: 'foundation' },
+  foundation: { view: 'library', panel: 'foundation' },
 };
 
 /** The other names of a panel (the command palette matches them). */
@@ -130,7 +160,8 @@ function resolvePanel<W extends WorkspaceId>(ws: W, slug: string | null): PanelI
   if (!slug) return null;
   const s = slug.toLowerCase();
   if (isPanel(ws, s)) return s;
-  return (PANEL_ALIASES[ws] as Record<string, PanelId<W>>)[s] ?? null;
+  const aliases = PANEL_ALIASES[ws] as Record<string, PanelId<W>>;
+  return Object.hasOwn(aliases, s) ? aliases[s]! : null;
 }
 
 export interface NavState {
@@ -169,31 +200,45 @@ export function defaultNav(): NavState {
   return {
     view: 'home',
     lastWorkspace: 'home',
-    panel: { radiology: 'data', pathology: null, benchmark: 'score', models: 'registry', monitor: 'overview' },
-    collapsed: { radiology: false, pathology: false, benchmark: false, models: false, monitor: false },
+    panel: { radiology: 'data', pathology: null, evaluate: 'score', library: 'registry', monitor: 'overview' },
+    collapsed: { radiology: false, pathology: false, evaluate: false, library: false, monitor: false },
   };
 }
 
-/** Merge whatever is stored over the defaults, dropping unknown values. */
+/** The stored value for a workspace, under its id or, from an older version, its old id. */
+function storedFor(m: Record<string, unknown>, ws: WorkspaceId): unknown {
+  if (ws in m) return m[ws];
+  const old = Object.keys(LEGACY_VIEWS).find((k) => LEGACY_VIEWS[k] === ws);
+  return old ? m[old] : undefined;
+}
+
+/**
+ * Merge whatever is stored over the defaults, dropping unknown values. State
+ * saved under the old ids (`benchmark`, `models`) is read as Evaluate and
+ * Library, and written back under the new ids the next time it is stored.
+ */
 export function sanitizeNav(raw: unknown): NavState {
   const nav = defaultNav();
   if (!raw || typeof raw !== 'object') return nav;
   const r = raw as Partial<Record<keyof NavState, unknown>>;
-  if (isView(r.view)) nav.view = r.view;
-  if (isPlace(r.lastWorkspace)) nav.lastWorkspace = r.lastWorkspace;
+  const view = currentViewId(r.view);
+  const last = currentViewId(r.lastWorkspace);
+  if (isView(view)) nav.view = view;
+  if (isPlace(last)) nav.lastWorkspace = last;
   if (nav.view !== 'settings') nav.lastWorkspace = nav.view;
   const panel = (r.panel ?? {}) as Record<string, unknown>;
   const collapsed = (r.collapsed ?? {}) as Record<string, unknown>;
   for (const ws of WORKSPACES) {
-    const p = panel[ws];
+    const p = storedFor(panel, ws);
+    const c = storedFor(collapsed, ws);
     if (isPanel(ws, p)) (nav.panel as Record<WorkspaceId, string | null>)[ws] = p;
-    if (typeof collapsed[ws] === 'boolean') nav.collapsed[ws] = collapsed[ws] as boolean;
+    if (typeof c === 'boolean') nav.collapsed[ws] = c;
   }
   // Stored before Monitoring left Benchmark: it reopens where it lives now.
   if (panel.benchmark === 'monitoring') {
     nav.panel.monitor = 'agreement';
-    if (nav.view === 'benchmark') nav.view = 'monitor';
-    if (nav.lastWorkspace === 'benchmark') nav.lastWorkspace = 'monitor';
+    if (nav.view === 'evaluate') nav.view = 'monitor';
+    if (nav.lastWorkspace === 'evaluate') nav.lastWorkspace = 'monitor';
   }
   return nav;
 }
@@ -240,7 +285,7 @@ export function closeSettings(nav: NavState): NavState {
 
 /**
  * Change a workspace's panel without showing it: a model run that finishes
- * while you are in Benchmark readies Radiology's Export panel for when you
+ * while you are in Evaluate readies Radiology's Export panel for when you
  * come back, but does not pull you there.
  */
 export function setPanel<W extends WorkspaceId>(nav: NavState, ws: W, panel: PanelId<W>): NavState {
@@ -260,14 +305,19 @@ export function selectPanel<W extends WorkspaceId>(nav: NavState, ws: W, panel: 
 
 /**
  * `#/monitor/agreement` → the view and (optional) panel it names. A page
- * that moved (`#/benchmark/monitoring`) names its new place.
+ * that moved (`#/benchmark/monitoring`) names its new place, and a renamed
+ * workspace (`#/benchmark/leaderboard`) its new name.
  */
 export function parseHash(hash: string): { view: View; panel: string | null } | null {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
-  const moved = MOVED[parts.slice(0, 2).join('/').toLowerCase()] ?? MOVED[(parts[0] ?? '').toLowerCase()];
+  // Own keys only: `#/constructor` is not a page.
+  const movedTo = (k: string) => (Object.hasOwn(MOVED, k) ? MOVED[k] : undefined);
+  const moved = movedTo(parts.slice(0, 2).join('/').toLowerCase()) ?? movedTo((parts[0] ?? '').toLowerCase());
   if (moved) return { ...moved };
-  if (!isView(parts[0])) return null;
-  return { view: parts[0], panel: parts[1] ?? null };
+  const head = parts[0] ?? '';
+  const view = isView(head) ? head : legacyView(head.toLowerCase());
+  if (!view) return null;
+  return { view, panel: parts[1] ?? null };
 }
 
 export function navToHash(nav: NavState): string {

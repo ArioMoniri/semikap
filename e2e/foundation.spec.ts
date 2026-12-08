@@ -21,7 +21,7 @@ async function loadModel(page: Page, manifest: string, files: string[], name: st
 test('toy encoders: load from local files, compare by kNN, probe and CKA', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#/foundation');
+  await page.goto('/#/library/foundation');
   await expect(page.getByTestId('foundation-panel')).toBeVisible();
 
   await loadModel(page, 'toy_encoder.json', ['toy_encoder.onnx'], 'Toy encoder A 1.0.0');
@@ -64,7 +64,7 @@ test('toy encoders: load from local files, compare by kNN, probe and CKA', async
 test('toy JEPA: latent prediction error on a short clip', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#/foundation');
+  await page.goto('/#/library/foundation');
   await loadModel(page, 'toy_jepa.json', ['toy_jepa_encoder.onnx', 'toy_jepa_predictor.onnx'], 'Toy JEPA 1.0.0');
   await page.getByTestId('foundation-run-images').setInputFiles(join(FX, 'clip'));
   await page.getByTestId('foundation-run-world').click();
@@ -96,7 +96,7 @@ test('non-commercial licence: every load path waits for the acknowledgement', as
   page.on('pageerror', (e) => errors.push(e.message));
   // Nothing may be fetched from the hub: this test only checks the buttons.
   await page.route('**/huggingface.co/**', (r) => r.abort());
-  await page.goto('/#/foundation');
+  await page.goto('/#/library/foundation');
   await page.getByTestId('foundation-recommended').selectOption('vjepa2-vitl-encoder');
   await expect(page.getByTestId('foundation-license')).toContainText('CC-BY-NC-4.0');
   await page.getByTestId('foundation-model-files').setInputFiles(join(FX, 'toy_encoder.onnx'));
@@ -126,7 +126,7 @@ test('non-commercial licence: every load path waits for the acknowledgement', as
 test('object hallucination mode: settings and what Run still needs', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#/foundation');
+  await page.goto('/#/library/foundation');
   const bench = page.getByTestId('foundation-benchmark-panel');
   await page.getByTestId('foundation-bench-mode-hallucination').click();
   await expect(page.getByTestId('foundation-bench-hallucination-settings')).toBeVisible();
@@ -154,7 +154,7 @@ test('Florence-2: tasks and the hallucination benchmark (opt-in)', async ({ page
   test.setTimeout(1_800_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#/foundation');
+  await page.goto('/#/library/foundation');
   await page.getByTestId('foundation-manifest-input').setInputFiles(join(FLORENCE!, 'tamias-manifest.json'));
   await page.getByTestId('foundation-model-folder').setInputFiles(FLORENCE!);
   await page.getByTestId('foundation-load-files').click();
@@ -202,7 +202,7 @@ test('real model folder (manual)', async ({ page }) => {
   test.setTimeout(900_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#/foundation');
+  await page.goto('/#/library/foundation');
   await page.getByTestId('foundation-manifest-input').setInputFiles(join(REAL!, 'tamias-manifest.json'));
   // A folder pick keeps sub-folder paths (onnx/…), which Transformers.js folders need.
   await page.getByTestId('foundation-model-folder').setInputFiles(REAL!);

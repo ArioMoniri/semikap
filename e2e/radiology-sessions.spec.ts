@@ -134,7 +134,7 @@ test.describe('study and profile state', () => {
     await expect(recent).toBeVisible();
 
     // Local: a foundation model, its embeddings and a benchmark setting.
-    await go('#/foundation');
+    await go('#/library/foundation');
     await loadToyEncoder();
     await page.getByTestId('foundation-run-images').setInputFiles('examples/foundation/images');
     await page.getByTestId('foundation-run-embed').click();
@@ -163,7 +163,7 @@ test.describe('study and profile state', () => {
     await again.getByRole('button', { name: 'Local', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Profile: Local' })).toBeVisible();
     await expect(recent).toBeVisible();
-    await go('#/foundation');
+    await go('#/library/foundation');
     await expect(loaded).toHaveCount(0);
     await expect(embeddings).toContainText('24 images, 16 dimensions');
     await loadToyEncoder();
@@ -179,7 +179,7 @@ test.describe('study and profile state', () => {
 
     // After a reload Local still has its data, and the old shared list was moved, not copied again.
     await page.reload();
-    await go('#/foundation');
+    await go('#/library/foundation');
     await loadToyEncoder();
     await expect(kInput).toHaveValue('7');
     await go('#/settings');

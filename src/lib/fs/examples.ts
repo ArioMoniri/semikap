@@ -103,7 +103,7 @@ export const EXAMPLE_BUNDLES: ExampleBundle[] = [
       '462 B band-pass ONNX + manifest. Load ON TOP of the AVM CT to compare two models.',
     longDescription:
       'A band-pass model for the head and neck CT example. Open that example first, run and score it, ' +
-      'then open this model and run it on the same CT to compare the two in Benchmark. ' +
+      'then open this model and run it on the same CT to compare the two in Evaluate. ' +
       'It keeps mid-intensity vessels and leaves out dense bone, so the masks differ at the bright end.',
     imageName: null,
     modelName: 'avm_vessel_bandpass.onnx',

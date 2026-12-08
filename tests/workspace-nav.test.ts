@@ -25,10 +25,10 @@ function memStore() {
 
 describe('workspace navigation', () => {
   it('has five workspaces, each with a valid default panel', () => {
-    // Monitor came last so Alt+Shift+1…4 keep their meaning; the rail shows it after Benchmark.
-    expect(WORKSPACES).toEqual(['radiology', 'pathology', 'benchmark', 'models', 'monitor']);
+    // Monitor came last so Alt+Shift+1…4 keep their meaning; the rail shows it after Evaluate.
+    expect(WORKSPACES).toEqual(['radiology', 'pathology', 'evaluate', 'library', 'monitor']);
     expect(PANELS.monitor).toEqual(['overview', 'agreement', 'inputs', 'alerts', 'subgroups']);
-    expect(PANELS.benchmark).not.toContain('monitoring');
+    expect(PANELS.evaluate).not.toContain('monitoring');
     const nav = defaultNav();
     // Home is a view, not a workspace: it has no panels and no shortcut digit.
     expect(nav.view).toBe('home');
@@ -41,13 +41,13 @@ describe('workspace navigation', () => {
 
   it('switches workspace, keeping each workspace panel state', () => {
     let nav = selectPanel(defaultNav(), 'radiology', 'export');
-    nav = selectView(nav, 'benchmark');
-    expect(nav.view).toBe('benchmark');
-    nav = selectPanel(nav, 'benchmark', 'traces');
+    nav = selectView(nav, 'evaluate');
+    expect(nav.view).toBe('evaluate');
+    nav = selectPanel(nav, 'evaluate', 'traces');
     nav = selectPanel(nav, 'monitor', 'alerts');
     nav = selectView(nav, 'radiology');
     expect(nav.panel.radiology).toBe('export');
-    expect(nav.panel.benchmark).toBe('traces');
+    expect(nav.panel.evaluate).toBe('traces');
     expect(nav.panel.monitor).toBe('alerts');
   });
 
@@ -56,8 +56,8 @@ describe('workspace navigation', () => {
     let nav = selectView(selectView(defaultNav(), 'radiology'), 'radiology');
     expect(nav.collapsed.radiology).toBe(true);
     expect(nav.view).toBe('radiology');
-    nav = selectView(nav, 'benchmark');
-    expect(nav.collapsed.benchmark).toBe(false);
+    nav = selectView(nav, 'evaluate');
+    expect(nav.collapsed.evaluate).toBe(false);
     nav = selectView(nav, 'radiology');
     expect(nav.collapsed.radiology).toBe(true);
     nav = selectView(nav, 'radiology');
@@ -73,38 +73,38 @@ describe('workspace navigation', () => {
   });
 
   it('Settings remembers where it was opened from', () => {
-    let nav = selectView(defaultNav(), 'benchmark');
+    let nav = selectView(defaultNav(), 'evaluate');
     nav = selectView(nav, 'settings');
     expect(nav.view).toBe('settings');
-    expect(closeSettings(nav).view).toBe('benchmark');
-    expect(selectView(nav, 'settings').view).toBe('benchmark');
+    expect(closeSettings(nav).view).toBe('evaluate');
+    expect(selectView(nav, 'settings').view).toBe('evaluate');
   });
 
   it('persists and restores, ignoring unknown or corrupt values', () => {
     const s = memStore();
-    const nav = selectPanel(selectView(defaultNav(), 'models'), 'benchmark', 'traces');
+    const nav = selectPanel(selectView(defaultNav(), 'library'), 'evaluate', 'traces');
     storeNav(nav, s);
     expect(readNav(s)).toEqual(nav);
     s.setItem('tamias.nav.v1', '{not json');
     expect(readNav(s)).toEqual(defaultNav());
-    const odd = sanitizeNav({ view: 'billing', panel: { benchmark: 'nope', radiology: 'segment' }, collapsed: { models: 'yes' } });
+    const odd = sanitizeNav({ view: 'billing', panel: { evaluate: 'nope', radiology: 'segment' }, collapsed: { library: 'yes' } });
     expect(odd.view).toBe('home');
-    expect(odd.panel.benchmark).toBe('score');
+    expect(odd.panel.evaluate).toBe('score');
     expect(odd.panel.radiology).toBe('segment');
-    expect(odd.collapsed.models).toBe(false);
+    expect(odd.collapsed.library).toBe(false);
   });
 
   it('maps the URL hash both ways', () => {
     expect(parseHash('#/monitor/alerts')).toEqual({ view: 'monitor', panel: 'alerts' });
     expect(parseHash('#/nowhere')).toBeNull();
-    expect(parseHash('#/foundation')).toEqual({ view: 'models', panel: 'foundation' });
+    expect(parseHash('#/foundation')).toEqual({ view: 'library', panel: 'foundation' });
     expect(parseHash('')).toBeNull();
     const nav = navFromHash(defaultNav(), '#/monitor/inputs');
     expect(nav.view).toBe('monitor');
     expect(nav.panel.monitor).toBe('inputs');
     expect(navToHash(nav)).toBe('#/monitor/inputs');
     expect(navToHash(navFromHash(defaultNav(), '#/monitor'))).toBe('#/monitor/overview');
-    expect(navFromHash(defaultNav(), '#/benchmark/bogus').panel.benchmark).toBe('score');
+    expect(navFromHash(defaultNav(), '#/evaluate/bogus').panel.evaluate).toBe('score');
     expect(navToHash(navFromHash(defaultNav(), '#/pathology'))).toBe('#/pathology');
     expect(navToHash(navFromHash(defaultNav(), '#/settings'))).toBe('#/settings');
   });
@@ -119,33 +119,33 @@ describe('workspace navigation', () => {
 
     it('the hash wins over first run and over what is stored', () => {
       const s = memStore();
-      expect(navFromHash(readNav(s), '#/benchmark/traces').view).toBe('benchmark');
-      storeNav(selectView(defaultNav(), 'models'), s);
+      expect(navFromHash(readNav(s), '#/evaluate/traces').view).toBe('evaluate');
+      storeNav(selectView(defaultNav(), 'library'), s);
       expect(navFromHash(readNav(s), '#/pathology').view).toBe('pathology');
       expect(navFromHash(readNav(s), '#/home').view).toBe('home');
     });
 
     it('a returning user lands where they left off', () => {
       const s = memStore();
-      storeNav(selectPanel(defaultNav(), 'benchmark', 'leaderboard'), s);
+      storeNav(selectPanel(defaultNav(), 'evaluate', 'leaderboard'), s);
       const nav = navFromHash(readNav(s), '');
-      expect(nav.view).toBe('benchmark');
-      expect(navToHash(nav)).toBe('#/benchmark/leaderboard');
+      expect(nav.view).toBe('evaluate');
+      expect(navToHash(nav)).toBe('#/evaluate/leaderboard');
       // Navigation stored by an older version (before Home) still restores.
       s.setItem('tamias.nav.v1', JSON.stringify({ view: 'radiology', lastWorkspace: 'radiology' }));
       expect(readNav(s).view).toBe('radiology');
       // Home itself is remembered like any view.
-      storeNav(selectView(selectView(defaultNav(), 'models'), 'home'), s);
+      storeNav(selectView(selectView(defaultNav(), 'library'), 'home'), s);
       expect(readNav(s).view).toBe('home');
     });
 
     it('parses #/home and writes it back', () => {
       expect(parseHash('#/home')).toEqual({ view: 'home', panel: null });
       expect(parseHash('#/Home')).toBeNull();
-      const nav = navFromHash(navFromHash(defaultNav(), '#/benchmark/traces'), '#/home');
+      const nav = navFromHash(navFromHash(defaultNav(), '#/evaluate/traces'), '#/home');
       expect(nav.view).toBe('home');
       // The workspace panels are kept for the next visit.
-      expect(nav.panel.benchmark).toBe('traces');
+      expect(nav.panel.evaluate).toBe('traces');
       expect(navToHash(nav)).toBe('#/home');
       expect(navToHash(navFromHash(defaultNav(), '#/home/anything'))).toBe('#/home');
     });
@@ -177,14 +177,14 @@ describe('workspace navigation', () => {
     const base = { altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, targetIsEditable: false };
     expect(viewForShortcut({ ...base, code: 'Digit1' })).toBe('radiology');
     expect(viewForShortcut({ ...base, code: 'Digit2' })).toBe('pathology');
-    expect(viewForShortcut({ ...base, code: 'Digit3' })).toBe('benchmark');
-    expect(viewForShortcut({ ...base, code: 'Digit4' })).toBe('models');
+    expect(viewForShortcut({ ...base, code: 'Digit3' })).toBe('evaluate');
+    expect(viewForShortcut({ ...base, code: 'Digit4' })).toBe('library');
     expect(viewForShortcut({ ...base, code: 'Digit5' })).toBe('monitor');
     expect(viewForShortcut({ ...base, code: 'Digit0' })).toBe('settings');
     expect(viewForShortcut({ ...base, code: 'Digit6' })).toBeNull();
     expect(viewForShortcut({ ...base, code: 'Digit5', targetIsEditable: true })).toBeNull();
     expect(workspaceShortcut('monitor')).toBe('Alt+Shift+5');
-    expect(workspaceShortcut('models')).toBe('Alt+Shift+4');
+    expect(workspaceShortcut('library')).toBe('Alt+Shift+4');
     expect(viewForShortcut({ ...base, code: 'Digit2', targetIsEditable: true })).toBeNull();
     expect(viewForShortcut({ ...base, altKey: false, code: 'Digit2' })).toBeNull();
   });
@@ -196,24 +196,24 @@ describe('workspace navigation', () => {
   });
 
   it('a finished run can change the Radiology panel without changing the view', () => {
-    const nav = selectView(defaultNav(), 'benchmark');
+    const nav = selectView(defaultNav(), 'evaluate');
     const next = setPanel(nav, 'radiology', 'export');
-    expect(next.view).toBe('benchmark');
+    expect(next.view).toBe('evaluate');
     expect(next.panel.radiology).toBe('export');
     expect(next.collapsed).toEqual(nav.collapsed);
-    expect(next.lastWorkspace).toBe('benchmark');
+    expect(next.lastWorkspace).toBe('evaluate');
   });
 
   it('accepts readable aliases for panel slugs', () => {
-    expect(navFromHash(defaultNav(), '#/benchmark/classification').panel.benchmark).toBe('tasks');
-    expect(navFromHash(defaultNav(), '#/benchmark/detection').panel.benchmark).toBe('tasks');
-    expect(navFromHash(defaultNav(), '#/benchmark/governance').panel.benchmark).toBe('analysis');
-    expect(navFromHash(defaultNav(), '#/benchmark/compare').panel.benchmark).toBe('leaderboard');
-    expect(navFromHash(defaultNav(), '#/benchmark/results').panel.benchmark).toBe('import');
+    expect(navFromHash(defaultNav(), '#/evaluate/classification').panel.evaluate).toBe('tasks');
+    expect(navFromHash(defaultNav(), '#/evaluate/detection').panel.evaluate).toBe('tasks');
+    expect(navFromHash(defaultNav(), '#/evaluate/governance').panel.evaluate).toBe('analysis');
+    expect(navFromHash(defaultNav(), '#/evaluate/compare').panel.evaluate).toBe('leaderboard');
+    expect(navFromHash(defaultNav(), '#/evaluate/results').panel.evaluate).toBe('import');
     expect(navFromHash(defaultNav(), '#/radiology/sam').panel.radiology).toBe('segment');
     expect(navFromHash(defaultNav(), '#/radiology/inference').panel.radiology).toBe('model');
-    expect(navFromHash(defaultNav(), '#/models/task-models').panel.models).toBe('registry');
-    expect(navFromHash(defaultNav(), '#/models/foundation-models').panel.models).toBe('foundation');
+    expect(navFromHash(defaultNav(), '#/library/task-models').panel.library).toBe('registry');
+    expect(navFromHash(defaultNav(), '#/library/foundation-models').panel.library).toBe('foundation');
     expect(navFromHash(defaultNav(), '#/monitor/stop-rules').panel.monitor).toBe('alerts');
     expect(navFromHash(defaultNav(), '#/monitor/drift').panel.monitor).toBe('inputs');
     expect(navFromHash(defaultNav(), '#/monitor/Monitoring').panel.monitor).toBe('agreement');
@@ -240,10 +240,10 @@ describe('workspace navigation', () => {
       expect(historyUpdate(hash, null, nav)).toEqual({ mode: 'replace', hash: `#/monitor/${panel}` });
     });
 
-    it('leaves the other Benchmark pages where they are', () => {
+    it('sends the other Benchmark pages to the same page in Evaluate', () => {
       const nav = navFromHash(defaultNav(), '#/benchmark/leaderboard');
-      expect(nav.view).toBe('benchmark');
-      expect(nav.panel.benchmark).toBe('leaderboard');
+      expect(nav.view).toBe('evaluate');
+      expect(nav.panel.evaluate).toBe('leaderboard');
     });
 
     it('reopens Monitoring stored by an older version in Monitor', () => {
@@ -252,12 +252,14 @@ describe('workspace navigation', () => {
       const nav = readNav(s);
       expect(nav.view).toBe('monitor');
       expect(nav.panel.monitor).toBe('agreement');
-      expect(nav.panel.benchmark).toBe('score');
+      expect(nav.panel.evaluate).toBe('score');
       const fromSettings = sanitizeNav({ view: 'settings', lastWorkspace: 'benchmark', panel: { benchmark: 'monitoring' } });
       expect(fromSettings.view).toBe('settings');
       expect(fromSettings.lastWorkspace).toBe('monitor');
-      // Benchmark stored on another page stays Benchmark.
-      expect(sanitizeNav({ view: 'benchmark', panel: { benchmark: 'traces' } }).view).toBe('benchmark');
+      // Benchmark stored on another page opens that page in Evaluate.
+      const traces = sanitizeNav({ view: 'benchmark', panel: { benchmark: 'traces' } });
+      expect(traces.view).toBe('evaluate');
+      expect(traces.panel.evaluate).toBe('traces');
     });
   });
 
@@ -266,9 +268,9 @@ describe('workspace navigation', () => {
 
     it('pushes an entry when the view or panel changes', () => {
       const prev = at('#/radiology/data');
-      expect(historyUpdate('#/radiology/data', prev, selectView(prev, 'benchmark'))).toEqual({
+      expect(historyUpdate('#/radiology/data', prev, selectView(prev, 'evaluate'))).toEqual({
         mode: 'push',
-        hash: '#/benchmark/score',
+        hash: '#/evaluate/score',
       });
       expect(historyUpdate('#/radiology/data', prev, selectPanel(prev, 'radiology', 'export'))).toEqual({
         mode: 'push',
@@ -285,9 +287,9 @@ describe('workspace navigation', () => {
       const nav = defaultNav();
       expect(historyUpdate('', null, nav)).toEqual({ mode: 'replace', hash: '#/home' });
       expect(historyUpdate('', null, at('#/radiology'))).toEqual({ mode: 'replace', hash: '#/radiology/data' });
-      expect(historyUpdate('#/benchmark/classification', null, at('#/benchmark/classification'))).toEqual({
+      expect(historyUpdate('#/evaluate/classification', null, at('#/evaluate/classification'))).toEqual({
         mode: 'replace',
-        hash: '#/benchmark/tasks',
+        hash: '#/evaluate/tasks',
       });
     });
 
@@ -298,8 +300,8 @@ describe('workspace navigation', () => {
     });
 
     it('does nothing when the hash already matches (back and forward)', () => {
-      const nav = at('#/models/foundation');
-      expect(historyUpdate('#/models/foundation', nav, nav)).toBeNull();
+      const nav = at('#/library/foundation');
+      expect(historyUpdate('#/library/foundation', nav, nav)).toBeNull();
     });
   });
 });

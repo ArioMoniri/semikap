@@ -68,7 +68,7 @@ test('readers are compared, fused with STAPLE and set against a model', async ({
   await run.click();
   await expect((await ohifFrame(page)).getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
 
-  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Benchmark' }).click();
+  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Evaluate' }).click();
   await page.getByRole('button', { name: 'Readers: agreement and consensus' }).click();
   const readers = page.getByRole('region', { name: 'Readers of this case' });
   await readers.locator('input[type=file]').setInputFiles(
@@ -109,7 +109,7 @@ test('readers are compared, fused with STAPLE and set against a model', async ({
   await page.getByRole('button', { name: 'Score against reference' }).click();
   await expect(page.getByRole('table', { name: 'Scores per label' })).toBeVisible({ timeout: 60_000 });
 
-  await page.getByRole('navigation', { name: 'Benchmark' }).getByRole('button', { name: /^Leaderboard/ }).click();
+  await page.getByRole('navigation', { name: 'Evaluate' }).getByRole('button', { name: /^Leaderboard/ }).click();
   const band = page.getByRole('region', { name: 'Against reader variability' });
   await expect(band).toContainText('Intensity-Threshold-Test 1.0.0');
   await expect(band).toContainText(/on the same case: mean Dice \d\.\d{3}/);
