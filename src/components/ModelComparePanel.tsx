@@ -209,6 +209,7 @@ function LeaderboardView({
       </div>
     );
   }
+  const everyModel = lb.unordered.length ? `model but ${lb.unordered.join(', ')}` : 'model';
   return (
     <div className="space-y-2">
       <table className="w-full border-collapse text-left text-caption" aria-label="Model ranking">
@@ -253,10 +254,12 @@ function LeaderboardView({
           lb.rows.some((r) => r.id !== lb.rows[0]!.id && (chips.get(r.id) === 'too-few' || chips.get(r.id) === 'not-comparable')) &&
           'Not judged: too few patients or cases, or too many values missing, to separate from the first-ranked model, whatever the rank says. '}
         {lb.orderUnit === 'patient'
-          ? `Ordering uses the mean of the patients’ averages on the ${count(lb.commonCases, 'case')} scored by every model (${count(lb.orderUnits, 'patient')}), as the tests weight them.`
+          ? `Ordering uses the mean of the patients’ averages on the ${count(lb.commonCases, 'case')} scored by every ${everyModel} (${count(lb.orderUnits, 'patient')}), as the tests weight them.`
           : lb.commonCases > 0
-            ? `Ordering uses the ${count(lb.commonCases, 'case')} scored by every model.`
+            ? `Ordering uses the ${count(lb.commonCases, 'case')} scored by every ${everyModel}.`
             : 'No case was scored by every model, so the order uses each model’s own mean.'}
+        {lb.unordered.length > 0 &&
+          ` ${lb.unordered.join(', ')} ${lb.unordered.length === 1 ? 'shares' : 'share'} too few cases with the others to order, so ${lb.unordered.length === 1 ? 'it is' : 'they are'} listed last, by ${lb.unordered.length === 1 ? 'its' : 'their'} own mean.`}
         {vsBaseline &&
           ` Ranks use the all-pairs family because comparisons against the baseline alone cannot order two other models; the ${count(lb.comparisons.length, 'comparison')} below ${lb.comparisons.length === 1 ? 'is' : 'are'} against the baseline and adjusted as their own family.`}
       </div>

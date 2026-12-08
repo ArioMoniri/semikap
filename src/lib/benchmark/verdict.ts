@@ -866,13 +866,17 @@ export function familySize(lb: Leaderboard): number {
 
 /**
  * The pair the answer is about. Two models: that pair. All pairs: the first
- * and second ranked. Each vs baseline: the best-ranked other model against the
+ * ranked against the next row the ranking can judge against it (not "Too few
+ * cases" or "Not comparable" by `rankChips`' rules, when `ctx` is given), so
+ * the verdict and the ranking talk about the same pair; the second ranked when
+ * none can be judged. Each vs baseline: the best-ranked other model against the
  * baseline. Undefined when the leaderboard has no such comparison.
  */
 export function headlinePair(
   lb: Leaderboard,
   mode: 'all-pairs' | 'vs-baseline',
   baseline?: string,
+  ctx?: { metric: MetricInfo; margin?: number },
 ): { a: string; b: string } | undefined {
   const order = lb.rows.map((r) => r.id);
   if (mode === 'vs-baseline') {
@@ -881,7 +885,16 @@ export function headlinePair(
     return { a: top, b: baseline };
   }
   if (order.length < 2 || !findPair(lb, order[0]!, order[1]!)) return undefined;
-  return { a: order[0]!, b: order[1]! };
+  const top = order[0]!;
+  if (ctx) {
+    const family = familySize(lb);
+    const judged = lb.rows.slice(1).find((row) => {
+      const chip = chipAgainstTop(lb, top, row, ctx, family);
+      return !UNSETTLED_RANK_CHIPS.includes(chip);
+    });
+    if (judged) return { a: top, b: judged.id };
+  }
+  return { a: top, b: order[1]! };
 }
 
 export type RankChip = 'best' | 'best-tied' | 'top' | 'similar' | 'worse' | 'better' | 'too-few' | 'not-comparable';
@@ -899,6 +912,31 @@ export const RANK_CHIP_LABEL: Record<RankChip, string> = {
 
 /** A row's chip does not settle it against the top model. */
 export const UNSETTLED_RANK_CHIPS: readonly RankChip[] = ['too-few', 'not-comparable'];
+
+/** A non-top row's chip against the top row `best`, by the verdict's rules. */
+function chipAgainstTop(
+  lb: Leaderboard,
+  best: string,
+  row: Leaderboard['rows'][number],
+  ctx: { metric: MetricInfo; margin?: number },
+  family: number,
+): RankChip {
+  const c = findPair(lb, best, row.id);
+  if (!c) return 'too-few';
+  const v = metricVerdict(
+    evidenceFromPair(c, {
+      metric: ctx.metric,
+      alpha: lb.alpha,
+      adjust: lb.adjust,
+      family,
+      margin: ctx.margin,
+      orient: { a: best, b: row.id },
+    }),
+  );
+  if (v.chip === 'too-few' || v.chip === 'not-comparable') return v.chip;
+  if (v.chip === 'clear') return betterOf(c, lb.higherIsBetter) === best ? 'worse' : 'better';
+  return row.rank === 1 ? 'best-tied' : 'similar';
+}
 
 /**
  * A chip per leaderboard row against the top-ranked model, read from the
@@ -927,35 +965,7 @@ export function rankChips(
   const best = lb.rows[0]!.id;
   const family = familySize(lb);
   const others = new Map<string, RankChip>();
-  for (const row of lb.rows.slice(1)) {
-    const c = findPair(lb, best, row.id);
-    if (!c) {
-      others.set(row.id, 'too-few');
-      continue;
-    }
-    const v = metricVerdict(
-      evidenceFromPair(c, {
-        metric: ctx.metric,
-        alpha: lb.alpha,
-        adjust: lb.adjust,
-        family,
-        margin: ctx.margin,
-        orient: { a: best, b: row.id },
-      }),
-    );
-    others.set(
-      row.id,
-      v.chip === 'too-few' || v.chip === 'not-comparable'
-        ? v.chip
-        : v.chip === 'clear'
-          ? betterOf(c, lb.higherIsBetter) === best
-            ? 'worse'
-            : 'better'
-          : row.rank === 1
-            ? 'best-tied'
-            : 'similar',
-    );
-  }
+  for (const row of lb.rows.slice(1)) others.set(row.id, chipAgainstTop(lb, best, row, ctx, family));
   const chips = [...others.values()];
   const settled = chips.every((c) => !UNSETTLED_RANK_CHIPS.includes(c));
   const out = new Map<string, RankChip>();

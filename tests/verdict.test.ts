@@ -968,6 +968,65 @@ describe('from the paired leaderboard', () => {
     expect(r.contradicted).toBe(true);
   });
 
+  it('a few shared cases never set the order: a model with too few is left out of them and listed last (review of PR #90, round 3)', () => {
+    // B has only 6 cases, and on those C beats A; on their 30 shared cases A is clearly better.
+    let seed = 11;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const base = Array.from({ length: 30 }, () => 0.8 + 0.05 * rnd());
+    const A = new Map(base.map((v, i) => [`c${i}`, (i < 6 ? v - 0.02 : v + 0.05) + 0.003 * rnd()]));
+    const C = new Map(base.map((v, i) => [`c${i}`, v + 0.003 * rnd()]));
+    const B = new Map(base.slice(0, 6).map((v, i) => [`c${i}`, v - 0.1]));
+    const lb = pairedLeaderboard(
+      [
+        { id: 'A', values: A },
+        { id: 'B', values: B },
+        { id: 'C', values: C },
+      ],
+      {},
+    );
+    expect(lb.unordered).toEqual(['B']);
+    expect(lb.commonCases).toBe(30);
+    expect(lb.rows.map((r) => r.id)).toEqual(['A', 'C', 'B']);
+    expect(lb.rows[2]).toMatchObject({ unordered: true, meanOrder: lb.rows[2]!.mean });
+    const chips = agree(lb);
+    expect([...chips]).toEqual([
+      ['A', 'top'],
+      ['C', 'worse'],
+      ['B', 'too-few'],
+    ]);
+    // With every model on enough shared cases, nobody is left out.
+    expect(pairedLeaderboard([{ id: 'A', values: A }, { id: 'C', values: C }, { id: 'B2', values: C }], {}).unordered).toEqual([]);
+  });
+
+  it('the headline pair is #1 against the next row the ranking can judge (review of PR #90, round 3)', () => {
+    // HD95 (lower is better). B is second on the shared cases but has no value on 20 of A's 50
+    // cases, so it is "Not comparable" against A; C is judged, and the verdict is about A and C.
+    const HD95 = metricInfo('hd95', 'HD95', false);
+    const A = new Map<string, number>();
+    const B = new Map<string, number>();
+    const C = new Map<string, number>();
+    for (let i = 0; i < 50; i++) {
+      A.set(`c${i}`, 3 + 0.01 * (i % 5));
+      B.set(`c${i}`, i < 30 ? 3.2 + 0.01 * (i % 3) : NaN);
+      C.set(`c${i}`, 5 + 0.01 * (i % 4));
+    }
+    const lb = pairedLeaderboard(
+      [
+        { id: 'A', values: A },
+        { id: 'B', values: B },
+        { id: 'C', values: C },
+      ],
+      { higherIsBetter: false },
+    );
+    expect(lb.rows.map((r) => r.id)).toEqual(['A', 'B', 'C']);
+    const chips = rankChips(lb, 'all-pairs', { metric: HD95 })!;
+    expect(chips.get('B')).toBe('not-comparable');
+    expect(chips.get('C')).toBe('worse');
+    expect(headlinePair(lb, 'all-pairs', undefined, { metric: HD95 })).toEqual({ a: 'A', b: 'C' });
+    // Without the rules, or when no row can be judged, it is the first two rows.
+    expect(headlinePair(lb, 'all-pairs')).toEqual({ a: 'A', b: 'B' });
+  });
+
   it('Best needs every other row settled, and a test on too few units places no model (review of PR #90)', () => {
     // A on 30 cases, B on 6 of them, C clearly worse.
     const A = new Map<string, number>();

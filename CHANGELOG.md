@@ -20,7 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   worse, no model is "Too few cases" or "Not comparable", and none is "Better than #1" (clearly
   better than the top row on the cases the two share); otherwise it is "Top ranked", with a note
   that says why. A model judged on too few cases against #1 is not ranked ("—") and is listed last;
-  a test on fewer than 10 cases or patients never moves a model down. Cases lists every
+  a test on fewer than 10 cases or patients never moves a model down, and a model that would leave
+  fewer than 10 shared is left out of the cases the order uses. The verdict compares #1 with the
+  next model the ranking can judge against it. Cases lists every
   case found today by how much the models disagree, with Previous and Next and a Details inspector
   for the selected case (its patient, reference and measures per model); Details takes focus when it
   opens, Esc closes it from the table too, and focus returns to the case. Statistics holds what the

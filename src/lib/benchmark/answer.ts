@@ -114,11 +114,18 @@ function emptyPredictions(records: readonly BenchmarkRecord[]): (modelId: string
 
 /** The answer for the comparison, or null when there is no pair to talk about. */
 export function comparisonAnswer(input: AnswerInput): Answer | null {
-  const first = headlinePair(input.lb, input.mode, input.baseline);
+  const measures = headlineMetrics(input.metricOptions, input.metric);
+  const primary = measures[0];
+  // The pair the ranking judges first (rankChips' rules), so the two agree.
+  const first = headlinePair(
+    input.lb,
+    input.mode,
+    input.baseline,
+    primary ? { metric: metricInfo(primary.key, primary.label, primary.higherIsBetter), margin: input.margin } : undefined,
+  );
   if (!first) return null;
   const nameOf = displayNames(input.models);
   const emptyPrediction = emptyPredictions(input.records);
-  const measures = headlineMetrics(input.metricOptions, input.metric);
   const boards = measures.map((m, i) => (i === 0 ? input.lb : otherLeaderboard(input, m)));
   const evidenceFor = (pair: { a: string; b: string }) =>
     measures.flatMap((m, i) => {
@@ -166,7 +173,8 @@ export function comparisonAnswer(input: AnswerInput): Answer | null {
     v.notes.push(`The ranking orders on the cases every model shares; on the cases these two share, ${nameOf(pair.a)} is ahead.`);
   }
   if (ranked) {
-    v.notes.push(`The ranking uses the ${count(input.lb.commonCases, 'case')} every model has; this pair shares ${n}.`);
+    const every = input.lb.unordered.length ? 'every model it orders' : 'every model';
+    v.notes.push(`The ranking uses the ${count(input.lb.commonCases, 'case')} ${every} has; this pair shares ${n}.`);
   }
   return {
     verdict: v,
