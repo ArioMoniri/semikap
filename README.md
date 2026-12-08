@@ -12,6 +12,9 @@ for clinical decisions.
 
 ## What it does
 
+Radiology and Pathology are the two viewers under **Review**. Both have the same four
+steps in the left panel: Open, Run, Segment and Export.
+
 **Radiology.** DICOM, NIfTI and NRRD open in an embedded [OHIF](https://ohif.org)
 viewer (Cornerstone3D), so window/level, MPR, measurements and the segmentation
 tools are OHIF's own. Public studies can be searched and opened from the NCI

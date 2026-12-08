@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { goTo, isMacPlatform, paletteKeyAction, type NavTarget } from '../../lib/ui/commands';
+import { goTo, isMacPlatform, paletteKeyAction, requestReopen, type NavTarget } from '../../lib/ui/commands';
 import { frameKeyRelay, modalBlocksShellKeys } from '../../lib/ui/frame-keys';
 import {
   closeSettings,
+  hashPicksIdc,
   historyUpdate,
   navFromHash,
   readNav,
@@ -50,7 +51,8 @@ function applyHistory(u: ReturnType<typeof historyUpdate>): void {
  * has focus.
  */
 export function useNav({ onPaletteKey }: { onPaletteKey?: () => void } = {}) {
-  const [nav, setNav] = useState<NavState>(() => navFromHash(readNav(), window.location.hash));
+  const initialHash = useRef(window.location.hash);
+  const [nav, setNav] = useState<NavState>(() => navFromHash(readNav(), initialHash.current));
   const prev = useRef<NavState | null>(null);
   const current = useRef(nav);
   const paletteKey = useRef(onPaletteKey);
@@ -64,7 +66,13 @@ export function useNav({ onPaletteKey }: { onPaletteKey?: () => void } = {}) {
   }, [nav]);
 
   useEffect(() => {
+    // `#/radiology/idc` opens Open on the public archive (the address loses `idc`).
+    const pickIdc = (hash: string) => {
+      if (hashPicksIdc(hash)) requestReopen('radiology-idc');
+    };
+    pickIdc(initialHash.current);
     const onHash = () => {
+      pickIdc(window.location.hash);
       const next = navFromHash(current.current, window.location.hash);
       // A hash that names nothing (or an alias) is rewritten in place.
       applyHistory(historyUpdate(window.location.hash, next, next));

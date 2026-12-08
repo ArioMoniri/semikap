@@ -34,7 +34,7 @@ import { InlineMessage, Section } from './ui/Panel';
 import { useRememberedOpen } from './ui/useRememberedOpen';
 
 /**
- * Radiology › Data › Examples. First the example that comes with the app (a
+ * Review › Radiology › Open › Examples. First the example that comes with the app (a
  * synthetic CT phantom and a threshold demo model, both bundled, so they work
  * offline), then the larger real examples, downloaded once into browser
  * storage.

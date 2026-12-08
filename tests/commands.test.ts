@@ -5,6 +5,7 @@ import {
   HOME_TASKS,
   PANEL_TITLES,
   commandPath,
+  panelNav,
   railItemLabel,
   SETTINGS,
   STATIC_COMMANDS,
@@ -19,6 +20,8 @@ import {
   paletteShortcutLabel,
   shortcutLabel,
   recentCommands,
+  requestReopen,
+  takeReopen,
   recentEntries,
   scoreCommand,
   searchCommands,
@@ -79,7 +82,8 @@ describe('command registry', () => {
           return to?.view === ws && 'panel' in to && to.panel === p;
         });
         expect(pc?.title, `${ws}/${p}`).toBe((PANEL_TITLES[ws] as Record<string, string>)[p]);
-        expect(pc?.where).toBe(VIEW_TITLES[ws]);
+        // Review's viewers are named as a path: "Review › Pathology".
+        expect(pc?.where).toBe(ws === 'radiology' || ws === 'pathology' ? `Review › ${VIEW_TITLES[ws]}` : VIEW_TITLES[ws]);
       }
     }
     expect(goto.some((c) => goesTo(c)?.view === 'settings')).toBe(true);
@@ -124,7 +128,7 @@ describe('command registry', () => {
     expect(HOME_TASKS.map((c) => [c.title, goesTo(c)])).toEqual([
       ['Compare two models', { view: 'evaluate', panel: 'leaderboard' }],
       ['Check a model over time', { view: 'monitor', panel: 'overview' }],
-      ['Review a study', { view: 'radiology', panel: 'data' }],
+      ['Review a study', { view: 'radiology', panel: 'open' }],
       ['Annotate', { view: 'radiology', panel: 'segment' }],
     ]);
     // Each card has its one sentence.
@@ -140,7 +144,8 @@ describe('command registry', () => {
     ]);
     for (const c of [...HOME_TASKS, ...HOME_LINKS]) {
       expect(STATIC_COMMANDS).toContain(c);
-      expect(c.action.kind, c.id).toBe('go');
+      // "Search the public archive (IDC)" reopens Open on the IDC source (#76).
+      expect(['go', 'reopen'], c.id).toContain(c.action.kind);
     }
     expect(new Set([...HOME_TASKS, ...HOME_LINKS]).size).toBe(8);
   });
@@ -149,8 +154,8 @@ describe('command registry', () => {
     expect(HOME_TASKS.map(commandPath)).toEqual([
       'Evaluate › Leaderboard',
       'Monitor › Overview',
-      'Radiology › Data',
-      'Radiology › Segment',
+      'Review › Radiology › Open',
+      'Review › Radiology › Segment',
     ]);
     expect(commandPath(STATIC_COMMANDS.find((c) => c.id === 'goto:home')!)).toBe('Home');
     expect(commandPath(STATIC_COMMANDS.find((c) => c.id === 'task:stop-rule')!)).toBe('Monitor › Alerts');
@@ -223,18 +228,24 @@ describe('recent files', () => {
       const a = recentCommands([f], { now })[0]!.action;
       return a.kind === 'reopen' ? [a.to, a.picker] : a;
     };
-    expect(to(file())).toEqual([{ view: 'radiology', panel: 'data' }, 'radiology-data']);
-    expect(to(file({ workspace: 'pathology' }))).toEqual([{ view: 'pathology' }, 'pathology-slide']);
+    expect(to(file())).toEqual([{ view: 'radiology', panel: 'open' }, 'radiology-data']);
+    expect(to(file({ workspace: 'pathology' }))).toEqual([{ view: 'pathology', panel: 'open' }, 'pathology-slide']);
     // Entries saved before `workspace` existed: slides and slide models by id.
-    expect(to(file({ id: '1700000000000-slide-CMU-1.svs' }))).toEqual([{ view: 'pathology' }, 'pathology-slide']);
+    expect(to(file({ id: '1700000000000-slide-CMU-1.svs' }))).toEqual([
+      { view: 'pathology', panel: 'open' },
+      'pathology-slide',
+    ]);
     expect(to(file({ id: '1700000000000-pathmodel-tiles.onnx', kind: 'model' }))).toEqual([
-      { view: 'pathology' },
+      { view: 'pathology', panel: 'run' },
       'pathology-model',
     ]);
-    expect(to(file({ kind: 'model' }))).toEqual([{ view: 'radiology', panel: 'model' }, 'radiology-model']);
+    expect(to(file({ kind: 'model' }))).toEqual([{ view: 'radiology', panel: 'run' }, 'radiology-model']);
     expect(to(file({ kind: 'mask' }))).toEqual([{ view: 'radiology', panel: 'segment' }, 'radiology-segment']);
     expect(to(file({ kind: 'sam-model' }))).toEqual([{ view: 'radiology', panel: 'segment' }, 'radiology-segment']);
-    expect(commandPath(recentCommands([file({ kind: 'model' })], { now })[0]!)).toBe('Radiology › Model');
+    expect(commandPath(recentCommands([file({ kind: 'model' })], { now })[0]!)).toBe('Review › Radiology › Run');
+    expect(commandPath(recentCommands([file({ workspace: 'pathology' })], { now })[0]!)).toBe(
+      'Review › Pathology › Open'
+    );
   });
 
   it('reloads a model still in browser storage; anything else is chosen again', () => {
@@ -376,6 +387,35 @@ const top = (q: string) => {
   return groups.flatMap((g) => g.items)[bestHit(groups)]?.command;
 };
 
+describe('Review (UX spec §3.2)', () => {
+  it('lists both viewers with the same four steps, under Review', () => {
+    for (const ws of ['radiology', 'pathology'] as const) {
+      expect(panelNav(ws).map((p) => p.label)).toEqual(['Open', 'Run', 'Segment', 'Export']);
+      expect(STATIC_COMMANDS.find((c) => c.id === `goto:${ws}`)?.where).toBe('Review');
+    }
+  });
+
+  it('finds the steps by the old tab names Data and Model', () => {
+    const hits = (q: string) =>
+      searchCommands(STATIC_COMMANDS, q, 'goto').flatMap((g) => g.items.map((i) => i.command.id));
+    expect(hits('radiology data')).toContain('goto:radiology/open');
+    expect(hits('radiology model')).toContain('goto:radiology/run');
+    expect(hits('review run')).toEqual(expect.arrayContaining(['goto:radiology/run', 'goto:pathology/run']));
+  });
+
+  it('"Search the public archive (IDC)" opens Open on the IDC source (#76)', () => {
+    expect(STATIC_COMMANDS.find((c) => c.id === 'task:search-idc')?.action).toEqual({
+      kind: 'reopen',
+      to: { view: 'radiology', panel: 'open' },
+      picker: 'radiology-idc',
+    });
+  });
+
+  it('opens a slide on Pathology › Open', () => {
+    expect(goesTo(STATIC_COMMANDS.find((c) => c.id === 'task:open-slide')!)).toEqual({ view: 'pathology', panel: 'open' });
+  });
+});
+
 describe('Enter runs the best match (review M2, M3)', () => {
   it('"files" runs Settings › Files, though Tasks are listed first', () => {
     expect(top('files')?.id).toBe('setting:files');
@@ -393,6 +433,8 @@ describe('Enter runs the best match (review M2, M3)', () => {
     ['hausdorff', 'help:hd95'],
     ['auroc', 'task:compare-auroc'],
     ['export seg', { view: 'radiology', panel: 'export' }],
+    ['public archive', 'task:search-idc'],
+    ['idc', 'task:search-idc'],
     ['import', 'task:import-results'],
     ['profile', 'task:profiles'],
     ['delete profile', 'task:profiles'],
@@ -562,5 +604,24 @@ describe('palette shortcut', () => {
     expect(paletteShortcutLabel(false)).toBe('Ctrl K');
     expect(shortcutLabel('Alt+Shift+3', true)).toBe('Option+Shift+3');
     expect(shortcutLabel('Alt+Shift+3', false)).toBe('Alt+Shift+3');
+  });
+});
+
+describe('a reopen request outlives a page that is not mounted yet', () => {
+  it('is kept for the page that takes it, once', () => {
+    const g = globalThis as { window?: unknown };
+    const had = 'window' in g;
+    const events: unknown[] = [];
+    g.window = { dispatchEvent: (e: unknown) => events.push(e) };
+    try {
+      requestReopen('radiology-idc');
+      expect(events).toHaveLength(1);
+      // Another page does not take it.
+      expect(takeReopen(['pathology-slide'])).toBeNull();
+      expect(takeReopen(['radiology-data', 'radiology-idc'])).toBe('radiology-idc');
+      expect(takeReopen(['radiology-data', 'radiology-idc'])).toBeNull();
+    } finally {
+      if (!had) delete g.window;
+    }
   });
 });

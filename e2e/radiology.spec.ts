@@ -129,7 +129,7 @@ test.describe('radiology viewer (OHIF)', () => {
     await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
 
     // 2) threshold_seg.onnx → result appears in OHIF's segmentation panel.
-    await page.getByRole('tab', { name: 'Model' }).click();
+    await page.getByRole('tab', { name: 'Run' }).click();
     await dropFiles(page.getByTestId('model-dropzone'), [
       example('threshold_seg.onnx'),
       example('threshold_seg.json'),
@@ -232,7 +232,7 @@ test.describe('radiology viewer (OHIF)', () => {
     // array exactly (RAS model; OHIF shows the series in its own LPS order).
     const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8'));
     manifest.spacing = [0.72, 0.721, 1];
-    await page.getByRole('tab', { name: 'Model' }).click();
+    await page.getByRole('tab', { name: 'Run' }).click();
     await dropFiles(page.getByTestId('model-dropzone'), [
       example('threshold_seg.onnx'),
       { name: 'threshold_seg.json', base64: Buffer.from(JSON.stringify(manifest)).toString('base64') },
@@ -298,7 +298,7 @@ test.describe('radiology viewer (OHIF)', () => {
     await expect.poll(activeDisplaySet).not.toBe('');
     expect(await activeDisplaySet()).not.toBe(before);
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz');
-    await page.getByRole('tab', { name: 'Model' }).click();
+    await page.getByRole('tab', { name: 'Run' }).click();
     await run.click();
     await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
     await expect(page.getByText(/No image series is displayed|no longer shows/)).toHaveCount(0);

@@ -25,7 +25,7 @@ export const GETTING_STARTED_STEPS = [
   {
     id: 'open-example',
     title: 'Open an example study',
-    hint: 'Opens Radiology › Examples. The synthetic CT comes with the app; no download.',
+    hint: 'Opens Review › Radiology › Open › Examples. The synthetic CT comes with the app; no download.',
     command: 'task:open-example',
   },
   {

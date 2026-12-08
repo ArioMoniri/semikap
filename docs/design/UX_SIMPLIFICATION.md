@@ -252,10 +252,13 @@ The hash router in `src/lib/ui/workspace.ts` already supports aliases, so every 
 
 | Old | New |
 |---|---|
-| `#/radiology`, `#/radiology/data` | `#/review/radiology/open` |
+| `#/radiology` | `#/review/radiology/<last-used step>` (Open the first time) |
+| `#/radiology/data` | `#/review/radiology/open` |
+| `#/radiology/idc` | `#/review/radiology/open`, with Public archive (IDC) selected |
 | `#/radiology/model` | `#/review/radiology/run` |
 | `#/radiology/segment`, `#/radiology/export` | `#/review/radiology/segment`, `…/export` |
-| `#/pathology` | `#/review/pathology/open` |
+| `#/pathology` | `#/review/pathology/<last-used step>` (Open the first time) |
+| `#/review` | the last-used viewer, on its last-used step |
 | `#/benchmark`, `#/benchmark/score` | `#/evaluate` (list), or `#/evaluate/new` if there are no comparisons |
 | `#/benchmark/import` | `#/evaluate/new/cases?source=import` |
 | `#/benchmark/leaderboard`, `…/compare`, `…/stats` | the most recent comparison's `statistics` tab, else `#/evaluate` |

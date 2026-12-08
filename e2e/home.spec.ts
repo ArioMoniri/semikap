@@ -75,17 +75,17 @@ test('each task card and link opens the page it names', async ({ page }) => {
   };
   const radiologyTab = (tab: string) => async () => {
     await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
-    await expect(selectedTab(page, 'Radiology panels')).toHaveText(tab);
+    await expect(selectedTab(page, 'Radiology steps')).toHaveText(tab);
   };
   const cards: Array<[string, () => Promise<void>, RegExp]> = [
     ['Compare two models', benchmarkPage('Leaderboard'), /#\/evaluate\/leaderboard$/],
     ['Check a model over time', monitorPage('Overview'), /#\/monitor\/overview$/],
-    ['Review a study', radiologyTab('Data'), /#\/radiology\/data$/],
-    ['Annotate', radiologyTab('Segment'), /#\/radiology\/segment$/],
+    ['Review a study', radiologyTab('Open'), /#\/review\/radiology\/open$/],
+    ['Annotate', radiologyTab('Segment'), /#\/review\/radiology\/segment$/],
   ];
   for (const [name, landed, url] of cards) {
     await gotoHome(page);
-    await expect(card(page, name)).toContainText(/Opens (Evaluate|Monitor|Radiology) › /);
+    await expect(card(page, name)).toContainText(/Opens (Evaluate|Monitor|Review › Radiology) › /);
     await card(page, name).click();
     await landed();
     await expect(page).toHaveURL(url);
@@ -100,7 +100,7 @@ test('each task card and link opens the page it names', async ({ page }) => {
         await expect(page.getByRole('heading', { level: 1, name: 'Foundation models' })).toBeVisible();
       },
     ],
-    ['Search the public archive (IDC)', radiologyTab('Data')],
+    ['Search the public archive (IDC)', radiologyTab('Open')],
   ];
   for (const [name, landed] of links) {
     await gotoHome(page);
@@ -143,7 +143,7 @@ test('the rail shows every label as text, untruncated at 64 px', async ({ page }
   await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
   const box = await rail(page).boundingBox();
   expect(box?.width).toBe(64);
-  for (const label of ['Home', 'Radiology', 'Pathology', 'Evaluate', 'Library', 'Settings']) {
+  for (const label of ['Home', 'Review', 'Evaluate', 'Monitor', 'Library', 'Settings']) {
     const text = rail(page).getByText(label, { exact: true });
     await expect(text).toBeVisible();
     const fit = await text.evaluate((el) => {
@@ -176,7 +176,7 @@ test('keyboard: Tab reaches the rail and the cards, Enter opens', async ({ page 
   // The focus ring shows.
   expect(await homeButton.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe('none');
   await page.keyboard.press('ArrowDown');
-  await expect(rail(page).getByRole('button', { name: 'Radiology', exact: true })).toBeFocused();
+  await expect(rail(page).getByRole('button', { name: 'Review', exact: true })).toBeFocused();
   await page.keyboard.press('ArrowUp');
   await expect(homeButton).toBeFocused();
 
@@ -226,10 +226,10 @@ test('the checklist hides, stays hidden, and comes back from the palette', async
 test('the checklist reads real state and Start opens the step', async ({ page }) => {
   await page.goto('/');
   await expect(checklist(page)).toContainText('0 of 5');
-  // Start on the first step opens Radiology › Data.
+  // Start on the first step opens Review › Radiology › Open.
   await checklist(page).getByRole('button', { name: 'Start' }).click();
   await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
-  await expect(selectedTab(page, 'Radiology panels')).toHaveText('Data');
+  await expect(selectedTab(page, 'Radiology steps')).toHaveText('Open');
 
   // Load the bundled example pair on the Leaderboard: "Compare two models" is done.
   await page.goto('/#/evaluate/leaderboard');
@@ -354,7 +354,7 @@ test('recent files reopen where they came from, with local relative times', asyn
   // Relative time on screen; the full local time in the tooltip and for screen readers.
   await expect(row('CT_chest.nii.gz')).toContainText(/Image · \d+ min ago/);
   await expect(row('CT_chest.nii.gz')).toHaveAccessibleDescription(
-    /^Image · opened .*20\d\d.* Open again… Radiology › Data$/
+    /^Image · opened .*20\d\d.* Open again… Review › Radiology › Open$/
   );
   const time = row('CT_chest.nii.gz').locator('time');
   expect(await time.getAttribute('dateTime')).toMatch(/^\d{4}-\d\d-\d\dT/);
@@ -365,10 +365,10 @@ test('recent files reopen where they came from, with local relative times', asyn
   await expect(row('unet.onnx')).toContainText('3 days ago');
   await expect(row('unet.onnx')).toContainText('Load again');
 
-  // An image: Radiology › Data, Local source, with "Choose files" focused.
+  // An image: Review › Radiology › Open, Local source, with "Choose files" focused.
   await row('CT_chest.nii.gz').click();
   await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
-  await expect(selectedTab(page, 'Radiology panels')).toHaveText('Data');
+  await expect(selectedTab(page, 'Radiology steps')).toHaveText('Open');
   await expect(page.locator('[data-reopen="radiology-data"]')).toBeFocused();
 
   // A slide: Pathology, with its slide picker focused.
@@ -381,7 +381,7 @@ test('recent files reopen where they came from, with local relative times', asyn
   await gotoHome(page);
   await row('unet.onnx').click();
   await expect(page.getByText('That model is no longer in browser storage. Choose its files again.')).toBeVisible();
-  await expect(selectedTab(page, 'Radiology panels')).toHaveText('Model');
+  await expect(selectedTab(page, 'Radiology steps')).toHaveText('Run');
   await expect(page.locator('[data-reopen="radiology-model"]')).toBeFocused();
 });
 
@@ -389,8 +389,8 @@ test('the rail is one Tab stop; arrows, Home and End move along it', async ({ pa
   await page.goto('/#/evaluate');
   await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
   const items = rail(page).getByRole('button');
-  // Home, Radiology, Pathology, Evaluate, Monitor, Library, Settings.
-  await expect(items).toHaveCount(7);
+  // Home, Review, Evaluate, Monitor, Library, Settings.
+  await expect(items).toHaveCount(6);
   // Only the active item is in the Tab order.
   const stops = await items.evaluateAll((els) => els.filter((el) => (el as HTMLElement).tabIndex === 0).length);
   expect(stops).toBe(1);

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 import * as Comlink from 'comlink';
 import { Play, Loader2, ScanSearch } from 'lucide-react';
 import type {
@@ -41,6 +41,24 @@ const STAGE_LABEL: Record<string, string> = {
   done: 'Done',
 };
 
+/**
+ * One pathology run at a time. Kept outside the component so a second click,
+ * or a panel mounted again while a run is going, cannot start another worker.
+ */
+let runInFlight = false;
+const runListeners = new Set<() => void>();
+function setRunInFlight(v: boolean) {
+  runInFlight = v;
+  runListeners.forEach((l) => l());
+}
+function subscribeRun(l: () => void) {
+  runListeners.add(l);
+  return () => {
+    runListeners.delete(l);
+  };
+}
+const getRunInFlight = () => runInFlight;
+
 export function PathologyInferencePanel({
   slide,
   meta,
@@ -51,7 +69,7 @@ export function PathologyInferencePanel({
   getDisplayRange,
   onResult,
 }: Props) {
-  const [active, setActive] = useState(false);
+  const active = useSyncExternalStore(subscribeRun, getRunInFlight);
   const [progress, setProgress] = useState<PathologyInferenceProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<PathologySummary | null>(null);
@@ -67,14 +85,14 @@ export function PathologyInferencePanel({
 
   const run = useCallback(
     async (roi: PathologyROI) => {
-      if (!slide || !model || !mpp) return;
+      if (!slide || !model || !mpp || runInFlight) return;
       // Recorded with the result: the calibration may change later.
       const calibration = { ...mpp };
       const displayRange = getDisplayRange();
       setError(null);
       setSummary(null);
-      setActive(true);
       setProgress(null);
+      setRunInFlight(true);
       const worker = watchWorker(new Worker(new URL('../../workers/pathology-inference.worker.ts', import.meta.url), { type: 'module' }), 'pathology-inference');
       const api = Comlink.wrap<PathologyInferenceApi>(worker);
       const startedAt = performance.now();
@@ -114,7 +132,7 @@ export function PathologyInferencePanel({
         const offline = await offlineExplanation(e);
         setError(offline ?? `Inference failed: ${(e as Error).message}`);
       } finally {
-        setActive(false);
+        setRunInFlight(false);
         worker.terminate();
       }
     },

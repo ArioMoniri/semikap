@@ -130,7 +130,7 @@ test('blocked actions list what is missing instead of disabling every button', a
   await expect(checklist.getByRole('listitem')).toHaveCount(2);
   await expect(checklist.getByRole('listitem').first()).toContainText('Run a model in Radiology');
   await expect(checklist.getByRole('listitem').first()).toContainText('To do');
-  await expect(checklist.getByRole('link', { name: 'Open Radiology' })).toHaveAttribute('href', '#/radiology/model');
+  await expect(checklist.getByRole('link', { name: 'Open Radiology' })).toHaveAttribute('href', '#/review/radiology/run');
   await expect(current.getByRole('button', { name: 'Score against reference' })).toBeDisabled();
   const batch = page.getByRole('region', { name: 'Batch', exact: true });
   await expect(batch.getByRole('list', { name: /^Before you can run a batch/ })).toContainText('Add two models under Library (0 of 2)');
@@ -163,7 +163,7 @@ test('blocked actions list what is missing instead of disabling every button', a
   await expect(page.getByText('Paste a token to test it.')).toBeVisible();
 
   // Pathology manifest needs the model first.
-  await page.goto('/#/pathology');
+  await page.goto('/#/review/pathology/run');
   await expect(page.getByRole('button', { name: 'Manifest .json' })).toBeDisabled();
   await expect(page.getByText('Pick the .onnx model first.')).toBeVisible();
 });
@@ -173,7 +173,7 @@ test('the per-label score table names the segment, not its number', async ({ pag
   await waitForViewer(page);
   await dropFiles(page.getByTestId('image-dropzone'), [example('CT_AVM.nii.gz')]);
   await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
-  await page.getByRole('tab', { name: 'Model' }).click();
+  await page.getByRole('tab', { name: 'Run' }).click();
   await dropFiles(page.getByTestId('model-dropzone'), [example('threshold_seg.onnx'), example('threshold_seg.json')]);
   const run = page.getByRole('button', { name: 'Run model on this series' });
   await expect(run).toBeEnabled({ timeout: 30_000 });
