@@ -184,7 +184,8 @@ describe('delimited text', () => {
   it('reports an empty file and an empty required cell', () => {
     expect(() => parseSegResultsCsv('\n\n')).toThrow('The file is empty: no header row was found.');
     expect(() => parseSegResultsCsv('caseId,model,dice\nc1,,0.5')).toThrow('Row 2: the model name is empty.');
-    expect(() => parseSegResultsCsv('caseId,model,dice\nc1,A,')).toThrow('Row 2: the Dice value is empty.');
+    // One row with no Dice: the required column has no value at all.
+    expect(() => parseSegResultsCsv('caseId,model,dice\nc1,A,')).toThrow('The Dice column has no values (row 2).');
   });
 
   it('classification tables accept decimal commas and patient ids too', () => {

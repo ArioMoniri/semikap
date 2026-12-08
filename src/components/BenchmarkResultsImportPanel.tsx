@@ -11,7 +11,7 @@
 import { useState } from 'react';
 import { FileSpreadsheet, Trash2 } from 'lucide-react';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
-import { MetricRangeError, parseSegResultsFile, type FractionMetric } from '../lib/stats/results-import';
+import { MetricRangeError, missingCellsNote, readSegResultsFile, type FractionMetric } from '../lib/stats/results-import';
 import { exampleResultsFile } from '../lib/benchmark/example-results';
 import { segRowsToRecords } from '../lib/benchmark/import-records';
 import { RESULTS_TEMPLATE } from '../lib/ui/templates';
@@ -51,7 +51,7 @@ export function BenchmarkResultsImportPanel() {
     let bytes: Uint8Array | null = null;
     try {
       bytes = file instanceof File ? new Uint8Array(await file.arrayBuffer()) : file.bytes;
-      const rows = await parseSegResultsFile(file.name, bytes, { fromPercent });
+      const { rows, missing } = await readSegResultsFile(file.name, bytes, { fromPercent });
       if (rows.length === 0) {
         setError('No data rows found in that file.');
         return;
@@ -72,8 +72,10 @@ export function BenchmarkResultsImportPanel() {
       const scaled = fromPercent.length
         ? `Divided the ${fromPercent.map(metricLabel).join(' and ')} values by 100 (the file gives them in percent). `
         : '';
+      const gaps = missingCellsNote(missing);
       setNotice(
         `${scaled}Imported ${count(rows.length, 'row')} for ${count(models.length, 'model')}: ${models.join(', ')}. ` +
+          (gaps ? `${gaps} ` : '') +
           `The comparison table and statistical panel now include them.`,
       );
     } catch (e) {

@@ -62,6 +62,8 @@ function MeasureRow({ v }: { v: MetricVerdict }) {
   const excludesZero = e.ciLow > 0 || e.ciHigh < 0;
   const d = ok ? decimalsFor(e.metric.decimals, e.ciLow, e.ciHigh, excludesZero) : e.metric.decimals;
   const unit = e.metric.unit ? ` ${e.metric.unit}` : '';
+  // A simultaneous interval over the family: "95% CI …", then "adjusted for 3 comparisons".
+  const adjusted = e.simultaneous && e.family > 1;
   const eq = v.role === 'primary' && e.equivalence && !e.equivalence.beyondRange ? e.equivalence : undefined;
   const winner = v.chip === 'clear' || (v.chip === 'equivalent' && v.betterId !== undefined) ? v.betterId : undefined;
   const mean = (x: number, isBetter: boolean): ReactNode =>
@@ -80,7 +82,7 @@ function MeasureRow({ v }: { v: MetricVerdict }) {
     );
   return (
     <Tr className={v.role === 'context' ? 'text-muted' : undefined}>
-      <Td className="py-1.5">
+      <Td className="min-w-[11rem] py-1.5 [&_button]:text-left">
         <MeasureName v={v} />
       </Td>
       <Td numeric>{mean(e.meanA, winner === e.aId)}</Td>
@@ -93,8 +95,13 @@ function MeasureRow({ v }: { v: MetricVerdict }) {
               {unit}
             </div>
             <div className="text-caption text-muted">
-              {ciLabel(e.ciLevel, e.simultaneous)} {signed(e.ciLow, d)} to {signed(e.ciHigh, d)}
+              {adjusted ? ciLabel(1 - (1 - e.ciLevel) * e.family) : ciLabel(e.ciLevel, e.simultaneous)} {signed(e.ciLow, d)} to{' '}
+              {signed(e.ciHigh, d)}
             </div>
+            {/* On its own line, so the Measure column keeps its width at 1024 px. */}
+            {adjusted && (
+              <div className="text-caption text-muted">{`adjusted for ${e.family} comparisons`}</div>
+            )}
             {eq && Number.isFinite(eq.ciLow) && (
               <div className="text-caption text-muted">
                 {ciLabel(eq.ciLevel)} {signed(eq.ciLow, d)} to {signed(eq.ciHigh, d)} (margin ±{eq.margin})
@@ -113,14 +120,24 @@ function MeasureRow({ v }: { v: MetricVerdict }) {
   );
 }
 
-/** "How we decided": one line, the rest behind a Details button. */
-function HowWeDecided({ line, caveats, notes }: { line: string; caveats: readonly string[]; notes: readonly string[] }) {
+/** "How we decided" (or "Why no verdict"): one line, the rest behind a Details button. */
+function HowWeDecided({
+  label,
+  line,
+  caveats,
+  notes,
+}: {
+  label: string;
+  line: string;
+  caveats: readonly string[];
+  notes: readonly string[];
+}) {
   const [open, setOpen] = useState(false);
   const listId = useId();
   return (
     <div className="text-body-sm text-muted">
       <p>
-        <span className="text-fg">How we decided:</span> {line}
+        <span className="text-fg">{label}:</span> {line}
       </p>
       {caveats.map((c) => (
         <p key={c} className="text-fg" data-testid="verdict-caveat">
@@ -186,7 +203,7 @@ export function ComparisonAnswer({ answer, action }: { answer: Answer | null; ac
           <h2 className="text-title font-semibold text-fg" data-testid="verdict-sentence">
             {sentence}
           </h2>
-          <HowWeDecided line={verdict.detail} caveats={verdict.caveats} notes={verdict.notes} />
+          <HowWeDecided label={verdict.detailLabel} line={verdict.detail} caveats={verdict.caveats} notes={verdict.notes} />
         </div>
         {action && <div className="flex shrink-0 items-center gap-1">{action}</div>}
       </div>

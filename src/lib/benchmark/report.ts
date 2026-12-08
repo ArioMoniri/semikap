@@ -63,7 +63,7 @@ function verdictHtml(v: AnswerReport): string {
   const out = [
     '<h2>Answer</h2>',
     `<p><strong>${escapeHtml(v.chip)}.</strong> ${escapeHtml(v.sentence)}</p>`,
-    `<p class="note">How we decided: ${escapeHtml(v.decided)}</p>`,
+    `<p class="note">${escapeHtml(v.decidedLabel)}: ${escapeHtml(v.decided)}</p>`,
   ];
   const notes = [...v.caveats, ...v.notes];
   if (notes.length) out.push(`<ul class="note">${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>`);

@@ -10,7 +10,7 @@
 
 import type { BenchmarkRecord } from './types';
 import type { CompareMetric, CompareMetricInfo } from '../eval/compare-records';
-import { metricMapsByModel } from '../eval/compare-records';
+import { metricMapsByModel, recordModelKey } from '../eval/compare-records';
 import { count } from '../ui/format';
 import { pairedLeaderboard, type Adjustment, type Leaderboard } from '../stats/paired-t';
 import {
@@ -23,7 +23,7 @@ import {
   metricVerdict,
   verdict,
   CHIP_LABEL,
-  ciLabel,
+  ciRange,
   decimalsFor,
   signed,
   type Verdict,
@@ -94,11 +94,29 @@ function otherLeaderboard(input: AnswerInput, m: CompareMetricInfo): Leaderboard
   }
 }
 
+/**
+ * Which models' missing values are known empty predictions: scored in the app
+ * with nothing predicted, or (imported, no voxel counts) a Dice of 0. Any other
+ * missing value is only missing: an imported blank or "NaN" is not a failure.
+ */
+function emptyPredictions(records: readonly BenchmarkRecord[]): (modelId: string, caseId: string) => boolean {
+  const empty = new Set<string>();
+  for (const r of records) {
+    const seg = r.segmentation;
+    if (!seg?.length) continue;
+    const counted = seg.every((l) => Number.isFinite(l.predVoxels));
+    const isEmpty = counted ? seg.every((l) => l.predVoxels === 0) : seg.every((l) => l.dice === 0);
+    if (isEmpty) empty.add(`${recordModelKey(r)}\u0000${r.case.caseId}`);
+  }
+  return (modelId, caseId) => empty.has(`${modelId}\u0000${caseId}`);
+}
+
 /** The answer for the comparison, or null when there is no pair to talk about. */
 export function comparisonAnswer(input: AnswerInput): Answer | null {
   const first = headlinePair(input.lb, input.mode, input.baseline);
   if (!first) return null;
   const nameOf = displayNames(input.models);
+  const emptyPrediction = emptyPredictions(input.records);
   const measures = headlineMetrics(input.metricOptions, input.metric);
   const boards = measures.map((m, i) => (i === 0 ? input.lb : otherLeaderboard(input, m)));
   const evidenceFor = (pair: { a: string; b: string }) =>
@@ -116,6 +134,7 @@ export function comparisonAnswer(input: AnswerInput): Answer | null {
           margin: i === 0 ? input.margin : 0,
           orient: pair,
           nameOf,
+          emptyPrediction,
         }),
       ];
     });
@@ -170,6 +189,8 @@ export function meanWord(answer: Answer): string {
 export interface AnswerReport {
   chip: string;
   sentence: string;
+  /** "How we decided" or "Why no verdict". */
+  decidedLabel: string;
   decided: string;
   /** Cases left out, before the notes. */
   caveats: string[];
@@ -184,6 +205,7 @@ export function answerReport(answer: Answer): AnswerReport {
   return {
     chip: CHIP_LABEL[v.chip],
     sentence: v.sentence,
+    decidedLabel: v.detailLabel,
     decided: v.detail,
     caveats: v.caveats,
     notes: v.notes,
@@ -205,7 +227,7 @@ export function answerReport(answer: Answer): AnswerReport {
         Number.isFinite(e.meanA) ? e.meanA.toFixed(d) : '—',
         Number.isFinite(e.meanB) ? e.meanB.toFixed(d) : '—',
         ok
-          ? `${signed(e.meanDiff, d)}${unit} (${ciLabel(e.ciLevel, e.simultaneous, true)} ${signed(e.ciLow, d)} to ${signed(e.ciHigh, d)})`
+          ? `${signed(e.meanDiff, d)}${unit} (${ciRange(e.ciLevel, e.simultaneous, e.family, signed(e.ciLow, d), signed(e.ciHigh, d))})`
           : '—',
         `${CHIP_LABEL[m.chip]}${m.role === 'primary' ? ' (decides)' : ' (context)'}`,
       ];

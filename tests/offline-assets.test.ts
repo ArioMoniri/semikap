@@ -15,6 +15,9 @@ import {
   packSize,
   runtimeCacheState,
   packStatus,
+  packParts,
+  offlineStatusLine,
+  downloadLine,
   remainingSize,
   storageWarning,
   warmOfflinePack,
@@ -71,6 +74,40 @@ describe('offline pack', () => {
     const fetcher = async () => new Response('no', { status: 404 });
     await expect(warmOfflinePack(PACK, { fetcher, lookup: memoryCache(), base: '/' })).rejects.toThrow(
       /Could not download .*HTTP 404/,
+    );
+  });
+});
+
+describe('status after a partial download (issue 77)', () => {
+  it('names all three parts, and says "partly" when some of a part is kept', async () => {
+    const lookup = memoryCache(['/ohif/index.html', '/assets/ort-wasm-simd-threaded.asyncify-A.wasm']);
+    const parts = await packParts(PACK, lookup, '/');
+    expect(parts).toEqual({
+      viewer: { kept: 1_000, total: 10_000 },
+      runtime: { kept: 20_000, total: 20_000 },
+      foundation: { kept: 0, total: 3_000 },
+    });
+    expect(offlineStatusLine(parts)).toBe('Available offline: viewer partly, model runtime yes, Transformers.js not yet');
+  });
+
+  it('Transformers.js missing alone is said, not hidden behind "viewer yes, model runtime yes"', async () => {
+    const lookup = memoryCache(['/ohif/index.html', '/ohif/app.bundle.0123456789abcdef.js', '/assets/ort-wasm-simd-threaded.asyncify-A.wasm']);
+    expect(offlineStatusLine(await packParts(PACK, lookup, '/'))).toBe(
+      'Available offline: viewer yes, model runtime yes, Transformers.js not yet',
+    );
+  });
+
+  it('says what is already kept and what is left to download', async () => {
+    const big: OfflinePack = {
+      viewer: [{ url: 'ohif/a.js', size: 24_000_000 }, { url: 'ohif/b.js', size: 21_000_000 }],
+      runtime: [{ url: 'assets/ort-wasm-x.wasm', size: 23_500_000 }],
+      foundation: [{ url: 'assets/transformers.web-x.js', size: 500_000 }],
+    };
+    expect(downloadLine(await packParts(big, memoryCache(), '/'))).toBe(
+      "Downloads 69 MB once from this app's own site, then keeps it in this browser.",
+    );
+    expect(downloadLine(await packParts(big, memoryCache(['/ohif/a.js']), '/'))).toBe(
+      "24 MB of 69 MB already kept. Downloads the remaining 45 MB from this app's own site.",
     );
   });
 });

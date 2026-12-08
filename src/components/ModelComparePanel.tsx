@@ -160,7 +160,13 @@ function ComparisonItem({ c, lb, margin }: { c: PairComparison; lb: Leaderboard;
 export function RankingMetricHeader({ metric, label }: { metric: CompareMetric; label: string }) {
   return (
     <>
-      {isBuiltinMetric(metric) ? <Term id={metric} variant="short" /> : label}, mean (SD)
+      {isBuiltinMetric(metric) ? (
+        <>
+          <Term id={metric} variant="short" />, case mean (SD)
+        </>
+      ) : (
+        `${label}, mean (SD)`
+      )}
     </>
   );
 }
