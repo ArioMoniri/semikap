@@ -1,15 +1,19 @@
 /**
  * Benchmark became Evaluate and Models became Library (UX spec §9.2, §13
- * PR 9). Every old link and every navigation state saved by an older version
- * must still open the right page: the §3.7 table, every current tab under
- * its old workspace id, and the stored state in localStorage.
+ * PR 9); Radiology and Pathology became the two viewers of Review, with the
+ * steps Open, Run, Segment and Export (§3.2, PR 12). Every old link and every
+ * navigation state saved by an older version must still open the right page:
+ * the §3.7 table, every current tab under its old workspace id, and the
+ * stored state in localStorage.
  */
 import { describe, expect, it } from 'vitest';
 import {
   LEGACY_VIEWS,
   PANELS,
+  REVIEW_MODES,
   WORKSPACES,
   defaultNav,
+  hashPicksIdc,
   historyUpdate,
   navFromHash,
   navToHash,
@@ -64,6 +68,36 @@ describe('old links (UX spec §3.7)', () => {
     ['#/evaluate/report', '#/evaluate/analysis'],
     ['#/library', '#/library/registry'],
     ['#/library/models', '#/library/registry'],
+    // Review (§3.2): the Radiology and Pathology rows, the old tab names
+    // Data and Model, and the aliases those tabs answered to.
+    ['#/radiology', '#/review/radiology/open'],
+    ['#/radiology/data', '#/review/radiology/open'],
+    ['#/radiology/model', '#/review/radiology/run'],
+    ['#/radiology/segment', '#/review/radiology/segment'],
+    ['#/radiology/export', '#/review/radiology/export'],
+    ['#/radiology/open', '#/review/radiology/open'],
+    ['#/radiology/files', '#/review/radiology/open'],
+    ['#/radiology/examples', '#/review/radiology/open'],
+    ['#/radiology/idc', '#/review/radiology/open'],
+    ['#/radiology/run', '#/review/radiology/run'],
+    ['#/radiology/inference', '#/review/radiology/run'],
+    ['#/radiology/models', '#/review/radiology/run'],
+    ['#/radiology/sam', '#/review/radiology/segment'],
+    ['#/radiology/segmentation', '#/review/radiology/segment'],
+    ['#/radiology/save', '#/review/radiology/export'],
+    ['#/Radiology/Model/', '#/review/radiology/run'],
+    ['#/pathology', '#/review/pathology/open'],
+    ['#/pathology/slide', '#/review/pathology/open'],
+    ['#/pathology/model', '#/review/pathology/run'],
+    ['#/pathology/sam', '#/review/pathology/segment'],
+    ['#/pathology/tools', '#/review/pathology/segment'],
+    ['#/pathology/export', '#/review/pathology/export'],
+    // The new addresses.
+    ['#/review', '#/review/radiology/open'],
+    ['#/review/radiology', '#/review/radiology/open'],
+    ['#/review/radiology/data', '#/review/radiology/open'],
+    ['#/review/segment', '#/review/radiology/segment'],
+    ['#/review/radiology/segment?annotate=1', '#/review/radiology/segment'],
   ])('%s opens %s', (hash, target) => {
     expect(landsOn(hash)).toBe(target);
     // The address is rewritten in place: Back does not return to the old link.
@@ -103,6 +137,23 @@ describe('old links (UX spec §3.7)', () => {
   it('an old link with no tab keeps the tab last used there', () => {
     const nav = navFromHash(navFromHash(defaultNav(), '#/evaluate/traces'), '#/benchmark');
     expect(navToHash(nav)).toBe('#/evaluate/traces');
+    const rad = navFromHash(navFromHash(defaultNav(), '#/review/radiology/export'), '#/radiology');
+    expect(navToHash(rad)).toBe('#/review/radiology/export');
+    const path = navFromHash(navFromHash(defaultNav(), '#/review/pathology/run'), '#/pathology');
+    expect(navToHash(path)).toBe('#/review/pathology/run');
+  });
+
+  it('the old Radiology and Pathology links are rewritten in place, never pushed', () => {
+    // A link followed while the app is open: the hashchange handler passes
+    // the new state as both previous and next (components/shell/useNav.ts).
+    const shown = navFromHash(defaultNav(), '#/evaluate/traces');
+    for (const [hash, target] of [
+      ['#/radiology/model', '#/review/radiology/run'],
+      ['#/pathology', '#/review/pathology/open'],
+    ] as const) {
+      const next = navFromHash(shown, hash);
+      expect(historyUpdate(hash, next, next)).toEqual({ mode: 'replace', hash: target });
+    }
   });
 
   it('still ignores links to nothing', () => {
@@ -115,6 +166,51 @@ describe('old links (UX spec §3.7)', () => {
 });
 
 describe('navigation saved by an older version', () => {
+  it('reopens Radiology on the step its old tab became, and Pathology on Open', () => {
+    for (const [old, step] of [
+      ['data', 'open'],
+      ['model', 'run'],
+      ['segment', 'segment'],
+      ['export', 'export'],
+    ] as const) {
+      const nav = sanitizeNav({ view: 'radiology', lastWorkspace: 'radiology', panel: { radiology: old, pathology: null } });
+      expect(nav.panel.radiology).toBe(step);
+      expect(nav.panel.pathology).toBe('open');
+      expect(nav.review).toBe('radiology');
+      expect(navToHash(nav)).toBe(`#/review/radiology/${step}`);
+    }
+  });
+
+  it('migrates a whole Radiology and Pathology state, and writes it back under the new names', () => {
+    const s = memStore();
+    s.setItem(
+      'tamias.nav.v1',
+      JSON.stringify({
+        view: 'pathology',
+        lastWorkspace: 'pathology',
+        panel: { radiology: 'model', pathology: null, benchmark: 'import', models: 'registry', monitor: 'overview' },
+        collapsed: { radiology: false, pathology: true, benchmark: false, models: false, monitor: false },
+      })
+    );
+    const nav = readNav(s);
+    expect(nav.view).toBe('pathology');
+    expect(nav.review).toBe('pathology');
+    expect(nav.panel).toMatchObject({ radiology: 'run', pathology: 'open', evaluate: 'import' });
+    // One left-panel state for both viewers: the one shown last wins.
+    expect(nav.collapsed).toMatchObject({ radiology: true, pathology: true });
+    expect(navToHash(nav)).toBe('#/review/pathology/open');
+    storeNav(nav, s);
+    const saved = JSON.parse(s.getItem('tamias.nav.v1')!) as { review: string; panel: Record<string, unknown> };
+    expect(saved.review).toBe('pathology');
+    expect(saved.panel).toMatchObject({ radiology: 'run', pathology: 'open' });
+    expect(readNav(s)).toEqual(nav);
+  });
+
+  it('knows no viewer other than Radiology and Pathology', () => {
+    expect(REVIEW_MODES).toEqual(['radiology', 'pathology']);
+    for (const m of REVIEW_MODES) expect(WORKSPACES).toContain(m);
+  });
+
   it('reopens Benchmark as Evaluate and Models as Library, with their tabs and collapsed panels', () => {
     const s = memStore();
     s.setItem(
@@ -164,4 +260,21 @@ describe('navigation saved by an older version', () => {
     expect(nav.panel.evaluate).toBe('score');
     expect(nav.panel.library).toBe('registry');
   });
+});
+
+describe('links to the public archive (IDC)', () => {
+  it.each(['#/radiology/idc', '#/Radiology/IDC', '#/review/radiology/idc', '#/radiology/idc?from=home'])(
+    '%s opens Open and asks for the IDC source',
+    (hash) => {
+      expect(hashPicksIdc(hash)).toBe(true);
+      expect(landsOn(hash)).toBe('#/review/radiology/open');
+    }
+  );
+
+  it.each(['#/radiology', '#/radiology/open', '#/radiology/data', '#/review/radiology/open', '#/pathology/idc', '#/home', ''])(
+    '%s does not',
+    (hash) => {
+      expect(hashPicksIdc(hash)).toBe(false);
+    }
+  );
 });

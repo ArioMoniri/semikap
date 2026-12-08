@@ -3,7 +3,7 @@ import { useAppStore } from '../lib/state/store';
 import { detectBackend } from '../lib/diagnostics/gpu';
 import { appendAudit } from '../lib/fs/audit';
 import {
-  REOPEN_EVENT,
+  requestReopen,
   settingAnchorId,
   type Command,
   type CommandAction,
@@ -14,7 +14,7 @@ import { loadCachedModel } from '../lib/fs/opfs';
 import { addProfileModel } from '../lib/state/model-cache-index';
 import { updateChecklist, withHidden, withStepDone } from '../lib/ui/getting-started';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
-import type { PanelId, View } from '../lib/ui/workspace';
+import { isReviewMode, type PanelId, type ReviewMode, type View } from '../lib/ui/workspace';
 import { PathologyShell } from './pathology/PathologyShell';
 import { BenchmarkWorkspace } from './BenchmarkWorkspace';
 import { Home } from './Home';
@@ -111,7 +111,7 @@ async function reopenRecent(
   // The page opens at once, in the click; loading a cached model follows.
   show(a.to);
   const focusPicker = () => {
-    window.dispatchEvent(new CustomEvent(REOPEN_EVENT, { detail: a.picker }));
+    requestReopen(a.picker);
     requestAnimationFrame(() => focusWhenReady(`[data-reopen="${a.picker}"]`));
   };
   if (!a.modelHash) {
@@ -141,9 +141,12 @@ async function reopenRecent(
 
 /**
  * The application shell (spec 3.2): top bar, workspace rail, one workspace
- * at a time, status bar. Home is the first-run view. Radiology stays mounted while hidden so the OHIF
- * viewer keeps its study and segmentations; the other workspaces mount on
- * first visit and then stay, so their state survives switching.
+ * at a time, status bar. Home is the first-run view. Review's two viewers
+ * share the rail item, the left panel width, its collapsed state and the
+ * Details toggle (UX spec §3.2, §7). Radiology stays mounted while hidden so
+ * the OHIF viewer keeps its study and segmentations; Pathology and the other
+ * workspaces mount on first visit and then stay, so switching between
+ * Radiology and Pathology keeps the open study and slide.
  */
 export function AppShell() {
   const setBackend = useAppStore((s) => s.setBackend);
@@ -181,14 +184,16 @@ export function AppShell() {
     setPanel('radiology', 'export');
     // A model result lasts until reload; the checklist keeps the step done.
     markStepDone('run-model');
-    if (viewRef.current !== 'radiology') toast('Model run finished. Review and export it in Radiology.', 'success');
+    if (viewRef.current !== 'radiology') toast('Model run finished. The result is in Review › Radiology › Export.', 'success');
   }, [setPanel]);
   const openEvaluate = useCallback((p: PanelId<'evaluate'>) => openPanel('evaluate', p), [openPanel]);
   const openLibrary = useCallback((p: PanelId<'library'>) => openPanel('library', p), [openPanel]);
   const openMonitor = useCallback((p: PanelId<'monitor'>) => openPanel('monitor', p), [openPanel]);
   // The rail's warning dot on Monitor: stop-rule alarms waiting for a decision.
   const alerts = usePendingAlarms(useBenchmarkStore((s) => s.currentProfileId)) ?? 0;
-  const togglePathologyPanel = useCallback(() => select('pathology'), [select]);
+  const openPathology = useCallback((p: PanelId<'pathology'>) => openPanel('pathology', p), [openPanel]);
+  const readyPathology = useCallback((p: PanelId<'pathology'>) => setPanel('pathology', p), [setPanel]);
+  const switchReview = useCallback((m: ReviewMode) => select(m), [select]);
 
   // Commands from the palette: show the place, then put focus in it.
   const goFromPalette = useCallback(
@@ -273,8 +278,9 @@ export function AppShell() {
         view={view}
         onHome={goHome}
         onSearch={() => setPaletteOpen(true)}
+        onReview={switchReview}
         context={view === 'radiology' ? <StudyContext /> : undefined}
-        inspector={view === 'radiology' ? { open: inspectorOpen, toggle: () => setInspectorOpen((o) => !o) } : undefined}
+        inspector={isReviewMode(view) ? { open: inspectorOpen, toggle: () => setInspectorOpen((o) => !o) } : undefined}
       />
       <StorageNotice />
       <div className="flex min-h-0 flex-1">
@@ -293,9 +299,13 @@ export function AppShell() {
           {shown('pathology') && (
             <div hidden={view !== 'pathology'} className="flex min-h-0 min-w-0 flex-1">
               <PathologyShell
-                sidebarWidth={width}
-                sidebarCollapsed={nav.collapsed.pathology}
-                onToggleSidebar={togglePathologyPanel}
+                step={nav.panel.pathology ?? 'open'}
+                onStep={openPathology}
+                readyStep={readyPathology}
+                width={width}
+                onWidth={setWidth}
+                collapsed={nav.collapsed.pathology}
+                inspectorOpen={inspectorOpen}
               />
             </div>
           )}

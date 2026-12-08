@@ -166,6 +166,9 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   });
   overlayCanvas.dataset.testid = 'pathology-overlay-canvas';
   viewer.canvas.appendChild(overlayCanvas);
+  // OpenSeadragon's canvas takes focus (arrow keys pan, + and - zoom): name it.
+  viewer.canvas.setAttribute('role', 'img');
+  viewer.canvas.setAttribute('aria-label', 'Slide');
 
   const overlays: Record<OverlayLayer, { overlay: MaskOverlay; canvas: HTMLCanvasElement } | null> =
     { model: null, sam: null };

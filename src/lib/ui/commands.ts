@@ -14,8 +14,10 @@ import {
   LEGACY_VIEWS,
   PANELS,
   WORKSPACES,
+  isReviewMode,
   panelAliases,
   selectPanel,
+  showWorkspace,
   workspaceShortcut,
   type NavState,
   type PanelId,
@@ -36,6 +38,14 @@ export const VIEW_TITLES: Record<View, string> = {
   settings: 'Settings',
 };
 
+/** Radiology and Pathology are the two viewers of Review (UX spec §3.2). */
+export const REVIEW_TITLE = 'Review';
+
+/** A view as a path: "Review › Pathology" for a Review viewer, else its title. */
+function viewPath(view: View): string {
+  return isReviewMode(view) ? `${REVIEW_TITLE} › ${VIEW_TITLES[view]}` : VIEW_TITLES[view];
+}
+
 /** "Monitor, 2 alerts waiting": a rail item's name with its warning dot said in words. */
 export function railItemLabel(view: View, alerts: number): string {
   const label = VIEW_TITLES[view];
@@ -45,16 +55,22 @@ export function railItemLabel(view: View, alerts: number): string {
 
 /** Title and one-line hint of every panel, as its workspace lists it. */
 const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint: string }> } = {
+  // Review's four steps (UX spec §3.2); Open and Run were Data and Model.
   radiology: {
-    data: {
-      title: 'Data',
+    open: {
+      title: 'Open',
       hint: 'Open a study from this computer, the examples or the public archive',
     },
-    model: { title: 'Model', hint: 'Run a segmentation model on the open study' },
+    run: { title: 'Run', hint: 'Run a segmentation model on the open study' },
     segment: { title: 'Segment', hint: 'Outline a structure with a click or a box (SAM)' },
     export: { title: 'Export', hint: 'Save the result and a report' },
   },
-  pathology: {},
+  pathology: {
+    open: { title: 'Open', hint: 'Open a slide from this computer or the example' },
+    run: { title: 'Run', hint: 'Run a tile model on the slide or the visible region' },
+    segment: { title: 'Segment', hint: 'Outline a region with a click or a box (SAM)' },
+    export: { title: 'Export', hint: 'Save the overlay, masks and a result file' },
+  },
   evaluate: {
     score: { title: 'Score cases', hint: 'Reference, score, batch' },
     import: { title: 'Import results', hint: 'From a spreadsheet' },
@@ -274,6 +290,23 @@ export type CommandAction =
  */
 export const REOPEN_EVENT = 'tamias:reopen';
 
+/** The last picker asked for, kept for a page that mounts after the event (first visit). */
+let pendingReopen: ReopenPicker | null = null;
+
+/** Ask for a picker: tells a mounted page now, and one that mounts later via `takeReopen`. */
+export function requestReopen(picker: ReopenPicker): void {
+  pendingReopen = picker;
+  window.dispatchEvent(new CustomEvent(REOPEN_EVENT, { detail: picker }));
+}
+
+/** The picker asked for, if it is one of `pickers`; it is then forgotten. */
+export function takeReopen<P extends ReopenPicker>(pickers: readonly P[]): P | null {
+  const p = pendingReopen;
+  if (!p || !(pickers as readonly ReopenPicker[]).includes(p)) return null;
+  pendingReopen = null;
+  return p as P;
+}
+
 /**
  * Dispatched on window to run the loaded model on the open study as soon as
  * both are ready (Radiology's Run panel listens). "Run the example model".
@@ -283,8 +316,10 @@ export const RUN_MODEL_EVENT = 'tamias:run-model';
 /** The file pickers a recent file is opened again from (`data-reopen` on the control). */
 export type ReopenPicker =
   | 'radiology-data'
-  /** Radiology › Data › Examples: the bundled example's Open button. */
+  /** Review › Radiology › Open › Examples: the bundled example's Open button. */
   | 'radiology-examples'
+  /** Review › Radiology › Open › Public archive (IDC): its first search field. */
+  | 'radiology-idc'
   | 'radiology-model'
   | 'radiology-segment'
   | 'pathology-slide'
@@ -319,12 +354,17 @@ const VIEW_KEYWORDS: Record<View, string[]> = {
 
 const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
   radiology: {
-    data: ['open', 'load', 'dicom', 'nifti', 'public archive', 'example'],
-    model: ['run', 'inference', 'segmentation model'],
-    segment: ['sam', 'annotate', 'click', 'box'],
-    export: ['save', 'download', 'dicom seg', 'report'],
+    open: ['load', 'dicom', 'nifti', 'example'],
+    run: ['inference', 'segmentation model'],
+    segment: ['annotate', 'click', 'box'],
+    export: ['download', 'dicom seg', 'report'],
   },
-  pathology: {},
+  pathology: {
+    open: ['load', 'whole-slide', 'wsi', 'svs', 'tiff', 'example'],
+    run: ['tile model', 'tissue'],
+    segment: ['brush', 'eraser', 'click', 'box'],
+    export: ['download', 'overlay', 'label mask', 'png'],
+  },
   evaluate: {
     score: [
       'score against a reference',
@@ -388,7 +428,7 @@ function gotoCommands(): Command[] {
       title: VIEW_TITLES[ws],
       group: 'goto',
       keywords: [ws, ...VIEW_KEYWORDS[ws]],
-      where: 'Workspace',
+      where: isReviewMode(ws) ? REVIEW_TITLE : 'Workspace',
       shortcut: workspaceShortcut(ws),
       action: { kind: 'go', to: { view: ws } as NavTarget },
     });
@@ -404,11 +444,12 @@ function gotoCommands(): Command[] {
         keywords: [
           panel,
           VIEW_TITLES[ws].toLowerCase(),
+          ...(isReviewMode(ws) ? [REVIEW_TITLE.toLowerCase()] : []),
           ...Object.keys(LEGACY_VIEWS).filter((old) => LEGACY_VIEWS[old] === ws),
           ...panelAliases(ws, panel),
           ...((PANEL_KEYWORDS[ws] as Record<string, string[]>)[panel] ?? []),
         ],
-        where: VIEW_TITLES[ws],
+        where: viewPath(ws),
         action: { kind: 'go', to: { view: ws, panel } as NavTarget },
       });
     }
@@ -443,7 +484,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
       'scan',
       'series',
     ],
-    action: { kind: 'go', to: { view: 'radiology', panel: 'data' } },
+    action: { kind: 'go', to: { view: 'radiology', panel: 'open' } },
   },
   {
     id: 'task:annotate',
@@ -457,22 +498,23 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     title: 'Open an example study',
     description: 'A synthetic CT that comes with the app, no download',
     keywords: ['example', 'demo', 'try', 'phantom', 'synthetic', 'offline'],
-    // Shows Data › Examples with its Open button focused.
-    action: { kind: 'reopen', to: { view: 'radiology', panel: 'data' }, picker: 'radiology-examples' },
+    // Shows Open › Examples with its Open button focused.
+    action: { kind: 'reopen', to: { view: 'radiology', panel: 'open' }, picker: 'radiology-examples' },
   },
   {
     id: 'task:search-idc',
     title: 'Search the public archive (IDC)',
     description: 'Stream public cancer imaging; nothing is uploaded',
-    keywords: ['idc', 'imaging data commons', 'archive', 'tcia', 'download'],
-    action: { kind: 'go', to: { view: 'radiology', panel: 'data' } },
+    keywords: ['idc', 'public archive', 'imaging data commons', 'archive', 'tcia', 'download'],
+    // Open › Public archive (IDC) with its first field focused; nothing is fetched until a search (#76).
+    action: { kind: 'reopen', to: { view: 'radiology', panel: 'open' }, picker: 'radiology-idc' },
   },
   {
     id: 'task:run-model',
     title: 'Run a model',
     description: 'Segment the open study with a model, on this computer',
     keywords: ['run', 'inference', 'predict', 'segmentation', 'ai'],
-    action: { kind: 'go', to: { view: 'radiology', panel: 'model' } },
+    action: { kind: 'go', to: { view: 'radiology', panel: 'run' } },
   },
   {
     id: 'task:segment-sam',
@@ -493,7 +535,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     title: 'Open a whole-slide image',
     description: 'View a pathology slide in this browser',
     keywords: ['pathology', 'slide', 'wsi', 'svs', 'tiff', 'histology'],
-    action: { kind: 'go', to: { view: 'pathology' } },
+    action: { kind: 'go', to: { view: 'pathology', panel: 'open' } },
   },
   {
     id: 'task:score-case',
@@ -686,7 +728,7 @@ const HOME_LINK_IDS = [
 ];
 
 function whereOf(a: CommandAction): string {
-  if (a.kind === 'go' || a.kind === 'reopen') return VIEW_TITLES[a.to.view];
+  if (a.kind === 'go' || a.kind === 'reopen') return viewPath(a.to.view);
   if (a.kind === 'setting') return 'Settings';
   if (a.kind === 'profiles') return 'Profiles';
   if (a.kind === 'getting-started') return VIEW_TITLES.home;
@@ -766,9 +808,9 @@ export function commandPath(c: Command): string {
   if (a.kind === 'go' || a.kind === 'reopen') {
     const to = a.to;
     if (to.view === 'home' || to.view === 'settings' || !('panel' in to) || !to.panel)
-      return VIEW_TITLES[to.view];
+      return viewPath(to.view);
     const panel = (PANEL_TITLES[to.view] as Record<string, string>)[to.panel];
-    return `${VIEW_TITLES[to.view]} › ${panel}`;
+    return `${viewPath(to.view)} › ${panel}`;
   }
   if (a.kind === 'setting') return `Settings › ${setting(a.setting).section}`;
   return c.where;
@@ -788,17 +830,17 @@ function reopenTarget(f: RecentFile): { to: NavTarget; picker: ReopenPicker } {
   const pathology = recentWorkspace(f) === 'pathology';
   switch (f.kind) {
     case 'image':
-      if (pathology) return { to: { view: 'pathology' }, picker: 'pathology-slide' };
+      if (pathology) return { to: { view: 'pathology', panel: 'open' }, picker: 'pathology-slide' };
       // An example (bundled, or downloaded into browser storage) opens again from Examples.
       return {
-        to: { view: 'radiology', panel: 'data' },
+        to: { view: 'radiology', panel: 'open' },
         picker: f.path.startsWith('example:') ? 'radiology-examples' : 'radiology-data',
       };
     case 'model':
-      if (pathology) return { to: { view: 'pathology' }, picker: 'pathology-model' };
+      if (pathology) return { to: { view: 'pathology', panel: 'run' }, picker: 'pathology-model' };
       // The bundled example model is loaded again by "Run the example model".
-      if (f.path.startsWith('example:')) return { to: { view: 'radiology', panel: 'data' }, picker: 'radiology-examples' };
-      return { to: { view: 'radiology', panel: 'model' }, picker: 'radiology-model' };
+      if (f.path.startsWith('example:')) return { to: { view: 'radiology', panel: 'open' }, picker: 'radiology-examples' };
+      return { to: { view: 'radiology', panel: 'run' }, picker: 'radiology-model' };
     default:
       // Masks and SAM models.
       return { to: { view: 'radiology', panel: 'segment' }, picker: 'radiology-segment' };
@@ -1075,12 +1117,7 @@ export function goTo(nav: NavState, to: NavTarget): NavState {
   if (to.view === 'settings') return nav.view === 'settings' ? nav : { ...nav, view: 'settings' };
   if (to.view === 'home') return nav.view === 'home' ? nav : { ...nav, view: 'home', lastWorkspace: 'home' };
   if ('panel' in to && to.panel) return selectPanel(nav, to.view, to.panel as never);
-  return {
-    ...nav,
-    view: to.view,
-    lastWorkspace: to.view,
-    collapsed: { ...nav.collapsed, [to.view]: false },
-  };
+  return showWorkspace(nav, to.view);
 }
 
 /** Whether the browser runs on a Mac (or iPad): the palette uses ⌘K there. */

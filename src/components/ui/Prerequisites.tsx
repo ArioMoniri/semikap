@@ -70,7 +70,7 @@ export function Prerequisites({
   );
 }
 
-/** An in-app link for a checklist item: a hash route such as `#/radiology/model`. */
+/** An in-app link for a checklist item: a hash route such as `#/review/radiology/run`. */
 export function PrerequisiteLink({ href, children }: { href: string; children: ReactNode }) {
   return (
     <a

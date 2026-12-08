@@ -274,7 +274,7 @@ export function ExportPanel() {
           </>
         ) : (
           <EmptyState compact title="Nothing to export yet">
-            Run a model in the Model tab, or draw a segmentation in the viewer.
+            Run a model in the Run step, or draw a segmentation in the viewer.
           </EmptyState>
         )}
       </Section>
