@@ -16,11 +16,13 @@ import {
   referencePeriod,
   splitWindows,
   type DriftAlarm,
+  type DriftParameters,
   type FieldShares,
   type InputField,
   type MonitorDriftResult,
 } from './drift';
 import type { MonitorRecord } from './schema';
+import { minMax } from './stats';
 
 // ---------------------------------------------------------------------------
 // Verdicts
@@ -47,8 +49,8 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  * a shifted mix from the start of the period compared. A field with a new
  * value is not counted again as shifted.
  */
-export function inputVerdict(drift: MonitorDriftResult | null): Verdict {
-  const need = drift?.parameters.minSamples ?? DRIFT_DEFAULTS.minSamples;
+export function inputVerdict(drift: MonitorDriftResult | null, params: Partial<DriftParameters> = {}): Verdict {
+  const need = drift?.parameters.minSamples ?? params.minSamples ?? DRIFT_DEFAULTS.minSamples;
   const tooFew: Verdict = { tone: 'too-few', text: `Too few exams to compare with a reference period yet: ${need} needed in each` };
   if (!drift || !drift.input.fields.some((f) => f.status === 'tested')) return tooFew;
   const alarms = drift.input.alarms;
@@ -123,7 +125,9 @@ export interface FieldMix {
 const MAX_ROWS = 6;
 const RANK: Record<FieldMix['status'], number> = { alarm: 0, warning: 1, none: 2, 'too-few': 3 };
 
-function mixRows(base: readonly MonitorRecord[], mon: readonly MonitorRecord[], field: InputField): MixRow[] {
+/** `newValues`: the values the check counted as new (categorical fields only; numeric ones are not tested for new values). */
+function mixRows(base: readonly MonitorRecord[], mon: readonly MonitorRecord[], field: InputField, newValues: readonly string[]): MixRow[] {
+  const fresh = new Set(newValues);
   const tally = (rs: readonly MonitorRecord[]) => {
     const m = new Map<string, number>();
     for (const r of rs) m.set(inputValue(r, field), (m.get(inputValue(r, field)) ?? 0) + 1);
@@ -135,7 +139,7 @@ function mixRows(base: readonly MonitorRecord[], mon: readonly MonitorRecord[], 
   const rows = [...new Set([...cb.keys(), ...cm.keys()])].map((value) => {
     const reference = share(cb, value, base.length);
     const since = share(cm, value, mon.length);
-    return { value, reference, since, change: since - reference, isNew: !cb.has(value) && cm.has(value) };
+    return { value, reference, since, change: since - reference, isNew: fresh.has(value) };
   });
   // Changed and new values first, then the largest.
   rows.sort((a, b) => Number(b.isNew) - Number(a.isNew) || Math.max(b.reference, b.since) - Math.max(a.reference, a.since) || a.value.localeCompare(b.value));
@@ -170,7 +174,7 @@ export function fieldMixes(records: readonly MonitorRecord[], drift: MonitorDrif
         field: f.field,
         label: fieldLabel(f.field),
         status,
-        rows: mixRows(w.baseline, w.monitoring, f.field),
+        rows: mixRows(w.baseline, w.monitoring, f.field, f.newCategories),
         nReference: f.nBaseline,
         nSince: f.nMonitoring,
         test,
@@ -180,6 +184,15 @@ export function fieldMixes(records: readonly MonitorRecord[], drift: MonitorDrif
       };
     })
     .sort((a, b) => RANK[a.status] - RANK[b.status]);
+}
+
+/** Changed fields shown open; unchanged ones folded; ones too few exams could test on their own line. */
+export function splitFields(fields: readonly FieldMix[]): { changed: FieldMix[]; unchanged: FieldMix[]; untested: FieldMix[] } {
+  return {
+    changed: fields.filter((f) => f.status === 'alarm' || f.status === 'warning'),
+    unchanged: fields.filter((f) => f.status === 'none'),
+    untested: fields.filter((f) => f.status === 'too-few'),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -198,7 +211,7 @@ export const INPUT_RANGES: readonly { id: InputRange; label: string; days: numbe
 export function recordsInRange(records: readonly MonitorRecord[], range: InputRange): MonitorRecord[] {
   const days = INPUT_RANGES.find((r) => r.id === range)?.days ?? null;
   if (days === null || records.length === 0) return [...records];
-  const newest = Math.max(...records.map((r) => Date.parse(r.examDate)));
+  const newest = minMax(records.map((r) => Date.parse(r.examDate)))!.max;
   const from = newest - days * 86_400_000;
   return records.filter((r) => Date.parse(r.examDate) >= from);
 }
@@ -206,6 +219,11 @@ export function recordsInRange(records: readonly MonitorRecord[], range: InputRa
 /** Weeks for the short ranges, so the chart has more than a point or two. */
 export function chartUnit(range: InputRange, unit: PeriodUnit): PeriodUnit {
   return range === 'all' ? unit : 'week';
+}
+
+/** What the range does, in at most 120 characters. */
+export function rangeNote(since: number, shown: number): string {
+  return `Checks: reference period vs ${since.toLocaleString('en')} exams since (Agreement › Options). The range changes the charts only: ${shown.toLocaleString('en')} shown.`;
 }
 
 const RANGE_KEY = 'tamias.monitor.inputs-range.v1';
@@ -259,17 +277,20 @@ export interface InputsView {
 export function inputsView(
   records: readonly MonitorRecord[],
   drift: MonitorDriftResult | null,
-  opts: { range: InputRange; unit: PeriodUnit },
+  opts: { range: InputRange; unit: PeriodUnit; params?: Partial<DriftParameters> },
 ): InputsView {
   const fields = fieldMixes(records, drift);
   const shown = recordsInRange(records, opts.range);
   const reference = drift ? referencePeriod(records, drift.windows.config) : null;
   const unit = chartUnit(opts.range, opts.unit);
   return {
-    verdict: inputVerdict(drift),
+    verdict: inputVerdict(drift, opts.params),
     alarms: drift ? drift.alarms.filter((a) => a.layer === 'input') : [],
     fields,
-    shares: fields.map((f) => fieldSharesByPeriod(shown, f.field, unit, { reference })),
+    // The main values are ranked over every record, so each keeps its line colour in every range.
+    shares: fields.map((f) =>
+      fieldSharesByPeriod(shown, f.field, unit, { reference, values: fieldSharesByPeriod(records, f.field, unit, { reference }).values }),
+    ),
     shown: shown.length,
   };
 }
@@ -300,4 +321,30 @@ export function durationText(seconds: number): string {
   if (seconds < 3600) return `about ${Math.round(seconds / 60)} minutes`;
   const h = Math.round(seconds / 360) / 10;
   return `about ${h} hours`;
+}
+
+// ---------------------------------------------------------------------------
+// The example image check
+// ---------------------------------------------------------------------------
+
+const TOY_NAMES = ['central', 'left', 'upper'].flatMap((p) => Array.from({ length: 8 }, (_, i) => `${p}_0${i}.png`));
+
+/** What the example says about its sets (at most 120 characters). */
+export const TOY_IMAGES_NOTE = 'Toy example: 8 and 16 toy images, each repeated to reach the 20-image minimum. Not real images or models.';
+
+/**
+ * The example's two sets: the 8 central-square toy images 3 times (24) against
+ * the 16 off-centre ones twice (32), to reach the 20-image minimum. Only the
+ * exact bundled toy set is accepted, so real images are never repeated.
+ */
+export function toyExampleSets(images: readonly File[]): { reference: File[]; current: File[] } {
+  const names = images.map((f) => f.name).sort();
+  if (names.length !== TOY_NAMES.length || names.some((n, i) => n !== [...TOY_NAMES].sort()[i])) {
+    throw new Error('The example runs only on the bundled toy images.');
+  }
+  const copies = (prefixes: string[], n: number) =>
+    images
+      .filter((f) => prefixes.some((p) => f.name.startsWith(p)))
+      .flatMap((f) => Array.from({ length: n }, (_, c) => new File([f], `${c}_${f.name}`, { type: f.type })));
+  return { reference: copies(['central_'], 3), current: copies(['left_', 'upper_'], 2) };
 }

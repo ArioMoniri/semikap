@@ -202,20 +202,24 @@ test('Inputs: verdict first, a share table per field, a chart with the reference
   await expect(sw.getByRole('button', { name: 'Holm' })).toBeVisible();
   // Fields with nothing to report fold away.
   await expect(panel.getByTestId('input-fields-unchanged')).toContainText(/^\d+ fields unchanged: /);
-  await expect(panel.getByTestId('input-range-note')).toContainText('The range changes the charts only (200 exams shown)');
+  await expect(panel.getByTestId('input-range-note')).toContainText('The range changes the charts only: 200 shown.');
+  // The numbers behind a chart, for screen readers and copying, fold away under it.
+  await expect(sw.getByTestId('chart-values')).not.toHaveAttribute('open', '');
+  await sw.getByTestId('chart-values').getByText('Values by period').click();
+  await expect(sw.getByTestId('chart-values').getByRole('table')).toContainText('revo_ct_23');
 
   // 30 days: the chart shows fewer exams, in weeks; the verdict and the table do not move.
   const before = await verdict.textContent();
-  const rows = await sw.getByRole('row').allTextContents();
+  const rows = await sw.getByTestId('share-table').getByRole('row').allTextContents();
   const ticks = await sw.getByRole('img').first().textContent();
   const range = panel.getByRole('group', { name: 'Charts show' });
   await range.getByRole('button', { name: '30 days' }).click();
   await expect(range.getByRole('button', { name: '30 days' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(panel.getByTestId('input-range-note')).not.toContainText('(200 exams shown)');
+  await expect(panel.getByTestId('input-range-note')).not.toContainText(': 200 shown.');
   await expect(sw.getByRole('img').first()).not.toHaveText(ticks ?? '');
   await expect(sw.getByRole('img').first()).toContainText('-W');
   await expect(verdict).toHaveText(before ?? '');
-  expect(await sw.getByRole('row').allTextContents()).toEqual(rows);
+  expect(await sw.getByTestId('share-table').getByRole('row').allTextContents()).toEqual(rows);
 
   // Remembered for this profile.
   await page.reload();
@@ -223,22 +227,58 @@ test('Inputs: verdict first, a share table per field, a chart with the reference
   await expect(panel.getByRole('group', { name: 'Charts show' }).getByRole('button', { name: '30 days' })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('Inputs: "Use the example encoder and images" runs offline and lists the run', async ({ page }) => {
+test('Inputs: "Use the example encoder and images" runs offline and leaves Alerts and the audit log as they were', async ({ page }) => {
   const requests: string[] = [];
   page.on('request', (r) => {
     if (!r.url().startsWith('http://127.0.0.1') && !r.url().startsWith('http://localhost') && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) requests.push(r.url());
   });
-  await page.goto('/#/monitor/inputs');
-  const drift = page.getByTestId('monitoring-embedding-drift');
+  await page.goto('/#/monitor/agreement');
+  const panel = page.getByTestId('monitoring-panel');
+  await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles(SAMPLE);
+  await expect(panel).toContainText('200 exams');
+
+  // Alerts and the audit log before the example.
+  await openTab(page, 'Alerts');
+  const auditStatus = panel.getByTestId('audit-status');
+  await expect(auditStatus).toContainText('hash chain intact');
+  // The import's own alarms are written after it: wait until the log stops growing.
+  const settled = async () => {
+    const a = await auditStatus.textContent();
+    await page.waitForTimeout(1500);
+    return a === (await auditStatus.textContent());
+  };
+  await expect.poll(settled, { timeout: 20_000 }).toBe(true);
+  const auditBefore = await auditStatus.textContent();
+  const firingsBefore = await panel.getByTestId('stop-rules-count').textContent();
+
+  await openTab(page, 'Inputs');
+  const drift = panel.getByTestId('monitoring-embedding-drift');
   await expect(drift.getByText('Load an image encoder to compare images')).toBeVisible();
   await drift.getByRole('button', { name: 'Use the example encoder and images' }).click();
   const result = drift.getByTestId('embedding-drift-result');
   await expect(result.getByTestId('image-verdict')).toBeVisible({ timeout: 60_000 });
-  await expect(result).toContainText('Toy demo');
-  await expect(drift.getByTestId('image-runs')).toContainText('Earlier image checks (1)');
-  await drift.getByTestId('image-runs').getByText('Earlier image checks').click();
-  await expect(drift.getByTestId('image-runs')).toContainText('32 against 24 images');
+  await expect(drift.getByTestId('embedding-example-note')).toContainText('8 and 16 toy images, each repeated to reach the 20-image minimum');
+  await expect(drift.getByTestId('embedding-example-note')).toContainText('not saved to the audit log');
+  // The example is not a check of real images: nothing to save, nothing listed.
+  await expect(drift.getByRole('button', { name: /^Save (reference|current) set$/ })).toHaveCount(0);
+  await expect(drift.getByTestId('image-runs')).toHaveCount(0);
   // The next run states its expected time first, measured on this computer.
   await expect(drift.getByTestId('embedding-expected')).toContainText(/^Expected time: .*56 images to embed\)\.$/);
+
+  // Alerts and the audit log are unchanged.
+  await openTab(page, 'Alerts');
+  await expect(auditStatus).toHaveText(auditBefore ?? '');
+  await expect(panel.getByTestId('stop-rules-count')).toHaveText(firingsBefore ?? '');
+  await expect(panel.getByTestId('monitoring-stop-rules').getByTestId('stop-rule-group').filter({ hasText: 'Image check' })).toHaveCount(0);
+  await panel.getByTestId('monitoring-audit').getByRole('button', { name: 'Export and verify' }).click();
+  const [auditFile] = await Promise.all([page.waitForEvent('download'), panel.getByTestId('monitoring-audit').getByRole('button', { name: 'Export audit log' }).click()]);
+  const auditRecords = readFileSync((await auditFile.path())!, 'utf8').trimEnd().split('\n').slice(1).map((l) => JSON.parse(l) as { kind: string; data: Record<string, unknown> });
+  expect(auditRecords.filter((r) => r.kind === 'embedding-drift.run')).toEqual([]);
+  expect(auditRecords.some((r) => r.kind === 'alarm.raised' && (r.data.trigger as { layer: string }).layer === 'embedding')).toBe(false);
+
+  // Changing a set ends the example: its note goes with it.
+  await openTab(page, 'Inputs');
+  await drift.getByTestId('embedding-reference-folder').setInputFiles(imageFolder('central-only', ['central_'], 3));
+  await expect(drift.getByTestId('embedding-example-note')).toHaveCount(0);
   expect(requests).toEqual([]);
 });

@@ -21,9 +21,9 @@ import { runInEvalWorker } from '../lib/foundation/eval-client';
 import type { ImageSource } from '../lib/foundation/image-source';
 import { foundationRuntime } from '../lib/foundation/runtime';
 import { modelRef, useFoundationStore, type LoadedFoundationModel } from '../lib/foundation/store';
-import { TOY_DEMO_NOTE, loadToyDemo } from '../lib/foundation/toy-demo';
+import { loadToyDemo } from '../lib/foundation/toy-demo';
 import type { AuditRecord } from '../lib/monitor/audit-log';
-import { durationText, expectedRunSeconds, imageVerdict } from '../lib/monitor/input-verdict';
+import { TOY_IMAGES_NOTE, durationText, expectedRunSeconds, imageVerdict, toyExampleSets } from '../lib/monitor/input-verdict';
 import { EMBEDDING_DRIFT_DEFAULTS, type EmbeddingDriftResult } from '../lib/monitor/embedding-drift';
 import { comparableSets, embeddingSet, embeddingSetName, encoderVersion, type EmbeddingModelId, type EmbeddingSet, type EmbeddingSide } from '../lib/monitor/embedding-sets';
 import { useCurrentSeriesSource } from '../lib/ohif/use-current-series';
@@ -63,15 +63,6 @@ function modelIdOf(m: LoadedFoundationModel): EmbeddingModelId {
 
 /** Seconds per image measured on this computer, per encoder, for the expected time. */
 const MEASURED = new Map<string, number>();
-
-/** Example sets from the bundled toy images: central squares against off-centre ones, repeated to reach 20 each. */
-function exampleSets(images: File[]): { reference: File[]; current: File[] } {
-  const copies = (prefixes: string[], n: number) =>
-    images
-      .filter((f) => prefixes.some((p) => f.name.startsWith(p)))
-      .flatMap((f) => Array.from({ length: n }, (_, c) => new File([f], `${c}_${f.name}`, { type: f.type })));
-  return { reference: copies(['central_'], 3), current: copies(['left_', 'upper_'], 2) };
-}
 
 interface RunSummary {
   ts: string;
@@ -268,9 +259,14 @@ export function EmbeddingDriftPanel({
     return embeddingSet({ name, source: s.kind, model: modelIdOf(m), n: r.n, d: r.d, data: r.data });
   }
 
-  /** `input` runs the example before its picks have reached state. */
-  async function onRun(input?: { ref: SideState; cur: SideState; model: LoadedFoundationModel }) {
+  /**
+   * `input` runs the example before its picks have reached state. The example is a demonstration:
+   * it is shown here only, never written to the audit log and never checked against stop rules.
+   */
+  async function onRun(input?: { ref: SideState; cur: SideState; model: LoadedFoundationModel; example?: boolean }) {
     const pick = input ?? { ref, cur, model };
+    const isExample = input?.example === true;
+    setExample(isExample);
     const ctl = new AbortController();
     abort.current = ctl;
     setBusy(true);
@@ -298,7 +294,7 @@ export function EmbeddingDriftPanel({
         ctl.signal,
       );
       setResult(r);
-      onResult(r, encoderVersion(a.model));
+      if (!isExample) onResult(r, encoderVersion(a.model));
     } catch (e) {
       if (ctl.signal.aborted) setNotice('Cancelled.');
       else setError((e as Error).message);
@@ -324,14 +320,36 @@ export function EmbeddingDriftPanel({
       return;
     }
     const m = demo.models[0]!;
-    const { reference, current } = exampleSets(demo.images);
+    let picks;
+    try {
+      picks = toyExampleSets(demo.images);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+      setProgress(null);
+      return;
+    }
+    const { reference, current } = picks;
     const a: SideState = { kind: 'folder', files: reference, savedKey: '', name: 'Example reference' };
     const b: SideState = { kind: 'folder', files: current, savedKey: '', name: 'Example current' };
     setModelId(m.id);
     setRef(a);
     setCur(b);
-    setExample(true);
-    await onRun({ ref: a, cur: b, model: m });
+    await onRun({ ref: a, cur: b, model: m, example: true });
+  }
+
+  // A new encoder or set ends the example: what shows next is a real check.
+  function pickEncoder(id: string) {
+    setExample(false);
+    setModelId(id);
+  }
+  function pickReference(s: SideState) {
+    setExample(false);
+    setRef(s);
+  }
+  function pickCurrent(s: SideState) {
+    setExample(false);
+    setCur(s);
   }
 
   async function onSave(which: 'ref' | 'cur') {
@@ -459,7 +477,7 @@ export function EmbeddingDriftPanel({
     <div data-testid="monitoring-embedding-drift" className="space-y-2">
       <label className="flex flex-wrap items-center gap-2 text-muted">
         Image encoder
-        <select aria-label="Image encoder" className={SELECT} value={model?.id ?? ''} onChange={(e) => setModelId(e.target.value)} disabled={models.length === 0}>
+        <select aria-label="Image encoder" className={SELECT} value={model?.id ?? ''} onChange={(e) => pickEncoder(e.target.value)} disabled={models.length === 0}>
           {models.length === 0 && <option value="">No encoder loaded</option>}
           {models.map((m) => (
             <option key={m.id} value={m.id}>
@@ -470,8 +488,8 @@ export function EmbeddingDriftPanel({
       </label>
 
       <div className="grid gap-2 md:grid-cols-2">
-        <SetPicker title="Reference set" side="reference" testId="embedding-reference" state={ref} onChange={setRef} saved={saved} series={series} computed={sets.ref} />
-        <SetPicker title="Current set" side="current" testId="embedding-current" state={cur} onChange={setCur} saved={saved} series={series} computed={sets.cur} />
+        <SetPicker title="Reference set" side="reference" testId="embedding-reference" state={ref} onChange={pickReference} saved={saved} series={series} computed={sets.ref} />
+        <SetPicker title="Current set" side="current" testId="embedding-current" state={cur} onChange={pickCurrent} saved={saved} series={series} computed={sets.cur} />
       </div>
 
       {expected && !busy && (
@@ -486,7 +504,7 @@ export function EmbeddingDriftPanel({
             Cancel
           </Button>
         ) : (
-          <Button size="sm" disabled={!ready} onClick={() => void onRun()} data-testid="embedding-drift-run">
+          <Button size="sm" variant="primary" disabled={!ready} onClick={() => void onRun()} data-testid="embedding-drift-run">
             <Play className="h-3 w-3" aria-hidden />
             Compare sets
           </Button>
@@ -494,7 +512,7 @@ export function EmbeddingDriftPanel({
         {(['ref', 'cur'] as const).map((w) => {
           const s = sets[w];
           const fromSaved = (w === 'ref' ? ref : cur).kind === 'saved';
-          if (!s || fromSaved || !profileId || saved.some((x) => x.key === s.key)) return null;
+          if (!s || example || fromSaved || !profileId || saved.some((x) => x.key === s.key)) return null;
           return (
             <Button key={w} size="sm" variant="outline" onClick={() => void onSave(w)}>
               <Save className="h-3 w-3" aria-hidden />
@@ -530,8 +548,13 @@ export function EmbeddingDriftPanel({
             {result.current} ({result.nCurrent}
             {result.nCurrent < result.totalCurrent ? ` of ${result.totalCurrent}` : ''} images) against {result.reference} ({result.nReference}
             {result.nReference < result.totalReference ? ` of ${result.totalReference}` : ''}), {result.model}.
-            {example ? ` ${TOY_DEMO_NOTE}` : ''}
           </div>
+          {example && (
+            <div className="text-caption text-subtle" data-testid="embedding-example-note">
+              <p>{TOY_IMAGES_NOTE}</p>
+              <p>Example only: not saved to the audit log or checked against stop rules.</p>
+            </div>
+          )}
           <p className="text-caption text-subtle">
             Each dot is one image, placed by its first two principal components. Clouds that separate mean the inputs changed.
           </p>

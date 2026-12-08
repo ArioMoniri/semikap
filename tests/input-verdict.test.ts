@@ -15,12 +15,16 @@ import {
   inputVerdict,
   inputsView,
   longDate,
+  rangeNote,
+  splitFields,
+  toyExampleSets,
   readInputRange,
   recordsInRange,
   writeInputRange,
 } from '../src/lib/monitor/input-verdict';
 import { parseMonitorNdjson, type MonitorRecord } from '../src/lib/monitor/schema';
 import type { KVStore } from '../src/lib/workspace/profiles';
+import { minMax } from '../src/lib/monitor/stats';
 
 const RECORDS: MonitorRecord[] = parseMonitorNdjson(readFileSync('examples/monitoring/sample.ndjson', 'utf8')).records;
 
@@ -179,5 +183,75 @@ describe('image check: expected time before the run', () => {
     expect(durationText(29)).toBe('about 30 seconds');
     expect(durationText(200)).toBe('about 3 minutes');
     expect(durationText(5400)).toBe('about 1.5 hours');
+  });
+});
+
+describe('review of #102', () => {
+  it('handles 200,000 records without overflowing the call stack', () => {
+    const many = Array.from({ length: 200_000 }, (_, i) => mk(i % 300, 'CT-1'));
+    expect(() => recordsInRange(many, '30d')).not.toThrow();
+    expect(recordsInRange(many, '30d').length).toBeGreaterThan(0);
+    expect(minMax(many.map((r, i) => i))).toEqual({ min: 0, max: 199_999 });
+    expect(minMax([])).toBeNull();
+    const view = inputsView(many, null, { range: '90d', unit: 'month' });
+    expect(view.verdict.tone).toBe('too-few');
+  });
+
+  it('numeric fields are never tagged "New": only categorical fields test for new values', () => {
+    const recs = [
+      ...Array.from({ length: 40 }, (_, i) => ({ ...mk(i, 'CT-1'), kvp: 120 })),
+      ...Array.from({ length: 40 }, (_, i) => ({ ...mk(40 + i, 'CT-1'), kvp: i < 35 ? 120 : 140 })),
+    ];
+    const d = monitorDrift(recs, { windows: { baseline: { to: '2024-02-10' } } });
+    const kvp = fieldMixes(recs, d).find((f) => f.field === 'kvp')!;
+    expect(kvp.rows.find((r) => r.value === '140')!.isNew).toBe(false);
+    const station = fieldMixes(series(() => 'CT-1', (i) => (i >= 30 ? 'CT-9' : 'CT-1')), monitorDrift(series(() => 'CT-1', (i) => (i >= 30 ? 'CT-9' : 'CT-1')), { windows: { baseline: { to: '2024-02-10' } } })).find((f) => f.field === 'stationName')!;
+    expect(station.rows.find((r) => r.value === 'CT-9')!.isNew).toBe(true);
+  });
+
+  it('fields that could not be tested get their own line, apart from unchanged ones', () => {
+    const fields = fieldMixes(RECORDS, monitorDrift(RECORDS));
+    const tooFew = fields.map((f, i) => (i === fields.length - 1 ? { ...f, status: 'too-few' as const } : f));
+    const split = splitFields(tooFew);
+    expect(split.untested).toHaveLength(1);
+    expect(split.unchanged.every((f) => f.status === 'none')).toBe(true);
+    expect(split.changed.every((f) => f.status === 'alarm' || f.status === 'warning')).toBe(true);
+  });
+
+  it('with two new values on different dates, the verdict names the first', () => {
+    const recs = [
+      ...Array.from({ length: 40 }, (_, i) => ({ ...mk(i, 'CT-1'), convolutionKernel: 'K1' })),
+      ...Array.from({ length: 40 }, (_, i) => ({ ...mk(40 + i, i >= 30 ? 'CT-9' : 'CT-1'), convolutionKernel: i >= 10 ? 'K9' : 'K1' })),
+    ];
+    const v = inputVerdict(monitorDrift(recs, { windows: { baseline: { to: '2024-02-10' } } }));
+    // K9 first appears on day 50 (20 February); CT-9 on day 70.
+    expect(v.text).toBe('Scanner and protocol mix changed from 20 February 2024: 2 new values');
+  });
+
+  it('"too few" uses the limits passed in', () => {
+    expect(inputVerdict(null, { minSamples: 50 }).text).toBe('Too few exams to compare with a reference period yet: 50 needed in each');
+  });
+
+  it('the range note fits in 120 characters', () => {
+    const note = rangeNote(13_400, 200_000);
+    expect(note.length).toBeLessThanOrEqual(120);
+    expect(note).toContain('charts only');
+    expect(note).toContain('Agreement › Options');
+  });
+
+  it('keeps each value on the same line colour whatever the range', () => {
+    const drift = monitorDrift(RECORDS);
+    const all = inputsView(RECORDS, drift, { range: 'all', unit: 'month' }).shares;
+    const last30 = inputsView(RECORDS, drift, { range: '30d', unit: 'month' }).shares;
+    for (const s of all) expect(last30.find((x) => x.field === s.field)!.values).toEqual(s.values);
+  });
+
+  it('repeats only the bundled toy images, never real data', () => {
+    const toy = ['central', 'left', 'upper'].flatMap((p) => Array.from({ length: 8 }, (_, i) => new File(['x'], `${p}_0${i}.png`)));
+    const sets = toyExampleSets(toy);
+    expect(sets.reference).toHaveLength(24);
+    expect(sets.current).toHaveLength(32);
+    expect(() => toyExampleSets([...toy, new File(['x'], 'IMG_0001.png')])).toThrow();
+    expect(() => toyExampleSets(toy.slice(1))).toThrow();
   });
 });

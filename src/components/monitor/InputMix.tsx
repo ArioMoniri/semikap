@@ -11,7 +11,7 @@
 import { useId } from 'react';
 import { periodKey } from '../../lib/monitor/concordance';
 import { DRIFT_DEFAULTS, type DriftParameters, type FieldShares } from '../../lib/monitor/drift';
-import { INPUT_RANGES, longDate, type FieldMix, type InputRange, type InputsView, type Verdict } from '../../lib/monitor/input-verdict';
+import { INPUT_RANGES, longDate, splitFields, type FieldMix, type InputRange, type InputsView, type Verdict } from '../../lib/monitor/input-verdict';
 import { count, formatP } from '../../lib/ui/format';
 import { cn } from '../../lib/ui/cn';
 import { LineChart, type SeriesColor } from '../plots/Plots';
@@ -42,7 +42,9 @@ export function RangeControl({ value, onChange }: { value: InputRange; onChange(
           onClick={() => onChange(r.id)}
           className={cn(
             'h-7 px-2.5 text-body-sm first:rounded-l-sm last:rounded-r-sm',
-            value === r.id ? 'bg-accent-fill text-accent-contrast' : 'text-muted hover:text-fg',
+            value === r.id
+              ? 'bg-accent-fill text-accent-contrast forced-colors:border-2 forced-colors:border-[color:Highlight]'
+              : 'text-muted hover:text-fg',
           )}
         >
           {r.label}
@@ -97,6 +99,7 @@ function HowWeDecided({ mix, params }: { mix: FieldMix; params: DriftParameters 
           </li>
         )}
         {mix.rows.some((r) => r.isNew) && <li>A new value is a change when seen on {params.minNewCategory} exams or more.</li>}
+        {t?.kind === 'ks' && <li>A number: compared by its spread, not checked for new values.</li>}
         {mix.sparse && <li>Some values are too rare to test reliably, so this field can only show a small change.</li>}
       </ul>
     </details>
@@ -128,7 +131,7 @@ function MixChart({ shares, label, periodWord }: { shares: FieldShares; label: s
         </span>
       </figcaption>
       <LineChart
-        width={520}
+        width={480}
         height={220}
         xLabel={periodWord}
         yLabel="Share of exams"
@@ -144,6 +147,37 @@ function MixChart({ shares, label, periodWord }: { shares: FieldShares; label: s
           points: periods.flatMap((p, i) => (p.n > 0 ? [{ x: i, y: p.shares[j]! }] : [])),
         }))}
       />
+      <details className="text-caption text-muted" data-testid="chart-values">
+        <summary className="cursor-pointer">Values by period</summary>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left">
+            <thead>
+              <tr>
+                <th className="py-0.5 pr-2 font-medium">Period</th>
+                <th className="py-0.5 pr-2 text-right font-medium">Exams</th>
+                {values.map((v) => (
+                  <th key={v} className="py-0.5 pr-2 text-right font-medium">
+                    {v}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {periods.map((p) => (
+                <tr key={p.key} className="border-t border-line">
+                  <td className="py-0.5 pr-2">{p.key}</td>
+                  <td className="py-0.5 pr-2 text-right tabular-nums">{p.n}</td>
+                  {p.shares.map((v, j) => (
+                    <td key={values[j]} className="py-0.5 pr-2 text-right tabular-nums">
+                      {pct(v)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
     </figure>
   );
 }
@@ -163,9 +197,10 @@ function FieldBlock({ mix, shares, params, periodWord }: { mix: FieldMix; shares
         </h3>
         <StatusDot status={STATUS_DOT[mix.status]}>{STATUS_TEXT[mix.status]}</StatusDot>
       </div>
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      {/* Side by side only when the chart can keep its natural size (its ticks stay legible). */}
+      <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-1">
-          <table className="w-full border-collapse text-left text-caption">
+          <table data-testid="share-table" className="w-full border-collapse text-left text-caption">
             <thead>
               <tr className="text-muted">
                 <th className="py-1 pr-2 font-medium">Value</th>
@@ -198,13 +233,25 @@ function FieldBlock({ mix, shares, params, periodWord }: { mix: FieldMix; shares
 export function InputMix({ view, params, periodWord }: { view: InputsView; params: DriftParameters | null; periodWord: string }) {
   const p = params ?? { ...DRIFT_DEFAULTS };
   const shareOf = (f: FieldMix) => view.shares.find((s) => s.field === f.field);
-  const loud = view.fields.filter((f) => f.status === 'alarm' || f.status === 'warning');
-  const quiet = view.fields.filter((f) => f.status === 'none' || f.status === 'too-few');
+  const { changed: loud, unchanged: quiet, untested } = splitFields(view.fields);
   return (
     <div className="space-y-3" data-testid="input-mix">
       {loud.map((f) => (
         <FieldBlock key={f.field} mix={f} shares={shareOf(f)} params={p} periodWord={periodWord} />
       ))}
+      {untested.length > 0 && (
+        <details data-testid="input-fields-untested">
+          <summary className="cursor-pointer text-muted">
+            {untested.length === 1 ? '1 field not tested yet' : `${untested.length} fields not tested yet`} (too few exams):{' '}
+            {untested.map((f) => f.label).join(', ')}
+          </summary>
+          <div className="space-y-3 pt-2">
+            {untested.map((f) => (
+              <FieldBlock key={f.field} mix={f} shares={shareOf(f)} params={p} periodWord={periodWord} />
+            ))}
+          </div>
+        </details>
+      )}
       {quiet.length > 0 && (
         <details data-testid="input-fields-unchanged">
           <summary className="cursor-pointer text-muted">

@@ -60,7 +60,7 @@ import { downloadText } from '../lib/ui/download';
 import { DEFAULT_PROFILE_ID, getProfile, profileSalt } from '../lib/workspace/profiles';
 import { EmbeddingDriftPanel } from './EmbeddingDriftPanel';
 import { InputMix, RangeControl, VerdictLine } from './monitor/InputMix';
-import { inputsView, readInputRange, writeInputRange, type InputRange } from '../lib/monitor/input-verdict';
+import { inputsView, rangeNote, readInputRange, writeInputRange, type InputRange } from '../lib/monitor/input-verdict';
 import { LineChart } from './plots/Plots';
 import { ReportLabelsPanel } from './ReportLabelsPanel';
 import { Button } from './ui/Button';
@@ -743,7 +743,10 @@ export function MonitoringPanel({
     setInputRange({ profile: pid, range });
     writeInputRange(pid, range);
   };
-  const inputs = useMemo(() => inputsView(monitor, report?.drift ?? null, { range: shownRange, unit: period }), [monitor, report, shownRange, period]);
+  const inputs = useMemo(
+    () => inputsView(monitor, report?.drift ?? null, { range: shownRange, unit: period, params: limits }),
+    [monitor, report, shownRange, period, limits],
+  );
   const imageRuns = useMemo(() => (audit.log ?? []).filter((r) => r.kind === 'embedding-drift.run'), [audit.log]);
   const counts = report ? checklistCounts(report.checklist) : null;
   const idErrors = errors.filter(isIdError).length;
@@ -1229,9 +1232,7 @@ export function MonitoringPanel({
               <>
                 <VerdictLine verdict={inputs.verdict} testId="input-verdict" />
                 <p className="text-caption text-subtle" data-testid="input-range-note">
-                  {report.drift
-                    ? `The checks compare the reference period with the ${count(report.drift.windows.monitoring, 'exam')} since; set the periods under Agreement › Options. The range changes the charts only (${count(inputs.shown, 'exam')} shown).`
-                    : 'Import more exams to compare a reference period with the exams since.'}
+                  {report.drift ? rangeNote(report.drift.windows.monitoring, inputs.shown) : 'Import more exams to compare a reference period with the exams since.'}
                 </p>
                 {report.drift && <InputMix view={inputs} params={report.drift.parameters} periodWord={shownRange === 'all' ? periodWord : 'ISO week'} />}
               </>

@@ -17,7 +17,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   The image check keeps encoder, sets and Run on top and states its expected time first; permutations
   and seed sit in an options row. Its result leads with one sentence and the classifier's AUC, with
   the distance (MMD²) and the per-component tests under Details. Earlier image checks are listed
-  from the audit log, and "Use the example encoder and images" runs the bundled toy demo offline.
+  from the audit log, and "Use the example encoder and images" runs the bundled toy demo offline:
+  8 and 16 toy images, each repeated to reach the 20-image minimum (only the bundled toy images are
+  ever repeated). The example is shown only: no audit record, no stop rule, nothing to save. Only
+  categorical fields are tagged "New"; fields with too few exams get their own "not tested yet"
+  line; each chart has a "Values by period" table and keeps a value's colour in every range. Record
+  ranges are found with a loop, so 200,000 records no longer overflow the call stack.
   New glossary terms: classifier AUC and MMD².
 - **Monitor › Alerts says what it checked (#91).** A rule with nothing to check reads "Not checked
   yet" with the reason (no exam records, too few exams, no image check run), never OK. With no

@@ -575,24 +575,35 @@ export function fieldSharesByPeriod(
   records: readonly MonitorRecord[],
   field: InputField,
   unit: PeriodUnit,
-  opts: { windows?: WindowConfig; maxValues?: number; reference?: ReferencePeriod | null } = {},
+  opts: { windows?: WindowConfig; maxValues?: number; reference?: ReferencePeriod | null; values?: readonly string[] } = {},
 ): FieldShares {
   const maxValues = opts.maxValues ?? 4;
-  const totals = new Map<string, number>();
-  for (const r of records) {
-    const v = inputValue(r, field);
-    totals.set(v, (totals.get(v) ?? 0) + 1);
+  let values: string[];
+  if (opts.values) {
+    // Given (ranked over more records): keep them; "Other values" only if a record needs it.
+    values = [...opts.values];
+    const known = new Set(values);
+    if (!known.has(OTHER_VALUES) && records.some((r) => !known.has(inputValue(r, field)))) values.push(OTHER_VALUES);
+  } else {
+    const totals = new Map<string, number>();
+    for (const r of records) {
+      const v = inputValue(r, field);
+      totals.set(v, (totals.get(v) ?? 0) + 1);
+    }
+    const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([v]) => v);
+    const main = ranked.length > maxValues + 1 ? ranked.slice(0, maxValues) : ranked;
+    values = main.length < ranked.length ? [...main, OTHER_VALUES] : main;
   }
-  const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([v]) => v);
-  const main = ranked.length > maxValues + 1 ? ranked.slice(0, maxValues) : ranked;
-  const values = main.length < ranked.length ? [...main, OTHER_VALUES] : main;
+  const main = values.filter((v) => v !== OTHER_VALUES);
   const index = new Map(main.map((v, i) => [v, i]));
   const byPeriod = new Map<string, number[]>();
   for (const r of records) {
     const key = periodKey(r.examDate, unit);
     let counts = byPeriod.get(key);
     if (!counts) byPeriod.set(key, (counts = values.map(() => 0)));
-    counts[index.get(inputValue(r, field)) ?? values.length - 1]! += 1;
+    const i = index.get(inputValue(r, field));
+    if (i !== undefined) counts[i]! += 1;
+    else counts[values.length - 1]! += 1;
   }
   const periods = [...byPeriod.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
