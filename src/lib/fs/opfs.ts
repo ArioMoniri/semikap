@@ -10,7 +10,7 @@
  *   one-click "load from cache" without re-uploading the JSON either.
  */
 
-import type { Bytes, ModelManifest } from '../../types';
+import type { Bytes, ModelManifest, PathologyManifest } from '../../types';
 import { asBytes } from '../../types';
 import { opfsDir, warnStorage, writeFileInto } from './storage-probe';
 
@@ -126,6 +126,49 @@ export async function deleteCachedModel(hash: string): Promise<void> {
   if (!dir) return;
   await dir.removeEntry(`${hash}.onnx`).catch(() => undefined);
   await dir.removeEntry(`${hash}.meta.json`).catch(() => undefined);
+  await dir.removeEntry(`${hash}${PATHOLOGY_META}`).catch(() => undefined);
+}
+
+/**
+ * Pathology patch models sit in the same folder, keyed the same way, with
+ * their own sidecar (`<hash>.pathology.json`): `listCachedModels` reads only
+ * `.meta.json`, so a pathology model never shows up as a radiology one.
+ */
+const PATHOLOGY_META = '.pathology.json';
+
+/** Keep a pathology model and its manifest. False when the browser refused the write. */
+export async function cachePathologyModel(bytes: Bytes, manifest: PathologyManifest): Promise<boolean> {
+  const hash = await sha256Hex(bytes);
+  const dir = await root();
+  if (!dir) return false;
+  try {
+    await writeFileInto(dir, `${hash}.onnx`, bytes);
+    await writeFileInto(dir, `${hash}${PATHOLOGY_META}`, JSON.stringify({ hash, manifest }, null, 2));
+    return true;
+  } catch (e) {
+    warnStorage('Model cache', e);
+    await dir.removeEntry(`${hash}${PATHOLOGY_META}`).catch(() => undefined);
+    return false;
+  }
+}
+
+/** A kept pathology model, checked against its hash; null when it is gone or damaged. */
+export async function loadCachedPathologyModel(
+  hash: string
+): Promise<{ bytes: Bytes; manifest: PathologyManifest } | null> {
+  const dir = await root();
+  if (!dir) return null;
+  try {
+    const file = await (await dir.getFileHandle(`${hash}.onnx`)).getFile();
+    const bytes = asBytes(new Uint8Array(await file.arrayBuffer()));
+    if ((await sha256Hex(bytes)) !== hash) return null;
+    const meta = JSON.parse(await (await (await dir.getFileHandle(`${hash}${PATHOLOGY_META}`)).getFile()).text()) as {
+      manifest: PathologyManifest;
+    };
+    return { bytes, manifest: meta.manifest };
+  } catch {
+    return null;
+  }
 }
 
 export { sha256Hex };

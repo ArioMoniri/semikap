@@ -9,6 +9,7 @@ import {
   GitCompareArrows,
   ListChecks,
   PenLine,
+  Plus,
   ScanLine,
   Search,
   TriangleAlert,
@@ -62,6 +63,7 @@ const LINK_ICONS: Record<string, LucideIcon> = {
   'task:agent-workups': ListChecks,
   'task:try-foundation': Boxes,
   'task:search-idc': Search,
+  'task:add-model': Plus,
 };
 
 const MAX_RECENT = 3;

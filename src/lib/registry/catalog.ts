@@ -24,6 +24,11 @@ export interface FoundationRegistryEntry {
   license: LicenseInfo;
   hfRepo?: string;
   addedAt: string;
+  /**
+   * The manifest, so Library can load the model again from a stored copy or
+   * ask for its files (missing on entries written before Library kept it).
+   */
+  manifest?: FoundationManifest;
 }
 
 const FOUNDATION_KEY = 'tamias.registry.foundation.v1';
@@ -64,10 +69,19 @@ export function registerFoundationModel(
     license: m.license,
     ...(m.source ? { hfRepo: m.source.hfRepo } : {}),
     addedAt: new Date().toISOString(),
+    manifest: m,
   };
   const rest = listFoundationRegistry(profileId, store).filter((e) => e.hash !== input.hash);
   store?.setItem(profileScope(profileId).key(FOUNDATION_KEY), JSON.stringify([entry, ...rest]));
   return entry;
+}
+
+/** Take a foundation model off the profile's list (its stored copy is handled by the caller). */
+export function removeFoundationModel(profileId: string, hash: string, store: KVStore | null = defaultStore()): void {
+  const all = listFoundationRegistry(profileId, store);
+  if (all.some((e) => e.hash === hash)) {
+    store?.setItem(profileScope(profileId).key(FOUNDATION_KEY), JSON.stringify(all.filter((e) => e.hash !== hash)));
+  }
 }
 
 export type ModelListingSource = ModelSource | 'foundation' | 'recommended';
@@ -93,7 +107,7 @@ export interface ModelListing {
 }
 
 /** Licence restrictions inferred from an SPDX-like string (segmentation manifests carry only a string). */
-function flagsFromSpdx(license: string): string[] {
+export function flagsFromSpdx(license: string): string[] {
   const s = license.toUpperCase();
   const flags: string[] = [];
   if (/(^|[-_ ])NC([-_ ]|$)/.test(s) || s.includes('NON-COMMERCIAL') || s.includes('NONCOMMERCIAL')) flags.push('non-commercial');
@@ -101,7 +115,7 @@ function flagsFromSpdx(license: string): string[] {
   return flags;
 }
 
-const ATTENTION_TEXT: Record<string, string> = { gated: 'gated', 'non-commercial': 'non-commercial', 'no-derivatives': 'no derivatives' };
+export const ATTENTION_TEXT: Record<string, string> = { gated: 'gated', 'non-commercial': 'non-commercial', 'no-derivatives': 'no derivatives' };
 
 /**
  * Every model of the profile in one list: segmentation models (Benchmark panel

@@ -138,6 +138,8 @@ interface PaletteProps {
   onGettingStarted(): void;
   /** Open a recent file again. */
   onReopen(action: Extract<CommandAction, { kind: 'reopen' }>): void;
+  /** Open the Add model sheet. */
+  onAddModel(): void;
 }
 
 /** What the live region says: the number of results and the group shown. */
@@ -153,6 +155,7 @@ function PaletteDialog({
   onProfiles,
   onGettingStarted,
   onReopen,
+  onAddModel,
   onAnnounce,
 }: PaletteProps & { onAnnounce(text: string): void }) {
   const recentFiles = useAppStore((s) => s.recentFiles);
@@ -238,6 +241,7 @@ function PaletteDialog({
     else if (a.kind === 'setting') onSetting(a.setting);
     else if (a.kind === 'getting-started') onGettingStarted();
     else if (a.kind === 'reopen') onReopen(a);
+    else if (a.kind === 'add-model') onAddModel();
     else onProfiles();
   };
 

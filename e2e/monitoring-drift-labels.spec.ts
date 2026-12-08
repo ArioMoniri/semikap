@@ -39,11 +39,15 @@ function imageFolder(name: string, prefixes: string[], copies: number): string {
 test('embedding drift: two image folders, alarms with the other drift alarms, saved reference set', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#/library/foundation');
-  await page.getByTestId('foundation-manifest-input').setInputFiles(join(FX, 'toy_encoder.json'));
-  await page.getByTestId('foundation-model-files').setInputFiles(join(FX, 'toy_encoder.onnx'));
-  await page.getByTestId('foundation-load-files').click();
-  await expect(page.getByTestId('foundation-load-notice')).toContainText('Toy encoder A');
+  // Add the toy encoder through the Add model sheet in Review; it is loaded at once.
+  await page.goto('/#/review/radiology/run');
+  await page.getByTestId('radiology-run-picker').getByTestId('run-add-model').click();
+  const sheet = page.getByRole('dialog', { name: 'Add a model' });
+  await sheet.getByTestId('model-files').setInputFiles([join(FX, 'toy_encoder.json'), join(FX, 'toy_encoder.onnx')]);
+  await expect(sheet.getByTestId('add-model-save')).toHaveText('Add to Library', { timeout: 30_000 });
+  await sheet.getByTestId('add-model-save').click();
+  await expect(sheet).toBeHidden({ timeout: 30_000 });
+  await expect(page.getByTestId('radiology-run-picker').getByTestId('run-picker-model').first()).toContainText('Toy encoder A');
 
   const panel = await openMonitoring(page);
   await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles(SAMPLE);

@@ -24,10 +24,10 @@ function collect(dir: string, out: string[] = []): string[] {
 const foundationSources = [
   ...collect('src/lib/foundation'),
   'src/workers/foundation.worker.ts',
-  'src/components/FoundationPanel.tsx',
+  // Library (PR 13): the Add model sheet downloads; the runner runs in Review.
+  ...collect('src/components/library'),
   'src/components/FoundationBenchmarkPanel.tsx',
   'src/components/HallucinationBenchmark.tsx',
-  'src/components/ModelsWorkspace.tsx',
 ];
 const read = (f: string) => readFileSync(f, 'utf8');
 // Not global: a /g regex keeps lastIndex between .test() calls and skips matches in the next file.
@@ -56,10 +56,10 @@ describe('foundation-model egress', () => {
 
   it('the Hugging Face download runs from button handlers only', () => {
     const users = foundationSources.filter((f) => !f.endsWith('runtime.ts') && /\bdownloadFromHub\b/.test(read(f)));
-    expect(users).toEqual(['src/components/FoundationPanel.tsx']);
-    const panel = read('src/components/FoundationPanel.tsx');
-    expect(panel).not.toMatch(/useEffect\([^)]*downloadFromHub/s);
-    expect(panel).toMatch(/onClick=\{\(\) => void fromHub\(\)\}/);
+    expect(users).toEqual(['src/components/library/AddModelSheet.tsx']);
+    const sheet = read('src/components/library/AddModelSheet.tsx');
+    expect(sheet).not.toMatch(/useEffect\([^)]*downloadFromHub/s);
+    expect(sheet).toMatch(/onClick=\{\(\) => void download\(\)\}/);
   });
 
   it('Transformers.js runs with remote models disabled and local files only', () => {

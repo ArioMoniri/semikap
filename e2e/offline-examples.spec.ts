@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { dropFiles, example, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohif';
+import { addModelInReview, dropFiles, example, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohif';
 
 /**
  * The examples that ship with the app (UX spec §4). Steps 1 and 2 of the
@@ -120,7 +120,7 @@ test.describe('with no third-party hosts', () => {
     const manifest = JSON.parse(readFileSync('examples/offline/threshold_demo.json', 'utf8')) as Record<string, unknown>;
     delete manifest.sha256;
     manifest.name = 'Broken model';
-    await dropFiles(page.getByTestId('model-dropzone'), [
+    await addModelInReview(page, [
       { name: 'broken.onnx', base64: Buffer.from('this is not an ONNX model').toString('base64') },
       { name: 'broken.json', base64: Buffer.from(JSON.stringify(manifest)).toString('base64') },
     ]);
@@ -131,25 +131,27 @@ test.describe('with no third-party hosts', () => {
     await expect(page.getByText(CONNECT_ONCE)).toHaveCount(0);
   });
 
-  test('Foundation: "Try with example data" embeds the toy images and benchmarks the toy encoders', async ({
+  test('Foundation: the example models from Library embed the toy images in Review, and the benchmark compares the toy encoders', async ({
     page,
     context,
     baseURL,
   }) => {
     const external = await blockOtherOrigins(context, new URL(baseURL!).origin);
     const errors = watchErrors(page);
-    await page.goto('/#/library/foundation');
-    const models = page.getByRole('region', { name: 'Models and runs' });
-    await models.getByRole('button', { name: 'Try with example data' }).click();
+    await page.goto('/#/library/models?kind=foundation');
+    const library = page.getByRole('main', { name: 'Library' });
+    await library.getByRole('button', { name: 'Add the example models' }).click();
+    await library.getByRole('button', { name: 'Toy encoder A (toy demo)' }).click();
+    await page.getByRole('complementary', { name: 'Details' }).getByRole('button', { name: 'Try on the example images' }).click();
+    await expect(page).toHaveURL(/#\/review\/radiology\/run$/);
     const emb = page.getByTestId('foundation-embedding-results');
     await expect(emb).toContainText('Toy encoder A (toy demo) 1.0.0 (fp32): 24 images, 16 dimensions', { timeout: 60_000 });
     await expect(emb.locator('tbody tr')).toHaveCount(24);
-    await expect(models.getByText('Toy demo: tiny made-up encoders on 24 synthetic images.')).toBeVisible();
-    await expect(page.getByTestId('foundation-loaded-models')).toContainText('toy demo');
+    await expect(page.getByText('Toy demo: tiny made-up encoders on 24 synthetic images.')).toBeVisible();
 
-    // The benchmark's own example loads both toy encoders and compares them at once.
-    await page.getByTestId('foundation-loaded-models').getByRole('button', { name: /^Unload/ }).click();
-    const bench = page.getByRole('region', { name: 'Benchmark' });
+    // The benchmark's own example (Evaluate, foundation encoders) loads both toy encoders and compares them at once.
+    await page.goto('/#/evaluate/new/cases?kind=foundation');
+    const bench = page.getByTestId('foundation-benchmark-panel');
     await bench.getByRole('button', { name: 'Try with example data' }).click();
     const results = page.getByTestId('foundation-bench-encoder-results');
     await expect(results).toContainText('Toy demo (synthetic, not real models): 24 images, 3 classes (central, left, upper)', {
@@ -301,24 +303,30 @@ test.describe('offline, with the service worker installed', () => {
     await page.goto('/');
     await expect(checklist(page)).toBeVisible();
     await serviceWorkerInControl(page);
-    const models = page.getByRole('region', { name: 'Models and runs' });
+    // The example models are in Library (adding them downloads nothing).
+    await page.goto('/#/library/models?kind=foundation');
+    const library = page.getByRole('main', { name: 'Library' });
+    await library.getByRole('button', { name: 'Add the example models' }).click();
+    await expect(library.getByRole('button', { name: 'Toy encoder A (toy demo)' })).toBeVisible();
+    const picker = page.getByTestId('radiology-run-picker');
+    const toy = picker.getByRole('button', { name: /^Toy encoder A \(toy demo\)/ });
     await context.setOffline(true);
     try {
-      await page.goto('/#/library/foundation');
+      await page.goto('/#/review/radiology/run');
       await page.reload();
       const t0 = Date.now();
-      await models.getByRole('button', { name: 'Try with example data' }).click();
-      await expect(models.getByText(`Could not load the example: ${CONNECT_ONCE}`)).toBeVisible({ timeout: 20_000 });
+      await toy.click();
+      await expect(picker.getByText(`Could not load Toy encoder A (toy demo): ${CONNECT_ONCE}`)).toBeVisible({ timeout: 20_000 });
       expect(Date.now() - t0).toBeLessThan(20_000);
     } finally {
       await context.setOffline(false);
     }
     // Back online, the same page loads the model runtime afresh: no reload needed.
     await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(true);
-    await models.getByRole('button', { name: 'Try with example data' }).click();
+    await toy.click();
     const emb = page.getByTestId('foundation-embedding-results');
     await expect(emb).toContainText('Toy encoder A (toy demo) 1.0.0 (fp32): 24 images, 16 dimensions', { timeout: 120_000 });
-    await expect(models.getByText(CONNECT_ONCE)).toHaveCount(0);
+    await expect(picker.getByText(CONNECT_ONCE)).toHaveCount(0);
   });
 
   test('after "Make available offline", the example opens and the example model runs with no network', async ({

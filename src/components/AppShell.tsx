@@ -19,7 +19,9 @@ import { PathologyShell } from './pathology/PathologyShell';
 import { BenchmarkWorkspace } from './BenchmarkWorkspace';
 import { followActiveProfile } from '../lib/state/comparisonStore';
 import { Home } from './Home';
-import { ModelsWorkspace } from './ModelsWorkspace';
+import { LibraryWorkspace } from './library/LibraryWorkspace';
+import { AddModelSheet } from './library/AddModelSheet';
+import { openAddModel, type AddModelFrom } from '../lib/state/libraryStore';
 import { MonitorWorkspace } from './MonitorWorkspace';
 import { usePendingAlarms } from '../lib/monitor/usePendingAlarms';
 import { SettingsPage } from './SettingsPage';
@@ -155,6 +157,8 @@ export function AppShell() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const togglePalette = useCallback(() => setPaletteOpen((o) => !o), []);
   const { nav, select, exitSettings, openPanel, setPanel, go } = useNav({ onPaletteKey: togglePalette });
+  const navRef = useRef(nav);
+  navRef.current = nav;
   const [width, setWidth] = usePanelWidth();
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [visited, setVisited] = useState<Set<View>>(() => new Set([nav.view]));
@@ -195,7 +199,6 @@ export function AppShell() {
   );
   // Saved comparisons follow the active profile (the palette lists them by name).
   useEffect(() => followActiveProfile(), []);
-  const openLibrary = useCallback((p: PanelId<'library'>) => openPanel('library', p), [openPanel]);
   const openMonitor = useCallback((p: PanelId<'monitor'>) => openPanel('monitor', p), [openPanel]);
   // The rail's warning dot on Monitor: stop-rule alarms waiting for a decision.
   const alerts = usePendingAlarms(useBenchmarkStore((s) => s.currentProfileId)) ?? 0;
@@ -226,6 +229,12 @@ export function AppShell() {
     goFromPalette({ view: 'home' });
   }, [goFromPalette]);
   const goHome = useCallback(() => go({ view: 'home' }), [go]);
+  // "Add a model…" from Home or the palette: the one Add model sheet. Opened over a viewer, the model is loaded there once added.
+  const addModel = useCallback(() => {
+    const v = navRef.current.view;
+    const from: AddModelFrom = v === 'radiology' || v === 'pathology' || v === 'library' || v === 'evaluate' ? v : 'home';
+    openAddModel(from);
+  }, []);
   // Home's cards, links and checklist run registry commands, as the palette does.
   const runCommand = useCallback(
     (c: Command) => {
@@ -235,8 +244,9 @@ export function AppShell() {
       else if (a.kind === 'profiles') openProfilePicker();
       else if (a.kind === 'getting-started') showGettingStarted();
       else if (a.kind === 'reopen') void reopenRecent(a, go);
+      else if (a.kind === 'add-model') addModel();
     },
-    [go, goFromPalette, openSetting, showGettingStarted]
+    [go, goFromPalette, openSetting, showGettingStarted, addModel]
   );
   const reopen = useCallback(
     (a: Extract<CommandAction, { kind: 'reopen' }>) => void reopenRecent(a, go),
@@ -324,7 +334,7 @@ export function AppShell() {
             <MonitorWorkspace nav={nav} hidden={view !== 'monitor'} onOpenPanel={openMonitor} />
           )}
           {shown('library') && (
-            <ModelsWorkspace nav={nav} hidden={view !== 'library'} onOpenPanel={openLibrary} />
+            <LibraryWorkspace nav={nav} hidden={view !== 'library'} onGo={go} />
           )}
           {view === 'settings' && <SettingsPage onExit={exitSettings} />}
         </div>
@@ -338,7 +348,9 @@ export function AppShell() {
         onProfiles={openProfilePicker}
         onGettingStarted={showGettingStarted}
         onReopen={reopen}
+        onAddModel={addModel}
       />
+      <AddModelSheet />
       <Toaster />
     </div>
   );

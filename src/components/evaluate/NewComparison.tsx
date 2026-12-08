@@ -52,6 +52,7 @@ import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { count } from '../../lib/ui/format';
 import { cn } from '../../lib/ui/cn';
 import { Button } from '../ui/Button';
+import { openAddModel } from '../../lib/state/libraryStore';
 import { Checkbox, Field, Input, Select } from '../ui/Input';
 import { FilePicker } from '../ui/FilePicker';
 import { InlineMessage } from '../ui/Panel';
@@ -517,9 +518,9 @@ export function NewComparison({
         {draft.source === 'images' ? (
           <>
             No models in Library yet.{' '}
-            <a href="#/library" className="text-accent underline-offset-2 hover:underline">
-              Add a model in Library
-            </a>
+            <Button size="xs" onClick={() => openAddModel('evaluate')} data-testid="evaluate-add-model">
+              Add a model…
+            </Button>
           </>
         ) : (
           'These results have no models yet. Go back and choose other results.'
@@ -555,6 +556,11 @@ export function NewComparison({
             </div>
           );
         })}
+        {draft.source === 'images' && (
+          <Button size="xs" variant="ghost" onClick={() => openAddModel('evaluate')} data-testid="evaluate-add-model">
+            Add a model…
+          </Button>
+        )}
       </fieldset>
     );
 

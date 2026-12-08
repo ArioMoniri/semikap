@@ -146,6 +146,46 @@ export interface RegisterInput {
   limitations?: string;
   /** Default `added`. A re-registration keeps the first source. */
   source?: ModelSource;
+  /** When it was added; now by default (a model found in browser storage keeps the day it was stored). */
+  addedAt?: string;
+}
+
+/** The stored summary of an ONNX check (./onnx-validate), as registry entries keep it. */
+export function validationSummary(validation: OnnxValidation): RegistryEntry['validation'] {
+  const tensor = (t: TensorInfo): StoredTensor => ({ name: t.name, elemTypeName: t.elemTypeName, shape: t.shape });
+  return {
+    ok: validation.ok,
+    ...(validation.irVersion !== undefined ? { irVersion: validation.irVersion } : {}),
+    opsets: validation.opsets,
+    inputs: validation.inputs,
+    outputs: validation.outputs,
+    ...(validation.inputTensors[0]?.shape.length ? { inputShape: validation.inputTensors[0]!.shape } : {}),
+    ...(validation.inputTensors[0]?.elemType ? { precision: validation.inputTensors[0]!.elemTypeName } : {}),
+    ...(validation.opTypes.length ? { opTypes: validation.opTypes } : {}),
+    ...(validation.nodeCount !== undefined ? { nodeCount: validation.nodeCount } : {}),
+    inputTensors: validation.inputTensors.map(tensor),
+    outputTensors: validation.outputTensors.map(tensor),
+    ...(validation.producer ? { producer: validation.producer } : {}),
+    errorCount: validation.errors.length,
+    warningCount: validation.warnings.length,
+  };
+}
+
+/** The stored summary of the browser-runtime check (./onnx-compat). */
+function runtimeSummary(validation: OnnxValidation): RuntimeCheckSummary {
+  const compat = assessCompatibility(validation);
+  return {
+    wasm: compat.wasm.status,
+    webgpu: compat.webgpu.status,
+    cpuFallbackOps: compat.webgpu.cpuFallbackOps,
+    precision: compat.precision,
+    quantized: compat.quantized,
+    volumePipelineFits: compat.volumePipeline.fits,
+    normalisation: compat.normalisation,
+    notes: [
+      ...new Set([...compat.wasm.notes, ...compat.webgpu.notes, ...(compat.volumePipeline.fits ? [] : [compat.volumePipeline.note])]),
+    ],
+  };
 }
 
 /** Pre- and post-processing profiles from a manifest (none when it is partial). */
@@ -178,8 +218,6 @@ export function registerModel(
 ): RegistryEntry {
   const previous = getEntry(profileId, input.hash, store);
   const { manifest, validation } = input;
-  const compat = assessCompatibility(validation);
-  const tensor = (t: TensorInfo): StoredTensor => ({ name: t.name, elemTypeName: t.elemTypeName, shape: t.shape });
   const entry: RegistryEntry = {
     hash: input.hash,
     ...(manifest.output ? { task: manifest.output.type } : {}),
@@ -188,41 +226,13 @@ export function registerModel(
     version: input.manifest.version,
     license: input.manifest.license,
     modality: input.manifest.modality,
-    addedAt: new Date().toISOString(),
+    addedAt: input.addedAt ?? new Date().toISOString(),
     ...(input.sourceUrl ? { sourceUrl: input.sourceUrl } : {}),
     ...(input.intendedUse ? { intendedUse: input.intendedUse } : {}),
     ...(input.limitations ? { limitations: input.limitations } : {}),
-    validation: {
-      ok: input.validation.ok,
-      ...(input.validation.irVersion !== undefined ? { irVersion: input.validation.irVersion } : {}),
-      opsets: input.validation.opsets,
-      inputs: input.validation.inputs,
-      outputs: input.validation.outputs,
-      ...(input.validation.inputTensors[0]?.shape.length
-        ? { inputShape: input.validation.inputTensors[0]!.shape }
-        : {}),
-      ...(input.validation.inputTensors[0]?.elemType
-        ? { precision: input.validation.inputTensors[0]!.elemTypeName }
-        : {}),
-      ...(input.validation.opTypes.length ? { opTypes: input.validation.opTypes } : {}),
-      ...(input.validation.nodeCount !== undefined ? { nodeCount: input.validation.nodeCount } : {}),
-      inputTensors: validation.inputTensors.map(tensor),
-      outputTensors: validation.outputTensors.map(tensor),
-      ...(validation.producer ? { producer: validation.producer } : {}),
-      errorCount: input.validation.errors.length,
-      warningCount: input.validation.warnings.length,
-    },
+    validation: validationSummary(validation),
     ...profilesFrom(manifest),
-    runtime: {
-      wasm: compat.wasm.status,
-      webgpu: compat.webgpu.status,
-      cpuFallbackOps: compat.webgpu.cpuFallbackOps,
-      precision: compat.precision,
-      quantized: compat.quantized,
-      volumePipelineFits: compat.volumePipeline.fits,
-      normalisation: compat.normalisation,
-      notes: [...new Set([...compat.wasm.notes, ...compat.webgpu.notes, ...(compat.volumePipeline.fits ? [] : [compat.volumePipeline.note])])],
-    },
+    runtime: runtimeSummary(validation),
     ...(input.tags ? { tags: input.tags } : {}),
   };
   const rest = listRegistry(profileId, store).filter((e) => e.hash !== input.hash);

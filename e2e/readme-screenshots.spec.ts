@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { dropFiles, example, ohifFrame, openCtAvm, waitForViewer } from './fixtures/ohif';
+import { addModelInReview, example, ohifFrame, openCtAvm, waitForViewer } from './fixtures/ohif';
 
 /**
  * Screenshots of the app in use, for README.md. Opt-in: run with
@@ -42,7 +42,7 @@ test('radiology: CT with a model segmentation', async ({ browser }) => {
   await waitForViewer(page);
   const frame = await openCtAvm(page);
   await page.getByRole('tab', { name: 'Run' }).click();
-  await dropFiles(page.getByTestId('model-dropzone'), [example('threshold_seg.onnx'), example('threshold_seg.json')]);
+  await addModelInReview(page, [example('threshold_seg.onnx'), example('threshold_seg.json')]);
   const run = page.getByRole('button', { name: 'Run model on this series' });
   await expect(run).toBeEnabled({ timeout: 30_000 });
   await run.click();

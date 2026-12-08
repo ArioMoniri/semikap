@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
-import { dropFiles, example, ohifFrame, openCtAvm, waitForViewer } from './fixtures/ohif';
+import { addModelInReview, example, ohifFrame, openCtAvm, waitForViewer } from './fixtures/ohif';
 
 /**
  * Score cases > Readers: three readers' masks (synthetic NIfTI files on the
@@ -62,7 +62,7 @@ test('readers are compared, fused with STAPLE and set against a model', async ({
 
   // A model result to score against the consensus later.
   await page.getByRole('tab', { name: 'Run' }).click();
-  await dropFiles(page.getByTestId('model-dropzone'), [example('threshold_seg.onnx'), example('threshold_seg.json')]);
+  await addModelInReview(page, [example('threshold_seg.onnx'), example('threshold_seg.json')]);
   const run = page.getByRole('button', { name: 'Run model on this series' });
   await expect(run).toBeEnabled({ timeout: 30_000 });
   await run.click();

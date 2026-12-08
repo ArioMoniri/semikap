@@ -254,8 +254,8 @@ export function InferencePanel({ onOpenData }: Props = {}) {
           }}
         >
           {!volume
-            ? 'Open a series in the Open step, then load a model below.'
-            : 'Load an ONNX model and its manifest below.'}
+            ? 'Open a series in the Open step, then choose a model above.'
+            : 'Choose a model above, or add one to Library.'}
         </EmptyState>
       ) : (
         <Button

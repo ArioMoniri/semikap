@@ -5,7 +5,9 @@
  *  - a model loaded in the Model picker is registered (source `viewer`) in the
  *    active profile and becomes selectable in Batch runs, and is remembered as
  *    the profile's last used model;
- *  - a foundation model loaded on #/library/foundation is added to the profile's list;
+ *  - a foundation model loaded (Library's Add model sheet, Review, the toy
+ *    demo) is added to the profile's list;
+ *  - either becomes the first of the profile's recent models (Review's picker);
  *  - the open study is remembered (IDC: study/series UIDs; local: name only).
  *
  * Started once from main.tsx. The pure steps are exported for tests.
@@ -19,6 +21,7 @@ import type { KVStore } from '../workspace/profiles';
 import { validateOnnx } from './onnx-validate';
 import { getEntry, registerModel, type RegistryEntry } from './registry';
 import { listFoundationRegistry, registerFoundationModel } from './catalog';
+import { markModelUsed } from './library';
 
 /**
  * Register a model loaded in the viewer. A model already in the registry keeps
@@ -34,11 +37,15 @@ export function registerLoadedModel(profileId: string, model: ModelRecord, store
   );
 }
 
-/** Record a loaded foundation model; null when it was already listed. */
+/**
+ * Record a loaded foundation model; false when it was already listed. An entry
+ * written before Library kept manifests gets its manifest now.
+ */
 export function registerLoadedFoundation(profileId: string, m: LoadedFoundationModel, store?: KVStore | null): boolean {
-  if (listFoundationRegistry(profileId, store).some((e) => e.hash === m.info.sha256)) return false;
+  const listed = listFoundationRegistry(profileId, store).find((e) => e.hash === m.info.sha256);
+  if (listed?.manifest) return false;
   registerFoundationModel(profileId, { hash: m.info.sha256, hashKind: m.info.hashKind, manifest: m.manifest }, store);
-  return true;
+  return !listed;
 }
 
 /** The reference kept for an open study: UIDs for IDC, the name only for local files. */
@@ -73,6 +80,7 @@ export function startModelRegistrySync(opts: { kv?: AsyncKV; store?: KVStore | n
         console.warn('[TAMIAS] Could not register the loaded model:', e);
       }
     }, 0);
+    markModelUsed(id, model.hash, opts.store);
     void saveLastModel(id, { hash: model.hash, name: model.manifest.name, version: model.manifest.version }, opts.kv);
   });
 
@@ -89,7 +97,11 @@ export function startModelRegistrySync(opts: { kv?: AsyncKV; store?: KVStore | n
     const id = profile();
     if (!id || s.models === prev.models) return;
     let changed = false;
-    for (const m of s.models) if (!prev.models.includes(m)) changed = registerLoadedFoundation(id, m, opts.store) || changed;
+    for (const m of s.models) {
+      if (prev.models.includes(m)) continue;
+      changed = registerLoadedFoundation(id, m, opts.store) || changed;
+      markModelUsed(id, m.info.sha256, opts.store);
+    }
     if (changed) bump();
   });
 

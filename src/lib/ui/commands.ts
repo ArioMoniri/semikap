@@ -86,8 +86,7 @@ const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint
     result: { title: 'Comparison', hint: 'One saved comparison' },
   },
   library: {
-    registry: { title: 'Task models', hint: 'ONNX segmentation models' },
-    foundation: { title: 'Foundation models', hint: 'Encoders, JEPA, VLMs' },
+    models: { title: 'Models', hint: 'Task models, encoders and vision-language models' },
   },
   monitor: {
     overview: { title: 'Overview', hint: 'Status of each model' },
@@ -283,6 +282,8 @@ export type CommandAction =
   | { kind: 'profiles' }
   /** Show the Getting started checklist on Home again (after it was hidden). */
   | { kind: 'getting-started' }
+  /** Open the Add model sheet (Library): the one place a model is added. */
+  | { kind: 'add-model' }
   /**
    * Open a recent file again. A model still in browser storage (`modelHash`)
    * is loaded from there; anything else has to be chosen again, since the
@@ -408,8 +409,18 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
     result: [],
   },
   library: {
-    registry: ['models', 'onnx', 'add a model', 'segmentation models'],
-    foundation: ['encoders and vision-language models', 'encoders', 'vlm', 'jepa', 'models'],
+    models: [
+      'task models',
+      'onnx',
+      'segmentation models',
+      'foundation models',
+      'encoders and vision-language models',
+      'encoders',
+      'vlm',
+      'jepa',
+      'model registry',
+      'cached models',
+    ],
   },
   monitor: {
     overview: ['status', 'ok', 'watch', 'alert', 'last 30 days', 'monitored models', 'sample records'],
@@ -702,10 +713,23 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   },
   {
     id: 'task:add-model',
-    title: 'Add a model',
-    description: 'Load an ONNX segmentation model; it is checked on the way in',
-    keywords: ['add', 'onnx', 'upload model', 'register', 'library', 'task models'],
-    action: { kind: 'go', to: { view: 'library', panel: 'registry' } },
+    title: 'Add a model…',
+    description: 'An ONNX model and its manifest, or a download; it is checked before it is added',
+    keywords: [
+      'add',
+      'onnx',
+      'upload model',
+      'load a model',
+      'register',
+      'library',
+      'task models',
+      'check an onnx file',
+      'onnx check',
+      'validate',
+      'foundation model',
+      'hugging face',
+    ],
+    action: { kind: 'add-model' },
   },
   {
     id: 'task:try-foundation',
@@ -724,7 +748,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
       'example data',
       'try with example data',
     ],
-    action: { kind: 'go', to: { view: 'library', panel: 'foundation' } },
+    action: { kind: 'go', to: { view: 'library', panel: 'models', sub: 'kind=foundation' } },
   },
   {
     id: 'task:profiles',
@@ -767,6 +791,7 @@ const HOME_LINK_IDS = [
   'task:agent-workups',
   'task:try-foundation',
   'task:search-idc',
+  'task:add-model',
 ];
 
 function whereOf(a: CommandAction): string {
@@ -774,6 +799,7 @@ function whereOf(a: CommandAction): string {
   if (a.kind === 'setting') return 'Settings';
   if (a.kind === 'profiles') return 'Profiles';
   if (a.kind === 'getting-started') return VIEW_TITLES.home;
+  if (a.kind === 'add-model') return VIEW_TITLES.library;
   return 'Glossary';
 }
 

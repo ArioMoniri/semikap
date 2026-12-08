@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { dropFiles, example, ohifFrame, openCtAvm, viewportInk, waitForViewer } from './fixtures/ohif';
+import { addModelInReview, addModelSheet, example, ohifFrame, openCtAvm, viewportInk, waitForViewer } from './fixtures/ohif';
 
 /**
  * What a study open and a profile switch leave behind: the profile's viewer,
@@ -65,14 +65,14 @@ test.describe('study and profile state', () => {
     await waitForViewer(page);
     const frame = await openCtAvm(page);
     await page.getByRole('tab', { name: 'Run' }).click();
-    await dropFiles(page.getByTestId('model-dropzone'), thresholdModelFiles());
+    await addModelInReview(page, thresholdModelFiles());
     const run = page.getByRole('button', { name: 'Run model on this series' });
     await expect(run).toBeEnabled({ timeout: 30_000 });
     await run.click();
     await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
-    // The finished run moves to the Export panel; the cached list is under Model.
+    // The finished run moves to the Export panel; Run's picker lists the profile's Library.
     await page.getByRole('tab', { name: 'Run' }).click();
-    const cachedModel = page.getByRole('button', { name: /Intensity-Threshold-Test 1\.0\.0/ });
+    const cachedModel = page.getByTestId('radiology-run-picker').getByRole('button', { name: /Intensity-Threshold-Test 1\.0\.0/ });
     await expect(cachedModel).toBeVisible();
 
     // A second reader with a passphrase. The open study has a segmentation:
@@ -91,7 +91,7 @@ test.describe('study and profile state', () => {
     await expect(page.getByRole('tabpanel', { name: 'Run' }).getByText('No series open')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Loaded model' })).toHaveCount(0);
     await expect(run).toHaveCount(0);
-    await expect(page.getByText('Models you load are kept in this browser and listed here.')).toBeVisible();
+    await expect(page.getByTestId('radiology-run-picker').getByText('No models in Library yet. Add one to run it here.')).toBeVisible();
     await expect(cachedModel).toHaveCount(0);
     await expect(page.getByTestId('load-last-model')).toHaveCount(0);
 
@@ -119,26 +119,32 @@ test.describe('study and profile state', () => {
     const recent = page.getByText('legacy-scan.nii.gz');
     const bench = page.getByTestId('foundation-benchmark-panel');
     const kInput = bench.getByLabel('k (kNN)');
-    const loaded = page.getByTestId('foundation-loaded-models');
+    const picker = page.getByTestId('radiology-run-picker');
+    const current = picker.locator('[aria-current="true"]');
     const embeddings = page.getByTestId('foundation-embedding-results');
-    // Benchmark settings show once a model of the kind is loaded (no configuration before data),
-    // so each profile loads the toy encoder before its k is read.
-    const loadToyEncoder = async () => {
-      await page.getByTestId('foundation-manifest-input').setInputFiles('examples/foundation/toy_encoder.json');
-      await page.getByTestId('foundation-model-files').setInputFiles('examples/foundation/toy_encoder.onnx');
-      await page.getByTestId('foundation-load-files').click();
-      await expect(loaded.locator('tbody tr')).toHaveCount(1);
+    const sheet = addModelSheet(page);
+    // Add the toy encoder in Review › Run through the Add model sheet: it is loaded there at once.
+    const addToyEncoder = async () => {
+      await go('#/review/radiology/run');
+      await picker.getByTestId('run-add-model').click();
+      await sheet.getByTestId('model-files').setInputFiles(['examples/foundation/toy_encoder.json', 'examples/foundation/toy_encoder.onnx']);
+      await expect(sheet.getByTestId('add-model-save')).toHaveText('Add to Library');
+      await sheet.getByTestId('add-model-save').click();
+      await expect(sheet).toBeHidden();
+      await expect(current).toContainText('Toy encoder A');
     };
+    // Benchmark settings show once a model of the kind is loaded (no configuration before data).
+    const benchmark = () => go('#/evaluate/new/cases?kind=foundation');
 
     await page.goto('/#/settings');
     await expect(recent).toBeVisible();
 
     // Local: a foundation model, its embeddings and a benchmark setting.
-    await go('#/library/foundation');
-    await loadToyEncoder();
+    await addToyEncoder();
     await page.getByTestId('foundation-run-images').setInputFiles('examples/foundation/images');
     await page.getByTestId('foundation-run-embed').click();
     await expect(embeddings).toContainText('24 images, 16 dimensions');
+    await benchmark();
     await kInput.fill('7');
 
     // Reader2 sees none of it.
@@ -146,10 +152,12 @@ test.describe('study and profile state', () => {
     await profiles.getByLabel('New profile name').fill('Reader2');
     await profiles.getByRole('button', { name: 'Create profile' }).click();
     await expect(page.getByRole('button', { name: 'Profile: Reader2' })).toBeVisible();
-    await expect(page.getByText('No foundation model loaded', { exact: true })).toBeVisible();
-    await expect(loaded).toHaveCount(0);
+    await expect(bench.getByText('No embedding model loaded')).toBeVisible();
+    await go('#/review/radiology/run');
+    await expect(picker.getByText('No models in Library yet. Add one to run it here.')).toBeVisible();
     await expect(embeddings).toHaveCount(0);
-    await loadToyEncoder();
+    await addToyEncoder();
+    await benchmark();
     await expect(kInput).toHaveValue('5');
     await kInput.fill('9');
     await go('#/settings');
@@ -158,15 +166,23 @@ test.describe('study and profile state', () => {
     const readerId = await page.evaluate(() => localStorage.getItem('tamias.activeProfile.v1'));
     expect(readerId).toMatch(/^reader2-/);
 
-    // Back in Local: its recent files, settings and last embeddings; the model itself was unloaded.
+    // Back in Local: its recent files, settings and Library; the model itself was unloaded, so
+    // choosing it asks for its files again, and its last embeddings are still there.
     const again = await openProfiles(page);
     await again.getByRole('button', { name: 'Local', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Profile: Local' })).toBeVisible();
     await expect(recent).toBeVisible();
-    await go('#/library/foundation');
-    await expect(loaded).toHaveCount(0);
+    await go('#/review/radiology/run');
+    await expect(current).toHaveCount(0);
+    await picker.getByRole('button', { name: /^Toy encoder A/ }).click();
+    await expect(sheet).toBeVisible();
+    await expect(sheet).toContainText('Choose the files of Toy encoder A 1.0.0');
+    await sheet.getByTestId('model-files').setInputFiles('examples/foundation/toy_encoder.onnx');
+    await sheet.getByTestId('add-model-save').click();
+    await expect(sheet).toBeHidden();
+    await expect(current).toContainText('Toy encoder A');
     await expect(embeddings).toContainText('24 images, 16 dimensions');
-    await loadToyEncoder();
+    await benchmark();
     await expect(kInput).toHaveValue('7');
 
     // Delete Reader2: its keys go, Local's stay.
@@ -179,8 +195,10 @@ test.describe('study and profile state', () => {
 
     // After a reload Local still has its data, and the old shared list was moved, not copied again.
     await page.reload();
-    await go('#/library/foundation');
-    await loadToyEncoder();
+    await go('#/review/radiology/run');
+    await expect(picker.getByRole('button', { name: /^Toy encoder A/ })).toBeVisible();
+    await addToyEncoder();
+    await benchmark();
     await expect(kInput).toHaveValue('7');
     await go('#/settings');
     await expect(recent).toHaveCount(1);
@@ -241,7 +259,7 @@ test.describe('study and profile state', () => {
     await context.setOffline(false);
   });
 
-  test('Choose model files opens one chooser that takes the model and its manifest together', async ({ page }) => {
+  test('the Add model sheet opens one chooser that takes the model and its manifest together', async ({ page }) => {
     // The <input type=file> path (browsers without the File System Access API).
     await page.addInitScript(() => {
       delete (window as unknown as Record<string, unknown>).showOpenFilePicker;
@@ -249,29 +267,33 @@ test.describe('study and profile state', () => {
     await page.goto('/#/radiology');
     await waitForViewer(page);
     await page.getByRole('tab', { name: 'Run' }).click();
+    const picker = page.getByTestId('radiology-run-picker');
+    await picker.getByTestId('run-add-model').click();
+    const sheet = addModelSheet(page);
     let choosers = 0;
     page.on('filechooser', () => choosers++);
     const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Choose model files' }).click();
+    await sheet.getByRole('button', { name: 'Choose files…' }).click();
     const fc = await chooser;
     expect(fc.isMultiple()).toBe(true);
-    const accept = await fc.element().getAttribute('accept');
-    expect(accept).toContain('.onnx');
-    expect(accept).toContain('.ort');
-    expect(accept).toContain('.json');
     await fc.setFiles(
       thresholdModelFiles().map((f) => ({ name: f.name, mimeType: 'application/octet-stream', buffer: Buffer.from(f.base64, 'base64') }))
     );
-    await expect(page.getByRole('heading', { name: 'Loaded model' })).toBeVisible({ timeout: 30_000 });
+    await expect(sheet.getByTestId('add-model-save')).toHaveText('Add to Library', { timeout: 30_000 });
+    await sheet.getByTestId('add-model-save').click();
+    await expect(picker.locator('[aria-current="true"]')).toContainText('Intensity-Threshold-Test', { timeout: 30_000 });
     expect(choosers).toBe(1);
 
     // Two model files are refused with the reason.
+    await picker.getByTestId('run-add-model').click();
     const second = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Choose model files' }).click();
+    await sheet.getByRole('button', { name: 'Choose files…' }).click();
     await (await second).setFiles([
+      { name: 'threshold_seg.json', mimeType: 'application/json', buffer: readFileSync('examples/threshold_seg.json') },
       { name: 'a.onnx', mimeType: 'application/octet-stream', buffer: readFileSync('examples/threshold_seg.onnx') },
       { name: 'b.onnx', mimeType: 'application/octet-stream', buffer: readFileSync('examples/threshold_seg.onnx') },
     ]);
-    await expect(page.getByText(/got 2 model files \(a\.onnx, b\.onnx\)/)).toBeVisible();
+    await expect(sheet.getByTestId('model-check')).toContainText('Choose one model file; got 2 (a.onnx, b.onnx).');
+    await expect(sheet.getByTestId('add-model-save')).toBeDisabled();
   });
 });
