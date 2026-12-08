@@ -25,6 +25,7 @@ import { count } from '../lib/ui/format';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { appendRecord } from '../lib/benchmark/store';
 import { classificationRunRecord } from '../lib/eval/compare-records';
+import { Term } from './ui/Term';
 
 function fmt(n: number, d = 3): string {
   return Number.isFinite(n) ? n.toFixed(d) : 'n/a';
@@ -56,12 +57,24 @@ function ThresholdTable({ rows, youden, onUse }: { rows: ThresholdRow[]; youden:
       <THead>
         <tr>
           <Th>Threshold</Th>
-          <Th numeric>Sensitivity</Th>
-          <Th numeric>Specificity</Th>
-          <Th numeric>PPV</Th>
-          <Th numeric>NPV</Th>
-          <Th numeric>F1</Th>
-          <Th numeric>Youden J</Th>
+          <Th numeric>
+            <Term id="sensitivity">Sensitivity</Term>
+          </Th>
+          <Th numeric>
+            <Term id="specificity">Specificity</Term>
+          </Th>
+          <Th numeric>
+            <Term id="ppv">PPV</Term>
+          </Th>
+          <Th numeric>
+            <Term id="npv">NPV</Term>
+          </Th>
+          <Th numeric>
+            <Term id="f1">F1</Term>
+          </Th>
+          <Th numeric>
+            <Term id="youden-j">Youden J</Term>
+          </Th>
           <Th>
             <span className="sr-only">Actions</span>
           </Th>
@@ -216,7 +229,7 @@ export function BenchmarkClassifyPanel() {
         help={
           empty
             ? undefined
-            : 'CSV, .xlsx or JSON with caseId, label (0 or 1) and score columns; add patientId for a patient-level bootstrap. With several score columns (scoreA, scoreB) you choose one.'
+            : 'Columns caseId, label (0 or 1) and a score; optional patientId. With several score columns you pick one.'
         }
         accept=".csv,.tsv,.txt,.xlsx,.json,text/csv,application/json"
         onFiles={(f) => onPickFile(f[0] ?? null)}

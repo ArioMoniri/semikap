@@ -309,7 +309,7 @@ test.describe('radiology viewer (OHIF)', () => {
   test('opens an IDC CT series in OHIF', async ({ page }) => {
     await page.goto('/');
     await waitForViewer(page);
-    await page.getByRole('radio', { name: 'IDC archive' }).click();
+    await page.getByRole('radio', { name: 'Public archive (IDC)' }).click();
     await page.getByPlaceholder('e.g. TCGA-CC-A8KK').fill('LIDC-IDRI-0001');
     await page.getByRole('button', { name: /^Search$/ }).click();
     // The patient has a DX and a CT study: expand both, open the CT series.

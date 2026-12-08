@@ -221,7 +221,7 @@ function ModelLoader() {
     <Section title="Load a model">
       <Field
         label="Recommended model"
-        help="Curated models that run in the browser, with their licence. Choosing one fills in the manifest; nothing is downloaded until you ask."
+        help="Curated in-browser models with their licence. Picking one fills in the manifest; nothing downloads until you ask."
       >
         <Select value={recommendedId} onChange={(e) => onRecommended(e.target.value)} data-testid="foundation-recommended">
           <option value="">Choose a recommended model…</option>

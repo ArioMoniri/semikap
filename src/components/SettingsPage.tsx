@@ -177,7 +177,7 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
           <Group id="keyboard" title="Keyboard">
             <Row
               label="Shortcuts"
-              description="Option+Shift on a Mac. Plain Alt+digit is left to the browser, which uses it to switch tabs. The workspace keys also work while the viewer has focus."
+              description="Option+Shift on a Mac. Plain Alt+digit stays with the browser. Works while the viewer has focus."
             >
               <table className="w-full text-body-sm" aria-label="Keyboard shortcuts">
                 <tbody>
@@ -210,7 +210,7 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
             </Row>
             <Row
               label="Crash reports"
-              description="Errors the app did not handle, with file names, IDs and dates removed. Kept in this browser; save one to attach it to a bug report."
+              description="Unhandled errors, with file names, IDs and dates removed. Save one to attach to a bug report."
             >
               <CrashReportsSection />
             </Row>

@@ -43,6 +43,7 @@ import { FilePicker } from './ui/FilePicker';
 import { count } from '../lib/ui/format';
 import { Checkbox, Field, Select } from './ui/Input';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
+import { Term } from './ui/Term';
 import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
 import { batchPrerequisites } from '../lib/ui/prerequisites';
 import { watchWorker } from '../lib/diagnostics/crash-log';
@@ -384,7 +385,9 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
                   <tr className="text-muted">
                     <th className="py-1 pr-2">Model</th>
                     <th className="py-1 pr-2 text-right">Cases</th>
-                    <th className="py-1 pr-2 text-right">Mean Dice</th>
+                    <th className="py-1 pr-2 text-right">
+                      <Term id="dice">Mean overlap (Dice)</Term>
+                    </th>
                     <th className="py-1 pr-2 text-right">95% CI</th>
                   </tr>
                 </thead>

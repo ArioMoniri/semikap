@@ -94,8 +94,8 @@ export function TopBar({
             size="icon"
             onClick={inspector.toggle}
             aria-pressed={inspector.open}
-            aria-label={inspector.open ? 'Hide inspector' : 'Show inspector'}
-            title={inspector.open ? 'Hide inspector' : 'Show inspector'}
+            aria-label={inspector.open ? 'Hide details' : 'Show details'}
+            title={inspector.open ? 'Hide details' : 'Show details'}
             className={cn(inspector.open && 'bg-accent-soft text-accent')}
           >
             <PanelRight />
