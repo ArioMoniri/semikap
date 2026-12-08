@@ -32,6 +32,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the open tab is on the page, and a hidden comparison or Leaderboard does not recompute its tests.
   `#/evaluate/<id>` opens the Summary; the old Leaderboard and Analysis links still open those
   pages, which show every result in the profile.
+- **UX Phase 3 plan.** `docs/design/PHASE3_PLAN.md` audits spec PRs 15 to 20 (alerts, input change,
+  datasets, label lists, reproducibility bundle, readers vs AI) and orders them as eight PRs, four of
+  them after the comparison page (#90). No app code changes.
 - **Library: one place to add and manage models.** Library › Models is one list of every model in
   the profile (task, pathology, encoder and vision-language) with kind chips, search and a Details
   inspector (inputs, outputs, ONNX check, licence, source, try and remove). One Add model sheet,
