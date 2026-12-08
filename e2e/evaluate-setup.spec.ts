@@ -394,6 +394,9 @@ async function addLiverSet(page: Page, n = 24) {
 test('cases from a Library dataset: each model’s coverage, four steps, and the comparison keeps the dataset and version', async ({
   page,
 }) => {
+  // No folding animation: a section that is closing is gone at once, never
+  // read for the 120 ms it takes to fold (issue 122).
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const datasets = await addLiverSet(page);
@@ -460,6 +463,8 @@ test('cases from a Library dataset: each model’s coverage, four steps, and the
   const comparisonUrl = page.url();
 
   // Deleting the dataset in Library names the comparison first; the comparison keeps its results and version.
+  // Evaluate stays mounted while Library is shown, so the comparison comes
+  // back as it was left: "About this comparison" still open (issue 122).
   await page.goto('/#/library/datasets');
   await datasets.getByTestId('dataset-row').getByRole('button', { name: 'Liver set' }).click();
   await page.getByTestId('dataset-delete').click();
@@ -470,11 +475,19 @@ test('cases from a Library dataset: each model’s coverage, four steps, and the
   await page.goto(comparisonUrl);
   const kept = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
   await expect(kept.getByTestId('verdict-sentence')).toBeVisible();
-  // Said on the folded header too.
-  await expect(kept.getByRole('button', { name: /^About this comparison/ })).toContainText('Dataset deleted from Library');
-  await kept.getByRole('button', { name: 'About this comparison' }).click();
-  await expect(kept.getByText(`Liver set, version ${version}`)).toBeVisible();
+  const about = kept.getByRole('button', { name: /^About this comparison/ });
+  const used = kept.getByText(`Liver set, version ${version}`);
+  await expect(about).toHaveAttribute('aria-expanded', 'true');
+  await expect(used).toBeVisible();
   await expect(kept).toContainText('The dataset was deleted from Library. This comparison keeps its results.');
+  // Said on the folded header too; opened again, the same dataset and version.
+  await about.click();
+  await expect(about).toHaveAttribute('aria-expanded', 'false');
+  await expect(used).toBeHidden();
+  await expect(about).toContainText('Dataset deleted from Library');
+  await about.click();
+  await expect(about).toHaveAttribute('aria-expanded', 'true');
+  await expect(used).toBeVisible();
   expect(errors).toEqual([]);
 });
 
