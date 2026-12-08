@@ -404,6 +404,14 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
   }
 
   function onForget() {
+    // Same pattern as deleting a profile: say what goes and ask first.
+    const sure =
+      monitor.length === 0 ||
+      typeof window.confirm !== 'function' ||
+      window.confirm(
+        `Forget ${count(monitor.length, 'record')} on this device? The audit log keeps a record that they were removed (count and hash, no content). Import the file again to get them back.`
+      );
+    if (!sure) return;
     if (monitor.length) {
       const gone = monitor;
       setLoggedRecords(null);
@@ -506,9 +514,11 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     downloadText(file, auditLogToNdjson(log, { profile: actor }), 'application/x-ndjson');
   }
 
-  async function onDecide(rule: StopRuleEntry, decision: StopDecision, reason: string) {
+  async function onDecide(rule: StopRuleEntry, decision: StopDecision, reason: string, identifiersConfirmed = false) {
+    // Throws ReasonNeedsConfirmation before anything is logged; the form asks.
+    const event = decisionEvent(rule, { decision, reason, decidedBy: actor, identifiersConfirmed });
     await flushSettings();
-    await appendAudit([decisionEvent(rule, { decision, reason, decidedBy: actor })]);
+    await appendAudit([event]);
   }
   const subgroups = useMemo(
     () => (monitor.length === 0 ? null : monitorSubgroups(monitor, subField, subMetric, { reference, minN })),
@@ -545,6 +555,8 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     load(parseMonitorImport(file.name, text), file.name, text, await importFileAudit(file.name, bytes));
   }
 
+  /** The loaded records' first line ("200 exams"): focus lands here after the sample loads. */
+  const loadedHeading = useRef<HTMLSpanElement>(null);
   async function onExample() {
     setNotice(null);
     const f = await exampleMonitoringFile();
@@ -556,7 +568,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     if (!failed) return;
     const out = await pseudonymiseIdColumns(failed.name, failed.text, profileSalt(profileId ?? DEFAULT_PROFILE_ID));
     if (load(parseMonitorImport(failed.name, out.text), failed.name, out.text, failed.file)) {
-      setNotice(`${out.hashed} ids hashed with this profile's salt before import; the original ids were not kept.`);
+      setNotice(`${count(out.hashed, 'id')} hashed with this profile's salt before import; the original ids were not kept.`);
     }
   }
 
@@ -675,7 +687,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
         <EmptyState
           compact
           title="Track a model after it goes live"
-          example={{ label: 'Use the sample records', onLoad: onExample }}
+          example={{ label: 'Use the sample records', onLoad: onExample, focusTarget: () => loadedHeading.current }}
           template={{ file: monitoringTemplate }}
         >
           Import exam records exported from your systems, or build them from benchmark runs that carry an AI result.
@@ -683,7 +695,9 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted">
-            <span className="font-medium text-fg">{count(report.nRecords, 'exam')}</span>
+            <span ref={loadedHeading} tabIndex={-1} className="font-medium text-fg">
+              {count(report.nRecords, 'exam')}
+            </span>
             <span>
               {report.firstExam?.slice(0, 10)} to {report.lastExam?.slice(0, 10)}
             </span>
@@ -897,7 +911,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
               </div>
               <div className="text-caption text-subtle">
                 Overall {withCi(subgroups.overall)}, n {subgroups.overall.n} (grey line). Flagged when the subgroup's 95% CI
-                excludes the overall estimate; {subgroups.tested} subgroups estimated, so some flags are expected by chance.
+                excludes the overall estimate; {count(subgroups.tested, 'subgroup')} estimated, so some flags are expected by chance.
               </div>
               <SubgroupRows table={subgroups} field={subField} />
             </div>

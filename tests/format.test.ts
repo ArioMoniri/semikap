@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { count, formatDate, formatDateTime, fieldLabel } from '../src/lib/ui/format';
+import { count, formatDate, formatDateTime, formatP, fieldLabel, pClause } from '../src/lib/ui/format';
 
 describe('count (plural copy)', () => {
   it('uses the singular for exactly one', () => {
@@ -60,5 +60,31 @@ describe('fieldLabel', () => {
   it('splits an unknown camelCase or snake_case name into words', () => {
     expect(fieldLabel('scannerModel')).toBe('Scanner model');
     expect(fieldLabel('site_name')).toBe('Site name');
+  });
+});
+
+describe('formatP', () => {
+  it('never prints p 0.0000', () => {
+    expect(formatP(0)).toBe('< 0.001');
+    expect(formatP(0.00004)).toBe('< 0.001');
+    expect(formatP(0.001)).toBe('0.001');
+    expect(formatP(0.0072)).toBe('0.007');
+    expect(formatP(1)).toBe('1.000');
+    expect(formatP(NaN)).toBe('—');
+    expect(formatP(null)).toBe('—');
+  });
+});
+
+describe('formatP digits and pClause', () => {
+  it('takes more digits when asked, with the floor moving with them', () => {
+    expect(formatP(0.00004, { digits: 4 })).toBe('< 0.0001');
+    expect(formatP(0.00012, { digits: 4 })).toBe('0.0001');
+    expect(formatP(0.0372, { digits: 4 })).toBe('0.0372');
+  });
+  it('reads "p < 0.001" and "p = 0.007", never "p = < 0.001"', () => {
+    expect(pClause(0.00001)).toBe('p < 0.001');
+    expect(pClause(0.0072)).toBe('p = 0.007');
+    expect(pClause(null)).toBe('p = —');
+    expect(pClause(0.00004, { digits: 4 })).toBe('p < 0.0001');
   });
 });

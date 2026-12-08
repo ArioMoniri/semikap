@@ -83,6 +83,21 @@ body,
   height: 100%;
 }
 
+/*
+ * The app shell is exactly the viewport; only its panels scroll. A visually
+ * hidden (sr-only, position: absolute) element with no positioned ancestor
+ * is placed against the page and, below the fold of a scrolled panel, made
+ * the document taller than the viewport, so an anchor jump or
+ * scrollIntoView scrolled the whole shell, top bar included (#58).
+ * Positioning #root contains such elements; `overflow: clip` (unlike
+ * hidden) clips them without making #root a scroll container that
+ * scrollIntoView could move.
+ */
+#root {
+  position: relative;
+  overflow: clip;
+}
+
 body {
   margin: 0;
   font-family: theme('fontFamily.sans');

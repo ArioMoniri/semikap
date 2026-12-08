@@ -10,6 +10,35 @@ export function count(n: number, singular: string, plural = `${singular}s`): str
   return `${NUMBER.format(n)} ${n === 1 ? singular : plural}`;
 }
 
+/** Options for {@link formatP}. */
+export interface FormatPOptions {
+  /** Decimals, and the floor below which "< 0.0…1" is shown. Default 3. */
+  digits?: number;
+}
+
+/**
+ * A p-value for display: three decimals (or `digits`), "< 0.001" below that
+ * (never "0.0000"), and "—" when it is missing or not a finite number.
+ */
+export function formatP(p: number | null | undefined, opts: FormatPOptions = {}): string {
+  if (p === null || p === undefined || !Number.isFinite(p)) return '—';
+  const digits = opts.digits ?? 3;
+  const floor = 10 ** -digits;
+  return p < floor ? `< ${floor.toFixed(digits)}` : p.toFixed(digits);
+}
+
+/** "p = 0.007", "p < 0.001" (not "p = < 0.001"), "p = —". */
+export function pClause(p: number | null | undefined, opts: FormatPOptions = {}): string {
+  const text = formatP(p, opts);
+  return text.startsWith('<') ? `p ${text}` : `p = ${text}`;
+}
+
+/** Decimals that show a p-value next to α: 3, or one more than α has (α = 0.001 gives 4). */
+export function pDigitsFor(alpha: number | null | undefined): number {
+  if (alpha === null || alpha === undefined || !(alpha > 0) || !Number.isFinite(alpha)) return 3;
+  return Math.max(3, Math.ceil(-Math.log10(alpha) - 1e-9) + 1);
+}
+
 function toDate(v: string | number | Date | undefined | null): Date | null {
   if (v === undefined || v === null || v === '') return null;
   const d = v instanceof Date ? v : new Date(v);

@@ -47,7 +47,7 @@ import { OptionsSummary } from './ui/OptionsSummary';
 import { decisionOptions, pairedOptions } from '../lib/ui/options-summary';
 import { PROBABILITIES_TEMPLATE } from '../lib/ui/templates';
 import { downloadText } from '../lib/ui/download';
-import { count } from '../lib/ui/format';
+import { count, formatP } from '../lib/ui/format';
 import { Term } from './ui/Term';
 
 const SELECT =
@@ -58,10 +58,6 @@ const MUTED = 'text-muted';
 
 function fmt(n: number | undefined, d = 3): string {
   return n !== undefined && Number.isFinite(n) ? n.toFixed(d) : '—';
-}
-function fmtP(p: number | undefined): string {
-  if (p === undefined || !Number.isFinite(p)) return '—';
-  return p < 0.001 ? '<0.001' : p.toFixed(3);
 }
 /** "95% CI" for α = 0.05, "97.5% CI" for α = 0.025. */
 function ciLabel(alpha: number): string {
@@ -95,7 +91,7 @@ function ComparisonItem({ c, lb, margin }: { c: PairComparison; lb: Leaderboard;
         <span
           className={`tabular-nums ${c.significant ? 'font-semibold text-success' : MUTED}`}
         >
-          adj. p {fmtP(c.pAdjusted)}
+          adj. p {formatP(c.pAdjusted)}
         </span>
       </div>
       {c.test ? (
@@ -105,7 +101,7 @@ function ComparisonItem({ c, lb, margin }: { c: PairComparison; lb: Leaderboard;
             {c.alignment.n} pairs
           </div>
           <div className={`tabular-nums ${MUTED}`}>
-            t({c.test.df}) = {fmt(c.test.t, 2)}, p {fmtP(c.test.pTwoSided)} · d_z {fmt(c.test.dz, 2)} · g_av{' '}
+            t({c.test.df}) = {fmt(c.test.t, 2)}, p {formatP(c.test.pTwoSided)} · d_z {fmt(c.test.dz, 2)} · g_av{' '}
             {fmt(c.test.gav, 2)}
           </div>
         </>
@@ -115,18 +111,18 @@ function ComparisonItem({ c, lb, margin }: { c: PairComparison; lb: Leaderboard;
       {c.clusterBootstrap && (
         <div className={`tabular-nums ${MUTED}`}>
           Patient-level bootstrap ({c.clusterBootstrap.clusters} patients): {ci} [{fmt(c.clusterBootstrap.ciLow, 4)},{' '}
-          {fmt(c.clusterBootstrap.ciHigh, 4)}], p {fmtP(c.clusterBootstrap.pValue)}
+          {fmt(c.clusterBootstrap.ciHigh, 4)}], p {formatP(c.clusterBootstrap.pValue)}
         </div>
       )}
       {margin > 0 && c.tost && (
         <div className={`tabular-nums ${MUTED}`}>
-          Equivalence (TOST, ±{margin}): p {fmtP(c.tost.pValue)}
+          Equivalence (TOST, ±{margin}): p {formatP(c.tost.pValue)}
           {c.tost.equivalent ? ', equivalent' : ', not shown equivalent'}
         </div>
       )}
       {c.nonInferiority && (
         <div className={`tabular-nums ${c.nonInferiority.nonInferior ? 'text-success' : MUTED}`}>
-          Non-inferiority to {c.b} (margin {c.nonInferiority.margin}): p {fmtP(c.nonInferiority.pValue)}, one-sided bound{' '}
+          Non-inferiority to {c.b} (margin {c.nonInferiority.margin}): p {formatP(c.nonInferiority.pValue)}, one-sided bound{' '}
           {fmt(c.nonInferiority.bound, 4)}
           {c.nonInferiority.nonInferior ? ', non-inferior' : ', not shown non-inferior'}
         </div>
@@ -542,7 +538,7 @@ export function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]
                   ? 'case bootstrap (every patient has one case)'
                   : 'case bootstrap (no patient IDs, so cases are treated as independent)'}
               , p{' '}
-              {fmtP(result.cmp.bootstrapP)} (paired t p {fmtP(result.cmp.t.pTwoSided)})
+              {formatP(result.cmp.bootstrapP)} (paired t p {formatP(result.cmp.t.pTwoSided)})
             </div>
             <div className="font-semibold">
               {result.cmp.ciHigh < 0

@@ -6,8 +6,10 @@ import { parseMonitorNdjson, type MonitorRecord } from '../src/lib/monitor/schem
 import { embeddingDrift } from '../src/lib/monitor/embedding-drift';
 import { encoderVersion } from '../src/lib/monitor/embedding-sets';
 import {
+  ReasonNeedsConfirmation,
   STOP_DECISIONS,
   alarmRaisedEvents,
+  comparedText,
   decisionEvent,
   embeddingDriftRunEvent,
   embeddingStopRuleAlarms,
@@ -236,5 +238,142 @@ describe('stop-rule log', () => {
       { kind: 'alarm.acknowledged', actor: 'x', data: { stopRuleSeq: 5, key: 'k', decision: 'continue', reason: 'r', decidedBy: 'x' } },
     ]);
     expect(stopRulesFromLog(log)).toEqual([]);
+  });
+});
+
+describe('what a window-test alarm compares (#57)', () => {
+  const triggers = stopRuleTriggers(sample, drift);
+
+  it('records the p-value compared with alpha, and names the statistic, for KS and chi-square', () => {
+    const window = triggers.filter((t) => t.rule === 'ks' || t.rule === 'chi-square');
+    expect(window.length).toBeGreaterThan(0);
+    for (const t of window) {
+      expect(t.compared).toBe('p-value');
+      expect(t.pValue).not.toBeNull();
+      expect(t.pValue!).toBeLessThan(t.threshold!);
+      expect(t.statisticName).toMatch(/^(KS D|chi-square)$/);
+      if (t.layer === 'input') {
+        expect(t.pAdjustment).toBe('holm');
+        expect(t.pUnadjusted!).toBeLessThanOrEqual(t.pValue!);
+      }
+      const text = comparedText(t);
+      expect(text).toMatch(/p (< 0\.001|= 0\.\d{3}) \(alarm when p < α = 0\.01\)/);
+      expect(text).toContain(`${t.statisticName} = ${t.statistic!.toFixed(3)}`);
+      expect(text).not.toMatch(/threshold/);
+    }
+  });
+
+  it('marks sequential and PSI alarms as comparing the statistic itself', () => {
+    for (const t of triggers.filter((x) => ['bernoulli-cusum', 'page-hinkley', 'psi', 'new-category'].includes(x.rule))) {
+      expect(t.compared).toBe('statistic');
+      expect(comparedText(t)).toMatch(/^Statistic [\d.]+, threshold [\d.]+$/);
+    }
+  });
+
+  it('records the agreement z-test p-value', () => {
+    const alarms: DriftAlarm[] = [
+      { layer: 'performance', severity: 'alarm', method: 'two-proportion-z', statistic: -3.1, threshold: 0.01, compared: 'p-value', pValue: 0.002, statisticName: 'z', message: 'm' },
+    ];
+    const [t] = stopRuleTriggers(sample, { ...drift, alarms });
+    expect(comparedText(t!)).toBe('p = 0.002 (alarm when p < α = 0.01); z = -3.100');
+  });
+
+  it('says "p < 0.001", not "p = < 0.001", and shows enough digits to compare with a small α', () => {
+    const base: DriftAlarm = { layer: 'performance', severity: 'alarm', method: 'two-proportion-z', statistic: -5, threshold: 0.01, compared: 'p-value', pValue: 0.00001, statisticName: 'z', message: 'm' };
+    const one = (a: DriftAlarm) => comparedText(stopRuleTriggers(sample, { ...drift, alarms: [a] })[0]!);
+    expect(one(base)).toBe('p < 0.001 (alarm when p < α = 0.01); z = -5');
+    // α = 0.001: p = 0.0004 must not read "p < 0.001", and 0.0012 must not read "0.001".
+    expect(one({ ...base, threshold: 0.001, pValue: 0.0004 })).toBe('p = 0.0004 (alarm when p < α = 0.001); z = -5');
+    expect(one({ ...base, threshold: 0.001, pValue: 0.0012, severity: 'alarm' })).toMatch(/^p = 0\.0012 /);
+    expect(one({ ...base, threshold: 0.0001, pValue: 0.00004 })).toMatch(/^p = 0\.00004 \(alarm when p < α = 0\.0001\)/);
+  });
+
+  it('shows both conditions of the domain classifier, α included', () => {
+    const a: DriftAlarm = { layer: 'embedding', severity: 'alarm', method: 'domain-classifier', statistic: 0.83, threshold: 0.7, compared: 'statistic', pValue: 0.0004, alpha: 0.01, statisticName: 'AUC', message: 'm' };
+    const [t] = stopRuleTriggers(sample, { ...drift, alarms: [a] });
+    expect(t!.alpha).toBe(0.01);
+    expect(comparedText(t!)).toBe('AUC = 0.830 and p < 0.001 (alarm when AUC ≥ 0.700 and p < α = 0.01)');
+  });
+
+  it('reads older records without the new fields and does not imply the statistic crossed alpha', async () => {
+    const [t] = triggers.filter((x) => x.rule === 'ks');
+    const { compared: _c, pValue: _p, pUnadjusted: _u, pAdjustment: _a, statisticName: _n, ...old } = t!;
+    const log = await appendAll([], [{ kind: 'alarm.raised', actor: 'a', data: { key: old.key, trigger: old as unknown as Record<string, unknown> } }]);
+    const [e] = stopRulesFromLog(log);
+    expect(comparedText(e!.trigger)).toMatch(/^Statistic [\d.]+; α 0\.01 applies to the p-value, which this record does not hold$/);
+  });
+
+  it('keeps the existing audit fields (statistic and threshold) next to the new ones', async () => {
+    const log = await appendAll([], alarmRaisedEvents([], triggers, 'p'));
+    const ks = log.find((r) => (r.data.trigger as { rule: string }).rule === 'ks')!;
+    const tr = ks.data.trigger as Record<string, unknown>;
+    expect(Object.keys(tr)).toEqual(expect.arrayContaining(['statistic', 'threshold', 'compared', 'pValue', 'statisticName']));
+    expect((await verifyAuditLog(log)).ok).toBe(true);
+  });
+});
+
+describe('decision reasons are scanned for identifiers', () => {
+  const rule = { seq: 3, key: 'k' };
+
+  it('asks for confirmation when the reason looks like it holds a patient identifier', () => {
+    let err: unknown;
+    try {
+      decisionEvent(rule, { decision: 'pause', reason: 'Checked MRN 1234567 with Smith, John.', decidedBy: 'Dr A' });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ReasonNeedsConfirmation);
+    const kinds = (err as ReasonNeedsConfirmation).warnings.map((w) => w.kind);
+    expect(kinds).toEqual(expect.arrayContaining(['mrn', 'name-like']));
+    // Samples are redacted; the reason itself is not in the error.
+    expect(JSON.stringify((err as ReasonNeedsConfirmation).warnings)).not.toContain('1234567');
+  });
+
+  it('records the reason once the person confirms, and a clean reason at once', () => {
+    const e = decisionEvent(rule, { decision: 'pause', reason: 'Checked MRN 12345678.', decidedBy: 'Dr A', identifiersConfirmed: true });
+    expect(e.data.reason).toBe('Checked MRN 12345678.');
+    expect(decisionEvent(rule, { decision: 'continue', reason: 'Positive rate rose on one scanner; paused while 20 cases are reviewed.', decidedBy: 'Dr A' }).kind).toBe(
+      'alarm.acknowledged',
+    );
+  });
+});
+
+describe('the reason check catches common ways of writing a person or a date', () => {
+  const rule = { seq: 4, key: 'k' };
+  const flagged = (reason: string): boolean => {
+    try {
+      decisionEvent(rule, { decision: 'pause', reason, decidedBy: 'QA lead' });
+      return false;
+    } catch (e) {
+      if (e instanceof ReasonNeedsConfirmation) return true;
+      throw e;
+    }
+  };
+
+  it.each([
+    'Patient John Smith',
+    'Reviewed by Jane Doe',
+    'pt Smith J',
+    'Doe J',
+    'Mr. Jones',
+    'DOB 03/04/1980',
+    'seen 3 Apr 1980',
+    'NHS 943 476 5919',
+    'scan from 12.05.2023 reread',
+    'seen on March 3, 1980',
+    'Dr Patel asked for a pause',
+    'mrn: A12345',
+  ])('asks for confirmation: %s', (reason) => {
+    expect(flagged(reason)).toBe(true);
+  });
+
+  it.each([
+    'Positive rate rose on one scanner; paused while 20 cases are reviewed.',
+    'Monitoring Alert after Holm Bonferroni correction on Model A; checked the KS D of 0.291.',
+    'Drift on site 2 since the March scanner upgrade; nnU-Net v2 and TotalSegmentator both affected.',
+    'Patient safety review found no harm; continue with weekly checks.',
+    'Version 0.15.0 baseline, alpha 0.01, window of 200 exams.',
+  ])('records at once: %s', (reason) => {
+    expect(flagged(reason)).toBe(false);
   });
 });

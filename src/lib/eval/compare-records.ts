@@ -16,7 +16,7 @@
  *    the direction the records carry.
  */
 
-import { count } from '../ui/format';
+import { count, formatP } from '../ui/format';
 import { classificationMetrics } from '../metrics/classification';
 import type { BenchmarkRecord, ClassificationCase } from '../benchmark/types';
 import { deLongTest, type DeLongResult } from '../stats/roc-compare';
@@ -471,7 +471,6 @@ export function describePairs(p: PairedMetricValues): string {
 }
 
 const f3 = (x: number) => (Number.isFinite(x) ? x.toFixed(3) : '—');
-const fp = (p: number) => (!Number.isFinite(p) ? '—' : p < 0.0001 ? '< 0.0001' : p.toFixed(4));
 
 /** Result lines for a classification-run comparison: test, effect size, CI, p, resampling. */
 export function describeClassificationComparison(c: ClassificationRunComparison): string[] {
@@ -482,7 +481,7 @@ export function describeClassificationComparison(c: ClassificationRunComparison)
   return [
     `${count(c.n, 'paired case')} (${c.nPos} positive, ${c.nNeg} negative)${c.patients !== undefined ? ` from ${count(c.patients, 'patient')}` : ''}`,
     `AUROC A ${f3(d.auc1)} (${lvl}% CI ${f3(d.auc1Ci[0])} to ${f3(d.auc1Ci[1])}) · B ${f3(d.auc2)} (${lvl}% CI ${f3(d.auc2Ci[0])} to ${f3(d.auc2Ci[1])})`,
-    `ΔAUC (A − B) ${f3(d.aucDiff)}, ${lvl}% CI ${f3(d.ciLow)} to ${f3(d.ciHigh)} · ${d.test}: z ${f3(d.z)}, p ${fp(d.pValue)}`,
+    `ΔAUC (A − B) ${f3(d.aucDiff)}, ${lvl}% CI ${f3(d.ciLow)} to ${f3(d.ciHigh)} · ${d.test}: z ${f3(d.z)}, p ${formatP(d.pValue, { digits: 4 })}`,
     `Brier A ${f3(c.brier.scoreA)} · B ${f3(c.brier.scoreB)} · Δ ${f3(c.brier.meanDiff)}, ${lvl}% CI ${f3(c.brier.ciLow)} to ${f3(c.brier.ciHigh)} (${units})`,
     ...c.notes,
   ];

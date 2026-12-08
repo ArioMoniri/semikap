@@ -11,7 +11,7 @@
 import { useState } from 'react';
 import { FileSpreadsheet, Trash2 } from 'lucide-react';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
-import { parseSegResultsFile } from '../lib/stats/results-import';
+import { MetricRangeError, parseSegResultsFile, type FractionMetric } from '../lib/stats/results-import';
 import { exampleResultsFile } from '../lib/benchmark/example-results';
 import { segRowsToRecords } from '../lib/benchmark/import-records';
 import { RESULTS_TEMPLATE } from '../lib/ui/templates';
@@ -19,6 +19,8 @@ import { appendRecord } from '../lib/benchmark/store';
 import { Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count } from '../lib/ui/format';
+
+const metricLabel = (k: FractionMetric): string => (k === 'dice' ? 'Dice' : 'IoU');
 
 function download(name: string, text: string, type: string): void {
   const blob = new Blob([text], { type });
@@ -36,16 +38,20 @@ export function BenchmarkResultsImportPanel() {
   const setRecords = useBenchmarkStore((s) => s.setRecords);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** A file refused only because its Dice / IoU columns are in percent: offered "divide by 100". */
+  const [percentRetry, setPercentRetry] = useState<{ file: { name: string; bytes: Uint8Array }; columns: FractionMetric[] } | null>(null);
 
   const importedCount = records.filter((r) => r.model.version === 'imported').length;
 
-  async function onFile(file: File | { name: string; bytes: Uint8Array } | undefined) {
+  async function onFile(file: File | { name: string; bytes: Uint8Array } | undefined, fromPercent: FractionMetric[] = []) {
     setNotice(null);
     setError(null);
+    setPercentRetry(null);
     if (!file || !profileId) return;
+    let bytes: Uint8Array | null = null;
     try {
-      const bytes = file instanceof File ? new Uint8Array(await file.arrayBuffer()) : file.bytes;
-      const rows = await parseSegResultsFile(file.name, bytes);
+      bytes = file instanceof File ? new Uint8Array(await file.arrayBuffer()) : file.bytes;
+      const rows = await parseSegResultsFile(file.name, bytes, { fromPercent });
       if (rows.length === 0) {
         setError('No data rows found in that file.');
         return;
@@ -63,12 +69,18 @@ export function BenchmarkResultsImportPanel() {
       for (const r of recs) byId.set(r.id, r);
       setRecords([...byId.values()]);
       const models = [...new Set(rows.map((r) => r.model))];
+      const scaled = fromPercent.length
+        ? `Divided the ${fromPercent.map(metricLabel).join(' and ')} values by 100 (the file gives them in percent). `
+        : '';
       setNotice(
-        `Imported ${count(rows.length, 'row')} for ${count(models.length, 'model')}: ${models.join(', ')}. ` +
+        `${scaled}Imported ${count(rows.length, 'row')} for ${count(models.length, 'model')}: ${models.join(', ')}. ` +
           `The comparison table and statistical panel now include them.`,
       );
     } catch (e) {
       setError(`Could not import results: ${(e as Error).message}`);
+      if (e instanceof MetricRangeError && e.percentColumns.length && bytes) {
+        setPercentRetry({ file: { name: file.name, bytes }, columns: e.percentColumns });
+      }
     }
   }
 
@@ -108,6 +120,11 @@ export function BenchmarkResultsImportPanel() {
       </div>
       {notice && <div className="text-success">{notice}</div>}
       {error && <div className="text-danger">{error}</div>}
+      {percentRetry && (
+        <Button size="sm" variant="secondary" onClick={() => void onFile(percentRetry.file, percentRetry.columns)}>
+          These look like percentages — divide {percentRetry.columns.map(metricLabel).join(' and ')} by 100
+        </Button>
+      )}
     </section>
   );
 }

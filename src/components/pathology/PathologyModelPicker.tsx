@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Brain, FileJson, FolderOpen } from 'lucide-react';
 import { pickFile, readDroppedFiles, type PickedFile } from '../../lib/fs/filesystem';
 import { buildModelRecord, type PathologyModelRecord } from '../../lib/pathology/model-record';
@@ -13,6 +13,9 @@ const JSON_ACCEPT: Record<string, string[]> = {
   'application/json': ['.json'],
 };
 
+/** The model bytes a manifest is read against. */
+type ModelFile = Pick<PickedFile, 'name'> & { bytes: Uint8Array };
+
 interface Props {
   onLoaded(model: PathologyModelRecord): void;
   current: PathologyModelRecord | null;
@@ -24,7 +27,7 @@ export function PathologyModelPicker({ onLoaded, current }: Props) {
   const [dragOver, setDragOver] = useState(false);
 
   const finishLoad = useCallback(
-    async (model: PickedFile, manifestBytes: Uint8Array) => {
+    async (model: ModelFile, manifestBytes: Uint8Array) => {
       try {
         onLoaded(await buildModelRecord(model.name, model.bytes, manifestBytes));
         setPendingModel(null);
@@ -42,11 +45,18 @@ export function PathologyModelPicker({ onLoaded, current }: Props) {
     if (file) setPendingModel(file);
   }, []);
 
+  // The manifest goes with the model just picked or, with none pending, with
+  // the loaded model (to read a corrected manifest without picking it again).
+  const manifestModel: ModelFile | null = useMemo(
+    () => pendingModel ?? (current ? { name: current.fileName, bytes: current.bytes } : null),
+    [pendingModel, current]
+  );
+
   const handlePickManifest = useCallback(async () => {
-    if (!pendingModel) return;
+    if (!manifestModel) return;
     const file = await pickFile(JSON_ACCEPT, { anyFile: true });
-    if (file) await finishLoad(pendingModel, file.bytes);
-  }, [pendingModel, finishLoad]);
+    if (file) await finishLoad(manifestModel, file.bytes);
+  }, [manifestModel, finishLoad]);
 
   // Drop the .onnx and .json together, or one after the other.
   const handleDrop = useCallback(
@@ -95,8 +105,9 @@ export function PathologyModelPicker({ onLoaded, current }: Props) {
           size="sm"
           variant="outline"
           onClick={handlePickManifest}
-          disabled={!pendingModel}
+          disabled={!manifestModel}
           reason="Pick the .onnx model first."
+          title={!pendingModel && current ? `Replace the manifest of ${current.fileName}` : undefined}
           className="gap-1.5"
         >
           <FileJson className="h-3.5 w-3.5" /> Manifest .json

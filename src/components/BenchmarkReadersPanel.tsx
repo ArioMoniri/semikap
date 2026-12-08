@@ -6,6 +6,7 @@
  */
 
 import { useState } from 'react';
+import { NO_IDENTIFIERS_HINT } from '../lib/ui/identifiers';
 import * as Comlink from 'comlink';
 import { Download, Play, Plus, Trash2, Users, X } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
@@ -387,6 +388,7 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
           buttonLabel="Add files"
           onFiles={(f) => void onAddReaderFiles(f)}
         />
+        {chosen.length > 0 && <p className="text-body-sm text-subtle">Reader names are kept with the results. {NO_IDENTIFIERS_HINT}</p>}
         {chosen.length > 0 && (
           <ul className="space-y-1" aria-label="Chosen readers">
             {chosen.map((c, i) => (

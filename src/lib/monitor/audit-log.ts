@@ -72,6 +72,11 @@ export interface AuditVerification {
   /** Last record of the log as given (null when empty). */
   head: AuditHead | null;
   /** The first broken link. */
+  /**
+   * The first failure. `index` is the record's 0-based position in the log;
+   * show it to people 1-based ({@link recordNumber}). `message` does not name
+   * the record, so the caller can say "record N: …" once.
+   */
   broken?: { index: number; seq: number | null; reason: BrokenReason; message: string };
 }
 
@@ -146,6 +151,12 @@ function hashOf(body: Omit<AuditRecord, 'hash'>): Promise<string> {
 // Append
 // ---------------------------------------------------------------------------
 
+/**
+ * How a record is numbered for people: 1-based, so the last of 4 records is
+ * "record 4" (its `seq` field is 3).
+ */
+export const recordNumber = (index: number): number => index + 1;
+
 /** The last record's sequence number and hash, or null for an empty log. */
 export function auditHead(log: readonly AuditRecord[]): AuditHead | null {
   const last = log[log.length - 1];
@@ -212,32 +223,32 @@ export async function verifyAuditLog(log: readonly AuditRecord[], opts: { anchor
   for (let i = 0; i < log.length; i++) {
     const r = log[i]!;
     const problem = formatProblem(r);
-    if (problem) return fail(i, Number.isInteger(r?.seq) ? r.seq : null, 'format', `record ${i + 1}: ${problem}`);
+    if (problem) return fail(i, Number.isInteger(r?.seq) ? r.seq : null, 'format', problem);
     const before = i > 0 ? log[i - 1]! : null;
     const wantSeq = before ? before.seq + 1 : 0;
     if (r.seq !== wantSeq) {
-      return fail(i, r.seq, 'seq', `record ${i + 1} has sequence number ${r.seq}, expected ${wantSeq}: a record is missing or out of order`);
+      return fail(i, r.seq, 'seq', `its sequence number is ${r.seq}, expected ${wantSeq}: a record is missing or out of order`);
     }
     const wantPrev = before ? before.hash : AUDIT_GENESIS;
-    if (r.prev !== wantPrev) return fail(i, r.seq, 'prev', `record ${r.seq} does not link to the record before it`);
-    if (before && Date.parse(r.ts) < Date.parse(before.ts)) return fail(i, r.seq, 'time', `record ${r.seq} is dated before record ${before.seq}`);
+    if (r.prev !== wantPrev) return fail(i, r.seq, 'prev', 'it does not link to the record before it');
+    if (before && Date.parse(r.ts) < Date.parse(before.ts)) return fail(i, r.seq, 'time', 'it is dated before the record before it');
     const { hash, ...body } = r;
     let computed: string;
     try {
       computed = await hashOf(body);
     } catch (e) {
-      return fail(i, r.seq, 'format', `record ${r.seq}: ${(e as Error).message}`);
+      return fail(i, r.seq, 'format', (e as Error).message);
     }
-    if (computed !== hash) return fail(i, r.seq, 'hash', `record ${r.seq} was changed after it was written (its hash does not match)`);
+    if (computed !== hash) return fail(i, r.seq, 'hash', 'it was changed after it was written (its hash does not match)');
   }
   const anchor = opts.anchor;
   if (anchor) {
     const at = log.findIndex((r) => r.seq === anchor.seq);
     if (at < 0) {
-      return fail(log.length, anchor.seq, 'anchor', `the log ends before record ${anchor.seq}, the recorded head: records were removed from the end`);
+      return fail(log.length, anchor.seq, 'anchor', 'the log ends before the recorded head: records were removed from the end');
     }
     if (log[at]!.hash !== anchor.hash.toLowerCase()) {
-      return fail(at, anchor.seq, 'anchor', `record ${anchor.seq} does not have the recorded head hash: the log was rewritten`);
+      return fail(at, anchor.seq, 'anchor', 'it does not have the recorded head hash: the log was rewritten');
     }
   }
   return { ok: true, length: log.length, head };
