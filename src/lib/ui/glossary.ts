@@ -323,9 +323,27 @@ const ENTRIES = [
     id: 'ks',
     label: 'Spread test',
     technical: 'KS',
-    definition: 'Tests whether a number, such as slice thickness, is spread differently in two periods.',
+    definition: 'Tests whether a number, such as slice thickness, is spread differently in two groups of exams or images.',
     direction: 'n/a',
     docs: 'MONITORING.md#input-drift-has-what-the-model-sees-changed',
+  },
+  {
+    id: 'domain-classifier-auc',
+    label: 'How well a classifier tells the sets apart',
+    technical: 'AUC',
+    definition: '0.5 means the two image sets cannot be told apart; 1 means they are fully separable.',
+    direction: 'lower',
+    range: '0.5 to 1',
+    docs: 'MONITORING.md#embedding-drift-has-what-the-images-look-like-changed',
+  },
+  {
+    id: 'mmd',
+    label: 'Distance between the image sets',
+    technical: 'MMD²',
+    definition: 'How far apart the two sets sit as the encoder sees them. 0 means no difference.',
+    direction: 'lower',
+    range: '0 and up',
+    docs: 'MONITORING.md#embedding-drift-has-what-the-images-look-like-changed',
   },
   // Foundation models
   {

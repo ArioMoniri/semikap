@@ -192,6 +192,7 @@ export function LineChart({
   xTicks,
   xTickLabel,
   legend = series.length > 1,
+  band,
   className,
 }: {
   series: Series[];
@@ -208,6 +209,8 @@ export function LineChart({
   /** Text for an x tick (default: the number). */
   xTickLabel?: (v: number) => string;
   legend?: boolean;
+  /** Shade an x range (a reference period), named in its tooltip. */
+  band?: { from: number; to: number; label: string };
   className?: string;
 }) {
   const [x0, x1] = xDomain;
@@ -229,6 +232,18 @@ export function LineChart({
           yLabel={yLabel}
           xTickLabel={xTickLabel}
         />
+        {band && band.to >= band.from && (
+          <rect
+            data-testid="chart-band"
+            x={sx(Math.max(x0, band.from))}
+            y={M.top}
+            width={Math.max(0, sx(Math.min(x1, band.to)) - sx(Math.max(x0, band.from)))}
+            height={height - M.top - M.bottom}
+            style={{ fill: 'rgb(var(--data-ref) / 0.16)' }}
+          >
+            <title>{band.label}</title>
+          </rect>
+        )}
         {diagonal && (
           <line
             x1={sx(Math.max(x0, y0))}

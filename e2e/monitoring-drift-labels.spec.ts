@@ -58,19 +58,21 @@ test('embedding drift: two image folders, alarms with the other drift alarms, sa
   await expect(drift.getByLabel('Image encoder')).toContainText('Toy encoder A');
   await drift.getByTestId('embedding-reference-folder').setInputFiles(imageFolder('central', ['central_'], 3));
   await drift.getByTestId('embedding-current-folder').setInputFiles(imageFolder('edges', ['left_', 'upper_'], 2));
+  await expect(drift.getByTestId('embedding-expected')).toContainText(/^Expected time: .*56 images to embed/);
+  await drift.getByRole('button', { name: /^Options/ }).click();
   await drift.getByLabel('Permutations').fill('200');
   await drift.getByTestId('embedding-drift-run').click();
 
   const result = drift.getByTestId('embedding-drift-result');
   await expect(result).toContainText('MMD²');
   await expect(result).toContainText('200 permutations');
-  await expect(result).toContainText(/AUC \d\.\d{3}/);
+  await expect(result.locator('p').filter({ hasText: 'How well a classifier' })).toContainText(/: \d\.\d{3} \(\d\.\d{3}–\d\.\d{3}, 95% range\)$/);
   await expect(result.getByRole('img', { name: /PC2/ })).toBeVisible();
 
-  // The alarms join the other drift alarms, in their own layer.
-  const layer = panel.getByTestId('monitoring-alarms-embedding');
-  await expect(layer).toContainText(/Embedding \(image distribution\): [1-9]\d* alarms?/);
-  await expect(layer).toContainText('MMD');
+  // The result leads with one sentence; the statistics wait under Details.
+  await expect(result.getByTestId('image-verdict')).toHaveText('The current images look different from the reference set.');
+  await expect(result.getByTestId('embedding-details')).not.toHaveAttribute('open', '');
+  await expect(drift.getByTestId('image-runs')).toContainText('Earlier image checks (1)');
 
   // Each embedding alarm opens a stop-rule event that waits for a decision and names the encoder.
   await openTab(page, 'Alerts');
@@ -178,4 +180,65 @@ test('labels from reports: review, override, export and use as the read', async 
   expect(line).toContain('tamias-report-rules/2');
 
   expect(errors).toEqual([]);
+});
+
+test('Inputs: verdict first, a share table per field, a chart with the reference period; the range changes the chart only', async ({ page }) => {
+  await page.goto('/#/monitor/agreement');
+  const panel = page.getByTestId('monitoring-panel');
+  await panel.getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles(SAMPLE);
+  await expect(panel).toContainText('200 exams');
+  await openTab(page, 'Inputs');
+
+  const verdict = panel.getByTestId('input-verdict');
+  await expect(verdict).toHaveText(/^Scanner and protocol mix changed from \d{1,2} \w+ 2024: 2 new values/);
+  const sw = panel.getByRole('region', { name: 'Software version' });
+  await expect(sw.getByRole('columnheader')).toHaveText(['Value', 'Reference period', 'Since', 'Change']);
+  await expect(sw.getByRole('row', { name: /revo_ct_23/ })).toContainText('New');
+  await expect(sw.getByTestId('chart-reference')).toHaveText(/^Reference: \d{1,2} Jan to \d{1,2} \w{3} 2024, \d+ exams \(shaded\)\.$/);
+  await expect(sw.getByTestId('chart-band')).toHaveCount(1);
+  // The statistic sits under "How we decided", each name explained.
+  await sw.getByText('How we decided').click();
+  await expect(sw.getByRole('button', { name: 'Mix test (chi-square)' })).toBeVisible();
+  await expect(sw.getByRole('button', { name: 'Holm' })).toBeVisible();
+  // Fields with nothing to report fold away.
+  await expect(panel.getByTestId('input-fields-unchanged')).toContainText(/^\d+ fields unchanged: /);
+  await expect(panel.getByTestId('input-range-note')).toContainText('The range changes the charts only (200 exams shown)');
+
+  // 30 days: the chart shows fewer exams, in weeks; the verdict and the table do not move.
+  const before = await verdict.textContent();
+  const rows = await sw.getByRole('row').allTextContents();
+  const ticks = await sw.getByRole('img').first().textContent();
+  const range = panel.getByRole('group', { name: 'Charts show' });
+  await range.getByRole('button', { name: '30 days' }).click();
+  await expect(range.getByRole('button', { name: '30 days' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel.getByTestId('input-range-note')).not.toContainText('(200 exams shown)');
+  await expect(sw.getByRole('img').first()).not.toHaveText(ticks ?? '');
+  await expect(sw.getByRole('img').first()).toContainText('-W');
+  await expect(verdict).toHaveText(before ?? '');
+  expect(await sw.getByRole('row').allTextContents()).toEqual(rows);
+
+  // Remembered for this profile.
+  await page.reload();
+  await openTab(page, 'Inputs');
+  await expect(panel.getByRole('group', { name: 'Charts show' }).getByRole('button', { name: '30 days' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('Inputs: "Use the example encoder and images" runs offline and lists the run', async ({ page }) => {
+  const requests: string[] = [];
+  page.on('request', (r) => {
+    if (!r.url().startsWith('http://127.0.0.1') && !r.url().startsWith('http://localhost') && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) requests.push(r.url());
+  });
+  await page.goto('/#/monitor/inputs');
+  const drift = page.getByTestId('monitoring-embedding-drift');
+  await expect(drift.getByText('Load an image encoder to compare images')).toBeVisible();
+  await drift.getByRole('button', { name: 'Use the example encoder and images' }).click();
+  const result = drift.getByTestId('embedding-drift-result');
+  await expect(result.getByTestId('image-verdict')).toBeVisible({ timeout: 60_000 });
+  await expect(result).toContainText('Toy demo');
+  await expect(drift.getByTestId('image-runs')).toContainText('Earlier image checks (1)');
+  await drift.getByTestId('image-runs').getByText('Earlier image checks').click();
+  await expect(drift.getByTestId('image-runs')).toContainText('32 against 24 images');
+  // The next run states its expected time first, measured on this computer.
+  await expect(drift.getByTestId('embedding-expected')).toContainText(/^Expected time: .*56 images to embed\)\.$/);
+  expect(requests).toEqual([]);
 });

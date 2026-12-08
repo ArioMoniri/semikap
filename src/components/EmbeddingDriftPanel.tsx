@@ -1,33 +1,42 @@
 /**
- * Embedding drift on the Monitoring page: pick an image encoder, a reference
- * set and a current set (a folder of images, the series open in Radiology, or
- * a set saved earlier in this profile), embed them on this device, and compare
+ * The image check on Monitor › Inputs: pick an image encoder, a reference set
+ * and a current set (a folder of images, the series open in Radiology, or a
+ * set saved earlier in this profile), embed them on this device, and compare
  * the two distributions with MMD², a domain classifier and KS on principal
- * components. The statistics run in the foundation evaluation worker; the
- * alarms join the other drift alarms through `onResult`, which also passes the
- * encoder so the alarms open stop-rule events that name it. Saved sets keep the
- * vectors, the model and a name ("Reference", "Current" or what the user
- * types), not file, folder or series names, and no pixels.
+ * components. Level 1 is encoder, sets and Run, with the expected time said
+ * first; permutations and seed sit in an options row. The result leads with
+ * one sentence and the classifier's AUC; the rest is under Details. Earlier
+ * runs are listed from the audit log. The statistics run in the foundation
+ * evaluation worker; the alarms reach Alerts through `onResult`, which also
+ * passes the encoder so the alarms open stop-rule events that name it. Saved
+ * sets keep the vectors, the model and a name ("Reference", "Current" or what
+ * the user types), not file, folder or series names, and no pixels.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Comlink from 'comlink';
-import { AlertTriangle, Info, Play, Save, Square, Trash2 } from 'lucide-react';
+import { FlaskConical, Play, Save, Square, Trash2 } from 'lucide-react';
 import { fileImageSource, imageFiles } from '../lib/foundation/dataset';
 import { runInEvalWorker } from '../lib/foundation/eval-client';
 import type { ImageSource } from '../lib/foundation/image-source';
 import { foundationRuntime } from '../lib/foundation/runtime';
 import { modelRef, useFoundationStore, type LoadedFoundationModel } from '../lib/foundation/store';
+import { TOY_DEMO_NOTE, loadToyDemo } from '../lib/foundation/toy-demo';
+import type { AuditRecord } from '../lib/monitor/audit-log';
+import { durationText, expectedRunSeconds, imageVerdict } from '../lib/monitor/input-verdict';
 import { EMBEDDING_DRIFT_DEFAULTS, type EmbeddingDriftResult } from '../lib/monitor/embedding-drift';
 import { comparableSets, embeddingSet, embeddingSetName, encoderVersion, type EmbeddingModelId, type EmbeddingSet, type EmbeddingSide } from '../lib/monitor/embedding-sets';
 import { useCurrentSeriesSource } from '../lib/ohif/use-current-series';
 import { clearEmbeddingSet, loadEmbeddingSets, saveEmbeddingSet } from '../lib/state/profile-data';
-import { count, formatP } from '../lib/ui/format';
+import { count, formatDateTime, formatP } from '../lib/ui/format';
 import { Scatter } from './plots/Plots';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
 import { FilePicker } from './ui/FilePicker';
 import { Progress } from './ui/Progress';
+import { OptionsSummary } from './ui/OptionsSummary';
+import { Term } from './ui/Term';
+import { VerdictLine } from './monitor/InputMix';
 
 const SELECT = 'h-7 rounded-sm border border-line-control bg-raised px-2 text-body-sm text-fg hover:border-muted';
 const NUMBER = `${SELECT} w-20 tabular-nums`;
@@ -50,6 +59,44 @@ function modelIdOf(m: LoadedFoundationModel): EmbeddingModelId {
     ...(m.manifest.source?.hfRepo ? { hfRepo: m.manifest.source.hfRepo } : {}),
     ...(ref.sha256 ? { sha256: ref.sha256 } : {}),
   };
+}
+
+/** Seconds per image measured on this computer, per encoder, for the expected time. */
+const MEASURED = new Map<string, number>();
+
+/** Example sets from the bundled toy images: central squares against off-centre ones, repeated to reach 20 each. */
+function exampleSets(images: File[]): { reference: File[]; current: File[] } {
+  const copies = (prefixes: string[], n: number) =>
+    images
+      .filter((f) => prefixes.some((p) => f.name.startsWith(p)))
+      .flatMap((f) => Array.from({ length: n }, (_, c) => new File([f], `${c}_${f.name}`, { type: f.type })));
+  return { reference: copies(['central_'], 3), current: copies(['left_', 'upper_'], 2) };
+}
+
+interface RunSummary {
+  ts: string;
+  encoder: string;
+  nReference: number;
+  nCurrent: number;
+  alarms: number;
+  warnings: number;
+}
+
+/** Earlier image checks, newest first, from the audit log's run records (which hold no set names). */
+function runSummaries(runs: readonly AuditRecord[]): RunSummary[] {
+  return runs
+    .map((r) => {
+      const d = r.data as { encoder?: { model?: string; swVersion?: string }; nReference?: number; nCurrent?: number; alarms?: number; warnings?: number };
+      return {
+        ts: r.ts,
+        encoder: [d.encoder?.model, d.encoder?.swVersion].filter(Boolean).join(' '),
+        nReference: d.nReference ?? 0,
+        nCurrent: d.nCurrent ?? 0,
+        alarms: d.alarms ?? 0,
+        warnings: d.warnings ?? 0,
+      };
+    })
+    .reverse();
 }
 
 function f3(n: number, d = 3): string {
@@ -145,15 +192,16 @@ function SetPicker({
 export function EmbeddingDriftPanel({
   profileId,
   onResult,
-  showAlarms,
+  runs,
 }: {
   profileId: string | null;
   /** A finished run with the encoder (model id and revision) both sets were embedded with; null when cleared. */
   onResult(r: EmbeddingDriftResult | null, encoder?: { model: string; swVersion: string }): void;
-  /** List the alarms here too (when no monitoring records are loaded to show them with the others). */
-  showAlarms: boolean;
+  /** The audit log's `embedding-drift.run` records, oldest first. */
+  runs: readonly AuditRecord[];
 }) {
   const models = useFoundationStore((s) => s.models).filter((m) => m.manifest.task === 'embedding');
+  const device = useFoundationStore((s) => s.settings.device);
   const series = useCurrentSeriesSource();
   const [modelId, setModelId] = useState('');
   const model = models.find((m) => m.id === modelId) ?? models[0];
@@ -168,6 +216,7 @@ export function EmbeddingDriftPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [result, setResult] = useState<EmbeddingDriftResult | null>(null);
+  const [example, setExample] = useState(false);
   const abort = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -183,25 +232,45 @@ export function EmbeddingDriftPanel({
     (!needsModel || !!model) &&
     [ref, cur].every((s) => (s.kind === 'folder' ? s.files.length > 0 : s.kind === 'series' ? !!series : !!s.savedKey));
 
-  async function embedSide(s: SideState, side: EmbeddingSide, signal: AbortSignal): Promise<EmbeddingSet> {
+  /** Images in a set, and how many of them need embedding (none for a saved set). */
+  const sizeOf = (s: SideState) => {
+    if (s.kind === 'saved') return { n: saved.find((x) => x.key === s.savedKey)?.n ?? 0, embed: 0 };
+    const n = s.kind === 'folder' ? s.files.length : (series?.count ?? 0);
+    return { n, embed: n };
+  };
+  const expected = (() => {
+    if (!ready) return null;
+    const a = sizeOf(ref);
+    const b = sizeOf(cur);
+    const measured = model ? MEASURED.get(model.id) : undefined;
+    const seconds = expectedRunSeconds({ toEmbed: a.embed + b.embed, nReference: a.n, nCurrent: b.n, permutations, secondsPerImage: measured });
+    const what = a.embed + b.embed > 0 ? `${count(a.embed + b.embed, 'image')} to embed` : 'saved sets, nothing to embed';
+    return `Expected time: ${durationText(seconds)} (${what})${measured === undefined && a.embed + b.embed > 0 ? ', a guess until the first run here' : ''}.`;
+  })();
+
+  async function embedSide(s: SideState, side: EmbeddingSide, m: LoadedFoundationModel | undefined, signal: AbortSignal): Promise<EmbeddingSet> {
     const label = embeddingSetName('', side);
     if (s.kind === 'saved') {
       const hit = saved.find((x) => x.key === s.savedKey);
       if (!hit) throw new Error(`${label}: choose a saved set.`);
       return hit;
     }
-    if (!model) throw new Error('Load an image encoder first.');
+    if (!m) throw new Error('Load an image encoder first.');
     const name = embeddingSetName(s.name, side);
     const source = s.kind === 'series' ? series : fileImageSource(name, s.files);
     if (!source) throw new Error(`${label}: no series is open in Radiology.`);
-    const r = await foundationRuntime().embedSource(model.id, source, {
+    const started = performance.now();
+    const r = await foundationRuntime().embedSource(m.id, source, {
       signal,
       onProgress: (p) => setProgress({ text: `${label}: embedding image ${Math.min(p.done + 1, p.total)} of ${p.total}`, fraction: p.done / Math.max(1, p.total) }),
     });
-    return embeddingSet({ name, source: s.kind, model: modelIdOf(model), n: r.n, d: r.d, data: r.data });
+    if (r.n > 0) MEASURED.set(m.id, (performance.now() - started) / 1000 / r.n);
+    return embeddingSet({ name, source: s.kind, model: modelIdOf(m), n: r.n, d: r.d, data: r.data });
   }
 
-  async function onRun() {
+  /** `input` runs the example before its picks have reached state. */
+  async function onRun(input?: { ref: SideState; cur: SideState; model: LoadedFoundationModel }) {
+    const pick = input ?? { ref, cur, model };
     const ctl = new AbortController();
     abort.current = ctl;
     setBusy(true);
@@ -210,8 +279,8 @@ export function EmbeddingDriftPanel({
     setResult(null);
     onResult(null);
     try {
-      const a = await embedSide(ref, 'reference', ctl.signal);
-      const b = await embedSide(cur, 'current', ctl.signal);
+      const a = await embedSide(pick.ref, 'reference', pick.model, ctl.signal);
+      const b = await embedSide(pick.cur, 'current', pick.model, ctl.signal);
       setSets({ ref: a, cur: b });
       const why = comparableSets(a, b);
       if (why) throw new Error(why);
@@ -224,7 +293,7 @@ export function EmbeddingDriftPanel({
               current: { n: b.n, d: b.d, data: b.data },
               options: { permutations, seed, model: a.model.label, reference: a.name, current: b.name },
             },
-            Comlink.proxy((done: number, total: number) => setProgress({ text: `MMD permutations: ${done} of ${total}`, fraction: done / total })),
+            Comlink.proxy((done: number, total: number) => setProgress({ text: `Comparing the sets: permutation ${done} of ${total}`, fraction: done / total })),
           ),
         ctl.signal,
       );
@@ -238,6 +307,31 @@ export function EmbeddingDriftPanel({
       setBusy(false);
       setProgress(null);
     }
+  }
+
+  /** Load the bundled toy encoder and images, and run the check on them. */
+  async function onExample() {
+    setError(null);
+    setBusy(true);
+    setProgress({ text: 'Loading the example encoder', fraction: null });
+    let demo;
+    try {
+      demo = await loadToyDemo(1, device);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+      setProgress(null);
+      return;
+    }
+    const m = demo.models[0]!;
+    const { reference, current } = exampleSets(demo.images);
+    const a: SideState = { kind: 'folder', files: reference, savedKey: '', name: 'Example reference' };
+    const b: SideState = { kind: 'folder', files: current, savedKey: '', name: 'Example current' };
+    setModelId(m.id);
+    setRef(a);
+    setCur(b);
+    setExample(true);
+    await onRun({ ref: a, cur: b, model: m });
   }
 
   async function onSave(which: 'ref' | 'cur') {
@@ -268,36 +362,101 @@ export function EmbeddingDriftPanel({
     ];
   }, [result]);
 
+  const earlier = useMemo(() => runSummaries(runs), [runs]);
+  const earlierList = earlier.length > 0 && (
+    <details data-testid="image-runs">
+      <summary className="cursor-pointer text-muted">Earlier image checks ({earlier.length})</summary>
+      <ul className="space-y-0.5 pl-1 pt-1 text-caption">
+        {earlier.slice(0, 10).map((r) => (
+          <li key={r.ts} className="text-muted">
+            <span className="text-fg">{formatDateTime(r.ts)}</span> · {r.encoder || 'Encoder not recorded'} · {r.nCurrent} against {count(r.nReference, 'image')} ·{' '}
+            {imageVerdict(r).text}
+          </li>
+        ))}
+      </ul>
+      {earlier.length > 10 && <div className="pl-1 text-caption text-subtle">and {earlier.length - 10} more in the audit log.</div>}
+    </details>
+  );
+
   // Nothing to compare with yet: say what is needed, no form (UX spec §5 rule 1).
-  if (models.length === 0 && saved.length === 0 && !result) {
+  if (models.length === 0 && saved.length === 0 && !result && !busy) {
     return (
-      <div data-testid="monitoring-embedding-drift">
+      <div data-testid="monitoring-embedding-drift" className="space-y-2">
         <EmptyState
           compact
           title="Load an image encoder to compare images"
           actions={
-            <a
-              href="#/library/models?kind=foundation"
-              className="inline-flex h-7 items-center rounded-sm border border-line-control px-2.5 text-body-sm text-fg hover:border-muted"
-            >
-              Open encoders in Library
-            </a>
+            <>
+              <Button size="sm" variant="primary" onClick={() => void onExample()} data-testid="embedding-example">
+                <FlaskConical className="h-3 w-3" aria-hidden />
+                Use the example encoder and images
+              </Button>
+              <a
+                href="#/library/models?kind=foundation"
+                className="inline-flex h-7 items-center rounded-sm border border-line-control px-2.5 text-body-sm text-fg hover:border-muted"
+              >
+                Open encoders in Library
+              </a>
+            </>
           }
         >
           The images are embedded on this device and compared with a reference set you choose.
         </EmptyState>
+        {error && (
+          <div role="alert" className="text-danger">
+            {error}
+          </div>
+        )}
+        {earlierList}
       </div>
     );
   }
 
+  const options = (
+    <OptionsSummary
+      id="monitor.image-check"
+      onReset={() => {
+        setPermutations(EMBEDDING_DRIFT_DEFAULTS.permutations);
+        setSeed(EMBEDDING_DRIFT_DEFAULTS.seed);
+      }}
+      settings={[
+        { label: 'Permutations', value: permutations, defaultValue: EMBEDDING_DRIFT_DEFAULTS.permutations, text: count(permutations, 'permutation') },
+        { label: 'Seed', value: seed, defaultValue: EMBEDDING_DRIFT_DEFAULTS.seed, text: `seed ${seed}` },
+      ]}
+    >
+      <div className="flex flex-wrap items-center gap-3 p-2 text-muted">
+        <label className="inline-flex items-center gap-1">
+          Permutations
+          <input
+            type="number"
+            min={1}
+            max={EMBEDDING_DRIFT_DEFAULTS.maxPermutations}
+            aria-label="Permutations"
+            title="How often the images are reshuffled between the sets to judge the distance; more is slower and steadier"
+            className={NUMBER}
+            value={permutations}
+            onChange={(e) => setPermutations(Math.min(EMBEDDING_DRIFT_DEFAULTS.maxPermutations, Math.max(1, Math.floor(Number(e.target.value) || 1))))}
+          />
+        </label>
+        <label className="inline-flex items-center gap-1">
+          Seed
+          <input
+            type="number"
+            aria-label="Seed"
+            title="The same sets and seed give the same result"
+            className={NUMBER}
+            value={seed}
+            onChange={(e) => setSeed(Math.floor(Number(e.target.value) || 0))}
+          />
+        </label>
+      </div>
+    </OptionsSummary>
+  );
+
+  const counts = result ? { alarms: result.alarms.filter((a) => a.severity === 'alarm').length, warnings: result.alarms.filter((a) => a.severity === 'warning').length } : null;
+
   return (
     <div data-testid="monitoring-embedding-drift" className="space-y-2">
-      <div className="font-medium text-fg">Embedding drift</div>
-      <p className="text-caption text-subtle">
-        Compares what the images look like to an image encoder, not only the DICOM header: a reference set against a current
-        set, embedded on this device. Load an encoder under Library, Foundation models.
-      </p>
-
       <label className="flex flex-wrap items-center gap-2 text-muted">
         Image encoder
         <select aria-label="Image encoder" className={SELECT} value={model?.id ?? ''} onChange={(e) => setModelId(e.target.value)} disabled={models.length === 0}>
@@ -315,23 +474,12 @@ export function EmbeddingDriftPanel({
         <SetPicker title="Current set" side="current" testId="embedding-current" state={cur} onChange={setCur} saved={saved} series={series} computed={sets.cur} />
       </div>
 
+      {expected && !busy && (
+        <p className="text-caption text-muted" data-testid="embedding-expected">
+          {expected}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-3 text-muted">
-        <label className="inline-flex items-center gap-1">
-          Permutations
-          <input
-            type="number"
-            min={1}
-            max={EMBEDDING_DRIFT_DEFAULTS.maxPermutations}
-            aria-label="Permutations"
-            className={NUMBER}
-            value={permutations}
-            onChange={(e) => setPermutations(Math.min(EMBEDDING_DRIFT_DEFAULTS.maxPermutations, Math.max(1, Math.floor(Number(e.target.value) || 1))))}
-          />
-        </label>
-        <label className="inline-flex items-center gap-1">
-          Seed
-          <input type="number" aria-label="Seed" className={NUMBER} value={seed} onChange={(e) => setSeed(Math.floor(Number(e.target.value) || 0))} />
-        </label>
         {busy ? (
           <Button size="sm" variant="outline" onClick={() => abort.current?.abort()}>
             <Square className="h-3 w-3" aria-hidden />
@@ -355,6 +503,7 @@ export function EmbeddingDriftPanel({
           );
         })}
       </div>
+      {options}
       {progress && (
         <div className="space-y-1">
           <div className="text-caption text-muted">{progress.text}</div>
@@ -367,6 +516,112 @@ export function EmbeddingDriftPanel({
         </div>
       )}
       {notice && <div className="text-muted">{notice}</div>}
+
+      {result && counts && (
+        <div data-testid="embedding-drift-result" className="space-y-2">
+          <VerdictLine verdict={imageVerdict(counts)} testId="image-verdict" />
+          <p className="text-body-sm text-fg">
+            <Term id="domain-classifier-auc">How well a classifier tells the two sets apart (AUC)</Term>:{' '}
+            <span className="tabular-nums">
+              {f3(result.classifier.auc)} ({f3(result.classifier.low)}–{f3(result.classifier.high)}, 95% range)
+            </span>
+          </p>
+          <div className="text-caption text-subtle">
+            {result.current} ({result.nCurrent}
+            {result.nCurrent < result.totalCurrent ? ` of ${result.totalCurrent}` : ''} images) against {result.reference} ({result.nReference}
+            {result.nReference < result.totalReference ? ` of ${result.totalReference}` : ''}), {result.model}.
+            {example ? ` ${TOY_DEMO_NOTE}` : ''}
+          </div>
+          <p className="text-caption text-subtle">
+            Each dot is one image, placed by its first two principal components. Clouds that separate mean the inputs changed.
+          </p>
+          <Scatter
+            width={420}
+            height={300}
+            points={points}
+            xLabel={`PC1 (${f3(100 * result.projection.varianceShare[0], 1)}%)`}
+            yLabel={`PC2 (${f3(100 * result.projection.varianceShare[1], 1)}%)`}
+            groups={[
+              { label: result.reference, color: 1 },
+              { label: result.current, color: 2 },
+            ]}
+          />
+          <details data-testid="embedding-details">
+            <summary className="cursor-pointer text-muted">Details</summary>
+            <div className="space-y-2 pt-1">
+              <div className="text-caption text-subtle">
+                Width {result.d}; seed {result.parameters.seed}; a change when p is below {result.parameters.alpha}.
+              </div>
+              <table className="w-full border-collapse text-left text-caption">
+                <thead>
+                  <tr className="text-muted">
+                    <th className="py-1 pr-2">Test</th>
+                    <th className="py-1 pr-2">Result</th>
+                    <th className="py-1 pr-2">p</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr className="border-t border-line">
+                    <td className="py-0.5 pr-2">
+                      <Term id="mmd" /> (bandwidth {f3(result.mmd.sigma)})
+                    </td>
+                    <td className="py-0.5 pr-2 tabular-nums">
+                      {f3(result.mmd.mmd2, 4)}; 95th percentile with no change {f3(result.mmd.nullQuantile95, 4)}
+                    </td>
+                    <td className="py-0.5 pr-2 tabular-nums">
+                      {formatP(result.mmd.pValue)} ({count(result.mmd.permutations, 'permutation')})
+                    </td>
+                  </tr>
+                  <tr className="border-t border-line">
+                    <td className="py-0.5 pr-2">
+                      <Term id="domain-classifier-auc" /> ({result.classifier.components} principal components, {result.classifier.folds}-fold)
+                    </td>
+                    <td className="py-0.5 pr-2 tabular-nums">
+                      {f3(result.classifier.auc)} ({f3(result.classifier.low)}–{f3(result.classifier.high)})
+                    </td>
+                    <td className="py-0.5 pr-2 tabular-nums">{formatP(result.classifier.pValue)}</td>
+                  </tr>
+                  <tr className="border-t border-line">
+                    <td className="py-0.5 pr-2">
+                      <Term id="ks" /> per principal component (Bonferroni over {result.ks.components.length})
+                    </td>
+                    <td className="py-0.5 pr-2 tabular-nums">largest D {f3(Math.max(...result.ks.components.map((c) => c.d)))}</td>
+                    <td className="py-0.5 pr-2 tabular-nums">{formatP(result.ks.minPAdjusted)}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <table className="w-full border-collapse text-left text-caption" aria-label="Spread test by principal component">
+                <thead>
+                  <tr className="text-muted">
+                    <th className="py-1 pr-2">Component</th>
+                    <th className="py-1 pr-2">Variance</th>
+                    <th className="py-1 pr-2">D</th>
+                    <th className="py-1 pr-2">p (adjusted)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.ks.components.map((c) => (
+                    <tr key={c.component} className="border-t border-line">
+                      <td className="py-0.5 pr-2">PC{c.component}</td>
+                      <td className="py-0.5 pr-2 tabular-nums">{f3(100 * c.varianceShare, 1)}%</td>
+                      <td className="py-0.5 pr-2 tabular-nums">{f3(c.d)}</td>
+                      <td className="py-0.5 pr-2 tabular-nums">
+                        {formatP(c.p)} ({formatP(c.pAdjusted)})
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="text-caption text-subtle">
+                With hundreds of images even a small shift is significant: read the classifier result and the distance as sizes of
+                the change, and check the images behind it before acting.
+              </div>
+            </div>
+          </details>
+        </div>
+      )}
+
+      {earlierList}
 
       {saved.length > 0 && (
         <details>
@@ -385,111 +640,6 @@ export function EmbeddingDriftPanel({
             ))}
           </ul>
         </details>
-      )}
-
-      {result && (
-        <div data-testid="embedding-drift-result" className="space-y-2">
-          <div className="text-caption text-subtle">
-            {result.current} ({result.nCurrent}
-            {result.nCurrent < result.totalCurrent ? ` of ${result.totalCurrent}` : ''} images) against {result.reference} ({result.nReference}
-            {result.nReference < result.totalReference ? ` of ${result.totalReference}` : ''}), {result.model}, width {result.d}. Seed{' '}
-            {result.parameters.seed}; alarm at p below {result.parameters.alpha}.
-          </div>
-          <table className="w-full border-collapse text-left text-caption">
-            <thead>
-              <tr className="text-muted">
-                <th className="py-1 pr-2">Test</th>
-                <th className="py-1 pr-2">Result</th>
-                <th className="py-1 pr-2">p</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="border-t border-line">
-                <td className="py-0.5 pr-2">MMD² (RBF kernel, bandwidth {f3(result.mmd.sigma)})</td>
-                <td className="py-0.5 pr-2 tabular-nums">
-                  {f3(result.mmd.mmd2, 4)}; 95th percentile with no change {f3(result.mmd.nullQuantile95, 4)}
-                </td>
-                <td className="py-0.5 pr-2 tabular-nums">
-                  {formatP(result.mmd.pValue)} ({count(result.mmd.permutations, 'permutation')})
-                </td>
-              </tr>
-              <tr className="border-t border-line">
-                <td className="py-0.5 pr-2">
-                  Domain classifier ({result.classifier.components} principal components, {result.classifier.folds}-fold)
-                </td>
-                <td className="py-0.5 pr-2 tabular-nums">
-                  AUC {f3(result.classifier.auc)} ({f3(result.classifier.low)}–{f3(result.classifier.high)})
-                </td>
-                <td className="py-0.5 pr-2 tabular-nums">{formatP(result.classifier.pValue)}</td>
-              </tr>
-              <tr className="border-t border-line">
-                <td className="py-0.5 pr-2">KS per principal component (Bonferroni over {result.ks.components.length})</td>
-                <td className="py-0.5 pr-2 tabular-nums">largest D {f3(Math.max(...result.ks.components.map((c) => c.d)))}</td>
-                <td className="py-0.5 pr-2 tabular-nums">{formatP(result.ks.minPAdjusted)}</td>
-              </tr>
-            </tbody>
-          </table>
-          <p className="text-caption text-subtle">
-            Each dot is one image, placed by its first two principal components. Clouds that separate mean the inputs changed.
-          </p>
-          <Scatter
-            width={420}
-            height={300}
-            points={points}
-            xLabel={`PC1 (${f3(100 * result.projection.varianceShare[0], 1)}%)`}
-            yLabel={`PC2 (${f3(100 * result.projection.varianceShare[1], 1)}%)`}
-            groups={[
-              { label: result.reference, color: 1 },
-              { label: result.current, color: 2 },
-            ]}
-          />
-          <details>
-            <summary className="cursor-pointer text-muted">KS by principal component</summary>
-            <table className="w-full border-collapse text-left text-caption">
-              <thead>
-                <tr className="text-muted">
-                  <th className="py-1 pr-2">Component</th>
-                  <th className="py-1 pr-2">Variance</th>
-                  <th className="py-1 pr-2">D</th>
-                  <th className="py-1 pr-2">p (adjusted)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.ks.components.map((c) => (
-                  <tr key={c.component} className="border-t border-line">
-                    <td className="py-0.5 pr-2">PC{c.component}</td>
-                    <td className="py-0.5 pr-2 tabular-nums">{f3(100 * c.varianceShare, 1)}%</td>
-                    <td className="py-0.5 pr-2 tabular-nums">{f3(c.d)}</td>
-                    <td className="py-0.5 pr-2 tabular-nums">
-                      {formatP(c.p)} ({formatP(c.pAdjusted)})
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </details>
-          {showAlarms &&
-            (result.alarms.length === 0 ? (
-              <div className="text-subtle">No embedding drift alarms.</div>
-            ) : (
-              <ul className="space-y-0.5">
-                {result.alarms.map((a, i) => (
-                  <li key={i} className="flex items-start gap-1">
-                    {a.severity === 'alarm' ? (
-                      <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-danger" aria-label="Alarm" />
-                    ) : (
-                      <Info className="mt-0.5 h-3 w-3 shrink-0 text-warning" aria-label="Warning" />
-                    )}
-                    <span className="break-words">{a.message}</span>
-                  </li>
-                ))}
-              </ul>
-            ))}
-          <div className="text-caption text-subtle">
-            With hundreds of images even a small shift is significant: read the AUC and MMD² as effect sizes, and check the
-            images behind a change before acting on it.
-          </div>
-        </div>
       )}
     </div>
   );
