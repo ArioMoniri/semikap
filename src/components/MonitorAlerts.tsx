@@ -4,7 +4,7 @@
  * with the decisions, and the audit log they are kept in.
  */
 
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import {
   RULE_METRICS,
@@ -14,6 +14,8 @@ import {
   SUGGESTED_RULE,
   defaultRuleName,
   ruleCondition,
+  periodRangeText,
+  DEFAULT_RULE_MIN_N,
   ruleDraftErrors,
   type CustomRule,
   type HistoryGroup,
@@ -35,49 +37,34 @@ const STATUS_DOT: Record<RuleStatus, Status> = { ok: 'success', fired: 'danger',
 
 type Watch = RuleMetric | 'input-change';
 
-/** Remove, after an inline "Remove this rule?" (no browser dialog). Focus moves in and back. */
-function RemoveRule({ rule, onRemove }: { rule: CustomRule; onRemove(rule: CustomRule): Promise<void> }) {
-  const [asking, setAsking] = useState(false);
-  const trash = useRef<HTMLButtonElement>(null);
+/**
+ * The rules. Remove asks first, in place, on a line below the rule, so the
+ * columns keep their width (no browser dialog). Focus moves in and back.
+ */
+function RuleTable({ rows, onRemove }: { rows: RuleRow[]; onRemove(rule: CustomRule): Promise<void> }) {
+  const [asking, setAsking] = useState<string | null>(null);
+  const trash = useRef(new Map<string, HTMLButtonElement>());
   const confirm = useRef<HTMLButtonElement>(null);
-  const asked = useRef(false);
+  const asked = useRef<string | null>(null);
+  const confirmId = useId();
   useEffect(() => {
     if (asking) {
-      asked.current = true;
+      asked.current = asking;
       confirm.current?.focus();
-    } else if (asked.current) trash.current?.focus();
+    } else if (asked.current) {
+      // Gone after Remove: the panel moves focus on its own.
+      trash.current.get(asked.current)?.focus();
+      asked.current = null;
+    }
   }, [asking]);
-  if (!asking) {
-    return (
-      <Button ref={trash} variant="ghost" size="xs" aria-label={`Remove rule ${rule.name}`} title="Remove rule" onClick={() => setAsking(true)}>
-        <Trash2 />
-      </Button>
-    );
-  }
-  return (
-    <div role="group" aria-label={`Remove rule ${rule.name}?`} className="flex flex-col items-end gap-1 text-caption text-muted">
-      <span>Remove it? Its firings stay in the history.</span>
-      <span className="flex gap-1">
-        <Button ref={confirm} size="xs" variant="outline" onClick={() => void onRemove(rule)}>
-          Remove
-        </Button>
-        <Button size="xs" variant="ghost" onClick={() => setAsking(false)}>
-          Keep
-        </Button>
-      </span>
-    </div>
-  );
-}
-
-function RuleTable({ rows, onRemove }: { rows: RuleRow[]; onRemove(rule: CustomRule): Promise<void> }) {
   return (
     <table data-testid="stop-rule-list" className="w-full table-fixed border-collapse text-left text-body-sm">
       <colgroup>
-        <col className="w-[24%]" />
+        <col className="w-[26%]" />
         <col className="w-[22%]" />
         <col />
         <col className="w-[20%]" />
-        <col className="w-36" />
+        <col className="w-10" />
       </colgroup>
       <thead>
         <tr className="text-caption text-muted">
@@ -92,21 +79,61 @@ function RuleTable({ rows, onRemove }: { rows: RuleRow[]; onRemove(rule: CustomR
       </thead>
       <tbody>
         {rows.map((r) => (
-          <tr key={r.id} data-rule={r.id} className="border-t border-line align-top">
-            <td className="break-words py-1.5 pr-2 text-fg">
-              {r.name}
-              {r.builtIn && <Tag className="ml-1.5 align-middle">Built in</Tag>}
-            </td>
-            <td className="break-words py-1.5 pr-2 text-muted">{r.watches}</td>
-            <td className="break-words py-1.5 pr-2 text-muted">{r.condition}</td>
-            <td className="py-1.5 pr-2">
-              <StatusDot status={STATUS_DOT[r.status]} className="text-fg">
-                {RULE_STATUS_LABELS[r.status]}
-              </StatusDot>
-              {r.firings > 0 && <div className="text-caption text-subtle">{r.firings === 1 ? 'Fired once' : `Fired ${r.firings} times`}</div>}
-            </td>
-            <td className="py-1 text-right">{r.rule && <RemoveRule rule={r.rule} onRemove={onRemove} />}</td>
-          </tr>
+          <Fragment key={r.id}>
+            <tr data-rule={r.id} className="border-t border-line align-top">
+              <td className="break-words py-1.5 pr-2 text-fg">
+                {r.name}
+                {r.builtIn && <Tag className="ml-1.5 align-middle">Built in</Tag>}
+              </td>
+              <td className="break-words py-1.5 pr-2 text-muted">{r.watches}</td>
+              <td className="break-words py-1.5 pr-2 text-muted">{r.condition}</td>
+              <td className="py-1.5 pr-2">
+                <StatusDot status={STATUS_DOT[r.status]} className="text-fg">
+                  {RULE_STATUS_LABELS[r.status]}
+                </StatusDot>
+                {r.firings > 0 && <div className="text-caption text-subtle">{r.firings === 1 ? 'Fired once' : `Fired ${r.firings} times`}</div>}
+              </td>
+              <td className="py-1 text-right">
+                {r.rule && (
+                  <Button
+                    ref={(el) => {
+                      if (el) trash.current.set(r.id, el);
+                      else trash.current.delete(r.id);
+                    }}
+                    variant="ghost"
+                    size="xs"
+                    aria-label={`Remove rule ${r.name}`}
+                    aria-expanded={asking === r.id}
+                    aria-controls={asking === r.id ? confirmId : undefined}
+                    title="Remove rule"
+                    onClick={() => setAsking((cur) => (cur === r.id ? null : r.id))}
+                  >
+                    <Trash2 />
+                  </Button>
+                )}
+              </td>
+            </tr>
+            {r.rule && asking === r.id && (
+              <tr data-rule-confirm={r.id}>
+                <td colSpan={5} className="pb-1.5">
+                  <div
+                    id={confirmId}
+                    role="group"
+                    aria-label={`Remove rule ${r.name}?`}
+                    className="flex flex-wrap items-center justify-end gap-2 text-caption text-muted"
+                  >
+                    <span>Remove it? Its firings stay in the history.</span>
+                    <Button ref={confirm} size="xs" variant="outline" onClick={() => void onRemove(r.rule!).then(() => setAsking(null))}>
+                      Remove
+                    </Button>
+                    <Button size="xs" variant="ghost" onClick={() => setAsking(null)}>
+                      Keep
+                    </Button>
+                  </div>
+                </td>
+              </tr>
+            )}
+          </Fragment>
         ))}
       </tbody>
     </table>
@@ -152,17 +179,16 @@ const BLANK: RuleDraft = { ...SUGGESTED_RULE.draft };
 
 /**
  * The Create stop rule sheet: example chips prefill the form; the preview
- * says when it fires. `minN` is the fewest exams a period needs, under More
- * options. Clicking outside does not throw away a draft that was changed.
+ * says when it fires and how far one period can be off by chance at the
+ * fewest exams a period needs (under More options; 30 unless changed).
+ * Clicking outside does not throw away a draft that was changed.
  */
 function CreateRuleSheet({
   unit,
-  minN,
   onClose,
   onCreate,
 }: {
   unit: PeriodUnit;
-  minN: number;
   onClose(): void;
   onCreate(d: RuleDraft): Promise<void>;
 }) {
@@ -177,7 +203,7 @@ function CreateRuleSheet({
     preview: useId(),
     errors: useId(),
   };
-  const [draft, setDraft] = useState<RuleDraft>(() => (BLANK.kind === 'metric' ? { ...BLANK, unit, minN } : BLANK));
+  const [draft, setDraft] = useState<RuleDraft>(() => (BLANK.kind === 'metric' ? { ...BLANK, unit } : BLANK));
   const [preset, setPreset] = useState<string | null>(SUGGESTED_RULE.id);
   const [thresholdText, setThresholdText] = useState(draft.kind === 'metric' ? String(draft.threshold) : '0.85');
   const [shown, setShown] = useState<string[]>([]);
@@ -186,7 +212,7 @@ function CreateRuleSheet({
   const [dirty, setDirty] = useState(false);
   const chipsRef = useRef<HTMLDivElement>(null);
   const errors = ruleDraftErrors(draft);
-  const metricMinN = draft.kind === 'metric' ? draft.minN : minN;
+  const metricMinN = draft.kind === 'metric' ? draft.minN : DEFAULT_RULE_MIN_N;
 
   const watch: Watch = draft.kind === 'metric' ? draft.metric : 'input-change';
 
@@ -389,9 +415,17 @@ function CreateRuleSheet({
           />
         </Field>
 
-        <p id={ids.preview} role="status" className="rounded-sm border border-line bg-raised px-2 py-1.5 text-body-sm text-fg">
-          {errors.length ? errors[0] : `Fires when: ${ruleCondition(draft).toLowerCase()}.`}
-        </p>
+        <div className="space-y-0.5 rounded-sm border border-line bg-raised px-2 py-1.5">
+          <p id={ids.preview} role="status" className="text-body-sm text-fg">
+            {errors.length ? errors[0] : `Fires when: ${ruleCondition(draft).toLowerCase()}.`}
+          </p>
+          {draft.kind === 'metric' && !errors.length && (
+            <p data-testid="rule-range" className="text-caption text-muted">
+              {periodRangeText(draft)}
+              {draft.unit === 'week' && ` A weekly rule needs ${draft.minN} exams every week: high-volume sites only.`}
+            </p>
+          )}
+        </div>
         {shown.length > 0 && (
           <ul role="alert" className="space-y-0.5 text-body-sm text-danger">
             {shown.map((m) => (
@@ -409,7 +443,6 @@ export function MonitorAlerts({
   groups,
   decidedBy,
   unit,
-  minN,
   onDecide,
   onAddRule,
   onRemoveRule,
@@ -421,8 +454,6 @@ export function MonitorAlerts({
   decidedBy: string;
   /** Months or weeks, as Agreement groups the exams; a new rule starts with it. */
   unit: PeriodUnit;
-  /** The smallest subgroup Subgroups shows; a new rule's fewest exams per period starts with it. */
-  minN: number;
   onDecide: OnDecide;
   onAddRule(d: RuleDraft): Promise<void>;
   onRemoveRule(rule: CustomRule): Promise<void>;
@@ -433,7 +464,7 @@ export function MonitorAlerts({
   const [notice, setNotice] = useState<string | null>(null);
   const own = useMemo(() => rows.filter((r) => !r.builtIn), [rows]);
   const s = SUGGESTED_RULE.draft;
-  const suggested: RuleDraft = s.kind === 'metric' ? { ...s, unit, minN } : s;
+  const suggested: RuleDraft = s.kind === 'metric' ? { ...s, unit } : s;
   const titleId = useId();
   const createRef = useRef<HTMLButtonElement>(null);
 
@@ -487,7 +518,7 @@ export function MonitorAlerts({
 
       {audit}
 
-      {creating && <CreateRuleSheet unit={unit} minN={minN} onClose={() => setCreating(false)} onCreate={create} />}
+      {creating && <CreateRuleSheet unit={unit} onClose={() => setCreating(false)} onCreate={create} />}
     </div>
   );
 }

@@ -7,7 +7,7 @@
 
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, ShieldCheck } from 'lucide-react';
-import { firingTitle, type HistoryGroup } from '../lib/monitor/alert-rules';
+import { decisionTargets, firingTitle, type HistoryGroup } from '../lib/monitor/alert-rules';
 import { recordNumber, type AuditRecord, type AuditVerification } from '../lib/monitor/audit-log';
 import { checkAuditAnchor, verifyAuditFile, type AuditFileCheck } from '../lib/monitor/audit-check';
 import { ReasonNeedsConfirmation, STOP_DECISIONS, comparedText, decisionLabel, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
@@ -201,6 +201,8 @@ function windowText(t: StopRuleEntry['trigger']): string {
  * window, the model and every decision sit behind a disclosure.
  */
 function FiringItem({ rule, decidedBy, onDecide }: { rule: StopRuleEntry; decidedBy: string; onDecide: OnDecide }) {
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
   const [deciding, setDeciding] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   useFocusBack(deciding, toggle);
@@ -210,14 +212,25 @@ function FiringItem({ rule, decidedBy, onDecide }: { rule: StopRuleEntry; decide
   return (
     <li className="border-t border-line py-1.5" data-testid="stop-rule">
       <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
-        <details className="min-w-0 flex-1">
-          <summary className="cursor-pointer">
-            <span className={pending ? 'font-medium text-danger' : 'font-medium text-fg'}>{decisionLabel(rule.status)}</span>
-            <span className="ml-2 text-fg">{title}</span>
-            {t.severity === 'warning' && <Tag className="ml-1.5 align-middle">Early warning</Tag>}
-            <span className="ml-2 text-subtle">fired {minute(rule.raisedAt)}</span>
-          </summary>
-          <div className="mt-1 space-y-0.5 pl-4">
+        <div className="min-w-0 flex-1">
+          {/* The same disclosure as the rule groups: a chevron button. */}
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-expanded={open}
+            aria-controls={detailsId}
+            onClick={() => setOpen((o) => !o)}
+            className="-ml-1.5 h-auto min-h-6 whitespace-normal py-0.5 text-left"
+          >
+            {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+            <span>
+              <span className={pending ? 'font-medium text-danger' : 'font-medium text-fg'}>{decisionLabel(rule.status)}</span>
+              <span className="ml-2 font-normal text-fg">{title}</span>
+              {t.severity === 'warning' && <Tag className="ml-1.5 align-middle">Early warning</Tag>}
+              <span className="ml-2 font-normal text-subtle">fired {minute(rule.raisedAt)}</span>
+            </span>
+          </Button>
+          <div id={detailsId} hidden={!open} className="mt-1 space-y-0.5 pl-6">
             <div className="text-subtle">
               {comparedText(t)}
               {t.onsetAt ? `, onset ${day(t.onsetAt)}` : ''}. {windowText(t)}. Model{' '}
@@ -235,7 +248,7 @@ function FiringItem({ rule, decidedBy, onDecide }: { rule: StopRuleEntry; decide
               </ul>
             )}
           </div>
-        </details>
+        </div>
         {!deciding && (
           <Button ref={toggle} size="xs" variant="ghost" onClick={() => setDeciding(true)} aria-label={`${pending ? 'Record decision' : 'Change decision'}: ${title}`}>
             {pending ? 'Record decision' : 'Change decision'}
@@ -277,6 +290,10 @@ function HistoryGroupItem({ group, decidedBy, onDecide }: { group: HistoryGroup;
   const waiting = group.entries.filter((e) => e.status === 'pending');
   const n = group.entries.length;
   const decideLabel = waiting.length === 1 ? 'Record decision' : `Decide all ${waiting.length}`;
+  // The firings shown when the form opened: one that arrives meanwhile is not decided unseen.
+  const [snapshot, setSnapshot] = useState<StopRuleEntry[]>([]);
+  const targets = decisionTargets(snapshot, group.entries);
+  const submitLabel = snapshot.length === 1 ? 'Record decision' : `Decide all ${snapshot.length}`;
   return (
     <li data-testid="stop-rule-group" data-group={group.id} className="border-t border-line py-2">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -299,16 +316,25 @@ function HistoryGroupItem({ group, decidedBy, onDecide }: { group: HistoryGroup;
           {count(n, 'firing')} · newest {minute(group.entries[0]!.raisedAt)}
         </span>
         {waiting.length > 0 && !deciding && (
-          <Button ref={decideRef} size="sm" variant="outline" className="ml-auto" onClick={() => setDeciding(true)}>
+          <Button
+            ref={decideRef}
+            size="sm"
+            variant="outline"
+            className="ml-auto"
+            onClick={() => {
+              setSnapshot(waiting);
+              setDeciding(true);
+            }}
+          >
             {decideLabel}
           </Button>
         )}
       </div>
       {deciding && (
         <DecisionForm
-          targets={waiting}
-          name={`${group.name}, ${count(waiting.length, 'waiting firing')}`}
-          submitLabel={decideLabel}
+          targets={targets}
+          name={`${group.name}, ${count(snapshot.length, 'waiting firing')}`}
+          submitLabel={submitLabel}
           decidedBy={decidedBy}
           onDecide={onDecide}
           onDone={() => setDeciding(false)}

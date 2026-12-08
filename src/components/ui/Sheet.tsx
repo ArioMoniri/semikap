@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { Button } from './Button';
@@ -29,7 +29,7 @@ export function Sheet({
   children: ReactNode;
   /** What gets focus on open; the first field by default. */
   initialFocus?: () => HTMLElement | null | undefined;
-  /** A click outside does not close it (a changed draft); Esc, Close and Cancel still do. */
+  /** A click outside does not close it (a changed draft) and keeps focus in it; Esc, Close and Cancel still close it. */
   keepOnOutsideClick?: boolean;
 }) {
   const ids = { title: useId(), desc: useId() };
@@ -79,13 +79,19 @@ export function Sheet({
     }
   }
 
+  /** A click on the overlay closes the sheet, or, while it is kept, leaves focus where it was. */
+  function onOutside(e: MouseEvent<HTMLDivElement>) {
+    if (keep.current) e.preventDefault();
+    else close.current();
+  }
+
   if (typeof document === 'undefined') return null;
   hostRef.current ??= document.createElement('div');
   const host = hostRef.current;
 
   return createPortal(
     <SheetHost host={host}>
-      <div className="fixed inset-0 z-[80] flex justify-end bg-canvas/60" onMouseDown={() => !keep.current && close.current()}>
+      <div className="fixed inset-0 z-[80] flex justify-end bg-canvas/60" onMouseDown={onOutside}>
         <div
           ref={panelRef}
           role="dialog"

@@ -1148,7 +1148,6 @@ export function MonitoringPanel({
           groups={groups}
           decidedBy={actor}
           unit={period}
-          minN={minN}
           onDecide={onDecide}
           onAddRule={onAddRule}
           onRemoveRule={onRemoveRule}

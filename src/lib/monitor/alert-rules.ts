@@ -19,6 +19,7 @@
  * back from the audit log. Pure module.
  */
 
+import { wilsonInterval } from '../benchmark/concordance';
 import { scanIdentifierText } from '../benchmark/network-log';
 import { fieldLabel } from '../ui/format';
 import {
@@ -32,7 +33,6 @@ import {
 } from './concordance';
 import type { DriftAlarm, DriftLayer, WindowConfig } from './drift';
 import type { MonitorRecord } from './schema';
-import { DEFAULT_MIN_N } from './subgroups';
 import { stopRuleTriggers, type ModelVersion, type StopRuleAlarm, type StopRuleEntry, type StopRuleTrigger } from './stop-rules';
 
 export const RULE_METRICS = ['agreement', 'ppa', 'npa', 'aiPositiveRate'] as const;
@@ -78,8 +78,15 @@ export type RuleDraft = Omit<MetricRule, 'id'> | Omit<InputChangeRule, 'id'>;
 const MAX_RULE_PERIODS = 12;
 const MAX_RULE_MIN_N = 10_000;
 const MAX_NAME = 80;
-/** The minimum a rule gets when none was chosen: the one Subgroups uses. */
-const DEFAULT_RULE_MIN_N = DEFAULT_MIN_N;
+/**
+ * Fewest exams per period for a new rule. Its own value, not Subgroups'
+ * minimum n: for "agreement below 0.85, 2 in a row" with a true 0.92, a false
+ * alarm within 12 months is about 29% at 10 exams and 8% at 30, and a drop to
+ * 0.75 is caught 57% against 81% of the time.
+ */
+export const DEFAULT_RULE_MIN_N = 30;
+/** What a rule saved before rules had a minimum fired with; kept so its signature does not change. */
+const LEGACY_RULE_MIN_N = 10;
 
 /** Example chips in the Create stop rule sheet. */
 export const RULE_PRESETS: ReadonlyArray<{ id: string; label: string; draft: RuleDraft }> = [
@@ -116,12 +123,27 @@ function ruleWatches(rule: RuleDraft): string {
   return rule.kind === 'metric' ? RULE_METRIC_LABELS[rule.metric] : 'Scanner, protocol and image inputs';
 }
 
-/** The condition in plain words: "Below 0.85 in each of the last 2 months". */
+const exams = (n: number) => `${n} ${n === 1 ? 'exam' : 'exams'}`;
+
+/** The condition in plain words: "Below 0.85 in each of the last 2 months, with at least 30 exams each". */
 export function ruleCondition(rule: RuleDraft): string {
   if (rule.kind === 'input-change') return 'Any input change, early warnings included';
   const where =
     rule.periods === 1 ? `in the latest ${periodWord(rule.unit, 1)}` : `in each of the last ${periodWord(rule.unit, rule.periods)}`;
-  return `${rule.direction === 'below' ? 'Below' : 'Above'} ${two(rule.threshold)} ${where}`;
+  const enough = `with at least ${exams(rule.minN)}${rule.periods === 1 ? '' : ' each'}`;
+  return `${rule.direction === 'below' ? 'Below' : 'Above'} ${two(rule.threshold)} ${where}, ${enough}`;
+}
+
+/**
+ * How far one period's estimate can sit from the truth at the rule's minimum:
+ * the Wilson 95% range of an estimate equal to the threshold. Empty for a
+ * draft that is not valid yet.
+ */
+export function periodRangeText(rule: Omit<MetricRule, 'id'>): string {
+  const { minN: n, threshold: t } = rule;
+  if (!(Number.isInteger(n) && n >= 1 && Number.isFinite(t) && t > 0 && t < 1)) return '';
+  const r = wilsonInterval(t * n, n);
+  return `At ${exams(n)}, an observed ${two(t)} could be ${two(r.low)} to ${two(r.high)} (95% range).`;
 }
 
 /** A name for a rule nobody named: "Agreement below 0.85 for 2 months". */
@@ -228,7 +250,7 @@ export function parseRules(raw: unknown): CustomRule[] {
         periods: Number(r.periods),
         unit: r.unit as PeriodUnit,
         // Saved before rules had a minimum.
-        minN: r.minN === undefined ? DEFAULT_RULE_MIN_N : Number(r.minN),
+        minN: r.minN === undefined ? LEGACY_RULE_MIN_N : Number(r.minN),
       };
     }
     if (rule && ruleDraftErrors(rule).length === 0) {
@@ -508,6 +530,15 @@ export function historyGroups(rules: readonly CustomRule[], entries: readonly St
     if (e.status === 'pending') g.pending++;
   }
   return [...groups.values()];
+}
+
+/**
+ * What "Decide all" records: the firings shown when the form opened (a firing
+ * that arrived since is not decided unseen), as they are now, still waiting.
+ */
+export function decisionTargets(snapshot: readonly StopRuleEntry[], entries: readonly StopRuleEntry[]): StopRuleEntry[] {
+  const now = new Map(entries.map((e) => [e.seq, e]));
+  return snapshot.map((e) => now.get(e.seq)).filter((e): e is StopRuleEntry => e?.status === 'pending');
 }
 
 /** A firing's heading: "Kolmogorov-Smirnov test (input: slice thickness)". */

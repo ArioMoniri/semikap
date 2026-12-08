@@ -1,10 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_RULE_MIN_N,
   RULE_PRESETS,
   SUGGESTED_RULE,
   customRuleTriggers,
+  decisionTargets,
   defaultRuleName,
+  periodRangeText,
   historyGroups,
   metricRun,
   monitorOverview,
@@ -75,8 +78,8 @@ const point = (period: string, estimate: number, n = 20): PeriodPoint => {
 
 describe('rules in plain words', () => {
   it('says what a rule watches and when it fires', () => {
-    expect(ruleCondition(agreementRule)).toBe('Below 0.85 in each of the last 2 months');
-    expect(ruleCondition({ ...agreementRule, periods: 1, unit: 'week' })).toBe('Below 0.85 in the latest week');
+    expect(ruleCondition(agreementRule)).toBe('Below 0.85 in each of the last 2 months, with at least 10 exams each');
+    expect(ruleCondition({ ...agreementRule, periods: 1, unit: 'week', minN: 1 })).toBe('Below 0.85 in the latest week, with at least 1 exam');
     expect(ruleCondition({ id: 'x', kind: 'input-change', name: 'n' })).toBe('Any input change, early warnings included');
     expect(defaultRuleName({ ...agreementRule, name: '' })).toBe('Agreement below 0.85 for 2 months');
     expect(defaultRuleName({ kind: 'metric', name: '', metric: 'aiPositiveRate', direction: 'above', threshold: 0.3, periods: 1, unit: 'month' })).toBe(
@@ -84,7 +87,17 @@ describe('rules in plain words', () => {
     );
   });
 
-  it('offers example chips that are valid rules, the suggested one first', () => {
+  it('says how far one period can be from the threshold by chance, at the minimum', () => {
+    // Wilson 95% range of an observed 0.85 at 30 exams.
+    expect(periodRangeText({ ...agreementRule, minN: 30 })).toBe('At 30 exams, an observed 0.85 could be 0.68 to 0.94 (95% range).');
+    expect(periodRangeText({ ...agreementRule, minN: 1 })).toMatch(/^At 1 exam, an observed 0\.85 could be 0\.\d\d to \d\.\d\d/);
+    expect(periodRangeText({ ...agreementRule, minN: 0 })).toBe('');
+  });
+
+  it('offers example chips that are valid rules, the suggested one first, at 30 exams a period', () => {
+    // Its own default, not Subgroups' minimum n: a false alarm in 12 months is about 8% at 30 against 29% at 10.
+    expect(DEFAULT_RULE_MIN_N).toBe(30);
+    for (const p of RULE_PRESETS) if (p.draft.kind === 'metric') expect(p.draft.minN, p.id).toBe(30);
     expect(RULE_PRESETS.map((p) => p.id)).toContain('input-change');
     expect(SUGGESTED_RULE.id).toBe('agreement-below');
     for (const p of RULE_PRESETS) expect(ruleDraftErrors(p.draft), p.id).toEqual([]);
@@ -108,7 +121,7 @@ describe('rules in plain words', () => {
     expect(ruleChange(agreementRule, 'added', 'read')).toEqual({
       setting: 'stopRule.add',
       from: '',
-      to: 'Agreement below 0.85 for 2 months: Below 0.85 in each of the last 2 months',
+      to: 'Agreement below 0.85 for 2 months: Below 0.85 in each of the last 2 months, with at least 10 exams each',
       rule: {
         id: 'r1',
         signature: 'metric:agreement:below:0.85:2:month:min10:read',
@@ -128,9 +141,10 @@ describe('rules in plain words', () => {
   it('reads saved rules back, dropping what no longer validates', () => {
     const saved = [agreementRule, { id: 'r2', kind: 'input-change', name: 'Inputs' }, { ...agreementRule, id: 'r3', threshold: 7 }, { ...agreementRule }, null, 'x'];
     expect(parseRules(saved).map((r) => r.id)).toEqual(['r1', 'r2']);
-    // A rule saved before the minimum existed gets the default one.
+    // A rule saved before the minimum existed keeps 10, the minimum it fired with, so its signature does not change.
     const { minN: _drop, ...old } = agreementRule;
     expect(parseRules([old])[0]).toMatchObject({ minN: 10 });
+    expect(ruleSignature(parseRules([old])[0]!, 'read')).toBe('metric:agreement:below:0.85:2:month:min10:read');
     expect(parseRules(undefined)).toEqual([]);
   });
 });
@@ -199,7 +213,7 @@ describe('when a metric rule fires', () => {
     expect(t!).toMatchObject({ ruleId: 'r1', ruleName: 'Agreement below 0.85 for 2 months', reference: 'read', layer: 'performance', threshold: 0.85 });
     expect(t!.ruleDef).toEqual({ kind: 'metric', metric: 'agreement', direction: 'below', threshold: 0.85, periods: 2, unit: 'month', minN: 10, reference: 'read' });
     expect(t!.statistic).toBeCloseTo(0.652, 3);
-    expect(t!.message).toBe('Agreement 0.733 (22/30, 2024-05), 0.652 (15/23, 2024-06): below 0.85 in each of the last 2 months.');
+    expect(t!.message).toBe('Agreement 0.733 (22/30, 2024-05), 0.652 (15/23, 2024-06): below 0.85 in each of the last 2 months, with at least 10 exams each.');
     expect(t!.periods).toEqual([
       { period: '2024-05', x: 22, n: 30, estimate: expect.closeTo(0.733, 3) },
       { period: '2024-06', x: 15, n: 23, estimate: expect.closeTo(0.652, 3) },
@@ -271,7 +285,7 @@ describe('the rule list', () => {
     expect(rows.map((r) => r.id)).toEqual(['builtin:performance', 'builtin:output', 'builtin:input', 'builtin:embedding', 'r1']);
     expect(rows.map((r) => r.builtIn)).toEqual([true, true, true, true, false]);
     const r1 = rows.find((r) => r.id === 'r1')!;
-    expect(r1).toMatchObject({ status: 'fired', pending: 1, firings: 1, condition: 'Below 0.85 in each of the last 2 months' });
+    expect(r1).toMatchObject({ status: 'fired', pending: 1, firings: 1, condition: 'Below 0.85 in each of the last 2 months, with at least 10 exams each' });
     expect(rows.find((r) => r.id === 'builtin:embedding')).toMatchObject({ status: 'ok', firings: 0 });
     expect(rows.find((r) => r.id === 'builtin:input')!.condition).toBe('A new value, PSI 0.25 or more, or p < 0.01 after Holm');
     // Every event belongs to exactly one row.
@@ -308,6 +322,21 @@ describe('the rule list', () => {
     expect(historyGroups([agreementRule], entries, 'read').find((g) => g.id === 'builtin:input')!.pending).toBe(0);
     expect((await verifyAuditLog(log)).ok).toBe(true);
     expect(decisionEvents([], { decision: 'continue', reason: 'x', decidedBy: 'y' })).toEqual([]);
+  });
+
+  it('decides only the firings shown when the form opened, and only those still waiting', async () => {
+    let { log, entries } = await logWith();
+    const waiting = historyGroups([agreementRule], entries, 'read')
+      .find((g) => g.id === 'builtin:input')!
+      .entries.filter((e) => e.status === 'pending');
+    // The form opened on all but the newest; one of those was then decided on its own.
+    const snapshot = waiting.slice(1);
+    log = await appendAll(log, [decisionEvent(snapshot[0]!, { decision: 'continue', reason: 'Checked on its own.', decidedBy: 'Dr B' })]);
+    entries = stopRulesFromLog(log);
+    const targets = decisionTargets(snapshot, entries);
+    expect(targets.map((e) => e.seq)).toEqual(snapshot.slice(1).map((e) => e.seq));
+    expect(targets.map((e) => e.seq)).not.toContain(waiting[0]!.seq);
+    expect(targets.every((e) => e.status === 'pending')).toBe(true);
   });
 
   it('keeps reading events of a rule that was removed (they stay in the history)', async () => {
