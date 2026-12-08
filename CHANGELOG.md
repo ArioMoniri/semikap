@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Home and a labelled rail (UX Phase 1, PR 7).** A first run (no address, nothing stored) opens
+  Home (`#/home`): four task cards (Compare two models, Check a model over time, Review a study,
+  Annotate) and four smaller links, all read from the command registry so Home, the rail and the
+  palette say the same thing; the profile's last three recent files; and a five-step "Get started"
+  checklist that ticks itself off from what the app already records, can be hidden, and comes back
+  with "Show getting started" in the palette (`src/lib/ui/getting-started.ts`, stored per profile).
+  An alert card appears only when a monitoring stop rule is waiting for a decision. Returning users
+  still land where they left off. The rail is 64 px with a label under each icon and a Home item;
+  the TAMIAS wordmark goes Home. Alt+Shift digits are unchanged; Home has none.
+
 - **Segment provenance in DICOM-SEG exports.** Each segment's Segment Algorithm Type now says
   where it came from: AUTOMATIC for model output nobody changed, SEMIAUTOMATIC for model output a
   person edited (and for SAM masks, which a person prompts), MANUAL for segments drawn by hand.

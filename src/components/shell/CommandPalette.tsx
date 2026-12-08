@@ -130,6 +130,8 @@ interface PaletteProps {
   onSetting(id: SettingId): void;
   /** Open the profile picker. */
   onProfiles(): void;
+  /** Show the Getting started checklist on Home again. */
+  onGettingStarted(): void;
 }
 
 /** What the live region says: the number of results and the group shown. */
@@ -143,6 +145,7 @@ function PaletteDialog({
   onGo,
   onSetting,
   onProfiles,
+  onGettingStarted,
   onAnnounce,
 }: PaletteProps & { onAnnounce(text: string): void }) {
   const recentFiles = useAppStore((s) => s.recentFiles);
@@ -217,6 +220,7 @@ function PaletteDialog({
     onClose();
     if (a.kind === 'go') onGo(a.to);
     else if (a.kind === 'setting') onSetting(a.setting);
+    else if (a.kind === 'getting-started') onGettingStarted();
     else onProfiles();
   };
 

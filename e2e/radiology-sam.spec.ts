@@ -226,7 +226,7 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
     page.on('pageerror', (e) => errors.push(e.message));
     const requests: string[] = [];
     page.on('request', (r) => requests.push(r.url()));
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
     const frame = await openCtAvm(page);
 

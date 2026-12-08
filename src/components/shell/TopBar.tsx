@@ -61,17 +61,20 @@ export function StudyContext() {
 }
 
 /**
- * 40px top bar: wordmark and current workspace on the left, the open study in
+ * 40px top bar: wordmark (a link to Home) and current view on the left, the open study in
  * the centre (Radiology), search, profile and theme on the right. No version,
  * badges or links here; those live in the status bar and Settings.
  */
 export function TopBar({
   view,
+  onHome,
   onSearch,
   context,
   inspector,
 }: {
   view: View;
+  /** The wordmark goes Home. */
+  onHome(): void;
   /** Opens the command palette. */
   onSearch(): void;
   context?: ReactNode;
@@ -80,7 +83,15 @@ export function TopBar({
   return (
     <header className="flex h-10 shrink-0 items-center gap-3 border-b border-line bg-panel pl-4 pr-2">
       <div className="flex shrink-0 items-center gap-3">
-        <span className="text-body font-semibold tracking-[0.02em] text-fg">TAMIAS</span>
+        <button
+          type="button"
+          onClick={onHome}
+          aria-label="TAMIAS Home"
+          title="Home"
+          className="-mx-1 rounded-sm px-1 text-body font-semibold tracking-[0.02em] text-fg transition-colors hover:text-accent motion-reduce:transition-none"
+        >
+          TAMIAS
+        </button>
         <span aria-hidden="true" className="h-4 w-px bg-line" />
         <span className="text-body text-muted">{VIEW_TITLES[view]}</span>
       </div>

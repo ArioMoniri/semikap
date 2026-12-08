@@ -2,10 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../lib/state/store';
 import { detectBackend } from '../lib/diagnostics/gpu';
 import { appendAudit } from '../lib/fs/audit';
-import { settingAnchorId, type NavTarget, type SettingId } from '../lib/ui/commands';
+import { settingAnchorId, type Command, type NavTarget, type SettingId } from '../lib/ui/commands';
+import { updateChecklist, withHidden, withStepDone } from '../lib/ui/getting-started';
+import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import type { PanelId, View } from '../lib/ui/workspace';
 import { PathologyShell } from './pathology/PathologyShell';
 import { BenchmarkWorkspace } from './BenchmarkWorkspace';
+import { Home } from './Home';
 import { ModelsWorkspace } from './ModelsWorkspace';
 import { SettingsPage } from './SettingsPage';
 import { StorageNotice } from './StorageNotice';
@@ -57,9 +60,15 @@ function openProfilePicker(): void {
   });
 }
 
+/** Record a Getting started step as done for the active profile. */
+function markStepDone(id: Parameters<typeof withStepDone>[1]): void {
+  const profileId = useBenchmarkStore.getState().currentProfileId;
+  if (profileId) updateChecklist(profileId, (s) => withStepDone(s, id));
+}
+
 /**
  * The application shell (spec 3.2): top bar, workspace rail, one workspace
- * at a time, status bar. Radiology stays mounted while hidden so the OHIF
+ * at a time, status bar. Home is the first-run view. Radiology stays mounted while hidden so the OHIF
  * viewer keeps its study and segmentations; the other workspaces mount on
  * first visit and then stay, so their state survives switching.
  */
@@ -97,6 +106,8 @@ export function AppShell() {
   viewRef.current = nav.view;
   const onResultReady = useCallback(() => {
     setPanel('radiology', 'export');
+    // A model result lasts until reload; the checklist keeps the step done.
+    markStepDone('run-model');
     if (viewRef.current !== 'radiology') toast('Model run finished. Review and export it in Radiology.', 'success');
   }, [setPanel]);
   const openBenchmark = useCallback((p: PanelId<'benchmark'>) => openPanel('benchmark', p), [openPanel]);
@@ -118,6 +129,24 @@ export function AppShell() {
       requestAnimationFrame(() => focusWhenReady(`#${settingAnchorId(id)}`, highlightRow));
     },
     [go]
+  );
+  // "Show getting started": un-hide the profile's checklist and go Home.
+  const showGettingStarted = useCallback(() => {
+    const profileId = useBenchmarkStore.getState().currentProfileId;
+    if (profileId) updateChecklist(profileId, (s) => withHidden(s, false));
+    goFromPalette({ view: 'home' });
+  }, [goFromPalette]);
+  const goHome = useCallback(() => go({ view: 'home' }), [go]);
+  // Home's cards, links and checklist run registry commands, as the palette does.
+  const runCommand = useCallback(
+    (c: Command) => {
+      const a = c.action;
+      if (a.kind === 'go') goFromPalette(a.to);
+      else if (a.kind === 'setting') openSetting(a.setting);
+      else if (a.kind === 'profiles') openProfilePicker();
+      else if (a.kind === 'getting-started') showGettingStarted();
+    },
+    [goFromPalette, openSetting, showGettingStarted]
   );
 
   const view = nav.view;
@@ -151,6 +180,7 @@ export function AppShell() {
       </a>
       <TopBar
         view={view}
+        onHome={goHome}
         onSearch={() => setPaletteOpen(true)}
         context={view === 'radiology' ? <StudyContext /> : undefined}
         inspector={view === 'radiology' ? { open: inspectorOpen, toggle: () => setInspectorOpen((o) => !o) } : undefined}
@@ -159,6 +189,7 @@ export function AppShell() {
       <div className="flex min-h-0 flex-1">
         <Rail nav={nav} onSelect={select} />
         <div className="flex min-h-0 min-w-0 flex-1">
+          {view === 'home' && <Home onRun={runCommand} />}
           <RadiologyWorkspace
             nav={nav}
             hidden={view !== 'radiology'}
@@ -193,6 +224,7 @@ export function AppShell() {
         onGo={goFromPalette}
         onSetting={openSetting}
         onProfiles={openProfilePicker}
+        onGettingStarted={showGettingStarted}
       />
       <Toaster />
     </div>

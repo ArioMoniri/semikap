@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   COMMAND_GROUPS,
+  HOME_LINKS,
   HOME_TASKS,
   PANEL_TITLES,
+  commandPath,
   SETTINGS,
   STATIC_COMMANDS,
   VIEW_TITLES,
@@ -84,6 +86,8 @@ describe('command registry', () => {
   it('shows the Alt+Shift shortcut of each workspace', () => {
     const ws = (id: WorkspaceId) => STATIC_COMMANDS.find((c) => c.id === `goto:${id}`);
     expect(ws('radiology')?.shortcut).toBe('Alt+Shift+1');
+    expect(ws('pathology')?.shortcut).toBe('Alt+Shift+2');
+    expect(ws('benchmark')?.shortcut).toBe('Alt+Shift+3');
     expect(ws('models')?.shortcut).toBe('Alt+Shift+4');
     expect(STATIC_COMMANDS.find((c) => c.id === 'goto:settings')?.shortcut).toBe('Alt+Shift+0');
   });
@@ -111,9 +115,63 @@ describe('command registry', () => {
     );
   });
 
-  it('marks four Home tasks', () => {
+  it('marks four Home tasks, in the order Home shows them', () => {
     expect(HOME_TASKS).toHaveLength(4);
     for (const c of HOME_TASKS) expect(c.group).toBe('tasks');
+    expect(HOME_TASKS.map((c) => [c.title, goesTo(c)])).toEqual([
+      ['Compare two models', { view: 'benchmark', panel: 'leaderboard' }],
+      ['Check a model over time', { view: 'benchmark', panel: 'monitoring' }],
+      ['Review a study', { view: 'radiology', panel: 'data' }],
+      ['Annotate', { view: 'radiology', panel: 'segment' }],
+    ]);
+    // Each card has its one sentence.
+    for (const c of HOME_TASKS) expect(c.description, c.id).toBeTruthy();
+  });
+
+  it('marks the four smaller Home links, from the same registry', () => {
+    expect(HOME_LINKS.map((c) => c.title)).toEqual([
+      'Import results from a spreadsheet',
+      "Score an agent's work-up",
+      'Try a foundation model',
+      'Search the public archive (IDC)',
+    ]);
+    for (const c of [...HOME_TASKS, ...HOME_LINKS]) {
+      expect(STATIC_COMMANDS).toContain(c);
+      expect(c.action.kind, c.id).toBe('go');
+    }
+    expect(new Set([...HOME_TASKS, ...HOME_LINKS]).size).toBe(8);
+  });
+
+  it('says where a command leads, as the page is named in the app', () => {
+    expect(HOME_TASKS.map(commandPath)).toEqual([
+      'Benchmark › Leaderboard',
+      'Benchmark › Monitoring',
+      'Radiology › Data',
+      'Radiology › Segment',
+    ]);
+    expect(commandPath(STATIC_COMMANDS.find((c) => c.id === 'goto:home')!)).toBe('Home');
+    expect(commandPath(STATIC_COMMANDS.find((c) => c.id === 'setting:theme')!)).toBe(
+      'Settings › Appearance'
+    );
+  });
+
+  it('goes Home from the palette, without a shortcut digit', () => {
+    const home = STATIC_COMMANDS.find((c) => c.id === 'goto:home');
+    expect(home?.title).toBe('Home');
+    expect(home?.group).toBe('goto');
+    expect(home?.shortcut).toBeUndefined();
+    expect(goesTo(home)).toEqual({ view: 'home' });
+    expect(VIEW_TITLES.home).toBe('Home');
+    expect(flat('home')[0]?.id).toBe('goto:home');
+    expect(flat('go to home')[0]?.id).toBe('goto:home');
+  });
+
+  it('"Show getting started" brings the checklist back', () => {
+    const c = flat('show getting started')[0];
+    expect(c?.title).toBe('Show getting started');
+    expect(c?.action).toEqual({ kind: 'getting-started' });
+    expect(c?.where).toBe('Home');
+    expect(flat('checklist')[0]?.id).toBe(c?.id);
   });
 
   it('every navigation target names a real panel', () => {
@@ -335,6 +393,14 @@ describe('navigation', () => {
     const rad = goTo(defaultNav(), { view: 'radiology' });
     expect(rad.view).toBe('radiology');
     expect(rad.collapsed.radiology).toBe(false);
+  });
+
+  it('goes Home, keeping each workspace as it was', () => {
+    const start = selectPanel(defaultNav(), 'benchmark', 'traces');
+    const nav = goTo(start, { view: 'home' });
+    expect(nav.view).toBe('home');
+    expect(nav.panel).toEqual(start.panel);
+    expect(goTo(nav, { view: 'home' })).toEqual(nav);
   });
 
   it('a workspace without a panel keeps the panel it had', () => {

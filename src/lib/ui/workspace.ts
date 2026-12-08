@@ -9,7 +9,14 @@
 
 export const WORKSPACES = ['radiology', 'pathology', 'benchmark', 'models'] as const;
 export type WorkspaceId = (typeof WORKSPACES)[number];
-export type View = WorkspaceId | 'settings';
+/**
+ * Home (UX spec §4) is a view but not a workspace: it has no panels, no left
+ * panel to collapse and no Alt+Shift digit, and the workspace list (and so
+ * every shortcut) stays as it was.
+ */
+export type View = WorkspaceId | 'home' | 'settings';
+/** A view Settings can return to. */
+export type Place = Exclude<View, 'settings'>;
 
 /** Panels each workspace offers, in display order; the first is the default. */
 export const PANELS = {
@@ -87,8 +94,8 @@ function resolvePanel<W extends WorkspaceId>(ws: W, slug: string | null): PanelI
 
 export interface NavState {
   view: View;
-  /** The workspace shown before Settings opened (Settings → Exit returns here). */
-  lastWorkspace: WorkspaceId;
+  /** The view shown before Settings opened (Settings → Exit returns here). */
+  lastWorkspace: Place;
   panel: { [W in WorkspaceId]: PanelId<W> | null };
   collapsed: Record<WorkspaceId, boolean>;
 }
@@ -104,18 +111,23 @@ function isWorkspace(v: unknown): v is WorkspaceId {
   return typeof v === 'string' && (WORKSPACES as readonly string[]).includes(v);
 }
 
+function isPlace(v: unknown): v is Place {
+  return v === 'home' || isWorkspace(v);
+}
+
 function isView(v: unknown): v is View {
-  return v === 'settings' || isWorkspace(v);
+  return v === 'settings' || isPlace(v);
 }
 
 function isPanel<W extends WorkspaceId>(ws: W, v: unknown): v is PanelId<W> {
   return typeof v === 'string' && (PANELS[ws] as readonly string[]).includes(v);
 }
 
+/** First run: Home. A stored state or the URL hash replaces it. */
 export function defaultNav(): NavState {
   return {
-    view: 'radiology',
-    lastWorkspace: 'radiology',
+    view: 'home',
+    lastWorkspace: 'home',
     panel: { radiology: 'data', pathology: null, benchmark: 'score', models: 'registry' },
     collapsed: { radiology: false, pathology: false, benchmark: false, models: false },
   };
@@ -127,7 +139,7 @@ export function sanitizeNav(raw: unknown): NavState {
   if (!raw || typeof raw !== 'object') return nav;
   const r = raw as Partial<Record<keyof NavState, unknown>>;
   if (isView(r.view)) nav.view = r.view;
-  if (isWorkspace(r.lastWorkspace)) nav.lastWorkspace = r.lastWorkspace;
+  if (isPlace(r.lastWorkspace)) nav.lastWorkspace = r.lastWorkspace;
   if (nav.view !== 'settings') nav.lastWorkspace = nav.view;
   const panel = (r.panel ?? {}) as Record<string, unknown>;
   const collapsed = (r.collapsed ?? {}) as Record<string, unknown>;
@@ -161,12 +173,14 @@ export function storeNav(nav: NavState, store: NavStore | null = defaultStore())
 
 /**
  * Rail click. Choosing another workspace switches to it with its own panel
- * state; choosing the workspace already shown toggles its left panel.
+ * state; choosing the workspace already shown toggles its left panel. Home
+ * has no left panel: choosing it again changes nothing.
  */
 export function selectView(nav: NavState, target: View): NavState {
   if (target === 'settings') {
     return nav.view === 'settings' ? closeSettings(nav) : { ...nav, view: 'settings' };
   }
+  if (target === 'home') return nav.view === 'home' ? nav : { ...nav, view: 'home', lastWorkspace: 'home' };
   if (nav.view === target) {
     return { ...nav, collapsed: { ...nav.collapsed, [target]: !nav.collapsed[target] } };
   }
@@ -207,7 +221,7 @@ export function parseHash(hash: string): { view: View; panel: string | null } | 
 }
 
 export function navToHash(nav: NavState): string {
-  if (nav.view === 'settings') return '#/settings';
+  if (nav.view === 'settings' || nav.view === 'home') return `#/${nav.view}`;
   const panel = nav.panel[nav.view];
   return panel ? `#/${nav.view}/${panel}` : `#/${nav.view}`;
 }
@@ -217,6 +231,7 @@ export function navFromHash(nav: NavState, hash: string): NavState {
   const parsed = parseHash(hash);
   if (!parsed) return nav;
   if (parsed.view === 'settings') return { ...nav, view: 'settings' };
+  if (parsed.view === 'home') return { ...nav, view: 'home', lastWorkspace: 'home' };
   const ws = parsed.view;
   const next: NavState = { ...nav, view: ws, lastWorkspace: ws };
   const panel = resolvePanel(ws, parsed.panel);
@@ -244,7 +259,8 @@ export function historyUpdate(
 
 /**
  * Keyboard shortcut for a workspace: Alt+Shift+1…4, Alt+Shift+0 for
- * Settings (Option+Shift on a Mac). Plain Alt+digit is left to the browser,
+ * Settings (Option+Shift on a Mac). Home has no digit, so the digits mean
+ * what they always did; the wordmark, the rail and the palette go Home. Plain Alt+digit is left to the browser,
  * which switches tabs with it on Linux and Windows. Matched on the physical
  * key, so it works on any layout, and ignored while typing in a field.
  */

@@ -93,7 +93,7 @@ test('a drop whose entries fail (WebKit) is read from the files and opens on the
       } as unknown as FileSystemEntry;
     };
   });
-  await page.goto('/');
+  await page.goto('/#/radiology');
   await waitForViewer(page);
   await openCtAvm(page);
   const frame = await ohifFrame(page);

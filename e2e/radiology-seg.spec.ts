@@ -74,7 +74,7 @@ test.describe('DICOM-SEG in OHIF', () => {
     // Opening the series again replaces the study with the model result.
     page.on('dialog', (d) => void d.accept());
     await captureSaves(page);
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
     let frame = await openCtAvm(page);
     await runThresholdModel(page, frame);
@@ -122,7 +122,7 @@ test.describe('DICOM-SEG in OHIF', () => {
   test('a DICOM-SEG opened on its own joins the study it labels, or says what is missing', async ({ page }) => {
     page.on('dialog', (d) => void d.accept());
     await captureSaves(page);
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
     const frame = await openCtAvm(page);
     await runThresholdModel(page, frame);
@@ -162,7 +162,7 @@ test.describe('DICOM-SEG in OHIF', () => {
   test('a local DICOM series opened again after its NIfTI shows its middle slice', async ({ page }) => {
     page.on('dialog', (d) => void d.accept());
     await captureSaves(page);
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
     let frame = await openCtAvm(page);
     await runThresholdModel(page, frame);
@@ -193,7 +193,7 @@ test.describe('DICOM-SEG in OHIF', () => {
     page.on('console', (m) => {
       if (m.type() === 'error' && /EvalError|Content Security Policy/.test(m.text())) errors.push(m.text());
     });
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
     await page.getByRole('radio', { name: 'Public archive (IDC)' }).click();
     await page.getByLabel('Collection').selectOption('lidc_idri');

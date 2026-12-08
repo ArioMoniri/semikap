@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
 /**
- * The shell: every workspace is reachable by mouse and by keyboard, Back and
- * Forward move between workspaces, focus lands in the workspace shown, the
+ * The shell: a first run lands on Home (PR 7); every workspace is reachable
+ * by mouse and by keyboard, Back and Forward move between workspaces, focus lands in the workspace shown, the
  * OHIF viewer is never reloaded by a switch, nothing logs a console error,
  * and (with UPDATE_SCREENSHOTS=1) the README screenshots in
  * docs/assets/screenshots/ are regenerated.
@@ -13,7 +13,7 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 const VIEWPORT = { width: 1440, height: 900 };
 test.use({ viewport: VIEWPORT });
 
-type View = 'radiology' | 'pathology' | 'benchmark' | 'models' | 'settings';
+type View = 'home' | 'radiology' | 'pathology' | 'benchmark' | 'models' | 'settings';
 
 const VIEWS: ReadonlyArray<{ id: View; label: string; key: string }> = [
   { id: 'radiology', label: 'Radiology', key: 'Alt+Shift+1' },
@@ -26,6 +26,10 @@ const VIEWS: ReadonlyArray<{ id: View; label: string; key: string }> = [
 /** Resolves when the given view is the one on screen. */
 async function expectView(page: Page, view: View): Promise<void> {
   switch (view) {
+    case 'home':
+      await expect(page.getByRole('main', { name: 'Home' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'What do you want to do?' })).toBeVisible();
+      break;
     case 'radiology':
       await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
       await expect(page.getByRole('region', { name: 'Image viewer' })).toBeVisible();
@@ -69,9 +73,10 @@ async function waitForOhif(page: Page): Promise<void> {
 
 test('every workspace is reachable with the mouse', async ({ page }) => {
   const errors = watchErrors(page);
+  // A first run (no hash, nothing stored) lands on Home.
   await page.goto('/');
-  await expectView(page, 'radiology');
-  for (const v of [...VIEWS.slice(1), VIEWS[0]!]) {
+  await expectView(page, 'home');
+  for (const v of [...VIEWS, { id: 'home' as const, label: 'Home' }]) {
     const button = rail(page).getByRole('button', { name: v.label, exact: true });
     await button.click();
     await expectView(page, v.id);
@@ -88,7 +93,7 @@ test('every workspace is reachable with the mouse', async ({ page }) => {
 
 test('every workspace is reachable with the keyboard', async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto('/');
+  await page.goto('/#/radiology');
   await expectView(page, 'radiology');
 
   // Alt+Shift+digit shortcuts; each moves focus into the workspace shown.
@@ -145,6 +150,8 @@ test('the skip link is the first Tab stop and moves focus into the workspace', a
 test('Back and Forward move between workspaces and panels', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/');
+  await expectView(page, 'home');
+  await rail(page).getByRole('button', { name: 'Radiology', exact: true }).click();
   await expectView(page, 'radiology');
   await rail(page).getByRole('button', { name: 'Benchmark', exact: true }).click();
   await expectView(page, 'benchmark');
@@ -159,6 +166,9 @@ test('Back and Forward move between workspaces and panels', async ({ page }) => 
   await expect(page.getByRole('heading', { level: 1, name: 'Score cases' })).toBeVisible();
   await page.goBack();
   await expectView(page, 'radiology');
+  await page.goBack();
+  await expectView(page, 'home');
+  await page.goForward();
   await page.goForward();
   await expectView(page, 'benchmark');
   await page.goForward();
@@ -198,7 +208,7 @@ test('the Settings theme control follows the top-bar toggle', async ({ page }) =
 
 test('switching workspaces never reloads the OHIF viewer', async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto('/');
+  await page.goto('/#/radiology');
   await waitForOhif(page);
   const frame = page.locator('iframe[title="OHIF viewer"]');
   // A marker on the frame's window survives only if the frame is never
@@ -210,7 +220,8 @@ test('switching workspaces never reloads the OHIF viewer', async ({ page }) => {
       (window as Window & { __ohifLoads?: number }).__ohifLoads! += 1;
     });
   });
-  for (const v of [...VIEWS.slice(1), VIEWS[0]!, VIEWS[2]!, VIEWS[0]!]) {
+  const HOME = { id: 'home' as const, label: 'Home' };
+  for (const v of [...VIEWS.slice(1), VIEWS[0]!, HOME, VIEWS[2]!, VIEWS[0]!]) {
     await rail(page).getByRole('button', { name: v.label, exact: true }).click();
     await expectView(page, v.id);
   }
@@ -227,7 +238,7 @@ test('switching workspaces never reloads the OHIF viewer', async ({ page }) => {
 });
 
 test('workspace shortcuts work while the OHIF viewer has focus', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#/radiology');
   await waitForOhif(page);
   await page.locator('iframe[title="OHIF viewer"]').evaluate((el: HTMLIFrameElement) => {
     el.focus();
@@ -241,15 +252,17 @@ test('workspace shortcuts work while the OHIF viewer has focus', async ({ page }
 });
 
 test('icon-only buttons have accessible names', async ({ page }) => {
-  await page.goto('/');
-  await expectView(page, 'radiology');
-  const unnamed = await page.evaluate(() =>
-    Array.from(document.querySelectorAll('button'))
-      .filter((b) => b.offsetParent !== null)
-      .filter((b) => !(b.getAttribute('aria-label') || b.textContent?.trim() || b.getAttribute('aria-labelledby')))
-      .map((b) => b.outerHTML.slice(0, 120))
-  );
-  expect(unnamed).toEqual([]);
+  for (const view of ['home', 'radiology'] as const) {
+    await page.goto(`/#/${view}`);
+    await expectView(page, view);
+    const unnamed = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('button'))
+        .filter((b) => b.offsetParent !== null)
+        .filter((b) => !(b.getAttribute('aria-label') || b.textContent?.trim() || b.getAttribute('aria-labelledby')))
+        .map((b) => b.outerHTML.slice(0, 120))
+    );
+    expect(unnamed, view).toEqual([]);
+  }
 });
 
 const MAX_PNG_BYTES = 600 * 1024;

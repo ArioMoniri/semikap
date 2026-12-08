@@ -1,7 +1,7 @@
 /**
  * The command registry (UX spec 6): one list of everything the command
- * palette can find, so the rail, the palette and (later) Home cannot drift
- * apart. Commands are data: what they are called, the words that find them,
+ * palette can find, so the rail, the palette and Home cannot drift apart.
+ * Home's task cards and links are entries here (HOME_TASKS, HOME_LINKS). Commands are data: what they are called, the words that find them,
  * and where they lead. The shell runs them (src/components/shell/CommandPalette.tsx).
  *
  * Pure, so ranking and coverage are unit-tested (tests/commands.test.ts).
@@ -25,6 +25,7 @@ import {
 
 /** Name of each view, as the rail and top bar show it. */
 export const VIEW_TITLES: Record<View, string> = {
+  home: 'Home',
   radiology: 'Radiology',
   pathology: 'Pathology',
   benchmark: 'Benchmark',
@@ -223,8 +224,9 @@ export const GROUP_LABELS: Record<CommandGroup, string> = {
   help: 'Help',
 };
 
-/** A place in the app: Settings, or a workspace and optionally one of its panels. */
+/** A place in the app: Home, Settings, or a workspace and optionally one of its panels. */
 export type NavTarget =
+  | { view: 'home' }
   | { view: 'settings' }
   | { [W in WorkspaceId]: { view: W; panel?: PanelId<W> } }[WorkspaceId];
 
@@ -233,7 +235,9 @@ export type CommandAction =
   | { kind: 'setting'; setting: SettingId }
   | { kind: 'term'; term: string }
   /** Open the profile picker in the top bar. */
-  | { kind: 'profiles' };
+  | { kind: 'profiles' }
+  /** Show the Getting started checklist on Home again (after it was hidden). */
+  | { kind: 'getting-started' };
 
 export interface Command {
   id: string;
@@ -252,6 +256,7 @@ export interface Command {
 
 /** Extra words for workspaces and panels: the renames of spec 9.2 and plain synonyms. */
 const VIEW_KEYWORDS: Record<View, string[]> = {
+  home: ['go to home', 'start', 'start page', 'what do you want to do', 'recent', 'continue'],
   radiology: ['review', 'viewer', 'ohif', 'ct', 'mr', 'scan', 'study'],
   pathology: ['review', 'slide', 'whole-slide', 'wsi', 'microscope', 'histology'],
   benchmark: ['evaluate', 'evaluation', 'compare', 'comparisons'],
@@ -315,7 +320,17 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
 };
 
 function gotoCommands(): Command[] {
-  const out: Command[] = [];
+  // Home has no shortcut digit (Alt+Shift+1… keep their workspaces).
+  const out: Command[] = [
+    {
+      id: 'goto:home',
+      title: VIEW_TITLES.home,
+      group: 'goto',
+      keywords: ['home', ...VIEW_KEYWORDS.home],
+      where: 'Workspace',
+      action: { kind: 'go', to: { view: 'home' } },
+    },
+  ];
   WORKSPACES.forEach((ws, i) => {
     out.push({
       id: `goto:${ws}`,
@@ -358,11 +373,29 @@ function gotoCommands(): Command[] {
 /** Tasks: verbs phrased as outcomes (spec 6). */
 const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   {
-    id: 'task:open-study',
-    title: 'Open a study',
-    description: 'Open a CT or MR scan from this computer',
-    keywords: ['open', 'load', 'file', 'folder', 'dicom', 'nifti', 'image', 'scan', 'series'],
+    id: 'task:review-study',
+    title: 'Review a study',
+    description: 'Open a CT or MR scan, run a model on it and check the result in the viewer',
+    keywords: [
+      'open a study',
+      'open',
+      'load',
+      'file',
+      'folder',
+      'dicom',
+      'nifti',
+      'image',
+      'scan',
+      'series',
+    ],
     action: { kind: 'go', to: { view: 'radiology', panel: 'data' } },
+  },
+  {
+    id: 'task:annotate',
+    title: 'Annotate',
+    description: 'Outline structures with a click or a box, then export the masks',
+    keywords: ['label', 'draw', 'outline', 'mask', 'segment', 'label list'],
+    action: { kind: 'go', to: { view: 'radiology', panel: 'segment' } },
   },
   {
     id: 'task:open-example',
@@ -416,9 +449,9 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   {
     id: 'task:compare-models',
     title: 'Compare two models',
-    description: 'Run both on the same cases and see which is better',
-    keywords: ['compare', 'versus', 'vs', 'batch', 'benchmark', 'evaluate'],
-    action: { kind: 'go', to: { view: 'benchmark', panel: 'score' } },
+    description: 'Score both on the same cases and see which is better',
+    keywords: ['compare', 'versus', 'vs', 'benchmark', 'evaluate', 'comparison', 'example pair'],
+    action: { kind: 'go', to: { view: 'benchmark', panel: 'leaderboard' } },
   },
   {
     id: 'task:is-difference-real',
@@ -523,9 +556,9 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   },
   {
     id: 'task:agent-workups',
-    title: 'Score agent work-ups',
+    title: "Score an agent's work-up",
     description: "Score each step of a diagnostic agent's reasoning",
-    keywords: ['agent', 'traces', 'reasoning', 'llm'],
+    keywords: ['agent work-ups', 'agent', 'traces', 'reasoning', 'llm'],
     action: { kind: 'go', to: { view: 'benchmark', panel: 'traces' } },
   },
   {
@@ -537,9 +570,18 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   },
   {
     id: 'task:try-foundation',
-    title: 'Try an encoder or a vision-language model',
-    description: 'Embed an image, ask a question about it, or benchmark encoders',
-    keywords: ['foundation', 'encoder', 'vlm', 'jepa', 'embedding', 'florence'],
+    title: 'Try a foundation model',
+    description: 'Embed an image with an encoder, ask a vision-language model about it, or benchmark encoders',
+    keywords: [
+      'encoder or vision-language model',
+      'vision-language model',
+      'foundation',
+      'encoder',
+      'vlm',
+      'jepa',
+      'embedding',
+      'florence',
+    ],
     action: { kind: 'go', to: { view: 'models', panel: 'foundation' } },
   },
   {
@@ -560,20 +602,36 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     ],
     action: { kind: 'profiles' },
   },
+  {
+    id: 'task:show-getting-started',
+    title: 'Show getting started',
+    description: 'Bring back the five-step checklist on Home',
+    keywords: ['getting started', 'checklist', 'onboarding', 'tour', 'first steps'],
+    action: { kind: 'getting-started' },
+  },
 ];
 
-/** The tasks Home shows and the palette offers before you type. */
+/** The task cards on Home (UX spec §4), in order; the palette offers them before you type. */
 const HOME_TASK_IDS = [
-  'task:open-study',
-  'task:run-model',
   'task:compare-models',
   'task:check-over-time',
+  'task:review-study',
+  'task:annotate',
+];
+
+/** The line of smaller links under Home's task cards. */
+const HOME_LINK_IDS = [
+  'task:import-results',
+  'task:agent-workups',
+  'task:try-foundation',
+  'task:search-idc',
 ];
 
 function whereOf(a: CommandAction): string {
   if (a.kind === 'go') return VIEW_TITLES[a.to.view];
   if (a.kind === 'setting') return 'Settings';
   if (a.kind === 'profiles') return 'Profiles';
+  if (a.kind === 'getting-started') return VIEW_TITLES.home;
   return 'Glossary';
 }
 
@@ -631,9 +689,32 @@ export const STATIC_COMMANDS: readonly Command[] = [
   ...helpCommands(),
 ];
 
-export const HOME_TASKS: readonly Command[] = HOME_TASK_IDS.map(
-  (id) => STATIC_COMMANDS.find((c) => c.id === id)!
-);
+const byId = (id: string): Command => STATIC_COMMANDS.find((c) => c.id === id)!;
+
+export const HOME_TASKS: readonly Command[] = HOME_TASK_IDS.map(byId);
+export const HOME_LINKS: readonly Command[] = HOME_LINK_IDS.map(byId);
+
+/** A static command by id (Home's checklist starts its steps with these). */
+export function commandById(id: string): Command | undefined {
+  return STATIC_COMMANDS.find((c) => c.id === id);
+}
+
+/**
+ * Where a command leads, named as the app names the page: "Benchmark ›
+ * Leaderboard", "Settings › Storage", "Home".
+ */
+export function commandPath(c: Command): string {
+  const a = c.action;
+  if (a.kind === 'go') {
+    const to = a.to;
+    if (to.view === 'home' || to.view === 'settings' || !('panel' in to) || !to.panel)
+      return VIEW_TITLES[to.view];
+    const panel = (PANEL_TITLES[to.view] as Record<string, string>)[to.panel];
+    return `${VIEW_TITLES[to.view]} › ${panel}`;
+  }
+  if (a.kind === 'setting') return `Settings › ${setting(a.setting).section}`;
+  return c.where;
+}
 
 const MAX_RECENT = 8;
 
@@ -861,6 +942,7 @@ export function matchRange(title: string, query: string): [number, number] | nul
  */
 export function goTo(nav: NavState, to: NavTarget): NavState {
   if (to.view === 'settings') return nav.view === 'settings' ? nav : { ...nav, view: 'settings' };
+  if (to.view === 'home') return nav.view === 'home' ? nav : { ...nav, view: 'home', lastWorkspace: 'home' };
   if ('panel' in to && to.panel) return selectPanel(nav, to.view, to.panel as never);
   return {
     ...nav,

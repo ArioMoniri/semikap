@@ -56,7 +56,7 @@ const FILES = [
 
 test('readers are compared, fused with STAPLE and set against a model', async ({ page }) => {
   test.setTimeout(300_000);
-  await page.goto('/');
+  await page.goto('/#/radiology');
   await waitForViewer(page);
   await openCtAvm(page);
 

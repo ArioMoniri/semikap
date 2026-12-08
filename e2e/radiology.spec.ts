@@ -118,7 +118,7 @@ test.describe('radiology viewer (OHIF)', () => {
   test('opens a local NIfTI in OHIF and shows a model result as a segmentation', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
 
     // 1) CT_AVM.nii.gz → OHIF viewport renders a non-blank image.
@@ -215,7 +215,7 @@ test.describe('radiology viewer (OHIF)', () => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await captureSaves(page);
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
     await dropFiles(page.getByTestId('image-dropzone'), [example('CT_AVM.nii.gz')]);
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
@@ -307,7 +307,7 @@ test.describe('radiology viewer (OHIF)', () => {
   });
 
   test('opens an IDC CT series in OHIF', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
     await page.getByRole('radio', { name: 'Public archive (IDC)' }).click();
     await page.getByPlaceholder('e.g. TCGA-CC-A8KK').fill('LIDC-IDRI-0001');

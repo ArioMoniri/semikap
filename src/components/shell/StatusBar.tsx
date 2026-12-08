@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useAppStore } from '../../lib/state/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { getProfile } from '../../lib/workspace/profiles';
+import { PRIVACY_NOTE } from '../../lib/ui/privacy';
 import { StatusDot } from '../ui/Tag';
 import { cn } from '../../lib/ui/cn';
 
@@ -87,7 +88,7 @@ export function StatusBar() {
       </div>
       <div className="flex min-w-0 items-stretch">
         <Item title="Results and models are saved under this local profile.">Profile {profile?.name ?? 'none'}</Item>
-        <Item title="Images, masks and results stay on this device. The only network requests are downloads you start (models, examples, IDC).">
+        <Item title={PRIVACY_NOTE}>
           {online ? 'No network uploads' : <StatusDot status="neutral">Offline · no network uploads</StatusDot>}
         </Item>
         <Item>Research use only</Item>
