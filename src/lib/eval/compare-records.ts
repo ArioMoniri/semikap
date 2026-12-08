@@ -481,7 +481,7 @@ export function describeClassificationComparison(c: ClassificationRunComparison)
   return [
     `${count(c.n, 'paired case')} (${c.nPos} positive, ${c.nNeg} negative)${c.patients !== undefined ? ` from ${count(c.patients, 'patient')}` : ''}`,
     `AUROC A ${f3(d.auc1)} (${lvl}% CI ${f3(d.auc1Ci[0])} to ${f3(d.auc1Ci[1])}) · B ${f3(d.auc2)} (${lvl}% CI ${f3(d.auc2Ci[0])} to ${f3(d.auc2Ci[1])})`,
-    `ΔAUC (A − B) ${f3(d.aucDiff)}, ${lvl}% CI ${f3(d.ciLow)} to ${f3(d.ciHigh)} · ${d.test}: z ${f3(d.z)}, p ${formatP(d.pValue)}`,
+    `ΔAUC (A − B) ${f3(d.aucDiff)}, ${lvl}% CI ${f3(d.ciLow)} to ${f3(d.ciHigh)} · ${d.test}: z ${f3(d.z)}, p ${formatP(d.pValue, { digits: 4 })}`,
     `Brier A ${f3(c.brier.scoreA)} · B ${f3(c.brier.scoreB)} · Δ ${f3(c.brier.meanDiff)}, ${lvl}% CI ${f3(c.brier.ciLow)} to ${f3(c.brier.ciHigh)} (${units})`,
     ...c.notes,
   ];

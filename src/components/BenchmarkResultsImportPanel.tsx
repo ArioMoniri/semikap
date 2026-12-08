@@ -20,6 +20,8 @@ import { Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count } from '../lib/ui/format';
 
+const metricLabel = (k: FractionMetric): string => (k === 'dice' ? 'Dice' : 'IoU');
+
 function download(name: string, text: string, type: string): void {
   const blob = new Blob([text], { type });
   const url = URL.createObjectURL(blob);
@@ -68,7 +70,7 @@ export function BenchmarkResultsImportPanel() {
       setRecords([...byId.values()]);
       const models = [...new Set(rows.map((r) => r.model))];
       const scaled = fromPercent.length
-        ? `Divided the ${fromPercent.map((k) => (k === 'dice' ? 'Dice' : 'IoU')).join(' and ')} values by 100 (the file gives them in percent). `
+        ? `Divided the ${fromPercent.map(metricLabel).join(' and ')} values by 100 (the file gives them in percent). `
         : '';
       setNotice(
         `${scaled}Imported ${count(rows.length, 'row')} for ${count(models.length, 'model')}: ${models.join(', ')}. ` +
@@ -120,7 +122,7 @@ export function BenchmarkResultsImportPanel() {
       {error && <div className="text-danger">{error}</div>}
       {percentRetry && (
         <Button size="sm" variant="secondary" onClick={() => void onFile(percentRetry.file, percentRetry.columns)}>
-          These look like percentages — divide by 100
+          These look like percentages — divide {percentRetry.columns.map(metricLabel).join(' and ')} by 100
         </Button>
       )}
     </section>

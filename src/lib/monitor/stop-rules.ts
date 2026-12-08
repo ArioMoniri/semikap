@@ -17,7 +17,7 @@ import type { AuditEvent, AuditRecord } from './audit-log';
 import { splitWindows, type DriftAlarm, type DriftLayer, type WindowConfig } from './drift';
 import type { EmbeddingDriftResult } from './embedding-drift';
 import type { MonitorRecord } from './schema';
-import { formatP } from '../ui/format';
+import { pClause, pDigitsFor } from '../ui/format';
 import { scanIdentifierText, type PhiWarning } from '../benchmark/network-log';
 
 export type StopDecision = 'continue' | 'pause' | 'retrain-escalate';
@@ -53,6 +53,7 @@ export interface StopRuleAlarm {
   pUnadjusted?: number;
   pAdjustment?: DriftAlarm['pAdjustment'];
   statisticName?: string;
+  alpha?: number;
   /** Exam at which a sequential detector crossed its limit; absent for window tests and embedding drift. */
   accessionNumber?: string;
   at?: string;
@@ -100,6 +101,8 @@ export interface StopRuleTrigger {
   pAdjustment?: 'holm' | 'bonferroni';
   /** Name of `statistic`: "KS D", "chi-square", "z", "PSI", "MMD²", "AUC". */
   statisticName?: string;
+  /** See {@link DriftAlarm.alpha}: the α the p-value also had to be below. */
+  alpha?: number;
   /** Exam (pseudonymised id) and date at which a sequential detector crossed its limit. */
   onsetExamId?: string;
   onsetAt?: string;
@@ -164,18 +167,24 @@ const alphaText = (n: number | null) => (n === null ? 'n/a' : String(Number(n.to
  * What the alarm compared, for the stop-rule card and the report. A window
  * test reads "Holm-adjusted p = 0.007 (alarm when p < α = 0.01); KS D =
  * 0.291": the p-value is what crossed α, the statistic is context. Other
- * rules read "Statistic 4.210, threshold 4.000". A record written before the
+ * rules read "Statistic 4.210, threshold 4.000"; the domain classifier, which
+ * needs both, reads "AUC = 0.830 and p < 0.001 (alarm when AUC ≥ 0.700 and
+ * p < α = 0.01)". A record written before the
  * p-value was stored says that α applies to a p-value it does not hold.
  */
 export function comparedText(t: StopRuleTrigger): string {
   if (t.compared === 'p-value') {
     const adj = t.pAdjustment === 'holm' ? 'Holm-adjusted ' : t.pAdjustment === 'bonferroni' ? 'Bonferroni-adjusted ' : '';
-    return `${adj}p = ${formatP(t.pValue)} (alarm when p < α = ${alphaText(t.threshold)}); ${t.statisticName ?? 'statistic'} = ${num3(t.statistic)}`;
+    return `${adj}${pClause(t.pValue, { digits: pDigitsFor(t.threshold) })} (alarm when p < α = ${alphaText(t.threshold)}); ${t.statisticName ?? 'statistic'} = ${num3(t.statistic)}`;
   }
   if (t.compared === undefined && LEGACY_ALPHA_RULES.has(t.rule)) {
     return `Statistic ${num3(t.statistic)}; α ${alphaText(t.threshold)} applies to the p-value, which this record does not hold`;
   }
-  const p = t.pValue !== undefined && t.pValue !== null ? `; p = ${formatP(t.pValue)}` : '';
+  if (t.alpha !== undefined) {
+    const name = t.statisticName ?? 'Statistic';
+    return `${name} = ${num3(t.statistic)} and ${pClause(t.pValue, { digits: pDigitsFor(t.alpha) })} (alarm when ${name} ≥ ${num3(t.threshold)} and p < α = ${alphaText(t.alpha)})`;
+  }
+  const p = t.pValue !== undefined && t.pValue !== null ? `; ${pClause(t.pValue)}` : '';
   return `Statistic ${num3(t.statistic)}, threshold ${num3(t.threshold)}${p}`;
 }
 
@@ -237,6 +246,7 @@ export function stopRuleTriggers(
         ...(a.pUnadjusted !== undefined ? { pUnadjusted: finite(a.pUnadjusted) } : {}),
         ...(a.pAdjustment !== undefined ? { pAdjustment: a.pAdjustment } : {}),
         ...(a.statisticName !== undefined ? { statisticName: a.statisticName } : {}),
+        ...(a.alpha !== undefined ? { alpha: a.alpha } : {}),
         ...(a.accessionNumber !== undefined ? { onsetExamId: a.accessionNumber } : {}),
         ...(a.at !== undefined ? { onsetAt: a.at } : {}),
         message: a.message,
@@ -338,7 +348,7 @@ export function decisionEvent(
   if (!reason) throw new Error('a reason is required');
   if (!decidedBy) throw new Error('who decided is required');
   if (!input.identifiersConfirmed) {
-    const warnings = scanIdentifierText([reason], 'decision reason');
+    const warnings = scanIdentifierText([reason], 'decision reason', { freeText: true });
     if (warnings.length > 0) throw new ReasonNeedsConfirmation(warnings);
   }
   return {

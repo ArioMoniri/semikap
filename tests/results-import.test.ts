@@ -205,6 +205,23 @@ describe('parseSegResultsCsv — metric ranges (#56)', () => {
     expect(rows.map((r) => r.iou)).toEqual([0.8, 0.7, 0.6, 0]);
   });
 
+  it('offers divide-by-100 only with at least two non-zero values and a maximum above 1.5', () => {
+    const percentCols = (csv: string): string[] => {
+      try {
+        parseSegResultsCsv(csv);
+      } catch (e) {
+        if (e instanceof MetricRangeError) return e.percentColumns;
+        throw e;
+      }
+      return ['parsed'];
+    };
+    // One non-zero value out of range: could be a typo, not a percent column.
+    expect(percentCols(['caseId,model,dice', 'c1,A,87.6', 'c2,A,0', 'c3,A,0'].join('\n'))).toEqual([]);
+    // Values just above 1 (1.2, 1.4): too small to be percent Dice.
+    expect(percentCols(['caseId,model,dice', 'c1,A,1.2', 'c2,A,1.4'].join('\n'))).toEqual([]);
+    expect(percentCols(['caseId,model,dice', 'c1,A,1.2', 'c2,A,86'].join('\n'))).toEqual(['dice']);
+  });
+
   it('accepts the bounds and an infinite HD95', () => {
     const ok = ['caseId,model,dice,iou,hd95,assd', 'c1,A,0,0,0,0', 'c2,A,1,1,inf,0.5'].join('\n');
     const rows = parseSegResultsCsv(ok);

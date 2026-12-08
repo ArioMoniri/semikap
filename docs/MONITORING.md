@@ -345,19 +345,20 @@ What was compared depends on the rule (`compared` in the record):
 | Rule | `compared` | `threshold` | The card reads |
 |---|---|---|---|
 | Bernoulli CUSUM, Page–Hinkley, PSI, new category | `statistic` | h, λ, the PSI limit or the minimum count, on the statistic's scale | "Statistic 4.210, threshold 4.000" |
-| Domain classifier (embedding drift) | `statistic` | the AUC limit; the p-value is kept as `pValue` | "Statistic 0.810, threshold 0.700; p = 0.003" |
+| Domain classifier (embedding drift) | `statistic` | the AUC limit; the p-value is kept as `pValue` and the α it had to be below as `alpha` | "AUC = 0.810 and p = 0.003 (alarm when AUC ≥ 0.700 and p < α = 0.01)" |
 | KS, chi-square (input fields) | `p-value` | α; `pValue` is the Holm-adjusted p, `pUnadjusted` the raw p | "Holm-adjusted p = 0.007 (alarm when p < α = 0.01); KS D = 0.291" |
 | KS on the AI score, agreement z-test, MMD | `p-value` | α (the warning level for a warning) | "p = 0.002 (alarm when p < α = 0.01); z = -3.100" |
 | KS on PCA (embedding drift) | `p-value` | α; `pValue` is Bonferroni-adjusted over the components | "Bonferroni-adjusted p = … (alarm when p < α = 0.01); KS D = …" |
 
 `statisticName` names the statistic ("KS D", "chi-square", "z", "PSI", "MMD²", "AUC").
-`compared`, `pValue`, `pUnadjusted`, `pAdjustment` and `statisticName` were added after 0.15.0; no
+`compared`, `pValue`, `pUnadjusted`, `pAdjustment`, `statisticName` and `alpha` were added after 0.15.0; no
 field was renamed or removed, so older logs still verify and read. An older record has no
 `compared`: for its KS, chi-square, z-test and KS-on-PCA events `threshold` is α and the p-value was
 not stored, and the card says so ("α 0.01 applies to the p-value, which this record does not
 hold") rather than suggest the statistic crossed α. (Older MMD events stored the 95th percentile
-of MMD² under no change as `threshold`, on the statistic's scale.) The p-value is shown as "<
-0.001" below 0.001.
+of MMD² under no change as `threshold`, on the statistic's scale.) The p-value reads "p < 0.001"
+below 0.001; when α is 0.001 or smaller it gets one more decimal than α (α = 0.001: "p = 0.0004"),
+so the comparison with α can be read off.
 
 The panel lists the events under **Stop rules**, newest first. Each one waiting for a decision
 has a form: **Continue**, **Pause the model** or **Retrain or escalate**, a reason (required) and
@@ -366,11 +367,17 @@ decision is kept, and the latest one is the event's status. TAMIAS does not stop
 itself: it records what the people responsible decided.
 
 The reason goes into the audit log, which cannot be edited, so the form says "Don't type patient
-names or IDs." and runs the bundle's identifier scan on the reason before it is logged
-(`decisionEvent` in `stop-rules.ts`, `scanIdentifierText` in `src/lib/benchmark/network-log.ts`:
-record numbers, dates, names written "Surname, Given", phone numbers, email addresses). When it
-matches, nothing is logged until the person edits the reason or chooses **Record anyway**; the
-warning shows redacted samples only.
+names or IDs." and runs the identifier scan on the reason before it is logged (`decisionEvent` in
+`stop-rules.ts`, `scanIdentifierText` in `src/lib/benchmark/network-log.ts`): record and NHS-style
+numbers (943 476 5919), dates (2024-03-11, 03/04/1980, 12.05.2023, 3 Apr 1980, April 3, 1980),
+names written "Surname, Given", after a title (Mr, Mrs, Ms, Dr, Prof) or after "patient", "pt",
+"name", "DOB" or "MRN", phone numbers and email addresses. These also apply to case and file names in
+a benchmark bundle. A reason is free text, so it is also checked for a capitalised first-last pair
+("Jane Doe") and a surname with an initial ("Doe J"), skipping common report words ("Monitoring
+Alert", "Holm Bonferroni", "Model A"); case and model names are not, as they would match too
+often. The form says this is a pattern check that can miss some. When it matches, nothing is
+logged until the person edits the reason or chooses **Record anyway**; the warning shows redacted
+samples only.
 
 An alarm with the same rule, layer, field, stratum, direction, onset exam, model version and
 encoder is recorded once, however often the report is rebuilt or the file re-imported. Changing a limit or
@@ -439,11 +446,14 @@ then one record per line. `parseAuditNdjson()` reads it back, and `verifyAuditLo
 **Verify an exported file.** Under the export button, **Verify an exported audit log file** reads
 an export on this device (nothing is imported) and checks that every line is JSON, that the chain
 verifies from the genesis, that the header's record count matches the file and that the last
-record is the head the header names. It shows "OK: n records, hash chain intact, head record s
-matches the file header" or the first broken record ("Broken at record 5: record 5 was changed
-after it was written"). An export can be verified on another machine with the same code
-(`verifyAuditFile` in `src/lib/monitor/audit-check.ts`); a rewrite of the whole file, header
-included, still needs a head recorded elsewhere to be caught.
+record is the head the header names (a header with no head, or a record count that is not a
+number, fails). A file that passes "is internally consistent": the message gives the record count
+and shows the head record's full SHA-256, to select or copy and compare with a head hash recorded
+elsewhere, because a file cut short with a rewritten header passes as well. Otherwise it names the
+first broken record ("Broken at record 5: it was changed after it was written"). Records are
+numbered from 1 here and on the page (the last of 4 records is record 4; its `seq` field is 3). An
+export can be verified on another machine with the same code (`verifyAuditFile` in
+`src/lib/monitor/audit-check.ts`).
 
 **Storage.** The log is kept in the profile-data IndexedDB store under the profile's key
 (`tamias.data.monitorAudit.v1__u_<profile>`, through `profileScope`), next to the monitoring

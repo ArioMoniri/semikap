@@ -693,6 +693,7 @@ export function embeddingDrift(X0: Embeddings, Y0: Embeddings, opts: EmbeddingDr
   const sc = severity(classifier.pValue);
   if (sc) {
     const strong = classifier.auc >= parameters.aucAlarm;
+    const alpha = sc === 'alarm' ? parameters.alpha : parameters.pWarning;
     alarms.push({
       ...base,
       severity: sc === 'alarm' && strong ? 'alarm' : 'warning',
@@ -701,8 +702,12 @@ export function embeddingDrift(X0: Embeddings, Y0: Embeddings, opts: EmbeddingDr
       threshold: parameters.aucAlarm,
       compared: 'statistic',
       pValue: classifier.pValue,
+      alpha,
       statisticName: 'AUC',
-      message: `A classifier tells ${current} from ${reference}: cross-validated AUC ${fmt(classifier.auc)} (95% CI ${fmt(classifier.low)}–${fmt(classifier.high)}), p ${formatP(classifier.pValue)}${strong ? '' : `; below ${parameters.aucAlarm}, so a small shift`}.`,
+      message:
+        `A classifier tells ${current} from ${reference}: cross-validated AUC ${fmt(classifier.auc)} (95% CI ${fmt(classifier.low)}–${fmt(classifier.high)}), ` +
+        `p ${formatP(classifier.pValue)}${strong ? '' : `; below ${parameters.aucAlarm}, so a small shift`} ` +
+        `(alarm when AUC ≥ ${parameters.aucAlarm} and p < α = ${parameters.alpha}).`,
     });
   }
   const sk = severity(ks.minPAdjusted);

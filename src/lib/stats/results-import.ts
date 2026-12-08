@@ -90,8 +90,8 @@ const MAX_LISTED = 5;
 /**
  * Metric values outside their range: Dice or IoU outside 0 to 1, or a
  * negative HD95 or ASSD. Nothing is imported. `percentColumns` lists the
- * fraction columns whose values all look like percentages (every value 0 or
- * above 1 and at most 100) and which are the only problem; the caller can
+ * fraction columns whose values all look like percentages ({@link looksLikePercent})
+ * and which are the only problem; the caller can
  * offer to read the file again with `fromPercent` set to them.
  */
 export class MetricRangeError extends TableImportError {
@@ -113,8 +113,14 @@ export interface SegParseOptions {
 /** `v` percent as a fraction, without float noise (87.6 → 0.876, not 0.8759999999999999). */
 const percentToFraction = (v: number) => Number((v / 100).toPrecision(15));
 
+/**
+ * A fraction column given in percent: every value is 0 or above 1 and at most
+ * 100, at least two values are non-zero, and the largest is above 1.5 (a
+ * single stray value, or values just above 1, are more likely errors).
+ */
 function looksLikePercent(values: number[]): boolean {
-  return values.some((v) => v > 1) && values.every((v) => v === 0 || (v > 1 && v <= 100));
+  const nonZero = values.filter((v) => v !== 0);
+  return nonZero.length >= 2 && Math.max(...nonZero) > 1.5 && values.every((v) => v === 0 || (v > 1 && v <= 100));
 }
 
 function checkRanges(rows: SegResultRow[], rowNumbers: number[], label: (k: string) => string): void {

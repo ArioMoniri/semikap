@@ -251,6 +251,11 @@ export interface DriftAlarm {
   pAdjustment?: 'holm' | 'bonferroni';
   /** Name of `statistic` for display: "KS D", "chi-square", "z". */
   statisticName?: string;
+  /**
+   * When `compared` is "statistic" and the alarm also needs a p-value below α
+   * (the embedding domain classifier: AUC at its bar and p < α), that α.
+   */
+  alpha?: number;
   /** Exam at which the alarm started, when the method is sequential. */
   accessionNumber?: string;
   at?: string;

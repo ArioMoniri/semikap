@@ -26,6 +26,15 @@ describe('2.25 UIDs (#55)', () => {
     expect(seen.size).toBe(1000);
   });
 
+  it('are random UUIDs: version 4 and the RFC 9562 variant bits set', () => {
+    for (let i = 0; i < 200; i++) {
+      const n = BigInt(randomUid().slice(5));
+      const hex = n.toString(16).padStart(32, '0');
+      expect(hex[12]).toBe('4');
+      expect(['8', '9', 'a', 'b']).toContain(hex[16]);
+    }
+  });
+
   it('replace the out-of-range UIDs dcmjs gives a DICOM-SEG', () => {
     // What dcmjs DicomMetaDictionary.uid() produces: 39 digits, above 2^128.
     const big = (d: string) => `2.25.${d}47434703131799654899738891911212010199`;
