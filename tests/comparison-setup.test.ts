@@ -41,6 +41,7 @@ import {
 } from '../src/lib/benchmark/comparison-setup';
 import { pseudonym } from '../src/lib/benchmark/export-privacy';
 import { seriesCaseId } from '../src/lib/datasets/dicom-manifest';
+import { resultSetKey } from '../src/lib/benchmark/result-sets';
 import { currentVersion, importDatasetManifest } from '../src/lib/datasets/store';
 import { memoryKV } from '../src/lib/state/profile-data';
 import { exampleResultsFile } from '../src/lib/benchmark/example-results';
@@ -135,6 +136,7 @@ describe('step 2: cases', () => {
         kind: 'import',
         cases: 24,
         models: 2,
+        tasks: ['segmentation'],
         newest: '2026-01-01T00:00:00Z',
       },
     ]);
@@ -520,15 +522,15 @@ describe('step 2: cases from a Library dataset', () => {
     const app = (await siteRecords('run', 'x', '2026-02-01T00:00:00Z', 5)).map((r, i) => ({ ...r, id: `scored-${i}`, importId: undefined }));
     const c = ctx({ records: [...small, ...app, ...a], datasets: [choice], caseKeys: keys });
     const d = chooseLibraryDataset(chooseSource(chooseType(EMPTY_DRAFT, 'segmentation'), 'dataset'), 'ds-1');
+    const appKey = resultSetKey(app[0]!);
     expect(datasetResultSets(d, c).map((x) => [x.key, x.label.split(' · ')[0], x.cases])).toEqual([
       ['import:a', 'siteA.csv', 24],
       ['import:s', 'small.csv', 10],
-      ['app', 'Scored in the app', 5],
+      [appKey, 'Scored in the app', 5],
     ]);
     expect(modelOptions(d, c).map((o) => o.cases)).toEqual([24, 24]);
-    // The app's set survives a reload of the draft.
-    expect(sanitizeDraft(chooseDataset(d, 'app')).dataset).toBe('app');
-    expect(sanitizeDraft({ ...chooseDataset(d, 'app'), source: 'import' }).dataset).toBeNull();
+    // The app's set is a stored set key, so it survives a reload of the draft.
+    expect(sanitizeDraft(chooseDataset(d, appKey)).dataset).toBe(appKey);
   });
 
   it('cases without results are left out, and the preview and table say how many', async () => {

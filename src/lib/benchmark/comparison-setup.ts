@@ -20,8 +20,8 @@ import {
   type ComparisonType,
   type NewComparison,
 } from './comparisons';
-import { caseCount, recordModelKey } from '../eval/compare-records';
-import { importKeyOf, isResultSetKey, resultSetKey, resultSets, type ResultSet } from './result-sets';
+import { caseCount, caseIdsOf, recordModelKey } from '../eval/compare-records';
+import { isResultSetKey, resultSetKey, resultSets, type ResultSet } from './result-sets';
 import { displayNames, MIN_VERDICT_UNITS } from './verdict';
 import { count } from '../ui/format';
 import { SETUP_STEPS, type SetupStep } from '../ui/evaluate-route';
@@ -152,7 +152,7 @@ export function sanitizeDraft(raw: unknown): SetupDraft {
     type,
     source: kept,
     // A set's key, never a file name; an older draft's name is dropped.
-    dataset: isResultSetKey(r.dataset) || (kept === 'dataset' && r.dataset === APP_SET) ? (r.dataset as string) : null,
+    dataset: isResultSetKey(r.dataset) ? r.dataset : null,
     libraryDataset: kept === 'dataset' && isLibraryId(r.libraryDataset) ? r.libraryDataset : null,
     models: [...new Set(strings(r.models))],
     name: typeof r.name === 'string' ? r.name.slice(0, 200) : '',
@@ -346,10 +346,6 @@ function ofType(type: ComparisonType, records: readonly BenchmarkRecord[]): Benc
   );
 }
 
-/** Case ids a record scores: one, or a classification run's cases. */
-function caseIdsOf(r: BenchmarkRecord): string[] {
-  return r.classificationCases?.length ? r.classificationCases.map((c) => c.caseId) : [r.case.caseId];
-}
 
 /** One import or run of results a comparison can bind (lib/benchmark/result-sets.ts). */
 export type DatasetOption = ResultSet;
@@ -425,7 +421,7 @@ function casesByModel(d: SetupDraft, ctx: SetupContext): Map<string, Set<string>
     const set = datasetSetKey(d, ctx);
     if (match && set) {
       for (const r of ofType(d.type, ctx.records)) {
-        if (setKeyOf(r) !== set) continue;
+        if (resultSetKey(r) !== set) continue;
         const k = match(r.case.caseId);
         if (k) add(recordModelKey(r), [k]);
       }
@@ -457,14 +453,6 @@ function datasetMatcher(d: SetupDraft, ctx: SetupContext): ((caseId: string) => 
   };
 }
 
-/** Results scored in this app with no import or run of their own: one set. */
-const APP_SET = 'app';
-
-/** The set a stored result belongs to, for a Library dataset: its import or run, else the app's. */
-function setKeyOf(r: BenchmarkRecord): string {
-  return importKeyOf(r) ? resultSetKey(r) : APP_SET;
-}
-
 /** A results file (or run) with results on the chosen dataset's cases. */
 export interface DatasetResultSet {
   key: string;
@@ -484,12 +472,13 @@ export function datasetResultSets(d: SetupDraft, ctx: SetupContext, now: Date = 
   const match = datasetMatcher(d, ctx);
   if (!match) return [];
   const records = ofType(d.type, ctx.records);
+  // The sets and their labels as everywhere else (lib/benchmark/result-sets.ts): an import or run each, and one "Scored in the app".
   const labels = new Map(resultSets(records, caseIdsOf, now).map((x) => [x.key, x.label]));
   const by = new Map<string, { cases: Set<string>; newest: string }>();
   for (const r of records) {
     const k = match(r.case.caseId);
     if (!k) continue;
-    const key = setKeyOf(r);
+    const key = resultSetKey(r);
     const g = by.get(key) ?? { cases: new Set<string>(), newest: '' };
     g.cases.add(k);
     if (r.createdAt > g.newest) g.newest = r.createdAt;
@@ -498,7 +487,7 @@ export function datasetResultSets(d: SetupDraft, ctx: SetupContext, now: Date = 
   return [...by]
     .map(([key, g]) => ({
       key,
-      label: key === APP_SET ? 'Scored in the app' : (labels.get(key) ?? key),
+      label: labels.get(key) ?? key,
       cases: g.cases.size,
       newest: g.newest,
     }))
@@ -775,7 +764,7 @@ export function boundRecords(
     const full: SetupContext = { traces: [], registry: [], files: { images: 0, masks: 0, paired: 0 }, ...ctx, records };
     const match = ctx ? datasetMatcher(d, full) : null;
     const set = match ? datasetSetKey(d, full) : null;
-    return match && set ? mine.filter((r) => setKeyOf(r) === set && match(r.case.caseId) !== null) : [];
+    return match && set ? mine.filter((r) => resultSetKey(r) === set && match(r.case.caseId) !== null) : [];
   }
   return mine.filter((r) => resultSetKey(r) === d.dataset);
 }
