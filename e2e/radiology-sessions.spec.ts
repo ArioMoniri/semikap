@@ -116,13 +116,25 @@ test.describe('study and profile state', () => {
       localStorage.setItem('tamias.recentFiles.v1', JSON.stringify([old]));
     });
     // Show a page without reloading. A profile switch can change the page while the address
-    // stays the same, so step through Home when the hash would not change.
-    const go = async (hash: string) => {
+    // stays the same, so step through Home when the hash would not change. Evaluate's setup can
+    // also move the address to its draft's step shortly after a profile switch or a reload (PR 11
+    // owns that), so a plain page is asked for again until it stays.
+    const setHash = (h: string) => page.evaluate((x) => void (window.location.hash = x), h);
+    const showOnce = async (hash: string) => {
       if (new URL(page.url()).hash === hash) {
-        await page.evaluate(() => void (window.location.hash = '#/home'));
-        await expect(page).toHaveURL(/#\/home$/);
+        await setHash('#/home');
+        await expect(page).toHaveURL(/#\/home$/, { timeout: 2_000 });
       }
-      await page.evaluate((h) => void (window.location.hash = h), hash);
+      await setHash(hash);
+    };
+    const go = async (hash: string) => {
+      if (hash.includes('?')) return showOnce(hash); // its query is applied once, then dropped from the address
+      await expect(async () => {
+        await showOnce(hash);
+        await expect.poll(() => new URL(page.url()).hash, { timeout: 2_000 }).toBe(hash);
+        await page.waitForTimeout(500);
+        expect(new URL(page.url()).hash).toBe(hash);
+      }).toPass({ timeout: 30_000 });
     };
     const recent = page.getByText('legacy-scan.nii.gz');
     // Settings › Files is one summary line; Show opens its lists.
