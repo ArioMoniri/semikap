@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { goTo, isPaletteShortcut, type NavTarget } from '../../lib/ui/commands';
 import {
   closeSettings,
   historyUpdate,
@@ -34,7 +35,8 @@ function applyHistory(u: ReturnType<typeof historyUpdate>): void {
 
 /**
  * Shell navigation: restores the last view from localStorage (the URL hash
- * wins), mirrors changes back to both, and binds Alt+Shift+1…4 / Alt+Shift+0.
+ * wins), mirrors changes back to both, and binds Alt+Shift+1…4 / Alt+Shift+0
+ * and Ctrl+K / ⌘K (`onPaletteKey`, the command palette).
  *
  * History: a change of view or panel pushes an entry, so Back and Forward
  * move between workspaces; collapsing a panel, aliases and bad hashes only
@@ -42,10 +44,12 @@ function applyHistory(u: ReturnType<typeof historyUpdate>): void {
  * same-origin iframes (the OHIF viewer) when focus moves into them, so the
  * keys work while the viewer has focus.
  */
-export function useNav() {
+export function useNav({ onPaletteKey }: { onPaletteKey?: () => void } = {}) {
   const [nav, setNav] = useState<NavState>(() => navFromHash(readNav(), window.location.hash));
   const prev = useRef<NavState | null>(null);
   const current = useRef(nav);
+  const paletteKey = useRef(onPaletteKey);
+  paletteKey.current = onPaletteKey;
 
   useEffect(() => {
     current.current = nav;
@@ -62,6 +66,12 @@ export function useNav() {
       setNav(next);
     };
     const onKey = (e: KeyboardEvent) => {
+      // Ctrl+K / ⌘K works in fields too, as in other apps' command palettes.
+      if (paletteKey.current && isPaletteShortcut(e)) {
+        e.preventDefault();
+        paletteKey.current();
+        return;
+      }
       const view = viewForShortcut({
         altKey: e.altKey,
         shiftKey: e.shiftKey,
@@ -113,6 +123,8 @@ export function useNav() {
     nav,
     select: useCallback((v: View) => setNav((n) => selectView(n, v)), []),
     exitSettings: useCallback(() => setNav((n) => closeSettings(n)), []),
+    /** Show a view or panel without toggling it (the command palette). */
+    go: useCallback((to: NavTarget) => setNav((n) => goTo(n, to)), []),
     openPanel: useCallback(
       <W extends WorkspaceId>(ws: W, panel: PanelId<W>) => setNav((n) => selectPanel(n, ws, panel)),
       []

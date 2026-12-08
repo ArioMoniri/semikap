@@ -70,6 +70,13 @@ const PANEL_ALIASES: { [W in WorkspaceId]: Record<string, PanelId<W>> } = {
   },
 };
 
+/** The other names of a panel (the command palette matches them). */
+export function panelAliases<W extends WorkspaceId>(ws: W, panel: PanelId<W>): string[] {
+  return Object.entries(PANEL_ALIASES[ws] as Record<string, string>)
+    .filter(([, p]) => p === panel)
+    .map(([alias]) => alias);
+}
+
 /** The panel a URL slug names in a workspace (its id or an alias), or null. */
 function resolvePanel<W extends WorkspaceId>(ws: W, slug: string | null): PanelId<W> | null {
   if (!slug) return null;

@@ -3,6 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { writeStoredHandle, deleteStoredHandle, MODEL_DIR_KEY } from '../lib/fs/idb-handle';
 import { readStoredTheme, setTheme, THEME_EVENT, type Theme } from '../lib/ui/theme';
+import { setting, settingAnchorId, type SettingId } from '../lib/ui/commands';
 import { Button } from './ui/Button';
 import { Segmented } from './ui/Tabs';
 import { AboutPanel } from './AboutPanel';
@@ -52,13 +53,24 @@ function Keys({ keys }: { keys: string[] }) {
   );
 }
 
-/** A settings row: label and one-line description left, control right. */
-function Row({ label, description, children }: { label: string; description?: ReactNode; children: ReactNode }) {
+/**
+ * A settings row: label and one-line description left, control right. Label
+ * and description come from the command registry, and the row's id is the
+ * anchor the command palette jumps to (it focuses and highlights the row).
+ */
+function Row({ id, children }: { id: SettingId; children: ReactNode }) {
+  const { label, description } = setting(id);
   return (
-    <div className="grid gap-3 border-t border-line px-4 py-3 first:border-t-0 md:grid-cols-[minmax(0,240px)_1fr]">
+    <div
+      id={settingAnchorId(id)}
+      tabIndex={-1}
+      aria-label={label}
+      role="group"
+      className="grid scroll-mt-4 gap-3 border-t border-line px-4 py-3 transition-colors first:border-t-0 data-[highlight=true]:bg-accent-soft md:grid-cols-[minmax(0,240px)_1fr]"
+    >
       <div>
         <div className="text-body font-medium text-fg">{label}</div>
-        {description && <p className="text-body-sm text-muted">{description}</p>}
+        <p className="text-body-sm text-muted">{description}</p>
       </div>
       <div className="min-w-0">{children}</div>
     </div>
@@ -119,7 +131,7 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
           <h1 className="text-heading font-semibold text-fg">Settings</h1>
 
           <Group id="appearance" title="Appearance">
-            <Row label="Theme" description="Dark matches the viewer. The viewer itself stays dark in both.">
+            <Row id="theme">
               <Segmented
                 label="Theme"
                 items={[
@@ -137,13 +149,13 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
           </Group>
 
           <Group id="compute" title="Compute">
-            <Row label="CPU threads" description="Multi-threaded WASM needs a cross-origin isolated page.">
+            <Row id="cpu-threads">
               <WasmIsolationStatus />
             </Row>
           </Group>
 
           <Group id="storage" title="Storage">
-            <Row label="Model download folder" description="Where downloaded model weights are kept.">
+            <Row id="model-download-folder">
               <ModelDownloadFolderSection
                 handle={prefs.modelDownloadDirHandle}
                 name={prefs.modelDownloadDirName}
@@ -157,10 +169,10 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
                 }}
               />
             </Row>
-            <Row label="Files" description="Open files and cached model weights.">
+            <Row id="files">
               <FilesBrowserSection />
             </Row>
-            <Row label="Hugging Face token" description="Only for gated model repositories.">
+            <Row id="huggingface-token">
               <HuggingFaceTokenSection
                 token={prefs.huggingfaceToken}
                 onChange={(huggingfaceToken) => setPrefs({ huggingfaceToken })}
@@ -169,16 +181,13 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
           </Group>
 
           <Group id="viewer" title="Viewer">
-            <Row label="OHIF AI tools" description="Model files for the viewer's own AI-assisted labelmap tools.">
+            <Row id="ohif-ai-tools">
               <OhifAiModelSection />
             </Row>
           </Group>
 
           <Group id="keyboard" title="Keyboard">
-            <Row
-              label="Shortcuts"
-              description="Option+Shift on a Mac. Plain Alt+digit stays with the browser. Works while the viewer has focus."
-            >
+            <Row id="shortcuts">
               <table className="w-full text-body-sm" aria-label="Keyboard shortcuts">
                 <tbody>
                   {SHORTCUTS.map(([keys, what]) => (
@@ -195,29 +204,27 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
           </Group>
 
           <Group id="privacy" title="Privacy and audit">
-            <Row
-              label="Network"
-              description="What leaves this device."
-            >
+            <Row id="network">
               <p className="text-body text-fg">
                 Nothing you open, draw or compute is uploaded. The only network requests are downloads you start:
                 models, examples and IDC series. A test in the repository (onprem-invariant) and the page's content
                 security policy enforce this.
               </p>
             </Row>
-            <Row label="Audit log" description="Kept in this browser. Model runs, exports and errors.">
+            <Row id="audit-log">
               <AuditLogSection />
             </Row>
-            <Row
-              label="Crash reports"
-              description="Unhandled errors, with file names, IDs and dates removed. Save one to attach to a bug report."
-            >
+            <Row id="crash-reports">
               <CrashReportsSection />
             </Row>
           </Group>
 
           <Group id="about" title="About and updates">
-            <div className="px-4 py-3">
+            <div
+              id={settingAnchorId('about')}
+              tabIndex={-1}
+              className="px-4 py-3 transition-colors data-[highlight=true]:bg-accent-soft"
+            >
               <AboutPanel />
             </div>
           </Group>
