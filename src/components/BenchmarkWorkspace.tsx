@@ -41,13 +41,15 @@ import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } fro
 import { comparisonPath, parseComparisonPath, parseSetupPath, setupPath, type SetupStep } from '../lib/ui/evaluate-route';
 import { useComparisonStore } from '../lib/state/comparisonStore';
 import {
-  adoptNewerFiles,
+  adoptNewer,
+  choiceFromDialog,
   countedRecords,
   countingText,
   defaultFiles,
   keepFiles,
   leaderboardFiles,
   newerText,
+  olderText,
   resolveFileChoice,
   setAsideText,
   showsFileChoice,
@@ -442,11 +444,12 @@ function Page({
 
 /**
  * The Leaderboard page's results: the results in the files it counts (by
- * default, per task, the newest file with two or more models; see
- * lib/benchmark/result-sets.ts and issue #87), with its own test settings.
- * When some task has results in more than one file, a line says which files
- * count and Change opens the chooser. The choice is kept per profile; an
- * import that would change the default is offered, never used on its own.
+ * default every file, except one a newer file replaces for the same model and
+ * cases; see lib/benchmark/result-sets.ts and issues #87, #95), with its own
+ * test settings. When some task has results in more than one file, a line
+ * says which files count and Change opens the chooser. A choice is kept per
+ * profile only once the person makes one; a file added later for a chosen
+ * task is offered, never used on its own.
  * While the page is hidden it keeps the records it last showed, so nothing
  * below is recomputed until it is shown again.
  */
@@ -470,13 +473,12 @@ function LeaderboardResults({
   const [choice, setChoice] = useState(() => ({ profileId, stored: readFileChoice(profileId) }));
   if (choice.profileId !== profileId) setChoice({ profileId, stored: readFileChoice(profileId) });
   const resolved = useMemo(() => resolveFileChoice(sets, choice.stored), [sets, choice.stored]);
-  // What the page shows is what is kept, once it is shown: a later import is
-  // then measured against it (offered, not used).
-  if (active && JSON.stringify(resolved.next) !== JSON.stringify(choice.stored)) setChoice({ profileId, stored: resolved.next });
-  useEffect(() => {
-    if (active && choice.stored) writeFileChoice(choice.profileId, choice.stored);
-  }, [active, choice]);
-  const save = (next: FileChoice) => setChoice({ profileId, stored: next });
+  // Stored only when the person chooses (the dialog, Use it, Keep current):
+  // viewing the page stores nothing, so a later file follows the default.
+  const save = (next: FileChoice | null) => {
+    writeFileChoice(profileId, next);
+    setChoice({ profileId, stored: next });
+  };
   const [choosing, setChoosing] = useState(false);
   const chosenKey = resolved.chosen.join('|');
   // One rule for every block: the chosen files, then each model's newest
@@ -488,24 +490,26 @@ function LeaderboardResults({
     <div className="space-y-1.5" data-testid="leaderboard-files">
       <p className="flex flex-wrap items-center gap-x-2 text-body-sm text-muted">
         <span>{countingText(sets, resolved.chosen)}</span>
-        <Button variant="ghost" size="xs" onClick={() => setChoosing(true)} aria-label="Change the results files counted">
+        <Button size="xs" onClick={() => setChoosing(true)} aria-label="Change the results files counted">
           Change
         </Button>
       </p>
+      {resolved.leftOut.length > 0 && (
+        <p className="text-body-sm text-muted" data-testid="leaderboard-files-older">
+          {olderText(sets, resolved.leftOut)}
+        </p>
+      )}
       {resolved.newer.length > 0 && (
         <InlineMessage role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-fg">
           <span>{newerText(sets, resolved.newer)}</span>
           <Button
             size="xs"
             variant="primary"
-            onClick={() => {
-              const chosen = adoptNewerFiles(sets, resolved.chosen, resolved.newer);
-              save({ chosen, seen: sets.map((s) => s.key) });
-            }}
+            onClick={() => choice.stored && save(adoptNewer(sets, choice.stored, resolved.newer))}
           >
             {resolved.newer.length === 1 ? 'Use it' : 'Use them'}
           </Button>
-          <Button size="xs" variant="ghost" onClick={() => save(keepFiles(resolved.next, resolved.newer))}>
+          <Button size="xs" variant="ghost" onClick={() => choice.stored && save(keepFiles(choice.stored, resolved.newer))}>
             Keep current
           </Button>
         </InlineMessage>
@@ -516,8 +520,8 @@ function LeaderboardResults({
           chosen={resolved.chosen}
           defaults={defaultFiles(sets)}
           onClose={() => setChoosing(false)}
-          onChoose={(chosen) => {
-            save({ chosen, seen: sets.map((s) => s.key) });
+          onChoose={(picked) => {
+            save(choiceFromDialog(sets, picked));
             setChoosing(false);
           }}
         />
@@ -645,7 +649,7 @@ const ResultsDetails = memo(function ResultsDetails({
             {files}
             {counted.setAside > 0 && (
               <InlineMessage>
-                {setAsideText(counted.setAside, counted.fromOtherFile)} The CSV and JSON include every result.
+                {setAsideText(counted.setAside, counted.fromOtherFile)} The CSV and JSON include every result in the chosen files.
               </InlineMessage>
             )}
             {counted.splitFiles.length > 0 && <InlineMessage>{splitText(counted.splitFiles)}</InlineMessage>}

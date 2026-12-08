@@ -71,13 +71,18 @@ function nameHash(name: string): string {
   return (h >>> 0).toString(16).padStart(8, '0');
 }
 
+/** What a set of results scored in the app (no import or run) is called. */
+const SCORED_IN_APP = 'Scored in the app';
+
 /**
- * The set a record belongs to: `import:<id>` for an import or run, else
- * `name:<hash of the dataset name>`. No file name, so a key may be stored.
+ * The set a record belongs to: `import:<id>` for an import or run, else one
+ * set per task for everything scored in the app (`name:<hash>`; scored one
+ * case at a time, each record's dataset name is that case's file). No file
+ * name, so a key may be stored.
  */
 export function resultSetKey(r: BenchmarkRecord): string {
   const imp = importKeyOf(r);
-  return imp ? `import:${imp}` : `name:${nameHash(r.datasetName)}`;
+  return imp ? `import:${imp}` : `name:${nameHash(`\u0000scored\u0000${r.task}`)}`;
 }
 
 /** Whether a stored value has the shape of a set key (anything else, such as an older draft's file name, is dropped). */
@@ -131,7 +136,8 @@ export function resultSets(
     const key = resultSetKey(r);
     let s = by.get(key);
     if (!s) {
-      s = { name: r.datasetName, kind: kindOf(r), cases: new Set(), models: new Set(), tasks: new Set(), newest: '', first: r.createdAt };
+      const kind = kindOf(r);
+      s = { name: kind === 'other' ? SCORED_IN_APP : r.datasetName, kind, cases: new Set(), models: new Set(), tasks: new Set(), newest: '', first: r.createdAt };
       by.set(key, s);
     }
     for (const c of casesOf(r)) s.cases.add(c);
@@ -236,20 +242,34 @@ export function splitText(files: readonly string[]): string {
 // ---------------------------------------------------------------- Leaderboard files
 
 /*
- * Which files the Leaderboard counts (issue #87). Every stored result used to
- * count, and a case id was kept apart by file only when two files each held
- * it for two or more models, so a single-model file could be paired with
- * another file's model, and a third import could flip the rule. Now the
- * Leaderboard counts the files chosen: by default, for each task, the newest
- * file with two or more models (or the newest file, when none has two).
- * Files are paired only when the person chooses more than one. The choice is
- * kept per profile; when a later import would change the default, the choice
- * stays and the page offers the newer file instead of using it.
+ * Which files the Leaderboard counts (issues #87, #95). By default, for each
+ * task, every file counts, except a file for which a newer file reports the
+ * same model on some of the same cases: a re-import or a re-export replaces
+ * the older file, and files that each hold other models (nnunet.csv, then
+ * unet.csv) pair. A file left out that way is named on the page. Nothing is
+ * stored until the person changes the files of a task in the dialog; from
+ * then on that task counts what they chose, and a file added later for it is
+ * offered ("Use it?"), never used on its own. A task with nothing chosen
+ * always counts its default files.
  */
 
-/** The stored results as files (imports, runs, or by dataset name), newest first. */
-export function leaderboardFiles(records: readonly BenchmarkRecord[], now: Date = new Date()): ResultSet[] {
-  return resultSets(records, caseIdsOf, now);
+/** A file with what it reports: one entry per task, model and case. */
+export interface LeaderboardFile extends ResultSet {
+  covers: ReadonlySet<string>;
+}
+
+const coverKey = (r: BenchmarkRecord, caseId: string) => [r.task, recordModelKey(r), caseId].join('\u0000');
+
+/** The stored results as files (imports, runs, and what was scored in the app), newest first. */
+export function leaderboardFiles(records: readonly BenchmarkRecord[], now: Date = new Date()): LeaderboardFile[] {
+  const covers = new Map<string, Set<string>>();
+  for (const r of records) {
+    const key = resultSetKey(r);
+    let c = covers.get(key);
+    if (!c) covers.set(key, (c = new Set()));
+    for (const id of caseIdsOf(r)) c.add(coverKey(r, id));
+  }
+  return resultSets(records, caseIdsOf, now).map((s) => ({ ...s, covers: covers.get(s.key) ?? new Set<string>() }));
 }
 
 /** Whether a choice is needed: some task has results in more than one file. */
@@ -263,16 +283,15 @@ export function showsFileChoice(sets: readonly ResultSet[]): boolean {
   return false;
 }
 
-/** The files counted before any choice: per task, the newest with two or more models, else the newest. */
-export function defaultFiles(sets: readonly ResultSet[]): string[] {
-  const tasks = [...new Set(sets.flatMap((s) => s.tasks))];
-  const keys = new Set<string>();
-  for (const t of tasks) {
-    const of = sets.filter((s) => s.tasks.includes(t));
-    const pick = of.find((s) => s.models >= 2) ?? of[0];
-    if (pick) keys.add(pick.key);
-  }
-  return sets.filter((s) => keys.has(s.key)).map((s) => s.key);
+const overlaps = (a: ReadonlySet<string>, b: ReadonlySet<string>) => {
+  const [small, big] = a.size <= b.size ? [a, b] : [b, a];
+  for (const k of small) if (big.has(k)) return true;
+  return false;
+};
+
+/** The files counted before any choice: every file no newer file replaces (same task, model and case). */
+export function defaultFiles(sets: readonly LeaderboardFile[]): string[] {
+  return sets.filter((s, i) => !sets.slice(0, i).some((newer) => overlaps(newer.covers, s.covers))).map((s) => s.key);
 }
 
 export interface ChosenResults extends CountedResults {
@@ -287,7 +306,10 @@ export function countedRecords(records: readonly BenchmarkRecord[], chosen: read
   return { ...newestPerCase(all), all };
 }
 
-/** What is kept per profile: the files chosen, and every file the person has been shown (keys only, no names). */
+/**
+ * What is kept per profile, once the person has chosen: the files chosen for
+ * the tasks they changed, and every file shown then (keys only, no names).
+ */
 export interface FileChoice {
   chosen: string[];
   seen: string[];
@@ -310,27 +332,44 @@ export function parseFileChoice(raw: string | null): FileChoice | null {
 export interface ResolvedChoice {
   /** The files counted now, newest first. */
   chosen: string[];
-  /** Default files that arrived since the choice was made and are not counted: offered ("Use it?"). */
+  /** Files added for a chosen task since the choice, that the default would count: offered ("Use it?"). */
   newer: string[];
-  /** What to store. Offered files stay unseen until the person answers. */
-  next: FileChoice;
+  /** Files of tasks on their default that a newer file replaces: named on the page. */
+  leftOut: string[];
 }
 
 /**
- * The files to count now. With no stored choice (or none of its files left),
- * the default. Otherwise the stored choice, and any default file that is new
- * since then is offered, not used: an import never changes the verdict alone.
+ * The files to count now. Tasks with chosen files count those, and a file
+ * added since for the same task is offered; every other task counts its
+ * default files.
  */
-export function resolveFileChoice(sets: readonly ResultSet[], stored: FileChoice | null): ResolvedChoice {
-  const keys = sets.map((s) => s.key);
-  const kept = stored ? keys.filter((k) => stored.chosen.includes(k)) : [];
-  if (kept.length === 0) {
-    const chosen = defaultFiles(sets);
-    return { chosen, newer: [], next: { chosen, seen: keys } };
-  }
-  const seen = new Set(stored!.seen);
-  const newer = defaultFiles(sets).filter((k) => !kept.includes(k) && !seen.has(k));
-  return { chosen: kept, newer, next: { chosen: kept, seen: keys.filter((k) => !newer.includes(k)) } };
+export function resolveFileChoice(sets: readonly LeaderboardFile[], stored: FileChoice | null): ResolvedChoice {
+  const byKey = new Map(sets.map((s) => [s.key, s]));
+  const tasksOf = (k: string) => byKey.get(k)?.tasks ?? [];
+  const kept = stored ? sets.filter((s) => stored.chosen.includes(s.key)).map((s) => s.key) : [];
+  const pinned = new Set(kept.flatMap(tasksOf));
+  const onPinned = (k: string) => tasksOf(k).some((t) => pinned.has(t));
+  const def = new Set(defaultFiles(sets));
+  const seen = new Set(stored?.seen ?? []);
+  const chosen = sets.filter((s) => kept.includes(s.key) || (def.has(s.key) && !onPinned(s.key))).map((s) => s.key);
+  const newer = sets.filter((s) => def.has(s.key) && onPinned(s.key) && !kept.includes(s.key) && !seen.has(s.key)).map((s) => s.key);
+  const leftOut = sets.filter((s) => !def.has(s.key) && !onPinned(s.key)).map((s) => s.key);
+  return { chosen, newer, leftOut };
+}
+
+/**
+ * What to store when the dialog is applied: the files of each task the person
+ * changed from its default, or null when every task is on its default (then
+ * nothing is stored, and later files count as the default says).
+ */
+export function choiceFromDialog(sets: readonly LeaderboardFile[], picked: readonly string[]): FileChoice | null {
+  const def = new Set(defaultFiles(sets));
+  const on = new Set(picked);
+  const tasks = [...new Set(sets.flatMap((s) => s.tasks))];
+  const changed = new Set(tasks.filter((t) => sets.some((s) => s.tasks.includes(t) && on.has(s.key) !== def.has(s.key))));
+  if (changed.size === 0) return null;
+  const chosen = sets.filter((s) => on.has(s.key) && s.tasks.some((t) => changed.has(t))).map((s) => s.key);
+  return { chosen, seen: sets.map((s) => s.key) };
 }
 
 /** "Keep current": the offered files are marked seen and not offered again. */
@@ -338,13 +377,16 @@ export function keepFiles(choice: FileChoice, newer: readonly string[]): FileCho
   return { chosen: choice.chosen, seen: [...new Set([...choice.seen, ...newer])] };
 }
 
-/** "Use it": the offered files replace the chosen files for the same tasks. */
-export function adoptNewerFiles(sets: readonly ResultSet[], chosen: readonly string[], newer: readonly string[]): string[] {
+/** "Use it": the offered files are added, and a chosen file one of them replaces (same model and cases) goes. */
+export function adoptNewer(sets: readonly LeaderboardFile[], choice: FileChoice, newer: readonly string[]): FileChoice {
   const byKey = new Map(sets.map((s) => [s.key, s]));
-  const tasks = new Set(newer.flatMap((k) => byKey.get(k)?.tasks ?? []));
-  const keep = chosen.filter((k) => !(byKey.get(k)?.tasks ?? []).some((t) => tasks.has(t)));
+  const added = newer.flatMap((k) => byKey.get(k) ?? []);
+  const keep = choice.chosen.filter((k) => {
+    const s = byKey.get(k);
+    return !!s && !added.some((n) => overlaps(n.covers, s.covers));
+  });
   const out = new Set([...newer, ...keep]);
-  return sets.filter((s) => out.has(s.key)).map((s) => s.key);
+  return { chosen: sets.filter((s) => out.has(s.key)).map((s) => s.key), seen: [...new Set([...choice.seen, ...sets.map((s) => s.key)])] };
 }
 
 /** "siteA.csv · imported 12:04 (2 models)" for each file, joined. */
@@ -363,7 +405,17 @@ export function countingText(sets: readonly ResultSet[], chosen: readonly string
   return `Counting results from ${filesText(sets, chosen)}.`;
 }
 
-/** The notice after an import that would change the default. */
+/** The notice when a file is added for a task whose files were chosen. */
 export function newerText(sets: readonly ResultSet[], newer: readonly string[]): string {
-  return `${newer.length === 1 ? 'A newer file was' : 'Newer files were'} imported: ${filesText(sets, newer)}. Use ${newer.length === 1 ? 'it' : 'them'}?`;
+  return `${newer.length === 1 ? 'A newer file was' : 'Newer files were'} added: ${filesText(sets, newer)}. Use ${newer.length === 1 ? 'it' : 'them'}?`;
+}
+
+/** What the page says about default files a newer file replaces. */
+export function olderText(sets: readonly LeaderboardFile[], leftOut: readonly string[]): string {
+  const byKey = new Map(sets.map((s) => [s.key, s]));
+  const models = Math.max(0, ...leftOut.map((k) => byKey.get(k)?.models ?? 0));
+  const what = models > 1 ? 'the same models' : 'the same model';
+  return leftOut.length === 1
+    ? `An older file reports ${what} on the same cases and is not counted: ${filesText(sets, leftOut)}.`
+    : `Older files report ${what} on the same cases and are not counted: ${filesText(sets, leftOut)}.`;
 }

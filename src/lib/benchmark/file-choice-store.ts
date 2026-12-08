@@ -2,7 +2,8 @@
  * Where the Leaderboard keeps which results files it counts (result-sets.ts,
  * issue #87): one key per profile in localStorage, inside the profile's own
  * namespace (`profileScope`), so deleting the profile removes it. The value
- * holds set keys only (`import:<id>`, `name:<hash>`), never a file name.
+ * holds set keys only (`import:<id>`, `name:<hash>`), never a file name. Nothing
+ * is written until the person chooses files in the dialog or answers an offer.
  */
 
 import { parseFileChoice, type FileChoice } from './result-sets';
@@ -32,9 +33,11 @@ export function readFileChoice(profileId: string | null, store: KVStore | null =
   }
 }
 
-export function writeFileChoice(profileId: string | null, choice: FileChoice, store: KVStore | null = defaultStore()): void {
+/** Keep the person's choice, or forget it (null: every task back on its default). */
+export function writeFileChoice(profileId: string | null, choice: FileChoice | null, store: KVStore | null = defaultStore()): void {
   try {
-    store?.setItem(keyOf(profileId), JSON.stringify(choice));
+    if (choice) store?.setItem(keyOf(profileId), JSON.stringify(choice));
+    else store?.removeItem(keyOf(profileId));
   } catch {
     /* storage full or blocked: the choice still holds for this session */
   }

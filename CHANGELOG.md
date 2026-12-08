@@ -23,13 +23,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   is this comparison's freeze. The bundle is no longer made under Analysis › Governance, which links
   to the comparisons instead.
 
-- **Evaluate › Leaderboard: choose which results files count (#95, #87).** The Leaderboard counts
-  the files chosen, by default the newest file with two or more models for each task, and never
-  pairs two files unless both are chosen. When a task has results in more than one file, a line
-  says "Counting results from …" with Change, which opens a list of the files. A later import that
-  would change the default is offered ("A newer file was imported. Use it?"), never used on its
-  own. The verdict, case means, counts, CSV, JSON and report read the same chosen files; the choice
-  is kept per profile and holds no file names.
+- **Evaluate › Leaderboard: choose which results files count (#95, #87).** By default the
+  Leaderboard counts every results file of a task, except a file for which a newer file reports the
+  same model on some of the same cases: a re-import or re-export replaces the older file, and files
+  that each hold another model (nnunet.csv, then unet.csv) pair. When a task has results in more
+  than one file, a line says "Counting results from …" with Change, which opens a list of the files,
+  and names any older file left out. Nothing is stored until a choice is made in that list; from
+  then on a file added for a chosen task is offered ("A newer file was added. Use it?"), never used
+  on its own, and a task with nothing chosen counts its default files. Results scored in the app
+  (one case at a time) are one set per task, "Scored in the app". The verdict, case means, counts,
+  CSV, JSON and report read the same chosen files; the choice is kept per profile and holds no file
+  names.
 
 - **Library › Label lists, and Annotate in Review › Segment (#94).** A profile now keeps several label
   lists, one of them in use. Library › Label lists (`#/library/labels`; `#/settings/labels` and the
