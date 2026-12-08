@@ -12,17 +12,54 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   Report tab has "Freeze and reproduce". Freeze comparison pins the results it counts (their record
   ids and the SHA-256 of each results file), the reference set, the label list and version each
   result was scored with (its stamp; results from before stamps are counted as not recorded) and the
-  settings (measure, models, test, adjustment, alpha, margin). A frozen comparison shows "Frozen"
-  with the day, its settings can no longer change, and Unfreeze asks first; each freeze and unfreeze
-  is kept in its history. If its results change after the freeze (an edit or re-import), the page
+  settings (measure, models, test, adjustment, alpha, margin), and the verdict with its evidence (the
+  statistics) and the counted results by SHA-256; the reference set is fingerprinted on the results
+  that count. A frozen comparison shows "Frozen" with the day, its settings (in words; the full
+  hashes under Fingerprints) can no longer change, and Unfreeze asks first and undoes only the
+  freeze it was shown; each freeze and unfreeze is kept in its history. If the same results now give
+  other statistics, the page and the comparisons list say so, and the bundle keeps the frozen
+  numbers. If its results change after the freeze (an edit or re-import), the page
   says so and withholds the bundle instead of showing a different result as the frozen one; a result
   scored again under another label list is named as such. Only a frozen comparison offers "Download
   reproducibility bundle": one local ZIP with the pinned hashes, the settings, the statistics, the
   method notes and the existing definition, reference lock and checksums, with pseudonymised case
-  ids and no images or patient identifiers. "Check a bundle" re-hashes a bundle and says whether it
-  is this comparison's freeze. The bundle is no longer made under Analysis › Governance, which links
+  ids and no images or patient identifiers; label-list names go through the identifier check.
+  "Check a bundle" re-hashes every file, requires each bundle file and names any other, re-hashes
+  the settings, statistics and records against the freeze (a file edited with SHA256SUMS recomputed
+  fails), and says whether it is this comparison's freeze. It reads at most 50 MB a file and 200 MB
+  in all, and refuses a ZIP that names a file twice. Analysis › Governance's "Freeze reference
+  set" is now "Download reference set". The bundle is no longer made under Analysis › Governance, which links
   to the comparisons instead.
 
+- **Monitor › Inputs leads with a verdict (#92).** Each check opens with one sentence ("Scanner and
+  protocol mix changed from 5 April 2024: 2 new values, 1 field shifted", or "No clear change since
+  the reference period"). The mix is a table per image-header field (value, share in the reference
+  period, share since, change), with the test behind it under "How we decided" and a chart of the
+  main values per period with the reference period shaded; unchanged fields fold away. A 30 days /
+  90 days / All range, remembered per profile, changes the charts only, never a result or an alarm.
+  The image check keeps encoder, sets and Run on top and states its expected time first; permutations
+  and seed sit in an options row. Its result leads with one sentence and the classifier's AUC, with
+  the distance (MMD²) and the per-component tests under Details. Earlier image checks are listed
+  from the audit log, and "Use the example encoder and images" runs the bundled toy demo offline:
+  8 and 16 toy images, each repeated to reach the 20-image minimum (only the bundled toy images are
+  ever repeated). The example is shown only: no audit record, no stop rule, nothing to save. Only
+  categorical fields are tagged "New"; fields with too few exams get their own "not tested yet"
+  line; each chart has a "Values by period" table and keeps a value's colour in every range. Record
+  ranges are found with a loop, so 200,000 records no longer overflow the call stack.
+  New glossary terms: classifier AUC and MMD².
+- **Monitor › Alerts says what it checked (#91).** A rule with nothing to check reads "Not checked
+  yet" with the reason (no exam records, too few exams, no image check run), never OK. With no
+  records, Alerts leads with the import empty state and the 4 built-in rules fold into one line;
+  History and the audit log appear once they have content, and the audit log is collapsed to its
+  status, linked from Settings › Activity log. Conditions and firings use plain names with the
+  technical name once in a glossary term (new terms: running-total limit (CUSUM), gradual shift
+  (Page-Hinkley), mix shift (PSI), chi-square and KS tests). Each firing names the period it covers,
+  then when it was found, and offers next steps: open the exams behind it (Agreement for that
+  period only; the checks still use every exam) and compare with the periods just before, with
+  Wilson 95% ranges. The sheet shows the metric's latest value beside the threshold. Home's alert
+  card lists up to 3 rules with model and date and a Decide button that opens that rule's decision
+  form in Alerts. The alarm rule moved out of the panel into pure, tested functions
+  (`alarmTriggers`, `newAlarmEvents`); audit record kinds and the hash chain are unchanged.
 - **Evaluate › Leaderboard: choose which results files count (#95, #87).** By default the
   Leaderboard counts every results file of a task, except a file for which a newer file reports the
   same model on some of the same cases: a re-import or re-export replaces the older file, and files

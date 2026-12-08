@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DRIFT_DEFAULTS,
   bernoulliCusum,
+  fieldSharesByPeriod,
   inputDrift,
   monitorDrift,
   outputDrift,
@@ -286,5 +287,42 @@ describe('what each alarm compared (#57)', () => {
         expect(a.pValue!, a.method).toBeLessThan(a.threshold);
       }
     }
+  });
+});
+
+describe('fieldSharesByPeriod (Monitor › Inputs chart)', () => {
+  it('gives each period shares that sum to 1, main values first', () => {
+    const s = fieldSharesByPeriod(RECORDS, 'softwareVersion', 'month');
+    expect(s.periods.map((p) => p.key)).toEqual(['2024-01', '2024-02', '2024-03', '2024-04', '2024-05', '2024-06']);
+    for (const p of s.periods) {
+      expect(p.shares).toHaveLength(s.values.length);
+      expect(p.shares.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 12);
+    }
+    expect(s.periods.reduce((a, p) => a + p.n, 0)).toBe(RECORDS.length);
+    expect(s.values).toContain('revo_ct_23');
+  });
+
+  it('pools values beyond the main ones into "Other values"', () => {
+    const s = fieldSharesByPeriod(RECORDS, 'softwareVersion', 'month', { maxValues: 2 });
+    expect(s.values).toHaveLength(3);
+    expect(s.values[2]).toBe('Other values');
+    for (const p of s.periods) expect(p.shares.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 12);
+  });
+
+  it('reference period bounds match splitWindows, by default and with a baseline end', () => {
+    for (const cfg of [{}, { baseline: { to: '2024-03-01' } }]) {
+      const w = splitWindows(RECORDS, cfg);
+      const s = fieldSharesByPeriod(RECORDS, 'site', 'month', { windows: cfg });
+      expect(s.reference).toEqual({ from: w.baseline[0]!.examDate, to: w.baseline[w.baseline.length - 1]!.examDate, n: w.baseline.length });
+    }
+  });
+
+  it('numeric fields count each value, and the reference comes from all records even when fewer are shown', () => {
+    const s = fieldSharesByPeriod(RECORDS, 'sliceThickness', 'month');
+    expect(s.values.every((v) => v === 'Other values' || !Number.isNaN(Number(v)))).toBe(true);
+    const late = RECORDS.filter((r) => r.examDate >= '2024-05-01');
+    const shown = fieldSharesByPeriod(late, 'sliceThickness', 'month', { reference: s.reference });
+    expect(shown.reference).toEqual(s.reference);
+    expect(shown.periods.map((p) => p.key)).toEqual(['2024-05', '2024-06']);
   });
 });
