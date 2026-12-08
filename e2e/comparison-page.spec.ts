@@ -388,7 +388,9 @@ test('freezing pins the settings, offers the bundle, checks it, and unfreezing a
   // Check a bundle: the intact one matches; one changed byte names its file.
   const picker = freeze.getByLabel('Bundle to check');
   await picker.setInputFiles({ name: 'bundle.zip', mimeType: 'application/zip', buffer: zip });
-  await expect(freeze.getByRole('status')).toHaveText(/^All \d+ files match their checksums, and the bundle is this comparison's freeze\.$/);
+  await expect(freeze.getByRole('status')).toHaveText(
+    /^All \d+ files match their checksums, and the bundle is this comparison's freeze\. report\.html is a readable rendering and is not checked against the freeze\.$/
+  );
   const changed = Buffer.from(zip);
   const at = changed.indexOf('"alpha": 0.1');
   changed.write('"alpha": 0.2', at);
