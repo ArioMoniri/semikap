@@ -66,6 +66,9 @@ function Chip({ pressed, onClick, children }: { pressed: boolean; onClick(): voi
   );
 }
 
+/** Columns that Details also shows, left out of the table where it is narrow. */
+const WIDE_ONLY = 'hidden xl:table-cell';
+
 export function LibraryWorkspace({ nav, hidden, onGo }: { nav: NavState; hidden: boolean; onGo(to: NavTarget): void }) {
   const page = nav.panel.library ?? 'models';
   return (
@@ -203,8 +206,9 @@ function ModelsPage({ nav, onGo }: { nav: NavState; onGo(to: NavTarget): void })
                       <Th>Name</Th>
                       <Th>Kind</Th>
                       <Th>Licence</Th>
-                      <Th>Source</Th>
-                      <Th>Added</Th>
+                      {/* Below xl the table shares the row with Details, which shows both; the caption says so. */}
+                      <Th className={WIDE_ONLY}>Source</Th>
+                      <Th className={WIDE_ONLY}>Added</Th>
                       <Th>Check</Th>
                     </tr>
                   </THead>
@@ -236,7 +240,10 @@ function ModelsPage({ nav, onGo }: { nav: NavState; onGo(to: NavTarget): void })
                           <Td className="text-muted">{m.what}</Td>
                           <Td>
                             <span className="inline-flex flex-wrap items-center gap-1">
-                              <span className="text-muted">{m.license || 'Not stated'}</span>
+                              {/* A licence id ("CC0-1.0") never breaks at its hyphen. */}
+                              <span className="whitespace-nowrap text-muted" data-testid="library-licence">
+                                {m.license || 'Not stated'}
+                              </span>
                               {m.licenseFlags.map((f) => (
                                 <Tag key={f} className="text-warning">
                                   {f}
@@ -244,8 +251,8 @@ function ModelsPage({ nav, onGo }: { nav: NavState; onGo(to: NavTarget): void })
                               ))}
                             </span>
                           </Td>
-                          <Td className="text-muted">{m.sourceLabel}</Td>
-                          <Td className="whitespace-nowrap text-muted">{formatDate(m.addedAt)}</Td>
+                          <Td className={cn('text-muted', WIDE_ONLY)}>{m.sourceLabel}</Td>
+                          <Td className={cn('whitespace-nowrap text-muted', WIDE_ONLY)}>{formatDate(m.addedAt)}</Td>
                           <Td className="whitespace-nowrap">
                             <CheckChip check={m.check} />
                           </Td>
@@ -256,7 +263,11 @@ function ModelsPage({ nav, onGo }: { nav: NavState; onGo(to: NavTarget): void })
                 </Table>
               )}
               <p className="text-caption text-subtle">
-                {count(rows.length, 'model')} shown. Models stay on this device; nothing is uploaded.
+                {count(rows.length, 'model')} shown.{' '}
+                <span className="xl:hidden" data-testid="library-hidden-columns">
+                  Source and date added are in Details.
+                </span>{' '}
+                Models stay on this device; nothing is uploaded.
               </p>
             </div>
           )}

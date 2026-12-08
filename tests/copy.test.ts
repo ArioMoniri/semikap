@@ -195,3 +195,18 @@ describe('Monitor › Inputs explains every technical name (#92)', () => {
     expect(inputsTab).not.toMatch(MONITOR_ACRONYM);
   });
 });
+
+/**
+ * Monitor › Agreement (#119): Options, the drift caption and the alarm limit
+ * field use the plain names Alerts uses, with CUSUM and Page-Hinkley only in a
+ * Term or in brackets after the plain name.
+ */
+describe('Monitor › Agreement names its sequential checks plainly', () => {
+  const panel = readFileSync('src/components/MonitoringPanel.tsx', 'utf8');
+  it('no "CUSUM limit" or "Bernoulli CUSUM" on the page', () => {
+    expect(panel).not.toMatch(/CUSUM limit|Bernoulli CUSUM|Page-Hinkley/);
+  });
+  it('the Options summary says "running-total limit"', () => {
+    expect(panel).toMatch(/text: `running-total limit \$\{limits\.cusumH\}`/);
+  });
+});

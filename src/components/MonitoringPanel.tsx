@@ -72,6 +72,7 @@ import { AuditLogSection, type FiringActions } from './MonitoringAudit';
 import { MonitoringRegistry } from './MonitoringRegistry';
 import { parseMonitorImport } from '../lib/monitor/assess-ai-io';
 import {
+  alarmMessageParts,
   alarmTriggers,
   compareWithBefore,
   examPeriods,
@@ -91,6 +92,8 @@ import type { PanelId } from '../lib/ui/workspace';
 import { MonitorAlerts, type LatestValue } from './MonitorAlerts';
 import { MonitorOverview } from './MonitorOverview';
 import { OptionsSummary } from './ui/OptionsSummary';
+import { Term } from './ui/Term';
+import { TermText } from './monitor/TermText';
 
 /** The Monitor workspace's tabs (lib/ui/workspace.ts). */
 export type MonitorTab = PanelId<'monitor'>;
@@ -127,7 +130,7 @@ function kappaCi(k: { kappa: number; low: number; high: number }): string {
 /** Alarm limits the panel lets you change, with what counts as a valid value. */
 type LimitKey = 'cusumH' | 'psiAlarm' | 'alpha';
 const LIMITS: { key: LimitKey; label: string; valid: (v: number) => boolean; hint: string }[] = [
-  { key: 'cusumH', label: 'CUSUM h', valid: (v) => v > 0 && v <= 100, hint: 'above 0' },
+  { key: 'cusumH', label: 'Running-total limit (CUSUM h)', valid: (v) => v > 0 && v <= 100, hint: 'above 0' },
   { key: 'psiAlarm', label: 'PSI alarm', valid: (v) => v > 0 && v <= 10, hint: 'above 0' },
   { key: 'alpha', label: 'alpha', valid: (v) => v > 0 && v < 0.5, hint: 'between 0 and 0.5' },
 ];
@@ -334,7 +337,9 @@ function AlarmGroups({ alarms, layers }: { alarms: DriftAlarm[]; layers: readonl
                     ) : (
                       <Info className="mt-0.5 h-3 w-3 shrink-0 text-warning" aria-label="Warning" />
                     )}
-                    <span className="break-words">{a.message}</span>
+                    <span className="break-words">
+                      <TermText parts={alarmMessageParts(a.message)} />
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -919,7 +924,7 @@ export function MonitoringPanel({
     <div className="text-caption text-subtle">
       Baseline {count(report.drift.windows.baseline, 'exam')}
       {report.drift.windows.baselineEnd ? ` to ${report.drift.windows.baselineEnd.slice(0, 10)}` : ''}
-      {baselineEnd ? '' : ' (earliest third)'}; monitoring {count(report.drift.windows.monitoring, 'exam')}. Bernoulli CUSUM h{' '}
+      {baselineEnd ? '' : ' (earliest third)'}; monitoring {count(report.drift.windows.monitoring, 'exam')}. <Term id="cusum">Running-total limit</Term>{' '}
       {report.drift.parameters.cusumH}, shift ×{report.drift.parameters.shiftRatio}, one alarm per excursion; chi-square and KS at alpha{' '}
       {report.drift.parameters.alpha} after Holm adjustment across fields; PSI alarm {report.drift.parameters.psiAlarm}. Change them under
       Agreement › Options.
@@ -939,7 +944,7 @@ export function MonitoringPanel({
         },
         { label: 'Period', value: period, defaultValue: 'month', text: period === 'month' ? 'by month' : 'by ISO week' },
         { label: 'Baseline', value: baselineEnd, defaultValue: '', text: baselineEnd ? `baseline to ${baselineEnd}` : 'baseline: earliest third' },
-        { label: 'CUSUM h', value: limits.cusumH, defaultValue: DEFAULT_LIMITS.cusumH, text: `CUSUM limit ${limits.cusumH}` },
+        { label: 'Running-total limit', value: limits.cusumH, defaultValue: DEFAULT_LIMITS.cusumH, text: `running-total limit ${limits.cusumH}` },
         { label: 'PSI alarm', value: limits.psiAlarm, defaultValue: DEFAULT_LIMITS.psiAlarm, text: `PSI alarm ${limits.psiAlarm}` },
         { label: 'alpha', value: limits.alpha, defaultValue: DEFAULT_LIMITS.alpha, text: `α ${limits.alpha}` },
       ]}

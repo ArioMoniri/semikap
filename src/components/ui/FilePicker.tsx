@@ -27,6 +27,7 @@ export function FilePicker({
   testId,
   chosen,
   reopen,
+  actions,
 }: {
   /** Visible field label. */
   label: ReactNode;
@@ -49,6 +50,8 @@ export function FilePicker({
   chosen?: string | null;
   /** `data-reopen` on the button, so a palette command can focus it. */
   reopen?: string;
+  /** More buttons on the button's line (such as "Load example"), above the help text. */
+  actions?: ReactNode;
 }) {
   const ids = { input: useId(), label: useId(), status: useId(), help: useId() };
   const input = useRef<HTMLInputElement>(null);
@@ -109,6 +112,7 @@ export function FilePicker({
         >
           {shown ?? (directory ? 'No folder chosen' : 'No file chosen')}
         </span>
+        {actions}
       </div>
       {help && (
         <span id={ids.help} className="text-caption text-subtle">

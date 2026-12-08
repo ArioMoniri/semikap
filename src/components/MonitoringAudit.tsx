@@ -12,7 +12,7 @@ import {
   decisionTargets,
   firingEvidence,
   firingPeriod,
-  firingTerms,
+  firingMethods,
   firingTitle,
   nextSteps,
   type HistoryGroup,
@@ -220,17 +220,17 @@ function useFocusBack(open: boolean, ref: RefObject<HTMLElement | null>, fallbac
  */
 function FiringEvidenceList({ rule }: { rule: StopRuleEntry }) {
   const e = firingEvidence(rule.trigger);
-  const terms = firingTerms(rule.trigger);
+  const methods = firingMethods(rule.trigger);
   return (
     <dl data-testid="firing-evidence" className="grid grid-cols-[auto_1fr] gap-x-2 text-caption">
-      {terms.length > 0 && (
+      {methods.length > 0 && (
         <>
           <dt className="text-subtle">Method</dt>
           <dd className="break-words text-muted">
-            {terms.map((id, i) => (
-              <span key={id}>
+            {methods.map((m, i) => (
+              <span key={m.term}>
                 {i > 0 && ', '}
-                <Term id={id} />
+                <Term id={m.term}>{m.text}</Term>
               </span>
             ))}
           </dd>
