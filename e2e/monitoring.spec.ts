@@ -146,11 +146,13 @@ test('alarms open stop-rule events that need a decision, and everything lands in
   const exported = readFileSync((await file.path())!, 'utf8');
   const verify = audit.getByTestId('audit-file-input');
   await verify.setInputFiles({ name: 'audit.ndjson', mimeType: 'application/x-ndjson', buffer: Buffer.from(exported) });
-  await expect(audit.getByTestId('audit-file-result')).toContainText(`audit.ndjson: OK: ${records.length} records, hash chain intact`);
+  await expect(audit.getByTestId('audit-file-result')).toContainText(`audit.ndjson: The file is internally consistent: ${records.length} records, hash chain intact`);
+  await expect(audit.getByTestId('audit-file-result')).toContainText('Compare its hash (below) with a head hash you recorded elsewhere');
+  await expect(audit.getByTestId('audit-file-head-hash')).toHaveText(header.head.hash);
   const tampered = exported.trimEnd().split('\n');
   tampered[2] = tampered[2]!.replace('"actor":"', '"actor":"X');
   await verify.setInputFiles({ name: 'edited.ndjson', mimeType: 'application/x-ndjson', buffer: Buffer.from(tampered.join('\n')) });
-  await expect(audit.getByTestId('audit-file-result')).toContainText('edited.ndjson: Broken at record 1: record 1 was changed after it was written');
+  await expect(audit.getByTestId('audit-file-result')).toContainText('edited.ndjson: Broken at record 2: it was changed after it was written');
 
   expect(errors).toEqual([]);
 });

@@ -2,9 +2,10 @@
  * Checks a person runs on the monitoring audit log from the Monitoring page:
  * a head hash written down earlier against the log in this browser, and an
  * exported NDJSON file (`auditLogToNdjson`) against its own hash chain and
- * header. Both use {@link verifyAuditLog}. Messages are for the user.
+ * header. Both use {@link verifyAuditLog}. Messages are for the user and
+ * number records 1-based ({@link recordNumber}).
  */
-import { parseAuditNdjson, verifyAuditLog, type AuditRecord } from './audit-log';
+import { parseAuditNdjson, recordNumber, verifyAuditLog, type AuditRecord } from './audit-log';
 import { count } from '../ui/format';
 
 /** Check a recorded head hash against the log. */
@@ -16,9 +17,9 @@ export async function checkAuditAnchor(log: readonly AuditRecord[], text: string
     return 'This hash is not in the log: the log was cut short or rewritten after it was recorded, or it belongs to another profile.';
   }
   const v = await verifyAuditLog(log, { anchor: { seq: at.seq, hash } });
-  if (!v.ok) return `Record ${at.seq} matches, but the chain is broken: ${v.broken?.message}.`;
+  if (!v.ok) return `Record ${recordNumber(at.seq)} matches, but the chain is broken at record ${recordNumber(v.broken?.index ?? 0)}: ${v.broken?.message}.`;
   const added = log.length - 1 - at.seq;
-  return `Matches record ${at.seq}; the log up to it is unchanged${added > 0 ? ` and ${count(added, 'record')} ${added === 1 ? 'was' : 'were'} added since` : ''}.`;
+  return `Matches record ${recordNumber(at.seq)}; the log up to it is unchanged${added > 0 ? ` and ${count(added, 'record')} ${added === 1 ? 'was' : 'were'} added since` : ''}.`;
 }
 
 export interface AuditFileCheck {
@@ -26,12 +27,17 @@ export interface AuditFileCheck {
   message: string;
   /** Sequence number of the first record that fails, when one does. */
   brokenSeq?: number | null;
+  /** The head record's full SHA-256, when the file checks out, to compare with one recorded elsewhere. */
+  headHash?: string;
 }
 
 /**
  * Verify an exported audit log file: every line parses, the hash chain is
  * intact from the genesis, the record count matches the header, and the last
  * record is the head the header names. Reports the first broken record.
+ * Passing only says the file is internally consistent: a file cut short with
+ * a rewritten header passes too, so the OK message asks the user to compare
+ * the head hash with one recorded elsewhere.
  */
 export async function verifyAuditFile(text: string): Promise<AuditFileCheck> {
   let parsed: ReturnType<typeof parseAuditNdjson>;
@@ -55,7 +61,10 @@ export async function verifyAuditFile(text: string): Promise<AuditFileCheck> {
   const v = await verifyAuditLog(records);
   if (!v.ok) {
     const seq = v.broken?.seq ?? null;
-    return { ok: false, brokenSeq: seq, message: `Broken at record ${seq ?? (v.broken?.index ?? 0) + 1}: ${v.broken?.message}.` };
+    return { ok: false, brokenSeq: seq, message: `Broken at record ${recordNumber(v.broken?.index ?? 0)}: ${v.broken?.message}.` };
+  }
+  if (typeof header.records !== 'number' || !Number.isInteger(header.records)) {
+    return { ok: false, message: "The file header's record count is not a number." };
   }
   if (header.records !== records.length) {
     return {
@@ -64,13 +73,21 @@ export async function verifyAuditFile(text: string): Promise<AuditFileCheck> {
     };
   }
   const head = v.head;
-  if (header.head && (!head || head.seq !== header.head.seq || head.hash !== header.head.hash)) {
-    return { ok: false, brokenSeq: head?.seq ?? null, message: 'The last record is not the head named in the file header: the file was changed after the export.' };
+  if (!head) return { ok: true, message: 'The file holds no records.' };
+  if (!header.head) {
+    return {
+      ok: false,
+      message: `The file header names no head record, but the file has ${count(records.length, 'record')}: the header was changed after the export.`,
+    };
+  }
+  if (head.seq !== header.head.seq || head.hash !== header.head.hash) {
+    return { ok: false, brokenSeq: head.seq, message: 'The last record is not the head named in the file header: the file was changed after the export.' };
   }
   return {
     ok: true,
-    message: head
-      ? `OK: ${count(records.length, 'record')}, hash chain intact, head record ${head.seq} matches the file header (SHA-256 ${head.hash.slice(0, 16)}…).`
-      : 'OK: the file holds no records.',
+    headHash: head.hash,
+    message:
+      `The file is internally consistent: ${count(records.length, 'record')}, hash chain intact, and record ${recordNumber(records.length - 1)} is the head the header names. ` +
+      'Compare its hash (below) with a head hash you recorded elsewhere: a file cut short with a rewritten header also passes this check.',
   };
 }

@@ -7,11 +7,11 @@
 
 import { useState } from 'react';
 import { AlertTriangle, CheckCircle2, Copy, Download, ShieldCheck } from 'lucide-react';
-import type { AuditRecord, AuditVerification } from '../lib/monitor/audit-log';
+import { recordNumber, type AuditRecord, type AuditVerification } from '../lib/monitor/audit-log';
 import { checkAuditAnchor, verifyAuditFile, type AuditFileCheck } from '../lib/monitor/audit-check';
 import { ReasonNeedsConfirmation, STOP_DECISIONS, comparedText, decisionLabel, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
 import type { PhiWarning } from '../lib/benchmark/network-log';
-import { NO_IDENTIFIERS_HINT, identifierKinds } from '../lib/ui/identifiers';
+import { IDENTIFIER_CHECK_NOTE, NO_IDENTIFIERS_HINT, identifierKinds } from '../lib/ui/identifiers';
 import { count } from '../lib/ui/format';
 import { Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
@@ -25,6 +25,31 @@ function day(s: string | undefined): string {
 
 function minute(s: string): string {
   return s.slice(0, 16).replace('T', ' ');
+}
+
+/** A full SHA-256 the user can select or copy, to write down or compare. */
+function HashWithCopy({ hash, testId }: { hash: string; testId: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <code data-testid={testId} className="select-all break-all font-mono">
+        {hash}
+      </code>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() =>
+          void navigator.clipboard
+            ?.writeText(hash)
+            .then(() => setCopied(true))
+            .catch(() => undefined)
+        }
+      >
+        <Copy className="h-3 w-3" aria-hidden />
+        {copied ? 'Copied' : 'Copy'}
+      </Button>
+    </div>
+  );
 }
 
 function DecisionForm({
@@ -101,7 +126,7 @@ function DecisionForm({
         className={`${FIELD} block w-full py-1`}
       />
       <div id={`stop-rule-${rule.seq}-hint`} className="text-subtle">
-        {NO_IDENTIFIERS_HINT} The reason goes into the audit log, which cannot be edited.
+        {NO_IDENTIFIERS_HINT} The reason goes into the audit log, which cannot be edited. {IDENTIFIER_CHECK_NOTE}
       </div>
       {flagged && (
         <div role="alert" className="space-y-1 text-warning">
@@ -233,7 +258,6 @@ export function AuditLogSection({
 }) {
   const [anchorText, setAnchorText] = useState('');
   const [anchorResult, setAnchorResult] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const head = verification?.head ?? null;
 
   const [fileCheck, setFileCheck] = useState<(AuditFileCheck & { name: string }) | null>(null);
@@ -269,33 +293,16 @@ export function AuditLogSection({
             <span data-testid="audit-status" className={verification.ok ? '' : 'text-danger'}>
               {verification.ok
                 ? `${count(log.length, 'record')}, hash chain intact.`
-                : `Hash chain broken at record ${verification.broken?.seq ?? verification.broken?.index}: ${verification.broken?.message}.`}
+                : `Hash chain broken at record ${recordNumber(verification.broken?.index ?? 0)}: ${verification.broken?.message}.`}
             </span>
           </div>
           {head && (
             <div className="space-y-0.5">
               <div className="text-subtle">
-                Head (record {head.seq}). Write this down or sign it outside TAMIAS: a local chain shows edits in the middle,
+                Head (record {recordNumber(head.seq)}). Write this down or sign it outside TAMIAS: a local chain shows edits in the middle,
                 but someone who can write this browser's storage could rewrite the whole chain.
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <code data-testid="audit-head-hash" className="break-all font-mono">
-                  {head.hash}
-                </code>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    void navigator.clipboard
-                      ?.writeText(head.hash)
-                      .then(() => setCopied(true))
-                      .catch(() => undefined)
-                  }
-                >
-                  <Copy className="h-3 w-3" aria-hidden />
-                  {copied ? 'Copied' : 'Copy'}
-                </Button>
-              </div>
+              <HashWithCopy hash={head.hash} testId="audit-head-hash" />
             </div>
           )}
           {!persistent && <div className="text-warning">This window cannot keep data: the audit log lasts until it is closed.</div>}
@@ -335,9 +342,12 @@ export function AuditLogSection({
               ) : (
                 <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-danger" aria-hidden />
               )}
-              <span className={fileCheck.ok ? '' : 'text-danger'}>
-                {fileCheck.name}: {fileCheck.message}
-              </span>
+              <div className="min-w-0 space-y-0.5">
+                <div className={fileCheck.ok ? '' : 'text-danger'}>
+                  {fileCheck.name}: {fileCheck.message}
+                </div>
+                {fileCheck.headHash && <HashWithCopy hash={fileCheck.headHash} testId="audit-file-head-hash" />}
+              </div>
             </div>
           )}
         </>
