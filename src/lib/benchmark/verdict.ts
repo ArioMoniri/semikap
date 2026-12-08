@@ -674,9 +674,6 @@ function notesFor(primary: MetricVerdict, context: readonly MetricVerdict[]): st
       notes.push(`Before the correction ${pClause(e.pRaw, { digits: pDigitsFor(e.alpha) })}; after it the difference is not clear.`);
     }
   }
-  if (primary.chip === 'too-few') {
-    notes.push(`The tests are in the details below; a verdict needs ${MIN_VERDICT_UNITS} ${e.unit === 'patient' ? 'patients' : 'cases'}.`);
-  }
   const eq = e.equivalence;
   if (eq?.beyondRange) {
     const [lo, hi] = e.metric.range!;

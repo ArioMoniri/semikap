@@ -588,9 +588,10 @@ describe('verdict over several measures', () => {
     const v = verdict([ev({ n: 5, units: 5 }), ev({ metric: HD95 })]);
     expect(v.chip).toBe('too-few');
     expect(v.sentence).toMatch(/^Too few cases/);
-    expect(v.notes).toContain('The tests are in the details below; a verdict needs 10 cases.');
-    expect(verdict([ev({ unit: 'patient', units: 5, n: 20 })]).notes).toContain(
-      'The tests are in the details below; a verdict needs 10 patients.',
+    expect(v.detail).toBe('5 paired cases; a verdict needs at least 10 cases. The test result is under Details.');
+    expect(v.notes).toContain('Not used for a verdict: Paired t-test on the same 50 cases, p = 0.001, α\u00a00.05.'.replace('50', '5'));
+    expect(verdict([ev({ unit: 'patient', units: 5, n: 20 })]).detail).toBe(
+      '5 patients (20 cases); a verdict needs at least 10 patients. The test result is under Details.',
     );
   });
 

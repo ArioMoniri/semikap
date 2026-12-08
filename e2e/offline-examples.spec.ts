@@ -156,6 +156,8 @@ test.describe('with no third-party hosts', () => {
       timeout: 60_000,
     });
     await expect(results).toContainText('Toy encoder B (toy demo)');
+    // The labels are the toy demo's own, not a file the user chose.
+    await expect(bench).toContainText('Using the toy demo labels (synthetic).');
     // Leave-one-out kNN accuracy of encoder A, as in e2e/foundation.spec.ts.
     await expect(results.getByTestId('foundation-bench-knn').first()).toHaveText('0.917');
     await expect(page.getByTestId('foundation-bench-pairs').locator('tbody tr')).toHaveCount(1);
