@@ -27,6 +27,7 @@ import {
 } from '../lib/eval/compare-records';
 import { Button } from './ui/Button';
 import { Field, Input, Select } from './ui/Input';
+import { formatP } from '../lib/ui/format';
 
 type UITest = 'resampled' | 'kfold' | 'repeated-kfold' | 'wilcoxon' | 'permutation' | 'bootstrap' | 'bayesian';
 
@@ -106,27 +107,27 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
       }
       if (test === 'resampled') {
         const x = resampledTtest(diffs, Number(n1), Number(n2));
-        setLines([head, `t ${fmt(x.t, 3)} · df ${x.df} · corrected p ${fmt(x.pValue)} · mean(A−B) ${fmt(x.meanDiff)}`]);
+        setLines([head, `t ${fmt(x.t, 3)} · df ${x.df} · corrected p ${formatP(x.pValue)} · mean(A−B) ${fmt(x.meanDiff)}`]);
         setSig(x.significant);
       } else if (test === 'kfold') {
         const x = kfoldTtest(diffs, k);
-        setLines([head, `t ${fmt(x.t, 3)} · df ${x.df} · corrected p ${fmt(x.pValue)} · mean(A−B) ${fmt(x.meanDiff)}`]);
+        setLines([head, `t ${fmt(x.t, 3)} · df ${x.df} · corrected p ${formatP(x.pValue)} · mean(A−B) ${fmt(x.meanDiff)}`]);
         setSig(x.significant);
       } else if (test === 'repeated-kfold') {
         const x = repeatedKfoldTtest(diffs, k, r, Number(n1), Number(n2));
-        setLines([head, `t ${fmt(x.t, 3)} · df ${x.df} · corrected p ${fmt(x.pValue)} · mean(A−B) ${fmt(x.meanDiff)}`]);
+        setLines([head, `t ${fmt(x.t, 3)} · df ${x.df} · corrected p ${formatP(x.pValue)} · mean(A−B) ${fmt(x.meanDiff)}`]);
         setSig(x.significant);
       } else if (test === 'wilcoxon') {
         const x = wilcoxonSignedRank(diffs);
-        setLines([head, `W ${fmt(x.statistic, 1)} · z ${fmt(x.z, 3)} · p ${fmt(x.pValue)} · n ${x.n}`]);
+        setLines([head, `W ${fmt(x.statistic, 1)} · z ${fmt(x.z, 3)} · p ${formatP(x.pValue)} · n ${x.n}`]);
         setSig(x.significant);
       } else if (test === 'permutation') {
         const x = permutationTest(diffs);
-        setLines([head, `mean(A−B) ${fmt(x.meanDiff)} · p ${fmt(x.pValue)} · ${x.method} (${x.iterations})`]);
+        setLines([head, `mean(A−B) ${fmt(x.meanDiff)} · p ${formatP(x.pValue)} · ${x.method} (${x.iterations})`]);
         setSig(x.significant);
       } else if (test === 'bootstrap') {
         const x = bootstrapDiffCI(diffs);
-        setLines([head, `mean(A−B) ${fmt(x.meanDiff)} · 95% CI [${fmt(x.ciLow)}, ${fmt(x.ciHigh)}] · p ${fmt(x.pValue)}`]);
+        setLines([head, `mean(A−B) ${fmt(x.meanDiff)} · 95% CI [${fmt(x.ciLow)}, ${fmt(x.ciHigh)}] · p ${formatP(x.pValue)}`]);
         setSig(x.significant);
       } else {
         const x = bayesianCorrelatedTtest(diffs, rhoFromSizes(Number(n1), Number(n2)), rope);

@@ -27,7 +27,7 @@ import { binaryPairs, proportion, type Proportion, type ReferenceKind } from './
 import type { MonitorRecord } from './schema';
 // Holm step-down adjustment shared with the paired model comparison.
 import { holmAdjust } from '../stats/paired-t';
-import { fieldLabel } from '../ui/format';
+import { fieldLabel, formatP } from '../ui/format';
 import {
   chiSquareHomogeneity,
   ksTwoSample,
@@ -261,9 +261,6 @@ function fmt(n: number, d = 3): string {
   return Number.isFinite(n) ? n.toFixed(d) : 'n/a';
 }
 
-function fmtP(p: number): string {
-  return p < 0.001 ? '< 0.001' : p.toFixed(3);
-}
 
 // ---------------------------------------------------------------------------
 // Input drift
@@ -444,7 +441,7 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
     const field = f.field;
     const name = fieldLabel(field);
     const sig = f.pAdjusted !== undefined && f.pAdjusted < p.alpha;
-    const pText = (raw: number) => `p ${fmtP(raw)}, Holm-adjusted p ${fmtP(f.pAdjusted!)}`;
+    const pText = (raw: number) => `p ${formatP(raw)}, Holm-adjusted p ${formatP(f.pAdjusted!)}`;
     if (f.kind === 'numeric') {
       f.alarm = sig || f.psi >= p.psiAlarm;
       f.warning = !f.alarm && f.psi >= p.psiWarning;
@@ -660,7 +657,7 @@ function outputForSet(base: MonitorRecord[], mon: MonitorRecord[], p: DriftParam
         compared: 'p-value',
         pValue: res.scoreKs.p,
         statisticName: 'KS D',
-        message: `AI score distribution${where} changed between windows (KS D ${fmt(res.scoreKs.d)}, p ${fmtP(res.scoreKs.p)}).`,
+        message: `AI score distribution${where} changed between windows (KS D ${fmt(res.scoreKs.d)}, p ${formatP(res.scoreKs.p)}).`,
       });
     }
   }
@@ -787,7 +784,7 @@ export function performanceDrift(
       compared: 'p-value',
       pValue: test.p,
       statisticName: 'z',
-      message: `Agreement with ${refWord} changed between windows: ${fmt(test.p1, 2)} to ${fmt(test.p2, 2)} (z ${fmt(test.z, 2)}, p ${fmtP(test.p)}).`,
+      message: `Agreement with ${refWord} changed between windows: ${fmt(test.p1, 2)} to ${fmt(test.p2, 2)} (z ${fmt(test.z, 2)}, p ${formatP(test.p)}).`,
     });
   } else if (Number.isFinite(test.p) && test.p < 0.05) {
     alarms.push({
@@ -799,7 +796,7 @@ export function performanceDrift(
       compared: 'p-value',
       pValue: test.p,
       statisticName: 'z',
-      message: `Agreement with ${refWord} ${test.p2 < test.p1 ? 'fell' : 'rose'} between windows: ${fmt(test.p1, 2)} to ${fmt(test.p2, 2)} (z ${fmt(test.z, 2)}, p ${fmtP(test.p)}).`,
+      message: `Agreement with ${refWord} ${test.p2 < test.p1 ? 'fell' : 'rose'} between windows: ${fmt(test.p1, 2)} to ${fmt(test.p2, 2)} (z ${fmt(test.z, 2)}, p ${formatP(test.p)}).`,
     });
   }
   return {

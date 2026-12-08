@@ -520,7 +520,11 @@ describe('OhifBridge', () => {
     expect(new TextDecoder().decode(bytes.subarray(128, 132))).toBe('DICM');
     const { parseDicomPart10 } = await import('../src/lib/ohif/dicom-json');
     const md = parseDicomPart10(bytes);
-    expect(md).toMatchObject({ Modality: 'SEG', SOPInstanceUID: '2.25.1234', StudyInstanceUID: '1.2.3', Rows: 2, Columns: 3 });
+    expect(md).toMatchObject({ Modality: 'SEG', StudyInstanceUID: '1.2.3', Rows: 2, Columns: 3 });
+    // The SEG gets its own valid 2.25 SOP Instance UID (#55), not the one dcmjs made.
+    expect(md.SOPInstanceUID).toMatch(/^2\.25\.[1-9]\d*$/);
+    expect(md.SOPInstanceUID).not.toBe('2.25.1234');
+    expect(BigInt(String(md.SOPInstanceUID).slice(5)) < 2n ** 128n).toBe(true);
     // Named after the segmentation, and the segments after the model that made them.
     expect(md.SeriesDescription).toBe('Threshold output');
     expect(md.SegmentSequence).toMatchObject([

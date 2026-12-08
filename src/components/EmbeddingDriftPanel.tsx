@@ -22,7 +22,7 @@ import { EMBEDDING_DRIFT_DEFAULTS, type EmbeddingDriftResult } from '../lib/moni
 import { comparableSets, embeddingSet, embeddingSetName, encoderVersion, type EmbeddingModelId, type EmbeddingSet, type EmbeddingSide } from '../lib/monitor/embedding-sets';
 import { useCurrentSeriesSource } from '../lib/ohif/use-current-series';
 import { clearEmbeddingSet, loadEmbeddingSets, saveEmbeddingSet } from '../lib/state/profile-data';
-import { count } from '../lib/ui/format';
+import { count, formatP } from '../lib/ui/format';
 import { Scatter } from './plots/Plots';
 import { Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
@@ -55,9 +55,6 @@ function f3(n: number, d = 3): string {
   return Number.isFinite(n) ? n.toFixed(d) : '—';
 }
 
-function pText(p: number): string {
-  return p < 0.001 ? '< 0.001' : p.toFixed(3);
-}
 
 /** Every k-th point so the chart stays readable (at most `max` per window). */
 function thin(flat: number[], max: number): { x: number; y: number }[] {
@@ -390,7 +387,7 @@ export function EmbeddingDriftPanel({
                   {f3(result.mmd.mmd2, 4)}; 95th percentile with no change {f3(result.mmd.nullQuantile95, 4)}
                 </td>
                 <td className="py-0.5 pr-2 tabular-nums">
-                  {pText(result.mmd.pValue)} ({count(result.mmd.permutations, 'permutation')})
+                  {formatP(result.mmd.pValue)} ({count(result.mmd.permutations, 'permutation')})
                 </td>
               </tr>
               <tr className="border-t border-line">
@@ -400,12 +397,12 @@ export function EmbeddingDriftPanel({
                 <td className="py-0.5 pr-2 tabular-nums">
                   AUC {f3(result.classifier.auc)} ({f3(result.classifier.low)}–{f3(result.classifier.high)})
                 </td>
-                <td className="py-0.5 pr-2 tabular-nums">{pText(result.classifier.pValue)}</td>
+                <td className="py-0.5 pr-2 tabular-nums">{formatP(result.classifier.pValue)}</td>
               </tr>
               <tr className="border-t border-line">
                 <td className="py-0.5 pr-2">KS per principal component (Bonferroni over {result.ks.components.length})</td>
                 <td className="py-0.5 pr-2 tabular-nums">largest D {f3(Math.max(...result.ks.components.map((c) => c.d)))}</td>
-                <td className="py-0.5 pr-2 tabular-nums">{pText(result.ks.minPAdjusted)}</td>
+                <td className="py-0.5 pr-2 tabular-nums">{formatP(result.ks.minPAdjusted)}</td>
               </tr>
             </tbody>
           </table>
@@ -438,7 +435,7 @@ export function EmbeddingDriftPanel({
                     <td className="py-0.5 pr-2 tabular-nums">{f3(100 * c.varianceShare, 1)}%</td>
                     <td className="py-0.5 pr-2 tabular-nums">{f3(c.d)}</td>
                     <td className="py-0.5 pr-2 tabular-nums">
-                      {pText(c.p)} ({pText(c.pAdjusted)})
+                      {formatP(c.p)} ({formatP(c.pAdjusted)})
                     </td>
                   </tr>
                 ))}

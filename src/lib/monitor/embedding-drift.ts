@@ -28,6 +28,7 @@ import { auroc } from '../metrics/classification';
 import { normalCdf } from '../stats/normal';
 import type { DriftAlarm } from './drift';
 import { ksTwoSample } from './stats';
+import { formatP } from '../ui/format';
 
 /** Documented defaults. See docs/MONITORING.md, "Embedding drift". */
 export const EMBEDDING_DRIFT_DEFAULTS = {
@@ -622,9 +623,6 @@ function fmt(n: number, digits = 3): string {
   return Number.isFinite(n) ? n.toFixed(digits) : 'n/a';
 }
 
-function fmtP(p: number): string {
-  return p < 0.001 ? '< 0.001' : p.toFixed(3);
-}
 
 /**
  * Compare a reference and a current window of image embeddings with MMD², a
@@ -689,7 +687,7 @@ export function embeddingDrift(X0: Embeddings, Y0: Embeddings, opts: EmbeddingDr
       compared: 'p-value',
       pValue: mmd.pValue,
       statisticName: 'MMD²',
-      message: `Embedding distribution shifted (MMD): ${sets}, MMD² ${fmt(mmd.mmd2, 4)} (95th percentile under no change ${fmt(mmd.nullQuantile95, 4)}), permutation p ${fmtP(mmd.pValue)} from ${mmd.permutations} permutations.`,
+      message: `Embedding distribution shifted (MMD): ${sets}, MMD² ${fmt(mmd.mmd2, 4)} (95th percentile under no change ${fmt(mmd.nullQuantile95, 4)}), permutation p ${formatP(mmd.pValue)} from ${mmd.permutations} permutations.`,
     });
   }
   const sc = severity(classifier.pValue);
@@ -704,7 +702,7 @@ export function embeddingDrift(X0: Embeddings, Y0: Embeddings, opts: EmbeddingDr
       compared: 'statistic',
       pValue: classifier.pValue,
       statisticName: 'AUC',
-      message: `A classifier tells ${current} from ${reference}: cross-validated AUC ${fmt(classifier.auc)} (95% CI ${fmt(classifier.low)}–${fmt(classifier.high)}), p ${fmtP(classifier.pValue)}${strong ? '' : `; below ${parameters.aucAlarm}, so a small shift`}.`,
+      message: `A classifier tells ${current} from ${reference}: cross-validated AUC ${fmt(classifier.auc)} (95% CI ${fmt(classifier.low)}–${fmt(classifier.high)}), p ${formatP(classifier.pValue)}${strong ? '' : `; below ${parameters.aucAlarm}, so a small shift`}.`,
     });
   }
   const sk = severity(ks.minPAdjusted);
@@ -721,7 +719,7 @@ export function embeddingDrift(X0: Embeddings, Y0: Embeddings, opts: EmbeddingDr
       pUnadjusted: worst.p,
       pAdjustment: 'bonferroni',
       statisticName: 'KS D',
-      message: `Principal component ${worst.component} (${fmt(100 * worst.varianceShare, 1)}% of variance) differs between ${current} and ${reference}: KS D ${fmt(worst.d)}, p ${fmtP(worst.p)}, Bonferroni-adjusted over ${ks.components.length} components ${fmtP(worst.pAdjusted)}.`,
+      message: `Principal component ${worst.component} (${fmt(100 * worst.varianceShare, 1)}% of variance) differs between ${current} and ${reference}: KS D ${fmt(worst.d)}, p ${formatP(worst.p)}, Bonferroni-adjusted over ${ks.components.length} components ${formatP(worst.pAdjusted)}.`,
     });
   }
   alarms.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'alarm' ? -1 : 1));

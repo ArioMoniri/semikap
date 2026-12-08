@@ -74,16 +74,13 @@ import { foundationBenchPrerequisites } from '../lib/ui/prerequisites';
 import { FOUNDATION_LABELS_TEMPLATE, FOUNDATION_QUESTIONS_TEMPLATE, OBJECTS_TEMPLATE } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { Checkbox, Input } from './ui/Input';
-import { count } from '../lib/ui/format';
+import { count, formatP } from '../lib/ui/format';
 import { Progress } from './ui/Progress';
 
 function fmt(n: number | undefined, d = 3): string {
   return n !== undefined && Number.isFinite(n) ? n.toFixed(d) : '—';
 }
 
-function pfmt(p: number): string {
-  return !Number.isFinite(p) ? '—' : p < 0.001 ? '<0.001' : p.toFixed(3);
-}
 
 interface EncoderResult {
   model: LoadedFoundationModel;
@@ -129,7 +126,7 @@ function DiffCell({ c }: { c: PairedRunComparison }) {
   return (
     <span title={`${c.test}; 95% CI ${fmt(c.ciLow)} to ${fmt(c.ciHigh)}; n = ${c.n}`}>
       {c.diff >= 0 ? '+' : ''}
-      {fmt(c.diff)} <span className="text-muted">[{fmt(c.ciLow)}, {fmt(c.ciHigh)}]</span> p {pfmt(c.pValue)}
+      {fmt(c.diff)} <span className="text-muted">[{fmt(c.ciLow)}, {fmt(c.ciHigh)}]</span> p {formatP(c.pValue)}
     </span>
   );
 }

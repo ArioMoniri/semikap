@@ -16,6 +16,7 @@ import type { StoredDicomDataset } from '../datasets/dicom-manifest';
 import { exportStudyDate, summarizeDicomManifest } from '../datasets/dicom-manifest';
 import type { RuntimeSummaryRow } from './runtime-log';
 import { comparedText, decisionLabel, type StopRuleEntry } from '../monitor/stop-rules';
+import { formatP } from '../ui/format';
 
 /** One row of the model-comparison table, pre-aggregated by the caller. */
 export interface ReportSummaryRow {
@@ -270,7 +271,7 @@ function monitoringHtml(m: MonitoringReport): string {
   const e = m.embeddingDrift;
   if (e) {
     const p = e.parameters;
-    const pv = (x: number) => (x < 0.001 ? '&lt; 0.001' : x.toFixed(3));
+    const pv = (x: number) => escapeHtml(formatP(x));
     out.push(
       '<h3>Embedding drift</h3>',
       `<p class="meta">${escapeHtml(e.model ?? 'Image encoder')}: ${escapeHtml(e.current)} (${e.nCurrent} of ${e.totalCurrent} images) against ` +
