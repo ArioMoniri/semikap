@@ -222,6 +222,8 @@ function dicomCaseMeta(volume: VolumeRecord | null): CaseMeta | undefined {
 
 /** Id of the Statistical comparison block, where DeLong compares two runs' AUROCs. */
 const STATS_ANCHOR = 'benchmark-statistical-comparison';
+/** The Leaderboard's first result block; focus lands here after "Try with example data". */
+const LEADERBOARD_RUNS_ANCHOR = 'benchmark-segmentation-runs';
 
 /** Scroll a block into view and move focus to it. */
 function showBlock(anchor: string): void {
@@ -714,8 +716,11 @@ export function BenchmarkWorkspace({
     setRecords([...useBenchmarkStore.getState().records, ...fresh]);
   }
 
-  /** Empty state for pages that compare scored runs (Leaderboard, Analysis). */
-  const noRuns = (title: string, sentence: string) => (
+  /**
+   * Empty state for pages that compare scored runs (Leaderboard, Analysis).
+   * After the example loads, focus moves to the block with id `focusId`.
+   */
+  const noRuns = (title: string, sentence: string, focusId?: string) => (
     <EmptyState
       title={title}
       actions={
@@ -723,7 +728,7 @@ export function BenchmarkWorkspace({
           <Upload /> Import results
         </Button>
       }
-      example={{ onLoad: loadExampleResults }}
+      example={{ onLoad: loadExampleResults, ...(focusId ? { focusTarget: () => document.getElementById(focusId) } : {}) }}
       template={{ file: RESULTS_TEMPLATE }}
     >
       {sentence}
@@ -948,7 +953,8 @@ export function BenchmarkWorkspace({
             <>
               {noRuns(
                 'Your comparisons will appear here',
-                'Score cases or import results for two or more models; the ranking and paired tests appear here.'
+                'Score cases or import results for two or more models; the ranking and paired tests appear here.',
+                LEADERBOARD_RUNS_ANCHOR
               )}
               <ScoresFileTools />
             </>
@@ -956,6 +962,7 @@ export function BenchmarkWorkspace({
             <>
           <Block
             title="Segmentation runs"
+            anchor={LEADERBOARD_RUNS_ANCHOR}
             description={
               byTask.segmentation.runs > 0
                 ? `${count(byTask.segmentation.runs, 'run')} on ${count(byTask.segmentation.cases, 'case')} from ${count(byTask.segmentation.models, 'model')}`

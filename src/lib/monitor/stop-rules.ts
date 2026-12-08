@@ -86,7 +86,7 @@ export interface StopRuleTrigger {
    * Which quantity was compared with `threshold`: "statistic" (CUSUM,
    * Page–Hinkley, PSI, new category, domain-classifier AUC) or "p-value"
    * (KS, chi-square, agreement z-test, MMD, KS on PCA: alarm when
-   * `pValue` < α). Added in 0.15.1; records written before have no
+   * `pValue` < α). Added after 0.15.0; records written before have no
    * `compared`, and for their window tests `threshold` is α while the
    * p-value was not stored.
    */

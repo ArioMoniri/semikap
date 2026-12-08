@@ -545,6 +545,8 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     load(parseMonitorImport(file.name, text), file.name, text, await importFileAudit(file.name, bytes));
   }
 
+  /** The loaded records' first line ("200 exams"): focus lands here after the sample loads. */
+  const loadedHeading = useRef<HTMLSpanElement>(null);
   async function onExample() {
     setNotice(null);
     const f = await exampleMonitoringFile();
@@ -675,7 +677,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
         <EmptyState
           compact
           title="Track a model after it goes live"
-          example={{ label: 'Use the sample records', onLoad: onExample }}
+          example={{ label: 'Use the sample records', onLoad: onExample, focusTarget: () => loadedHeading.current }}
           template={{ file: monitoringTemplate }}
         >
           Import exam records exported from your systems, or build them from benchmark runs that carry an AI result.
@@ -683,7 +685,9 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted">
-            <span className="font-medium text-fg">{count(report.nRecords, 'exam')}</span>
+            <span ref={loadedHeading} tabIndex={-1} className="font-medium text-fg">
+              {count(report.nRecords, 'exam')}
+            </span>
             <span>
               {report.firstExam?.slice(0, 10)} to {report.lastExam?.slice(0, 10)}
             </span>

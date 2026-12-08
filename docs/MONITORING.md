@@ -350,7 +350,7 @@ What was compared depends on the rule (`compared` in the record):
 | KS on PCA (embedding drift) | `p-value` | α; `pValue` is Bonferroni-adjusted over the components | "Bonferroni-adjusted p = … (alarm when p < α = 0.01); KS D = …" |
 
 `statisticName` names the statistic ("KS D", "chi-square", "z", "PSI", "MMD²", "AUC").
-`compared`, `pValue`, `pUnadjusted`, `pAdjustment` and `statisticName` were added in 0.15.1; no
+`compared`, `pValue`, `pUnadjusted`, `pAdjustment` and `statisticName` were added after 0.15.0; no
 field was renamed or removed, so older logs still verify and read. An older record has no
 `compared`: for its KS, chi-square, z-test and KS-on-PCA events `threshold` is α and the p-value was
 not stored, and the card says so ("α 0.01 applies to the p-value, which this record does not

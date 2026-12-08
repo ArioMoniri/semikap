@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Download, FlaskConical } from 'lucide-react';
 import { cn } from '../../lib/ui/cn';
 import { downloadText } from '../../lib/ui/download';
@@ -10,6 +10,44 @@ import { InlineMessage } from './Panel';
 export interface EmptyStateExample {
   label?: string;
   onLoad(): void | Promise<void>;
+  /**
+   * Where keyboard focus goes once the example has loaded and replaced the
+   * empty state: the loaded content's heading or first result (it is given
+   * tabIndex -1 when it is not focusable). Without it, focus goes to the
+   * section or region the button was in.
+   */
+  focusTarget?: () => HTMLElement | null | undefined;
+}
+
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+function focusHere(el: HTMLElement): void {
+  if (el.tabIndex < 0 && !el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
+  el.focus();
+}
+
+/**
+ * After an example loads, the button that loaded it usually unmounts and
+ * focus falls to <body>. Move it to the loaded content instead (UX spec §8:
+ * the action leads into the result). Waits up to ~3 s for the content to
+ * render; leaves focus alone once the user has moved it elsewhere.
+ */
+async function focusLoaded(button: HTMLElement | null, target: EmptyStateExample['focusTarget'], scope: HTMLElement | null) {
+  const lost = () => {
+    const a = document.activeElement;
+    return !a || a === document.body || a === button;
+  };
+  for (let i = 0; i < 60; i++) {
+    await wait(50);
+    if (!lost()) return;
+    const el = target?.();
+    if (el?.isConnected) {
+      focusHere(el);
+      return;
+    }
+    if (!target && button && !button.isConnected) break;
+  }
+  if (document.activeElement === document.body && scope?.isConnected) focusHere(scope);
 }
 
 /** "Download a template": a file that carries the import format. */
@@ -37,18 +75,24 @@ export function EmptyStateActions({
 }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const exampleButton = useRef<HTMLButtonElement>(null);
 
   async function onExample() {
     if (!example || loading) return;
     setLoading(true);
     setError(null);
+    const button = exampleButton.current;
+    const scope = button?.parentElement?.closest<HTMLElement>('section, [role="region"], main') ?? null;
+    let loaded = false;
     try {
       await example.onLoad();
+      loaded = true;
     } catch (e) {
       setError(failureMessage('load the example', e));
     } finally {
       setLoading(false);
     }
+    if (loaded) void focusLoaded(button, example.focusTarget, scope);
   }
 
   async function onTemplate() {
@@ -68,7 +112,7 @@ export function EmptyStateActions({
       <div className={cn('flex flex-wrap items-end gap-2 pt-1', className)}>
         {actions}
         {example && (
-          <Button onClick={() => void onExample()} aria-busy={loading || undefined}>
+          <Button ref={exampleButton} onClick={() => void onExample()} aria-busy={loading || undefined}>
             <FlaskConical aria-hidden />{' '}
             {loading ? 'Loading example…' : (example.label ?? 'Try with example data')}
           </Button>
