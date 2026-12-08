@@ -12,15 +12,11 @@ import { SamPanel } from '../SamPanel';
 import { ExportPanel } from '../ExportPanel';
 import { OhifViewer } from '../OhifViewer';
 import { Segmented, Tabs, tabPanelProps } from '../ui/Tabs';
+import { panelNav } from '../../lib/ui/commands';
 import { LeftPanel } from './LeftPanel';
 import { RadiologyInspector } from './Inspector';
 
-const PANEL_TABS = [
-  { id: 'data', label: 'Data' },
-  { id: 'model', label: 'Model' },
-  { id: 'segment', label: 'Segment' },
-  { id: 'export', label: 'Export' },
-] as const;
+const PANEL_TABS = panelNav('radiology').map(({ id, label }) => ({ id, label }));
 
 type DataSource = 'local' | 'examples' | 'idc';
 

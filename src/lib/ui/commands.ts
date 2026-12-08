@@ -1,0 +1,918 @@
+/**
+ * The command registry (UX spec 6): one list of everything the command
+ * palette can find, so the rail, the palette and (later) Home cannot drift
+ * apart. Commands are data: what they are called, the words that find them,
+ * and where they lead. The shell runs them (src/components/shell/CommandPalette.tsx).
+ *
+ * Pure, so ranking and coverage are unit-tested (tests/commands.test.ts).
+ */
+
+import type { RecentFile } from '../state/recent-files';
+import { formatDateTime } from './format';
+import { GLOSSARY, termLabel } from './glossary';
+import {
+  PANELS,
+  WORKSPACES,
+  panelAliases,
+  selectPanel,
+  type NavState,
+  type PanelId,
+  type View,
+  type WorkspaceId,
+} from './workspace';
+
+// ---------------------------------------------------------------- titles
+
+/** Name of each view, as the rail and top bar show it. */
+export const VIEW_TITLES: Record<View, string> = {
+  radiology: 'Radiology',
+  pathology: 'Pathology',
+  benchmark: 'Benchmark',
+  models: 'Models',
+  settings: 'Settings',
+};
+
+/** Title and one-line hint of every panel, as its workspace lists it. */
+const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint: string }> } = {
+  radiology: {
+    data: {
+      title: 'Data',
+      hint: 'Open a study from this computer, the examples or the public archive',
+    },
+    model: { title: 'Model', hint: 'Run a segmentation model on the open study' },
+    segment: { title: 'Segment', hint: 'Outline a structure with a click or a box (SAM)' },
+    export: { title: 'Export', hint: 'Save the result and a report' },
+  },
+  pathology: {},
+  benchmark: {
+    score: { title: 'Score cases', hint: 'Reference, score, batch' },
+    import: { title: 'Import results', hint: 'From a spreadsheet' },
+    leaderboard: { title: 'Leaderboard', hint: 'Paired comparison' },
+    tasks: { title: 'Classification and detection', hint: 'ROC, FROC' },
+    analysis: { title: 'Analysis and governance', hint: 'Subgroups, model cards' },
+    monitoring: { title: 'Monitoring', hint: 'AI vs reader over time' },
+    traces: { title: 'Agent traces', hint: 'Step-level scoring' },
+  },
+  models: {
+    registry: { title: 'Task models', hint: 'ONNX segmentation models' },
+    foundation: { title: 'Foundation models', hint: 'Encoders, JEPA, VLMs' },
+  },
+};
+
+export const PANEL_TITLES = Object.fromEntries(
+  WORKSPACES.map((ws) => [
+    ws,
+    Object.fromEntries(
+      Object.entries(PANEL_INFO[ws]).map(([p, i]) => [p, (i as { title: string }).title])
+    ),
+  ])
+) as { [W in WorkspaceId]: Record<PanelId<W>, string> };
+
+/** A workspace's page list (title and hint per panel), in display order. */
+export function panelNav<W extends WorkspaceId>(
+  ws: W
+): Array<{ id: PanelId<W>; label: string; hint: string }> {
+  return (PANELS[ws] as readonly PanelId<W>[]).map((id) => {
+    const i = (PANEL_INFO[ws] as Record<string, { title: string; hint: string }>)[id]!;
+    return { id, label: i.title, hint: i.hint };
+  });
+}
+
+// ---------------------------------------------------------------- settings
+
+/**
+ * Settings rows, each with a stable anchor (`setting-<id>`) the palette jumps
+ * to. SettingsPage takes each row's label and description from here.
+ */
+export const SETTINGS = [
+  {
+    id: 'theme',
+    label: 'Theme',
+    section: 'Appearance',
+    description: 'Dark matches the viewer. The viewer itself stays dark in both.',
+    keywords: ['dark', 'light', 'appearance', 'colour', 'color', 'mode'],
+  },
+  {
+    id: 'cpu-threads',
+    label: 'CPU threads',
+    section: 'Compute',
+    description: 'Multi-threaded WASM needs a cross-origin isolated page.',
+    keywords: [
+      'compute',
+      'wasm',
+      'webgpu',
+      'gpu',
+      'acceleration',
+      'performance',
+      'speed',
+      'isolation',
+    ],
+  },
+  {
+    id: 'model-download-folder',
+    label: 'Model download folder',
+    section: 'Storage',
+    description: 'Where downloaded model weights are kept.',
+    keywords: ['storage', 'weights', 'directory', 'cache', 'disk'],
+  },
+  {
+    id: 'files',
+    label: 'Files',
+    section: 'Storage',
+    description: 'Open files and cached model weights.',
+    keywords: ['recent files', 'cached weights', 'browser storage', 'storage', 'sam weights'],
+  },
+  {
+    id: 'huggingface-token',
+    label: 'Hugging Face token',
+    section: 'Storage',
+    description: 'Only for gated model repositories.',
+    keywords: ['hf', 'huggingface', 'access token', 'gated', 'api key'],
+  },
+  {
+    id: 'ohif-ai-tools',
+    label: 'OHIF AI tools',
+    section: 'Viewer',
+    description: "Model files for the viewer's own AI-assisted labelmap tools.",
+    keywords: ['viewer', 'labelmap', 'ai-assisted'],
+  },
+  {
+    id: 'label-schema',
+    label: 'Label schema',
+    section: 'Labels',
+    description:
+      'Label names, values, colours, guidelines and DICOM codes, used to match model outputs with references.',
+    keywords: [
+      'labels',
+      'label list',
+      'label names',
+      'colours',
+      'colors',
+      'codes',
+      'snomed',
+      'annotation',
+    ],
+  },
+  {
+    id: 'shortcuts',
+    label: 'Shortcuts',
+    title: 'Keyboard shortcuts',
+    section: 'Keyboard',
+    description:
+      'Option+Shift on a Mac. Plain Alt+digit stays with the browser. Works while the viewer has focus.',
+    keywords: ['keyboard', 'keys', 'hotkeys'],
+  },
+  {
+    id: 'network',
+    label: 'Network',
+    section: 'Privacy and audit',
+    description: 'What leaves this device.',
+    keywords: ['privacy', 'upload', 'offline', 'internet'],
+  },
+  {
+    id: 'audit-log',
+    label: 'Audit log',
+    section: 'Privacy and audit',
+    description: 'Kept in this browser. Model runs, exports and errors.',
+    keywords: ['activity log', 'history', 'events', 'privacy'],
+  },
+  {
+    id: 'crash-reports',
+    label: 'Crash reports',
+    section: 'Privacy and audit',
+    description:
+      'Unhandled errors, with file names, IDs and dates removed. Save one to attach to a bug report.',
+    keywords: ['errors', 'bug report', 'privacy'],
+  },
+  {
+    id: 'about',
+    label: 'About and updates',
+    section: 'About',
+    description: 'Version, licences and updates.',
+    keywords: ['version', 'update', 'licence', 'license'],
+  },
+] as const satisfies ReadonlyArray<{
+  id: string;
+  label: string;
+  title?: string;
+  section: string;
+  description: string;
+  keywords: readonly string[];
+}>;
+
+export type SettingId = (typeof SETTINGS)[number]['id'];
+
+/** DOM id of a settings row. */
+export const settingAnchorId = (id: SettingId) => `setting-${id}`;
+
+export function setting(id: SettingId): (typeof SETTINGS)[number] {
+  return SETTINGS.find((s) => s.id === id)!;
+}
+
+// ---------------------------------------------------------------- commands
+
+/** Result groups, in the order the palette shows them (spec 6). */
+export const COMMAND_GROUPS = ['tasks', 'recent', 'goto', 'settings', 'help'] as const;
+export type CommandGroup = (typeof COMMAND_GROUPS)[number];
+
+export const GROUP_LABELS: Record<CommandGroup, string> = {
+  tasks: 'Tasks',
+  recent: 'Recent',
+  goto: 'Go to',
+  settings: 'Settings',
+  help: 'Help',
+};
+
+/** A place in the app: Settings, or a workspace and optionally one of its panels. */
+export type NavTarget =
+  | { view: 'settings' }
+  | { [W in WorkspaceId]: { view: W; panel?: PanelId<W> } }[WorkspaceId];
+
+export type CommandAction =
+  | { kind: 'go'; to: NavTarget }
+  | { kind: 'setting'; setting: SettingId }
+  | { kind: 'term'; term: string }
+  /** Open the profile picker in the top bar. */
+  | { kind: 'profiles' };
+
+export interface Command {
+  id: string;
+  title: string;
+  /** One line under the title. */
+  description?: string;
+  group: CommandGroup;
+  /** Other words that find it: aliases, old names (spec 9.2), technical names. */
+  keywords: readonly string[];
+  /** Where it leads, shown on the right ("Benchmark", "Settings"). */
+  where: string;
+  /** Keyboard shortcut that does the same, e.g. "Alt+Shift+1". */
+  shortcut?: string;
+  action: CommandAction;
+}
+
+/** Extra words for workspaces and panels: the renames of spec 9.2 and plain synonyms. */
+const VIEW_KEYWORDS: Record<View, string[]> = {
+  radiology: ['review', 'viewer', 'ohif', 'ct', 'mr', 'scan', 'study'],
+  pathology: ['review', 'slide', 'whole-slide', 'wsi', 'microscope', 'histology'],
+  benchmark: ['evaluate', 'evaluation', 'compare', 'comparisons'],
+  models: ['library', 'model library'],
+  settings: ['preferences', 'options', 'configuration'],
+};
+
+const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
+  radiology: {
+    data: ['open', 'load', 'dicom', 'nifti', 'public archive', 'example'],
+    model: ['run', 'inference', 'segmentation model'],
+    segment: ['sam', 'annotate', 'click', 'box'],
+    export: ['save', 'download', 'dicom seg', 'report'],
+  },
+  pathology: {},
+  benchmark: {
+    score: [
+      'score against a reference',
+      'dice',
+      'reference',
+      'ground truth',
+      'batch',
+      'readers',
+      'consensus',
+    ],
+    import: ['import results from a spreadsheet', 'csv', 'scores file'],
+    leaderboard: [
+      'ranking',
+      'summary',
+      'is the difference real',
+      'paired comparison',
+      'statistics',
+      'more tests',
+    ],
+    tasks: ['comparison types', 'auroc', 'delong', 'mcnemar', 'classifier', 'detector'],
+    analysis: [
+      'subgroups',
+      'report',
+      'freeze',
+      'lock',
+      'model card',
+      'concordance',
+      'bland altman',
+      'bundle',
+    ],
+    monitoring: [
+      'monitor',
+      'agreement',
+      'input change',
+      'embedding drift',
+      'stop rule',
+      'over time',
+      'readers',
+    ],
+    traces: ['agent work-ups', 'agent', 'reasoning'],
+  },
+  models: {
+    registry: ['library', 'onnx', 'add a model', 'segmentation models'],
+    foundation: ['encoders and vision-language models', 'encoders', 'vlm', 'jepa', 'library'],
+  },
+};
+
+function gotoCommands(): Command[] {
+  const out: Command[] = [];
+  WORKSPACES.forEach((ws, i) => {
+    out.push({
+      id: `goto:${ws}`,
+      title: VIEW_TITLES[ws],
+      group: 'goto',
+      keywords: [ws, ...VIEW_KEYWORDS[ws]],
+      where: 'Workspace',
+      shortcut: `Alt+Shift+${i + 1}`,
+      action: { kind: 'go', to: { view: ws } as NavTarget },
+    });
+    for (const { id, label, hint } of panelNav(ws)) {
+      const panel = id as PanelId<typeof ws>;
+      out.push({
+        id: `goto:${ws}/${panel}`,
+        title: label,
+        description: hint,
+        group: 'goto',
+        keywords: [
+          panel,
+          ...panelAliases(ws, panel),
+          ...((PANEL_KEYWORDS[ws] as Record<string, string[]>)[panel] ?? []),
+        ],
+        where: VIEW_TITLES[ws],
+        action: { kind: 'go', to: { view: ws, panel } as NavTarget },
+      });
+    }
+  });
+  out.push({
+    id: 'goto:settings',
+    title: VIEW_TITLES.settings,
+    group: 'goto',
+    keywords: VIEW_KEYWORDS.settings,
+    where: 'Workspace',
+    shortcut: 'Alt+Shift+0',
+    action: { kind: 'go', to: { view: 'settings' } },
+  });
+  return out;
+}
+
+/** Tasks: verbs phrased as outcomes (spec 6). */
+const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
+  {
+    id: 'task:open-study',
+    title: 'Open a study',
+    description: 'Open a CT or MR scan from this computer',
+    keywords: ['open', 'load', 'file', 'folder', 'dicom', 'nifti', 'image', 'scan', 'series'],
+    action: { kind: 'go', to: { view: 'radiology', panel: 'data' } },
+  },
+  {
+    id: 'task:open-example',
+    title: 'Open an example study',
+    description: 'Try the app on a public example scan',
+    keywords: ['example', 'demo', 'try'],
+    action: { kind: 'go', to: { view: 'radiology', panel: 'data' } },
+  },
+  {
+    id: 'task:search-idc',
+    title: 'Search the public archive (IDC)',
+    description: 'Stream public cancer imaging; nothing is uploaded',
+    keywords: ['idc', 'imaging data commons', 'archive', 'tcia', 'download'],
+    action: { kind: 'go', to: { view: 'radiology', panel: 'data' } },
+  },
+  {
+    id: 'task:run-model',
+    title: 'Run a model',
+    description: 'Segment the open study with a model, on this computer',
+    keywords: ['run', 'inference', 'predict', 'segmentation', 'ai'],
+    action: { kind: 'go', to: { view: 'radiology', panel: 'model' } },
+  },
+  {
+    id: 'task:segment-sam',
+    title: 'Outline a structure with a click (SAM)',
+    description: 'Download a SAM model, then click or draw a box',
+    keywords: ['sam', 'segment anything', 'annotate', 'download a sam model', 'mask'],
+    action: { kind: 'go', to: { view: 'radiology', panel: 'segment' } },
+  },
+  {
+    id: 'task:export',
+    title: 'Export the result',
+    description: 'Save the segmentation and a report',
+    keywords: ['export', 'save', 'download', 'dicom seg', 'nifti', 'report'],
+    action: { kind: 'go', to: { view: 'radiology', panel: 'export' } },
+  },
+  {
+    id: 'task:open-slide',
+    title: 'Open a whole-slide image',
+    description: 'View a pathology slide in this browser',
+    keywords: ['pathology', 'slide', 'wsi', 'svs', 'tiff', 'histology'],
+    action: { kind: 'go', to: { view: 'pathology' } },
+  },
+  {
+    id: 'task:score-case',
+    title: 'Score against a reference',
+    description: "Compare a model's mask with a reference mask on the open study",
+    keywords: ['score', 'dice', 'ground truth', 'reference', 'score cases'],
+    action: { kind: 'go', to: { view: 'benchmark', panel: 'score' } },
+  },
+  {
+    id: 'task:compare-models',
+    title: 'Compare two models',
+    description: 'Run both on the same cases and see which is better',
+    keywords: ['compare', 'versus', 'vs', 'batch', 'benchmark', 'evaluate'],
+    action: { kind: 'go', to: { view: 'benchmark', panel: 'score' } },
+  },
+  {
+    id: 'task:is-difference-real',
+    title: 'See which model is better',
+    description: 'Rank stored runs and test whether the difference is real',
+    keywords: [
+      'leaderboard',
+      'ranking',
+      'paired comparison',
+      'significance',
+      'statistics',
+      'bootstrap',
+      'confidence interval',
+      'wilcoxon',
+    ],
+    action: { kind: 'go', to: { view: 'benchmark', panel: 'leaderboard' } },
+  },
+  {
+    id: 'task:compare-auroc',
+    title: "Compare two classifiers' AUROC (DeLong)",
+    description: 'From a spreadsheet of scores',
+    keywords: ['auroc', 'auc', 'delong', 'roc', 'mcnemar', 'classifier', 'scores file'],
+    action: { kind: 'go', to: { view: 'benchmark', panel: 'leaderboard' } },
+  },
+  {
+    id: 'task:readers',
+    title: 'Compare readers and build a consensus',
+    description:
+      'Agreement between readers on the same case, and a consensus mask to score against',
+    keywords: [
+      'readers',
+      'reader study',
+      'inter-reader',
+      'agreement',
+      'consensus',
+      'staple',
+      'annotators',
+      'kappa',
+      'icc',
+      'fleiss',
+      'krippendorff',
+      'inter-rater',
+    ],
+    action: { kind: 'go', to: { view: 'benchmark', panel: 'score' } },
+  },
+  {
+    id: 'task:import-results',
+    title: 'Import results from a spreadsheet',
+    description: 'Per-case scores from another tool',
+    keywords: ['import', 'csv', 'spreadsheet', 'results', 'excel'],
+    action: { kind: 'go', to: { view: 'benchmark', panel: 'import' } },
+  },
+  {
+    id: 'task:classify-detect',
+    title: 'Score a classifier or a detector',
+    description: 'ROC and FROC curves from per-case scores',
+    keywords: ['classification', 'detection', 'roc', 'froc', 'sensitivity', 'specificity'],
+    action: { kind: 'go', to: { view: 'benchmark', panel: 'tasks' } },
+  },
+  {
+    id: 'task:check-over-time',
+    title: 'Check a model over time',
+    description: 'Agreement with readers and input change, month by month',
+    keywords: [
+      'monitor',
+      'monitoring',
+      'drift',
+      'input change',
+      'embedding drift',
+      'agreement',
+      'stop rule',
+    ],
+    action: { kind: 'go', to: { view: 'benchmark', panel: 'monitoring' } },
+  },
+  {
+    id: 'task:freeze',
+    title: 'Freeze this comparison',
+    description: 'Save models, cases and settings so anyone can reproduce the result',
+    keywords: [
+      'freeze',
+      'lock',
+      'lock definition',
+      'reference set',
+      'reproducibility',
+      'governance',
+    ],
+    action: { kind: 'go', to: { view: 'benchmark', panel: 'analysis' } },
+  },
+  {
+    id: 'task:bundle',
+    title: 'Export a reproducibility bundle',
+    description: 'One zip with the definition, the scored cases and the results',
+    keywords: ['bundle', 'reproducibility bundle', 'export bundle', 'zip', 'reproduce', 'archive'],
+    action: { kind: 'go', to: { view: 'benchmark', panel: 'analysis' } },
+  },
+  {
+    id: 'task:model-card',
+    title: 'Write a model card',
+    description: 'Intended use, data and results in one document',
+    keywords: ['model card', 'governance', 'report', 'documentation'],
+    action: { kind: 'go', to: { view: 'benchmark', panel: 'analysis' } },
+  },
+  {
+    id: 'task:agent-workups',
+    title: 'Score agent work-ups',
+    description: "Score each step of a diagnostic agent's reasoning",
+    keywords: ['agent', 'traces', 'reasoning', 'llm'],
+    action: { kind: 'go', to: { view: 'benchmark', panel: 'traces' } },
+  },
+  {
+    id: 'task:add-model',
+    title: 'Add a model',
+    description: 'Load an ONNX segmentation model; it is checked on the way in',
+    keywords: ['add', 'onnx', 'upload model', 'register', 'library', 'task models'],
+    action: { kind: 'go', to: { view: 'models', panel: 'registry' } },
+  },
+  {
+    id: 'task:try-foundation',
+    title: 'Try an encoder or a vision-language model',
+    description: 'Embed an image, ask a question about it, or benchmark encoders',
+    keywords: ['foundation', 'encoder', 'vlm', 'jepa', 'embedding', 'florence'],
+    action: { kind: 'go', to: { view: 'models', panel: 'foundation' } },
+  },
+  {
+    id: 'task:profiles',
+    title: 'Switch, create or delete a profile',
+    description: 'Each profile keeps its own models, results and recent files',
+    keywords: [
+      'profile',
+      'profiles',
+      'switch profile',
+      'create profile',
+      'new profile',
+      'delete profile',
+      'user',
+      'account',
+      'sign out',
+      'passphrase',
+    ],
+    action: { kind: 'profiles' },
+  },
+];
+
+/** The tasks Home shows and the palette offers before you type. */
+const HOME_TASK_IDS = [
+  'task:open-study',
+  'task:run-model',
+  'task:compare-models',
+  'task:check-over-time',
+];
+
+function whereOf(a: CommandAction): string {
+  if (a.kind === 'go') return VIEW_TITLES[a.to.view];
+  if (a.kind === 'setting') return 'Settings';
+  if (a.kind === 'profiles') return 'Profiles';
+  return 'Glossary';
+}
+
+function taskCommands(): Command[] {
+  return TASKS.map((t) => ({ ...t, group: 'tasks', where: whereOf(t.action) }));
+}
+
+function settingCommands(): Command[] {
+  return SETTINGS.map((s) => ({
+    id: `setting:${s.id}`,
+    title: 'title' in s ? s.title : s.label,
+    description: s.description,
+    group: 'settings',
+    keywords: [s.label, s.section, ...s.keywords],
+    where: `Settings › ${s.section}`,
+    action: { kind: 'setting', setting: s.id },
+  }));
+}
+
+/** Other names people search a glossary term by. */
+const TERM_KEYWORDS: Record<string, string[]> = {
+  hd95: ['hausdorff', 'hausdorff distance'],
+  assd: ['surface distance'],
+  brier: ['calibration', 'ece', 'expected calibration error'],
+  alpha: ['p value', 'significance'],
+  'paired-comparison': ['bootstrap', 'confidence interval', 'wilcoxon'],
+  'input-change': ['drift'],
+};
+
+function helpCommands(): Command[] {
+  return GLOSSARY.map((t) => ({
+    id: `help:${t.id}`,
+    title: termLabel(t),
+    description: t.definition,
+    group: 'help',
+    keywords: [
+      t.technical,
+      t.label,
+      ...(t.short ? [t.short] : []),
+      t.id.replace(/-/g, ' '),
+      ...(TERM_KEYWORDS[t.id] ?? []),
+      'glossary',
+      'help',
+    ],
+    where: 'Glossary',
+    action: { kind: 'term', term: t.id },
+  }));
+}
+
+/** Every command that does not depend on what the user has opened. */
+export const STATIC_COMMANDS: readonly Command[] = [
+  ...taskCommands(),
+  ...gotoCommands(),
+  ...settingCommands(),
+  ...helpCommands(),
+];
+
+export const HOME_TASKS: readonly Command[] = HOME_TASK_IDS.map(
+  (id) => STATIC_COMMANDS.find((c) => c.id === id)!
+);
+
+const MAX_RECENT = 8;
+
+const KIND: Record<RecentFile['kind'], string> = {
+  image: 'Image',
+  mask: 'Mask',
+  model: 'Model',
+  'sam-model': 'SAM model',
+};
+
+/**
+ * The profile's recent files, the same names Settings › Files lists. Files
+ * cannot be reopened without their handle, so each leads to that list.
+ */
+export function recentCommands(files: readonly RecentFile[]): Command[] {
+  return files.slice(0, MAX_RECENT).map((f) => ({
+    id: `recent:${f.id}`,
+    title: f.name,
+    description: `${KIND[f.kind] ?? 'File'} · opened ${formatDateTime(f.loadedAt)}`,
+    group: 'recent',
+    keywords: [f.kind],
+    where: 'Settings › Files',
+    action: { kind: 'setting', setting: 'files' },
+  }));
+}
+
+/** Static commands plus the profile's recent files. */
+export function commandsWith(files: readonly RecentFile[]): Command[] {
+  return [...STATIC_COMMANDS, ...recentCommands(files)];
+}
+
+// ---------------------------------------------------------------- matching
+
+/** Lower case, accents and punctuation removed, single spaces. */
+function normalize(s: string): string {
+  return s
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/** Words that carry no meaning in a question such as "what is HD95?". */
+const STOP = new Set([
+  'what',
+  'is',
+  'are',
+  'the',
+  'a',
+  'an',
+  'how',
+  'do',
+  'i',
+  'to',
+  'of',
+  'does',
+  'mean',
+]);
+
+/** Queries shorter than this match only whole words and word starts. */
+const MIN_LOOSE = 4;
+/** A typo match must span at most 1/0.6 of the query's length. */
+const MIN_TIGHTNESS = 0.6;
+
+/** 0..1: how well normalised query `q` matches normalised text `t`. */
+function scoreText(q: string, t: string, fuzzy: boolean): number {
+  if (!q || !t) return 0;
+  if (t === q) return 1;
+  if (t.startsWith(q)) return 0.9;
+  if (t.includes(` ${q}`)) return 0.8;
+  // Short queries match whole words and word starts only: "icc" is not "accuracy".
+  if (q.length < MIN_LOOSE) return 0;
+  if (t.includes(q)) return 0.6;
+  if (!fuzzy) return 0;
+  // Characters in order (a typo-tolerant subsequence), scored by how tight the match is.
+  let best = 0;
+  for (let start = t.indexOf(q[0]!); start >= 0; start = t.indexOf(q[0]!, start + 1)) {
+    let j = 1;
+    let end = start;
+    for (let i = start + 1; i < t.length && j < q.length; i++) {
+      if (t[i] === q[j]) {
+        j++;
+        end = i;
+      }
+    }
+    if (j < q.length) break;
+    best = Math.max(best, q.length / (end - start + 1));
+  }
+  // A loose subsequence ("undo" in "foundation") is not a match.
+  return best >= MIN_TIGHTNESS ? 0.45 * best : 0;
+}
+
+/**
+ * Best score of one query against a command's title and keywords, and (for
+ * the whole query, not single words of it) its description at half weight.
+ */
+function scoreFields(c: Command, q: string, withDescription: boolean): number {
+  let s = scoreText(q, normalize(c.title), true);
+  for (const k of c.keywords) s = Math.max(s, 0.95 * scoreText(q, normalize(k), true));
+  if (withDescription && c.description)
+    s = Math.max(s, 0.5 * scoreText(q, normalize(c.description), false));
+  return s;
+}
+
+/** 0..1: how well `query` finds `c`. The whole phrase, or every word on its own. */
+export function scoreCommand(c: Command, query: string): number {
+  const q = normalize(query);
+  if (!q) return 0;
+  let s = scoreFields(c, q, true);
+  const words = q.split(' ');
+  // Stop words and single letters ("p" in "p value") carry no meaning on their own.
+  const meaningful = words.filter((w) => !STOP.has(w) && w.length > 1);
+  const tokens = meaningful.length ? meaningful : words;
+  if (tokens.length > 1 || tokens[0] !== q) {
+    let sum = 0;
+    for (const w of tokens) {
+      const ws = scoreFields(c, w, false);
+      if (ws === 0) return s;
+      sum += ws;
+    }
+    s = Math.max(s, (0.9 * sum) / tokens.length);
+  }
+  return s;
+}
+
+export type CommandFilter = 'all' | CommandGroup;
+
+export interface CommandHit {
+  command: Command;
+  score: number;
+}
+
+export interface CommandResultGroup {
+  group: CommandGroup;
+  items: CommandHit[];
+}
+
+/** Matches weaker than this, or than half the best match, are not shown. */
+const MIN_SCORE = 0.2;
+const RELATIVE_CUT = 0.5;
+const PER_GROUP = 6;
+
+/**
+ * The palette's results, grouped in spec order, best match first in each
+ * group. An empty query shows the Home tasks and Recent (spec 6); a filter
+ * (Tab) narrows to one group and lifts the per-group cap.
+ */
+export function searchCommands(
+  commands: readonly Command[],
+  query: string,
+  filter: CommandFilter = 'all'
+): CommandResultGroup[] {
+  const inFilter = (c: Command) => filter === 'all' || c.group === filter;
+  let hits: CommandHit[];
+  if (!normalize(query)) {
+    hits =
+      filter === 'all'
+        ? [...HOME_TASKS, ...commands.filter((c) => c.group === 'recent')].map((command) => ({
+            command,
+            score: 1,
+          }))
+        : commands.filter(inFilter).map((command) => ({ command, score: 1 }));
+  } else {
+    hits = commands
+      .filter(inFilter)
+      .map((command) => ({ command, score: scoreCommand(command, query) }))
+      .filter((h) => h.score >= MIN_SCORE);
+    const top = Math.max(0, ...hits.map((h) => h.score));
+    hits = hits.filter((h) => h.score >= top * RELATIVE_CUT);
+  }
+  const groups: CommandResultGroup[] = [];
+  for (const group of COMMAND_GROUPS) {
+    const items = hits
+      .filter((h) => h.command.group === group)
+      // Stable: equal scores keep registry order.
+      .sort((a, b) => b.score - a.score);
+    if (!items.length) continue;
+    groups.push({
+      group,
+      items: filter === 'all' && normalize(query) ? items.slice(0, PER_GROUP) : items,
+    });
+  }
+  return groups;
+}
+
+/**
+ * Index (in display order) of the result Enter should run: the best match,
+ * even when its group is listed below others. -1 when there are none.
+ */
+export function bestHit(groups: readonly CommandResultGroup[]): number {
+  let best = -1;
+  let bestScore = -Infinity;
+  let i = 0;
+  for (const g of groups)
+    for (const h of g.items) {
+      if (h.score > bestScore) {
+        best = i;
+        bestScore = h.score;
+      }
+      i++;
+    }
+  return best;
+}
+
+/** Tab / Shift+Tab: All → Tasks → … → Help → All. */
+export function nextFilter(f: CommandFilter, dir: 1 | -1): CommandFilter {
+  const all: CommandFilter[] = ['all', ...COMMAND_GROUPS];
+  return all[(all.indexOf(f) + dir + all.length) % all.length]!;
+}
+
+/** Where `query` appears in `title` (case-insensitive), to highlight it; null if it does not. */
+export function matchRange(title: string, query: string): [number, number] | null {
+  const q = query.trim().toLowerCase();
+  if (!q) return null;
+  const i = title.toLowerCase().indexOf(q);
+  return i < 0 ? null : [i, i + q.length];
+}
+
+// ---------------------------------------------------------------- running
+
+/**
+ * Navigation for a command: show the target view (never toggling it closed,
+ * unlike a rail click) with its left panel expanded, on the named panel.
+ */
+export function goTo(nav: NavState, to: NavTarget): NavState {
+  if (to.view === 'settings') return nav.view === 'settings' ? nav : { ...nav, view: 'settings' };
+  if ('panel' in to && to.panel) return selectPanel(nav, to.view, to.panel as never);
+  return {
+    ...nav,
+    view: to.view,
+    lastWorkspace: to.view,
+    collapsed: { ...nav.collapsed, [to.view]: false },
+  };
+}
+
+/** Whether the browser runs on a Mac (or iPad): the palette uses ⌘K there. */
+export function isMacPlatform(n: {
+  platform?: string;
+  userAgent?: string;
+  userAgentData?: { platform?: string };
+}): boolean {
+  const p = n.userAgentData?.platform || n.platform || '';
+  if (p) return /mac|iphone|ipad|ipod/i.test(p);
+  return /Macintosh|Mac OS X|iPhone|iPad/.test(n.userAgent ?? '');
+}
+
+/**
+ * The palette shortcut: ⌘K on a Mac, Ctrl+K elsewhere (the other one stays
+ * with the system: Ctrl+K deletes to the end of a line in Mac text fields).
+ * Matched on the letter, so Dvorak and Colemak use their own K; layouts
+ * without Latin letters fall back to the physical key. A held key repeats
+ * nothing ('ignore'), but the browser does not get it either.
+ */
+export function paletteKeyAction(
+  e: {
+    key: string;
+    code: string;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    altKey: boolean;
+    shiftKey: boolean;
+    repeat?: boolean;
+  },
+  isMac: boolean
+): 'toggle' | 'ignore' | null {
+  const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  if (!mod || e.altKey || e.shiftKey) return null;
+  const key = e.key.toLowerCase();
+  const isK = key === 'k' || (!/^[a-z]$/.test(key) && e.code === 'KeyK');
+  if (!isK) return null;
+  return e.repeat ? 'ignore' : 'toggle';
+}
+
+/** A shortcut as the platform names it: Option instead of Alt on a Mac. */
+export function shortcutLabel(shortcut: string, isMac: boolean): string {
+  return isMac ? shortcut.replace(/\bAlt\b/g, 'Option') : shortcut;
+}
+
+export function paletteShortcutLabel(isMac: boolean): string {
+  return isMac ? '⌘K' : 'Ctrl K';
+}

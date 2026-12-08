@@ -1,20 +1,15 @@
 import type { ReactNode } from 'react';
-import { PanelRight } from 'lucide-react';
+import { PanelRight, Search } from 'lucide-react';
 import { useAppStore } from '../../lib/state/store';
 import { convertLocalStudyAs } from '../../lib/ohif/session';
+import { VIEW_TITLES, paletteShortcutLabel } from '../../lib/ui/commands';
 import type { View } from '../../lib/ui/workspace';
 import { Button } from '../ui/Button';
+import { IS_MAC } from './useNav';
 import { ThemeToggle } from '../ThemeToggle';
 import { WorkspacePicker } from '../WorkspacePicker';
 import { cn } from '../../lib/ui/cn';
 
-const TITLES: Record<View, string> = {
-  radiology: 'Radiology',
-  pathology: 'Pathology',
-  benchmark: 'Benchmark',
-  models: 'Models',
-  settings: 'Settings',
-};
 
 /** Study and series open in the viewer (centre of the top bar in Radiology). */
 export function StudyContext() {
@@ -67,15 +62,18 @@ export function StudyContext() {
 
 /**
  * 40px top bar: wordmark and current workspace on the left, the open study in
- * the centre (Radiology), profile and theme on the right. No version, badges
- * or links here; those live in the status bar and Settings.
+ * the centre (Radiology), search, profile and theme on the right. No version,
+ * badges or links here; those live in the status bar and Settings.
  */
 export function TopBar({
   view,
+  onSearch,
   context,
   inspector,
 }: {
   view: View;
+  /** Opens the command palette. */
+  onSearch(): void;
   context?: ReactNode;
   inspector?: { open: boolean; toggle(): void } | undefined;
 }) {
@@ -84,10 +82,25 @@ export function TopBar({
       <div className="flex shrink-0 items-center gap-3">
         <span className="text-body font-semibold tracking-[0.02em] text-fg">TAMIAS</span>
         <span aria-hidden="true" className="h-4 w-px bg-line" />
-        <span className="text-body text-muted">{TITLES[view]}</span>
+        <span className="text-body text-muted">{VIEW_TITLES[view]}</span>
       </div>
       <div className="flex min-w-0 flex-1 justify-center">{context}</div>
       <div className="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          onClick={onSearch}
+          aria-label="Search or run a command"
+          aria-keyshortcuts={IS_MAC ? 'Meta+K' : 'Control+K'}
+          aria-haspopup="dialog"
+          title="Search or run a command"
+          className="mr-1 inline-flex h-7 items-center gap-2 rounded-sm border border-line-control bg-raised pl-2 pr-1 text-body-sm text-muted transition-colors hover:bg-hover hover:text-fg"
+        >
+          <Search aria-hidden="true" className="h-3.5 w-3.5" />
+          Search
+          <kbd className="rounded-sm border border-line px-1 font-sans text-caption text-subtle">
+            {paletteShortcutLabel(IS_MAC)}
+          </kbd>
+        </button>
         {inspector && (
           <Button
             variant="ghost"
