@@ -296,8 +296,10 @@ export interface DrawnImageInput {
   /** The viewport's window, in modality units. */
   voi: { lower: number; upper: number };
   invert?: boolean;
-  /** The viewport canvas, RGBA. */
+  /** The viewport canvas (or a scaled-down copy of it), RGBA. */
   rgba: ArrayLike<number>;
+  /** Share of the canvas the image covers when fitted to it (1 by default): a thin scout covers little. */
+  coverage?: number;
 }
 
 /** Share of samples (up to about `max`) of `n` items that `hit` accepts. */
@@ -333,7 +335,8 @@ export function looksUndrawn(input: DrawnImageInput): boolean {
   const expected = sampledShare(pixels.length, 20_000, shows);
   if (expected < 0.02) return false;
   const drawn = sampledShare(Math.floor(rgba.length / 4), 50_000, (p) => rgba[p * 4]! + rgba[p * 4 + 1]! + rgba[p * 4 + 2]! > 30);
-  return drawn < 0.001;
+  const coverage = input.coverage !== undefined && input.coverage > 0 ? Math.min(1, input.coverage) : 1;
+  return drawn < 0.001 * coverage;
 }
 
 /** An OHIF/cornerstone annotation reduced to what SAM prompts need. */

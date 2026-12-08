@@ -15,7 +15,7 @@ import { detectSourceFormat, type Modality, type SourceFormat } from '../../type
 import type { PickedFile } from '../fs/filesystem';
 import { dicomSeriesLabel, volumeMetaFromGeometry } from './bridge-core';
 import { derivedOnlyMessage, derivedOnlySelection, type LocalStudy } from './local-study';
-import { isNotDrawn, isSupersededOpen, type OhifDisplaySet } from './bridge';
+import { isSupersededOpen, lostStudy, type OhifDisplaySet } from './bridge';
 import { ohifBridge } from './instance';
 import { preflightIdcSeries } from '../idc/dicomweb';
 import type { ScalarVolume } from './volume-readers';
@@ -122,20 +122,21 @@ async function showAnnotations(study: LocalStudy): Promise<string[]> {
 }
 
 /**
- * An open the viewer did not draw (#112) restarted the viewer, so the
- * previous study is gone from it too: the shell must not keep naming it.
+ * An open that failed after the viewer restarted (one it did not draw,
+ * #112, or any failure of the open in the fresh viewer): the previous study
+ * is gone from the viewer too, so the shell must not keep naming it.
  */
-async function notDrawnCloses<T>(open: () => Promise<T>): Promise<T> {
+async function lostStudyCloses<T>(open: () => Promise<T>): Promise<T> {
   try {
     return await open();
   } catch (e) {
-    if (isNotDrawn(e)) closeStudy();
+    if (lostStudy(e)) closeStudy();
     throw e;
   }
 }
 
 async function openLocal(files: PickedFile[], modality?: ConvertModality): Promise<string[]> {
-  const { study } = await notDrawnCloses(() =>
+  const { study } = await lostStudyCloses(() =>
     ohifBridge.openLocal(
       files.map((f) => ({ name: f.name, bytes: f.bytes })),
       modality ? { modality } : {}
@@ -166,7 +167,7 @@ async function openIdc(
   onStage: (stage: string) => void = () => undefined
 ): Promise<void> {
   onStage('Loading the images');
-  await notDrawnCloses(() => ohifBridge.openIdcStudy(studyInstanceUID, seriesInstanceUIDs, annotation ? { jumpToMiddle: false } : {}));
+  await lostStudyCloses(() => ohifBridge.openIdcStudy(studyInstanceUID, seriesInstanceUIDs, annotation ? { jumpToMiddle: false } : {}));
   current = { name, source: null, sourceFormat: 'dicom', origin: 'idc' };
   lastOpen = { kind: 'idc', studyInstanceUID, seriesInstanceUIDs, annotation, name };
   lastSeries = [];

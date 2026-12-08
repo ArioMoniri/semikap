@@ -93,7 +93,7 @@ vi.mock('../src/lib/idc/dicomweb', () => ({
 const { useAppStore } = await import('../src/lib/state/store');
 const session = await import('../src/lib/ohif/session');
 const { segDatasetToPart10 } = await import('../src/lib/ohif/dicom-seg');
-const { NotDrawnError } = await import('../src/lib/ohif/bridge');
+const { NotDrawnError, markLostStudy } = await import('../src/lib/ohif/bridge');
 
 const file = { name: 'ct.nii', bytes: new Uint8Array(8) } as never;
 
@@ -174,6 +174,12 @@ describe('OHIF session recovery', () => {
     expect(useAppStore.getState().volume).not.toBeNull();
     fake.state.openError = new NotDrawnError();
     await expect(session.openIdcSeries('ST', 'IDC-CT', 'CT')).rejects.toThrow(/did not draw it/);
+    expect(useAppStore.getState().volume).toBeNull();
+  });
+
+  it('stops naming the previous study when the open fails in any way after the viewer restarted', async () => {
+    fake.state.openError = markLostStudy(new Error('The image proxy refused the request (HTTP 403)'));
+    await expect(session.openLocalFiles([file])).rejects.toThrow('HTTP 403');
     expect(useAppStore.getState().volume).toBeNull();
   });
 

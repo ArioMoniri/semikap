@@ -84,6 +84,10 @@ export interface OhifSegmentation {
 
 interface CsImage {
   getPixelData(): ArrayLike<number>;
+  rows?: number;
+  columns?: number;
+  rowPixelSpacing?: number;
+  columnPixelSpacing?: number;
   slope?: number;
   intercept?: number;
   preScale?: { scaled?: boolean };
@@ -163,6 +167,9 @@ export interface OhifWindowLike {
   addEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
   removeEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
   performance?: { timeOrigin: number };
+  /** Paused in a background tab, as cornerstone's drawing is. */
+  requestAnimationFrame?(callback: () => void): unknown;
+  document?: { visibilityState?: string };
   focus?(): void;
   console?: { error(...args: unknown[]): void };
   PopStateEvent?: typeof PopStateEvent;
@@ -265,17 +272,78 @@ export function isSupersededOpen(e: unknown): boolean {
   return e instanceof SupersededOpenError;
 }
 
+/** Errors of opens that failed after the viewer restarted: the previous study is gone from it too. */
+const lostStudies = new WeakSet<object>();
+
+/** Mark `e` as the failure of an open after the viewer restarted (see {@link lostStudy}). */
+export function markLostStudy(e: unknown): Error {
+  const err = e instanceof Object ? (e as Error) : new Error(String(e));
+  lostStudies.add(err);
+  return err;
+}
+
+/** The open failed after the viewer let go of the previous study, so nothing is open any more. */
+export function lostStudy(e: unknown): boolean {
+  return e instanceof Object && lostStudies.has(e);
+}
+
 /** An opened study the viewer did not draw, even in a fresh viewer document (#112). */
 export class NotDrawnError extends Error {
   constructor() {
     super('The viewer loaded the study but did not draw it, even after restarting. Open it again, or reload the page.');
     this.name = 'NotDrawnError';
+    markLostStudy(this);
   }
 }
 
-/** The open failed after the viewer let go of the previous study. */
-export function isNotDrawn(e: unknown): boolean {
-  return e instanceof NotDrawnError;
+/** How often an open checks that the viewport drew its image. */
+const DRAW_POLL_MS = 150;
+
+type ViewportCanvas = NonNullable<ReturnType<NonNullable<NonNullable<OhifWindowLike['services']>['cornerstoneViewportService']>['getCornerstoneViewport']>>['canvas'];
+
+/** Counts the animation frames a viewer window runs (none in a background tab). */
+interface FrameBeat {
+  frames(): number;
+  stop(): void;
+}
+
+function frameBeat(w: OhifWindowLike | null): FrameBeat | null {
+  if (typeof w?.requestAnimationFrame !== 'function') return null;
+  let frames = 0;
+  let on = true;
+  const tick = () => {
+    if (!on) return;
+    frames++;
+    try {
+      w.requestAnimationFrame?.(tick);
+    } catch {
+      // The document is going away.
+    }
+  };
+  try {
+    w.requestAnimationFrame(tick);
+  } catch {
+    return null;
+  }
+  return { frames: () => frames, stop: () => void (on = false) };
+}
+
+function isVisible(w: OhifWindowLike | null): boolean {
+  try {
+    return (w?.document?.visibilityState ?? 'visible') === 'visible';
+  } catch {
+    return true;
+  }
+}
+
+/** Share of a `canvas` an image covers when fitted to it (as a viewport shows a new image). */
+function fittedCoverage(image: CsImage, canvas: { width: number; height: number }): number {
+  const { rows, columns } = image;
+  if (!rows || !columns) return 1;
+  const imageAspect = (columns * (image.columnPixelSpacing || 1)) / (rows * (image.rowPixelSpacing || 1));
+  const canvasAspect = canvas.width / canvas.height;
+  if (!(imageAspect > 0) || !(canvasAspect > 0)) return 1;
+  return Math.min(imageAspect / canvasAspect, canvasAspect / imageAspect);
 }
 
 /* --------------------------------- Bridge -------------------------------- */
@@ -323,8 +391,14 @@ export class OhifBridge {
    * viewport gone) before the open counts as failed and the viewer restarts.
    */
   undrawnMs = 3_000;
-  /** How long to wait for the shown slice's image to load before leaving it to the viewer. */
+  /**
+   * How long the shown slice's image may load before it is left to the
+   * viewer, and how long OHIF may take to build a missing viewport before
+   * the viewer restarts.
+   */
   drawLoadMs = 15_000;
+  /** Reused for a small copy of the viewport canvas. */
+  private drawSample: { canvas: OffscreenCanvas; ctx: OffscreenCanvasRenderingContext2D } | null = null;
 
   constructor(
     private readonly getWindow: () => OhifWindowLike | null,
@@ -734,18 +808,23 @@ export class OhifBridge {
   private async openUntilDrawn(attempt: (restart: boolean) => Promise<OhifDisplaySet>, seq?: number): Promise<OhifDisplaySet> {
     const ds = await attempt(false);
     if (await this.waitUntilDrawn(seq)) return ds;
-    const again = await attempt(true);
-    if (await this.waitUntilDrawn(seq)) return again;
+    try {
+      const again = await attempt(true);
+      if (await this.waitUntilDrawn(seq)) return again;
+    } catch (e) {
+      // The viewer restarted: whatever failed, the previous study is gone too.
+      throw isSupersededOpen(e) ? e : markLostStudy(e);
+    }
     throw new NotDrawnError();
   }
 
   /**
    * What the active viewport shows: `drawn`; `blank` (its image is loaded
-   * but nothing is drawn, or there is no viewport); `loading` (the image of
-   * its slice is not loaded yet); `unknown` (a viewer that cannot tell, or a
-   * colour image).
+   * but nothing is drawn); `missing` (no viewport: OHIF is building it, or
+   * it is gone); `loading` (the image of its slice is not loaded yet);
+   * `unknown` (a viewer that cannot tell, or a colour image).
    */
-  private drawState(): 'drawn' | 'blank' | 'loading' | 'unknown' {
+  private drawState(): 'drawn' | 'blank' | 'missing' | 'loading' | 'unknown' {
     let s: OhifWindowLike['services'];
     try {
       s = this.getWindow()?.services;
@@ -760,7 +839,7 @@ export class OhifBridge {
     } catch {
       return 'loading';
     }
-    if (!vp) return 'blank';
+    if (!vp) return 'missing';
     const { canvas, csImage } = vp;
     if (!canvas || !vp.getProperties) return 'unknown';
     const current = vp.getCurrentImageId?.();
@@ -769,7 +848,7 @@ export class OhifBridge {
     const props = vp.getProperties();
     if (!props?.voiRange || !canvas.width || !canvas.height) return 'loading';
     try {
-      const rgba = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data;
+      const rgba = this.canvasPixels(canvas);
       if (!rgba) return 'unknown';
       const undrawn = looksUndrawn({
         pixels: csImage.getPixelData(),
@@ -779,6 +858,7 @@ export class OhifBridge {
         voi: props.voiRange,
         invert: !!props.invert,
         rgba,
+        coverage: fittedCoverage(csImage, canvas),
       });
       return undrawn ? 'blank' : 'drawn';
     } catch {
@@ -787,26 +867,89 @@ export class OhifBridge {
   }
 
   /**
+   * The viewport canvas's pixels: a copy at most 128 px on its long side
+   * where the browser can make one (reading a 4K canvas every poll would
+   * copy tens of megabytes), else the canvas itself.
+   */
+  private canvasPixels(canvas: NonNullable<ViewportCanvas>): ArrayLike<number> | null {
+    const Offscreen = (globalThis as { OffscreenCanvas?: typeof OffscreenCanvas }).OffscreenCanvas;
+    if (Offscreen) {
+      const scale = Math.min(1, 128 / Math.max(canvas.width, canvas.height));
+      const w = Math.max(1, Math.round(canvas.width * scale));
+      const h = Math.max(1, Math.round(canvas.height * scale));
+      try {
+        let sample = this.drawSample;
+        if (!sample || sample.canvas.width !== w || sample.canvas.height !== h) {
+          const small = new Offscreen(w, h);
+          const ctx = small.getContext('2d', { willReadFrequently: true });
+          sample = ctx ? { canvas: small, ctx } : null;
+          this.drawSample = sample;
+        }
+        if (sample) {
+          sample.ctx.clearRect?.(0, 0, w, h);
+          sample.ctx.drawImage(canvas as unknown as CanvasImageSource, 0, 0, w, h);
+          return sample.ctx.getImageData(0, 0, w, h).data;
+        }
+      } catch {
+        // Fall back to reading the canvas itself.
+      }
+    }
+    return canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data ?? null;
+  }
+
+  /**
    * Wait until the active viewport has drawn its image. False when it stayed
-   * blank for undrawnMs; true when drawn, when this viewer cannot tell, or
-   * when the image is still loading after drawLoadMs (a slow server is
-   * reported by the open's own checks, not here).
+   * blank for undrawnMs, or had no viewport for drawLoadMs; true when drawn,
+   * when this viewer cannot tell, or when the image is still loading after
+   * drawLoadMs (a slow server is reported by the open's own checks, not here).
+   *
+   * Time counts only while the viewer produces frames: cornerstone draws on
+   * animation frames, which a background tab pauses and a busy main thread
+   * delays. Meanwhile nothing is drawn and nothing is wrong, so the wait goes
+   * on until the tab is visible and frames run again.
    */
   private async waitUntilDrawn(seq?: number): Promise<boolean> {
-    const t0 = Date.now();
-    let blankSince = 0;
-    for (;;) {
-      this.checkCurrent(seq);
-      const state = this.drawState();
-      if (state === 'drawn' || state === 'unknown') return true;
-      if (state === 'blank') {
-        blankSince ||= Date.now();
-        if (Date.now() - blankSince >= this.undrawnMs) return false;
-      } else {
-        blankSince = 0;
-        if (Date.now() - t0 > this.drawLoadMs) return true;
+    let win: OhifWindowLike | null = null;
+    let beat: FrameBeat | null = null;
+    let seen = 0;
+    let last = Date.now();
+    let liveMs = 0;
+    let blankMs = 0;
+    let missingMs = 0;
+    try {
+      for (;;) {
+        this.checkCurrent(seq);
+        const now = Date.now();
+        // A long task delays this poll as much as the frames: count one poll's worth at most.
+        const step = Math.min(now - last, 2 * DRAW_POLL_MS);
+        last = now;
+        const current = this.getWindow();
+        if (current !== win) {
+          beat?.stop();
+          win = current;
+          beat = frameBeat(current);
+          seen = beat?.frames() ?? 0;
+        }
+        const state = this.drawState();
+        if (state === 'drawn' || state === 'unknown') return true;
+        // Without requestAnimationFrame (a viewer that cannot tell), every poll counts.
+        const frames = beat ? beat.frames() : seen + 1;
+        const live = frames !== seen && isVisible(win);
+        seen = frames;
+        if (!live) {
+          blankMs = 0;
+          missingMs = 0;
+        } else {
+          liveMs += step;
+          blankMs = state === 'blank' ? blankMs + step : 0;
+          missingMs = state === 'missing' ? missingMs + step : 0;
+          if (blankMs >= this.undrawnMs || missingMs >= this.drawLoadMs) return false;
+          if (state === 'loading' && liveMs > this.drawLoadMs) return true;
+        }
+        await sleep(DRAW_POLL_MS);
       }
-      await sleep(150);
+    } finally {
+      beat?.stop();
     }
   }
 
