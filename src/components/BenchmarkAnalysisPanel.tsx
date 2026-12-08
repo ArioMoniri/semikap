@@ -20,6 +20,7 @@ import { Scatter, BarChart, ForestPlot } from './plots/Plots';
 import { EmptyState } from './ui/EmptyState';
 import { Field, Select } from './ui/Input';
 import { Table, THead, Th, Tr, Td } from './ui/Table';
+import { Term } from './ui/Term';
 
 const ADJ_STATUSES: AdjudicationStatus[] = ['pending', 'agree-ai', 'agree-reference', 'indeterminate'];
 const ADJ_REASONS: DiscordanceReason[] = ['ai-false-positive', 'ai-false-negative', 'labeling-error', 'borderline', 'protocol-difference', 'other'];
@@ -191,10 +192,16 @@ export function BenchmarkAnalysisPanel({
                 <Th>Model</Th>
                 <Th>{fieldLabel(subKey)}</Th>
                 <Th numeric>Cases</Th>
-                <Th numeric>Dice</Th>
+                <Th numeric>
+                  <Term id="dice" variant="short" />
+                </Th>
                 <Th numeric>95% CI</Th>
-                <Th numeric>IoU</Th>
-                <Th numeric>HD95 (mm)</Th>
+                <Th numeric>
+                  <Term id="hd95" variant="short" />
+                </Th>
+                <Th numeric>
+                  <Term id="iou" variant="short" />
+                </Th>
               </tr>
             </THead>
             <tbody>
@@ -207,8 +214,8 @@ export function BenchmarkAnalysisPanel({
                   <Td numeric title={g.dice.ciMethod}>
                     {g.dice.n < 2 ? 'n < 2' : `${fmt(g.dice.ciLow)} to ${fmt(g.dice.ciHigh)}`}
                   </Td>
-                  <Td numeric>{fmt(g.iou?.mean ?? NaN)}</Td>
                   <Td numeric>{fmt(g.hd95?.mean ?? NaN, 2)}</Td>
+                  <Td numeric>{fmt(g.iou?.mean ?? NaN)}</Td>
                 </Tr>
               ))}
             </tbody>
@@ -306,10 +313,18 @@ export function BenchmarkAnalysisPanel({
               <tr>
                 <Th>Case</Th>
                 <Th>Model</Th>
-                <Th numeric>Dice</Th>
-                <Th numeric>HD95 (mm)</Th>
-                <Th numeric>AUROC</Th>
-                <Th numeric>Time (ms)</Th>
+                <Th numeric>
+                  <Term id="dice" variant="short" />
+                </Th>
+                <Th numeric>
+                  <Term id="hd95" variant="short" />
+                </Th>
+                <Th numeric>
+                  <Term id="auroc" variant="short" />
+                </Th>
+                <Th numeric>
+                  <Term id="inference-time" variant="short" />
+                </Th>
               </tr>
             </THead>
             <tbody>

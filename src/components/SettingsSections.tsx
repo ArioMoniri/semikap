@@ -542,7 +542,7 @@ export function FilesBrowserSection() {
             const path =
               f.backend === 'user-folder'
                 ? `${userDir?.name ?? 'folder'}/sam-cache/${f.sha256}.bin`
-                : `OPFS:/sam/${f.sha256}.bin`;
+                : `sam/${f.sha256}.bin`;
             return (
               <FileRow
                 key={`${f.backend}-${f.sha256}`}

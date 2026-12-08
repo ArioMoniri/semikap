@@ -96,7 +96,7 @@ export function ModelPicker({ onLoaded, current }: Props) {
         onLoaded({
           source: {
             name: `${meta.name} (cached)`,
-            hint: `OPFS:${meta.hash.slice(0, 12)}`,
+            hint: `Browser storage · ${meta.hash.slice(0, 12)}`,
             bytes: cachedRec.bytes,
           },
           bytes: cachedRec.bytes,

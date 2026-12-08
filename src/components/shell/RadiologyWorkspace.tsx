@@ -90,11 +90,11 @@ export function RadiologyWorkspace({
             <div className="px-3 pt-3">
               <Segmented<DataSource>
                 label="Data source"
-                className="w-full [&>button]:flex-1"
+                className="w-full [&>button]:flex-auto [&>button]:whitespace-nowrap"
                 items={[
                   { id: 'local', label: 'Local' },
                   { id: 'examples', label: 'Examples' },
-                  { id: 'idc', label: 'IDC archive' },
+                  { id: 'idc', label: 'Public archive (IDC)' },
                 ]}
                 value={source}
                 onChange={setSource}

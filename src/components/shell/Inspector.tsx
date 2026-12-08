@@ -5,7 +5,7 @@ import { CollapsibleSection } from '../ui/Collapsible';
 import { KeyValue, PanelHeader } from '../ui/Panel';
 
 /** Right-hand detail panel (spec 3.2), 320px. */
-export function InspectorFrame({ children, label = 'Inspector' }: { children: ReactNode; label?: string }) {
+export function InspectorFrame({ children, label = 'Details' }: { children: ReactNode; label?: string }) {
   return (
     <aside aria-label={label} className="flex w-80 min-h-0 shrink-0 flex-col border-l border-line bg-panel">
       <PanelHeader title={label} />
@@ -49,7 +49,7 @@ export function RadiologyInspector() {
               ['Modality', volume.meta.modality ?? 'Unknown'],
               ['Dimensions', volume.meta.dims.join(' × ')],
               ['Voxel size', mm(volume.meta.spacing)],
-              ['Source', volume.origin === 'idc' ? 'IDC archive' : volume.sourceFormat.toUpperCase()],
+              ['Source', volume.origin === 'idc' ? 'Public archive (IDC)' : volume.sourceFormat.toUpperCase()],
             ]}
           />
         </CollapsibleSection>

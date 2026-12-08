@@ -31,6 +31,8 @@ import { exampleTraceFile, traceTemplate } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { Field, Input, Select } from './ui/Input';
 import { count } from '../lib/ui/format';
+import { DOCS_BASE } from '../lib/ui/glossary';
+import { ExternalLink } from './ExternalLink';
 
 const VERDICT_LABEL: Record<Verdict, string> = {
   ok: 'Acceptable',
@@ -205,9 +207,10 @@ export function TraceEvalPanel() {
   return (
     <section className="space-y-2 text-body-sm" aria-label="Diagnostic trace evaluation">
       <div className="text-muted">
-        Score a model&apos;s work-up step by step: each step against its acceptable answer,
-        test choices by value of information, plus coherence and calibration. Runs under prompt variants, retrieval
-        and correct upstream inputs show the cheapest fix for each failing step.
+        Score each step of a model&apos;s work-up against its acceptable answer and find the cheapest fix.{' '}
+        <ExternalLink href={`${DOCS_BASE}EVALUATION.md#3-step-level-scoring-of-diagnostic-traces`} className="text-accent hover:underline">
+          Learn more
+        </ExternalLink>
       </div>
       <FilePicker
         label="Trace files (.json)"

@@ -22,6 +22,7 @@ import type { BenchmarkRecord } from '../lib/benchmark/types';
 import {
   compareMetricsFor,
   defaultCompareMetric,
+  isBuiltinMetric,
   classificationRunModels,
   metricMapsByModel,
   pairClassificationRuns,
@@ -47,6 +48,7 @@ import { decisionOptions, pairedOptions } from '../lib/ui/options-summary';
 import { PROBABILITIES_TEMPLATE } from '../lib/ui/templates';
 import { downloadText } from '../lib/ui/download';
 import { count } from '../lib/ui/format';
+import { Term } from './ui/Term';
 
 const SELECT =
   'mt-1 block h-7 w-full rounded-sm border border-line-control bg-raised px-2 text-body text-fg hover:border-muted';
@@ -140,7 +142,32 @@ function ComparisonItem({ c, lb, margin }: { c: PairComparison; lb: Leaderboard;
   );
 }
 
-function LeaderboardView({ lb, margin, vsBaseline }: { lb: Leaderboard; margin: number; vsBaseline: boolean }) {
+/**
+ * The ranking's metric header: built-in metrics explain themselves with a
+ * Term; foundation-model metrics ("fm:…") have no glossary entry and show
+ * their label.
+ */
+export function RankingMetricHeader({ metric, label }: { metric: CompareMetric; label: string }) {
+  return (
+    <>
+      {isBuiltinMetric(metric) ? <Term id={metric} variant="short" /> : label}, mean (SD)
+    </>
+  );
+}
+
+function LeaderboardView({
+  lb,
+  margin,
+  vsBaseline,
+  metric,
+  metricLabel,
+}: {
+  lb: Leaderboard;
+  margin: number;
+  vsBaseline: boolean;
+  metric: CompareMetric;
+  metricLabel: string;
+}) {
   const method = lb.adjust === 'holm' ? 'Holm' : lb.adjust === 'bh' ? 'Benjamini–Hochberg' : 'no';
   const hasTies = new Set(lb.rows.map((r) => r.rank)).size < lb.rows.length;
   if (lb.testedPairs === 0) {
@@ -167,7 +194,9 @@ function LeaderboardView({ lb, margin, vsBaseline }: { lb: Leaderboard; margin: 
             <th className="py-1 pr-2">Rank</th>
             <th className="py-1 pr-2">Model</th>
             <th className="py-1 pr-2">Cases</th>
-            <th className="py-1">Mean (SD)</th>
+            <th className="py-1">
+              <RankingMetricHeader metric={metric} label={metricLabel} />
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -727,7 +756,7 @@ export function ModelComparePanel({ records, onShowDeLong }: { records: Benchmar
       ) : error ? (
         <div className="text-danger">{error}</div>
       ) : (
-        lb && <LeaderboardView lb={lb} margin={margin} vsBaseline={mode === 'vs-baseline'} />
+        lb && <LeaderboardView lb={lb} margin={margin} vsBaseline={mode === 'vs-baseline'} metric={metric} metricLabel={meta.label} />
       )}
 
       <DecisionSection records={records} alpha={alpha} />

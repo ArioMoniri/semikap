@@ -37,7 +37,7 @@ async function openProfiles(page: Page) {
 
 /** Search IDC for LIDC-IDRI-0001 and open its CT series. */
 async function openLidcCt(page: Page) {
-  await page.getByRole('radio', { name: 'IDC archive' }).click();
+  await page.getByRole('radio', { name: 'Public archive (IDC)' }).click();
   await page.getByPlaceholder('e.g. TCGA-CC-A8KK').fill('LIDC-IDRI-0001');
   await page.getByLabel('Modality').selectOption('CT');
   await page.getByRole('button', { name: /^Search$/ }).click();
@@ -200,7 +200,7 @@ test.describe('study and profile state', () => {
     await openCtAvm(page);
     await page.reload();
     await waitForViewer(page);
-    await page.getByRole('radio', { name: 'IDC archive' }).click();
+    await page.getByRole('radio', { name: 'Public archive (IDC)' }).click();
     await page.getByRole('button', { name: 'Reopen last IDC study' }).click();
     await expect(status).toContainText(/512 × 512/, { timeout: 180_000 });
     await expect(status).not.toContainText('CT_AVM');

@@ -200,7 +200,7 @@ export function SamPanel() {
                       // the user picked a download folder.
                       modelDownloadDir
                       ? `Saving to ${modelDownloadDir.name}/sam-cache…`
-                      : 'Caching to OPFS…'
+                      : 'Saving to browser storage…'
                     : 'Done',
                 bytesLoaded: p.bytesLoaded,
                 ...(p.bytesTotal !== undefined ? { bytesTotal: p.bytesTotal } : {}),
@@ -316,7 +316,7 @@ export function SamPanel() {
                     : p.stage === 'cache'
                     ? modelDownloadDir
                       ? `Saving to ${modelDownloadDir.name}/sam-cache…`
-                      : 'Caching to OPFS…'
+                      : 'Saving to browser storage…'
                     : 'Done',
                 bytesLoaded: p.bytesLoaded,
                 ...(p.bytesTotal !== undefined ? { bytesTotal: p.bytesTotal } : {}),
