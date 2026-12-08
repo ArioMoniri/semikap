@@ -467,6 +467,19 @@ export function reachableStep(requested: SetupStep, d: SetupDraft, ctx: SetupCon
   return SETUP_STEPS.indexOf(first) < SETUP_STEPS.indexOf(requested) ? first : requested;
 }
 
+/**
+ * Why Next (Run comparison, on Review) cannot be pressed yet, or null when it
+ * can. Until the stored results are read and the address's starting choices
+ * applied, a press would be judged against a draft that is about to change,
+ * and lost: on a slow machine Run did nothing (#106). The button stays
+ * disabled and shows this instead.
+ */
+export function nextWait(step: SetupStep, s: { ready: boolean; pendingQuery: boolean; busy: string | null }): string | null {
+  if (s.busy) return s.busy;
+  if (!s.ready || s.pendingQuery) return `${step === 'review' ? 'Run' : 'Next'} is available once your results are read.`;
+  return null;
+}
+
 /** Notes for the review step: what is worth knowing but does not block the run. */
 export function reviewNotes(d: SetupDraft, ctx: SetupContext): string[] {
   const out: string[] = [];
