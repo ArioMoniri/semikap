@@ -222,6 +222,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **IDC browser retries the image proxy check and the collection list (#62).** After a failed
+  proxy check, a later search checks again once a short back-off has passed (2 s, doubling up
+  to 30 s; `src/lib/idc/retry.ts`), and a Retry button sits next to "Image proxy not
+  reachable". A failed collection list keeps the list empty but loadable, says "Could not load
+  the collection list." and offers Retry. Opening the panel still makes no network request.
+
 - **User-test fixes (#55 to #59).**
   - DICOM-SEG exports and NIfTI/NRRD conversions write `2.25.` UIDs from 128 random bits
     (`randomUid` in `src/lib/ohif/uids.ts`). dcmjs's `DicomMetaDictionary.uid()` writes 39 random
