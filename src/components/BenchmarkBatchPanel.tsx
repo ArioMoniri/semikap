@@ -35,13 +35,17 @@ import { scoreSegmentation } from '../lib/metrics/score';
 import { appendRecord } from '../lib/benchmark/store';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import type { InferenceApi, InferenceProgressEvent } from '../workers/inference.worker';
-import type { Bytes, ModelManifest } from '../types';
+import type { BackendInfo, Bytes, ModelManifest } from '../types';
+import { useAppStore } from '../lib/state/store';
+import { logReadFailure, logRun, type RuntimeTimings } from '../lib/benchmark/runtime-log';
 import { ActionButton, Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count } from '../lib/ui/format';
 import { Checkbox, Field, Select } from './ui/Input';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
 import { Term } from './ui/Term';
+import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
+import { batchPrerequisites } from '../lib/ui/prerequisites';
 import { watchWorker } from '../lib/diagnostics/crash-log';
 
 interface Props {
@@ -69,7 +73,7 @@ function uniqueForeground(mask: Uint8Array, cap = 64): number[] {
   return [...set].sort((a, b) => a - b);
 }
 
-/** Run one inference on an already-decoded volume; returns the mask + grid. */
+/** Run one inference on an already-decoded volume; returns the mask + grid. Every run, failed or not, goes to the runtime log. */
 async function infer(
   api: InferenceApi,
   voxels: VolumeVoxels,
@@ -77,16 +81,38 @@ async function infer(
   spacing: [number, number, number],
   origin: [number, number, number],
   model: LoadedModel,
-): Promise<{ mask: Uint8Array; dims: [number, number, number]; spacing: [number, number, number]; elapsedMs: number; provider: string }> {
+  log: { profileId: string; backend: BackendInfo | null; readMs: number },
+): Promise<{ mask: Uint8Array; dims: [number, number, number]; spacing: [number, number, number]; elapsedMs: number; provider: string; timings: RuntimeTimings }> {
   const noop = Comlink.proxy((_e: InferenceProgressEvent) => {});
-  const res = await api.run(
-    { voxels, dims, spacing, origin, modelBytes: model.bytes, manifest: model.manifest },
-    noop,
-  );
-  return { mask: res.mask, dims: res.dims, spacing: res.spacing, elapsedMs: res.elapsedMs, provider: res.provider };
+  const at = new Date().toISOString();
+  const t0 = performance.now();
+  const ref = { name: model.name, version: model.version, sha256: model.hash };
+  const voxelCount = dims[0] * dims[1] * dims[2];
+  try {
+    const res = await api.run(
+      { voxels, dims, spacing, origin, modelBytes: model.bytes, manifest: model.manifest },
+      noop,
+    );
+    // The image was decoded once for both models; its read time is counted for each run.
+    const timings: RuntimeTimings = { readMs: log.readMs, ...res.timings, totalMs: log.readMs + performance.now() - t0 };
+    void logRun(log.profileId, log.backend, { at, model: ref, ok: true, provider: res.provider, attempted: res.attempted, timings, voxels: voxelCount });
+    return { mask: res.mask, dims: res.dims, spacing: res.spacing, elapsedMs: res.elapsedMs, provider: res.provider, timings };
+  } catch (e) {
+    void logRun(log.profileId, log.backend, {
+      at,
+      model: ref,
+      ok: false,
+      error: (e as Error).message,
+      provider: model.manifest.preferredEP ?? 'auto',
+      timings: { readMs: log.readMs, totalMs: log.readMs + performance.now() - t0 },
+      voxels: voxelCount,
+    });
+    throw e;
+  }
 }
 
 export function BenchmarkBatchPanel({ profileId, entries }: Props) {
+  const backend = useAppStore((s) => s.backend);
   const records = useBenchmarkStore((s) => s.records);
   const setRecords = useBenchmarkStore((s) => s.setRecords);
 
@@ -149,10 +175,20 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
       const runOne = async (bc: BatchCase) => {
         const imgFile = imageByName.get(bc.imageName);
         if (!imgFile) throw new Error(`image file "${bc.imageName}" missing`);
-        const vol = await readNiftiVolume(new Uint8Array(await imgFile.arrayBuffer()), bc.imageName);
+        const tRead = performance.now();
+        let vol: Awaited<ReturnType<typeof readNiftiVolume>>;
+        try {
+          vol = await readNiftiVolume(new Uint8Array(await imgFile.arrayBuffer()), bc.imageName);
+        } catch (e) {
+          // A case whose image cannot be read is a failed run of both models.
+          const refs = [mA, mB].map((m) => ({ name: m.name, version: m.version, sha256: m.hash }));
+          void logReadFailure(profileId, backend, refs, e, performance.now() - tRead);
+          throw e;
+        }
+        const log = { profileId, backend, readMs: performance.now() - tRead };
 
-        const rA = await infer(api, vol.voxels, vol.dims, vol.spacing, vol.origin, mA);
-        const rB = await infer(api, vol.voxels, vol.dims, vol.spacing, vol.origin, mB);
+        const rA = await infer(api, vol.voxels, vol.dims, vol.spacing, vol.origin, mA, log);
+        const rB = await infer(api, vol.voxels, vol.dims, vol.spacing, vol.origin, mB, log);
 
         // Model-vs-model difference on the shared source grid.
         const d = diffVolume(rA.mask, rB.mask);
@@ -183,7 +219,15 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
                 task: 'segmentation',
                 model: { name: model.name, version: model.version, sha256: model.hash },
                 case: { caseId: bc.caseId, imageName: bc.imageName, referenceName: bc.referenceName },
-                runtime: { provider: res.provider, inferMs: res.elapsedMs, totalMs: res.elapsedMs },
+                runtime: {
+                  provider: res.provider,
+                  inferMs: res.timings.inferMs ?? res.elapsedMs,
+                  totalMs: res.timings.totalMs,
+                  ...(res.timings.readMs !== undefined ? { readMs: res.timings.readMs } : {}),
+                  ...(res.timings.loadMs !== undefined ? { loadMs: res.timings.loadMs } : {}),
+                  ...(res.timings.preprocessMs !== undefined ? { preprocessMs: res.timings.preprocessMs } : {}),
+                  ...(res.timings.postprocessMs !== undefined ? { postprocessMs: res.timings.postprocessMs } : {}),
+                },
                 segmentation: m.perLabel,
                 env: { provider: res.provider, appVersion: __APP_VERSION__ },
                 createdAt: new Date().toISOString(),
@@ -248,81 +292,88 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
         see how the two models agree. Volumes are read one at a time and nothing is uploaded.
       </p>
 
-      <div className="grid gap-3 md:grid-cols-2">
-        <FilePicker
-          label="Images"
-          help="NIfTI (.nii, .nii.gz). Choose several."
-          multiple
-          accept=".nii,.nii.gz,.gz"
-          onFiles={setImageFiles}
+      {/* A run in progress keeps its form (and Stop) even if a model leaves the registry. */}
+      {entries.length < 2 && !running ? (
+        <Prerequisites
+          title="Before you can run a batch"
+          items={batchPrerequisites({ models: entries.length }).map((i) => ({
+            ...i,
+            action: <PrerequisiteLink href="#/models/registry">Open Models</PrerequisiteLink>,
+          }))}
         />
-        <FilePicker
-          label="Ground-truth masks (optional)"
-          help="Paired with images by file name."
-          multiple
-          accept=".nii,.nii.gz,.gz"
-          onFiles={setMaskFiles}
-        />
-        <Field label="Model A">
-          <Select value={modelA || entries[0]?.hash || ''} onChange={(e) => setModelA(e.target.value)}>
-            {entries.length === 0 && <option value="">No models. Add them in Models or load one in Radiology.</option>}
-            {entries.map((e) => (
-              <option key={e.hash} value={e.hash}>
-                {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Model B">
-          <Select value={modelB || entries[1]?.hash || ''} onChange={(e) => setModelB(e.target.value)}>
-            {entries.length === 0 && <option value="">No models. Add them in Models or load one in Radiology.</option>}
-            {entries.map((e) => (
-              <option key={e.hash} value={e.hash}>
-                {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
-              </option>
-            ))}
-          </Select>
-        </Field>
-      </div>
+      ) : (
+        <>
+          <div className="grid gap-3 md:grid-cols-2">
+            <FilePicker
+              label="Images"
+              help="NIfTI (.nii, .nii.gz). Choose several."
+              multiple
+              accept=".nii,.nii.gz,.gz"
+              onFiles={setImageFiles}
+            />
+            <FilePicker
+              label="Ground-truth masks (optional)"
+              help="Paired with images by file name."
+              multiple
+              accept=".nii,.nii.gz,.gz"
+              onFiles={setMaskFiles}
+            />
+            <Field label="Model A">
+              <Select value={modelA || entries[0]?.hash || ''} onChange={(e) => setModelA(e.target.value)}>
+                {entries.map((e) => (
+                  <option key={e.hash} value={e.hash}>
+                    {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Model B">
+              <Select value={modelB || entries[1]?.hash || ''} onChange={(e) => setModelB(e.target.value)}>
+                {entries.map((e) => (
+                  <option key={e.hash} value={e.hash}>
+                    {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
 
-      {cases.length > 0 && (
-        <div className="text-muted tabular-nums">
-          {cases.length} {cases.length === 1 ? 'case' : 'cases'}, {pairedRefs} with ground truth
-        </div>
+          {cases.length > 0 && (
+            <div className="text-muted tabular-nums">
+              {cases.length} {cases.length === 1 ? 'case' : 'cases'}, {pairedRefs} with ground truth
+            </div>
+          )}
+
+          <Checkbox
+            checked={surface}
+            onChange={(e) => setSurface(e.target.checked)}
+            label="Compute surface distances (HD95, ASSD). Slower across a batch."
+          />
+
+          <div className="flex items-center gap-2">
+            {!running ? (
+              <ActionButton
+                variant="primary"
+                onClick={() => void onRun()}
+                disabled={cases.length === 0}
+                reason="Choose the images to run on."
+              >
+                <Play /> Run batch
+              </ActionButton>
+            ) : (
+              <Button onClick={() => { cancelRef.current = true; }}>
+                <Square /> Stop after current
+              </Button>
+            )}
+            {progress && (
+              <span className={progress.phase === 'error' ? 'text-danger' : 'text-muted'} role="status">
+                Case {progress.index + 1} of {progress.total} · {progress.caseId}
+                {progress.phase === 'error' ? ' · failed' : ''}
+              </span>
+            )}
+          </div>
+        </>
       )}
-
-      <Checkbox
-        checked={surface}
-        onChange={(e) => setSurface(e.target.checked)}
-        label="Compute surface distances (HD95, ASSD). Slower across a batch."
-      />
-
-      <div className="flex items-center gap-2">
-        {!running ? (
-          <ActionButton
-            variant="primary"
-            onClick={() => void onRun()}
-            disabled={cases.length === 0 || entries.length < 2}
-            reason={
-              entries.length < 2
-                ? 'Add at least two models under Models first.'
-                : 'Choose the images to run on.'
-            }
-          >
-            <Play /> Run batch
-          </ActionButton>
-        ) : (
-          <Button onClick={() => { cancelRef.current = true; }}>
-            <Square /> Stop after current
-          </Button>
-        )}
-        {progress && (
-          <span className={progress.phase === 'error' ? 'text-danger' : 'text-muted'} role="status">
-            Case {progress.index + 1} of {progress.total} · {progress.caseId}
-            {progress.phase === 'error' ? ' · failed' : ''}
-          </span>
-        )}
-      </div>
 
       {outcomes.length > 0 && (
         <div className="space-y-2">

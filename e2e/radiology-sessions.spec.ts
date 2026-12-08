@@ -121,16 +121,21 @@ test.describe('study and profile state', () => {
     const kInput = bench.getByLabel('k (kNN)');
     const loaded = page.getByTestId('foundation-loaded-models');
     const embeddings = page.getByTestId('foundation-embedding-results');
+    // Benchmark settings show once a model of the kind is loaded (no configuration before data),
+    // so each profile loads the toy encoder before its k is read.
+    const loadToyEncoder = async () => {
+      await page.getByTestId('foundation-manifest-input').setInputFiles('examples/foundation/toy_encoder.json');
+      await page.getByTestId('foundation-model-files').setInputFiles('examples/foundation/toy_encoder.onnx');
+      await page.getByTestId('foundation-load-files').click();
+      await expect(loaded.locator('tbody tr')).toHaveCount(1);
+    };
 
     await page.goto('/#/settings');
     await expect(recent).toBeVisible();
 
     // Local: a foundation model, its embeddings and a benchmark setting.
     await go('#/foundation');
-    await page.getByTestId('foundation-manifest-input').setInputFiles('examples/foundation/toy_encoder.json');
-    await page.getByTestId('foundation-model-files').setInputFiles('examples/foundation/toy_encoder.onnx');
-    await page.getByTestId('foundation-load-files').click();
-    await expect(loaded.locator('tbody tr')).toHaveCount(1);
+    await loadToyEncoder();
     await page.getByTestId('foundation-run-images').setInputFiles('examples/foundation/images');
     await page.getByTestId('foundation-run-embed').click();
     await expect(embeddings).toContainText('24 images, 16 dimensions');
@@ -144,6 +149,7 @@ test.describe('study and profile state', () => {
     await expect(page.getByText('No foundation model loaded.')).toBeVisible();
     await expect(loaded).toHaveCount(0);
     await expect(embeddings).toHaveCount(0);
+    await loadToyEncoder();
     await expect(kInput).toHaveValue('5');
     await kInput.fill('9');
     await go('#/settings');
@@ -158,9 +164,10 @@ test.describe('study and profile state', () => {
     await expect(page.getByRole('button', { name: 'Profile: Local' })).toBeVisible();
     await expect(recent).toBeVisible();
     await go('#/foundation');
-    await expect(kInput).toHaveValue('7');
     await expect(loaded).toHaveCount(0);
     await expect(embeddings).toContainText('24 images, 16 dimensions');
+    await loadToyEncoder();
+    await expect(kInput).toHaveValue('7');
 
     // Delete Reader2: its keys go, Local's stay.
     const scoped = () => page.evaluate((id) => Object.keys(localStorage).filter((k) => k.endsWith(`__u_${id}`)), readerId!);
@@ -173,6 +180,7 @@ test.describe('study and profile state', () => {
     // After a reload Local still has its data, and the old shared list was moved, not copied again.
     await page.reload();
     await go('#/foundation');
+    await loadToyEncoder();
     await expect(kInput).toHaveValue('7');
     await go('#/settings');
     await expect(recent).toHaveCount(1);

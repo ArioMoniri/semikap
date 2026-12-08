@@ -1,9 +1,12 @@
 import { useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Download, Plus, Trash2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { entrySource, MODEL_SOURCE_LABELS, registerModel, removeModel, type RegistryEntry } from '../lib/registry/registry';
 import { validateOnnx } from '../lib/registry/onnx-validate';
+import { assessCompatibility, type CompatStatus } from '../lib/registry/onnx-compat';
+import { buildModelRecord, modelRecordFileName } from '../lib/registry/model-record';
+import { downloadText } from '../lib/ui/download';
 import { parseManifest } from '../lib/inference/manifest';
 import { cacheModel, sha256Hex } from '../lib/fs/opfs';
 import { asBytes } from '../types';
@@ -16,6 +19,31 @@ import { Table, THead, Td, Th, Tr } from './ui/Table';
 import { EmptyState } from './ui/EmptyState';
 import { cn } from '../lib/ui/cn';
 import { count, formatDate } from '../lib/ui/format';
+
+const STATUS_WORD: Record<CompatStatus, string> = { ok: 'ok', warn: 'with warnings', fail: 'will not load' };
+
+function runtimeDot(label: string, status: CompatStatus) {
+  const tone = status === 'ok' ? 'success' : status === 'warn' ? 'warning' : 'danger';
+  return <StatusDot status={tone}>{`${label}: ${STATUS_WORD[status]}`}</StatusDot>;
+}
+
+function describePreprocessing(p: NonNullable<RegistryEntry['preprocessing']>): string {
+  const n = p.normalization;
+  const norm =
+    n.type === 'window'
+      ? `window ${n.level}/${n.width}`
+      : n.type === 'zscore'
+        ? `z-score (mean ${n.mean}, sd ${n.std})`
+        : n.type === 'minmax'
+          ? `min-max ${n.min} to ${n.max}`
+          : 'no normalisation';
+  const inf = p.inference.type === 'whole' ? 'whole volume' : `sliding window ${p.inference.patch.join('×')}, overlap ${p.inference.overlap}`;
+  return `${p.spacing.join(' × ')} mm, ${p.orientation}, ${norm}, ${inf}`;
+}
+
+function tensorText(t: { name: string; elemTypeName: string; shape: (number | string)[] }): string {
+  return `${t.name} [${t.shape.join('×')}] ${t.elemTypeName}`.trim();
+}
 
 function validity(e: RegistryEntry) {
   if (!e.validation.ok) return <StatusDot status="danger">Invalid ONNX</StatusDot>;
@@ -53,6 +81,7 @@ function AddModelForm({ onDone }: { onDone?(): void }) {
       const manifest = parseManifest(JSON.parse(await manifestFile.text()));
       const bytes = asBytes(new Uint8Array(await onnxFile.arrayBuffer()));
       const validation = validateOnnx(bytes);
+      const compat = assessCompatibility(validation);
       const hash = await sha256Hex(bytes);
       await cacheModel(bytes, manifest);
       registerModel(profileId, { hash, manifest, validation, ...meta() });
@@ -61,7 +90,7 @@ function AddModelForm({ onDone }: { onDone?(): void }) {
       setManifestFile(null);
       setNotice(
         validation.ok
-          ? `Added ${manifest.name} (opset ${validation.opsets[0]?.version ?? 'unknown'}).`
+          ? `Added ${manifest.name} (opset ${validation.opsets[0]?.version ?? 'unknown'}). Browser runtime: WASM ${STATUS_WORD[compat.wasm.status]}, WebGPU ${STATUS_WORD[compat.webgpu.status]}.`
           : `Added ${manifest.name}. The ONNX check found problems; see the status column.`
       );
       onDone?.();
@@ -271,13 +300,56 @@ export function ModelCardDetails({ entry }: { entry: RegistryEntry }) {
           ['Check', validity(entry)],
           ['IR version', v.irVersion ?? 'n/a'],
           ['Opsets', v.opsets.map((o) => `${o.domain || 'ai.onnx'} ${o.version}`).join(', ') || 'n/a'],
-          ['Inputs', v.inputs.join(', ') || 'n/a'],
-          ['Outputs', v.outputs.join(', ') || 'n/a'],
+          ['Task', entry.task ?? 'Not recorded'],
+          ['Inputs', v.inputTensors ? v.inputTensors.map(tensorText).join(', ') || 'n/a' : v.inputs.join(', ') || 'n/a'],
+          ['Outputs', v.outputTensors ? v.outputTensors.map(tensorText).join(', ') || 'n/a' : v.outputs.join(', ') || 'n/a'],
           ['Operators', v.opTypes?.length ?? 'n/a'],
           ['Nodes', v.nodeCount ?? 'n/a'],
           ['SHA-256', <span className="font-mono" title={entry.hash}>{entry.hash.slice(0, 16)}</span>],
         ]}
       />
+      {entry.runtime && (
+        <div className="space-y-1.5 border-t border-line pt-3 text-body-sm" aria-label="Browser runtime check">
+          <div className="text-muted">Browser runtime</div>
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {runtimeDot('WASM', entry.runtime.wasm)}
+            {runtimeDot('WebGPU', entry.runtime.webgpu)}
+          </div>
+          <div className="text-fg">Precision: {entry.runtime.precision}{entry.runtime.quantized ? ' (quantized)' : ''}</div>
+          {entry.runtime.notes.length > 0 && (
+            <ul className="list-disc space-y-0.5 pl-4 text-muted">
+              {entry.runtime.notes.map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+            </ul>
+          )}
+          <div className="text-muted">{entry.runtime.normalisation}</div>
+        </div>
+      )}
+      {entry.preprocessing && (
+        <div className="space-y-0.5 border-t border-line pt-3 text-body-sm">
+          <div className="text-muted">Pre-processing</div>
+          <div className="text-fg">{describePreprocessing(entry.preprocessing)}</div>
+          {entry.postprocessing && (
+            <>
+              <div className="pt-1 text-muted">Post-processing</div>
+              <div className="text-fg">{entry.postprocessing.steps}</div>
+            </>
+          )}
+        </div>
+      )}
+      <Button
+        size="xs"
+        onClick={() =>
+          downloadText(
+            modelRecordFileName(entry),
+            JSON.stringify(buildModelRecord(entry, new Date().toISOString()), null, 2),
+            'application/json'
+          )
+        }
+      >
+        <Download /> Download model record
+      </Button>
       {(entry.intendedUse || entry.limitations || entry.sourceUrl) && (
         <div className="space-y-2 border-t border-line pt-3 text-body-sm">
           {entry.intendedUse && (

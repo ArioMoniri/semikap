@@ -67,7 +67,11 @@ import { appendRecords, serializeNdjson } from '../lib/benchmark/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { downloadText } from '../lib/ui/download';
 import { Badge } from './ui/Badge';
-import { ActionButton, Button } from './ui/Button';
+import { Button } from './ui/Button';
+import { EmptyState } from './ui/EmptyState';
+import { Prerequisites } from './ui/Prerequisites';
+import { foundationBenchPrerequisites } from '../lib/ui/prerequisites';
+import { FOUNDATION_LABELS_TEMPLATE, FOUNDATION_QUESTIONS_TEMPLATE, OBJECTS_TEMPLATE } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { Checkbox, Input } from './ui/Input';
 import { count } from '../lib/ui/format';
@@ -461,26 +465,21 @@ export function FoundationBenchmarkPanel() {
   const needsCsv = mode !== 'world-model';
   const needsVocabulary = mode === 'hallucination' && hallSettings.vocabulary === 'custom' && vocabFile === null;
   const canRun = !busy && chosen.length >= 1 && images.length > 0 && (!needsCsv || csv !== null) && !needsVocabulary;
-  // Why Run is unavailable, in the order the inputs appear.
-  const runBlocked = busy
-    ? null
-    : eligible.length === 0
-      ? 'Load a model of this kind under Models first.'
-      : chosen.length === 0
-        ? 'Tick at least one model above.'
-        : images.length === 0
-          ? mode === 'world-model'
-            ? 'Choose the frames of a clip.'
-            : 'Choose the image folder.'
-          : needsCsv && csv === null
-            ? mode === 'encoder'
-              ? 'Choose the labels CSV.'
-              : mode === 'hallucination'
-                ? 'Choose the object annotations.'
-                : 'Choose the questions CSV.'
-            : needsVocabulary
-              ? 'Choose the vocabulary JSON.'
-              : null;
+  const kindWord = task === 'vlm' ? 'vision-language' : task === 'embedding' ? 'embedding' : 'world';
+  const template =
+    mode === 'encoder'
+      ? FOUNDATION_LABELS_TEMPLATE
+      : mode === 'vqa'
+        ? FOUNDATION_QUESTIONS_TEMPLATE
+        : mode === 'hallucination'
+          ? OBJECTS_TEMPLATE
+          : null;
+  // Never hidden while a run is in progress, even if its model is unloaded meanwhile.
+  const cancelButton = busy && (
+    <Button size="sm" variant="outline" onClick={() => abortRef.current?.abort()} data-testid="foundation-bench-cancel">
+      <CircleStop className="h-3 w-3" /> Cancel
+    </Button>
+  );
 
   return (
     <div className="space-y-3 text-body" data-testid="foundation-benchmark-panel">
@@ -509,9 +508,30 @@ export function FoundationBenchmarkPanel() {
         ))}
       </div>
 
+      {/* Object hallucination settings show before a model is loaded, so the vocabulary can be chosen first. */}
+      {mode === 'hallucination' && (
+        <HallucinationSettingsForm
+          value={hallSettings}
+          onChange={setHallSettings}
+          onVocabularyFile={setVocabFile}
+          hasFlorence={eligible.some((m) => m.manifest.task === 'vlm' && m.manifest.architecture === 'florence-2')}
+          hasChat={eligible.length === 0 || eligible.some((m) => m.manifest.task === 'vlm' && m.manifest.architecture !== 'florence-2')}
+        />
+      )}
+      {eligible.length === 0 && (
+        <EmptyState
+          compact
+          title={`No ${kindWord} model loaded`}
+          template={template ? { file: template } : undefined}
+        >
+          Load one under Models and runs above, then compare it with others on the same images.
+        </EmptyState>
+      )}
+      {eligible.length === 0 && cancelButton}
+      {eligible.length > 0 && (
+        <>
       <div className="space-y-1">
         <div className="text-body-sm font-medium">Models (pick two or more to compare)</div>
-        {eligible.length === 0 && <div className="text-body-sm text-muted">No {task === 'vlm' ? 'vision-language' : task === 'embedding' ? 'embedding' : 'world'} model loaded. Load one under Models and runs.</div>}
         {eligible.map((m) => (
           <Checkbox
             key={m.id}
@@ -576,34 +596,31 @@ export function FoundationBenchmarkPanel() {
         </div>
       )}
 
-      {mode === 'hallucination' && (
-        <HallucinationSettingsForm
-          value={hallSettings}
-          onChange={setHallSettings}
-          onVocabularyFile={setVocabFile}
-          hasFlorence={eligible.some((m) => m.manifest.task === 'vlm' && m.manifest.architecture === 'florence-2')}
-          hasChat={eligible.length === 0 || eligible.some((m) => m.manifest.task === 'vlm' && m.manifest.architecture !== 'florence-2')}
-        />
-      )}
-
+      <Prerequisites
+        title="Before you can run the benchmark"
+        items={foundationBenchPrerequisites({
+          chosen: chosen.length,
+          images: images.length,
+          csv: csv !== null,
+          mode,
+          ...(mode === 'hallucination' && hallSettings.vocabulary === 'custom' ? { vocabulary: vocabFile !== null } : {}),
+        })}
+      />
       <div className="flex flex-wrap gap-2">
-        <ActionButton
+        <Button
           size="sm"
           disabled={!canRun}
-          reason={runBlocked}
           onClick={() =>
             void (mode === 'encoder' ? runEncoders() : mode === 'vqa' ? runVqa() : mode === 'hallucination' ? runHallucination() : runWorld())
           }
           data-testid="foundation-bench-run"
         >
           <Play className="h-3 w-3" /> Run benchmark
-        </ActionButton>
-        {busy && (
-          <Button size="sm" variant="outline" onClick={() => abortRef.current?.abort()} data-testid="foundation-bench-cancel">
-            <CircleStop className="h-3 w-3" /> Cancel
-          </Button>
-        )}
+        </Button>
+        {cancelButton}
       </div>
+        </>
+      )}
 
       {progress && (
         <div className="space-y-1">

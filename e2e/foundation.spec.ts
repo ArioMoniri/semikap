@@ -136,7 +136,8 @@ test('object hallucination mode: settings and what Run still needs', async ({ pa
   await expect(page.getByTestId('foundation-bench-vocabulary')).toHaveValue('medical');
   await page.getByTestId('foundation-bench-vocabulary').selectOption('custom');
   await expect(page.getByTestId('foundation-bench-vocabulary-file')).toBeAttached();
-  await expect(page.getByTestId('foundation-bench-run')).toBeDisabled();
+  // With no model loaded the empty state stands in for Run.
+  await expect(page.getByTestId('foundation-bench-run')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

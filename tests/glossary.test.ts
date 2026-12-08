@@ -41,6 +41,13 @@ describe('glossary', () => {
       'encoders-vlms',
       'idc',
       'browser-storage',
+      // Threshold table (benchmarking plan, #50)
+      'sensitivity',
+      'specificity',
+      'ppv',
+      'npv',
+      'f1',
+      'youden-j',
     ]) {
       expect(ids.has(id), id).toBe(true);
     }

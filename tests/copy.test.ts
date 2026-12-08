@@ -74,7 +74,7 @@ describe('visible copy has no internal names (rule 9.1.5)', () => {
 
 /** Metric acronyms that must not stand alone in a table header. */
 const ACRONYM_HEADER =
-  /<(?:Th|th)\b[^>]*>\s*(?:Mean )?(?:Dice|IoU|HD95(?: \(mm\))?|ASSD(?: \(mm\))?|AUROC|Volume diff\. \(mL\))\s*<\/(?:Th|th)>/;
+  /<(?:Th|th)\b[^>]*>\s*(?:Mean )?(?:Dice|IoU|HD95(?: \(mm\))?|ASSD(?: \(mm\))?|AUROC|Volume diff\. \(mL\)|Sensitivity|Specificity|PPV|NPV|F1|Youden J)\s*<\/(?:Th|th)>/;
 
 describe('metric headers use Term (UX spec 9.1.6)', () => {
   for (const file of [
@@ -82,6 +82,7 @@ describe('metric headers use Term (UX spec 9.1.6)', () => {
     'src/components/ModelComparePanel.tsx',
     'src/components/BenchmarkBatchPanel.tsx',
     'src/components/BenchmarkAnalysisPanel.tsx',
+    'src/components/BenchmarkClassifyPanel.tsx',
   ]) {
     it(file, () => {
       const bare = readFileSync(file, 'utf8')
@@ -97,6 +98,7 @@ describe('IoU comes last in metric tables (UX spec 5.7)', () => {
   for (const file of [
     'src/components/BenchmarkWorkspace.tsx',
     'src/components/BenchmarkAnalysisPanel.tsx',
+    'src/components/BenchmarkClassifyPanel.tsx',
   ]) {
     it(file, () => {
       const src = readFileSync(file, 'utf8');

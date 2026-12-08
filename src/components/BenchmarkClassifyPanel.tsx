@@ -10,20 +10,91 @@
 import { useState } from 'react';
 import { Upload, Save } from 'lucide-react';
 import { parseLabelFile, ScoreColumnError, toLabelsAndScores, type CaseLabel } from '../lib/datasets/labels';
-import { classificationMetrics, type ClassificationMetrics } from '../lib/metrics/classification';
+import { classificationMetrics, thresholdTable, youdenOptimal, type ClassificationMetrics, type ThresholdRow } from '../lib/metrics/classification';
 import { rocCurve, prCurve, calibrationCurve, confusionCounts } from '../lib/plots/curves';
 import { LineChart, ConfusionMatrix } from './plots/Plots';
-import { ActionButton, Button } from './ui/Button';
+import { Button } from './ui/Button';
+import { EmptyState, EmptyStateActions } from './ui/EmptyState';
+import { exampleResultsFile } from '../lib/benchmark/example-results';
+import { LABELS_TEMPLATE } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { Field, Input, Select } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
+import { Table, THead, Td, Th, Tr } from './ui/Table';
 import { count } from '../lib/ui/format';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { appendRecord } from '../lib/benchmark/store';
 import { classificationRunRecord } from '../lib/eval/compare-records';
+import { Term } from './ui/Term';
 
 function fmt(n: number, d = 3): string {
   return Number.isFinite(n) ? n.toFixed(d) : 'n/a';
+}
+
+/**
+ * Operating points over a grid of thresholds, plus the one that maximises
+ * Youden's J over the observed scores. "Use" moves the threshold slider there.
+ */
+function ThresholdTable({ rows, youden, onUse }: { rows: ThresholdRow[]; youden: ThresholdRow; onUse(t: number): void }) {
+  const row = (r: ThresholdRow, label: string, key: string) => (
+    <Tr key={key}>
+      <Td>{label}</Td>
+      <Td numeric>{fmt(r.sensitivity)}</Td>
+      <Td numeric>{fmt(r.specificity)}</Td>
+      <Td numeric>{fmt(r.ppv)}</Td>
+      <Td numeric>{fmt(r.npv)}</Td>
+      <Td numeric>{fmt(r.f1)}</Td>
+      <Td numeric>{fmt(r.youdenJ)}</Td>
+      <Td numeric>
+        <Button variant="ghost" size="xs" onClick={() => onUse(r.threshold)} aria-label={`Use threshold ${r.threshold}`}>
+          Use
+        </Button>
+      </Td>
+    </Tr>
+  );
+  return (
+    <Table aria-label="Threshold table">
+      <THead>
+        <tr>
+          <Th>Threshold</Th>
+          <Th numeric>
+            <Term id="sensitivity">Sensitivity</Term>
+          </Th>
+          <Th numeric>
+            <Term id="specificity">Specificity</Term>
+          </Th>
+          <Th numeric>
+            <Term id="ppv">PPV</Term>
+          </Th>
+          <Th numeric>
+            <Term id="npv">NPV</Term>
+          </Th>
+          <Th numeric>
+            <Term id="f1">F1</Term>
+          </Th>
+          <Th numeric>
+            <Term id="youden-j">Youden J</Term>
+          </Th>
+          <Th>
+            <span className="sr-only">Actions</span>
+          </Th>
+        </tr>
+      </THead>
+      <tbody>
+        {rows.map((r) => row(r, r.threshold.toFixed(2), String(r.threshold)))}
+        {row(youden, `${youden.threshold.toFixed(3)} (highest Youden J)`, 'youden')}
+      </tbody>
+    </Table>
+  );
+}
+
+/** Threshold table and Youden point; null when a score is not finite or a label is not 0/1. */
+function thresholdViews(labels: number[], scores: number[]): { table: ThresholdRow[] | null; youden: ThresholdRow | null } {
+  try {
+    return { table: thresholdTable(labels, scores), youden: youdenOptimal(labels, scores) };
+  } catch {
+    return { table: null, youden: null };
+  }
 }
 
 export function BenchmarkClassifyPanel() {
@@ -70,9 +141,8 @@ export function BenchmarkClassifyPanel() {
     }
   }
 
-  async function onImport(column = scoreColumn) {
+  async function onImport(column = scoreColumn, f = file) {
     setError(null);
-    const f = file;
     if (!f) {
       setError('Pick a CSV or JSON file of case labels and scores (caseId, label, score).');
       return;
@@ -103,6 +173,14 @@ export function BenchmarkClassifyPanel() {
     setScoreColumn('');
   }
 
+  /** The bundled example has a score column per model, so it opens the column choice. */
+  async function onExample() {
+    const ex = exampleResultsFile('classification');
+    const f = new File([new TextDecoder().decode(ex.bytes)], ex.name, { type: 'text/csv' });
+    onPickFile(f);
+    await onImport('', f);
+  }
+
   function recompute(data: CaseLabel[], t: number) {
     if (data.length === 0) {
       setMetrics(null);
@@ -131,18 +209,33 @@ export function BenchmarkClassifyPanel() {
             pr: prCurve(labels, scores),
             cal: calibrationCurve(labels, scores),
             cm: confusionCounts(labels, scores, threshold),
+            ...thresholdViews(labels, scores),
           };
         })()
       : null;
 
+  const empty = !file && rows.length === 0;
+
   return (
     <section className="space-y-2">
+      {/* The picker stays mounted (and keeps focus) while the copy around it changes. */}
+      {empty && (
+        <EmptyState compact title="Score a classifier">
+          A label and a score per case give AUROC, calibration and a confusion matrix.
+        </EmptyState>
+      )}
       <FilePicker
         label="Labels and scores"
-        help="Columns caseId, label (0 or 1) and a score; optional patientId. With several score columns you pick one."
+        help={
+          empty
+            ? undefined
+            : 'Columns caseId, label (0 or 1) and a score; optional patientId. With several score columns you pick one.'
+        }
         accept=".csv,.tsv,.txt,.xlsx,.json,text/csv,application/json"
         onFiles={(f) => onPickFile(f[0] ?? null)}
+        chosen={file?.name ?? null}
       />
+      {empty && <EmptyStateActions example={{ onLoad: onExample }} template={{ file: LABELS_TEMPLATE }} />}
       {scoreChoices.length > 0 && (
         <div className="space-y-2 rounded-sm border border-line bg-raised p-2" role="group" aria-label="Choose the score column">
           <p className="text-body-sm text-muted">
@@ -160,9 +253,11 @@ export function BenchmarkClassifyPanel() {
           </Field>
         </div>
       )}
-      <ActionButton onClick={() => void onImport()} disabled={!file} reason="Choose a labels file first.">
-        <Upload /> {scoreChoices.length > 0 ? `Import with ${scoreColumn}` : 'Import labels'}
-      </ActionButton>
+      {file && (
+        <Button onClick={() => void onImport()}>
+          <Upload /> {scoreChoices.length > 0 ? `Import with ${scoreColumn}` : 'Import labels'}
+        </Button>
+      )}
 
       {rows.length > 0 && (
         <>
@@ -253,6 +348,7 @@ export function BenchmarkClassifyPanel() {
               <ConfusionMatrix tp={derived.cm.tp} fp={derived.cm.fp} fn={derived.cm.fn} tn={derived.cm.tn} />
             </figure>
           </div>
+          {derived.table && derived.youden && <ThresholdTable rows={derived.table} youden={derived.youden} onUse={onThreshold} />}
         </>
       )}
 

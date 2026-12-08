@@ -12,9 +12,21 @@
  * is fast and memory-cheap. Any parse failure degrades to `ok:false` with a
  * clear error rather than throwing.
  *
- * ModelProto field numbers (onnx.proto): ir_version=1, graph=7, opset_import=8.
- * GraphProto: node=1, input=11, output=12. ValueInfoProto: name=1.
- * OperatorSetIdProto: domain=1, version=2.
+ * Operators and tensors are looked for everywhere a model can hold them: the
+ * main graph, the subgraphs of control-flow nodes (If, Loop, Scan: attribute
+ * `g` and `graphs`), tensors in attributes (a Constant's `value`: `t`,
+ * `tensors`, sparse tensors) and the bodies of model-local functions. A node
+ * that calls a local function is not a custom operator; the operators of the
+ * function body are checked instead.
+ *
+ * ModelProto field numbers (onnx.proto): ir_version=1, producer_name=2, graph=7,
+ * opset_import=8, metadata_props=14, functions=25. GraphProto: node=1,
+ * initializer=5, input=11, output=12, sparse_initializer=15. NodeProto: input=1,
+ * op_type=4, attribute=5, domain=7. AttributeProto: t=5, g=6, tensors=10,
+ * graphs=11, sparse_tensor=22, sparse_tensors=23. SparseTensorProto: values=1,
+ * indices=2. FunctionProto: name=1, node=7, domain=10. TensorProto: dims=1,
+ * data_type=2, name=8, external_data=13, data_location=14. ValueInfoProto: name=1.
+ * OperatorSetIdProto: domain=1, version=2. StringStringEntryProto: key=1, value=2.
  */
 
 /** onnxruntime-web 1.20 supports the ONNX default-domain opset up to ~21. */
@@ -65,6 +77,28 @@ export interface OnnxValidation {
   outputTensors: TensorInfo[];
   /** Distinct operator types present in the graph (for eyeballing unsupported ops). */
   opTypes: string[];
+  /**
+   * Distinct (domain, operator) pairs of every node, in subgraphs and local
+   * function bodies too, without the calls to local functions; the default
+   * domain is reported as `ai.onnx`.
+   */
+  nodeOps: { domain: string; opType: string }[];
+  /** Functions the model defines itself (ModelProto.functions). */
+  localFunctions: { domain: string; name: string }[];
+  /** Operator types of the nodes that read a graph input directly, in graph order. */
+  inputConsumers: string[];
+  /** Initializer (weight) count per element type, e.g. `{ float32: 12, int8: 4 }`. */
+  initializerTypes: Record<string, number>;
+  /**
+   * True when some tensor keeps its data in a separate file: an initializer of
+   * the graph or of a subgraph, or a tensor in a node attribute.
+   */
+  externalData: boolean;
+  /** True when a Conv node has a 5-D kernel or a 5-D input (a 3-D convolution). */
+  conv3d: boolean;
+  /** ModelProto.metadata_props as a plain map. */
+  metadata: Record<string, string>;
+  producer?: string;
   nodeCount?: number;
   errors: string[];
   warnings: string[];
@@ -185,27 +219,212 @@ function parseValueInfo(buf: Uint8Array, start: number, end: number): TensorInfo
   return { name, elemType, elemTypeName: ELEM_TYPE_NAMES[elemType] ?? `type${elemType}`, shape };
 }
 
-function parseGraph(
-  buf: Uint8Array,
-  start: number,
-  end: number
-): { inputTensors: TensorInfo[]; outputTensors: TensorInfo[]; opTypes: string[]; nodeCount: number } {
-  const inputTensors: TensorInfo[] = [];
-  const outputTensors: TensorInfo[] = [];
-  const ops = new Set<string>();
-  let nodeCount = 0;
+interface GraphNode {
+  opType: string;
+  domain: string;
+  inputs: string[];
+}
+
+interface Initializer {
+  name: string;
+  dims: number[];
+  elemType: number;
+  external: boolean;
+}
+
+/** TensorProto → name, dims, element type and whether its data lives outside the file. */
+function parseInitializer(buf: Uint8Array, start: number, end: number): Initializer {
+  const init: Initializer = { name: '', dims: [], elemType: 0, external: false };
+  for (const f of scanFields(buf, start, end)) {
+    if (f.field === 1 && f.wire === 0) init.dims.push(f.varint);
+    else if (f.field === 1 && f.wire === 2) {
+      // packed repeated int64
+      let p = f.start;
+      while (p < f.end) {
+        const v = readVarint(buf, p);
+        init.dims.push(v.value);
+        p = v.next;
+      }
+    } else if (f.field === 2 && f.wire === 0) init.elemType = f.varint;
+    else if (f.field === 8 && f.wire === 2) init.name = readString(buf, f.start, f.end);
+    else if (f.field === 13 && f.wire === 2) init.external = true;
+    else if (f.field === 14 && f.wire === 0 && f.varint === 1) init.external = true;
+  }
+  return init;
+}
+
+/** Deepest subgraph nesting read; deeper files are refused (a malformed file cannot exhaust the stack). */
+const MAX_GRAPH_DEPTH = 32;
+
+interface ParsedGraph {
+  inputTensors: TensorInfo[];
+  outputTensors: TensorInfo[];
+  /** Nodes of this graph only. */
+  nodes: GraphNode[];
+  /** Initializers of this graph only. */
+  initializers: Initializer[];
+  /** Nodes of this graph and of every subgraph in its attributes. */
+  allNodes: GraphNode[];
+  /** Initializers of this graph and of every subgraph. */
+  allInitializers: Initializer[];
+  /** True when any tensor here or below (attributes included) uses external data. */
+  externalData: boolean;
+}
+
+/** What a node's attributes hold: subgraphs and tensors. */
+interface AttributeContent {
+  graphs: ParsedGraph[];
+  tensors: Initializer[];
+}
+
+/** SparseTensorProto → its values and indices tensors. */
+function parseSparse(buf: Uint8Array, start: number, end: number, out: Initializer[]): void {
+  for (const f of scanFields(buf, start, end)) {
+    if ((f.field === 1 || f.field === 2) && f.wire === 2) out.push(parseInitializer(buf, f.start, f.end));
+  }
+}
+
+/** AttributeProto → subgraphs (g, graphs) and tensors (t, tensors, sparse_tensor, sparse_tensors). */
+function parseAttribute(buf: Uint8Array, start: number, end: number, depth: number, out: AttributeContent): void {
   for (const f of scanFields(buf, start, end)) {
     if (f.wire !== 2) continue;
-    if (f.field === 1) {
-      // NodeProto — op_type is field 4 (string).
-      nodeCount++;
-      for (const n of scanFields(buf, f.start, f.end)) {
-        if (n.field === 4 && n.wire === 2) ops.add(readString(buf, n.start, n.end));
-      }
-    } else if (f.field === 11) inputTensors.push(parseValueInfo(buf, f.start, f.end));
-    else if (f.field === 12) outputTensors.push(parseValueInfo(buf, f.start, f.end));
+    if (f.field === 5 || f.field === 10) out.tensors.push(parseInitializer(buf, f.start, f.end));
+    else if (f.field === 22 || f.field === 23) parseSparse(buf, f.start, f.end, out.tensors);
+    else if (f.field === 6 || f.field === 11) {
+      // Refuse rather than skip: an unread subgraph could hide a custom operator.
+      if (depth >= MAX_GRAPH_DEPTH) throw new Error(`subgraphs nested more than ${MAX_GRAPH_DEPTH} deep`);
+      out.graphs.push(parseGraph(buf, f.start, f.end, depth + 1));
+    }
   }
-  return { inputTensors, outputTensors, opTypes: [...ops].sort(), nodeCount };
+}
+
+/** NodeProto → op type, domain and input names; subgraphs and tensors of its attributes go to `content`. */
+function parseNode(buf: Uint8Array, start: number, end: number, depth: number, content: AttributeContent): GraphNode {
+  const node: GraphNode = { opType: '', domain: '', inputs: [] };
+  for (const f of scanFields(buf, start, end)) {
+    if (f.wire !== 2) continue;
+    if (f.field === 1) node.inputs.push(readString(buf, f.start, f.end));
+    else if (f.field === 4) node.opType = readString(buf, f.start, f.end);
+    else if (f.field === 7) node.domain = readString(buf, f.start, f.end);
+    else if (f.field === 5) parseAttribute(buf, f.start, f.end, depth, content);
+  }
+  return node;
+}
+
+/** Fold the nodes, initializers and attribute tensors of subgraphs into their parent. */
+function absorb(g: ParsedGraph, content: AttributeContent): void {
+  for (const sub of content.graphs) {
+    g.allNodes.push(...sub.allNodes);
+    g.allInitializers.push(...sub.allInitializers);
+    if (sub.externalData) g.externalData = true;
+  }
+  if (content.tensors.some((t) => t.external)) g.externalData = true;
+}
+
+function parseGraph(buf: Uint8Array, start: number, end: number, depth = 0): ParsedGraph {
+  const g: ParsedGraph = {
+    inputTensors: [],
+    outputTensors: [],
+    nodes: [],
+    initializers: [],
+    allNodes: [],
+    allInitializers: [],
+    externalData: false,
+  };
+  const content: AttributeContent = { graphs: [], tensors: [] };
+  const sparse: Initializer[] = [];
+  for (const f of scanFields(buf, start, end)) {
+    if (f.wire !== 2) continue;
+    if (f.field === 1) g.nodes.push(parseNode(buf, f.start, f.end, depth, content));
+    else if (f.field === 5) g.initializers.push(parseInitializer(buf, f.start, f.end));
+    else if (f.field === 11) g.inputTensors.push(parseValueInfo(buf, f.start, f.end));
+    else if (f.field === 12) g.outputTensors.push(parseValueInfo(buf, f.start, f.end));
+    else if (f.field === 15) parseSparse(buf, f.start, f.end, sparse);
+  }
+  // Before IR 4 every initializer was also listed as a graph input; those are weights, not inputs.
+  const weights = new Set(g.initializers.map((i) => i.name));
+  g.inputTensors = g.inputTensors.filter((t) => !weights.has(t.name));
+  g.allNodes.push(...g.nodes);
+  g.allInitializers.push(...g.initializers);
+  g.externalData = g.initializers.some((i) => i.external) || sparse.some((i) => i.external);
+  absorb(g, content);
+  return g;
+}
+
+interface ParsedFunction {
+  domain: string;
+  name: string;
+  /** Nodes of the body, with those of any subgraph in it. */
+  nodes: GraphNode[];
+  externalData: boolean;
+}
+
+/** FunctionProto → name, domain and body nodes. */
+function parseFunction(buf: Uint8Array, start: number, end: number): ParsedFunction {
+  const fn: ParsedFunction = { domain: '', name: '', nodes: [], externalData: false };
+  const content: AttributeContent = { graphs: [], tensors: [] };
+  for (const f of scanFields(buf, start, end)) {
+    if (f.wire !== 2) continue;
+    if (f.field === 1) fn.name = readString(buf, f.start, f.end);
+    else if (f.field === 10) fn.domain = readString(buf, f.start, f.end);
+    else if (f.field === 7) fn.nodes.push(parseNode(buf, f.start, f.end, 0, content));
+  }
+  for (const sub of content.graphs) {
+    fn.nodes.push(...sub.allNodes);
+    if (sub.externalData) fn.externalData = true;
+  }
+  if (content.tensors.some((t) => t.external)) fn.externalData = true;
+  return fn;
+}
+
+/** Fill the graph-derived fields of a validation result. */
+function describeGraph(result: OnnxValidation, g: ParsedGraph, functions: readonly ParsedFunction[]): void {
+  result.inputTensors = g.inputTensors;
+  result.outputTensors = g.outputTensors;
+  result.inputs = g.inputTensors.map((t) => t.name);
+  result.outputs = g.outputTensors.map((t) => t.name);
+  result.nodeCount = g.nodes.length;
+  result.localFunctions = functions.map((f) => ({ domain: f.domain, name: f.name }));
+  const local = new Set(functions.map((f) => `${f.domain}\u0000${f.name}`));
+  // Every operator that runs: the graph, its subgraphs and the bodies of local functions,
+  // but not the calls to local functions (their bodies stand for them).
+  const ops = [...g.allNodes, ...functions.flatMap((f) => f.nodes)].filter((n) => !local.has(`${n.domain}\u0000${n.opType}`));
+  result.opTypes = [...new Set(ops.map((n) => n.opType))].sort();
+  const pairs = new Map<string, { domain: string; opType: string }>();
+  for (const n of ops) {
+    const domain = n.domain === '' ? 'ai.onnx' : n.domain;
+    pairs.set(`${domain}\u0000${n.opType}`, { domain, opType: n.opType });
+  }
+  result.nodeOps = [...pairs.values()].sort((a, b) =>
+    a.domain === b.domain ? a.opType.localeCompare(b.opType) : a.domain.localeCompare(b.domain)
+  );
+  const inputNames = new Set(result.inputs);
+  result.inputConsumers = g.nodes.filter((n) => n.inputs.some((i) => inputNames.has(i))).map((n) => n.opType);
+  const byName = new Map(g.allInitializers.map((i) => [i.name, i]));
+  const inputRank = new Map(g.inputTensors.map((t) => [t.name, t.shape.length]));
+  result.conv3d = ops.some(
+    (n) =>
+      n.opType === 'Conv' &&
+      (byName.get(n.inputs[1] ?? '')?.dims.length === 5 || inputRank.get(n.inputs[0] ?? '') === 5)
+  );
+  result.externalData = g.externalData || functions.some((f) => f.externalData);
+  const types: Record<string, number> = {};
+  for (const i of g.allInitializers) {
+    const name = ELEM_TYPE_NAMES[i.elemType] ?? `type${i.elemType}`;
+    types[name] = (types[name] ?? 0) + 1;
+  }
+  result.initializerTypes = types;
+}
+
+/** StringStringEntryProto → [key, value]. */
+function parseEntry(buf: Uint8Array, start: number, end: number): [string, string] {
+  let key = '';
+  let value = '';
+  for (const f of scanFields(buf, start, end)) {
+    if (f.field === 1 && f.wire === 2) key = readString(buf, f.start, f.end);
+    else if (f.field === 2 && f.wire === 2) value = readString(buf, f.start, f.end);
+  }
+  return [key, value];
 }
 
 /** Parse and sanity-check an ONNX model buffer. Never throws. */
@@ -218,23 +437,32 @@ export function validateOnnx(bytes: Uint8Array): OnnxValidation {
     inputTensors: [],
     outputTensors: [],
     opTypes: [],
+    nodeOps: [],
+    localFunctions: [],
+    inputConsumers: [],
+    initializerTypes: {},
+    externalData: false,
+    conv3d: false,
+    metadata: {},
     errors: [],
     warnings: [],
   };
   try {
+    let graph: ParsedGraph | null = null;
+    const functions: ParsedFunction[] = [];
     for (const f of scanFields(bytes, 0, bytes.length)) {
       if (f.field === 1 && f.wire === 0) result.irVersion = f.varint;
       else if (f.field === 8 && f.wire === 2) result.opsets.push(parseOpset(bytes, f.start, f.end));
-      else if (f.field === 7 && f.wire === 2) {
-        const g = parseGraph(bytes, f.start, f.end);
-        result.inputTensors = g.inputTensors;
-        result.outputTensors = g.outputTensors;
-        result.inputs = g.inputTensors.map((t) => t.name);
-        result.outputs = g.outputTensors.map((t) => t.name);
-        result.opTypes = g.opTypes;
-        result.nodeCount = g.nodeCount;
+      else if (f.field === 2 && f.wire === 2) result.producer = readString(bytes, f.start, f.end);
+      else if (f.field === 7 && f.wire === 2) graph = parseGraph(bytes, f.start, f.end);
+      else if (f.field === 25 && f.wire === 2) functions.push(parseFunction(bytes, f.start, f.end));
+      else if (f.field === 14 && f.wire === 2) {
+        const [k, v] = parseEntry(bytes, f.start, f.end);
+        if (k) result.metadata[k] = v;
       }
     }
+    // Functions can follow the graph in the file, so the graph is described after the scan.
+    if (graph) describeGraph(result, graph, functions);
   } catch (e) {
     result.errors.push(`Not a parseable ONNX model: ${(e as Error).message}`);
     return result;

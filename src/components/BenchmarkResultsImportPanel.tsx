@@ -14,12 +14,11 @@ import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { parseSegResultsFile } from '../lib/stats/results-import';
 import { exampleResultsFile } from '../lib/benchmark/example-results';
 import { segRowsToRecords } from '../lib/benchmark/import-records';
+import { RESULTS_TEMPLATE } from '../lib/ui/templates';
 import { appendRecord } from '../lib/benchmark/store';
 import { Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count } from '../lib/ui/format';
-
-const TEMPLATE = 'caseId,model,dice,iou,hd95,assd\ncase001,ModelA,0.91,0.83,3.4,0.9\ncase001,ModelB,0.74,0.60,7.1,2.2\ncase002,ModelA,0.88,0.79,4.1,1.1\ncase002,ModelB,0.69,0.53,9.0,3.0\n';
 
 function download(name: string, text: string, type: string): void {
   const blob = new Blob([text], { type });
@@ -94,7 +93,7 @@ export function BenchmarkResultsImportPanel() {
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => download('tamias-results-template.csv', TEMPLATE, 'text/csv')}
+          onClick={() => download(RESULTS_TEMPLATE.name, RESULTS_TEMPLATE.text, RESULTS_TEMPLATE.type)}
         >
           <FileSpreadsheet className="h-3 w-3" /> Download template
         </Button>

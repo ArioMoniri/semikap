@@ -10,6 +10,10 @@
 import type { BenchmarkRecord } from './types';
 import type { MonitoringReport } from '../monitor/report';
 import { METRIC_LABELS } from '../monitor/subgroups';
+import type { ModelRecord } from '../registry/model-record';
+import type { StoredDicomDataset } from '../datasets/dicom-manifest';
+import { exportStudyDate, summarizeDicomManifest } from '../datasets/dicom-manifest';
+import type { RuntimeSummaryRow } from './runtime-log';
 import { decisionLabel, type StopRuleEntry } from '../monitor/stop-rules';
 
 /** One row of the model-comparison table, pre-aggregated by the caller. */
@@ -32,7 +36,22 @@ export interface ReportInput {
   summary: ReportSummaryRow[];
   /** Optional real-world monitoring section (concordance, drift, subgroups, checklist). */
   monitoring?: MonitoringReport;
+  /** Registered models (metadata section). */
+  models?: ModelRecord[];
+  /** Dataset manifest built from DICOM headers (data summary section). */
+  dataset?: StoredDicomDataset;
+  /** Runtime by model and environment. */
+  runtime?: RuntimeSummaryRow[];
+  /** Where this report was made: label/value rows (browser, OS, provider, app version). */
+  environment?: Array<[string, string]>;
+  /** List every case-level output (one row per record and label). */
+  caseLevel?: boolean;
+  /** Show full study dates (YYYYMMDD); by default the data section shows year and month. */
+  fullStudyDates?: boolean;
 }
+
+/** Case-level rows are capped so a very large run still opens and prints. */
+const CASE_ROW_LIMIT = 2000;
 
 /** Escape the five HTML-significant characters so `s` is safe in text/attributes. */
 export function escapeHtml(s: string): string {
@@ -274,6 +293,166 @@ function monitoringHtml(m: MonitoringReport): string {
   return out.join('\n');
 }
 
+function modelsHtml(models: ModelRecord[]): string {
+  const out = ['<h2>Models</h2>', '<table class="left">'];
+  out.push(thead(['Model', 'Version', 'Task', 'Modality', 'SHA-256', 'ONNX opset', 'Precision', 'WASM', 'WebGPU', 'Licence', 'Intended use']));
+  out.push('<tbody>');
+  for (const m of models) {
+    out.push(
+      tr([
+        escapeHtml(m.name),
+        escapeHtml(m.version),
+        escapeHtml(m.task ?? '—'),
+        escapeHtml(m.modality),
+        `<code>${escapeHtml(m.sha256.slice(0, 16))}</code>`,
+        m.onnx.opset !== undefined ? String(m.onnx.opset) : '—',
+        escapeHtml(m.runtime?.precision ?? '—'),
+        escapeHtml(m.runtime?.wasm ?? '—'),
+        escapeHtml(m.runtime?.webgpu ?? '—'),
+        escapeHtml(m.licence),
+        escapeHtml(m.intendedUse ?? '—'),
+      ])
+    );
+  }
+  out.push('</tbody></table>');
+  return out.join('\n');
+}
+
+function tally(rec: Record<string, number>): string {
+  const parts = Object.entries(rec).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${escapeHtml(k)} ${n}`);
+  return parts.length ? parts.join(', ') : '—';
+}
+
+function datasetHtml(d: StoredDicomDataset, fullStudyDates = false): string {
+  const s = summarizeDicomManifest(d.manifest);
+  const dates = d.manifest.cases
+    .map((c) => exportStudyDate(c.studyDate, fullStudyDates))
+    .filter((x): x is string => !!x)
+    .sort();
+  const thick = d.manifest.cases.map((c) => c.sliceThicknessMm).filter((x): x is number => x !== undefined);
+  const out = ['<h2>Data</h2>', '<table class="kv"><tbody>'];
+  out.push(tr(['Dataset', escapeHtml(d.manifest.name)]));
+  out.push(tr(['Cases (image series)', String(s.cases)]));
+  out.push(tr(['With ground truth (SEG or RTSTRUCT)', String(s.withGroundTruth)]));
+  out.push(tr(['Modality', tally(s.byModality)]));
+  out.push(tr(['Scanner manufacturer', tally(s.byManufacturer)]));
+  out.push(tr(['Study dates', dates.length ? `${escapeHtml(dates[0]!)} to ${escapeHtml(dates[dates.length - 1]!)}` : '—']));
+  out.push(tr(['Slice thickness (mm)', thick.length ? `${Math.min(...thick)} to ${Math.max(...thick)}` : '—']));
+  out.push(
+    tr([
+      'De-identification',
+      `de-identified ${s.deidentification['de-identified']}, identifiable ${s.deidentification.identifiable}, not stated ${s.deidentification.unknown}`,
+    ])
+  );
+  out.push(tr(['Manifest built', escapeHtml(d.builtAt)]));
+  out.push('</tbody></table>');
+  return out.join('\n');
+}
+
+function classificationHtml(records: BenchmarkRecord[]): string {
+  const cls = records.filter((r) => r.classification);
+  if (cls.length === 0) return '';
+  const out = ['<h2>Classification runs</h2>', '<table>'];
+  out.push(thead(['Model', 'Version', 'Dataset', 'n', 'Positives', 'AUROC', 'AUPRC', 'Sensitivity', 'Specificity', 'Brier', 'ECE']));
+  out.push('<tbody>');
+  for (const r of cls) {
+    const c = r.classification!;
+    out.push(
+      tr([
+        escapeHtml(r.model.name),
+        escapeHtml(r.model.version),
+        escapeHtml(r.datasetName),
+        String(c.n),
+        String(c.positives),
+        fmt(c.auroc, 3),
+        fmt(c.auprc, 3),
+        fmt(c.sensitivity, 3),
+        fmt(c.specificity, 3),
+        fmt(c.brier, 3),
+        fmt(c.ece, 3),
+      ])
+    );
+  }
+  out.push('</tbody></table>');
+  return out.join('\n');
+}
+
+function caseLevelHtml(records: BenchmarkRecord[]): string {
+  const rows: string[] = [];
+  for (const r of records) {
+    if (r.segmentation) {
+      for (const m of r.segmentation) {
+        rows.push(
+          tr([
+            escapeHtml(r.model.name),
+            escapeHtml(r.case.caseId),
+            String(m.label),
+            fmt(m.dice, 3),
+            fmt(m.iou, 3),
+            fmt(m.hd95Mm, 2),
+            fmt(m.assdMm, 2),
+            fmt(m.volumeDiffMl, 2),
+            fmt(r.runtime.inferMs, 0),
+          ])
+        );
+      }
+    }
+  }
+  const cls = records.flatMap((r) => (r.classificationCases ?? []).map((c) => ({ r, c })));
+  if (rows.length === 0 && cls.length === 0) return '';
+  const out = ['<h2>Case-level outputs</h2>'];
+  if (rows.length) {
+    out.push('<h3>Segmentation</h3>', '<table>');
+    out.push(thead(['Model', 'Case', 'Label', 'Dice', 'IoU', 'HD95 (mm)', 'ASSD (mm)', 'Volume diff (mL)', 'Inference (ms)']));
+    out.push(`<tbody>${rows.slice(0, CASE_ROW_LIMIT).join('')}</tbody></table>`);
+    if (rows.length > CASE_ROW_LIMIT) out.push(`<p class="note">First ${CASE_ROW_LIMIT} of ${rows.length} rows; the CSV export has all of them.</p>`);
+  }
+  if (cls.length) {
+    out.push('<h3>Classification</h3>', '<table>');
+    out.push(thead(['Model', 'Dataset', 'Case', 'Label', 'Score']));
+    const body = cls
+      .slice(0, CASE_ROW_LIMIT)
+      .map(({ r, c }) => tr([escapeHtml(r.model.name), escapeHtml(r.datasetName), escapeHtml(c.caseId), String(c.label), fmt(c.score, 3)]));
+    out.push(`<tbody>${body.join('')}</tbody></table>`);
+    if (cls.length > CASE_ROW_LIMIT) out.push(`<p class="note">First ${CASE_ROW_LIMIT} of ${cls.length} rows; the JSON export has all of them.</p>`);
+  }
+  return out.join('\n');
+}
+
+function runtimeHtml(rows: RuntimeSummaryRow[], env?: Array<[string, string]>): string {
+  const out = ['<h2>Runtime and environment</h2>'];
+  if (rows.length) {
+    out.push('<table>');
+    out.push(thead(['Model', 'Environment', 'Runs', 'Failed', 'Load (ms)', 'Inference (ms)', 'Render (ms)', 'Total (ms)', 'Total, 95th pct (ms)', 'Peak heap (MB)']));
+    out.push('<tbody>');
+    for (const r of rows) {
+      out.push(
+        tr([
+          escapeHtml(r.model),
+          escapeHtml(r.environment),
+          String(r.runs),
+          r.failures ? `${r.failures} (${Math.round(r.failureRate * 100)}%)` : '0',
+          fmt(r.median.loadMs, 0),
+          fmt(r.median.inferMs, 0),
+          fmt(r.median.renderMs, 0),
+          fmt(r.median.totalMs, 0),
+          fmt(r.p95.totalMs, 0),
+          fmt(r.peakHeapMb, 0),
+        ])
+      );
+    }
+    out.push('</tbody></table>', '<p class="note">Medians over successful runs logged on this device.</p>');
+  } else {
+    out.push('<p class="note">No model runs logged on this profile.</p>');
+  }
+  if (env?.length) {
+    out.push('<h3>This report was made on</h3>', '<table class="kv"><tbody>');
+    for (const [k, v] of env) out.push(tr([escapeHtml(k), escapeHtml(v)]));
+    out.push('</tbody></table>');
+  }
+  return out.join('\n');
+}
+
 /**
  * Render a full standalone HTML document summarizing a profile's benchmark runs:
  * a heading (profile name + generation time), a per-model comparison table, the
@@ -303,6 +482,8 @@ export function generateHtmlReport(input: ReportInput): string {
     '.kv td{text-align:left}.kv td:first-child{width:22rem}',
     '.checklist td{text-align:left;vertical-align:top}',
     'footer{margin-top:1.5rem;color:#a00;font-size:.8rem;border-top:1px solid #ccc;padding-top:.75rem}',
+    '.left td,.left th{text-align:left}code{font-size:.8rem}',
+    '@media print{body{margin:0}h2{break-after:avoid}tr{break-inside:avoid}thead{display:table-header-group}}',
   ].join('');
 
   return [
@@ -317,6 +498,8 @@ export function generateHtmlReport(input: ReportInput): string {
     '<body>',
     `<h1>${title}</h1>`,
     `<p class="meta">Profile: ${escapeHtml(input.profileName)} &middot; Generated: ${escapeHtml(input.generatedAt)}</p>`,
+    ...(input.models?.length ? [modelsHtml(input.models)] : []),
+    ...(input.dataset ? [datasetHtml(input.dataset, input.fullStudyDates)] : []),
     ...(showBenchmark
       ? [
           `<p class="runs">Runs: ${input.records.length}</p>`,
@@ -328,8 +511,11 @@ export function generateHtmlReport(input: ReportInput): string {
           '</tr></thead>',
           `<tbody>${rows}</tbody>`,
           '</table>',
+          classificationHtml(input.records),
         ]
       : []),
+    ...(input.caseLevel ? [caseLevelHtml(input.records)] : []),
+    ...(input.runtime || input.environment ? [runtimeHtml(input.runtime ?? [], input.environment)] : []),
     ...(input.monitoring ? [monitoringHtml(input.monitoring)] : []),
     '<footer>For Research Use Only (RUO). Not for diagnostic or clinical use.</footer>',
     '</body>',

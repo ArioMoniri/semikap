@@ -1,25 +1,49 @@
 /**
  * Benchmark governance sub-panel (Phase 4): generate a model card for the
- * loaded model, create + lock a versioned benchmark definition from the
- * registry, and compute a reference-set lock (content fingerprint) over the
- * scored cases so a benchmark is reproducible against a fixed reference set.
+ * loaded model and a local-results addendum per scored model, freeze the
+ * scored reference set (case list and labels) and a versioned comparison
+ * definition bound to it, download the reproducibility bundle, and draft the
+ * CLAIM 2024 checklist from what TAMIAS measured. Each output shows once what
+ * it needs is there; a checklist says what is missing (UX spec §5, rule 3).
  */
 
-import { useState } from 'react';
-import { FileText, Lock, Fingerprint } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { ClipboardList, FileArchive, FileText, Fingerprint, Lock } from 'lucide-react';
 import { buildModelCard, modelCardToMarkdown } from '../lib/registry/model-card';
 import { validateOnnx } from '../lib/registry/onnx-validate';
 import { lockDefinition, type BenchmarkDefinition } from '../lib/benchmark/definition';
-import { computeDatasetLock } from '../lib/datasets/lock';
-import type { DatasetManifest, CaseManifest } from '../lib/datasets/manifest';
+import { computeDatasetLockV2 } from '../lib/datasets/lock';
+import { buildBenchmarkBundle, bundleZip, scanIdentifiers, scoredCasesDataset } from '../lib/benchmark/bundle';
+import { sanitizeForExport } from '../lib/benchmark/export-privacy';
+import type { PhiWarning } from '../lib/benchmark/network-log';
+import { profileSalt } from '../lib/workspace/profiles';
+import { buildClaimChecklist, claimChecklistToMarkdown } from '../lib/benchmark/claim-checklist';
+import { buildModelRecord } from '../lib/registry/model-record';
+import { environmentRows, runtimeEnvironment } from '../lib/benchmark/runtime-log';
+import { useAppStore } from '../lib/state/store';
+import { auditNetwork } from '../lib/benchmark/network-log';
 import type { RegistryEntry } from '../lib/registry/registry';
 import type { ModelRecord } from '../lib/state/store';
 import type { ReferenceSnapshot } from '../lib/state/benchmarkStore';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { downloadText } from '../lib/ui/download';
-import { ActionButton } from './ui/Button';
+import { modelCardAddendum } from '../lib/registry/model-card-addendum';
+import { listRuntimeSamples, summarizeRuntime } from '../lib/benchmark/runtime-log';
+import { loadDicomDataset } from '../lib/datasets/dicom-manifest';
+import { Button } from './ui/Button';
+import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
+import { governancePrerequisites } from '../lib/ui/prerequisites';
 import { InlineMessage } from './ui/Panel';
 import { count } from '../lib/ui/format';
+
+const PHI_KIND = {
+  mrn: 'record numbers',
+  ssn: 'social security numbers',
+  date: 'dates',
+  'name-like': 'names',
+  phone: 'phone numbers',
+  email: 'email addresses',
+} as const;
 
 interface Props {
   profileId: string | null;
@@ -31,8 +55,17 @@ interface Props {
 
 export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, reference, records }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
+  /** Identifier warnings of the names, waiting for the user to confirm the bundle. */
+  const [pendingBundle, setPendingBundle] = useState<PhiWarning[] | null>(null);
+  const backend = useAppStore((st) => st.backend);
 
   if (!profileId) return null;
+
+  /** Records and DICOM manifest as every download here shows them (pseudonyms, no patient ids). */
+  const exportView = () => sanitizeForExport(records, loadDicomDataset(profileId), { salt: profileSalt(profileId) });
+
+  const environment = () =>
+    environmentRows(runtimeEnvironment(backend, navigator), backend?.provider ?? 'not resolved', __APP_VERSION__);
 
   function onModelCard() {
     if (!loadedModel) return;
@@ -53,101 +86,202 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     setNotice(`Model card generated for "${loadedModel.manifest.name}".`);
   }
 
-  function onBenchmarkDefinition() {
+  async function onAddendum() {
+    const now = new Date().toISOString();
+    const runtime = summarizeRuntime(await listRuntimeSamples(profileId!));
+    const { records: view, dataset } = await exportView();
+    const models = new Map(view.map((r) => [`${r.model.sha256}|${r.model.name}|${r.model.version}`, r.model]));
+    const md = [...models.values()]
+      .map((model) => modelCardAddendum({ model, records: view, runtime, ...(dataset ? { dataset } : {}), generatedAt: now }))
+      .join('\n---\n\n');
+    downloadText('model-card-addendum.md', md, 'text/markdown');
+    setNotice(`Local results addendum written for ${count(models.size, 'model')}.`);
+  }
+
+  async function onBenchmarkDefinition() {
+    const now = new Date().toISOString();
+    const { records: view } = await exportView();
+    const scored = view.length ? scoredCasesDataset(view) : null;
+    const lock = scored ? await computeDatasetLockV2(scored.dataset, scored.fileHashes, now) : undefined;
     const def: BenchmarkDefinition = {
       schema: 'tamias.benchmarkdef.v1',
       id: crypto.randomUUID(),
       name: reference?.label ?? 'benchmark',
       version: '1',
-      task: 'segmentation',
-      datasetName: reference?.label ?? 'captured-reference',
+      task: scored?.dataset.task ?? 'segmentation',
+      datasetName: scored ? scored.dataset.name : (reference?.label ?? 'captured-reference'),
       modelHashes: entries.map((e) => e.hash),
       metricConfig: { surface: true },
       locked: false,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     };
-    const locked = lockDefinition(def);
+    const locked = lockDefinition(def, lock);
     downloadText('tamias-benchmark-definition.json', JSON.stringify(locked, null, 2), 'application/json');
-    setNotice(`Locked the benchmark definition with ${count(locked.modelHashes.length, 'model')}.`);
+    setNotice(
+      `Froze the comparison with ${count(locked.modelHashes.length, 'model')}` +
+        (lock ? `, bound to the reference set of ${count(lock.caseCount, 'case')}.` : '.')
+    );
   }
 
   async function onReferenceLock() {
-    const seen = new Set<string>();
-    const cases: CaseManifest[] = [];
-    for (const r of records) {
-      if (seen.has(r.case.caseId)) continue;
-      seen.add(r.case.caseId);
-      cases.push({
-        caseId: r.case.caseId,
-        imageName: r.case.imageName,
-        groundTruthAvailable: !!r.case.referenceName,
-        ...(r.case.referenceName ? { referenceLabelName: r.case.referenceName } : {}),
-      });
-    }
-    const ds: DatasetManifest = {
-      schema: 'tamias.dataset.v1',
-      name: 'scored-cases',
-      task: 'segmentation',
-      cases,
-    };
-    const fileHashes: Record<string, string> = {};
-    for (const r of records) {
-      if (r.case.imageSha256) fileHashes[r.case.imageName] = r.case.imageSha256;
-    }
-    const lock = await computeDatasetLock(ds, fileHashes, new Date().toISOString());
+    const { dataset, fileHashes } = scoredCasesDataset((await exportView()).records);
+    const lock = await computeDatasetLockV2(dataset, fileHashes, new Date().toISOString());
     downloadText('tamias-reference-lock.json', JSON.stringify(lock, null, 2), 'application/json');
     setNotice(`Froze the reference set: ${count(lock.caseCount, 'case')}, fingerprint ${lock.fingerprint.slice(0, 12)}…`);
   }
 
-  const actions = [
+  async function onBundle(confirmed: boolean) {
+    // The names are checked before anything is built; nothing downloads until the user confirms.
+    const warnings = scanIdentifiers(records);
+    if (warnings.length > 0 && !confirmed) {
+      setNotice(null);
+      setPendingBundle(warnings);
+      return;
+    }
+    setPendingBundle(null);
+    const now = new Date();
+    const dataset = loadDicomDataset(profileId!);
+    const bundle = await buildBenchmarkBundle({
+      profileName: profileId!,
+      records,
+      entries,
+      runtimeSamples: await listRuntimeSamples(profileId!),
+      ...(dataset ? { dataset } : {}),
+      environment: environment(),
+      appVersion: __APP_VERSION__,
+      generatedAt: now.toISOString(),
+      definitionId: crypto.randomUUID(),
+      surface: true,
+      network: auditNetwork(
+        performance.getEntriesByType('resource').map((e) => ({ url: e.name, method: 'GET' })),
+        location.origin
+      ),
+      salt: profileSalt(profileId!),
+      identifiersConfirmed: confirmed,
+    });
+    const zip = bundleZip(bundle, now);
+    const url = URL.createObjectURL(new Blob([zip as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `tamias-benchmark-bundle-${now.toISOString().slice(0, 10)}.zip`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setNotice(
+      `Bundle written: ${count(bundle.files.length, 'file')}, reference set ${bundle.lock.fingerprint.slice(0, 12)}…` +
+        ' Case, image and dataset names are pseudonyms of this profile.'
+    );
+  }
+
+  async function onClaim() {
+    const now = new Date().toISOString();
+    const { records: view, dataset } = await exportView();
+    const scored = view.length ? scoredCasesDataset(view) : null;
+    const used = new Set(view.map((r) => r.model.sha256));
+    const items = buildClaimChecklist({
+      models: entries.filter((e) => used.has(e.hash)).map((e) => buildModelRecord(e, now)),
+      records: view,
+      runtime: summarizeRuntime(await listRuntimeSamples(profileId!)),
+      ...(dataset ? { dataset } : {}),
+      ...(scored ? { lock: await computeDatasetLockV2(scored.dataset, scored.fileHashes, now) } : {}),
+      environment: environment(),
+      appVersion: __APP_VERSION__,
+    });
+    downloadText('claim-2024-checklist.md', claimChecklistToMarkdown(items, now), 'text/markdown');
+    const filled = items.filter((i) => i.status !== 'authors').length;
+    setNotice(`CLAIM 2024 draft: ${filled} of ${items.length} topics pre-filled; the rest are for the authors.`);
+  }
+
+  const ready = {
+    'model-card': !!loadedModel,
+    definition: entries.length > 0,
+    'reference-set': records.length > 0,
+  };
+  const links: Record<keyof typeof ready, ReactNode> = {
+    'model-card': <PrerequisiteLink href="#/radiology/model">Open Radiology</PrerequisiteLink>,
+    definition: <PrerequisiteLink href="#/models/registry">Open Models</PrerequisiteLink>,
+    'reference-set': <PrerequisiteLink href="#/benchmark/score">Score cases</PrerequisiteLink>,
+  };
+  const items = governancePrerequisites({
+    loadedModel: ready['model-card'],
+    registered: entries.length,
+    records: records.length,
+  }).map((i) => ({ ...i, action: links[i.id as keyof typeof ready] }));
+
+  // Each output names the checklist item it needs (null: always available).
+  const actions: { needs: keyof typeof ready | null; title: string; description: string; button: ReactNode }[] = [
     {
+      needs: 'model-card',
       title: 'Model card',
       description: 'A Markdown card for the model loaded in Radiology: inputs, outputs, ONNX check, intended use.',
       button: (
-        <ActionButton
-          onClick={onModelCard}
-          disabled={!loadedModel}
-          reason="Load a model in Radiology first."
-          wrapperClassName="justify-end"
-        >
+        <Button onClick={onModelCard}>
           <FileText /> Download model card
-        </ActionButton>
+        </Button>
       ),
     },
     {
+      needs: 'reference-set',
+      title: 'Model card addendum',
+      description:
+        'The local results of each scored model, as Markdown to add to its model card: scores, subgroups, runtime per environment, and what was not measured.',
+      button: (
+        <Button onClick={() => void onAddendum()}>
+          <FileText /> Download addendum
+        </Button>
+      ),
+    },
+    {
+      needs: 'definition',
       title: 'Benchmark definition',
-      description: 'Saves the task, the models and the metric settings so anyone can reproduce the result.',
+      description:
+        'A frozen, versioned JSON of the task, the registered models and the metric settings, bound to the frozen reference set of the scored cases.',
       button: (
-        <ActionButton
-          onClick={onBenchmarkDefinition}
-          disabled={entries.length === 0}
-          reason="Add a model under Models first."
-          wrapperClassName="justify-end"
-        >
+        <Button onClick={() => void onBenchmarkDefinition()}>
           <Lock /> Freeze comparison
-        </ActionButton>
+        </Button>
       ),
     },
     {
+      needs: 'reference-set',
       title: 'Reference set',
-      description: 'A content fingerprint of the scored cases, so results can be reproduced on the same set.',
+      description:
+        'Hashes of the scored case list, their labels and files, so results can be checked against the same set.',
       button: (
-        <ActionButton
-          onClick={() => void onReferenceLock()}
-          disabled={records.length === 0}
-          reason="Score or import results first."
-          wrapperClassName="justify-end"
-        >
+        <Button onClick={() => void onReferenceLock()}>
           <Fingerprint /> Freeze reference set
-        </ActionButton>
+        </Button>
+      ),
+    },
+    {
+      needs: 'reference-set',
+      title: 'Reproducibility bundle',
+      description:
+        'One ZIP with the frozen definition and reference set, model records, dataset manifest, every result, the runtime log, the environment, the report and SHA-256 checksums. No images.',
+      button: (
+        <Button onClick={() => void onBundle(false)}>
+          <FileArchive /> Download bundle
+        </Button>
+      ),
+    },
+    {
+      needs: null,
+      title: 'CLAIM 2024 checklist',
+      description:
+        'A Markdown draft of the CLAIM 2024 topics, pre-filled with what TAMIAS knows: data, de-identification, acquisition, model, software, metrics, case flow and failures.',
+      button: (
+        <Button onClick={() => void onClaim()}>
+          <ClipboardList /> Draft checklist
+        </Button>
       ),
     },
   ];
+  const shown = actions.filter((a) => a.needs === null || ready[a.needs]);
 
   return (
-    <section className="space-y-2">
+    <section className="space-y-3">
+      <Prerequisites title="Each output needs one step first" items={items} />
       <ul className="divide-y divide-line">
-        {actions.map((a) => (
+        {shown.map((a) => (
           <li key={a.title} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 first:pt-0 last:pb-0">
             <div className="min-w-0 max-w-[60ch]">
               <div className="text-body font-medium text-fg">{a.title}</div>
@@ -157,6 +291,24 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
           </li>
         ))}
       </ul>
+      {pendingBundle && (
+        <InlineMessage tone="warning" role="alert">
+          <p>
+            Some case, image or dataset names look like{' '}
+            {[...new Set(pendingBundle.map((w) => PHI_KIND[w.kind]))].join(', ')} (for example{' '}
+            {pendingBundle.map((w) => w.sample).slice(0, 3).join(', ')}). The bundle replaces every name with a
+            pseudonym of this profile and leaves patient ids out, but check the names before sharing it.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="xs" onClick={() => void onBundle(true)}>
+              <FileArchive /> Download bundle with pseudonyms
+            </Button>
+            <Button size="xs" variant="ghost" onClick={() => setPendingBundle(null)}>
+              Cancel
+            </Button>
+          </div>
+        </InlineMessage>
+      )}
       {notice && (
         <InlineMessage tone="success" role="status">
           {notice}

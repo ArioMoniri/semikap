@@ -11,6 +11,8 @@ interface SectionProps extends RootProps {
   /** Optional right-side adornment (the object's name, not a status word). */
   trailing?: ReactNode;
   contentClassName?: string;
+  /** Keep the content mounted while closed (hidden), so its state survives collapsing. */
+  keepMounted?: boolean;
 }
 
 /**
@@ -18,7 +20,7 @@ interface SectionProps extends RootProps {
  * 1px divider, no card chrome. Used in the inspector and pathology panels.
  */
 export const CollapsibleSection = forwardRef<ElementRef<typeof CollapsiblePrimitive.Root>, SectionProps>(
-  function CollapsibleSection({ title, trailing, children, className, contentClassName, ...props }, ref) {
+  function CollapsibleSection({ title, trailing, children, className, contentClassName, keepMounted, ...props }, ref) {
     return (
       <CollapsiblePrimitive.Root ref={ref} className={cn('border-b border-line', className)} {...props}>
         <CollapsiblePrimitive.Trigger className="group flex h-8 w-full items-center justify-between gap-2 px-3 text-left hover:bg-hover">
@@ -32,9 +34,11 @@ export const CollapsibleSection = forwardRef<ElementRef<typeof CollapsiblePrimit
           {trailing && <span className="truncate text-body-sm text-muted">{trailing}</span>}
         </CollapsiblePrimitive.Trigger>
         <CollapsiblePrimitive.Content
+          forceMount={keepMounted || undefined}
           className={cn(
             'overflow-hidden px-3 pb-3 pt-1 text-body',
             'data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down',
+            keepMounted && 'data-[state=closed]:hidden',
             contentClassName
           )}
         >

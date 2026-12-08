@@ -54,15 +54,20 @@ export function PageHeader({
   title,
   description,
   actions,
+  titleId,
 }: {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
+  /** id of the h1, for a region labelled by the page title. */
+  titleId?: string;
 }) {
   return (
     <div className="flex items-start justify-between gap-4 pb-4">
       <div className="min-w-0 space-y-1">
-        <h1 className="text-heading font-semibold text-fg">{title}</h1>
+        <h1 id={titleId} className="text-heading font-semibold text-fg">
+          {title}
+        </h1>
         {description && <p className="max-w-[72ch] text-body text-muted">{description}</p>}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
