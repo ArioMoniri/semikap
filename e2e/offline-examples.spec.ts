@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { dropFiles, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohif';
+import { dropFiles, example, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohif';
 
 /**
  * The examples that ship with the app (UX spec §4). Steps 1 and 2 of the
@@ -156,6 +156,8 @@ test.describe('with no third-party hosts', () => {
       timeout: 60_000,
     });
     await expect(results).toContainText('Toy encoder B (toy demo)');
+    // The labels are the toy demo's own, not a file the user chose.
+    await expect(bench).toContainText('Using the toy demo labels (synthetic).');
     // Leave-one-out kNN accuracy of encoder A, as in e2e/foundation.spec.ts.
     await expect(results.getByTestId('foundation-bench-knn').first()).toHaveText('0.917');
     await expect(page.getByTestId('foundation-bench-pairs').locator('tbody tr')).toHaveCount(1);
@@ -190,6 +192,106 @@ test.describe('offline, with the service worker installed', () => {
     } finally {
       await context.setOffline(false);
     }
+  });
+
+  test('connection drops mid-session: the example says to connect once within seconds, then opens once back online', async ({
+    page,
+    context,
+  }) => {
+    // Online, Home only: the viewer's main bundle starts in the background, its other parts are not cached.
+    await page.goto('/');
+    await expect(checklist(page)).toBeVisible();
+    await serviceWorkerInControl(page);
+    // As in the report: the viewer has started (it reports ready) before the connection drops.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const frame = document.querySelector<HTMLIFrameElement>('iframe[title="OHIF viewer"]');
+            return !!(frame?.contentWindow as unknown as { services?: unknown } | null)?.services;
+          }),
+        { timeout: 90_000 },
+      )
+      .toBe(true);
+    await context.setOffline(true);
+    const open = page.getByRole('button', { name: 'Open the example' });
+    try {
+      // No reload: the page keeps running as it was.
+      await checklist(page).getByRole('button', { name: 'Start' }).click();
+      const t0 = Date.now();
+      await open.click();
+      await expect(page.getByText(`Could not open the example: ${CONNECT_ONCE}`)).toBeVisible({ timeout: 5_000 });
+      expect(Date.now() - t0).toBeLessThan(5_000);
+      await expect(open).toBeEnabled();
+      await expect(open).not.toHaveAttribute('aria-busy', 'true');
+      await expect(page.getByRole('region', { name: 'Image viewer' })).toContainText('Viewer not available offline yet');
+    } finally {
+      await context.setOffline(false);
+    }
+    // Back online, no reload: the viewer starts afresh and the example opens.
+    await expect(page.getByText(`Could not open the example: ${CONNECT_ONCE}`)).toHaveCount(0);
+    await waitForViewer(page);
+    await open.click();
+    await expect(study(page)).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
+    await expect(page.getByText(CONNECT_ONCE)).toHaveCount(0);
+  });
+
+  test('after using the viewer online, the connection drops: the model runs and a study opens offline, no reload', async ({
+    page,
+    context,
+  }) => {
+    const errors = watchErrors(page);
+    await page.goto('/#/review/radiology/open');
+    await serviceWorkerInControl(page);
+    // A return visit: the viewer loads with the service worker in control, which keeps
+    // what OHIF uses. "Make available offline" is never pressed.
+    await page.reload();
+    await waitForViewer(page);
+    await page.getByRole('radio', { name: 'Examples' }).click();
+    await page.getByRole('button', { name: 'Open the example' }).click();
+    await expect(study(page)).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
+    await page.getByRole('button', { name: 'Run the example model' }).click();
+    const frame = await ohifFrame(page);
+    await expect(frame.getByText('over_150_HU').first()).toBeVisible({ timeout: 120_000 });
+    await page.getByRole('tab', { name: 'Run' }).click();
+    await expect(page.getByText(/^Finished on (wasm|webgpu|webnn)/)).toBeVisible();
+
+    await context.setOffline(true);
+    try {
+      // The model runs again offline.
+      await page.getByRole('button', { name: /Run model on this series/ }).click();
+      await expect(page.getByRole('tab', { name: 'Export', selected: true })).toBeVisible({ timeout: 60_000 });
+      // The study opens again offline, in a fresh viewer document (same study: the viewer restarts).
+      await page.getByRole('tab', { name: 'Open' }).click();
+      await page.getByRole('radio', { name: 'Local' }).click();
+      await page.evaluate(() => {
+        const w = document.querySelector<HTMLIFrameElement>('iframe[title="OHIF viewer"]')!.contentWindow as unknown as Record<string, unknown>;
+        w.__before = true;
+      });
+      page.once('dialog', (d) => void d.accept());
+      await dropFiles(page.getByTestId('image-dropzone'), [example('offline/synthetic_ct.nii.gz')]);
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const w = document.querySelector<HTMLIFrameElement>('iframe[title="OHIF viewer"]')!.contentWindow as unknown as {
+                __before?: boolean;
+                services?: { displaySetService: { getActiveDisplaySets(): Array<{ Modality?: string }> } };
+              };
+              return !w.__before && !!w.services?.displaySetService.getActiveDisplaySets().some((d) => d.Modality === 'CT');
+            }),
+          { timeout: 60_000 },
+        )
+        .toBe(true);
+      await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+      await expect(study(page)).toContainText('synthetic_ct.nii.gz');
+      await expect(page.getByText(CONNECT_ONCE)).toHaveCount(0);
+      await expect(page.getByText('Viewer not available offline yet')).toHaveCount(0);
+    } finally {
+      await context.setOffline(false);
+    }
+    // An OHIF worker may try a part it never used online; the study still shows.
+    expect(errors.filter((e) => !/importScripts.*\/ohif\//.test(e))).toEqual([]);
   });
 
   test('after a Home-only visit, the Foundation toy demo says to connect once, then works back online without a reload', async ({
@@ -227,10 +329,13 @@ test.describe('offline, with the service worker installed', () => {
     await serviceWorkerInControl(page);
     // Settings says what is missing and how much it downloads, before anything is fetched.
     const row = page.locator('#setting-offline');
-    await expect(row.getByTestId('offline-status')).toHaveText('Available offline: viewer not yet, model runtime not yet');
-    await expect(row).toContainText(/Downloads \d+ MB once from this app's own site/);
+    // The viewer's start page may already be kept from this visit: then it is "partly".
+    await expect(row.getByTestId('offline-status')).toHaveText(
+      /^Available offline: viewer (not yet|partly), model runtime not yet, Transformers\.js not yet$/,
+    );
+    await expect(row).toContainText(/Downloads (\d+ MB once|the remaining \d+ MB) from this app's own site/);
     await row.getByRole('button', { name: 'Make available offline' }).click();
-    await expect(row.getByTestId('offline-status')).toHaveText('Available offline: viewer yes, model runtime yes', {
+    await expect(row.getByTestId('offline-status')).toHaveText('Available offline: viewer yes, model runtime yes, Transformers.js yes', {
       timeout: 240_000,
     });
     await expect(row.getByRole('button', { name: 'Make available offline' })).toHaveCount(0);

@@ -390,6 +390,7 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
       'paired comparison',
       'statistics',
       'more tests',
+      'verdict',
     ],
     tasks: ['comparison types', 'auroc', 'delong', 'mcnemar', 'classifier', 'detector'],
     analysis: [
@@ -411,7 +412,7 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
     foundation: ['encoders and vision-language models', 'encoders', 'vlm', 'jepa', 'models'],
   },
   monitor: {
-    overview: ['status', 'ok', 'watch', 'alert', 'last 30 days', 'monitored models'],
+    overview: ['status', 'ok', 'watch', 'alert', 'last 30 days', 'monitored models', 'sample records'],
     agreement: ['monitoring', 'agreement over time', 'concordance', 'ppa', 'npa', 'kappa', 'readers', 'report labels'],
     inputs: ['input change', 'embedding drift', 'drift', 'scanner mix', 'protocol', 'dicom fields'],
     alerts: ['stop rule', 'stop rules', 'alarms', 'decision', 'pause the model', 'audit log', 'firings'],
@@ -516,7 +517,8 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     id: 'task:open-example',
     title: 'Open an example study',
     description: 'A synthetic CT that comes with the app, no download',
-    keywords: ['example', 'demo', 'try', 'phantom', 'synthetic', 'offline'],
+    // "Threshold demo" is the example model's name (Examples, Get started step 2).
+    keywords: ['example', 'demo', 'try', 'phantom', 'synthetic', 'offline', 'threshold demo', 'example model'],
     // Shows Open › Examples with its Open button focused.
     action: { kind: 'reopen', to: { view: 'radiology', panel: 'open' }, picker: 'radiology-examples' },
   },
@@ -567,14 +569,26 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     id: 'task:compare-models',
     title: 'Compare two models',
     description: 'Score both on the same cases and see which is better',
-    keywords: ['compare', 'versus', 'vs', 'benchmark', 'evaluate', 'comparison', 'new comparison'],
+    // "Try with example data" and "verdict": the words the Leaderboard and Get started use.
+    keywords: [
+      'compare',
+      'versus',
+      'vs',
+      'benchmark',
+      'evaluate',
+      'comparison',
+      'new comparison',
+      'try with example data',
+      'example results',
+      'verdict',
+    ],
     action: { kind: 'go', to: { view: 'evaluate', panel: 'new' } },
   },
   {
     id: 'task:compare-examples',
     title: 'Compare the two example models',
     description: 'Two segmentation models scored on 24 made-up cases; works offline',
-    keywords: ['example pair', 'example models', 'try', 'demo', 'sample', 'offline'],
+    keywords: ['example pair', 'example models', 'try', 'demo', 'offline'],
     action: { kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=segmentation' } },
   },
   {
@@ -640,7 +654,8 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     title: 'Check a model over time',
     description: 'Track how a deployed model’s results and inputs change month by month',
     // Not "drift": that word finds Monitor › Inputs, its new name (spec 9.2).
-    keywords: ['monitor', 'monitoring', 'agreement', 'over time', 'deployed'],
+    // Get started step 4: "Set up monitoring with the sample records".
+    keywords: ['monitor', 'monitoring', 'agreement', 'over time', 'deployed', 'sample records', 'set up monitoring'],
     action: { kind: 'go', to: { view: 'monitor', panel: 'overview' } },
   },
   {
@@ -707,6 +722,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
       'florence',
       'toy demo',
       'example data',
+      'try with example data',
     ],
     action: { kind: 'go', to: { view: 'library', panel: 'foundation' } },
   },

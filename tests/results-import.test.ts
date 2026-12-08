@@ -4,6 +4,8 @@ import {
   pairSegResults,
   parseClsResultsCsv,
   MetricRangeError,
+  missingCellsNote,
+  readSegResults,
   type SegResultRow,
 } from '../src/lib/stats/results-import';
 
@@ -127,6 +129,64 @@ describe('parseSegResultsCsv — error cases', () => {
   it('skips blank lines', () => {
     const csv = ['caseId,model,dice', '', 'c1,A,0.8', '  ', 'c2,A,0.7'].join('\n');
     expect(parseSegResultsCsv(csv)).toHaveLength(2);
+  });
+});
+
+describe('missing metric cells (issue 70)', () => {
+  // Synthetic: 2 models × 15 cases; Dice is NaN in 2 rows and HD95 in 1 (as the tester's nan-dice.csv).
+  const lines = ['caseId,patientId,model,dice,hd95'];
+  for (let i = 1; i <= 15; i++) {
+    for (const m of ['Alpha', 'Beta']) {
+      const row = lines.length + 1;
+      const dice = row === 9 || row === 18 ? 'NaN' : (0.85 + (i % 4) * 0.01).toFixed(3);
+      const hd = row === 25 ? 'NA' : (8 + (i % 3) * 0.1).toFixed(2);
+      lines.push(`c${i},P${i},${m},${dice},${hd}`);
+    }
+  }
+  const text = lines.join('\n');
+
+  it('imports every row and keeps NaN / NA cells as missing', () => {
+    const { rows, missing } = readSegResults(text);
+    expect(rows).toHaveLength(30);
+    expect(missing).toEqual({ dice: [9, 18], hd95Mm: [25] });
+    expect(rows[7]).toEqual({ caseId: 'c4', patientId: 'P4', model: 'Beta', hd95Mm: 8.1 });
+    expect(rows[7]!.dice).toBeUndefined();
+  });
+
+  it('says how many cells are missing, in plain words', () => {
+    expect(missingCellsNote(readSegResults(text).missing)).toBe(
+      '2 rows have no Dice value (rows 9 and 18). 1 row has no HD95 value (row 25). Those cases are left out of that measure only.',
+    );
+    expect(missingCellsNote({ dice: [], hd95Mm: [] })).toBeNull();
+    expect(missingCellsNote({ assd: [2, 3, 4, 5, 6] })).toBe(
+      '5 rows have no ASSD value (rows 2, 3, 4 and 2 more). Those cases are left out of that measure only.',
+    );
+  });
+
+  it('every missing token counts as missing, never as "empty"', () => {
+    const tokens = ['', 'NaN', 'nan', 'NA', 'n/a', 'null', 'None', '-'];
+    const csv = ['caseId,model,dice', 'c0,A,0.9', ...tokens.map((t, i) => `c${i + 1},A,${t}`)].join('\n');
+    const { missing } = readSegResults(csv);
+    expect(missing.dice).toHaveLength(tokens.length);
+  });
+
+  it('refuses a Dice column with no value at all, naming the column and rows', () => {
+    const csv = ['caseId,model,dice', 'c1,A,NaN', 'c2,A,', 'c1,B,NA'].join('\n');
+    expect(() => readSegResults(csv)).toThrow('The Dice column has no values (rows 2, 3 and 4).');
+  });
+
+  it('lists every unreadable cell by row and column, up to five, before refusing', () => {
+    const csv = ['caseId,model,dice,hd95', 'c1,A,abc,1', 'c2,A,0.8,x', ...Array.from({ length: 5 }, (_, i) => `c${i + 3},A,?,2`)].join('\n');
+    let message = '';
+    try {
+      readSegResults(csv);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toContain('Row 2: Dice value "abc" is not a number.');
+    expect(message).toContain('Row 3: HD95 (mm) value "x" is not a number.');
+    expect(message).toContain('… and 2 more cells.');
+    expect(message).toMatch(/Nothing was imported\.$/);
   });
 });
 

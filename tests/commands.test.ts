@@ -462,6 +462,13 @@ describe('Enter runs the best match (review M2, M3)', () => {
     ['ece', 'help:brier'],
     ['calibration', 'help:brier'],
     ['p value', 'help:alpha'],
+    // Issue 78: the words on-screen text and Get started use.
+    ['sample records', 'task:check-over-time'],
+    ['sample', 'task:check-over-time'],
+    ['set up monitoring', 'task:check-over-time'],
+    ['try with example data', 'task:compare-models'],
+    ['threshold demo', 'task:open-example'],
+    ['verdict', 'task:compare-models'],
   ];
   for (const [q, want] of EXPECTED) {
     it(`"${q}"`, () => {
@@ -470,6 +477,12 @@ describe('Enter runs the best match (review M2, M3)', () => {
       else expect(goesTo(c)).toEqual(want);
     });
   }
+
+  it('"try with example data" also finds the Foundation toy demo; "verdict" finds the Leaderboard', () => {
+    expect(flat('try with example data').map((c) => c.id)).toContain('task:try-foundation');
+    expect(flat('verdict').map((c) => c.id)).toContain('goto:evaluate/leaderboard');
+    expect(flat('sample records').map((c) => c.id)).toContain('goto:monitor/overview');
+  });
 
   it('"glossary" and "help" list the Help group', () => {
     for (const q of ['glossary', 'help']) {

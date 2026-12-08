@@ -100,7 +100,8 @@ describe('ranking metric header', () => {
     );
     expect(html).toMatch(/<button/);
     expect(html).toContain('Overlap (Dice)');
-    expect(html).toContain('mean (SD)');
+    // The runs table and ranking show case means; the answer may show patient means.
+    expect(html).toContain('case mean (SD)');
   });
   it('shows a foundation-model metric by its label, without a Term', () => {
     const html = renderToStaticMarkup(

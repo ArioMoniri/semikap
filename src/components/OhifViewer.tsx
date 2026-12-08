@@ -5,25 +5,13 @@ import { onViewerLoaded, syncActiveSeries, syncSegmentations } from '../lib/ohif
 import { pickFiles, readDroppedFiles, type PickedFile } from '../lib/fs/filesystem';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
-import { CONNECT_ONCE, cacheStorageLookup, loadOfflinePack, offlineExplanation, packStatus } from '../lib/offline/assets';
+import { CONNECT_ONCE, offlineExplanation, viewerMissingOffline } from '../lib/offline/assets';
 import { isTauri } from '../lib/desktop/updater';
 
 /** How long the viewer may take to start offline before the shell checks why. */
 const OFFLINE_START_CHECK_MS = 6_000;
 
 const VIEWER_LOAD_FAILED = 'The viewer could not load. Check the connection, then reload the page.';
-
-/**
- * Offline and not every viewer file is cached, so OHIF cannot finish starting.
- * Never true in the desktop app, which ships the viewer.
- */
-async function viewerMissingOffline(): Promise<boolean> {
-  if (isTauri() || navigator.onLine !== false) return false;
-  const pack = await loadOfflinePack();
-  const lookup = cacheStorageLookup();
-  if (!pack || !lookup) return true;
-  return !(await packStatus(pack, lookup).catch(() => ({ viewer: false }))).viewer;
-}
 
 interface Props {
   /** Files dropped anywhere on the viewer, or chosen from the empty state. */
@@ -55,12 +43,13 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
   const [dragging, setDragging] = useState(false);
   const [loadKey, setLoadKey] = useState(0);
 
-  // Offline before /ohif/ was ever downloaded: say so (CONNECT_ONCE) instead of
-  // "Starting viewer…" forever or the browser's cross-origin error.
-  const markUnavailable = useCallback((on: boolean) => {
-    ohifBridge.setUnavailable(on);
-    useAppStore.getState().setViewerUnavailable(on);
-  }, []);
+  // Offline before /ohif/ was ever downloaded, or the connection dropped
+  // before the parts a study needs were: say so (CONNECT_ONCE) instead of
+  // "Starting viewer…" forever or the browser's cross-origin error. The bridge
+  // also marks the viewer unavailable when an open fails that way.
+  const markUnavailable = useCallback((on: boolean) => ohifBridge.setUnavailable(on), []);
+  useEffect(() => ohifBridge.onUnavailableChange((on) => useAppStore.getState().setViewerUnavailable(on)), []);
+  // A fresh viewer document: one whose lazily loaded parts failed offline stays broken.
   const retry = useCallback(() => {
     markUnavailable(false);
     const frame = frameRef.current;
@@ -172,7 +161,7 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
         {!volume && (
           // The viewer area stays dark in both themes, so this uses the dark tokens.
           <div className="dark absolute inset-0 grid place-items-center bg-viewer">
-            {unavailable && !ready ? (
+            {unavailable ? (
               <EmptyState
                 title="Viewer not available offline yet"
                 actions={

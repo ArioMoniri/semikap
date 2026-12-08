@@ -5,8 +5,9 @@
  *
  * A user who already scored two models offline exports a CSV/TSV, imports it
  * via {@link parseSegResultsCsv}, and these helpers lift each row into a record
- * carrying just the metrics that were provided. Missing optional metrics are
- * stored as `NaN` so the aggregators skip them.
+ * carrying just the metrics that were provided. Missing metrics (an optional
+ * column, or a cell left empty or "NaN") are stored as `NaN` so the aggregators
+ * skip them and the paired comparison leaves those cases out of that measure.
  *
  * Pure + deterministic (id generation is injectable for tests).
  */
@@ -19,7 +20,7 @@ import type { BenchmarkRecord } from './types';
 function rowToSegMetrics(row: SegResultRow): SegMetrics {
   return {
     label: 1,
-    dice: row.dice,
+    dice: row.dice ?? NaN,
     iou: row.iou ?? NaN,
     precision: NaN,
     recall: NaN,

@@ -142,7 +142,11 @@ export interface ModelSummary {
   meanHd95Mm: number;
   meanAssdMm: number;
   meanInferMs: number;
+  /** Cases with a value, per measure: fewer than `cases` when some are missing. */
+  casesWith: { dice: number; iou: number; hd95: number; assd: number };
 }
+
+const finiteCount = (nums: number[]): number => nums.filter((n) => Number.isFinite(n)).length;
 
 function mean(nums: number[]): number {
   const valid = nums.filter((n) => Number.isFinite(n));
@@ -177,6 +181,12 @@ export function summarizeSegmentation(records: BenchmarkRecord[]): ModelSummary[
       meanHd95Mm: mean(perCaseHd95),
       meanAssdMm: mean(perCaseAssd),
       meanInferMs: mean(recs.map((r) => r.runtime.inferMs)),
+      casesWith: {
+        dice: finiteCount(perCaseDice),
+        iou: finiteCount(perCaseIou),
+        hd95: finiteCount(perCaseHd95),
+        assd: finiteCount(perCaseAssd),
+      },
     });
   }
   // Best Dice first.

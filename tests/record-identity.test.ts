@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exampleResultsFile } from '../src/lib/benchmark/example-results';
-import { parseSegResultsFile, type SegResultRow } from '../src/lib/stats/results-import';
+import { parseSegResultsFile, readSegResults, type SegResultRow } from '../src/lib/stats/results-import';
 import { segRowsToRecords } from '../src/lib/benchmark/import-records';
 import { batchRecordId } from '../src/lib/benchmark/batch-pair';
 import { listRecords, parseNdjson, serializeNdjson, withUniqueIds } from '../src/lib/benchmark/store';
@@ -69,6 +69,43 @@ describe('imported results', () => {
     expect(pairedAtDefaults(bound.records)!.verdict).toEqual(before.verdict);
     // Mixed in, the second import would have turned the answer round.
     expect(pairedAtDefaults(second)!.names).toEqual({ a: 'UNet-baseline', b: 'nnUNet-3d' });
+  });
+
+  it('an import with missing (NaN) cells keeps every row under its own id, and stays bound', async () => {
+    // 2 models × 12 cases; Dice is NaN for Alpha on c3 and empty for Beta on c7, HD95 NA once.
+    const lines = ['caseId,model,dice,hd95'];
+    for (let i = 1; i <= 12; i++) {
+      for (const m of ['Alpha', 'Beta']) {
+        const gap = (m === 'Alpha' && i === 3 ? 'NaN' : m === 'Beta' && i === 7 ? '' : null) ?? (m === 'Alpha' ? 0.9 : 0.8) - (i % 3) * 0.01;
+        lines.push(`c${i},${m},${gap},${m === 'Beta' && i === 5 ? 'NA' : 9 + (i % 4) / 10}`);
+      }
+    }
+    const { rows, missing } = readSegResults(lines.join('\n'));
+    expect(rows).toHaveLength(24);
+    expect(missing.dice).toHaveLength(2);
+
+    const first = imported(rows);
+    expect(new Set(first.map((r) => r.id)).size).toBe(24);
+    expect(first.filter((r) => Number.isNaN(r.segmentation![0]!.dice))).toHaveLength(2);
+    const c = await createComparison(
+      'p1',
+      {
+        ...comparisonOf(first),
+        models: [
+          { id: 'Alpha@imported', name: 'Alpha' },
+          { id: 'Beta@imported', name: 'Beta' },
+        ],
+        cases: 12,
+      },
+      { store: memoryKV() }
+    );
+    // The same file imported again (same names, same cases) is kept apart.
+    const again = imported(rows);
+    const bound = boundResults(c, mergedById(first, again));
+    expect(bound.changed).toBe(false);
+    expect(bound.records.map((r) => r.id)).toEqual(first.map((r) => r.id));
+    // The verdict still reads, leaving out the cases missing a Dice.
+    expect(pairedAtDefaults(bound.records)?.names).toEqual({ a: 'Alpha', b: 'Beta' });
   });
 
   it('ids carry the import, so the same row from two imports differs', async () => {
