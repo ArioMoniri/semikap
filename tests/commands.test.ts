@@ -1,0 +1,409 @@
+import { describe, expect, it } from 'vitest';
+import {
+  COMMAND_GROUPS,
+  HOME_TASKS,
+  PANEL_TITLES,
+  SETTINGS,
+  STATIC_COMMANDS,
+  VIEW_TITLES,
+  commandsWith,
+  goTo,
+  bestHit,
+  isMacPlatform,
+  paletteKeyAction,
+  matchRange,
+  nextFilter,
+  paletteShortcutLabel,
+  shortcutLabel,
+  recentCommands,
+  scoreCommand,
+  searchCommands,
+  settingAnchorId,
+  type Command,
+} from '../src/lib/ui/commands';
+import { GLOSSARY } from '../src/lib/ui/glossary';
+import {
+  PANELS,
+  WORKSPACES,
+  defaultNav,
+  selectPanel,
+  type WorkspaceId,
+} from '../src/lib/ui/workspace';
+import type { RecentFile } from '../src/lib/state/recent-files';
+
+const flat = (
+  q: string,
+  cmds: readonly Command[] = STATIC_COMMANDS,
+  filter: Parameters<typeof searchCommands>[2] = 'all'
+) => searchCommands(cmds, q, filter).flatMap((g) => g.items.map((i) => i.command));
+
+const goesTo = (c: Command | undefined) => (c?.action.kind === 'go' ? c.action.to : null);
+
+const file = (over: Partial<RecentFile> = {}): RecentFile => ({
+  id: '1-liver.nii.gz',
+  kind: 'image',
+  name: 'liver.nii.gz',
+  path: 'liver.nii.gz',
+  bytes: 1024,
+  loadedAt: '2026-12-01T10:00:00.000Z',
+  ...over,
+});
+
+describe('command registry', () => {
+  it('has unique ids and a known group for every command', () => {
+    const ids = STATIC_COMMANDS.map((c) => c.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const c of STATIC_COMMANDS) {
+      expect(COMMAND_GROUPS).toContain(c.group);
+      expect(c.title.trim()).not.toBe('');
+      // Helper text is one line (UX spec 9.1.7).
+      if (c.description) expect(c.description.length, c.id).toBeLessThanOrEqual(120);
+    }
+  });
+
+  it('offers every workspace and every panel under Go to, with a human title', () => {
+    const goto = STATIC_COMMANDS.filter((c) => c.group === 'goto');
+    for (const ws of WORKSPACES) {
+      const c = goto.find((x) => {
+        const to = goesTo(x);
+        return to?.view === ws && !('panel' in to && to.panel);
+      });
+      expect(c?.title, ws).toBe(VIEW_TITLES[ws]);
+      for (const p of PANELS[ws] as readonly string[]) {
+        const pc = goto.find((x) => {
+          const to = goesTo(x);
+          return to?.view === ws && 'panel' in to && to.panel === p;
+        });
+        expect(pc?.title, `${ws}/${p}`).toBe((PANEL_TITLES[ws] as Record<string, string>)[p]);
+        expect(pc?.where).toBe(VIEW_TITLES[ws]);
+      }
+    }
+    expect(goto.some((c) => goesTo(c)?.view === 'settings')).toBe(true);
+  });
+
+  it('shows the Alt+Shift shortcut of each workspace', () => {
+    const ws = (id: WorkspaceId) => STATIC_COMMANDS.find((c) => c.id === `goto:${id}`);
+    expect(ws('radiology')?.shortcut).toBe('Alt+Shift+1');
+    expect(ws('models')?.shortcut).toBe('Alt+Shift+4');
+    expect(STATIC_COMMANDS.find((c) => c.id === 'goto:settings')?.shortcut).toBe('Alt+Shift+0');
+  });
+
+  it('has a Help entry for every glossary term, showing its definition', () => {
+    for (const t of GLOSSARY) {
+      const c = STATIC_COMMANDS.find((x) => x.action.kind === 'term' && x.action.term === t.id);
+      expect(c?.group, t.id).toBe('help');
+      expect(c?.description).toBe(t.definition);
+      expect(c?.keywords).toContain(t.technical);
+    }
+  });
+
+  it('has a Settings entry for every settings row, with a stable anchor id', () => {
+    for (const s of SETTINGS) {
+      const c = STATIC_COMMANDS.find(
+        (x) => x.action.kind === 'setting' && x.action.setting === s.id
+      );
+      expect(c?.group, s.id).toBe('settings');
+      expect(settingAnchorId(s.id)).toMatch(/^setting-[a-z0-9-]+$/);
+    }
+    expect(new Set(SETTINGS.map((s) => s.id)).size).toBe(SETTINGS.length);
+    expect(SETTINGS.map((s) => s.label)).toEqual(
+      expect.arrayContaining(['Theme', 'Hugging Face token', 'Model download folder'])
+    );
+  });
+
+  it('marks four Home tasks', () => {
+    expect(HOME_TASKS).toHaveLength(4);
+    for (const c of HOME_TASKS) expect(c.group).toBe('tasks');
+  });
+
+  it('every navigation target names a real panel', () => {
+    for (const c of STATIC_COMMANDS) {
+      const to = goesTo(c);
+      if (!to || to.view === 'settings' || !('panel' in to) || !to.panel) continue;
+      expect(PANELS[to.view] as readonly string[], c.id).toContain(to.panel);
+    }
+  });
+});
+
+describe('recent files', () => {
+  it('lists the names Settings › Files already shows, newest first, and leads to that row', () => {
+    const cmds = recentCommands([file(), file({ id: '2', name: 'unet.onnx', kind: 'model' })]);
+    expect(cmds.map((c) => c.title)).toEqual(['liver.nii.gz', 'unet.onnx']);
+    expect(cmds[0]?.group).toBe('recent');
+    expect(cmds[0]?.action).toEqual({ kind: 'setting', setting: 'files' });
+    expect(cmds[1]?.description).toMatch(/^Model/);
+  });
+
+  it('caps the list', () => {
+    const many = Array.from({ length: 30 }, (_, i) => file({ id: String(i), name: `f${i}.nii` }));
+    expect(recentCommands(many).length).toBeLessThanOrEqual(8);
+  });
+});
+
+describe('search ranking', () => {
+  it('"drift" lands on Monitoring first (the 9.2 rename to Input change)', () => {
+    const first = flat('drift')[0];
+    expect(goesTo(first)).toEqual({ view: 'benchmark', panel: 'monitoring' });
+    // The glossary entry is found too.
+    expect(flat('drift').some((c) => c.id === 'help:input-change')).toBe(true);
+  });
+
+  it('"lock" finds Freeze comparison', () => {
+    const titles = flat('lock').map((c) => c.title);
+    expect(titles.some((t) => /Freeze/.test(t))).toBe(true);
+  });
+
+  it('"roc" finds Classification and detection through the alias table', () => {
+    const hits = flat('roc');
+    expect(hits.some((c) => c.title === 'Classification and detection')).toBe(true);
+  });
+
+  it('finds the Labels settings row and the Readers section', () => {
+    expect(flat('label schema')[0]?.id).toBe('setting:label-schema');
+    const readers = flat('consensus').find((c) => c.id === 'task:readers');
+    expect(goesTo(readers)).toEqual({ view: 'benchmark', panel: 'score' });
+  });
+
+  it('"theme" puts the Theme setting first', () => {
+    expect(flat('theme')[0]?.id).toBe('setting:theme');
+  });
+
+  it('"hd95" and "what is hd95" find the boundary error term', () => {
+    expect(flat('hd95')[0]?.id).toBe('help:hd95');
+    expect(flat('what is HD95?')[0]?.id).toBe('help:hd95');
+  });
+
+  it('matches typos as a subsequence, but ranks contiguous matches higher', () => {
+    expect(top('hugface')?.id).toBe('setting:huggingface-token');
+    const exact = scoreCommand(STATIC_COMMANDS.find((c) => c.id === 'setting:theme')!, 'theme');
+    const fuzzy = scoreCommand(STATIC_COMMANDS.find((c) => c.id === 'setting:theme')!, 'thme');
+    expect(exact).toBeGreaterThan(fuzzy);
+    expect(fuzzy).toBeGreaterThan(0);
+  });
+
+  it('matches several words in any order', () => {
+    expect(flat('models compare').some((c) => c.id === 'task:compare-models')).toBe(true);
+  });
+
+  it('returns nothing for nonsense', () => {
+    expect(flat('zzzqqq')).toEqual([]);
+  });
+
+  it('keeps the group order of spec 6 and puts the best match first in each group', () => {
+    const groups = searchCommands(STATIC_COMMANDS, 'compa', 'all').map((g) => g.group);
+    const order = groups.map((g) => COMMAND_GROUPS.indexOf(g));
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(groups[0]).toBe('tasks');
+  });
+
+  it('drops weak matches when strong ones exist', () => {
+    const hits = searchCommands(STATIC_COMMANDS, 'theme', 'all').flatMap((g) => g.items);
+    const top = hits[0]!.score;
+    for (const h of hits) expect(h.score).toBeGreaterThanOrEqual(top * 0.5);
+  });
+
+  it('an empty query shows Recent and then the four Home tasks', () => {
+    const cmds = commandsWith([file()]);
+    const groups = searchCommands(cmds, '  ', 'all');
+    expect(groups.map((g) => g.group)).toEqual(['tasks', 'recent']);
+    expect(groups[0]?.items.map((i) => i.command)).toEqual(HOME_TASKS);
+    expect(groups[1]?.items[0]?.command.title).toBe('liver.nii.gz');
+  });
+
+  it('a filter keeps one group, without the per-group cap', () => {
+    const groups = searchCommands(STATIC_COMMANDS, '', 'help');
+    expect(groups.map((g) => g.group)).toEqual(['help']);
+    expect(groups[0]?.items.length).toBe(GLOSSARY.length);
+    expect(flat('e', STATIC_COMMANDS, 'settings').every((c) => c.group === 'settings')).toBe(true);
+  });
+
+  it('Tab cycles the filter through every group and back to all', () => {
+    let f: ReturnType<typeof nextFilter> = 'all';
+    const seen: string[] = [];
+    for (let i = 0; i <= COMMAND_GROUPS.length; i++) {
+      seen.push(f);
+      f = nextFilter(f, 1);
+    }
+    expect(seen).toEqual(['all', ...COMMAND_GROUPS]);
+    expect(f).toBe('all');
+    expect(nextFilter('all', -1)).toBe(COMMAND_GROUPS[COMMAND_GROUPS.length - 1]);
+  });
+
+  it('finds the range to highlight in a title', () => {
+    expect(matchRange('Compare two models', 'compa')).toEqual([0, 5]);
+    expect(matchRange('Compare two models', 'TWO')).toEqual([8, 11]);
+    expect(matchRange('Compare two models', 'xyz')).toBeNull();
+    expect(matchRange('Compare two models', '')).toBeNull();
+  });
+});
+
+/** The command Enter runs: the best match, wherever its group is shown. */
+const top = (q: string) => {
+  const groups = searchCommands(STATIC_COMMANDS, q, 'all');
+  return groups.flatMap((g) => g.items)[bestHit(groups)]?.command;
+};
+
+describe('Enter runs the best match (review M2, M3)', () => {
+  it('"files" runs Settings › Files, though Tasks are listed first', () => {
+    expect(top('files')?.id).toBe('setting:files');
+  });
+
+  it('bestHit is the first of the highest scores in display order, or -1', () => {
+    expect(bestHit([])).toBe(-1);
+    const groups = searchCommands(STATIC_COMMANDS, 'drift', 'all');
+    expect(bestHit(groups)).toBe(0);
+  });
+
+  const EXPECTED: Array<[string, string | { view: string; panel?: string }]> = [
+    ['dice', { view: 'benchmark', panel: 'score' }],
+    ['hd95', 'help:hd95'],
+    ['hausdorff', 'help:hd95'],
+    ['auroc', 'task:compare-auroc'],
+    ['export seg', { view: 'radiology', panel: 'export' }],
+    ['import', 'task:import-results'],
+    ['profile', 'task:profiles'],
+    ['delete profile', 'task:profiles'],
+    ['labels', 'setting:label-schema'],
+    ['readers', 'task:readers'],
+    ['stapl', 'task:readers'],
+    ['kappa', 'task:readers'],
+    ['icc', 'task:readers'],
+    ['fleiss', 'task:readers'],
+    ['krippendorff', 'task:readers'],
+    ['freeze', 'task:freeze'],
+    ['bundle', 'task:bundle'],
+    ['audit', 'setting:audit-log'],
+    ['token', 'setting:huggingface-token'],
+    ['theme', 'setting:theme'],
+    ['sam', 'task:segment-sam'],
+    ['bootstrap', { view: 'benchmark', panel: 'leaderboard' }],
+    ['confidence interval', { view: 'benchmark', panel: 'leaderboard' }],
+    ['wilcoxon', { view: 'benchmark', panel: 'leaderboard' }],
+    ['bland altman', { view: 'benchmark', panel: 'analysis' }],
+    ['webgpu', 'setting:cpu-threads'],
+    ['gpu', 'setting:cpu-threads'],
+    ['ece', 'help:brier'],
+    ['calibration', 'help:brier'],
+    ['p value', 'help:alpha'],
+  ];
+  for (const [q, want] of EXPECTED) {
+    it(`"${q}"`, () => {
+      const c = top(q);
+      if (typeof want === 'string') expect(c?.id).toBe(want);
+      else expect(goesTo(c)).toEqual(want);
+    });
+  }
+
+  it('"glossary" and "help" list the Help group', () => {
+    for (const q of ['glossary', 'help']) {
+      const groups = searchCommands(STATIC_COMMANDS, q, 'all');
+      expect(groups.map((g) => g.group)).toContain('help');
+      expect(top(q)?.group).toBe('help');
+    }
+  });
+
+  it('short or loose queries do not return junk', () => {
+    expect(flat('undo')).toEqual([]);
+    expect(flat('sam').some((c) => c.id === 'task:open-example')).toBe(false);
+    // Three letters only match whole words or word starts, never mid-word.
+    expect(flat('ece').every((c) => c.id === 'help:brier')).toBe(true);
+    expect(flat('icc').every((c) => c.id === 'task:readers')).toBe(true);
+    // A loose subsequence (under 60% tight) is not a match.
+    expect(flat('fndtn')).toEqual([]);
+  });
+
+  it('the profile task opens the profile picker', () => {
+    expect(STATIC_COMMANDS.find((c) => c.id === 'task:profiles')?.action).toEqual({
+      kind: 'profiles',
+    });
+  });
+});
+
+describe('navigation', () => {
+  it('goes to a panel, showing and expanding its workspace', () => {
+    const start = { ...defaultNav(), collapsed: { ...defaultNav().collapsed, benchmark: true } };
+    const nav = goTo(start, { view: 'benchmark', panel: 'monitoring' });
+    expect(nav.view).toBe('benchmark');
+    expect(nav.panel.benchmark).toBe('monitoring');
+    expect(nav.collapsed.benchmark).toBe(false);
+  });
+
+  it('never toggles: going to the view already shown keeps it open', () => {
+    const inSettings = goTo(defaultNav(), { view: 'settings' });
+    expect(inSettings.view).toBe('settings');
+    expect(goTo(inSettings, { view: 'settings' }).view).toBe('settings');
+    const rad = goTo(defaultNav(), { view: 'radiology' });
+    expect(rad.view).toBe('radiology');
+    expect(rad.collapsed.radiology).toBe(false);
+  });
+
+  it('a workspace without a panel keeps the panel it had', () => {
+    const nav = goTo(selectPanel(defaultNav(), 'benchmark', 'traces'), { view: 'radiology' });
+    expect(goTo(nav, { view: 'benchmark' }).panel.benchmark).toBe('traces');
+  });
+});
+
+describe('palette shortcut', () => {
+  const key = (over: Partial<Parameters<typeof paletteKeyAction>[0]>) => ({
+    key: 'k',
+    code: 'KeyK',
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    repeat: false,
+    ...over,
+  });
+
+  it('is Ctrl+K off a Mac and ⌘K on a Mac, never the other', () => {
+    expect(paletteKeyAction(key({ ctrlKey: true }), false)).toBe('toggle');
+    expect(paletteKeyAction(key({ metaKey: true }), false)).toBeNull();
+    expect(paletteKeyAction(key({ metaKey: true }), true)).toBe('toggle');
+    expect(paletteKeyAction(key({ ctrlKey: true }), true)).toBeNull();
+    expect(paletteKeyAction(key({ ctrlKey: true, metaKey: true }), false)).toBeNull();
+  });
+
+  it('a held key repeats nothing, but the browser does not get it either', () => {
+    expect(paletteKeyAction(key({ ctrlKey: true, repeat: true }), false)).toBe('ignore');
+  });
+
+  it('matches the letter K on any layout', () => {
+    // Upper case (Caps Lock) is still K.
+    expect(paletteKeyAction(key({ ctrlKey: true, key: 'K' }), false)).toBe('toggle');
+    // Dvorak / Colemak: the letter K sits on another physical key.
+    expect(paletteKeyAction(key({ ctrlKey: true, key: 'k', code: 'KeyV' }), false)).toBe('toggle');
+    expect(paletteKeyAction(key({ ctrlKey: true, key: 't', code: 'KeyK' }), false)).toBeNull();
+    // Non-Latin layouts fall back to the physical key.
+    expect(paletteKeyAction(key({ ctrlKey: true, key: 'л', code: 'KeyK' }), false)).toBe('toggle');
+    expect(paletteKeyAction(key({ ctrlKey: true, key: 'л', code: 'KeyJ' }), false)).toBeNull();
+  });
+
+  it('ignores plain K and other modifier combinations', () => {
+    expect(paletteKeyAction(key({}), false)).toBeNull();
+    expect(paletteKeyAction(key({ ctrlKey: true, shiftKey: true }), false)).toBeNull();
+    expect(paletteKeyAction(key({ ctrlKey: true, altKey: true }), false)).toBeNull();
+    expect(paletteKeyAction(key({ ctrlKey: true, key: 'j', code: 'KeyJ' }), false)).toBeNull();
+  });
+
+  it('detects a Mac from the platform, or the user agent when there is none', () => {
+    expect(isMacPlatform({ platform: 'MacIntel', userAgent: '' })).toBe(true);
+    expect(isMacPlatform({ platform: 'iPad', userAgent: '' })).toBe(true);
+    expect(isMacPlatform({ platform: 'Linux x86_64', userAgent: 'Mozilla/5.0 (Macintosh)' })).toBe(
+      false
+    );
+    expect(isMacPlatform({ platform: 'Win32', userAgent: '' })).toBe(false);
+    expect(
+      isMacPlatform({ platform: '', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)' })
+    ).toBe(true);
+    expect(
+      isMacPlatform({ userAgentData: { platform: 'macOS' }, platform: '', userAgent: '' })
+    ).toBe(true);
+  });
+
+  it('is labelled for the platform', () => {
+    expect(paletteShortcutLabel(true)).toBe('⌘K');
+    expect(paletteShortcutLabel(false)).toBe('Ctrl K');
+    expect(shortcutLabel('Alt+Shift+3', true)).toBe('Option+Shift+3');
+    expect(shortcutLabel('Alt+Shift+3', false)).toBe('Alt+Shift+3');
+  });
+});

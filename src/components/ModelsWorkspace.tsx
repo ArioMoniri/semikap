@@ -7,14 +7,13 @@ import { FoundationPanel } from './FoundationPanel';
 import { FoundationBenchmarkPanel } from './FoundationBenchmarkPanel';
 import { ModelCardDetails, ModelRegistry } from './ModelRegistry';
 import { InspectorFrame } from './shell/Inspector';
+import { panelNav } from '../lib/ui/commands';
 import { LeftPanel } from './shell/LeftPanel';
 import { SideNav } from './shell/SideNav';
 import { PageHeader } from './ui/Panel';
 
-const NAV = [
-  { id: 'registry', label: 'Task models', hint: 'ONNX segmentation models' },
-  { id: 'foundation', label: 'Foundation models', hint: 'Encoders, JEPA, VLMs' },
-] as const;
+/** Page titles and hints come from the command registry, so the palette names them alike. */
+const NAV = panelNav('models');
 
 /**
  * Models workspace: the task-model registry (with the selected model's card in

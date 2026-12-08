@@ -158,6 +158,7 @@ export function WorkspacePicker() {
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="dialog"
         aria-expanded={open}
+        data-profile-picker=""
         aria-label={current ? `Profile: ${current.name}` : 'Choose a profile'}
         className="inline-flex h-7 items-center gap-2 rounded-sm px-1.5 text-body text-muted hover:bg-hover hover:text-fg"
       >

@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../lib/state/store';
 import { detectBackend } from '../lib/diagnostics/gpu';
 import { appendAudit } from '../lib/fs/audit';
+import { settingAnchorId, type NavTarget, type SettingId } from '../lib/ui/commands';
 import type { PanelId, View } from '../lib/ui/workspace';
 import { PathologyShell } from './pathology/PathologyShell';
 import { BenchmarkWorkspace } from './BenchmarkWorkspace';
 import { ModelsWorkspace } from './ModelsWorkspace';
 import { SettingsPage } from './SettingsPage';
 import { StorageNotice } from './StorageNotice';
+import { CommandPalette } from './shell/CommandPalette';
 import { Rail } from './shell/Rail';
 import { RadiologyWorkspace } from './shell/RadiologyWorkspace';
 import { StatusBar } from './shell/StatusBar';
@@ -15,6 +17,45 @@ import { StudyContext, TopBar } from './shell/TopBar';
 import { useNav } from './shell/useNav';
 import { usePanelWidth } from './shell/usePanelWidth';
 import { Toaster, toast } from './ui/Toast';
+
+/**
+ * Focus an element once it is on screen: a command can open a view that
+ * mounts on the next render. Gives up after about a second.
+ */
+function focusWhenReady(selector: string, then?: (el: HTMLElement) => void, frames = 60): void {
+  const el = document.querySelector<HTMLElement>(selector);
+  if (el) {
+    el.focus({ preventScroll: true });
+    then?.(el);
+    return;
+  }
+  if (frames > 0) requestAnimationFrame(() => focusWhenReady(selector, then, frames - 1));
+}
+
+/** The row highlighted last and its timer: a new highlight ends the old one. */
+let highlighted: { el: HTMLElement; timer: number } | null = null;
+
+/** Scroll a settings row into view and highlight it briefly. */
+function highlightRow(el: HTMLElement): void {
+  if (highlighted) {
+    window.clearTimeout(highlighted.timer);
+    delete highlighted.el.dataset.highlight;
+  }
+  el.scrollIntoView({ block: 'center' });
+  el.dataset.highlight = 'true';
+  const timer = window.setTimeout(() => {
+    delete el.dataset.highlight;
+    highlighted = null;
+  }, 2000);
+  highlighted = { el, timer };
+}
+
+/** Open the profile picker in the top bar (focus on its button, then its menu). */
+function openProfilePicker(): void {
+  focusWhenReady('[data-profile-picker]', (el) => {
+    if (el.getAttribute('aria-expanded') !== 'true') el.click();
+  });
+}
 
 /**
  * The application shell (spec 3.2): top bar, workspace rail, one workspace
@@ -25,7 +66,9 @@ import { Toaster, toast } from './ui/Toast';
 export function AppShell() {
   const setBackend = useAppStore((s) => s.setBackend);
   const pushError = useAppStore((s) => s.pushError);
-  const { nav, select, exitSettings, openPanel, setPanel } = useNav();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const togglePalette = useCallback(() => setPaletteOpen((o) => !o), []);
+  const { nav, select, exitSettings, openPanel, setPanel, go } = useNav({ onPaletteKey: togglePalette });
   const [width, setWidth] = usePanelWidth();
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [visited, setVisited] = useState<Set<View>>(() => new Set([nav.view]));
@@ -60,6 +103,23 @@ export function AppShell() {
   const openModels = useCallback((p: PanelId<'models'>) => openPanel('models', p), [openPanel]);
   const togglePathologyPanel = useCallback(() => select('pathology'), [select]);
 
+  // Commands from the palette: show the place, then put focus in it.
+  const goFromPalette = useCallback(
+    (to: NavTarget) => {
+      go(to);
+      requestAnimationFrame(() => focusWhenReady(`main[data-view="${to.view}"]`));
+    },
+    [go]
+  );
+  const openSetting = useCallback(
+    (id: SettingId) => {
+      go({ view: 'settings' });
+      // After the view switch has focused the Settings page, move on to the row.
+      requestAnimationFrame(() => focusWhenReady(`#${settingAnchorId(id)}`, highlightRow));
+    },
+    [go]
+  );
+
   const view = nav.view;
   const shown = (v: View) => view === v || visited.has(v);
 
@@ -91,6 +151,7 @@ export function AppShell() {
       </a>
       <TopBar
         view={view}
+        onSearch={() => setPaletteOpen(true)}
         context={view === 'radiology' ? <StudyContext /> : undefined}
         inspector={view === 'radiology' ? { open: inspectorOpen, toggle: () => setInspectorOpen((o) => !o) } : undefined}
       />
@@ -126,6 +187,13 @@ export function AppShell() {
         </div>
       </div>
       <StatusBar />
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onGo={goFromPalette}
+        onSetting={openSetting}
+        onProfiles={openProfilePicker}
+      />
       <Toaster />
     </div>
   );
