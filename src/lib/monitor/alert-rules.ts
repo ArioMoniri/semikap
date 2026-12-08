@@ -33,7 +33,7 @@ import {
 } from './concordance';
 import type { DriftAlarm, DriftLayer, WindowConfig } from './drift';
 import type { MonitorRecord } from './schema';
-import { stopRuleTriggers, type ModelVersion, type StopRuleAlarm, type StopRuleEntry, type StopRuleTrigger } from './stop-rules';
+import { comparedText, stopRuleTriggers, type ModelVersion, type StopRuleAlarm, type StopRuleEntry, type StopRuleTrigger } from './stop-rules';
 
 export const RULE_METRICS = ['agreement', 'ppa', 'npa', 'aiPositiveRate'] as const;
 export type RuleMetric = (typeof RULE_METRICS)[number];
@@ -116,7 +116,26 @@ function periodWord(unit: PeriodUnit, n: number): string {
   return n === 1 ? w : `${n} ${w}s`;
 }
 
-const two = (n: number) => n.toFixed(2);
+/**
+ * A threshold as the person typed it, with at least two decimals: 0.85, 0.30,
+ * 0.855, 0.0001 (not "0.00"). Up to six decimals.
+ */
+function thr(n: number): string {
+  if (!Number.isFinite(n)) return String(n);
+  const decimals = n.toFixed(6).replace(/0+$/, '').split('.')[1]?.length ?? 0;
+  return n.toFixed(Math.max(2, decimals));
+}
+
+/** Decimals `thr` shows for `n`. */
+const decimalsOf = (n: number) => thr(n).split('.')[1]?.length ?? 2;
+
+/** What each metric is called in a sentence ("a true positive agreement of …"). */
+const METRIC_WORDS: Record<RuleMetric, string> = {
+  agreement: 'agreement',
+  ppa: 'positive agreement',
+  npa: 'negative agreement',
+  aiPositiveRate: 'AI positive rate',
+};
 
 /** What a rule watches, in a few words. */
 function ruleWatches(rule: RuleDraft): string {
@@ -131,26 +150,28 @@ export function ruleCondition(rule: RuleDraft): string {
   const where =
     rule.periods === 1 ? `in the latest ${periodWord(rule.unit, 1)}` : `in each of the last ${periodWord(rule.unit, rule.periods)}`;
   const enough = `with at least ${exams(rule.minN)}${rule.periods === 1 ? '' : ' each'}`;
-  return `${rule.direction === 'below' ? 'Below' : 'Above'} ${two(rule.threshold)} ${where}, ${enough}`;
+  return `${rule.direction === 'below' ? 'Below' : 'Above'} ${thr(rule.threshold)} ${where}, ${enough}`;
 }
 
 /**
  * How far one period's estimate can sit from the truth at the rule's minimum:
- * the Wilson 95% range of an estimate equal to the threshold. Empty for a
- * draft that is not valid yet.
+ * the Wilson 95% range of an estimate equal to the threshold, read as the
+ * true values it is consistent with. Empty for a draft that is not valid yet.
  */
 export function periodRangeText(rule: Omit<MetricRule, 'id'>): string {
   const { minN: n, threshold: t } = rule;
   if (!(Number.isInteger(n) && n >= 1 && Number.isFinite(t) && t > 0 && t < 1)) return '';
   const r = wilsonInterval(t * n, n);
-  return `At ${exams(n)}, an observed ${two(t)} could be ${two(r.low)} to ${two(r.high)} (95% range).`;
+  const d = decimalsOf(t);
+  const word = Object.hasOwn(METRIC_WORDS, rule.metric) ? METRIC_WORDS[rule.metric] : 'value';
+  return `With ${exams(n)}, an observed ${thr(t)} is consistent with a true ${word} of ${r.low.toFixed(d)} to ${r.high.toFixed(d)} (95% range).`;
 }
 
 /** A name for a rule nobody named: "Agreement below 0.85 for 2 months". */
 export function defaultRuleName(rule: RuleDraft): string {
   if (rule.kind === 'input-change') return 'Input change detected';
   const span = rule.periods === 1 ? `1 ${periodWord(rule.unit, 1)}` : periodWord(rule.unit, rule.periods);
-  return `${RULE_METRIC_LABELS[rule.metric]} ${rule.direction} ${two(rule.threshold)} for ${span}`;
+  return `${RULE_METRIC_LABELS[rule.metric]} ${rule.direction} ${thr(rule.threshold)} for ${span}`;
 }
 
 /**
@@ -167,7 +188,7 @@ export function ruleDraftErrors(d: RuleDraft): string[] {
   if (d.kind === 'metric') {
     if (!RULE_METRICS.includes(d.metric)) out.push('Choose what the rule watches.');
     if (d.unit !== 'month' && d.unit !== 'week') out.push('Choose months or weeks.');
-    if (!(Number.isFinite(d.threshold) && d.threshold > 0 && d.threshold < 1)) out.push('The threshold must be between 0 and 1, for example 0.85.');
+    if (!(Number.isFinite(d.threshold) && d.threshold > 0 && d.threshold < 1)) out.push('The threshold must be greater than 0 and less than 1, for example 0.85.');
     if (!(Number.isInteger(d.periods) && d.periods >= 1 && d.periods <= MAX_RULE_PERIODS)) {
       out.push(`The number of periods must be a whole number from 1 to ${MAX_RULE_PERIODS}.`);
     }
@@ -541,10 +562,92 @@ export function decisionTargets(snapshot: readonly StopRuleEntry[], entries: rea
   return snapshot.map((e) => now.get(e.seq)).filter((e): e is StopRuleEntry => e?.status === 'pending');
 }
 
-/** A firing's heading: "Kolmogorov-Smirnov test (input: slice thickness)". */
+/** What each layer is called in a firing's heading. */
+const LAYER_WORDS: Record<DriftLayer, string> = {
+  performance: 'agreement',
+  output: 'AI output',
+  input: 'input',
+  embedding: 'images',
+};
+
+/**
+ * A firing's heading in plain words: "Kolmogorov-Smirnov test (input: slice
+ * thickness)", "Agreement below 0.85 for 2 months (agreement fell)".
+ */
 export function firingTitle(t: StopRuleTrigger): string {
-  const where = [t.field ? fieldLabel(t.field).toLowerCase() : '', t.stratum, t.direction].filter(Boolean).join(', ');
-  return `${t.ruleLabel} (${t.layer}${where ? `: ${where}` : ''})`;
+  const metric = t.ruleDef?.metric;
+  const layer =
+    typeof metric === 'string' && Object.hasOwn(METRIC_WORDS, metric)
+      ? METRIC_WORDS[metric as RuleMetric]
+      : Object.hasOwn(LAYER_WORDS, t.layer)
+        ? LAYER_WORDS[t.layer]
+        : String(t.layer);
+  const where = [t.field ? fieldLabel(t.field).toLowerCase() : '', t.stratum].filter(Boolean).join(', ');
+  // The agreement CUSUM counts disagreements: "up" there means agreement fell.
+  const flip = t.layer === 'performance' && t.rule === 'bernoulli-cusum';
+  const up = flip ? t.direction === 'down' : t.direction === 'up';
+  const down = flip ? t.direction === 'up' : t.direction === 'down';
+  const moved = down ? ' fell' : up ? ' rose' : '';
+  return `${t.ruleLabel} (${layer}${where ? `: ${where}${moved ? ',' : ''}` : ''}${moved})`;
+}
+
+/** What a firing is based on, for the person who decides on it. */
+export interface FiringEvidence {
+  /** What crossed the line: each period with its value and x/n, or the check's own line. */
+  evidence: string;
+  /** "Rule" for a rule a person added, "Test" for a built-in check. */
+  limitLabel: 'Rule' | 'Test';
+  /** The rule's condition, or what the test compared with its limit. */
+  limit: string;
+  /** The dates of the exams the firing is based on (not when TAMIAS noticed it). */
+  data: string;
+}
+
+const day = (s: string | undefined) => (s ? s.slice(0, 10) : '?');
+
+const spanText = (w: { n: number; from?: string; to?: string }) =>
+  `${w.from ? `${day(w.from)} to ${day(w.to)}` : 'no dates'} (${exams(w.n)})`;
+
+/** A metric rule's definition as stored with its firing, or null when it is not one. */
+function storedMetricRule(def: Record<string, unknown> | undefined): Omit<MetricRule, 'id'> | null {
+  if (!def || def.kind !== 'metric') return null;
+  const d = { kind: 'metric', name: '', ...def } as Omit<MetricRule, 'id'>;
+  return ruleDraftErrors(d).length === 0 ? d : null;
+}
+
+const REFERENCE_WORDS: Record<ReferenceKind, string> = { read: 'radiologist read', truth: 'adjudicated truth' };
+
+/**
+ * What a firing is based on, read from its `alarm.raised` record: for a rule a
+ * person added, each period with its value and x/n, the rule as it was when it
+ * fired and the dates of those exams; for a built-in check, its message, the
+ * test against its limit and the windows' dates.
+ */
+export function firingEvidence(t: StopRuleTrigger): FiringEvidence {
+  const w = t.window;
+  if (t.periods?.length) {
+    const values = t.periods.map((p) => `${Number.isFinite(p.estimate) ? p.estimate.toFixed(3) : 'n/a'} (${p.x}/${p.n}, ${p.period})`).join(', ');
+    const rule = storedMetricRule(t.ruleDef);
+    const ref = t.reference && Object.hasOwn(REFERENCE_WORDS, t.reference) ? REFERENCE_WORDS[t.reference as ReferenceKind] : null;
+    const condition = rule
+      ? ruleCondition(rule)
+      : `${t.direction === 'up' ? 'Above' : 'Below'} ${t.threshold === null ? 'n/a' : thr(t.threshold)}`;
+    return {
+      evidence: `${t.statisticName ?? 'Value'} ${values}`,
+      limitLabel: 'Rule',
+      limit: ref ? `${condition}; compared with the ${ref}` : condition,
+      // The x/n above count the exams with a usable read; the dates are those of every exam in the periods.
+      data: w.monitoring.from ? `Exams from ${day(w.monitoring.from)} to ${day(w.monitoring.to)}` : `Periods ${t.periods.map((p) => p.period).join(', ')}`,
+    };
+  }
+  const windows =
+    w.baseline.n > 0 ? `Baseline ${spanText(w.baseline)}, monitoring ${spanText(w.monitoring)}` : `Exams ${spanText(w.monitoring)}`;
+  return {
+    evidence: t.message,
+    limitLabel: 'Test',
+    limit: comparedText(t),
+    data: t.onsetAt ? `${windows}; limit crossed on ${day(t.onsetAt)}` : windows,
+  };
 }
 
 // --- Overview ----------------------------------------------------------------

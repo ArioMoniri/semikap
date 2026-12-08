@@ -5,12 +5,14 @@
  */
 
 import { MODEL_STATUS_LABELS, RECENT_DAYS, type ModelOverview, type ModelStatus } from '../lib/monitor/alert-rules';
+import type { Proportion } from '../lib/monitor/concordance';
 import { Button } from './ui/Button';
 import { StatusDot, type Status } from './ui/Tag';
 
 const DOT: Record<ModelStatus, Status> = { ok: 'success', watch: 'warning', alert: 'danger' };
 
-const pct = (x: number) => `${(100 * x).toFixed(1)}%`;
+/** As Agreement shows it: "0.655 (0.473–0.801)", the 95% range by Wilson, then x of n. */
+const agreementText = (a: Proportion) => `${a.estimate.toFixed(3)} (${a.low.toFixed(3)}–${a.high.toFixed(3)}), ${a.x} of ${a.n} exams`;
 
 export function MonitorOverview({
   models,
@@ -42,9 +44,9 @@ export function MonitorOverview({
             </dd>
             <dt className="text-muted">Exams</dt>
             <dd className="tabular-nums text-fg">{m.last30.exams}</dd>
-            <dt className="text-muted">Agreement</dt>
-            <dd className="tabular-nums text-fg">
-              {m.last30.agreement.n > 0 ? `${pct(m.last30.agreement.estimate)} (${m.last30.agreement.x} of ${m.last30.agreement.n})` : 'no exams with a read'}
+            <dt className="text-muted">Agreement (95% range)</dt>
+            <dd data-testid="monitor-agreement" className="tabular-nums text-fg">
+              {m.last30.agreement.n > 0 ? agreementText(m.last30.agreement) : 'no exams with a read'}
             </dd>
           </dl>
           <div className="flex shrink-0 gap-2 self-center">
