@@ -1,12 +1,15 @@
 /**
- * Library › Models (UX spec §3.5): one list of the profile's models (task
- * models for Radiology and Pathology, encoders, world models and
- * vision-language models), filtered by kind and search text, with the
- * selected model in Details. Every model is added through the one Add model
- * sheet. The kind filter is in the address (`#/library/models?kind=…`).
+ * Library (UX spec §3.5): a page list on the left, like Monitor: Models and
+ * Datasets.
+ *
+ * Models: one list of the profile's models (task models for Radiology and
+ * Pathology, encoders, world models and vision-language models), filtered by
+ * kind and search text, with the selected model in Details. Every model is
+ * added through the one Add model sheet. The kind filter is in the address
+ * (`#/library/models?kind=…`).
  */
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { openAddModel, useLibraryStore } from '../../lib/state/libraryStore';
@@ -14,11 +17,13 @@ import { useLibrary } from '../../lib/registry/useLibrary';
 import { addExampleModels } from '../../lib/registry/library-actions';
 import { filterLibrary, kindCounts, shownKinds, type LibraryModel } from '../../lib/registry/library';
 import { KIND_LABELS, kindsSub, parseKinds, type LibraryKind } from '../../lib/ui/library-route';
-import type { NavTarget } from '../../lib/ui/commands';
-import type { NavState } from '../../lib/ui/workspace';
+import { panelNav, type NavTarget } from '../../lib/ui/commands';
+import type { NavState, PanelId } from '../../lib/ui/workspace';
 import { cn } from '../../lib/ui/cn';
 import { count, formatDate } from '../../lib/ui/format';
 import { InspectorFrame } from '../shell/Inspector';
+import { LeftPanel } from '../shell/LeftPanel';
+import { SideNav } from '../shell/SideNav';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { SearchInput } from '../ui/Input';
@@ -26,6 +31,10 @@ import { PageHeader } from '../ui/Panel';
 import { Table, THead, Td, Th, Tr } from '../ui/Table';
 import { Tag } from '../ui/Tag';
 import { CheckChip, ModelDetails } from './ModelDetails';
+import { DatasetsPage } from './DatasetsPage';
+
+/** Page titles and hints come from the command registry, so the palette names them alike. */
+const NAV = panelNav('library');
 
 /** A kind as a plural noun, for "No encoders or vision-language models yet". */
 const KIND_PLURALS: Record<LibraryKind, string> = {
@@ -57,6 +66,19 @@ function Chip({ pressed, onClick, children }: { pressed: boolean; onClick(): voi
 }
 
 export function LibraryWorkspace({ nav, hidden, onGo }: { nav: NavState; hidden: boolean; onGo(to: NavTarget): void }) {
+  const page = nav.panel.library ?? 'models';
+  return (
+    <main hidden={hidden} data-view="library" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none" aria-label="Library">
+      <LeftPanel width={240} collapsed={nav.collapsed.library} label="Library navigation">
+        <SideNav title="Library" items={NAV} value={page} onChange={(p: PanelId<'library'>) => onGo({ view: 'library', panel: p })} />
+      </LeftPanel>
+      {page === 'datasets' ? <DatasetsPage /> : <ModelsPage nav={nav} onGo={onGo} />}
+    </main>
+  );
+}
+
+function ModelsPage({ nav, onGo }: { nav: NavState; onGo(to: NavTarget): void }) {
+  const titleId = useId();
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const bump = useBenchmarkStore((s) => s.bump);
   const requestTry = useLibraryStore((s) => s.requestTry);
@@ -92,10 +114,11 @@ export function LibraryWorkspace({ nav, hidden, onGo }: { nav: NavState; hidden:
   };
 
   return (
-    <main hidden={hidden} data-view="library" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none" aria-label="Library">
+    <>
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">
-        <div className="mx-auto max-w-[1200px] px-6 py-5">
+        <div role="region" aria-labelledby={titleId} className="mx-auto max-w-[1200px] px-6 py-5">
           <PageHeader
+            titleId={titleId}
             title="Models"
             description="Task models, encoders and vision-language models on this device. Each one is checked when it is added."
             actions={
@@ -253,6 +276,6 @@ export function LibraryWorkspace({ nav, hidden, onGo }: { nav: NavState; hidden:
           )}
         </InspectorFrame>
       )}
-    </main>
+    </>
   );
 }

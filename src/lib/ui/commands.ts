@@ -89,6 +89,7 @@ const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint
   },
   library: {
     models: { title: 'Models', hint: 'Task models, encoders and vision-language models' },
+    datasets: { title: 'Datasets', hint: 'Cases read on this device, with what each holds' },
   },
   monitor: {
     overview: { title: 'Overview', hint: 'Status of each model' },
@@ -348,7 +349,9 @@ export type ReopenPicker =
   | 'radiology-model'
   | 'radiology-segment'
   | 'pathology-slide'
-  | 'pathology-model';
+  | 'pathology-model'
+  /** Library › Datasets: the Add a dataset sheet's folder button. */
+  | 'library-dataset';
 
 export interface Command {
   id: string;
@@ -439,6 +442,7 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
       'model registry',
       'cached models',
     ],
+    datasets: ['open datasets', 'dataset manifest', 'cases', 'case list', 'dicom folder', 'reference set', 'test set'],
   },
   monitor: {
     overview: ['status', 'ok', 'watch', 'alert', 'last 30 days', 'monitored models', 'sample records'],
@@ -748,6 +752,13 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
       'hugging face',
     ],
     action: { kind: 'add-model' },
+  },
+  {
+    id: 'task:add-dataset',
+    title: 'Add a dataset…',
+    description: 'A folder of DICOM cases, read on this device; pixel data and file names are not kept',
+    keywords: ['add a dataset', 'dataset', 'cases', 'dicom folder', 'manifest', 'import a manifest', 'test set'],
+    action: { kind: 'reopen', to: { view: 'library', panel: 'datasets' }, picker: 'library-dataset' },
   },
   {
     id: 'task:try-foundation',
