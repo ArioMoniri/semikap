@@ -72,6 +72,9 @@ describe('scrub', () => {
     expect(scrub('blob:http://localhost:5173/6f1c-aa')).toBe('blob:<url>');
     expect(scrub('Authorization: Bearer abcdefghijklmnop')).toBe('Authorization: Bearer <token>');
     expect(scrub('token hf_abcdefghijklmnopqrstu rejected')).toBe('token <token> rejected');
+    // Short tokens too (hf_ and 10 or more letters or digits).
+    expect(scrub('saved hf_AbCdE12345 for later')).toBe('saved <token> for later');
+    expect(scrub('hf_short stays')).toBe('hf_short stays');
   });
 
   it('keeps versions, short numbers and Safari stack frames readable', () => {

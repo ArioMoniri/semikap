@@ -25,6 +25,20 @@ export interface AsyncKV {
   delete(key: string): Promise<void>;
   /** Every key held (all profiles). */
   listKeys(): Promise<string[]>;
+  /**
+   * Read, change and write one key in a single transaction, so two changes at
+   * once cannot lose either. `fn` is pure and synchronous; undefined deletes
+   * the key. Optional: callers fall back to get then set (updateKey).
+   */
+  update?(key: string, fn: (value: unknown) => unknown): Promise<void>;
+}
+
+/** `store.update` where the store has it, else a get then a set. */
+export async function updateKey(store: AsyncKV, key: string, fn: (value: unknown) => unknown): Promise<void> {
+  if (store.update) return store.update(key, fn);
+  const next = fn(await store.get(key));
+  if (next === undefined) await store.delete(key);
+  else await store.set(key, next);
 }
 
 const DB_NAME = 'tamias-profile-data';
@@ -83,6 +97,38 @@ function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest)
   );
 }
 
+function updateInDb(key: string, fn: (value: unknown) => unknown): Promise<void> {
+  return openDb().then(
+    (db) =>
+      new Promise<void>((resolve) => {
+        if (!db) return resolve();
+        try {
+          const t = db.transaction(STORE, 'readwrite');
+          const s = t.objectStore(STORE);
+          const req = s.get(key);
+          req.onsuccess = () => {
+            try {
+              const next = fn(req.result ?? null);
+              if (next === undefined) s.delete(key);
+              else s.put(next, key);
+            } catch (e) {
+              warnStorage('Profile data', e);
+              t.abort();
+            }
+          };
+          t.oncomplete = t.onerror = t.onabort = () => {
+            db.close();
+            resolve();
+          };
+        } catch (e) {
+          warnStorage('Profile data', e);
+          db.close();
+          resolve();
+        }
+      }),
+  );
+}
+
 /** IndexedDB-backed store (values are structured-cloned, not JSON). */
 function indexedDbKV(): AsyncKV {
   return {
@@ -95,6 +141,7 @@ function indexedDbKV(): AsyncKV {
     },
     listKeys: async () =>
       ((await run<IDBValidKey[]>('readonly', (s) => s.getAllKeys())) ?? []).filter((k): k is string => typeof k === 'string'),
+    update: updateInDb,
   };
 }
 
@@ -110,6 +157,11 @@ export function memoryKV(): AsyncKV & { readonly size: number; keys(): string[] 
       m.delete(key);
     },
     listKeys: async () => [...m.keys()],
+    update: async (key, fn) => {
+      const next = fn(m.has(key) ? structuredClone(m.get(key)) : null);
+      if (next === undefined) m.delete(key);
+      else m.set(key, structuredClone(next));
+    },
     get size() {
       return m.size;
     },
@@ -294,9 +346,13 @@ export interface SavedTraceFile<T = unknown> {
   traces: T[];
 }
 
+/** Dispatched on window after a profile's trace files are saved (New comparison re-reads them). */
+export const TRACES_SAVED_EVENT = 'tamias:traces-saved';
+
 export async function saveTraceFiles<T>(profileId: string, files: readonly SavedTraceFile<T>[], store?: AsyncKV): Promise<void> {
   if (files.length === 0) await kv(store).delete(keyFor(profileId, KEYS.traces));
   else await kv(store).set(keyFor(profileId, KEYS.traces), [...files]);
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(TRACES_SAVED_EVENT, { detail: profileId }));
 }
 
 export async function loadTraceFiles<T>(profileId: string, store?: AsyncKV): Promise<SavedTraceFile<T>[]> {

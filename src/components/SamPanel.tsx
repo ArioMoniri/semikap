@@ -10,6 +10,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
+import { useHfTokenStore } from '../lib/state/hf-token';
 import { useSmoothedProgress, useThrottledBusy } from '../lib/ui/useThrottledBusy';
 import { Section } from './ui/Panel';
 import { Button } from './ui/Button';
@@ -94,12 +95,12 @@ export function SamPanel() {
   const clearPrompts = useAppStore((s) => s.clearSamPrompts);
   const pushError = useAppStore((s) => s.pushError);
   /**
-   * v0.8.0 — HuggingFace personal access token from Settings. Empty
+   * The active profile's Hugging Face token from Settings. Empty
    * string = none; loader skips the Authorization header. Required
    * only for gated repos (Meta SAM 3 mirrors, research-licensed
    * checkpoints).
    */
-  const huggingfaceToken = useAppStore((s) => s.prefs.huggingfaceToken);
+  const huggingfaceToken = useHfTokenStore((s) => s.token);
   /**
    * v0.8.2 — user-chosen download folder. When set, model downloads
    * go to `<folder>/sam-cache/` instead of the invisible OPFS cache.

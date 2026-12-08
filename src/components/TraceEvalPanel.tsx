@@ -145,8 +145,20 @@ function EncounterCard({ fix }: { fix: EncounterFix }) {
   );
 }
 
-export function TraceEvalPanel() {
-  const [files, setFiles] = useState<LoadedFile[]>([]);
+/**
+ * Agent traces: import, score and find the cheapest fix. With `bound` (a
+ * saved agent work-ups comparison), only that comparison's trace files and
+ * models are scored, and nothing is imported or cleared here.
+ */
+export function TraceEvalPanel({ bound }: { bound?: { files: readonly string[]; models: readonly string[] } } = {}) {
+  const [allFiles, setFiles] = useState<LoadedFile[]>([]);
+  const files = useMemo(() => {
+    if (!bound) return allFiles;
+    const keep = new Set(bound.models);
+    return allFiles
+      .filter((f) => bound.files.includes(f.key))
+      .map((f) => ({ ...f, traces: f.traces.filter((t) => keep.has(t.modelId)) }));
+  }, [allFiles, bound]);
   const [errors, setErrors] = useState<FileError[]>([]);
   const [model, setModel] = useState('');
   const [beta, setBeta] = useState(0.25);
@@ -155,12 +167,14 @@ export function TraceEvalPanel() {
   const [decay, setDecay] = useState(0.85);
   const [ratio, setRatio] = useState(0);
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
+  const [restored, setRestored] = useState(false);
   // Restore this profile's imported traces (IndexedDB); an import made meanwhile wins.
   useEffect(() => {
     let cancelled = false;
     if (profileId) {
       void loadTraceFiles<Trace>(profileId).then((saved) => {
         if (!cancelled && saved.length > 0) setFiles((cur) => (cur.length ? cur : saved));
+        if (!cancelled) setRestored(true);
       });
     }
     return () => {
@@ -171,7 +185,7 @@ export function TraceEvalPanel() {
   async function onFiles(list: File[]) {
     if (list.length === 0) return;
     const errs: FileError[] = [];
-    const next = new Map(files.map((f) => [f.key, f]));
+    const next = new Map(allFiles.map((f) => [f.key, f]));
     for (const file of Array.from(list)) {
       // Two different files can share a name; re-importing the identical file replaces it.
       const key = `${file.name}|${file.size}|${file.lastModified}`;
@@ -214,13 +228,15 @@ export function TraceEvalPanel() {
           Learn more
         </ExternalLink>
       </div>
-      <FilePicker
-        label="Trace files (.json)"
-        inputLabel="Trace files"
-        multiple
-        accept=".json,application/json"
-        onFiles={(f) => void onFiles(f)}
-      />
+      {!bound && (
+        <FilePicker
+          label="Trace files (.json)"
+          inputLabel="Trace files"
+          multiple
+          accept=".json,application/json"
+          onFiles={(f) => void onFiles(f)}
+        />
+      )}
       {errors.length > 0 && (
         <ul className="space-y-0.5 text-danger" aria-label="Trace import errors">
           {errors.map((e, i) => (
@@ -238,7 +254,17 @@ export function TraceEvalPanel() {
         </ul>
       )}
 
-      {files.length === 0 ? (
+      {bound && traces.length === 0 ? (
+        restored ? (
+          <EmptyState compact title="This comparison's traces were removed">
+            Its trace files are no longer in this profile. Import them again under Agent traces, or delete the comparison.
+          </EmptyState>
+        ) : (
+          <p className="text-body text-muted" role="status">
+            Reading the traces…
+          </p>
+        )
+      ) : files.length === 0 ? (
         <EmptyState
           compact
           title="Score an agent's step-by-step work-up"
@@ -253,17 +279,19 @@ export function TraceEvalPanel() {
             <span ref={loadedHeading} tabIndex={-1}>
               {count(traces.length, 'trace')} from {count(files.length, 'file')}
             </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setFiles([]);
-                setErrors([]);
-                if (profileId) void saveTraceFiles(profileId, []);
-              }}
-            >
-              <Trash2 className="h-3 w-3" /> Clear
-            </Button>
+            {!bound && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setFiles([]);
+                  setErrors([]);
+                  if (profileId) void saveTraceFiles(profileId, []);
+                }}
+              >
+                <Trash2 className="h-3 w-3" /> Clear
+              </Button>
+            )}
           </div>
           <div
             className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(10rem,1fr))]"

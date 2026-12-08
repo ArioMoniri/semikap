@@ -19,8 +19,35 @@ export function serializeNdjson(records: BenchmarkRecord[]): string {
   return records.map((r) => JSON.stringify(r)).join('\n');
 }
 
-/** Parse NDJSON back to records, skipping blank/corrupt lines. Pure. */
+/**
+ * Make every record id unique, in file order. Records written before ids were
+ * made unique could share one (`imported:<model>:<case>` from two files, or
+ * `batch:<model>:<case>:<provider>` from two runs): those are different
+ * results, so none is dropped. The first keeps its id and each later one gets
+ * `<id>~2`, `<id>~3`… The file is append-only, so the same record gets the same
+ * id on every read, and once the file is next rewritten the ids are stored. Pure.
+ */
+export function withUniqueIds(records: readonly BenchmarkRecord[]): BenchmarkRecord[] {
+  const seen = new Set<string>();
+  return records.map((r) => {
+    if (!seen.has(r.id)) {
+      seen.add(r.id);
+      return r;
+    }
+    let n = 2;
+    while (seen.has(`${r.id}~${n}`)) n++;
+    const id = `${r.id}~${n}`;
+    seen.add(id);
+    return { ...r, id };
+  });
+}
+
+/** Parse NDJSON back to records, skipping blank/corrupt lines; ids are made unique. Pure. */
 export function parseNdjson(text: string): BenchmarkRecord[] {
+  return withUniqueIds(parseLines(text));
+}
+
+function parseLines(text: string): BenchmarkRecord[] {
   const out: BenchmarkRecord[] = [];
   for (const line of text.split('\n')) {
     const trimmed = line.trim();

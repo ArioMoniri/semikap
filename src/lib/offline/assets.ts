@@ -131,14 +131,14 @@ export async function packParts(pack: OfflinePack, lookup: CacheLookup, base = a
   return { viewer: part('viewer'), runtime: part('runtime'), foundation: part('foundation') };
 }
 
-const PART_NAME: Record<PackPart, string> = { viewer: 'viewer', runtime: 'model runtime', foundation: 'Transformers.js' };
+const PART_NAME: Record<PackPart, string> = { viewer: 'viewer', runtime: 'model runtime', foundation: 'foundation model runtime' };
 
 /** "yes", "partly" (some of its files are kept) or "not yet". */
 function partWord(b: PartBytes): string {
   return b.kept >= b.total ? 'yes' : b.kept > 0 ? 'partly' : 'not yet';
 }
 
-/** "Available offline: viewer yes, model runtime partly, Transformers.js not yet". */
+/** "Available offline: viewer yes, model runtime partly, foundation model runtime not yet". */
 export function offlineStatusLine(parts: Record<PackPart, PartBytes>): string {
   return `Available offline: ${PACK_PARTS.map((p) => `${PART_NAME[p]} ${partWord(parts[p])}`).join(', ')}`;
 }

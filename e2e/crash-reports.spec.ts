@@ -10,7 +10,7 @@ import { expect, test, type Page } from '@playwright/test';
 async function openCrashReports(page: Page) {
   await page.keyboard.press('Alt+Shift+0');
   await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
-  await page.getByRole('link', { name: 'Privacy and audit' }).click();
+  await page.getByRole('link', { name: 'Crash reports' }).click();
   return page.locator('#settings-privacy');
 }
 

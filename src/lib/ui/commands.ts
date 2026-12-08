@@ -10,13 +10,17 @@
 import { recentWorkspace, type RecentFile } from '../state/recent-files';
 import { formatLocalDateTime, relativeTime } from './format';
 import { GLOSSARY, termLabel } from './glossary';
+import type { ComparisonSummary } from '../benchmark/comparisons';
 import {
   LEGACY_VIEWS,
   PANELS,
   WORKSPACES,
   isReviewMode,
+  isRoutePanel,
+  openSettings,
   panelAliases,
   selectPanel,
+  selectRoute,
   showWorkspace,
   workspaceShortcut,
   type NavState,
@@ -24,6 +28,7 @@ import {
   type View,
   type WorkspaceId,
 } from './workspace';
+import type { SettingsPlace } from './settings-pages';
 
 // ---------------------------------------------------------------- titles
 
@@ -72,12 +77,15 @@ const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint
     export: { title: 'Export', hint: 'Save the overlay, masks and a result file' },
   },
   evaluate: {
+    comparisons: { title: 'Comparisons', hint: 'Your saved comparisons' },
     score: { title: 'Score cases', hint: 'Reference, score, batch' },
     import: { title: 'Import results', hint: 'From a spreadsheet' },
     leaderboard: { title: 'Leaderboard', hint: 'Paired comparison' },
     tasks: { title: 'Classification and detection', hint: 'ROC, FROC' },
     analysis: { title: 'Analysis and governance', hint: 'Subgroups, model cards' },
     traces: { title: 'Agent traces', hint: 'Step-level scoring' },
+    new: { title: 'New comparison', hint: 'Guided setup in 4 steps' },
+    result: { title: 'Comparison', hint: 'One saved comparison' },
   },
   library: {
     registry: { title: 'Task models', hint: 'ONNX segmentation models' },
@@ -101,11 +109,11 @@ export const PANEL_TITLES = Object.fromEntries(
   ])
 ) as { [W in WorkspaceId]: Record<PanelId<W>, string> };
 
-/** A workspace's page list (title and hint per panel), in display order. */
+/** A workspace's page list (title and hint per panel), in display order. Route panels are left out. */
 export function panelNav<W extends WorkspaceId>(
   ws: W
 ): Array<{ id: PanelId<W>; label: string; hint: string }> {
-  return (PANELS[ws] as readonly PanelId<W>[]).map((id) => {
+  return (PANELS[ws] as readonly PanelId<W>[]).filter((id) => !isRoutePanel(ws, id)).map((id) => {
     const i = (PANEL_INFO[ws] as Record<string, { title: string; hint: string }>)[id]!;
     return { id, label: i.title, hint: i.hint };
   });
@@ -121,64 +129,23 @@ export const SETTINGS = [
   {
     id: 'theme',
     label: 'Theme',
+    page: 'appearance',
     section: 'Appearance',
     description: 'Dark matches the viewer. The viewer itself stays dark in both.',
     keywords: ['dark', 'light', 'appearance', 'colour', 'color', 'mode'],
   },
   {
-    id: 'cpu-threads',
-    label: 'CPU threads',
-    section: 'Compute',
-    description: 'Multi-threaded WASM needs a cross-origin isolated page.',
-    keywords: [
-      'compute',
-      'wasm',
-      'webgpu',
-      'gpu',
-      'acceleration',
-      'performance',
-      'speed',
-      'isolation',
-    ],
-  },
-  {
-    id: 'model-download-folder',
-    label: 'Model download folder',
-    section: 'Storage',
-    description: 'Where downloaded model weights are kept.',
-    keywords: ['storage', 'weights', 'directory', 'cache', 'disk'],
-  },
-  {
-    id: 'files',
-    label: 'Files',
-    section: 'Storage',
-    description: 'Open files and cached model weights.',
-    keywords: ['recent files', 'cached weights', 'browser storage', 'storage', 'sam weights'],
-  },
-  {
-    id: 'offline',
-    label: 'Offline use',
-    section: 'Storage',
-    description: 'Keep the viewer and model runtime in this browser so they work without a network.',
-    keywords: ['offline', 'make available offline', 'no network', 'cache', 'download', 'viewer', 'runtime'],
-  },
-  {
-    id: 'huggingface-token',
-    label: 'Hugging Face token',
-    section: 'Storage',
-    description: 'Only for gated model repositories.',
-    keywords: ['hf', 'huggingface', 'access token', 'gated', 'api key'],
-  },
-  {
-    id: 'ohif-ai-tools',
-    label: 'OHIF AI tools',
-    section: 'Viewer',
-    description: "Model files for the viewer's own AI-assisted labelmap tools.",
-    keywords: ['viewer', 'labelmap', 'ai-assisted'],
+    id: 'shortcuts',
+    label: 'Keyboard shortcuts',
+    page: 'keyboard',
+    section: 'Keyboard',
+    description: 'Press ? anywhere outside a text field to see them.',
+    keywords: ['keyboard', 'keys', 'hotkeys', 'shortcuts', 'show shortcuts'],
   },
   {
     id: 'label-schema',
     label: 'Label schema',
+    page: 'labels',
     section: 'Labels',
     description:
       'Label names, values, colours, guidelines and DICOM codes, used to match model outputs with references.',
@@ -194,32 +161,82 @@ export const SETTINGS = [
     ],
   },
   {
-    id: 'shortcuts',
-    label: 'Shortcuts',
-    title: 'Keyboard shortcuts',
-    section: 'Keyboard',
-    description:
-      'Option+Shift on a Mac. Plain Alt+digit stays with the browser. Works while the viewer has focus.',
-    keywords: ['keyboard', 'keys', 'hotkeys'],
+    id: 'gpu',
+    label: 'Graphics card',
+    page: 'compute',
+    section: 'Compute',
+    description: 'Models use it through WebGPU when the browser offers it, else the CPU.',
+    keywords: ['compute', 'webgpu', 'gpu', 'acceleration', 'backend', 'wasm', 'adapter'],
+  },
+  {
+    id: 'cpu-threads',
+    label: 'CPU threads',
+    page: 'compute',
+    section: 'Compute',
+    description: 'Multi-threaded WASM needs a cross-origin isolated page.',
+    keywords: ['compute', 'wasm', 'performance', 'speed', 'isolation', 'threads', 'coop', 'coep'],
+  },
+  {
+    id: 'model-download-folder',
+    label: 'Model download folder',
+    page: 'storage',
+    section: 'Storage',
+    description: 'Where downloaded model weights are kept.',
+    keywords: ['storage', 'weights', 'directory', 'cache', 'disk'],
+  },
+  {
+    id: 'files',
+    label: 'Files',
+    page: 'storage',
+    section: 'Storage',
+    description: 'Open files and cached model weights.',
+    keywords: ['recent files', 'cached weights', 'browser storage', 'storage', 'sam weights'],
+  },
+  {
+    id: 'offline',
+    label: 'Offline use',
+    page: 'storage',
+    section: 'Storage',
+    description: 'Keep the viewer and the model runtimes in this browser so they work without a network.',
+    keywords: ['offline', 'make available offline', 'no network', 'cache', 'download', 'viewer', 'runtime', 'transformers.js'],
+  },
+  {
+    id: 'huggingface-token',
+    label: 'Hugging Face token',
+    page: 'storage',
+    section: 'Storage',
+    description: 'Only for gated model repositories. Kept in this browser for this profile.',
+    keywords: ['hf', 'huggingface', 'access token', 'gated', 'api key'],
+  },
+  {
+    id: 'ohif-ai-tools',
+    label: 'OHIF AI tools',
+    page: 'viewer',
+    section: 'Viewer tools',
+    description: "SAM ViT-B files for the viewer's AI-assisted labelmap tools, loaded from disk.",
+    keywords: ['viewer', 'labelmap', 'ai-assisted', 'sam vit-b', 'marker guided labelmap'],
   },
   {
     id: 'network',
     label: 'Network',
-    section: 'Privacy and audit',
+    page: 'network',
+    section: 'Network',
     description: 'What leaves this device.',
-    keywords: ['privacy', 'upload', 'offline', 'internet'],
+    keywords: ['privacy', 'upload', 'offline', 'internet', 'requests'],
   },
   {
     id: 'audit-log',
-    label: 'Audit log',
-    section: 'Privacy and audit',
-    description: 'Kept in this browser. Model runs, exports and errors.',
-    keywords: ['activity log', 'history', 'events', 'privacy'],
+    label: 'Activity log',
+    page: 'activity',
+    section: 'Activity log',
+    description: 'Model runs, exports, cached models and errors, kept in this browser.',
+    keywords: ['audit log', 'audit', 'history', 'events', 'privacy'],
   },
   {
     id: 'crash-reports',
     label: 'Crash reports',
-    section: 'Privacy and audit',
+    page: 'crash-reports',
+    section: 'Crash reports',
     description:
       'Unhandled errors, with file names, IDs and dates removed. Save one to attach to a bug report.',
     keywords: ['errors', 'bug report', 'privacy'],
@@ -227,6 +244,7 @@ export const SETTINGS = [
   {
     id: 'about',
     label: 'About and updates',
+    page: 'about',
     section: 'About',
     description: 'Version, licences and updates.',
     keywords: ['version', 'update', 'licence', 'license'],
@@ -235,6 +253,9 @@ export const SETTINGS = [
   id: string;
   label: string;
   title?: string;
+  /** The settings page (or, for About, group) the row is on. */
+  page: SettingsPlace;
+  /** That page's name, as the palette shows it ("Settings › Storage"). */
   section: string;
   description: string;
   keywords: readonly string[];
@@ -266,8 +287,9 @@ export const GROUP_LABELS: Record<CommandGroup, string> = {
 /** A place in the app: Home, Settings, or a workspace and optionally one of its panels. */
 export type NavTarget =
   | { view: 'home' }
-  | { view: 'settings' }
-  | { [W in WorkspaceId]: { view: W; panel?: PanelId<W> } }[WorkspaceId];
+  /** Settings, on a group or page (its last one when not given). */
+  | { view: 'settings'; place?: SettingsPlace }
+  | { [W in WorkspaceId]: { view: W; panel?: PanelId<W>; sub?: string } }[WorkspaceId];
 
 export type CommandAction =
   | { kind: 'go'; to: NavTarget }
@@ -277,6 +299,8 @@ export type CommandAction =
   | { kind: 'profiles' }
   /** Show the Getting started checklist on Home again (after it was hidden). */
   | { kind: 'getting-started' }
+  /** Open the Keyboard shortcuts dialog (also on `?`). */
+  | { kind: 'shortcuts' }
   /**
    * Open a recent file again. A model still in browser storage (`modelHash`)
    * is loaded from there; anything else has to be chosen again, since the
@@ -366,6 +390,7 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
     export: ['download', 'overlay', 'label mask', 'png'],
   },
   evaluate: {
+    comparisons: ['comparisons', 'saved comparisons', 'list', 'results', 'verdict'],
     score: [
       'score against a reference',
       'dice',
@@ -397,6 +422,8 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
       'bundle',
     ],
     traces: ['agent work-ups', 'agent', 'reasoning'],
+    new: ['new comparison', 'compare two models', 'set up', 'setup', 'guided'],
+    result: [],
   },
   library: {
     registry: ['models', 'onnx', 'add a model', 'segmentation models'],
@@ -454,6 +481,16 @@ function gotoCommands(): Command[] {
         action: { kind: 'go', to: { view: ws, panel } as NavTarget },
       });
     }
+  });
+  // New comparison is reached by address, not from the page list.
+  out.push({
+    id: 'goto:evaluate/new',
+    title: PANEL_INFO.evaluate.new.title,
+    description: PANEL_INFO.evaluate.new.hint,
+    group: 'goto',
+    keywords: ['evaluate', 'benchmark', 'new', ...PANEL_KEYWORDS.evaluate.new],
+    where: VIEW_TITLES.evaluate,
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'new' } },
   });
   out.push({
     id: 'goto:settings',
@@ -550,7 +587,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     id: 'task:compare-models',
     title: 'Compare two models',
     description: 'Score both on the same cases and see which is better',
-    // "Try with example data" is the button that loads the example pair.
+    // "Try with example data" and "verdict": the words the Leaderboard and Get started use.
     keywords: [
       'compare',
       'versus',
@@ -558,12 +595,19 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
       'benchmark',
       'evaluate',
       'comparison',
-      'example pair',
+      'new comparison',
       'try with example data',
       'example results',
       'verdict',
     ],
-    action: { kind: 'go', to: { view: 'evaluate', panel: 'leaderboard' } },
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'new' } },
+  },
+  {
+    id: 'task:compare-examples',
+    title: 'Compare the two example models',
+    description: 'Two segmentation models scored on 24 made-up cases; works offline',
+    keywords: ['example pair', 'example models', 'try', 'demo', 'offline'],
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=segmentation' } },
   },
   {
     id: 'task:is-difference-real',
@@ -725,6 +769,13 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     keywords: ['getting started', 'checklist', 'onboarding', 'tour', 'first steps'],
     action: { kind: 'getting-started' },
   },
+  {
+    id: 'task:show-shortcuts',
+    title: 'Show keyboard shortcuts',
+    description: 'Every key the app answers to, in one list',
+    keywords: ['keyboard', 'shortcuts', 'hotkeys', 'keys', 'key bindings'],
+    action: { kind: 'shortcuts' },
+  },
 ];
 
 /** The task cards on Home (UX spec §4), in order; the palette offers them before you type. */
@@ -748,6 +799,7 @@ function whereOf(a: CommandAction): string {
   if (a.kind === 'setting') return 'Settings';
   if (a.kind === 'profiles') return 'Profiles';
   if (a.kind === 'getting-started') return VIEW_TITLES.home;
+  if (a.kind === 'shortcuts') return 'Help';
   return 'Glossary';
 }
 
@@ -758,7 +810,7 @@ function taskCommands(): Command[] {
 function settingCommands(): Command[] {
   return SETTINGS.map((s) => ({
     id: `setting:${s.id}`,
-    title: 'title' in s ? s.title : s.label,
+    title: s.label,
     description: s.description,
     group: 'settings',
     keywords: [s.label, s.section, ...s.keywords],
@@ -884,6 +936,8 @@ export interface RecentOptions {
   now?: number;
   /** Hashes of the models this profile has in browser storage (lib/state/model-cache-index.ts). */
   cachedModels?: readonly string[];
+  /** The profile's saved comparisons, newest first (lib/benchmark/comparisons.ts). */
+  comparisons?: readonly ComparisonSummary[];
 }
 
 /**
@@ -930,9 +984,28 @@ export function recentCommands(files: readonly RecentFile[], opts: RecentOptions
   return recentEntries(files, opts).map((e) => e.command);
 }
 
-/** Static commands plus the profile's recent files. */
+/** Most saved comparisons the palette lists. */
+const MAX_COMPARISONS = 50;
+
+/**
+ * Each saved comparison by name (spec 6, Recent): opens `#/evaluate/<id>`.
+ * Its type and models find it too.
+ */
+export function comparisonCommands(list: readonly ComparisonSummary[], now = Date.now()): Command[] {
+  return list.slice(0, MAX_COMPARISONS).map((c) => ({
+    id: `comparison:${c.id}`,
+    title: c.name,
+    description: `${c.typeLabel} · ${c.models.join(' vs ')} · ${relativeTime(c.updatedAt, now)}`,
+    group: 'recent',
+    keywords: ['comparison', c.typeLabel, ...c.models],
+    where: `${VIEW_TITLES.evaluate} › Comparisons`,
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'result', sub: c.id } },
+  }));
+}
+
+/** Static commands plus the profile's recent files and saved comparisons. */
 export function commandsWith(files: readonly RecentFile[], opts: RecentOptions = {}): Command[] {
-  return [...STATIC_COMMANDS, ...recentCommands(files, opts)];
+  return [...STATIC_COMMANDS, ...comparisonCommands(opts.comparisons ?? [], opts.now), ...recentCommands(files, opts)];
 }
 
 // ---------------------------------------------------------------- matching
@@ -1130,8 +1203,10 @@ export function matchRange(title: string, query: string): [number, number] | nul
  * unlike a rail click) with its left panel expanded, on the named panel.
  */
 export function goTo(nav: NavState, to: NavTarget): NavState {
-  if (to.view === 'settings') return nav.view === 'settings' ? nav : { ...nav, view: 'settings' };
+  if (to.view === 'settings') return openSettings(nav, to.place);
   if (to.view === 'home') return nav.view === 'home' ? nav : { ...nav, view: 'home', lastWorkspace: 'home' };
+  if ('panel' in to && to.panel && to.sub !== undefined) return selectRoute(nav, to.view, to.panel as never, to.sub);
+  if ('panel' in to && to.panel === 'result') return selectPanel(nav, 'evaluate', 'comparisons');
   if ('panel' in to && to.panel) return selectPanel(nav, to.view, to.panel as never);
   return showWorkspace(nav, to.view);
 }

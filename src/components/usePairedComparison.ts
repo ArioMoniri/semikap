@@ -12,7 +12,8 @@ import {
   patientOfCase,
   type CompareMetric,
 } from '../lib/eval/compare-records';
-import { pairedLeaderboard, type Adjustment } from '../lib/stats/paired-t';
+import type { Adjustment } from '../lib/stats/paired-t';
+import { PAIRED_DEFAULTS, pairedLeaderboardOf } from '../lib/benchmark/comparison-verdict';
 import { comparisonAnswer, type Answer } from '../lib/benchmark/answer';
 
 function alphaValid(alpha: number): boolean {
@@ -32,11 +33,11 @@ export function usePairedComparison(records: BenchmarkRecord[]) {
   const metricOptions = useMemo(() => compareMetricsFor(records), [records]);
   const [picked, setMetric] = useState<CompareMetric | null>(null);
   const metric = picked && metricOptions.some((m) => m.key === picked) ? picked : defaultCompareMetric(records, { perCase: true });
-  const [mode, setMode] = useState<'all-pairs' | 'vs-baseline'>('all-pairs');
+  const [mode, setMode] = useState<'all-pairs' | 'vs-baseline'>(PAIRED_DEFAULTS.mode);
   const [baseline, setBaseline] = useState('');
-  const [adjust, setAdjust] = useState<Adjustment>('holm');
-  const [alpha, setAlpha] = useState(0.05);
-  const [margin, setMargin] = useState(0);
+  const [adjust, setAdjust] = useState<Adjustment>(PAIRED_DEFAULTS.adjust);
+  const [alpha, setAlpha] = useState(PAIRED_DEFAULTS.alpha);
+  const [margin, setMargin] = useState(PAIRED_DEFAULTS.margin);
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
 
   const meta = metricOptions.find((m) => m.key === metric)!;
@@ -51,19 +52,15 @@ export function usePairedComparison(records: BenchmarkRecord[]) {
     if (models.length < 2 || !alphaOk || !meta.perCase) return { lb: null, error: null };
     try {
       return {
-        lb: pairedLeaderboard(
-          models.map((id) => ({ id, values: maps.get(id)! })),
-          {
-            mode,
-            baseline: base,
-            higherIsBetter: meta.higherIsBetter,
-            alpha,
-            adjust,
-            equivalenceMargin: margin,
-            clusterOf,
-            bootstrap: { seed: 20240501 },
-          },
-        ),
+        lb: pairedLeaderboardOf(maps, clusterOf, {
+          models,
+          mode,
+          baseline: base,
+          higherIsBetter: meta.higherIsBetter,
+          alpha,
+          adjust,
+          margin,
+        }),
         error: null,
       };
     } catch (e) {

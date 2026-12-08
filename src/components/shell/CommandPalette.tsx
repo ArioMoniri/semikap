@@ -40,6 +40,8 @@ import { DOCS_BASE, GLOSSARY, directionText, termLabel } from '../../lib/ui/glos
 import { cn } from '../../lib/ui/cn';
 import { ExternalLink } from '../ExternalLink';
 import { IS_MAC } from './useNav';
+import { useComparisonStore } from '../../lib/state/comparisonStore';
+import { summarize } from '../../lib/benchmark/comparisons';
 
 const ICONS: Record<CommandGroup, LucideIcon> = {
   tasks: Sparkles,
@@ -134,6 +136,7 @@ interface PaletteProps {
   onProfiles(): void;
   /** Show the Getting started checklist on Home again. */
   onGettingStarted(): void;
+  onShortcuts(): void;
   /** Open a recent file again. */
   onReopen(action: Extract<CommandAction, { kind: 'reopen' }>): void;
 }
@@ -150,14 +153,20 @@ function PaletteDialog({
   onSetting,
   onProfiles,
   onGettingStarted,
+  onShortcuts,
   onReopen,
   onAnnounce,
 }: PaletteProps & { onAnnounce(text: string): void }) {
   const recentFiles = useAppStore((s) => s.recentFiles);
   const recentFor = useAppStore((s) => s.recentFilesProfile);
+  const comparisons = useComparisonStore((s) => s.list);
   const commands = useMemo(
-    () => commandsWith(recentFiles, { cachedModels: recentFor ? profileModelHashes(recentFor) : [] }),
-    [recentFiles, recentFor]
+    () =>
+      commandsWith(recentFiles, {
+        cachedModels: recentFor ? profileModelHashes(recentFor) : [],
+        comparisons: comparisons.map(summarize),
+      }),
+    [recentFiles, recentFor, comparisons]
   );
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<CommandFilter>('all');
@@ -230,6 +239,7 @@ function PaletteDialog({
     if (a.kind === 'go') onGo(a.to);
     else if (a.kind === 'setting') onSetting(a.setting);
     else if (a.kind === 'getting-started') onGettingStarted();
+    else if (a.kind === 'shortcuts') onShortcuts();
     else if (a.kind === 'reopen') onReopen(a);
     else onProfiles();
   };

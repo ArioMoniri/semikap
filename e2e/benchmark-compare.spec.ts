@@ -35,7 +35,7 @@ async function openBenchmark(page: Page): Promise<void> {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
   await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Evaluate' }).click();
-  await expect(page.getByRole('heading', { name: 'Score cases', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Comparisons', level: 1 })).toBeVisible();
   expect(errors).toEqual([]);
 }
 

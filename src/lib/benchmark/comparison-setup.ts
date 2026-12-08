@@ -1,0 +1,603 @@
+/**
+ * New comparison (UX spec §3.3): the four steps' choices (the draft), what
+ * each step still needs, the models offered with their checks, and the
+ * results a finished draft binds to. Pure apart from the draft's storage,
+ * which is injectable; tests/comparison-setup.test.ts.
+ *
+ * The draft is kept in the profile's own localStorage namespace, so a reload
+ * keeps it and deleting the profile removes it. It holds choices and file
+ * counts only, never a file name (it may name a patient): the browser keeps
+ * no handle to a picked file after a reload, so images picked for "Run on
+ * images" are chosen again.
+ */
+
+import type { BenchmarkRecord } from './types';
+import {
+  COMPARISON_TYPES,
+  type CaseSource,
+  type ComparisonModel,
+  type ComparisonType,
+  type NewComparison,
+} from './comparisons';
+import { recordModelKey } from '../eval/compare-records';
+import { displayNames, MIN_VERDICT_UNITS } from './verdict';
+import { count } from '../ui/format';
+import { SETUP_STEPS, type SetupStep } from '../ui/evaluate-route';
+import { profileScope, type KVStore } from '../workspace/profiles';
+
+// ---------------------------------------------------------------- types offered
+
+export interface TypeOption {
+  id: ComparisonType;
+  title: string;
+  description: string;
+  /** Where its cases can come from; empty when the type is not available yet. */
+  sources: readonly CaseSource[];
+  /** Why it cannot be chosen yet, when it cannot. */
+  unavailable?: string;
+  /** The page that does this today, for a type that cannot be chosen yet. */
+  tool?: { label: string; href: string };
+}
+
+/** Step 1's choices, in order. The last two are shown but cannot be chosen yet. */
+export const TYPE_OPTIONS: readonly TypeOption[] = [
+  {
+    id: 'segmentation',
+    title: 'Segmentation',
+    description: 'Masks scored against reference masks: overlap and boundary error',
+    sources: ['images', 'import'],
+  },
+  {
+    id: 'classification',
+    title: 'Classification',
+    description: 'A score per case against a label: ranking quality and calibration',
+    sources: ['import'],
+  },
+  {
+    id: 'agent-workups',
+    title: 'Agent work-ups',
+    description: "Each step of a diagnostic agent's reasoning, scored",
+    sources: ['import'],
+  },
+  {
+    id: 'foundation',
+    title: 'Foundation encoders',
+    description: 'Image features scored with nearest neighbours and a linear probe',
+    sources: ['images'],
+  },
+  {
+    id: 'detection',
+    title: 'Detection',
+    description: 'Boxes matched to reference boxes',
+    sources: [],
+    unavailable: 'Scores one detector at a time for now.',
+    tool: { label: 'Open the detection tool', href: '#/evaluate/tasks' },
+  },
+  {
+    id: 'readers',
+    title: 'Readers vs AI',
+    description: 'Readers and models on the same cases',
+    sources: [],
+    unavailable: 'Not available yet.',
+  },
+];
+
+export function typeOption(id: ComparisonType): TypeOption {
+  return TYPE_OPTIONS.find((t) => t.id === id)!;
+}
+
+export function isAvailable(id: ComparisonType | null): boolean {
+  return !!id && typeOption(id).sources.length > 0;
+}
+
+/** Step 2's choices, with one line each. */
+export const SOURCE_OPTIONS: Record<CaseSource, { title: string; description: string }> = {
+  images: { title: 'Run on images', description: 'Both models run on this computer; nothing is uploaded' },
+  import: { title: 'Import results', description: 'Per-case scores from a spreadsheet or another tool' },
+};
+
+// ---------------------------------------------------------------- the draft
+
+export interface SetupDraft {
+  type: ComparisonType | null;
+  source: CaseSource | null;
+  /** The cases: a results file or batch, by its dataset name. */
+  dataset: string | null;
+  /** Ids of the chosen models: registry hashes before a run on images, else result ids. */
+  models: string[];
+  name: string;
+  /** The user typed the name; it no longer follows the models. */
+  nameEdited: boolean;
+  /** How many files were picked for "Run on images" (the files are not kept across a reload). */
+  images: number;
+  masks: number;
+  /** Options: surface distances (HD95, ASSD) when running on images. */
+  surface: boolean;
+}
+
+export const EMPTY_DRAFT: SetupDraft = {
+  type: null,
+  source: null,
+  dataset: null,
+  models: [],
+  name: '',
+  nameEdited: false,
+  images: 0,
+  masks: 0,
+  surface: false,
+};
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+
+/** A count of picked files; a draft from before counts were kept held their names, which are dropped. */
+const fileCount = (v: unknown): number =>
+  Array.isArray(v) ? v.length : typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0;
+
+/** A stored draft, with anything unknown dropped. */
+export function sanitizeDraft(raw: unknown): SetupDraft {
+  if (!raw || typeof raw !== 'object') return { ...EMPTY_DRAFT };
+  const r = raw as Record<string, unknown>;
+  const type = (COMPARISON_TYPES as readonly unknown[]).includes(r.type) ? (r.type as ComparisonType) : null;
+  if (!type) return { ...EMPTY_DRAFT };
+  const source = r.source === 'images' || r.source === 'import' ? r.source : null;
+  return {
+    type,
+    source: source && typeOption(type).sources.includes(source) ? source : null,
+    dataset: typeof r.dataset === 'string' && r.dataset ? r.dataset : null,
+    models: [...new Set(strings(r.models))],
+    name: typeof r.name === 'string' ? r.name.slice(0, 200) : '',
+    nameEdited: r.nameEdited === true,
+    images: fileCount(r.images),
+    masks: fileCount(r.masks),
+    surface: r.surface === true,
+  };
+}
+
+const DRAFT_KEY = 'tamias.evaluate.draft.v1';
+const draftKey = (profileId: string) => profileScope(profileId).key(DRAFT_KEY);
+
+function defaultStore(): KVStore | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function readDraft(profileId: string | null, store: KVStore | null = defaultStore()): SetupDraft {
+  if (!profileId || !store) return { ...EMPTY_DRAFT };
+  try {
+    return sanitizeDraft(JSON.parse(store.getItem(draftKey(profileId)) ?? 'null'));
+  } catch {
+    return { ...EMPTY_DRAFT };
+  }
+}
+
+export function writeDraft(profileId: string | null, draft: SetupDraft, store: KVStore | null = defaultStore()): void {
+  if (!profileId || !store) return;
+  try {
+    store.setItem(draftKey(profileId), JSON.stringify(draft));
+  } catch {
+    /* storage full or blocked: the draft lasts until the page closes */
+  }
+}
+
+export function clearDraft(profileId: string | null, store: KVStore | null = defaultStore()): void {
+  if (!profileId || !store) return;
+  try {
+    store.removeItem(draftKey(profileId));
+  } catch {
+    /* nothing to clear */
+  }
+}
+
+/** Choose the type: a different one starts the later steps again. */
+export function chooseType(d: SetupDraft, type: ComparisonType): SetupDraft {
+  if (d.type === type) return d;
+  const sources = typeOption(type).sources;
+  return { ...EMPTY_DRAFT, type, source: sources.length === 1 ? sources[0]! : null };
+}
+
+/** Choose where the cases come from: a different source clears the cases and models. */
+export function chooseSource(d: SetupDraft, source: CaseSource): SetupDraft {
+  if (d.source === source) return d;
+  return { ...d, source, dataset: null, models: [], images: 0, masks: 0, ...(d.nameEdited ? {} : { name: '' }) };
+}
+
+export function chooseDataset(d: SetupDraft, dataset: string): SetupDraft {
+  return d.dataset === dataset ? d : { ...d, dataset, models: [] };
+}
+
+export function toggleModel(d: SetupDraft, id: string, on: boolean): SetupDraft {
+  const has = d.models.includes(id);
+  if (on === has) return d;
+  return { ...d, models: on ? [...d.models, id] : d.models.filter((m) => m !== id) };
+}
+
+/** Starting choices from the address (`?source=import`, `?kind=traces`). */
+export function applyQuery(d: SetupDraft, query: Record<string, string>): SetupDraft {
+  const kind = query.kind === 'traces' ? 'agent-workups' : query.kind;
+  let next = d;
+  if (kind && (COMPARISON_TYPES as readonly string[]).includes(kind) && isAvailable(kind as ComparisonType)) {
+    next = chooseType(next, kind as ComparisonType);
+  }
+  const source = query.source as CaseSource | undefined;
+  if (source && next.type && typeOption(next.type).sources.includes(source)) next = chooseSource(next, source);
+  else if (source && !next.type) next = { ...chooseType(next, 'segmentation'), source };
+  return next;
+}
+
+// ---------------------------------------------------------------- what the steps read
+
+/** A registry model, as step 3 needs it (lib/registry/registry.ts RegistryEntry). */
+export interface RegistryModel {
+  hash: string;
+  name: string;
+  version: string;
+  task?: string;
+  modality?: string;
+  inputShape?: readonly (number | string)[];
+  validationOk?: boolean;
+  /** Its file is in this browser's storage; undefined while unknown. */
+  cached?: boolean;
+}
+
+/** One model's results in imported trace files. */
+export interface TraceCase {
+  modelId: string;
+  caseId: string;
+  /** The saved trace file it came from (its key). */
+  file: string;
+}
+
+export interface SetupContext {
+  records: readonly BenchmarkRecord[];
+  traces: readonly TraceCase[];
+  registry: readonly RegistryModel[];
+  /** Files picked for "Run on images" in this session. */
+  files: { images: number; masks: number; paired: number };
+}
+
+/** Benchmark-record tasks each type compares. */
+const TASKS: Partial<Record<ComparisonType, readonly string[]>> = {
+  segmentation: ['segmentation'],
+  classification: ['classification'],
+  foundation: ['embedding'],
+};
+
+/** The type reads benchmark records (not trace files). */
+export function usesRecords(type: ComparisonType | null): boolean {
+  return !!type && !!TASKS[type];
+}
+
+function ofType(type: ComparisonType, records: readonly BenchmarkRecord[]): BenchmarkRecord[] {
+  const tasks = TASKS[type] ?? [];
+  return records.filter(
+    (r) => tasks.includes(r.task) && (type !== 'classification' || (r.classificationCases?.length ?? 0) > 0)
+  );
+}
+
+/** Case ids a record scores: one, or a classification run's cases. */
+function caseIdsOf(r: BenchmarkRecord): string[] {
+  return r.classificationCases?.length ? r.classificationCases.map((c) => c.caseId) : [r.case.caseId];
+}
+
+export interface DatasetOption {
+  name: string;
+  cases: number;
+  models: number;
+  /** Newest record, to choose the latest import. */
+  newest: string;
+}
+
+/** The results files (and batches) of a type, newest first. */
+export function datasetsFor(type: ComparisonType | null, records: readonly BenchmarkRecord[]): DatasetOption[] {
+  if (!type || !usesRecords(type)) return [];
+  const by = new Map<string, { cases: Set<string>; models: Set<string>; newest: string }>();
+  for (const r of ofType(type, records)) {
+    const d = by.get(r.datasetName) ?? { cases: new Set<string>(), models: new Set<string>(), newest: '' };
+    for (const c of caseIdsOf(r)) d.cases.add(c);
+    d.models.add(recordModelKey(r));
+    if (r.createdAt > d.newest) d.newest = r.createdAt;
+    by.set(r.datasetName, d);
+  }
+  return [...by.entries()]
+    .map(([name, d]) => ({ name, cases: d.cases.size, models: d.models.size, newest: d.newest }))
+    .sort((a, b) => b.newest.localeCompare(a.newest) || a.name.localeCompare(b.name));
+}
+
+export type CheckTone = 'ok' | 'warning' | 'danger';
+export interface ModelCheck {
+  tone: CheckTone;
+  text: string;
+}
+
+export interface ModelOption {
+  id: string;
+  name: string;
+  /** One line: version, modality, cases. */
+  detail: string;
+  /** Cases it has results for (records and traces). */
+  cases?: number;
+  checks: ModelCheck[];
+}
+
+function shape(s: readonly (number | string)[]): string {
+  return s.map((d) => (typeof d === 'number' && d > 0 ? String(d) : '?')).join(' × ');
+}
+
+/** Checks on a registry model before it runs on images. */
+export function registryChecks(m: RegistryModel): ModelCheck[] {
+  const out: ModelCheck[] = [];
+  if (m.cached === false) out.push({ tone: 'danger', text: 'Model file missing from this browser. Add it again in Library.' });
+  if (m.task && m.task !== 'segmentation') out.push({ tone: 'danger', text: 'Not a segmentation model.' });
+  if (m.validationOk === false) out.push({ tone: 'danger', text: 'Did not pass the ONNX check in Library.' });
+  if (m.inputShape && m.inputShape.length !== 5) {
+    out.push({ tone: 'danger', text: `Input shape ${shape(m.inputShape)} is not a 3D volume.` });
+  } else if (m.inputShape && typeof m.inputShape[1] === 'number' && m.inputShape[1] > 1) {
+    out.push({ tone: 'danger', text: `Expects ${m.inputShape[1]} channels; the cases have 1.` });
+  }
+  if (out.length === 0 && m.cached === true) {
+    // "for Other" says nothing; an unknown or other modality is left out.
+    const modality = m.modality && !/^(other|unknown)$/i.test(m.modality.trim()) ? m.modality.trim() : null;
+    out.push({ tone: 'ok', text: `Checked: segmentation model${modality ? ` for ${modality}` : ''}.` });
+  }
+  return out;
+}
+
+/** Case ids per model in the draft's cases (records or traces). */
+function casesByModel(d: SetupDraft, ctx: SetupContext): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const add = (model: string, cases: readonly string[]) => {
+    const s = out.get(model) ?? new Set<string>();
+    for (const c of cases) s.add(c);
+    out.set(model, s);
+  };
+  if (d.type === 'agent-workups') {
+    for (const t of ctx.traces) add(t.modelId, [t.caseId]);
+  } else if (d.type && usesRecords(d.type) && d.source === 'import') {
+    for (const r of ofType(d.type, ctx.records)) if (r.datasetName === d.dataset) add(recordModelKey(r), caseIdsOf(r));
+  } else if (d.type === 'foundation') {
+    for (const r of ofType(d.type, ctx.records)) if (r.datasetName === d.dataset) add(recordModelKey(r), caseIdsOf(r));
+  }
+  return out;
+}
+
+/** Cases every one of `models` has results for. */
+function shared(byModel: Map<string, Set<string>>, models: readonly string[]): number {
+  const sets = models.map((m) => byModel.get(m) ?? new Set<string>());
+  if (sets.length === 0) return 0;
+  return [...sets[0]!].filter((c) => sets.every((s) => s.has(c))).length;
+}
+
+/** The models step 3 offers, with their checks. */
+export function modelOptions(d: SetupDraft, ctx: SetupContext): ModelOption[] {
+  if (d.type === 'segmentation' && d.source === 'images') {
+    return ctx.registry.map((m) => ({
+      id: m.hash,
+      name: m.name,
+      detail: [m.version, m.modality].filter(Boolean).join(' · '),
+      checks: registryChecks(m),
+    }));
+  }
+  const byModel = casesByModel(d, ctx);
+  const ids = [...byModel.keys()].sort();
+  const nameOf = displayNames(ids);
+  const most = Math.max(0, ...[...byModel.values()].map((s) => s.size));
+  return ids.map((id) => {
+    const n = byModel.get(id)!.size;
+    const checks: ModelCheck[] = [];
+    if (n < most) checks.push({ tone: 'warning', text: `Has results for ${n} of ${count(most, 'case')}.` });
+    return { id, name: nameOf(id), detail: count(n, 'case'), cases: n, checks };
+  });
+}
+
+/** The chosen models that are still on offer. */
+function chosen(d: SetupDraft, options: readonly ModelOption[]): ModelOption[] {
+  return d.models.map((id) => options.find((o) => o.id === id)).filter((o): o is ModelOption => !!o);
+}
+
+/** "A vs B", "A, B and C". */
+export function suggestedName(names: readonly string[]): string {
+  if (names.length <= 2) return names.join(' vs ');
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/** The draft's name: the typed one, or one made from the chosen models. */
+export function draftName(d: SetupDraft, ctx: SetupContext): string {
+  if (d.nameEdited) return d.name;
+  return suggestedName(chosen(d, modelOptions(d, ctx)).map((o) => o.name));
+}
+
+// ---------------------------------------------------------------- what each step needs
+
+/** What stops a step from being done, in words; empty when it is done. */
+export function stepIssues(step: SetupStep, d: SetupDraft, ctx: SetupContext): string[] {
+  switch (step) {
+    case 'type':
+      if (!d.type) return ['Choose what you are comparing.'];
+      return isAvailable(d.type) ? [] : ['That comparison is not available yet. Choose another.'];
+    case 'cases': {
+      if (!d.source) return ['Choose where the cases come from.'];
+      if (d.type === 'segmentation' && d.source === 'images') {
+        if (ctx.files.images === 0) {
+          return [
+            d.images
+              ? 'Choose the images again. The browser does not keep files after a reload.'
+              : 'Choose the images to run on.',
+          ];
+        }
+        if (ctx.files.paired === 0) return ['Add reference masks with the same file names as the images.'];
+        return [];
+      }
+      if (d.type === 'agent-workups') return ctx.traces.length ? [] : ['Import trace files, or use the example.'];
+      const sets = datasetsFor(d.type, ctx.records);
+      if (sets.length === 0) {
+        return [d.type === 'foundation' ? 'Run the encoder benchmark first.' : 'Import a results file, or use the example.'];
+      }
+      if (!d.dataset || !sets.some((s) => s.name === d.dataset)) return ['Choose the results to compare.'];
+      return [];
+    }
+    case 'models': {
+      const options = modelOptions(d, ctx);
+      const picked = chosen(d, options);
+      if (d.type === 'segmentation' && d.source === 'images' && picked.length !== 2) {
+        return ['Choose two models. Running on images compares two at a time.'];
+      }
+      if (picked.length < 2) return ['Choose two or more models.'];
+      if (picked.some((o) => o.checks.some((c) => c.tone === 'danger'))) {
+        return ['Fix the problems marked on the chosen models, or choose others.'];
+      }
+      if (d.source === 'import' || d.type === 'agent-workups' || d.type === 'foundation') {
+        if (shared(casesByModel(d, ctx), d.models) === 0) return ['The chosen models have no cases in common.'];
+      }
+      return [];
+    }
+    case 'review':
+      return draftName(d, ctx).trim() ? [] : ['Give the comparison a name.'];
+  }
+}
+
+/** The first step that still needs something, or Review when all are done. */
+export function firstIncompleteStep(d: SetupDraft, ctx: SetupContext): SetupStep {
+  return SETUP_STEPS.find((s) => stepIssues(s, d, ctx).length > 0) ?? 'review';
+}
+
+/**
+ * The step an address may show: the one asked for, unless an earlier step
+ * still needs something (then that one). A reload or an old link never
+ * shows a step whose earlier choices are missing.
+ */
+export function reachableStep(requested: SetupStep, d: SetupDraft, ctx: SetupContext): SetupStep {
+  const first = firstIncompleteStep(d, ctx);
+  return SETUP_STEPS.indexOf(first) < SETUP_STEPS.indexOf(requested) ? first : requested;
+}
+
+/** Notes for the review step: what is worth knowing but does not block the run. */
+export function reviewNotes(d: SetupDraft, ctx: SetupContext): string[] {
+  const out: string[] = [];
+  if (d.type === 'agent-workups') return out;
+  if (d.type === 'segmentation' && d.source === 'images') {
+    if (ctx.files.paired < MIN_VERDICT_UNITS) {
+      out.push(`${count(ctx.files.paired, 'case')} with a reference mask. A verdict needs at least ${MIN_VERDICT_UNITS}.`);
+    }
+    return out;
+  }
+  const n = shared(casesByModel(d, ctx), d.models);
+  if (n > 0 && n < MIN_VERDICT_UNITS) out.push(`${count(n, 'shared case')}. A verdict needs at least ${MIN_VERDICT_UNITS}.`);
+  return out;
+}
+
+// ---------------------------------------------------------------- preview and result
+
+export interface SetupPreview {
+  cases: number | null;
+  /** With a reference (images), or shared by the chosen models. */
+  casesNote: string | null;
+  models: string[];
+  dataset: string | null;
+}
+
+/** The live summary beside the steps. */
+export function setupPreview(d: SetupDraft, ctx: SetupContext): SetupPreview {
+  const options = modelOptions(d, ctx);
+  const models = chosen(d, options).map((o) => o.name);
+  if (d.type === 'segmentation' && d.source === 'images') {
+    return {
+      cases: ctx.files.images || null,
+      casesNote: ctx.files.images ? `${ctx.files.paired} with a reference mask` : null,
+      models,
+      dataset: null,
+    };
+  }
+  const byModel = casesByModel(d, ctx);
+  const all = new Set<string>();
+  for (const s of byModel.values()) for (const c of s) all.add(c);
+  const both = d.models.length >= 2 ? shared(byModel, d.models) : null;
+  return {
+    cases: all.size || null,
+    casesNote: both === null ? null : `${both} shared`,
+    models,
+    dataset: d.type === 'agent-workups' ? null : d.dataset,
+  };
+}
+
+/** The cases table beside steps 2 to 4: which models have results for each case. */
+export interface CasesTable {
+  /** Column names: the chosen models, or every model in the results before two are chosen. */
+  models: string[];
+  rows: { caseId: string; has: boolean[] }[];
+  /** All cases, of which `rows` are the first. */
+  total: number;
+}
+
+export function casesTable(d: SetupDraft, ctx: SetupContext, limit = 8): CasesTable {
+  const byModel = casesByModel(d, ctx);
+  const ids = d.models.length >= 2 ? d.models.filter((m) => byModel.has(m)) : [...byModel.keys()].sort();
+  const nameOf = displayNames(ids);
+  const all = new Set<string>();
+  for (const id of ids) for (const c of byModel.get(id) ?? []) all.add(c);
+  const cases = [...all].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  return {
+    models: ids.map(nameOf),
+    rows: cases.slice(0, limit).map((caseId) => ({ caseId, has: ids.map((m) => byModel.get(m)!.has(caseId)) })),
+    total: cases.length,
+  };
+}
+
+/** The draft's records for a comparison made from results already stored. */
+export function boundRecords(d: SetupDraft, records: readonly BenchmarkRecord[]): BenchmarkRecord[] {
+  if (!d.type || !usesRecords(d.type)) return [];
+  const models = new Set(d.models);
+  return ofType(d.type, records).filter((r) => r.datasetName === d.dataset && models.has(recordModelKey(r)));
+}
+
+/** Distinct cases scored by the given records. */
+function caseCount(records: readonly BenchmarkRecord[]): number {
+  return new Set(records.flatMap(caseIdsOf)).size;
+}
+
+/**
+ * The comparison a finished draft saves. `records` are the results it binds:
+ * the stored ones for imported results (boundRecords), or a run's new records.
+ */
+export function comparisonFromDraft(
+  d: SetupDraft,
+  ctx: SetupContext,
+  records: readonly BenchmarkRecord[]
+): NewComparison {
+  if (!d.type || !d.source) throw new Error('The comparison is not set up yet.');
+  const name = draftName(d, ctx);
+  if (d.type === 'agent-workups') {
+    const models = new Set(d.models);
+    const traces = ctx.traces.filter((t) => models.has(t.modelId));
+    const files = [...new Set(traces.map((t) => t.file))];
+    return {
+      name,
+      type: d.type,
+      source: d.source,
+      models: d.models.map((id) => ({ id, name: id })),
+      cases: new Set(traces.map((t) => t.caseId)).size,
+      // The file keys bind its traces; they hold file names, so the label is a count.
+      dataset: count(files.length, 'trace file'),
+      results: { store: 'traces', traceFiles: files },
+    };
+  }
+  // In the order they were chosen (the name reads the same way). A run's
+  // records name the models differently from the registry ids chosen, and
+  // come in the run's order: A, then B.
+  const seen = [...new Set(records.map(recordModelKey))];
+  const rank = (id: string) => (d.models.includes(id) ? d.models.indexOf(id) : d.models.length + seen.indexOf(id));
+  const ids = [...seen].sort((a, b) => rank(a) - rank(b));
+  const nameOf = displayNames(ids);
+  const models: ComparisonModel[] = ids.map((id) => ({ id, name: nameOf(id) }));
+  return {
+    name,
+    type: d.type,
+    source: d.source,
+    models,
+    cases: caseCount(records),
+    dataset: records[0]?.datasetName ?? d.dataset ?? '',
+    results: { store: 'benchmark-records', recordIds: records.map((r) => r.id) },
+  };
+}
