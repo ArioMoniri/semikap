@@ -283,7 +283,7 @@ describe('what a window-test alarm compares (#57)', () => {
     const { compared: _c, pValue: _p, pUnadjusted: _u, pAdjustment: _a, statisticName: _n, ...old } = t!;
     const log = await appendAll([], [{ kind: 'alarm.raised', actor: 'a', data: { key: old.key, trigger: old as unknown as Record<string, unknown> } }]);
     const [e] = stopRulesFromLog(log);
-    expect(comparedText(e!.trigger)).toMatch(/^Statistic [\d.]+; α 0\.01 applies to the p-value, which this record does not hold\.?$/);
+    expect(comparedText(e!.trigger)).toMatch(/^Statistic [\d.]+; α 0\.01 applies to the p-value, which this record does not hold$/);
   });
 
   it('keeps the existing audit fields (statistic and threshold) next to the new ones', async () => {

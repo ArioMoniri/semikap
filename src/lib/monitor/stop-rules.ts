@@ -173,7 +173,7 @@ export function comparedText(t: StopRuleTrigger): string {
     return `${adj}p = ${formatP(t.pValue)} (alarm when p < α = ${alphaText(t.threshold)}); ${t.statisticName ?? 'statistic'} = ${num3(t.statistic)}`;
   }
   if (t.compared === undefined && LEGACY_ALPHA_RULES.has(t.rule)) {
-    return `Statistic ${num3(t.statistic)}; α ${alphaText(t.threshold)} applies to the p-value, which this record does not hold.`;
+    return `Statistic ${num3(t.statistic)}; α ${alphaText(t.threshold)} applies to the p-value, which this record does not hold`;
   }
   const p = t.pValue !== undefined && t.pValue !== null ? `; p = ${formatP(t.pValue)}` : '';
   return `Statistic ${num3(t.statistic)}, threshold ${num3(t.threshold)}${p}`;
