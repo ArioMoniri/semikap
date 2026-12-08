@@ -106,9 +106,12 @@ test('Monitor sits after Evaluate on the rail, opens with Alt+Shift+5 and from t
   await expect(page).toHaveURL(/#\/monitor\/alerts$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Alerts' })).toBeVisible();
 
-  // Settings lists the shortcut.
+  // The Keyboard shortcuts dialog (Settings › Keyboard) lists the shortcut.
   await rail(page).getByRole('button', { name: 'Settings', exact: true }).click();
-  await expect(page.getByRole('row', { name: /Alt.*Shift.*5.*Monitor/ })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Keyboard' }).click();
+  await page.getByRole('button', { name: 'Show shortcuts' }).click();
+  const shortcuts = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  await expect(shortcuts.getByRole('row', { name: /Alt.*Shift.*5.*Monitor/ })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

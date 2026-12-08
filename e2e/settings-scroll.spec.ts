@@ -3,15 +3,17 @@ import { expect, test } from '@playwright/test';
 /**
  * #58: Settings nav links scroll only the settings content. A visually hidden
  * file input used to sit against the page below the fold, so the document
- * was taller than the viewport and the jump scrolled the whole shell.
+ * was taller than the viewport and the jump scrolled the whole shell. Each
+ * link opens its group's screen with its page in view (UX spec §3.6).
  */
 test('Settings nav links never scroll the document; the top bar stays in view', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
   await page.goto('/#/settings');
   const nav = page.getByRole('navigation', { name: 'Settings sections' });
   const links = nav.getByRole('link');
   await expect(links.first()).toBeVisible();
   const n = await links.count();
-  expect(n).toBeGreaterThan(3);
+  expect(n).toBeGreaterThan(8);
   const doc = () =>
     page.evaluate(() => ({
       scrollY: window.scrollY,
@@ -20,19 +22,21 @@ test('Settings nav links never scroll the document; the top bar stays in view', 
     }));
   expect(await doc()).toEqual({ scrollY: 0, overflow: 0, headerTop: 0 });
 
-  const scroller = page.locator('main[data-view="settings"] .overflow-y-auto').first();
+  const scroller = page.locator('[data-settings-scroller]');
   let moved = false;
   for (let i = 0; i < n; i++) {
     const link = links.nth(i);
-    const id = ((await link.getAttribute('href')) ?? '').slice(1);
+    const place = ((await link.getAttribute('href')) ?? '').replace('#/settings/', '');
     await link.click();
-    // The section is at the top of the settings content (or the content is scrolled to its end).
+    await expect(page).toHaveURL(new RegExp(`#/settings/${place}$`));
+    await expect(link).toHaveAttribute('aria-current', 'page');
+    // The section is in view (or the content is scrolled to its end).
     await expect
       .poll(() =>
         page.evaluate((sid) => {
           const s = document.getElementById(sid)!.getBoundingClientRect().top;
           return s < window.innerHeight;
-        }, id),
+        }, `settings-${place}`),
       )
       .toBe(true);
     expect(await doc(), `after "${await link.textContent()}"`).toEqual({ scrollY: 0, overflow: 0, headerTop: 0 });

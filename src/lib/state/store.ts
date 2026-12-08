@@ -214,14 +214,11 @@ export interface SamPathologyState {
   busy: SamBusy | null;
 }
 
+/**
+ * Device-wide preferences. The Hugging Face token used to be one of them; it
+ * is now kept per profile (src/lib/state/hf-token.ts).
+ */
 export interface UserPrefs {
-  /**
-   * v0.8.0 — HuggingFace personal access token, only needed for gated
-   * repos. Attached as `Authorization: Bearer …` ONLY on requests against
-   * `huggingface.co`. Stored in localStorage with the rest of UserPrefs.
-   * Empty string = no token set.
-   */
-  huggingfaceToken: string;
   /**
    * v0.8.2 — directory the user picked in Settings for model downloads.
    * When null (default), OPFS is used. The handle lives in IDB; the display
@@ -251,6 +248,15 @@ export interface AppError {
    */
   kind?: 'study';
 }
+
+/** Where the user prefs live (read by loadPrefs while the store below is created, so declared first). */
+const PREFS_KEY = 'tamias.userPrefs.v2';
+/**
+ * Before v2. Its prefs were never read back (the key was declared after the
+ * store), and it held a device-wide Hugging Face token: the folder choice is
+ * carried over once, the token is dropped, and the key is deleted.
+ */
+const LEGACY_PREFS_KEY = 'tamias.userPrefs.v1';
 
 export const useAppStore = create<AppState>((set) => ({
   backend: null,
@@ -444,7 +450,7 @@ export const useAppStore = create<AppState>((set) => ({
 // auto-update self-restart, but each pref is optional so missing keys
 // degrade to safe defaults.
 
-const PREFS_KEY = 'tamias.userPrefs.v1';
+// PREFS_KEY is declared above the store: loadPrefs() runs while the store is created.
 // Phase E.2 — rehydrate the model-download directory handle from IDB once the
 // store is set up. The store creator can't await IDB synchronously so
 // we do this as a fire-and-forget IIFE that calls setPrefs when the
@@ -474,40 +480,83 @@ const PREFS_KEY = 'tamias.userPrefs.v1';
   }
 })();
 
+interface PrefsStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+/** The persistable prefs in a stored JSON value; anything else in it (an old token) is ignored. */
+function parsePrefs(raw: string): UserPrefs {
+  const o = JSON.parse(raw) as Record<string, unknown> | null;
+  const prefs = defaultPrefs();
+  if (o && typeof o === 'object') {
+    if (typeof o.modelDownloadDirName === 'string') prefs.modelDownloadDirName = o.modelDownloadDirName;
+    if (typeof o.modelStorageChosen === 'boolean') prefs.modelStorageChosen = o.modelStorageChosen;
+  }
+  return prefs;
+}
+
+/**
+ * Read the prefs, moving v1's over once: its folder choice is kept, its
+ * Hugging Face token is not, and the v1 key is removed. The dir handle never
+ * round-trips through localStorage; the IDB rehydrate IIFE above patches it
+ * in once permission is granted.
+ */
+function readPrefs(ls: PrefsStorage): UserPrefs {
+  let prefs = defaultPrefs();
+  try {
+    const raw = ls.getItem(PREFS_KEY);
+    const legacy = raw === null ? ls.getItem(LEGACY_PREFS_KEY) : null;
+    if (raw !== null) prefs = parsePrefs(raw);
+    else if (legacy !== null) {
+      try {
+        prefs = parsePrefs(legacy);
+      } catch {
+        /* unreadable: defaults */
+      }
+      writePrefs(ls, prefs);
+    }
+  } catch {
+    /* unreadable or blocked: defaults */
+  }
+  try {
+    ls.removeItem(LEGACY_PREFS_KEY);
+  } catch {
+    /* blocked storage holds nothing to remove */
+  }
+  return prefs;
+}
+
 function loadPrefs(): UserPrefs {
   if (typeof window === 'undefined') return defaultPrefs();
   try {
-    const raw = window.localStorage.getItem(PREFS_KEY);
-    if (!raw) return defaultPrefs();
-    const parsed = JSON.parse(raw) as Partial<UserPrefs>;
-    // The dir handle never round-trips through localStorage (it's not
-    // serialisable). Always restore as null; the user re-picks once per
-    // session if auto-save is enabled.
-    return {
-      ...defaultPrefs(),
-      ...parsed,
-      // FSA handles never round-trip through localStorage. The IDB
-      // rehydrate IIFE above patches them in once permission is granted.
-      modelDownloadDirHandle: null,
-    };
+    return readPrefs(window.localStorage);
   } catch {
     return defaultPrefs();
+  }
+}
+
+function writePrefs(ls: PrefsStorage, p: UserPrefs): void {
+  try {
+    // Only the display name of the folder persists, so Settings can show
+    // "Last used: …" before the post-reload permission re-prompt clears.
+    const persistable = {
+      modelDownloadDirName: p.modelDownloadDirName,
+      modelStorageChosen: p.modelStorageChosen,
+    };
+    ls.setItem(PREFS_KEY, JSON.stringify(persistable));
+  } catch {
+    /* quota / privacy mode — silently ignore */
   }
 }
 
 function savePrefs(p: UserPrefs): void {
   if (typeof window === 'undefined') return;
   try {
-    // Strip the live handles before serialising — they'd JSON-stringify
-    // to `{}` and confuse the load path. The display-name companions
-    // (`modelDownloadDirName`) DOES persist so the
-    // Settings panel can show "Last used: …" before the post-reload
-    // permission re-prompt clears.
-    const { modelDownloadDirHandle: _handle, ...persistable } = p;
-    void _handle;
-    window.localStorage.setItem(PREFS_KEY, JSON.stringify(persistable));
+    writePrefs(window.localStorage, p);
   } catch {
-    /* quota / privacy mode — silently ignore */
+    /* storage blocked: the prefs last for this session */
   }
 }
 
@@ -516,6 +565,5 @@ function defaultPrefs(): UserPrefs {
     modelDownloadDirHandle: null,
     modelDownloadDirName: null,
     modelStorageChosen: false,
-    huggingfaceToken: '',
   };
 }

@@ -55,7 +55,7 @@ import { Button } from '../ui/Button';
 import { Checkbox, Field, Input, Select } from '../ui/Input';
 import { FilePicker } from '../ui/FilePicker';
 import { InlineMessage } from '../ui/Panel';
-import { ConfirmDialog } from '../ui/Sheet';
+import { ConfirmDialog } from '../ui/Dialog';
 import { Progress } from '../ui/Progress';
 import { Table, THead, Th, Td, Tr } from '../ui/Table';
 import { CollapsibleSection } from '../ui/Collapsible';

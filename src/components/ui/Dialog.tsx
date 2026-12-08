@@ -1,0 +1,142 @@
+import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
+import { cn } from '../../lib/ui/cn';
+import { Button } from './Button';
+import { ModalHost } from './ModalHost';
+import { onModalKey, useModalLayer } from './modal';
+
+/**
+ * Centred dialog (UX spec §7.4), for a confirmation or a short explainer
+ * ("Keyboard shortcuts"). The same modal layer as Sheet (ui/modal.ts): the
+ * page behind is inert, Tab stays inside, Esc, the close button and a click
+ * outside close it, and focus goes back to what opened it.
+ */
+export function Dialog({
+  title,
+  description,
+  onClose,
+  footer,
+  children,
+  initialFocus,
+  alert = false,
+  className,
+}: {
+  title: string;
+  description?: ReactNode;
+  onClose(): void;
+  footer?: ReactNode;
+  children?: ReactNode;
+  /** What gets focus on open; the first focusable element by default (the close button). */
+  initialFocus?: () => HTMLElement | null | undefined;
+  /** A confirmation that interrupts (role alertdialog, narrower). */
+  alert?: boolean;
+  className?: string;
+}) {
+  const ids = { title: useId(), desc: useId() };
+  const panelRef = useRef<HTMLDivElement>(null);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+
+  useModalLayer(hostRef, panelRef, initialFocus);
+
+  function onKey(e: KeyboardEvent<HTMLDivElement>) {
+    onModalKey(e, panelRef.current, () => close.current());
+  }
+
+  if (typeof document === 'undefined') return null;
+  hostRef.current ??= document.createElement('div');
+  const host = hostRef.current;
+
+  return createPortal(
+    <ModalHost host={host}>
+      <div
+        className="fixed inset-0 z-[80] flex items-center justify-center bg-canvas/60 p-4"
+        onMouseDown={() => close.current()}
+      >
+        <div
+          ref={panelRef}
+          role={alert ? 'alertdialog' : 'dialog'}
+          aria-modal="true"
+          aria-labelledby={ids.title}
+          aria-describedby={description ? ids.desc : undefined}
+          tabIndex={-1}
+          onKeyDown={onKey}
+          onMouseDown={(e) => e.stopPropagation()}
+          data-dialog=""
+          className={cn(
+            'flex max-h-full w-full flex-col rounded-sm border border-line bg-panel text-fg shadow-overlay outline-none',
+            alert ? 'max-w-[440px]' : 'max-w-[560px]',
+            className
+          )}
+        >
+          <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
+            <div className="min-w-0">
+              <h2 id={ids.title} className="text-title font-semibold text-fg">
+                {title}
+              </h2>
+              {description && (
+                <p id={ids.desc} className="mt-0.5 text-body-sm text-muted">
+                  {description}
+                </p>
+              )}
+            </div>
+            <Button variant="ghost" size="xs" onClick={() => close.current()} aria-label="Close">
+              <X />
+            </Button>
+          </div>
+          {children != null && <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3">{children}</div>}
+          {footer && <div className="flex justify-end gap-2 border-t border-line px-4 py-3">{footer}</div>}
+        </div>
+      </div>
+    </ModalHost>,
+    host
+  );
+}
+
+/**
+ * A confirmation (§7.4) on the same modal layer: Tab stays inside, Esc and
+ * Cancel close it, and focus goes back to the button that opened it. Cancel
+ * has focus first, so Enter never confirms by accident.
+ */
+export function ConfirmDialog({
+  title,
+  description,
+  confirmLabel,
+  cancelLabel = 'Cancel',
+  onConfirm,
+  onClose,
+  children,
+}: {
+  title: string;
+  description?: ReactNode;
+  confirmLabel: string;
+  cancelLabel?: string;
+  onConfirm(): void;
+  onClose(): void;
+  children?: ReactNode;
+}) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog
+      alert
+      title={title}
+      description={description}
+      onClose={onClose}
+      initialFocus={() => cancel.current}
+      footer={
+        <>
+          <Button ref={cancel} onClick={onClose}>
+            {cancelLabel}
+          </Button>
+          <Button variant="danger" onClick={onConfirm}>
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      {children}
+    </Dialog>
+  );
+}
