@@ -550,6 +550,9 @@ describe('step 2: cases from a Library dataset', () => {
     expect(t.total).toBe(24);
     expect(t.uncovered).toBe(6);
     expect(t.rows.every((r) => r.has.every(Boolean))).toBe(true);
+    // Nothing covered yet: the dataset's size, and nothing left out to say.
+    const none = ctx({ datasets: [extra], caseKeys: keys });
+    expect(setupPreview(d, none)).toMatchObject({ cases: 30, leftOut: null });
     // All covered: nothing to say.
     const full = ctx({ records: await exampleRecords(), datasets: [choice], caseKeys: keys });
     expect(setupPreview(d, full).leftOut).toBeNull();

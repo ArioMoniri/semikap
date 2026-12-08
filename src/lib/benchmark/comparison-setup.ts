@@ -691,7 +691,8 @@ export function setupPreview(d: SetupDraft, ctx: SetupContext): SetupPreview {
     const saved = bound.length > 0 ? caseCount(bound) : covered.size;
     const left = lib ? lib.cases.length - covered.size : 0;
     return {
-      cases: lib ? saved : null,
+      // Before any results cover it, the dataset's own size.
+      cases: lib ? (covered.size > 0 ? saved : lib.cases.length) : null,
       casesNote: lib ? [`${refs} with a reference`, both === null ? null : `${both} shared`].filter(Boolean).join(' · ') : null,
       models,
       dataset: lib ? `${lib.name}, version ${shortVersion(lib.version)}` : null,
