@@ -43,6 +43,8 @@ import { FilePicker } from './ui/FilePicker';
 import { count } from '../lib/ui/format';
 import { Checkbox, Field, Select } from './ui/Input';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
+import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
+import { batchPrerequisites } from '../lib/ui/prerequisites';
 import { watchWorker } from '../lib/diagnostics/crash-log';
 
 interface Props {
@@ -289,81 +291,88 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
         see how the two models agree. Volumes are read one at a time and nothing is uploaded.
       </p>
 
-      <div className="grid gap-3 md:grid-cols-2">
-        <FilePicker
-          label="Images"
-          help="NIfTI (.nii, .nii.gz). Choose several."
-          multiple
-          accept=".nii,.nii.gz,.gz"
-          onFiles={setImageFiles}
+      {/* A run in progress keeps its form (and Stop) even if a model leaves the registry. */}
+      {entries.length < 2 && !running ? (
+        <Prerequisites
+          title="Before you can run a batch"
+          items={batchPrerequisites({ models: entries.length }).map((i) => ({
+            ...i,
+            action: <PrerequisiteLink href="#/models/registry">Open Models</PrerequisiteLink>,
+          }))}
         />
-        <FilePicker
-          label="Ground-truth masks (optional)"
-          help="Paired with images by file name."
-          multiple
-          accept=".nii,.nii.gz,.gz"
-          onFiles={setMaskFiles}
-        />
-        <Field label="Model A">
-          <Select value={modelA || entries[0]?.hash || ''} onChange={(e) => setModelA(e.target.value)}>
-            {entries.length === 0 && <option value="">No models. Add them in Models or load one in Radiology.</option>}
-            {entries.map((e) => (
-              <option key={e.hash} value={e.hash}>
-                {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Model B">
-          <Select value={modelB || entries[1]?.hash || ''} onChange={(e) => setModelB(e.target.value)}>
-            {entries.length === 0 && <option value="">No models. Add them in Models or load one in Radiology.</option>}
-            {entries.map((e) => (
-              <option key={e.hash} value={e.hash}>
-                {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
-              </option>
-            ))}
-          </Select>
-        </Field>
-      </div>
+      ) : (
+        <>
+          <div className="grid gap-3 md:grid-cols-2">
+            <FilePicker
+              label="Images"
+              help="NIfTI (.nii, .nii.gz). Choose several."
+              multiple
+              accept=".nii,.nii.gz,.gz"
+              onFiles={setImageFiles}
+            />
+            <FilePicker
+              label="Ground-truth masks (optional)"
+              help="Paired with images by file name."
+              multiple
+              accept=".nii,.nii.gz,.gz"
+              onFiles={setMaskFiles}
+            />
+            <Field label="Model A">
+              <Select value={modelA || entries[0]?.hash || ''} onChange={(e) => setModelA(e.target.value)}>
+                {entries.map((e) => (
+                  <option key={e.hash} value={e.hash}>
+                    {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Model B">
+              <Select value={modelB || entries[1]?.hash || ''} onChange={(e) => setModelB(e.target.value)}>
+                {entries.map((e) => (
+                  <option key={e.hash} value={e.hash}>
+                    {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
 
-      {cases.length > 0 && (
-        <div className="text-muted tabular-nums">
-          {cases.length} {cases.length === 1 ? 'case' : 'cases'}, {pairedRefs} with ground truth
-        </div>
+          {cases.length > 0 && (
+            <div className="text-muted tabular-nums">
+              {cases.length} {cases.length === 1 ? 'case' : 'cases'}, {pairedRefs} with ground truth
+            </div>
+          )}
+
+          <Checkbox
+            checked={surface}
+            onChange={(e) => setSurface(e.target.checked)}
+            label="Compute surface distances (HD95, ASSD). Slower across a batch."
+          />
+
+          <div className="flex items-center gap-2">
+            {!running ? (
+              <ActionButton
+                variant="primary"
+                onClick={() => void onRun()}
+                disabled={cases.length === 0}
+                reason="Choose the images to run on."
+              >
+                <Play /> Run batch
+              </ActionButton>
+            ) : (
+              <Button onClick={() => { cancelRef.current = true; }}>
+                <Square /> Stop after current
+              </Button>
+            )}
+            {progress && (
+              <span className={progress.phase === 'error' ? 'text-danger' : 'text-muted'} role="status">
+                Case {progress.index + 1} of {progress.total} · {progress.caseId}
+                {progress.phase === 'error' ? ' · failed' : ''}
+              </span>
+            )}
+          </div>
+        </>
       )}
-
-      <Checkbox
-        checked={surface}
-        onChange={(e) => setSurface(e.target.checked)}
-        label="Compute surface distances (HD95, ASSD). Slower across a batch."
-      />
-
-      <div className="flex items-center gap-2">
-        {!running ? (
-          <ActionButton
-            variant="primary"
-            onClick={() => void onRun()}
-            disabled={cases.length === 0 || entries.length < 2}
-            reason={
-              entries.length < 2
-                ? 'Add at least two models under Models first.'
-                : 'Choose the images to run on.'
-            }
-          >
-            <Play /> Run batch
-          </ActionButton>
-        ) : (
-          <Button onClick={() => { cancelRef.current = true; }}>
-            <Square /> Stop after current
-          </Button>
-        )}
-        {progress && (
-          <span className={progress.phase === 'error' ? 'text-danger' : 'text-muted'} role="status">
-            Case {progress.index + 1} of {progress.total} · {progress.caseId}
-            {progress.phase === 'error' ? ' · failed' : ''}
-          </span>
-        )}
-      </div>
 
       {outcomes.length > 0 && (
         <div className="space-y-2">

@@ -1,12 +1,13 @@
 /**
  * Benchmark governance sub-panel (Phase 4): generate a model card for the
- * loaded model and a local-results addendum per scored model, lock the scored
- * reference set (case list and labels) and a versioned benchmark definition
- * bound to it, download the reproducibility bundle, and draft the CLAIM 2024
- * checklist from what TAMIAS measured.
+ * loaded model and a local-results addendum per scored model, freeze the
+ * scored reference set (case list and labels) and a versioned comparison
+ * definition bound to it, download the reproducibility bundle, and draft the
+ * CLAIM 2024 checklist from what TAMIAS measured. Each output shows once what
+ * it needs is there; a checklist says what is missing (UX spec §5, rule 3).
  */
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ClipboardList, FileArchive, FileText, Fingerprint, Lock } from 'lucide-react';
 import { buildModelCard, modelCardToMarkdown } from '../lib/registry/model-card';
 import { validateOnnx } from '../lib/registry/onnx-validate';
@@ -29,7 +30,9 @@ import { downloadText } from '../lib/ui/download';
 import { modelCardAddendum } from '../lib/registry/model-card-addendum';
 import { listRuntimeSamples, summarizeRuntime } from '../lib/benchmark/runtime-log';
 import { loadDicomDataset } from '../lib/datasets/dicom-manifest';
-import { ActionButton, Button } from './ui/Button';
+import { Button } from './ui/Button';
+import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
+import { governancePrerequisites } from '../lib/ui/prerequisites';
 import { InlineMessage } from './ui/Panel';
 import { count } from '../lib/ui/format';
 
@@ -115,7 +118,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     const locked = lockDefinition(def, lock);
     downloadText('tamias-benchmark-definition.json', JSON.stringify(locked, null, 2), 'application/json');
     setNotice(
-      `Locked the benchmark definition with ${count(locked.modelHashes.length, 'model')}` +
+      `Froze the comparison with ${count(locked.modelHashes.length, 'model')}` +
         (lock ? `, bound to the reference set of ${count(lock.caseCount, 'case')}.` : '.')
     );
   }
@@ -124,7 +127,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     const { dataset, fileHashes } = scoredCasesDataset((await exportView()).records);
     const lock = await computeDatasetLockV2(dataset, fileHashes, new Date().toISOString());
     downloadText('tamias-reference-lock.json', JSON.stringify(lock, null, 2), 'application/json');
-    setNotice(`Locked the reference set: ${count(lock.caseCount, 'case')}, fingerprint ${lock.fingerprint.slice(0, 12)}…`);
+    setNotice(`Froze the reference set: ${count(lock.caseCount, 'case')}, fingerprint ${lock.fingerprint.slice(0, 12)}…`);
   }
 
   async function onBundle(confirmed: boolean) {
@@ -188,97 +191,97 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     setNotice(`CLAIM 2024 draft: ${filled} of ${items.length} topics pre-filled; the rest are for the authors.`);
   }
 
-  const actions = [
+  const ready = {
+    'model-card': !!loadedModel,
+    definition: entries.length > 0,
+    'reference-set': records.length > 0,
+  };
+  const links: Record<keyof typeof ready, ReactNode> = {
+    'model-card': <PrerequisiteLink href="#/radiology/model">Open Radiology</PrerequisiteLink>,
+    definition: <PrerequisiteLink href="#/models/registry">Open Models</PrerequisiteLink>,
+    'reference-set': <PrerequisiteLink href="#/benchmark/score">Score cases</PrerequisiteLink>,
+  };
+  const items = governancePrerequisites({
+    loadedModel: ready['model-card'],
+    registered: entries.length,
+    records: records.length,
+  }).map((i) => ({ ...i, action: links[i.id as keyof typeof ready] }));
+
+  // Each output names the checklist item it needs (null: always available).
+  const actions: { needs: keyof typeof ready | null; title: string; description: string; button: ReactNode }[] = [
     {
+      needs: 'model-card',
       title: 'Model card',
       description: 'A Markdown card for the model loaded in Radiology: inputs, outputs, ONNX check, intended use.',
       button: (
-        <ActionButton
-          onClick={onModelCard}
-          disabled={!loadedModel}
-          reason="Load a model in Radiology first."
-          wrapperClassName="justify-end"
-        >
+        <Button onClick={onModelCard}>
           <FileText /> Download model card
-        </ActionButton>
+        </Button>
       ),
     },
     {
+      needs: 'reference-set',
       title: 'Model card addendum',
       description:
         'The local results of each scored model, as Markdown to add to its model card: scores, subgroups, runtime per environment, and what was not measured.',
       button: (
-        <ActionButton
-          onClick={() => void onAddendum()}
-          disabled={records.length === 0}
-          reason="Score or import results first."
-          wrapperClassName="justify-end"
-        >
+        <Button onClick={() => void onAddendum()}>
           <FileText /> Download addendum
-        </ActionButton>
+        </Button>
       ),
     },
     {
+      needs: 'definition',
       title: 'Benchmark definition',
       description:
-        'A locked, versioned JSON of the task, the registered models and the metric settings, bound to the reference-set lock of the scored cases.',
+        'A frozen, versioned JSON of the task, the registered models and the metric settings, bound to the frozen reference set of the scored cases.',
       button: (
-        <ActionButton
-          onClick={() => void onBenchmarkDefinition()}
-          disabled={entries.length === 0}
-          reason="Add a model under Models first."
-          wrapperClassName="justify-end"
-        >
-          <Lock /> Lock definition
-        </ActionButton>
+        <Button onClick={() => void onBenchmarkDefinition()}>
+          <Lock /> Freeze comparison
+        </Button>
       ),
     },
     {
+      needs: 'reference-set',
       title: 'Reference set',
       description:
         'Hashes of the scored case list, their labels and files, so results can be checked against the same set.',
       button: (
-        <ActionButton
-          onClick={() => void onReferenceLock()}
-          disabled={records.length === 0}
-          reason="Score or import results first."
-          wrapperClassName="justify-end"
-        >
-          <Fingerprint /> Lock reference set
-        </ActionButton>
+        <Button onClick={() => void onReferenceLock()}>
+          <Fingerprint /> Freeze reference set
+        </Button>
       ),
     },
     {
+      needs: 'reference-set',
       title: 'Reproducibility bundle',
       description:
-        'One ZIP with the locked definition, reference lock, model records, dataset manifest, every result, the runtime log, the environment, the report and SHA-256 checksums. No images.',
+        'One ZIP with the frozen definition and reference set, model records, dataset manifest, every result, the runtime log, the environment, the report and SHA-256 checksums. No images.',
       button: (
-        <ActionButton
-          onClick={() => void onBundle(false)}
-          disabled={records.length === 0}
-          reason="Score or import results first."
-          wrapperClassName="justify-end"
-        >
+        <Button onClick={() => void onBundle(false)}>
           <FileArchive /> Download bundle
-        </ActionButton>
+        </Button>
       ),
     },
     {
+      needs: null,
       title: 'CLAIM 2024 checklist',
       description:
         'A Markdown draft of the CLAIM 2024 topics, pre-filled with what TAMIAS knows: data, de-identification, acquisition, model, software, metrics, case flow and failures.',
       button: (
-        <ActionButton onClick={() => void onClaim()} wrapperClassName="justify-end">
+        <Button onClick={() => void onClaim()}>
           <ClipboardList /> Draft checklist
-        </ActionButton>
+        </Button>
       ),
     },
   ];
+  const shown = actions.filter((a) => a.needs === null || ready[a.needs]);
 
   return (
-    <section className="space-y-2">
+    <section className="space-y-3">
+      <Prerequisites title="Each output needs one step first" items={items} />
       <ul className="divide-y divide-line">
-        {actions.map((a) => (
+        {shown.map((a) => (
           <li key={a.title} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 first:pt-0 last:pb-0">
             <div className="min-w-0 max-w-[60ch]">
               <div className="text-body font-medium text-fg">{a.title}</div>

@@ -8,13 +8,17 @@
  */
 
 import { useState } from 'react';
-import { GitCompare } from 'lucide-react';
+import { Download, GitCompare } from 'lucide-react';
 import { pairScoresByCase, parseLabelCsv, parseLabelFile, scoreColumnCandidates } from '../lib/datasets/labels';
 import { readTableFile, type Table } from '../lib/stats/table-import';
 import { exampleResultsFile } from '../lib/benchmark/example-results';
 import { deLongTest, type DeLongResult } from '../lib/stats/roc-compare';
 import { mcNemarTest, type McNemarResult } from '../lib/stats/paired-tests';
-import { ActionButton, Button } from './ui/Button';
+import { Button } from './ui/Button';
+import { OptionsSummary } from './ui/OptionsSummary';
+import { aurocOptions } from '../lib/ui/options-summary';
+import { LABELS_TEMPLATE, PROBABILITIES_TEMPLATE } from '../lib/ui/templates';
+import { downloadText } from '../lib/ui/download';
 import { FilePicker } from './ui/FilePicker';
 import { Field, Input, Select } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
@@ -127,6 +131,7 @@ export function BenchmarkRocComparePanel() {
       : !fileA && !fileB
         ? 'Choose a scores file for each model.'
         : `Choose the scores file for model ${fileA ? 'B' : 'A'}.`;
+  const template = source === 'one-file' ? PROBABILITIES_TEMPLATE : LABELS_TEMPLATE;
 
   return (
     <section className="space-y-2 text-body-sm">
@@ -199,21 +204,36 @@ export function BenchmarkRocComparePanel() {
           />
         </div>
       )}
-      <div className="flex flex-wrap items-end gap-2">
-        <Field label="McNemar threshold" className="w-36">
-          <Input
-            type="number"
-            step={0.05}
-            min={0}
-            max={1}
-            value={threshold}
-            onChange={(e) => setThreshold(Number(e.target.value))}
-          />
-        </Field>
-        <ActionButton onClick={() => void run()} disabled={!ready} reason={reason}>
-          <GitCompare /> Compare
-        </ActionButton>
-      </div>
+      {ready ? (
+        <>
+          <OptionsSummary
+            id="leaderboard.auroc"
+            settings={aurocOptions({ threshold })}
+            onReset={() => setThreshold(0.5)}
+          >
+            <Field label="McNemar threshold" className="w-36">
+              <Input
+                type="number"
+                step={0.05}
+                min={0}
+                max={1}
+                value={threshold}
+                onChange={(e) => setThreshold(Number(e.target.value))}
+              />
+            </Field>
+          </OptionsSummary>
+          <Button variant="primary" onClick={() => void run()}>
+            <GitCompare /> Compare
+          </Button>
+        </>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-muted">{reason}</p>
+          <Button variant="ghost" size="sm" onClick={() => downloadText(template.name, template.text, template.type)}>
+            <Download /> Download a template
+          </Button>
+        </div>
+      )}
 
       {delong && paired && (
         <div className="space-y-1 rounded-sm border border-line bg-raised px-3 py-2 tabular-nums text-fg" aria-label="AUROC comparison result">
