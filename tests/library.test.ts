@@ -36,6 +36,8 @@ import { parseManifest } from '../src/lib/inference/manifest';
 import { parseFoundationManifest } from '../src/lib/foundation/manifest';
 import { parsePathologyManifest } from '../src/lib/pathology/manifest';
 import { kindsSub, parseKinds } from '../src/lib/ui/library-route';
+import { defaultNav, navFromHash, navToHash, readNav, storeNav } from '../src/lib/ui/workspace';
+import { panelNav } from '../src/lib/ui/commands';
 import { DEFAULT_PROFILE_ID, type KVStore } from '../src/lib/workspace/profiles';
 
 function memStore(): KVStore & { dump(): Record<string, string> } {
@@ -141,6 +143,31 @@ describe('kind filter and search', () => {
     expect(kindsSub(['segmentation'])).toBe('kind=segmentation');
     expect(kindsSub([])).toBe('');
     expect(kindsSub(['segmentation', 'classification', 'detection', 'encoder', 'vlm'])).toBe('');
+  });
+});
+
+describe('page list', () => {
+  it('lists Models and Datasets, in that order', () => {
+    expect(panelNav('library').map((p) => p.label)).toEqual(['Models', 'Datasets']);
+  });
+
+  it('opens Datasets by its address and its alias, and a kind filter stays with Models', () => {
+    const ds = navFromHash(defaultNav(), '#/library/datasets');
+    expect(ds.panel.library).toBe('datasets');
+    expect(navToHash(ds)).toBe('#/library/datasets');
+    expect(navToHash(navFromHash(defaultNav(), '#/library/manifest'))).toBe('#/library/datasets');
+    // From a filtered Models list to Datasets: the filter does not follow.
+    const filtered = navFromHash(defaultNav(), '#/library/models?kind=foundation');
+    expect(navToHash(navFromHash(filtered, '#/library/datasets'))).toBe('#/library/datasets');
+    // And back to Models: the list, unfiltered.
+    expect(navToHash(navFromHash(ds, '#/library/models'))).toBe('#/library/models');
+  });
+
+  it('reopens Datasets after a reload', () => {
+    const mem = new Map<string, string>();
+    const store = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) };
+    storeNav(navFromHash(defaultNav(), '#/library/datasets'), store);
+    expect(navToHash(readNav(store))).toBe('#/library/datasets');
   });
 });
 

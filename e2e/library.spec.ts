@@ -393,3 +393,192 @@ test('a model added anyway that cannot start says so plainly', async ({ page }) 
   // The runtime's own error stays behind "Details".
   await expect(alert.getByText(/Inference failed/)).toBeHidden();
 });
+
+// ---------------------------------------------------------------- Datasets
+
+interface Dcmjs {
+  data: {
+    DicomMetaDictionary: { denaturalizeDataset(ds: Record<string, unknown>): Record<string, unknown> };
+    DicomDict: new (meta: Record<string, unknown>) => { dict: Record<string, unknown>; write(): ArrayBuffer };
+  };
+}
+
+/** A small Part-10 file with the given attributes (no pixel data). */
+async function dicomFile(name: string, attrs: Record<string, unknown>) {
+  const dcmjs = (await import('dcmjs')) as unknown as Dcmjs;
+  const meta = {
+    FileMetaInformationVersion: new Uint8Array([0, 1]).buffer,
+    MediaStorageSOPClassUID: String(attrs.SOPClassUID),
+    MediaStorageSOPInstanceUID: `${String(attrs.SeriesInstanceUID)}.${name.length}`,
+    TransferSyntaxUID: '1.2.840.10008.1.2.1',
+    ImplementationClassUID: '1.2.3',
+  };
+  const dict = new dcmjs.data.DicomDict(dcmjs.data.DicomMetaDictionary.denaturalizeDataset(meta));
+  dict.dict = dcmjs.data.DicomMetaDictionary.denaturalizeDataset(attrs);
+  return { name, mimeType: 'application/dicom', buffer: Buffer.from(dict.write()) };
+}
+
+const datasetsPage = (page: Page) => page.getByRole('region', { name: 'Datasets', exact: true });
+
+test.describe('Datasets', () => {
+  test('empty state, the example set with 1 case, Details on selection, Esc closes it', async ({ page, context, baseURL }) => {
+    const external = await blockOtherOrigins(context, new URL(baseURL!).origin);
+    const errors = watchErrors(page);
+    await page.goto('/#/library/models');
+    // Library has a page list: Models and Datasets.
+    await page.getByRole('navigation', { name: 'Library' }).getByRole('button', { name: /^Datasets/ }).click();
+    await expect(page).toHaveURL(/#\/library\/datasets$/);
+    const region = datasetsPage(page);
+    await expect(region.getByRole('heading', { level: 1, name: 'Datasets' })).toBeVisible();
+    await expect(region.getByText('No datasets yet')).toBeVisible();
+
+    await region.getByRole('button', { name: 'Use the example set' }).click();
+    const row = region.getByTestId('dataset-row');
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText('Example: synthetic CT');
+    await expect(row.getByRole('cell').nth(1)).toHaveText('1');
+    await expect(row).toContainText('Example');
+
+    await row.getByRole('button', { name: 'Example: synthetic CT' }).click();
+    const info = details(page).getByTestId('dataset-details');
+    await expect(info).toContainText('1 case');
+    await expect(info).toContainText(/[0-9a-f]{6} · 1 case/);
+    await expect(info).toContainText('ABDOMEN');
+    await page.keyboard.press('Escape');
+    await expect(info).toHaveCount(0);
+    await expect(row.getByRole('button', { name: 'Example: synthetic CT' })).toBeFocused();
+
+    // The page survives a reload; the address is its own.
+    await page.reload();
+    await expect(datasetsPage(page).getByTestId('dataset-row')).toHaveCount(1);
+    expect(external).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('add a folder of cases: headers read here, a preview, a typed name; export keeps year and month; delete asks', async ({ page }) => {
+    const errors = watchErrors(page);
+    const ct = {
+      SOPClassUID: '1.2.840.10008.5.1.4.1.1.2',
+      StudyInstanceUID: '1.2.826.0.1.1',
+      SeriesInstanceUID: '1.2.826.0.1.1.1',
+      Modality: 'CT',
+      BodyPartExamined: 'CHEST',
+      StudyDate: '20240311',
+      Manufacturer: 'Siemens',
+      ManufacturerModelName: 'Force',
+      Rows: 64,
+      Columns: 64,
+      PatientIdentityRemoved: 'YES',
+    };
+    const mr = {
+      SOPClassUID: '1.2.840.10008.5.1.4.1.1.4',
+      StudyInstanceUID: '1.2.826.0.1.1',
+      SeriesInstanceUID: '1.2.826.0.1.1.2',
+      Modality: 'MR',
+      StudyDate: '20240612',
+      Rows: 32,
+      Columns: 32,
+      PatientName: 'Doe^Jane',
+      PatientID: 'MRN77',
+    };
+    const seg = {
+      SOPClassUID: '1.2.840.10008.5.1.4.1.1.66.4',
+      StudyInstanceUID: '1.2.826.0.1.1',
+      SeriesInstanceUID: '1.2.826.0.1.1.3',
+      Modality: 'SEG',
+      ReferencedSeriesSequence: [{ SeriesInstanceUID: '1.2.826.0.1.1.1', ReferencedInstanceSequence: [] }],
+    };
+    await page.goto('/#/library/datasets');
+    await datasetsPage(page).getByTestId('datasets-add').click();
+    const sheet = page.getByRole('dialog', { name: 'Add a dataset' });
+    await expect(sheet).toBeVisible();
+    await sheet.getByTestId('dataset-files').setInputFiles([
+      await dicomFile('ct1.dcm', { ...ct, InstanceNumber: 1 }),
+      await dicomFile('ct2.dcm', { ...ct, InstanceNumber: 2 }),
+      await dicomFile('mr1.dcm', mr),
+      await dicomFile('seg.dcm', seg),
+      { name: 'readme.txt', mimeType: 'text/plain', buffer: Buffer.from('not dicom') },
+    ]);
+    const preview = sheet.getByTestId('dataset-preview');
+    await expect(preview).toContainText('2 cases, 1 with a reference');
+    await expect(preview).toContainText('CT 1, MR 1');
+    await expect(preview).toContainText('1 case not flagged as de-identified');
+    await expect(preview).toContainText('1 file skipped');
+    await expect(preview).toContainText('Pixel data is not read');
+    // The name is typed, never taken from a folder; Add waits for it.
+    const name = sheet.getByTestId('dataset-name');
+    await expect(name).toHaveValue('');
+    await expect(sheet.getByTestId('dataset-save')).toBeDisabled();
+    await name.fill('Chest and brain');
+    await sheet.getByTestId('dataset-save').click();
+    await expect(sheet).toBeHidden();
+
+    const row = datasetsPage(page).getByTestId('dataset-row').filter({ hasText: 'Chest and brain' });
+    await expect(row).toContainText('DICOM folder');
+    await expect(row.getByRole('cell').nth(1)).toHaveText('2');
+    await expect(row).toContainText('1 of 2');
+    // Saved: it opens in Details.
+    const info = details(page).getByTestId('dataset-details');
+    await expect(info).toContainText('Chest and brain');
+    await expect(info).toContainText('Mar 2024 to Jun 2024');
+    await expect(info).toContainText('Identifying attributes');
+
+    const download = page.waitForEvent('download');
+    await info.getByTestId('dataset-export').click();
+    const text = readFileSync(await (await download).path(), 'utf8');
+    expect(text).toContain(',2024-03,');
+    for (const phi of ['20240311', 'Doe', 'MRN77', 'ct1.dcm', '1.2.826.0.1.1.1', 'Chest and brain']) expect(text).not.toContain(phi);
+
+    await info.getByTestId('dataset-delete').click();
+    const confirm = page.getByRole('alertdialog', { name: 'Delete Chest and brain?' });
+    await confirm.getByRole('button', { name: 'Delete' }).click();
+    await expect(datasetsPage(page).getByText('No datasets yet')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test('the dataset Evaluate kept before the update is in the list, unchanged', async ({ page }) => {
+    const stored = {
+      schema: 'tamias.dicomdataset.v1',
+      builtAt: '2026-01-02T03:04:05.000Z',
+      manifest: {
+        schema: 'tamias.dataset.v1',
+        name: 'PATIENT_FOLDER',
+        task: 'segmentation',
+        cases: [
+          { caseId: 's-0123456789ab', imageName: 's-0123456789ab', referenceLabelName: 's-0123456789ab-SEG', groundTruthAvailable: true, modality: 'CT' },
+          { caseId: 's-ba9876543210', imageName: 's-ba9876543210', groundTruthAvailable: false, modality: 'MR' },
+        ],
+      },
+      derivedObjects: 1,
+      skipped: {},
+    };
+    await page.addInitScript((v) => localStorage.setItem('tamias.dicomdataset.v1__u_local-default', v), JSON.stringify(stored));
+    await page.goto('/#/library/manifest');
+    await expect(page).toHaveURL(/#\/library\/datasets$/);
+    const row = datasetsPage(page).getByTestId('dataset-row');
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText('Dataset from Evaluate');
+    await expect(row).not.toContainText('PATIENT_FOLDER');
+    await expect(row.getByRole('cell').nth(1)).toHaveText('2');
+    await expect(row).toContainText('1 of 2');
+    await expect(row).toContainText('2026-01-02');
+    await row.getByRole('button', { name: 'Dataset from Evaluate' }).click();
+    await details(page).getByRole('button', { name: 'History' }).click();
+    await expect(details(page).getByRole('list', { name: 'History' })).toContainText('Moved here from Evaluate › Analysis');
+  });
+
+  test('"Add a dataset…" in the palette opens the sheet on its folder button', async ({ page }) => {
+    await page.goto('/#/home');
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    const field = palette.getByRole('combobox', { name: 'Search or run a command' });
+    await expect(async () => {
+      if (!(await palette.isVisible())) await page.keyboard.press('Control+K');
+      await expect(field).toBeFocused({ timeout: 1000 });
+    }).toPass();
+    await field.fill('add a dataset');
+    await page.keyboard.press('Enter');
+    const sheet = page.getByRole('dialog', { name: 'Add a dataset' });
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByRole('button', { name: /Choose a folder/ })).toBeFocused();
+  });
+});

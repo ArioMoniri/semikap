@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Library › Datasets: several datasets per profile (#93).** Library has a page list, Models and
+  Datasets (`#/library/datasets`, also `#/library/manifest`). "Add a folder of cases" reads DICOM
+  headers on this device and shows a preview (cases, modality mix, references, de-identification)
+  before a typed name is saved; pixel data is not read and file and folder names are not kept.
+  Import a manifest and Download a template sit in the overflow menu. Details shows the summary,
+  properties, one Checks chip, the history and a short version; Export manifest (CSV) keeps the
+  study year and month and leaves out the name. A saved version never changes: reading the folder
+  again adds a version. The one manifest Evaluate › Analysis kept per profile moves into the list on
+  first read, with its cases unchanged; profile delete removes every dataset. Empty, the page offers
+  the bundled synthetic CT as a one-case example set. Palette: "Add a dataset…", "Datasets".
 - **Library: one place to add and manage models.** Library › Models is one list of every model in
   the profile (task, pathology, encoder and vision-language) with kind chips, search and a Details
   inspector (inputs, outputs, ONNX check, licence, source, try and remove). One Add model sheet,

@@ -351,6 +351,21 @@ const ENTRIES = [
     direction: 'n/a',
   },
   {
+    id: 'manifest',
+    label: 'Manifest',
+    technical: 'tamias.dataset.v1',
+    showTechnical: false,
+    definition: 'The list of cases in a dataset and what is known about each. No images, no file names.',
+    direction: 'n/a',
+  },
+  {
+    id: 'fingerprint',
+    label: 'Version',
+    technical: 'fingerprint',
+    definition: 'A short code computed from the case list and references. It changes when they change.',
+    direction: 'n/a',
+  },
+  {
     id: 'browser-storage',
     label: 'Browser storage',
     technical: 'OPFS',
