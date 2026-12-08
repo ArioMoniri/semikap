@@ -89,8 +89,8 @@ describe('command registry', () => {
     const ws = (id: WorkspaceId) => STATIC_COMMANDS.find((c) => c.id === `goto:${id}`);
     expect(ws('radiology')?.shortcut).toBe('Alt+Shift+1');
     expect(ws('pathology')?.shortcut).toBe('Alt+Shift+2');
-    expect(ws('benchmark')?.shortcut).toBe('Alt+Shift+3');
-    expect(ws('models')?.shortcut).toBe('Alt+Shift+4');
+    expect(ws('evaluate')?.shortcut).toBe('Alt+Shift+3');
+    expect(ws('library')?.shortcut).toBe('Alt+Shift+4');
     expect(ws('monitor')?.shortcut).toBe('Alt+Shift+5');
     expect(STATIC_COMMANDS.find((c) => c.id === 'goto:settings')?.shortcut).toBe('Alt+Shift+0');
   });
@@ -122,7 +122,7 @@ describe('command registry', () => {
     expect(HOME_TASKS).toHaveLength(4);
     for (const c of HOME_TASKS) expect(c.group).toBe('tasks');
     expect(HOME_TASKS.map((c) => [c.title, goesTo(c)])).toEqual([
-      ['Compare two models', { view: 'benchmark', panel: 'leaderboard' }],
+      ['Compare two models', { view: 'evaluate', panel: 'leaderboard' }],
       ['Check a model over time', { view: 'monitor', panel: 'overview' }],
       ['Review a study', { view: 'radiology', panel: 'data' }],
       ['Annotate', { view: 'radiology', panel: 'segment' }],
@@ -147,7 +147,7 @@ describe('command registry', () => {
 
   it('says where a command leads, as the page is named in the app', () => {
     expect(HOME_TASKS.map(commandPath)).toEqual([
-      'Benchmark › Leaderboard',
+      'Evaluate › Leaderboard',
       'Monitor › Overview',
       'Radiology › Data',
       'Radiology › Segment',
@@ -195,7 +195,8 @@ describe('rail labels', () => {
     expect(railItemLabel('monitor', 0)).toBe('Monitor');
     expect(railItemLabel('monitor', 1)).toBe('Monitor, 1 alert waiting');
     expect(railItemLabel('monitor', 2)).toBe('Monitor, 2 alerts waiting');
-    expect(railItemLabel('benchmark', 3)).toBe('Benchmark');
+    expect(railItemLabel('evaluate', 3)).toBe('Evaluate');
+    expect(railItemLabel('library', 3)).toBe('Library');
   });
 });
 
@@ -272,7 +273,12 @@ describe('search ranking', () => {
   it('"monitor alerts" finds Monitor › Alerts by workspace and tab name', () => {
     const hits = flat('monitor alerts');
     expect(hits.slice(0, 3).map(commandPath)).toContain('Monitor › Alerts');
-    expect(flat('benchmark leaderboard').slice(0, 3).map(commandPath)).toContain('Benchmark › Leaderboard');
+    expect(flat('evaluate leaderboard').slice(0, 3).map(commandPath)).toContain('Evaluate › Leaderboard');
+    // The old workspace names still find the renamed workspaces (UX spec §9.2).
+    expect(flat('benchmark leaderboard').slice(0, 3).map(commandPath)).toContain('Evaluate › Leaderboard');
+    expect(flat('benchmark').map((c) => c.id)).toContain('goto:evaluate');
+    expect(flat('library').map((c) => c.id)).toContain('goto:library');
+    expect(flat('models').map((c) => c.id)).toContain('goto:library');
   });
 
   it('"lock" finds Freeze comparison', () => {
@@ -288,7 +294,7 @@ describe('search ranking', () => {
   it('finds the Labels settings row and the Readers section', () => {
     expect(flat('label schema')[0]?.id).toBe('setting:label-schema');
     const readers = flat('consensus').find((c) => c.id === 'task:readers');
-    expect(goesTo(readers)).toEqual({ view: 'benchmark', panel: 'score' });
+    expect(goesTo(readers)).toEqual({ view: 'evaluate', panel: 'score' });
   });
 
   it('"theme" puts the Theme setting first', () => {
@@ -382,7 +388,7 @@ describe('Enter runs the best match (review M2, M3)', () => {
   });
 
   const EXPECTED: Array<[string, string | { view: string; panel?: string }]> = [
-    ['dice', { view: 'benchmark', panel: 'score' }],
+    ['dice', { view: 'evaluate', panel: 'score' }],
     ['hd95', 'help:hd95'],
     ['hausdorff', 'help:hd95'],
     ['auroc', 'task:compare-auroc'],
@@ -403,10 +409,10 @@ describe('Enter runs the best match (review M2, M3)', () => {
     ['token', 'setting:huggingface-token'],
     ['theme', 'setting:theme'],
     ['sam', 'task:segment-sam'],
-    ['bootstrap', { view: 'benchmark', panel: 'leaderboard' }],
-    ['confidence interval', { view: 'benchmark', panel: 'leaderboard' }],
-    ['wilcoxon', { view: 'benchmark', panel: 'leaderboard' }],
-    ['bland altman', { view: 'benchmark', panel: 'analysis' }],
+    ['bootstrap', { view: 'evaluate', panel: 'leaderboard' }],
+    ['confidence interval', { view: 'evaluate', panel: 'leaderboard' }],
+    ['wilcoxon', { view: 'evaluate', panel: 'leaderboard' }],
+    ['bland altman', { view: 'evaluate', panel: 'analysis' }],
     ['webgpu', 'setting:cpu-threads'],
     ['gpu', 'setting:cpu-threads'],
     ['ece', 'help:brier'],
@@ -448,11 +454,11 @@ describe('Enter runs the best match (review M2, M3)', () => {
 
 describe('navigation', () => {
   it('goes to a panel, showing and expanding its workspace', () => {
-    const start = { ...defaultNav(), collapsed: { ...defaultNav().collapsed, benchmark: true } };
-    const nav = goTo(start, { view: 'benchmark', panel: 'traces' });
-    expect(nav.view).toBe('benchmark');
-    expect(nav.panel.benchmark).toBe('traces');
-    expect(nav.collapsed.benchmark).toBe(false);
+    const start = { ...defaultNav(), collapsed: { ...defaultNav().collapsed, evaluate: true } };
+    const nav = goTo(start, { view: 'evaluate', panel: 'traces' });
+    expect(nav.view).toBe('evaluate');
+    expect(nav.panel.evaluate).toBe('traces');
+    expect(nav.collapsed.evaluate).toBe(false);
     const mon = goTo(nav, { view: 'monitor', panel: 'alerts' });
     expect(mon.view).toBe('monitor');
     expect(mon.panel.monitor).toBe('alerts');
@@ -468,7 +474,7 @@ describe('navigation', () => {
   });
 
   it('goes Home, keeping each workspace as it was', () => {
-    const start = selectPanel(defaultNav(), 'benchmark', 'traces');
+    const start = selectPanel(defaultNav(), 'evaluate', 'traces');
     const nav = goTo(start, { view: 'home' });
     expect(nav.view).toBe('home');
     expect(nav.panel).toEqual(start.panel);
@@ -476,8 +482,8 @@ describe('navigation', () => {
   });
 
   it('a workspace without a panel keeps the panel it had', () => {
-    const nav = goTo(selectPanel(defaultNav(), 'benchmark', 'traces'), { view: 'radiology' });
-    expect(goTo(nav, { view: 'benchmark' }).panel.benchmark).toBe('traces');
+    const nav = goTo(selectPanel(defaultNav(), 'evaluate', 'traces'), { view: 'radiology' });
+    expect(goTo(nav, { view: 'evaluate' }).panel.evaluate).toBe('traces');
   });
 });
 

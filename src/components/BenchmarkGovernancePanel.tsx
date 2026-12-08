@@ -205,8 +205,8 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
   };
   const links: Record<keyof typeof ready, ReactNode> = {
     'model-card': <PrerequisiteLink href="#/radiology/model">Open Radiology</PrerequisiteLink>,
-    definition: <PrerequisiteLink href="#/models/registry">Open Models</PrerequisiteLink>,
-    'reference-set': <PrerequisiteLink href="#/benchmark/score">Score cases</PrerequisiteLink>,
+    definition: <PrerequisiteLink href="#/library/registry">Open Library</PrerequisiteLink>,
+    'reference-set': <PrerequisiteLink href="#/evaluate/score">Score cases</PrerequisiteLink>,
   };
   const items = governancePrerequisites({
     loadedModel: ready['model-card'],

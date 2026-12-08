@@ -138,7 +138,7 @@ test.describe('with no third-party hosts', () => {
   }) => {
     const external = await blockOtherOrigins(context, new URL(baseURL!).origin);
     const errors = watchErrors(page);
-    await page.goto('/#/models/foundation');
+    await page.goto('/#/library/foundation');
     const models = page.getByRole('region', { name: 'Models and runs' });
     await models.getByRole('button', { name: 'Try with example data' }).click();
     const emb = page.getByTestId('foundation-embedding-results');
@@ -202,7 +202,7 @@ test.describe('offline, with the service worker installed', () => {
     const models = page.getByRole('region', { name: 'Models and runs' });
     await context.setOffline(true);
     try {
-      await page.goto('/#/models/foundation');
+      await page.goto('/#/library/foundation');
       await page.reload();
       const t0 = Date.now();
       await models.getByRole('button', { name: 'Try with example data' }).click();

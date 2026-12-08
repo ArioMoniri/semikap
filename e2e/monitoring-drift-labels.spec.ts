@@ -39,7 +39,7 @@ function imageFolder(name: string, prefixes: string[], copies: number): string {
 test('embedding drift: two image folders, alarms with the other drift alarms, saved reference set', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#/foundation');
+  await page.goto('/#/library/foundation');
   await page.getByTestId('foundation-manifest-input').setInputFiles(join(FX, 'toy_encoder.json'));
   await page.getByTestId('foundation-model-files').setInputFiles(join(FX, 'toy_encoder.onnx'));
   await page.getByTestId('foundation-load-files').click();

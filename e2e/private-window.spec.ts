@@ -50,11 +50,11 @@ test('the app starts without an error and says once that nothing will be kept', 
   expect(errors).toEqual([]);
 });
 
-test('Benchmark, Import results keeps the imported rows for the session', async ({ page }) => {
+test('Evaluate, Import results keeps the imported rows for the session', async ({ page }) => {
   const errors = await blockStorage(page);
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Benchmark' }).click();
-  await page.getByRole('navigation', { name: 'Benchmark' }).getByRole('button', { name: /^Import results/ }).click();
+  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Evaluate' }).click();
+  await page.getByRole('navigation', { name: 'Evaluate' }).getByRole('button', { name: /^Import results/ }).click();
   await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({
     name: 'two-models.csv',
     mimeType: 'text/csv',

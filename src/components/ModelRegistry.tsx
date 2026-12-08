@@ -185,7 +185,7 @@ export function ModelRegistry({
         <div className="flex items-center justify-between gap-2">
           <div className="text-body text-muted">
             {count(entries.length, 'model')} in this profile: added here or loaded in Radiology. Batch runs in
-            Benchmark choose from this list.
+            Evaluate choose from this list.
           </div>
           <Button variant={adding ? 'secondary' : 'primary'} onClick={() => setAdding((a) => !a)} aria-expanded={adding}>
             {adding ? 'Close' : <><Plus /> Add model</>}

@@ -49,7 +49,7 @@ export function Section({
   );
 }
 
-/** Page title for full-width workspaces (Benchmark, Models, Settings). */
+/** Page title for full-width workspaces (Evaluate, Library, Settings). */
 export function PageHeader({
   title,
   description,

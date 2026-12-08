@@ -277,7 +277,7 @@ export function EmbeddingDriftPanel({
           title="Load an image encoder to compare images"
           actions={
             <a
-              href="#/models/foundation"
+              href="#/library/foundation"
               className="inline-flex h-7 items-center rounded-sm border border-line-control px-2.5 text-body-sm text-fg hover:border-muted"
             >
               Open Foundation models
@@ -295,7 +295,7 @@ export function EmbeddingDriftPanel({
       <div className="font-medium text-fg">Embedding drift</div>
       <p className="text-caption text-subtle">
         Compares what the images look like to an image encoder, not only the DICOM header: a reference set against a current
-        set, embedded on this device. Load an encoder under Models, Foundation models.
+        set, embedded on this device. Load an encoder under Library, Foundation models.
       </p>
 
       <label className="flex flex-wrap items-center gap-2 text-muted">

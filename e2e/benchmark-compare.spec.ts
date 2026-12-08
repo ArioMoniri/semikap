@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 /**
- * Paired model comparison and step-level trace scoring inside the Benchmark panel.
+ * Paired model comparison and step-level trace scoring inside the Evaluate workspace.
  * Records are seeded through the results-import ("Excel") path, so no viewer run
  * or model is needed.
  */
@@ -34,14 +34,14 @@ async function openBenchmark(page: Page): Promise<void> {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Benchmark' }).click();
+  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Evaluate' }).click();
   await expect(page.getByRole('heading', { name: 'Score cases', level: 1 })).toBeVisible();
   expect(errors).toEqual([]);
 }
 
-/** Opens a page from the Benchmark side navigation. */
+/** Opens a page from the Evaluate side navigation. */
 async function openPage(page: Page, name: string): Promise<void> {
-  await page.getByRole('navigation', { name: 'Benchmark' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  await page.getByRole('navigation', { name: 'Evaluate' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
 }
 

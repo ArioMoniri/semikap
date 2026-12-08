@@ -8,12 +8,12 @@ import * as dcmjsNs from 'dcmjs';
  * score and missed lesions.
  */
 
-async function openWorkspace(page: Page, name: 'Benchmark' | 'Models'): Promise<void> {
+async function openWorkspace(page: Page, name: 'Evaluate' | 'Library'): Promise<void> {
   await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name }).click();
 }
 
 async function openBenchmarkPage(page: Page, name: string): Promise<void> {
-  await page.getByRole('navigation', { name: 'Benchmark' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  await page.getByRole('navigation', { name: 'Evaluate' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
 }
 
@@ -26,7 +26,7 @@ function trackErrors(page: Page): string[] {
 test('a registered model shows its browser-runtime check and exports its record', async ({ page }) => {
   const errors = trackErrors(page);
   await page.goto('/');
-  await openWorkspace(page, 'Models');
+  await openWorkspace(page, 'Library');
   await page.getByRole('button', { name: 'Add model' }).first().click();
   await page.getByLabel('ONNX file').setInputFiles({
     name: 'threshold_seg.onnx',
@@ -59,7 +59,7 @@ test('a registered model shows its browser-runtime check and exports its record'
 test('classification shows a threshold table whose Youden row moves the threshold', async ({ page }) => {
   const errors = trackErrors(page);
   await page.goto('/');
-  await openWorkspace(page, 'Benchmark');
+  await openWorkspace(page, 'Evaluate');
   await openBenchmarkPage(page, 'Classification and detection');
   const classify = page.getByRole('region', { name: 'Classification', exact: true });
   const rows = ['caseId,label,score', 'a,1,0.9', 'b,0,0.2', 'c,1,0.7', 'd,0,0.4', 'e,1,0.45', 'f,0,0.1'];
@@ -79,7 +79,7 @@ test('classification shows a threshold table whose Youden row moves the threshol
 test('detection reports the FROC score and lists missed lesions', async ({ page }) => {
   const errors = trackErrors(page);
   await page.goto('/');
-  await openWorkspace(page, 'Benchmark');
+  await openWorkspace(page, 'Evaluate');
   await openBenchmarkPage(page, 'Classification and detection');
   const detect = page.getByRole('region', { name: 'Detection', exact: true });
   const refs = [
@@ -120,7 +120,7 @@ test('the runtime log is summarised by model and environment, with failures', as
   const log = [sample('a', true, 1000, 'Chrome'), sample('b', true, 1200, 'Chrome'), sample('c', false, 30, 'Chrome'), sample('d', true, 3000, 'Firefox')];
   await page.addInitScript((value) => localStorage.setItem('tamias.runtime.v1__u_local-default', value), JSON.stringify(log));
   await page.goto('/');
-  await openWorkspace(page, 'Benchmark');
+  await openWorkspace(page, 'Evaluate');
   await openBenchmarkPage(page, 'Analysis and governance');
   const table = page.getByRole('table', { name: 'Runtime by model and environment' });
   await expect(table.getByRole('row')).toHaveCount(3);
@@ -188,7 +188,7 @@ test('a DICOM folder becomes a case-level dataset manifest without identifying v
     ReferencedSeriesSequence: [{ SeriesInstanceUID: '1.2.826.0.1.1.1', ReferencedInstanceSequence: [] }],
   };
   await page.goto('/');
-  await openWorkspace(page, 'Benchmark');
+  await openWorkspace(page, 'Evaluate');
   await openBenchmarkPage(page, 'Analysis and governance');
   const block = page.getByRole('region', { name: 'Dataset manifest' });
   await block.getByTestId('dicom-dataset-files').setInputFiles([
@@ -230,7 +230,7 @@ test('the report has models, case-level outputs and runtime, prints, and each mo
   };
   await page.addInitScript((value) => localStorage.setItem('tamias.runtime.v1__u_local-default', value), JSON.stringify([sample]));
   await page.goto('/');
-  await openWorkspace(page, 'Benchmark');
+  await openWorkspace(page, 'Evaluate');
   await openBenchmarkPage(page, 'Import results');
   const results = ['caseId,model,dice,hd95', 'c1,Alpha,0.91,3', 'c2,Alpha,0.62,7', 'c1,Beta,0.8,4'].join('\n');
   await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({
@@ -281,7 +281,7 @@ function unzip(zip: Buffer): Map<string, string> {
 test('governance locks the scored set, binds the definition, bundles everything and drafts CLAIM 2024', async ({ page }) => {
   const errors = trackErrors(page);
   await page.goto('/');
-  await openWorkspace(page, 'Benchmark');
+  await openWorkspace(page, 'Evaluate');
   await openBenchmarkPage(page, 'Import results');
   const results = ['caseId,model,dice,hd95', 'c1,Alpha,0.91,3', 'c2,Alpha,0.62,7', 'c1,Beta,0.8,4'].join('\n');
   await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({
@@ -320,7 +320,7 @@ test('governance locks the scored set, binds the definition, bundles everything 
 test('the bundle asks before using names that look like identifiers, and ships only pseudonyms', async ({ page }) => {
   const errors = trackErrors(page);
   await page.goto('/');
-  await openWorkspace(page, 'Benchmark');
+  await openWorkspace(page, 'Evaluate');
   await openBenchmarkPage(page, 'Import results');
   const results = ['caseId,model,dice,hd95', 'DOE_JANE_19650412,Alpha,0.91,3', 'MRN_1234567,Alpha,0.62,7'].join('\n');
   await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({

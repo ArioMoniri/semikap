@@ -58,7 +58,7 @@ export function batchPrerequisites(s: { models: number }): Prerequisite[] {
   return [
     {
       id: 'models',
-      label: `Add two models under Models (${Math.min(s.models, 2)} of 2)`,
+      label: `Add two models under Library (${Math.min(s.models, 2)} of 2)`,
       done: s.models >= 2,
     },
   ];
@@ -75,12 +75,12 @@ export function governancePrerequisites(s: {
       id: 'model-card',
       // The card needs the model's metadata: the loaded model's, or what the
       // registry kept for a model added or cached before.
-      label: 'Load a model in Radiology, or add one under Models, for its model card',
+      label: 'Load a model in Radiology, or add one under Library, for its model card',
       done: s.loadedModel || s.registered > 0,
     },
     {
       id: 'definition',
-      label: 'Add a model under Models to freeze the comparison',
+      label: 'Add a model under Library to freeze the comparison',
       done: s.registered > 0,
     },
     {

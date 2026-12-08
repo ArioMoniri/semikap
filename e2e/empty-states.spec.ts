@@ -7,7 +7,7 @@ import { expect, test } from '@playwright/test';
  */
 
 test('the empty Leaderboard loads the example results and lights up', async ({ page }) => {
-  await page.goto('/#/benchmark/leaderboard');
+  await page.goto('/#/evaluate/leaderboard');
   await expect(page.getByText('Your comparisons will appear here')).toBeVisible();
   await page.getByRole('button', { name: 'Try with example data' }).click();
   await expect(page.getByRole('table', { name: 'Model ranking' })).toContainText('nnUNet-3d');
@@ -15,7 +15,7 @@ test('the empty Leaderboard loads the example results and lights up', async ({ p
 });
 
 test('Options rows are keyboard operable and remembered per profile', async ({ page }) => {
-  await page.goto('/#/benchmark/leaderboard');
+  await page.goto('/#/evaluate/leaderboard');
   await page.getByRole('button', { name: 'Try with example data' }).click();
   const paired = page.locator('section[aria-label="Paired model comparison"]');
   const options = paired.getByRole('button', { name: /^Options/ });
@@ -40,7 +40,7 @@ test('Monitor and Agent traces offer their bundled examples', async ({ page }) =
   await monitoring.getByRole('button', { name: 'Use the sample records' }).click();
   await expect(monitoring).toContainText('200 exams');
 
-  await page.goto('/#/benchmark/traces');
+  await page.goto('/#/evaluate/traces');
   const traces = page.getByRole('region', { name: 'Diagnostic trace evaluation' });
   await expect(traces).not.toContainText('examples/');
   await traces.getByRole('button', { name: 'Use the example work-up' }).click();
@@ -48,7 +48,7 @@ test('Monitor and Agent traces offer their bundled examples', async ({ page }) =
 });
 
 test('Classification loads its example; Detection offers a template', async ({ page }) => {
-  await page.goto('/#/benchmark/tasks');
+  await page.goto('/#/evaluate/tasks');
   const classify = page.getByRole('region', { name: 'Classification', exact: true });
   await classify.getByRole('button', { name: 'Try with example data' }).click();
   // The example has a score column per model, so it asks which one to use.
@@ -63,7 +63,7 @@ test('Classification loads its example; Detection offers a template', async ({ p
 });
 
 test('collapsing the scores-file tools keeps the loaded file and its result', async ({ page }) => {
-  await page.goto('/#/benchmark/leaderboard');
+  await page.goto('/#/evaluate/leaderboard');
   const row = page.getByRole('button', { name: /^Compare two classifiers from a scores file/ });
   await row.click();
   const roc = page.getByRole('region', { name: 'AUROC comparison' });
@@ -81,7 +81,7 @@ test('collapsing the scores-file tools keeps the loaded file and its result', as
 });
 
 test('the scores-file tools have their own α, with Reset that keeps focus in the row', async ({ page }) => {
-  await page.goto('/#/benchmark/leaderboard');
+  await page.goto('/#/evaluate/leaderboard');
   await page.getByRole('button', { name: /^Compare two classifiers from a scores file/ }).click();
   const toggle = page.getByRole('button', { name: /^Significance/ });
   await expect(toggle).toContainText('α 0.05 (95% CI)');
@@ -98,7 +98,7 @@ test('the scores-file tools have their own α, with Reset that keeps focus in th
 });
 
 test('choosing a file keeps focus on the picker that was used', async ({ page }) => {
-  await page.goto('/#/benchmark/tasks');
+  await page.goto('/#/evaluate/tasks');
   const classify = page.getByRole('region', { name: 'Classification', exact: true });
   const choose = classify.getByRole('button', { name: 'Choose file…' });
   await choose.focus();
@@ -127,7 +127,7 @@ test.describe('when an example cannot be fetched', () => {
 
   test('the empty state says so instead of failing silently', async ({ page }) => {
     await page.route(/\/assets\/pe-workup[^/]*\.js$/, (route) => route.abort());
-    await page.goto('/#/benchmark/traces');
+    await page.goto('/#/evaluate/traces');
     const traces = page.getByRole('region', { name: 'Diagnostic trace evaluation' });
     await traces.getByRole('button', { name: 'Use the example work-up' }).click();
     await expect(traces.getByRole('alert')).toContainText('Could not load the example:');

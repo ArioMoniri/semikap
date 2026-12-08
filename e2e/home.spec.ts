@@ -66,7 +66,7 @@ test('a first run (nothing stored, no hash) lands on Home', async ({ page }) => 
 test('each task card and link opens the page it names', async ({ page }) => {
   const errors = watchErrors(page);
   const benchmarkPage = (title: string) => async () => {
-    await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+    await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
   };
   const monitorPage = (title: string) => async () => {
@@ -78,14 +78,14 @@ test('each task card and link opens the page it names', async ({ page }) => {
     await expect(selectedTab(page, 'Radiology panels')).toHaveText(tab);
   };
   const cards: Array<[string, () => Promise<void>, RegExp]> = [
-    ['Compare two models', benchmarkPage('Leaderboard'), /#\/benchmark\/leaderboard$/],
+    ['Compare two models', benchmarkPage('Leaderboard'), /#\/evaluate\/leaderboard$/],
     ['Check a model over time', monitorPage('Overview'), /#\/monitor\/overview$/],
     ['Review a study', radiologyTab('Data'), /#\/radiology\/data$/],
     ['Annotate', radiologyTab('Segment'), /#\/radiology\/segment$/],
   ];
   for (const [name, landed, url] of cards) {
     await gotoHome(page);
-    await expect(card(page, name)).toContainText(/Opens (Benchmark|Monitor|Radiology) › /);
+    await expect(card(page, name)).toContainText(/Opens (Evaluate|Monitor|Radiology) › /);
     await card(page, name).click();
     await landed();
     await expect(page).toHaveURL(url);
@@ -96,7 +96,7 @@ test('each task card and link opens the page it names', async ({ page }) => {
     [
       'Try a foundation model',
       async () => {
-        await expect(page.getByRole('main', { name: 'Models' })).toBeVisible();
+        await expect(page.getByRole('main', { name: 'Library' })).toBeVisible();
         await expect(page.getByRole('heading', { level: 1, name: 'Foundation models' })).toBeVisible();
       },
     ],
@@ -113,15 +113,15 @@ test('each task card and link opens the page it names', async ({ page }) => {
 test('returning users land where they left off; the wordmark goes Home', async ({ page }) => {
   await page.goto('/');
   await expect(home(page)).toBeVisible();
-  await rail(page).getByRole('button', { name: 'Benchmark', exact: true }).click();
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await rail(page).getByRole('button', { name: 'Evaluate', exact: true }).click();
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
   await expect(home(page)).toHaveCount(0);
   // No hash: the stored view wins over Home.
   await page.goto('/');
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
-  await expect(page).toHaveURL(/#\/benchmark\/score$/);
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
+  await expect(page).toHaveURL(/#\/evaluate\/score$/);
 
   await page.getByRole('button', { name: 'TAMIAS Home' }).click();
   await expect(home(page)).toBeVisible();
@@ -129,7 +129,7 @@ test('returning users land where they left off; the wordmark goes Home', async (
   await expect(home(page)).toBeFocused();
   // Back returns to the workspace.
   await page.goBack();
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
   // Settings opened from Home exits to Home.
   await page.goto('/#/home');
   await rail(page).getByRole('button', { name: 'Settings', exact: true }).click();
@@ -139,11 +139,11 @@ test('returning users land where they left off; the wordmark goes Home', async (
 
 test('the rail shows every label as text, untruncated at 64 px', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto('/#/benchmark');
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await page.goto('/#/evaluate');
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
   const box = await rail(page).boundingBox();
   expect(box?.width).toBe(64);
-  for (const label of ['Home', 'Radiology', 'Pathology', 'Benchmark', 'Models', 'Settings']) {
+  for (const label of ['Home', 'Radiology', 'Pathology', 'Evaluate', 'Library', 'Settings']) {
     const text = rail(page).getByText(label, { exact: true });
     await expect(text).toBeVisible();
     const fit = await text.evaluate((el) => {
@@ -158,7 +158,7 @@ test('the rail shows every label as text, untruncated at 64 px', async ({ page }
     expect(fit, label).toEqual({ overflow: false, inside: true, size: '11px' });
   }
   // The active item keeps its accent bar and aria-current; the tooltip gives the shortcut.
-  const bench = rail(page).getByRole('button', { name: 'Benchmark', exact: true });
+  const bench = rail(page).getByRole('button', { name: 'Evaluate', exact: true });
   await expect(bench).toHaveAttribute('aria-current', 'page');
   await bench.hover();
   await expect(bench.getByRole('tooltip')).toHaveText('Alt+Shift+3');
@@ -185,13 +185,13 @@ test('keyboard: Tab reaches the rail and the cards, Enter opens', async ({ page 
     await page.keyboard.press('Tab');
   }
   await expect(compare).toBeFocused();
-  await expect(compare).toHaveAccessibleDescription(/same cases.*Opens Benchmark › Leaderboard/);
+  await expect(compare).toHaveAccessibleDescription(/same cases.*Opens Evaluate › Leaderboard/);
   await page.keyboard.press('Tab');
   await expect(card(page, 'Check a model over time')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Leaderboard' })).toBeVisible();
-  await expect(page.locator('main[data-view="benchmark"]')).toBeFocused();
+  await expect(page.locator('main[data-view="evaluate"]')).toBeFocused();
 });
 
 test('the checklist hides, stays hidden, and comes back from the palette', async ({ page }) => {
@@ -211,7 +211,7 @@ test('the checklist hides, stays hidden, and comes back from the palette', async
 
   // From another workspace: the command shows it and goes Home.
   await page.keyboard.press('Alt+Shift+3');
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
   await openPalette(page);
   await field(page).fill('show getting started');
   await expect(palette(page).getByRole('option', { selected: true })).toContainText(
@@ -232,7 +232,7 @@ test('the checklist reads real state and Start opens the step', async ({ page })
   await expect(selectedTab(page, 'Radiology panels')).toHaveText('Data');
 
   // Load the bundled example pair on the Leaderboard: "Compare two models" is done.
-  await page.goto('/#/benchmark/leaderboard');
+  await page.goto('/#/evaluate/leaderboard');
   const board = page.getByRole('region', { name: 'Leaderboard', exact: true });
   await board.getByRole('button', { name: 'Try with example data' }).click();
   await expect(board.getByRole('button', { name: 'Try with example data' })).toHaveCount(0);
@@ -270,7 +270,7 @@ test('the checklist reads real state and Start opens the step', async ({ page })
 test('a profile created from Home starts its own checklist at 0 of 5', async ({ page }) => {
   page.on('dialog', (d) => void d.accept());
   // Local compares the two example models: 1 of 5.
-  await page.goto('/#/benchmark/leaderboard');
+  await page.goto('/#/evaluate/leaderboard');
   const board = page.getByRole('region', { name: 'Leaderboard', exact: true });
   await board.getByRole('button', { name: 'Try with example data' }).click();
   await expect(board.getByRole('button', { name: 'Try with example data' })).toHaveCount(0);
@@ -386,15 +386,15 @@ test('recent files reopen where they came from, with local relative times', asyn
 });
 
 test('the rail is one Tab stop; arrows, Home and End move along it', async ({ page }) => {
-  await page.goto('/#/benchmark');
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await page.goto('/#/evaluate');
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
   const items = rail(page).getByRole('button');
-  // Home, Radiology, Pathology, Benchmark, Monitor, Models, Settings.
+  // Home, Radiology, Pathology, Evaluate, Monitor, Library, Settings.
   await expect(items).toHaveCount(7);
   // Only the active item is in the Tab order.
   const stops = await items.evaluateAll((els) => els.filter((el) => (el as HTMLElement).tabIndex === 0).length);
   expect(stops).toBe(1);
-  await rail(page).getByRole('button', { name: 'Benchmark', exact: true }).focus();
+  await rail(page).getByRole('button', { name: 'Evaluate', exact: true }).focus();
   await page.keyboard.press('End');
   await expect(rail(page).getByRole('button', { name: 'Settings', exact: true })).toBeFocused();
   await page.keyboard.press('Home');
@@ -406,8 +406,8 @@ test('the rail is one Tab stop; arrows, Home and End move along it', async ({ pa
   expect(await page.evaluate(() => !!document.activeElement?.closest('[data-rail]'))).toBe(false);
   await page.keyboard.press('Shift+Tab');
   await expect(rail(page).getByRole('button', { name: 'Settings', exact: true })).toBeFocused();
-  // Moving focus does not switch: still on Benchmark.
-  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  // Moving focus does not switch: still on Evaluate.
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
 });
 
 test('the "Also:" links describe themselves to screen readers', async ({ page }) => {
@@ -436,7 +436,7 @@ test('forced colours: the active rail item, the progress bar and primary buttons
   expect(a.width).toBeGreaterThanOrEqual(2);
   expect(a.color).not.toMatch(transparent);
   // Another item has none: the outline is what marks the active one.
-  const other = await rail(page).getByRole('button', { name: 'Models', exact: true }).evaluate(edge, 'outline');
+  const other = await rail(page).getByRole('button', { name: 'Library', exact: true }).evaluate(edge, 'outline');
   expect(other.style).toBe('none');
 
   const bar = await checklist(page).getByRole('progressbar').evaluate(edge, 'border');
@@ -492,8 +492,8 @@ test('Alt+Shift digits open the same workspaces as before, from Home', async ({ 
   await expect(home(page)).toBeVisible();
   const keys: Array<[string, string]> = [
     ['Alt+Shift+1', 'Radiology'],
-    ['Alt+Shift+3', 'Benchmark'],
-    ['Alt+Shift+4', 'Models'],
+    ['Alt+Shift+3', 'Evaluate'],
+    ['Alt+Shift+4', 'Library'],
     ['Alt+Shift+0', 'Settings'],
   ];
   for (const [key, view] of keys) {

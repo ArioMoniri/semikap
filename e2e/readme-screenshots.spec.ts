@@ -31,7 +31,7 @@ async function save(page: Page, name: string): Promise<void> {
 }
 
 async function openBenchmarkPage(page: Page, name: string): Promise<void> {
-  await page.getByRole('navigation', { name: 'Benchmark' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  await page.getByRole('navigation', { name: 'Evaluate' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
 }
 
@@ -64,7 +64,7 @@ test('radiology: CT with a model segmentation', async ({ browser }) => {
 
 test('benchmark: paired comparison of models on the same cases', async ({ browser }) => {
   const page = await newPage(browser);
-  await page.goto('/#/benchmark');
+  await page.goto('/#/evaluate');
   await openBenchmarkPage(page, 'Import results');
   await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles('examples/results/segmentation-results.csv');
   await expect(page.getByText(/Imported \d+ rows/)).toBeVisible();

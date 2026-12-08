@@ -179,6 +179,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **Benchmark is now Evaluate, and Models is now Library** (UX spec §9.2). The rail, page titles,
+  command palette, Home, getting started, Settings › Keyboard and the copy that names them use the
+  new names; the layout is unchanged and Alt+Shift+3 and Alt+Shift+4 still open them. Addresses are
+  `#/evaluate/<tab>` and `#/library/<tab>`. Old links keep working: `#/benchmark/<tab>` opens the
+  same tab in Evaluate, `#/models/<tab>` and `#/foundation` open Library, and the Monitoring links
+  still open Monitor. A workspace, tab or collapsed panel saved by an older version reopens under
+  the new name. The palette still finds both by their old names. Exports and the audit log are
+  unchanged.
 - **Paired comparisons count patients, not cases, when patients have several cases.** The paired
   t-test, the Holm/BH significance marks, the rank, TOST and the verdict now use per-patient mean
   differences (df = patients − 1) whenever some patient has more than one shared case. This changes

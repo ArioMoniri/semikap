@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 /** #56: out-of-range metrics are refused, never ranked; a percent column gets a one-click fix. */
 test('Import results refuses out-of-range metrics and offers to divide a percent column by 100', async ({ page }) => {
-  await page.goto('/#/benchmark/import');
+  await page.goto('/#/evaluate/import');
   const picker = page.getByLabel('Results file (.csv, .tsv or .xlsx)');
 
   // The tester's file: Dice in percent on one row, IoU above 1, negative distances.

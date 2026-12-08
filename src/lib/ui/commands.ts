@@ -11,6 +11,7 @@ import { recentWorkspace, type RecentFile } from '../state/recent-files';
 import { formatLocalDateTime, relativeTime } from './format';
 import { GLOSSARY, termLabel } from './glossary';
 import {
+  LEGACY_VIEWS,
   PANELS,
   WORKSPACES,
   panelAliases,
@@ -29,8 +30,8 @@ export const VIEW_TITLES: Record<View, string> = {
   home: 'Home',
   radiology: 'Radiology',
   pathology: 'Pathology',
-  benchmark: 'Benchmark',
-  models: 'Models',
+  evaluate: 'Evaluate',
+  library: 'Library',
   monitor: 'Monitor',
   settings: 'Settings',
 };
@@ -54,7 +55,7 @@ const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint
     export: { title: 'Export', hint: 'Save the result and a report' },
   },
   pathology: {},
-  benchmark: {
+  evaluate: {
     score: { title: 'Score cases', hint: 'Reference, score, batch' },
     import: { title: 'Import results', hint: 'From a spreadsheet' },
     leaderboard: { title: 'Leaderboard', hint: 'Paired comparison' },
@@ -62,7 +63,7 @@ const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint
     analysis: { title: 'Analysis and governance', hint: 'Subgroups, model cards' },
     traces: { title: 'Agent traces', hint: 'Step-level scoring' },
   },
-  models: {
+  library: {
     registry: { title: 'Task models', hint: 'ONNX segmentation models' },
     foundation: { title: 'Foundation models', hint: 'Encoders, JEPA, VLMs' },
   },
@@ -297,7 +298,7 @@ export interface Command {
   group: CommandGroup;
   /** Other words that find it: aliases, old names (spec 9.2), technical names. */
   keywords: readonly string[];
-  /** Where it leads, shown on the right ("Benchmark", "Settings"). */
+  /** Where it leads, shown on the right ("Evaluate", "Settings"). */
   where: string;
   /** Keyboard shortcut that does the same, e.g. "Alt+Shift+1". */
   shortcut?: string;
@@ -309,8 +310,9 @@ const VIEW_KEYWORDS: Record<View, string[]> = {
   home: ['go to home', 'start', 'start page', 'what do you want to do', 'recent', 'continue'],
   radiology: ['review', 'viewer', 'ohif', 'ct', 'mr', 'scan', 'study'],
   pathology: ['review', 'slide', 'whole-slide', 'wsi', 'microscope', 'histology'],
-  benchmark: ['evaluate', 'evaluation', 'compare', 'comparisons'],
-  models: ['library', 'model library'],
+  // The old names (Benchmark, Models) still find them.
+  evaluate: ['benchmark', 'evaluation', 'compare', 'comparisons'],
+  library: ['models', 'model library'],
   monitor: ['monitoring', 'over time', 'deployed model', 'alerts'],
   settings: ['preferences', 'options', 'configuration'],
 };
@@ -323,7 +325,7 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
     export: ['save', 'download', 'dicom seg', 'report'],
   },
   pathology: {},
-  benchmark: {
+  evaluate: {
     score: [
       'score against a reference',
       'dice',
@@ -355,9 +357,9 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
     ],
     traces: ['agent work-ups', 'agent', 'reasoning'],
   },
-  models: {
-    registry: ['library', 'onnx', 'add a model', 'segmentation models'],
-    foundation: ['encoders and vision-language models', 'encoders', 'vlm', 'jepa', 'library'],
+  library: {
+    registry: ['models', 'onnx', 'add a model', 'segmentation models'],
+    foundation: ['encoders and vision-language models', 'encoders', 'vlm', 'jepa', 'models'],
   },
   monitor: {
     overview: ['status', 'ok', 'watch', 'alert', 'last 30 days', 'monitored models'],
@@ -397,10 +399,12 @@ function gotoCommands(): Command[] {
         title: label,
         description: hint,
         group: 'goto',
-        // The workspace name too, so "monitor alerts" finds Monitor › Alerts.
+        // The workspace name too, so "monitor alerts" finds Monitor › Alerts,
+        // and its old name, so "benchmark leaderboard" finds Evaluate › Leaderboard.
         keywords: [
           panel,
           VIEW_TITLES[ws].toLowerCase(),
+          ...Object.keys(LEGACY_VIEWS).filter((old) => LEGACY_VIEWS[old] === ws),
           ...panelAliases(ws, panel),
           ...((PANEL_KEYWORDS[ws] as Record<string, string[]>)[panel] ?? []),
         ],
@@ -496,14 +500,14 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     title: 'Score against a reference',
     description: "Compare a model's mask with a reference mask on the open study",
     keywords: ['score', 'dice', 'ground truth', 'reference', 'score cases'],
-    action: { kind: 'go', to: { view: 'benchmark', panel: 'score' } },
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'score' } },
   },
   {
     id: 'task:compare-models',
     title: 'Compare two models',
     description: 'Score both on the same cases and see which is better',
     keywords: ['compare', 'versus', 'vs', 'benchmark', 'evaluate', 'comparison', 'example pair'],
-    action: { kind: 'go', to: { view: 'benchmark', panel: 'leaderboard' } },
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'leaderboard' } },
   },
   {
     id: 'task:is-difference-real',
@@ -519,14 +523,14 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
       'confidence interval',
       'wilcoxon',
     ],
-    action: { kind: 'go', to: { view: 'benchmark', panel: 'leaderboard' } },
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'leaderboard' } },
   },
   {
     id: 'task:compare-auroc',
     title: "Compare two classifiers' AUROC (DeLong)",
     description: 'From a spreadsheet of scores',
     keywords: ['auroc', 'auc', 'delong', 'roc', 'mcnemar', 'classifier', 'scores file'],
-    action: { kind: 'go', to: { view: 'benchmark', panel: 'leaderboard' } },
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'leaderboard' } },
   },
   {
     id: 'task:readers',
@@ -547,21 +551,21 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
       'krippendorff',
       'inter-rater',
     ],
-    action: { kind: 'go', to: { view: 'benchmark', panel: 'score' } },
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'score' } },
   },
   {
     id: 'task:import-results',
     title: 'Import results from a spreadsheet',
     description: 'Per-case scores from another tool',
     keywords: ['import', 'csv', 'spreadsheet', 'results', 'excel'],
-    action: { kind: 'go', to: { view: 'benchmark', panel: 'import' } },
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'import' } },
   },
   {
     id: 'task:classify-detect',
     title: 'Score a classifier or a detector',
     description: 'ROC and FROC curves from per-case scores',
     keywords: ['classification', 'detection', 'roc', 'froc', 'sensitivity', 'specificity'],
-    action: { kind: 'go', to: { view: 'benchmark', panel: 'tasks' } },
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'tasks' } },
   },
   {
     id: 'task:check-over-time',
@@ -590,35 +594,35 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
       'reproducibility',
       'governance',
     ],
-    action: { kind: 'go', to: { view: 'benchmark', panel: 'analysis' } },
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'analysis' } },
   },
   {
     id: 'task:bundle',
     title: 'Export a reproducibility bundle',
     description: 'One zip with the definition, the scored cases and the results',
     keywords: ['bundle', 'reproducibility bundle', 'export bundle', 'zip', 'reproduce', 'archive'],
-    action: { kind: 'go', to: { view: 'benchmark', panel: 'analysis' } },
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'analysis' } },
   },
   {
     id: 'task:model-card',
     title: 'Write a model card',
     description: 'Intended use, data and results in one document',
     keywords: ['model card', 'governance', 'report', 'documentation'],
-    action: { kind: 'go', to: { view: 'benchmark', panel: 'analysis' } },
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'analysis' } },
   },
   {
     id: 'task:agent-workups',
     title: "Score an agent's work-up",
     description: "Score each step of a diagnostic agent's reasoning",
     keywords: ['agent work-ups', 'agent', 'traces', 'reasoning', 'llm'],
-    action: { kind: 'go', to: { view: 'benchmark', panel: 'traces' } },
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'traces' } },
   },
   {
     id: 'task:add-model',
     title: 'Add a model',
     description: 'Load an ONNX segmentation model; it is checked on the way in',
     keywords: ['add', 'onnx', 'upload model', 'register', 'library', 'task models'],
-    action: { kind: 'go', to: { view: 'models', panel: 'registry' } },
+    action: { kind: 'go', to: { view: 'library', panel: 'registry' } },
   },
   {
     id: 'task:try-foundation',
@@ -636,7 +640,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
       'toy demo',
       'example data',
     ],
-    action: { kind: 'go', to: { view: 'models', panel: 'foundation' } },
+    action: { kind: 'go', to: { view: 'library', panel: 'foundation' } },
   },
   {
     id: 'task:profiles',
@@ -754,7 +758,7 @@ export function commandById(id: string): Command | undefined {
 }
 
 /**
- * Where a command leads, named as the app names the page: "Benchmark ›
+ * Where a command leads, named as the app names the page: "Evaluate ›
  * Leaderboard", "Settings › Storage", "Home".
  */
 export function commandPath(c: Command): string {

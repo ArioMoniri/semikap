@@ -1,6 +1,6 @@
 /**
  * The series open in Radiology as an `ImageSource` of axial slices, for the
- * foundation models (Models workspace) and embedding drift (Monitoring). Null
+ * foundation models (Library workspace) and embedding drift (Monitoring). Null
  * when nothing is open. Slices are read lazily from the local copy or the
  * viewer; nothing leaves the device.
  */

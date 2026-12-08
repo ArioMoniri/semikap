@@ -17,13 +17,13 @@ async function openBenchmark(page: Page): Promise<string[]> {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Benchmark' }).click();
+  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Evaluate' }).click();
   await expect(page.getByRole('heading', { name: 'Score cases', level: 1 })).toBeVisible();
   return errors;
 }
 
 async function openPage(page: Page, name: string): Promise<void> {
-  await page.getByRole('navigation', { name: 'Benchmark' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  await page.getByRole('navigation', { name: 'Evaluate' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
 }
 
@@ -133,8 +133,8 @@ test('blocked actions list what is missing instead of disabling every button', a
   await expect(checklist.getByRole('link', { name: 'Open Radiology' })).toHaveAttribute('href', '#/radiology/model');
   await expect(current.getByRole('button', { name: 'Score against reference' })).toBeDisabled();
   const batch = page.getByRole('region', { name: 'Batch', exact: true });
-  await expect(batch.getByRole('list', { name: /^Before you can run a batch/ })).toContainText('Add two models under Models (0 of 2)');
-  await expect(page.locator('main[data-view="benchmark"] :is(button, input, select):disabled:visible')).toHaveCount(1);
+  await expect(batch.getByRole('list', { name: /^Before you can run a batch/ })).toContainText('Add two models under Library (0 of 2)');
+  await expect(page.locator('main[data-view="evaluate"] :is(button, input, select):disabled:visible')).toHaveCount(1);
 
   // Governance: a checklist with a link per output, no disabled buttons.
   await openPage(page, 'Analysis and governance');
@@ -145,7 +145,7 @@ test('blocked actions list what is missing instead of disabling every button', a
   await expect(governance.getByRole('button', { disabled: true })).toHaveCount(0);
 
   // Foundation benchmark: nothing loaded shows an empty state, then the checklist.
-  await page.goto('/#/foundation');
+  await page.goto('/#/library/foundation');
   const bench = page.getByTestId('foundation-benchmark-panel');
   await expect(bench.getByText('No embedding model loaded')).toBeVisible();
   await expect(page.getByTestId('foundation-bench-run')).toHaveCount(0);
@@ -181,7 +181,7 @@ test('the per-label score table names the segment, not its number', async ({ pag
   const frame = await ohifFrame(page);
   await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
 
-  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Benchmark' }).click();
+  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Evaluate' }).click();
   await page.getByRole('button', { name: 'Use current result' }).click();
   await page.getByLabel('Compute surface distances (HD95, ASSD). Slower on large volumes.').uncheck();
   await page.getByRole('button', { name: 'Score against reference' }).click();

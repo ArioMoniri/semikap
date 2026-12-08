@@ -48,7 +48,7 @@ describe('getting started checklist', () => {
     }
     expect(stepCommand('compare').action).toEqual({
       kind: 'go',
-      to: { view: 'benchmark', panel: 'leaderboard' },
+      to: { view: 'evaluate', panel: 'leaderboard' },
     });
     expect(stepCommand('monitor').action).toEqual({
       kind: 'go',

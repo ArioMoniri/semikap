@@ -4,7 +4,7 @@ TAMIAS can monitor a deployed imaging AI on your own exams, in the spirit of the
 registry: AI output against the radiologist's read, drift over time, subgroup performance, and a
 reporting checklist. Everything runs on this device. Nothing is uploaded.
 
-Open the **Monitor** workspace on the rail (after Benchmark; Alt+Shift+5, Option+Shift+5 on a Mac).
+Open the **Monitor** workspace on the rail (after Evaluate; Alt+Shift+5, Option+Shift+5 on a Mac).
 It has five tabs, all views of the same records and alarms:
 
 | Tab | Address | What it shows |
@@ -225,7 +225,7 @@ The input checks above see only DICOM header fields. A new reconstruction kernel
 patient mix, a detector fault or a new site can change the pixels without changing any header.
 Embedding drift compares the images themselves, as an image encoder sees them.
 
-In Monitor › Inputs, under **Input change (images)**, pick an image encoder loaded under **Models,
+In Monitor › Inputs, under **Input change (images)**, pick an image encoder loaded under **Library,
 Foundation models** (see [FOUNDATION_MODELS.md](FOUNDATION_MODELS.md)), then a **reference set** and
 a **current set**. Each set is a folder of images, the series open in Radiology, or a set saved
 earlier in this profile. The images are embedded on this device, one vector per image. **Save
