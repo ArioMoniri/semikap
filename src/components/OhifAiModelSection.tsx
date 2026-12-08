@@ -78,6 +78,7 @@ export function OhifAiModelSection() {
           </li>
         ))}
       </ul>
+      <p className="text-caption text-subtle">They are kept in this browser only.</p>
       {note && <InlineMessage tone="warning">{note}</InlineMessage>}
       <div className="flex gap-2">
         <Button onClick={() => void load()} disabled={busy}>

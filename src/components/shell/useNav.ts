@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { goTo, isMacPlatform, paletteKeyAction, requestReopen, type NavTarget } from '../../lib/ui/commands';
 import { frameKeyRelay, modalBlocksShellKeys } from '../../lib/ui/frame-keys';
 import type { SettingsPlace } from '../../lib/ui/settings-pages';
-import { opensShortcuts } from '../../lib/ui/shortcuts';
+import { isEditableTarget, opensShortcuts } from '../../lib/ui/shortcuts';
 import {
   closeSettings,
   hashPicksIdc,
@@ -20,17 +20,6 @@ import {
   type View,
   type WorkspaceId,
 } from '../../lib/ui/workspace';
-
-/**
- * Typing in a field never triggers a shortcut. Duck-typed rather than
- * `instanceof HTMLElement`, because events from the OHIF iframe carry that
- * frame's own element classes.
- */
-function isEditable(t: EventTarget | null): boolean {
-  const el = t as { tagName?: unknown; isContentEditable?: boolean } | null;
-  if (!el || typeof el.tagName !== 'string') return false;
-  return Boolean(el.isContentEditable) || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
-}
 
 /** Whether this is a Mac: ⌘K there, Ctrl+K elsewhere; Option for Alt in labels. */
 export const IS_MAC = typeof navigator !== 'undefined' && isMacPlatform(navigator);
@@ -110,7 +99,7 @@ export function useNav({
           metaKey: e.metaKey,
           altKey: e.altKey,
           repeat: e.repeat,
-          targetIsEditable: isEditable(e.target),
+          targetIsEditable: isEditableTarget(e.target),
           fromFrame,
         })
       ) {
@@ -124,7 +113,7 @@ export function useNav({
         ctrlKey: e.ctrlKey,
         metaKey: e.metaKey,
         code: e.code,
-        targetIsEditable: isEditable(e.target),
+        targetIsEditable: isEditableTarget(e.target),
       });
       if (!view) return;
       e.preventDefault();

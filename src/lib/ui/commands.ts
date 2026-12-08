@@ -140,7 +140,7 @@ export const SETTINGS = [
     page: 'keyboard',
     section: 'Keyboard',
     description: 'Press ? anywhere outside a text field to see them.',
-    keywords: ['keyboard', 'keys', 'hotkeys', 'shortcuts', 'show shortcuts', '?'],
+    keywords: ['keyboard', 'keys', 'hotkeys', 'shortcuts', 'show shortcuts'],
   },
   {
     id: 'label-schema',
@@ -197,15 +197,15 @@ export const SETTINGS = [
     label: 'Offline use',
     page: 'storage',
     section: 'Storage',
-    description: 'Keep the viewer and model runtime in this browser so they work without a network.',
-    keywords: ['offline', 'make available offline', 'no network', 'cache', 'download', 'viewer', 'runtime'],
+    description: 'Keep the viewer and the model runtimes in this browser so they work without a network.',
+    keywords: ['offline', 'make available offline', 'no network', 'cache', 'download', 'viewer', 'runtime', 'transformers.js'],
   },
   {
     id: 'huggingface-token',
     label: 'Hugging Face token',
     page: 'storage',
     section: 'Storage',
-    description: 'Only for gated model repositories.',
+    description: 'Only for gated model repositories. Kept in this browser for this profile.',
     keywords: ['hf', 'huggingface', 'access token', 'gated', 'api key'],
   },
   {
@@ -299,6 +299,8 @@ export type CommandAction =
   | { kind: 'profiles' }
   /** Show the Getting started checklist on Home again (after it was hidden). */
   | { kind: 'getting-started' }
+  /** Open the Keyboard shortcuts dialog (also on `?`). */
+  | { kind: 'shortcuts' }
   /**
    * Open a recent file again. A model still in browser storage (`modelHash`)
    * is loaded from there; anything else has to be chosen again, since the
@@ -767,6 +769,13 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     keywords: ['getting started', 'checklist', 'onboarding', 'tour', 'first steps'],
     action: { kind: 'getting-started' },
   },
+  {
+    id: 'task:show-shortcuts',
+    title: 'Show keyboard shortcuts',
+    description: 'Every key the app answers to, in one list',
+    keywords: ['keyboard', 'shortcuts', 'hotkeys', 'keys', 'key bindings'],
+    action: { kind: 'shortcuts' },
+  },
 ];
 
 /** The task cards on Home (UX spec §4), in order; the palette offers them before you type. */
@@ -790,6 +799,7 @@ function whereOf(a: CommandAction): string {
   if (a.kind === 'setting') return 'Settings';
   if (a.kind === 'profiles') return 'Profiles';
   if (a.kind === 'getting-started') return VIEW_TITLES.home;
+  if (a.kind === 'shortcuts') return 'Help';
   return 'Glossary';
 }
 

@@ -459,6 +459,8 @@ describe('Enter runs the best match (review M2, M3)', () => {
     ['bland altman', { view: 'evaluate', panel: 'analysis' }],
     ['webgpu', 'setting:gpu'],
     ['gpu', 'setting:gpu'],
+    ['show keyboard shortcuts', 'task:show-shortcuts'],
+    ['hotkeys', 'task:show-shortcuts'],
     ['ece', 'help:brier'],
     ['calibration', 'help:brier'],
     ['p value', 'help:alpha'],

@@ -10,7 +10,7 @@
  * (`confirmCloseStudy`).
  *
  * The next profile's own state is then shown: its recent files, its label
- * schema and reader range, and its foundation-model settings and last
+ * schema, Hugging Face token and reader range, and its foundation-model settings and last
  * embeddings. Foundation models loaded in the worker are unloaded, like the
  * radiology model.
  *
@@ -22,6 +22,7 @@ import { startedFoundationRuntime } from '../foundation/runtime';
 import { useFoundationStore } from '../foundation/store';
 import { useBenchmarkStore } from './benchmarkStore';
 import { useLabelSchemaStore } from '../labels/store';
+import { useHfTokenStore } from './hf-token';
 import { useAppStore } from './store';
 
 /** Close the study, empty the viewer and unload the model and its results. */
@@ -40,6 +41,7 @@ export function resetForProfileSwitch(): void {
 function showProfileState(profileId: string | null): void {
   useAppStore.getState().showRecentFilesOf(profileId);
   useLabelSchemaStore.getState().showProfile(profileId);
+  useHfTokenStore.getState().showProfile(profileId);
   void useBenchmarkStore.getState().showReaderCasesOf(profileId);
   const dropped = useFoundationStore.getState().showProfile(profileId);
   const runtime = dropped.length > 0 ? startedFoundationRuntime() : null;

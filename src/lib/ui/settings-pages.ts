@@ -61,6 +61,7 @@ const ALIASES: Readonly<Record<string, SettingsPlace>> = {
   keys: 'keyboard',
   'label-schema': 'labels',
   cpu: 'compute',
+  'cpu-threads': 'compute',
   gpu: 'compute',
   webgpu: 'compute',
   files: 'storage',

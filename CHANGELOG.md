@@ -15,7 +15,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   names still work. The keyboard table moved to a Keyboard shortcuts dialog (Settings › Keyboard ›
   Show shortcuts, or `?` outside a text field). The Hugging Face token row collapses to "Not set ·
   Add token" or "Set · Change · Remove" and never shows the token. Privacy › Activity log lists the
-  local audit log with export; Network says how many requests this page made and to which sites.
+  local audit log with export; Network says how many requests this window made and to which sites
+  (the viewer and background downloads are not counted). Storage › Files is one summary line
+  ("3 cached weights · 12 recent files") with Show for the lists. "Show keyboard shortcuts" is also
+  a command in the palette.
 - **Evaluate › Comparisons and New comparison.** `#/evaluate` now lists the profile's saved
   comparisons (name, type, models, cases, date and the verdict at the default settings). "Compare
   two models" opens a four-step setup at `#/evaluate/new/<step>`: what you are comparing, the cases
@@ -203,6 +206,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **The Hugging Face token is kept per profile.** It is stored in the active profile's own space, so
+  another profile on the same browser shows "Not set" and deleting a profile removes its token. The
+  prefs moved to `tamias.userPrefs.v2`: the model folder choice is carried over once, a token saved
+  by an older version is dropped (add it again in Settings › Storage), and the old key is deleted.
+  The crash-report scrubber now also removes short `hf_` tokens.
+
 - **Radiology and Pathology are one Review destination** (UX spec §3.2). The rail has one
   "Review" item; the top bar reads "Review › Radiology" with a menu button that switches to
   Pathology and back, and both viewers stay mounted, so the open study and slide are kept.
@@ -271,8 +280,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
-- User prefs (the Hugging Face token, the model folder choice) are read back after a reload. The
-  store read them before their storage key was defined, so every reload started from the defaults.
+- The model folder choice is read back after a reload. The store read the prefs before their
+  storage key was defined, so every reload started from the defaults.
 - **Tester wave A.** Offline mid-session (#68): when the connection drops after the app was opened
   online and the viewer cannot load what a study needs, an open now says "Connect once…" within
   seconds instead of spinning, and the viewer reloads itself once back online. A viewer already used

@@ -78,8 +78,7 @@ describe('settings addresses', () => {
     for (const [slug, place] of cases) expect(resolveSettingsPlace(slug), slug).toBe(place);
     // Every row id opens the page the row is on.
     for (const s of SETTINGS) {
-      const place = resolveSettingsPlace(s.id);
-      if (place) expect(settingsGroupOf(place).id, s.id).toBe(settingsGroupOf(s.page).id);
+      expect(resolveSettingsPlace(s.id), s.id).toBe(s.page);
     }
   });
 

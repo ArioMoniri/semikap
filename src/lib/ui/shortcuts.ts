@@ -46,3 +46,25 @@ export function opensShortcuts(e: {
   if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return false;
   return !e.targetIsEditable && !e.fromFrame;
 }
+
+/** Roles of custom fields that take typed text, as an input does. */
+const TEXT_ROLES = /^(textbox|combobox|searchbox|spinbutton)$/;
+
+/**
+ * Whether a key event's target takes typed text (an input, a text area, a
+ * select, a contenteditable or an element with a text-entry role): typing in
+ * a field never triggers a shortcut. Duck-typed rather than `instanceof
+ * HTMLElement`, because events from the OHIF iframe carry that frame's own
+ * element classes.
+ */
+export function isEditableTarget(t: EventTarget | null): boolean {
+  const el = t as {
+    tagName?: unknown;
+    isContentEditable?: boolean;
+    getAttribute?(name: string): string | null;
+  } | null;
+  if (!el || typeof el.tagName !== 'string') return false;
+  if (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return true;
+  const role = typeof el.getAttribute === 'function' ? el.getAttribute('role') : null;
+  return role !== null && TEXT_ROLES.test(role.trim().toLowerCase());
+}

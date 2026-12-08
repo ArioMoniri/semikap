@@ -27,6 +27,21 @@ test('old #/settings links land on General', async ({ page }) => {
   await expect(page.locator('#setting-crash-reports')).toBeVisible();
 });
 
+test('every setting row is on its page, and its id opens that page', async ({ page }) => {
+  // Loaded at run time so the e2e type check does not take in the app's sources.
+  const registry = '../src/lib/ui/commands.ts';
+  const { SETTINGS } = (await import(registry)) as {
+    SETTINGS: readonly { id: string; page: string }[];
+  };
+  expect(SETTINGS.length).toBeGreaterThan(10);
+  await openSettings(page, '#/settings/general');
+  for (const s of SETTINGS) {
+    await page.evaluate((id) => void (window.location.hash = `#/settings/${id}`), s.id);
+    await expect(page, s.id).toHaveURL(new RegExp(`#/settings/${s.page}$`));
+    await expect(page.locator(`#settings-${s.page} #setting-${s.id}`), s.id).toBeVisible();
+  }
+});
+
 test('the nav opens each group and page; Exit returns to the last workspace', async ({ page }) => {
   await page.goto('/#/monitor');
   await expect(page.getByRole('main', { name: 'Monitor' })).toBeVisible();
@@ -110,6 +125,8 @@ test('? opens the keyboard shortcuts, not while typing; Esc gives focus back', a
   }).toPass();
 });
 
+const HF_KEY = 'tamias.hfToken.v1__u_local-default';
+
 test('the Hugging Face token row never shows the token', async ({ page }) => {
   const TOKEN = 'hf_e2eSecretValue123456';
   await openSettings(page, '#/settings/storage');
@@ -129,11 +146,11 @@ test('the Hugging Face token row never shows the token', async ({ page }) => {
   await expect(row.getByRole('status').first()).toHaveText('Token saved.');
   await expect(row.getByRole('button', { name: 'Change' })).toBeFocused();
   await expect(row.getByLabel('Hugging Face access token')).toHaveCount(0);
-  // Stored where it always was.
-  const stored = await page.evaluate(
-    () => (JSON.parse(localStorage.getItem('tamias.userPrefs.v1') ?? '{}') as { huggingfaceToken?: string }).huggingfaceToken
-  );
-  expect(stored).toBe(TOKEN);
+  // Kept in the active profile's namespace, not in the shared prefs.
+  expect(await page.evaluate((k) => localStorage.getItem(k), HF_KEY)).toBe(TOKEN);
+  expect(
+    await page.evaluate(() => localStorage.getItem('tamias.userPrefs.v2') ?? '')
+  ).not.toContain(TOKEN);
   const html = () => page.evaluate(() => document.documentElement.outerHTML);
   expect(await html()).not.toContain(TOKEN);
 
@@ -152,10 +169,36 @@ test('the Hugging Face token row never shows the token', async ({ page }) => {
   await row.getByRole('button', { name: 'Remove' }).click();
   await expect(row.getByTestId('hf-token-state')).toContainText('Not set');
   await expect(row.getByRole('button', { name: 'Add token' })).toBeFocused();
-  const after = await page.evaluate(
-    () => (JSON.parse(localStorage.getItem('tamias.userPrefs.v1') ?? '{}') as { huggingfaceToken?: string }).huggingfaceToken
-  );
-  expect(after).toBe('');
+  expect(await page.evaluate((k) => localStorage.getItem(k), HF_KEY)).toBeNull();
+});
+
+test('a token saved by an older version is dropped, its folder choice kept', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    localStorage.setItem(
+      'tamias.userPrefs.v1',
+      JSON.stringify({
+        huggingfaceToken: 'hf_legacyValue123456',
+        modelDownloadDirName: 'weights',
+        modelStorageChosen: true,
+      })
+    );
+  });
+  await openSettings(page, '#/settings/storage');
+  await expect(
+    page.locator('#setting-huggingface-token').getByTestId('hf-token-state')
+  ).toContainText('Not set');
+  const stored = await page.evaluate(() => ({
+    v1: localStorage.getItem('tamias.userPrefs.v1'),
+    v2: JSON.parse(localStorage.getItem('tamias.userPrefs.v2') ?? '{}') as Record<string, unknown>,
+    all: Object.keys(localStorage)
+      .map((k) => localStorage.getItem(k))
+      .join('\n'),
+  }));
+  expect(stored.v1).toBeNull();
+  expect(stored.v2).toEqual({ modelDownloadDirName: 'weights', modelStorageChosen: true });
+  expect(stored.all).not.toContain('hf_legacyValue123456');
 });
 
 test('each group fits on one screen at 1440×900', async ({ page }) => {
@@ -171,5 +214,83 @@ test('each group fits on one screen at 1440×900', async ({ page }) => {
       clientHeight: el.clientHeight,
     }));
     expect(scrollHeight, `${group}: ${scrollHeight} > ${clientHeight}`).toBeLessThanOrEqual(clientHeight);
+  }
+});
+
+/** A used browser: 60 log entries, 3 cached weights, 12 recent files and 6 crash reports. */
+async function seedData(page: Page) {
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const kinds = ['inference', 'export', 'model-cache', 'app-start', 'app-error', 'model-cache-delete'];
+    let text = '';
+    for (let i = 0; i < 60; i++) {
+      const ts = new Date(Date.now() - (60 - i) * 3600e3).toISOString();
+      const kind = kinds[i % kinds.length];
+      const message = `${kind} entry ${i}: Exported mask CT_chest_series_${i}.nii.gz (512×512×120, 812.4 KB)`;
+      text += JSON.stringify({ ts, kind, message }) + '\n';
+    }
+    const log = await (await root.getFileHandle('tamias-audit.log', { create: true })).createWritable();
+    await log.write(text);
+    await log.close();
+    const sam = await root.getDirectoryHandle('sam', { create: true });
+    for (const n of ['a', 'b', 'c']) {
+      const w = await (await sam.getFileHandle(`${n.repeat(64)}.bin`, { create: true })).createWritable();
+      await w.write(new Uint8Array(1024));
+      await w.close();
+    }
+    const files = Array.from({ length: 12 }, (_, i) => ({
+      id: `f${i}`,
+      kind: i % 2 ? 'model' : 'image',
+      name: `study_${i}.nii.gz`,
+      path: `/data/study_${i}.nii.gz`,
+      bytes: 1e6 * (i + 1),
+      loadedAt: new Date(Date.now() - i * 1e6).toISOString(),
+    }));
+    localStorage.setItem('tamias.recentFiles.v1__u_local-default', JSON.stringify(files));
+  });
+  for (let i = 0; i < 6; i++) {
+    await page.evaluate((n) => void setTimeout(() => { throw new Error(`seeded crash ${n}`); }), i);
+  }
+  await page.waitForTimeout(300);
+}
+
+async function overflow(page: Page, group: string): Promise<number> {
+  await page.goto(`/#/settings/${group}`);
+  await page.reload();
+  await expect(page.getByRole('main', { name: 'Settings' })).toBeVisible();
+  await expect(page.getByText('Checking…')).toHaveCount(0);
+  await page.waitForTimeout(500);
+  return page.locator('[data-settings-scroller]').evaluate((el) => el.scrollHeight - el.clientHeight);
+}
+
+test('with data, each group still fits at 1440×900 and Files is one line', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openSettings(page, '#/settings/general');
+  await seedData(page);
+  for (const group of ['general', 'computer', 'privacy', 'about']) {
+    const over = await overflow(page, group);
+    expect(over, `${group} overflows by ${over}px`).toBeLessThanOrEqual(0);
+    if (group === 'computer') {
+      const files = page.locator('#setting-files');
+      await expect(files.getByTestId('files-summary')).toHaveText('3 cached weights · 12 recent files');
+      const show = files.getByRole('button', { name: 'Show' });
+      await expect(show).toHaveAttribute('aria-expanded', 'false');
+      await show.click();
+      await expect(files.getByRole('button', { name: 'Hide' })).toHaveAttribute('aria-expanded', 'true');
+      await expect(files.getByText('Cached weights', { exact: true })).toBeVisible();
+      await expect(files.getByText('Recent files', { exact: true })).toBeVisible();
+    }
+  }
+});
+
+test('with data at 1024×768, only This computer scrolls, and not by much', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await openSettings(page, '#/settings/general');
+  await seedData(page);
+  for (const group of ['general', 'computer', 'privacy', 'about']) {
+    const over = await overflow(page, group);
+    // This computer has seven rows in three sections; at this size the last one (Viewer tools ›
+    // OHIF AI tools) starts just below the fold, and its nav link scrolls to it.
+    expect(over, `${group} overflows by ${over}px`).toBeLessThanOrEqual(group === 'computer' ? 120 : 0);
   }
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Copy, FileDown, Trash2, FolderOpen } from 'lucide-react';
 import { clearAuditLog, exportAuditLog, readAuditLog, type AuditEntry } from '../lib/fs/audit';
 import { saveBytes, pickDirectory } from '../lib/fs/filesystem';
@@ -86,16 +86,22 @@ export function AuditLogSection() {
           <ul
             aria-label="Recent activity"
             tabIndex={0}
-            className="max-h-48 divide-y divide-line overflow-y-auto rounded-sm border border-line"
+            className="max-h-32 divide-y divide-line overflow-y-auto rounded-sm border border-line [@media(min-height:820px)]:max-h-48"
           >
             {entries
               .slice(-ACTIVITY_LIMIT)
               .reverse()
               .map((e, i) => (
-                <li key={i} className="grid grid-cols-[auto_7rem_1fr] items-baseline gap-2 px-2 py-1 text-body-sm">
+                <li
+                  key={i}
+                  // Narrower windows: date and kind on one line, the message under them.
+                  className="grid grid-cols-[auto_1fr] items-baseline gap-x-2 px-2 py-1 text-body-sm min-[1200px]:grid-cols-[auto_7rem_1fr]"
+                >
                   <span className="font-mono text-caption text-subtle tabular-nums">{formatDateTime(e.ts)}</span>
                   <span className="text-caption text-muted">{AUDIT_KIND[e.kind] ?? e.kind}</span>
-                  <span className="min-w-0 break-words text-fg">{e.message}</span>
+                  <span className="col-span-2 min-w-0 break-words text-fg min-[1200px]:col-span-1">
+                    {e.message}
+                  </span>
                 </li>
               ))}
           </ul>
@@ -119,18 +125,25 @@ export function NetworkSummary() {
   const [audit] = useState(() => {
     if (typeof performance === 'undefined' || typeof performance.getEntriesByType !== 'function') return null;
     const entries = performance.getEntriesByType('resource').map((e) => ({ url: e.name, method: 'GET' }));
-    return auditNetwork(entries, window.location.origin);
+    // The browser stops recording at its buffer size (250 by default), so a full buffer is a floor.
+    return { ...auditNetwork(entries, window.location.origin), floor: entries.length >= RESOURCE_BUFFER };
   });
   if (!audit) return null;
+  // Only what this window's resource timing recorded: the viewer frame, workers and the
+  // service worker keep their own, so their requests are not in it.
   return (
     <p className="text-body-sm text-muted" data-testid="network-summary">
-      Since this page opened: {count(audit.total, 'request')},{' '}
+      This window made {audit.floor ? 'at least ' : ''}
+      {count(audit.total, 'request')},{' '}
       {audit.external.length === 0
         ? "all to this app's own site."
-        : `${audit.external.length} to other sites (${audit.externalHosts.join(', ')}).`}
+        : `${audit.external.length} to other sites (${audit.externalHosts.join(', ')}).`}{' '}
+      The viewer and background downloads are not counted.
     </p>
   );
 }
+
+const RESOURCE_BUFFER = 250;
 
 /** The model runtime found at start: WebGPU and its adapter, or the CPU. */
 export function GpuStatus() {
@@ -263,7 +276,7 @@ export function CrashReportsSection() {
           <ul
             aria-label="Crash reports"
             tabIndex={0}
-            className="max-h-48 divide-y divide-line overflow-y-auto rounded-sm border border-line"
+            className="max-h-32 divide-y divide-line overflow-y-auto rounded-sm border border-line [@media(min-height:820px)]:max-h-48"
           >
             {[...log.entries].reverse().map((e) => (
               <CrashEntryRow key={e.id} entry={e} />
@@ -360,7 +373,7 @@ export function ModelDownloadFolderSection({
  * Hugging Face token, collapsed to one line: "Not set · Add token" or
  * "Set · Change · Remove". The field appears on demand and starts empty: the
  * saved token is never put back on screen, not even in a password field.
- * It is stored as before (the user prefs in this browser). "Test" calls
+ * It is kept per profile (src/lib/state/hf-token.ts). "Test" calls
  * huggingface.co/api/whoami-v2 with it and shows the account name or the
  * error; the token is never logged and is only sent to huggingface.co.
  */
@@ -396,6 +409,7 @@ export function HuggingFaceTokenSection({
   };
 
   const test = useCallback(async (value: string) => {
+    setNote(null);
     setTestState({ kind: 'testing' });
     try {
       const res = await fetch('https://huggingface.co/api/whoami-v2', {
@@ -463,7 +477,7 @@ export function HuggingFaceTokenSection({
             <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">
               huggingface.co/settings/tokens
             </a>
-            . Kept in this browser and sent only to huggingface.co.
+            . Sent only to huggingface.co.
           </p>
         </form>
       ) : (
@@ -668,86 +682,118 @@ export function FilesBrowserSection() {
 
   const volumePath = activeVolume?.source ? (activeVolume.source.hint ?? activeVolume.source.name) : null;
   const modelPath = activeModel?.source ? (activeModel.source.hint ?? activeModel.source.name) : null;
+  const openCount = (volumePath ? 1 : 0) + (modelPath ? 1 : 0);
+  const listId = useId();
+  // Collapsed to one line so the page fits on a screen however much is stored.
+  const [shown, setShown] = useState(false);
+  const summary = [
+    openCount > 0 ? `${openCount} open now` : null,
+    loading ? 'Loading cached weights' : count(files.length, 'cached weight'),
+    count(recentFiles.length, 'recent file'),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const empty = !loading && openCount === 0 && files.length === 0 && recentFiles.length === 0;
+
+  if (empty) {
+    return (
+      <p className="text-body-sm text-muted">
+        No cached weights or recent files. SAM weights you download in Segment are listed here.
+      </p>
+    );
+  }
 
   return (
     <div className="space-y-3">
-      {(volumePath || modelPath) && (
-        <FileGroup title="Open now">
-          {volumePath && (
-            <FileRow
-              kind="Image"
-              path={volumePath}
-              bytes={activeVolume?.source?.bytes?.byteLength ?? 0}
-              onReveal={() => void reveal('active-image', volumePath)}
-              note={notes['active-image'] ?? null}
-            />
+      <div className="flex min-h-7 items-center gap-2">
+        <span className="text-body text-fg" data-testid="files-summary">
+          {summary}
+        </span>
+        <Button size="xs" variant="outline" aria-expanded={shown} aria-controls={listId} onClick={() => setShown((v) => !v)}>
+          {shown ? 'Hide' : 'Show'}
+        </Button>
+      </div>
+      {shown && (
+        <div id={listId} className="space-y-3">
+          {(volumePath || modelPath) && (
+            <FileGroup title="Open now">
+              {volumePath && (
+                <FileRow
+                  kind="Image"
+                  path={volumePath}
+                  bytes={activeVolume?.source?.bytes?.byteLength ?? 0}
+                  onReveal={() => void reveal('active-image', volumePath)}
+                  note={notes['active-image'] ?? null}
+                />
+              )}
+              {modelPath && (
+                <FileRow
+                  kind="Model"
+                  path={modelPath}
+                  bytes={activeModel?.bytes?.byteLength ?? 0}
+                  onReveal={() => void reveal('active-model', modelPath)}
+                  note={notes['active-model'] ?? null}
+                />
+              )}
+            </FileGroup>
           )}
-          {modelPath && (
-            <FileRow
-              kind="Model"
-              path={modelPath}
-              bytes={activeModel?.bytes?.byteLength ?? 0}
-              onReveal={() => void reveal('active-model', modelPath)}
-              note={notes['active-model'] ?? null}
-            />
+
+          {loading ? null : files.length === 0 ? (
+            <p className="text-body-sm text-muted">
+              No cached weights. SAM weights you download in Segment are listed here.
+            </p>
+          ) : (
+            <FileGroup
+              title="Cached weights"
+              action={
+                <Button size="xs" variant="ghost" onClick={() => void refresh()}>
+                  Refresh
+                </Button>
+              }
+            >
+              {files.map((f) => {
+                const path =
+                  f.backend === 'user-folder'
+                    ? `${userDir?.name ?? 'folder'}/sam-cache/${f.sha256}.bin`
+                    : `sam/${f.sha256}.bin`;
+                return (
+                  <FileRow
+                    key={`${f.backend}-${f.sha256}`}
+                    kind={f.backend === 'user-folder' ? 'Your folder' : 'Browser storage'}
+                    path={path}
+                    bytes={f.bytes}
+                    canReveal={f.backend === 'user-folder'}
+                    onReveal={() => void reveal(f.sha256, path)}
+                    note={notes[f.sha256] ?? null}
+                    onDelete={() => void onDelete(f.sha256)}
+                  />
+                );
+              })}
+            </FileGroup>
           )}
-        </FileGroup>
-      )}
 
-      {loading ? (
-        <p className="text-body-sm text-muted">Loading cached weights</p>
-      ) : files.length === 0 ? (
-        <p className="text-body-sm text-muted">No cached weights. SAM weights you download in Segment are listed here.</p>
-      ) : (
-        <FileGroup
-          title="Cached weights"
-          action={
-            <Button size="xs" variant="ghost" onClick={() => void refresh()}>
-              Refresh
-            </Button>
-          }
-        >
-          {files.map((f) => {
-            const path =
-              f.backend === 'user-folder'
-                ? `${userDir?.name ?? 'folder'}/sam-cache/${f.sha256}.bin`
-                : `sam/${f.sha256}.bin`;
-            return (
-              <FileRow
-                key={`${f.backend}-${f.sha256}`}
-                kind={f.backend === 'user-folder' ? 'Your folder' : 'Browser storage'}
-                path={path}
-                bytes={f.bytes}
-                canReveal={f.backend === 'user-folder'}
-                onReveal={() => void reveal(f.sha256, path)}
-                note={notes[f.sha256] ?? null}
-                onDelete={() => void onDelete(f.sha256)}
-              />
-            );
-          })}
-        </FileGroup>
-      )}
-
-      {recentFiles.length > 0 && (
-        <FileGroup
-          title={recentFiles.length > 20 ? `Recent files (20 of ${recentFiles.length})` : 'Recent files'}
-          action={
-            <Button size="xs" variant="ghost" onClick={() => clearRecentFiles()}>
-              Clear
-            </Button>
-          }
-        >
-          {recentFiles.slice(0, 20).map((f) => (
-            <FileRow
-              key={f.id}
-              kind={f.kind.charAt(0).toUpperCase() + f.kind.slice(1)}
-              path={f.path || f.name}
-              bytes={f.bytes}
-              onReveal={() => void reveal(`recent-${f.id}`, f.path || f.name)}
-              note={notes[`recent-${f.id}`] ?? null}
-            />
-          ))}
-        </FileGroup>
+          {recentFiles.length > 0 && (
+            <FileGroup
+              title={recentFiles.length > 20 ? `Recent files (20 of ${recentFiles.length})` : 'Recent files'}
+              action={
+                <Button size="xs" variant="ghost" onClick={() => clearRecentFiles()}>
+                  Clear
+                </Button>
+              }
+            >
+              {recentFiles.slice(0, 20).map((f) => (
+                <FileRow
+                  key={f.id}
+                  kind={f.kind.charAt(0).toUpperCase() + f.kind.slice(1)}
+                  path={f.path || f.name}
+                  bytes={f.bytes}
+                  onReveal={() => void reveal(`recent-${f.id}`, f.path || f.name)}
+                  note={notes[`recent-${f.id}`] ?? null}
+                />
+              ))}
+            </FileGroup>
+          )}
+        </div>
       )}
     </div>
   );

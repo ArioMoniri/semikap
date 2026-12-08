@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { opensShortcuts, shellShortcuts } from '../src/lib/ui/shortcuts';
+import { isEditableTarget, opensShortcuts, shellShortcuts } from '../src/lib/ui/shortcuts';
 
 const key = { key: '?', ctrlKey: false, metaKey: false, altKey: false, targetIsEditable: false, fromFrame: false };
 
@@ -35,5 +35,32 @@ describe('the shortcut list', () => {
     expect(pc[0]?.keys).toEqual(['Ctrl', 'K']);
     expect(pc.some((s) => s.keys.join() === '?')).toBe(true);
     for (const s of pc) expect(s.what.length).toBeLessThanOrEqual(120);
+  });
+});
+
+describe('isEditableTarget', () => {
+  const el = (tagName: string, attrs: Record<string, string> = {}, isContentEditable = false) => ({
+    tagName,
+    isContentEditable,
+    getAttribute: (n: string) => attrs[n] ?? null,
+  });
+
+  it('counts inputs, text areas, selects and contenteditable', () => {
+    for (const t of ['INPUT', 'TEXTAREA', 'SELECT'])
+      expect(isEditableTarget(el(t) as never), t).toBe(true);
+    expect(isEditableTarget(el('DIV', {}, true) as never)).toBe(true);
+  });
+
+  it('counts custom fields by their text-entry role', () => {
+    for (const role of ['textbox', 'combobox', 'searchbox', 'Searchbox ']) {
+      expect(isEditableTarget(el('DIV', { role }) as never), role).toBe(true);
+    }
+  });
+
+  it('does not count buttons, links or the page', () => {
+    expect(isEditableTarget(el('BUTTON') as never)).toBe(false);
+    expect(isEditableTarget(el('DIV', { role: 'button' }) as never)).toBe(false);
+    expect(isEditableTarget(null)).toBe(false);
+    expect(isEditableTarget({} as never)).toBe(false);
   });
 });

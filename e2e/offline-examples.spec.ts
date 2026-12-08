@@ -331,11 +331,11 @@ test.describe('offline, with the service worker installed', () => {
     const row = page.locator('#setting-offline');
     // The viewer's start page may already be kept from this visit: then it is "partly".
     await expect(row.getByTestId('offline-status')).toHaveText(
-      /^Available offline: viewer (not yet|partly), model runtime not yet, Transformers\.js not yet$/,
+      /^Available offline: viewer (not yet|partly), model runtime not yet, foundation model runtime not yet$/,
     );
     await expect(row).toContainText(/Downloads (\d+ MB once|the remaining \d+ MB) from this app's own site/);
     await row.getByRole('button', { name: 'Make available offline' }).click();
-    await expect(row.getByTestId('offline-status')).toHaveText('Available offline: viewer yes, model runtime yes, Transformers.js yes', {
+    await expect(row.getByTestId('offline-status')).toHaveText('Available offline: viewer yes, model runtime yes, foundation model runtime yes', {
       timeout: 240_000,
     });
     await expect(row.getByRole('button', { name: 'Make available offline' })).toHaveCount(0);

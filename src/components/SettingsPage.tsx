@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { ArrowLeft, Keyboard } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
+import { useHfTokenStore } from '../lib/state/hf-token';
 import { writeStoredHandle, deleteStoredHandle, MODEL_DIR_KEY } from '../lib/fs/idb-handle';
 import { readStoredTheme, setTheme, THEME_EVENT, type Theme } from '../lib/ui/theme';
 import { setting, settingAnchorId, type SettingId } from '../lib/ui/commands';
@@ -46,7 +47,7 @@ function Row({ id, children }: { id: SettingId; children: ReactNode }) {
       tabIndex={-1}
       role="group"
       aria-labelledby={`${settingAnchorId(id)}-label`}
-      className="grid scroll-mt-4 gap-x-6 gap-y-2 border-t border-line px-4 py-2.5 transition-colors first:border-t-0 data-[highlight=true]:bg-accent-soft md:grid-cols-[minmax(0,240px)_1fr]"
+      className="grid scroll-mt-4 gap-x-6 gap-y-2 border-t border-line px-4 py-2 transition-colors [@media(min-height:820px)]:py-2.5 first:border-t-0 data-[highlight=true]:bg-accent-soft md:grid-cols-[minmax(0,240px)_1fr]"
     >
       <div>
         <div id={`${settingAnchorId(id)}-label`} className="text-body font-medium text-fg">
@@ -274,6 +275,8 @@ function GeneralScreen({ onShowShortcuts }: { onShowShortcuts(): void }) {
 function ComputerScreen() {
   const prefs = useAppStore((s) => s.prefs);
   const setPrefs = useAppStore((s) => s.setPrefs);
+  const hfToken = useHfTokenStore((s) => s.token);
+  const setHfToken = useHfTokenStore((s) => s.setToken);
   return (
     <>
       <Section id="compute">
@@ -308,10 +311,7 @@ function ComputerScreen() {
           <OfflineAvailabilitySection />
         </Row>
         <Row id="huggingface-token">
-          <HuggingFaceTokenSection
-            token={prefs.huggingfaceToken}
-            onChange={(huggingfaceToken) => setPrefs({ huggingfaceToken })}
-          />
+          <HuggingFaceTokenSection token={hfToken} onChange={setHfToken} />
         </Row>
       </Section>
       <Section id="viewer">
@@ -429,7 +429,7 @@ export function SettingsPage({
           role="region"
           tabIndex={-1}
           aria-labelledby={`${settingsSectionId(group.id)}-h`}
-          className="mx-auto max-w-[880px] space-y-5 px-6 py-5 outline-none"
+          className="mx-auto max-w-[880px] space-y-4 px-6 py-4 outline-none [@media(min-height:820px)]:space-y-5 [@media(min-height:820px)]:py-5"
         >
           <h2 id={`${settingsSectionId(group.id)}-h`} className="text-heading font-semibold text-fg">
             {group.label}

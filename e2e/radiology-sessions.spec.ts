@@ -117,6 +117,12 @@ test.describe('study and profile state', () => {
     });
     const go = (hash: string) => page.evaluate((h) => void (window.location.hash = h), hash);
     const recent = page.getByText('legacy-scan.nii.gz');
+    // Settings › Files is one summary line; Show opens its lists.
+    const showFiles = async () => {
+      const show = page.locator('#setting-files').getByRole('button', { name: 'Show' });
+      await expect(page.getByTestId('files-summary')).toContainText('1 recent file');
+      if (await show.isVisible()) await show.click();
+    };
     const bench = page.getByTestId('foundation-benchmark-panel');
     const kInput = bench.getByLabel('k (kNN)');
     const loaded = page.getByTestId('foundation-loaded-models');
@@ -131,6 +137,7 @@ test.describe('study and profile state', () => {
     };
 
     await page.goto('/#/settings/storage');
+    await showFiles();
     await expect(recent).toBeVisible();
 
     // Local: a foundation model, its embeddings and a benchmark setting.
@@ -162,6 +169,7 @@ test.describe('study and profile state', () => {
     const again = await openProfiles(page);
     await again.getByRole('button', { name: 'Local', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Profile: Local' })).toBeVisible();
+    await showFiles();
     await expect(recent).toBeVisible();
     await go('#/library/foundation');
     await expect(loaded).toHaveCount(0);
@@ -183,6 +191,7 @@ test.describe('study and profile state', () => {
     await loadToyEncoder();
     await expect(kInput).toHaveValue('7');
     await go('#/settings/storage');
+    await showFiles();
     await expect(recent).toHaveCount(1);
     expect(await page.evaluate(() => localStorage.getItem('tamias.recentFiles.v1'))).toBeNull();
     expect(errors).toEqual([]);

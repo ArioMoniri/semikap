@@ -241,9 +241,10 @@ export function AppShell() {
       else if (a.kind === 'setting') openSetting(a.setting);
       else if (a.kind === 'profiles') openProfilePicker();
       else if (a.kind === 'getting-started') showGettingStarted();
+      else if (a.kind === 'shortcuts') showShortcuts();
       else if (a.kind === 'reopen') void reopenRecent(a, go);
     },
-    [go, goFromPalette, openSetting, showGettingStarted]
+    [go, goFromPalette, openSetting, showGettingStarted, showShortcuts]
   );
   const reopen = useCallback(
     (a: Extract<CommandAction, { kind: 'reopen' }>) => void reopenRecent(a, go),
@@ -352,6 +353,7 @@ export function AppShell() {
         onSetting={openSetting}
         onProfiles={openProfilePicker}
         onGettingStarted={showGettingStarted}
+        onShortcuts={showShortcuts}
         onReopen={reopen}
       />
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
