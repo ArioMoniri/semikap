@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useLibraryStore } from '../../lib/state/libraryStore';
+import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { useLibrary } from '../../lib/registry/useLibrary';
 import { loadPathologyModel } from '../../lib/registry/library-actions';
 import type { LibraryModel } from '../../lib/registry/library';
@@ -20,6 +21,7 @@ export function PathologyModelSection({
   onLoaded(m: PathologyModelRecord): void;
 }) {
   const { models } = useLibrary();
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,7 +30,7 @@ export function PathologyModelSection({
       setError(null);
       setLoading(m.key);
       try {
-        const record = await loadPathologyModel(m.key);
+        const record = profileId ? await loadPathologyModel(profileId, m.key) : null;
         if (!record) setError(`The file of ${m.name} is not in this browser any more. Add it again.`);
         else onLoaded(record);
       } catch (e) {
@@ -37,7 +39,7 @@ export function PathologyModelSection({
         setLoading(null);
       }
     },
-    [onLoaded]
+    [onLoaded, profileId]
   );
 
   // Library › Details › "Try on the open slide".

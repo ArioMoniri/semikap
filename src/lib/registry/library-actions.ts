@@ -15,10 +15,11 @@ import {
   cachePathologyModel,
   deleteCachedModel,
   loadCachedModel,
+  loadCachedModelBytes,
   loadCachedPathologyModel,
   sha256Hex,
 } from '../fs/opfs';
-import { bundledModel, bundledPathologyExample } from '../fs/bundled-examples';
+import { bundledModel, bundledPathologyExample, isBundledModelHash } from '../fs/bundled-examples';
 import { addProfileModel, removeProfileModel } from '../state/model-cache-index';
 import type { ModelRecord } from '../state/store';
 import { buildModelRecord, type PathologyModelRecord } from '../pathology/model-record';
@@ -32,9 +33,14 @@ import { loadToyDemo, toyDemoManifests } from '../foundation/toy-demo';
 import type { FoundationManifest } from '../foundation/manifest';
 import { recommendedFoundationModels } from './recommended';
 import { validateOnnx, type OnnxValidation } from './onnx-validate';
-import { getEntry, registerModel, removeModel } from './registry';
+import { backfillEntryManifest, getEntry, registerModel, removeModel } from './registry';
 import { listFoundationRegistry, registerFoundationModel, removeFoundationModel } from './catalog';
-import { listPathologyRegistry, registerPathologyModel, removePathologyModel } from './pathology-models';
+import {
+  backfillPathologyManifest,
+  listPathologyRegistry,
+  registerPathologyModel,
+  removePathologyModel,
+} from './pathology-models';
 import { forgetModelUse, markModelUsed, type LibraryModel } from './library';
 
 /** Optional facts for the model card. */
@@ -100,28 +106,57 @@ export async function addExampleModels(profileId: string): Promise<number> {
   return added;
 }
 
-/** A radiology task model from browser storage, ready for the viewer; null when its file is gone. */
-export async function loadTaskModel(hash: string): Promise<ModelRecord | null> {
-  const cached = await loadCachedModel(hash).catch(() => null);
-  if (!cached) return null;
+/**
+ * A radiology task model of the profile's Library, ready for the viewer; null
+ * when its file is gone. It runs with the manifest this profile added it with
+ * (its registry entry). Only an entry written before entries kept manifests
+ * reads the shared cache sidecar, and keeps that manifest from then on. The
+ * example model that comes with the app loads from the app when browser
+ * storage does not have it, and is kept there for next time.
+ */
+export async function loadTaskModel(profileId: string, hash: string): Promise<ModelRecord | null> {
+  const entry = getEntry(profileId, hash);
+  let bytes = await loadCachedModelBytes(hash);
+  let manifest = entry?.manifest ?? null;
+  if (!bytes && isBundledModelHash(hash)) {
+    const seg = await bundledModel();
+    bytes = seg.bytes;
+    manifest ??= seg.manifest;
+    await cacheModel(seg.bytes, manifest).catch(() => undefined);
+    addProfileModel(profileId, hash);
+  }
+  if (!bytes) return null;
+  if (!manifest) {
+    const cached = await loadCachedModel(hash).catch(() => null);
+    if (!cached) return null;
+    manifest = cached.meta.manifest;
+    backfillEntryManifest(profileId, hash, manifest);
+  }
   return {
-    source: { name: `${cached.meta.name} (cached)`, hint: `Browser storage · ${hash.slice(0, 12)}`, bytes: cached.bytes },
-    bytes: cached.bytes,
+    source: { name: `${manifest.name} (cached)`, hint: `Browser storage · ${hash.slice(0, 12)}`, bytes },
+    bytes,
     hash,
-    manifest: cached.meta.manifest,
+    manifest,
   };
 }
 
-/** A pathology model from browser storage; null when its file is gone. */
-export async function loadPathologyModel(hash: string): Promise<PathologyModelRecord | null> {
-  const cached = await loadCachedPathologyModel(hash).catch(() => null);
-  if (!cached) return null;
-  return {
-    fileName: `${cached.manifest.name}.onnx`,
-    bytes: cached.bytes,
-    hash,
-    manifest: parsePathologyManifest(cached.manifest as PathologyManifest),
-  };
+/** A pathology model of the profile's Library, with the manifest this profile added it with; null when its file is gone. */
+export async function loadPathologyModel(profileId: string, hash: string): Promise<PathologyModelRecord | null> {
+  const own = listPathologyRegistry(profileId).find((e) => e.hash === hash)?.manifest;
+  let bytes: Bytes | null;
+  let manifest: PathologyManifest;
+  if (own) {
+    bytes = await loadCachedModelBytes(hash);
+    manifest = own;
+  } else {
+    const cached = await loadCachedPathologyModel(hash).catch(() => null);
+    if (!cached) return null;
+    bytes = cached.bytes;
+    manifest = parsePathologyManifest(cached.manifest as PathologyManifest);
+    backfillPathologyManifest(profileId, hash, manifest);
+  }
+  if (!bytes) return null;
+  return { fileName: `${manifest.name}.onnx`, bytes, hash, manifest };
 }
 
 /** The manifest Library knows for a foundation model: its own, or the recommended one with the same repository. */

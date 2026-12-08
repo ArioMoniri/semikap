@@ -17,7 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   migrated into the registry on read, never wiped. The Foundation page is gone: its runs are in
   Review › Radiology › Run, its benchmark in Evaluate, and `#/foundation` and `#/library/foundation`
   open `#/library/models?kind=foundation`. Removing a model names the comparisons and monitored
-  models that use it; their records are kept.
+  models that use it (by file and by every name it has had); their records are kept. Each profile
+  keeps its own manifest for a model file, so two profiles can add the same file differently; adding
+  a file that is already in Library says what it replaces and keeps its date and notes.
 - **Settings, regrouped (UX spec §3.6).** The nav lists General (Appearance, Keyboard, Labels), This
   computer (Compute, Storage, Viewer tools), Privacy (Network, Activity log, Crash reports) and About,
   with a search field that finds any setting by name, description or keyword and jumps to it. Each

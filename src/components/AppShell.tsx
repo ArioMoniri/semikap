@@ -11,7 +11,7 @@ import {
   type NavTarget,
   type SettingId,
 } from '../lib/ui/commands';
-import { loadCachedModel } from '../lib/fs/opfs';
+import { loadTaskModel } from '../lib/registry/library-actions';
 import { addProfileModel } from '../lib/state/model-cache-index';
 import { updateChecklist, withHidden, withStepDone } from '../lib/ui/getting-started';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
@@ -123,25 +123,17 @@ async function reopenRecent(
     focusPicker();
     return;
   }
-  const cached = await loadCachedModel(a.modelHash).catch(() => null);
-  if (!cached) {
+  // The profile's own manifest for the file (its Library entry), as Review's picker loads it.
+  const profileId = useBenchmarkStore.getState().currentProfileId;
+  const record = profileId ? await loadTaskModel(profileId, a.modelHash).catch(() => null) : null;
+  if (!record || !profileId) {
     toast('That model is no longer in browser storage. Choose its files again.');
     focusPicker();
     return;
   }
-  const profileId = useBenchmarkStore.getState().currentProfileId;
-  if (profileId) addProfileModel(profileId, a.modelHash);
-  useAppStore.getState().setModel({
-    source: {
-      name: `${cached.meta.name} (cached)`,
-      hint: `Browser storage · ${a.modelHash.slice(0, 12)}`,
-      bytes: cached.bytes,
-    },
-    bytes: cached.bytes,
-    hash: a.modelHash,
-    manifest: cached.meta.manifest,
-  });
-  toast(`Loaded ${cached.meta.name} again.`, 'success');
+  addProfileModel(profileId, a.modelHash);
+  useAppStore.getState().setModel(record);
+  toast(`Loaded ${record.manifest.name} again.`, 'success');
 }
 
 /**

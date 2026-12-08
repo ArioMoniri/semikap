@@ -299,11 +299,10 @@ export function sanitizeNav(raw: unknown): NavState {
   const evalSub = validSub(nav.panel.evaluate, sub.evaluate);
   if (evalSub) nav.sub.evaluate = evalSub;
   else if (nav.panel.evaluate === 'result') nav.panel.evaluate = 'comparisons';
-  // Library's filter; a stored old tab (Foundation models) opens the list filtered to it.
+  // Library's filter is for one visit and is not stored (storeNav); a stored
+  // old tab (Foundation models) opens the list filtered to it this once.
   const storedLibrary = storedFor(panel, 'library');
-  const libSub =
-    validSub('models', sub.library) ??
-    (typeof storedLibrary === 'string' ? validSub('models', LEGACY_LIBRARY_TABS[storedLibrary.toLowerCase()]) : null);
+  const libSub = typeof storedLibrary === 'string' ? validSub('models', LEGACY_LIBRARY_TABS[storedLibrary.toLowerCase()]) : null;
   if (libSub) nav.sub.library = libSub;
   if (isReviewMode(nav.lastWorkspace)) nav.review = nav.lastWorkspace;
   else if (isReviewMode(r.review)) nav.review = r.review;
@@ -351,7 +350,8 @@ export function readNav(store: NavStore | null = defaultStore()): NavState {
 
 export function storeNav(nav: NavState, store: NavStore | null = defaultStore()): void {
   try {
-    store?.setItem(KEY, JSON.stringify(nav));
+    // Library's kind filter (from a chip or an old Foundation link) lasts for the visit only.
+    store?.setItem(KEY, JSON.stringify({ ...nav, sub: withoutSub(nav.sub, 'library') }));
   } catch {
     /* storage full or blocked: navigation still works for this session */
   }

@@ -35,6 +35,7 @@ import { formatBytes, formatDate } from '../../lib/ui/format';
 import { KIND_LABELS } from '../../lib/ui/library-route';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/Dialog';
+import { isBundledModelHash } from '../../lib/fs/bundled-examples';
 import { KeyValue } from '../ui/Panel';
 import { StatusDot, Tag } from '../ui/Tag';
 import { CollapsibleSection } from '../ui/Collapsible';
@@ -138,12 +139,15 @@ export function ModelDetails({
   // What uses the model is read when the confirmation opens (monitoring records are read from storage).
   useEffect(() => {
     if (!confirming || !profileId) return;
+    setUsage(null);
     let cancelled = false;
     void loadMonitorRecords(profileId)
       .catch(() => null)
       .then((r) => {
         if (cancelled) return;
-        setUsage(modelUsage(m, comparisons, (r?.records ?? []).map((x) => x.aiResult.model)));
+        // Benchmark records name the file they ran (SHA-256), whatever the model was called then.
+        const recordHashes = new Map(useBenchmarkStore.getState().records.map((x) => [x.id, x.model.sha256]));
+        setUsage(modelUsage(m, comparisons, (r?.records ?? []).map((x) => x.aiResult.model), recordHashes));
       });
     return () => {
       cancelled = true;
@@ -221,7 +225,7 @@ export function ModelDetails({
             ['Inputs', io?.inputs ?? 'Not recorded'],
             ['Outputs', io?.outputs ?? 'Not recorded'],
             ['Size', bytes ? formatBytes(bytes) : 'Not known'],
-            ['Stored', storedWhere(m, { inBrowser, loaded })],
+            ['Stored', storedWhere(m, { inBrowser, loaded, bundled: m.family === 'task' && isBundledModelHash(m.key) })],
             [
               'Licence',
               <span className="inline-flex flex-wrap justify-end gap-1">
@@ -278,6 +282,7 @@ export function ModelDetails({
           confirmLabel="Remove"
           onConfirm={() => void remove()}
           onClose={() => setConfirming(false)}
+          confirmDisabled={!usage}
           description={
             <span data-testid="library-remove-usage">
               {usage ? usageSentence(usage) : 'Checking what uses it…'}

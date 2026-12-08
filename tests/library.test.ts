@@ -26,9 +26,10 @@ import {
   usageSentence,
   type LibraryModel,
 } from '../src/lib/registry/library';
-import { listRegistry, registerModel } from '../src/lib/registry/registry';
+import { backfillEntryManifest, entryIds, getEntry, listRegistry, registerModel } from '../src/lib/registry/registry';
 import { listFoundationRegistry, registerFoundationModel } from '../src/lib/registry/catalog';
-import { listPathologyRegistry, registerPathologyModel } from '../src/lib/registry/pathology-models';
+import { backfillPathologyManifest, listPathologyRegistry, registerPathologyModel } from '../src/lib/registry/pathology-models';
+import { alreadyInLibraryNote } from '../src/lib/registry/add-model';
 import { validateOnnx } from '../src/lib/registry/onnx-validate';
 import { addProfileModel } from '../src/lib/state/model-cache-index';
 import { parseManifest } from '../src/lib/inference/manifest';
@@ -186,6 +187,95 @@ describe('Details', () => {
     expect(storedWhere({ family: 'task', toyDemo: false }, { inBrowser: true })).toBe('Browser storage on this device');
     expect(storedWhere({ family: 'foundation', toyDemo: false }, { inBrowser: false, loaded: true })).toMatch(/In memory/);
     expect(storedWhere({ family: 'task', toyDemo: false }, { inBrowser: false })).toMatch(/Not on this device/);
+    // The example model that comes with the app is not "missing" when browser storage lacks it.
+    expect(storedWhere({ family: 'task', toyDemo: false }, { inBrowser: false, bundled: true })).toBe('Comes with the app');
+  });
+
+  it('names the toy encoders’ source as Details does', () => {
+    const store = memStore();
+    registerFoundationModel(P, { hash: 'toy', hashKind: 'sha256', manifest: { ...toyManifest, name: 'Toy encoder A (toy demo)' } }, store);
+    const [toy] = libraryModels({ registry: [], foundation: listFoundationRegistry(P, store) });
+    expect(toy!.toyDemo).toBe(true);
+    expect(toy!.sourceLabel).toBe('Comes with the app');
+    expect(storedWhere(toy!, { inBrowser: false })).toBe(toy!.sourceLabel);
+  });
+});
+
+describe('each profile runs a file with its own manifest', () => {
+  const liver = (version: string, modality: 'CT' | 'MR') => ({ ...thresholdManifest, name: 'Liver', version, modality });
+
+  it('keeps the manifest in the profile’s entry, so two profiles can add one file differently', () => {
+    const store = memStore();
+    registerModel(P, { hash: thresholdHash, manifest: liver('1.0', 'CT'), validation: validateOnnx(thresholdBytes) }, store);
+    registerModel('reader2', { hash: thresholdHash, manifest: liver('2.0', 'MR'), validation: validateOnnx(thresholdBytes) }, store);
+    expect(getEntry(P, thresholdHash, store)!.manifest).toMatchObject({ version: '1.0', modality: 'CT' });
+    expect(getEntry('reader2', thresholdHash, store)!.manifest).toMatchObject({ version: '2.0', modality: 'MR' });
+  });
+
+  it('copies the shared sidecar into an older entry once, and never over its own', () => {
+    const store = memStore();
+    registerModel(P, { hash: thresholdHash, manifest: liver('1.0', 'CT'), validation: validateOnnx(thresholdBytes) }, store);
+    // An entry written before entries kept manifests.
+    const old = listRegistry(P, store).map(({ manifest: _m, ...e }) => e);
+    store.setItem([...Object.keys(store.dump())][0]!, JSON.stringify(old));
+    expect(getEntry(P, thresholdHash, store)!.manifest).toBeUndefined();
+    backfillEntryManifest(P, thresholdHash, liver('9.9', 'MR'), store);
+    expect(getEntry(P, thresholdHash, store)!.manifest).toMatchObject({ version: '9.9' });
+    backfillEntryManifest(P, thresholdHash, liver('1.0', 'CT'), store);
+    expect(getEntry(P, thresholdHash, store)!.manifest).toMatchObject({ version: '9.9' });
+  });
+
+  it('does the same for pathology models', () => {
+    const store = memStore();
+    const v = validateOnnx(tissueBytes);
+    registerPathologyModel(P, { hash: 'tissue', manifest: tissueManifest, validation: v }, store);
+    registerPathologyModel('reader2', { hash: 'tissue', manifest: { ...tissueManifest, name: 'Other tissue' }, validation: v }, store);
+    expect(listPathologyRegistry(P, store)[0]!.manifest!.name).toBe(tissueManifest.name);
+    expect(listPathologyRegistry('reader2', store)[0]!.manifest!.name).toBe('Other tissue');
+    backfillPathologyManifest(P, 'tissue', { ...tissueManifest, name: 'Overwritten' }, store);
+    expect(listPathologyRegistry(P, store)[0]!.manifest!.name).toBe(tissueManifest.name);
+  });
+});
+
+describe('adding a file that is already in Library', () => {
+  const v = validateOnnx(thresholdBytes);
+  const liver = (name: string, version: string) => ({ ...thresholdManifest, name, version });
+
+  it('says so in the check, naming what it is called now', () => {
+    expect(alreadyInLibraryNote(null, liver('Liver', '1.0'))).toBeNull();
+    expect(alreadyInLibraryNote({ name: 'Liver', version: '1.0' }, liver('Liver v2', '2.0'))).toBe(
+      'Already in Library as Liver 1.0. Adding replaces its name and version.'
+    );
+    expect(alreadyInLibraryNote({ name: 'Liver', version: '1.0' }, liver('Liver', '1.0'))).toMatch(/^Already in Library as Liver 1\.0\. Adding it again keeps it/);
+  });
+
+  it('keeps the day it was added, its notes and its earlier names', () => {
+    const store = memStore();
+    registerModel(P, { hash: thresholdHash, manifest: liver('Liver', '1.0'), validation: v, intendedUse: 'Adults', sourceUrl: 'https://example.org/liver', addedAt: '2025-01-01T00:00:00Z' }, store);
+    registerModel(P, { hash: thresholdHash, manifest: liver('Liver v2', '2.0'), validation: v }, store);
+    const e = getEntry(P, thresholdHash, store)!;
+    expect(e).toMatchObject({ name: 'Liver v2', version: '2.0', addedAt: '2025-01-01T00:00:00Z', intendedUse: 'Adults', sourceUrl: 'https://example.org/liver' });
+    expect(e.manifest!.name).toBe('Liver v2');
+    expect(entryIds(e)).toEqual(['Liver v2@2.0', 'Liver@1.0']);
+    // New notes win; the same name again adds no alias.
+    registerModel(P, { hash: thresholdHash, manifest: liver('Liver v2', '2.0'), validation: v, intendedUse: 'Children' }, store);
+    expect(getEntry(P, thresholdHash, store)).toMatchObject({ intendedUse: 'Children', aliases: ['Liver@1.0'] });
+    expect(listRegistry(P, store)).toHaveLength(1);
+  });
+
+  it('Remove still names the comparisons recorded under an earlier name, or that ran the file', () => {
+    const store = memStore();
+    registerModel(P, { hash: thresholdHash, manifest: liver('Liver', '1.0'), validation: v }, store);
+    registerModel(P, { hash: thresholdHash, manifest: liver('Liver v2', '2.0'), validation: v }, store);
+    const [m] = libraryModels({ registry: listRegistry(P, store) });
+    expect(m!.aliases).toEqual(['Liver@1.0']);
+    const comparisons = [
+      { name: 'Old name', models: [{ id: 'Liver@1.0', name: 'Liver' }, { id: 'b@1', name: 'B' }] },
+      { name: 'Renamed in results', models: [{ id: 'Mystery@3', name: 'Mystery' }, { id: 'b@1', name: 'B' }], results: { store: 'benchmark-records', recordIds: ['r1', 'r2'] } },
+      { name: 'Unrelated', models: [{ id: 'a@1', name: 'A' }, { id: 'b@1', name: 'B' }], results: { store: 'benchmark-records', recordIds: ['r3'] } },
+    ];
+    const hashes = new Map([['r1', thresholdHash], ['r3', 'f'.repeat(64)]]);
+    expect(modelUsage(m!, comparisons, ['Liver'], hashes)).toEqual({ comparisons: ['Old name', 'Renamed in results'], monitored: ['Liver'] });
   });
 });
 
@@ -258,5 +348,17 @@ describe('cached models (the old Model picker list) are kept', () => {
     expect(await migrateCachedModels(P, [cachedThreshold], async () => null, fresh)).toBe(0);
     expect(await migrateCachedModels(P, [cachedThreshold], async () => { throw new Error('gone'); }, fresh)).toBe(0);
     expect(unlistedCachedModels(P, [cachedThreshold], fresh)).toHaveLength(1);
+  });
+
+  it('does not overwrite an entry added while it was reading the file', async () => {
+    const store = memStore();
+    addProfileModel(P, thresholdHash, store);
+    const readBytes = async () => {
+      // The Add model sheet adds the same file meanwhile.
+      registerModel(P, { hash: thresholdHash, manifest: { ...thresholdManifest, name: 'Added in the sheet' }, validation: validateOnnx(thresholdBytes), intendedUse: 'Mine' }, store);
+      return thresholdBytes;
+    };
+    expect(await migrateCachedModels(P, [cachedThreshold], readBytes, store)).toBe(0);
+    expect(getEntry(P, thresholdHash, store)).toMatchObject({ name: 'Added in the sheet', intendedUse: 'Mine', source: 'added' });
   });
 });

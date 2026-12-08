@@ -97,6 +97,7 @@ export function RunModelPicker({
                     </span>
                     <span className="block truncate text-caption text-subtle">
                       {m.what}
+                      {m.check === 'failed' && <span className="text-danger"> · Problems found</span>}
                       {busy ? ' · Loading…' : isCurrent ? ' · Loaded' : ''}
                     </span>
                   </span>

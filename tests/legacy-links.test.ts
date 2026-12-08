@@ -265,7 +265,21 @@ describe('navigation saved by an older version', () => {
     expect(saved.view).toBe('library');
     expect(Object.keys(saved.panel)).not.toContain('benchmark');
     expect(Object.keys(saved.collapsed)).not.toContain('models');
-    expect(readNav(s)).toEqual(nav);
+    // The old Foundation tab filters the list for that visit only: the filter is not stored.
+    expect(saved).not.toHaveProperty(['sub', 'library']);
+    const again = readNav(s);
+    expect(again.sub.library).toBeUndefined();
+    expect(navToHash(again)).toBe('#/library/models');
+    expect(again).toEqual({ ...nav, sub: {} });
+  });
+
+  it('a kind filter chosen in Library is not stored either', () => {
+    const s = memStore();
+    const nav = navFromHash(defaultNav(), '#/library/models?kind=encoder');
+    expect(nav.sub.library).toBe('kind=encoder');
+    storeNav(nav, s);
+    expect(readNav(s).sub.library).toBeUndefined();
+    expect(readNav(s).view).toBe('library');
   });
 
   it('Settings opened from Benchmark returns to Evaluate', () => {

@@ -13,7 +13,7 @@
 import { profileScope, type KVStore } from '../workspace/profiles';
 import type { PathologyManifest } from '../../types';
 import type { OnnxValidation } from './onnx-validate';
-import { validationSummary, type RegistryEntry } from './registry';
+import { entryIds, modelId, validationSummary, type RegistryEntry } from './registry';
 
 export interface PathologyRegistryEntry {
   /** SHA-256 of the .onnx bytes. */
@@ -28,6 +28,13 @@ export interface PathologyRegistryEntry {
   addedAt: string;
   sizeBytes?: number;
   validation: RegistryEntry['validation'];
+  /**
+   * The manifest as this profile added it; the model runs with this one (the
+   * shared `<hash>.pathology.json` is read only for older entries, then copied here).
+   */
+  manifest?: PathologyManifest;
+  /** Earlier `name@version` ids of this file, when it was added again under another name. */
+  aliases?: string[];
 }
 
 const BASE_KEY = 'tamias.registry.pathology.v1';
@@ -76,7 +83,10 @@ export function registerPathologyModel(
     addedAt: previous?.addedAt ?? new Date().toISOString(),
     ...(input.sizeBytes !== undefined ? { sizeBytes: input.sizeBytes } : {}),
     validation: validationSummary(input.validation),
+    manifest: m,
   };
+  const aliases = previous ? entryIds(previous).filter((id) => id !== modelId(m)) : [];
+  if (aliases.length) entry.aliases = aliases;
   store?.setItem(keyFor(profileId), JSON.stringify([entry, ...all.filter((e) => e.hash !== input.hash)]));
   return entry;
 }
@@ -84,4 +94,18 @@ export function registerPathologyModel(
 export function removePathologyModel(profileId: string, hash: string, store: KVStore | null = defaultStore()): void {
   const all = listPathologyRegistry(profileId, store);
   if (all.some((e) => e.hash === hash)) store?.setItem(keyFor(profileId), JSON.stringify(all.filter((e) => e.hash !== hash)));
+}
+
+/** Keep `manifest` in an entry written before entries kept their manifest; one that has one keeps it. */
+export function backfillPathologyManifest(
+  profileId: string,
+  hash: string,
+  manifest: PathologyManifest,
+  store: KVStore | null = defaultStore()
+): void {
+  const all = listPathologyRegistry(profileId, store);
+  const i = all.findIndex((e) => e.hash === hash);
+  if (i < 0 || all[i]!.manifest) return;
+  all[i] = { ...all[i]!, manifest };
+  store?.setItem(keyFor(profileId), JSON.stringify(all));
 }

@@ -52,7 +52,7 @@ export function RadiologyRun({ onOpenData }: { onOpenData(): void }) {
       setLoading(m.key);
       try {
         if (m.family === 'task') {
-          const record = await loadTaskModel(m.key);
+          const record = profileId ? await loadTaskModel(profileId, m.key) : null;
           if (!record) {
             setError(`The file of ${m.name} is not in this browser any more. Add it again.`);
             openAddModel('radiology');

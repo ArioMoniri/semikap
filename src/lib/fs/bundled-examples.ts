@@ -72,6 +72,14 @@ export interface BundledModel {
   manifest: ModelManifest;
 }
 
+/**
+ * True for the threshold demo's file (by the SHA-256 in its manifest): it comes
+ * with the app, so Library can load it without browser storage.
+ */
+export function isBundledModelHash(hash: string): boolean {
+  return hash.toLowerCase() === parseManifest(thresholdManifest).sha256?.toLowerCase();
+}
+
 /** The threshold demo model and its manifest, checked against the manifest's SHA-256. */
 export async function bundledModel(): Promise<BundledModel> {
   const bytes = await readAsset(thresholdModelUrl, 'example model');

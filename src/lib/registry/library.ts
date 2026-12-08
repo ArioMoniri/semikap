@@ -24,7 +24,7 @@ import type { ModelManifest } from '../../types';
 import { licenseAttention } from '../foundation/manifest';
 import { ATTENTION_TEXT, flagsFromSpdx, type FoundationRegistryEntry } from './catalog';
 import type { PathologyRegistryEntry } from './pathology-models';
-import { entrySource, listRegistry, MODEL_SOURCE_LABELS, registerModel, type RegistryEntry } from './registry';
+import { entrySource, getEntry, listRegistry, MODEL_SOURCE_LABELS, registerModel, type RegistryEntry } from './registry';
 import { validateOnnx } from './onnx-validate';
 import { LIBRARY_KINDS, KIND_LABELS, type LibraryKind } from '../ui/library-route';
 
@@ -57,6 +57,8 @@ export interface LibraryModel {
   check: CheckState;
   /** A made-up model that comes with the app (the foundation toy demo). */
   toyDemo: boolean;
+  /** Earlier `name@version` ids of the same file (added again under another name). */
+  aliases: string[];
   entry?: RegistryEntry;
   pathology?: PathologyRegistryEntry;
   foundation?: FoundationRegistryEntry;
@@ -90,6 +92,9 @@ const FOUNDATION_WHAT: Record<FoundationRegistryEntry['task'], string> = {
 /** Names the foundation toy demo gives its encoders (lib/foundation/toy-demo.ts). */
 const TOY_SUFFIX = ' (toy demo)';
 
+/** Where a model that is part of the app comes from, in the table and in Details alike. */
+const COMES_WITH_APP = 'Comes with the app';
+
 function fromRegistry(e: RegistryEntry): LibraryModel {
   const modality = e.modality && e.modality !== 'Other' ? `, ${e.modality}` : '';
   return {
@@ -107,6 +112,7 @@ function fromRegistry(e: RegistryEntry): LibraryModel {
     addedAt: e.addedAt,
     check: checkOf(e.validation),
     toyDemo: false,
+    aliases: e.aliases ?? [],
     entry: e,
   };
 }
@@ -126,6 +132,7 @@ function fromPathology(e: PathologyRegistryEntry): LibraryModel {
     addedAt: e.addedAt,
     check: checkOf(e.validation),
     toyDemo: false,
+    aliases: e.aliases ?? [],
     pathology: e,
   };
 }
@@ -141,12 +148,13 @@ function fromFoundation(e: FoundationRegistryEntry): LibraryModel {
     what: FOUNDATION_WHAT[e.task] ?? 'Foundation model',
     license: e.license.spdx ?? e.license.name,
     licenseFlags: licenseAttention(e.license).map((w) => ATTENTION_TEXT[w.kind] ?? w.kind),
-    sourceLabel: e.hfRepo ? 'Hugging Face' : 'Files',
+    sourceLabel: e.hfRepo ? 'Hugging Face' : e.name.endsWith(TOY_SUFFIX) ? COMES_WITH_APP : 'Files',
     ...(e.hfRepo ? { hfRepo: e.hfRepo } : {}),
     ...(e.license.url ? { sourceUrl: e.license.url } : {}),
     addedAt: e.addedAt,
     check: 'not-checked',
     toyDemo: e.name.endsWith(TOY_SUFFIX),
+    aliases: [],
     foundation: e,
   };
 }
@@ -283,10 +291,11 @@ export function tryLabel(m: Pick<LibraryModel, 'viewer' | 'toyDemo'>, open: { se
 /** Where a model's file is kept, as Details says it. */
 export function storedWhere(
   m: Pick<LibraryModel, 'family' | 'toyDemo'>,
-  state: { inBrowser: boolean; loaded?: boolean }
+  state: { inBrowser: boolean; loaded?: boolean; bundled?: boolean }
 ): string {
-  if (m.toyDemo) return 'Comes with the app';
+  if (m.toyDemo) return COMES_WITH_APP;
   if (state.inBrowser) return 'Browser storage on this device';
+  if (state.bundled) return COMES_WITH_APP;
   if (m.family === 'foundation' && state.loaded) return 'In memory until the page is closed';
   return 'Not on this device; add its files again to run it';
 }
@@ -299,25 +308,34 @@ export interface ModelUsage {
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
+const nameOf = (id: string) => (id.includes('@') ? id.slice(0, id.lastIndexOf('@')) : id);
 
 /**
- * Which saved comparisons and monitored models name a model. Comparisons name
- * models `name@version` (benchmark records) or by their own id (trace files);
- * monitoring records name the AI model by name only. A comparison of another
- * version of the same name counts too (imported results carry their own
- * version), so the warning errs on the side of naming one too many.
+ * Which saved comparisons and monitored models use a model. A comparison uses
+ * it when one of its benchmark records ran this file (by SHA-256, through
+ * `recordHashes`), or when it names the model by any name the file has had in
+ * this Library (`name@version` ids in benchmark records, or the trace's own
+ * id); any version of those names counts, since imported results carry their
+ * own version. Monitoring records name the AI model by name only. The warning
+ * errs on the side of naming one too many.
  */
 export function modelUsage(
-  m: Pick<LibraryModel, 'name' | 'version'>,
-  comparisons: readonly { name: string; models: readonly { id: string; name: string }[] }[],
-  monitored: readonly string[]
+  m: Pick<LibraryModel, 'key' | 'name' | 'version'> & { aliases?: readonly string[] },
+  comparisons: readonly {
+    name: string;
+    models: readonly { id: string; name: string }[];
+    results?: { store: string; recordIds?: readonly string[] };
+  }[],
+  monitored: readonly string[],
+  recordHashes: ReadonlyMap<string, string> = new Map()
 ): ModelUsage {
-  const name = norm(m.name);
-  const nameOf = (id: string) => (id.includes('@') ? id.slice(0, id.lastIndexOf('@')) : id);
-  const usesIt = (x: { id: string; name: string }) => norm(nameOf(x.id)) === name || norm(x.name) === name;
+  const names = new Set([m.name, ...(m.aliases ?? []).map(nameOf)].map(norm));
+  const usesIt = (x: { id: string; name: string }) => names.has(norm(nameOf(x.id))) || names.has(norm(x.name));
+  const ranIt = (c: (typeof comparisons)[number]) =>
+    c.results?.store === 'benchmark-records' && (c.results.recordIds ?? []).some((id) => recordHashes.get(id) === m.key);
   return {
-    comparisons: comparisons.filter((c) => c.models.some(usesIt)).map((c) => c.name),
-    monitored: [...new Set(monitored.filter((x) => norm(x) === name))],
+    comparisons: comparisons.filter((c) => c.models.some(usesIt) || ranIt(c)).map((c) => c.name),
+    monitored: [...new Set(monitored.filter((x) => names.has(norm(x))))],
   };
 }
 
@@ -372,6 +390,10 @@ export async function migrateCachedModels(
   for (const m of unlistedCachedModels(profileId, cached, store)) {
     const bytes = await readBytes(m.hash).catch(() => null);
     if (!bytes) continue;
+    // Checking a model parses its whole graph: give the page a turn first.
+    await new Promise((r) => setTimeout(r, 0));
+    // Added meanwhile (the Add model sheet, a model loaded in Review): that entry stays as it is.
+    if (getEntry(profileId, m.hash, store)) continue;
     try {
       registerModel(
         profileId,

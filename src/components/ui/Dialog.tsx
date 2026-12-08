@@ -108,6 +108,7 @@ export function ConfirmDialog({
   onConfirm,
   onClose,
   children,
+  confirmDisabled = false,
 }: {
   title: string;
   description?: ReactNode;
@@ -116,6 +117,8 @@ export function ConfirmDialog({
   onConfirm(): void;
   onClose(): void;
   children?: ReactNode;
+  /** The confirm button waits (for example until the dialog has read what it needs to say). */
+  confirmDisabled?: boolean;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   return (
@@ -130,7 +133,7 @@ export function ConfirmDialog({
           <Button ref={cancel} onClick={onClose}>
             {cancelLabel}
           </Button>
-          <Button variant="danger" onClick={onConfirm}>
+          <Button variant="danger" onClick={onConfirm} disabled={confirmDisabled}>
             {confirmLabel}
           </Button>
         </>

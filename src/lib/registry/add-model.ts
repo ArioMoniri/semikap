@@ -281,3 +281,20 @@ export function mergeChosen(held: readonly ChosenFile[], added: readonly ChosenF
   const kept = held.filter((f) => !paths.has(f.path) && !(newManifest && isJson(f)) && !(newModel && isOnnx(f)));
   return [...kept, ...added];
 }
+
+/**
+ * What the check says when the chosen file is already in the profile's
+ * Library: adding it again keeps its entry (the day it was added, its notes)
+ * and takes the new manifest's name and version.
+ */
+export function alreadyInLibraryNote(
+  existing: { name: string; version: string } | null | undefined,
+  next: { name: string; version: string }
+): string | null {
+  if (!existing) return null;
+  const as = `${existing.name} ${existing.version}`;
+  if (existing.name === next.name && existing.version === next.version) {
+    return `Already in Library as ${as}. Adding it again keeps it and updates its check.`;
+  }
+  return `Already in Library as ${as}. Adding replaces its name and version.`;
+}

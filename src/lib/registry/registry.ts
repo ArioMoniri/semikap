@@ -102,6 +102,25 @@ export interface RegistryEntry {
   /** Browser-runtime check (missing on older entries). */
   runtime?: RuntimeCheckSummary;
   tags?: string[];
+  /**
+   * The manifest as this profile added it; the model runs with this one. The
+   * shared `<hash>.meta.json` next to the cached file belongs to no profile
+   * (two profiles can add the same file with different manifests), so it is
+   * read only for entries written before this field, and copied here then.
+   */
+  manifest?: ModelManifest;
+  /** Earlier `name@version` ids of this file, when it was added again under another name. */
+  aliases?: string[];
+}
+
+/** The id results and comparisons use for a model: `name@version`. */
+export function modelId(e: { name: string; version: string }): string {
+  return `${e.name}@${e.version}`;
+}
+
+/** The ids an entry has had, its current one first. */
+export function entryIds(e: { name: string; version: string; aliases?: readonly string[] }): string[] {
+  return [...new Set([modelId(e), ...(e.aliases ?? [])])];
 }
 
 const BASE_KEY = 'tamias.registry.v1';
@@ -146,7 +165,10 @@ export interface RegisterInput {
   limitations?: string;
   /** Default `added`. A re-registration keeps the first source. */
   source?: ModelSource;
-  /** When it was added; now by default (a model found in browser storage keeps the day it was stored). */
+  /**
+   * When it was added; now by default (a model found in browser storage keeps
+   * the day it was stored). A file added again keeps the day it was first added.
+   */
   addedAt?: string;
 }
 
@@ -209,7 +231,10 @@ function profilesFrom(manifest: ModelManifest): Pick<RegistryEntry, 'preprocessi
 
 /**
  * Register (or update) a model for a profile. Idempotent by hash — re-registering
- * the same file refreshes its entry and moves it to the front.
+ * the same file refreshes its entry and moves it to the front. The new manifest
+ * gives the name and version; the day it was first added, its notes and tags
+ * stay unless this registration sets them, and an earlier name is kept in
+ * `aliases` so comparisons recorded under it still find the model.
  */
 export function registerModel(
   profileId: string,
@@ -218,6 +243,11 @@ export function registerModel(
 ): RegistryEntry {
   const previous = getEntry(profileId, input.hash, store);
   const { manifest, validation } = input;
+  const sourceUrl = input.sourceUrl || previous?.sourceUrl;
+  const intendedUse = input.intendedUse || previous?.intendedUse;
+  const limitations = input.limitations || previous?.limitations;
+  const tags = input.tags ?? previous?.tags;
+  const aliases = previous ? entryIds(previous).filter((id) => id !== modelId(manifest)) : [];
   const entry: RegistryEntry = {
     hash: input.hash,
     ...(manifest.output ? { task: manifest.output.type } : {}),
@@ -226,18 +256,37 @@ export function registerModel(
     version: input.manifest.version,
     license: input.manifest.license,
     modality: input.manifest.modality,
-    addedAt: input.addedAt ?? new Date().toISOString(),
-    ...(input.sourceUrl ? { sourceUrl: input.sourceUrl } : {}),
-    ...(input.intendedUse ? { intendedUse: input.intendedUse } : {}),
-    ...(input.limitations ? { limitations: input.limitations } : {}),
+    addedAt: previous?.addedAt ?? input.addedAt ?? new Date().toISOString(),
+    ...(sourceUrl ? { sourceUrl } : {}),
+    ...(intendedUse ? { intendedUse } : {}),
+    ...(limitations ? { limitations } : {}),
     validation: validationSummary(validation),
     ...profilesFrom(manifest),
     runtime: runtimeSummary(validation),
-    ...(input.tags ? { tags: input.tags } : {}),
+    ...(tags ? { tags } : {}),
+    manifest,
+    ...(aliases.length ? { aliases } : {}),
   };
   const rest = listRegistry(profileId, store).filter((e) => e.hash !== input.hash);
   write(profileId, [entry, ...rest], store);
   return entry;
+}
+
+/**
+ * Keep `manifest` in an entry written before entries kept their manifest
+ * (read once from the shared cache sidecar). An entry that has one keeps it.
+ */
+export function backfillEntryManifest(
+  profileId: string,
+  hash: string,
+  manifest: ModelManifest,
+  store: KVStore | null = defaultStore()
+): void {
+  const all = listRegistry(profileId, store);
+  const i = all.findIndex((e) => e.hash === hash);
+  if (i < 0 || all[i]!.manifest) return;
+  all[i] = { ...all[i]!, manifest };
+  write(profileId, all, store);
 }
 
 /** Remove a model from a profile's registry (does not evict shared cache bytes). */

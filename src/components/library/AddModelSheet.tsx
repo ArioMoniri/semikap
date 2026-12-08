@@ -17,6 +17,7 @@ import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { readDroppedFiles } from '../../lib/fs/filesystem';
 import { addPathologyModel, addTaskModel } from '../../lib/registry/library-actions';
 import {
+  alreadyInLibraryNote,
   checkFailed,
   checkModelFiles,
   chosenFiles,
@@ -26,6 +27,8 @@ import {
   type ModelCheck,
 } from '../../lib/registry/add-model';
 import { recommendedFoundationModels } from '../../lib/registry/recommended';
+import { getEntry } from '../../lib/registry/registry';
+import { listPathologyRegistry } from '../../lib/registry/pathology-models';
 import { licenseWarnings, type FoundationManifest, type LicenseInfo } from '../../lib/foundation/manifest';
 import { downloadFromHub, foundationRuntime, loadFromCache, type Device } from '../../lib/foundation/runtime';
 import { modelLabel, newModelId, useFoundationStore } from '../../lib/foundation/store';
@@ -290,6 +293,16 @@ function SheetBody({ req }: { req: AddModelRequest }) {
     });
 
   const failed = checkFailed(check);
+  // The same file in this profile's Library already: adding it again replaces its name and version.
+  const already =
+    check.state === 'ready' && check.family === 'task' && profileId
+      ? alreadyInLibraryNote(
+          check.viewer === 'radiology'
+            ? getEntry(profileId, check.hash)
+            : listPathologyRegistry(profileId).find((e) => e.hash === check.record.hash),
+          check
+        )
+      : null;
   const isFoundation = check.state === 'ready' && check.family === 'foundation';
   const canAdd = check.state === 'ready' && !checking && !busy && (!isFoundation || !!gate?.allowed.files);
 
@@ -415,6 +428,11 @@ function SheetBody({ req }: { req: AddModelRequest }) {
                   </div>
                   <CheckLines lines={check.lines} />
                   {failed && <p className="text-caption text-muted">It can still be added, but it may not run.</p>}
+                  {already && (
+                    <p className="text-body-sm text-fg" data-testid="model-already">
+                      {already}
+                    </p>
+                  )}
                 </>
               ) : null}
             </section>

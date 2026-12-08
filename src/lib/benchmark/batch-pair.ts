@@ -8,6 +8,7 @@
 
 import * as Comlink from 'comlink';
 import { loadCachedModel } from '../fs/opfs';
+import { getEntry } from '../registry/registry';
 import { readNiftiVolume, type VolumeVoxels } from '../datasets/nifti-volume';
 import { readNiftiMask } from '../datasets/nifti-mask';
 import type { BatchCase } from './batch';
@@ -135,8 +136,11 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
     const a = await loadCachedModel(modelAEntry.hash);
     const b = await loadCachedModel(modelBEntry.hash);
     if (!a || !b) throw new Error('A selected model is not in the local cache — re-register it.');
-    const mA: LoadedModel = { hash: modelAEntry.hash, name: a.meta.name, version: a.meta.manifest.version, bytes: a.bytes, manifest: a.meta.manifest as LoadedModel['manifest'] };
-    const mB: LoadedModel = { hash: modelBEntry.hash, name: b.meta.name, version: b.meta.manifest.version, bytes: b.bytes, manifest: b.meta.manifest as LoadedModel['manifest'] };
+    // Each runs with the manifest this profile added it with; the shared sidecar only for older entries.
+    const manA = getEntry(profileId, modelAEntry.hash)?.manifest ?? a.meta.manifest;
+    const manB = getEntry(profileId, modelBEntry.hash)?.manifest ?? b.meta.manifest;
+    const mA: LoadedModel = { hash: modelAEntry.hash, name: manA.name, version: manA.version, bytes: a.bytes, manifest: manA as LoadedModel['manifest'] };
+    const mB: LoadedModel = { hash: modelBEntry.hash, name: manB.name, version: manB.version, bytes: b.bytes, manifest: manB as LoadedModel['manifest'] };
 
     const runOne = async (bc: BatchCase) => {
       const imgFile = imageByName.get(bc.imageName);
