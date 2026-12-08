@@ -24,6 +24,7 @@ import {
   copyLabelSlice,
   gatherLabelSlices,
   hexToRgba,
+  looksUndrawn,
   type AnnotationLike,
   type OhifMode,
   type OhifVolume,
@@ -132,6 +133,11 @@ export interface OhifWindowLike {
             getImageIds?(): string[];
             setImageIdIndex?(index: number): unknown;
             getCamera?(): { viewPlaneNormal?: number[]; focalPoint?: number[] };
+            /** The on-screen canvas cornerstone draws into. */
+            canvas?: { width: number; height: number; getContext(type: '2d'): { getImageData(x: number, y: number, w: number, h: number): { data: ArrayLike<number> } } | null };
+            /** The image the viewport has loaded for its current slice. */
+            csImage?: CsImage & { imageId?: string; color?: boolean; rgba?: boolean };
+            getProperties?(): { voiRange?: { lower: number; upper: number }; invert?: boolean };
           }
         | undefined;
     };
@@ -259,6 +265,19 @@ export function isSupersededOpen(e: unknown): boolean {
   return e instanceof SupersededOpenError;
 }
 
+/** An opened study the viewer did not draw, even in a fresh viewer document (#112). */
+export class NotDrawnError extends Error {
+  constructor() {
+    super('The viewer loaded the study but did not draw it, even after restarting. Open it again, or reload the page.');
+    this.name = 'NotDrawnError';
+  }
+}
+
+/** The open failed after the viewer let go of the previous study. */
+export function isNotDrawn(e: unknown): boolean {
+  return e instanceof NotDrawnError;
+}
+
 /* --------------------------------- Bridge -------------------------------- */
 
 export class OhifBridge {
@@ -299,6 +318,13 @@ export class OhifBridge {
   lateSettleMs = 15_000;
   /** Stops the watch for a late hydration (see showAnnotationSeries). */
   private stopLateSettle: (() => void) | null = null;
+  /**
+   * How long an opened study's image may stay loaded but undrawn (or its
+   * viewport gone) before the open counts as failed and the viewer restarts.
+   */
+  undrawnMs = 3_000;
+  /** How long to wait for the shown slice's image to load before leaving it to the viewer. */
+  drawLoadMs = 15_000;
 
   constructor(
     private readonly getWindow: () => OhifWindowLike | null,
@@ -444,6 +470,10 @@ export class OhifBridge {
   private async restartViewer(seq?: number): Promise<void> {
     const w = this.win();
     if (!w.location.replace) return;
+    // The new document starts without __tamiasStudies; mark the old one so it
+    // is never taken for the new one while it is still on screen (a document
+    // that only showed an IDC study has none).
+    w.__tamiasStudies ??= [];
     w.location.replace(`${this.origin}${OHIF_ROOT}`);
     const t0 = Date.now();
     let checked = t0;
@@ -656,37 +686,128 @@ export class OhifBridge {
     this.registry.manifests.set(id, JSON.stringify(manifest));
     const manifestUrl = manifestUrlFor(this.origin, id);
     const uids = manifest.studies.map((s) => s.StudyInstanceUID);
-    let ds: OhifDisplaySet;
-    try {
+    // A SEG / RTSTRUCT is shown next and replaces the viewport: scrolling
+    // this one now races its teardown ("The stack viewport has been
+    // destroyed"), and OHIF jumps to the first segmented slice anyway.
+    const annotated = manifest.studies.some((st) => st.series.some((x) => SHOWN_ON_IMAGES.has(String(x.Modality ?? ''))));
+    const attempt = async (restart: boolean): Promise<OhifDisplaySet> => {
       await this.waitForReady();
       if (this.unavailable) throw new OfflineAssetsError();
-      if (uids.some((u) => this.win().__tamiasStudies?.includes(u))) {
+      if (restart || uids.some((u) => this.win().__tamiasStudies?.includes(u))) {
         // Earlier manifests must not be served to the fresh document.
         for (const k of [...this.registry.manifests.keys()]) if (k !== id) this.registry.manifests.delete(k);
         await this.restartViewer(opts.seq);
       }
       const w = this.win();
       w.__tamiasStudies = [...(w.__tamiasStudies ?? []), ...uids];
-      ds = await this.openPath(
+      const shown = await this.openPath(
         study.StudyInstanceUID,
         study.series.map((s) => s.SeriesInstanceUID),
         (mode) => buildViewerPath({ mode, dataSource: 'dicomjson', studyInstanceUIDs: uids, manifestUrl }),
         opts
       );
+      // Keep only the manifest of the study on screen: an iframe reload
+      // fetches it again.
+      for (const k of [...this.registry.manifests.keys()]) if (k !== id) this.registry.manifests.delete(k);
+      if (!annotated) await this.jumpToMiddleSlice();
+      return shown;
+    };
+    let ds: OhifDisplaySet;
+    try {
+      ds = await this.openUntilDrawn(attempt, opts.seq);
     } catch (e) {
       this.registry.manifests.delete(id);
       throw e;
     }
-    // Keep only the manifest of the study on screen: an iframe reload
-    // fetches it again.
-    for (const k of [...this.registry.manifests.keys()]) if (k !== id) this.registry.manifests.delete(k);
-    // A SEG / RTSTRUCT is shown next and replaces the viewport: scrolling
-    // this one now races its teardown ("The stack viewport has been
-    // destroyed"), and OHIF jumps to the first segmented slice anyway.
-    const annotated = manifest.studies.some((st) => st.series.some((x) => SHOWN_ON_IMAGES.has(String(x.Modality ?? ''))));
-    if (!annotated) await this.jumpToMiddleSlice();
     this.focusViewer();
     return ds;
+  }
+
+  /**
+   * Open with `attempt`, then make sure the viewport drew the image: OHIF
+   * could finish an open under load with the series in the viewport and its
+   * image loaded, but nothing drawn, or the viewport gone (#112). The open
+   * then counted as done and the viewer stayed black with no message. Once,
+   * the viewer restarts and the study opens again in the fresh document;
+   * if that is not drawn either, the open fails and says so.
+   */
+  private async openUntilDrawn(attempt: (restart: boolean) => Promise<OhifDisplaySet>, seq?: number): Promise<OhifDisplaySet> {
+    const ds = await attempt(false);
+    if (await this.waitUntilDrawn(seq)) return ds;
+    const again = await attempt(true);
+    if (await this.waitUntilDrawn(seq)) return again;
+    throw new NotDrawnError();
+  }
+
+  /**
+   * What the active viewport shows: `drawn`; `blank` (its image is loaded
+   * but nothing is drawn, or there is no viewport); `loading` (the image of
+   * its slice is not loaded yet); `unknown` (a viewer that cannot tell, or a
+   * colour image).
+   */
+  private drawState(): 'drawn' | 'blank' | 'loading' | 'unknown' {
+    let s: OhifWindowLike['services'];
+    try {
+      s = this.getWindow()?.services;
+    } catch {
+      return 'unknown';
+    }
+    const cvs = s?.cornerstoneViewportService;
+    if (!s || !cvs) return 'unknown';
+    let vp: ReturnType<typeof cvs.getCornerstoneViewport>;
+    try {
+      vp = cvs.getCornerstoneViewport(s.viewportGridService.getActiveViewportId());
+    } catch {
+      return 'loading';
+    }
+    if (!vp) return 'blank';
+    const { canvas, csImage } = vp;
+    if (!canvas || !vp.getProperties) return 'unknown';
+    const current = vp.getCurrentImageId?.();
+    if (!csImage || !current || csImage.imageId !== current) return 'loading';
+    if (csImage.color || csImage.rgba) return 'unknown';
+    const props = vp.getProperties();
+    if (!props?.voiRange || !canvas.width || !canvas.height) return 'loading';
+    try {
+      const rgba = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data;
+      if (!rgba) return 'unknown';
+      const undrawn = looksUndrawn({
+        pixels: csImage.getPixelData(),
+        scaled: !!csImage.preScale?.scaled,
+        ...(csImage.slope !== undefined ? { slope: csImage.slope } : {}),
+        ...(csImage.intercept !== undefined ? { intercept: csImage.intercept } : {}),
+        voi: props.voiRange,
+        invert: !!props.invert,
+        rgba,
+      });
+      return undrawn ? 'blank' : 'drawn';
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  /**
+   * Wait until the active viewport has drawn its image. False when it stayed
+   * blank for undrawnMs; true when drawn, when this viewer cannot tell, or
+   * when the image is still loading after drawLoadMs (a slow server is
+   * reported by the open's own checks, not here).
+   */
+  private async waitUntilDrawn(seq?: number): Promise<boolean> {
+    const t0 = Date.now();
+    let blankSince = 0;
+    for (;;) {
+      this.checkCurrent(seq);
+      const state = this.drawState();
+      if (state === 'drawn' || state === 'unknown') return true;
+      if (state === 'blank') {
+        blankSince ||= Date.now();
+        if (Date.now() - blankSince >= this.undrawnMs) return false;
+      } else {
+        blankSince = 0;
+        if (Date.now() - t0 > this.drawLoadMs) return true;
+      }
+      await sleep(150);
+    }
   }
 
   /**
@@ -756,21 +877,28 @@ export class OhifBridge {
     this.opening++;
     let ds: OhifDisplaySet;
     try {
-      ds = await this.openPath(
-        studyInstanceUID,
-        seriesInstanceUIDs,
-        (mode) =>
-          buildViewerPath({ mode, dataSource: 'idc', studyInstanceUIDs: [studyInstanceUID], seriesInstanceUIDs }),
-        { ...opts, seq }
-      );
+      ds = await this.openUntilDrawn(async (restart) => {
+        if (restart) {
+          await this.waitForReady();
+          await this.restartViewer(seq);
+        }
+        const shown = await this.openPath(
+          studyInstanceUID,
+          seriesInstanceUIDs,
+          (mode) =>
+            buildViewerPath({ mode, dataSource: 'idc', studyInstanceUIDs: [studyInstanceUID], seriesInstanceUIDs }),
+          { ...opts, seq }
+        );
+        // The local study it replaced is gone from the viewer.
+        this.replaceShownUrls([]);
+        this.clearManifests();
+        // Not when an annotation series is shown next (see openManifest).
+        if (opts.jumpToMiddle !== false) await this.jumpToMiddleSlice();
+        return shown;
+      }, seq);
     } finally {
       this.opening--;
     }
-    // The local study it replaced is gone from the viewer.
-    this.replaceShownUrls([]);
-    this.clearManifests();
-    // Not when an annotation series is shown next (see openManifest).
-    if (opts.jumpToMiddle !== false) await this.jumpToMiddleSlice();
     this.focusViewer();
     return ds;
   }

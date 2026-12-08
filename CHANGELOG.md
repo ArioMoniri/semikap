@@ -420,6 +420,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **An opened study is drawn, or the app says it was not (#112).** Under load the viewer could
+  finish an open with the image loaded but nothing drawn, and the app named the study over a black
+  viewport. Each open now checks that the viewport drew the image; if not, the viewer restarts and
+  opens the study again, and if that is not drawn either the open fails with "The viewer loaded the
+  study but did not draw it, even after restarting" and no study is named.
 - **Evaluate › Check a bundle also checks case-level.csv (#110).** The per-case table, and
   classification-cases.csv when there is one, must be exactly what records.json gives, so an edited
   value with SHA256SUMS recomputed no longer passes. report.html is a readable rendering: METHODS.txt

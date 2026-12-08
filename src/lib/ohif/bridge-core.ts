@@ -285,6 +285,57 @@ export function presentLabels(labels: ArrayLike<number>): number[] {
   return [...seen].sort((a, b) => a - b);
 }
 
+/** A loaded grey-scale image as the viewport shows it, and what its canvas holds. */
+export interface DrawnImageInput {
+  /** Stored pixel values. */
+  pixels: ArrayLike<number>;
+  /** The loader already applied slope and intercept. */
+  scaled: boolean;
+  slope?: number;
+  intercept?: number;
+  /** The viewport's window, in modality units. */
+  voi: { lower: number; upper: number };
+  invert?: boolean;
+  /** The viewport canvas, RGBA. */
+  rgba: ArrayLike<number>;
+}
+
+/** Share of samples (up to about `max`) of `n` items that `hit` accepts. */
+function sampledShare(n: number, max: number, hit: (i: number) => boolean): number {
+  if (n === 0) return 0;
+  const step = Math.max(1, Math.floor(n / max));
+  let seen = 0;
+  let hits = 0;
+  for (let i = 0; i < n; i += step) {
+    seen++;
+    if (hit(i)) hits++;
+  }
+  return hits / seen;
+}
+
+/**
+ * Whether a viewport drew nothing of the image it has loaded: with its window,
+ * a fair share of the image would show (brighter than near-black), yet the
+ * canvas is all but black. Under load OHIF could finish an open with the image
+ * loaded and the viewport never drawing it (#112). A slice that is dark with
+ * this window is not judged.
+ */
+export function looksUndrawn(input: DrawnImageInput): boolean {
+  const { pixels, voi, rgba } = input;
+  const width = voi.upper - voi.lower;
+  if (!(width > 0)) return false;
+  const slope = input.scaled ? 1 : (input.slope ?? 1);
+  const intercept = input.scaled ? 0 : (input.intercept ?? 0);
+  const shows = (i: number) => {
+    const level = (pixels[i]! * slope + intercept - voi.lower) / width;
+    return (input.invert ? 1 - level : level) > 0.1;
+  };
+  const expected = sampledShare(pixels.length, 20_000, shows);
+  if (expected < 0.02) return false;
+  const drawn = sampledShare(Math.floor(rgba.length / 4), 50_000, (p) => rgba[p * 4]! + rgba[p * 4 + 1]! + rgba[p * 4 + 2]! > 30);
+  return drawn < 0.001;
+}
+
 /** An OHIF/cornerstone annotation reduced to what SAM prompts need. */
 export interface AnnotationLike {
   annotationUID?: string;
