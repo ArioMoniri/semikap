@@ -11,7 +11,9 @@ import { parseBoxesJson } from '../src/lib/datasets/boxes';
 import { parseImageLabels, parseObjectAnnotations, parseVqaCsv } from '../src/lib/foundation/dataset';
 import { parseMonitorFile } from '../src/lib/monitor/schema';
 import { parseTraceFile } from '../src/lib/eval/trace-schema';
+import { parseDatasetManifest } from '../src/lib/datasets/manifest';
 import {
+  DATASET_MANIFEST_TEMPLATE,
   DETECTION_TEMPLATE,
   FOUNDATION_LABELS_TEMPLATE,
   FOUNDATION_QUESTIONS_TEMPLATE,
@@ -57,6 +59,12 @@ describe('templates parse with their importers', () => {
     const boxes = parseBoxesJson(DETECTION_TEMPLATE.text);
     expect(boxes.length).toBeGreaterThanOrEqual(2);
     expect(DETECTION_TEMPLATE.name.endsWith('.json')).toBe(true);
+  });
+
+  it('a dataset manifest', () => {
+    const m = parseDatasetManifest(JSON.parse(DATASET_MANIFEST_TEMPLATE.text));
+    expect(m.cases).toHaveLength(2);
+    expect(m.cases.filter((c) => c.groundTruthAvailable)).toHaveLength(1);
   });
 
   it('foundation labels and questions', () => {

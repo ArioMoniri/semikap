@@ -391,6 +391,19 @@ const top = (q: string) => {
   return groups.flatMap((g) => g.items)[bestHit(groups)]?.command;
 };
 
+describe('Library › Datasets', () => {
+  it('"Add a dataset" opens Datasets with the folder picker; "open datasets" finds the page', () => {
+    expect(STATIC_COMMANDS.find((c) => c.id === 'task:add-dataset')?.action).toEqual({
+      kind: 'reopen',
+      to: { view: 'library', panel: 'datasets' },
+      picker: 'library-dataset',
+    });
+    expect(top('add a dataset')?.id).toBe('task:add-dataset');
+    expect(top('open datasets')?.id).toBe('goto:library/datasets');
+    expect(top('dataset manifest')?.id).toBe('goto:library/datasets');
+  });
+});
+
 describe('Review (UX spec §3.2)', () => {
   it('lists both viewers with the same four steps, under Review', () => {
     for (const ws of ['radiology', 'pathology'] as const) {

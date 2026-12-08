@@ -88,6 +88,12 @@ describe('old links (UX spec §3.7)', () => {
     ['#/library/models?kind=vlm,encoder', '#/library/models?kind=foundation'],
     ['#/library/models?kind=segmentation', '#/library/models?kind=segmentation'],
     ['#/library/models?kind=nothing', '#/library/models'],
+    // Library's page list (Phase 3): Datasets, and the manifest it holds.
+    ['#/library/datasets', '#/library/datasets'],
+    ['#/library/Datasets/', '#/library/datasets'],
+    ['#/library/manifest', '#/library/datasets'],
+    ['#/library/datasets?kind=encoder', '#/library/datasets'],
+    ['#/models/datasets', '#/library/datasets'],
     // Review (§3.2): the Radiology and Pathology rows, the old tab names
     // Data and Model, and the aliases those tabs answered to.
     ['#/radiology', '#/review/radiology/open'],
