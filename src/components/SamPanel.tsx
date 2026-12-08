@@ -3,7 +3,6 @@ import * as Comlink from 'comlink';
 import {
   Sparkles,
   Download,
-  FolderOpen,
   Trash2,
   X as XIcon,
   Wand2,
@@ -24,6 +23,7 @@ import type {
 } from '../lib/sam/types';
 import type { SamApi } from '../workers/sam.worker';
 import { ExternalLink } from './ExternalLink';
+import { SamModelChooser } from './SamModelChooser';
 import {
   PRESET_SAM_MODELS,
   loadSamModel,
@@ -761,8 +761,10 @@ export function SamPanel() {
                   </Button>
                 </div>
               )}
-              <OnboardingView
-                onPickLocal={handlePickLocal}
+              <SamModelChooser
+                intro="Load a SAM model to start. Downloads come from Hugging Face once and are then kept on this device."
+                onChooseFiles={handlePickLocal}
+                chooseFilesReopen="radiology-segment"
                 onDownload={handleDownloadPreset}
                 onCustomUrl={() => runCustomUrlFlow()}
               />
@@ -892,57 +894,6 @@ function BusyView({
             : ''}
         </div>
       )}
-    </div>
-  );
-}
-
-function OnboardingView({
-  onPickLocal,
-  onDownload,
-  onCustomUrl,
-}: {
-  onPickLocal: () => void;
-  onDownload: (id: string) => void;
-  onCustomUrl: () => void;
-}) {
-  return (
-    <div className="space-y-3">
-      <p className="text-body-sm text-muted">
-        Load a SAM model to start. Downloads come from Hugging Face once and are then kept on this device.
-      </p>
-      <Button variant="primary" className="w-full" onClick={onPickLocal} data-reopen="radiology-segment">
-        <FolderOpen /> Choose model files
-      </Button>
-      <ul className="-mx-1 divide-y divide-line" aria-label="SAM models to download">
-        {PRESET_SAM_MODELS.map((preset) => {
-          const sizeMB = ((preset.approxBytesEncoder + preset.approxBytesDecoder) / (1024 * 1024)).toFixed(0);
-          const isBYO = preset.manifest.encoder.url === null;
-          return (
-            <li key={preset.id} className="flex items-center gap-2 px-1 py-1.5">
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-body text-fg">{preset.manifest.name}</span>
-                <span className="block truncate text-caption text-muted" title={preset.manifest.license}>
-                  {isBYO ? 'Your own URL' : `${sizeMB} MB`} · {preset.manifest.license}
-                </span>
-              </span>
-              <Button
-                size="xs"
-                onClick={() => onDownload(preset.id)}
-                aria-label={`${isBYO ? 'Set up' : 'Download'} ${preset.manifest.name}`}
-                title={isBYO ? 'Opens the form for your own encoder and decoder URLs.' : `Download about ${sizeMB} MB.`}
-              >
-                {isBYO ? 'Set up' : <><Download /> Download</>}
-              </Button>
-            </li>
-          );
-        })}
-      </ul>
-      <Button variant="ghost" size="sm" onClick={onCustomUrl}>
-        Use your own encoder and decoder URLs
-      </Button>
-      <p className="text-caption text-subtle">
-        Start with SAM 2.1 Tiny for speed, or MedSAM, which is fine-tuned on medical images.
-      </p>
     </div>
   );
 }

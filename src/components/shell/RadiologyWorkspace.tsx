@@ -12,13 +12,23 @@ import { SamPanel } from '../SamPanel';
 import { ExportPanel } from '../ExportPanel';
 import { OhifViewer } from '../OhifViewer';
 import { Segmented, Tabs, tabPanelProps } from '../ui/Tabs';
-import { REOPEN_EVENT, panelNav, type ReopenPicker } from '../../lib/ui/commands';
+import { REOPEN_EVENT, panelNav, takeReopen, type ReopenPicker } from '../../lib/ui/commands';
 import { LeftPanel } from './LeftPanel';
 import { RadiologyInspector } from './Inspector';
 
 const PANEL_TABS = panelNav('radiology').map(({ id, label }) => ({ id, label }));
 
 type DataSource = 'local' | 'examples' | 'idc';
+
+const SOURCE_PICKERS = ['radiology-data', 'radiology-examples', 'radiology-idc'] as const;
+const SOURCE_OF: Record<(typeof SOURCE_PICKERS)[number], DataSource> = {
+  'radiology-data': 'local',
+  'radiology-examples': 'examples',
+  'radiology-idc': 'idc',
+};
+function sourceFor(picker: ReopenPicker | null): DataSource | null {
+  return picker && Object.hasOwn(SOURCE_OF, picker) ? SOURCE_OF[picker as keyof typeof SOURCE_OF] : null;
+}
 
 /**
  * Review › Radiology: the four steps (Open, Run, Segment, Export) in the left
@@ -48,16 +58,17 @@ export function RadiologyWorkspace({
   const setModel = useAppStore((s) => s.setModel);
   const result = useAppStore((s) => s.result);
   const pushError = useAppStore((s) => s.pushError);
-  const [source, setSource] = useState<DataSource>('local');
   // A recent image opened again from Home or the palette is chosen from Local;
   // an example (and "Open an example study") from Examples; "Search the public
-  // archive (IDC)" shows the IDC source.
+  // archive (IDC)" and `#/radiology/idc` show the IDC source. On a first visit
+  // the request came before this mounted, so it is taken here.
+  const [source, setSource] = useState<DataSource>(() => sourceFor(takeReopen(SOURCE_PICKERS)) ?? 'local');
   useEffect(() => {
     const onReopen = (e: Event) => {
-      const picker = (e as CustomEvent<ReopenPicker>).detail;
-      if (picker === 'radiology-data') setSource('local');
-      else if (picker === 'radiology-examples') setSource('examples');
-      else if (picker === 'radiology-idc') setSource('idc');
+      const s = sourceFor((e as CustomEvent<ReopenPicker>).detail);
+      if (!s) return;
+      takeReopen(SOURCE_PICKERS);
+      setSource(s);
     };
     window.addEventListener(REOPEN_EVENT, onReopen);
     return () => window.removeEventListener(REOPEN_EVENT, onReopen);

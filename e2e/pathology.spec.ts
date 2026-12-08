@@ -450,6 +450,12 @@ test('SAM: a preset downloads through the CSP and failures are reported', async 
   const left = await probeAt(page, box.x + box.width / 2 - 100, box.y + box.height / 2);
   const right = await probeAt(page, box.x + box.width / 2 + 100, box.y + box.height / 2);
   expect(right[0]).toBeGreaterThan(left[0]);
+  // A click beside the slide says so, in the readouts and not hidden under them.
+  await page.mouse.click(box.x + 4, box.y + box.height / 2);
+  const missed = page.getByRole('status').filter({ hasText: 'That click was outside the slide.' });
+  await expect(missed).toBeVisible();
+  const [m, meta] = [(await missed.boundingBox())!, (await page.getByRole('status', { name: 'Slide metadata' }).boundingBox())!];
+  expect(m.y + m.height <= meta.y || meta.y + meta.height <= m.y).toBe(true);
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await expect(page.getByText(/Region at \(0, 0\), 512 × 512 px/)).toBeVisible();
 

@@ -290,6 +290,23 @@ export type CommandAction =
  */
 export const REOPEN_EVENT = 'tamias:reopen';
 
+/** The last picker asked for, kept for a page that mounts after the event (first visit). */
+let pendingReopen: ReopenPicker | null = null;
+
+/** Ask for a picker: tells a mounted page now, and one that mounts later via `takeReopen`. */
+export function requestReopen(picker: ReopenPicker): void {
+  pendingReopen = picker;
+  window.dispatchEvent(new CustomEvent(REOPEN_EVENT, { detail: picker }));
+}
+
+/** The picker asked for, if it is one of `pickers`; it is then forgotten. */
+export function takeReopen<P extends ReopenPicker>(pickers: readonly P[]): P | null {
+  const p = pendingReopen;
+  if (!p || !(pickers as readonly ReopenPicker[]).includes(p)) return null;
+  pendingReopen = null;
+  return p as P;
+}
+
 /**
  * Dispatched on window to run the loaded model on the open study as soon as
  * both are ready (Radiology's Run panel listens). "Run the example model".

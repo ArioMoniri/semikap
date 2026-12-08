@@ -247,8 +247,10 @@ in and run on the visible area.
 
 ## SAM
 
-1. In the **Segment** step, download a checkpoint (SAM 2.1 Tiny is the smallest, about
-   59 MB) or use **Custom URL** or **Local manifest and ONNX files**.
+1. In the **Segment** step, click **Download** next to the recommended SAM 2.1 Tiny (about
+   59 MB, the smallest). The other checkpoints and **Use your own encoder and decoder
+   URLs** are under **Other SAM models**; **Choose model files** loads a manifest and ONNX
+   files from disk.
    Downloads come from Hugging Face and are cached in browser storage.
 2. Choose a region size (512 to 8192 px), click **Place region**, then click
    the slide. The region is a square around the click, kept inside the

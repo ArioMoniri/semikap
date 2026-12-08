@@ -4,9 +4,7 @@ import {
   Check,
   Crop,
   Download,
-  FolderOpen,
   Hand,
-  Link as LinkIcon,
   MousePointerClick,
   Sparkles,
   Square,
@@ -21,6 +19,7 @@ import { Progress } from '../ui/Progress';
 import type { SamManifest, SamMaskResult, SamPrompt, SamSliceEmbedding } from '../../lib/sam/types';
 import type { SamApi } from '../../workers/sam.worker';
 import { ExternalLink } from '../ExternalLink';
+import { SamModelChooser } from '../SamModelChooser';
 import {
   PRESET_SAM_MODELS,
   buildCustomSamManifest,
@@ -368,58 +367,12 @@ export function PathologySamPanel({
 
       {!sam.modelLoaded && !sam.busy && !customForm ? (
         <div className="space-y-2">
-          <p className="text-muted">
-            Segment Anything for interactive outlining. Download a checkpoint once; it is cached in
-            the browser and runs on this device.
-          </p>
-          <div className="grid grid-cols-1 gap-1.5">
-            {PRESET_SAM_MODELS.map((preset) => {
-              const mb = (preset.approxBytesEncoder + preset.approxBytesDecoder) / (1024 * 1024);
-              const byo = preset.manifest.encoder.url === null;
-              return (
-                <Button
-                  key={preset.id}
-                  variant="outline"
-                  size="sm"
-                  className="min-w-0 justify-between gap-1.5"
-                  onClick={() => handlePreset(preset.id)}
-                  title={
-                    byo
-                      ? 'Enter the encoder and decoder URLs'
-                      : `Download about ${mb.toFixed(0)} MB`
-                  }
-                >
-                  <span className="flex shrink-0 items-center gap-1.5">
-                    {byo ? (
-                      <LinkIcon className="h-3.5 w-3.5" />
-                    ) : (
-                      <Download className="h-3.5 w-3.5" />
-                    )}
-                    {preset.manifest.name}
-                  </span>
-                  <span className="min-w-0 truncate text-caption text-muted">
-                    {byo ? 'your URL' : `${mb.toFixed(0)} MB`} · {preset.manifest.license}
-                  </span>
-                </Button>
-              );
-            })}
-            <Button
-              variant="outline"
-              size="sm"
-              className="justify-start gap-1.5"
-              onClick={() => setCustomForm({ name: 'My SAM', encoderUrl: '', decoderUrl: '' })}
-            >
-              <LinkIcon className="h-3.5 w-3.5" /> Custom URL
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="justify-start gap-1.5"
-              onClick={handlePickLocal}
-            >
-              <FolderOpen className="h-3.5 w-3.5" /> Local manifest and ONNX files
-            </Button>
-          </div>
+          <SamModelChooser
+            intro="Segment Anything for interactive outlining. Download a checkpoint once; it is cached in the browser and runs on this device."
+            onDownload={handlePreset}
+            onCustomUrl={() => setCustomForm({ name: 'My SAM', encoderUrl: '', decoderUrl: '' })}
+            onChooseFiles={handlePickLocal}
+          />
           <p className="text-caption text-muted">
             Compatible exports and the manifest format:{' '}
             <ExternalLink href={SAM_DOC_URL} className="underline">

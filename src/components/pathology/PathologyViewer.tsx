@@ -47,8 +47,6 @@ export const PathologyViewer = forwardRef<PathologyViewerHandle>(function Pathol
     <div
       ref={hostRef}
       className="absolute inset-0 bg-viewer"
-      role="img"
-      aria-label="Whole-slide image"
       data-testid="pathology-viewer"
     />
   );

@@ -13,6 +13,7 @@ import {
   REVIEW_MODES,
   WORKSPACES,
   defaultNav,
+  hashPicksIdc,
   historyUpdate,
   navFromHash,
   navToHash,
@@ -259,4 +260,21 @@ describe('navigation saved by an older version', () => {
     expect(nav.panel.evaluate).toBe('score');
     expect(nav.panel.library).toBe('registry');
   });
+});
+
+describe('links to the public archive (IDC)', () => {
+  it.each(['#/radiology/idc', '#/Radiology/IDC', '#/review/radiology/idc', '#/radiology/idc?from=home'])(
+    '%s opens Open and asks for the IDC source',
+    (hash) => {
+      expect(hashPicksIdc(hash)).toBe(true);
+      expect(landsOn(hash)).toBe('#/review/radiology/open');
+    }
+  );
+
+  it.each(['#/radiology', '#/radiology/open', '#/radiology/data', '#/review/radiology/open', '#/pathology/idc', '#/home', ''])(
+    '%s does not',
+    (hash) => {
+      expect(hashPicksIdc(hash)).toBe(false);
+    }
+  );
 });

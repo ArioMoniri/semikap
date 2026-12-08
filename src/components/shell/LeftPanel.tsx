@@ -9,11 +9,16 @@ import { PANEL_MAX as MAX, PANEL_MIN as MIN, PANEL_DEFAULT as DEFAULT } from './
  * Without it the panel is a fixed-width column (the Evaluate and Library
  * page lists) with a plain border, so it never changes the width other
  * workspaces share.
+ *
+ * Collapsed, the panel is removed, unless `keepMounted`: then it stays in
+ * the tree, hidden, so its steps keep their state (a run in progress, a
+ * typed value, the last result) until it is expanded again.
  */
 export function LeftPanel({
   width,
   onWidth,
   collapsed,
+  keepMounted = false,
   label,
   children,
   className,
@@ -21,6 +26,7 @@ export function LeftPanel({
   width: number;
   onWidth?(w: number): void;
   collapsed: boolean;
+  keepMounted?: boolean;
   label: string;
   children: ReactNode;
   className?: string;
@@ -51,17 +57,18 @@ export function LeftPanel({
     [width, onWidth]
   );
 
-  if (collapsed) return null;
+  if (collapsed && !keepMounted) return null;
   return (
     <>
       <aside
         aria-label={label}
-        className={cn('flex min-h-0 shrink-0 flex-col overflow-hidden bg-panel', !onWidth && 'border-r border-line', className)}
+        hidden={collapsed}
+        className={cn('flex min-h-0 shrink-0 flex-col overflow-hidden bg-panel', !onWidth && 'border-r border-line', className, collapsed && 'hidden')}
         style={{ width }}
       >
         {children}
       </aside>
-      {onWidth && (
+      {onWidth && !collapsed && (
         <div
           role="separator"
           aria-orientation="vertical"

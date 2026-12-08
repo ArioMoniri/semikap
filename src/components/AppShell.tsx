@@ -3,7 +3,7 @@ import { useAppStore } from '../lib/state/store';
 import { detectBackend } from '../lib/diagnostics/gpu';
 import { appendAudit } from '../lib/fs/audit';
 import {
-  REOPEN_EVENT,
+  requestReopen,
   settingAnchorId,
   type Command,
   type CommandAction,
@@ -111,7 +111,7 @@ async function reopenRecent(
   // The page opens at once, in the click; loading a cached model follows.
   show(a.to);
   const focusPicker = () => {
-    window.dispatchEvent(new CustomEvent(REOPEN_EVENT, { detail: a.picker }));
+    requestReopen(a.picker);
     requestAnimationFrame(() => focusWhenReady(`[data-reopen="${a.picker}"]`));
   };
   if (!a.modelHash) {

@@ -375,6 +375,16 @@ export function parseHash(hash: string): { view: View | 'review'; panel: string 
   return { view, panel: parts[1] ?? null };
 }
 
+/**
+ * Whether a link names Radiology's public-archive source (`#/radiology/idc`,
+ * `#/review/radiology/idc`). The address becomes `…/open`; the caller shows
+ * the IDC source, which makes no request until the user searches.
+ */
+export function hashPicksIdc(hash: string): boolean {
+  const parsed = parseHash(hash);
+  return parsed?.view === 'radiology' && parsed.panel?.toLowerCase() === 'idc';
+}
+
 export function navToHash(nav: NavState): string {
   if (nav.view === 'settings' || nav.view === 'home') return `#/${nav.view}`;
   const base = isReviewMode(nav.view) ? `#/review/${nav.view}` : `#/${nav.view}`;

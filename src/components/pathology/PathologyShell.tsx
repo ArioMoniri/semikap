@@ -84,6 +84,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const [samMode, setSamMode] = useState<SamMode>('off');
   const [samRoiSize, setSamRoiSize] = useState(2048);
   const [samMask, setSamMask] = useState<SamMaskRecord | null>(null);
+  // A SAM click outside the slide: shown for a moment with the other readouts.
+  const [samMissed, setSamMissed] = useState(0);
   const [source, setSource] = useState<SlideSource>('local');
   const [error, setError] = useState<string | null>(null);
   const [slideHash, setSlideHash] = useState<Promise<string> | null>(null);
@@ -259,6 +261,14 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     });
   }, []);
 
+  const samPlacing = samMode === 'roi' || samMode === 'point' || samMode === 'box';
+  const handleSamMiss = useCallback(() => setSamMissed((n) => n + 1), []);
+  useEffect(() => {
+    if (!samMissed) return;
+    const id = setTimeout(() => setSamMissed(0), 2500);
+    return () => clearTimeout(id);
+  }, [samMissed]);
+
   const handleSetRoi = useCallback(
     (x: number, y: number) => {
       if (!meta) return;
@@ -282,7 +292,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
 
   return (
     <main aria-label="Pathology" data-view="pathology" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none">
-      <LeftPanel width={width} onWidth={onWidth} collapsed={collapsed} label="Pathology panel">
+      <LeftPanel width={width} onWidth={onWidth} collapsed={collapsed} keepMounted label="Pathology panel">
         <Tabs items={STEP_TABS} value={step} onChange={onStep} label="Pathology steps" idBase="path" />
         <div className="min-h-0 flex-1 overflow-y-auto">
           {errors.length > 0 ? (
@@ -401,6 +411,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
             mode={samMode}
             onSetRoi={handleSetRoi}
             roi={samRoi}
+            onMiss={handleSamMiss}
           />
         ) : null}
 
@@ -418,6 +429,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
 
         {/* Readouts sit bottom left, clear of the tool bar (top) and the navigator (bottom right). */}
         <div className="pointer-events-none absolute bottom-2 left-2 z-20 flex max-w-[60%] flex-col items-start gap-1">
+          {samMissed > 0 && samPlacing && (
+            <div role="status" className="rounded-sm border border-line bg-danger px-2.5 py-1.5 text-caption text-danger backdrop-blur">
+              That click was outside the slide.
+            </div>
+          )}
           {measurement && (
             <div
               className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-warning backdrop-blur"

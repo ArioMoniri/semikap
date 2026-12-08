@@ -10,7 +10,8 @@ import { IS_MAC } from './useNav';
  * The viewer name is a menu button (WAI-ARIA menu button pattern): Enter,
  * Space or Down opens the menu on the current viewer, Up on the last; Up and
  * Down move, Home and End jump, Enter or Space switches, Escape closes and
- * returns focus to the button, Tab closes. Each item shows its Alt+Shift digit.
+ * returns focus to the button; Tab, focus moving elsewhere or a viewer switch
+ * by shortcut closes it. Each item shows its Alt+Shift digit.
  */
 export function ReviewSwitch({ mode, onSwitch }: { mode: ReviewMode; onSwitch(mode: ReviewMode): void }) {
   const [open, setOpen] = useState(false);
@@ -23,6 +24,9 @@ export function ReviewSwitch({ mode, onSwitch }: { mode: ReviewMode; onSwitch(mo
   useEffect(() => {
     if (open) menu.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[active]?.focus();
   }, [open, active]);
+
+  // Switching viewer another way (Alt+Shift+1 or 2) closes the menu.
+  useEffect(() => setOpen(false), [mode]);
 
   // A click anywhere else closes the menu without moving focus.
   useEffect(() => {
@@ -107,6 +111,11 @@ export function ReviewSwitch({ mode, onSwitch }: { mode: ReviewMode; onSwitch(mo
             role="menu"
             aria-label="Review viewer"
             onKeyDown={onMenuKey}
+            onBlur={(e) => {
+              // Focus left the menu (another control, the OHIF frame, another window): close it.
+              const to = e.relatedTarget as Node | null;
+              if (!to || (!menu.current?.contains(to) && !button.current?.contains(to))) setOpen(false);
+            }}
             onKeyUp={(e) => {
               if (e.key === ' ') choose(REVIEW_MODES[active]!);
             }}

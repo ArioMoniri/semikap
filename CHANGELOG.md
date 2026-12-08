@@ -188,8 +188,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   floating toolbar over the slide (arrow keys move between tools), and slide and model information
   moved to Details. Addresses are `#/review/<radiology|pathology>/<step>`; `#/radiology`,
   `#/radiology/data`, `#/radiology/model`, `#/pathology` and the other old links still open the
-  matching step and replace the history entry. Saved navigation migrates on read. Alt+Shift+1 and
-  Alt+Shift+2 still open Radiology and Pathology.
+  matching step and replace the history entry; `#/radiology/idc` opens Open on the public archive.
+  Saved navigation migrates on read. Alt+Shift+1 and Alt+Shift+2 still open Radiology and
+  Pathology. Collapsing the panel keeps the Pathology steps as they were (a run in progress, its
+  last result, typed values), and only one pathology run can go at a time.
+- **Segment offers one recommended SAM model.** Both viewers show SAM 2.1 Tiny with its size, its
+  licence and a Download button; the other checkpoints and your own URLs are under "Other SAM
+  models", with each licence in full, and "Choose model files" is a link under them.
 
 - **Benchmark is now Evaluate, and Models is now Library** (UX spec §9.2). The rail, page titles,
   command palette, Home, getting started, Settings › Keyboard and the copy that names them use the
@@ -245,7 +250,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **"Search the public archive (IDC)" opens the archive (#76).** From Home or the palette it now
   opens Review › Radiology › Open with Public archive (IDC) selected and focus on Collection,
   instead of the Local tab. Nothing is requested until you search.
-
 - **Monitor › Alerts: each firing shows what it is based on (#72).** Under every firing, without
   opening anything: the periods with their value and x/n, the rule as it fired (threshold, run
   length, fewest exams, reference) and the exam dates; for built-in checks, the check's own line,

@@ -133,6 +133,18 @@ test('the breadcrumb switch is a menu button', async ({ page }) => {
   await page.mouse.click(700, 500);
   await expect(menu).toBeHidden();
   await expect(page).toHaveURL(/#\/review\/radiology\/run$/);
+
+  // A switch by shortcut closes it, and so does focus leaving it.
+  await switcher(page).click();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Alt+Shift+2');
+  await expect(page).toHaveURL(/#\/review\/pathology\/open$/);
+  await expect(menu).toBeHidden();
+  await switcher(page).click();
+  await expect(menu.getByRole('menuitemradio', { name: /^Pathology/ })).toBeFocused();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect(menu).toBeHidden();
+  await expect(page).toHaveURL(/#\/review\/pathology\/open$/);
 });
 
 test('switching between Radiology and Pathology keeps the open study and slide, and the layout', async ({ page }) => {
@@ -264,6 +276,30 @@ test('the slide tools are a floating bar that works from the keyboard', async ({
   await expect(settings.getByRole('button').first()).toBeFocused();
   await tool('Pan').click();
   await expect(settings).toBeHidden();
+
+  // The slide itself takes focus (arrow keys pan) and has a name.
+  const slide = viewer.getByRole('img', { name: 'Slide' });
+  await slide.focus();
+  await expect(slide).toBeFocused();
+});
+
+test('Segment offers one recommended SAM model in both viewers', async ({ page }) => {
+  for (const viewer of ['Radiology', 'Pathology'] as const) {
+    await page.goto(`/#/review/${viewer.toLowerCase()}/segment`);
+    const panel = page.getByRole('tabpanel', { name: 'Segment' });
+    const rec = panel.getByRole('group', { name: 'Recommended SAM model' });
+    await expect(rec).toContainText('SAM 2.1 Tiny');
+    await expect(rec.getByRole('button', { name: /^Download SAM 2\.1 Tiny \(\d+ MB, licence: Apache-2\.0\)$/ })).toBeVisible();
+    // The others are under a closed disclosure, with their full licence in the button's name.
+    const others = panel.getByText(/^Other SAM models \(\d+\)$/);
+    await expect(others).toBeVisible();
+    const sam3 = panel.getByRole('button', { name: /SAM 3 \(q4f16\).*licence: sam3-research-license/ });
+    await expect(sam3).toBeHidden();
+    await others.click();
+    await expect(sam3).toBeVisible();
+    await expect(panel.getByText(/sam3-research-license/)).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Choose model files' })).toBeVisible();
+  }
 });
 
 test('slide information is in Details', async ({ page }) => {
@@ -280,6 +316,72 @@ test('slide information is in Details', async ({ page }) => {
   await expect(page.getByRole('complementary', { name: 'Details' })).toBeVisible();
   await page.getByRole('button', { name: 'Hide details' }).click();
   await expect(page.getByRole('complementary', { name: 'Details' })).toHaveCount(0);
+});
+
+test('collapsing the panel keeps the Pathology steps, and a run in progress cannot be started twice', async ({ page }) => {
+  test.setTimeout(240_000);
+  // Count the inference workers that are alive.
+  await page.addInitScript(() => {
+    const W = window.Worker;
+    let live = 0;
+    (window as unknown as { __live: () => number }).__live = () => live;
+    class Tracked extends W {
+      private counted: boolean;
+      constructor(url: string | URL, opts?: WorkerOptions) {
+        super(url, opts);
+        this.counted = String(url).includes('pathology-inference');
+        if (this.counted) live++;
+      }
+      override terminate() {
+        if (this.counted) live--;
+        this.counted = false;
+        super.terminate();
+      }
+    }
+    window.Worker = Tracked as typeof Worker;
+  });
+  // Hold the worker script back so the run stays in progress while we collapse.
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await page.context().route(/pathology-inference\.worker-[^/]*\.js$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const live = () => page.evaluate(() => (window as unknown as { __live: () => number }).__live());
+
+  await page.goto('/#/review/pathology/open');
+  await openExampleSlide(page);
+  await steps(page, 'Pathology').getByRole('tab', { name: 'Run' }).click();
+  const runBtn = page.getByRole('button', { name: 'Run on whole slide' });
+  await runBtn.click();
+  await expect(page.getByRole('status', { name: 'Inference progress' })).toBeVisible();
+  await expect(runBtn).toBeDisabled();
+
+  const review = rail(page).getByRole('button', { name: 'Review', exact: true });
+  await review.click(); // collapse
+  await expect(steps(page, 'Pathology')).toBeHidden();
+  await review.click(); // expand
+  await expect(steps(page, 'Pathology').getByRole('tab', { name: 'Run' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('status', { name: 'Inference progress' })).toBeVisible();
+  await expect(runBtn).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Run on visible area' })).toBeDisabled();
+  expect(await live()).toBe(1);
+
+  release();
+  await expect(page.getByRole('status', { name: 'Inference progress' })).toBeHidden({ timeout: 90_000 });
+  // A finished run opens Export; its summary stays on Run.
+  await expect(steps(page, 'Pathology').getByRole('tab', { name: 'Export' })).toHaveAttribute('aria-selected', 'true');
+  await steps(page, 'Pathology').getByRole('tab', { name: 'Run' }).click();
+  const lastRun = page.getByRole('region', { name: 'Last run' });
+  await expect(lastRun).toBeVisible();
+  expect(await live()).toBe(0);
+
+  // The result survives another collapse and expand.
+  await review.click();
+  await expect(steps(page, 'Pathology')).toBeHidden();
+  await review.click();
+  await expect(lastRun).toBeVisible();
+  await expect(runBtn).toBeEnabled();
 });
 
 test('screenshots: both viewers on every step, light and dark, 1024 and 1440', async ({ browser }) => {

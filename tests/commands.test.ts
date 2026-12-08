@@ -20,6 +20,8 @@ import {
   paletteShortcutLabel,
   shortcutLabel,
   recentCommands,
+  requestReopen,
+  takeReopen,
   recentEntries,
   scoreCommand,
   searchCommands,
@@ -589,5 +591,24 @@ describe('palette shortcut', () => {
     expect(paletteShortcutLabel(false)).toBe('Ctrl K');
     expect(shortcutLabel('Alt+Shift+3', true)).toBe('Option+Shift+3');
     expect(shortcutLabel('Alt+Shift+3', false)).toBe('Alt+Shift+3');
+  });
+});
+
+describe('a reopen request outlives a page that is not mounted yet', () => {
+  it('is kept for the page that takes it, once', () => {
+    const g = globalThis as { window?: unknown };
+    const had = 'window' in g;
+    const events: unknown[] = [];
+    g.window = { dispatchEvent: (e: unknown) => events.push(e) };
+    try {
+      requestReopen('radiology-idc');
+      expect(events).toHaveLength(1);
+      // Another page does not take it.
+      expect(takeReopen(['pathology-slide'])).toBeNull();
+      expect(takeReopen(['radiology-data', 'radiology-idc'])).toBe('radiology-idc');
+      expect(takeReopen(['radiology-data', 'radiology-idc'])).toBeNull();
+    } finally {
+      if (!had) delete g.window;
+    }
   });
 });
