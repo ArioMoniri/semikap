@@ -583,6 +583,7 @@ test('a DICOM folder dataset matches results named by series UID, and says so wh
   const file = setup(page).locator('input[type=file]');
   // Results named another way match nothing; the page says how they must be named.
   await file.setInputFiles(exampleCsv('other.csv'));
+  await expect(setup(page).getByText(/^Imported 48 rows/)).toBeVisible();
   await expect(coverage).toContainText('Results must name each case by its series UID.');
   // Named by series UID: matched through the same keyed hash the dataset used. The UIDs are never shown.
   const rows = uids.flatMap((u, i) => [`${u},nnUNet-3d,0.8${i},0.7,5,1`, `${u},UNet-baseline,0.7${i},0.6,6,1`]);
