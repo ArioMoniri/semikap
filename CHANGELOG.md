@@ -18,6 +18,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   again adds a version. The one manifest Evaluate › Analysis kept per profile moves into the list on
   first read, with its cases unchanged; profile delete removes every dataset. Empty, the page offers
   the bundled synthetic CT as a one-case example set. Palette: "Add a dataset…", "Datasets".
+- **UX Phase 3 plan.** `docs/design/PHASE3_PLAN.md` audits spec PRs 15 to 20 (alerts, input change,
+  datasets, label lists, reproducibility bundle, readers vs AI) and orders them as eight PRs, four of
+  them after the comparison page (#90). No app code changes.
 - **Library: one place to add and manage models.** Library › Models is one list of every model in
   the profile (task, pathology, encoder and vision-language) with kind chips, search and a Details
   inspector (inputs, outputs, ONNX check, licence, source, try and remove). One Add model sheet,
