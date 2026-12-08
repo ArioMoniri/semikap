@@ -124,3 +124,28 @@ export async function savedFile(page: Page, pattern: RegExp): Promise<Buffer> {
   );
   return Buffer.from(b64, 'base64');
 }
+
+/** The Add model sheet (PR 13): the one place a model is added. */
+export function addModelSheet(page: Page): Locator {
+  return page.getByRole('dialog', { name: 'Add a model' });
+}
+
+/**
+ * Add a model through the open Add model sheet: drop its files, wait for the
+ * automatic check, then add it (`Add anyway` when the check found a problem).
+ */
+export async function addModelInSheet(page: Page, files: DropFile[]): Promise<void> {
+  const sheet = addModelSheet(page);
+  await expect(sheet).toBeVisible();
+  await dropFiles(sheet.getByTestId('model-dropzone'), files);
+  const save = sheet.getByTestId('add-model-save');
+  await expect(save).toHaveText(/^(Add to Library|Add anyway)$/, { timeout: 30_000 });
+  await save.click();
+  await expect(sheet).toBeHidden({ timeout: 30_000 });
+}
+
+/** Review › Radiology › Run: add a model through the sheet; it is loaded at once. */
+export async function addModelInReview(page: Page, files: DropFile[]): Promise<void> {
+  await page.getByTestId('radiology-run-picker').getByTestId('run-add-model').click();
+  await addModelInSheet(page, files);
+}

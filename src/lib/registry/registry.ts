@@ -102,6 +102,25 @@ export interface RegistryEntry {
   /** Browser-runtime check (missing on older entries). */
   runtime?: RuntimeCheckSummary;
   tags?: string[];
+  /**
+   * The manifest as this profile added it; the model runs with this one. The
+   * shared `<hash>.meta.json` next to the cached file belongs to no profile
+   * (two profiles can add the same file with different manifests), so it is
+   * read only for entries written before this field, and copied here then.
+   */
+  manifest?: ModelManifest;
+  /** Earlier `name@version` ids of this file, when it was added again under another name. */
+  aliases?: string[];
+}
+
+/** The id results and comparisons use for a model: `name@version`. */
+export function modelId(e: { name: string; version: string }): string {
+  return `${e.name}@${e.version}`;
+}
+
+/** The ids an entry has had, its current one first. */
+export function entryIds(e: { name: string; version: string; aliases?: readonly string[] }): string[] {
+  return [...new Set([modelId(e), ...(e.aliases ?? [])])];
 }
 
 const BASE_KEY = 'tamias.registry.v1';
@@ -146,6 +165,49 @@ export interface RegisterInput {
   limitations?: string;
   /** Default `added`. A re-registration keeps the first source. */
   source?: ModelSource;
+  /**
+   * When it was added; now by default (a model found in browser storage keeps
+   * the day it was stored). A file added again keeps the day it was first added.
+   */
+  addedAt?: string;
+}
+
+/** The stored summary of an ONNX check (./onnx-validate), as registry entries keep it. */
+export function validationSummary(validation: OnnxValidation): RegistryEntry['validation'] {
+  const tensor = (t: TensorInfo): StoredTensor => ({ name: t.name, elemTypeName: t.elemTypeName, shape: t.shape });
+  return {
+    ok: validation.ok,
+    ...(validation.irVersion !== undefined ? { irVersion: validation.irVersion } : {}),
+    opsets: validation.opsets,
+    inputs: validation.inputs,
+    outputs: validation.outputs,
+    ...(validation.inputTensors[0]?.shape.length ? { inputShape: validation.inputTensors[0]!.shape } : {}),
+    ...(validation.inputTensors[0]?.elemType ? { precision: validation.inputTensors[0]!.elemTypeName } : {}),
+    ...(validation.opTypes.length ? { opTypes: validation.opTypes } : {}),
+    ...(validation.nodeCount !== undefined ? { nodeCount: validation.nodeCount } : {}),
+    inputTensors: validation.inputTensors.map(tensor),
+    outputTensors: validation.outputTensors.map(tensor),
+    ...(validation.producer ? { producer: validation.producer } : {}),
+    errorCount: validation.errors.length,
+    warningCount: validation.warnings.length,
+  };
+}
+
+/** The stored summary of the browser-runtime check (./onnx-compat). */
+function runtimeSummary(validation: OnnxValidation): RuntimeCheckSummary {
+  const compat = assessCompatibility(validation);
+  return {
+    wasm: compat.wasm.status,
+    webgpu: compat.webgpu.status,
+    cpuFallbackOps: compat.webgpu.cpuFallbackOps,
+    precision: compat.precision,
+    quantized: compat.quantized,
+    volumePipelineFits: compat.volumePipeline.fits,
+    normalisation: compat.normalisation,
+    notes: [
+      ...new Set([...compat.wasm.notes, ...compat.webgpu.notes, ...(compat.volumePipeline.fits ? [] : [compat.volumePipeline.note])]),
+    ],
+  };
 }
 
 /** Pre- and post-processing profiles from a manifest (none when it is partial). */
@@ -169,7 +231,10 @@ function profilesFrom(manifest: ModelManifest): Pick<RegistryEntry, 'preprocessi
 
 /**
  * Register (or update) a model for a profile. Idempotent by hash — re-registering
- * the same file refreshes its entry and moves it to the front.
+ * the same file refreshes its entry and moves it to the front. The new manifest
+ * gives the name and version; the day it was first added, its notes and tags
+ * stay unless this registration sets them, and an earlier name is kept in
+ * `aliases` so comparisons recorded under it still find the model.
  */
 export function registerModel(
   profileId: string,
@@ -178,8 +243,11 @@ export function registerModel(
 ): RegistryEntry {
   const previous = getEntry(profileId, input.hash, store);
   const { manifest, validation } = input;
-  const compat = assessCompatibility(validation);
-  const tensor = (t: TensorInfo): StoredTensor => ({ name: t.name, elemTypeName: t.elemTypeName, shape: t.shape });
+  const sourceUrl = input.sourceUrl || previous?.sourceUrl;
+  const intendedUse = input.intendedUse || previous?.intendedUse;
+  const limitations = input.limitations || previous?.limitations;
+  const tags = input.tags ?? previous?.tags;
+  const aliases = previous ? entryIds(previous).filter((id) => id !== modelId(manifest)) : [];
   const entry: RegistryEntry = {
     hash: input.hash,
     ...(manifest.output ? { task: manifest.output.type } : {}),
@@ -188,46 +256,48 @@ export function registerModel(
     version: input.manifest.version,
     license: input.manifest.license,
     modality: input.manifest.modality,
-    addedAt: new Date().toISOString(),
-    ...(input.sourceUrl ? { sourceUrl: input.sourceUrl } : {}),
-    ...(input.intendedUse ? { intendedUse: input.intendedUse } : {}),
-    ...(input.limitations ? { limitations: input.limitations } : {}),
-    validation: {
-      ok: input.validation.ok,
-      ...(input.validation.irVersion !== undefined ? { irVersion: input.validation.irVersion } : {}),
-      opsets: input.validation.opsets,
-      inputs: input.validation.inputs,
-      outputs: input.validation.outputs,
-      ...(input.validation.inputTensors[0]?.shape.length
-        ? { inputShape: input.validation.inputTensors[0]!.shape }
-        : {}),
-      ...(input.validation.inputTensors[0]?.elemType
-        ? { precision: input.validation.inputTensors[0]!.elemTypeName }
-        : {}),
-      ...(input.validation.opTypes.length ? { opTypes: input.validation.opTypes } : {}),
-      ...(input.validation.nodeCount !== undefined ? { nodeCount: input.validation.nodeCount } : {}),
-      inputTensors: validation.inputTensors.map(tensor),
-      outputTensors: validation.outputTensors.map(tensor),
-      ...(validation.producer ? { producer: validation.producer } : {}),
-      errorCount: input.validation.errors.length,
-      warningCount: input.validation.warnings.length,
-    },
+    addedAt: previous?.addedAt ?? input.addedAt ?? new Date().toISOString(),
+    ...(sourceUrl ? { sourceUrl } : {}),
+    ...(intendedUse ? { intendedUse } : {}),
+    ...(limitations ? { limitations } : {}),
+    validation: validationSummary(validation),
     ...profilesFrom(manifest),
-    runtime: {
-      wasm: compat.wasm.status,
-      webgpu: compat.webgpu.status,
-      cpuFallbackOps: compat.webgpu.cpuFallbackOps,
-      precision: compat.precision,
-      quantized: compat.quantized,
-      volumePipelineFits: compat.volumePipeline.fits,
-      normalisation: compat.normalisation,
-      notes: [...new Set([...compat.wasm.notes, ...compat.webgpu.notes, ...(compat.volumePipeline.fits ? [] : [compat.volumePipeline.note])])],
-    },
-    ...(input.tags ? { tags: input.tags } : {}),
+    runtime: runtimeSummary(validation),
+    ...(tags ? { tags } : {}),
+    manifest,
+    ...(aliases.length ? { aliases } : {}),
   };
   const rest = listRegistry(profileId, store).filter((e) => e.hash !== input.hash);
   write(profileId, [entry, ...rest], store);
   return entry;
+}
+
+/**
+ * Whether the shared cache sidecar's manifest is the one this entry was added
+ * with: same name, version and modality. Until round 1 of Library every add
+ * rewrote the sidecar, so for older data it can hold another profile's
+ * manifest for the same file; one that does not fit is never used or kept.
+ */
+export function sidecarFits(entry: Pick<RegistryEntry, 'name' | 'version' | 'modality'>, manifest: ModelManifest): boolean {
+  return entry.name === manifest.name && entry.version === manifest.version && entry.modality === manifest.modality;
+}
+
+/**
+ * Keep `manifest` in an entry written before entries kept their manifest
+ * (read once from the shared cache sidecar). An entry that has one keeps it,
+ * and a manifest that does not fit the entry (`sidecarFits`) is not kept.
+ */
+export function backfillEntryManifest(
+  profileId: string,
+  hash: string,
+  manifest: ModelManifest,
+  store: KVStore | null = defaultStore()
+): void {
+  const all = listRegistry(profileId, store);
+  const i = all.findIndex((e) => e.hash === hash);
+  if (i < 0 || all[i]!.manifest || !sidecarFits(all[i]!, manifest)) return;
+  all[i] = { ...all[i]!, manifest };
+  write(profileId, all, store);
 }
 
 /** Remove a model from a profile's registry (does not evict shared cache bytes). */

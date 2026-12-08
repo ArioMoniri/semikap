@@ -24,6 +24,7 @@ import {
   type PanelId,
   type WorkspaceId,
 } from '../src/lib/ui/workspace';
+import { LEGACY_LIBRARY_TABS } from '../src/lib/ui/library-route';
 
 function memStore() {
   const m = new Map<string, string>();
@@ -56,13 +57,19 @@ describe('old links (UX spec §3.7)', () => {
     ['#/benchmark/drift', '#/monitor/inputs'],
     ['#/benchmark/stop-rules', '#/monitor/alerts'],
     ['#/benchmark/traces', '#/evaluate/traces'],
-    ['#/models', '#/library/registry'],
-    ['#/models/registry', '#/library/registry'],
-    ['#/models/foundation', '#/library/foundation'],
-    ['#/foundation', '#/library/foundation'],
+    ['#/models', '#/library/models'],
+    ['#/models/registry', '#/library/models'],
+    // The Foundation page became Library's list filtered to foundation models (PR 13).
+    ['#/models/foundation', '#/library/models?kind=foundation'],
+    ['#/foundation', '#/library/models?kind=foundation'],
+    ['#/Foundation/', '#/library/models?kind=foundation'],
+    ['#/library/foundation', '#/library/models?kind=foundation'],
+    ['#/library/registry', '#/library/models'],
+    ['#/library/task-models', '#/library/models'],
+    ['#/library/encoders', '#/library/models?kind=encoder'],
     // Upper case and a trailing slash, as people type them.
     ['#/Benchmark/Leaderboard', '#/evaluate/leaderboard'],
-    ['#/MODELS/', '#/library/registry'],
+    ['#/MODELS/', '#/library/models'],
     // The new names.
     ['#/evaluate', '#/evaluate'],
     ['#/evaluate/comparisons', '#/evaluate'],
@@ -75,8 +82,12 @@ describe('old links (UX spec §3.7)', () => {
     ['#/evaluate/result', '#/evaluate'],
     ['#/evaluate/statistics', '#/evaluate/leaderboard'],
     ['#/evaluate/report', '#/evaluate/analysis'],
-    ['#/library', '#/library/registry'],
-    ['#/library/models', '#/library/registry'],
+    ['#/library', '#/library/models'],
+    ['#/library/models', '#/library/models'],
+    ['#/library/models?kind=foundation', '#/library/models?kind=foundation'],
+    ['#/library/models?kind=vlm,encoder', '#/library/models?kind=foundation'],
+    ['#/library/models?kind=segmentation', '#/library/models?kind=segmentation'],
+    ['#/library/models?kind=nothing', '#/library/models'],
     // Review (§3.2): the Radiology and Pathology rows, the old tab names
     // Data and Model, and the aliases those tabs answered to.
     ['#/radiology', '#/review/radiology/open'],
@@ -132,7 +143,9 @@ describe('old links (UX spec §3.7)', () => {
 
   it.each(oldTabs)('#/%s/%s opens %s', (old, ws, slug, tab) => {
     const hash = `#/${old}/${slug}`;
-    const target = `#/${ws}/${tab}`;
+    // Library's old tabs open its one list, filtered as the tab was.
+    const filter = ws === 'library' ? LEGACY_LIBRARY_TABS[slug] : '';
+    const target = `#/${ws}/${tab}${filter ? `?${filter}` : ''}`;
     // Old pages that moved to Monitor are covered above.
     if (navFromHash(defaultNav(), hash).view === 'monitor') return;
     expect(landsOn(hash)).toBe(target);
@@ -152,7 +165,7 @@ describe('old links (UX spec §3.7)', () => {
     const evaluate = navFromHash(navFromHash(defaultNav(), '#/evaluate/traces'), '#/benchmark');
     expect(navToHash(evaluate)).toBe('#/evaluate');
     const library = navFromHash(navFromHash(defaultNav(), '#/library/foundation'), '#/models');
-    expect(navToHash(library)).toBe('#/library/foundation');
+    expect(navToHash(library)).toBe('#/library/models?kind=foundation');
     const rad = navFromHash(navFromHash(defaultNav(), '#/review/radiology/export'), '#/radiology');
     expect(navToHash(rad)).toBe('#/review/radiology/export');
     const path = navFromHash(navFromHash(defaultNav(), '#/review/pathology/run'), '#/pathology');
@@ -177,7 +190,7 @@ describe('old links (UX spec §3.7)', () => {
     expect(navFromHash(nav, '#/benchmarks')).toBe(nav);
     expect(navFromHash(nav, '#/constructor')).toBe(nav);
     expect(navToHash(navFromHash(nav, '#/benchmark/nowhere'))).toBe('#/evaluate/traces');
-    expect(navToHash(navFromHash(nav, '#/models/constructor'))).toBe('#/library/registry');
+    expect(navToHash(navFromHash(nav, '#/models/constructor'))).toBe('#/library/models');
   });
 });
 
@@ -241,16 +254,32 @@ describe('navigation saved by an older version', () => {
     const nav = readNav(s);
     expect(nav.view).toBe('library');
     expect(nav.lastWorkspace).toBe('library');
-    expect(nav.panel).toMatchObject({ radiology: 'export', evaluate: 'traces', library: 'foundation', monitor: 'alerts' });
+    // The Foundation tab is Library's list filtered to foundation models.
+    expect(nav.panel).toMatchObject({ radiology: 'export', evaluate: 'traces', library: 'models', monitor: 'alerts' });
+    expect(nav.sub.library).toBe('kind=foundation');
     expect(nav.collapsed).toMatchObject({ evaluate: true, library: true, monitor: false });
-    expect(navToHash(nav)).toBe('#/library/foundation');
+    expect(navToHash(nav)).toBe('#/library/models?kind=foundation');
     // Written back under the new ids, and read the same way again.
     storeNav(nav, s);
     const saved = JSON.parse(s.getItem('tamias.nav.v1')!) as { view: string; panel: object; collapsed: object };
     expect(saved.view).toBe('library');
     expect(Object.keys(saved.panel)).not.toContain('benchmark');
     expect(Object.keys(saved.collapsed)).not.toContain('models');
-    expect(readNav(s)).toEqual(nav);
+    // The old Foundation tab filters the list for that visit only: the filter is not stored.
+    expect(saved).not.toHaveProperty(['sub', 'library']);
+    const again = readNav(s);
+    expect(again.sub.library).toBeUndefined();
+    expect(navToHash(again)).toBe('#/library/models');
+    expect(again).toEqual({ ...nav, sub: {} });
+  });
+
+  it('a kind filter chosen in Library is not stored either', () => {
+    const s = memStore();
+    const nav = navFromHash(defaultNav(), '#/library/models?kind=encoder');
+    expect(nav.sub.library).toBe('kind=encoder');
+    storeNav(nav, s);
+    expect(readNav(s).sub.library).toBeUndefined();
+    expect(readNav(s).view).toBe('library');
   });
 
   it('Settings opened from Benchmark returns to Evaluate', () => {
@@ -274,7 +303,8 @@ describe('navigation saved by an older version', () => {
     const nav = sanitizeNav({ view: 'benchmark', panel: { benchmark: 'nope', models: 7 } });
     expect(nav.view).toBe('evaluate');
     expect(nav.panel.evaluate).toBe('comparisons');
-    expect(nav.panel.library).toBe('registry');
+    expect(nav.panel.library).toBe('models');
+    expect(nav.sub.library).toBeUndefined();
   });
 });
 

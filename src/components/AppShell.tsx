@@ -11,7 +11,7 @@ import {
   type NavTarget,
   type SettingId,
 } from '../lib/ui/commands';
-import { loadCachedModel } from '../lib/fs/opfs';
+import { CONFIRM_SETTINGS, loadTaskModel } from '../lib/registry/library-actions';
 import { addProfileModel } from '../lib/state/model-cache-index';
 import { updateChecklist, withHidden, withStepDone } from '../lib/ui/getting-started';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
@@ -20,7 +20,9 @@ import { PathologyShell } from './pathology/PathologyShell';
 import { BenchmarkWorkspace } from './BenchmarkWorkspace';
 import { followActiveProfile } from '../lib/state/comparisonStore';
 import { Home } from './Home';
-import { ModelsWorkspace } from './ModelsWorkspace';
+import { LibraryWorkspace } from './library/LibraryWorkspace';
+import { AddModelSheet } from './library/AddModelSheet';
+import { openAddModel, openConfirmModel, type AddModelFrom } from '../lib/state/libraryStore';
 import { MonitorWorkspace } from './MonitorWorkspace';
 import { usePendingAlarms } from '../lib/monitor/usePendingAlarms';
 import { SettingsPage } from './SettingsPage';
@@ -121,25 +123,22 @@ async function reopenRecent(
     focusPicker();
     return;
   }
-  const cached = await loadCachedModel(a.modelHash).catch(() => null);
-  if (!cached) {
+  // The profile's own manifest for the file (its Library entry), as Review's picker loads it.
+  const profileId = useBenchmarkStore.getState().currentProfileId;
+  const r = profileId ? await loadTaskModel(profileId, a.modelHash).catch(() => null) : null;
+  if (r?.kind === 'confirm') {
+    toast(CONFIRM_SETTINGS);
+    openConfirmModel('radiology', r.file, CONFIRM_SETTINGS);
+    return;
+  }
+  if (r?.kind !== 'loaded' || !profileId) {
     toast('That model is no longer in browser storage. Choose its files again.');
     focusPicker();
     return;
   }
-  const profileId = useBenchmarkStore.getState().currentProfileId;
-  if (profileId) addProfileModel(profileId, a.modelHash);
-  useAppStore.getState().setModel({
-    source: {
-      name: `${cached.meta.name} (cached)`,
-      hint: `Browser storage · ${a.modelHash.slice(0, 12)}`,
-      bytes: cached.bytes,
-    },
-    bytes: cached.bytes,
-    hash: a.modelHash,
-    manifest: cached.meta.manifest,
-  });
-  toast(`Loaded ${cached.meta.name} again.`, 'success');
+  addProfileModel(profileId, a.modelHash);
+  useAppStore.getState().setModel(r.model);
+  toast(`Loaded ${r.model.manifest.name} again.`, 'success');
 }
 
 /**
@@ -162,6 +161,8 @@ export function AppShell() {
     onPaletteKey: togglePalette,
     onShortcutsKey: showShortcuts,
   });
+  const navRef = useRef(nav);
+  navRef.current = nav;
   const [width, setWidth] = usePanelWidth();
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [visited, setVisited] = useState<Set<View>>(() => new Set([nav.view]));
@@ -202,7 +203,6 @@ export function AppShell() {
   );
   // Saved comparisons follow the active profile (the palette lists them by name).
   useEffect(() => followActiveProfile(), []);
-  const openLibrary = useCallback((p: PanelId<'library'>) => openPanel('library', p), [openPanel]);
   const openMonitor = useCallback((p: PanelId<'monitor'>) => openPanel('monitor', p), [openPanel]);
   // The rail's warning dot on Monitor: stop-rule alarms waiting for a decision.
   const alerts = usePendingAlarms(useBenchmarkStore((s) => s.currentProfileId)) ?? 0;
@@ -233,6 +233,12 @@ export function AppShell() {
     goFromPalette({ view: 'home' });
   }, [goFromPalette]);
   const goHome = useCallback(() => go({ view: 'home' }), [go]);
+  // "Add a model…" from Home or the palette: the one Add model sheet. Opened over a viewer, the model is loaded there once added.
+  const addModel = useCallback(() => {
+    const v = navRef.current.view;
+    const from: AddModelFrom = v === 'radiology' || v === 'pathology' || v === 'library' || v === 'evaluate' ? v : 'home';
+    openAddModel(from);
+  }, []);
   // Home's cards, links and checklist run registry commands, as the palette does.
   const runCommand = useCallback(
     (c: Command) => {
@@ -243,8 +249,9 @@ export function AppShell() {
       else if (a.kind === 'getting-started') showGettingStarted();
       else if (a.kind === 'shortcuts') showShortcuts();
       else if (a.kind === 'reopen') void reopenRecent(a, go);
+      else if (a.kind === 'add-model') addModel();
     },
-    [go, goFromPalette, openSetting, showGettingStarted, showShortcuts]
+    [go, goFromPalette, openSetting, showGettingStarted, showShortcuts, addModel]
   );
   const reopen = useCallback(
     (a: Extract<CommandAction, { kind: 'reopen' }>) => void reopenRecent(a, go),
@@ -332,7 +339,7 @@ export function AppShell() {
             <MonitorWorkspace nav={nav} hidden={view !== 'monitor'} onOpenPanel={openMonitor} />
           )}
           {shown('library') && (
-            <ModelsWorkspace nav={nav} hidden={view !== 'library'} onOpenPanel={openLibrary} />
+            <LibraryWorkspace nav={nav} hidden={view !== 'library'} onGo={go} />
           )}
           {view === 'settings' && (
             <SettingsPage
@@ -355,7 +362,9 @@ export function AppShell() {
         onGettingStarted={showGettingStarted}
         onShortcuts={showShortcuts}
         onReopen={reopen}
+        onAddModel={addModel}
       />
+      <AddModelSheet />
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       <Toaster />
     </div>

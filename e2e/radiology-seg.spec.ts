@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { captureSaves, dropFiles, example, ohifFrame, openCtAvm, savedFile, viewportInk, waitForViewer, type DropFile } from './fixtures/ohif';
+import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, openCtAvm, savedFile, viewportInk, waitForViewer, type DropFile } from './fixtures/ohif';
 
 /**
  * DICOM-SEG round trip in OHIF: a model result on CT_AVM is exported as a
@@ -52,7 +52,7 @@ async function runThresholdModel(page: Page, frame: Frame): Promise<void> {
   const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8'));
   manifest.spacing = [0.72, 0.721, 1];
   await page.getByRole('tab', { name: 'Run' }).click();
-  await dropFiles(page.getByTestId('model-dropzone'), [
+  await addModelInReview(page, [
     example('threshold_seg.onnx'),
     { name: 'threshold_seg.json', base64: Buffer.from(JSON.stringify(manifest)).toString('base64') },
   ]);

@@ -1,37 +1,52 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { addModelSheet } from './fixtures/ohif';
 
 /**
  * Foundation models in the browser, with the toy ONNX fixtures in examples/foundation
  * (built by scripts/build_foundation_fixtures.py). No network: every file comes from disk.
+ * Models are added through the Add model sheet in Review › Radiology › Run, which loads
+ * them there (Library, PR 13); the benchmark is Evaluate's "foundation encoders" type.
  */
 
 const FX = 'examples/foundation';
 
+/** Show a page without reloading (a reload unloads the models). */
+const go = (page: Page, hash: string) => page.evaluate((h) => void (window.location.hash = h), hash);
+
+/** Add a foundation model through the Add model sheet in Review › Run; it is loaded there. */
 async function loadModel(page: Page, manifest: string, files: string[], name: string) {
-  await page.getByTestId('foundation-manifest-input').setInputFiles(join(FX, manifest));
-  await expect(page.getByTestId('foundation-manifest-summary')).toContainText(name);
-  await expect(page.getByTestId('foundation-license')).toContainText('Apache-2.0');
-  await page.getByTestId('foundation-model-files').setInputFiles(files.map((f) => join(FX, f)));
-  await page.getByTestId('foundation-load-files').click();
-  await expect(page.getByTestId('foundation-load-notice')).toContainText(`${name}`);
+  await page.getByTestId('radiology-run-picker').getByTestId('run-add-model').click();
+  const sheet = addModelSheet(page);
+  await sheet.getByTestId('model-files').setInputFiles([manifest, ...files].map((f) => join(FX, f)));
+  await expect(sheet.getByTestId('model-check')).toContainText(name);
+  await expect(sheet.getByTestId('foundation-license')).toContainText('Apache-2.0');
+  await sheet.getByTestId('add-model-save').click();
+  await expect(sheet).toBeHidden({ timeout: 60_000 });
+  // The toast names the model as the runner does, with its precision ("… 1.0.0 (fp32)").
+  await expect(page.getByRole('status').filter({ hasText: `Added ${name}` }).first()).toContainText('to Library.');
 }
+
+/** Evaluate › New comparison › Cases for "foundation encoders": the benchmark. */
+const openBenchmark = (page: Page) => go(page, '#/evaluate/new/cases?kind=foundation');
 
 test('toy encoders: load from local files, compare by kNN, probe and CKA', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#/library/foundation');
-  await expect(page.getByTestId('foundation-panel')).toBeVisible();
+  await page.goto('/#/review/radiology/run');
 
   await loadModel(page, 'toy_encoder.json', ['toy_encoder.onnx'], 'Toy encoder A 1.0.0');
   await loadModel(page, 'toy_encoder_int8.json', ['toy_encoder_int8.onnx'], 'Toy encoder A 1.0.0-int8');
   await loadModel(page, 'toy_encoder_b.json', ['toy_encoder_b.onnx'], 'Toy encoder B 1.0.0');
-  await expect(page.getByTestId('foundation-loaded-models').locator('tbody tr')).toHaveCount(3);
-  // Headless Chromium grants no WebGPU adapter: the device actually used is shown.
-  await expect(page.getByTestId('foundation-model-device').first()).toHaveText('wasm');
+  // The picker lists all three; the one added last is the one Run uses.
+  const picker = page.getByTestId('radiology-run-picker');
+  await expect(picker.getByTestId('run-picker-model').filter({ hasText: 'Toy encoder' })).toHaveCount(3);
+  await expect(picker.locator('[aria-current="true"]')).toContainText('Toy encoder B');
+  await picker.getByTestId('run-picker-model').filter({ hasText: /^Toy encoder A 1\.0\.0Image/ }).click();
+  await expect(picker.locator('[aria-current="true"]')).toContainText('Toy encoder A 1.0.0');
 
-  // Embeddings of a folder of images in the model panel.
+  // Embeddings of a folder of images in Review › Run.
   const images = readdirSync(join(FX, 'images'))
     .filter((f) => f.endsWith('.png'))
     .map((f) => join(FX, 'images', f));
@@ -42,7 +57,10 @@ test('toy encoders: load from local files, compare by kNN, probe and CKA', async
   await expect(emb.locator('tbody tr')).toHaveCount(images.length);
 
   // Benchmark: all three encoders on the labelled set.
+  await openBenchmark(page);
   const bench = page.getByTestId('foundation-benchmark-panel');
+  // The page shows without a reload, so wait for its model list before ticking.
+  await expect(bench.getByRole('checkbox', { name: /^Toy encoder/ })).toHaveCount(3);
   for (const box of await bench.locator('input[type="checkbox"]').all()) await box.check();
   await page.getByTestId('foundation-bench-images').setInputFiles(join(FX, 'images'));
   await page.getByTestId('foundation-bench-csv').setInputFiles(join(FX, 'images', 'labels.csv'));
@@ -64,7 +82,7 @@ test('toy encoders: load from local files, compare by kNN, probe and CKA', async
 test('toy JEPA: latent prediction error on a short clip', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#/library/foundation');
+  await page.goto('/#/review/radiology/run');
   await loadModel(page, 'toy_jepa.json', ['toy_jepa_encoder.onnx', 'toy_jepa_predictor.onnx'], 'Toy JEPA 1.0.0');
   await page.getByTestId('foundation-run-images').setInputFiles(join(FX, 'clip'));
   await page.getByTestId('foundation-run-world').click();
@@ -74,6 +92,7 @@ test('toy JEPA: latent prediction error on a short clip', async ({ page }) => {
   await expect(page.getByTestId('foundation-latent-l1')).toHaveText(/^\d+\.\d{4}$/);
 
   // Benchmark mode: one latent-prediction record per target step, exportable as NDJSON.
+  await openBenchmark(page);
   const bench = page.getByTestId('foundation-benchmark-panel');
   await bench.getByRole('button', { name: 'World models: clip' }).click();
   for (const box of await bench.locator('input[type="checkbox"]').all()) await box.check();
@@ -91,42 +110,49 @@ test('toy JEPA: latent prediction error on a short clip', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test('non-commercial licence: every load path waits for the acknowledgement', async ({ page }) => {
+test('non-commercial licence: download and files wait for the acknowledgement', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   // Nothing may be fetched from the hub: this test only checks the buttons.
   await page.route('**/huggingface.co/**', (r) => r.abort());
-  await page.goto('/#/library/foundation');
-  await page.getByTestId('foundation-recommended').selectOption('vjepa2-vitl-encoder');
-  await expect(page.getByTestId('foundation-license')).toContainText('CC-BY-NC-4.0');
-  await page.getByTestId('foundation-model-files').setInputFiles(join(FX, 'toy_encoder.onnx'));
-  const ack = page.getByTestId('foundation-license-ack');
-  const buttons = ['foundation-load-files', 'foundation-load-hub', 'foundation-load-cache'].map((id) => page.getByTestId(id));
+  await page.goto('/#/library/models');
+  const sheet = addModelSheet(page);
+  const openDownload = async () => {
+    await page.getByTestId('library-add').click();
+    await sheet.getByRole('radio', { name: 'Download' }).click();
+    await sheet.getByTestId('foundation-recommended').selectOption('vjepa2-vitl-encoder');
+  };
+  await openDownload();
+  await expect(sheet.getByTestId('foundation-license')).toContainText('CC-BY-NC-4.0');
+  const ack = sheet.getByTestId('foundation-license-ack');
+  const hub = sheet.getByTestId('foundation-load-hub');
   await expect(ack).not.toBeChecked();
-  await expect(page.getByTestId('foundation-manifest-summary')).toContainText(
+  await expect(sheet.getByTestId('foundation-manifest-summary')).toContainText(
     'I will use this model only for non-commercial research (licence: CC-BY-NC-4.0)',
   );
-  for (const b of buttons) await expect(b).toBeDisabled();
+  await expect(hub).toBeDisabled();
   await ack.check();
-  for (const b of buttons) await expect(b).toBeEnabled();
+  await expect(hub).toBeEnabled();
   // Kept for the profile across a reload.
   await page.reload();
-  await page.getByTestId('foundation-recommended').selectOption('vjepa2-vitl-encoder');
-  await expect(page.getByTestId('foundation-license-ack')).toBeChecked();
-  await expect(page.getByTestId('foundation-load-hub')).toBeEnabled();
-  // Withdrawing it closes the paths again; a model under a permissive licence asks nothing.
-  await page.getByTestId('foundation-license-ack').uncheck();
-  await expect(page.getByTestId('foundation-load-cache')).toBeDisabled();
-  await page.getByTestId('foundation-manifest-input').setInputFiles(join(FX, 'toy_encoder.json'));
-  await expect(page.getByTestId('foundation-license')).toContainText('Apache-2.0');
-  await expect(page.getByTestId('foundation-license-ack')).toHaveCount(0);
+  await openDownload();
+  await expect(ack).toBeChecked();
+  await expect(hub).toBeEnabled();
+  // Withdrawing it closes the path again; a model under a permissive licence asks nothing.
+  await ack.uncheck();
+  await expect(hub).toBeDisabled();
+  await sheet.getByRole('radio', { name: 'From files' }).click();
+  await sheet.getByTestId('model-files').setInputFiles([join(FX, 'toy_encoder.json'), join(FX, 'toy_encoder.onnx')]);
+  await expect(sheet.getByTestId('foundation-license')).toContainText('Apache-2.0');
+  await expect(sheet.getByTestId('foundation-license-ack')).toHaveCount(0);
+  await expect(sheet.getByTestId('add-model-save')).toBeEnabled();
   expect(errors).toEqual([]);
 });
 
 test('object hallucination mode: settings and what Run still needs', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#/library/foundation');
+  await page.goto('/#/evaluate/new/cases?kind=foundation');
   const bench = page.getByTestId('foundation-benchmark-panel');
   await page.getByTestId('foundation-bench-mode-hallucination').click();
   await expect(page.getByTestId('foundation-bench-hallucination-settings')).toBeVisible();
@@ -154,13 +180,14 @@ test('Florence-2: tasks and the hallucination benchmark (opt-in)', async ({ page
   test.setTimeout(1_800_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#/library/foundation');
-  await page.getByTestId('foundation-manifest-input').setInputFiles(join(FLORENCE!, 'tamias-manifest.json'));
-  await page.getByTestId('foundation-model-folder').setInputFiles(FLORENCE!);
-  await page.getByTestId('foundation-load-files').click();
-  const loaded = page.getByTestId('foundation-load-notice');
-  const failed = page.getByTestId('foundation-panel').getByRole('alert');
-  await expect(loaded.or(failed)).toBeVisible({ timeout: 600_000 });
+  await page.goto('/#/review/radiology/run');
+  await page.getByTestId('radiology-run-picker').getByTestId('run-add-model').click();
+  const sheet = addModelSheet(page);
+  await sheet.getByTestId('model-files').setInputFiles(join(FLORENCE!, 'tamias-manifest.json'));
+  await sheet.getByTestId('model-folder').setInputFiles(FLORENCE!);
+  await sheet.getByTestId('add-model-save').click();
+  const failed = sheet.getByRole('alert');
+  await expect.poll(async () => (await sheet.isHidden()) || (await failed.isVisible()), { timeout: 600_000 }).toBe(true);
   if (await failed.isVisible()) throw new Error(`Load failed: ${await failed.innerText()}`);
 
   await page.getByTestId('foundation-run-images').setInputFiles(join(FX, 'images'));
@@ -175,6 +202,7 @@ test('Florence-2: tasks and the hallucination benchmark (opt-in)', async ({ page
   // Two images with made-up object lists: the tables and records must come out.
   const objects = info.outputPath('objects.csv');
   writeFileSync(objects, 'image,objects\ncentral_00.png,person;dog\nleft_00.png,car\n');
+  await go(page, '#/evaluate/new/cases?kind=foundation');
   const bench = page.getByTestId('foundation-benchmark-panel');
   await page.getByTestId('foundation-bench-mode-hallucination').click();
   for (const box of await bench.locator('[data-testid^="foundation-bench-model-"]').all()) await box.check();
@@ -202,20 +230,20 @@ test('real model folder (manual)', async ({ page }) => {
   test.setTimeout(900_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#/library/foundation');
-  await page.getByTestId('foundation-manifest-input').setInputFiles(join(REAL!, 'tamias-manifest.json'));
+  await page.goto('/#/review/radiology/run');
+  await page.getByTestId('radiology-run-picker').getByTestId('run-add-model').click();
+  const sheet = addModelSheet(page);
+  await sheet.getByTestId('model-files').setInputFiles(join(REAL!, 'tamias-manifest.json'));
   // A folder pick keeps sub-folder paths (onnx/…), which Transformers.js folders need.
-  await page.getByTestId('foundation-model-folder').setInputFiles(REAL!);
+  await sheet.getByTestId('model-folder').setInputFiles(REAL!);
   page.on('console', (m) => console.log(`[browser ${m.type()}] ${m.text()}`));
   // A non-commercial model (e.g. the V-JEPA 2 ONNX mirror) loads only after the acknowledgement.
-  const ack = page.getByTestId('foundation-license-ack');
+  const ack = sheet.getByTestId('foundation-license-ack');
   if (await ack.isVisible()) await ack.check();
-  await page.getByTestId('foundation-load-files').click();
-  const loaded = page.getByTestId('foundation-load-notice');
-  const failed = page.getByTestId('foundation-panel').getByRole('alert');
-  await expect(loaded.or(failed)).toBeVisible({ timeout: 600_000 });
+  await sheet.getByTestId('add-model-save').click();
+  const failed = sheet.getByRole('alert');
+  await expect.poll(async () => (await sheet.isHidden()) || (await failed.isVisible()), { timeout: 600_000 }).toBe(true);
   if (await failed.isVisible()) throw new Error(`Load failed: ${await failed.innerText()}`);
-  console.log(await loaded.innerText());
   const world = page.getByTestId('foundation-run-world');
   // A world model (for example a scripts/vjepa2 export) reads a clip; the others a folder of images.
   await page.getByTestId('foundation-run-images').setInputFiles(join(FX, (await world.isVisible()) ? 'clip' : 'images'));

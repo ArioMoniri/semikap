@@ -35,7 +35,6 @@ const EXTRA_FILES = [
   'src/lib/ui/download.ts',
   'src/workers/metrics.worker.ts',
   'src/components/BenchmarkWorkspace.tsx',
-  'src/components/ModelRegistry.tsx',
   'src/lib/ohif/series-source.ts',
   'src/components/BenchmarkAnalysisPanel.tsx',
   'src/components/BenchmarkGovernancePanel.tsx',
@@ -66,9 +65,15 @@ const EXTRA_FILES = [
   'src/lib/foundation/hub.ts',
   'src/lib/foundation/cache.ts',
   'src/workers/foundation.worker.ts',
-  'src/components/FoundationPanel.tsx',
   'src/components/FoundationBenchmarkPanel.tsx',
-  'src/components/ModelsWorkspace.tsx',
+  // Library (PR 13): the list, Details, the Add model sheet and Review's Run picker and runner.
+  'src/components/library/LibraryWorkspace.tsx',
+  'src/components/library/ModelDetails.tsx',
+  'src/components/library/AddModelSheet.tsx',
+  'src/components/library/RunModelPicker.tsx',
+  'src/components/library/RadiologyRun.tsx',
+  'src/components/library/PathologyModelSection.tsx',
+  'src/components/library/FoundationRunner.tsx',
 ];
 
 // Egress / non-offline primitives. Written to match CALLS, not the word

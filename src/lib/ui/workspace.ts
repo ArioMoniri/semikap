@@ -8,6 +8,7 @@
  */
 
 import { isComparisonId, parseSetupPath, setupPath } from './evaluate-route';
+import { LEGACY_LIBRARY_TABS, kindsSub, parseKinds } from './library-route';
 import {
   DEFAULT_SETTINGS_PLACE,
   isSettingsPlace,
@@ -56,7 +57,8 @@ export const PANELS = {
   // `comparisons` is the list (UX spec §3.3); `new` and `result` are reached by
   // address only (ROUTE_PANELS): the setup and one saved comparison.
   evaluate: ['comparisons', 'score', 'import', 'leaderboard', 'tasks', 'analysis', 'traces', 'new', 'result'],
-  library: ['registry', 'foundation'],
+  // One list of every model (UX spec §3.5); `?kind=` filters it (library-route.ts).
+  library: ['models'],
   monitor: ['overview', 'agreement', 'inputs', 'alerts', 'subgroups'],
 } as const satisfies Record<WorkspaceId, readonly string[]>;
 
@@ -120,16 +122,12 @@ const PANEL_ALIASES: { [W in WorkspaceId]: Record<string, PanelId<W>> } = {
     // Tab name from UX spec §3.3 (Report); Analysis holds it until PR 11.
     report: 'analysis',
   },
-  library: {
-    // §3.5 calls this tab Models (#/library/models); until it exists it is Task models.
-    models: 'registry',
-    tasks: 'registry',
-    'task-models': 'registry',
-    onnx: 'registry',
-    'foundation-models': 'foundation',
-    encoders: 'foundation',
-    vlm: 'foundation',
-  },
+  // Task models and Foundation models were two tabs; the old names open the
+  // one list, filtered to what the tab showed (LEGACY_LIBRARY_TABS).
+  library: Object.fromEntries(Object.keys(LEGACY_LIBRARY_TABS).map((k) => [k, 'models'])) as Record<
+    string,
+    PanelId<'library'>
+  >,
   monitor: {
     status: 'overview',
     summary: 'overview',
@@ -188,8 +186,8 @@ const MOVED: Record<string, { view: WorkspaceId; panel: string | null }> = {
   monitoring: { view: 'monitor', panel: 'agreement' },
   drift: { view: 'monitor', panel: 'inputs' },
   'stop-rules': { view: 'monitor', panel: 'alerts' },
-  // Older link to the stand-alone foundation-model page.
-  foundation: { view: 'library', panel: 'foundation' },
+  // Older link to the stand-alone foundation-model page (libraryFromHash adds the filter).
+  foundation: { view: 'library', panel: 'models' },
 };
 
 /** The other names of a panel (the command palette matches them). */
@@ -219,8 +217,8 @@ export interface NavState {
   panel: { [W in WorkspaceId]: PanelId<W> | null };
   collapsed: Record<WorkspaceId, boolean>;
   /**
-   * The address below a route panel (`new` → `models`, `result` → its id).
-   * Only Evaluate has one today.
+   * The address below a route panel (`new` → `models`, `result` → its id),
+   * or Library's filter (`kind=foundation`).
    */
   sub: Partial<Record<WorkspaceId, string>>;
 }
@@ -255,7 +253,7 @@ export function defaultNav(): NavState {
     lastWorkspace: 'home',
     review: 'radiology',
     settings: DEFAULT_SETTINGS_PLACE,
-    panel: { radiology: 'open', pathology: 'open', evaluate: 'comparisons', library: 'registry', monitor: 'overview' },
+    panel: { radiology: 'open', pathology: 'open', evaluate: 'comparisons', library: 'models', monitor: 'overview' },
     collapsed: { radiology: false, pathology: false, evaluate: false, library: false, monitor: false },
     sub: {},
   };
@@ -301,6 +299,11 @@ export function sanitizeNav(raw: unknown): NavState {
   const evalSub = validSub(nav.panel.evaluate, sub.evaluate);
   if (evalSub) nav.sub.evaluate = evalSub;
   else if (nav.panel.evaluate === 'result') nav.panel.evaluate = 'comparisons';
+  // Library's filter is for one visit and is not stored (storeNav); a stored
+  // old tab (Foundation models) opens the list filtered to it this once.
+  const storedLibrary = storedFor(panel, 'library');
+  const libSub = typeof storedLibrary === 'string' ? validSub('models', LEGACY_LIBRARY_TABS[storedLibrary.toLowerCase()]) : null;
+  if (libSub) nav.sub.library = libSub;
   if (isReviewMode(nav.lastWorkspace)) nav.review = nav.lastWorkspace;
   else if (isReviewMode(r.review)) nav.review = r.review;
   nav.collapsed = withCollapsed(nav.collapsed, nav.review, nav.collapsed[nav.review]);
@@ -316,6 +319,7 @@ export function sanitizeNav(raw: unknown): NavState {
 /** The sub-path a route panel keeps, normalised; null when it has none or it is not valid. */
 function validSub(panel: string | null, sub: unknown): string | null {
   if (typeof sub !== 'string') return null;
+  if (panel === 'models') return kindsSub(parseKinds(sub)) || null;
   if (panel === 'result') return isComparisonId(sub) ? sub : null;
   if (panel === 'new') {
     const r = parseSetupPath(sub);
@@ -346,7 +350,8 @@ export function readNav(store: NavStore | null = defaultStore()): NavState {
 
 export function storeNav(nav: NavState, store: NavStore | null = defaultStore()): void {
   try {
-    store?.setItem(KEY, JSON.stringify(nav));
+    // Library's kind filter (from a chip or an old Foundation link) lasts for the visit only.
+    store?.setItem(KEY, JSON.stringify({ ...nav, sub: withoutSub(nav.sub, 'library') }));
   } catch {
     /* storage full or blocked: navigation still works for this session */
   }
@@ -478,6 +483,7 @@ export function navToHash(nav: NavState): string {
     if (panel === 'new') return `#/evaluate/new/${sub ?? setupPath('type')}`;
     if (panel === 'result') return `#/evaluate/${sub}`;
   }
+  if (nav.view === 'library' && nav.sub.library) return `#/library/models?${nav.sub.library}`;
   return panel ? `${base}/${panel}` : base;
 }
 
@@ -503,6 +509,25 @@ function evaluateFromHash(nav: NavState, hash: string): NavState | null {
   return null;
 }
 
+/**
+ * Library's addresses (UX spec §3.5, §3.7): `#/library/models?kind=…`, and the
+ * old tabs and the stand-alone Foundation page (`#/library/foundation`,
+ * `#/models/foundation`, `#/foundation`), which open the list filtered to
+ * foundation models. Null when the hash is not Library's.
+ */
+function libraryFromHash(nav: NavState, hash: string): NavState | null {
+  const parts = hashPath(hash).map((p) => p.toLowerCase());
+  const head = parts[0] ?? '';
+  const query = hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '';
+  if (head === 'foundation') return selectRoute(nav, 'library', 'models', 'kind=foundation');
+  if (head !== 'library' && legacyView(head) !== 'library') return null;
+  const slug = parts[1];
+  if (!slug) return showWorkspace(nav, 'library');
+  if (!resolvePanel('library', slug)) return null;
+  const sub = Object.hasOwn(LEGACY_LIBRARY_TABS, slug) ? LEGACY_LIBRARY_TABS[slug]! : kindsSub(parseKinds(query));
+  return sub ? selectRoute(nav, 'library', 'models', sub) : selectPanel(nav, 'library', 'models');
+}
+
 /** Apply a URL hash on top of the stored state; unknown parts are ignored. */
 export function navFromHash(nav: NavState, hash: string): NavState {
   const parsed = parseHash(hash);
@@ -513,6 +538,8 @@ export function navFromHash(nav: NavState, hash: string): NavState {
   if (parsed.view === 'home') return { ...nav, view: 'home', lastWorkspace: 'home' };
   const evaluate = parsed.view === 'evaluate' ? evaluateFromHash(nav, hash) : null;
   if (evaluate) return evaluate;
+  const library = parsed.view === 'library' ? libraryFromHash(nav, hash) : null;
+  if (library) return library;
   const ws = parsed.view === 'review' ? nav.review : parsed.view;
   const next = enter(nav, ws);
   const panel = resolvePanel(ws, parsed.panel);
