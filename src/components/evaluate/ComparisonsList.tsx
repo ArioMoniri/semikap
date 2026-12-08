@@ -5,10 +5,11 @@
  * two example models, and says so when the Leaderboard already has results.
  */
 
-import { useId, useMemo } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { COMPARISON_TYPE_LABELS, type Comparison } from '../../lib/benchmark/comparisons';
 import { boundResults, pairedAtDefaults } from '../../lib/benchmark/comparison-verdict';
+import { frozenCheck, frozenNote } from '../../lib/benchmark/freeze';
 import { recordModelKey } from '../../lib/eval/compare-records';
 import type { BenchmarkRecord } from '../../lib/benchmark/types';
 import { count, relativeTime } from '../../lib/ui/format';
@@ -31,6 +32,7 @@ export function ComparisonsList({
   list,
   loaded,
   records,
+  recordsRead = true,
   onNew,
   onExample,
   onOpenLeaderboard,
@@ -39,6 +41,8 @@ export function ComparisonsList({
   list: readonly Comparison[];
   loaded: boolean;
   records: readonly BenchmarkRecord[];
+  /** The stored results have been read (until then a frozen comparison is not checked against them). */
+  recordsRead?: boolean;
   onNew(): void;
   onExample(): void;
   onOpenLeaderboard(): void;
@@ -55,6 +59,22 @@ export function ComparisonsList({
     }
     return out;
   }, [list, records]);
+  // Each frozen comparison against its freeze: results changed, or computed differently now.
+  const [frozenNotes, setFrozenNotes] = useState<ReadonlyMap<string, string>>(new Map());
+  useEffect(() => {
+    if (!recordsRead) return;
+    let live = true;
+    void Promise.all(
+      list.flatMap((c) =>
+        c.frozen ? [frozenCheck(c.frozen, records, boundResults(c, records).records).then((x) => [c.id, frozenNote(x)] as const)] : []
+      )
+    ).then((rows) => {
+      if (live) setFrozenNotes(new Map(rows.flatMap(([id, note]) => (note ? [[id, note] as const] : []))));
+    });
+    return () => {
+      live = false;
+    };
+  }, [list, records, recordsRead]);
   const storedModels = useMemo(() => new Set(records.map(recordModelKey)).size, [records]);
   const kind = kindOfResults(records);
   const now = Date.now();
@@ -132,7 +152,12 @@ export function ComparisonsList({
                     >
                       {c.name}
                     </a>
-                    {c.frozen && <span className="text-caption text-muted">Frozen</span>}
+                    {c.frozen && (
+                      <span className="text-caption text-muted" data-testid="list-frozen">
+                        Frozen
+                        {frozenNotes.get(c.id) && <span className="text-warning"> · {frozenNotes.get(c.id)}</span>}
+                      </span>
+                    )}
                   </Td>
                   <Td>
                     {row?.changed ? (

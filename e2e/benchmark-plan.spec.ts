@@ -279,7 +279,7 @@ test('governance locks the scored set, points to a frozen comparison for the bun
   await openBenchmarkPage(page, 'Analysis and governance');
 
   const lockDownload = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Freeze reference set' }).click();
+  await page.getByRole('button', { name: 'Download reference set' }).click();
   const lock = JSON.parse(readFileSync(await (await lockDownload).path(), 'utf8')) as { schema: string; caseCount: number; fingerprint: string };
   expect(lock).toMatchObject({ schema: 'tamias.datasetlock.v2', caseCount: 2 });
 

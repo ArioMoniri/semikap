@@ -7,12 +7,11 @@
  * not a disabled button. The history lists every freeze and unfreeze.
  */
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { FileArchive, Lock } from 'lucide-react';
-import type { Answer } from '../../lib/benchmark/answer';
 import { checkBundle, checkText, labelListText, type BundleCheck } from '../../lib/benchmark/bundle';
 import type { Comparison } from '../../lib/benchmark/comparisons';
-import { freezeState, frozenTime, historyChange, type ComparisonSettings, type InputsCheck } from '../../lib/benchmark/freeze';
+import { freezeState, frozenTime, historyChange, settingsText, type ComparisonSettings, type InputsCheck } from '../../lib/benchmark/freeze';
 import type { BenchmarkRecord } from '../../lib/benchmark/types';
 import { loadLabelLists } from '../../lib/labels/store';
 import type { RegistryEntry } from '../../lib/registry/registry';
@@ -26,14 +25,12 @@ import { InlineMessage } from '../ui/Panel';
 import { BundleSheet } from './BundleSheet';
 
 const H2 = 'text-title font-semibold text-fg';
-const short = (hex: string) => hex.slice(0, 12);
 
 export function FreezePanel({
   comparison: c,
   all,
   counted,
   settings,
-  answer,
   inputs,
   profileId,
   entries,
@@ -45,7 +42,6 @@ export function FreezePanel({
   counted: BenchmarkRecord[];
   /** The analysis settings now (Statistics), frozen with it. */
   settings: ComparisonSettings;
-  answer: Answer | null;
   /** Whether a frozen comparison's results are still the ones it was frozen with (null while checking). */
   inputs: InputsCheck | null;
   profileId: string;
@@ -58,6 +54,16 @@ export function FreezePanel({
   const [check, setCheck] = useState<BundleCheck | null>(null);
   const headingId = useId();
   const f = c.frozen;
+  // After Freeze, focus moves to the frozen status, so a screen reader hears it and the keyboard starts there.
+  const status = useRef<HTMLParagraphElement>(null);
+  const justFroze = useRef(false);
+  useEffect(() => {
+    if (f && justFroze.current) {
+      justFroze.current = false;
+      status.current?.focus();
+    }
+  }, [f]);
+  const names = new Map(c.models.map((m) => [m.id, m.name]));
 
   async function onFreeze() {
     setBusy(true);
@@ -72,6 +78,7 @@ export function FreezePanel({
         now: new Date().toISOString(),
         definitionId: crypto.randomUUID(),
       });
+      justFroze.current = true;
       await freeze(c.id, state);
     } catch (e) {
       setError((e as Error).message);
@@ -110,36 +117,45 @@ export function FreezePanel({
         </>
       ) : (
         <>
+          <p ref={status} tabIndex={-1} className="text-body font-medium text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent" data-testid="frozen-status">
+            Frozen {frozenTime(f.at)}. Its results, reference set, settings and verdict are pinned.
+          </p>
           <dl className="grid max-w-[72ch] grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 text-body-sm">
-            <dt className="text-muted">Frozen</dt>
-            <dd>{frozenTime(f.at)}</dd>
             <dt className="text-muted">Results</dt>
             <dd>
-              {count(f.recordIds.length, 'result')} from {count(f.files.length, 'file')} · SHA-256{' '}
-              <span className="font-mono" title={f.inputsSha256}>
-                {short(f.inputsSha256)}
-              </span>
+              {count(f.recordIds.length, 'result')} from {count(f.files.length, 'file')}
             </dd>
             {f.reference && (
               <>
                 <dt className="text-muted">Reference set</dt>
-                <dd>
-                  {count(f.reference.caseCount, 'case')} ·{' '}
-                  <span className="font-mono" title={f.reference.fingerprint}>
-                    {short(f.reference.fingerprint)}
-                  </span>
-                </dd>
+                <dd>{count(f.reference.caseCount, 'case')}</dd>
               </>
             )}
             <dt className="text-muted">Label list</dt>
             <dd data-testid="frozen-label-list">{labelListText(f)}</dd>
             <dt className="text-muted">Settings</dt>
-            <dd>
-              <span className="font-mono" title={f.settingsSha256}>
-                {short(f.settingsSha256)}
-              </span>
-            </dd>
+            <dd data-testid="frozen-settings">{settingsText(f.settings, names)}</dd>
           </dl>
+          <CollapsibleSection title="Fingerprints" className="max-w-[72ch] rounded-sm border border-line">
+            <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 text-body-sm" aria-label="SHA-256 of what was frozen">
+              <dt className="text-muted">Results</dt>
+              <dd className="break-all font-mono">{f.inputsSha256}</dd>
+              <dt className="text-muted">Results that count</dt>
+              <dd className="break-all font-mono">{f.countedSha256}</dd>
+              {f.reference && (
+                <>
+                  <dt className="text-muted">Reference set</dt>
+                  <dd className="break-all font-mono">{f.reference.fingerprint}</dd>
+                </>
+              )}
+              <dt className="text-muted">Label lists</dt>
+              <dd className="break-all font-mono">{f.labelStampsSha256}</dd>
+              <dt className="text-muted">Settings</dt>
+              <dd className="break-all font-mono">{f.settingsSha256}</dd>
+              <dt className="text-muted">Statistics</dt>
+              <dd className="break-all font-mono">{f.outputsSha256}</dd>
+            </dl>
+          </CollapsibleSection>
           {inputs && !inputs.same ? (
             <InlineMessage tone="warning">
               The results changed since the comparison was frozen, so a bundle would not match the freeze. Unfreeze it,
@@ -190,7 +206,6 @@ export function FreezePanel({
           comparison={c}
           frozen={f}
           records={counted}
-          answer={answer}
           profileId={profileId}
           entries={entries}
           onClose={() => setSheet(false)}

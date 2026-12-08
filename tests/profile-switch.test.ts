@@ -80,4 +80,13 @@ describe('profile switch', () => {
     off();
     expect(seen).toEqual([{ id: 'reader2-abc', records: 0 }]);
   });
+
+  it('says when the new profile\'s records have been read: an empty list before that is not "none"', () => {
+    useBenchmarkStore.getState().setCurrentProfile('local-default');
+    expect(useBenchmarkStore.getState().recordsRead).toBe(false);
+    useBenchmarkStore.getState().setRecords([]);
+    expect(useBenchmarkStore.getState().recordsRead).toBe(true);
+    useBenchmarkStore.getState().setCurrentProfile('reader2-abc');
+    expect(useBenchmarkStore.getState().recordsRead).toBe(false);
+  });
 });

@@ -131,7 +131,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     const locked = lockDefinition(def, lock);
     downloadText('tamias-benchmark-definition.json', JSON.stringify(locked, null, 2), 'application/json');
     setNotice(
-      `Froze the comparison with ${count(locked.modelHashes.length, 'model')}` +
+      `Downloaded the benchmark definition: ${count(locked.modelHashes.length, 'model')}` +
         (lock ? `, bound to the reference set of ${count(lock.caseCount, 'case')}.` : '.')
     );
   }
@@ -140,7 +140,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
     const { dataset, fileHashes } = scoredCasesDataset((await exportView()).records);
     const lock = await computeDatasetLockV2(dataset, fileHashes, new Date().toISOString());
     downloadText('tamias-reference-lock.json', JSON.stringify(lock, null, 2), 'application/json');
-    setNotice(`Froze the reference set: ${count(lock.caseCount, 'case')}, fingerprint ${lock.fingerprint.slice(0, 12)}…`);
+    setNotice(`Downloaded the reference set: ${count(lock.caseCount, 'case')}, fingerprint ${lock.fingerprint.slice(0, 12)}…`);
   }
 
   async function onClaim() {
@@ -219,7 +219,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
       needs: 'definition',
       title: 'Benchmark definition',
       description:
-        `A frozen, versioned JSON of the task, ${comparison ? "this comparison's models" : 'the registered models'} and the metric settings, bound to the frozen reference set of the scored cases.`,
+        `A frozen, versioned JSON of the task, ${comparison ? "this comparison's models" : 'the registered models'} and the metric settings, bound to the reference set of the scored cases.`,
       button: (
         <Button onClick={() => void onBenchmarkDefinition()}>
           <Lock /> Download definition
@@ -233,7 +233,7 @@ export function BenchmarkGovernancePanel({ profileId, entries, loadedModel, refe
         'Hashes of the scored case list, their labels and files, so results can be checked against the same set.',
       button: (
         <Button onClick={() => void onReferenceLock()}>
-          <Fingerprint /> Freeze reference set
+          <Fingerprint /> Download reference set
         </Button>
       ),
     },

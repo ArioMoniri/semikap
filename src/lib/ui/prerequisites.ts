@@ -85,7 +85,7 @@ export function governancePrerequisites(s: {
     },
     {
       id: 'reference-set',
-      label: 'Score or import results to freeze the reference set and write the addendum',
+      label: 'Score or import results to download the reference set and write the addendum',
       done: s.records > 0,
     },
   ];

@@ -99,7 +99,7 @@ test('Cases steps through the disagreements with a Details inspector; the other 
   // Report: Governance, with its outputs.
   await tabs.getByRole('tab', { name: 'Report' }).click();
   await expect(page).toHaveURL(/\/report$/);
-  await expect(result.getByRole('button', { name: 'Freeze reference set' })).toBeVisible();
+  await expect(result.getByRole('button', { name: 'Download reference set' })).toBeVisible();
   // Before freezing, one prerequisite line instead of a bundle button.
   await expect(result.getByTestId('bundle-prerequisite')).toHaveText('Freeze the comparison first to download its reproducibility bundle.');
   await expect(result.getByRole('button', { name: /reproducibility bundle/ })).toHaveCount(0);

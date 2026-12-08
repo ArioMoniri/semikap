@@ -58,7 +58,7 @@ describe('Governance', () => {
     for (const i of items) expect(i.label).toMatch(/model card|benchmark definition|reference set/i);
     // Same verbs as the comparison spec (§9.2): freeze, not lock.
     expect(items.map((i) => i.label).join(' ')).not.toMatch(/\block/i);
-    expect(items.find((i) => i.id === 'reference-set')!.label).toContain('freeze the reference set');
+    expect(items.find((i) => i.id === 'reference-set')!.label).toContain('download the reference set');
     // The bundle is made from a frozen comparison (#97), so the definition row only downloads.
     expect(items.find((i) => i.id === 'definition')!.label).toContain('download a benchmark definition');
     expect(items.map((i) => i.label).join(' ')).not.toMatch(/bundle/i);

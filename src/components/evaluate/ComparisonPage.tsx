@@ -21,7 +21,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { ArrowLeft, ChevronLeft, ChevronRight, Lock, X } from 'lucide-react';
 import { COMPARISON_TYPE_LABELS, MAX_NAME, type Comparison } from '../../lib/benchmark/comparisons';
 import { boundResults } from '../../lib/benchmark/comparison-verdict';
-import { frozenDay, inputsCheck, type InputsCheck } from '../../lib/benchmark/freeze';
+import { frozenCheck, frozenDay, type FrozenCheck } from '../../lib/benchmark/freeze';
 import { leaderboardFiles } from '../../lib/benchmark/result-sets';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { useRegistry } from '../../lib/registry/useRegistry';
@@ -202,21 +202,25 @@ function Loaded({
   const boundRecords = counted.records;
   // A frozen comparison is computed at its frozen settings, read-only.
   const paired = usePairedComparison(boundRecords, c.frozen?.settings ?? null);
-  const answer = useComparisonAnswer(paired, tab === 'report');
-  // Whether a frozen comparison's results are still the ones it was frozen with.
-  const [inputs, setInputs] = useState<{ of: unknown; check: InputsCheck } | null>(null);
+  // Whether a frozen comparison's results are still the ones it was frozen
+  // with, and still give its statistics. Not before the stored results are
+  // read: until then none are found, which is not a change.
+  const recordsRead = useBenchmarkStore((s) => s.recordsRead);
+  const [check, setCheck] = useState<{ of: unknown; check: FrozenCheck } | null>(null);
   useEffect(() => {
-    if (!c.frozen) return;
+    if (!c.frozen || !recordsRead) return;
     let live = true;
     const of = c.frozen;
-    void inputsCheck(of, shown).then((check) => {
-      if (live) setInputs({ of, check });
+    void frozenCheck(of, shown, boundRecords).then((x) => {
+      if (live) setCheck({ of, check: x });
     });
     return () => {
       live = false;
     };
-  }, [c.frozen, shown]);
-  const inputsNow = c.frozen && inputs?.of === c.frozen ? inputs.check : null;
+  }, [c.frozen, shown, boundRecords, recordsRead]);
+  const checkNow = c.frozen && check?.of === c.frozen ? check.check : null;
+  const inputsNow = checkNow?.inputs ?? null;
+  const frozenTagNote = useId();
   const changedFiles = useMemo(() => {
     if (!inputsNow || inputsNow.same) return '';
     const sets = leaderboardFiles(shown);
@@ -292,9 +296,12 @@ function Loaded({
             <>
               {c.frozen && (
                 <>
-                  <Tag data-testid="frozen-chip" title={`Frozen ${frozenDay(c.frozen.at)}: results and settings are pinned.`}>
+                  <Tag data-testid="frozen-chip" aria-describedby={frozenTagNote}>
                     <Lock aria-hidden="true" /> Frozen {frozenDay(c.frozen.at)}
                   </Tag>
+                  <span id={frozenTagNote} className="sr-only">
+                    Its results, reference set, settings and verdict are pinned. Unfreeze it to change them.
+                  </span>
                   <Button onClick={() => setUnfreezing(true)}>Unfreeze</Button>
                 </>
               )}
@@ -328,13 +335,19 @@ function Loaded({
           onClose={() => setUnfreezing(false)}
           onConfirm={() => {
             setUnfreezing(false);
-            void unfreeze(c.id);
+            const of = c.frozen?.definitionId;
+            if (of) unfreeze(c.id, of).catch((e: unknown) => setError((e as Error).message));
           }}
         />
       )}
       {inputsNow && !inputsNow.same && (
         <InlineMessage tone="warning" role="alert">
           {`The results this comparison was frozen with changed${changedFiles ? ` (${changedFiles})` : ''}${inputsNow.missing ? `; ${count(inputsNow.missing, 'result')} removed` : ''}${inputsNow.labelListChanged ? '; some were scored with another label list' : ''}. What is shown is not the frozen result.`}
+        </InlineMessage>
+      )}
+      {inputsNow?.same && checkNow && !checkNow.outputsSame && (
+        <InlineMessage tone="warning" role="status" data-testid="frozen-outputs-changed">
+          These results were computed differently when frozen. The frozen numbers are in the bundle.
         </InlineMessage>
       )}
       {bound.changed && !c.frozen && (
@@ -400,7 +413,6 @@ function Loaded({
                         all={boundAll}
                         counted={boundRecords}
                         settings={paired.settings}
-                        answer={answer}
                         inputs={c.frozen ? inputsNow : null}
                         profileId={profileId}
                         entries={entries}
