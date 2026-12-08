@@ -11,6 +11,7 @@
  * device. Tests: tests/reads.test.ts.
  */
 
+import { whenLabel } from './result-sets';
 import { pseudonym } from './export-privacy';
 import { csvCell } from './export';
 import { profileDataKV, updateKey, type AsyncKV } from '../state/profile-data';
@@ -124,9 +125,10 @@ export async function saveReads(profileId: string, t: ReadsTable, store?: AsyncK
 export const READS_EVENT = 'tamias:reads';
 
 /** How a table of reads is offered: "24 cases, 4 readers, imported 13:20". */
-export function readsLabel(t: ReadsTable): string {
-  const at = new Date(t.importedAt);
-  const time = Number.isNaN(at.getTime()) ? '' : `, imported ${at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+export function readsLabel(t: ReadsTable, now: Date = new Date()): string {
+  // The same time format as a results file's label in step 2 ("12:04", "3 Dec, 12:04").
+  const when = whenLabel(t.importedAt, now);
+  const time = when ? `, imported ${when}` : '';
   return `${count(t.cases.length, 'case')}, ${count(t.readers.length, 'reader')}${time}`;
 }
 
