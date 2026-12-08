@@ -30,6 +30,7 @@
 
 import type { BenchmarkRecord } from './types';
 import { casePairing, recordModelKey } from '../eval/compare-records';
+import { count } from '../ui/format';
 
 /** Where a set came from: a file import, a batch run, or anything else (by dataset name). */
 export type ResultSetKind = 'import' | 'run' | 'other';
@@ -157,8 +158,9 @@ export function resultSets(
 /**
  * What one result is a result for: task, model, case and (for encoders) the
  * measure. The case is keyed as the paired tests key it (casePairing), so two
- * files that share case ids stay apart and a re-export under another name
- * replaces the earlier one.
+ * files that each hold two or more models on the same case ids stay apart. A
+ * re-export under another name replaces the earlier file only when each file
+ * holds a single model (then the case keys are the plain ids).
  */
 function resultOf(r: BenchmarkRecord, caseKey: (r: BenchmarkRecord, caseId: string) => string): string {
   const measure = r.foundation ? `${r.foundation.kind}/${r.foundation.metric}` : '';
@@ -168,27 +170,54 @@ function resultOf(r: BenchmarkRecord, caseKey: (r: BenchmarkRecord, caseId: stri
 export interface CountedResults {
   /** The newest result per model, case and measure, in stored order. */
   records: BenchmarkRecord[];
-  /** Repeated results for the same model and case (an earlier import, or a repeated row), left out. */
+  /** Results left out: repeated ones for the same model and case (an earlier import, or a repeated row). */
   setAside: number;
+  /** Of `setAside`, those from another (earlier) file than the result that counts. */
+  fromOtherFile: number;
+  /** Files whose shared case ids are counted separately (casePairing), sorted; empty when none. */
+  splitFiles: readonly string[];
 }
 
 /** The results that count: the newest per model, case and measure (see the file comment). */
 export function newestPerCase(records: readonly BenchmarkRecord[]): CountedResults {
   const caseKey = casePairing(records);
+  const splitFiles = caseKey.files;
   const keys = records.map((r) => resultOf(r, caseKey));
   const last = new Map<string, number>();
   keys.forEach((k, i) => last.set(k, i));
-  if (last.size === records.length) return { records: [...records], setAside: 0 };
-  const kept = records.filter((_, i) => last.get(keys[i]!) === i);
-  return { records: kept, setAside: records.length - kept.length };
+  if (last.size === records.length) return { records: [...records], setAside: 0, fromOtherFile: 0, splitFiles };
+  let fromOtherFile = 0;
+  const kept = records.filter((r, i) => {
+    const at = last.get(keys[i]!)!;
+    if (at !== i && records[at]!.datasetName !== r.datasetName) fromOtherFile++;
+    return at === i;
+  });
+  return { records: kept, setAside: records.length - kept.length, fromOtherFile, splitFiles };
 }
+
+const isAre = (n: number) => (n === 1 ? 'is' : 'are');
 
 /**
  * What the page and the report say about the results left out: "3 repeated
- * results for the same model and case are left out: …". Repeated, not older:
- * they may be an earlier import or a row repeated within one file.
+ * results for the same model and case are left out: …". Repeated when they
+ * are an earlier import of the same file or a row repeated within one file;
+ * "from an earlier file" when another file's result replaced them.
  */
-export function setAsideText(n: number): string {
-  const what = n === 1 ? '1 repeated result' : `${n} repeated results`;
-  return `${what} for the same model and case ${n === 1 ? 'is' : 'are'} left out: each model's last result per case is used.`;
+export function setAsideText(n: number, fromOtherFile = 0): string {
+  const repeated = n - fromOtherFile;
+  const rest = "each model's last result per case is used.";
+  if (fromOtherFile === 0) return `${count(n, 'repeated result')} for the same model and case ${isAre(n)} left out: ${rest}`;
+  if (repeated === 0)
+    return `${count(n, 'result')} for the same model and case from an earlier file ${isAre(n)} left out: ${rest}`;
+  return `${count(repeated, 'repeated result')} and ${fromOtherFile} from an earlier file, for the same model and case, are left out: ${rest}`;
+}
+
+/** "a.csv and b.csv", "a.csv, b.csv and c.csv". */
+function listOf(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/** What the page says when files share case ids (shown, never stored): the cases are counted separately. */
+export function splitText(files: readonly string[]): string {
+  return `Cases with the same id in ${listOf(files)} are counted separately.`;
 }

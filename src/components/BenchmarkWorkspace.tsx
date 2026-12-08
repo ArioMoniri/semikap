@@ -40,7 +40,7 @@ import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } from '../lib/ui/workspace';
 import { parseSetupPath, setupPath, type SetupStep } from '../lib/ui/evaluate-route';
 import { useComparisonStore } from '../lib/state/comparisonStore';
-import { newestPerCase, setAsideText } from '../lib/benchmark/result-sets';
+import { newestPerCase, setAsideText, splitText } from '../lib/benchmark/result-sets';
 import { comparisonsUsing } from '../lib/benchmark/comparison-verdict';
 import type { Comparison } from '../lib/benchmark/comparisons';
 import { ComparisonsList } from './evaluate/ComparisonsList';
@@ -465,7 +465,7 @@ function LeaderboardResults({
       profileName: profileId!,
       generatedAt: now,
       records,
-      ...(counted.setAside > 0 ? { setAside: counted.setAside } : {}),
+      ...(counted.setAside > 0 ? { setAside: counted.setAside, setAsideFromOtherFile: counted.fromOtherFile } : {}),
       summary,
       models: entries.filter((e) => used.has(e.hash)).map((e) => buildModelRecord(e, now)),
       ...(dicomDataset ? { dataset: dicomDataset } : {}),
@@ -514,9 +514,10 @@ function LeaderboardResults({
     <>
             {counted.setAside > 0 && (
               <InlineMessage>
-                {setAsideText(counted.setAside)} The CSV and JSON include every result.
+                {setAsideText(counted.setAside, counted.fromOtherFile)} The CSV and JSON include every result.
               </InlineMessage>
             )}
+            {counted.splitFiles.length > 0 && <InlineMessage>{splitText(counted.splitFiles)}</InlineMessage>}
             <ComparisonAnswer
               answer={answer}
               action={

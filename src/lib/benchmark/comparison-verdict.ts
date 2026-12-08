@@ -10,6 +10,7 @@
 import type { BenchmarkRecord } from './types';
 import { comparisonAnswer, type Answer } from './answer';
 import {
+  caseCount,
   compareMetricsFor,
   defaultCompareMetric,
   metricMapsByModel,
@@ -112,8 +113,6 @@ interface BoundResults {
   changed: boolean;
 }
 
-const casesOf = (r: BenchmarkRecord) => (r.classificationCases?.length ? r.classificationCases.map((c) => c.caseId) : [r.case.caseId]);
-
 /**
  * The results a saved comparison is bound to (by id, kept as saved), and of
  * them the ones that count. A comparison saved before results were kept per
@@ -127,10 +126,9 @@ export function boundResults(c: Comparison, records: readonly BenchmarkRecord[])
   const found = records.filter((r) => ids.has(r.id));
   if (found.length === 0) return none;
   const models = new Set(found.map(recordModelKey));
-  const cases = new Set(found.flatMap(casesOf));
   const changed =
     found.length !== ids.size ||
-    cases.size !== c.cases ||
+    caseCount(found) !== c.cases ||
     models.size !== c.models.length ||
     c.models.some((m) => !models.has(m.id));
   const counted = newestPerCase(found);

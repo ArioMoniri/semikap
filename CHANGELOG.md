@@ -289,8 +289,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   fix, in its list row, its page and its report), every block reads the same records: each model's
   newest result per case. The verdict, the paired tests, the case means and the run and case counts
   agree, and the page and the HTML report say how many repeated results for the same model and case
-  were left out. Two different files that share case ids (siteA.csv and siteB.csv) keep their cases
-  apart instead of one replacing the other. The CSV and JSON exports still include every result.
+  were left out ("from an earlier file" when a re-export under another name replaced them). Two
+  different files that share case ids, each with two or more models (siteA.csv and siteB.csv), keep
+  their cases and patients apart instead of one replacing the other; the run and case counts, the
+  case means and the verdict count both, and the page and the report say "Cases with the same id in
+  siteA.csv and siteB.csv are counted separately." The CSV and JSON exports still include every
+  result.
 - The model folder choice is read back after a reload. The store read the prefs before their
   storage key was defined, so every reload started from the defaults.
 - **Tester wave A.** Offline mid-session (#68): when the connection drops after the app was opened

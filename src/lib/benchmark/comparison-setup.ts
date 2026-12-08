@@ -19,7 +19,7 @@ import {
   type ComparisonType,
   type NewComparison,
 } from './comparisons';
-import { recordModelKey } from '../eval/compare-records';
+import { caseCount, recordModelKey } from '../eval/compare-records';
 import { isResultSetKey, resultSetKey, resultSets, type ResultSet } from './result-sets';
 import { displayNames, MIN_VERDICT_UNITS } from './verdict';
 import { count } from '../ui/format';
@@ -547,10 +547,6 @@ export function boundRecords(d: SetupDraft, records: readonly BenchmarkRecord[])
   return ofType(d.type, records).filter((r) => resultSetKey(r) === d.dataset && models.has(recordModelKey(r)));
 }
 
-/** Distinct cases scored by the given records. */
-function caseCount(records: readonly BenchmarkRecord[]): number {
-  return new Set(records.flatMap(caseIdsOf)).size;
-}
 
 /**
  * The comparison a finished draft saves. `records` are the results it binds:

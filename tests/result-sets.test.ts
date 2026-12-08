@@ -18,10 +18,11 @@ import {
   toggleModel,
   type SetupContext,
 } from '../src/lib/benchmark/comparison-setup';
-import { importKeyOf, isResultSetKey, newestPerCase, resultSetKey, setAsideText, whenLabel } from '../src/lib/benchmark/result-sets';
+import { importKeyOf, isResultSetKey, newestPerCase, resultSetKey, setAsideText, splitText, whenLabel } from '../src/lib/benchmark/result-sets';
 import { boundResults, pairedAtDefaults } from '../src/lib/benchmark/comparison-verdict';
 import type { Comparison } from '../src/lib/benchmark/comparisons';
 import { generateHtmlReport } from '../src/lib/benchmark/report';
+import { summarizeByTask } from '../src/lib/benchmark/task-summary';
 import { metricMapsByModel, patientOfCase } from '../src/lib/eval/compare-records';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -118,7 +119,7 @@ describe('the verdict, the case means and the counts read the same records', () 
 
   it('leaves everything in when no model has two results for a case', async () => {
     const { first } = await twoImports();
-    expect(newestPerCase(first)).toEqual({ records: first, setAside: 0 });
+    expect(newestPerCase(first)).toEqual({ records: first, setAside: 0, fromOtherFile: 0, splitFiles: [] });
   });
 });
 
@@ -248,14 +249,57 @@ describe('two files that share case ids', () => {
     const a = asFile(rows, 'siteA.csv', 'aaaa1111', '2026-03-02T12:04:00Z');
     const b = asFile(swapped(rows), 'siteB.csv', 'bbbb2222', '2026-03-02T12:30:00Z');
     const all = [...a, ...b];
-    expect(newestPerCase(all)).toEqual({ records: all, setAside: 0 });
+    expect(newestPerCase(all)).toEqual({ records: all, setAside: 0, fromOtherFile: 0, splitFiles: ['siteA.csv', 'siteB.csv'] });
     const maps = metricMapsByModel(all, 'dice');
     for (const m of maps.values()) expect(m.size).toBe(48);
     const nn = maps.get('nnUNet-3d@imported')!;
     expect(nn.get('case001 · siteA.csv')).toBe(rows.find((r) => r.caseId === 'case001' && r.model === 'nnUNet-3d')!.dice);
     expect(nn.get('case001 · siteB.csv')).toBe(rows.find((r) => r.caseId === 'case001' && r.model === 'UNet-baseline')!.dice);
-    expect(patientOfCase(all)('case001 · siteB.csv')).toBe(rows.find((r) => r.caseId === 'case001')!.patientId);
-    expect(pairedAtDefaults(all)!.verdict.sentence).toMatch(/48 cases|patients, 48 cases/);
+    const p001 = rows.find((r) => r.caseId === 'case001')!.patientId!;
+    // Patients are kept apart the same way: siteA's P001 and siteB's P001 are two clusters.
+    const patientOf = patientOfCase(all);
+    expect(patientOf('case001 · siteA.csv')).toBe(`${p001} · siteA.csv`);
+    expect(patientOf('case001 · siteB.csv')).toBe(`${p001} · siteB.csv`);
+    const patients = new Set(rows.map((r) => r.patientId)).size;
+    expect(new Set([...nn.keys()].map(patientOf)).size).toBe(2 * patients);
+    expect(pairedAtDefaults(all)!.verdict.sentence).toContain(`${2 * patients} patients, 48 cases`);
+  });
+
+  it('every count agrees: the runs line, the case means and the verdict all see 48 cases', async () => {
+    const rows = await exampleRows();
+    const all = [
+      ...asFile(rows, 'siteA.csv', 'aaaa1111', '2026-03-02T12:04:00Z'),
+      ...asFile(swapped(rows), 'siteB.csv', 'bbbb2222', '2026-03-02T12:30:00Z'),
+    ];
+    const counted = newestPerCase(all);
+    expect(summarizeByTask(counted.records).segmentation).toEqual({ runs: 96, models: 2, cases: 48 });
+    expect(summarizeByTask(counted.records).sentence).toBe('96 segmentation runs (2 models, 48 cases); no classification runs yet.');
+    expect(summarizeSegmentation(counted.records).map((m) => m.cases)).toEqual([48, 48]);
+    const answer = pairedAtDefaults(counted.records)!;
+    const primary = answer.verdict.perMetric[0]!.evidence;
+    expect([primary.n, primary.unit, primary.units]).toEqual([48, 'patient', 36]);
+    // The page says the cases were kept apart, naming the files (shown, not stored).
+    expect(splitText(counted.splitFiles)).toBe('Cases with the same id in siteA.csv and siteB.csv are counted separately.');
+    expect(splitText(['a.csv', 'b.csv', 'c.csv'])).toBe('Cases with the same id in a.csv, b.csv and c.csv are counted separately.');
+    // And so does the report.
+    const html = generateHtmlReport({ profileName: 'Local', generatedAt: '2026-03-02', records: counted.records, summary: [] });
+    expect(html).toContain('Cases with the same id in siteA.csv and siteB.csv are counted separately.');
+  });
+
+  it('a re-export of one model under a new name replaces the earlier file, and is called that', async () => {
+    const rows = await exampleRows();
+    const nnRows = rows.filter((r) => r.model === 'nnUNet-3d');
+    const all = [
+      ...asFile(nnRows, 'a.csv', 'aaaa1111', '2026-03-02T12:04:00Z'),
+      ...asFile(rows.filter((r) => r.model === 'UNet-baseline'), 'b.csv', 'bbbb2222', '2026-03-02T12:10:00Z'),
+      ...asFile(nnRows, 'a-v2.csv', 'cccc3333', '2026-03-02T12:30:00Z'),
+    ];
+    const counted = newestPerCase(all);
+    expect(counted).toMatchObject({ setAside: 24, fromOtherFile: 24, splitFiles: [] });
+    expect(setAsideText(counted.setAside, counted.fromOtherFile)).toBe(
+      "24 results for the same model and case from an earlier file are left out: each model's last result per case is used."
+    );
+    expect(summarizeByTask(counted.records).segmentation).toEqual({ runs: 48, models: 2, cases: 24 });
   });
 
   it('still pair across files when each file holds one model', async () => {
@@ -277,12 +321,19 @@ describe('repeated results and their wording', () => {
     expect(newestPerCase(twice).setAside).toBe(48);
     expect(setAsideText(48)).toBe("48 repeated results for the same model and case are left out: each model's last result per case is used.");
     expect(setAsideText(1)).toBe("1 repeated result for the same model and case is left out: each model's last result per case is used.");
+    expect(setAsideText(50, 2)).toBe(
+      "48 repeated results and 2 from an earlier file, for the same model and case, are left out: each model's last result per case is used."
+    );
+    expect(setAsideText(1, 1)).toBe("1 result for the same model and case from an earlier file is left out: each model's last result per case is used.");
   });
 
   it('the report says how many were left out', () => {
     const html = (setAside?: number) =>
       generateHtmlReport({ profileName: 'Local', generatedAt: '2026-03-02', records: [], summary: [], ...(setAside ? { setAside } : {}) });
     expect(html(48)).toContain('48 repeated results for the same model and case are left out');
+    expect(
+      generateHtmlReport({ profileName: 'Local', generatedAt: '2026-03-02', records: [], summary: [], setAside: 24, setAsideFromOtherFile: 24 })
+    ).toContain('24 results for the same model and case from an earlier file are left out');
     expect(html()).not.toContain('repeated result');
   });
 

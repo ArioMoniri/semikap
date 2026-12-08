@@ -276,6 +276,26 @@ test('two imports of the same file are separate choices, and the Leaderboard cou
   await expect(result).not.toContainText('changed since the comparison was saved');
 });
 
+test('two files that share case ids are counted separately, and the page says so', async ({ page }) => {
+  const csv = readFileSync('examples/results/segmentation-results.csv', 'utf8').trim();
+  await page.goto('/#/evaluate/import');
+  const input = page.getByLabel('Results file (.csv, .tsv or .xlsx)').filter({ visible: true });
+  for (const name of ['siteA.csv', 'siteB.csv']) {
+    await input.setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await expect(page.getByText(/Imported 48 rows/).filter({ visible: true })).toBeVisible();
+  }
+  await page.goto('/#/evaluate/leaderboard');
+  const board = page.getByRole('main', { name: 'Evaluate' });
+  await expect(board.getByText('Cases with the same id in siteA.csv and siteB.csv are counted separately.')).toBeVisible();
+  await expect(board.getByText('96 runs on 48 cases from 2 models')).toBeVisible();
+  await expect(board.getByText('left out', { exact: false })).toHaveCount(0);
+  const means = board.getByRole('table', { name: 'Mean scores per model' });
+  for (const model of ['nnUNet-3d', 'UNet-baseline'])
+    await expect(means.getByRole('row', { name: new RegExp(`^${model}`) }).getByRole('cell').nth(1)).toHaveText('48');
+  // Each site's patients are their own: twice the example's 18.
+  await expect(board.getByTestId('verdict-sentence')).toHaveText(/across 36 patients\.$/);
+});
+
 /**
  * Save a comparison the way the first Evaluate release did after two imports
  * of one file: bound to every stored result (read from the profile's results
