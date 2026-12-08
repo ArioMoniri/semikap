@@ -19,14 +19,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   that use the dataset first. Evaluate › Analysis's "Dataset manifest" block is now one line,
   "Datasets are in Library", and reports and bundles read the dataset from Library (#96).
   With a dataset in Library, step 2 starts from it and the older sources fold under "Other ways
-  to choose cases". One results file (or run) is counted at a time, the newest covering the most
-  cases unless another is chosen under "Results to count", so two sites' files with the same case
-  ids are never pooled; the cases shown before Run are the cases saved, and cases without results
+  to choose cases". The results files counted are the Leaderboard's default on the dataset's
+  cases (every file, unless a newer one has the same model on the same cases), so files with one
+  model each pair and two sites' files with the same models and case ids are never pooled; "Results
+  to count" can pick one file instead. The cases shown before Run are the cases saved, and cases without results
   are counted ("6 cases have no results and are left out."). A DICOM folder dataset matches results
   named by series UID through the same keyed hash it used, and says "Results must name each case by
   its series UID." when none match. Without a dataset, step 2 offers "Add the example set", and the
   example set offers "Use example results for it" (two models on its one case, too few for a
-  verdict). "About this comparison" says "Newer dataset version in Library" or "Dataset deleted
+  verdict; the page says the scores are made up and need no reference in the set). "About this comparison" says "Newer dataset version in Library" or "Dataset deleted
   from Library" while folded. The old stored-dataset key is removed once moved to Library.
 - **Evaluate › Leaderboard: choose which results files count (#95, #87).** By default the
   Leaderboard counts every results file of a task, except a file for which a newer file reports the

@@ -21,7 +21,7 @@ import {
   type NewComparison,
 } from './comparisons';
 import { caseCount, caseIdsOf, recordModelKey } from '../eval/compare-records';
-import { isResultSetKey, resultSetKey, resultSets, type ResultSet } from './result-sets';
+import { defaultFiles, isResultSetKey, leaderboardFiles, resultSetKey, resultSets, type ResultSet } from './result-sets';
 import { displayNames, MIN_VERDICT_UNITS } from './verdict';
 import { count } from '../ui/format';
 import { SETUP_STEPS, type SetupStep } from '../ui/evaluate-route';
@@ -417,15 +417,8 @@ function casesByModel(d: SetupDraft, ctx: SetupContext): Map<string, Set<string>
   } else if (d.type === 'foundation') {
     for (const r of ofType(d.type, ctx.records)) if (resultSetKey(r) === d.dataset) add(recordModelKey(r), caseIdsOf(r));
   } else if (d.type && usesRecords(d.type) && d.source === 'dataset') {
-    const match = datasetMatcher(d, ctx);
-    const set = datasetSetKey(d, ctx);
-    if (match && set) {
-      for (const r of ofType(d.type, ctx.records)) {
-        if (resultSetKey(r) !== set) continue;
-        const k = match(r.case.caseId);
-        if (k) add(recordModelKey(r), [k]);
-      }
-    }
+    const counted = new Set(datasetCounted(d, ctx));
+    for (const r of onDataset(d, ctx)) if (counted.has(resultSetKey(r))) add(recordModelKey(r), [r.case.caseId]);
   }
   return out;
 }
@@ -462,42 +455,35 @@ export interface DatasetResultSet {
   newest: string;
 }
 
-/**
- * The result sets that cover the chosen dataset, the default first: the one
- * covering the most cases, then the newest. Two files holding the same case
- * ids (two sites) are never pooled: a comparison counts one of them.
- */
-export function datasetResultSets(d: SetupDraft, ctx: SetupContext, now: Date = new Date()): DatasetResultSet[] {
+/** The chosen type's stored results on the chosen dataset's cases, each under the dataset's id for its case. */
+function onDataset(d: SetupDraft, ctx: SetupContext): BenchmarkRecord[] {
   if (!d.type || !usesRecords(d.type) || d.source !== 'dataset') return [];
   const match = datasetMatcher(d, ctx);
   if (!match) return [];
-  const records = ofType(d.type, ctx.records);
-  // The sets and their labels as everywhere else (lib/benchmark/result-sets.ts): an import or run each, and one "Scored in the app".
-  const labels = new Map(resultSets(records, caseIdsOf, now).map((x) => [x.key, x.label]));
-  const by = new Map<string, { cases: Set<string>; newest: string }>();
-  for (const r of records) {
+  const out: BenchmarkRecord[] = [];
+  for (const r of ofType(d.type, ctx.records)) {
     const k = match(r.case.caseId);
-    if (!k) continue;
-    const key = resultSetKey(r);
-    const g = by.get(key) ?? { cases: new Set<string>(), newest: '' };
-    g.cases.add(k);
-    if (r.createdAt > g.newest) g.newest = r.createdAt;
-    by.set(key, g);
+    if (k) out.push(k === r.case.caseId ? r : { ...r, case: { ...r.case, caseId: k } });
   }
-  return [...by]
-    .map(([key, g]) => ({
-      key,
-      label: labels.get(key) ?? key,
-      cases: g.cases.size,
-      newest: g.newest,
-    }))
-    .sort((a, b) => b.cases - a.cases || b.newest.localeCompare(a.newest));
+  return out;
 }
 
-/** The set a dataset comparison counts: the one chosen, else the default. */
-function datasetSetKey(d: SetupDraft, ctx: SetupContext): string | null {
-  const sets = datasetResultSets(d, ctx);
-  return (d.dataset && sets.find((x) => x.key === d.dataset)?.key) || sets[0]?.key || null;
+/** The results files (imports, runs, and "Scored in the app") with results on the chosen dataset's cases, newest first. */
+export function datasetResultSets(d: SetupDraft, ctx: SetupContext, now: Date = new Date()): DatasetResultSet[] {
+  return leaderboardFiles(onDataset(d, ctx), now).map((f) => ({ key: f.key, label: f.label, cases: f.cases, newest: f.newest }));
+}
+
+/**
+ * The files a dataset comparison counts: the one chosen under "Results to
+ * count", else the Leaderboard's default (result-sets.ts defaultFiles) on the
+ * dataset's cases: every file, except one a newer file replaces with the same
+ * model on some of the same cases. Files holding one model each pair; two
+ * sites' files with the same models and case ids are never pooled.
+ */
+export function datasetCounted(d: SetupDraft, ctx: SetupContext): string[] {
+  const files = leaderboardFiles(onDataset(d, ctx));
+  if (d.dataset && files.some((f) => f.key === d.dataset)) return [d.dataset];
+  return defaultFiles(files);
 }
 
 /** Step 2's live preview for a dataset: its cases, those with a reference, and how many each model covers. */
@@ -777,8 +763,8 @@ export function boundRecords(
   if (d.source === 'dataset') {
     const full: SetupContext = { traces: [], registry: [], files: { images: 0, masks: 0, paired: 0 }, ...ctx, records };
     const match = ctx ? datasetMatcher(d, full) : null;
-    const set = match ? datasetSetKey(d, full) : null;
-    return match && set ? mine.filter((r) => resultSetKey(r) === set && match(r.case.caseId) !== null) : [];
+    const counted = new Set(match ? datasetCounted(d, full) : []);
+    return match ? mine.filter((r) => counted.has(resultSetKey(r)) && match(r.case.caseId) !== null) : [];
   }
   return mine.filter((r) => resultSetKey(r) === d.dataset);
 }

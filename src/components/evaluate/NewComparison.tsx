@@ -18,6 +18,7 @@ import {
   chooseLibraryDataset,
   datasetCoverage,
   datasetResultSets,
+  datasetCounted,
   chooseSource,
   chooseType,
   clearDraft,
@@ -360,18 +361,17 @@ export function NewComparison({
     setDraft((d) => chooseLibraryDataset(d, newestLibrary));
   }, [ready, draft.source, library, newestLibrary]);
   const coverage = datasetCoverage(draft, ctx);
-  // The results a dataset comparison counts: one file (or run) at a time; a new import is chosen as it arrives.
+  // The results files a dataset comparison counts: the Leaderboard's default files on its cases, or the one chosen.
   const resultSetsForLibrary = useMemo(() => datasetResultSets(draft, ctx), [draft, ctx]);
-  const countedSet = resultSetsForLibrary.find((x) => x.key === draft.dataset) ?? resultSetsForLibrary[0] ?? null;
-  const knownForLibrary = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    if (!ready || draft.source !== 'dataset') return;
-    const keys = resultSetsForLibrary.map((x) => x.key);
-    const before = knownForLibrary.current;
-    knownForLibrary.current = new Set(keys);
-    const fresh = before ? keys.find((k) => !before.has(k)) : undefined;
-    if (fresh) setDraft((d) => chooseDataset(d, fresh));
-  }, [ready, draft.source, resultSetsForLibrary]);
+  const defaultCounted = useMemo(() => datasetCounted({ ...draft, dataset: null }, ctx), [draft, ctx]);
+  const chosenFile = draft.dataset && resultSetsForLibrary.some((x) => x.key === draft.dataset) ? draft.dataset : '';
+  const defaultLabel =
+    defaultCounted.length === 1
+      ? (() => {
+          const f = resultSetsForLibrary.find((x) => x.key === defaultCounted[0]);
+          return f ? `${f.label} · ${count(f.cases, 'case')}` : '';
+        })()
+      : listNames(defaultCounted.map((k) => resultSetsForLibrary.find((x) => x.key === k)?.label.split(' · ')[0] ?? k));
   const [adding, setAdding] = useState(false);
   async function addExample(what: 'dataset' | 'results') {
     setAdding(true);
@@ -618,13 +618,16 @@ export function NewComparison({
               </Select>
             </Field>
             {resultSetsForLibrary.length > 1 && (
-              <Field label="Results to count" help="One file or run at a time, so two sites' files with the same case ids are never pooled.">
-                <Select value={countedSet?.key ?? ''} onChange={(e) => update((d) => chooseDataset(d, e.target.value))}>
-                  {resultSetsForLibrary.map((x) => (
-                    <option key={x.key} value={x.key}>
-                      {x.label} · {count(x.cases, 'case')}
-                    </option>
-                  ))}
+              <Field label="Results to count" help="As on the Leaderboard: each file counts unless a newer one has the same model on the same cases.">
+                <Select value={chosenFile} onChange={(e) => update((d) => chooseDataset(d, e.target.value))}>
+                  <option value="">{defaultLabel}</option>
+                  {resultSetsForLibrary
+                    .filter((x) => !(defaultCounted.length === 1 && x.key === defaultCounted[0]))
+                    .map((x) => (
+                      <option key={x.key} value={x.key}>
+                        {x.label} · {count(x.cases, 'case')}
+                      </option>
+                    ))}
                 </Select>
               </Field>
             )}
@@ -1024,6 +1027,12 @@ export function NewComparison({
                   ))}
                 </ul>
               )}
+              {library?.kind === 'example' && coverage.models.length > 0 && (
+                // The set has no reference mask, yet its results have Dice: say where those come from.
+                <p className="text-body-sm text-muted">
+                  The example scores are made up. Imported scores were computed elsewhere, so the set needs no reference of its own.
+                </p>
+              )}
             </section>
           )}
           {step === 'cases' && tool && (
@@ -1069,4 +1078,9 @@ export function NewComparison({
       )}
     </div>
   );
+}
+
+/** "a.csv and b.csv", "a.csv, b.csv and c.csv". */
+function listNames(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }

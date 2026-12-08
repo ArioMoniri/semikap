@@ -498,6 +498,34 @@ test('"Compare models on it" in Library opens step 2 with that dataset chosen; t
   await expect(setup(page).getByRole('combobox', { name: 'Results to compare' })).toBeVisible();
 });
 
+test('one results file per model pairs on a dataset, as on the Leaderboard', async ({ page }) => {
+  const lines = readFileSync('examples/results/segmentation-results.csv', 'utf8').trim().split('\n');
+  const only = (name: string, model: string) => ({
+    name,
+    mimeType: 'text/csv',
+    buffer: Buffer.from([lines[0], ...lines.slice(1).filter((l) => l.split(',')[2] === model), ''].join('\n')),
+  });
+  await addLiverSet(page);
+  await page.goto('/#/evaluate/new/cases?source=dataset');
+  await expect(setup(page).getByRole('combobox', { name: 'Dataset' }).locator('option:checked')).toContainText('Liver set');
+  const file = setup(page).locator('input[type=file]');
+  await file.setInputFiles(only('A.csv', 'nnUNet-3d'));
+  const coverage = setup(page).getByRole('region', { name: 'Cases each model covers' });
+  await expect(coverage.getByRole('listitem')).toHaveCount(1);
+  await file.setInputFiles(only('B.csv', 'UNet-baseline'));
+  await expect(coverage.getByRole('listitem')).toHaveCount(2);
+  await expect(setup(page).getByRole('combobox', { name: 'Results to count' }).locator('option:checked')).toHaveText('B.csv and A.csv');
+  await next(page, /^Next: choose the models/);
+  await setup(page).getByRole('checkbox', { name: /^nnUNet-3d/ }).check();
+  await setup(page).getByRole('checkbox', { name: /^UNet-baseline/ }).check();
+  await expect(setup(page)).toContainText('24 shared');
+  await next(page, /^Next: review and run/);
+  await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
+  const result = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
+  await expect(result.getByTestId('verdict-sentence')).toBeVisible();
+  await expect(result).toContainText('24 cases');
+});
+
 test('without a dataset in Library, step 2 offers the example set and says where to add one', async ({ page }) => {
   await page.goto('/#/evaluate/new/cases?source=dataset');
   await expect(setup(page).getByRole('radio', { name: /^Cases from a dataset/ })).toBeChecked();
@@ -515,6 +543,8 @@ test('without a dataset in Library, step 2 offers the example set and says where
   await coverage.getByRole('button', { name: 'Use example results for it' }).click();
   await expect(coverage.getByRole('listitem')).toHaveCount(2);
   await expect(coverage.getByRole('listitem').first()).toContainText('1 of 1');
+  // The set has no reference, yet the scores have Dice: the page says where they come from.
+  await expect(coverage).toContainText('The example scores are made up. Imported scores were computed elsewhere');
   await next(page, /^Next: choose the models/);
   await setup(page).getByRole('checkbox', { name: /^nnUNet-3d/ }).check();
   await setup(page).getByRole('checkbox', { name: /^UNet-baseline/ }).check();
