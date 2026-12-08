@@ -390,7 +390,7 @@ export function EmbeddingDriftPanel({
                   {f3(result.mmd.mmd2, 4)}; 95th percentile with no change {f3(result.mmd.nullQuantile95, 4)}
                 </td>
                 <td className="py-0.5 pr-2 tabular-nums">
-                  {pText(result.mmd.pValue)} ({result.mmd.permutations} permutations)
+                  {pText(result.mmd.pValue)} ({count(result.mmd.permutations, 'permutation')})
                 </td>
               </tr>
               <tr className="border-t border-line">

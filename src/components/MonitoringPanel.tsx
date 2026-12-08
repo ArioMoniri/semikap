@@ -558,7 +558,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
     if (!failed) return;
     const out = await pseudonymiseIdColumns(failed.name, failed.text, profileSalt(profileId ?? DEFAULT_PROFILE_ID));
     if (load(parseMonitorImport(failed.name, out.text), failed.name, out.text, failed.file)) {
-      setNotice(`${out.hashed} ids hashed with this profile's salt before import; the original ids were not kept.`);
+      setNotice(`${count(out.hashed, 'id')} hashed with this profile's salt before import; the original ids were not kept.`);
     }
   }
 
@@ -901,7 +901,7 @@ export function MonitoringPanel({ records, profileId }: { records: BenchmarkReco
               </div>
               <div className="text-caption text-subtle">
                 Overall {withCi(subgroups.overall)}, n {subgroups.overall.n} (grey line). Flagged when the subgroup's 95% CI
-                excludes the overall estimate; {subgroups.tested} subgroups estimated, so some flags are expected by chance.
+                excludes the overall estimate; {count(subgroups.tested, 'subgroup')} estimated, so some flags are expected by chance.
               </div>
               <SubgroupRows table={subgroups} field={subField} />
             </div>

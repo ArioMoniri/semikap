@@ -22,6 +22,7 @@ import { monitorConcordance, type ReferenceKind } from './concordance';
 import type { MonitorDriftResult } from './drift';
 import type { MonitorRecord } from './schema';
 import { SUBGROUP_FIELDS } from './subgroups';
+import { count } from '../ui/format';
 
 export const CHECKLIST_NAMES = ['CLAIM 2024', 'STARD-AI', 'TRIPOD+AI'] as const;
 export type ChecklistName = (typeof CHECKLIST_NAMES)[number];
@@ -177,7 +178,7 @@ function gatherEvidence(input: ChecklistInput): Evidence {
   const t = conc.table;
 
   return {
-    dataSources: `${recs.length} exams from ${sites.length || 'an unrecorded number of'} site(s)${sites.length ? ` (${sites.join(', ')})` : ''}, exam dates ${first} to ${last}; consecutive AI transactions as logged locally.`,
+    dataSources: `${count(recs.length, 'exam')} from ${sites.length ? count(sites.length, 'site') : 'an unrecorded number of sites'}${sites.length ? ` (${sites.join(', ')})` : ''}, exam dates ${first} to ${last}; consecutive AI transactions as logged locally.`,
     setting: sites.length ? `Sites: ${sites.join(', ')}; exam dates ${first} to ${last}.` : `Exam dates ${first} to ${last}; site not recorded.`,
     acquisition: scanners.length
       ? `Scanners: ${scanners.join('; ')}. Software versions: ${software.join(', ') || 'not recorded'}. Kernels: ${kernels.join(', ') || 'not recorded'}. kVp ${range(recs.map((r) => r.kvp)) ?? 'not recorded'}; slice thickness ${range(recs.map((r) => r.sliceThickness)) ?? 'not recorded'} mm.`
@@ -185,16 +186,16 @@ function gatherEvidence(input: ChecklistInput): Evidence {
     deidentification:
       'Records hold pseudonymised accession, patient and physician keys, age bands, sex, race and ethnicity; no names, birth dates, exact ages, report text or device serial numbers. Fields named like direct identifiers are rejected. accessionNumber, acrId and read.physicianId must look like hashes (16-128 lowercase hex characters, optionally prefixed); raw accession numbers, MRNs and DICOM UIDs fail this check, but a format check cannot prove a value was hashed. In-app pseudonymisation is a SHA-256 with a per-profile random salt that stays on this device and is not exported. All processing is on the local device.',
     demographics: `Age bands: ${counts(recs.map((r) => r.ageBand))}. Sex: ${counts(recs.map((r) => r.sex))}.`,
-    missingData: `Field completeness: ${completeness}. Reads missing for ${ex.referenceMissing} exams, uncertain for ${ex.referenceUncertain}; AI indeterminate ${ex.aiIndeterminate}, failed ${ex.aiFailed}. Exams with missing labels are excluded from agreement statistics, not imputed.`,
-    referenceStandard: `${input.reference === 'truth' ? `Reference for concordance is adjudicated truth (n = ${truth.n}); radiologist reads are also recorded` : 'Reference for concordance is the radiologist read'} (${readSources || 'none recorded'}${extractors.length ? `; extractor versions ${extractors.join(', ')}` : ''}). Report-derived labels measure agreement with the report and are not ground truth. Adjudicated truth is available for ${truth.n} exams.`,
+    missingData: `Field completeness: ${completeness}. Reads missing for ${count(ex.referenceMissing, 'exam')}, uncertain for ${ex.referenceUncertain}; AI indeterminate ${ex.aiIndeterminate}, failed ${ex.aiFailed}. Exams with missing labels are excluded from agreement statistics, not imputed.`,
+    referenceStandard: `${input.reference === 'truth' ? `Reference for concordance is adjudicated truth (n = ${truth.n}); radiologist reads are also recorded` : 'Reference for concordance is the radiologist read'} (${readSources || 'none recorded'}${extractors.length ? `; extractor versions ${extractors.join(', ')}` : ''}). Report-derived labels measure agreement with the report and are not ground truth. Adjudicated truth is available for ${count(truth.n, 'exam')}.`,
     readerExposure: shownKnown.length
-      ? `Whether the AI output was shown to the reader is recorded for ${shownKnown.length} of ${recs.length} exams (shown in ${shown}). Where it was shown, agreement may be inflated by automation bias.`
+      ? `Whether the AI output was shown to the reader is recorded for ${shownKnown.length} of ${count(recs.length, 'exam')} (shown in ${shown}). Where it was shown, agreement may be inflated by automation bias.`
       : null,
     model: `AI: ${models.join('; ')}.${hashes.length ? ` Benchmarked model files: ${hashes.join('; ')}.` : ''}`,
     threshold: thresholds.length
-      ? `Operating threshold(s) in force: ${thresholds.join(', ')}; raw scores present for ${withScore} of ${recs.length} exams.`
+      ? `Operating ${thresholds.length === 1 ? 'threshold' : 'thresholds'} in force: ${thresholds.join(', ')}; raw scores present for ${withScore} of ${count(recs.length, 'exam')}.`
       : null,
-    flow: `${recs.length} exams with an AI output; excluded from agreement: ${ex.aiIndeterminate} indeterminate and ${ex.aiFailed} failed AI results, ${ex.referenceUncertain} with an uncertain read, ${ex.referenceMissing} with no read yet; ${conc.n} analysed.`,
+    flow: `${count(recs.length, 'exam')} with an AI output; excluded from agreement: ${ex.aiIndeterminate} indeterminate and ${ex.aiFailed} failed AI results, ${ex.referenceUncertain} with an uncertain read, ${ex.referenceMissing} with no read yet; ${conc.n} analysed.`,
     crossTab: `AI+/${ref}+ ${t.a}, AI+/${ref}- ${t.b}, AI-/${ref}+ ${t.c}, AI-/${ref}- ${t.d} (n = ${conc.n}).`,
     accuracy: `Agreement ${ci(conc.agreement)}; PPA ${ci(conc.ppa)}; NPA ${ci(conc.npa)}; Cohen's kappa ${f3(conc.kappa.kappa)} (95% CI ${f3(conc.kappa.low)}-${f3(conc.kappa.high)}); PABAK ${f3(conc.pabak)}.${truth.n > 0 ? ` Against adjudicated truth (n = ${truth.n}): sensitivity ${ci(truth.ppa)}, specificity ${ci(truth.npa)}.` : ''}`,
     uncertainty: 'Wilson score 95% intervals for proportions; asymptotic standard error (Fleiss-Cohen-Everitt) for kappa, and the SAS/statsmodels variance for weighted kappa.',
@@ -202,10 +203,10 @@ function gatherEvidence(input: ChecklistInput): Evidence {
     subgroups: `Agreement, PPA, NPA and AI positive rate available by ${SUBGROUP_FIELDS.join(', ')} with Wilson CIs; subgroups below the minimum n are suppressed and subgroups whose CI excludes the overall estimate are flagged.`,
     discordance: `${conc.aiPositiveReferenceNegative.length} AI-positive/${ref}-negative and ${conc.aiNegativeReferencePositive.length} AI-negative/${ref}-positive exams listed for review.`,
     monitoring: drift
-      ? `Baseline ${drift.windows.baseline} exams vs monitoring ${drift.windows.monitoring} exams. Input, output and performance drift checked (chi-square, PSI, KS, Bernoulli CUSUM, Page-Hinkley): ${drift.alarms.filter((a) => a.severity === 'alarm').length} alarm(s), ${drift.alarms.filter((a) => a.severity === 'warning').length} warning(s). Model versions seen: ${models.join('; ')}.`
+      ? `Baseline ${count(drift.windows.baseline, 'exam')} vs monitoring ${count(drift.windows.monitoring, 'exam')}. Input, output and performance drift checked (chi-square, PSI, KS, Bernoulli CUSUM, Page-Hinkley): ${count(drift.alarms.filter((a) => a.severity === 'alarm').length, 'alarm')}, ${count(drift.alarms.filter((a) => a.severity === 'warning').length, 'warning')}. Model versions seen: ${models.join('; ')}.`
       : null,
-    labelLag: lag && lag.labelled > 0 ? `Read labels arrived a median ${lag.medianDays.toFixed(1)} days after the exam (90th percentile ${lag.p90Days.toFixed(1)} days); ${lag.pending} exams still without a read.` : null,
-    sampleSize: `${recs.length} exams (${conc.n} with binary AI result and read); no sample-size calculation is made by TAMIAS.`,
+    labelLag: lag && lag.labelled > 0 ? `Read labels arrived a median ${lag.medianDays.toFixed(1)} days after the exam (90th percentile ${lag.p90Days.toFixed(1)} days); ${count(lag.pending, 'exam')} still without a read.` : null,
+    sampleSize: `${count(recs.length, 'exam')} (${conc.n} with binary AI result and read); no sample-size calculation is made by TAMIAS.`,
     inputs: `Input metadata tracked per exam: ${dicomFields.join(', ')}.`,
   };
 }

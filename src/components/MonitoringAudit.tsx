@@ -1,16 +1,18 @@
 /**
  * Monitoring panel parts for the audit log: the stop-rule list (each alarm
  * waits for a person's decision) and the audit log summary with its head
- * hash, export and a check against a head hash written down earlier.
+ * hash, export, a check against a head hash written down earlier and a
+ * check of an exported audit log file.
  */
 
 import { useState } from 'react';
 import { AlertTriangle, CheckCircle2, Copy, Download, ShieldCheck } from 'lucide-react';
 import type { AuditRecord, AuditVerification } from '../lib/monitor/audit-log';
-import { verifyAuditLog } from '../lib/monitor/audit-log';
+import { checkAuditAnchor, verifyAuditFile, type AuditFileCheck } from '../lib/monitor/audit-check';
 import { STOP_DECISIONS, comparedText, decisionLabel, type StopDecision, type StopRuleEntry } from '../lib/monitor/stop-rules';
 import { count } from '../lib/ui/format';
 import { Button } from './ui/Button';
+import { FilePicker } from './ui/FilePicker';
 
 const FIELD =
   'rounded-sm border border-line-control bg-raised px-2 text-body-sm text-fg hover:border-muted';
@@ -194,24 +196,21 @@ export function AuditLogSection({
   const [copied, setCopied] = useState(false);
   const head = verification?.head ?? null;
 
+  const [fileCheck, setFileCheck] = useState<(AuditFileCheck & { name: string }) | null>(null);
+
   async function checkAnchor() {
     if (!log) return;
-    const hash = anchorText.trim().toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(hash)) {
-      setAnchorResult('Enter a 64-character SHA-256 hash.');
-      return;
+    setAnchorResult(await checkAuditAnchor(log, anchorText));
+  }
+
+  async function checkFile(file: File | undefined) {
+    setFileCheck(null);
+    if (!file) return;
+    try {
+      setFileCheck({ name: file.name, ...(await verifyAuditFile(await file.text())) });
+    } catch (e) {
+      setFileCheck({ name: file.name, ok: false, message: `Could not read the file: ${(e as Error).message}.` });
     }
-    const at = log.find((r) => r.hash === hash);
-    if (!at) {
-      setAnchorResult('This hash is not in the log: the log was cut short or rewritten after it was recorded, or it belongs to another profile.');
-      return;
-    }
-    const v = await verifyAuditLog(log, { anchor: { seq: at.seq, hash } });
-    setAnchorResult(
-      v.ok
-        ? `Matches record ${at.seq}; the log up to it is unchanged${at.seq < log.length - 1 ? ` and ${count(log.length - 1 - at.seq, 'record')} were added since` : ''}.`
-        : `Record ${at.seq} matches, but the chain is broken: ${v.broken?.message}.`,
-    );
   }
 
   return (
@@ -281,6 +280,26 @@ export function AuditLogSection({
             </Button>
           </div>
           {anchorResult && <div data-testid="audit-anchor-result">{anchorResult}</div>}
+          <FilePicker
+            label="Verify an exported audit log file"
+            help="Checks the file's hash chain on this device; nothing is imported."
+            accept=".ndjson,.jsonl,.json,.txt,application/x-ndjson"
+            onFiles={(f) => void checkFile(f[0])}
+            testId="audit-file-input"
+            className="pt-1"
+          />
+          {fileCheck && (
+            <div role="status" data-testid="audit-file-result" className="flex items-start gap-1">
+              {fileCheck.ok ? (
+                <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-success" aria-hidden />
+              ) : (
+                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-danger" aria-hidden />
+              )}
+              <span className={fileCheck.ok ? '' : 'text-danger'}>
+                {fileCheck.name}: {fileCheck.message}
+              </span>
+            </div>
+          )}
         </>
       )}
     </div>

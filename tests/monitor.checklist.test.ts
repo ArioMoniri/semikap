@@ -5,6 +5,7 @@ import { buildMonitoringReport } from '../src/lib/monitor/report';
 import { generateHtmlReport } from '../src/lib/benchmark/report';
 import { parseMonitorNdjson } from '../src/lib/monitor/schema';
 import { monitorDrift } from '../src/lib/monitor/drift';
+import { count } from '../src/lib/ui/format';
 
 const RECORDS = parseMonitorNdjson(readFileSync('examples/monitoring/sample.ndjson', 'utf8')).records;
 
@@ -56,7 +57,8 @@ describe('buildChecklist', () => {
     const warnings = custom.drift!.alarms.filter((a) => a.severity === 'warning').length;
     const mon = custom.checklist.items.find((i) => i.id === 'TRIPOD+AI:model-updating')!;
     expect(mon.evidence).toContain(`Baseline ${custom.drift!.windows.baseline} exams`);
-    expect(mon.evidence).toContain(`${alarms} alarm(s), ${warnings} warning(s)`);
+    expect(mon.evidence).toContain(`${count(alarms, 'alarm')}, ${count(warnings, 'warning')}`);
+    expect(mon.evidence).not.toMatch(/\(s\)/);
     const cross = custom.checklist.items.find((i) => i.id === 'STARD-AI:cross-tabulation')!;
     const t = custom.concordance.table;
     expect(cross.evidence).toBe(`AI+/truth+ ${t.a}, AI+/truth- ${t.b}, AI-/truth+ ${t.c}, AI-/truth- ${t.d} (n = ${custom.concordance.n}).`);

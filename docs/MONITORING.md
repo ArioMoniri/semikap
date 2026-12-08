@@ -428,6 +428,15 @@ the log was cut short or rewritten after you recorded it. The HTML report prints
 then one record per line. `parseAuditNdjson()` reads it back, and `verifyAuditLog(records,
 { anchor: header.head })` checks it against its own header or a head recorded elsewhere.
 
+**Verify an exported file.** Under the export button, **Verify an exported audit log file** reads
+an export on this device (nothing is imported) and checks that every line is JSON, that the chain
+verifies from the genesis, that the header's record count matches the file and that the last
+record is the head the header names. It shows "OK: n records, hash chain intact, head record s
+matches the file header" or the first broken record ("Broken at record 5: record 5 was changed
+after it was written"). An export can be verified on another machine with the same code
+(`verifyAuditFile` in `src/lib/monitor/audit-check.ts`); a rewrite of the whole file, header
+included, still needs a head recorded elsewhere to be caught.
+
 **Storage.** The log is kept in the profile-data IndexedDB store under the profile's key
 (`tamias.data.monitorAudit.v1__u_<profile>`, through `profileScope`), next to the monitoring
 records, so profiles never see each other's log. **Forget records** does not touch it, and there
