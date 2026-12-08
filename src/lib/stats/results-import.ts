@@ -79,6 +79,83 @@ const CLS_COLUMNS: readonly ColumnSpec[] = [
   { key: 'patientId', label: 'patient ID', aliases: PATIENT_ID_ALIASES, required: false },
 ];
 
+/** Metric columns that are fractions between 0 and 1. */
+export type FractionMetric = 'dice' | 'iou';
+const FRACTIONS: readonly FractionMetric[] = ['dice', 'iou'];
+/** Metric columns that are distances (at least 0, may be infinite). */
+const DISTANCES = ['hd95Mm', 'assd'] as const;
+/** Rows listed by name in a range error before the rest are counted. */
+const MAX_LISTED = 5;
+
+/**
+ * Metric values outside their range: Dice or IoU outside 0 to 1, or a
+ * negative HD95 or ASSD. Nothing is imported. `percentColumns` lists the
+ * fraction columns whose values all look like percentages (every value 0 or
+ * above 1 and at most 100) and which are the only problem; the caller can
+ * offer to read the file again with `fromPercent` set to them.
+ */
+export class MetricRangeError extends TableImportError {
+  constructor(
+    message: string,
+    readonly percentColumns: FractionMetric[],
+    row?: number,
+  ) {
+    super(message, row);
+    this.name = 'MetricRangeError';
+  }
+}
+
+export interface SegParseOptions {
+  /** Fraction columns given in percent: their values are divided by 100. */
+  fromPercent?: readonly FractionMetric[];
+}
+
+/** `v` percent as a fraction, without float noise (87.6 → 0.876, not 0.8759999999999999). */
+const percentToFraction = (v: number) => Number((v / 100).toPrecision(15));
+
+function looksLikePercent(values: number[]): boolean {
+  return values.some((v) => v > 1) && values.every((v) => v === 0 || (v > 1 && v <= 100));
+}
+
+function checkRanges(rows: SegResultRow[], rowNumbers: number[], label: (k: string) => string): void {
+  const problems: Array<{ row: number; text: string }> = [];
+  const badColumns = new Set<string>();
+  rows.forEach((r, i) => {
+    const rowNo = rowNumbers[i]!;
+    for (const k of FRACTIONS) {
+      const v = r[k];
+      if (v !== undefined && !(v >= 0 && v <= 1)) {
+        problems.push({ row: rowNo, text: `Row ${rowNo}: ${label(k)} ${v} is outside 0 to 1.` });
+        badColumns.add(k);
+      }
+    }
+    for (const k of DISTANCES) {
+      const v = r[k];
+      if (v !== undefined && v < 0) {
+        problems.push({ row: rowNo, text: `Row ${rowNo}: ${label(k)} ${v} is negative.` });
+        badColumns.add(k);
+      }
+    }
+  });
+  if (problems.length === 0) return;
+  const percentColumns = FRACTIONS.filter(
+    (k) => badColumns.has(k) && looksLikePercent(rows.flatMap((r) => (r[k] === undefined ? [] : [r[k]!]))),
+  );
+  const onlyPercent = percentColumns.length > 0 && [...badColumns].every((k) => (percentColumns as string[]).includes(k));
+  const listed = problems.slice(0, MAX_LISTED).map((p) => p.text);
+  const rest = new Set(problems.slice(MAX_LISTED).map((p) => p.row));
+  rest.forEach((r) => listed.some((t) => t.startsWith(`Row ${r}:`)) && rest.delete(r));
+  if (rest.size) listed.push(`… and ${rest.size} more ${rest.size === 1 ? 'row' : 'rows'}.`);
+  const hint = onlyPercent
+    ? ` The ${percentColumns.map(label).join(' and ')} values look like percentages; divide them by 100.`
+    : ' Dice and IoU must be between 0 and 1; HD95 and ASSD cannot be negative.';
+  throw new MetricRangeError(
+    `${listed.join(' ')}${hint} Nothing was imported.`,
+    onlyPercent ? percentColumns : [],
+    problems[0]!.row,
+  );
+}
+
 function cellOf(row: readonly string[], idx: number | undefined): string {
   return idx === undefined ? '' : (row[idx] ?? '').trim();
 }
@@ -92,11 +169,17 @@ function cellOf(row: readonly string[], idx: number | undefined): string {
  * `model` and `dice` are required; `iou`, `hd95`, `assd` and `patientId` are
  * optional.
  *
+ * Dice and IoU must be between 0 and 1 and HD95 and ASSD at least 0; values
+ * outside are refused with a {@link MetricRangeError} rather than ranked. A
+ * Dice or IoU column in percent is read when `opts.fromPercent` names it.
+ *
  * @throws TableImportError with a message for the user: the missing column and
  *   its accepted names, or the row and value that could not be read.
+ * @throws MetricRangeError when a metric is out of range.
  */
-export function parseSegResultsCsv(input: string | Table): SegResultRow[] {
+export function parseSegResultsCsv(input: string | Table, opts: SegParseOptions = {}): SegResultRow[] {
   const table = asTable(input);
+  const percent = new Set(opts.fromPercent ?? []);
   const cols = resolveColumns(table, SEG_COLUMNS);
   const label = (k: string) => SEG_COLUMNS.find((c) => c.key === k)!.label;
   const rows: SegResultRow[] = [];
@@ -110,7 +193,7 @@ export function parseSegResultsCsv(input: string | Table): SegResultRow[] {
     const dice = parseNumberCell(rawDice, table.decimalComma);
     if (dice === undefined) throw new TableImportError(`Row ${rowNo}: the Dice value is empty.`, rowNo);
     if (Number.isNaN(dice)) throw notANumber(rowNo, 'Dice', rawDice, table.decimalComma);
-    const row: SegResultRow = { caseId, model, dice };
+    const row: SegResultRow = { caseId, model, dice: percent.has('dice') ? percentToFraction(dice) : dice };
     const pid = cellOf(cells, cols.patientId);
     if (pid) row.patientId = pid;
     for (const opt of ['iou', 'hd95Mm', 'assd'] as const) {
@@ -120,16 +203,17 @@ export function parseSegResultsCsv(input: string | Table): SegResultRow[] {
       const val = parseNumberCell(raw, table.decimalComma);
       if (val === undefined) continue;
       if (Number.isNaN(val)) throw notANumber(rowNo, label(opt), raw, table.decimalComma);
-      row[opt] = val;
+      row[opt] = opt === 'iou' && percent.has('iou') ? percentToFraction(val) : val;
     }
     rows.push(row);
   });
+  checkRanges(rows, table.rowNumbers, label);
   return rows;
 }
 
 /** Read a segmentation results file (.csv, .tsv, .txt or .xlsx) chosen by the user. */
-export async function parseSegResultsFile(name: string, bytes: Uint8Array): Promise<SegResultRow[]> {
-  const rows = parseSegResultsCsv(await readTableFile(name, bytes));
+export async function parseSegResultsFile(name: string, bytes: Uint8Array, opts: SegParseOptions = {}): Promise<SegResultRow[]> {
+  const rows = parseSegResultsCsv(await readTableFile(name, bytes), opts);
   if (rows.length === 0) throw new TableImportError(`${name}: the header was read but there are no data rows.`);
   return rows;
 }
