@@ -314,3 +314,34 @@ test('governance locks the scored set, binds the definition, bundles everything 
   await expect(page.getByText(/CLAIM 2024 draft: \d+ of \d+ topics pre-filled/)).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('the bundle asks before using names that look like identifiers, and ships only pseudonyms', async ({ page }) => {
+  const errors = trackErrors(page);
+  await page.goto('/');
+  await openWorkspace(page, 'Benchmark');
+  await openBenchmarkPage(page, 'Import results');
+  const results = ['caseId,model,dice,hd95', 'DOE_JANE_19650412,Alpha,0.91,3', 'MRN_1234567,Alpha,0.62,7'].join('\n');
+  await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({
+    name: 'r.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(results),
+  });
+  await expect(page.getByText(/Imported 2 rows for 1 model/)).toBeVisible();
+  await openBenchmarkPage(page, 'Analysis and governance');
+
+  let downloads = 0;
+  page.on('download', () => downloads++);
+  await page.getByRole('button', { name: 'Download bundle' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: /look like .*dates/ })).toBeVisible();
+  expect(downloads).toBe(0);
+
+  const bundleDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download bundle with pseudonyms' }).click();
+  const zip = unzip(readFileSync(await (await bundleDownload).path()));
+  expect(zip.size).toBeGreaterThan(5);
+  for (const [name, text] of zip) {
+    for (const phi of ['DOE', 'JANE', '19650412', '1234567']) expect(text, `${name} carries ${phi}`).not.toContain(phi);
+  }
+  expect(zip.get('records.json')).toMatch(/"caseId": "case-[0-9a-f]{16}"/);
+  expect(errors).toEqual([]);
+});
