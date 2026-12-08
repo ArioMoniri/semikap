@@ -11,6 +11,17 @@ const palette = (page: Page) => page.getByRole('dialog', { name: 'Command palett
 const field = (page: Page) =>
   palette(page).getByRole('combobox', { name: 'Search or run a command' });
 
+/**
+ * Press the shortcut until the palette is open: right after a navigation the
+ * shell may not have bound its key listener yet, and that press is lost.
+ */
+async function openPalette(page: Page, key = 'Control+K'): Promise<void> {
+  await expect(async () => {
+    if (!(await palette(page).isVisible())) await page.keyboard.press(key);
+    await expect(field(page)).toBeFocused({ timeout: 1000 });
+  }).toPass();
+}
+
 function watchErrors(page: Page): string[] {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
@@ -26,7 +37,7 @@ test('Ctrl+K and ⌘K open it as an accessible combobox', async ({ page }) => {
   await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
 
   for (const key of ['Control+K', 'Meta+K']) {
-    await page.keyboard.press(key);
+    await openPalette(page, key);
     await expect(palette(page)).toBeVisible();
     await expect(palette(page)).toHaveAttribute('aria-modal', 'true');
     await expect(field(page)).toBeFocused();
@@ -49,7 +60,7 @@ test('Ctrl+K and ⌘K open it as an accessible combobox', async ({ page }) => {
 test('"drift" then Enter lands on Monitoring', async ({ page }) => {
   await page.goto('/#/models');
   await expect(page.getByRole('main', { name: 'Models' })).toBeVisible();
-  await page.keyboard.press('Control+K');
+  await openPalette(page);
   await field(page).fill('drift');
   const first = palette(page).getByRole('option').first();
   await expect(first).toHaveAttribute('aria-selected', 'true');
@@ -68,7 +79,9 @@ test('arrow keys move the selection and Tab filters without leaving the field', 
   page,
 }) => {
   await page.goto('/#/benchmark');
-  await page.keyboard.press('Control+K');
+  // The shortcut is bound once the shell has rendered.
+  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await openPalette(page);
   await field(page).fill('compare');
   const options = palette(page).getByRole('option');
   await expect(options.nth(0)).toHaveAttribute('aria-selected', 'true');
@@ -95,7 +108,7 @@ test('arrow keys move the selection and Tab filters without leaving the field', 
 test('a settings row is focused and highlighted after choosing it', async ({ page }) => {
   await page.goto('/#/radiology');
   await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
-  await page.keyboard.press('Control+K');
+  await openPalette(page);
   await field(page).fill('hugging face token');
   await expect(palette(page).getByRole('option').first()).toContainText('Hugging Face token');
   await page.keyboard.press('Enter');
@@ -106,7 +119,7 @@ test('a settings row is focused and highlighted after choosing it', async ({ pag
   await expect(row).toBeInViewport();
 
   // Already in Settings: another row, without leaving the page.
-  await page.keyboard.press('Control+K');
+  await openPalette(page);
   await field(page).fill('theme');
   await page.keyboard.press('Enter');
   await expect(page.locator('#setting-theme')).toBeFocused();
@@ -115,7 +128,9 @@ test('a settings row is focused and highlighted after choosing it', async ({ pag
 
 test('a glossary term shows its definition', async ({ page }) => {
   await page.goto('/#/benchmark');
-  await page.keyboard.press('Control+K');
+  // The shortcut is bound once the shell has rendered.
+  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
+  await openPalette(page);
   await field(page).fill('what is hd95');
   await page.keyboard.press('Enter');
   await expect(palette(page)).toBeVisible();
@@ -144,10 +159,12 @@ test('a glossary term shows its definition', async ({ page }) => {
 
 test('Esc closes it and gives focus back to where it was', async ({ page }) => {
   await page.goto('/#/benchmark');
+  // The shortcut is bound once the shell has rendered.
+  await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
   const rail = page.getByRole('navigation', { name: 'Workspaces' });
   const models = rail.getByRole('button', { name: 'Models', exact: true });
   await models.focus();
-  await page.keyboard.press('Control+K');
+  await openPalette(page);
   await expect(field(page)).toBeFocused();
   await field(page).fill('dice');
   await page.keyboard.press('Escape');
