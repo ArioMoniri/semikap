@@ -9,15 +9,18 @@ import * as Comlink from 'comlink';
 import { scoreSegmentation, type ScoreInputs } from '../lib/metrics/score';
 import type { MultiLabelResult } from '../lib/metrics/segmentation';
 import { segmentationAgreement, type PairGrid, type ReaderMask, type SegmentationAgreement } from '../lib/agreement/segmentation';
-import { buildConsensus, type ConsensusInput, type ConsensusMethod, type ConsensusResult } from '../lib/consensus/fusion';
-
-/** A consensus without STAPLE's per-voxel probabilities (too large to send back). */
-export type ConsensusSummary = Omit<ConsensusResult, 'probability'>;
+import type { ConsensusInput, ConsensusMethod } from '../lib/consensus/fusion';
+import { buildConsensusWithRecord, type ConsensusRecord, type ConsensusSummary } from '../lib/consensus/record';
 
 export interface MetricsApi {
   computeSegmentation(input: ScoreInputs): Promise<MultiLabelResult>;
   computeReaderAgreement(readers: ReaderMask[], grid: PairGrid): Promise<SegmentationAgreement>;
-  computeConsensus(inputs: ConsensusInput[], method: ConsensusMethod): Promise<ConsensusSummary>;
+  /** The readers' masks are transferred in (not copied) and the consensus mask transferred back. */
+  computeConsensus(
+    inputs: ConsensusInput[],
+    method: ConsensusMethod,
+    grid: PairGrid
+  ): Promise<{ summary: ConsensusSummary; record: ConsensusRecord }>;
 }
 
 const api: MetricsApi = {
@@ -27,10 +30,9 @@ const api: MetricsApi = {
   async computeReaderAgreement(readers, grid) {
     return segmentationAgreement(readers, grid);
   },
-  async computeConsensus(inputs, method) {
-    const { method: m, mask, labels, staple, dropped } = buildConsensus(inputs, method);
-    const out: ConsensusSummary = { method: m, mask, labels, dropped, ...(staple ? { staple } : {}) };
-    return Comlink.transfer(out, [mask.buffer]);
+  async computeConsensus(inputs, method, grid) {
+    const out = await buildConsensusWithRecord(inputs, method, grid);
+    return Comlink.transfer(out, [out.summary.mask.buffer]);
   },
 };
 

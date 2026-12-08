@@ -61,7 +61,7 @@ export interface ConsensusResult {
   labels: number[];
   /** STAPLE only: per-label estimates. */
   staple?: StapleLabel[];
-  /** STAPLE only: per label, the probability the label is at each voxel. */
+  /** STAPLE with `keepProbability` only: per label, the probability the label is at each voxel. */
   probability?: Map<number, Float32Array>;
   /** Labels a reader drew that the consensus does not keep anywhere. */
   dropped: Array<{ label: number; readersWhoDrew: number }>;
@@ -76,7 +76,15 @@ function checkInputs(inputs: readonly ConsensusInput[]): number {
 
 function labelsOf(inputs: readonly ConsensusInput[]): number[] {
   const set = new Set<number>();
-  for (const r of inputs) for (let i = 0; i < r.mask.length; i++) if (r.mask[i] !== 0) set.add(r.mask[i]!);
+  for (const r of inputs) {
+    for (let i = 0; i < r.mask.length; i++) {
+      const v = r.mask[i]!;
+      if (v !== 0 && !set.has(v)) {
+        checkLabel(v, `The mask of "${r.reader}"`);
+        set.add(v);
+      }
+    }
+  }
   return [...set].sort((a, b) => a - b);
 }
 
@@ -106,27 +114,54 @@ function vote(inputs: readonly ConsensusInput[], method: 'majority' | 'intersect
   return out;
 }
 
-/** Binary STAPLE for one label (decisions D = reader's mask equals `label`). */
-function stapleLabel(inputs: readonly ConsensusInput[], label: number, size: number, opts: StapleOptions): { est: StapleLabel; w: Float32Array } {
+/** Decision pattern per voxel for one label: bit j set when reader j gave the voxel `label`. */
+function fillPatterns(inputs: readonly ConsensusInput[], label: number, pattern: Uint32Array): { counts: Map<number, number>; labelled: number } {
   const R = inputs.length;
-  if (R > 24) throw new Error('STAPLE here supports up to 24 readers.');
-  // Pattern of decisions per voxel, and how many voxels show each pattern.
-  const pattern = new Uint32Array(size);
-  const count = new Map<number, number>();
+  const counts = new Map<number, number>();
   let labelled = 0;
-  for (let i = 0; i < size; i++) {
+  const masks = inputs.map((r) => r.mask);
+  for (let i = 0; i < pattern.length; i++) {
     let p = 0;
     for (let j = 0; j < R; j++) {
-      if (inputs[j]!.mask[i] === label) {
+      if (masks[j]![i] === label) {
         p |= 1 << j;
         labelled++;
       }
     }
     pattern[i] = p;
-    count.set(p, (count.get(p) ?? 0) + 1);
+    counts.set(p, (counts.get(p) ?? 0) + 1);
   }
-  const pats = [...count.keys()];
-  const n = pats.map((p) => count.get(p)!);
+  return { counts, labelled };
+}
+
+/** Posterior that the label is present, for one decision pattern. */
+function posterior(pat: number, f: number, sens: readonly number[], spec: readonly number[]): number {
+  let a = f;
+  let b = 1 - f;
+  for (let j = 0; j < sens.length; j++) {
+    const d = (pat >> j) & 1;
+    a *= d ? sens[j]! : 1 - sens[j]!;
+    b *= d ? 1 - spec[j]! : spec[j]!;
+  }
+  return a + b > 0 ? a / (a + b) : 0.5;
+}
+
+/**
+ * Binary STAPLE for one label. The EM runs over the distinct decision
+ * patterns, weighted by how many voxels show each; the result is W per
+ * pattern (as Float32, the precision the voxels are compared in), not per voxel.
+ */
+function stapleLabel(
+  inputs: readonly ConsensusInput[],
+  label: number,
+  pattern: Uint32Array,
+  opts: StapleOptions
+): { est: StapleLabel; wOf: (pattern: number) => number } {
+  const R = inputs.length;
+  const size = pattern.length;
+  const { counts, labelled } = fillPatterns(inputs, label, pattern);
+  const pats = [...counts.keys()];
+  const n = pats.map((p) => counts.get(p)!);
   const f = labelled / (size * R);
   const sens = new Array<number>(R).fill(opts.initial ?? 0.99);
   const spec = new Array<number>(R).fill(opts.initial ?? 0.99);
@@ -137,18 +172,7 @@ function stapleLabel(inputs: readonly ConsensusInput[], label: number, size: num
   let converged = false;
   while (iterations < maxIt) {
     iterations++;
-    // E step.
-    for (let k = 0; k < pats.length; k++) {
-      let a = f;
-      let b = 1 - f;
-      for (let j = 0; j < R; j++) {
-        const d = (pats[k]! >> j) & 1;
-        a *= d ? sens[j]! : 1 - sens[j]!;
-        b *= d ? 1 - spec[j]! : spec[j]!;
-      }
-      W[k] = a + b > 0 ? a / (a + b) : 0.5;
-    }
-    // M step.
+    for (let k = 0; k < pats.length; k++) W[k] = posterior(pats[k]!, f, sens, spec);
     let moved = 0;
     for (let j = 0; j < R; j++) {
       let sw = 0;
@@ -175,20 +199,17 @@ function stapleLabel(inputs: readonly ConsensusInput[], label: number, size: num
       break;
     }
   }
-  // Posterior per voxel from the final estimates.
-  const wByPattern = new Map<number, number>();
-  for (let k = 0; k < pats.length; k++) {
-    let a = f;
-    let b = 1 - f;
-    for (let j = 0; j < R; j++) {
-      const d = (pats[k]! >> j) & 1;
-      a *= d ? sens[j]! : 1 - sens[j]!;
-      b *= d ? 1 - spec[j]! : spec[j]!;
-    }
-    wByPattern.set(pats[k]!, a + b > 0 ? a / (a + b) : 0.5);
+  // Final W per pattern, as Float32: a dense table for up to 16 readers.
+  let wOf: (pattern: number) => number;
+  if (R <= 16) {
+    const table = new Float32Array(1 << R);
+    for (const p of pats) table[p] = posterior(p, f, sens, spec);
+    wOf = (p) => table[p]!;
+  } else {
+    const byPattern = new Map<number, number>();
+    for (const p of pats) byPattern.set(p, Math.fround(posterior(p, f, sens, spec)));
+    wOf = (p) => byPattern.get(p)!;
   }
-  const w = new Float32Array(size);
-  for (let i = 0; i < size; i++) w[i] = wByPattern.get(pattern[i]!)!;
   return {
     est: {
       label,
@@ -197,43 +218,63 @@ function stapleLabel(inputs: readonly ConsensusInput[], label: number, size: num
       converged,
       readers: inputs.map((r, j) => ({ reader: r.reader, sensitivity: sens[j]!, specificity: spec[j]! })),
     },
-    w,
+    wOf,
   };
 }
 
-/** Build a consensus mask from two or more readers' masks on one grid. */
+/** Labels must be whole numbers from 1 to 255 (one byte per voxel, as in DICOM-SEG and the viewer). */
+function checkLabel(v: number, where: string): void {
+  if (!Number.isInteger(v) || v < 0 || v > 255) {
+    throw new Error(`${where} has label value ${v}. Labels must be whole numbers from 1 to 255; relabel the mask before building a consensus.`);
+  }
+}
+
+/**
+ * Build a consensus mask from two or more readers' masks on one grid.
+ *
+ * STAPLE memory: one pattern buffer (4 bytes per voxel) reused for every
+ * label, a running best posterior (4 bytes) and the mask (1 byte), so about
+ * 9 bytes per voxel plus the readers' masks, whatever the number of labels.
+ * `keepProbability` adds 4 bytes per voxel per label.
+ */
 export function buildConsensus(
   inputs: readonly ConsensusInput[],
   method: ConsensusMethod,
-  opts: { labels?: readonly number[]; staple?: StapleOptions } = {}
+  opts: { labels?: readonly number[]; staple?: StapleOptions; keepProbability?: boolean } = {}
 ): ConsensusResult {
   const size = checkInputs(inputs);
+  for (const l of opts.labels ?? []) checkLabel(l, 'The label list');
   const labels = opts.labels ? [...opts.labels].filter((l) => l !== 0).sort((a, b) => a - b) : labelsOf(inputs);
   let mask: Uint8Array<ArrayBuffer>;
   let staple: StapleLabel[] | undefined;
   let probability: Map<number, Float32Array> | undefined;
   if (method === 'staple') {
+    if (inputs.length > 24) throw new Error('STAPLE here supports up to 24 readers.');
     staple = [];
-    probability = new Map();
-    for (const l of labels) {
-      const { est, w } = stapleLabel(inputs, l, size, opts.staple ?? {});
-      staple.push(est);
-      probability.set(l, w);
-    }
+    if (opts.keepProbability) probability = new Map();
     const threshold = opts.staple?.threshold ?? 0.5;
+    const pattern = new Uint32Array(size);
+    const bestW = new Float32Array(size).fill(-1);
     mask = new Uint8Array(size);
-    for (let i = 0; i < size; i++) {
-      let best = 0;
-      let bestW = -1;
-      for (const l of labels) {
-        const w = probability.get(l)![i]!;
-        // Highest posterior at or above the threshold; a tie keeps the lower label.
-        if (w >= threshold && w > bestW) {
-          best = l;
-          bestW = w;
+    // Labels in ascending order; a strictly higher posterior wins, so a tie keeps the lower label.
+    for (const l of labels) {
+      const { est, wOf } = stapleLabel(inputs, l, pattern, opts.staple ?? {});
+      staple.push(est);
+      const w0 = wOf(0);
+      // Voxels no reader gave this label share W(0); skip them when it cannot win.
+      const skipNone = !(w0 >= threshold);
+      const prob = probability ? new Float32Array(size) : null;
+      for (let i = 0; i < size; i++) {
+        const p = pattern[i]!;
+        if (p === 0 && skipNone && !prob) continue;
+        const w = wOf(p);
+        if (prob) prob[i] = w;
+        if (w >= threshold && w > bestW[i]!) {
+          bestW[i] = w;
+          mask[i] = l;
         }
       }
-      mask[i] = best;
+      if (prob) probability!.set(l, prob);
     }
   } else {
     mask = vote(opts.labels ? inputs.map((r) => ({ reader: r.reader, mask: Array.from(r.mask, (v) => (labels.includes(v) ? v : 0)) })) : inputs, method, size);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { stapleV1 } from './fixtures/staple-v1';
 import { buildConsensus, type ConsensusInput } from '../src/lib/consensus/fusion';
 import { consensusRecord, maskSha256, shortFingerprint, verifyConsensus } from '../src/lib/consensus/record';
 
@@ -118,7 +119,8 @@ describe('STAPLE', () => {
     const staple = agree(result.mask);
     expect(staple).toBeGreaterThan(0.99);
     expect(staple).toBeGreaterThanOrEqual(agree(buildConsensus(inputs, 'majority').mask));
-    const w = result.probability!.get(1)!;
+    expect(result.probability).toBeUndefined();
+    const w = buildConsensus(inputs, 'staple', { keepProbability: true }).probability!.get(1)!;
     expect(Math.min(...w)).toBeGreaterThanOrEqual(0);
     expect(Math.max(...w)).toBeLessThanOrEqual(1);
   });
@@ -172,5 +174,48 @@ describe('consensus fingerprint', () => {
     const edited = { reader: 'B', mask: m(1, 1, 0) };
     expect(await verifyConsensus(rec, [a, edited, c])).toEqual({ ok: false, changed: ['B'], missing: [], added: [] });
     expect(await verifyConsensus(rec, [a, b, { reader: 'D', mask: c.mask }])).toEqual({ ok: false, changed: [], missing: ['C'], added: ['D'] });
+  });
+});
+
+describe('STAPLE memory-lean version', () => {
+  // Seeded multi-label volume: three labels, four readers who sometimes swap labels.
+  function lcg(seed: number) {
+    let x = seed >>> 0;
+    return () => ((x = (Math.imul(x, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+  }
+  const rand = lcg(52);
+  const n = 6000;
+  const truth = Uint8Array.from({ length: n }, () => {
+    const u = rand();
+    return u < 0.6 ? 0 : u < 0.75 ? 1 : u < 0.9 ? 2 : 3;
+  });
+  const readers = [0.05, 0.1, 0.15, 0.3].map((err, j) => ({
+    reader: `R${j + 1}`,
+    mask: Uint8Array.from(truth, (t) => (rand() < err ? Math.floor(rand() * 4) : t)),
+  }));
+
+  it('gives the same mask, estimates and probabilities as the first version', () => {
+    for (const threshold of [0.5, 0.3, 0.9]) {
+      const now = buildConsensus(readers, 'staple', { staple: { threshold }, keepProbability: true });
+      const v1 = stapleV1(readers, [1, 2, 3], { threshold });
+      expect(now.labels).toEqual([1, 2, 3]);
+      expect(now.mask).toEqual(Uint8Array.from(v1.mask));
+      expect(now.staple).toEqual(v1.staple);
+      for (const l of [1, 2, 3]) expect(now.probability!.get(l)).toEqual(v1.probability.get(l));
+      // Without the probabilities, the same mask.
+      expect(buildConsensus(readers, 'staple', { staple: { threshold } }).mask).toEqual(now.mask);
+    }
+  });
+
+  it('matches the first version when voxels no reader drew can win (threshold 0)', () => {
+    const now = buildConsensus(readers, 'staple', { staple: { threshold: 0 } });
+    expect(now.mask).toEqual(Uint8Array.from(stapleV1(readers, [1, 2, 3], { threshold: 0 }).mask));
+  });
+
+  it('refuses label values outside 1 to 255 instead of clamping them', () => {
+    const big = [{ reader: 'A', mask: [0, 300, 1] }, { reader: 'B', mask: [0, 1, 1] }];
+    expect(() => buildConsensus(big, 'majority')).toThrow(/"A" has label value 300\. Labels must be whole numbers from 1 to 255/);
+    expect(() => buildConsensus([{ reader: 'A', mask: [0, 1.5] }, { reader: 'B', mask: [0, 1] }], 'staple')).toThrow(/label value 1\.5/);
+    expect(() => buildConsensus(readers, 'union', { labels: [1, 256] })).toThrow(/label list has label value 256/);
   });
 });

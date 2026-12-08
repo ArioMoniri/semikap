@@ -9,7 +9,7 @@
  *
  * Only `crypto.subtle` is needed, in the browser and in Node. Pure.
  */
-import type { ConsensusInput, ConsensusMethod, ConsensusResult, StapleOptions } from './fusion';
+import { buildConsensus, type ConsensusInput, type ConsensusMethod, type ConsensusResult, type StapleOptions } from './fusion';
 
 export interface ConsensusRecord {
   schema: 'tamias.consensus.v1';
@@ -117,3 +117,16 @@ export async function verifyConsensus(
 
 /** Short form of a fingerprint for labels: its first 12 hex digits. */
 export const shortFingerprint = (fp: string) => fp.slice(0, 12);
+
+/** A consensus without STAPLE's per-voxel probabilities. */
+export type ConsensusSummary = Omit<ConsensusResult, 'probability'>;
+
+/** Build a consensus and its record in one go (in the metrics worker, or in the page as a fallback). */
+export async function buildConsensusWithRecord(
+  inputs: readonly ConsensusInput[],
+  method: ConsensusMethod,
+  grid: { dims: readonly [number, number, number]; spacing: readonly [number, number, number] }
+): Promise<{ summary: ConsensusSummary; record: ConsensusRecord }> {
+  const summary = buildConsensus(inputs, method);
+  return { summary, record: await consensusRecord(inputs, summary, grid) };
+}
