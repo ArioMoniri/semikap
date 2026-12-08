@@ -10,6 +10,7 @@
 import type { BenchmarkRecord } from './types';
 import { comparisonAnswer, type Answer } from './answer';
 import {
+  caseCount,
   compareMetricsFor,
   defaultCompareMetric,
   metricMapsByModel,
@@ -18,6 +19,7 @@ import {
 } from '../eval/compare-records';
 import { pairedLeaderboard, type Adjustment, type Leaderboard } from '../stats/paired-t';
 import type { Comparison } from './comparisons';
+import { newestPerCase } from './result-sets';
 
 /** The paired comparison's settings before anything is changed. */
 export const PAIRED_DEFAULTS = {
@@ -93,7 +95,16 @@ export function pairedAtDefaults(records: readonly BenchmarkRecord[]): Answer | 
 
 /** What a saved comparison finds of its results now. */
 interface BoundResults {
+  /**
+   * The results that count: the newest per model and case (newestPerCase),
+   * as the Leaderboard counts them. The list's verdict, the page and the
+   * report all read these.
+   */
   records: BenchmarkRecord[];
+  /** Every result it is bound to, repeated ones included (what its CSV and JSON export). */
+  all: BenchmarkRecord[];
+  /** How many of `all` are repeated results left out of `records`. */
+  setAside: number;
   /**
    * Some of its results are gone, or they no longer cover the cases and
    * models it was saved with ("These results changed since the comparison
@@ -102,21 +113,26 @@ interface BoundResults {
   changed: boolean;
 }
 
-const casesOf = (r: BenchmarkRecord) => (r.classificationCases?.length ? r.classificationCases.map((c) => c.caseId) : [r.case.caseId]);
-
+/**
+ * The results a saved comparison is bound to (by id, kept as saved), and of
+ * them the ones that count. A comparison saved before results were kept per
+ * import may be bound to two imports of one file; only the newest result per
+ * model and case counts, here as on the Leaderboard.
+ */
 export function boundResults(c: Comparison, records: readonly BenchmarkRecord[]): BoundResults {
-  if (c.results.store !== 'benchmark-records') return { records: [], changed: false };
+  const none = { records: [], all: [], setAside: 0, changed: false };
+  if (c.results.store !== 'benchmark-records') return none;
   const ids = new Set(c.results.recordIds);
   const found = records.filter((r) => ids.has(r.id));
-  if (found.length === 0) return { records: [], changed: false };
+  if (found.length === 0) return none;
   const models = new Set(found.map(recordModelKey));
-  const cases = new Set(found.flatMap(casesOf));
   const changed =
     found.length !== ids.size ||
-    cases.size !== c.cases ||
+    caseCount(found) !== c.cases ||
     models.size !== c.models.length ||
     c.models.some((m) => !models.has(m.id));
-  return { records: found, changed };
+  const counted = newestPerCase(found);
+  return { records: counted.records, all: found, setAside: counted.setAside, changed };
 }
 
 /** The saved comparisons that use any of these results (what clearing them would empty). */

@@ -305,17 +305,20 @@ export function NewComparison({
     if (to !== step) onStep(to, true);
   }, [ready, pendingQuery, busy, running, step, draft, ctx, onStep]);
 
-  // A new results file (or batch) is chosen as it arrives; the newest one before any is chosen.
+  // A new import (or run) is chosen as it arrives; the newest one before any is
+  // chosen, or when the chosen one is gone (a draft from before imports were
+  // told apart held a file name).
   const datasets = useMemo(() => datasetsFor(draft.type, ctx.records), [draft.type, ctx.records]);
+  const chosenSet = datasets.find((s) => s.key === draft.dataset) ?? null;
   const known = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!ready || !usesRecords(draft.type) || !draft.source) return;
-    const names = datasets.map((s) => s.name);
+    const keys = datasets.map((s) => s.key);
     const before = known.current;
-    known.current = new Set(names);
-    const fresh = before ? names.find((n) => !before.has(n)) : undefined;
+    known.current = new Set(keys);
+    const fresh = before ? keys.find((k) => !before.has(k)) : undefined;
     if (fresh) setDraft((d) => chooseDataset(d, fresh));
-    else if (!draft.dataset && names[0]) setDraft((d) => chooseDataset(d, names[0]!));
+    else if ((!draft.dataset || !keys.includes(draft.dataset)) && keys[0]) setDraft((d) => chooseDataset(d, keys[0]!));
   }, [ready, datasets, draft.type, draft.source, draft.dataset]);
 
   // A new step: its issues are hidden until Next is pressed, and focus goes to its title.
@@ -499,11 +502,11 @@ export function NewComparison({
       )}
       {draft.source && draft.type !== 'agent-workups' && !(draft.type === 'segmentation' && draft.source === 'images') &&
         datasets.length > 0 && (
-          <Field label="Results to compare" help="Each imported file or run is kept apart.">
+          <Field label="Results to compare" help="Each import of a file, and each run, is a separate choice.">
             <Select value={draft.dataset ?? ''} onChange={(e) => update((d) => chooseDataset(d, e.target.value))}>
               {datasets.map((s) => (
-                <option key={s.name} value={s.name}>
-                  {s.name} · {count(s.cases, 'case')} · {count(s.models, 'model')}
+                <option key={s.key} value={s.key}>
+                  {s.label} · {count(s.cases, 'case')} · {count(s.models, 'model')}
                 </option>
               ))}
             </Select>
@@ -606,8 +609,8 @@ export function NewComparison({
         ? `${count(files.images, 'image')}, ${files.paired} with a reference mask`
         : draft.type === 'agent-workups'
           ? `${count(new Set(ctx.traces.map((t) => t.caseId)).size, 'case')} in imported traces`
-          : draft.dataset
-            ? `${draft.dataset} · ${count(datasets.find((s) => s.name === draft.dataset)?.cases ?? 0, 'case')}`
+          : chosenSet
+            ? `${chosenSet.label} · ${count(chosenSet.cases, 'case')}`
             : null,
     models: preview.models.length ? suggestedName(preview.models) : null,
     review: null,

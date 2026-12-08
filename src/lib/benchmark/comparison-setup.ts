@@ -19,7 +19,8 @@ import {
   type ComparisonType,
   type NewComparison,
 } from './comparisons';
-import { recordModelKey } from '../eval/compare-records';
+import { caseCount, recordModelKey } from '../eval/compare-records';
+import { isResultSetKey, resultSetKey, resultSets, type ResultSet } from './result-sets';
 import { displayNames, MIN_VERDICT_UNITS } from './verdict';
 import { count } from '../ui/format';
 import { SETUP_STEPS, type SetupStep } from '../ui/evaluate-route';
@@ -101,7 +102,7 @@ export const SOURCE_OPTIONS: Record<CaseSource, { title: string; description: st
 export interface SetupDraft {
   type: ComparisonType | null;
   source: CaseSource | null;
-  /** The cases: a results file or batch, by its dataset name. */
+  /** The cases: one import of a results file, or one run (its result-set key). */
   dataset: string | null;
   /** Ids of the chosen models: registry hashes before a run on images, else result ids. */
   models: string[];
@@ -143,7 +144,8 @@ export function sanitizeDraft(raw: unknown): SetupDraft {
   return {
     type,
     source: source && typeOption(type).sources.includes(source) ? source : null,
-    dataset: typeof r.dataset === 'string' && r.dataset ? r.dataset : null,
+    // A set's key, never a file name; an older draft's name is dropped.
+    dataset: isResultSetKey(r.dataset) ? r.dataset : null,
     models: [...new Set(strings(r.models))],
     name: typeof r.name === 'string' ? r.name.slice(0, 200) : '',
     nameEdited: r.nameEdited === true,
@@ -282,28 +284,20 @@ function caseIdsOf(r: BenchmarkRecord): string[] {
   return r.classificationCases?.length ? r.classificationCases.map((c) => c.caseId) : [r.case.caseId];
 }
 
-export interface DatasetOption {
-  name: string;
-  cases: number;
-  models: number;
-  /** Newest record, to choose the latest import. */
-  newest: string;
-}
+/** One import or run of results a comparison can bind (lib/benchmark/result-sets.ts). */
+export type DatasetOption = ResultSet;
 
-/** The results files (and batches) of a type, newest first. */
-export function datasetsFor(type: ComparisonType | null, records: readonly BenchmarkRecord[]): DatasetOption[] {
+/**
+ * The results of a type, one choice per import or run, newest first: two
+ * imports of the same file name are two choices, never mixed.
+ */
+export function datasetsFor(
+  type: ComparisonType | null,
+  records: readonly BenchmarkRecord[],
+  now: Date = new Date()
+): DatasetOption[] {
   if (!type || !usesRecords(type)) return [];
-  const by = new Map<string, { cases: Set<string>; models: Set<string>; newest: string }>();
-  for (const r of ofType(type, records)) {
-    const d = by.get(r.datasetName) ?? { cases: new Set<string>(), models: new Set<string>(), newest: '' };
-    for (const c of caseIdsOf(r)) d.cases.add(c);
-    d.models.add(recordModelKey(r));
-    if (r.createdAt > d.newest) d.newest = r.createdAt;
-    by.set(r.datasetName, d);
-  }
-  return [...by.entries()]
-    .map(([name, d]) => ({ name, cases: d.cases.size, models: d.models.size, newest: d.newest }))
-    .sort((a, b) => b.newest.localeCompare(a.newest) || a.name.localeCompare(b.name));
+  return resultSets(ofType(type, records), caseIdsOf, now);
 }
 
 export type CheckTone = 'ok' | 'warning' | 'danger';
@@ -356,9 +350,9 @@ function casesByModel(d: SetupDraft, ctx: SetupContext): Map<string, Set<string>
   if (d.type === 'agent-workups') {
     for (const t of ctx.traces) add(t.modelId, [t.caseId]);
   } else if (d.type && usesRecords(d.type) && d.source === 'import') {
-    for (const r of ofType(d.type, ctx.records)) if (r.datasetName === d.dataset) add(recordModelKey(r), caseIdsOf(r));
+    for (const r of ofType(d.type, ctx.records)) if (resultSetKey(r) === d.dataset) add(recordModelKey(r), caseIdsOf(r));
   } else if (d.type === 'foundation') {
-    for (const r of ofType(d.type, ctx.records)) if (r.datasetName === d.dataset) add(recordModelKey(r), caseIdsOf(r));
+    for (const r of ofType(d.type, ctx.records)) if (resultSetKey(r) === d.dataset) add(recordModelKey(r), caseIdsOf(r));
   }
   return out;
 }
@@ -435,7 +429,7 @@ export function stepIssues(step: SetupStep, d: SetupDraft, ctx: SetupContext): s
       if (sets.length === 0) {
         return [d.type === 'foundation' ? 'Run the encoder benchmark first.' : 'Import a results file, or use the example.'];
       }
-      if (!d.dataset || !sets.some((s) => s.name === d.dataset)) return ['Choose the results to compare.'];
+      if (!d.dataset || !sets.some((s) => s.key === d.dataset)) return ['Choose the results to compare.'];
       return [];
     }
     case 'models': {
@@ -518,7 +512,8 @@ export function setupPreview(d: SetupDraft, ctx: SetupContext): SetupPreview {
     cases: all.size || null,
     casesNote: both === null ? null : `${both} shared`,
     models,
-    dataset: d.type === 'agent-workups' ? null : d.dataset,
+    dataset:
+      d.type === 'agent-workups' || !d.dataset ? null : (datasetsFor(d.type, ctx.records).find((s) => s.key === d.dataset)?.label ?? null),
   };
 }
 
@@ -549,13 +544,9 @@ export function casesTable(d: SetupDraft, ctx: SetupContext, limit = 8): CasesTa
 export function boundRecords(d: SetupDraft, records: readonly BenchmarkRecord[]): BenchmarkRecord[] {
   if (!d.type || !usesRecords(d.type)) return [];
   const models = new Set(d.models);
-  return ofType(d.type, records).filter((r) => r.datasetName === d.dataset && models.has(recordModelKey(r)));
+  return ofType(d.type, records).filter((r) => resultSetKey(r) === d.dataset && models.has(recordModelKey(r)));
 }
 
-/** Distinct cases scored by the given records. */
-function caseCount(records: readonly BenchmarkRecord[]): number {
-  return new Set(records.flatMap(caseIdsOf)).size;
-}
 
 /**
  * The comparison a finished draft saves. `records` are the results it binds:
@@ -597,7 +588,7 @@ export function comparisonFromDraft(
     source: d.source,
     models,
     cases: caseCount(records),
-    dataset: records[0]?.datasetName ?? d.dataset ?? '',
+    dataset: records[0]?.datasetName ?? '',
     results: { store: 'benchmark-records', recordIds: records.map((r) => r.id) },
   };
 }

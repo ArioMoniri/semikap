@@ -13,7 +13,7 @@
  * survive switching pages.
  */
 
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import * as Comlink from 'comlink';
 import { Crosshair, Download, Play, Printer, Trash2, Upload, X } from 'lucide-react';
 import { useAppStore, type VolumeRecord } from '../lib/state/store';
@@ -40,6 +40,7 @@ import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } from '../lib/ui/workspace';
 import { parseSetupPath, setupPath, type SetupStep } from '../lib/ui/evaluate-route';
 import { useComparisonStore } from '../lib/state/comparisonStore';
+import { newestPerCase, setAsideText, splitText } from '../lib/benchmark/result-sets';
 import { comparisonsUsing } from '../lib/benchmark/comparison-verdict';
 import type { Comparison } from '../lib/benchmark/comparisons';
 import { ComparisonsList } from './evaluate/ComparisonsList';
@@ -425,7 +426,7 @@ function Page({
  * the profile's records; a saved comparison (`#/evaluate/<id>`) shows its own.
  */
 function LeaderboardResults({
-  records,
+  records: stored,
   active,
   entries,
   dicomDataset,
@@ -442,6 +443,11 @@ function LeaderboardResults({
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const readerCases = useBenchmarkStore((s) => s.readerCases);
   const backend = useAppStore((s) => s.backend);
+  // One rule for every block below: each model's newest result per case
+  // (lib/benchmark/result-sets.ts), so the verdict, the paired tests, the case
+  // means and the counts read the same records. The CSV and JSON keep them all.
+  const counted = useMemo(() => newestPerCase(stored), [stored]);
+  const records = counted.records;
   // The paired comparison: its answer sits at the top, its details further down.
   const paired = usePairedComparison(records);
   const answer = useComparisonAnswer(paired, active);
@@ -459,6 +465,7 @@ function LeaderboardResults({
       profileName: profileId!,
       generatedAt: now,
       records,
+      ...(counted.setAside > 0 ? { setAside: counted.setAside, setAsideFromOtherFile: counted.fromOtherFile } : {}),
       summary,
       models: entries.filter((e) => used.has(e.hash)).map((e) => buildModelRecord(e, now)),
       ...(dicomDataset ? { dataset: dicomDataset } : {}),
@@ -476,13 +483,13 @@ function LeaderboardResults({
   const byTask = summarizeByTask(records);
   const exportButtons = records.length > 0 && (
     <>
-      <Button variant="ghost" size="xs" onClick={() => download('tamias-benchmark.csv', recordsToCsv(records), 'text/csv')}>
+      <Button variant="ghost" size="xs" onClick={() => download('tamias-benchmark.csv', recordsToCsv(stored), 'text/csv')}>
         <Download /> CSV
       </Button>
       <Button
         variant="ghost"
         size="xs"
-        onClick={() => download('tamias-benchmark.json', recordsToJson(records), 'application/json')}
+        onClick={() => download('tamias-benchmark.json', recordsToJson(stored), 'application/json')}
       >
         <Download /> JSON
       </Button>
@@ -505,6 +512,12 @@ function LeaderboardResults({
 
   return (
     <>
+            {counted.setAside > 0 && (
+              <InlineMessage>
+                {setAsideText(counted.setAside, counted.fromOtherFile)} The CSV and JSON include every result.
+              </InlineMessage>
+            )}
+            {counted.splitFiles.length > 0 && <InlineMessage>{splitText(counted.splitFiles)}</InlineMessage>}
             <ComparisonAnswer
               answer={answer}
               action={

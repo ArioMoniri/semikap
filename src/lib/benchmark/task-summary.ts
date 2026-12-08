@@ -8,6 +8,7 @@
  */
 
 import type { BenchmarkRecord } from './types';
+import { caseCount } from '../eval/compare-records';
 import { count } from '../ui/format';
 
 export interface TaskCounts {
@@ -15,7 +16,11 @@ export interface TaskCounts {
   runs: number;
   /** Distinct models (`name@version`). */
   models: number;
-  /** Distinct case ids (for classification runs, the cases inside the runs). */
+  /**
+   * Distinct cases (for classification runs, the cases inside the runs),
+   * counted as the paired tests key them: two files that share case ids
+   * (siteA.csv and siteB.csv) count both (casePairing).
+   */
   cases: number;
 }
 
@@ -47,20 +52,22 @@ function phrase(c: TaskCounts, task: string): string {
 
 /** Per-task counts and a sentence describing them. */
 export function summarizeByTask(records: readonly BenchmarkRecord[]): TaskSummary {
-  const acc: Record<Bucket, { runs: number; models: Set<string>; cases: Set<string> }> = {
-    segmentation: { runs: 0, models: new Set(), cases: new Set() },
-    classification: { runs: 0, models: new Set(), cases: new Set() },
-    foundation: { runs: 0, models: new Set(), cases: new Set() },
-    other: { runs: 0, models: new Set(), cases: new Set() },
+  const acc: Record<Bucket, { records: BenchmarkRecord[]; models: Set<string> }> = {
+    segmentation: { records: [], models: new Set() },
+    classification: { records: [], models: new Set() },
+    foundation: { records: [], models: new Set() },
+    other: { records: [], models: new Set() },
   };
   for (const r of records) {
     const b = acc[bucketOf(r)];
-    b.runs++;
+    b.records.push(r);
     b.models.add(`${r.model.name}@${r.model.version}`);
-    if (r.classificationCases?.length) for (const c of r.classificationCases) b.cases.add(c.caseId);
-    else b.cases.add(r.case.caseId);
   }
-  const counts = (k: Bucket): TaskCounts => ({ runs: acc[k].runs, models: acc[k].models.size, cases: acc[k].cases.size });
+  const counts = (k: Bucket): TaskCounts => ({
+    runs: acc[k].records.length,
+    models: acc[k].models.size,
+    cases: caseCount(acc[k].records),
+  });
   const seg = counts('segmentation');
   const cls = counts('classification');
   const fnd = counts('foundation');

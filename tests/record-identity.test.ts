@@ -172,7 +172,7 @@ describe('a saved comparison whose results changed', () => {
     const first = imported(await exampleRows());
     const c = await createComparison('p1', comparisonOf(first), { store: memoryKV() });
     expect(boundResults(c, first.slice(2)).changed).toBe(true);
-    expect(boundResults(c, [])).toEqual({ records: [], changed: false });
+    expect(boundResults(c, [])).toEqual({ records: [], all: [], setAside: 0, changed: false });
     // Clearing the Leaderboard counts the comparisons that use its results.
     expect(comparisonsUsing([c], first)).toEqual([c]);
     expect(comparisonsUsing([c], imported(await exampleRows()))).toEqual([]);
@@ -223,10 +223,14 @@ describe('the example results', () => {
     fakeOpfs();
     vi.stubGlobal('__APP_VERSION__', 'test');
     useBenchmarkStore.getState().setCurrentProfile('ex');
-    await addExampleResults('ex');
-    await addExampleResults('ex');
+    const first = await addExampleResults('ex');
+    const again = await addExampleResults('ex');
     const stored = await listRecords('ex');
     expect(stored).toHaveLength(48);
     expect(stored[0]!.id).toMatch(/:example$/);
+    expect(stored[0]!.importId).toBe('example');
+    // Both loads point step 2 at the one stored copy.
+    expect(first.dataset).toBe('import:example');
+    expect(again.dataset).toBe(first.dataset);
   });
 });
