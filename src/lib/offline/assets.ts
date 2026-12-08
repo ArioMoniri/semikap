@@ -251,6 +251,19 @@ export async function pruneStaleCachesAtStartup(): Promise<void> {
   if (pack) await pruneStaleCaches(pack);
 }
 
+/**
+ * Offline, and not every viewer file is cached, so OHIF cannot finish starting
+ * or cannot load the parts a study needs. False online and in the desktop app,
+ * which ships the viewer.
+ */
+export async function viewerMissingOffline(): Promise<boolean> {
+  if (isTauri() || typeof navigator === 'undefined' || navigator.onLine !== false) return false;
+  const pack = await loadOfflinePack();
+  const lookup = cacheStorageLookup();
+  if (!pack || !lookup) return true;
+  return !(await packStatus(pack, lookup).catch(() => ({ viewer: false }))).viewer;
+}
+
 const ASSET_FAILURE = [
   /create (an )?inference session/i,
   /create a session on any provider/i,

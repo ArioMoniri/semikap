@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { OhifBridge, type OhifWindowLike, type TamiasOhifRegistry } from '../src/lib/ohif/bridge';
 import type { DicomJsonManifest } from '../src/lib/ohif/dicom-json';
+import { CONNECT_ONCE } from '../src/lib/offline/assets';
 
 /**
  * A fake of the OHIF window surface the bridge uses: two-slice 3×2 series,
@@ -149,6 +150,39 @@ describe('OhifBridge', () => {
     const url = new URL(pushed[0]!, 'http://app.test');
     expect(url.pathname).toBe('/ohif/segmentation/dicomjson');
     expect(url.searchParams.get('url')).toBe(`http://app.test/ohif/__tamias__/${id}.json`);
+  });
+
+  it('offline with viewer files missing, an open fails at once with "connect once" and marks the viewer unavailable', async () => {
+    const { win, pushed } = fakeOhif();
+    const { bridge, registry } = bridgeWith(win);
+    const changes: boolean[] = [];
+    bridge.onUnavailableChange((on) => changes.push(on));
+    bridge.offlineAssetsMissing = async () => true;
+    const manifest: DicomJsonManifest = { studies: [{ StudyInstanceUID: 'ST', NumInstances: 2, Modalities: 'CT', series: [] }] };
+    await expect(bridge.openManifest(manifest)).rejects.toThrow(CONNECT_ONCE);
+    expect(pushed).toHaveLength(0);
+    expect(registry.manifests.size).toBe(0);
+    expect(changes).toEqual([true]);
+    // Until the shell reloads the viewer, every open fails the same way.
+    bridge.offlineAssetsMissing = async () => false;
+    await expect(bridge.openIdcStudy('ST', ['SE'])).rejects.toThrow(CONNECT_ONCE);
+    bridge.setUnavailable(false);
+    expect(changes).toEqual([true, false]);
+    await expect(bridge.openManifest(manifest)).resolves.toMatchObject({ displaySetInstanceUID: 'DS1' });
+  });
+
+  it('the connection dropping while a study loads ends the wait within about a second', async () => {
+    const { win, state } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    state.frozen = true;
+    let offline = false;
+    bridge.offlineAssetsMissing = async () => offline;
+    const manifest: DicomJsonManifest = { studies: [{ StudyInstanceUID: 'ST2', NumInstances: 2, Modalities: 'CT', series: [] }] };
+    const t0 = Date.now();
+    const opening = bridge.openManifest(manifest, { timeoutMs: 60_000 });
+    setTimeout(() => (offline = true), 200);
+    await expect(opening).rejects.toThrow(CONNECT_ONCE);
+    expect(Date.now() - t0).toBeLessThan(3_000);
   });
 
   it('opens IDC studies in segmentation mode through the idc data source', async () => {

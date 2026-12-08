@@ -3,6 +3,7 @@
  * with {@link attachOhifFrame}; everything else talks to {@link ohifBridge}.
  */
 import { OhifBridge, type OhifWindowLike, type TamiasOhifRegistry } from './bridge';
+import { viewerMissingOffline } from '../offline/assets';
 
 declare global {
   interface Window {
@@ -33,3 +34,6 @@ export const ohifBridge = new OhifBridge(
   ohifRegistry,
   typeof window === 'undefined' ? 'http://localhost' : window.location.origin
 );
+
+// Offline with viewer files missing, an open fails at once instead of waiting two minutes.
+ohifBridge.offlineAssetsMissing = viewerMissingOffline;

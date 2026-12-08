@@ -192,6 +192,37 @@ test.describe('offline, with the service worker installed', () => {
     }
   });
 
+  test('connection drops mid-session: the example says to connect once within seconds, then opens once back online', async ({
+    page,
+    context,
+  }) => {
+    // Online, Home only: the viewer's main bundle starts in the background, its other parts are not cached.
+    await page.goto('/');
+    await expect(checklist(page)).toBeVisible();
+    await serviceWorkerInControl(page);
+    await context.setOffline(true);
+    const open = page.getByRole('button', { name: 'Open the example' });
+    try {
+      // No reload: the page keeps running as it was.
+      await checklist(page).getByRole('button', { name: 'Start' }).click();
+      const t0 = Date.now();
+      await open.click();
+      await expect(page.getByText(`Could not open the example: ${CONNECT_ONCE}`)).toBeVisible({ timeout: 5_000 });
+      expect(Date.now() - t0).toBeLessThan(5_000);
+      await expect(open).toBeEnabled();
+      await expect(open).not.toHaveAttribute('aria-busy', 'true');
+      await expect(page.getByRole('region', { name: 'Image viewer' })).toContainText('Viewer not available offline yet');
+    } finally {
+      await context.setOffline(false);
+    }
+    // Back online, no reload: the viewer starts afresh and the example opens.
+    await expect(page.getByText(`Could not open the example: ${CONNECT_ONCE}`)).toHaveCount(0);
+    await waitForViewer(page);
+    await open.click();
+    await expect(study(page)).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
+    await expect(page.getByText(CONNECT_ONCE)).toHaveCount(0);
+  });
+
   test('after a Home-only visit, the Foundation toy demo says to connect once, then works back online without a reload', async ({
     page,
     context,

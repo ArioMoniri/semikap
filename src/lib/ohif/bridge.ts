@@ -307,11 +307,44 @@ export class OhifBridge {
     }
   }
 
-  /** Set by the viewer component when /ohif/ cannot load (offline, never downloaded). */
+  /** Set when /ohif/ cannot load, or cannot load what a study needs (offline, never downloaded). */
   private unavailable = false;
+  private unavailableListeners = new Set<(on: boolean) => void>();
 
   setUnavailable(on: boolean): void {
+    if (this.unavailable === on) return;
     this.unavailable = on;
+    this.unavailableListeners.forEach((cb) => cb(on));
+  }
+
+  /** Called whenever the viewer becomes unavailable or available again. Returns an unsubscribe. */
+  onUnavailableChange(cb: (on: boolean) => void): () => void {
+    this.unavailableListeners.add(cb);
+    return () => this.unavailableListeners.delete(cb);
+  }
+
+  /**
+   * Offline, and some viewer files are not cached: OHIF's main bundle may have
+   * started, but the parts it loads when a study opens cannot. Set by
+   * instance.ts (lib/offline/assets.ts viewerMissingOffline); never true in a test
+   * unless a test sets it.
+   */
+  offlineAssetsMissing: () => Promise<boolean> = async () => false;
+
+  /** How often an open checks, while it waits, whether the connection dropped. */
+  private static readonly OFFLINE_CHECK_MS = 1_000;
+
+  /**
+   * Fail an open at once with the plain "connect once" message when the viewer
+   * cannot load what the study needs. Marks the viewer unavailable, so the
+   * shell reloads it when the connection is back (OhifViewer).
+   */
+  private async failIfAssetsMissing(): Promise<void> {
+    if (this.unavailable) throw new OfflineAssetsError();
+    if (await this.offlineAssetsMissing().catch(() => false)) {
+      this.setUnavailable(true);
+      throw new OfflineAssetsError();
+    }
   }
 
   async waitForReady(timeoutMs = 60_000): Promise<void> {
@@ -443,8 +476,15 @@ export class OhifBridge {
    */
   private async waitForStudy(studyUID: string, seriesUIDs: string[], timeoutMs: number, seq?: number): Promise<OhifDisplaySet> {
     const t0 = Date.now();
+    let checked = t0;
     for (;;) {
       this.checkCurrent(seq);
+      // The connection may drop while OHIF loads the study: its lazily loaded
+      // parts then fail and the study never appears. Say so within a second.
+      if (this.unavailable || Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
+        checked = Date.now();
+        await this.failIfAssetsMissing();
+      }
       this.watchErrors();
       const ds = this.tryActiveDisplaySet();
       if (ds && ds.StudyInstanceUID === studyUID && (seriesUIDs.length === 0 || seriesUIDs.includes(ds.SeriesInstanceUID))) {
@@ -497,6 +537,7 @@ export class OhifBridge {
     opts: { mode?: OhifMode; timeoutMs?: number; seq?: number }
   ): Promise<OhifDisplaySet> {
     await this.waitForReady();
+    await this.failIfAssetsMissing();
     this.checkCurrent(opts.seq);
     this.viewerErrors = [];
     this.watchErrors();
@@ -522,6 +563,7 @@ export class OhifBridge {
     let ds: OhifDisplaySet;
     try {
       await this.waitForReady();
+      await this.failIfAssetsMissing();
       if (uids.some((u) => this.win().__tamiasStudies?.includes(u))) {
         // Earlier manifests must not be served to the fresh document.
         for (const k of [...this.registry.manifests.keys()]) if (k !== id) this.registry.manifests.delete(k);
