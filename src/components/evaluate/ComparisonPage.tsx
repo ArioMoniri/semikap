@@ -18,9 +18,13 @@
  */
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Lock, X } from 'lucide-react';
 import { COMPARISON_TYPE_LABELS, MAX_NAME, type Comparison } from '../../lib/benchmark/comparisons';
 import { boundResults } from '../../lib/benchmark/comparison-verdict';
+import { frozenCheck, frozenDay, type FrozenCheck } from '../../lib/benchmark/freeze';
+import { leaderboardFiles } from '../../lib/benchmark/result-sets';
+import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
+import { useRegistry } from '../../lib/registry/useRegistry';
 import { newestPerCase, setAsideText, splitText, type CountedResults } from '../../lib/benchmark/result-sets';
 import {
   CHIP_MEANING,
@@ -51,6 +55,8 @@ import { Table, THead, Td, Th, Tr } from '../ui/Table';
 import { Tabs, tabPanelProps } from '../ui/Tabs';
 import { Term } from '../ui/Term';
 import { RankVerdictChip } from '../ui/VerdictChip';
+import { Tag } from '../ui/Tag';
+import { FreezePanel } from './FreezePanel';
 import { ComparisonAnswer } from '../ComparisonAnswer';
 import { TraceEvalPanel } from '../TraceEvalPanel';
 import { SubgroupsTab } from './ComparisonSubgroups';
@@ -74,7 +80,7 @@ export interface ComparisonViews {
   statistics(paired: PairedComparison, counted: CountedResults, all: readonly BenchmarkRecord[]): ReactNode;
   /** Under Subgroups' "More analysis": completeness, concordance, failures, case review, plots. */
   subgroups(records: BenchmarkRecord[]): ReactNode;
-  /** Governance: model card, Freeze comparison (of this comparison's models, under its name), the reproducibility bundle. */
+  /** Governance: model card, addendum, reference set, CLAIM checklist (the freeze and bundle are FreezePanel's). */
   report(records: BenchmarkRecord[], c: Comparison): ReactNode;
 }
 
@@ -176,8 +182,12 @@ function Loaded({
 }) {
   const rename = useComparisonStore((s) => s.rename);
   const remove = useComparisonStore((s) => s.remove);
+  const unfreeze = useComparisonStore((s) => s.unfreeze);
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
+  const entries = useRegistry();
   const [editing, setEditing] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [unfreezing, setUnfreezing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const tabsId = useId();
 
@@ -190,7 +200,33 @@ function Loaded({
   const boundAll = useSameItems(bound.all) as BenchmarkRecord[];
   const counted = useMemo(() => newestPerCase(boundAll), [boundAll]);
   const boundRecords = counted.records;
-  const paired = usePairedComparison(boundRecords);
+  // A frozen comparison is computed at its frozen settings, read-only.
+  const paired = usePairedComparison(boundRecords, c.frozen?.settings ?? null);
+  // Whether a frozen comparison's results are still the ones it was frozen
+  // with, and still give its statistics. Not before the stored results are
+  // read: until then none are found, which is not a change.
+  const recordsRead = useBenchmarkStore((s) => s.recordsRead);
+  const [check, setCheck] = useState<{ of: unknown; check: FrozenCheck } | null>(null);
+  useEffect(() => {
+    if (!c.frozen || !recordsRead) return;
+    let live = true;
+    const of = c.frozen;
+    void frozenCheck(of, shown, boundRecords).then((x) => {
+      if (live) setCheck({ of, check: x });
+    });
+    return () => {
+      live = false;
+    };
+  }, [c.frozen, shown, boundRecords, recordsRead]);
+  const checkNow = c.frozen && check?.of === c.frozen ? check.check : null;
+  const inputsNow = checkNow?.inputs ?? null;
+  const frozenTagNote = useId();
+  const changedFiles = useMemo(() => {
+    if (!inputsNow || inputsNow.same) return '';
+    const sets = leaderboardFiles(shown);
+    const names = inputsNow.changedFiles.map((k) => sets.find((x) => x.key === k)?.label ?? 'a file no longer stored');
+    return names.join(', ');
+  }, [inputsNow, shown]);
   // The Cases tab counts the rows it shows today, which can differ from the saved count.
   const casesFound = useDeciding(paired).rows.length;
 
@@ -258,6 +294,17 @@ function Loaded({
           description={description}
           actions={
             <>
+              {c.frozen && (
+                <>
+                  <Tag data-testid="frozen-chip" aria-describedby={frozenTagNote}>
+                    <Lock aria-hidden="true" /> Frozen {frozenDay(c.frozen.at)}
+                  </Tag>
+                  <span id={frozenTagNote} className="sr-only">
+                    Its results, reference set, settings and verdict are pinned. Unfreeze it to change them.
+                  </span>
+                  <Button onClick={() => setUnfreezing(true)}>Unfreeze</Button>
+                </>
+              )}
               <Button onClick={() => setEditing(c.name)}>Rename</Button>
               <Button variant="danger" onClick={() => setConfirming(true)}>
                 Delete
@@ -279,7 +326,31 @@ function Loaded({
           }}
         />
       )}
-      {bound.changed && (
+      {unfreezing && c.frozen && (
+        <ConfirmDialog
+          title="Unfreeze this comparison?"
+          description="Its settings can change again, and the bundle waits for the next freeze. The history keeps this freeze."
+          confirmLabel="Unfreeze"
+          cancelLabel="Keep it frozen"
+          onClose={() => setUnfreezing(false)}
+          onConfirm={() => {
+            setUnfreezing(false);
+            const of = c.frozen?.definitionId;
+            if (of) unfreeze(c.id, of).catch((e: unknown) => setError((e as Error).message));
+          }}
+        />
+      )}
+      {inputsNow && !inputsNow.same && (
+        <InlineMessage tone="warning" role="alert">
+          {`The results this comparison was frozen with changed${changedFiles ? ` (${changedFiles})` : ''}${inputsNow.missing ? `; ${count(inputsNow.missing, 'result')} removed` : ''}${inputsNow.labelListChanged ? '; some were scored with another label list' : ''}. What is shown is not the frozen result.`}
+        </InlineMessage>
+      )}
+      {inputsNow?.same && checkNow && !checkNow.outputsSame && (
+        <InlineMessage tone="warning" role="status" data-testid="frozen-outputs-changed">
+          These results were computed differently when frozen. The frozen numbers are in the bundle.
+        </InlineMessage>
+      )}
+      {bound.changed && !c.frozen && (
         <InlineMessage tone="warning">
           These results changed since the comparison was saved. Some of its scores were removed or replaced.
         </InlineMessage>
@@ -336,6 +407,17 @@ function Loaded({
                 ) : (
                   <>
                     <h2 className={H2}>Report</h2>
+                    {profileId && (
+                      <FreezePanel
+                        comparison={c}
+                        all={boundAll}
+                        counted={boundRecords}
+                        settings={paired.settings}
+                        inputs={c.frozen ? inputsNow : null}
+                        profileId={profileId}
+                        entries={entries}
+                      />
+                    )}
                     {views.report(boundRecords, c)}
                   </>
                 ))}

@@ -11,11 +11,14 @@ import { create } from 'zustand';
 import {
   createComparison,
   deleteComparison,
+  freezeComparison,
   listComparisons,
   renameComparison,
+  unfreezeComparison,
   type Comparison,
   type NewComparison,
 } from '../benchmark/comparisons';
+import type { FrozenState } from '../benchmark/freeze';
 import type { AsyncKV } from './profile-data';
 import { useBenchmarkStore } from './benchmarkStore';
 
@@ -34,6 +37,10 @@ interface ComparisonState {
    */
   create(input: NewComparison, profileId?: string): Promise<Comparison>;
   rename(id: string, name: string): Promise<void>;
+  /** Freeze one comparison with what lib/benchmark/freeze.ts pinned. */
+  freeze(id: string, frozen: FrozenState): Promise<void>;
+  /** Unfreeze it, if `definitionId` is still its freeze: its settings can change again. */
+  unfreeze(id: string, definitionId: string): Promise<void>;
   /** Delete one comparison, or several (clearing their results). */
   remove(id: string | readonly string[]): Promise<void>;
 }
@@ -65,6 +72,18 @@ export const useComparisonStore = create<ComparisonState>((set, get) => ({
     const profileId = get().profileId;
     if (!profileId) return;
     const c = await renameComparison(profileId, id, name, { store: backing });
+    if (c && get().profileId === profileId) set({ list: [c, ...get().list.filter((x) => x.id !== id)] });
+  },
+  freeze: async (id, frozen) => {
+    const profileId = get().profileId;
+    if (!profileId) return;
+    const c = await freezeComparison(profileId, id, frozen, { store: backing });
+    if (c && get().profileId === profileId) set({ list: [c, ...get().list.filter((x) => x.id !== id)] });
+  },
+  unfreeze: async (id, definitionId) => {
+    const profileId = get().profileId;
+    if (!profileId) return;
+    const c = await unfreezeComparison(profileId, id, definitionId, { store: backing });
     if (c && get().profileId === profileId) set({ list: [c, ...get().list.filter((x) => x.id !== id)] });
   },
   remove: async (id) => {

@@ -50,6 +50,11 @@ interface BenchmarkState {
   showReaderCasesOf(profileId: string | null): Promise<void>;
 
   records: BenchmarkRecord[];
+  /**
+   * The active profile's records have been read (or set) since it became
+   * active: until then an empty list means "not read yet", not "none".
+   */
+  recordsRead: boolean;
   setRecords(r: BenchmarkRecord[]): void;
   addRecord(r: BenchmarkRecord): void;
 
@@ -69,7 +74,7 @@ export const useBenchmarkStore = create<BenchmarkState>((set, get) => ({
   // The previous profile's records go in the same update: a screen that reads
   // the id and the records together never sees the new id with old records.
   // The caller loads the new profile's records next (WorkspacePicker).
-  setCurrentProfile: (id) => set({ currentProfileId: id, reference: null, readerCases: [], records: [] }),
+  setCurrentProfile: (id) => set({ currentProfileId: id, reference: null, readerCases: [], records: [], recordsRead: false }),
 
   reference: null,
   setReference: (r) => set({ reference: r }),
@@ -91,7 +96,8 @@ export const useBenchmarkStore = create<BenchmarkState>((set, get) => ({
   },
 
   records: [],
-  setRecords: (r) => set({ records: r }),
+  recordsRead: false,
+  setRecords: (r) => set({ records: r, recordsRead: true }),
   addRecord: (r) => set((s) => ({ records: [...s.records, r] })),
 
   tick: 0,
