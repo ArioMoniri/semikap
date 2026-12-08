@@ -2,9 +2,10 @@
  * Library › Label lists › Details: the selected list's labels, edited in
  * place (colour, name, guideline; saved when a field is left), reordered by
  * drag or with Move up and Move down (the handle also moves with the arrow
- * keys), and retired rather than deleted, so a value is never reused. One
- * Checks chip for coded concepts marked for checking. Actions: use the list,
- * export the JSON, rename, delete (asks first).
+ * keys; each move is announced), and retired rather than deleted, so a value
+ * is never reused (Undo for 10 s; retired labels are listed, folded). One
+ * Checks chip for coded concepts marked for checking. Actions: use the list
+ * for scoring, export the JSON, rename, delete (asks first).
  */
 
 import { useEffect, useState, type DragEvent, type KeyboardEvent } from 'react';
@@ -16,8 +17,10 @@ import {
   moveLabel,
   orderedLabels,
   renameList,
+  restoreListLabel,
   retireListLabel,
   updateListLabel,
+  usedBy,
   type LabelList,
   type LabelListsRecord,
 } from '../../lib/labels/lists';
@@ -127,7 +130,7 @@ function LabelRow({
           value={guideline}
           onChange={(e) => setGuideline(e.target.value)}
           onBlur={saveGuideline}
-          rows={2}
+          rows={3}
           placeholder="Guideline for readers"
           aria-label={`Guideline for ${label.name}`}
           className="w-full rounded-sm border border-line-control bg-raised px-2 py-1 text-body-sm text-fg placeholder:text-subtle"
@@ -148,7 +151,19 @@ function LabelRow({
   );
 }
 
-export function LabelListDetails({ list, active, onDeleted }: { list: LabelList; active: boolean; onDeleted(): void }) {
+export function LabelListDetails({
+  list,
+  active,
+  annotating,
+  onDeleted,
+}: {
+  list: LabelList;
+  /** Results are scored with it. */
+  active: boolean;
+  /** Review › Segment names new segments from it. */
+  annotating: boolean;
+  onDeleted(): void;
+}) {
   const update = useLabelSchemaStore((s) => s.update);
   const setActive = useLabelSchemaStore((s) => s.setActive);
   const [status, setStatus] = useState<string | null>(null);
@@ -159,14 +174,14 @@ export function LabelListDetails({ list, active, onDeleted }: { list: LabelList;
   const [dragging, setDragging] = useState<number | null>(null);
   const labels = orderedLabels(list);
   const toCheck = codesToCheck(list.schema);
-  const retired = list.schema.labels.length - labels.length;
+  const retired = list.schema.labels.filter((l) => l.retired);
 
-  /** Apply a change; says Saved, or shows why not. */
-  function apply(fn: (r: LabelListsRecord) => LabelListsRecord): boolean {
+  /** Apply a change; says `said` (Saved by default), or shows why not. */
+  function apply(fn: (r: LabelListsRecord) => LabelListsRecord, said = 'Saved.'): boolean {
     try {
       update(fn);
       setError(null);
-      setStatus('Saved.');
+      setStatus(said);
       return true;
     } catch (e) {
       setStatus(null);
@@ -175,8 +190,13 @@ export function LabelListDetails({ list, active, onDeleted }: { list: LabelList;
     }
   }
 
+  /** "<name> moved to <pos> of <n>." for the live region. */
+  const movedTo = (value: number, to: number) => `${labels.find((l) => l.value === value)?.name ?? 'Label'} moved to ${to + 1} of ${labels.length}.`;
+
   function move(value: number, delta: -1 | 1, fromHandle = false) {
-    apply((r) => moveLabel(r, list.id, value, delta, now()));
+    const to = labels.findIndex((l) => l.value === value) + delta;
+    if (to < 0 || to >= labels.length) return;
+    apply((r) => moveLabel(r, list.id, value, delta, now()), movedTo(value, to));
     // The handle keeps focus, so the arrow keys go on moving the same label.
     if (fromHandle) requestAnimationFrame(() => handleOf(value)?.focus());
   }
@@ -192,8 +212,18 @@ export function LabelListDetails({ list, active, onDeleted }: { list: LabelList;
       let next = r;
       for (let i = from; i !== to; i += delta) next = moveLabel(next, list.id, value, delta, now());
       return next;
-    });
+    }, movedTo(value, to));
     setDragging(null);
+  }
+
+  /** Retire a label; Undo, for 10 seconds, puts it back where it was. */
+  function retire(label: SchemaLabel) {
+    const index = labels.findIndex((l) => l.value === label.value);
+    if (!apply((r) => retireListLabel(r, list.id, label.value, now()), `Retired ${label.name}.`)) return;
+    toast(`Retired ${label.name}.`, 'neutral', {
+      durationMs: 10_000,
+      action: { label: 'Undo', run: () => apply((r) => restoreListLabel(r, list.id, label.value, now(), index), `${label.name} is back.`) },
+    });
   }
 
   function addLabel() {
@@ -214,7 +244,7 @@ export function LabelListDetails({ list, active, onDeleted }: { list: LabelList;
             <h2 className="text-title font-semibold text-fg">{list.schema.name}</h2>
             <div className="text-body-sm text-muted">
               {count(labels.length, 'label')}
-              {active ? ' · Used in Review and Evaluate' : ''}
+              {active || annotating ? ` · Used in ${usedBy(active, annotating)}` : ''}
             </div>
           </div>
         ) : (
@@ -278,7 +308,7 @@ export function LabelListDetails({ list, active, onDeleted }: { list: LabelList;
             last={i === labels.length - 1}
             onPatch={(p) => apply((r) => updateListLabel(r, list.id, l.value, p, now()))}
             onMove={(d, h) => move(l.value, d, h)}
-            onRetire={() => apply((r) => retireListLabel(r, list.id, l.value, now()))}
+            onRetire={() => retire(l)}
             onDragStart={() => setDragging(l.value)}
             onDropOn={() => dropOn(l.value)}
           />
@@ -304,11 +334,22 @@ export function LabelListDetails({ list, active, onDeleted }: { list: LabelList;
         <KeyValue
           rows={[
             ['Labels', labels.length],
-            ['Retired', retired === 0 ? 'None' : retired],
+            ['Retired', retired.length === 0 ? 'None' : retired.length],
             ['Added', formatDate(list.addedAt)],
             ['Updated', formatDate(list.updatedAt)],
           ]}
         />
+        {retired.length > 0 && (
+          <CollapsibleSection title="Retired labels" trailing={retired.length} className="-mx-3 mt-2 border-b-0 border-t">
+            <ul aria-label="Retired labels" className="space-y-1 text-body-sm text-muted">
+              {retired.map((l) => (
+                <li key={l.value}>
+                  {l.name} <span className="text-subtle">(value {l.value})</span>
+                </li>
+              ))}
+            </ul>
+          </CollapsibleSection>
+        )}
       </div>
       <CollapsibleSection
         title="Checks"
@@ -331,7 +372,7 @@ export function LabelListDetails({ list, active, onDeleted }: { list: LabelList;
           <p className="text-body-sm text-muted">No coded concept is marked for checking.</p>
         )}
         <p className="pt-2 text-caption text-subtle">
-          Codes go into DICOM-SEG exports. To change them, edit the exported file and import it as a new list.
+          Codes go into the segmentation export. To change them, edit the exported file and import it as a new list.
         </p>
       </CollapsibleSection>
       <p className="px-3 py-3 text-caption text-subtle">Retired labels keep their values, so a value is never given to another label.</p>
@@ -351,7 +392,11 @@ export function LabelListDetails({ list, active, onDeleted }: { list: LabelList;
             toast(`Deleted ${list.schema.name}.`, 'success');
           }}
           onClose={() => setConfirming(false)}
-          description={active ? 'It is the list in use; Review and Evaluate then use none.' : 'It goes from this profile’s Library.'}
+          description={
+            active || annotating
+              ? `It is in use in ${usedBy(active, annotating)}, which then use${active && annotating ? '' : 's'} none.`
+              : 'It goes from this profile’s Library.'
+          }
         >
           <p className="text-body-sm text-muted">Segments already made keep their names and colours.</p>
         </ConfirmDialog>

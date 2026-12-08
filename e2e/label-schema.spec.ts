@@ -57,13 +57,22 @@ test('an example list is added, edited, reordered with the keyboard, exported an
   await page.keyboard.press('ArrowUp');
   await expect.poll(() => labelOrder(page)).toEqual(['Liver parenchyma', 'Right kidney', 'Spleen', 'Left kidney', 'Pancreas', 'Hepatic vessels']);
   await expect(details(page).getByRole('button', { name: 'Reorder Right kidney' })).toBeFocused();
+  await expect(details(page).getByRole('status')).toHaveText('Right kidney moved to 2 of 6.');
   await details(page).getByRole('button', { name: 'Move Liver parenchyma down' }).focus();
   await page.keyboard.press('Enter');
   await expect.poll(() => labelOrder(page)).toEqual(['Right kidney', 'Liver parenchyma', 'Spleen', 'Left kidney', 'Pancreas', 'Hepatic vessels']);
 
   // Retire, not delete: the label leaves the list, its value stays reserved.
+  // Undo, for 10 seconds, puts it back where it was.
+  await details(page).getByRole('button', { name: 'Retire Spleen' }).click();
+  await expect.poll(() => labelOrder(page)).toEqual(['Right kidney', 'Liver parenchyma', 'Left kidney', 'Pancreas', 'Hepatic vessels']);
+  await page.getByRole('status').filter({ hasText: 'Retired Spleen.' }).getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => labelOrder(page)).toEqual(['Right kidney', 'Liver parenchyma', 'Spleen', 'Left kidney', 'Pancreas', 'Hepatic vessels']);
   await details(page).getByRole('button', { name: 'Retire Hepatic vessels' }).click();
   await expect.poll(() => labelOrder(page)).toEqual(['Right kidney', 'Liver parenchyma', 'Spleen', 'Left kidney', 'Pancreas']);
+  // Retired labels are listed, folded, under their count.
+  await details(page).getByRole('button', { name: /Retired labels/ }).click();
+  await expect(details(page).getByRole('list', { name: 'Retired labels' })).toContainText('Hepatic vessels');
 
   const first = await exportList(page);
   expect(first.name).toBe('abdominal-organs-ct.labelschema.json');
@@ -71,6 +80,8 @@ test('an example list is added, edited, reordered with the keyboard, exported an
   expect(first.json.schema).toBe('tamias.labelschema.v1');
   const liver = first.json.labels.find((l) => l.value === 1)!;
   expect(liver).toMatchObject({ name: 'Liver parenchyma', description: 'Exclude the gallbladder and the IVC.' });
+  // The old name stays as a synonym, so files and segments named "Liver" still match.
+  expect((liver as { synonyms?: string[] }).synonyms).toContain('Liver');
   expect(liver.category).toEqual(example.labels[0]!.category);
   expect(liver.type).toEqual(example.labels[0]!.type);
   expect(first.json.labels.find((l) => l.value === 6)).toMatchObject({ name: 'Hepatic vessels', retired: true });

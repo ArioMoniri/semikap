@@ -230,7 +230,7 @@ async function placeProbe(page: Page, frame: Frame, target: Target): Promise<voi
   await expect.poll(() => probeCount(frame)).toBe(1);
 }
 
-/** Add a bundled example label list in Library › Label lists; the first one added becomes active. */
+/** Add a bundled example label list in Library › Label lists; the first one added is used for scoring and for new segments. */
 async function addExampleList(page: Page, name: string): Promise<void> {
   await page.goto('/#/library/labels');
   const region = page.getByRole('region', { name: 'Label lists' });
@@ -266,10 +266,15 @@ test.describe('Annotate: the label list in Review › Segment (#94)', () => {
     await expect(chooser.locator('option:checked')).toHaveText('Brain AVM (CT angiography)');
     await expect(segment.getByText('Choose a label list, or add an example list')).toHaveCount(0);
 
-    // Choosing another list makes it the active one, in Library too.
+    // Choosing another list names new segments only: scoring keeps the list chosen in Library.
+    await expect(segment.getByText('Only affects new segments. Scores use the list chosen in Library.')).toBeVisible();
     await chooser.selectOption({ label: 'Lung nodules (CT)' });
     await segment.getByRole('link', { name: 'Manage in Library' }).click();
-    await expect(page.getByRole('table', { name: 'Label lists' }).getByRole('row', { name: /Lung nodules/ })).toContainText('Review and Evaluate');
+    const table = page.getByRole('table', { name: 'Label lists' });
+    await expect(table.getByRole('row', { name: /Lung nodules/ })).toContainText('Review');
+    await expect(table.getByRole('row', { name: /Lung nodules/ })).not.toContainText('Evaluate');
+    await expect(table.getByRole('row', { name: /Brain AVM/ })).toContainText('Evaluate');
+    await expect(table.getByRole('row', { name: /Brain AVM/ })).not.toContainText('Review');
     expect(errors).toEqual([]);
   });
 });
@@ -285,7 +290,7 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
     page.on('pageerror', (e) => errors.push(e.message));
     const requests: string[] = [];
     page.on('request', (r) => requests.push(r.url()));
-    // New segments take the first label's name and colour from the active list.
+    // New segments take the first label's name and colour from the list chosen in Segment.
     await addExampleList(page, 'Brain AVM (CT angiography)');
     await page.goto('/#/radiology');
     await waitForViewer(page);

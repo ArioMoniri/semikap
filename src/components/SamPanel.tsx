@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Comlink from 'comlink';
 import {
   Sparkles,
@@ -46,7 +46,7 @@ import {
 } from '../lib/ohif/planes';
 import { watchWorker } from '../lib/diagnostics/crash-log';
 import { useLabelSchemaStore } from '../lib/labels/store';
-import { activeList, orderedLabels, segmentLabel } from '../lib/labels/lists';
+import { annotationList, chosenLabelValue, orderedLabels, segmentLabel } from '../lib/labels/lists';
 import type { SchemaLabel } from '../lib/labels/schema';
 import { LabelListChooser } from './LabelListChooser';
 
@@ -117,12 +117,27 @@ export function SamPanel() {
   >([]);
 
   const [maskColor, setMaskColor] = useState<string>(MASK_COLORS[0]!.id);
-  /** The active label list names and colours new segments (#94); without one, "SAM mask" in the chosen colour. */
-  const labelList = useLabelSchemaStore((s) => activeList(s.record));
-  const [labelValue, setLabelValue] = useState<number | null>(null);
-  const fromList = labelList ? segmentLabel(labelList, labelValue) : null;
-  const segLabel = fromList?.label ?? 'SAM mask';
-  const segColor = fromList?.color ?? maskColor;
+  /**
+   * The annotation list (chosen here, #94) names and colours new segments;
+   * without one, "SAM mask" in the chosen colour. Scoring is not affected.
+   */
+  const labelList = useLabelSchemaStore((s) => annotationList(s.record));
+  const [chosen, setChosen] = useState<{ listId: string; value: number } | null>(null);
+  const labelValue = chosenLabelValue(labelList, chosen);
+  const setLabelValue = useCallback(
+    (value: number | null) => setChosen(labelList && value !== null ? { listId: labelList.id, value } : null),
+    [labelList]
+  );
+  /** The committed segment: its name and colour, and the list and value it came from, so its export finds the label after a rename. */
+  const segment = useMemo(() => {
+    const fromList = labelList ? segmentLabel(labelList, labelValue) : null;
+    return {
+      index: 1,
+      label: fromList?.label ?? 'SAM mask',
+      color: fromList?.color ?? maskColor,
+      ...(labelList && fromList ? { labelListId: labelList.id, labelValue: fromList.value } : {}),
+    };
+  }, [labelList, labelValue, maskColor]);
   /** Pixel data of the displayed series, read once per series. */
   const volRef = useRef<OhifVolume | null>(null);
   const loadVolume = useCallback(async (): Promise<OhifVolume> => {
@@ -571,7 +586,7 @@ export function SamPanel() {
         labels: full,
         dims: vol.dims,
         name: `SAM ${plane.orientation} slice ${plane.index + 1}`,
-        segments: [{ index: 1, label: segLabel, color: segColor }],
+        segments: [segment],
         // Prompted by a person: SEMIAUTOMATIC even before any edit.
         ...(sam.manifest ? { algorithm: { name: sam.manifest.name, version: sam.manifest.version, type: 'SEMIAUTOMATIC' as const } } : {}),
         displaySetInstanceUID: vol.displaySetInstanceUID,
@@ -582,7 +597,7 @@ export function SamPanel() {
     }
     setSam({ preview: null });
     void appendAudit({ kind: 'export', message: 'SAM mask added to the viewer as a segmentation' });
-  }, [sam, setSam, pushError, segLabel, segColor, loadVolume]);
+  }, [sam, setSam, pushError, segment, loadVolume]);
 
   /**
    * Phase D — cross-slice propagation. Given the user has a committed
@@ -701,7 +716,7 @@ export function SamPanel() {
           labels: multi,
           dims: vol.dims,
           name: `SAM propagated (${startPlane.orientation} slice ${startZ + 1} ±${radius})`,
-          segments: [{ index: 1, label: segLabel, color: segColor }],
+          segments: [segment],
           ...(sam.manifest ? { algorithm: { name: sam.manifest.name, version: sam.manifest.version, type: 'SEMIAUTOMATIC' as const } } : {}),
           displaySetInstanceUID: vol.displaySetInstanceUID,
         });
@@ -714,7 +729,7 @@ export function SamPanel() {
         message: `SAM propagated mask across ${sliceOrder.length + 1} slices (z=${startZ} ±${radius})`,
       });
     },
-    [sam, setSam, pushError, segLabel, segColor, loadVolume]
+    [sam, setSam, pushError, segment, loadVolume]
   );
 
   const handleForget = useCallback(() => {
@@ -935,7 +950,7 @@ function ReadyView(props: {
   /** Colour of the OHIF segment created on commit (CSS hex). */
   maskColor: string;
   setMaskColor: (c: string) => void;
-  /** The active label list's labels, in its order; null without one (then the colour is chosen). */
+  /** The annotation list's labels, in its order; null without one (then the colour is chosen). */
   labels: SchemaLabel[] | null;
   /** The label new segments take; null for the first. */
   labelValue: number | null;
@@ -1062,7 +1077,7 @@ function ReadyView(props: {
           </div>
 
           {labels && labels.length > 0 ? (
-            /* The label (name and colour) of the segment added on commit, from the active list. */
+            /* The label (name and colour) of the segment added on commit, from the annotation list. */
             <div className="flex items-center gap-1.5">
               <label className="text-caption text-muted" htmlFor="sam-label">
                 Label

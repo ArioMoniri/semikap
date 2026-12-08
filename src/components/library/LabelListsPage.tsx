@@ -9,7 +9,7 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react';
 import { FileJson, Plus } from 'lucide-react';
 import { useLabelSchemaStore } from '../../lib/labels/store';
-import { addList, newListId, uniqueListName, type LabelList, type LabelListsRecord } from '../../lib/labels/lists';
+import { addList, newListId, uniqueListName, usedBy, type LabelList, type LabelListsRecord } from '../../lib/labels/lists';
 import { activeLabels, parseLabelSchema, parseLabelSchemaJson, type LabelSchema } from '../../lib/labels/schema';
 import { EXAMPLE_LABEL_SCHEMAS } from '../../lib/labels/examples';
 import { cn } from '../../lib/ui/cn';
@@ -131,6 +131,7 @@ export function LabelListsPage() {
   const titleId = useId();
   const lists = useLabelSchemaStore((s) => s.lists);
   const activeId = useLabelSchemaStore((s) => s.record.activeId);
+  const annotationId = useLabelSchemaStore((s) => s.record.annotationId);
   const profileId = useLabelSchemaStore((s) => s.profileId);
   const update = useLabelSchemaStore((s) => s.update);
   const [selected, setSelected] = useState<string | null>(null);
@@ -166,7 +167,7 @@ export function LabelListsPage() {
           <PageHeader
             titleId={titleId}
             title="Label lists"
-            description="Names, colours and guidelines for segments. Choose the list to use in Review › Segment."
+            description="Names, colours and guidelines for segments. Review › Segment names new segments from its chosen list."
             wrapActions
             actions={
               <>
@@ -220,7 +221,7 @@ export function LabelListsPage() {
                           </button>
                         </Td>
                         <Td numeric>{activeLabels(l.schema).length}</Td>
-                        <Td className="text-muted">{l.id === activeId ? 'Review and Evaluate' : 'Not in use'}</Td>
+                        <Td className="text-muted">{usedBy(l.id === activeId, l.id === annotationId)}</Td>
                         <Td className="whitespace-nowrap text-muted">{formatDate(l.updatedAt)}</Td>
                       </Tr>
                     );
@@ -228,7 +229,7 @@ export function LabelListsPage() {
                 </tbody>
               </Table>
               <p className="text-caption text-subtle">
-                {count(lists.length, 'label list')}. The list in use names new segments and is matched against model outputs.
+                {count(lists.length, 'label list')}. Evaluate scores with the list chosen with Use this list.
               </p>
             </div>
           )}
@@ -237,7 +238,13 @@ export function LabelListsPage() {
       {!empty && (
         <InspectorFrame label="Details">
           {current ? (
-            <LabelListDetails key={current.id} list={current} active={current.id === activeId} onDeleted={() => setSelected(null)} />
+            <LabelListDetails
+              key={current.id}
+              list={current}
+              active={current.id === activeId}
+              annotating={current.id === annotationId}
+              onDeleted={() => setSelected(null)}
+            />
           ) : (
             <p className="px-3 py-3 text-body text-muted">Select a label list to see and edit its labels.</p>
           )}

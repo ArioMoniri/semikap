@@ -1,7 +1,8 @@
 /**
- * Review › Segment: the one label list chooser (#94). The active list names
- * and colours new segments, and is the list Run, Export and Evaluate match
- * labels against. Lists are managed in Library › Label lists.
+ * Review › Segment: the annotation list chooser (#94). The list chosen here
+ * names and colours new segments, and nothing else: the list results are
+ * scored with is chosen in Library ("Use this list"). Lists are managed in
+ * Library › Label lists.
  *
  * Home's Annotate (`?annotate=1`, the `radiology-annotate` picker) focuses
  * the chooser, or the link to add a list when there is none.
@@ -26,8 +27,8 @@ function focusSoon(get: () => HTMLElement | null, frames = 60): void {
 
 export function LabelListChooser() {
   const lists = useLabelSchemaStore((s) => s.lists);
-  const activeId = useLabelSchemaStore((s) => s.record.activeId);
-  const setActive = useLabelSchemaStore((s) => s.setActive);
+  const annotationId = useLabelSchemaStore((s) => s.record.annotationId);
+  const setAnnotation = useLabelSchemaStore((s) => s.setAnnotation);
   const target = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -39,19 +40,19 @@ export function LabelListChooser() {
     return () => window.removeEventListener(REOPEN_EVENT, take);
   }, []);
 
-  const asks = !activeId;
+  const asks = !annotationId;
   return (
     <div className="space-y-1.5">
       {lists.length > 0 && (
         <div className="space-y-1">
-          <Field label="Label list">
+          <Field label="Label list" help="Only affects new segments. Scores use the list chosen in Library.">
             <Select
               ref={(el) => {
                 target.current = el;
               }}
               data-reopen="radiology-annotate"
-              value={activeId ?? ''}
-              onChange={(e) => setActive(e.target.value || null)}
+              value={annotationId ?? ''}
+              onChange={(e) => setAnnotation(e.target.value || null)}
             >
               <option value="">None: segments are named as you go</option>
               {lists.map((l) => (
