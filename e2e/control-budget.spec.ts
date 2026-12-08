@@ -65,13 +65,17 @@ test('every empty Monitor page stays within the control budget', async ({ page }
   await checkPages(page, 'Monitor', '/#/monitor/overview', 5);
 });
 
-test('the empty Library stays within the control budget', async ({ page }) => {
-  // Library has one page (Models), so it has no page list; the whole workspace is counted.
-  await page.goto('/#/library/models');
-  const library = page.getByRole('main', { name: 'Library' });
-  await expect(library.getByRole('heading', { level: 1, name: 'Models' })).toBeVisible();
-  await expect(library.getByText('No models yet')).toBeVisible();
-  const counts = await countControls(library);
-  expect(counts.controls, 'Library: controls').toBeLessThanOrEqual(12);
-  expect(counts.disabled, 'Library: disabled controls').toBe(0);
+test('every empty Library page stays within the control budget', async ({ page }) => {
+  // Library's page list: Models and Datasets.
+  await checkPages(page, 'Library', '/#/library/models', 2);
+  // Empty pages offer no disabled control.
+  for (const [url, title, empty] of [
+    ['/#/library/models', 'Models', 'No models yet'],
+    ['/#/library/datasets', 'Datasets', 'No datasets yet'],
+  ] as const) {
+    await page.goto(url);
+    const region = page.getByRole('region', { name: title, exact: true });
+    await expect(region.getByText(empty)).toBeVisible();
+    expect((await countControls(region)).disabled, `${title}: disabled controls`).toBe(0);
+  }
 });

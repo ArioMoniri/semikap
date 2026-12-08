@@ -55,15 +55,18 @@ export function PageHeader({
   description,
   actions,
   titleId,
+  wrapActions,
 }: {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
   /** id of the h1, for a region labelled by the page title. */
   titleId?: string;
+  /** The actions move below the description when both do not fit on one line. */
+  wrapActions?: boolean;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4 pb-4">
+    <div className={cn('flex items-start justify-between gap-x-4 pb-4', wrapActions && 'flex-wrap gap-y-3')}>
       <div className="min-w-0 space-y-1">
         <h1 id={titleId} className="text-heading font-semibold text-fg">
           {title}

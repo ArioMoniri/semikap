@@ -305,6 +305,8 @@ Issue: #96.
 
 **Depends on:** **after #90**, P3-3, P3-5.
 
+**Note from P3-3 (#93):** a Library dataset has two hashes. The version id is the SHA-256 of the whole stored case list; the case list fingerprint (`computeDatasetLockV2(manifest, {})`) covers case ids and reference names only. Neither hashes file contents, and for an imported manifest both are over pseudonymised ids, so neither equals the governance or bundle reference lock. Store the version id here, and do not present either as a lock of the files.
+
 ### P3-7. Freeze a comparison and download its reproducibility bundle (spec PR 18)
 
 Issue: #97.
@@ -330,6 +332,8 @@ Issue: #97.
 **Files touched:** `src/components/evaluate/ComparisonPage.tsx`, new `src/components/evaluate/BundleSheet.tsx`, `src/components/BenchmarkGovernancePanel.tsx`, `src/lib/benchmark/{comparisons,bundle,definition}.ts`, `src/components/ExportPanel.tsx` (one label), `src/lib/ui/{glossary,commands}.ts`, tests, `CHANGELOG.md`.
 
 **Depends on:** **after #90**. Better after P3-6 (dataset fingerprint in the freeze), but not blocked by it.
+
+**Note from P3-3 (#93):** the dataset's version id and case list fingerprint hash no file contents (see P3-6). A frozen comparison must also pin the reference and image file hashes (the governance reference lock with its per-file SHA-256), so that a changed mask under the same case list is caught. Not built in #93.
 
 ### P3-8. Evaluate type Readers vs AI (spec PR 20; import-based first cut)
 

@@ -58,7 +58,7 @@ export const PANELS = {
   // address only (ROUTE_PANELS): the setup and one saved comparison.
   evaluate: ['comparisons', 'score', 'import', 'leaderboard', 'tasks', 'analysis', 'traces', 'new', 'result'],
   // One list of every model (UX spec §3.5); `?kind=` filters it (library-route.ts).
-  library: ['models'],
+  library: ['models', 'datasets'],
   monitor: ['overview', 'agreement', 'inputs', 'alerts', 'subgroups'],
 } as const satisfies Record<WorkspaceId, readonly string[]>;
 
@@ -124,10 +124,11 @@ const PANEL_ALIASES: { [W in WorkspaceId]: Record<string, PanelId<W>> } = {
   },
   // Task models and Foundation models were two tabs; the old names open the
   // one list, filtered to what the tab showed (LEGACY_LIBRARY_TABS).
-  library: Object.fromEntries(Object.keys(LEGACY_LIBRARY_TABS).map((k) => [k, 'models'])) as Record<
-    string,
-    PanelId<'library'>
-  >,
+  library: {
+    ...(Object.fromEntries(Object.keys(LEGACY_LIBRARY_TABS).map((k) => [k, 'models'])) as Record<string, PanelId<'library'>>),
+    manifest: 'datasets',
+    dataset: 'datasets',
+  },
   monitor: {
     status: 'overview',
     summary: 'overview',
@@ -483,7 +484,7 @@ export function navToHash(nav: NavState): string {
     if (panel === 'new') return `#/evaluate/new/${sub ?? setupPath('type')}`;
     if (panel === 'result') return `#/evaluate/${sub}`;
   }
-  if (nav.view === 'library' && nav.sub.library) return `#/library/models?${nav.sub.library}`;
+  if (nav.view === 'library' && panel === 'models' && nav.sub.library) return `#/library/models?${nav.sub.library}`;
   return panel ? `${base}/${panel}` : base;
 }
 
@@ -523,7 +524,9 @@ function libraryFromHash(nav: NavState, hash: string): NavState | null {
   if (head !== 'library' && legacyView(head) !== 'library') return null;
   const slug = parts[1];
   if (!slug) return showWorkspace(nav, 'library');
-  if (!resolvePanel('library', slug)) return null;
+  const panel = resolvePanel('library', slug);
+  if (!panel) return null;
+  if (panel !== 'models') return selectPanel(nav, 'library', panel);
   const sub = Object.hasOwn(LEGACY_LIBRARY_TABS, slug) ? LEGACY_LIBRARY_TABS[slug]! : kindsSub(parseKinds(query));
   return sub ? selectRoute(nav, 'library', 'models', sub) : selectPanel(nav, 'library', 'models');
 }

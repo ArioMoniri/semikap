@@ -32,6 +32,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   card lists up to 3 rules with model and date and a Decide button that opens that rule's decision
   form in Alerts. The alarm rule moved out of the panel into pure, tested functions
   (`alarmTriggers`, `newAlarmEvents`); audit record kinds and the hash chain are unchanged.
+- **Library › Datasets: several datasets per profile (#93).** Library has a page list, Models and
+  Datasets (`#/library/datasets`, also `#/library/manifest`). "Add a folder of cases" reads DICOM
+  headers on this device and shows a preview (cases, modality mix, references, de-identification)
+  before a typed name is saved; pixel data is not stored and file and folder names are not kept.
+  Import a manifest and Download a template sit in the overflow menu. Details shows the summary,
+  properties, one Checks chip, the history and a short version; Export manifest (CSV) keeps the
+  study year and month and leaves out the name. A saved version never changes: reading the folder
+  again adds a version when any stored field of the case list changes (the version id is a SHA-256
+  of the whole case list; the case list fingerprint covers case ids and references, not file
+  contents). Imported manifests keep ages over 89 as 90 and drop label names. An older saved
+  manifest that cannot be read is left as it is, and the page says so. The one manifest Evaluate › Analysis kept per profile moves into the list on
+  first read, with its cases unchanged; profile delete removes every dataset. Empty, the page offers
+  the bundled synthetic CT as a one-case example set. Palette: "Add a dataset…", "Datasets".
 - **UX Phase 3 plan.** `docs/design/PHASE3_PLAN.md` audits spec PRs 15 to 20 (alerts, input change,
   datasets, label lists, reproducibility bundle, readers vs AI) and orders them as eight PRs, four of
   them after the comparison page (#90). No app code changes.

@@ -65,6 +65,29 @@ export const DETECTION_TEMPLATE: TemplateFile = {
   type: 'application/json',
 };
 
+/**
+ * A dataset manifest (`tamias.dataset.v1`) for Library › Datasets › Import:
+ * one row per case, a reference mask for segmentation. Case ids and file
+ * names are replaced by pseudonyms when it is imported.
+ */
+export const DATASET_MANIFEST_TEMPLATE: TemplateFile = {
+  name: 'tamias-dataset-template.json',
+  text: `${JSON.stringify(
+    {
+      schema: 'tamias.dataset.v1',
+      name: 'My dataset',
+      task: 'segmentation',
+      cases: [
+        { caseId: 'case001', imageName: 'case001.nii.gz', referenceLabelName: 'case001_mask.nii.gz', modality: 'CT', bodyPart: 'ABDOMEN', studyDate: '20240311' },
+        { caseId: 'case002', imageName: 'case002.nii.gz', modality: 'CT', bodyPart: 'ABDOMEN', studyDate: '20240402' },
+      ],
+    },
+    null,
+    2
+  )}\n`,
+  type: 'application/json',
+};
+
 /** Foundation encoders: image file name (path inside the folder) and class. */
 export const FOUNDATION_LABELS_TEMPLATE = csv('tamias-image-labels-template.csv', [
   'file,label',

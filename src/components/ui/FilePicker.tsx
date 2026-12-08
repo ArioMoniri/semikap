@@ -26,6 +26,7 @@ export function FilePicker({
   className,
   testId,
   chosen,
+  reopen,
 }: {
   /** Visible field label. */
   label: ReactNode;
@@ -46,6 +47,8 @@ export function FilePicker({
   testId?: string;
   /** Override the shown file name, e.g. null after the parent clears its state. */
   chosen?: string | null;
+  /** `data-reopen` on the button, so a palette command can focus it. */
+  reopen?: string;
 }) {
   const ids = { input: useId(), label: useId(), status: useId(), help: useId() };
   const input = useRef<HTMLInputElement>(null);
@@ -90,6 +93,7 @@ export function FilePicker({
       <div className="flex min-w-0 items-center gap-2">
         <Button
           disabled={disabled}
+          data-reopen={reopen}
           onClick={() => input.current?.click()}
           aria-describedby={[ids.label, ids.status, help ? ids.help : ''].filter(Boolean).join(' ')}
         >
