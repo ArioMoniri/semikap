@@ -161,7 +161,8 @@ describe('OhifBridge', () => {
     const manifest: DicomJsonManifest = { studies: [{ StudyInstanceUID: 'ST', NumInstances: 2, Modalities: 'CT', series: [] }] };
     await expect(bridge.openManifest(manifest)).resolves.toMatchObject({ displaySetInstanceUID: 'DS1' });
     expect(pushed).toHaveLength(1);
-    expect(changes).toEqual([]);
+    // Told the state at once (available), and nothing since.
+    expect(changes).toEqual([false]);
   });
 
   it('once the viewer is marked unavailable, every open fails at once with "connect once" until it is reloaded', async () => {
@@ -192,7 +193,7 @@ describe('OhifBridge', () => {
     setTimeout(() => (offline = true), 200);
     await expect(opening).rejects.toThrow(CONNECT_ONCE);
     expect(Date.now() - t0).toBeLessThan(3_000);
-    expect(changes).toEqual([true]);
+    expect(changes).toEqual([false, true]);
   });
 
   it('a viewer script that fails to load offline ends the wait within about a second', async () => {

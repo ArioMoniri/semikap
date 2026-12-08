@@ -12,6 +12,7 @@ import {
   looksLikeAssetFailure,
   offlineExplanation,
   ownFileFetchFailure,
+  viewerReloadDelayMs,
   packSize,
   runtimeCacheState,
   packStatus,
@@ -216,5 +217,11 @@ describe('runtimeCacheState', () => {
     expect(await runtimeCacheState({ controlled: true, lookup, pack: PACK })).toBe(false);
     const has = { match: async (u: string) => (u.includes('ort-wasm') ? new Response('x') : undefined) };
     expect(await runtimeCacheState({ controlled: true, lookup: has, pack: PACK })).toBe(true);
+  });
+});
+
+describe('viewerReloadDelayMs', () => {
+  it('backs off over four more reloads after a reload made on "online" failed, then gives up', () => {
+    expect([0, 1, 2, 3, 4, 5].map(viewerReloadDelayMs)).toEqual([null, 1_000, 2_000, 4_000, 8_000, null]);
   });
 });

@@ -37,6 +37,21 @@ describe('OhifBridge when the viewer cannot load', () => {
     await expect(bridge.waitForReady(10)).rejects.toThrow(/Timed out/);
   });
 
+  it('tells a listener that subscribes after the viewer was marked unavailable', () => {
+    // Offline, the iframe's error page can load (and the shell mark the viewer
+    // unavailable) before the shell's listener is subscribed. Told only of
+    // later changes, the store stayed at "Starting viewer…" for good.
+    const bridge = new OhifBridge(() => crossOrigin as never, registry, 'http://app.test');
+    bridge.setUnavailable(true);
+    const seen: boolean[] = [];
+    const off = bridge.onUnavailableChange((on) => seen.push(on));
+    bridge.setUnavailable(true); // marked again: not a change
+    bridge.setUnavailable(false);
+    off();
+    bridge.setUnavailable(true);
+    expect(seen).toEqual([true, false]);
+  });
+
   it('offline while the viewer is still starting, with viewer files missing, the wait ends once nothing moves', async () => {
     const bridge = new OhifBridge(() => null, registry, 'http://app.test');
     bridge.offlineAssetsMissing = async () => true;

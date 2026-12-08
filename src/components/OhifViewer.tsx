@@ -5,7 +5,7 @@ import { onViewerLoaded, syncActiveSeries, syncSegmentations } from '../lib/ohif
 import { pickFiles, readDroppedFiles, type PickedFile } from '../lib/fs/filesystem';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
-import { CONNECT_ONCE, offlineExplanation, viewerMissingOffline } from '../lib/offline/assets';
+import { CONNECT_ONCE, offlineExplanation, viewerMissingOffline, viewerReloadDelayMs } from '../lib/offline/assets';
 import { isTauri } from '../lib/desktop/updater';
 
 /** How long the viewer may take to start offline before the shell checks why. */
@@ -49,17 +49,28 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
   // also marks the viewer unavailable when an open fails that way.
   const markUnavailable = useCallback((on: boolean) => ohifBridge.setUnavailable(on), []);
   useEffect(() => ohifBridge.onUnavailableChange((on) => useAppStore.getState().setViewerUnavailable(on)), []);
+  // Reloads of the viewer that failed since the last retry (null: no retry in progress).
+  const reloadFailures = useRef<number | null>(null);
+  const reloadTimer = useRef<number | undefined>(undefined);
   // A fresh viewer document: one whose lazily loaded parts failed offline stays broken.
-  const retry = useCallback(() => {
+  // The old document is going away: not ready until the new one is.
+  const reload = useCallback(() => {
+    window.clearTimeout(reloadTimer.current);
     markUnavailable(false);
+    setViewerReady(false);
     const frame = frameRef.current;
     if (frame) frame.src = '/ohif/';
-  }, [markUnavailable]);
+  }, [markUnavailable, setViewerReady]);
+  const retry = useCallback(() => {
+    reloadFailures.current = 0;
+    reload();
+  }, [reload]);
   useEffect(() => {
     if (!unavailable) return;
     window.addEventListener('online', retry);
     return () => window.removeEventListener('online', retry);
   }, [unavailable, retry]);
+  useEffect(() => () => window.clearTimeout(reloadTimer.current), []);
 
   const setFrame = useCallback((el: HTMLIFrameElement | null) => {
     frameRef.current = el;
@@ -120,10 +131,21 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
       page = null;
     }
     if (!page && !isTauri()) {
-      if (navigator.onLine === false) markUnavailable(true);
-      else pushError(VIEWER_LOAD_FAILED);
+      setViewerReady(false);
+      if (navigator.onLine === false) {
+        markUnavailable(true);
+        return;
+      }
+      // Back online, but the reload did not get through yet: try again shortly.
+      const delay = reloadFailures.current === null ? null : viewerReloadDelayMs(++reloadFailures.current);
+      if (delay !== null) reloadTimer.current = window.setTimeout(reload, delay);
+      else {
+        reloadFailures.current = null;
+        pushError(VIEWER_LOAD_FAILED);
+      }
       return;
     }
+    reloadFailures.current = null;
     setLoadKey((k) => k + 1);
     try {
       const doc = frameRef.current?.contentDocument;
@@ -133,7 +155,7 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
     } catch {
       /* cross-origin (should not happen): drop target still works from the shell */
     }
-  }, [markUnavailable, pushError]);
+  }, [markUnavailable, pushError, reload, setViewerReady]);
 
   const chooseFiles = useCallback(async () => {
     const files = await pickFiles(IMAGE_ACCEPT, { anyFile: true });

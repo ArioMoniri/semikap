@@ -323,9 +323,16 @@ export class OhifBridge {
     this.unavailableListeners.forEach((cb) => cb(on));
   }
 
-  /** Called whenever the viewer becomes unavailable or available again. Returns an unsubscribe. */
+  /**
+   * Called at once with whether the viewer is unavailable now, then whenever
+   * that changes. Returns an unsubscribe. The current state matters: the
+   * viewer iframe can fail (the browser's error page offline) and be marked
+   * unavailable before the shell subscribes; told only of later changes, the
+   * shell then showed "Starting viewer…" for good.
+   */
   onUnavailableChange(cb: (on: boolean) => void): () => void {
     this.unavailableListeners.add(cb);
+    cb(this.unavailable);
     return () => this.unavailableListeners.delete(cb);
   }
 

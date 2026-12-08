@@ -251,6 +251,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   OHIF was still replacing the SEG viewport with the image series, so the move could be lost and
   the study stayed on the SEG's first segmented slice (often an almost empty edge slice). It now
   waits for OHIF to finish that viewport, then moves. Seen as an intermittent e2e failure under load.
+- **Offline, the viewer says "connect once" instead of "Starting viewer…" for good.** When the
+  viewer's page failed before the shell started listening, the shell was never told. Back online,
+  a viewer reload that fails because the connection is not quite back is tried again after 1, 2, 4
+  and 8 s, and the viewer no longer says "No study open" while it is reloading, so an open waits for
+  it instead of timing out after two minutes.
+- **CI runs the Playwright suite** (Chromium) on the build, and keeps the report when it fails.
 - **Tester wave A.** Offline mid-session (#68): when the connection drops after the app was opened
   online and the viewer cannot load what a study needs, an open now says "Connect once…" within
   seconds instead of spinning, and the viewer reloads itself once back online. A viewer already used
