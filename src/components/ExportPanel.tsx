@@ -161,7 +161,8 @@ export function ExportPanel() {
     if (!segmentationId) return;
     try {
       await ensureStudyDisplayed();
-      const bytes = await ohifBridge.dicomSegBytes(segmentationId, { schema: useLabelSchemaStore.getState().schema });
+      const labels = useLabelSchemaStore.getState();
+      const bytes = await ohifBridge.dicomSegBytes(segmentationId, { schema: labels.schema, lists: labels.lists });
       const suggested = maskExportName({ series: volume?.name ?? baseName, model: modelOf(segmentationId), segmentation: segLabel, kind: 'dicom-seg' });
       if (await saveBytes(bytes, suggested, 'DICOM Segmentation', '.dcm')) {
         await appendAudit({
