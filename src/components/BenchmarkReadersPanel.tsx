@@ -7,7 +7,7 @@
 
 import { useState } from 'react';
 import * as Comlink from 'comlink';
-import { Download, Play, Plus, Trash2, Users } from 'lucide-react';
+import { Download, Play, Plus, Trash2, Users, X } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { useBenchmarkStore, type ReferenceSnapshot } from '../lib/state/benchmarkStore';
 import { ohifBridge } from '../lib/ohif/instance';
@@ -15,14 +15,17 @@ import { resampleLabelsToGeometry } from '../lib/ohif/bridge-core';
 import { ALGORITHM_FAMILY } from '../lib/ohif/seg-provenance';
 import { readVolumeFile } from '../lib/ohif/volume-readers';
 import { watchWorker } from '../lib/diagnostics/crash-log';
-import type { ConsensusSummary, MetricsApi } from '../workers/metrics.worker';
+import type { MetricsApi } from '../workers/metrics.worker';
 import { pairMacro, segmentationAgreement, type SegmentationAgreement } from '../lib/agreement/segmentation';
 import { readerBand } from '../lib/agreement/reader-band';
+import { volumeCaseKey } from '../lib/agreement/case-key';
+import { profileSalt } from '../lib/workspace/profiles';
 import { readerLabels } from '../lib/agreement/reader-names';
-import { caseAgreement, caseReadsFromTable, type CaseAgreement, type ReadKind } from '../lib/agreement/case-reads';
-import { buildConsensus, CONSENSUS_METHODS, type ConsensusMethod } from '../lib/consensus/fusion';
-import { consensusRecord, shortFingerprint, type ConsensusRecord } from '../lib/consensus/record';
-import { alignToLabelSchema, labelName, segmentNameMap, type LabelNames } from '../lib/benchmark/label-names';
+import { caseAgreement, caseReadsFromTable, parseCategories, type CaseAgreement, type ReadKind } from '../lib/agreement/case-reads';
+import { CONSENSUS_METHODS, type ConsensusMethod } from '../lib/consensus/fusion';
+import { buildConsensusWithRecord, shortFingerprint, type ConsensusRecord, type ConsensusSummary } from '../lib/consensus/record';
+import { labelName, segmentNameMap, type LabelNames } from '../lib/benchmark/label-names';
+import { SchemaAligner } from '../lib/labels/schema';
 import { useLabelSchemaStore } from '../lib/labels/store';
 import { readTableFile, type Table as ReadTable } from '../lib/stats/table-import';
 import { downloadText } from '../lib/ui/download';
@@ -51,9 +54,38 @@ interface Built {
 
 const f3 = (x: number) => (Number.isFinite(x) ? x.toFixed(3) : 'n/a');
 const ci = (lo: number, hi: number) => (Number.isFinite(lo) && Number.isFinite(hi) ? `${f3(lo)} to ${f3(hi)}` : 'n/a');
+/** Chance-corrected coefficients live in [-1, 1]; a normal-theory interval can run past either end. */
+const clamp1 = (x: number) => Math.min(1, Math.max(-1, x));
+const ciCoefficient = (lo: number, hi: number) => ci(clamp1(lo), clamp1(hi));
 
-/** Run in the metrics worker; run in the page when no worker can start. */
-async function inWorker<T>(run: (api: Comlink.Remote<MetricsApi>) => Promise<T>, fallback: () => T): Promise<T> {
+/** Thrown when the user cancels a run. */
+class ReadersCancelled extends Error {}
+
+const MAX_LABEL = 255;
+
+/** The largest value in a mask (0 for an empty one). */
+function maxValue(a: ArrayLike<number>): number {
+  let m = 0;
+  for (let i = 0; i < a.length; i++) if (a[i]! > m) m = a[i]!;
+  return m;
+}
+
+function labelTooLarge(where: string, value: number): Error {
+  return new Error(`${where} has label value ${value}. Labels must be whole numbers from 1 to ${MAX_LABEL}; relabel the mask first.`);
+}
+
+/**
+ * Run in the metrics worker; run in the page when no worker can start. The
+ * promise rejects when the worker reports an error (a crash, running out of
+ * memory, data it cannot read), and aborting the signal terminates the worker
+ * at once.
+ */
+async function inWorker<T>(
+  run: (api: Comlink.Remote<MetricsApi>) => Promise<T>,
+  fallback: () => T | Promise<T>,
+  signal: AbortSignal
+): Promise<T> {
+  if (signal.aborted) throw new ReadersCancelled('Cancelled.');
   let worker: Worker;
   try {
     worker = watchWorker(new Worker(new URL('../workers/metrics.worker.ts', import.meta.url), { type: 'module' }), 'metrics');
@@ -61,7 +93,15 @@ async function inWorker<T>(run: (api: Comlink.Remote<MetricsApi>) => Promise<T>,
     return fallback();
   }
   try {
-    return await run(Comlink.wrap<MetricsApi>(worker));
+    return await new Promise<T>((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new ReadersCancelled('Cancelled.')), { once: true });
+      worker.addEventListener('error', (ev) => {
+        const why = (ev as ErrorEvent).message;
+        reject(new Error(`The worker stopped${why ? ` (${why})` : ''}. It may have run out of memory: try fewer readers or a smaller series.`));
+      });
+      worker.addEventListener('messageerror', () => reject(new Error('The worker could not read the data sent to it.')));
+      run(Comlink.wrap<MetricsApi>(worker)).then(resolve, reject);
+    });
   } finally {
     worker.terminate();
   }
@@ -80,6 +120,7 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
   const segmentations = useAppStore((s) => s.segmentations);
   const volume = useAppStore((s) => s.volume);
   const labelSchema = useLabelSchemaStore((s) => s.schema);
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const readerCases = useBenchmarkStore((s) => s.readerCases);
   const addReaderCase = useBenchmarkStore((s) => s.addReaderCase);
   const clearReaderCases = useBenchmarkStore((s) => s.clearReaderCases);
@@ -92,15 +133,16 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
   const [method, setMethod] = useState<ConsensusMethod>('majority');
   const [built, setBuilt] = useState<Built | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [running, setRunning] = useState<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const [readsTable, setReadsTable] = useState<{ name: string; table: ReadTable } | null>(null);
   const [readKind, setReadKind] = useState<ReadKind>('categories');
+  const [categoriesText, setCategoriesText] = useState('');
   const [reads, setReads] = useState<CaseAgreement | null>(null);
   const [readsError, setReadsError] = useState<string | null>(null);
 
-  const caseId = volume?.name ?? 'current-case';
   // Chosen readers in order: viewer segmentations, then files.
   const chosen = [
     ...picked.map((id) => ({ key: id, source: segmentations.find((x) => x.segmentationId === id)?.label ?? id, file: false })),
@@ -128,10 +170,12 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
       for (const file of list) {
         const src = await readVolumeFile(file.name, new Uint8Array(await file.arrayBuffer()));
         const labels = new Uint16Array(src.voxels.length);
-        for (let i = 0; i < labels.length; i++) labels[i] = Math.max(0, Math.round(src.voxels[i] as number));
-        const res = resampleLabelsToGeometry({ labels, dims: src.dims, affineRas: src.affineRas }, grid);
-        const mask = new Uint8Array(res.length);
-        for (let i = 0; i < res.length; i++) mask[i] = Math.min(255, res[i]!);
+        for (let i = 0; i < labels.length; i++) {
+          const v = Math.round(src.voxels[i] as number);
+          if (v < 0 || v > MAX_LABEL) throw labelTooLarge(`"${file.name}"`, v);
+          labels[i] = v;
+        }
+        const mask = Uint8Array.from(resampleLabelsToGeometry({ labels, dims: src.dims, affineRas: src.affineRas }, grid));
         added.push({ key: crypto.randomUUID(), fileName: file.name, mask, dims: grid.dims, spacing: grid.spacing });
       }
       setFiles((f) => [...f, ...added]);
@@ -142,82 +186,105 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
     }
   }
 
-  /** The chosen readers on one grid, mapped onto the label schema when one is active. */
+  /**
+   * The chosen readers on one grid, mapped onto the label schema when one is
+   * active. Every mask is a fresh copy the caller may transfer to the worker;
+   * each reader is aligned as it is read, so only one copy per reader is held.
+   */
   async function collectReaders(): Promise<ReaderInput[]> {
     const out: ReaderInput[] = [];
+    const aligner = labelSchema ? new SchemaAligner(labelSchema) : null;
+    const add = (r: Omit<ReaderInput, 'mask'>, mask: Uint8Array, owned: boolean) => {
+      const dims = out[0]?.dims;
+      if (dims && (r.dims[0] !== dims[0] || r.dims[1] !== dims[1] || r.dims[2] !== dims[2])) {
+        throw new Error(`"${r.reader}" is on a different grid (${r.dims.join('×')}, not ${dims.join('×')}). Use segmentations of the same series.`);
+      }
+      if (aligner) {
+        const a = aligner.align(mask, r.names ?? {});
+        out.push({ ...r, mask: a.mask, names: a.names });
+      } else out.push({ ...r, mask: owned ? mask : mask.slice() });
+    };
     for (const id of picked) {
+      const reader = labels[out.length]!;
       const seg = await ohifBridge.readSegmentation(id);
-      const mask = new Uint8Array(seg.labels.length);
-      for (let i = 0; i < mask.length; i++) mask[i] = Math.min(255, seg.labels[i]!);
-      out.push({ reader: labels[out.length]!, mask, dims: seg.dims, spacing: seg.spacing, names: segmentNameMap(seg.segments) });
+      const top = maxValue(seg.labels);
+      if (top > MAX_LABEL) throw labelTooLarge(`"${reader}"`, top);
+      // A copy: the viewer's own buffer must never be transferred away.
+      add({ reader, dims: seg.dims, spacing: seg.spacing, names: segmentNameMap(seg.segments) }, new Uint8Array(seg.labels), true);
     }
-    for (const f of files) out.push({ reader: labels[out.length]!, mask: f.mask, dims: f.dims, spacing: f.spacing });
+    for (const f of files) add({ reader: labels[out.length]!, dims: f.dims, spacing: f.spacing }, f.mask, false);
     if (out.length < 2) throw new Error('Choose at least two readers.');
-    const [d0, d1, d2] = out[0]!.dims;
-    const off = out.find((r) => r.dims[0] !== d0 || r.dims[1] !== d1 || r.dims[2] !== d2);
-    if (off) throw new Error(`"${off.reader}" is on a different grid (${off.dims.join('×')}, not ${out[0]!.dims.join('×')}). Use segmentations of the same series.`);
-    if (!labelSchema) return out;
-    const aligned = alignToLabelSchema(
-      out.map((r) => ({ mask: r.mask, ...(r.names ? { names: r.names } : {}) })),
-      labelSchema
-    );
-    return out.map((r, i) => ({ ...r, mask: aligned[i]!.mask, names: aligned[i]!.names }));
+    return out;
   }
 
-  async function onAgreement() {
+  /** Start a run with a Cancel button; the run gets the signal. */
+  async function withRun(label: string, work: (signal: AbortSignal) => Promise<void>) {
     setError(null);
     setNotice(null);
-    setBusy('Comparing readers…');
+    const abort = new AbortController();
+    setRunning(abort);
+    setBusy(label);
     try {
-      const readers = await collectReaders();
-      const grid = { dims: readers[0]!.dims, spacing: readers[0]!.spacing };
-      const result = await inWorker(
-        (api) => api.computeReaderAgreement(readers.map(({ reader, mask }) => ({ reader, mask })), grid),
-        () => segmentationAgreement(readers, grid)
-      );
-      setAgreement({ result, names: readers.map((r) => r.names) });
-      const pairs = pairMacro(result);
-      addReaderCase({ caseId, readers: result.readers, pairDice: pairs });
-      const mean = pairs.reduce((s, p) => s + p.value, 0) / Math.max(1, pairs.length);
-      setNotice(
-        pairs.length
-          ? `${count(result.readers.length, 'reader')}: mean pairwise Dice ${f3(mean)} over ${count(pairs.length, 'pair')}. Added to the reader range for "${caseId}".`
-          : 'No reader drew any label.'
-      );
+      await work(abort.signal);
     } catch (e) {
-      setError((e as Error).message);
+      if (e instanceof ReadersCancelled) setNotice('Cancelled. Nothing was saved.');
+      else setError((e as Error).message);
     } finally {
       setBusy(null);
+      setRunning(null);
     }
   }
 
-  async function onBuild() {
-    setError(null);
-    setNotice(null);
-    setBusy('Building the consensus…');
-    try {
+  function onAgreement() {
+    return withRun('Comparing readers…', async (signal) => {
+      // The case is keyed on its series UID or file hash, pseudonymised under
+      // the profile's salt; without an open case nothing is saved.
+      const caseKey = profileId ? await volumeCaseKey(profileSalt(profileId), volume) : null;
       const readers = await collectReaders();
-      const inputs = readers.map(({ reader, mask }) => ({ reader, mask }));
-      const summary = await inWorker(
-        (api) => api.computeConsensus(inputs, method),
-        () => {
-          const { probability: _p, ...rest } = buildConsensus(inputs, method);
-          return rest;
-        }
+      const grid = { dims: readers[0]!.dims, spacing: readers[0]!.spacing };
+      const names = readers.map((r) => r.names);
+      const masks = readers.map(({ reader, mask }) => ({ reader, mask }));
+      const result = await inWorker(
+        (api) => api.computeReaderAgreement(Comlink.transfer(masks, masks.map((m) => m.mask.buffer)), grid),
+        () => segmentationAgreement(masks, grid),
+        signal
       );
+      setAgreement({ result, names });
+      const pairs = pairMacro(result);
+      const mean = pairs.reduce((s, p) => s + p.value, 0) / Math.max(1, pairs.length);
+      if (!pairs.length) {
+        setNotice('No reader drew any label.');
+        return;
+      }
+      const head = `${count(result.readers.length, 'reader')}: mean pairwise Dice ${f3(mean)} over ${count(pairs.length, 'pair')}.`;
+      if (caseKey) {
+        addReaderCase({ caseId: caseKey, readers: result.readers, pairDice: pairs });
+        setNotice(`${head} Added to the reader range for this case.`);
+      } else {
+        setNotice(`${head} Not added to the reader range: open the case in Radiology first, so the readers can be tied to it.`);
+      }
+    });
+  }
+
+  function onBuild() {
+    return withRun('Building the consensus…', async (signal) => {
+      const readers = await collectReaders();
       const dims = readers[0]!.dims;
       const spacing = readers[0]!.spacing;
-      const record = await consensusRecord(inputs, summary, { dims, spacing });
+      const grid = { dims, spacing };
       const sources = readers.map((r) => r.names);
+      const inputs = readers.map(({ reader, mask }) => ({ reader, mask }));
+      // The masks move to the worker (no copy); the consensus mask moves back.
+      const { summary, record } = await inWorker(
+        (api) => api.computeConsensus(Comlink.transfer(inputs, inputs.map((i) => i.mask.buffer)), method, grid),
+        () => buildConsensusWithRecord(inputs, method, grid),
+        signal
+      );
       const names: Record<number, string> = {};
       for (const l of summary.labels) names[l] = labelName(l, sources);
       setBuilt({ summary, record, names, dims, spacing });
       setNotice(`Built a ${method} consensus of ${count(readers.length, 'reader')}: fingerprint ${shortFingerprint(record.fingerprint)}.`);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
+    });
   }
 
   function onUse() {
@@ -256,6 +323,16 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
     }
   }
 
+  function computeReads(table: ReadTable, kind: ReadKind, cats: string) {
+    setReadsError(null);
+    try {
+      setReads(caseAgreement(caseReadsFromTable(table, kind), kind, { categories: parseCategories(cats) }));
+    } catch (e) {
+      setReads(null);
+      setReadsError((e as Error).message);
+    }
+  }
+
   async function onReadsFile(file: File | undefined) {
     setReadsError(null);
     setReads(null);
@@ -263,7 +340,7 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
     try {
       const table = await readTableFile(file.name, new Uint8Array(await file.arrayBuffer()));
       setReadsTable({ name: file.name, table });
-      setReads(caseAgreement(caseReadsFromTable(table, readKind), readKind));
+      computeReads(table, readKind, categoriesText);
     } catch (e) {
       setReadsError((e as Error).message);
     }
@@ -271,14 +348,12 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
 
   function onReadKind(kind: ReadKind) {
     setReadKind(kind);
-    setReadsError(null);
-    if (!readsTable) return;
-    try {
-      setReads(caseAgreement(caseReadsFromTable(readsTable.table, kind), kind));
-    } catch (e) {
-      setReads(null);
-      setReadsError((e as Error).message);
-    }
+    if (readsTable) computeReads(readsTable.table, kind, categoriesText);
+  }
+
+  function onCategories(text: string) {
+    setCategoriesText(text);
+    if (readsTable) computeReads(readsTable.table, readKind, text);
   }
 
   const dice = agreement?.result.metrics.find((m) => m.id === 'dice');
@@ -342,7 +417,8 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
         )}
         {chosen.length > 0 && (
           <p className="text-body-sm text-muted">
-            Results and records name readers as shown in the boxes; file and segmentation names are not kept.
+            Use a role, e.g. Senior reader, not a person's name. Results and records name readers as shown in the boxes; file and
+            segmentation names are not kept.
           </p>
         )}
         <div className="flex flex-wrap items-center gap-2">
@@ -368,7 +444,24 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
             <Play /> Build consensus
           </ActionButton>
         </div>
-        {busy && <p className="text-body-sm text-muted" role="status">{busy}</p>}
+        {method === 'staple' && readerCount > 0 && readerCount < 3 && (
+          <InlineMessage tone="warning" role="note">
+            STAPLE estimates each reader's sensitivity and specificity from the others; with {readerCount === 1 ? 'one reader' : 'two readers'} those
+            estimates rest on very little. Use three or more readers, or majority vote.
+          </InlineMessage>
+        )}
+        {busy && (
+          <div className="flex items-center gap-2">
+            <p className="text-body-sm text-muted" role="status">
+              {busy}
+            </p>
+            {running && (
+              <Button size="xs" variant="ghost" onClick={() => running.abort()}>
+                <X /> Cancel
+              </Button>
+            )}
+          </div>
+        )}
         {notice && <InlineMessage tone="success" role="status">{notice}</InlineMessage>}
         {error && <InlineMessage tone="danger">{error}</InlineMessage>}
       </section>
@@ -406,8 +499,9 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
       {band && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-line bg-raised px-2 py-1 text-body-sm">
           <span>
-            Reader range: {count(band.cases, 'case')}, {count(band.pairs, 'reader pair')}, pairwise Dice {f3(band.min)} to {f3(band.max)} (mean {f3(band.mean)}).
-            The Leaderboard and the report set each model against it.
+            Reader range: {count(band.cases, 'case')}, {count(band.pairs, 'reader pair')}; each pair's mean Dice runs from {f3(band.min)} to{' '}
+            {f3(band.max)} (mean {f3(band.mean)}). The Leaderboard and the report set each model against the pairs on the cases it shares with
+            them.
           </span>
           <Button variant="ghost" size="xs" onClick={clearReaderCases}>
             Clear
@@ -492,6 +586,11 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
               <option value="numbers">A number (measurement, score)</option>
             </Select>
           </Field>
+          {readKind === 'categories' && (
+            <Field label="Categories (optional)" help="Every answer allowed, e.g. yes, no. Needed for AC1 when all readers agree.">
+              <Input value={categoriesText} placeholder="yes, no" onChange={(e) => onCategories(e.target.value)} className="w-48" />
+            </Field>
+          )}
           <FilePicker
             label="Reads file"
             help="CSV, TSV or Excel (.xlsx)."
@@ -510,8 +609,9 @@ function CaseAgreementTable({ agreement: a }: { agreement: CaseAgreement }) {
   const rows: Array<[string, string, string]> =
     a.kind === 'categories'
       ? [
-          ["Fleiss' kappa", f3(a.fleiss.coefficient), ci(a.fleiss.low, a.fleiss.high)],
-          ["Gwet's AC1", f3(a.ac1.coefficient), ci(a.ac1.low, a.ac1.high)],
+          ['Percent agreement', f3(a.fleiss.pa), ''],
+          ["Fleiss' kappa", f3(a.fleiss.coefficient), ciCoefficient(a.fleiss.low, a.fleiss.high)],
+          ["Gwet's AC1", f3(a.ac1.coefficient), ciCoefficient(a.ac1.low, a.ac1.high)],
           ["Krippendorff's alpha (nominal)", f3(a.alpha.alpha), ''],
         ]
       : [
@@ -519,6 +619,19 @@ function CaseAgreementTable({ agreement: a }: { agreement: CaseAgreement }) {
           ['ICC(3,1), consistency', a.icc ? f3(a.icc.icc31.icc) : 'n/a', a.icc ? ci(a.icc.icc31.low, a.icc.icc31.high) : ''],
           ["Krippendorff's alpha (interval)", f3(a.alpha.alpha), ''],
         ];
+  const notes: Array<[string, string | undefined]> =
+    a.kind === 'categories'
+      ? [
+          ["Fleiss' kappa", a.fleiss.undefinedReason],
+          ["Gwet's AC1", a.ac1.undefinedReason],
+          ["Krippendorff's alpha", a.alpha.undefinedReason],
+        ]
+      : [
+          ['ICC(2,1)', a.icc?.icc21.note],
+          ['ICC(3,1)', a.icc?.icc31.note],
+          ["Krippendorff's alpha", a.alpha.undefinedReason],
+        ];
+  const shown = notes.filter((n): n is [string, string] => !!n[1]);
   return (
     <div className="space-y-1">
       <p className="text-body-sm text-muted">
@@ -543,6 +656,15 @@ function CaseAgreementTable({ agreement: a }: { agreement: CaseAgreement }) {
           ))}
         </tbody>
       </Table>
+      {shown.length > 0 && (
+        <ul className="list-disc space-y-0.5 pl-5 text-body-sm text-muted" aria-label="Notes on the statistics">
+          {shown.map(([name, why]) => (
+            <li key={name}>
+              {name}: {why}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
