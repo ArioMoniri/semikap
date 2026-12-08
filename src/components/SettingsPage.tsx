@@ -165,14 +165,16 @@ export function SettingsPage({ onExit }: { onExit(): void }) {
               <ModelDownloadFolderSection
                 handle={prefs.modelDownloadDirHandle}
                 name={prefs.modelDownloadDirName}
+                chosen={prefs.modelStorageChosen || Boolean(prefs.modelDownloadDirName)}
                 onPick={(handle) => {
                   void writeStoredHandle(MODEL_DIR_KEY, handle);
-                  setPrefs({ modelDownloadDirHandle: handle, modelDownloadDirName: handle.name });
+                  setPrefs({ modelDownloadDirHandle: handle, modelDownloadDirName: handle.name, modelStorageChosen: true });
                 }}
                 onForget={() => {
                   void deleteStoredHandle(MODEL_DIR_KEY);
-                  setPrefs({ modelDownloadDirHandle: null, modelDownloadDirName: null });
+                  setPrefs({ modelDownloadDirHandle: null, modelDownloadDirName: null, modelStorageChosen: true });
                 }}
+                onKeepBrowser={() => setPrefs({ modelStorageChosen: true })}
               />
             </Row>
             <Row id="files">

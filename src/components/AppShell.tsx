@@ -2,10 +2,22 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../lib/state/store';
 import { detectBackend } from '../lib/diagnostics/gpu';
 import { appendAudit } from '../lib/fs/audit';
-import { settingAnchorId, type NavTarget, type SettingId } from '../lib/ui/commands';
+import {
+  REOPEN_EVENT,
+  settingAnchorId,
+  type Command,
+  type CommandAction,
+  type NavTarget,
+  type SettingId,
+} from '../lib/ui/commands';
+import { loadCachedModel } from '../lib/fs/opfs';
+import { addProfileModel } from '../lib/state/model-cache-index';
+import { updateChecklist, withHidden, withStepDone } from '../lib/ui/getting-started';
+import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import type { PanelId, View } from '../lib/ui/workspace';
 import { PathologyShell } from './pathology/PathologyShell';
 import { BenchmarkWorkspace } from './BenchmarkWorkspace';
+import { Home } from './Home';
 import { ModelsWorkspace } from './ModelsWorkspace';
 import { SettingsPage } from './SettingsPage';
 import { StorageNotice } from './StorageNotice';
@@ -20,16 +32,38 @@ import { Toaster, toast } from './ui/Toast';
 
 /**
  * Focus an element once it is on screen: a command can open a view that
- * mounts on the next render. Gives up after about a second.
+ * mounts (or is un-hidden) on the next render. Gives up after about a second.
  */
 function focusWhenReady(selector: string, then?: (el: HTMLElement) => void, frames = 60): void {
   const el = document.querySelector<HTMLElement>(selector);
-  if (el) {
+  if (el && el.getClientRects().length > 0) {
     el.focus({ preventScroll: true });
     then?.(el);
     return;
   }
   if (frames > 0) requestAnimationFrame(() => focusWhenReady(selector, then, frames - 1));
+}
+
+/** The nearest ancestor that scrolls its content vertically. */
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const { overflowY } = getComputedStyle(p);
+    if ((overflowY === 'auto' || overflowY === 'scroll') && p.scrollHeight > p.clientHeight) return p;
+  }
+  return null;
+}
+
+/**
+ * Centre an element in its own scroll container. Not scrollIntoView: that
+ * also scrolls every ancestor that can move, the document included, which
+ * pushed the top bar out of view.
+ */
+function scrollIntoContainer(el: HTMLElement): void {
+  const box = scrollParent(el);
+  if (!box) return;
+  const r = el.getBoundingClientRect();
+  const b = box.getBoundingClientRect();
+  box.scrollTop += r.top - b.top - Math.max(0, (b.height - r.height) / 2);
 }
 
 /** The row highlighted last and its timer: a new highlight ends the old one. */
@@ -41,7 +75,7 @@ function highlightRow(el: HTMLElement): void {
     window.clearTimeout(highlighted.timer);
     delete highlighted.el.dataset.highlight;
   }
-  el.scrollIntoView({ block: 'center' });
+  scrollIntoContainer(el);
   el.dataset.highlight = 'true';
   const timer = window.setTimeout(() => {
     delete el.dataset.highlight;
@@ -57,9 +91,55 @@ function openProfilePicker(): void {
   });
 }
 
+/** Record a Getting started step as done for the active profile. */
+function markStepDone(id: Parameters<typeof withStepDone>[1]): void {
+  const profileId = useBenchmarkStore.getState().currentProfileId;
+  if (profileId) updateChecklist(profileId, (s) => withStepDone(s, id));
+}
+
+/**
+ * Open a recent file again (Home and the palette). A radiology model still
+ * in browser storage loads from there by its hash; otherwise, or when it is
+ * gone, its page opens with the file picker focused to choose the file again.
+ */
+async function reopenRecent(
+  a: Extract<CommandAction, { kind: 'reopen' }>,
+  show: (to: NavTarget) => void
+): Promise<void> {
+  // The page opens at once, in the click; loading a cached model follows.
+  show(a.to);
+  const focusPicker = () => {
+    window.dispatchEvent(new CustomEvent(REOPEN_EVENT, { detail: a.picker }));
+    requestAnimationFrame(() => focusWhenReady(`[data-reopen="${a.picker}"]`));
+  };
+  if (!a.modelHash) {
+    focusPicker();
+    return;
+  }
+  const cached = await loadCachedModel(a.modelHash).catch(() => null);
+  if (!cached) {
+    toast('That model is no longer in browser storage. Choose its files again.');
+    focusPicker();
+    return;
+  }
+  const profileId = useBenchmarkStore.getState().currentProfileId;
+  if (profileId) addProfileModel(profileId, a.modelHash);
+  useAppStore.getState().setModel({
+    source: {
+      name: `${cached.meta.name} (cached)`,
+      hint: `Browser storage · ${a.modelHash.slice(0, 12)}`,
+      bytes: cached.bytes,
+    },
+    bytes: cached.bytes,
+    hash: a.modelHash,
+    manifest: cached.meta.manifest,
+  });
+  toast(`Loaded ${cached.meta.name} again.`, 'success');
+}
+
 /**
  * The application shell (spec 3.2): top bar, workspace rail, one workspace
- * at a time, status bar. Radiology stays mounted while hidden so the OHIF
+ * at a time, status bar. Home is the first-run view. Radiology stays mounted while hidden so the OHIF
  * viewer keeps its study and segmentations; the other workspaces mount on
  * first visit and then stay, so their state survives switching.
  */
@@ -97,6 +177,8 @@ export function AppShell() {
   viewRef.current = nav.view;
   const onResultReady = useCallback(() => {
     setPanel('radiology', 'export');
+    // A model result lasts until reload; the checklist keeps the step done.
+    markStepDone('run-model');
     if (viewRef.current !== 'radiology') toast('Model run finished. Review and export it in Radiology.', 'success');
   }, [setPanel]);
   const openBenchmark = useCallback((p: PanelId<'benchmark'>) => openPanel('benchmark', p), [openPanel]);
@@ -118,6 +200,39 @@ export function AppShell() {
       requestAnimationFrame(() => focusWhenReady(`#${settingAnchorId(id)}`, highlightRow));
     },
     [go]
+  );
+  // "Show getting started": un-hide the profile's checklist and go Home.
+  const showGettingStarted = useCallback(() => {
+    const profileId = useBenchmarkStore.getState().currentProfileId;
+    if (profileId) updateChecklist(profileId, (s) => withHidden(s, false));
+    goFromPalette({ view: 'home' });
+  }, [goFromPalette]);
+  const goHome = useCallback(() => go({ view: 'home' }), [go]);
+  // Home's cards, links and checklist run registry commands, as the palette does.
+  const runCommand = useCallback(
+    (c: Command) => {
+      const a = c.action;
+      if (a.kind === 'go') goFromPalette(a.to);
+      else if (a.kind === 'setting') openSetting(a.setting);
+      else if (a.kind === 'profiles') openProfilePicker();
+      else if (a.kind === 'getting-started') showGettingStarted();
+      else if (a.kind === 'reopen') void reopenRecent(a, go);
+    },
+    [go, goFromPalette, openSetting, showGettingStarted]
+  );
+  const reopen = useCallback(
+    (a: Extract<CommandAction, { kind: 'reopen' }>) => void reopenRecent(a, go),
+    [go]
+  );
+
+  // A study opened in Radiology completes "Open an example study" for the
+  // profile it was opened in (the profile switch closes the study first).
+  useEffect(
+    () =>
+      useAppStore.subscribe((s, prev) => {
+        if (s.volume && !prev.volume) markStepDone('open-example');
+      }),
+    []
   );
 
   const view = nav.view;
@@ -151,6 +266,7 @@ export function AppShell() {
       </a>
       <TopBar
         view={view}
+        onHome={goHome}
         onSearch={() => setPaletteOpen(true)}
         context={view === 'radiology' ? <StudyContext /> : undefined}
         inspector={view === 'radiology' ? { open: inspectorOpen, toggle: () => setInspectorOpen((o) => !o) } : undefined}
@@ -159,6 +275,7 @@ export function AppShell() {
       <div className="flex min-h-0 flex-1">
         <Rail nav={nav} onSelect={select} />
         <div className="flex min-h-0 min-w-0 flex-1">
+          {view === 'home' && <Home onRun={runCommand} />}
           <RadiologyWorkspace
             nav={nav}
             hidden={view !== 'radiology'}
@@ -193,6 +310,8 @@ export function AppShell() {
         onGo={goFromPalette}
         onSetting={openSetting}
         onProfiles={openProfilePicker}
+        onGettingStarted={showGettingStarted}
+        onReopen={reopen}
       />
       <Toaster />
     </div>

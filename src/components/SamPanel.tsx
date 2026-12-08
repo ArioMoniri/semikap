@@ -910,7 +910,7 @@ function OnboardingView({
       <p className="text-body-sm text-muted">
         Load a SAM model to start. Downloads come from Hugging Face once and are then kept on this device.
       </p>
-      <Button variant="primary" className="w-full" onClick={onPickLocal}>
+      <Button variant="primary" className="w-full" onClick={onPickLocal} data-reopen="radiology-segment">
         <FolderOpen /> Choose model files
       </Button>
       <ul className="-mx-1 divide-y divide-line" aria-label="SAM models to download">

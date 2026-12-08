@@ -9,6 +9,9 @@ import { cn } from '../../lib/ui/cn';
  * verbs. Labels are verb + object. `default`, `outline` and `ink` are kept as
  * aliases for callers written before the design pass (pathology panels).
  */
+// Filled buttons have no border of their own; forced colours (Windows
+// contrast themes) drop the fill, so they get one there (as the bordered
+// variants already have).
 const buttonVariants = cva(
   'inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-sm font-medium transition-colors ease-out ' +
     // Disabled: one look for every variant (raised fill, subtle text, a line
@@ -20,14 +23,14 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: 'bg-accent-fill text-accent-contrast hover:bg-accent-fill-hover',
+        primary: 'bg-accent-fill text-accent-contrast hover:bg-accent-fill-hover forced-colors:border forced-colors:border-[color:ButtonText]',
         secondary: 'border border-line-control bg-raised text-fg hover:bg-hover',
         ghost: 'bg-transparent text-muted hover:bg-hover hover:text-fg',
         danger: 'border border-line-control bg-raised text-danger hover:bg-hover',
         // Aliases.
-        default: 'bg-accent-fill text-accent-contrast hover:bg-accent-fill-hover',
+        default: 'bg-accent-fill text-accent-contrast hover:bg-accent-fill-hover forced-colors:border forced-colors:border-[color:ButtonText]',
         outline: 'border border-line-control bg-raised text-fg hover:bg-hover',
-        ink: 'bg-accent-fill text-accent-contrast hover:bg-accent-fill-hover',
+        ink: 'bg-accent-fill text-accent-contrast hover:bg-accent-fill-hover forced-colors:border forced-colors:border-[color:ButtonText]',
       },
       size: {
         default: 'h-7 px-2.5 text-body',

@@ -26,7 +26,8 @@ describe('workspace navigation', () => {
   it('has four workspaces, each with a valid default panel', () => {
     expect(WORKSPACES).toEqual(['radiology', 'pathology', 'benchmark', 'models']);
     const nav = defaultNav();
-    expect(nav.view).toBe('radiology');
+    // Home is a view, not a workspace: it has no panels and no shortcut digit.
+    expect(nav.view).toBe('home');
     for (const ws of WORKSPACES) {
       const p = nav.panel[ws];
       if (PANELS[ws].length) expect(PANELS[ws]).toContain(p);
@@ -45,7 +46,8 @@ describe('workspace navigation', () => {
   });
 
   it('clicking the active workspace toggles its left panel only', () => {
-    let nav = selectView(defaultNav(), 'radiology');
+    // First run shows Home; the first click opens Radiology, the second toggles it.
+    let nav = selectView(selectView(defaultNav(), 'radiology'), 'radiology');
     expect(nav.collapsed.radiology).toBe(true);
     expect(nav.view).toBe('radiology');
     nav = selectView(nav, 'benchmark');
@@ -57,7 +59,8 @@ describe('workspace navigation', () => {
   });
 
   it('opening a panel expands a collapsed workspace', () => {
-    let nav = selectView(defaultNav(), 'radiology');
+    let nav = selectView(selectView(defaultNav(), 'radiology'), 'radiology');
+    expect(nav.collapsed.radiology).toBe(true);
     nav = selectPanel(nav, 'radiology', 'model');
     expect(nav.collapsed.radiology).toBe(false);
     expect(nav.panel.radiology).toBe('model');
@@ -79,7 +82,7 @@ describe('workspace navigation', () => {
     s.setItem('tamias.nav.v1', '{not json');
     expect(readNav(s)).toEqual(defaultNav());
     const odd = sanitizeNav({ view: 'billing', panel: { benchmark: 'nope', radiology: 'segment' }, collapsed: { models: 'yes' } });
-    expect(odd.view).toBe('radiology');
+    expect(odd.view).toBe('home');
     expect(odd.panel.benchmark).toBe('score');
     expect(odd.panel.radiology).toBe('segment');
     expect(odd.collapsed.models).toBe(false);
@@ -99,9 +102,75 @@ describe('workspace navigation', () => {
     expect(navToHash(navFromHash(defaultNav(), '#/settings'))).toBe('#/settings');
   });
 
+  describe('Home', () => {
+    it('is where a first run lands: no hash and nothing stored', () => {
+      const s = memStore();
+      expect(readNav(s).view).toBe('home');
+      expect(navFromHash(readNav(s), '').view).toBe('home');
+      expect(navToHash(navFromHash(readNav(s), ''))).toBe('#/home');
+    });
+
+    it('the hash wins over first run and over what is stored', () => {
+      const s = memStore();
+      expect(navFromHash(readNav(s), '#/benchmark/monitoring').view).toBe('benchmark');
+      storeNav(selectView(defaultNav(), 'models'), s);
+      expect(navFromHash(readNav(s), '#/pathology').view).toBe('pathology');
+      expect(navFromHash(readNav(s), '#/home').view).toBe('home');
+    });
+
+    it('a returning user lands where they left off', () => {
+      const s = memStore();
+      storeNav(selectPanel(defaultNav(), 'benchmark', 'leaderboard'), s);
+      const nav = navFromHash(readNav(s), '');
+      expect(nav.view).toBe('benchmark');
+      expect(navToHash(nav)).toBe('#/benchmark/leaderboard');
+      // Navigation stored by an older version (before Home) still restores.
+      s.setItem('tamias.nav.v1', JSON.stringify({ view: 'radiology', lastWorkspace: 'radiology' }));
+      expect(readNav(s).view).toBe('radiology');
+      // Home itself is remembered like any view.
+      storeNav(selectView(selectView(defaultNav(), 'models'), 'home'), s);
+      expect(readNav(s).view).toBe('home');
+    });
+
+    it('parses #/home and writes it back', () => {
+      expect(parseHash('#/home')).toEqual({ view: 'home', panel: null });
+      expect(parseHash('#/Home')).toBeNull();
+      const nav = navFromHash(navFromHash(defaultNav(), '#/benchmark/traces'), '#/home');
+      expect(nav.view).toBe('home');
+      // The workspace panels are kept for the next visit.
+      expect(nav.panel.benchmark).toBe('traces');
+      expect(navToHash(nav)).toBe('#/home');
+      expect(navToHash(navFromHash(defaultNav(), '#/home/anything'))).toBe('#/home');
+    });
+
+    it('the rail goes Home; Home has no panel to collapse', () => {
+      let nav = selectView(defaultNav(), 'radiology');
+      nav = selectView(nav, 'home');
+      expect(nav.view).toBe('home');
+      const again = selectView(nav, 'home');
+      expect(again.view).toBe('home');
+      expect(again.collapsed).toEqual(nav.collapsed);
+      expect(historyUpdate('#/home', nav, again)).toBeNull();
+    });
+
+    it('Settings opened from Home goes back to Home', () => {
+      const nav = selectView(selectView(defaultNav(), 'home'), 'settings');
+      expect(closeSettings(nav).view).toBe('home');
+      expect(selectView(nav, 'settings').view).toBe('home');
+      expect(sanitizeNav({ view: 'settings', lastWorkspace: 'home' }).lastWorkspace).toBe('home');
+    });
+
+    it('has no Alt+Shift digit', () => {
+      const base = { altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, targetIsEditable: false };
+      for (let d = 0; d <= 9; d++) expect(viewForShortcut({ ...base, code: `Digit${d}` })).not.toBe('home');
+    });
+  });
+
   it('maps Alt+Shift+digit to a view, but never while typing', () => {
     const base = { altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, targetIsEditable: false };
     expect(viewForShortcut({ ...base, code: 'Digit1' })).toBe('radiology');
+    expect(viewForShortcut({ ...base, code: 'Digit2' })).toBe('pathology');
+    expect(viewForShortcut({ ...base, code: 'Digit3' })).toBe('benchmark');
     expect(viewForShortcut({ ...base, code: 'Digit4' })).toBe('models');
     expect(viewForShortcut({ ...base, code: 'Digit0' })).toBe('settings');
     expect(viewForShortcut({ ...base, code: 'Digit5' })).toBeNull();
@@ -159,7 +228,8 @@ describe('workspace navigation', () => {
 
     it('replaces a missing or non-canonical hash instead of pushing', () => {
       const nav = defaultNav();
-      expect(historyUpdate('', null, nav)).toEqual({ mode: 'replace', hash: '#/radiology/data' });
+      expect(historyUpdate('', null, nav)).toEqual({ mode: 'replace', hash: '#/home' });
+      expect(historyUpdate('', null, at('#/radiology'))).toEqual({ mode: 'replace', hash: '#/radiology/data' });
       expect(historyUpdate('#/benchmark/classification', null, at('#/benchmark/classification'))).toEqual({
         mode: 'replace',
         hash: '#/benchmark/tasks',

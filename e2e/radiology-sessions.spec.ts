@@ -61,7 +61,7 @@ test.describe('study and profile state', () => {
       dialogs.push(d.message());
       void d.accept();
     });
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
     const frame = await openCtAvm(page);
     await page.getByRole('tab', { name: 'Model' }).click();
@@ -190,7 +190,7 @@ test.describe('study and profile state', () => {
 
   test('the last IDC study can be reopened after a local study was opened', async ({ page }) => {
     page.on('dialog', (d) => void d.accept());
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
     await (await openLidcCt(page)).click();
     const status = page.getByRole('status', { name: 'Study' });
@@ -210,7 +210,7 @@ test.describe('study and profile state', () => {
   });
 
   test('an IDC open fails fast and says why when the image proxy refuses or the network is down', async ({ page, context }) => {
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
     const open = await openLidcCt(page);
     await expect(page.getByText('Image proxy reachable')).toBeVisible({ timeout: 30_000 });
@@ -246,7 +246,7 @@ test.describe('study and profile state', () => {
     await page.addInitScript(() => {
       delete (window as unknown as Record<string, unknown>).showOpenFilePicker;
     });
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
     await page.getByRole('tab', { name: 'Model' }).click();
     let choosers = 0;

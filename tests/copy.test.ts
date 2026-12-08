@@ -48,6 +48,35 @@ describe('helper text is at most one line', () => {
   }
 });
 
+/**
+ * The .ts registries hold most of the app's helper text (command, setting and
+ * step descriptions, glossary lines). Their strings often start on the line
+ * after the key, so these are scanned as whole files.
+ */
+const REGISTRIES = [
+  'src/lib/ui/commands.ts',
+  'src/lib/ui/getting-started.ts',
+  'src/lib/ui/glossary.ts',
+  'src/lib/ui/privacy.ts',
+];
+const REGISTRY_HELPER =
+  /\b(description|help|hint|definition|whenToUse|PRIVACY_NOTE)\s*(?::|=)\s*(["'`])((?:(?!\2)[^\\]|\\.)*)\2/g;
+
+describe('helper text in the .ts registries is at most one line', () => {
+  for (const file of REGISTRIES) {
+    it(file, () => {
+      const src = readFileSync(file, 'utf8');
+      const found = [...src.matchAll(REGISTRY_HELPER)];
+      expect(found.length, 'the scan finds the registry strings').toBeGreaterThan(0);
+      const long = found
+        .map((m) => [m[1], m[3]!] as const)
+        .filter(([, text]) => !text.includes('${') && text.length > MAX)
+        .map(([key, text]) => `${key} (${text.length} chars): ${text.slice(0, 60)}…`);
+      expect(long).toEqual([]);
+    });
+  }
+});
+
 describe('visible copy has no internal names (rule 9.1.5)', () => {
   const files = walk('src').filter((f) => !EXEMPT.some((re) => re.test(f)));
   for (const file of files) {

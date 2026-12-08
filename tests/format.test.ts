@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { count, formatDate, formatDateTime, formatP, fieldLabel, pClause } from '../src/lib/ui/format';
+import {
+  count,
+  formatDate,
+  formatDateTime,
+  formatLocalDateTime,
+  formatP,
+  fieldLabel,
+  pClause,
+  relativeTime,
+} from '../src/lib/ui/format';
 
 describe('count (plural copy)', () => {
   it('uses the singular for exactly one', () => {
@@ -86,5 +95,37 @@ describe('formatP digits and pClause', () => {
     expect(pClause(0.0072)).toBe('p = 0.007');
     expect(pClause(null)).toBe('p = —');
     expect(pClause(0.00004, { digits: 4 })).toBe('p < 0.0001');
+  });
+});
+
+describe('relative time (recent files on Home)', () => {
+  // Local wall-clock times: "yesterday" means the user's yesterday.
+  const now = new Date(2026, 11, 8, 14, 30).getTime();
+  const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).toISOString();
+
+  it('counts minutes and hours today', () => {
+    expect(relativeTime(new Date(now - 20_000).toISOString(), now)).toBe('just now');
+    expect(relativeTime(at(8, 14, 25), now)).toBe('5 min ago');
+    expect(relativeTime(at(8, 12, 20), now)).toBe('2 h ago');
+    expect(relativeTime(at(8, 0, 5), now)).toBe('14 h ago');
+  });
+
+  it('names yesterday and counts days in the last week', () => {
+    expect(relativeTime(at(7, 9), now)).toBe('yesterday');
+    expect(relativeTime(at(7, 23, 50), now)).toBe('yesterday');
+    expect(relativeTime(at(5, 9), now)).toBe('3 days ago');
+  });
+
+  it('shows the local date past a week, and nothing odd for the future or bad input', () => {
+    expect(relativeTime(at(1, 9), now)).toBe('2026-12-01');
+    expect(relativeTime(new Date(now + 60_000).toISOString(), now)).toBe('just now');
+    expect(relativeTime('nope', now)).toBe('Unknown');
+  });
+
+  it('spells out the full local date and time for the tooltip and screen readers', () => {
+    const full = formatLocalDateTime(at(8, 12, 20));
+    expect(full).toMatch(/2026/);
+    expect(full).not.toMatch(/UTC/);
+    expect(formatLocalDateTime('nope')).toBe('Unknown');
   });
 });

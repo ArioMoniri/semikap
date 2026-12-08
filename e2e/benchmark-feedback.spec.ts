@@ -167,7 +167,7 @@ test('blocked actions list what is missing instead of disabling every button', a
 });
 
 test('the per-label score table names the segment, not its number', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#/radiology');
   await waitForViewer(page);
   await dropFiles(page.getByTestId('image-dropzone'), [example('CT_AVM.nii.gz')]);
   await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });

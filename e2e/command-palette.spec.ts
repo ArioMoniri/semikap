@@ -43,8 +43,8 @@ test('Ctrl+K opens it as an accessible combobox', async ({ page }) => {
   const list = palette(page).getByRole('listbox', { name: 'Results' });
   await expect(field(page)).toHaveAttribute('aria-controls', (await list.getAttribute('id'))!);
   await expect(field(page)).toHaveAccessibleDescription(/Enter opens/);
-  // Before typing: the Home tasks.
-  await expect(list.getByRole('option').first()).toHaveText(/Open a study/);
+  // Before typing: the Home tasks, in Home's order.
+  await expect(list.getByRole('option').first()).toHaveText(/Compare two models/);
   // The shell behind is inert; a polite live region counts the results.
   await expect(
     page.locator('main[data-view="benchmark"]').locator('xpath=ancestor::*[@inert]')
@@ -255,7 +255,7 @@ test('Esc closes it and gives focus back to where it was', async ({ page }) => {
 
 test('works while the OHIF viewer has focus, and gives focus back to it', async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto('/');
+  await page.goto('/#/radiology');
   await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open', {
     timeout: 90_000,
   });
@@ -285,7 +285,7 @@ test('works while the OHIF viewer has focus, and gives focus back to it', async 
 
 test('shortcuts still work in the viewer after it restarts', async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto('/');
+  await page.goto('/#/radiology');
   const study = page.getByRole('status', { name: 'Study' });
   await expect(study).toContainText('No study open', { timeout: 90_000 });
   const frame = page.locator('iframe[title="OHIF viewer"]');

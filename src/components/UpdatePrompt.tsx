@@ -134,9 +134,9 @@ function UpdateBanner({ sw }: { sw: SwState }) {
     <div
       role="status"
       aria-live="polite"
-      // Bottom-left, over the side panel: bottom-right is where the viewer shows
-      // its slice index and window/level.
-      className="pointer-events-auto fixed bottom-8 left-14 z-50 w-72 rounded-md border border-line-strong bg-raised p-3 text-body-sm shadow-overlay"
+      // Bottom-left, over the side panel and clear of the 64px rail (plus 8px):
+      // bottom-right is where the viewer shows its slice index and window/level.
+      className="pointer-events-auto fixed bottom-8 left-[72px] z-50 w-72 rounded-md border border-line-strong bg-raised p-3 text-body-sm shadow-overlay"
     >
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-1">

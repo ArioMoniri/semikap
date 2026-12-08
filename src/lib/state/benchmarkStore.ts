@@ -66,7 +66,10 @@ function persistReaderCases(profileId: string | null, cases: readonly ReaderCase
 
 export const useBenchmarkStore = create<BenchmarkState>((set, get) => ({
   currentProfileId: ensureLocalDefaultProfile(),
-  setCurrentProfile: (id) => set({ currentProfileId: id, reference: null, readerCases: [] }),
+  // The previous profile's records go in the same update: a screen that reads
+  // the id and the records together never sees the new id with old records.
+  // The caller loads the new profile's records next (WorkspacePicker).
+  setCurrentProfile: (id) => set({ currentProfileId: id, reference: null, readerCases: [], records: [] }),
 
   reference: null,
   setReference: (r) => set({ reference: r }),

@@ -67,7 +67,7 @@ export function LocalFilePicker({ onPicked, current }: Props) {
             Drop a DICOM series, a NIfTI or an NRRD file here.
           </p>
           <div className="flex justify-center gap-2">
-            <Button variant="primary" onClick={() => void handlePick()}>
+            <Button variant="primary" onClick={() => void handlePick()} data-reopen="radiology-data">
               <FileUp /> Choose files
             </Button>
             <Button onClick={() => void handlePickFolder()}>

@@ -45,6 +45,9 @@ test('the app starts without an error and says once that nothing will be kept', 
   await expect(page.getByText(NOTICE)).toHaveCount(1);
   await notice.getByRole('button', { name: 'Dismiss' }).click();
   await expect(notice).toHaveCount(0);
+  // A first run opens Home; the viewer starts too once Radiology is shown.
+  await expect(page.getByRole('main', { name: 'Home' })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Radiology', exact: true }).click();
   await waitForViewer(page);
   expect(errors).toEqual([]);
 });
@@ -93,7 +96,7 @@ test('a drop whose entries fail (WebKit) is read from the files and opens on the
       } as unknown as FileSystemEntry;
     };
   });
-  await page.goto('/');
+  await page.goto('/#/radiology');
   await waitForViewer(page);
   await openCtAvm(page);
   const frame = await ohifFrame(page);

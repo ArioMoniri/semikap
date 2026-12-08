@@ -98,7 +98,7 @@ export function PathologyModelPicker({ onLoaded, current }: Props) {
         here or pick them in turn.
       </p>
       <div className="grid grid-cols-2 items-start gap-1.5">
-        <Button size="sm" variant="outline" onClick={handlePickModel} className="gap-1.5">
+        <Button size="sm" variant="outline" onClick={handlePickModel} className="gap-1.5" data-reopen="pathology-model">
           <FolderOpen className="h-3.5 w-3.5" /> Model .onnx
         </Button>
         <ActionButton

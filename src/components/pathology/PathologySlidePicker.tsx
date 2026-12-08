@@ -79,7 +79,7 @@ export function PathologySlidePicker({ onPicked, onError, current }: Props) {
           OME-TIFF, TIFF, SVS, NDPI, SCN, MRXS, CZI, JPEG 2000, PNG, JPEG
         </span>
         <div className="flex shrink-0 gap-1">
-          <Button size="sm" variant="outline" onClick={handlePick} className="gap-1.5">
+          <Button size="sm" variant="outline" onClick={handlePick} className="gap-1.5" data-reopen="pathology-slide">
             <FileImage className="h-3.5 w-3.5" /> Open slide
           </Button>
           <Button
