@@ -22,7 +22,8 @@ test('Import results refuses out-of-range metrics and offers to divide a percent
     mimeType: 'text/csv',
     buffer: Buffer.from('caseId,model,dice\nc1,A,87.6\nc2,A,80\nc1,B,70\nc2,B,75\n'),
   });
-  await expect(page.getByText(/look like percentages/)).toBeVisible();
-  await page.getByRole('button', { name: 'These look like percentages — divide by 100' }).click();
+  const divide = page.getByRole('button', { name: 'These look like percentages — divide by 100' });
+  await expect(divide).toBeVisible();
+  await divide.click();
   await expect(page.getByText(/Divided the Dice values by 100 \(the file gives them in percent\)\. Imported 4 rows for 2 models/)).toBeVisible();
 });
