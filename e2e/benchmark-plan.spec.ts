@@ -27,28 +27,28 @@ test('a registered model shows its browser-runtime check and exports its record'
   const errors = trackErrors(page);
   await page.goto('/');
   await openWorkspace(page, 'Library');
-  await page.getByRole('button', { name: 'Add model' }).first().click();
-  await page.getByLabel('ONNX file').setInputFiles({
-    name: 'threshold_seg.onnx',
-    mimeType: 'application/octet-stream',
-    buffer: readFileSync('examples/threshold_seg.onnx'),
-  });
-  await page.getByLabel('Manifest JSON').setInputFiles({
-    name: 'threshold_seg.json',
-    mimeType: 'application/json',
-    buffer: readFileSync('examples/threshold_seg.json'),
-  });
-  await page.getByRole('button', { name: 'Add model' }).last().click();
+  // An empty Library offers the one Add model sheet.
+  await page.getByRole('main', { name: 'Library' }).getByRole('button', { name: 'Add a model…' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Add a model' });
+  await sheet.getByTestId('model-files').setInputFiles([
+    { name: 'threshold_seg.onnx', mimeType: 'application/octet-stream', buffer: readFileSync('examples/threshold_seg.onnx') },
+    { name: 'threshold_seg.json', mimeType: 'application/json', buffer: readFileSync('examples/threshold_seg.json') },
+  ]);
+  await expect(sheet.getByTestId('model-check')).toContainText('Intensity-Threshold-Test');
+  await sheet.getByTestId('add-model-save').click();
+  await expect(sheet).toBeHidden();
 
-  await page.getByRole('button', { name: 'Intensity-Threshold-Test', exact: true }).click();
-  const check = page.getByLabel('Browser runtime check');
-  await expect(check).toContainText('WASM: ok');
-  await expect(check).toContainText('WebGPU: ok');
-  await expect(check).toContainText('Precision: inputs float32');
-  await expect(page.getByText('voxels [1×1×z×y×x] float32')).toBeVisible();
+  await page.getByTestId('library-row').filter({ hasText: 'Intensity-Threshold-Test' }).click();
+  const details = page.getByTestId('model-details');
+  await expect(details).toContainText('voxels [1×1×z×y×x] float32');
+  await details.getByRole('button', { name: /^ONNX check/ }).click();
+  const check = details.getByLabel('Browser runtime check');
+  await expect(check).toContainText('WASM runs');
+  await expect(check).toContainText('WebGPU runs');
+  await expect(check).toContainText('Precision inputs float32');
 
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download model record' }).click();
+  await details.getByRole('button', { name: 'Download model record' }).click();
   const file = await download;
   expect(file.suggestedFilename()).toBe('model-record-Intensity-Threshold-Test-1.0.0.json');
   const record = JSON.parse(readFileSync(await file.path(), 'utf8')) as { schema: string; task: string; onnx: { opset: number } };

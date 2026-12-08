@@ -199,7 +199,7 @@ export async function checkModelFiles(files: readonly ChosenFile[], foundation?:
       manifestFile = f;
       break;
     } catch (e) {
-      problems.push(`${f.name}: ${(e as Error).message}`);
+      problems.push(e instanceof SyntaxError ? `${f.name} is not valid JSON.` : `${f.name}: ${(e as Error).message}`);
     }
   }
   if (!parsed) {

@@ -60,6 +60,17 @@ async function pickFileVia(
   await (await chooser).setFiles({ ...file, mimeType: 'application/octet-stream' });
 }
 
+/** Review › Pathology › Run: add a model through the Add model sheet; it is loaded at once. */
+async function addPathologyModel(page: Page, files: Array<{ name: string; buffer: Buffer }>) {
+  await page.getByTestId('pathology-run-picker').getByTestId('run-add-model').click();
+  const sheet = page.getByRole('dialog', { name: 'Add a model' });
+  await sheet.getByTestId('model-files').setInputFiles(files.map((f) => ({ ...f, mimeType: 'application/octet-stream' })));
+  const save = sheet.getByTestId('add-model-save');
+  await expect(save).toHaveText(/^(Add to Library|Add anyway)$/, { timeout: 30_000 });
+  await save.click();
+  await expect(sheet).toBeHidden({ timeout: 30_000 });
+}
+
 /** Overlay canvas pixels with alpha > 0, split by dominant channel. */
 async function overlayPixels(page: Page) {
   return page.evaluate(() => {
@@ -305,18 +316,12 @@ test('local files: pyramidal OME-TIFF, uncalibrated PNG and the visible-region r
   ).toHaveCount(1);
   await expect(page.getByTestId('pathology-overlay-canvas')).toHaveCount(1);
   await step(page, 'Run');
-  await pickFileVia(page, 'Model .onnx', {
-    name: 'tissue_mask.onnx',
-    buffer: readFileSync(join(EXAMPLES, 'tissue_mask.onnx')),
-  });
-  await pickFileVia(page, 'Manifest .json', {
-    name: 'tissue_mask.json',
-    buffer: readFileSync(join(EXAMPLES, 'tissue_mask.json')),
-  });
+  // Models are added through the Add model sheet; a pathology model loads at once.
+  await addPathologyModel(page, [
+    { name: 'tissue_mask.onnx', buffer: readFileSync(join(EXAMPLES, 'tissue_mask.onnx')) },
+    { name: 'tissue_mask.json', buffer: readFileSync(join(EXAMPLES, 'tissue_mask.json')) },
+  ]);
   await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');
-  // With a model loaded, its manifest can be read again; no stale "pick the model first".
-  await expect(page.getByRole('button', { name: 'Manifest .json' })).toBeEnabled();
-  await expect(page.getByText('Pick the .onnx model first.')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Run on whole slide' })).toBeDisabled();
   await page.getByLabel('Resolution').fill('0.5');
   await page.getByRole('button', { name: 'Apply' }).click();
@@ -396,16 +401,23 @@ test('error states: unsupported files, broken TIFF and rejected manifests', asyn
     [
       'wrong-sha.json',
       Buffer.from(JSON.stringify({ ...good, sha256: '0'.repeat(64) })),
-      /does not match/,
+      /does not belong to tissue_mask\.onnx/,
     ],
   ];
   await step(page, 'Run');
-  const modelAlert = page.getByTestId('pathology-model-error');
+  // The Add model sheet checks the manifest before anything is added.
+  const sheet = page.getByRole('dialog', { name: 'Add a model' });
   for (const [name, buffer, message] of cases) {
-    await pickFileVia(page, 'Model .onnx', onnx);
-    await pickFileVia(page, 'Manifest .json', { name, buffer });
-    await expect(modelAlert).toContainText('Manifest rejected');
-    await expect(modelAlert).toContainText(message);
+    await page.getByTestId('pathology-run-picker').getByTestId('run-add-model').click();
+    await sheet.getByTestId('model-files').setInputFiles([
+      { ...onnx, mimeType: 'application/octet-stream' },
+      { name, buffer, mimeType: 'application/json' },
+    ]);
+    const check = sheet.getByTestId('model-check');
+    await expect(check).toContainText(message);
+    await expect(sheet.getByTestId('add-model-save')).toBeDisabled();
+    await sheet.getByRole('button', { name: 'Cancel' }).click();
+    await expect(sheet).toBeHidden();
   }
   // The example model loaded earlier is still the active one.
   await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');

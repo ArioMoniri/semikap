@@ -97,7 +97,17 @@ test('each task card and link opens the page it names', async ({ page }) => {
       'Try a foundation model',
       async () => {
         await expect(page.getByRole('main', { name: 'Library' })).toBeVisible();
-        await expect(page.getByRole('heading', { level: 1, name: 'Foundation models' })).toBeVisible();
+        await expect(page.getByRole('heading', { level: 1, name: 'Models' })).toBeVisible();
+        await expect(page).toHaveURL(/#\/library\/models\?kind=foundation$/);
+      },
+    ],
+    [
+      'Add a model…',
+      async () => {
+        const sheet = page.getByRole('dialog', { name: 'Add a model' });
+        await expect(sheet).toBeVisible();
+        await sheet.getByRole('button', { name: 'Cancel' }).click();
+        await expect(sheet).toBeHidden();
       },
     ],
     ['Search the public archive (IDC)', radiologyTab('Open')],
