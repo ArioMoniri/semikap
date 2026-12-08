@@ -32,6 +32,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   card lists up to 3 rules with model and date and a Decide button that opens that rule's decision
   form in Alerts. The alarm rule moved out of the panel into pure, tested functions
   (`alarmTriggers`, `newAlarmEvents`); audit record kinds and the hash chain are unchanged.
+- **UX Phase 3 plan.** `docs/design/PHASE3_PLAN.md` audits spec PRs 15 to 20 (alerts, input change,
+  datasets, label lists, reproducibility bundle, readers vs AI) and orders them as eight PRs, four of
+  them after the comparison page (#90). No app code changes.
 - **Library: one place to add and manage models.** Library › Models is one list of every model in
   the profile (task, pathology, encoder and vision-language) with kind chips, search and a Details
   inspector (inputs, outputs, ONNX check, licence, source, try and remove). One Add model sheet,
