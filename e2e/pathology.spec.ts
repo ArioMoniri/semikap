@@ -308,6 +308,9 @@ test('local files: pyramidal OME-TIFF, uncalibrated PNG and the visible-region r
     buffer: readFileSync(join(EXAMPLES, 'tissue_mask.json')),
   });
   await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');
+  // With a model loaded, its manifest can be read again; no stale "pick the model first".
+  await expect(page.getByRole('button', { name: 'Manifest .json' })).toBeEnabled();
+  await expect(page.getByText('Pick the .onnx model first.')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Run on whole slide' })).toBeDisabled();
   await page.getByLabel('Resolution').fill('0.5');
   await page.getByRole('button', { name: 'Apply' }).click();
