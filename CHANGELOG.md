@@ -15,7 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   when OHIF reports a data change (`SEGMENTATION_DATA_MODIFIED`), and at export compares the
   segments again, so an edit that is undone exactly reads as untouched. Non-manual segments carry
   the Segmentation Algorithm Identification Sequence (family, name and version)
-  (`src/lib/ohif/seg-provenance.ts`).
+  (`src/lib/ohif/seg-provenance.ts`). Blank algorithm names become "unknown", and codes longer
+  than 16 characters are written as LongCodeValue (0008,0119).
 
 - **Label schemas (`tamias.labelschema.v1`).** One list of labels with stable values (never
   reused once retired), colours, reader guidelines, synonyms and coded concepts: Segmented
@@ -38,21 +39,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   reader, gives Fleiss' kappa, Gwet's AC1 and Krippendorff's alpha for categories, and ICC(2,1),
   ICC(3,1) and Krippendorff's alpha for numbers, with confidence intervals
   (`src/lib/agreement/`). Every statistic is checked against published worked examples and
-  reference software (irrCAC, krippendorff, pingouin); see `docs/EVALUATION.md` §4.
+  reference software (irrCAC, krippendorff, pingouin); see `docs/EVALUATION.md` §4. Edge cases
+  are reported rather than thrown: when every reader gave the same answer, percent agreement is
+  1, kappa and alpha are shown as undefined with the reason, and AC1 is 1 once the categories are
+  declared in the reads table; an ICC with no residual gives ICC(3,1) = 1 with [1, 1] and leaves
+  the ICC(2,1) interval blank with a note; an interval that does not contain its estimate is
+  blanked; kappa and AC1 intervals are shown within −1 to 1; numeric categories such as `1` and
+  `1.0` count as one.
 
 - **Consensus reference.** Majority vote, intersection, union or STAPLE (Warfield et al. 2004,
   with each reader's estimated sensitivity and specificity) fuse the readers into one mask
   (`src/lib/consensus/`). Each consensus has a fingerprinted record (`tamias.consensus.v1`:
   method, parameters, SHA-256 of every reader's mask and of the result). It can be used as the
   benchmark reference (scores then carry its fingerprint), added to the viewer for DICOM-SEG or
-  NIfTI export, or saved as JSON.
+  NIfTI export, or saved as JSON. STAPLE works per decision pattern, so it needs about 9 bytes
+  per voxel plus the readers' masks whatever the number of labels; the probability map is built
+  only on request, and the masks are transferred to the worker rather than copied. Labels outside
+  1 to 255 are refused with a message, never clamped. A worker crash or running out of memory
+  ends the run with a message, and Cancel stops it. STAPLE with fewer than three readers warns.
 
 - **Models against reader variability.** Once readers have been compared, the Leaderboard and
-  the HTML report show each model's mean Dice with the reference next to the readers' pairwise
-  Dice range and mean, with one sentence saying whether the model is below, within or above
-  reader variability, and a note on why agreeing with a consensus is easier than agreeing with
-  one reader (`src/lib/agreement/reader-band.ts`). The reader range and the active label schema
-  are kept per profile and removed with the profile.
+  the HTML report set each model against the readers on the cases they share: the band is the
+  range of each reader pair's mean Dice over those cases, the model is placed by its own mean
+  over them, and the paired per-case difference (model minus the readers' mean agreement) comes
+  with a t interval. One sentence says whether the model is below, within or above reader
+  variability, with a note on why agreeing with a consensus is easier than agreeing with one
+  reader (`src/lib/agreement/reader-band.ts`). Cases are matched on a case key: the
+  HMAC-SHA-256 pseudonym, under the profile's salt, of the series UID or the image file's
+  SHA-256 (`src/lib/agreement/case-key.ts`), so no file name is stored and two series with the
+  same description do not collide. The reader range and the active label schema are kept per
+  profile and removed with the profile.
 
 - **Monitoring audit log.** Imports, Forget, alarm-limit and setting changes, alarms, stop-rule
   decisions and exports are written to a per-profile, append-only log (`tamias.audit.v1`) in which

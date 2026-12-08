@@ -991,7 +991,7 @@ export function BenchmarkWorkspace({
           {band && (
             <Block
               title="Against reader variability"
-              description={`Readers' pairwise Dice: ${fmt(band.min)} to ${fmt(band.max)}, mean ${fmt(band.mean)} (${count(band.pairs, 'pair')} on ${count(band.cases, 'case')})`}
+              description={`Each reader pair's mean Dice: ${fmt(band.min)} to ${fmt(band.max)}, mean ${fmt(band.mean)} (${count(band.pairs, 'pair')} on ${count(band.cases, 'case')}). Each model is set against the pairs on the cases it shares with them.`}
             >
               {againstReaders.length === 0 ? (
                 <p className="text-body-sm text-muted">No segmentation runs to set against the readers yet.</p>

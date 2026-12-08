@@ -1,14 +1,37 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { dropFiles, example, ohifFrame, openCtAvm, waitForViewer } from './fixtures/ohif';
 
 /**
  * Score cases > Readers: three readers' masks (synthetic NIfTI files on the
  * CT_AVM grid, written by the test) are compared, fused with STAPLE, used as
  * the reference for a model, and the Leaderboard sets the model against the
- * readers' range. File names never show up in the results.
+ * readers on the same case. File names never show up in the results or in
+ * IndexedDB.
  */
+
+/** Every value in the profile data store, as one string. */
+async function profileDataDump(page: Page): Promise<string> {
+  return page.evaluate(
+    () =>
+      new Promise<string>((resolve, reject) => {
+        const open = indexedDB.open('tamias-profile-data');
+        // Never create the database here: the app must create it with its store.
+        open.onupgradeneeded = () => open.transaction?.abort();
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          if (!db.objectStoreNames.contains('kv')) return resolve('');
+          const tx = db.transaction('kv', 'readonly');
+          const all = tx.objectStore('kv').getAll();
+          const keys = tx.objectStore('kv').getAllKeys();
+          tx.oncomplete = () => resolve(JSON.stringify({ keys: keys.result, values: all.result }));
+          tx.onerror = () => reject(tx.error);
+        };
+      })
+  );
+}
 
 /** A uint8 label mask with CT_AVM's header (grid and orientation): a box of label 1. */
 function readerMask(box: { x: [number, number]; y: [number, number]; z: [number, number] }): Buffer {
@@ -55,13 +78,18 @@ test('readers are compared, fused with STAPLE and set against a model', async ({
   await expect(chosen.getByRole('listitem')).toHaveCount(3, { timeout: 60_000 });
   await expect(chosen.getByLabel('Name of reader 1')).toHaveAttribute('placeholder', 'Reader 1');
   await chosen.getByLabel('Name of reader 3').fill('Senior reader');
+  await expect(readers).toContainText("Use a role, e.g. Senior reader, not a person's name.");
 
   await readers.getByRole('button', { name: 'Compare readers' }).click();
   await expect(readers.getByRole('status').filter({ hasText: 'mean pairwise Dice' })).toContainText('3 readers', { timeout: 60_000 });
   const agreement = page.getByRole('table', { name: 'Agreement between readers per label' });
   await expect(agreement).toContainText('Label 1');
   await expect(agreement.getByRole('row')).toHaveCount(2);
+  await expect(readers.getByRole('status').filter({ hasText: 'mean pairwise Dice' })).toContainText('Added to the reader range for this case.');
   await expect(page.getByText(/^Reader range: 1 case, 3 reader pairs/)).toBeVisible();
+  // The case is kept under an HMAC pseudonym, never the file name.
+  await expect.poll(() => profileDataDump(page), { timeout: 10_000 }).toMatch(/case-[0-9a-f]{16}/);
+  expect(await profileDataDump(page)).not.toContain('MRN123456');
 
   await readers.getByLabel('Consensus method').selectOption('staple');
   await readers.getByRole('button', { name: 'Build consensus' }).click();
@@ -84,6 +112,9 @@ test('readers are compared, fused with STAPLE and set against a model', async ({
   await page.getByRole('navigation', { name: 'Benchmark' }).getByRole('button', { name: /^Leaderboard/ }).click();
   const band = page.getByRole('region', { name: 'Against reader variability' });
   await expect(band).toContainText('Intensity-Threshold-Test 1.0.0');
-  await expect(band).toContainText(/readers' range \(\d\.\d{3} to \d\.\d{3}, mean \d\.\d{3}\)/);
+  await expect(band).toContainText(/on the same case: mean Dice \d\.\d{3}/);
+  await expect(band).toContainText(/range of reader-pair means \(\d\.\d{3} to \d\.\d{3}, mean \d\.\d{3}\)/);
+  await expect(band).toContainText(/minus the readers' mean agreement is [+−-]?\d\.\d{3} \(one case: no interval\)/);
   await expect(band).toContainText('agreeing with it is easier than agreeing with one other reader');
+  expect(await profileDataDump(page)).not.toContain('MRN123456');
 });
