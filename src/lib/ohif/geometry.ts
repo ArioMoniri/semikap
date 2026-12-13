@@ -166,9 +166,13 @@ export function geometryFromImagePlanes(planes: ImagePlane[]): VolumeGeometry {
  * spaced (missing slices, mixed acquisitions, variable-pitch stacks), or null.
  * The volume geometry assumes one step from the first to the last slice, so
  * models and masks are misplaced between slices of such a series.
+ *
+ * Slices that all lie at one position (copies of one slice, two or more)
+ * have no step at all: {@link geometryFromImagePlanes} then falls back to
+ * 1 mm, which nobody measured, so this warns too and volumes are not given.
  */
 export function sliceSpacingWarning(positions: readonly (readonly number[])[], toleranceMm = 0.05): string | null {
-  if (positions.length < 3) return null;
+  if (positions.length < 2) return null;
   let min = Infinity;
   let max = 0;
   for (let k = 1; k < positions.length; k++) {
@@ -178,6 +182,14 @@ export function sliceSpacingWarning(positions: readonly (readonly number[])[], t
     if (d < min) min = d;
     if (d > max) max = d;
   }
+  // Under a micrometre between any two slices: one position, rounding aside.
+  if (max < 1e-3) {
+    return (
+      `The ${positions.length} slices of this series all lie at one position, so the slice spacing is not known. ` +
+      'Models and exports assume even spacing, so results can be misplaced between slices.'
+    );
+  }
+  if (positions.length < 3) return null;
   if (max - min <= Math.max(toleranceMm, 0.01 * max)) return null;
   return (
     `Slice spacing in this series is not uniform (${min.toFixed(2)} to ${max.toFixed(2)} mm; ` +
