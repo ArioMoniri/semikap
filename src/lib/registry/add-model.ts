@@ -14,7 +14,7 @@
  */
 
 import type { ModelManifest } from '../../types';
-import { parseManifest } from '../inference/manifest';
+import { manifestWarnings, parseManifest } from '../inference/manifest';
 import { parsePathologyManifest } from '../pathology/manifest';
 import type { PathologyModelRecord } from '../pathology/model-record';
 import { licenseAttention, parseFoundationManifest, type FoundationManifest } from '../foundation/manifest';
@@ -127,7 +127,7 @@ async function sha256(bytes: Uint8Array): Promise<string> {
 type Parsed =
   | { kind: 'foundation'; manifest: FoundationManifest }
   | { kind: 'pathology'; raw: unknown }
-  | { kind: 'radiology'; manifest: ModelManifest };
+  | { kind: 'radiology'; manifest: ModelManifest; warnings: string[] };
 
 function parseAny(raw: unknown): Parsed {
   const o = (raw ?? {}) as Record<string, unknown>;
@@ -136,7 +136,7 @@ function parseAny(raw: unknown): Parsed {
     parsePathologyManifest(raw);
     return { kind: 'pathology', raw };
   }
-  return { kind: 'radiology', manifest: parseManifest(raw) };
+  return { kind: 'radiology', manifest: parseManifest(raw), warnings: manifestWarnings(raw) };
 }
 
 const FOUNDATION_WHAT: Record<FoundationManifest['task'], string> = {
@@ -253,7 +253,10 @@ export async function checkModelFiles(files: readonly ChosenFile[], foundation?:
     bytes,
     manifest,
     validation,
-    lines: onnxCheckLines(validation, manifest.output.labels),
+    lines: [
+      ...onnxCheckLines(validation, manifest.output.labels),
+      ...parsed.warnings.map((text): CheckLine => ({ tone: 'warning', text })),
+    ],
   };
 }
 

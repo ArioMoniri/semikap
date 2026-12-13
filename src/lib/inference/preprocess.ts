@@ -75,10 +75,13 @@ function resampleTrilinear(
  * Apply intensity normalization in-place per the model manifest.
  *  - window:  (x - (level - width/2)) / width  → clamped to [0, 1]
  *  - zscore:  (x - mean) / std
+ *  - zscore_volume: (x - mean(volume)) / std(volume), the population standard
+ *             deviation of this volume, after clipping to `clip` when given
+ *             (nnU-Net's ZScoreNormalization)
  *  - minmax:  (x - min) / (max - min)
  *  - none:    no-op
  */
-function normalize(data: Float32Array, spec: NormalizationSpec): void {
+export function normalize(data: Float32Array, spec: NormalizationSpec): void {
   switch (spec.type) {
     case 'window': {
       const lo = spec.level - spec.width / 2;
@@ -93,6 +96,21 @@ function normalize(data: Float32Array, spec: NormalizationSpec): void {
     case 'zscore': {
       const std = Math.max(1e-6, spec.std);
       for (let i = 0; i < data.length; i++) data[i] = (data[i]! - spec.mean) / std;
+      break;
+    }
+    case 'zscore_volume': {
+      if (spec.clip) {
+        const [lo, hi] = spec.clip;
+        for (let i = 0; i < data.length; i++) data[i] = Math.min(hi, Math.max(lo, data[i]!));
+      }
+      // Sums in double precision: a CT has tens of millions of voxels.
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += data[i]!;
+      const mean = sum / Math.max(1, data.length);
+      let ss = 0;
+      for (let i = 0; i < data.length; i++) ss += (data[i]! - mean) ** 2;
+      const std = Math.max(1e-8, Math.sqrt(ss / Math.max(1, data.length)));
+      for (let i = 0; i < data.length; i++) data[i] = (data[i]! - mean) / std;
       break;
     }
     case 'minmax': {

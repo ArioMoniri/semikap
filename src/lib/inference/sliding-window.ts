@@ -230,70 +230,80 @@ async function blendedScores(
         }
 
         const input: Tensor = new ort.Tensor('float32', patchBuf, [1, 1, PZ, PY, PX]);
-        const output = await session.run({ [inputName]: input });
-        const outName = session.outputNames[0]!;
-        const outTensor = output[outName]!;
-        const data = outTensor.data as Float32Array;
-        const dimsOut = outTensor.dims;
+        let output: Ort.InferenceSession.OnnxValueMapType | undefined;
+        try {
+          output = await session.run({ [inputName]: input });
+          const outName = session.outputNames[0]!;
+          const outTensor = output[outName]!;
+          const data = outTensor.data as Float32Array;
+          const dimsOut = outTensor.dims;
 
-        // Expect [N=1, C, Z, Y, X].
-        if (dimsOut.length !== 5) {
-          throw new Error(`The model output has ${dimsOut.length} axes, not 5 (one image, the classes, then z, y and x).`);
-        }
-        if (dimsOut[0] !== 1) throw new Error(`The model output holds ${dimsOut[0]} images, not 1.`);
-        // The write-back below indexes the output as a patch-sized grid.
-        if (dimsOut[2] !== PZ || dimsOut[3] !== PY || dimsOut[4] !== PX) {
-          throw new Error(`The model returned ${dimsOut[4]} × ${dimsOut[3]} × ${dimsOut[2]} voxels for a ${PX} × ${PY} × ${PZ} patch.`);
-        }
-        const C = dimsOut[1]!;
-        if (tileIdx === 0) {
-          if (opts.numClasses !== undefined && C !== opts.numClasses) {
-            throw new Error(`The model returns ${C} classes; ${opts.numClasses} were expected.`);
+          // Expect [N=1, C, Z, Y, X].
+          if (dimsOut.length !== 5) {
+            throw new Error(`The model output has ${dimsOut.length} axes, not 5 (one image, the classes, then z, y and x).`);
           }
-          if (C > maxClasses) {
-            throw new Error(`The model returns ${C} classes; a mask holds at most ${maxClasses} (labels 0 to ${maxClasses - 1}).`);
+          if (dimsOut[0] !== 1) throw new Error(`The model output holds ${dimsOut[0]} images, not 1.`);
+          // The write-back below indexes the output as a patch-sized grid.
+          if (dimsOut[2] !== PZ || dimsOut[3] !== PY || dimsOut[4] !== PX) {
+            throw new Error(`The model returned ${dimsOut[4]} × ${dimsOut[3]} × ${dimsOut[2]} voxels for a ${PX} × ${PY} × ${PZ} patch.`);
           }
-          numClasses = C;
-        } else if (C !== numClasses) {
-          throw new Error(`The model returned ${numClasses} classes for one patch and ${C} for another.`);
-        }
-        sums ??= new Float32Array(C * X * Y * Z);
+          const C = dimsOut[1]!;
+          if (tileIdx === 0) {
+            if (opts.numClasses !== undefined && C !== opts.numClasses) {
+              throw new Error(`The model returns ${C} classes; ${opts.numClasses} were expected.`);
+            }
+            if (C > maxClasses) {
+              throw new Error(`The model returns ${C} classes; a mask holds at most ${maxClasses} (labels 0 to ${maxClasses - 1}).`);
+            }
+            numClasses = C;
+          } else if (C !== numClasses) {
+            throw new Error(`The model returned ${numClasses} classes for one patch and ${C} for another.`);
+          }
+          sums ??= new Float32Array(C * X * Y * Z);
 
-        // Accumulate weighted logits: only the patch positions that hold
-        // volume voxels, each to its own voxel.
-        const sl = sums;
-        const pzEnd = az.before + az.span;
-        const pyEnd = ay.before + ay.span;
-        const pxEnd = ax.before + ax.span;
-        // Offset from a patch x position to its volume x.
-        const xShift = x0 - ax.before;
-        for (let c = 0; c < C; c++) {
-          const cOffOut = c * (PX * PY * PZ);
-          const cOffSum = c * (X * Y * Z);
+          // Accumulate weighted logits: only the patch positions that hold
+          // volume voxels, each to its own voxel.
+          const sl = sums;
+          const pzEnd = az.before + az.span;
+          const pyEnd = ay.before + ay.span;
+          const pxEnd = ax.before + ax.span;
+          // Offset from a patch x position to its volume x.
+          const xShift = x0 - ax.before;
+          for (let c = 0; c < C; c++) {
+            const cOffOut = c * (PX * PY * PZ);
+            const cOffSum = c * (X * Y * Z);
+            for (let pz = az.before; pz < pzEnd; pz++) {
+              const sz = z0 + pz - az.before;
+              for (let py = ay.before; py < pyEnd; py++) {
+                const sy = y0 + py - ay.before;
+                const srcRow = cOffOut + pz * patchSlabXY + py * PX;
+                const dstRow = cOffSum + sz * slabXY + sy * X + xShift;
+                const kRow = pz * patchSlabXY + py * PX;
+                for (let px = ax.before; px < pxEnd; px++) {
+                  sl[dstRow + px] = sl[dstRow + px]! + data[srcRow + px]! * kernel[kRow + px]!;
+                }
+              }
+            }
+          }
+          // Spatial weights only depend on (px, py, pz).
           for (let pz = az.before; pz < pzEnd; pz++) {
             const sz = z0 + pz - az.before;
             for (let py = ay.before; py < pyEnd; py++) {
               const sy = y0 + py - ay.before;
-              const srcRow = cOffOut + pz * patchSlabXY + py * PX;
-              const dstRow = cOffSum + sz * slabXY + sy * X + xShift;
+              const dstRow = sz * slabXY + sy * X + xShift;
               const kRow = pz * patchSlabXY + py * PX;
               for (let px = ax.before; px < pxEnd; px++) {
-                sl[dstRow + px] = sl[dstRow + px]! + data[srcRow + px]! * kernel[kRow + px]!;
+                weights[dstRow + px] = weights[dstRow + px]! + kernel[kRow + px]!;
               }
             }
           }
-        }
-        // Spatial weights only depend on (px, py, pz).
-        for (let pz = az.before; pz < pzEnd; pz++) {
-          const sz = z0 + pz - az.before;
-          for (let py = ay.before; py < pyEnd; py++) {
-            const sy = y0 + py - ay.before;
-            const dstRow = sz * slabXY + sy * X + xShift;
-            const kRow = pz * patchSlabXY + py * PX;
-            for (let px = ax.before; px < pxEnd; px++) {
-              weights[dstRow + px] = weights[dstRow + px]! + kernel[kRow + px]!;
-            }
-          }
+        } finally {
+          // Free this patch's tensors now, also when its output is refused above:
+          // an output on WebGPU holds a GPU buffer until disposed, and
+          // JavaScriptCore (Safari, the desktop web view) collects late. The
+          // patch buffer itself is reused for the next patch.
+          input.dispose?.();
+          if (output) for (const t of Object.values(output)) t.dispose?.();
         }
 
         tileIdx++;
