@@ -252,6 +252,32 @@ const gridMany: HeatGridData = {
   plain: [{ row: 0, column: 0, text: '40', note: 'cases read' }],
 };
 
+describe('HeatGrid row labels (#132 review)', () => {
+  // Row labels sit right-aligned in their column, as <text> after the column labels.
+  const rowTexts = (html: string, rows: string[]) =>
+    [...html.matchAll(/<text[^>]*text-anchor="end"[^>]*>(.*?)<\/text>/g)].map((m) => m[1]!).slice(0, rows.length);
+
+  it('gives a row label the room it measures, so a short name is never cut', () => {
+    // "Reader1" is 7 × 12 × 0.56 = 47.04 px by the kit's estimate: a column cut to whole pixels used to drop it to "Reader…".
+    const rows = ['Reader1', 'Reader2', 'Reader3'];
+    const html = renderToStaticMarkup(<HeatGrid rows={rows} columns={rows} values={rows.map(() => [0.5, 0.6, 0.7])} summary="s" width={640} />);
+    expect(rowTexts(html, rows)).toEqual(rows);
+    expect(html).not.toContain('<title>');
+  });
+
+  it('cuts a label only past a share of the width, and keeps the full name in a title', () => {
+    const name = 'Senior reader, neuroradiology department';
+    const rows = [name, 'Reader 2'];
+    const html = renderToStaticMarkup(<HeatGrid rows={rows} columns={['A', 'B']} values={[[0.5, 0.6], [0.7, 0.8]]} summary="s" width={320} />);
+    const [first, second] = rowTexts(html, rows);
+    expect(first).toMatch(/…<title>Senior reader, neuroradiology department<\/title>$/);
+    expect(second).toBe('Reader 2');
+    // A name that fits in a wider grid is shown whole, up to more than the old 148 px cap.
+    const wide = renderToStaticMarkup(<HeatGrid rows={['Senior reader, neuroradiology']} columns={['A']} values={[[0.5]]} summary="s" width={720} />);
+    expect(rowTexts(wide, ['x'])[0]).toBe('Senior reader, neuroradiology');
+  });
+});
+
 describe('HeatGrid (criteria 1, 2, 7)', () => {
   const summary = 'Mean overlap for each pair of readers; lowest 0.21, Reader 3 with Reader 2.';
   const empty = renderToStaticMarkup(<HeatGrid rows={[]} columns={[]} values={[]} summary={summary} empty="Add masks from two readers." />);

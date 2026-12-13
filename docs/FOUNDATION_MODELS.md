@@ -1,7 +1,7 @@
 # Foundation models in TAMIAS
 
 TAMIAS can run three kinds of foundation model locally, next to the task models
-(segmentation, classification) described in `MODEL_MANIFEST.md`:
+(segmentation, classification) described in [MODEL_LOADING.md](MODEL_LOADING.md):
 
 | Task | What it does | Runtime | Examples |
 |---|---|---|---|
