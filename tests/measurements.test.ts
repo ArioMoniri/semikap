@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MEASUREMENT_FILES,
   measurementPlace,
+  missingValue,
   measurementsCsv,
   measurementsJson,
   measurementsTitle,
@@ -12,6 +13,7 @@ import {
   toolName,
   type BridgeMeasurement,
 } from '../src/lib/review/measurements';
+import { measurementText, measurementValues } from '../src/lib/ohif/bridge-core';
 
 /**
  * Bridge rows below are written by hand: these are unit tests of a pure
@@ -134,6 +136,66 @@ describe('toEntries: the numbers behind the text', () => {
       { name: 'Max', value: 96, unit: 'HU' },
     ]);
     expect(toEntries([row()])[0]!.values).toEqual([]);
+  });
+
+  it('keeps only units the viewer writes; any other text is dropped', () => {
+    const unitOf = (unit: string) => toEntries([row({ values: [{ name: 'Length', value: 1, unit }] })])[0]!.values[0]!.unit;
+    // What OHIF 3.13 (cornerstone tools) writes: lengths, areas and volumes, with a calibration note
+    // after a space; pixel values by modality; ultrasound region units; degrees.
+    for (const unit of ['mm', 'mm²', 'mm³', 'cm', 'cm²', 'cm³', 'mL', 'ml', 'px', 'px²', 'voxels', 'HU', 'SUV', 'raw', 'unitless', 'BQML', 'CNTS', 'GML', '%', '°', 'deg', 'degrees', 'dB', 'cm/sec', 'cm²/s', 'mV', 'percent', 'seconds', 'hertz', 'mm Proj', 'mm² ERMF', 'mm User', 'mm US Region', 'cm Calibrated']) {
+      expect(unitOf(unit), unit).toBe(unit);
+    }
+    for (const unit of ['DOEJANE', 'Jane', 'MRN', 'mm DOE', 'CT_AVM', 'x', 'mmmm', ' mm', 'mm ', 'HU1']) {
+      expect(unitOf(unit), unit).toBe('');
+    }
+  });
+});
+
+describe('the bridge text, from the viewer to the downloads', () => {
+  // OHIF 3.13 keeps {primary, secondary}; older builds kept an array of lines or one string, whose later
+  // lines named the series (on a NIfTI, the file name) and the image. Only the first line is the value.
+  const LEAKY = 'S: CT_AVM.nii.gz DOE^JANE I: 29';
+  const shapes: Array<[string, unknown]> = [
+    ['array of lines', ['37.9 mm', LEAKY]],
+    ['string with line breaks', `37.9 mm\n${LEAKY}`],
+    ['primary and secondary', { primary: ['37.9 mm'], secondary: [LEAKY] }],
+  ];
+  for (const [name, displayText] of shapes) {
+    it(`${name}: the value reaches the list, the series line never does`, () => {
+      const text = measurementText(displayText);
+      expect(text.text).toBe('37.9 mm');
+      const entries = toEntries([{ uid: 'u', toolName: 'Length', label: '', ...text, values: measurementValues({ s: { length: 37.9, unit: 'mm' } }) }]);
+      for (const out of [measurementsJson(entries, '1'), measurementsCsv(entries, '1'), measurementsTsv(entries)]) {
+        expect(out).toContain('37.9 mm');
+        for (const bit of ['DOE', 'JANE', 'CT_AVM', 'nii', 'S: ', 'I: 29']) expect(out, bit).not.toContain(bit);
+      }
+    });
+  }
+
+  it('an ellipse keeps every line of its value (primary), and nothing of secondary', () => {
+    expect(measurementText({ primary: ['2750 mm²', 'Max: 462 HU'], secondary: [LEAKY] }).text).toBe('2750 mm² Max: 462 HU');
+  });
+
+  it('angles carry their number in degrees', () => {
+    expect(measurementValues({ s: { angle: 49.123 } })).toEqual([{ name: 'Angle', value: 49.123, unit: '°' }]);
+    // Cobb angle: the angle between the lines; the two arcs are not passed on.
+    expect(measurementValues({ s: { angle: 12.5, arc1Angle: 80, arc2Angle: 87.5 } })).toEqual([{ name: 'Angle', value: 12.5, unit: '°' }]);
+    // An angle still being drawn ("Incomplete Angle") has no number.
+    expect(measurementValues({ s: { angle: 'Incomplete Angle' } })).toEqual([]);
+    const entries = toEntries([row({ toolName: 'Angle', text: '49.1 °', values: measurementValues({ s: { angle: 49.123 } }) })]);
+    const rows = parseCsv(measurementsCsv(entries, '1'));
+    expect(rows[0]).toContain('angle');
+    expect(rows[1]![rows[0]!.indexOf('angle')]).toBe('49.123');
+    expect(rows[1]![rows[0]!.indexOf('angle_unit')]).toBe('°');
+  });
+});
+
+describe('missingValue: what a row without a value says', () => {
+  it('tools that never show a value say "No value"; the others "Not read"', () => {
+    expect(missingValue('ArrowAnnotate')).toBe('No value');
+    expect(missingValue('Probe')).toBe('No value');
+    expect(missingValue('Length')).toBe('Not read');
+    expect(missingValue('EllipticalROI')).toBe('Not read');
   });
 });
 
@@ -329,10 +391,15 @@ describe('measurementsCsv', () => {
     }
     expect(rows[5]![3]).toBe("'\t=1+1");
     expect(rows[6]![3]).toBe("'=1+1");
-    // A negative reading is a number with a unit, not a formula: it stays as measured.
-    expect(rows[4]![3]).toBe('-3.5 mm');
-    for (const text of ['-120 HU', '-0.5', '+3 mm', '-12,5 mm²', '-41.2°']) {
-      expect(parseCsv(measurementsCsv(toEntries([row({ text })]), '1'))[1]![3]).toBe(text);
+    // Text that starts with a sign and is more than a bare number gets the apostrophe too, as the chart
+    // downloads do (src/lib/plots/export.ts csvText): a spreadsheet may read "-120 HU" as a formula.
+    expect(rows[4]![3]).toBe("'-3.5 mm");
+    for (const text of ['-120 HU', '+3 mm', '-12,5 mm²', '-41.2°']) {
+      expect(parseCsv(measurementsCsv(toEntries([row({ text, label: text })]), '1'))[1]!.slice(2, 4)).toEqual([`'${text}`, `'${text}`]);
+    }
+    // A bare number is no formula: it stays as it is.
+    for (const text of ['-0.5', '-3', '+7']) {
+      expect(parseCsv(measurementsCsv(toEntries([row({ text, label: text })]), '1'))[1]!.slice(2, 4)).toEqual([text, text]);
     }
     // Plain text is left alone.
     expect(parseCsv(measurementsCsv(toEntries([row({ label: 'Lesion-1 = big' })]), '1'))[1]![2]).toBe('Lesion-1 = big');
@@ -348,6 +415,20 @@ describe('measurementsTsv (Copy)', () => {
     // Tabs and line breaks inside a cell become spaces, so the rows stay rows.
     expect(lines[2]).toBe('Ellipse\tLésion "A", début\tCoronal 172\tArea: 120 mm² Mean: 41.2 HU');
     expect(lines[3]).toBe('Bidirectional\tNode\tOblique\t');
+  });
+});
+
+describe('measurementsTsv: pasted cells never run as formulas (review of #144)', () => {
+  it('a label or value that starts like a formula gets an apostrophe, as the label table copy does', () => {
+    const entries = toEntries([
+      row({ label: '=HYPERLINK("http://x","y")' }),
+      row({ uid: 'b', label: '+1+cmd', text: '-120 HU' }),
+      row({ uid: 'c', label: '@SUM(A1)', text: '=1+1' }),
+      row({ uid: 'd', label: '-2+3' }),
+    ]);
+    const lines = measurementsTsv(entries).split('\n').slice(1).map((l) => l.split('\t'));
+    expect(lines.map((l) => l[1])).toEqual([`'=HYPERLINK("http://x","y")`, "'+1+cmd", "'@SUM(A1)", "'-2+3"]);
+    expect(lines.map((l) => l[3])).toEqual(['37.9 mm', "'-120 HU", "'=1+1", '37.9 mm']);
   });
 });
 

@@ -6,7 +6,13 @@
  *  - nothing before 3 samples at least a second apart, or before 10 percent
  *    is done (the first steps of a run include start-up work and say little);
  *  - nothing when progress has stalled, is complete, or is not measurable;
- *  - progress that goes backwards starts the estimate again;
+ *  - progress that goes backwards starts the estimate again, and so does
+ *    progress that comes back after an outage of 10 average steps (the
+ *    outage says nothing of the pace; a shorter stall hides the text only);
+ *  - the status bar's text only comes down during a stage: it shows the
+ *    lowest estimate so far and goes up only when the estimate is more than
+ *    half again as long (and a minute longer), so a run that reports in
+ *    bursts does not flip between "4 min" and "5 min";
  *  - the text is rounded ("about 4 min left"), never seconds or decimals,
  *    never negative, capped at "more than 12 h left" and hidden past two days.
  */
@@ -29,6 +35,8 @@ const MIN_GAP_MS = 1_000;
 /** No progress for this many average steps (and at least STALL_MIN_MS): stalled. */
 const STALL_STEPS = 4;
 const STALL_MIN_MS = 10_000;
+/** Progress back after this many average steps without an advance (and STALL_MIN_MS): the estimate starts again. */
+const OUTAGE_STEPS = 10;
 /** Above this the text is capped. */
 const CAP_HOURS = 12;
 /** Above this nothing is shown: the estimate is not believable. */
@@ -37,8 +45,9 @@ const MAX_SECONDS = 48 * 3600;
 /**
  * Add a reading to the recent samples (returns a new array).
  * A reading with no measurable progress clears them; one that goes backwards
- * (in progress or in time) starts again from itself; one that repeats the
- * last progress is dropped, so the time of the last advance is kept.
+ * (in progress or in time) starts again from itself, and so does one that
+ * comes after a stall; one that repeats the last progress is dropped, so the
+ * time of the last advance is kept.
  */
 export function addSample(samples: readonly ProgressSample[], next: ProgressSample): ProgressSample[] {
   if (!Number.isFinite(next.t) || !Number.isFinite(next.fraction) || next.fraction < 0) return [];
@@ -47,10 +56,23 @@ export function addSample(samples: readonly ProgressSample[], next: ProgressSamp
   if (!last) return [sample];
   if (sample.t < last.t || sample.fraction < last.fraction) return [sample];
   if (sample.fraction === last.fraction) return [...samples];
+  // Back after an outage (an estimate was there, then nothing for 10 average steps): the outage says
+  // nothing of the pace, so the estimate starts again from here. A step that is merely slower is kept.
+  if (samples.length >= MIN_SAMPLES && sample.t - last.t > Math.max(OUTAGE_STEPS * stepMsOf(samples), STALL_MIN_MS)) return [sample];
   const before = samples.at(-2);
   // Quick readings: the newest sample moves forward until it is a full gap after the one before it.
   if (before && last.t - before.t < MIN_GAP_MS) return [...samples.slice(0, -1), sample];
   return [...samples, sample].slice(-WINDOW);
+}
+
+/** The average step of these samples (at least two). */
+function stepMsOf(samples: readonly ProgressSample[]): number {
+  return (samples.at(-1)!.t - samples[0]!.t) / (samples.length - 1);
+}
+
+/** How long without an advance counts as a stall, for these samples. */
+function stallMs(samples: readonly ProgressSample[]): number {
+  return Math.max(STALL_STEPS * stepMsOf(samples), STALL_MIN_MS);
 }
 
 /**
@@ -77,7 +99,7 @@ export function timeLeft(samples: readonly ProgressSample[], now?: number): numb
 
   const stepMs = elapsedMs / (run.length - 1);
   const waitedMs = now !== undefined && Number.isFinite(now) ? Math.max(0, now - last.t) : 0;
-  if (waitedMs > Math.max(STALL_STEPS * stepMs, STALL_MIN_MS)) return null;
+  if (waitedMs > stallMs(run)) return null;
 
   const left = Math.max(0, atLastSample - Math.min(waitedMs, stepMs) / 1000);
   return Number.isFinite(left) && left <= MAX_SECONDS ? left : null;
@@ -116,25 +138,45 @@ export interface RunProgress {
  * Follows one progress display (the status bar's): feed it every progress
  * change with the time it arrived, ask it for the text to show.
  */
+/** The shown time goes up only when the estimate is longer by more than this share (and RISE_MIN_S): a real slowdown. */
+const RISE_SHARE = 0.5;
+const RISE_MIN_S = 60;
+
 export class TimeLeftTracker {
   private samples: ProgressSample[] = [];
   private stage: string | null = null;
+  /** The seconds on show. */
+  private shown: number | null = null;
 
   update(progress: RunProgress, now: number): void {
     if (!progress.active) {
       this.samples = [];
       this.stage = null;
+      this.shown = null;
       return;
     }
     if (progress.stage !== this.stage) {
       this.samples = [];
       this.stage = progress.stage;
+      this.shown = null;
     }
     this.samples = addSample(this.samples, { t: now, fraction: progress.fraction });
   }
 
-  /** The text to show at `now`, or null to show nothing. */
+  /**
+   * The text to show at `now`, or null to show nothing. It follows the
+   * estimate down and holds when the estimate goes up a little; a real
+   * slowdown (half again as long, and a minute longer) is shown at once.
+   */
   text(now: number): string | null {
-    return formatTimeLeft(timeLeft(this.samples, now));
+    const estimate = timeLeft(this.samples, now);
+    if (estimate === null) {
+      this.shown = null;
+      return null;
+    }
+    const shown = this.shown;
+    this.shown =
+      shown === null || estimate > shown + Math.max(RISE_MIN_S, RISE_SHARE * shown) ? estimate : Math.min(shown, estimate);
+    return formatTimeLeft(this.shown);
   }
 }

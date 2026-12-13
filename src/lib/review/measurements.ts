@@ -11,7 +11,8 @@
  */
 
 import type { MeasurementSummary } from '../ohif/bridge';
-import { CSV_TYPE } from '../plots/export';
+import { cell as tsvCell } from '../export/stats';
+import { CSV_TYPE, csvNumber, csvText } from '../plots/export';
 import { downloadText } from '../ui/download';
 
 /** A row of `ohifBridge.listMeasurements()`. */
@@ -59,9 +60,39 @@ function unreadable(text: string): boolean {
 
 const PLANES: readonly MeasurementPlane[] = ['axial', 'coronal', 'sagittal', 'oblique'];
 /** The names the bridge gives numbers, in the order the CSV lists them. */
-const NUMBER_NAMES = ['Length', 'Width', 'Area', 'Mean', 'SD', 'Max'] as const;
-/** A unit is a few letters and signs ("mm", "mm²", "HU", "px", "%"): anything else is dropped. */
-const UNIT = /^[\p{L}°%²³µ/]{1,8}$/u;
+const NUMBER_NAMES = ['Length', 'Width', 'Area', 'Mean', 'SD', 'Max', 'Angle'] as const;
+
+/**
+ * Units the viewer writes (OHIF 3.13's cornerstone tools): lengths, areas and
+ * volumes in mm, cm, px or voxels; pixel values by modality (HU for CT; for PET
+ * raw, SUV, unitless or the DICOM Units term); ultrasound region units; degrees.
+ * A length, area or volume unit may carry the viewer's calibration note after a
+ * space ("mm Proj"). Anything else is dropped, so free text never rides along.
+ */
+const UNITS = new Set([
+  'mm', 'mm²', 'mm³', 'cm', 'cm²', 'cm³', 'mL', 'ml', 'px', 'px²', 'voxels',
+  'HU', 'SUV', 'raw', 'unitless', '%', '°', 'deg', 'degrees',
+  'percent', 'dB', 'seconds', 'hertz', 'dB/seconds', 'cm/sec', 'cm²/s', 'mV',
+  // DICOM Units (0054,1001) defined terms, as PET series carry them.
+  'CNTS', 'NONE', 'CM2', 'CM2ML', 'PCNT', 'CPS', 'BQML', 'MGMINML', 'UMOLMINML', 'MLMING', 'MLG', '1CM',
+  'UMOLML', 'PROPCNTS', 'PROPCPS', 'MLMINML', 'MLML', 'GML', 'STDDEV',
+]);
+const CALIBRATION_NOTES = new Set(['Proj', 'ERMF', 'User', 'Error', 'Calibrated', 'Unknown', 'US Region', 'ECG Region']);
+
+function knownUnit(unit: unknown): string {
+  if (typeof unit !== 'string') return '';
+  if (UNITS.has(unit)) return unit;
+  const space = unit.indexOf(' ');
+  return space > 0 && UNITS.has(unit.slice(0, space)) && CALIBRATION_NOTES.has(unit.slice(space + 1)) ? unit : '';
+}
+
+/** Tools that never show a value: an arrow, and the probe in this viewer. */
+const NO_VALUE_TOOLS = new Set(['ArrowAnnotate', 'Probe']);
+
+/** What a row with no value says: "No value" for a tool that has none, "Not read" while the viewer works one out. */
+export function missingValue(tool: string): 'No value' | 'Not read' {
+  return NO_VALUE_TOOLS.has(tool) ? 'No value' : 'Not read';
+}
 
 function readerSlice(r: BridgeMeasurement): { slice: number; sliceCount: number } | null {
   const n = r.readerSlice;
@@ -75,7 +106,7 @@ function numbers(r: BridgeMeasurement): MeasurementNumber[] {
   return (Array.isArray(r.values) ? r.values : []).flatMap((v) => {
     if (!v || !(NUMBER_NAMES as readonly string[]).includes(v.name)) return [];
     if (typeof v.value !== 'number' || !Number.isFinite(v.value)) return [];
-    return [{ name: v.name, value: v.value, unit: typeof v.unit === 'string' && UNIT.test(v.unit) ? v.unit : '' }];
+    return [{ name: v.name, value: v.value, unit: knownUnit(v.unit) }];
   });
 }
 
@@ -166,18 +197,10 @@ export function measurementsJson(entries: readonly MeasurementEntry[], appVersio
   );
 }
 
-/** A signed number with an optional short unit ("-120 HU"): data, not a formula. */
-const SIGNED_READING = /^[+-]\d[\d.,]*\s?[\p{L}°%²³µ/]{0,8}$/u;
-
-/**
- * One CSV cell. Text that a spreadsheet program would run as a formula
- * (it starts with =, +, -, @, a tab or a return) gets a leading apostrophe.
- */
+/** One CSV cell, as the chart downloads write it: text that would run as a formula gets an apostrophe. */
 function csvCell(value: string | number | null): string {
   if (value === null) return '';
-  let s = String(value);
-  if (/^[=+\-@\t\r]/.test(s) && !SIGNED_READING.test(s)) s = `'${s}`;
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  return typeof value === 'number' ? csvNumber(value) : csvText(value);
 }
 
 /**
@@ -206,12 +229,11 @@ export function measurementsCsv(entries: readonly MeasurementEntry[], appVersion
   return `${lines.join('\n')}\n`;
 }
 
-/** Tab-separated rows for the clipboard, as the table shows them. */
+/** Tab-separated rows for the clipboard, as the table shows them; a cell that would run as a formula gets an apostrophe. */
 export function measurementsTsv(entries: readonly MeasurementEntry[]): string {
-  const cell = (s: string | null) => (s ?? '').replace(/[\t\r\n]+/g, ' ').trim();
   return [
     ['Tool', 'Label', 'Slice', 'Value'].join('\t'),
-    ...entries.map((e) => [toolName(e.tool), cell(e.label), measurementPlace(e), cell(e.value)].join('\t')),
+    ...entries.map((e) => [toolName(e.tool), tsvCell(e.label), measurementPlace(e), tsvCell(e.value ?? '')].join('\t')),
   ].join('\n');
 }
 

@@ -110,6 +110,9 @@ export function StatusBar() {
             )}
           </Item>
         )}
+        {/* With #168's flat row (#136 reconcile): percentage first and never cut ("27% inference"), the stage
+            truncates, then " · {left}" in a shrink-0 span; raise the Item's min-width while `left` shows, and put
+            `left` in its title. useTimeLeft needs useState in the React import. */}
         {progress.active && (
           <Item>
             <StatusDot status="running">

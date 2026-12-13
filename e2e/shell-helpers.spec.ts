@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Frame, type Locator, type Page } from '@playwright/test';
-import { addModelInReview, example, openCtAvm, waitForViewer } from './fixtures/ohif';
+import { addModelInReview, dropFiles, example, ohifFrame, openCtAvm, waitForViewer } from './fixtures/ohif';
 
 /**
  * Shell helpers (#136): the measurements list in Review › Radiology ›
@@ -273,7 +273,8 @@ test.describe('measurements list (Review › Radiology › Details)', () => {
     const lines = csv.bytes.subarray(3).toString('utf8').trimEnd().split('\n');
     expect(lines[0]).toBe('number,tool,label,value,plane,slice,slice_count,length,length_unit,app_version');
     expect(lines[1]).toBe(
-      `1,Length,Lésion 1,${m!.primary},axial,${drawnOn.position},${drawnOn.count},${saved.values[0].value},mm,${doc.appVersion}`
+      // Numbers as the chart downloads write them: 15 significant digits.
+      `1,Length,Lésion 1,${m!.primary},axial,${drawnOn.position},${drawnOn.count},${Number(saved.values[0].value.toPrecision(15))},mm,${doc.appVersion}`
     );
     expect(lines).toHaveLength(2);
     const csvText = csv.bytes.toString('utf8');
@@ -306,6 +307,26 @@ test.describe('measurements list (Review › Radiology › Details)', () => {
     // Nothing was sent anywhere.
     expect(requests.filter((u) => !u.startsWith('http://127.0.0.1') && !u.startsWith('blob:') && !u.startsWith('data:'))).toEqual([]);
     expect(errors).toEqual([]);
+  });
+
+  test('opening another study empties the list', async ({ page }) => {
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    const details = await openDetails(page);
+    const frame = await openCtAvm(page);
+    await drawLengths(page, frame, 1);
+    const one = details.getByRole('button', { name: 'Measurements: 1' });
+    await expect(one).toBeVisible();
+    await one.click();
+    const section = details.getByTestId('measurements');
+    await expect(section.getByRole('table').locator('tbody tr')).toHaveCount(1);
+
+    // A second real study (examples/real/chest_ct.nii.gz): the marks of the first are not its marks.
+    await dropFiles(page.getByTestId('image-dropzone'), [example('real/chest_ct.nii.gz')]);
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText('chest_ct.nii.gz', { timeout: 120_000 });
+    await expect(details.getByRole('button', { name: 'Measurements: 0' })).toBeVisible();
+    await expect(section.getByRole('table')).toHaveCount(0);
+    expect(await viewerMeasurements(await ohifFrame(page))).toEqual([]);
   });
 
   test('30 measurements stay in a scrolling table, within the control budget', async ({ page }) => {
@@ -406,7 +427,10 @@ test.describe('time left in the status bar', () => {
     const deadline = Date.now() + 90_000;
     while (Date.now() < deadline) {
       const text = (await status.innerText()).replace(/\s+/g, ' ');
-      const stage = /\binference\b( (\d+)%)?/.exec(text);
+      // "inference 27%" today; "27% inference" once the status bar is one flat row (#168).
+      const stage = /\binference\b(?: (\d+)%)?/.exec(text);
+      const pctFirst = /(\d+)% inference\b/.exec(text);
+      const percent = pctFirst?.[1] ?? stage?.[1];
       if (stage) {
         ran = true;
         const left = await status.getByTestId('time-left').allInnerTexts();
@@ -415,7 +439,7 @@ test.describe('time left in the status bar', () => {
         for (const t of shown) {
           expect(t, text).toMatch(GRAMMAR);
           seen.push(t);
-          if (Number(stage[2] ?? 0) < 10) early.push(`${stage[0]}${t}`);
+          if (Number(percent ?? 0) < 10) early.push(`${pctFirst?.[0] ?? stage[0]}${t}`);
         }
         expect(text).not.toMatch(/-\d/);
         await page.evaluate(() => {

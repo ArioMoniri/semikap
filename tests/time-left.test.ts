@@ -333,3 +333,70 @@ describe('TimeLeftTracker: what the status bar shows', () => {
     expect(shown).toBeGreaterThan(0);
   });
 });
+
+/** Minutes in a shown text ("about 4 min left" is 4, "under a minute left" is 0.5), or null. */
+function minutesOf(text: string | null): number | null {
+  if (text === null) return null;
+  if (text === 'under a minute left') return 0.5;
+  const m = /about (?:(\d+) h)?(?: ?(\d+) min)? left/.exec(text);
+  return m ? Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0) : null;
+}
+
+/** Feed a tracker a run and read the status bar every second, as the shell does. */
+function watch(readings: ReadonlyArray<{ t: number; fraction: number }>, end: number): Array<{ t: number; text: string | null }> {
+  const tracker = new TimeLeftTracker();
+  const shown: Array<{ t: number; text: string | null }> = [];
+  let next = 0;
+  for (let t = 0; t <= end; t += S) {
+    while (next < readings.length && readings[next]!.t <= t) {
+      tracker.update({ active: true, stage: 'inference', fraction: readings[next]!.fraction }, readings[next]!.t);
+      next++;
+    }
+    shown.push({ t, text: tracker.text(t) });
+  }
+  return shown;
+}
+
+describe('TimeLeftTracker: steady text (review of #144)', () => {
+  it('after a stall, a 1 min run never jumps to minutes when it resumes', () => {
+    // 1 s a step, 60 steps; a 40 s stall at 30 percent, then the same pace again.
+    const readings: Array<{ t: number; fraction: number }> = [];
+    for (let i = 0; i <= 18; i++) readings.push({ t: i * S, fraction: i / 60 });
+    for (let i = 19; i <= 60; i++) readings.push({ t: (i + 40) * S, fraction: i / 60 });
+    const shown = watch(readings, 100 * S);
+    const during = shown.filter((s) => s.t > 18 * S + 11 * S && s.t < 58 * S);
+    // Hidden while stalled.
+    expect(during.every((s) => s.text === null), JSON.stringify(during)).toBe(true);
+    const after = shown.filter((s) => s.t >= 59 * S).map((s) => s.text);
+    // Never more than what is really left (under a minute, at most "about 1 min").
+    for (const text of after) expect(minutesOf(text) ?? 0, `${text}`).toBeLessThanOrEqual(1);
+    // And it does come back.
+    expect(after.some((t) => t !== null)).toBe(true);
+  });
+
+  it('progress in 10 percent bursts counts down without flipping back up', () => {
+    // A 10 min run whose progress arrives in bursts: every 60 s, 10 one-percent readings within 200 ms.
+    const readings: Array<{ t: number; fraction: number }> = [];
+    for (let b = 0; b < 10; b++) for (let j = 1; j <= 10; j++) readings.push({ t: b * 60 * S + j * 20, fraction: (b * 10 + j) / 100 });
+    const shown = watch(readings, 600 * S).map((s) => minutesOf(s.text)).filter((m): m is number => m !== null);
+    expect(shown.length).toBeGreaterThan(100);
+    // Once a smaller number is shown, a larger one never comes back.
+    const ups = shown.flatMap((m, i) => (i > 0 && m > shown[i - 1]! ? [`${shown[i - 1]} -> ${m}`] : []));
+    expect(ups).toEqual([]);
+  });
+
+  it('a pace that really changes still moves the estimate', () => {
+    // 10 s a step for 20 steps of 100, then 1 s a step: the estimate must come down well before the end.
+    const readings: Array<{ t: number; fraction: number }> = [];
+    let t = 0;
+    for (let i = 0; i <= 100; i++) {
+      readings.push({ t, fraction: i / 100 });
+      t += i < 20 ? 10 * S : S;
+    }
+    const shown = watch(readings, t);
+    const at = (sec: number) => minutesOf(shown.find((s) => s.t >= sec * S && s.text !== null)?.text ?? null);
+    expect(at(195)).toBeGreaterThanOrEqual(10);
+    // 20 steps into the fast part: about 60 s left.
+    expect(at(220)!).toBeLessThanOrEqual(2);
+  });
+});

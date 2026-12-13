@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Copy, Download } from 'lucide-react';
 import { ohifBridge } from '../../lib/ohif/instance';
 import { useAppStore } from '../../lib/state/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import {
   measurementPlace,
+  missingValue,
   measurementsTitle,
   measurementsTsv,
   saveMeasurementsCsv,
@@ -82,7 +83,9 @@ export function MeasurementsList() {
     if (count === 0) setEmptyOpen(false);
   }
 
-  const unread = entries.some((e) => e.value === null);
+  // "Not read" rows (a value the viewer has yet to work out) point at the note that explains them.
+  const unread = entries.some((e) => e.value === null && missingValue(e.tool) === 'Not read');
+  const noteId = useId();
 
   function copy() {
     void navigator.clipboard
@@ -136,8 +139,13 @@ export function MeasurementsList() {
                     >
                       {measurementPlace(e)}
                     </Td>
-                    <Td numeric className="whitespace-normal" title={e.value ?? undefined}>
-                      {e.value ?? <span className="text-subtle">Not read</span>}
+                    <Td
+                      numeric
+                      className="whitespace-normal"
+                      title={e.value ?? undefined}
+                      aria-describedby={e.value === null && missingValue(e.tool) === 'Not read' ? noteId : undefined}
+                    >
+                      {e.value ?? <span className="text-subtle">{missingValue(e.tool)}</span>}
                     </Td>
                   </Tr>
                 ))}
@@ -145,9 +153,9 @@ export function MeasurementsList() {
             </table>
           </div>
           {unread && (
-            <InlineMessage role="note">
-              “Not read”: the viewer has no value for that mark yet.
-            </InlineMessage>
+            <div id={noteId}>
+              <InlineMessage role="note">“Not read”: the viewer has not worked out the value of that mark yet.</InlineMessage>
+            </div>
           )}
           <div className="flex items-center gap-2">
             <Button onClick={() => saveMeasurementsJson(entries, __APP_VERSION__)}>
