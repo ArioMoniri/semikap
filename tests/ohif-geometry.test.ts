@@ -175,4 +175,18 @@ describe('sliceSpacingWarning', () => {
   it('warns, with the range, when a slice is missing', () => {
     expect(sliceSpacingWarning(stack([0, 2.5, 5, 10, 12.5]))).toMatch(/not uniform \(2\.50 to 5\.00 mm/);
   });
+  it('is null for one slice: there is no step to measure (the table says so on its own)', () => {
+    expect(sliceSpacingWarning(stack([4]))).toBeNull();
+    expect(sliceSpacingWarning([])).toBeNull();
+  });
+  it('warns when every slice lies at one position, also for two slices: the spacing is not known', () => {
+    // Copies of one slice: geometryFromImagePlanes falls back to a 1 mm step, which nobody measured.
+    for (const n of [2, 6]) {
+      const w = sliceSpacingWarning(stack(Array.from({ length: n }, () => 5)));
+      expect(w, `${n} slices`).toMatch(/one position/);
+      expect(w).toMatch(/spacing is not known/);
+    }
+    // A step far under a micrometre is the same: rounding in the positions, not a real step.
+    expect(sliceSpacingWarning(stack([5, 5.0000001, 5.0000002]))).toMatch(/one position/);
+  });
 });
