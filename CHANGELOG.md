@@ -18,9 +18,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   that item. A second click while it runs starts nothing new, and both places show the same run.
   The desktop app ships the viewer and runtime, so there it saves the examples only. It uses the
   existing downloads, with no new network host.
+- **Evaluate › Many models (#192).** A new Evaluate page ranks every model scored on the same
+  cases, dataset by dataset: a one-line verdict (Friedman test, Nemenyi groups only when it
+  rejects), a table and a rank diagram. Scores per case, how sure the ranking is, pairs of models
+  (Holm-corrected Wilcoxon) and the cases needed open on request, as do the comparison across
+  datasets (Mann-Whitney U) and the manuscript figures of 0.16.2 (volume agreement, run time,
+  lesions found, tumour inside the liver outline, case features, post-processing). Figures are
+  drawn with the chart kit in the theme's colours. Every figure downloads as a 300-dpi PNG, an SVG
+  or a CSV, and Export saves all figures or the report tables as a zip. Downloads are made from
+  pseudonymised records (the profile's salt): no case id, dataset or file name, or patient id.
+  The page also adds result files exported by 0.16.2 and later (NDJSON or a JSON array), several
+  at once: results already here are skipped, damaged lines and records of a newer version are
+  counted and named by line, and messages name files by position, never by name. Four files of
+  1,700 results each are added and ranked in about 2 s (0.16.2: about 4.5 s). Fields the page
+  reads are checked on import (a malformed record is counted, not stored), and a stored record
+  the page cannot read is left out with a note instead of breaking it. Only known case attributes
+  (slice thickness, scanner, sex, age and a few more) become figures.
 - **Multi-model statistics in the code, not yet on a screen (#192).** Ported from 0.16.2: Friedman
   and Nemenyi ranks, Holm-corrected Wilcoxon, Mann-Whitney U across datasets, label groups, NSD,
-  lesion detection, volume agreement and report tables (pseudonymised). A later slice shows them.
+  lesion detection, volume agreement and report tables (pseudonymised). Evaluate › Many models
+  shows them.
   Corrected on the way: exact Wilcoxon and Mann-Whitney tests for small samples, the
   Iman-Davenport F with Nemenyi only after it rejects, an accurate normal tail for every z-based
   p-value, one-to-one lesion matching, structures named from the records rather than by label
@@ -838,6 +855,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Evaluate says when part of a DICOM-SEG reference lies outside the open series (#192, S10).**
+  Frames are placed by their own positions (since #174), but frames that match no slice of the
+  series open in the viewer were dropped without a word, so a SEG made for a longer or shifted
+  scan was scored as a smaller, or empty, reference. This is now judged on the reference that is
+  scored, the way the resampling reads it. A SEG that lands on no voxel of the open series is
+  refused with one sentence. That covers a SEG wholly outside the series, and a finer SEG whose
+  only voxels fall between the series' voxels. A SEG with one segment that lands on no voxel is
+  refused by that segment's number. Otherwise, the load message says how many segmented voxels and
+  slices past the series were left out (the out-of-grid guard of 0.16.0). Messages about
+  overlapping segments now name them by number only. New tests on the real chest CT opened head
+  first cover sparse, shuffled frames whose Dimension Index Values disagree with their positions,
+  two overlapping segments, a frame with no position, and frames past the end of the series. Small
+  grids cover coarser, finer, half-voxel and in-plane-shifted SEGs.
 - **A new app version no longer reloads the page by itself (#138).** In the browser, a new build
   used to take over as soon as it was downloaded and the page reloaded 1 to 2 s later, closing the
   open study, slide or run. The new build now waits: the status bar shows "Update ready", and the

@@ -395,6 +395,8 @@ export interface DotStripTitles {
   valueTitle: string;
   /** What the thin bar spans ("10th to 90th percentile"). Legend and table header. */
   spreadTitle?: string;
+  /** What the tick is, when it is not the median ("Mean difference"). Legend and table header. Default "Median". */
+  medianTitle?: string;
   /** What a hollow ring means; say the rule ("Outlier (1.5 × IQR)"). Default "Outlier". */
   outlierTitle?: string;
   /** What a triangle at an end of the axis means. Default "Off scale". */
@@ -416,7 +418,7 @@ export function dotStripTable(rows: readonly DotStripRow[], titles: DotStripTitl
       { label: titles.pointTitle ?? 'Point' },
       { label: titles.valueTitle, numeric: true },
       ...(hasOutlier ? [{ label: titles.outlierTitle ?? 'Outlier' }] : []),
-      ...(hasMedian ? [{ label: 'Median', numeric: true }] : []),
+      ...(hasMedian ? [{ label: titles.medianTitle ?? 'Median', numeric: true }] : []),
       ...(hasSpread ? [{ label: `${spread}, low`, numeric: true }, { label: `${spread}, high`, numeric: true }] : []),
     ],
     rows: rows.flatMap((r) =>

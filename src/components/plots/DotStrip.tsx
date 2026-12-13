@@ -144,7 +144,7 @@ interface DotMark {
 }
 
 type LayoutInput = Required<
-  Pick<DotStripProps, 'rows' | 'scale' | 'format' | 'pointTitle' | 'valueTitle' | 'spreadTitle' | 'outlierTitle' | 'offScaleTitle'>
+  Pick<DotStripProps, 'rows' | 'scale' | 'format' | 'pointTitle' | 'valueTitle' | 'spreadTitle' | 'medianTitle' | 'outlierTitle' | 'offScaleTitle'>
 > &
   Pick<DotStripProps, 'domain' | 'pointPlural'>;
 
@@ -249,7 +249,7 @@ function layOut(p: LayoutInput, room: number, measure: Measure) {
     ...(marks.some((m) => m.off) || rowLabels.some((r) => r.spread?.cutLow || r.spread?.cutHigh)
       ? [{ shape: 'off' as const, label: p.offScaleTitle }]
       : []),
-    ...(rowLabels.some((r) => r.median !== null) ? [{ shape: 'median' as const, label: 'Median' }] : []),
+    ...(rowLabels.some((r) => r.median !== null) ? [{ shape: 'median' as const, label: p.medianTitle ?? 'Median' }] : []),
     ...(rowLabels.some((r) => r.spread) ? [{ shape: 'spread' as const, label: p.spreadTitle }] : []),
   ];
   const titled = shapes.map((t) => ({ ...t, label: fitLabel(t.label, width - KEY_SWATCH, TICK, measure) }));
@@ -295,6 +295,7 @@ export function DotStrip({
   pointPlural,
   valueTitle,
   spreadTitle = 'Spread',
+  medianTitle = 'Median',
   outlierTitle = 'Outlier',
   offScaleTitle = 'Off scale',
   scale = 'linear',
@@ -308,8 +309,8 @@ export function DotStrip({
   const { box, width: room, ready } = useChartWidth(maxWidth, MIN_WIDTH);
   const measure = useMeasure();
   const L = useMemo(
-    () => layOut({ rows, scale, domain, format, pointTitle, pointPlural, valueTitle, spreadTitle, outlierTitle, offScaleTitle }, room, measure),
-    [rows, scale, domain, format, pointTitle, pointPlural, valueTitle, spreadTitle, outlierTitle, offScaleTitle, room, measure]
+    () => layOut({ rows, scale, domain, format, pointTitle, pointPlural, valueTitle, spreadTitle, medianTitle, outlierTitle, offScaleTitle }, room, measure),
+    [rows, scale, domain, format, pointTitle, pointPlural, valueTitle, spreadTitle, medianTitle, outlierTitle, offScaleTitle, room, measure]
   );
   const { marks: flat, rowStart, rowCount } = L;
 
