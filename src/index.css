@@ -185,3 +185,25 @@ body {
     animation-duration: 0ms !important;
   }
 }
+
+/*
+ * Forced colours (Windows contrast themes), #139 L-08. A transparent border
+ * is drawn in the text colour there, so every tab looked underlined and every
+ * segment boxed. Unselected ones lose the line; the selected one gets it in
+ * the system highlight colour. Tabs and Segmented (components/ui/Tabs.tsx)
+ * are the only `tab` and `radio` buttons.
+ */
+@media (forced-colors: active) {
+  button[role='tab'][aria-selected='false'],
+  button[role='radio'][aria-checked='false'] {
+    border-color: Canvas;
+  }
+  button[role='tab'][aria-selected='true'],
+  button[role='radio'][aria-checked='true'] {
+    border-color: Highlight;
+  }
+  button[role='radio'][aria-checked='true'] {
+    outline: 1px solid Highlight;
+    outline-offset: -2px;
+  }
+}

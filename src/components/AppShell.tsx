@@ -35,15 +35,20 @@ import { StatusBar } from './shell/StatusBar';
 import { StudyContext, TopBar } from './shell/TopBar';
 import { useNav } from './shell/useNav';
 import { usePanelWidth } from './shell/usePanelWidth';
+import { useReviewLayout } from './shell/useReviewLayout';
+import { LAYOUT_NOTES } from '../lib/ui/review-layout';
 import { Toaster, toast } from './ui/Toast';
 
 /**
  * Focus an element once it is on screen: a command can open a view that
  * mounts (or is un-hidden) on the next render. Gives up after about a second.
+ * A hidden Radiology workspace keeps its layout (so it has a box) but is
+ * invisible and `aria-hidden`, and the page behind the palette is inert
+ * while it closes: neither takes focus yet.
  */
 function focusWhenReady(selector: string, then?: (el: HTMLElement) => void, frames = 60): void {
   const el = document.querySelector<HTMLElement>(selector);
-  if (el && el.getClientRects().length > 0) {
+  if (el && el.getClientRects().length > 0 && !el.closest('[inert], [aria-hidden="true"]')) {
     el.focus({ preventScroll: true });
     then?.(el);
     return;
@@ -149,6 +154,14 @@ async function reopenRecent(
  * the OHIF viewer keeps its study and segmentations; Pathology and the other
  * workspaces mount on first visit and then stay, so switching between
  * Radiology and Pathology keeps the open study and slide.
+ *
+ * A hidden Radiology workspace also keeps its size (#139): it is laid out
+ * under the view on screen, invisible and out of reach, because the viewer saves a
+ * broken panel layout when its frame is measured with no size.
+ *
+ * Review's columns follow lib/ui/review-layout.ts so the image always has
+ * room: where the side panel and Details do not fit together the shell keeps
+ * the one opened last and says so, and in a narrow window they are drawers.
  */
 export function AppShell() {
   const setBackend = useAppStore((s) => s.setBackend);
@@ -165,6 +178,11 @@ export function AppShell() {
   navRef.current = nav;
   const [width, setWidth] = usePanelWidth();
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const layout = useReviewLayout(width, inspectorOpen);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  // What the shell closed to keep the image wide enough (a polite live region).
+  const [layoutNote, setLayoutNote] = useState('');
   const [visited, setVisited] = useState<Set<View>>(() => new Set([nav.view]));
 
   useEffect(() => {
@@ -214,6 +232,39 @@ export function AppShell() {
   const openPathology = useCallback((p: PanelId<'pathology'>) => openPanel('pathology', p), [openPanel]);
   const readyPathology = useCallback((p: PanelId<'pathology'>) => setPanel('pathology', p), [setPanel]);
   const switchReview = useCallback((m: ReviewMode) => select(m), [select]);
+
+  // Collapse the side panel of the Review viewer on screen (the rail's own toggle, once).
+  const collapseReviewPanel = useCallback(() => {
+    const n = navRef.current;
+    if (isReviewMode(n.view) && !n.collapsed[n.view]) select(n.view);
+  }, [select]);
+  // Details opened where it does not fit beside the side panel: the side panel gives way.
+  const toggleDetails = useCallback(() => {
+    const n = navRef.current;
+    const opening = !inspectorOpen;
+    if (opening && !layoutRef.current.fitsBoth && isReviewMode(n.view) && !n.collapsed[n.view]) {
+      collapseReviewPanel();
+      setLayoutNote(LAYOUT_NOTES.panelClosedForDetails);
+    } else setLayoutNote('');
+    setInspectorOpen(opening);
+  }, [inspectorOpen, collapseReviewPanel]);
+  const closeDetails = useCallback(() => setInspectorOpen(false), []);
+  // The side panel opened (rail, palette, a link, Home) or the window got
+  // narrower, and the two no longer fit together: Details gives way.
+  const reviewPanelOpen = isReviewMode(nav.view) && !nav.collapsed[nav.view];
+  useEffect(() => {
+    if (!reviewPanelOpen || !inspectorOpen || layout.fitsBoth) return;
+    setInspectorOpen(false);
+    setLayoutNote(LAYOUT_NOTES.detailsClosedForPanel);
+  }, [reviewPanelOpen, inspectorOpen, layout.fitsBoth]);
+  // The note is for the change just made: clear it so the same one can be said again.
+  useEffect(() => {
+    if (!layoutNote) return;
+    const t = window.setTimeout(() => setLayoutNote(''), 8000);
+    return () => window.clearTimeout(t);
+  }, [layoutNote]);
+  // The widest the side panel can be dragged in this window.
+  const setPanelWidth = useCallback((w: number) => setWidth(Math.min(w, layoutRef.current.maxPanelWidth)), [setWidth]);
 
   // Commands from the palette: show the place, then put focus in it.
   const goFromPalette = useCallback(
@@ -269,8 +320,17 @@ export function AppShell() {
     () =>
       useAppStore.subscribe((s, prev) => {
         if (s.volume && !prev.volume) markStepDone('open-example');
+        // As a drawer the side panel covers the viewer: a study that has just
+        // opened is shown by closing it.
+        const opened = s.volume && s.volume.name !== prev.volume?.name;
+        const n = navRef.current;
+        if (opened && layoutRef.current.drawer && n.view === 'radiology' && !n.collapsed.radiology) {
+          collapseReviewPanel();
+          setLayoutNote(LAYOUT_NOTES.panelClosedForStudy);
+          requestAnimationFrame(() => focusWhenReady('main[data-view="radiology"]'));
+        }
       }),
-    []
+    [collapseReviewPanel]
   );
 
   const view = nav.view;
@@ -308,19 +368,23 @@ export function AppShell() {
         onSearch={() => setPaletteOpen(true)}
         onReview={switchReview}
         context={view === 'radiology' ? <StudyContext /> : undefined}
-        inspector={isReviewMode(view) ? { open: inspectorOpen, toggle: () => setInspectorOpen((o) => !o) } : undefined}
+        inspector={isReviewMode(view) ? { open: inspectorOpen, toggle: toggleDetails } : undefined}
       />
       <StorageNotice />
       <div className="flex min-h-0 flex-1">
         <Rail nav={nav} onSelect={select} alerts={alerts} />
-        <div className="flex min-h-0 min-w-0 flex-1">
+        {/* `relative`: a hidden Radiology workspace is laid out under the view on screen. */}
+        <div className="relative flex min-h-0 min-w-0 flex-1">
           {view === 'home' && <Home onRun={runCommand} />}
           <RadiologyWorkspace
             nav={nav}
             hidden={view !== 'radiology'}
-            width={width}
-            onWidth={setWidth}
+            width={layout.drawer ? layout.drawerWidth : layout.panelWidth}
+            onWidth={setPanelWidth}
+            drawer={layout.drawer}
+            onClosePanel={collapseReviewPanel}
             inspectorOpen={inspectorOpen}
+            onCloseDetails={closeDetails}
             onOpenPanel={openRadiology}
             onResultReady={onResultReady}
           />
@@ -330,8 +394,8 @@ export function AppShell() {
                 step={nav.panel.pathology ?? 'open'}
                 onStep={openPathology}
                 readyStep={readyPathology}
-                width={width}
-                onWidth={setWidth}
+                width={layout.panelWidth}
+                onWidth={setPanelWidth}
                 collapsed={nav.collapsed.pathology}
                 inspectorOpen={inspectorOpen}
               />
@@ -364,6 +428,9 @@ export function AppShell() {
         </div>
       </div>
       <StatusBar />
+      <p role="status" aria-live="polite" data-testid="layout-note" className="sr-only">
+        {layoutNote}
+      </p>
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}

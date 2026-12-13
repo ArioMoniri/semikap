@@ -469,6 +469,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Review › Radiology: the viewer keeps its layout, and the image keeps its room (#139).** Leaving
+  Review with a study open and coming back no longer breaks the viewer: its columns went from
+  33 / 754 / 280 px to 787 / 271 / 9 px and stayed that way, with the image in a narrow strip. A
+  hidden Radiology workspace was `display: none`, the viewer measured its panels at 0 px wide and
+  kept the sizes it worked out from that. It now stays laid out at its real size under the view on
+  screen, invisible (the viewer's own document is inert), so it cannot be focused, clicked or
+  read, and takes no keys. With a study open the image area is at least 480 px wide in every window
+  from 1024x768 to 1920x1080 at 100 to 150 % zoom: the viewer's own segmentation panel starts
+  collapsed and opens when a segmentation is added; a side panel wider than the window allows is
+  drawn narrower; where the side panel and Details do not fit together, opening one closes the
+  other and says so (opening it again undoes it); and below about 940 px of window width the two
+  open over the viewer as drawers with a scrim, which a click, Escape or a newly opened study
+  closes. The side panel keeps its state while closed. The viewer's header no longer repeats the
+  TAMIAS wordmark. The rail's tooltip waits 600 ms on hover and goes away on click. The top bar
+  keeps the file name and drops the dimensions whole when they do not fit (the full text is in its
+  tooltip). In Windows contrast themes the selected tab and the selected segment are marked in the
+  highlight colour and the others carry no line.
 - **Layout and wording polish (#119).** Library's table keeps a licence id such as "CC0-1.0" on one
   line. In Settings only the current section looks current: it takes the accent colour, as in the
   rail, so a section under the pointer no longer looks selected too. A Readers vs AI comparison's
