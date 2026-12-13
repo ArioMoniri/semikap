@@ -1,8 +1,8 @@
 {
   "name": "Tissue mask (reference manifest)",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "license": "Apache-2.0",
-  "mpp": 1.0,
+  "mpp": 4.0,
   "patch": [256, 256],
   "stride": [256, 256],
   "channelOrder": "rgb",

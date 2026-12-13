@@ -475,6 +475,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **Pathology: the example is a real slide, and one click opens it (#141, part of #143).** The
+  drawn 512 px tile is gone. The example is a real H&E section of colon tissue from the public
+  CPTAC-COAD collection in the NCI Imaging Data Commons (CC BY 4.0), one low-power level of the
+  slide cropped to 2560 x 1024 px at 4 µm/px and saved as a 494 KB JPEG with no metadata and no
+  label image. Source, series ids, licence, credit and the exact steps are in
+  `examples/pathology/README.md` and, with the licence evidence, in `examples/pathology/SOURCES.json`
+  (no case id, age, sex or dates); `scripts/build_pathology_example.py` rebuilds the file. It comes
+  with the app and is on the device after the first visit, so it opens offline. Home has it one
+  click away ("Open the example tissue slide", first of the "Also:" links). That link, "Open the
+  example" in the empty viewer, Examples' one row and the palette's command open the slide and its
+  model at once, then the row shows one next step, "Run on whole slide", with focus
+  on it; after the run Export is shown and the row leads to the result. The row gives the source
+  and licence, with the credit behind "Credit". Get started counts the slide and its run as steps
+  1 and 2. The example model (`scripts/build_tissue_mask_onnx.py`) now marks everything darker
+  than bare glass, which is the section on a real slide (about 36% of this one), and reads the
+  slide at its own 4 µm/px. The files that come with the app grow from about 530 KB to about 800 KB.
+  The licence name in the row and in Details links to the licence text, and a result JSON of a run
+  on the example carries its source and credit. Asking for the example from Home, the palette or
+  Recent while another slide has brush strokes, a measurement or a SAM mask now asks "Replace the
+  open slide?" first; Cancel keeps everything. Focus reaches "Run on whole slide" in the same frame
+  as the button. A file name with markup or direction controls is shown as plain text in an
+  error and can no longer turn the sentence around. Offline, a run says only the model runtime is
+  missing. The source record no longer keeps the study id or the archive's storage ids.
+
 - **Evaluate › Readers vs AI: the interval of the difference is BCa (#116).** With the readers'
   majority as the reference, the 95% case bootstrap interval is now bias-corrected and accelerated
   instead of plain percentiles. In a seeded simulation of an AI as good as the readers, "Above" by
@@ -554,6 +578,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `UPDATE_SCREENSHOTS=1`.
 
 ### Fixed
+
+- **Pathology: the slide picker stays in its box, and a slide that cannot be opened is said once
+  (#141).** "Open slide" and "Open folder" sit on their own line and wrap, so neither leaves the
+  dashed box at any panel width; the formats are one paragraph under them. A file that cannot be
+  opened is reported under the picker in the same inline style as Radiology, once: the sentence
+  names the file once ("notes.txt is not a supported slide."), a long name is cut in the middle
+  with the whole name one press away, the list of formats or the advice is behind "Supported
+  formats" or "What to try", and Dismiss is a 24 px button that hands focus back to the picker.
+  The red box at the top of the panel, which repeated the name and the whole explanation, is gone.
 
 - **Model runs on a study smaller than the model's patch gave a wrong mask (#148).** Where a
   sliding-window model's patch was larger than the study along an axis, the part of the patch past
