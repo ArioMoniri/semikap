@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { dropFiles, example, ohifFrame, openCtAvm, viewportInk, waitForViewer } from './fixtures/ohif';
+import { dropFiles, example, ohifFrame, openCtAvm, viewportInk, waitForViewer, type DropFile } from './fixtures/ohif';
 import { radiologyMain, radiologyShown, settledPanels, viewerPanels, type ViewerPanels } from './fixtures/layout';
 
 /**
@@ -219,6 +220,121 @@ test.describe('the viewer after leaving Review and coming back (#139, L-01)', ()
     expect(panels.left).toBeLessThan(40);
     await expect(page.getByText(NOT_DRAWN)).toHaveCount(0);
     await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+});
+
+/** The real chest CT (examples/real, CC BY 4.0; see examples/real/README.md). */
+const chestCt = (): DropFile => ({ name: 'chest_ct.nii.gz', base64: readFileSync('examples/real/chest_ct.nii.gz').toString('base64') });
+
+/** What the keyboard can change in the viewer: slice, window/level and the active tool. */
+async function viewerState(frame: Frame): Promise<{ slice: number; voi: string; tool: string }> {
+  return frame.evaluate(() => {
+    type Vp = { getCurrentImageIdIndex?(): number; getProperties?(): { voiRange?: { lower: number; upper: number } } };
+    const s = (window as unknown as { services: Record<string, any> }).services; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const id = s.viewportGridService.getActiveViewportId();
+    const vp = s.cornerstoneViewportService.getCornerstoneViewport(id) as Vp;
+    const voi = vp.getProperties?.().voiRange;
+    return {
+      slice: vp.getCurrentImageIdIndex?.() ?? -1,
+      voi: voi ? `${Math.round(voi.lower)}/${Math.round(voi.upper)}` : '',
+      tool: String(s.toolGroupService.getToolGroupForViewport(id)?.getActivePrimaryMouseButtonTool?.() ?? ''),
+    };
+  });
+}
+
+/** Note, from now on, whether the viewer's frame ever had the page's focus. */
+async function watchFrameFocus(page: Page): Promise<() => Promise<boolean>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __frameFocused?: boolean; __frameWatch?: number };
+    w.__frameFocused = false;
+    window.clearInterval(w.__frameWatch);
+    // The page's active element, or the frame's own document (Chromium can give the frame the keys and still report the field).
+    const check = () => {
+      const f = document.querySelector<HTMLIFrameElement>('iframe[title="OHIF viewer"]');
+      if (document.activeElement === f || f?.contentDocument?.hasFocus()) w.__frameFocused = true;
+    };
+    w.__frameWatch = window.setInterval(check, 20);
+    window.addEventListener('blur', () => setTimeout(check), true);
+  });
+  return () => page.evaluate(() => (window as unknown as { __frameFocused?: boolean }).__frameFocused ?? false);
+}
+
+test.describe('a hidden Review never takes the keyboard (#139 review, H1)', () => {
+  test.setTimeout(300_000);
+  const KEYS = ['ArrowDown', 'ArrowDown', 'PageDown', 'ArrowUp'];
+
+  test('a study that finishes opening while Settings is shown leaves the keys with the field being typed in', async ({ page }) => {
+    await page.goto('/#/review/radiology/open');
+    await waitForViewer(page);
+    const frame = await ohifFrame(page);
+    await dropFiles(page.getByTestId('image-dropzone'), [chestCt()]);
+    await rail(page).getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect.poll(() => radiologyShown(page)).toBe(false);
+    const field = page.getByRole('searchbox', { name: 'Search settings' });
+    await field.click();
+    const frameFocused = await watchFrameFocus(page);
+
+    // The open finishes while Review is hidden (the viewer is laid out, so it draws).
+    await expect.poll(() => viewportInk(frame), { timeout: 150_000 }).toBeGreaterThan(2000);
+    // The open's last step (the viewer's slice and focus) is a moment after the first picture.
+    await page.waitForTimeout(2_000);
+    const before = await viewerState(frame);
+    await page.keyboard.type('abc');
+    for (const key of KEYS) await page.keyboard.press(key);
+    await page.waitForTimeout(500);
+
+    await expect(field).toHaveValue('abc');
+    await expect(field).toBeFocused();
+    expect(await frameFocused()).toBe(false);
+    expect(await frame.evaluate(() => document.hasFocus())).toBe(false);
+    expect(await viewerState(frame)).toEqual(before);
+
+    // Back in Review the study is there and, as after an open on screen, the viewer has the keys.
+    await rail(page).getByRole('button', { name: 'Review', exact: true }).click();
+    await expect(study(page)).toContainText('chest_ct.nii.gz');
+    await expect.poll(() => frame.evaluate(() => document.hasFocus())).toBe(true);
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(async () => (await viewerState(frame)).slice).not.toBe(before.slice);
+  });
+
+  test("the viewer's own window.focus() while Review is hidden gives the focus straight back", async ({ page }) => {
+    await page.goto('/#/review/radiology/open');
+    await waitForViewer(page);
+    await dropFiles(page.getByTestId('image-dropzone'), [chestCt()]);
+    await expect(study(page)).toContainText('chest_ct.nii.gz', { timeout: 120_000 });
+    const frame = await ohifFrame(page);
+    await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+    // An open made on screen gives the viewer the keys (as before #139).
+    await expect.poll(() => frame.evaluate(() => document.hasFocus())).toBe(true);
+
+    await rail(page).getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect.poll(() => radiologyShown(page)).toBe(false);
+    const field = page.getByRole('searchbox', { name: 'Search settings' });
+    await field.click();
+    const frameFocused = await watchFrameFocus(page);
+    const before = await viewerState(frame);
+
+    // A script in the viewer focuses its own window, as OHIF does after an open.
+    await frame.evaluate(() => window.focus());
+    await page.waitForTimeout(300);
+    await expect(field).toBeFocused();
+    await page.keyboard.type('xyz');
+    for (const key of KEYS) await page.keyboard.press(key);
+    await page.waitForTimeout(500);
+
+    await expect(field).toHaveValue('xyz');
+    expect(await frameFocused()).toBe(false);
+    expect(await viewerState(frame)).toEqual(before);
+
+    // On Home, with nothing focused but the page, focus goes back to the view on screen.
+    await rail(page).getByRole('button', { name: 'Home', exact: true }).click();
+    await expect(page.getByRole('main', { name: 'Home' })).toBeFocused();
+    await frame.evaluate(() => window.focus());
+    await page.waitForTimeout(300);
+    await expect(page.getByRole('main', { name: 'Home' })).toBeFocused();
+    expect(await frameFocused()).toBe(false);
+    for (const key of KEYS) await page.keyboard.press(key);
+    expect(await viewerState(frame)).toEqual(before);
   });
 });
 

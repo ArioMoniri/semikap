@@ -84,4 +84,7 @@ export const LAYOUT_NOTES = {
   panelClosedForDetails: 'Side panel closed to make room for Details. Review in the rail opens it again.',
   detailsClosedForPanel: 'Details closed to make room for the side panel. The Details button opens it again.',
   panelClosedForStudy: 'Study opened. Side panel closed to show it. Review in the rail opens it again.',
+  panelClosedForWindow: 'Window narrowed. Side panel closed to show the study. Review in the rail opens it again.',
+  detailsClosedForWindow: 'Window narrowed. Details closed to show the study. The Details button opens it again.',
+  bothClosedForWindow: 'Window narrowed. Side panel and Details closed to show the study. Each one\'s own button opens it again.',
 } as const;

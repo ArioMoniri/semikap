@@ -257,6 +257,19 @@ export function AppShell() {
     setInspectorOpen(false);
     setLayoutNote(LAYOUT_NOTES.detailsClosedForPanel);
   }, [reviewPanelOpen, inspectorOpen, layout.fitsBoth]);
+  // The window got narrow enough for drawers with a study on screen: what was
+  // docked beside it closes rather than lie over it under a scrim.
+  const wasDrawer = useRef(layout.drawer);
+  useEffect(() => {
+    const entered = layout.drawer && !wasDrawer.current;
+    wasDrawer.current = layout.drawer;
+    const n = navRef.current;
+    const panel = !n.collapsed.radiology;
+    if (!entered || n.view !== 'radiology' || !useAppStore.getState().volume || (!panel && !inspectorOpen)) return;
+    if (panel) collapseReviewPanel();
+    if (inspectorOpen) setInspectorOpen(false);
+    setLayoutNote(LAYOUT_NOTES[panel && inspectorOpen ? 'bothClosedForWindow' : panel ? 'panelClosedForWindow' : 'detailsClosedForWindow']);
+  }, [layout.drawer, inspectorOpen, collapseReviewPanel]);
   // The note is for the change just made: clear it so the same one can be said again.
   useEffect(() => {
     if (!layoutNote) return;
@@ -380,6 +393,7 @@ export function AppShell() {
             nav={nav}
             hidden={view !== 'radiology'}
             width={layout.drawer ? layout.drawerWidth : layout.panelWidth}
+            maxWidth={layout.maxPanelWidth}
             onWidth={setPanelWidth}
             drawer={layout.drawer}
             onClosePanel={collapseReviewPanel}

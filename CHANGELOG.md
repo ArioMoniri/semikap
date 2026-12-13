@@ -516,7 +516,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   TAMIAS wordmark. The rail's tooltip waits 600 ms on hover and goes away on click. The top bar
   keeps the file name and drops the dimensions whole when they do not fit (the full text is in its
   tooltip). In Windows contrast themes the selected tab and the selected segment are marked in the
-  highlight colour and the others carry no line.
+  highlight colour and the others carry no line. A study that finishes opening while Review is
+  hidden no longer takes the keyboard: the viewer gets focus once Review is shown again, and if a
+  script in it takes focus while hidden, focus goes straight back to where it was. Narrowing the
+  window into drawers with a study open closes the side panel or Details (and says so) instead of
+  laying it over the image. A drawer takes focus when opened, Escape closes it from anywhere on the
+  page, and focus goes back to what opened it. The drawer's scrim is dark in both themes, and the
+  side panel's resize handle reports the widest it can go in the window.
 - **A study opened offline after using the viewer online no longer says "Connect once" (#124).**
   Opening the same study again restarts the viewer. The check for a viewer that cannot start
   offline, set when the earlier viewer document loaded, could fire while the new one was starting,

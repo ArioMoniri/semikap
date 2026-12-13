@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Browser, type Frame, type Page } from '@playwright/test';
-import { openCtAvm, viewportInk, waitForViewer } from './fixtures/ohif';
+import { dropFiles, ohifFrame, openCtAvm, viewportInk, waitForViewer } from './fixtures/ohif';
 import { settledPanels } from './fixtures/layout';
 
 /**
@@ -53,6 +54,29 @@ async function measure(page: Page, frame: Frame) {
   return { ...(await shown(page)), image: panels.image, frame: panels.frame };
 }
 
+/**
+ * After a resize: the shell has re-rendered for the new width (data-layout
+ * says which layout it chose) and what it closed to make room has closed. The
+ * attribute is read only once it is the expected one: straight after
+ * setViewportSize it can still be the old one.
+ */
+async function resized(page: Page, css: { width: number; height: number }, layout: 'drawer' | 'docked', where = '') {
+  await page.setViewportSize(css);
+  await expect(page.locator('main[data-view="radiology"]'), where).toHaveAttribute('data-layout', layout);
+  // Effects of that render (a panel the shell closes) have run by the second frame.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+}
+
+/** Open the real chest CT (examples/real, CC BY 4.0) and wait until the viewport shows it. */
+async function openChestCt(page: Page): Promise<Frame> {
+  const file = { name: 'chest_ct.nii.gz', base64: readFileSync('examples/real/chest_ct.nii.gz').toString('base64') };
+  await dropFiles(page.getByTestId('image-dropzone'), [file]);
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText('chest_ct.nii.gz', { timeout: 120_000 });
+  const frame = await ohifFrame(page);
+  await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+  return frame;
+}
+
 async function newPage(browser: Browser, zoom: number): Promise<Page> {
   const first = WINDOWS[0]!;
   const context = await browser.newContext({
@@ -77,10 +101,9 @@ for (const zoom of ZOOMS) {
     for (const win of WINDOWS) {
       const css = { width: Math.round(win.width / zoom), height: Math.round(win.height / zoom) };
       const where = `${win.width}x${win.height} at ${zoom * 100} % (CSS ${css.width} px)`;
-      await page.setViewportSize(css);
-      const drawer = (await page.locator('main[data-view="radiology"]').getAttribute('data-layout')) === 'drawer';
       // Below about 940 CSS px the panels are drawers; from there up they dock.
-      expect(drawer, where).toBe(css.width < 944);
+      const drawer = css.width < 944;
+      await resized(page, css, drawer ? 'drawer' : 'docked', where);
 
       // Start from the side panel alone.
       if (await details(page).isVisible()) await detailsButton(page).click();
@@ -175,11 +198,12 @@ test('in a narrow window the side panel is a drawer: a study that opens closes i
   await expect(sidePanel(page)).toBeVisible();
   await expect(reviewButton(page)).toHaveAttribute('aria-expanded', 'true');
   await expect(sidePanel(page).getByText('CT_AVM.nii.gz')).toBeVisible();
-  // Escape closes it and focus is on the workspace, not lost.
+  // Escape closes it and focus goes back to what opened it, not lost.
   await sidePanel(page).getByRole('tab', { name: 'Open' }).focus();
   await page.keyboard.press('Escape');
   await expect(sidePanel(page)).toBeHidden();
-  await expect(main).toBeFocused();
+  await expect(reviewButton(page)).toBeFocused();
+  await expect(main).toHaveAttribute('data-layout', 'drawer');
 
   // Details is a drawer too, on the right; a click on the scrim closes it.
   await detailsButton(page).click();
@@ -209,34 +233,125 @@ test('where they do not fit together the side panel narrows first, then one give
   const panelWidth = async () => Math.round((await sidePanel(page).boundingBox())!.width);
 
   // 1280 px: both fit once the 480 px side panel is drawn at 335.
-  await page.setViewportSize({ width: 1280, height: 720 });
-  expect(await panelWidth()).toBe(480);
+  await resized(page, { width: 1280, height: 720 }, 'docked');
+  await expect.poll(panelWidth).toBe(480);
   await detailsButton(page).click();
   await expect(details(page)).toBeVisible();
-  expect(await panelWidth()).toBe(335);
+  await expect.poll(panelWidth).toBe(335);
   expect((await settledPanels(frame)).image).toBeGreaterThanOrEqual(MIN_IMAGE);
   // Details closed: the chosen width is back.
   await detailsButton(page).click();
-  expect(await panelWidth()).toBe(480);
+  await expect.poll(panelWidth).toBe(480);
 
-  // The resize handle stops where the image would lose its room (1024 px: 399 px).
-  await page.setViewportSize({ width: 1024, height: 768 });
-  expect(await panelWidth()).toBe(399);
+  // The resize handle stops where the image would lose its room (1024 px: 399 px), and says so.
+  await resized(page, { width: 1024, height: 768 }, 'docked');
+  await expect.poll(panelWidth).toBe(399);
   const handle = page.getByRole('separator', { name: 'Resize radiology panel' });
+  await expect(handle).toHaveAttribute('aria-valuemax', '399');
+  await expect(handle).toHaveAttribute('aria-valuenow', '399');
   await handle.focus();
   await page.keyboard.press('Shift+ArrowRight');
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   expect(await panelWidth()).toBe(399);
+  // Wider, the handle can go to the widest a side panel is (480 px).
+  await resized(page, { width: 1440, height: 900 }, 'docked');
+  await expect(handle).toHaveAttribute('aria-valuemax', '480');
   expect((await settledPanels(frame)).image).toBeGreaterThanOrEqual(MIN_IMAGE);
 
   // 1440 px with both open, then the window is made smaller: Details gives way, and says so.
-  await page.setViewportSize({ width: 1440, height: 900 });
   await detailsButton(page).click();
   await expect(details(page)).toBeVisible();
   await expect(sidePanel(page)).toBeVisible();
-  await page.setViewportSize({ width: 1024, height: 768 });
+  await resized(page, { width: 1024, height: 768 }, 'docked');
   await expect(details(page)).toBeHidden();
   await expect(sidePanel(page)).toBeVisible();
   await expect(note(page)).toHaveText('Details closed to make room for the side panel. The Details button opens it again.');
   expect((await settledPanels(frame)).image).toBeGreaterThanOrEqual(MIN_IMAGE);
+  await page.context().close();
+});
+
+test('narrowing the window into drawers with a study open closes the side panel instead of covering the study', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const page = await newPage(browser, 1);
+  await page.setViewportSize({ width: 1100, height: 750 });
+  await page.goto('/#/review/radiology/open');
+  await waitForViewer(page);
+  const frame = await openChestCt(page);
+  // Docked beside the study, as it was opened.
+  await expect(sidePanel(page)).toBeVisible();
+  await expect(scrim(page)).toHaveCount(0);
+
+  await resized(page, { width: 900, height: 700 }, 'drawer');
+  await expect(sidePanel(page)).toBeHidden();
+  await expect(scrim(page)).toHaveCount(0);
+  await expect(page.getByTestId('viewer-column')).not.toHaveAttribute('inert', '');
+  await expect(note(page)).toHaveText('Window narrowed. Side panel closed to show the study. Review in the rail opens it again.');
+  await expect(reviewButton(page)).toHaveAttribute('aria-expanded', 'false');
+  expect((await settledPanels(frame)).image).toBeGreaterThanOrEqual(MIN_IMAGE);
+  await expect.poll(() => viewportInk(frame)).toBeGreaterThan(2000);
+
+  // Details docked beside the study goes the same way.
+  await resized(page, { width: 1100, height: 750 }, 'docked');
+  await detailsButton(page).click();
+  await expect(details(page)).toBeVisible();
+  await resized(page, { width: 900, height: 700 }, 'drawer');
+  await expect(details(page)).toBeHidden();
+  await expect(scrim(page)).toHaveCount(0);
+  await expect(note(page)).toHaveText('Window narrowed. Details closed to show the study. The Details button opens it again.');
+
+  // Asked for again, each opens over the study as a drawer.
+  await reviewButton(page).click();
+  await expect(sidePanel(page)).toBeVisible();
+  await expect(scrim(page)).toHaveCount(1);
+  await page.context().close();
+});
+
+test('a drawer opened from the keyboard takes focus, Escape closes it from anywhere, and focus goes back', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const page = await newPage(browser, 1);
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto('/#/review/radiology/open');
+  await waitForViewer(page);
+  await openChestCt(page);
+  // The study opened: the drawer closed to show it.
+  await expect(sidePanel(page)).toBeHidden();
+
+  // Review in the rail, from the keyboard: the drawer opens and focus is in it.
+  await reviewButton(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(sidePanel(page)).toBeVisible();
+  await expect(sidePanel(page).getByRole('tab', { name: 'Open' })).toBeFocused();
+  // Escape closes it, and focus is back on the button that opened it.
+  await page.keyboard.press('Escape');
+  await expect(sidePanel(page)).toBeHidden();
+  await expect(scrim(page)).toHaveCount(0);
+  await expect(reviewButton(page)).toBeFocused();
+
+  // Escape also closes it with focus left on the rail.
+  await page.keyboard.press('Enter');
+  await expect(sidePanel(page)).toBeVisible();
+  await reviewButton(page).focus();
+  await page.keyboard.press('Escape');
+  await expect(sidePanel(page)).toBeHidden();
+  await expect(reviewButton(page)).toBeFocused();
+
+  // Details from the top bar: focus goes in, and back to the Details button.
+  await detailsButton(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(details(page)).toBeVisible();
+  await expect.poll(() => details(page).evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(details(page)).toBeHidden();
+  await expect(detailsButton(page)).toBeFocused();
+
+  // An Escape that a dialog over the page takes is not the drawer's.
+  await reviewButton(page).click();
+  await expect(sidePanel(page)).toBeVisible();
+  await page.keyboard.press('Control+K');
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await expect(palette).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(palette).toBeHidden();
+  await expect(sidePanel(page)).toBeVisible();
   await page.context().close();
 });

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAppStore } from '../../lib/state/store';
 import { openLocalFiles } from '../../lib/ohif/session';
+import { ohifBridge } from '../../lib/ohif/instance';
 import type { PickedFile } from '../../lib/fs/filesystem';
 import type { NavState, PanelId } from '../../lib/ui/workspace';
 import { LocalFilePicker } from '../LocalFilePicker';
@@ -48,7 +49,14 @@ const inertProps = (on: boolean): Record<string, unknown> => (on ? { inert: '', 
  * own document is made inert, below. The panels' own content is not laid out (as before), only their
  * columns, so the viewer keeps exactly the width it has on screen.
  */
+// `pointer-events-none` is a safety net no test can see: `invisible` already takes the workspace out of hit testing.
 const HIDDEN_LAID_OUT = 'invisible pointer-events-none absolute inset-0 [&_aside>*]:hidden';
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Focusable, and on screen (not in a hidden or inert part of the page). */
+const canFocus = (el: Element | null): el is HTMLElement =>
+  el instanceof HTMLElement && el.isConnected && el.getClientRects().length > 0 && !el.closest('[inert], [aria-hidden="true"]');
 
 /**
  * Review › Radiology: the four steps (Open, Run, Segment, Export) in the left
@@ -63,6 +71,7 @@ export function RadiologyWorkspace({
   nav,
   hidden,
   width,
+  maxWidth,
   onWidth,
   drawer,
   onClosePanel,
@@ -74,6 +83,8 @@ export function RadiologyWorkspace({
   nav: NavState;
   hidden: boolean;
   width: number;
+  /** The widest the docked side panel can be dragged in this window. */
+  maxWidth: number;
   onWidth(w: number): void;
   /** The side panel and Details open over the viewer (lib/ui/review-layout.ts). */
   drawer: boolean;
@@ -132,9 +143,48 @@ export function RadiologyWorkspace({
   const closeDrawer = useCallback(() => {
     if (inspectorOpen) onCloseDetails();
     else onClosePanel();
-    // Focus was in the drawer or on the scrim: it goes to the workspace, not to the page body.
-    mainRef.current?.focus({ preventScroll: true });
   }, [inspectorOpen, onCloseDetails, onClosePanel]);
+
+  // Escape closes the drawer wherever focus is on the page (the rail button
+  // that opened it, say), unless a layer above took it (the palette, a sheet).
+  useEffect(() => {
+    if (!over) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.target instanceof Element && e.target.closest('[role="dialog"], [aria-modal="true"]')) return;
+      e.preventDefault();
+      closeDrawer();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [over, closeDrawer]);
+
+  // A drawer opened (the rail, the Details button) takes focus, and gives it
+  // back to what opened it when it closes; failing that, to the workspace.
+  // Not when it is only the window or the view that changed.
+  const opener = useRef<HTMLElement | null>(null);
+  const was = useRef({ over, drawer, hidden });
+  useEffect(() => {
+    const prev = was.current;
+    was.current = { over, drawer, hidden };
+    if (prev.drawer !== drawer || prev.hidden !== hidden || prev.over === over) return;
+    const main = mainRef.current;
+    if (!main) return;
+    if (over) {
+      const from = document.activeElement;
+      opener.current = from instanceof HTMLElement && !main.contains(from) ? from : null;
+      const box = main.querySelector(inspectorOpen ? '[data-drawer="details"]' : 'aside[aria-label="Radiology panel"]');
+      const first = Array.from(box?.querySelectorAll(FOCUSABLE) ?? []).find(canFocus);
+      first?.focus({ preventScroll: true });
+      return;
+    }
+    // Closed: focus that was in it (or on the scrim, or lost) goes back.
+    const a = document.activeElement;
+    if (a && a !== document.body && canFocus(a) && !main.contains(a)) return;
+    const back = canFocus(opener.current) ? opener.current : main;
+    opener.current = null;
+    back.focus({ preventScroll: true });
+  }, [over, drawer, hidden, inspectorOpen]);
 
   // Neither `visibility: hidden` nor `inert` on an ancestor reaches into a
   // frame's document: a script in the viewer could still take
@@ -143,6 +193,76 @@ export function RadiologyWorkspace({
   // again on each load (a viewer restart replaces the document).
   const columnRef = useRef<HTMLDivElement>(null);
   const viewerInert = hidden || over;
+
+  // A study that finishes opening while the workspace is hidden does not
+  // focus the viewer then, but once it is shown (#139 review, H1): after the
+  // shell has focused the workspace, as when the open finished on screen.
+  useLayoutEffect(() => {
+    if (hidden) {
+      ohifBridge.setViewerShown(false);
+      return;
+    }
+    const raf = requestAnimationFrame(() => ohifBridge.setViewerShown(true));
+    return () => cancelAnimationFrame(raf);
+  }, [hidden]);
+
+  // And if the viewer takes focus anyway while hidden (a script in it calls
+  // its window's focus()), focus goes straight back to where it was on the
+  // page, else to the view on screen. Keys never reach a viewer nobody sees.
+  // (Chromium can give the frame the keys while this page still reports the
+  // field as its active element: the frame's own document says so.)
+  useEffect(() => {
+    if (!hidden) return;
+    const column = columnRef.current;
+    const frame = () => column?.querySelector('iframe') ?? null;
+    const frameHasFocus = () => {
+      const f = frame();
+      if (!f) return false;
+      if (document.activeElement === f) return true;
+      try {
+        return !!f.contentDocument?.hasFocus();
+      } catch {
+        return false;
+      }
+    };
+    let last: Element | null = document.activeElement;
+    const onFocusIn = (e: FocusEvent) => {
+      if (e.target instanceof Element && e.target !== frame() && !mainRef.current?.contains(e.target)) last = e.target;
+    };
+    const takeBack = () => {
+      if (!frameHasFocus()) return;
+      const view = Array.from(document.querySelectorAll('main[data-view]')).find((m) => m !== mainRef.current && canFocus(m));
+      const to = canFocus(last) ? last : view;
+      // This window first: focusing the element that is already active would not move the keys back from the frame.
+      window.focus();
+      if (to instanceof HTMLElement && document.activeElement !== to) to.focus({ preventScroll: true });
+      if (document.activeElement === frame()) (document.activeElement as HTMLElement).blur();
+    };
+    // Inside the frame's focus event this window cannot take focus back yet: as soon as that script is done.
+    const soon = () => {
+      takeBack();
+      queueMicrotask(takeBack);
+      setTimeout(takeBack);
+    };
+    // The frame's window gets `focus`; listen again on each load (a viewer restart replaces it).
+    let win: Window | null = null;
+    const watch = () => {
+      win?.removeEventListener('focus', soon);
+      win = frame()?.contentWindow ?? null;
+      win?.addEventListener('focus', soon);
+    };
+    watch();
+    column?.addEventListener('load', watch, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    window.addEventListener('blur', soon);
+    takeBack();
+    return () => {
+      win?.removeEventListener('focus', soon);
+      column?.removeEventListener('load', watch, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+      window.removeEventListener('blur', soon);
+    };
+  }, [hidden]);
   useEffect(() => {
     const column = columnRef.current;
     if (!column) return;
@@ -167,18 +287,12 @@ export function RadiologyWorkspace({
       tabIndex={-1}
       className={cn('relative flex min-h-0 min-w-0 flex-1 outline-none', hidden && HIDDEN_LAID_OUT)}
       aria-label="Radiology"
-      onKeyDown={(e) => {
-        if (over && e.key === 'Escape' && !e.defaultPrevented) {
-          e.preventDefault();
-          closeDrawer();
-        }
-      }}
       {...(hidden ? { 'aria-hidden': true } : {})}
     >
       <LeftPanel
         width={width}
         // A drawer has one width: no resize handle.
-        {...(drawer ? {} : { onWidth })}
+        {...(drawer ? {} : { onWidth, max: maxWidth })}
         collapsed={collapsed}
         // Kept while collapsed: the shell can close this panel to make room, and reopening shows it as it was.
         keepMounted
@@ -237,11 +351,12 @@ export function RadiologyWorkspace({
       </div>
       {over && (
         // Not a control for assistive technology: Escape and the panel's own toggle do the same.
-        <div aria-hidden="true" data-testid="drawer-scrim" onClick={closeDrawer} className="absolute inset-0 z-10 bg-canvas/60" />
+        // Dark in both themes: the viewer under it stays a dark picture, and the drawer's edge stands out.
+        <div aria-hidden="true" data-testid="drawer-scrim" onClick={closeDrawer} className="absolute inset-0 z-10 bg-viewer/60" />
       )}
       {inspectorOpen &&
         (drawer ? (
-          <div className="absolute inset-y-0 right-0 z-20 flex shadow-overlay">
+          <div data-drawer="details" className="absolute inset-y-0 right-0 z-20 flex shadow-overlay">
             <RadiologyInspector />
           </div>
         ) : (
