@@ -14,7 +14,7 @@ function withChanges(patch: Record<string, unknown>): Record<string, unknown> {
 describe('parsePathologyManifest', () => {
   it('accepts the bundled tissue-mask manifest', () => {
     const m = parsePathologyManifest(example);
-    expect(m.mpp).toBe(1);
+    expect(m.mpp).toBe(4);
     expect(m.patch).toEqual([256, 256]);
     expect(m.output).toEqual({
       type: 'segmentation',

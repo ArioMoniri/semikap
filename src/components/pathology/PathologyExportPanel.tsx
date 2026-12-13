@@ -20,6 +20,7 @@ import {
   type SidecarInputs,
 } from '../../lib/pathology/export';
 import type { Roi } from '../../lib/pathology/sam-roi';
+import { BUNDLED_SLIDE_CREDIT, isBundledSlide } from '../../lib/fs/bundled-examples';
 import type { ModelResult, SlideCalibration } from './PathologyShell';
 
 /** A committed SAM mask: one byte per pixel (non-zero = object) covering
@@ -128,9 +129,10 @@ export function PathologyExportPanel({
       result: result.output,
       files,
       measurement,
+      ...(isBundledSlide(slide) ? { slideSource: BUNDLED_SLIDE_CREDIT } : {}),
     });
     await saveBytes(jsonBytes(sidecar), `${resultStem}.json`, 'JSON sidecar', '.json');
-  }, [result, resultFiles, slideInfo, resultStem, measurement]);
+  }, [result, resultFiles, slideInfo, resultStem, measurement, slide]);
 
   const saveAnnotations = useCallback(async () => {
     const v = viewer();

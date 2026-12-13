@@ -70,6 +70,9 @@ const LINK_ICONS: Record<string, LucideIcon> = {
   'task:add-model': Plus,
 };
 
+/** #141: "Open the example tissue slide", first of the "Also:" links (see the note there). */
+const EXAMPLE_SLIDE: readonly Command[] = [commandById('task:open-example-slide')].filter((c) => c !== undefined);
+
 const MAX_RECENT = 3;
 
 /** One task card: the whole card is the button; its name is the title alone. */
@@ -367,7 +370,10 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
             </ul>
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-body-sm">
               <span className="text-subtle">Also:</span>
-              {HOME_LINKS.map((c) => {
+              {/* #141: the example tissue slide, one click from Home. #140 gives Get started a
+                  "Tissue slide" button with the same test id and command; when both are merged,
+                  keep that one and drop this entry (EXAMPLE_SLIDE and the data-testid below). */}
+              {[...EXAMPLE_SLIDE, ...HOME_LINKS].map((c) => {
                 const Icon = LINK_ICONS[c.id] ?? ArrowRight;
                 const descId = `home-link-${c.id.replace(/[^a-z0-9]+/gi, '-')}`;
                 // The description is for screen readers too, not only the hover title;
@@ -376,6 +382,7 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
                   <span key={c.id} className="inline-flex">
                     <button
                       type="button"
+                      data-testid={EXAMPLE_SLIDE.includes(c) ? 'home-example-slide' : undefined}
                       onClick={() => onRun(c)}
                       title={c.description}
                       aria-describedby={descId}
