@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { expect, test, type Frame, type Page } from '@playwright/test';
@@ -555,3 +556,149 @@ test.describe('NIfTI voxel mapping after the display reorder (issue #150)', () =
   });
 });
 
+
+/** The series UID, InstanceNumber and overlay text of the image viewport `id` shows. */
+async function shownImage(frame: Frame, id: string): Promise<{ series: string; instance: number; z: number; overlay: string }> {
+  return frame.evaluate((id) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = window as any;
+    const vp = w.services.cornerstoneViewportService.getCornerstoneViewport(id);
+    const imageId = vp.getCurrentImageId();
+    const series = w.cornerstone.metaData.get('generalSeriesModule', imageId).seriesInstanceUID as string;
+    const instance = w.cornerstone.metaData.get('generalImageModule', imageId).instanceNumber as number;
+    const z = (w.cornerstone.metaData.get('imagePlaneModule', imageId).imagePositionPatient as number[])[2]!;
+    let el: Element | null = vp.element;
+    while (el && !/I:\d+ \(/.test(el.textContent ?? '')) el = el.parentElement;
+    const overlay = (el?.textContent ?? '').match(/I:\d+ \(\d+\/\d+\)/)?.[0] ?? '';
+    return { series, instance, z, overlay };
+  }, id);
+}
+
+/**
+ * The UIDs TAMIAS derives from a file's bytes (src/lib/ohif/uids.ts, written
+ * out again here so the test does not take them from the app): UID i is a
+ * version-8 UUID OID from SHA-256 of "tamias-dicom-uid:<sha256(file)><salt>:i".
+ * Order: study, series, frame of reference, then one per slice. Before #150
+ * the salt was the modality; files reordered for display now add
+ * ":display-order".
+ */
+function fileUids(content: Uint8Array, count: number, salt: string): string[] {
+  const seed = createHash('sha256').update(content).digest('hex') + salt;
+  return Array.from({ length: count }, (_, i) => {
+    const b = createHash('sha256').update(`tamias-dicom-uid:${seed}:${i}`).digest().subarray(0, 16);
+    b[6] = (b[6]! & 0x0f) | 0x80;
+    b[8] = (b[8]! & 0x3f) | 0x80;
+    return `2.25.${BigInt(`0x${b.toString('hex')}`).toString()}`;
+  });
+}
+
+interface Dcmjs {
+  data: {
+    DicomDict: new (meta: unknown) => { dict: unknown; write(): ArrayBuffer };
+    DicomMetaDictionary: { denaturalizeDataset(d: Record<string, unknown>): unknown };
+  };
+}
+
+/**
+ * A DICOM-SEG as TAMIAS before #150 saved it for `image`: it references the
+ * study, series and frame of reference derived without the display-order
+ * salt. Its one frame is empty; it is never placed, only matched by UID.
+ */
+async function oldSeg(image: Uint8Array): Promise<Buffer> {
+  const dcmjs = (await import('dcmjs')) as unknown as Dcmjs;
+  const [study, series, frameOfReference] = fileUids(image, 3, 'CT');
+  const sop = `${series}.9`;
+  const meta = {
+    FileMetaInformationVersion: new Uint8Array([0, 1]).buffer,
+    MediaStorageSOPClassUID: '1.2.840.10008.5.1.4.1.1.66.4',
+    MediaStorageSOPInstanceUID: sop,
+    TransferSyntaxUID: '1.2.840.10008.1.2.1',
+    ImplementationClassUID: '1.2.3',
+  };
+  const dict = new dcmjs.data.DicomDict(dcmjs.data.DicomMetaDictionary.denaturalizeDataset(meta));
+  dict.dict = dcmjs.data.DicomMetaDictionary.denaturalizeDataset({
+    _vrMap: { PixelData: 'OB' },
+    SOPClassUID: '1.2.840.10008.5.1.4.1.1.66.4',
+    SOPInstanceUID: sop,
+    StudyInstanceUID: study,
+    SeriesInstanceUID: `${series}.8`,
+    FrameOfReferenceUID: frameOfReference,
+    Modality: 'SEG',
+    SeriesNumber: 2,
+    Rows: 242,
+    Columns: 256,
+    NumberOfFrames: 1,
+    ReferencedSeriesSequence: [{ SeriesInstanceUID: series, ReferencedInstanceSequence: [] }],
+    PixelData: new Uint8Array((256 * 242) / 8).buffer,
+  });
+  return Buffer.from(dict.write());
+}
+
+test.describe('Work saved before the display reorder (issue #150)', () => {
+  test.setTimeout(420_000);
+
+  test('slice I:1 is the file k=0 end; reordered files get new UIDs, files in display order keep theirs', async ({ page }) => {
+    const avmBytes = readFileSync('examples/CT_AVM.nii.gz');
+    const chestBytes = readFileSync('examples/real/chest_ct.nii.gz');
+    const file = readNiftiFile('examples/CT_AVM.nii.gz');
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    let frame = await openNifti(page, 'examples/CT_AVM.nii.gz', 'CT_AVM.nii.gz', '256 × 242 × 154');
+    const [vp] = await markersSettled(frame, 1);
+    for (const [k, n] of [
+      [0, 1],
+      [153, 154],
+    ] as const) {
+      const lps = lpsOf(file, [0, 0, k]);
+      await showSliceThrough(frame, vp!.id, lps);
+      const shown = await shownImage(frame, vp!.id);
+      expect(shown.instance).toBe(n);
+      expect(shown.z).toBeCloseTo(lps[2]!, 3);
+      expect(shown.overlay).toMatch(new RegExp(`^I:${n} \\(`));
+    }
+    const avm = await shownImage(frame, vp!.id);
+    expect(avm.series).not.toBe(fileUids(avmBytes, 2, 'CT')[1]);
+    expect(avm.series).toBe(fileUids(avmBytes, 2, 'CT:display-order')[1]);
+
+    frame = await openNifti(page, 'examples/real/chest_ct.nii.gz', 'chest_ct.nii.gz', '256 × 196 × 41');
+    const [chestVp] = await markersSettled(frame, 1);
+    expect((await shownImage(frame, chestVp!.id)).series).toBe(fileUids(chestBytes, 2, 'CT')[1]);
+  });
+
+  test('a DICOM-SEG saved before #150 for CT_AVM: the image opens with a plain message; Evaluate refuses it as reference', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const image = readFileSync('examples/CT_AVM.nii.gz');
+    const seg = await oldSeg(image);
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    await dropFiles(page.getByTestId('image-dropzone'), [
+      { name: 'CT_AVM.nii.gz', base64: image.toString('base64') },
+      { name: 'old_seg.dcm', base64: seg.toString('base64') },
+    ]);
+    const status = page.getByRole('status', { name: 'Study' });
+    await expect(status).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
+    await expect(status).toContainText('256 × 242 × 154');
+    const frame = await ohifFrame(page);
+    await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+    await expect(frame.getByText('No study open')).toHaveCount(0);
+    const alert = page.getByRole('alert', { name: 'Errors' });
+    await expect(alert).toContainText(
+      'old_seg.dcm: saved by an earlier version of TAMIAS for CT_AVM.nii.gz, when that file was shown turned round. It cannot be placed on the image as it is shown now.'
+    );
+    await expect(alert).toContainText('"Converted DICOM series" zip');
+    const [vp] = await markersSettled(frame, 1);
+    expect(vp).toMatchObject({ top: 'A', left: 'R' });
+    await page.screenshot({ path: test.info().outputPath('m1-old-seg.png') });
+
+    // Evaluate: the same SEG as ground truth for the open CT_AVM is refused.
+    await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Evaluate' }).click();
+    await page.getByRole('navigation', { name: 'Evaluate' }).getByRole('button', { name: /^Score cases/ }).click();
+    await expect(page.getByRole('heading', { name: 'Score cases', level: 1 })).toBeVisible();
+    await page.getByLabel('Ground-truth mask file').setInputFiles({ name: 'old_seg.dcm', mimeType: 'application/dicom', buffer: seg });
+    await expect(page.getByText(/^This DICOM-SEG was made for another series, not the one open in the viewer/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Clear the reference' })).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath('m2-refused.png') });
+    expect(errors).toEqual([]);
+  });
+});

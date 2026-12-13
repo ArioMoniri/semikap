@@ -511,6 +511,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   given the open series now get its slices the way the viewer shows them.
   `tests/nifti-display-orientation.test.ts` and `e2e/nifti-orientation.spec.ts` (CT_AVM and the
   chest CT) check it.
+  **Upgrade note.** This affects NIfTI and NRRD files whose voxels were not already in display
+  order (CT_AVM; files already in it, such as the chest CT, keep their UIDs and their old SEGs). A
+  DICOM-SEG saved by an earlier version for such a file no longer opens with it: the image opens
+  without it and a message says why. Open the old SEG together with the "Converted DICOM series"
+  zip exported at the same time, which still works, or draw it again. Evaluate refuses a DICOM-SEG
+  reference made for another series or frame of reference, and embedding drift notes when a saved
+  series baseline was computed before the slices were turned (new sets record their slice order).
+  `tests/orientation-upgrade.test.ts` checks these.
 - **A study opened offline after using the viewer online no longer says "Connect once" (#124).**
   Opening the same study again restarts the viewer. The check for a viewer that cannot start
   offline, set when the earlier viewer document loaded, could fire while the new one was starting,
