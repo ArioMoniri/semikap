@@ -4,19 +4,54 @@
  * on it, and where a reference mask with the same file name is given both are
  * scored against it. A small 2D slice where they disagree most is kept per
  * case; full masks are freed as soon as the case is done. Nothing is uploaded.
+ *
+ * Each model is given what Review › Run gives it for the same file
+ * (src/components/InferencePanel.tsx, tests/batch-review-parity.test.ts):
+ * the file read by the viewer's reader (`readNifti`: scale applied, sform,
+ * else qform, else pixdim), `modelInput` for the manifest's `orientation`,
+ * then the inference worker (spacing, normalisation, window and padding from
+ * the manifest). Its labels are put back on the image's own grid, the exact
+ * inverse permutation and flip, before they are compared and scored (#167).
+ *
+ * Under the active label list, a model of two or more labels runs with the
+ * mapping saved for it in Review, read by label name as Review reads it
+ * (lib/labels/mapping.ts), and is scored as the list's labels (#170). A saved
+ * mapping that is out of date stops the run before any case, as Review asks
+ * again before it runs; with none saved its labels are matched to the list by
+ * name, as Score cases matches them, and the run says so.
+ *
+ * The reference mask is read through its own affine, as Score cases reads a
+ * mask file, and put on the image's grid when it is the same lattice stored in
+ * another voxel order. A mask on another grid is not scored. Each model is
+ * scored on the reference's labels and its own (`scoringPair`), never on
+ * labels only the other model gives.
  */
 
 import * as Comlink from 'comlink';
 import { loadCachedModel } from '../fs/opfs';
 import { backfillEntryManifest, getEntry, sidecarFits } from '../registry/registry';
-import { readNiftiVolume, type VolumeVoxels } from '../datasets/nifti-volume';
-import { readNiftiMask } from '../datasets/nifti-mask';
+import { readNifti, readVolumeFile, type ScalarVolume } from '../ohif/volume-readers';
+import { affineSpacing, axisCodes, modelInput, reorientVolume, type ModelInput } from '../inference/orientation';
+import type { Affine, Vec3 } from '../ohif/geometry';
+import {
+  applyMapping,
+  draftMapping,
+  loadMapping,
+  mappingApplies,
+  modelLabelName,
+  unusedModelLabels,
+  type MappingRow,
+} from '../labels/mapping';
+import { orderedLabels, type LabelList } from '../labels/lists';
+import type { LabelSchema } from '../labels/schema';
+import { alignToLabelSchema, type LabelNames } from './label-names';
+import { labelListStamp } from '../labels/stamp';
 import type { BatchCase } from './batch';
 import { runBatch, type BatchCaseOutcome, type BatchProgress } from './batch-runner';
 import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../metrics/mask-diff';
 import { scoreSegmentation } from '../metrics/score';
 import { appendRecords } from './store';
-import type { BenchmarkRecord } from './types';
+import type { BenchmarkRecord, BenchmarkLabelMapping } from './types';
 import { newImportId } from './import-records';
 import type { InferenceApi, InferenceProgressEvent } from '../../workers/inference.worker';
 import type { BackendInfo, Bytes, ModelManifest } from '../../types';
@@ -33,6 +68,10 @@ interface LoadedModel {
   version: string;
   bytes: Bytes;
   manifest: ModelManifest;
+  /** The saved label mapping the run applies, or null. */
+  mapping: BatchMapping | null;
+  /** What the records say about it: absent when none was applied. */
+  mappingRecord?: BenchmarkLabelMapping;
 }
 
 function uniqueForeground(mask: Uint8Array, cap = 64): number[] {
@@ -47,13 +86,94 @@ function uniqueForeground(mask: Uint8Array, cap = 64): number[] {
   return [...set].sort((a, b) => a - b);
 }
 
-/** Run one inference on an already-decoded volume; returns the mask + grid. Every run, failed or not, goes to the runtime log. */
+/**
+ * Labels stored on `from`'s grid, put on the image's own grid when it is the
+ * same lattice in another voxel order (axes swapped and flipped, nothing
+ * resampled); otherwise `offGrid` is thrown.
+ */
+function onImageGrid(
+  mask: Uint8Array,
+  from: Pick<ModelInput, 'dims' | 'affineRas'>,
+  image: Pick<ScalarVolume, 'dims' | 'affineRas'>,
+  offGrid: string
+): Uint8Array {
+  const n = image.dims[0] * image.dims[1] * image.dims[2];
+  if (mask.length !== n || from.dims[0] * from.dims[1] * from.dims[2] !== n) throw new Error(offGrid);
+  const scale = Math.max(...image.affineRas.slice(0, 3).flat().map(Math.abs), 1);
+  const same = (a: Affine, b: Affine, tol: number) => a.every((row, r) => row.every((v, c) => Math.abs(v - b[r]![c]!) <= tol * scale));
+  if (from.dims.every((d, i) => d === image.dims[i]) && same(from.affineRas, image.affineRas, 1e-6)) return mask;
+  const back = reorientVolume({ voxels: mask, dims: from.dims, affineRas: from.affineRas }, axisCodes(image.affineRas), (len) => new Uint8Array(len));
+  if (!back.dims.every((d, i) => d === image.dims[i]) || !same(back.affineRas, image.affineRas, 1e-4)) throw new Error(offGrid);
+  return back.voxels as Uint8Array;
+}
+
+/** A batch reference that does not lie on its image (the case is not scored). */
+const REFERENCE_OFF_GRID =
+  'The reference mask does not lie on the image’s grid (another size, spacing or position), so this case was not scored. Save it on the image’s grid and run again.';
+
+/**
+ * A reference mask file read as Score cases reads one (BenchmarkWorkspace
+ * onImportReferenceFile: through its affine, values rounded to labels), on
+ * the image's own grid.
+ */
+async function referenceOnImageGrid(name: string, bytes: Uint8Array, image: Pick<ScalarVolume, 'dims' | 'affineRas'>): Promise<Uint8Array> {
+  const src = await readVolumeFile(name, bytes);
+  const labels = new Uint8Array(src.voxels.length);
+  for (let i = 0; i < labels.length; i++) labels[i] = Math.min(255, Math.max(0, Math.round(src.voxels[i] as number)));
+  return onImageGrid(labels, src, image, REFERENCE_OFF_GRID);
+}
+
+/**
+ * The prediction and reference as they are scored, and the labels scored:
+ * under a label list both are brought onto its values by name (an unnamed
+ * mask by value), else values are compared as they are. The labels are those
+ * of these two masks only. Score cases and the batch both score this way.
+ */
+export function scoringPair(
+  pred: { mask: Uint8Array; names?: LabelNames },
+  ref: { mask: Uint8Array; names?: LabelNames },
+  schema: LabelSchema | null
+): { pred: { mask: Uint8Array; names?: LabelNames }; ref: { mask: Uint8Array; names?: LabelNames }; labels: number[] } {
+  let p = pred;
+  let r = ref;
+  if (schema) {
+    const [ap, ar] = alignToLabelSchema([p, r].map((m) => ({ mask: m.mask, ...(m.names ? { names: m.names } : {}) })), schema);
+    p = { mask: ap!.mask, names: ap!.names };
+    r = { mask: ar!.mask, names: ar!.names };
+  }
+  const labels = [...new Set([...uniqueForeground(r.mask), ...uniqueForeground(p.mask)])].sort((x, y) => x - y);
+  return { pred: p, ref: r, labels };
+}
+
+/** The mapping a batch run applies to a model: the rows saved for it under the list, and the list. */
+export interface BatchMapping {
+  rows: MappingRow[];
+  list: LabelList;
+}
+
+/**
+ * One model on one image as Review › Run feeds it (see the file comment): the
+ * labels come back on the image's own grid, under the mapping when one is given.
+ */
+async function runOnImage(
+  run: (inputs: Parameters<InferenceApi['run']>[0]) => ReturnType<InferenceApi['run']>,
+  image: ScalarVolume,
+  model: Pick<LoadedModel, 'bytes' | 'manifest'>,
+  mapping: BatchMapping | null
+): Promise<{ mask: Uint8Array; dims: Vec3; spacing: Vec3; result: Awaited<ReturnType<InferenceApi['run']>> }> {
+  const asked = model.manifest.orientation ?? 'native';
+  // Already in the voxel order asked for: the same input without a copy.
+  const input = modelInput(image, asked !== 'native' && axisCodes(image.affineRas) === asked ? 'native' : asked);
+  const result = await run({ voxels: input.voxels, dims: input.dims, spacing: input.spacing, origin: input.origin, modelBytes: model.bytes, manifest: model.manifest });
+  const onImage = onImageGrid(result.mask, input, image, 'The model’s result could not be put back on the image grid.');
+  const mask = mapping ? applyMapping(onImage, mapping.rows, mapping.list, model.manifest.output.labels).labels : onImage;
+  return { mask, dims: [image.dims[0], image.dims[1], image.dims[2]], spacing: affineSpacing(image.affineRas), result };
+}
+
+/** Run one inference on an already-decoded image; returns the mask on the image's grid. Every run, failed or not, goes to the runtime log. */
 async function infer(
   api: InferenceApi,
-  voxels: VolumeVoxels,
-  dims: [number, number, number],
-  spacing: [number, number, number],
-  origin: [number, number, number],
+  image: ScalarVolume,
   model: LoadedModel,
   log: { profileId: string; backend: BackendInfo | null; readMs: number },
 ): Promise<{ mask: Uint8Array; dims: [number, number, number]; spacing: [number, number, number]; elapsedMs: number; provider: string; timings: RuntimeTimings }> {
@@ -61,16 +181,13 @@ async function infer(
   const at = new Date().toISOString();
   const t0 = performance.now();
   const ref = { name: model.name, version: model.version, sha256: model.hash };
-  const voxelCount = dims[0] * dims[1] * dims[2];
+  const voxelCount = image.dims[0] * image.dims[1] * image.dims[2];
   try {
-    const res = await api.run(
-      { voxels, dims, spacing, origin, modelBytes: model.bytes, manifest: model.manifest },
-      noop,
-    );
+    const { mask, dims, spacing, result: res } = await runOnImage((inputs) => api.run(inputs, noop), image, model, model.mapping);
     // The image was decoded once for both models; its read time is counted for each run.
     const timings: RuntimeTimings = { readMs: log.readMs, ...res.timings, totalMs: log.readMs + performance.now() - t0 };
     void logRun(log.profileId, log.backend, { at, model: ref, ok: true, provider: res.provider, attempted: res.attempted, timings, voxels: voxelCount });
-    return { mask: res.mask, dims: res.dims, spacing: res.spacing, elapsedMs: res.elapsedMs, provider: res.provider, timings };
+    return { mask, dims, spacing, elapsedMs: res.elapsedMs, provider: res.provider, timings };
   } catch (e) {
     void logRun(log.profileId, log.backend, {
       at,
@@ -117,6 +234,11 @@ export interface ModelPairRun {
    * run (missing, or its settings need confirming). Without it, the cache.
    */
   loadModel?(hash: string): Promise<ModelLoad<ModelRecord>>;
+  /**
+   * The active label list (Library › Label lists), or null. Under it, a model
+   * of two or more labels runs with the mapping saved for it in Review.
+   */
+  labelList?: LabelList | null;
 }
 
 export interface ModelPairResult {
@@ -125,6 +247,8 @@ export interface ModelPairResult {
   previews: Record<string, DiffSlice>;
   /** One record per model on each case with a reference mask. */
   records: BenchmarkRecord[];
+  /** One plain sentence per model about its label mapping under the list, when there is something to say. */
+  notes: string[];
 }
 
 /**
@@ -174,7 +298,91 @@ async function pairModel(
     bytes = cached.bytes;
     manifest = profileManifest(profileId, hash, cached.meta.manifest);
   }
-  return { hash, name: manifest.name, version: manifest.version, bytes, manifest: manifest as LoadedModel['manifest'] };
+  return { hash, name: manifest.name, version: manifest.version, bytes, manifest: manifest as LoadedModel['manifest'], mapping: null };
+}
+
+/** What a record keeps of a mapping: the list's name and label names only. */
+function mappingRecord(mapping: BatchMapping, modelLabels: Readonly<Record<number, string>>): BenchmarkLabelMapping {
+  const byLabel = new Map(mapping.rows.map((r) => [r.to, r.from]));
+  return {
+    list: mapping.list.schema.name,
+    rows: orderedLabels(mapping.list).map((l) => ({ label: l.name, from: (byLabel.get(l.value) ?? []).map((v) => modelLabelName(modelLabels, v)) })),
+    leftOut: unusedModelLabels(modelLabels, mapping.rows).map((l) => modelLabelName(modelLabels, l.value)),
+  };
+}
+
+/**
+ * The saved mapping a model's output is scored under with the active list, as
+ * Review › Run would use it: the saved one when it is current; none (with a
+ * note) when nothing is saved or the mapping does not apply; a stop, in one
+ * sentence, when the saved one is out of date (Review asks again then).
+ */
+export async function savedMapping(
+  profileId: string,
+  model: { hash: string; manifest: Pick<ModelManifest, 'name' | 'version' | 'output'> },
+  list: LabelList | null
+): Promise<{ mapping: BatchMapping; record: BenchmarkLabelMapping } | { mapping: null; note: string | null }> {
+  // No list in use: labels are matched by value, as before lists existed.
+  if (!list) return { mapping: null, note: null };
+  const labels = model.manifest.output.labels;
+  if (!mappingApplies(labels, list)) return { mapping: null, note: null };
+  const draft = draftMapping(labels, list, await loadMapping(profileId, model.hash, list.id));
+  const named = `${model.manifest.name} ${model.manifest.version}`;
+  if (!draft.saved) {
+    return { mapping: null, note: `${named} has no saved label mapping for ${list.schema.name}, so its labels are matched to the list by name. Match them in Review › Run.` };
+  }
+  if (draft.stale) {
+    throw new Error(`${named}: the label mapping saved for ${list.schema.name} is out of date, so it was not used. Check it in Review › Run, then try again.`);
+  }
+  const mapping = { rows: draft.rows.map((r) => ({ to: r.to, from: [...r.from] })), list };
+  return { mapping, record: mappingRecord(mapping, labels) };
+}
+
+/**
+ * One line for a run's setup on the mapping a model runs with under the list,
+ * or null when there is nothing to say (no list, or a one-label model).
+ */
+export async function mappingNote(
+  profileId: string,
+  model: { hash: string; manifest: Pick<ModelManifest, 'name' | 'version' | 'output'> },
+  list: LabelList | null
+): Promise<{ tone: 'note' | 'warning'; text: string } | null> {
+  try {
+    const saved = await savedMapping(profileId, model, list);
+    if (saved.mapping) return { tone: 'note', text: `${model.manifest.name} ${model.manifest.version} runs with the label mapping saved for ${saved.mapping.list.schema.name}.` };
+    return saved.note ? { tone: 'note', text: saved.note } : null;
+  } catch (e) {
+    return { tone: 'warning', text: (e as Error).message };
+  }
+}
+
+/** The list's labels by value, as a mapped result is named. */
+const listNames = (list: LabelList): Record<number, string> => Object.fromEntries(list.schema.labels.map((l) => [l.value, l.name]));
+
+/**
+ * Score cases: the model's latest result (Review keeps it in the model's own
+ * values) as it is scored under the list. Under the mapping saved for the
+ * model and list it is the list's labels, with their names and what the record
+ * keeps of the mapping; otherwise the model's own labels and names, with the
+ * note the batch shows when nothing is saved. Stops, in one sentence, when the
+ * saved mapping is out of date.
+ */
+export async function scoringPrediction(
+  profileId: string,
+  model: { hash: string; manifest: Pick<ModelManifest, 'name' | 'version' | 'output'> },
+  list: LabelList | null,
+  mask: Uint8Array
+): Promise<{ mask: Uint8Array; names: Record<number, string>; record: BenchmarkLabelMapping | null; note: string | null }> {
+  const saved = await savedMapping(profileId, model, list);
+  if (!saved.mapping) return { mask, names: { ...model.manifest.output.labels }, record: null, note: saved.note };
+  const mapped = applyMapping(mask, saved.mapping.rows, saved.mapping.list, model.manifest.output.labels);
+  return { mask: mapped.labels, names: listNames(saved.mapping.list), record: saved.record, note: null };
+}
+
+async function withSavedMapping(profileId: string, model: LoadedModel, list: LabelList | null): Promise<{ model: LoadedModel; note: string | null }> {
+  const saved = await savedMapping(profileId, model, list);
+  if (!saved.mapping) return { model, note: saved.note };
+  return { model: { ...model, mapping: saved.mapping, mappingRecord: saved.record }, note: null };
 }
 
 /** Run both models over the cases. Records are returned, not stored (see saveRecords). */
@@ -191,16 +399,21 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
   const runId = newImportId();
 
   try {
-    const mA = await pairModel(profileId, modelAEntry.hash, opts.loadModel);
-    const mB = await pairModel(profileId, modelBEntry.hash, opts.loadModel);
+    // Both models and their mappings are checked before any case runs.
+    const list = opts.labelList ?? null;
+    const a = await withSavedMapping(profileId, await pairModel(profileId, modelAEntry.hash, opts.loadModel), list);
+    const b = await withSavedMapping(profileId, await pairModel(profileId, modelBEntry.hash, opts.loadModel), list);
+    const mA = a.model;
+    const mB = b.model;
+    const notes = [a.note, b.note].filter((n): n is string => !!n);
 
     const runOne = async (bc: BatchCase) => {
       const imgFile = imageByName.get(bc.imageName);
       if (!imgFile) throw new Error(`image file "${bc.imageName}" missing`);
       const tRead = performance.now();
-      let vol: Awaited<ReturnType<typeof readNiftiVolume>>;
+      let vol: ScalarVolume;
       try {
-        vol = await readNiftiVolume(new Uint8Array(await imgFile.arrayBuffer()), bc.imageName);
+        vol = await readNifti(new Uint8Array(await imgFile.arrayBuffer()));
       } catch (e) {
         // A case whose image cannot be read is a failed run of both models.
         const refs = [mA, mB].map((m) => ({ name: m.name, version: m.version, sha256: m.hash }));
@@ -209,8 +422,8 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
       }
       const log = { profileId, backend, readMs: performance.now() - tRead };
 
-      const rA = await infer(api, vol.voxels, vol.dims, vol.spacing, vol.origin, mA, log);
-      const rB = await infer(api, vol.voxels, vol.dims, vol.spacing, vol.origin, mB, log);
+      const rA = await infer(api, vol, mA, log);
+      const rB = await infer(api, vol, mB, log);
 
       // Model-vs-model difference on the shared source grid.
       const d = diffVolume(rA.mask, rB.mask);
@@ -222,15 +435,20 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
       if (bc.referenceName) {
         const refFile = maskByName.get(bc.referenceName);
         if (refFile) {
-          const ref = await readNiftiMask(new Uint8Array(await refFile.arrayBuffer()), bc.referenceName);
-          const labels = [...new Set([...uniqueForeground(ref.mask), ...uniqueForeground(rA.mask), ...uniqueForeground(rB.mask)])].sort((x, y) => x - y);
+          const refMask = await referenceOnImageGrid(bc.referenceName, new Uint8Array(await refFile.arrayBuffer()), vol);
+          const schema = list?.schema ?? null;
+          // As Score cases loads a reference: brought onto the list by itself first (adoptReference).
+          const ref = schema ? alignToLabelSchema([{ mask: refMask }], schema)[0]! : { mask: refMask };
           for (const [res, model] of [[rA, mA], [rB, mB]] as const) {
+            // Each model on the reference's labels and its own only.
+            const names = model.mapping ? listNames(model.mapping.list) : model.manifest.output.labels;
+            const pair = scoringPair({ mask: res.mask, names }, ref, schema);
             const m = scoreSegmentation({
-              refMask: ref.mask,
-              refGrid: { dims: ref.dims, spacing: ref.spacing },
-              predMask: res.mask,
+              refMask: pair.ref.mask,
+              refGrid: { dims: res.dims, spacing: res.spacing },
+              predMask: pair.pred.mask,
               predGrid: { dims: res.dims, spacing: res.spacing },
-              labels,
+              labels: pair.labels,
               options: { surface },
             });
             recs.push({
@@ -251,6 +469,9 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
                 ...(res.timings.postprocessMs !== undefined ? { postprocessMs: res.timings.postprocessMs } : {}),
               },
               segmentation: m.perLabel,
+              // Scored under the list, as Score cases stamps it; under a mapping the record says which.
+              ...labelListStamp(list),
+              ...(model.mappingRecord ? { labelMapping: model.mappingRecord } : {}),
               env: { provider: res.provider, appVersion: __APP_VERSION__ },
               importId: runId,
               createdAt: new Date().toISOString(),
@@ -272,7 +493,7 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
       onProgress: opts.onProgress,
       shouldCancel: opts.shouldCancel,
     });
-    return { outcomes, previews: newPreviews, records: collected };
+    return { outcomes, previews: newPreviews, records: collected, notes };
   } finally {
     worker.terminate();
   }

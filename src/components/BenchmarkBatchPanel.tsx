@@ -26,6 +26,7 @@ import {
 } from '../lib/benchmark/batch-runner';
 import { runModelPair, saveRecords } from '../lib/benchmark/batch-pair';
 import type { DiffSlice } from '../lib/metrics/mask-diff';
+import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { useAppStore } from '../lib/state/store';
 import { ActionButton, Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
@@ -36,6 +37,15 @@ import { Term } from './ui/Term';
 import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
 import { batchPrerequisites } from '../lib/ui/prerequisites';
 import { loadTaskModel } from '../lib/registry/library-actions';
+import { useLabelSchemaStore } from '../lib/labels/store';
+import { activeList } from '../lib/labels/lists';
+
+/** After a run: which models were scored under a saved label mapping, and what was said about the others. */
+function mappedText(records: readonly BenchmarkRecord[], notes: readonly string[]): string {
+  const mapped = [...new Map(records.filter((r) => r.labelMapping).map((r) => [`${r.model.name} ${r.model.version}`, r.labelMapping!.list])).entries()];
+  const lines = mapped.map(([model, list]) => `${model} was scored with its label mapping for ${list}.`);
+  return [...lines, ...notes].map((l) => ` ${l}`).join('');
+}
 
 interface Props {
   profileId: string;
@@ -44,6 +54,8 @@ interface Props {
 
 export function BenchmarkBatchPanel({ profileId, entries }: Props) {
   const backend = useAppStore((s) => s.backend);
+  // Under the active label list, models run with the label mapping saved for them in Review.
+  const labelList = useLabelSchemaStore((s) => activeList(s.record));
 
   const cancelRef = useRef(false);
 
@@ -99,6 +111,7 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
         onProgress: (p) => setProgress(p),
         shouldCancel: () => cancelRef.current,
         loadModel: (hash) => loadTaskModel(profileId, hash),
+        labelList,
       });
       const result = run.outcomes;
       const newPreviews = run.previews;
@@ -119,7 +132,8 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
             ? `, ${s.scored} scored against ground truth`
             : '. No ground-truth masks, so the two models are compared with each other') +
           '. ' +
-          (collected.length ? `${count(collected.length, 'record')} added to the comparison.` : ''),
+          (collected.length ? `${count(collected.length, 'record')} added to the comparison.` : '') +
+          mappedText(collected, run.notes),
       );
     } catch (e) {
       setError(`Batch failed: ${(e as Error).message}`);
