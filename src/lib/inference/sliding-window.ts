@@ -17,6 +17,10 @@ type Tensor = Ort.Tensor;
  * The Gaussian weighting eliminates the ridge artefacts you get with uniform
  * (constant=1) blending where two tiles meet — a clinically meaningful win at
  * organ boundaries, with effectively zero compute cost vs. the inference time.
+ *
+ * A volume smaller than the patch on an axis (a scan of 56 slices under a
+ * 64-voxel patch) is padded with zeros up to the patch, and only the part of
+ * the output inside the volume is kept (tests/sliding-window.test.ts).
  */
 
 export type BlendMode = 'gaussian' | 'constant';
@@ -76,6 +80,12 @@ export async function slidingWindowInference(
 
   // Reusable patch buffer.
   const patchBuf = new Float32Array(PX * PY * PZ);
+  // The part of a patch that lies inside the volume: all of it, unless the
+  // volume is smaller than the patch on that axis (then the one start is 0).
+  const NX = Math.min(PX, X);
+  const NY = Math.min(PY, Y);
+  const NZ = Math.min(PZ, Z);
+  const padded = NX < PX || NY < PY || NZ < PZ;
 
   // Pre-compute the per-patch weighting kernel.
   const kernel = blend === 'gaussian' ? gaussian3D(PX, PY, PZ) : constant3D(PX, PY, PZ);
@@ -86,14 +96,15 @@ export async function slidingWindowInference(
   for (const z0 of zs) {
     for (const y0 of ys) {
       for (const x0 of xs) {
-        // Copy the patch from the volume.
-        for (let pz = 0; pz < PZ; pz++) {
+        // Copy the patch from the volume; past the volume's edge it stays zero.
+        if (padded) patchBuf.fill(0);
+        for (let pz = 0; pz < NZ; pz++) {
           const sz = z0 + pz;
-          for (let py = 0; py < PY; py++) {
+          for (let py = 0; py < NY; py++) {
             const sy = y0 + py;
             const srcRow = sz * X * Y + sy * X + x0;
             const dstRow = pz * PX * PY + py * PX;
-            patchBuf.set(volume.subarray(srcRow, srcRow + PX), dstRow);
+            patchBuf.set(volume.subarray(srcRow, srcRow + NX), dstRow);
           }
         }
 
@@ -127,27 +138,27 @@ export async function slidingWindowInference(
         for (let c = 0; c < C; c++) {
           const cOffOut = c * (PX * PY * PZ);
           const cOffSum = c * (X * Y * Z);
-          for (let pz = 0; pz < PZ; pz++) {
+          for (let pz = 0; pz < NZ; pz++) {
             const sz = z0 + pz;
-            for (let py = 0; py < PY; py++) {
+            for (let py = 0; py < NY; py++) {
               const sy = y0 + py;
               const srcRow = cOffOut + pz * patchSlabXY + py * PX;
               const dstRow = cOffSum + sz * slabXY + sy * X + x0;
               const kRow = pz * patchSlabXY + py * PX;
-              for (let px = 0; px < PX; px++) {
+              for (let px = 0; px < NX; px++) {
                 sl[dstRow + px] = sl[dstRow + px]! + data[srcRow + px]! * kernel[kRow + px]!;
               }
             }
           }
         }
         // Spatial weights only depend on (px, py, pz).
-        for (let pz = 0; pz < PZ; pz++) {
+        for (let pz = 0; pz < NZ; pz++) {
           const sz = z0 + pz;
-          for (let py = 0; py < PY; py++) {
+          for (let py = 0; py < NY; py++) {
             const sy = y0 + py;
             const dstRow = sz * slabXY + sy * X + x0;
             const kRow = pz * patchSlabXY + py * PX;
-            for (let px = 0; px < PX; px++) {
+            for (let px = 0; px < NX; px++) {
               weights[dstRow + px] = weights[dstRow + px]! + kernel[kRow + px]!;
             }
           }

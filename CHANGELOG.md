@@ -8,6 +8,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Review › Run: match a model's labels to your label list (#128).** With a label list in use, a
+  model of two or more labels opens "Match labels" when you press Run. Each of your labels gets a
+  row; the model's labels are matched by name, by another name the list gives, by side written
+  another way ("kidney_left" for "Left kidney"; a left and right pair goes into one label without a
+  side) and as singular or plural. The sheet says "N of M matched automatically" and puts the rows
+  with no match first, each with an icon and the words "No match". A row can take several model
+  labels (they become one segment), or be left empty (no segment). Model labels you do not use are
+  listed under "Model labels not used" and left out of the result; after the run a line names them.
+  The result carries the list's names, numbers, colours and codes. The mapping is kept for that
+  model and that label list, in your profile on this device, so the next run starts at once; the
+  Run options show "Mapping saved" with "Change" to open it again and Reset to forget it. If a
+  label it uses is retired, or the model's or the list's labels change, the row reads "old"
+  (opened: "Out of date") and Run shows the sheet again with what changed marked, instead of
+  dropping voxels. With no
+  label list, or a model of one label, Run starts as before. A small test model with five labels
+  for the example head and neck CT is in `examples/label-mapping` (intensity bands, not a medical
+  model; `scripts/build_vessel_bands_onnx.py`).
+
 - **Evaluate › Readers vs AI (#98).** Step 1's Readers vs AI is available. Step 2 imports a table of
   case-level reads from a local file (a row per case, a column per reader, one for the AI and an
   optional reference; "Download template"), or "Use the example reads": 40 made-up cases that come
@@ -469,6 +487,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Model runs on a scan thinner than the model's patch.** A scan with fewer voxels than the patch on
+  an axis (56 slices under a 64-voxel patch) had its first slices labelled wrongly: rows past the
+  scan's edge were read and written out of place. The patch is now padded with zeros and only the
+  voxels inside the scan are kept.
 - **Layout and wording polish (#119).** Library's table keeps a licence id such as "CC0-1.0" on one
   line. In Settings only the current section looks current: it takes the accent colour, as in the
   rail, so a section under the pointer no longer looks selected too. A Readers vs AI comparison's
