@@ -29,8 +29,11 @@ defaults:
   run:
     shell: bash
 
+# Shared with tauri-release.yml, release-publish.yml and the notes backfill, so a retag can
+# never delete or move what a running release is working on. GitHub keeps at most one run
+# waiting per group: a newer waiting run cancels an older waiting one (docs/UPDATER.md).
 concurrency:
-  group: tag-release
+  group: tauri-release
   cancel-in-progress: false
 
 jobs:
@@ -41,15 +44,16 @@ jobs:
       # Full history: from a shallow clone the tag push cannot negotiate with the remote once the
       # branch has moved past the tagged commit, so git uploads the whole tree (workflow files
       # included) and GitHub rejects it for a token without the workflows permission.
+      # No stored credentials: the repo's Python scripts run in this job, and must not find a
+      # token in .git/config. The push step passes the token itself.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Create tag
-        id: tag
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
+
+      - name: Read the tag to create
+        id: read
         run: |
-          set -euo pipefail
           tr -d '\r' < .github/release-tag > /tmp/release-tag
           TAG=$(head -n1 /tmp/release-tag | tr -d '[:space:]')
           [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::bad tag '$TAG'"; exit 1; }
@@ -58,25 +62,70 @@ jobs:
           if [ -n "$EXISTING" ] && { [ "$EXISTING" = "$GITHUB_SHA" ] || ! grep -qx retag /tmp/release-tag; }; then
             echo "$TAG already exists at $EXISTING — nothing to do (add a 'retag' line to move it)"; exit 0
           fi
+          { echo "tag=$TAG"; echo "existing=$EXISTING"; } >> "$GITHUB_OUTPUT"
+
+      - name: Read the release list
+        if: steps.read.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.read.outputs.tag }}
+        run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s 'add // []' > /tmp/rels.json
-          # Refuses a finished release for this tag (published with latest.json), so a retag
-          # below only ever replaces unfinished ones.
-          python3 scripts/release/release_guard.py build --tag "$TAG" --releases /tmp/rels.json
+          # Each release of this tag, with its own asset list (not the copy in the list).
+          jq -r --arg t "$TAG" '.[] | select(.tag_name==$t) | .id' /tmp/rels.json > /tmp/ids.txt
+          while read -r id; do
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" --jq '.[].name' > "/tmp/assets-$id.txt"
+          done < /tmp/ids.txt
+
+      # No token in this step: a clean environment, no stored git credentials.
+      - name: Check the tag (same guard as the desktop release)
+        if: steps.read.outputs.tag != ''
+        env:
+          TAG: ${{ steps.read.outputs.tag }}
+        run: |
+          env -i PATH="$PATH" python3 -I -B scripts/release/release_guard.py build --tag "$TAG" --releases /tmp/rels.json
+          # A retag only replaces unfinished releases: none of them may have latest.json.
+          while read -r id; do
+            if grep -qx latest.json "/tmp/assets-$id.txt"; then
+              echo "::error::$TAG release $id is finished (has latest.json) — not moving it"; exit 1
+            fi
+          done < /tmp/ids.txt
+
+      - name: Create the tag (moving it on retag)
+        id: tag
+        if: steps.read.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.read.outputs.tag }}
+          EXISTING: ${{ steps.read.outputs.existing }}
+        run: |
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          push() { git -c "http.https://github.com/.extraheader=$AUTH" push origin "$@"; }
           if [ -n "$EXISTING" ]; then
-            # Every release for the tag was checked above before any is deleted.
-            jq -r --arg t "$TAG" '.[] | select(.tag_name==$t) | .id' /tmp/rels.json > /tmp/ids.txt
+            # Read again here (the files above passed through a step that ran repo scripts), and
+            # check every release of the tag before deleting any.
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s 'add // []' |
+              jq -r --arg t "$TAG" '.[] | select(.tag_name==$t) | .id' > /tmp/ids-now.txt
+            while read -r id; do
+              names=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" --jq '.[].name')
+              if grep -qx latest.json <<<"$names"; then
+                echo "::error::$TAG release $id is finished (has latest.json) — not moving it"; exit 1
+              fi
+            done < /tmp/ids-now.txt
             while read -r id; do
               echo "deleting unfinished release $id for $TAG"; gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
-            done < /tmp/ids.txt
-            git push origin ":refs/tags/$TAG"
+            done < /tmp/ids-now.txt
+            push ":refs/tags/$TAG"
             echo "moved $TAG from $EXISTING"
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$TAG" -m "TAMIAS $TAG" "$GITHUB_SHA"
-          git push origin "refs/tags/$TAG"
+          push "refs/tags/$TAG"
           echo "created $TAG at $GITHUB_SHA"
           echo "created=$TAG" >> "$GITHUB_OUTPUT"
+
+      # The desktop release joins the same concurrency group, so it starts once this job ends.
       - name: Start the desktop release on the new tag
         if: steps.tag.outputs.created != ''
         env:

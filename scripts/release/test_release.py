@@ -123,30 +123,79 @@ def refused(fn, *args):
     return None
 
 
+FILE_KEYS = {"package_json": "package.json", "package_lock": "package-lock.json",
+             "tauri_conf": "src-tauri/tauri.conf.json", "cargo_toml": "src-tauri/Cargo.toml",
+             "cargo_lock": "src-tauri/Cargo.lock"}
+
+
+def write_tree(d, v="0.17.0", **override):
+    """A minimal repo with every version file at `v`; `override` replaces one file's text."""
+    files = {
+        "package.json": json.dumps({"name": "tamias", "version": v}),
+        "package-lock.json": json.dumps({"name": "tamias", "version": v, "packages": {"": {"name": "tamias", "version": v}}}),
+        "src-tauri/tauri.conf.json": json.dumps({"productName": "Tamias", "version": v}),
+        "src-tauri/Cargo.toml": f'[package]\nname = "tamias"\nversion = "{v}"\n\n[dependencies]\nx = {{ version = "1" }}\n',
+        "src-tauri/Cargo.lock": f'version = 4\n\n[[package]]\nname = "x"\nversion = "1.0.0"\n\n[[package]]\nname = "tamias"\nversion = "{v}"\n',
+    }
+    files.update({FILE_KEYS[k]: t for k, t in override.items()})
+    os.makedirs(os.path.join(d, "src-tauri"), exist_ok=True)
+    for name, text in files.items():
+        with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+            f.write(text)
+    return d
+
+
 class VersionFiles(unittest.TestCase):
+    def guard(self, **override):
+        with tempfile.TemporaryDirectory() as d:
+            return refused(g.check_build, "v0.17.0", g.read_versions(write_tree(d, **override)), PUBLISHED)
+
     def test_repo_files_agree(self):
         found = g.read_versions(ROOT)
+        self.assertEqual(len(found), 6)
         self.assertEqual(len(set(found.values())), 1, found)
 
-    def test_a_forgotten_tauri_conf_is_refused(self):
-        with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, "src-tauri"))
-            def put(name, text):
-                with open(os.path.join(d, name), "w", encoding="utf-8") as f:
-                    f.write(text)
-            put("package.json", json.dumps({"version": "0.17.0"}))
-            put("package-lock.json", json.dumps({"version": "0.17.0", "packages": {"": {"version": "0.17.0"}}}))
-            put("src-tauri/tauri.conf.json", json.dumps({"version": "0.15.0"}))
-            put("src-tauri/Cargo.toml", '[package]\nname = "tamias"\nversion = "0.17.0"\n\n[dependencies]\nx = { version = "1" }\n')
-            put("src-tauri/Cargo.lock", '[[package]]\nname = "x"\nversion = "1.0.0"\n\n[[package]]\nname = "tamias"\nversion = "0.17.0"\n')
-            msg = refused(g.check_build, "v0.17.0", g.read_versions(d), PUBLISHED)
-            self.assertIn("src-tauri/tauri.conf.json says 0.15.0", msg)
-            self.assertNotIn("Cargo", msg)
+    def test_a_tree_where_all_agree_passes(self):
+        self.assertIsNone(self.guard())
 
-    def test_every_file_is_compared(self):
-        vs = versions("0.17.0")
-        vs["src-tauri/Cargo.lock tamias"] = "0.15.0"
-        self.assertIn("Cargo.lock", refused(g.check_versions, "v0.17.0", vs))
+    def test_each_file_alone_is_checked(self):
+        # Each case changes one file only and must be refused, naming that file.
+        cases = {
+            "package.json": dict(package_json=json.dumps({"version": "0.15.0"})),
+            "package-lock.json says": dict(package_lock=json.dumps({"version": "0.15.0", "packages": {"": {"version": "0.17.0"}}})),
+            'package-lock.json packages[""]': dict(package_lock=json.dumps({"version": "0.17.0", "packages": {"": {"version": "0.15.0"}}})),
+            "src-tauri/tauri.conf.json": dict(tauri_conf=json.dumps({"version": "0.15.0"})),
+            "src-tauri/Cargo.toml": dict(cargo_toml='[package]\nname = "tamias"\nversion = "0.15.0"\n'),
+            "src-tauri/Cargo.lock tamias says 0.15.0": dict(cargo_lock='[[package]]\nname = "tamias"\nversion = "0.15.0"\n'),
+        }
+        for name, override in cases.items():
+            msg = self.guard(**override)
+            self.assertIsNotNone(msg, name)
+            self.assertIn(name, msg)
+            self.assertEqual(msg.count(" says "), 1, msg)
+
+    def test_missing_package_lock_root_entry_is_refused(self):
+        msg = self.guard(package_lock=json.dumps({"version": "0.17.0", "packages": {}}))
+        self.assertIn('packages[""] says None', msg)
+
+    def test_cargo_lock_needs_exactly_one_tamias_entry(self):
+        two = '[[package]]\nname = "tamias"\nversion = "0.17.0"\n\n[[package]]\nname = "tamias"\nversion = "0.17.0"\n'
+        self.assertIn("Cargo.lock tamias says 2 entries", self.guard(cargo_lock=two))
+        none = '[[package]]\nname = "x"\nversion = "0.17.0"\n'
+        self.assertIn("Cargo.lock tamias says 0 entries", self.guard(cargo_lock=none))
+
+    def test_a_missing_or_broken_file_is_a_refusal(self):
+        with tempfile.TemporaryDirectory() as d:
+            write_tree(d)
+            os.remove(os.path.join(d, "src-tauri", "tauri.conf.json"))
+            p = os.path.join(d, "rels.json")
+            with open(p, "w") as f:
+                json.dump(PUBLISHED, f)
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(g.main(["build", "--tag", "v0.17.0", "--releases", p, "--root", d]), 1)
+            self.assertIn("could not run", out.getvalue())
+        with self.assertRaises(ValueError):  # main() turns this into "::error::… could not run"
+            self.guard(cargo_toml="not toml [")
 
 
 class BuildGuard(unittest.TestCase):

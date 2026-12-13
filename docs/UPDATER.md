@@ -204,6 +204,14 @@ So the next release from this line is **0.17.0**: `scripts/release.mjs patch` (0
 If step 2 could not start the desktop release, start it by hand: **Actions → Desktop release →
 Run workflow**, and pick the tag (not a branch) under "Use workflow from".
 
+### Before the first publish: the workflows must be on `main` (owner)
+
+GitHub only offers **Run workflow** for workflow files that exist on the default branch, `main`.
+Today `main` has only `ci.yml`, `tauri-release.yml` and the two `validate-*` workflows. So
+`release-publish.yml` and the notes backfill (`release-notes.yml`) must reach `main` before the
+first 0.17.0 publish; bringing them there is an owner step. Until then a cut release stays
+public and not latest: it fails safe, and installed apps keep updating from v0.16.2.
+
 ### The `release` environment (owner, one-time)
 
 The `build` job and the publish workflow name the environment `release`. Until it exists, GitHub
@@ -249,10 +257,24 @@ unpublished release, delete it by hand in the GitHub UI, or cut the next version
   - the notes are at most 120,000 characters.
 - Nothing in `tauri-release.yml` marks a release latest. Only the hand-run publish workflow
   does, after its own checks and the typed confirmation.
-- All three release workflows run their shell steps with `bash -eo pipefail`: a failed API
+- The repo's Python scripts (`scripts/release/*.py`) run only in steps that hold no token: a
+  clean environment (`env -i`), and checkouts without stored git credentials (tag-release
+  passes its token to `git push` itself). They get data that an earlier step fetched with
+  `gh`, and every id they hand back is checked again against the API in the step that acts
+  on it; `latest.json` is attached only if its hash is the one built before the check ran.
+  This is not a sandbox: GitHub's runners give every step `sudo`, so a hostile change to these
+  scripts on a reviewed branch could still reach a token. Review of that branch and the
+  `release` environment are the controls.
+- The release run checks that the tag still points at the commit it builds, when it creates
+  the release (created with that commit as `target_commitish`) and again before it attaches
+  `latest.json`; a retag in between fails the old run instead of mixing two commits.
+- All four release workflows run their shell steps with `bash -eo pipefail`: a failed API
   call stops the job instead of reading as "no releases".
-- One release run at a time: `tauri-release.yml`, `release-publish.yml` and the notes backfill
-  share one concurrency group.
+- One release run at a time: `tag-release.yml`, `tauri-release.yml`, `release-publish.yml` and
+  the notes backfill share the concurrency group `tauri-release`. GitHub keeps at most one run
+  waiting in a group: **a newer waiting run cancels an older waiting one**. So a publish that
+  is waiting behind a build can be cancelled by a build or backfill queued after it; check
+  that the publish ran, and run it again if it was cancelled.
 - The notes backfill ([`release-notes.yml`](../.github/workflows/release-notes.yml)) only runs by
   hand, with `confirm` = `rewrite all release notes`. It saves the current notes as an artifact,
   rewrites the notes of every published `vX.Y.Z` release from its CHANGELOG section, and deletes
@@ -264,9 +286,21 @@ unpublished release, delete it by hand in the GitHub UI, or cut the next version
   ticked, it also bundles with the updater config, signed with a key generated in the job, and
   checks the four updater bundle names.
 - `tauri-apps/tauri-action` is pinned to a commit.
-- Not covered: running the workflow by hand on an old tag (v0.16.2 or earlier) runs that tag's
-  own, older workflow file, which has none of these checks. Only the `release` environment
-  with its secrets (above) closes that.
+- Not covered, two ways around all of this through older workflow files:
+  - Running **Desktop release** by hand on an old tag (for example
+    `gh workflow run tauri-release.yml --ref v0.16.1`) runs that tag's own workflow file. On
+    v0.16.0 to v0.16.2 that file sets `make_latest=true` with no environment and no version
+    check, so it could roll "latest" back to an older version.
+  - The branch `claude/gifted-einstein-o3jzg1` (the v0.16.2 line) has its own
+    `tag-release.yml`, with no branch filter: a push there that changes its
+    `.github/release-tag` (with a matching version bump) creates a tag, and running Desktop
+    release on that tag runs the v0.16.2 workflow, which publishes and marks latest without a
+    human step.
+
+  Both need the signing secrets: the v0.16.x builds fail without the key, and their publish
+  job only runs after the builds. Creating the `release` environment and moving
+  `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` into it (above) closes
+  both, because the old files name no environment and so cannot read the secrets.
 
 ## Local builds and debug builds
 
