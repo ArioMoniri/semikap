@@ -434,18 +434,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
     Identical errors are one problem with a count ("4 times"). A long path or file name is
     shortened in the middle; the Problems list has the whole text, "Copy" and "Dismiss" for each
     problem, "Technical details" when there are any, and "Dismiss all". Esc closes the newest
-    notice. An error is announced once (the alert is no longer inside a polite live region).
-    Going to another workspace folds the line into "N problems": an error no longer follows the
-    user to Home and lies on its cards.
+    notice (an open Problems list first). An error is announced once (the alert is no longer
+    inside a polite live region), and a burst is announced at most once every 2 s: the first at
+    once, then "4 more problems". Counts are true past 10: "15 times", "50 problems" (the list
+    shows the latest 10, then "and 40 earlier"). After "Dismiss error" or Esc on the line, focus
+    goes to "N problems", or to the page when none is left. Text from a file is shown as written:
+    direction controls in a file name are shown as "�" and cannot reverse the sentence. Going to
+    another workspace folds the line into "N problems": an error no longer follows the user to
+    Home and lies on its cards.
+  - At every size down to 683x384 and at 125 and 150 % zoom, nothing in the status bar overlaps or
+    is cut: an error keeps its icon, "Error", "Details" and its dismiss button, and only the text
+    is shortened with "…"; the left items and the rail hint give way first, and the hint waits
+    while an error is shown. Status-bar items are 24 px tall. "Offline" stays visible while an
+    error takes the room of the facts on the right.
   - Messages ("Added … to Library.") are one line in the same place; "Show all" opens a message
     that does not fit. "Model run finished." has one action, "Show result".
-  - Updates: the desktop dialog is titled with the short version ("TAMIAS 0.16.0-rc.1 is ready to
+  - Updates: the web dialog says what a reload loses, from what the close-study warning counts
+    ("Reloading closes the open study. Its 2 segmentations will be lost unless you exported
+    them."). Settings › About says how a web update is applied: it waits for "Update ready" or for
+    every TAMIAS tab to be closed (a reload alone no longer does it). The desktop dialog is titled with the short version ("TAMIAS 0.16.0-rc.1 is ready to
     install", the full string in the tooltip), says "Restarting closes the open study. Unsaved
     results are lost.", keeps the whole release notes under "What changed" and has one way out,
     "Not now".
   - Storage: the strip for a window that cannot save files has a warning tone and icon, reads "This
-    window cannot save files. Models and results are lost when you close it.", is in the page from
-    its first frame, and leaves "Not saving" in the status bar once dismissed.
+    window cannot save files. Models and results are lost when you close it.", and leaves "Not
+    saving" in the status bar once dismissed. The app's first frame does not wait for the storage
+    check; the strip comes when it answers, just above the status bar, so nothing in the workspace
+    moves down.
+  - Offline use says "saving 42%" while "Make available offline" runs, and "unavailable" no longer
+    names one reason ("a private window, or storage is blocked").
   - The status bar says where models run in plain words, "Runs on this computer's CPU" or "…
     graphics card"; WebGPU, WASM and the thread count are in the tooltip. In a narrow window the
     facts on the right (Research use only, No network uploads, Profile, version) give way first.
@@ -538,7 +555,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **A new app version no longer reloads the page by itself (#138).** In the browser, a new build
   used to take over as soon as it was downloaded and the page reloaded 1 to 2 s later, closing the
   open study, slide or run. The new build now waits: the status bar shows "Update ready", and the
-  page reloads only on "Reload now". Another tab applying the update does not reload this one.
+  page reloads only on "Reload now". Another tab applying the update does not reload this one; it
+  says "Out of date" instead ("This tab is out of date. Reload it to keep working."), and an
+  error from loading a part of the app says the same instead of "Failed to fetch dynamically
+  imported module". If a version throws while it renders, "Reload app" on the error screen first
+  lets a waiting version take over, and with none waiting asks the server once, so a fixed build
+  replaces a broken one.
+  **Upgrading:** after this update, close every TAMIAS tab or window once to finish updating. A
+  tab still on the previous version does not reload by itself any more.
+- **A link opened while the app was starting could be lost (#138).** An address change that
+  landed between the app's first frame and its first effects (a link opened right after load) was
+  written back to the first address. The app now shows the address it was given. The first frame
+  also no longer waits for the storage check.
 - **Model runs on a study smaller than the model's patch gave a wrong mask (#148).** Where a
   sliding-window model's patch was larger than the study along an axis, the part of the patch past
   the volume was read and written with flat indexes: one label's output landed on the next

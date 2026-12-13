@@ -25,12 +25,21 @@ export interface OfflineUseItem {
  * Storage makes. "ready" is said only when every part is saved: the service
  * worker installing the app shell is not enough to open a study offline.
  */
-export function offlineUseItem(state: OfflineAvailability): OfflineUseItem | null {
+export function offlineUseItem(state: OfflineAvailability, saving: number | null = null): OfflineUseItem | null {
   if (state.kind === 'checking' || state.kind === 'desktop') return null;
   if (state.kind === 'unsupported') {
     return {
       label: 'Offline use: unavailable',
-      help: 'This window cannot keep files for offline use. Settings › Storage says why.',
+      // Several things do this; do not name one as the reason.
+      help: 'This window cannot keep files for offline use (a private window, or storage is blocked).',
+      ready: false,
+    };
+  }
+  // "Make available offline" is running (Settings › Storage): the same percentage it shows.
+  if (saving !== null) {
+    return {
+      label: saving >= 0 ? `Offline use: saving ${Math.round(saving)}%` : 'Offline use: saving…',
+      help: 'The viewer and model runtimes are being saved for offline use. See Settings › Storage.',
       ready: false,
     };
   }
@@ -60,20 +69,97 @@ export interface Problem {
   stack?: string;
 }
 
-/** Identical messages become one problem with a count. Newest first. */
-export function mergeProblems(errors: readonly { message: string; stack?: string }[]): Problem[] {
+/**
+ * Identical messages become one problem with a count (an entry's own `count`
+ * is how often the store saw it). Newest first. Errors from loading a part of
+ * the app are shown as the one plain sentence {@link OUT_OF_DATE}.
+ */
+export function mergeProblems(errors: readonly { message: string; stack?: string; count?: number }[]): Problem[] {
   const byMessage = new Map<string, Problem>();
   for (const e of errors) {
-    const seen = byMessage.get(e.message);
-    const next: Problem = { message: e.message, count: (seen?.count ?? 0) + 1 };
+    const message = plainError(e.message);
+    const seen = byMessage.get(message);
+    const next: Problem = { message, count: (seen?.count ?? 0) + (e.count ?? 1) };
     const stack = e.stack ?? seen?.stack;
     if (stack !== undefined) next.stack = stack;
     // Re-inserting moves the message to the end: the order is by last occurrence.
-    byMessage.delete(e.message);
-    byMessage.set(e.message, next);
+    byMessage.delete(message);
+    byMessage.set(message, next);
   }
   return [...byMessage.values()].reverse();
 }
+
+/**
+ * What a tab still running an old version is told (M2 of the review of
+ * #138): another tab let the new version take over, and the files this one
+ * would load next are gone.
+ */
+export const OUT_OF_DATE = 'This tab is out of date. Reload it to keep working.';
+
+/** Chromium, WebKit and Firefox words for a part of the app (a chunk or a worker module) that could not be loaded. */
+const CHUNK_FAILED =
+  /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|ChunkLoadError|Loading chunk \S+ failed/i;
+
+/** Was this error raised because a part of the app could not be loaded (the tab is on an old version)? */
+export function isOutOfDateError(message: string): boolean {
+  return CHUNK_FAILED.test(message);
+}
+
+/** The error as it is shown: the plain sentence for a part of the app that could not be loaded, else the message. */
+export function plainError(message: string): string {
+  return isOutOfDateError(message) ? OUT_OF_DATE : message;
+}
+
+/** Bidirectional controls: in a file name they reverse the text around them ("…gpj.exe" shows as "…exe.jpg"). */
+const BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069\u200E\u200F]/g;
+
+/** Text that came from a file (a name, a message), with bidirectional controls replaced by a visible mark. */
+export function safeText(text: string): string {
+  return text.replace(BIDI_CONTROLS, '\uFFFD');
+}
+
+/**
+ * Says errors through the page's one alert at most once every `windowMs`:
+ * the first at once, then the ones that came meanwhile as "4 more problems"
+ * (50 errors in a second were 50 announcements). `say` writes the alert's text.
+ */
+export function errorAnnouncer(say: (text: string) => void, windowMs = 2_000): (message: string) => void {
+  let quietUntil = 0;
+  let more = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const flush = () => {
+    timer = null;
+    if (more === 0) return;
+    say(more === 1 ? '1 more problem' : `${more} more problems`);
+    more = 0;
+    quietUntil = Date.now() + windowMs;
+    timer = setTimeout(flush, windowMs);
+  };
+  return (message) => {
+    if (timer === null && Date.now() >= quietUntil) {
+      say(message);
+      quietUntil = Date.now() + windowMs;
+      timer = setTimeout(flush, windowMs);
+      return;
+    }
+    more++;
+  };
+}
+
+/**
+ * The web update dialog's sentence on what "Reload now" loses (M3), from what
+ * the close-study warning counts: the open study's segmentations.
+ */
+export function reloadLoss({ studyOpen, segmentations }: { studyOpen: boolean; segmentations: number }): string {
+  if (segmentations === 1) return 'Reloading closes the open study. Its segmentation will be lost unless you exported it.';
+  if (segmentations > 1) return `Reloading closes the open study. Its ${segmentations} segmentations will be lost unless you exported them.`;
+  if (studyOpen) return 'Reloading closes the open study. Unsaved labels and results are lost.';
+  return 'Reloading closes any open study or slide. Unsaved labels and results are lost.';
+}
+
+/** Settings › About, web app: how a new version is applied (M4). A reload alone does not do it. */
+export const WEB_UPDATE_ADVICE =
+  'A new version waits until you choose "Update ready" in the status bar, or until every TAMIAS tab is closed.';
 
 export function problemsLabel(n: number): string {
   return n === 1 ? '1 problem' : `${n} problems`;

@@ -206,3 +206,94 @@ export async function openCtWithResult(page: Page): Promise<void> {
   await expect(page.getByRole('tab', { name: 'Export' })).toHaveAttribute('aria-selected', 'true', { timeout: 180_000 });
   await expect(page.getByRole('button', { name: 'Save NIfTI (.nii.gz)' })).toBeEnabled({ timeout: 30_000 });
 }
+
+/**
+ * For layout tests only: reach the app's two stores from the page, as
+ * `window.__setApp` (the app store's `set`) and `window.__setNotices` (the
+ * notice store's), by rewriting the built main script as it is served. The
+ * app ships nothing for this. Call before the first `goto`, with no service
+ * worker in control yet (a worker's requests bypass `page.route`).
+ */
+export async function exposeStores(page: Page): Promise<void> {
+  await page.route(/\/assets\/index-[^/]+\.js$/, async (route) => {
+    const response = await route.fetch();
+    let body = await response.text();
+    if (body.includes('setProgress:')) {
+      const app = /setProgress:([\w$]+)=>([\w$]+)\(([\w$]+)=>\(\{progress:/;
+      const notices = /setHint:([\w$]+)=>([\w$]+)\(\{hint:/;
+      if (!app.test(body) || !notices.test(body)) throw new Error('exposeStores: the stores are not where this helper looks for them');
+      body = body
+        .replace(app, (m, _a: string, set: string) => `__exposeApp:(window.__setApp=${set},0),${m}`)
+        .replace(notices, (m, _a: string, set: string) => `__exposeNotices:(window.__setNotices=${set},0),${m}`);
+    }
+    await route.fulfill({ response, body });
+  });
+}
+
+/**
+ * `window.__setApp` / `window.__setNotices` (see {@link exposeStores}) with a
+ * partial state. `updateReady: true` in `notices` stands for a waiting web
+ * version (a function, which cannot be passed in as it is).
+ */
+export async function setStores(page: Page, app: Record<string, unknown> | null, notices: Record<string, unknown> | null = null): Promise<void> {
+  await page.evaluate(
+    ({ app, notices }) => {
+      const w = window as unknown as { __setApp(s: unknown): void; __setNotices(s: unknown): void };
+      if (app) w.__setApp(app);
+      if (notices) {
+        const { updateReady, ...rest } = notices as { updateReady?: boolean };
+        w.__setNotices(updateReady ? { ...rest, reloadForUpdate: () => undefined } : rest);
+      }
+    },
+    { app, notices }
+  );
+}
+
+/**
+ * The status bar's own layout rule (H2 of the review of #138): its items do
+ * not overlap, each control is whole inside the bar and the window, at least
+ * 24 px tall, and is what a click at its centre reaches.
+ */
+export async function statusBarLayout(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const bar = document.querySelector('footer[aria-label="Status"]')!;
+    const b = bar.getBoundingClientRect();
+    const seen = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      const s = getComputedStyle(el);
+      return r.width >= 1 && r.height >= 1 && s.visibility !== 'hidden' && r.top < b.bottom - 1;
+    };
+    const say = (el: Element) => `"${(el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 30)}"`;
+    const controls = Array.from(bar.querySelectorAll('button, a[href]')).filter(seen);
+    // Text that is not a control: the left items, the rail hint, the error's own text.
+    const texts = Array.from(bar.querySelectorAll('[data-status-text]')).filter(seen);
+    const items = [...controls, ...texts];
+    const out: string[] = [];
+    for (let i = 0; i < items.length; i++) {
+      for (let j = i + 1; j < items.length; j++) {
+        const A = items[i]!;
+        const B = items[j]!;
+        if (A.contains(B) || B.contains(A)) continue;
+        const r1 = A.getBoundingClientRect();
+        const r2 = B.getBoundingClientRect();
+        const ox = Math.min(r1.right, r2.right) - Math.max(r1.left, r2.left);
+        const oy = Math.min(r1.bottom, r2.bottom) - Math.max(r1.top, r2.top);
+        if (ox > 0.5 && oy > 0.5) out.push(`${say(A)} overlaps ${say(B)} by ${Math.round(ox)} px`);
+      }
+    }
+    // A text that does not cut itself must fit its box: otherwise it is drawn over its neighbour.
+    for (const t of texts) {
+      if (getComputedStyle(t).overflowX !== 'visible') continue;
+      if ((t as HTMLElement).scrollWidth > (t as HTMLElement).clientWidth + 1) out.push(`${say(t)} spills out of its box`);
+    }
+    for (const c of controls) {
+      const r = c.getBoundingClientRect();
+      if (r.left < b.left - 0.5 || r.right > b.right + 0.5 || r.right > window.innerWidth + 0.5 || r.left < -0.5) out.push(`${say(c)} is cut by the bar or the window`);
+      if (r.height < 23.5) out.push(`${say(c)} is ${r.height.toFixed(1)} px tall`);
+      if (r.width < 23.5) out.push(`${say(c)} is ${r.width.toFixed(1)} px wide`);
+      const hit = document.elementFromPoint(Math.min(r.left + r.width / 2, window.innerWidth - 1), r.top + r.height / 2);
+      if (!hit || !c.contains(hit)) out.push(`${say(c)} cannot be reached: a click at its centre lands on ${hit ? say(hit) : 'nothing'}`);
+    }
+    return out;
+  });
+}

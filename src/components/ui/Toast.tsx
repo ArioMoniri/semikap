@@ -3,7 +3,7 @@ import { Check, CircleAlert, Info, X } from 'lucide-react';
 import { useAppStore, type AppError } from '../../lib/state/store';
 import { cn } from '../../lib/ui/cn';
 import { closeNewestNotice, useNotices, type ToastItem, type ToastOptions } from '../../lib/ui/notice-store';
-import { mergeProblems, shortenMiddle, timesLabel } from '../../lib/ui/notices';
+import { errorAnnouncer, isOutOfDateError, mergeProblems, plainError, safeText, shortenMiddle, timesLabel } from '../../lib/ui/notices';
 import { Button } from './Button';
 import { StatusPopover } from './StatusPopover';
 
@@ -41,17 +41,30 @@ export function Toaster({ view }: { view?: string }) {
 
   useEffect(() => {
     const { setFresh } = useNotices.getState();
+    // The alert speaks at most once every 2 s; a burst is summed up ("4 more problems", M5).
+    const announce = errorAnnouncer((spoken) => useNotices.setState({ spoken }));
+    const arrived = (e: AppError) => {
+      setFresh(e);
+      // A part of the app could not be loaded: this tab runs a version whose files are gone (M2).
+      if (isOutOfDateError(e.message)) useNotices.setState({ outOfDate: true });
+      announce(`Error: ${safeText(plainError(e.message))}`);
+    };
     const now = useAppStore.getState().errors;
-    if (now.length > 0) setFresh(now[now.length - 1]!);
+    if (now.length > 0) arrived(now[now.length - 1]!);
     return useAppStore.subscribe((s, prev) => {
       if (s.errors === prev.errors) return;
       const last = s.errors[s.errors.length - 1];
       const shown = useNotices.getState().fresh;
-      // pushError appends a new entry; anything else only removes.
-      if (last && !prev.errors.includes(last)) setFresh(last);
+      // pushError appends a new entry (a repeat too); anything else only removes.
+      if (last && !prev.errors.includes(last)) arrived(last);
       else if (shown && !s.errors.includes(shown)) setFresh(null);
     });
   }, []);
+
+  // A line that is gone says nothing more; the next one starts quiet unless it is said at once.
+  useEffect(() => {
+    if (!fresh) useNotices.setState({ spoken: '' });
+  }, [fresh]);
 
   // Another workspace: the error belongs to the one left, so its line folds into "N problems" (F-08).
   const seenView = useRef(view);
@@ -72,7 +85,11 @@ export function Toaster({ view }: { view?: string }) {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       // A dialog, sheet, menu or list that is open owns Esc.
       if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
-      if (closeNewestNotice()) e.preventDefault();
+      const fromLine = focusInErrorLine();
+      if (closeNewestNotice()) {
+        e.preventDefault();
+        if (fromLine) focusAfterErrorLine();
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -121,22 +138,63 @@ const hold = {
   onBlur: () => useNotices.getState().setHeld(false),
 };
 
-const MESSAGE = 'flex h-full min-w-0 shrink items-stretch border-l border-line text-fg';
-const TEXT = 'flex min-w-0 items-center gap-1.5 pl-2.5 pr-2 [&_svg]:h-3.5 [&_svg]:w-3.5 [&_svg]:shrink-0';
+/**
+ * A message line in the bar is a grid whose text column is
+ * `minmax(0, max-content)`: its smallest width is its fixed parts (the icon,
+ * the word "Error", its buttons), so only the text gives way, cut with "…".
+ * It never overlaps its neighbours, and its buttons are never cut (H2).
+ */
+const MESSAGE = 'grid h-full grid-flow-col auto-cols-auto items-stretch border-l border-line text-fg';
+const TEXT = 'flex items-center whitespace-nowrap [&_svg]:h-3.5 [&_svg]:w-3.5 [&_svg]:shrink-0';
+
+/** Is keyboard focus on the error line (its Details or Dismiss button)? */
+function focusInErrorLine(): boolean {
+  return !!document.activeElement?.closest('[data-notice="error"]');
+}
+
+/**
+ * The line has gone with focus on it: move focus to the "N problems" item, or
+ * to the page when there is no problem left (M6), as "Dismiss all" does.
+ */
+function focusAfterErrorLine(): void {
+  requestAnimationFrame(() => {
+    const target =
+      document.querySelector<HTMLElement>('[data-status-item="problems"]') ??
+      document.querySelector<HTMLElement>('main[data-view]:not([hidden])');
+    target?.focus({ preventScroll: true });
+  });
+}
 
 function ErrorMessage({ error, count }: { error: AppError; count: number }) {
   const times = timesLabel(count);
+  const spoken = useNotices((s) => s.spoken);
+  // What came from a file is shown as written: bidirectional controls are made visible (L1).
+  const text = safeText(plainError(error.message));
   // The pointer may be on the line when it goes: do not leave the clock held.
   useEffect(() => () => useNotices.getState().setHeld(false), []);
   return (
-    <div role="alert" aria-label="Errors" data-notice="error" className={cn(MESSAGE, 'bg-danger/10')} {...hold}>
-      <span className={TEXT}>
-        <CircleAlert aria-hidden="true" className="text-danger" />
-        <span className="shrink-0 font-semibold">Error</span>
-        <span className="min-w-0 truncate" title={error.message}>
-          {shortenMiddle(error.message)}
+    <div
+      role="alert"
+      aria-label="Errors"
+      data-notice="error"
+      className={cn(MESSAGE, 'grid-cols-[auto_minmax(0,max-content)_auto] bg-danger/10')}
+      {...hold}
+    >
+      {/* The visible line is not read out each time it changes: the alert says `spoken`, at most once every 2 s (M5). */}
+      <span aria-hidden="true" data-status-text="" className={cn(TEXT, 'gap-1.5 pl-2.5')}>
+        <CircleAlert className="text-danger" />
+        <span className="font-semibold">Error</span>
+      </span>
+      <span aria-hidden="true" data-status-text="" className={cn(TEXT, 'min-w-0 overflow-hidden')}>
+        <span className="min-w-0 truncate pl-1.5" title={text}>
+          <bdi>{shortenMiddle(text)}</bdi>
         </span>
-        {times && <span className="shrink-0 text-muted">{times}</span>}
+      </span>
+      <span aria-hidden="true" className={cn(TEXT, 'pr-2 text-muted', times && 'pl-1.5')}>
+        {times}
+      </span>
+      <span data-spoken="" className="sr-only">
+        {spoken}
       </span>
       <SlotButton
         onClick={() => {
@@ -150,8 +208,12 @@ function ErrorMessage({ error, count }: { error: AppError; count: number }) {
       <SlotButton
         aria-label="Dismiss error"
         onClick={() => {
-          // Every copy of this message goes; other problems stay in the list.
-          useAppStore.setState((s) => ({ errors: s.errors.filter((e) => e.message !== error.message) }));
+          const fromLine = focusInErrorLine();
+          // Every copy of this message goes; other problems stay in the list (and with none left, the earlier ones go too).
+          const rest = useAppStore.getState().errors.filter((e) => plainError(e.message) !== plainError(error.message));
+          if (rest.length === 0) useAppStore.getState().clearErrors();
+          else useAppStore.setState({ errors: rest });
+          if (fromLine) focusAfterErrorLine();
         }}
       >
         <X aria-hidden="true" />
@@ -179,8 +241,8 @@ function ToastMessage({ item }: { item: ToastItem }) {
     []
   );
   return (
-    <div data-notice="message" className={cn(MESSAGE, 'bg-raised')} {...hold}>
-      <span className={TEXT}>
+    <div data-notice="message" className={cn(MESSAGE, 'grid-cols-[minmax(0,max-content)] bg-raised')} {...hold}>
+      <span data-status-text="" className={cn(TEXT, 'min-w-0 gap-1.5 overflow-hidden pl-2.5 pr-2')}>
         {item.tone === 'success' ? <Check aria-hidden="true" className="text-success" /> : <Info aria-hidden="true" className="text-muted" />}
         <span ref={ref} className="min-w-0 truncate" title={cut ? item.message : undefined}>
           {item.message}
@@ -238,7 +300,7 @@ export function NoticeSlot() {
   const announcement = useNotices((s) => s.announcement);
   const errors = useAppStore((s) => s.errors);
   const newest = toasts[toasts.length - 1];
-  const count = fresh ? (mergeProblems(errors).find((p) => p.message === fresh.message)?.count ?? 1) : 0;
+  const count = fresh ? (mergeProblems(errors).find((p) => p.message === plainError(fresh.message))?.count ?? 1) : 0;
 
   // What was said stays in the page for a moment only.
   useEffect(() => {
@@ -250,7 +312,7 @@ export function NoticeSlot() {
   return (
     <>
       {fresh && <ErrorMessage error={fresh} count={count} />}
-      <div role="status" className="flex h-full min-w-0 shrink items-stretch">
+      <div role="status" className="flex h-full shrink items-stretch">
         {!fresh && newest && <ToastMessage key={newest.id} item={newest} />}
         <span className="sr-only">{announcement}</span>
       </div>

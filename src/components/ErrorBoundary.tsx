@@ -2,6 +2,8 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { appendAudit } from '../lib/fs/audit';
 import { recordCrash } from '../lib/diagnostics/crash-log';
 import { saveCrashReport } from '../lib/diagnostics/save-report';
+import { reloadApp } from '../lib/offline/app-updates';
+import { plainError } from '../lib/ui/notices';
 
 interface Props {
   children: ReactNode;
@@ -34,8 +36,9 @@ export class ErrorBoundary extends Component<Props, State> {
     });
   }
 
+  /** A waiting version takes over first, so a release that crashes here is not reloaded for ever (H1). */
   private handleReload = (): void => {
-    location.reload();
+    reloadApp();
   };
 
   private handleDismiss = (): void => {
@@ -52,7 +55,8 @@ export class ErrorBoundary extends Component<Props, State> {
         <div className="max-w-md space-y-3 rounded-sm border border-line bg-raised p-4">
           <div className="text-body font-semibold text-danger">Something went wrong</div>
           <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded p-2 text-body-sm text-danger">
-            {this.state.error.message}
+            {/* A part of the app that could not be loaded: this tab is on an old version (M2). */}
+            {plainError(this.state.error.message)}
           </pre>
           <div className="flex gap-2">
             <button

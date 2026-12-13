@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { addModelInReview, dropFiles, example, openCtAvm, waitForViewer } from './fixtures/ohif';
-import { expectNothingFloatsOverWork, failingSaveDialog, noticeLayout, openCtWithResult, stubDesktopUpdate } from './fixtures/notices';
+import { expectNothingFloatsOverWork, exposeStores, failingSaveDialog, noticeLayout, openCtWithResult, stubDesktopUpdate } from './fixtures/notices';
 
 /**
  * Notices (issue #138): everything the app has to say is in the status bar.
@@ -139,6 +139,195 @@ test.describe('errors', () => {
   });
 });
 
+/** Drop a file that is not an image on the viewer's dropzone: a real "could not open" error that names it. */
+async function dropNotAnImage(page: Page, name: string): Promise<void> {
+  await dropFiles(page.getByTestId('image-dropzone'), [{ name, base64: Buffer.from('this is not an image at all').toString('base64') }]);
+}
+
+test.describe('errors, after the review', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('Esc closes the Problems list first, and only the next Esc folds the error line (B8)', async ({ page }) => {
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    const alert = page.getByRole('alert', { name: 'Errors' });
+    await dropNotAnImage(page, 'notes.txt');
+    await expect(alert).toBeVisible({ timeout: 30_000 });
+    const item = statusBar(page).getByRole('button', { name: '1 problem' });
+    await item.click();
+    const list = page.getByRole('dialog', { name: 'Problems' });
+    await expect(list).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(list).toHaveCount(0);
+    await expect(alert).toBeVisible({ timeout: 1_000 });
+    await expect(item).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(alert).toHaveCount(0, { timeout: 1_000 });
+  });
+
+  test('focus is not left on nothing after "Dismiss error" or Esc on the line (M6)', async ({ page }) => {
+    await exposeStores(page);
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    const alert = page.getByRole('alert', { name: 'Errors' });
+    const problems = statusBar(page).getByRole('button', { name: /^\d+ problems?$/ });
+    // An older problem (an export that failed), then a file that is not an image.
+    await page.evaluate(() => {
+      const w = window as unknown as { __setApp(s: unknown): void };
+      w.__setApp({ errors: [{ message: 'Export failed: not enough free space on the device' }] });
+    });
+    await page.keyboard.press('Escape');
+    await dropNotAnImage(page, 'first.txt');
+    await expect(alert).toContainText('first.txt', { timeout: 30_000 });
+    await alert.getByRole('button', { name: 'Dismiss error' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(alert).toHaveCount(0);
+    // The other problem is still there, and its item has focus.
+    await expect(problems).toHaveAccessibleName('1 problem');
+    await expect(problems).toBeFocused();
+
+    // Esc on "Details": the item again.
+    await dropNotAnImage(page, 'second.txt');
+    await expect(alert).toContainText('second.txt', { timeout: 30_000 });
+    await alert.getByRole('button', { name: 'Details' }).focus();
+    await page.keyboard.press('Escape');
+    await expect(alert).toHaveCount(0);
+    await expect(problems).toBeFocused();
+
+    // No problem left after it: the page itself.
+    await problems.click();
+    await page.getByRole('dialog', { name: 'Problems' }).getByRole('button', { name: 'Dismiss all' }).click();
+    await dropNotAnImage(page, 'third.txt');
+    await expect(alert).toContainText('third.txt', { timeout: 30_000 });
+    await alert.getByRole('button', { name: 'Dismiss error' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(alert).toHaveCount(0);
+    await expect(page.locator('main[data-view="radiology"]')).toBeFocused();
+  });
+
+  test('a file name in an error is written to no storage, title, address or history (B7)', async ({ page }) => {
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    const name = 'ZQX_patient_name_7Y4K.nii.gz';
+    await dropNotAnImage(page, name);
+    const alert = page.getByRole('alert', { name: 'Errors' });
+    await expect(alert).toContainText(name, { timeout: 30_000 });
+    // Read it in full in the list, wait for any write to land, then look everywhere.
+    await statusBar(page).getByRole('button', { name: '1 problem' }).click();
+    await page.waitForTimeout(1_500);
+    const found = await page.evaluate(async (needle) => {
+      const where: string[] = [];
+      const has = (v: unknown) => {
+        try {
+          return (typeof v === 'string' ? v : JSON.stringify(v) ?? '').includes(needle);
+        } catch {
+          return false;
+        }
+      };
+      for (const [label, store] of [['localStorage', localStorage], ['sessionStorage', sessionStorage]] as const) {
+        for (let i = 0; i < store.length; i++) {
+          const k = store.key(i)!;
+          if (k.includes(needle) || has(store.getItem(k))) where.push(`${label}:${k}`);
+        }
+      }
+      for (const db of await indexedDB.databases()) {
+        if (!db.name) continue;
+        const open = await new Promise<IDBDatabase>((res, rej) => {
+          const r = indexedDB.open(db.name!);
+          r.onsuccess = () => res(r.result);
+          r.onerror = () => rej(r.error);
+        });
+        for (const storeName of Array.from(open.objectStoreNames)) {
+          const rows = await new Promise<{ keys: unknown[]; values: unknown[] }>((res) => {
+            const t = open.transaction(storeName, 'readonly').objectStore(storeName);
+            const keys = t.getAllKeys();
+            const values = t.getAll();
+            values.onsuccess = () => res({ keys: keys.result, values: values.result });
+            values.onerror = () => res({ keys: [], values: [] });
+          });
+          for (const v of [...rows.keys, ...rows.values]) {
+            if (v instanceof Blob ? (v.size < 2_000_000 && (await v.text()).includes(needle)) : has(v)) where.push(`IndexedDB:${db.name}/${storeName}`);
+          }
+        }
+        open.close();
+      }
+      const walk = async (dir: FileSystemDirectoryHandle, path: string): Promise<void> => {
+        for await (const [n, h] of (dir as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+          if (n.includes(needle)) where.push(`OPFS:${path}${n}`);
+          if (h.kind === 'directory') await walk(h as FileSystemDirectoryHandle, `${path}${n}/`);
+          else {
+            const f = await (h as FileSystemFileHandle).getFile();
+            if (f.size < 2_000_000 && (await f.text()).includes(needle)) where.push(`OPFS:${path}${n}`);
+          }
+        }
+      };
+      try {
+        await walk(await navigator.storage.getDirectory(), '/');
+      } catch {
+        /* no OPFS in this window */
+      }
+      if (document.title.includes(needle)) where.push('document.title');
+      if (location.href.includes(needle)) where.push('URL');
+      if (has(history.state)) where.push('history.state');
+      return where;
+    }, name);
+    expect(found).toEqual([]);
+  });
+
+  test('a file name with a right-to-left override is shown as written, with the control made visible (L1)', async ({ page }) => {
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    // Shown as written, "scan\u202Egpj.exe" would read "scanexe.jpg".
+    await dropNotAnImage(page, 'scan\u202Egpj.exe');
+    const alert = page.getByRole('alert', { name: 'Errors' });
+    await expect(alert).toContainText('scan\uFFFDgpj.exe', { timeout: 30_000 });
+    await expect(alert).not.toContainText('\u202E');
+    expect(await alert.locator('[title]').first().getAttribute('title')).not.toContain('\u202E');
+    // The text from the file is isolated from the sentence around it.
+    await expect(alert.locator('bdi')).toHaveCount(1);
+    await statusBar(page).getByRole('button', { name: '1 problem' }).click();
+    const row = page.getByRole('dialog', { name: 'Problems' }).getByRole('listitem');
+    await expect(row).toContainText('scan\uFFFDgpj.exe');
+    await expect(row).not.toContainText('\u202E');
+    await expect(row.locator('bdi')).toHaveCount(1);
+  });
+
+  test('a burst of errors is announced once, then summed up; the count is true (M5)', async ({ page }) => {
+    await exposeStores(page);
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    // What the alert says, each time it changes.
+    await page.evaluate(() => {
+      const w = window as unknown as { __said: string[] };
+      w.__said = [];
+      new MutationObserver(() => {
+        const t = document.querySelector('[role="alert"][aria-label="Errors"] [data-spoken]')?.textContent ?? '';
+        if (t && t !== w.__said.at(-1)) w.__said.push(t);
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    // 50 different errors within a second, each the way pushError adds one.
+    await page.evaluate(async () => {
+      const w = window as unknown as { __setApp(f: (s: { errors: { message: string }[]; errorsEarlier: number }) => unknown): void };
+      for (let i = 0; i < 50; i++) {
+        w.__setApp((s) => {
+          const errors = [...s.errors, { message: `Could not read part ${i}` }];
+          const drop = Math.max(0, errors.length - 10);
+          return { errors: errors.slice(drop), errorsEarlier: s.errorsEarlier + drop };
+        });
+        await new Promise((r) => setTimeout(r, 15));
+      }
+    });
+    await page.waitForTimeout(3_000);
+    const said = await page.evaluate(() => (window as unknown as { __said: string[] }).__said);
+    expect(said).toEqual(['Error: Could not read part 0', '49 more problems']);
+    await expect(statusBar(page).getByRole('button', { name: '50 problems' })).toBeVisible();
+    await statusBar(page).getByRole('button', { name: '50 problems' }).click();
+    const list = page.getByRole('dialog', { name: 'Problems' });
+    await expect(list.getByRole('listitem')).toHaveCount(10);
+    await expect(list).toContainText('and 40 earlier');
+  });
+});
+
 test.describe('messages', () => {
   test.use({ serviceWorkers: 'block' });
 
@@ -231,13 +420,20 @@ test.describe('offline use', () => {
       .poll(async () => ((await item.getAttribute('title')) ?? '').startsWith((await line.innerText()).trim()))
       .toBe(true);
 
-    // Save the rest. The item changes by itself, is said once, and only now reads "ready".
+    // Save the rest. While it runs the item says so (L5); then it changes by itself, is said once, and only now reads "ready".
     await row.getByRole('button', { name: 'Make available offline' }).click();
+    await expect(item).toHaveText(/^Offline use: saving( \d+%|…)$/);
     await expect(line).toHaveText('Available offline: viewer yes, model runtime yes, foundation model runtime yes', { timeout: 240_000 });
     await expect(item).toHaveText('Offline use: ready');
     await expect(statusBar(page).getByRole('status')).toContainText('Offline use: ready');
     await expectNothingFloatsOverWork(page, 'offline use ready');
   });
+});
+
+test('Settings › About says how a web update is applied: not "reload the page" (M4)', async ({ page }) => {
+  await page.goto('/#/settings/about');
+  await expect(page.getByText('A new version waits until you choose "Update ready" in the status bar, or until every TAMIAS tab is closed.')).toBeVisible();
+  await expect(page.getByText(/picks? up a new version/)).toHaveCount(0);
 });
 
 test.describe('storage that cannot save (a private window, simulated)', () => {
@@ -260,22 +456,36 @@ test.describe('storage that cannot save (a private window, simulated)', () => {
     });
   }
 
-  test('the strip is part of the first frame, has a warning icon, and leaves "Not saving" in the status bar', async ({ page }) => {
+  test('the strip comes without moving the workspace, has a warning icon, and leaves "Not saving" in the status bar', async ({ page }) => {
     await blockStorage(page);
-    // Was the strip there when the shell first appeared? (Before, it arrived later and pushed the page down 33 px.)
+    // The first frame does not wait for the storage check (review of #138, item 0): the strip comes
+    // when it answers. Where was the workspace in the first frame, and where once the strip is there?
     await page.addInitScript(() => {
-      const w = window as unknown as { __stripAtFirstFrame?: boolean };
+      const w = window as unknown as { __firstTop?: number; __stripTop?: number };
+      const top = () => document.querySelector('main[data-view]:not([hidden])')?.getBoundingClientRect().top;
       const seen = new MutationObserver(() => {
-        if (!document.querySelector('footer[aria-label="Status"]')) return;
-        w.__stripAtFirstFrame = !!document.querySelector('[role="status"][aria-label="Storage"]');
-        seen.disconnect();
+        if (w.__firstTop === undefined && document.querySelector('footer[aria-label="Status"]')) w.__firstTop = top();
+        if (w.__stripTop === undefined && document.querySelector('[role="status"][aria-label="Storage"]')) {
+          w.__stripTop = top();
+          seen.disconnect();
+        }
       });
       seen.observe(document, { childList: true, subtree: true });
     });
     await page.goto('/');
     const strip = page.getByRole('status', { name: 'Storage' });
     await expect(strip).toHaveText(NOTICE);
-    expect(await page.evaluate(() => (window as unknown as { __stripAtFirstFrame?: boolean }).__stripAtFirstFrame)).toBe(true);
+    const tops = await page.evaluate(() => {
+      const w = window as unknown as { __firstTop?: number; __stripTop?: number };
+      return { first: w.__firstTop, strip: w.__stripTop, now: document.querySelector('main[data-view]:not([hidden])')?.getBoundingClientRect().top };
+    });
+    expect(tops.first).toBeGreaterThan(0);
+    expect(tops.strip).toBe(tops.first);
+    expect(tops.now).toBe(tops.first);
+    // It sits on the status bar, across the window.
+    const bar = (await statusBar(page).boundingBox())!;
+    const box = (await strip.boundingBox())!;
+    expect(Math.abs(box.y + box.height - bar.y)).toBeLessThanOrEqual(1);
     await expect(strip.locator('svg').first()).toBeVisible();
     // A warning tone, not the top bar's colours.
     const colours = await page.evaluate(() => {

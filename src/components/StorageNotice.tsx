@@ -6,16 +6,17 @@ import { Button } from './ui/Button';
 import { StatusItem } from './ui/StatusItem';
 
 /**
- * One strip, under the top bar, when this browser window cannot keep data
- * (Safari Private Browsing, an insecure context): the app works, but models
- * and results last only until the window closes. Warning tone and an icon, so
- * it does not read as part of the top bar. main.tsx waits a moment for the
- * storage check before the first frame, so the strip is normally part of it
- * and does not push the page down later. Dismissing it leaves "Not saving"
- * in the status bar ({@link StorageItem}): the state stays visible.
+ * One strip, just above the status bar, when this browser window cannot keep
+ * data (Safari Private Browsing, an insecure context): the app works, but
+ * models and results last only until the window closes. Warning tone and an
+ * icon. The app's first frame does not wait for the storage check, so the
+ * strip comes a moment later; above the status bar it takes its room from the
+ * bottom edge, and nothing in the workspace moves down (under the top bar it
+ * pushed the page down). Dismissing it leaves "Not saving" in the status bar
+ * ({@link StorageItem}): the state stays visible.
  */
 export function StorageNotice() {
-  // Usually known already (main.tsx waited for it): then the strip is in the very first frame.
+  // Known already when the check answered before this rendered.
   const canSave = useNotices((s) => s.canSave) ?? storageStatusNow()?.persistent ?? null;
   const closed = useNotices((s) => s.storageStripClosed);
 
@@ -30,7 +31,7 @@ export function StorageNotice() {
       role="status"
       aria-label="Storage"
       data-notice="storage-strip"
-      className="flex shrink-0 items-center gap-2 border-b border-warning/40 bg-warning/10 px-3 py-1 text-body-sm text-fg forced-colors:border-[color:CanvasText]"
+      className="flex shrink-0 items-center gap-2 border-t border-warning/40 bg-warning/10 px-3 py-1 text-body-sm text-fg forced-colors:border-[color:CanvasText]"
     >
       <TriangleAlert aria-hidden="true" className="h-4 w-4 shrink-0 text-warning" />
       <span className="min-w-0 flex-1">{STORAGE_UNAVAILABLE_NOTICE}</span>

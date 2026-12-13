@@ -1,9 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  OUT_OF_DATE,
+  WEB_UPDATE_ADVICE,
   backendItem,
   displayVersion,
+  errorAnnouncer,
   mergeProblems,
   offlineUseItem,
+  plainError,
+  reloadLoss,
+  safeText,
   plainReleaseNotes,
   problemText,
   problemsLabel,
@@ -175,5 +181,125 @@ describe('compute backend item', () => {
     expect(item.label).toBe("Runs on this computer's graphics card");
     expect(item.help).toBe('WebGPU, NVIDIA RTX 4070. 8 CPU threads for steps that run on the CPU.');
     expect(item.status).toBe('success');
+  });
+});
+
+/* ------------------------- After the review of #138 ------------------------ */
+
+describe('offline use while saving and where it cannot be kept (L5, L7)', () => {
+  it('says "saving" with the percentage Settings shows while "Make available offline" runs', () => {
+    const state = ready({ viewer: 9, runtime: 0, foundation: 0 });
+    expect(offlineUseItem(state, 42)).toMatchObject({ label: 'Offline use: saving 42%', ready: false });
+    // Before the first file arrives the total is not known yet.
+    expect(offlineUseItem(state, -1)).toMatchObject({ label: 'Offline use: saving…', ready: false });
+    expect(offlineUseItem(state, 42)!.label.length).toBeLessThanOrEqual(24);
+    // Finished: the item says what is kept again.
+    expect(offlineUseItem(state, null)!.label).toBe('Offline use: app only');
+  });
+
+  it('does not claim one reason for "unavailable"', () => {
+    expect(offlineUseItem({ kind: 'unsupported' })!.help).toBe(
+      'This window cannot keep files for offline use (a private window, or storage is blocked).'
+    );
+  });
+});
+
+describe('what a reload loses (M3)', () => {
+  it('counts the segmentations the open study would lose', () => {
+    expect(reloadLoss({ studyOpen: true, segmentations: 2 })).toBe(
+      'Reloading closes the open study. Its 2 segmentations will be lost unless you exported them.'
+    );
+    expect(reloadLoss({ studyOpen: true, segmentations: 1 })).toBe(
+      'Reloading closes the open study. Its segmentation will be lost unless you exported it.'
+    );
+  });
+
+  it('says plainly what is lost when there is no count', () => {
+    expect(reloadLoss({ studyOpen: true, segmentations: 0 })).toBe('Reloading closes the open study. Unsaved labels and results are lost.');
+    // No study known to be open (a slide may be): no claim about what is open.
+    expect(reloadLoss({ studyOpen: false, segmentations: 0 })).toBe(
+      'Reloading closes any open study or slide. Unsaved labels and results are lost.'
+    );
+  });
+});
+
+describe('Settings › About says how a web update is applied (M4)', () => {
+  it('does not say a reload picks it up', () => {
+    expect(WEB_UPDATE_ADVICE).toBe(
+      'A new version waits until you choose "Update ready" in the status bar, or until every TAMIAS tab is closed.'
+    );
+    expect(WEB_UPDATE_ADVICE).not.toMatch(/reload/i);
+  });
+});
+
+describe('a tab left on an old version (M2)', () => {
+  it('turns errors from loading a part of the app into one plain sentence', () => {
+    for (const raw of [
+      'TypeError: Failed to fetch dynamically imported module: http://127.0.0.1:5199/assets/SettingsPage-3f2a1b.js',
+      'Importing a module script failed.',
+      'ChunkLoadError: Loading chunk 42 failed.',
+      'Could not open the viewer: error loading dynamically imported module: /assets/x.js',
+    ]) {
+      expect(plainError(raw)).toBe(OUT_OF_DATE);
+    }
+    expect(OUT_OF_DATE).toBe('This tab is out of date. Reload it to keep working.');
+  });
+
+  it('leaves every other error as it is', () => {
+    expect(plainError('Export failed: disk full')).toBe('Export failed: disk full');
+  });
+
+  it('merges such errors into one problem', () => {
+    const problems = mergeProblems([
+      { message: 'Failed to fetch dynamically imported module: /assets/a.js' },
+      { message: 'Failed to fetch dynamically imported module: /assets/b.js' },
+    ]);
+    expect(problems).toEqual([{ message: OUT_OF_DATE, count: 2 }]);
+  });
+});
+
+describe('text from files is shown as it is written (L1)', () => {
+  it('replaces bidirectional control characters with a visible mark', () => {
+    // U+202E (right-to-left override) would show "…gpj.exe" as "…exe.jpg".
+    const name = 'report‮gpj.exe';
+    expect(safeText(`Could not open ${name}`)).toBe('Could not open report�gpj.exe');
+    for (const c of ['‪', '‫', '‬', '‭', '‮', '⁦', '⁧', '⁨', '⁩', '‎', '‏']) {
+      expect(safeText(`a${c}b`)).toBe('a�b');
+    }
+    expect(safeText('plain text, ünïcode, 日本語')).toBe('plain text, ünïcode, 日本語');
+  });
+});
+
+describe('errors are announced at most once every 2 s (M5)', () => {
+  it('says the first at once and sums up the rest of the window', () => {
+    vi.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const announce = errorAnnouncer((t) => said.push(t));
+      announce('Export failed: disk full');
+      expect(said).toEqual(['Export failed: disk full']);
+      for (let i = 0; i < 49; i++) announce(`Problem ${i}`);
+      expect(said).toHaveLength(1);
+      vi.advanceTimersByTime(2_000);
+      expect(said).toEqual(['Export failed: disk full', '49 more problems']);
+      // Quiet for a while: the next one is said at once again.
+      vi.advanceTimersByTime(5_000);
+      announce('SAM: no slice');
+      expect(said).toEqual(['Export failed: disk full', '49 more problems', 'SAM: no slice']);
+      announce('SAM: no slice');
+      vi.advanceTimersByTime(2_000);
+      expect(said.at(-1)).toBe('1 more problem');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('problem counts are true (M5)', () => {
+  it('adds up merged counts', () => {
+    expect(mergeProblems([{ message: 'a', count: 14 }, { message: 'b' }, { message: 'a' }])).toEqual([
+      { message: 'a', count: 15 },
+      { message: 'b', count: 1 },
+    ]);
   });
 });

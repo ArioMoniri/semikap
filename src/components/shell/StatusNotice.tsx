@@ -4,11 +4,13 @@ import { useAppStore } from '../../lib/state/store';
 import { useOfflineAvailability } from '../../lib/offline/useOfflineAvailability';
 import { settingAnchorId } from '../../lib/ui/commands';
 import { useNotices } from '../../lib/ui/notice-store';
-import { mergeProblems, offlineUseItem, problemText, problemsLabel, timesLabel, type Problem } from '../../lib/ui/notices';
+import { mergeProblems, offlineUseItem, plainError, problemText, problemsLabel, safeText, timesLabel, type Problem } from '../../lib/ui/notices';
 import { StorageItem } from '../StorageNotice';
 import { UpdateItem } from '../UpdatePrompt';
 import { Button } from '../ui/Button';
 import { StatusItem, StatusLink } from '../ui/StatusItem';
+import { StatusDot } from '../ui/Tag';
+import { useOnline } from '../../lib/ui/useOnline';
 import { NoticeSlot } from '../ui/Toast';
 
 function ProblemRow({ problem, onDismiss }: { problem: Problem; onDismiss(): void }) {
@@ -31,7 +33,10 @@ function ProblemRow({ problem, onDismiss }: { problem: Problem; onDismiss(): voi
         <span className="font-semibold text-fg">Error</span>
         {times && <span className="text-muted">{times}</span>}
       </div>
-      <p className="select-text whitespace-pre-wrap break-words text-body-sm text-fg">{problem.message}</p>
+      <p className="select-text whitespace-pre-wrap break-words text-body-sm text-fg">
+        {/* As written, with bidirectional controls made visible (L1). */}
+        <bdi>{safeText(problem.message)}</bdi>
+      </p>
       {problem.stack && (
         <details className="text-body-sm">
           <summary className="cursor-pointer select-none text-muted hover:text-fg">Technical details</summary>
@@ -58,10 +63,16 @@ function ProblemRow({ problem, onDismiss }: { problem: Problem; onDismiss(): voi
  */
 function ProblemsItem() {
   const errors = useAppStore((s) => s.errors);
+  // The store keeps the latest 10 different problems; the count is of all of them (M5).
+  const earlier = useAppStore((s) => s.errorsEarlier);
   const problems = useMemo(() => mergeProblems(errors), [errors]);
   if (problems.length === 0) return null;
-  const label = problemsLabel(problems.length);
-  const dismiss = (message: string) => useAppStore.setState((s) => ({ errors: s.errors.filter((e) => e.message !== message) }));
+  const label = problemsLabel(problems.length + earlier);
+  const dismiss = (message: string) => {
+    // The last one shown takes the earlier ones it stood for with it.
+    if (problems.length === 1) useAppStore.getState().clearErrors();
+    else useAppStore.setState((s) => ({ errors: s.errors.filter((e) => plainError(e.message) !== message) }));
+  };
   return (
     <StatusItem id="problems" label={label} status="danger" help="Show what went wrong" flashOnAppear title="Problems">
       {(close) => (
@@ -79,6 +90,7 @@ function ProblemsItem() {
               />
             ))}
           </ul>
+          {earlier > 0 && <p className="mt-2 text-body-sm text-muted">and {earlier} earlier</p>}
           <div className="mt-3 flex justify-between gap-2 border-t border-line pt-2.5">
             <Button
               size="xs"
@@ -124,6 +136,7 @@ function focusSetting(selector: string, frames = 90): void {
  */
 function OfflineItem() {
   const [state, refresh] = useOfflineAvailability();
+  const saving = useNotices((s) => s.offlineSaving);
   useEffect(() => {
     // Going offline or coming back, and returning to the tab, are when this matters.
     const again = () => void refresh();
@@ -143,7 +156,7 @@ function OfflineItem() {
       sw?.removeEventListener('controllerchange', again);
     };
   }, [refresh]);
-  const item = offlineUseItem(state);
+  const item = offlineUseItem(state, saving);
   if (!item) return null;
   return (
     <StatusLink
@@ -151,7 +164,8 @@ function OfflineItem() {
       label={item.label}
       status={item.ready ? 'success' : 'neutral'}
       help={item.help}
-      say={item.label}
+      // "saving 42%" changes with each file: say only where it ends up.
+      say={saving === null ? item.label : undefined}
       href="#/settings/storage"
       onClick={() => requestAnimationFrame(() => focusSetting(`#${settingAnchorId('offline')}`))}
     />
@@ -170,12 +184,26 @@ export function RailHint({ hint }: { hint: string }) {
     <span
       role="tooltip"
       data-rail-hint=""
-      className="flex shrink-0 items-center whitespace-nowrap border-r border-line bg-raised px-2.5 text-caption text-fg"
+      data-status-text=""
+      title={hint}
+      className="flex min-w-0 shrink items-center border-r border-line bg-raised px-2.5 text-caption text-fg"
     >
-      {hint}
+      <span className="truncate">{hint}</span>
     </span>
   );
 }
+
+/** No network: said in the status bar whatever else is shown, since nothing else says it (L4). */
+function NetworkItem() {
+  const online = useOnline();
+  if (online) return null;
+  return (
+    <span data-status-text="" title="This computer is offline. Nothing is uploaded either way." className="flex h-full shrink-0 items-center border-l border-line px-2.5">
+      <StatusDot status="neutral">Offline</StatusDot>
+    </span>
+  );
+}
+
 
 /**
  * Every notice the app has, in the status bar (issue #138): the message line,
@@ -183,13 +211,15 @@ export function RailHint({ hint }: { hint: string }) {
  * here is laid over the page; a dialog opens only when an item is pressed.
  */
 export function StatusNotices() {
+  // No wrapper: each is an item of the bar itself, so the bar decides what gives way first (H2).
   return (
-    <div className="flex h-full min-w-0 items-stretch">
+    <>
       <NoticeSlot />
       <ProblemsItem />
       <UpdateItem />
       <StorageItem />
+      <NetworkItem />
       <OfflineItem />
-    </div>
+    </>
   );
 }

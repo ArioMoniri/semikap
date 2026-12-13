@@ -312,7 +312,6 @@ export function AppShell() {
         context={view === 'radiology' ? <StudyContext /> : undefined}
         inspector={isReviewMode(view) ? { open: inspectorOpen, toggle: () => setInspectorOpen((o) => !o) } : undefined}
       />
-      <StorageNotice />
       <div className="flex min-h-0 flex-1">
         <Rail nav={nav} onSelect={select} alerts={alerts} />
         <div className="flex min-h-0 min-w-0 flex-1">
@@ -365,6 +364,8 @@ export function AppShell() {
           )}
         </div>
       </div>
+      {/* Above the status bar: it appears once the storage check answers, and moves nothing in the workspace. */}
+      <StorageNotice />
       <StatusBar />
       <CommandPalette
         open={paletteOpen}

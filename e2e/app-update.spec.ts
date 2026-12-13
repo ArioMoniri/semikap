@@ -101,7 +101,8 @@ test('a new version waits for "Reload now": the open study is not lost', async (
   await item.click();
   const dialog = page.getByRole('dialog', { name: 'Update ready' });
   await expect(dialog).toContainText('A new version is ready.');
-  await expect(dialog).toContainText('Reloading closes the open study or slide');
+  // What "Reload now" loses, said plainly (M3): a study is open, with no segmentation to count.
+  await expect(dialog).toContainText('Reloading closes the open study. Unsaved labels and results are lost.');
   await dialog.getByRole('button', { name: 'Not now' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(item).toBeFocused();
@@ -148,10 +149,25 @@ test('another tab applying the update does not reload this one', async ({ browse
   await expect.poll(() => waiting(second), { timeout: 60_000 }).toBe(false);
   await expect(second.getByRole('main', { name: 'Home' })).toBeVisible();
 
-  // The first tab keeps its document and its study, and says a reload is due.
+  // The first tab keeps its document and its study. It is not "ready to update": it is out of date (M2).
   await first.waitForTimeout(3_000);
   expect(await first.evaluate(() => (window as unknown as { __sameDocument?: boolean }).__sameDocument === true)).toBe(true);
   await expect(first.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz');
-  await expect(statusBar(first).getByRole('button', { name: 'Update ready' })).toBeVisible();
+  const stale = statusBar(first).getByRole('button', { name: 'Out of date' });
+  await expect(stale).toBeVisible();
+  await expect(statusBar(first).getByRole('button', { name: 'Update ready' })).toHaveCount(0);
+  await stale.click();
+  const dialog = first.getByRole('dialog', { name: 'Out of date' });
+  await expect(dialog).toContainText('This tab is out of date. Reload it to keep working.');
+  await expect(dialog).toContainText('Reloading closes the open study. Unsaved labels and results are lost.');
+  // "Reload now" reloads it onto the new version.
+  await first.evaluate(() => {
+    (window as unknown as { __sameDocument?: boolean }).__sameDocument = true;
+  });
+  await dialog.getByRole('button', { name: 'Reload now' }).click();
+  await expect
+    .poll(() => first.evaluate(() => (window as unknown as { __sameDocument?: boolean }).__sameDocument === true).catch(() => null), { timeout: 60_000 })
+    .toBe(false);
+  await expect(statusBar(first).getByRole('button', { name: 'Out of date' })).toHaveCount(0);
   await context.close();
 });

@@ -104,7 +104,10 @@ interface AppState {
   progress: ProgressState;
   setProgress(p: Partial<ProgressState>): void;
 
+  /** The latest 10 different errors; a repeat moves to the end with its count raised. */
   errors: AppError[];
+  /** Different errors dropped from `errors` to keep it at 10 (the Problems list says "and N earlier"). */
+  errorsEarlier: number;
   pushError(message: string, opts?: { stack?: string; kind?: AppError['kind'] }): void;
   /** Clear every error, or only those of one kind (a new study open clears 'study'). */
   clearErrors(kind?: AppError['kind']): void;
@@ -242,6 +245,8 @@ export interface UserPrefs {
 export interface AppError {
   message: string;
   stack?: string;
+  /** How many times this message happened; 1 when absent. */
+  count?: number;
   /**
    * 'study': the study failed to open or load. Such errors are stale once
    * another open starts, and the session clears them then.
@@ -367,19 +372,25 @@ export const useAppStore = create<AppState>((set) => ({
     set((s) => ({ progress: { ...s.progress, ...p } as ProgressState })),
 
   errors: [],
+  errorsEarlier: 0,
   pushError: (message, opts) =>
-    set((s) => ({
-      errors: [
-        ...s.errors.slice(-9),
+    set((s) => {
+      const same = s.errors.find((e) => e.message === message);
+      const stack = opts?.stack ?? same?.stack;
+      const kept = [
+        ...s.errors.filter((e) => e !== same),
         {
           message,
-          ...(opts?.stack !== undefined ? { stack: opts.stack } : {}),
+          ...(same ? { count: (same.count ?? 1) + 1 } : {}),
+          ...(stack !== undefined ? { stack } : {}),
           ...(opts?.kind !== undefined ? { kind: opts.kind } : {}),
         },
-      ],
-    })),
+      ];
+      const drop = Math.max(0, kept.length - 10);
+      return { errors: kept.slice(drop), errorsEarlier: s.errorsEarlier + drop };
+    }),
   clearErrors: (kind) =>
-    set((s) => ({ errors: kind ? s.errors.filter((e) => e.kind !== kind) : [] })),
+    set((s) => (kind ? { errors: s.errors.filter((e) => e.kind !== kind) } : { errors: [], errorsEarlier: 0 })),
 
   sam: {
     modelLoaded: false,

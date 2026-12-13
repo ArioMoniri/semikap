@@ -1,18 +1,24 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useAppStore } from '../../lib/state/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { getProfile } from '../../lib/workspace/profiles';
 import { backendItem } from '../../lib/ui/notices';
 import { RailHint, StatusNotices } from './StatusNotice';
+import { useOnline } from '../../lib/ui/useOnline';
 import { useNotices } from '../../lib/ui/notice-store';
 import type { BackendInfo } from '../../types';
 import { PRIVACY_NOTE } from '../../lib/ui/privacy';
 import { StatusDot } from '../ui/Tag';
 import { cn } from '../../lib/ui/cn';
 
+/** A plain item at the left end. It gives way (cut with "…") before the notices do (H2). */
 function Item({ children, title, className }: { children: ReactNode; title?: string; className?: string }) {
   return (
-    <span title={title} className={cn('flex h-full shrink-0 items-center border-r border-line px-2.5 last:border-r-0', className)}>
+    <span
+      title={title}
+      data-status-text=""
+      className={cn('flex h-full min-w-0 shrink items-center overflow-hidden whitespace-nowrap border-r border-line px-2.5', className)}
+    >
       {children}
     </span>
   );
@@ -22,8 +28,10 @@ function Item({ children, title, className }: { children: ReactNode; title?: str
 function Where({ backend, threads }: { backend: BackendInfo; threads: number }) {
   const where = backendItem(backend, threads);
   return (
-    <Item title={where.help}>
-      <StatusDot status={where.status}>{where.label}</StatusDot>
+    <Item title={`${where.label}. ${where.help}`}>
+      <StatusDot status={where.status} className="min-w-0">
+        <span className="truncate">{where.label}</span>
+      </StatusDot>
     </Item>
   );
 }
@@ -62,21 +70,6 @@ function useWholeFacts() {
   return ref;
 }
 
-function useOnline(): boolean {
-  const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
-  useEffect(() => {
-    const on = () => setOnline(true);
-    const off = () => setOnline(false);
-    window.addEventListener('online', on);
-    window.addEventListener('offline', off);
-    return () => {
-      window.removeEventListener('online', on);
-      window.removeEventListener('offline', off);
-    };
-  }, []);
-  return online;
-}
-
 /**
  * 24px status bar (spec 3.2): where models run, the running job, then every
  * notice the app has (messages, problems, a waiting update, offline use; see
@@ -89,7 +82,8 @@ export function StatusBar() {
   const progress = useAppStore((s) => s.progress);
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const online = useOnline();
-  const hint = useNotices((s) => s.hint);
+  // While an error line is shown it needs the room: the rail hint waits (H2).
+  const hint = useNotices((s) => (s.fresh ? '' : s.hint));
   const facts = useWholeFacts();
   const profile = profileId ? getProfile(profileId) : null;
 
@@ -97,39 +91,39 @@ export function StatusBar() {
   const pct = progress.fraction >= 0 ? ` ${Math.round(progress.fraction * 100)}%` : '';
 
   return (
+    // One row of items, so the bar decides what gives way first: the plain facts at the right, then the
+    // left items and the message text (cut with "…"); the notices' own buttons and labels never (H2).
+    // 24 px items: the top line is drawn over them, not above them (L2).
     <footer
       aria-label="Status"
-      className="flex h-6 shrink-0 items-stretch justify-between overflow-hidden border-t border-line bg-canvas text-caption text-muted tabular-nums"
+      className="relative flex h-6 shrink-0 items-stretch overflow-hidden bg-canvas text-caption text-muted tabular-nums before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:z-10 before:border-t before:border-line"
     >
-      <div className="flex min-w-0 items-stretch">
-        {hint ? (
-          <RailHint hint={hint} />
-        ) : backend ? (
-          <Where backend={backend} threads={threads} />
-        ) : (
-          <Item>Checking compute backend</Item>
-        )}
-        {progress.active && (
-          <Item>
-            <StatusDot status="running">
-              <span className="truncate">
-                {progress.stage}
-                {pct}
-              </span>
-            </StatusDot>
-          </Item>
-        )}
-      </div>
-      <div className="flex min-w-0 shrink-[999] items-stretch justify-end">
-        <StatusNotices />
-        <div ref={facts} className="flex h-6 min-w-0 shrink-[999] flex-wrap content-start items-stretch justify-end overflow-hidden">
-          <Fact>Research use only</Fact>
-          <Fact title={PRIVACY_NOTE}>
-            {online ? 'No network uploads' : <StatusDot status="neutral">Offline · no network uploads</StatusDot>}
-          </Fact>
-          <Fact title="Results and models are saved under this local profile.">Profile {profile?.name ?? 'none'}</Fact>
-          <Fact>{__APP_VERSION__}</Fact>
-        </div>
+      {hint ? (
+        <RailHint hint={hint} />
+      ) : backend ? (
+        <Where backend={backend} threads={threads} />
+      ) : (
+        <Item>Checking compute backend</Item>
+      )}
+      {progress.active && (
+        <Item title={`${progress.stage}${pct}`}>
+          <StatusDot status="running" className="min-w-0">
+            <span className="truncate">
+              {progress.stage}
+              {pct}
+            </span>
+          </StatusDot>
+        </Item>
+      )}
+      <span aria-hidden="true" className="min-w-0 flex-1" />
+      <StatusNotices />
+      <div ref={facts} className="flex h-6 min-w-0 shrink-[999] flex-wrap content-start items-stretch justify-end overflow-hidden">
+        <Fact>Research use only</Fact>
+        <Fact title={PRIVACY_NOTE}>
+          {online ? 'No network uploads' : <StatusDot status="neutral">Offline · no network uploads</StatusDot>}
+        </Fact>
+        <Fact title="Results and models are saved under this local profile.">Profile {profile?.name ?? 'none'}</Fact>
+        <Fact>{__APP_VERSION__}</Fact>
       </div>
     </footer>
   );

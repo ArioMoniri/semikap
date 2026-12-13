@@ -39,6 +39,16 @@ interface NoticeState {
   popover: PopoverId | null;
   /** A new web version is installed and waiting for "Reload now" (null: none). */
   reloadForUpdate: (() => void) | null;
+  /**
+   * Another tab let a new version take over, or a part of the app could not
+   * be loaded: this tab runs an old version whose files are gone. It must be
+   * reloaded (the status bar says "Out of date").
+   */
+  outOfDate: boolean;
+  /** "Make available offline" is running: its percentage (-1 before the total is known); null when not. */
+  offlineSaving: number | null;
+  /** What the error alert says now: at most once every 2 s (see errorAnnouncer). */
+  spoken: string;
   /** The desktop updater found a version. */
   desktopUpdate: DesktopUpdateInfo | null;
   /** The storage check's answer: can this window keep files? Null until known. */
@@ -72,6 +82,9 @@ export const useNotices = create<NoticeState>((set) => ({
   held: false,
   popover: null,
   reloadForUpdate: null,
+  outOfDate: false,
+  offlineSaving: null,
+  spoken: '',
   desktopUpdate: null,
   canSave: null,
   storageStripClosed: false,

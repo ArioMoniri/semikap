@@ -1,8 +1,16 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { ohifFrame, openCtAvm, viewportInk, waitForViewer } from './fixtures/ohif';
-import { expectNothingFloatsOverWork, failingSaveDialog, openCtWithResult, stubDesktopUpdate } from './fixtures/notices';
+import { dropFiles, ohifFrame, openCtAvm, viewportInk, waitForViewer } from './fixtures/ohif';
+import {
+  expectNothingFloatsOverWork,
+  exposeStores,
+  failingSaveDialog,
+  openCtWithResult,
+  setStores,
+  statusBarLayout,
+  stubDesktopUpdate,
+} from './fixtures/notices';
 
 /**
  * Acceptance criterion 15 of issue #138, the main proof: at every window size
@@ -243,7 +251,8 @@ test('a study and its errors: nothing on the viewer, its slice index or a contro
   await expect(alert).toBeVisible();
   await railItem(page, 'Home').click();
   await expect(page.getByRole('main', { name: 'Home' })).toBeVisible();
-  await expect(alert).toHaveCount(0);
+  // At once: the line's own 8 s clock must not be what removes it.
+  await expect(alert).toHaveCount(0, { timeout: 1_000 });
   await expect(problemsItem(page, 4)).toBeVisible();
   await everySize(page, '8 home after an error', { also: async () => expect(alert).toHaveCount(0) });
   // Back in Review the study is still open; the errors stay in the list until dismissed, and the line does not come back.
@@ -286,5 +295,90 @@ test('the desktop app with an update waiting: the item covers nothing, and its d
       await expect(dialog).toHaveCount(0);
     },
   });
+  await page.context().close();
+});
+
+/**
+ * H2 of the review of #138: with everything the status bar can show at once
+ * (a long running-job text on the left, the error line, problems, "Update
+ * ready", offline use, no network, the rail hint), at the narrow sizes and
+ * zooms where it fell apart, nothing in the bar overlaps and every control is
+ * whole, 24 px tall and reachable. The states are set in the app's own stores
+ * (exposeStores); the error is a real one, a dropped file that is not an image.
+ */
+const NARROW: Size[] = [
+  ['683x384', 683, 384],
+  ['1024x768@150', 683, 512],
+  ['1280x720@125', 1024, 576],
+  ['1280x720@150', 853, 480],
+  ['1366x768@125', 1093, 614],
+  ['1366x768@150', 911, 512],
+  ['1440x900@125', 1152, 720],
+  ['1440x900@150', 960, 600],
+].map(([name, width, height]) => ({ name: name as string, width: width as number, height: height as number }));
+
+/** 70 characters. */
+const LONG_STAGE = 'Running the whole-body segmentation model on the chest CT, slab 3 of 9';
+
+test('everything in the status bar at once, at narrow sizes and zooms: nothing overlaps, every control is whole and reachable', async ({ browser }) => {
+  expect(LONG_STAGE).toHaveLength(70);
+  const page = await newPage(browser, 'allow');
+  await exposeStores(page);
+  await page.goto('/#/radiology');
+  const offline = statusBar(page).locator('[data-status-item="offline"]');
+  await expect(offline).toBeVisible({ timeout: 90_000 });
+  await waitForViewer(page);
+  // A real error: a file that is not an image, with a long name, dropped on the viewer's dropzone; and two older ones.
+  await page.evaluate(() => {
+    const w = window as unknown as { __setApp(f: (s: { errors: unknown[] }) => unknown): void };
+    w.__setApp((s) => ({ errors: [...s.errors, { message: 'Export failed: not enough free space on the device' }, { message: 'SAM: no slice is shown' }] }));
+  });
+  await expect(problemsItem(page, 2)).toBeVisible();
+  const name = 'PATIENT_0000123456_ABDOMEN_PELVIS_W_CONTRAST_PORTAL_VENOUS_PHASE_2.5MM_AXIAL_RECON_series_0000000042.nii.gz';
+  await dropFiles(page.getByTestId('image-dropzone'), [{ name, base64: Buffer.from('this is not an image at all').toString('base64') }]);
+  await expect(problemsItem(page, 3)).toBeVisible({ timeout: 30_000 });
+  const alert = page.getByRole('alert', { name: 'Errors' });
+  await setStores(page, { progress: { active: true, stage: LONG_STAGE, fraction: 0.42 } }, { updateReady: true, held: true });
+  await page.context().setOffline(true);
+  await expect(statusBar(page).getByRole('button', { name: 'Update ready' })).toBeVisible();
+  await expect(alert).toBeVisible();
+  const hint = statusBar(page).getByRole('tooltip');
+
+  for (const [theme, size] of (['dark', 'light'] as const).flatMap((t) => NARROW.map((n) => [t, n] as const))) {
+    if ((await themeOf(page)) !== theme) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await setTheme(page, theme);
+    }
+    await page.setViewportSize({ width: size.width, height: size.height });
+    // The error line, with the pointer on a rail item: the hint gives way to the error.
+    await railItem(page, 'Library').hover();
+    await page.waitForTimeout(150);
+    await expect(alert).toBeVisible();
+    await expect(hint).toHaveCount(0);
+    await expect(alert.getByText('Error', { exact: true })).toBeVisible();
+    await expect(alert.getByRole('button', { name: 'Details' })).toBeVisible();
+    // Offline is said even while the error takes the room of the plain facts (L4).
+    await expect(statusBar(page).getByText('Offline', { exact: true })).toBeVisible();
+    expect(await statusBarLayout(page), `${size.name}, error line`).toEqual([]);
+    await shot(page, size, '12 everything at once, error');
+
+    // Folded: the hint is shown, with everything else.
+    await page.evaluate(() => {
+      const w = window as unknown as { __setNotices(f: (s: { fresh: unknown }) => unknown): void; __fresh?: unknown };
+      w.__setNotices((s) => ((w.__fresh = s.fresh), { fresh: null, held: false }));
+    });
+    await expect(alert).toHaveCount(0);
+    await railItem(page, 'Library').hover();
+    await expect(hint).toBeVisible();
+    expect(await statusBarLayout(page), `${size.name}, rail hint`).toEqual([]);
+    await shot(page, size, '13 everything at once, rail hint');
+    // Back to the error line for the next size.
+    await page.mouse.move(Math.round(size.width / 2), 4);
+    await page.evaluate(() => {
+      const w = window as unknown as { __setNotices(f: () => unknown): void; __fresh?: unknown };
+      w.__setNotices(() => ({ fresh: w.__fresh, held: true }));
+    });
+  }
+  await page.context().setOffline(false);
   await page.context().close();
 });
