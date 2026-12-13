@@ -262,7 +262,43 @@ example `input RAS` or `input LPI (native)`.
 
 ---
 
-## 11. OHIF's own AI labelmap tools
+## 11. Segmentation models: a study smaller than the patch
+
+A sliding-window model runs on patches of `inference.patch` voxels. Where the
+study is smaller than the patch on an axis (a thin slab, a study with few
+slices), the volume is placed in the middle of the patch (the odd voxel after
+it, as MONAI and nnU-Net place it), the rest of the patch is padded, and the
+padding is cropped from the output again. `inference.padding` says what the
+padding holds:
+
+| Value | Padded positions hold |
+|---|---|
+| `"constant"` (default when the field is absent) | 0 |
+| `{ "mode": "constant", "value": -1 }` | the number given |
+| `"edge"` | a copy of the nearest voxel of the volume (the first or last row, column or slice) |
+
+The value is in the model's input space, after normalisation: with a CT
+window, 0 stands for the bottom of the window (anything at or below it, such
+as air); with z-score, 0 is the mean. The default is 0 because MONAI's `sliding_window_inference`
+(`padding_mode="constant"`, `cval=0`) and nnU-Net pad with 0 after
+normalisation, so a model trained there has seen zero-padded borders. A model
+that looks at one voxel at a time gives the same mask with any setting; one
+that looks at a neighbourhood can differ within its reach of the first and
+last slices. Where the study is at least the patch on every axis nothing is
+padded and the setting changes nothing. Any other value is refused when the
+model is added.
+
+```json
+"inference": { "type": "sliding_window", "patch": [64, 64, 64], "overlap": 0.25, "padding": "edge" }
+```
+
+Code: `src/lib/inference/sliding-window.ts`; tests:
+`tests/sliding-window.test.ts`, `tests/sliding-window-real-images.test.ts`,
+`tests/manifest-padding.test.ts`.
+
+---
+
+## 12. OHIF's own AI labelmap tools
 
 The OHIF viewer has two AI-assisted tools of its own in the segmentation
 toolbox, **Marker Guided Labelmap** and **Labelmap Assist**. They run SAM

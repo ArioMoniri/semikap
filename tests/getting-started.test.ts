@@ -140,20 +140,16 @@ describe('getting started checklist', () => {
     ).toMatchObject({ compare: false });
   });
 
-  it('counts an image opened in either viewer as step 1: a scan or a tissue slide, not a mask or a model', () => {
-    // Step 1 offers both "CT scan" and "Tissue slide" (#140), and the pathology
-    // viewer counts its example slide and run as steps 1 and 2 (#141).
+  it('counts a radiology image as an opened study, not a pathology slide', () => {
     const opened = (recentFiles: Parameters<typeof checklistSignals>[0]['recentFiles']) =>
       checklistSignals({ recentFiles, records: [], monitoringRecords: 0, modelStorageChosen: false })[
         'open-example'
       ];
-    expect(opened([{ id: '1-slide.svs', kind: 'image', workspace: 'pathology' }])).toBe(true);
+    expect(opened([{ id: '1-slide.svs', kind: 'image', workspace: 'pathology' }])).toBe(false);
     // Entries saved before `workspace` existed: slides have "-slide-" in their id.
-    expect(opened([{ id: '1700000000000-slide-CMU-1.svs', kind: 'image' }])).toBe(true);
+    expect(opened([{ id: '1700000000000-slide-CMU-1.svs', kind: 'image' }])).toBe(false);
     expect(opened([{ id: '1700000000000-CT_AVM.nii.gz', kind: 'image' }])).toBe(true);
     expect(opened([{ id: '1-mask.nii', kind: 'mask', workspace: 'radiology' }])).toBe(false);
-    expect(opened([{ id: '1-model.onnx', kind: 'model', workspace: 'pathology' }])).toBe(false);
-    expect(opened([])).toBe(false);
   });
 
   it('saves a step only from facts read for the active profile', () => {

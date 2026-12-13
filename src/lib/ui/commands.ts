@@ -637,7 +637,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   {
     id: 'task:open-example-slide',
     title: 'Open the example tissue slide',
-    description: 'A tissue slide that comes with the app, with a tissue-mask model; no download',
+    description: 'A real H&E section that comes with the app, with a tissue-mask model; no download',
     keywords: ['pathology', 'slide', 'example', 'demo', 'try', 'tissue', 'h&e', 'histology', 'offline'],
     // Opens the slide and its model at once; focus lands on "Run on whole slide".
     action: { kind: 'reopen', to: { view: 'pathology', panel: 'open' }, picker: 'pathology-example' },
@@ -999,7 +999,13 @@ function reopenTarget(f: RecentFile): { to: NavTarget; picker: ReopenPicker } {
   const pathology = recentWorkspace(f) === 'pathology';
   switch (f.kind) {
     case 'image':
-      if (pathology) return { to: { view: 'pathology', panel: 'open' }, picker: 'pathology-slide' };
+      // The example slide opens again by itself; any other slide has to be chosen again.
+      if (pathology) {
+        return {
+          to: { view: 'pathology', panel: 'open' },
+          picker: f.path.startsWith('example:') ? 'pathology-example' : 'pathology-slide',
+        };
+      }
       // An example (shipped, or downloaded into browser storage) is opened again at once.
       return {
         to: { view: 'radiology', panel: 'open' },

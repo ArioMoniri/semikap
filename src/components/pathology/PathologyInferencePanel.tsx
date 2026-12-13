@@ -1,10 +1,7 @@
-import { useCallback, useState, useSyncExternalStore } from 'react';
+import { forwardRef, useCallback, useImperativeHandle, useState } from 'react';
 import * as Comlink from 'comlink';
 import { Play, Loader2, ScanSearch } from 'lucide-react';
-import type {
-  PathologyInferenceApi,
-  PathologyInferenceProgress,
-} from '../../workers/pathology-inference.worker';
+import type { PathologyInferenceApi } from '../../workers/pathology-inference.worker';
 import type {
   DisplayRange,
   PathologyROI,
@@ -20,6 +17,8 @@ import { summarizePathologyRun, type PathologySummary } from '../../lib/ui/patho
 import { appendAudit } from '../../lib/fs/audit';
 import { watchWorker } from '../../lib/diagnostics/crash-log';
 import { offlineExplanation } from '../../lib/offline/assets';
+import { InlineMessage } from '../ui/Panel';
+import { pathologyRun, pathologyRunError, setPathologyRun, usePathologyRun } from './run-state';
 
 interface Props {
   slide: PickedSlide | null;
@@ -41,37 +40,17 @@ const STAGE_LABEL: Record<string, string> = {
   done: 'Done',
 };
 
-/**
- * One pathology run at a time. Kept outside the component so a second click,
- * or a panel mounted again while a run is going, cannot start another worker.
- */
-let runInFlight = false;
-const runListeners = new Set<() => void>();
-function setRunInFlight(v: boolean) {
-  runInFlight = v;
-  runListeners.forEach((l) => l());
+/** What the example's "Next step" button calls (PathologyShell holds the ref). */
+export interface PathologyInferenceHandle {
+  runWholeSlide(): void;
 }
-function subscribeRun(l: () => void) {
-  runListeners.add(l);
-  return () => {
-    runListeners.delete(l);
-  };
-}
-const getRunInFlight = () => runInFlight;
 
-export function PathologyInferencePanel({
-  slide,
-  meta,
-  mpp,
-  model,
-  onManualMpp,
-  getVisibleRegion,
-  getDisplayRange,
-  onResult,
-}: Props) {
-  const active = useSyncExternalStore(subscribeRun, getRunInFlight);
-  const [progress, setProgress] = useState<PathologyInferenceProgress | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Props>(function PathologyInferencePanel(
+  { slide, meta, mpp, model, onManualMpp, getVisibleRegion, getDisplayRange, onResult },
+  ref
+) {
+  // One run at a time, shared with the example's "Next step" (run-state.ts).
+  const { active, error } = usePathologyRun();
   const [summary, setSummary] = useState<PathologySummary | null>(null);
 
   const ready = !!slide && !!model && !!meta && !!mpp && !active;
@@ -85,14 +64,12 @@ export function PathologyInferencePanel({
 
   const run = useCallback(
     async (roi: PathologyROI) => {
-      if (!slide || !model || !mpp || runInFlight) return;
+      if (!slide || !model || !mpp || pathologyRun().active) return;
       // Recorded with the result: the calibration may change later.
       const calibration = { ...mpp };
       const displayRange = getDisplayRange();
-      setError(null);
       setSummary(null);
-      setProgress(null);
-      setRunInFlight(true);
+      setPathologyRun({ active: true, progress: null, error: null });
       const worker = watchWorker(new Worker(new URL('../../workers/pathology-inference.worker.ts', import.meta.url), { type: 'module' }), 'pathology-inference');
       const api = Comlink.wrap<PathologyInferenceApi>(worker);
       const startedAt = performance.now();
@@ -108,7 +85,7 @@ export function PathologyInferencePanel({
             ...(calibration.source !== 'file' ? { mppOverride: calibration.x } : {}),
             ...(displayRange ? { displayRange } : {}),
           },
-          Comlink.proxy(setProgress)
+          Comlink.proxy((progress) => setPathologyRun({ progress }))
         );
         onResult({ ...out, calibration }, model);
         const o = model.manifest.output;
@@ -129,10 +106,9 @@ export function PathologyInferencePanel({
         });
       } catch (e) {
         // Offline before the model runtime was downloaded: one plain sentence.
-        const offline = await offlineExplanation(e);
-        setError(offline ?? `Inference failed: ${(e as Error).message}`);
+        setPathologyRun({ error: pathologyRunError(await offlineExplanation(e), e) });
       } finally {
-        setRunInFlight(false);
+        setPathologyRun({ active: false });
         worker.terminate();
       }
     },
@@ -146,8 +122,10 @@ export function PathologyInferencePanel({
   const runVisible = useCallback(() => {
     const roi = getVisibleRegion();
     if (roi) void run(roi);
-    else setError('The slide is not in view. Fit the slide and try again.');
+    else setPathologyRun({ error: 'The slide is not in view. Fit the slide and try again.' });
   }, [getVisibleRegion, run]);
+
+  useImperativeHandle(ref, () => ({ runWholeSlide: runFull }), [runFull]);
 
   return (
     <div className="space-y-2 text-body-sm">
@@ -181,23 +159,26 @@ export function PathologyInferencePanel({
         </Button>
       </div>
 
-      {active ? (
-        <div className="space-y-1" role="status" aria-label="Inference progress">
-          <div className="text-caption text-muted">
-            {progress ? STAGE_LABEL[progress.stage] : 'Starting'}
-            {progress?.stage === 'inference' ? ` · ${(progress.fraction * 100).toFixed(0)}%` : ''}
-          </div>
-          <Progress value={Math.max(0, Math.min(100, (progress?.fraction ?? 0) * 100))} />
-        </div>
-      ) : null}
+      <RunProgress />
 
       {summary && !active ? <RunSummary summary={summary} /> : null}
 
-      {error ? (
-        <div role="alert" className="rounded-sm border border-line p-2 text-danger">
-          {error}
-        </div>
-      ) : null}
+      {error ? <InlineMessage tone="danger">{error}</InlineMessage> : null}
+    </div>
+  );
+});
+
+/** The stage and bar of the run in flight; nothing between runs. */
+export function RunProgress() {
+  const { active, progress } = usePathologyRun();
+  if (!active) return null;
+  return (
+    <div className="space-y-1" role="status" aria-label="Inference progress">
+      <div className="text-caption text-muted">
+        {progress ? STAGE_LABEL[progress.stage] : 'Starting'}
+        {progress?.stage === 'inference' ? ` · ${(progress.fraction * 100).toFixed(0)}%` : ''}
+      </div>
+      <Progress value={Math.max(0, Math.min(100, (progress?.fraction ?? 0) * 100))} />
     </div>
   );
 }

@@ -152,6 +152,19 @@ Review › Radiology › Open › Examples lists these with their size; nothing 
 | Head CT angiogram, second model | `CT_AVM.nii.gz` (the same file), `avm_vessel_bandpass.onnx`, `avm_vessel_bandpass.json` | 464 KB, or 1 KB once the image is saved | Image: as above. Model: made for TAMIAS, CC0. |
 | Threshold model, for your own CT | `liver_vessel_band.onnx`, `liver_vessel_band.json` | 1 KB | Model: made for TAMIAS, CC0. |
 
+## Label mapping test model
+
+Test only, not a clinical model. It gives the label mapping sheet (Review › Run, "Match labels")
+five labels to match against the example list "Brain AVM (CT angiography)".
+
+| File | Size | What it is |
+|---|---|---|
+| [`label-mapping/vessel_bands.onnx`](label-mapping/vessel_bands.onnx) | 1.1 KB | A tiny graph that sorts the voxels of `CT_AVM.nii.gz` into five intensity bands named `small_vessels`, `veins`, `arteries`, `nidus` and `bleed`. The names are only there to be matched; the bands are not anatomy. Built by `python3 scripts/build_vessel_bands_onnx.py`, which also prints the voxel count of each band on that scan. |
+| [`label-mapping/vessel_bands.json`](label-mapping/vessel_bands.json) | 1 KB | Its manifest, on the scan's own grid (0.72 × 0.72 × 1 mm). CC0, like the graph. |
+
+It is made for `CT_AVM.nii.gz` (from niivue-demo-images, whose repository licence is BSD 2-Clause
+but whose upstream image licence is not stated, so it is an interim test image only).
+
 ## Benchmark result tables
 
 Synthetic tables for the Benchmark import and comparison panels; both open with **Load example**

@@ -10,11 +10,13 @@ import { readFileSync, statSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BUNDLED_STUDY_HINT,
+  BUNDLED_SLIDE_NAME,
   BUNDLED_STUDY_NAME,
   bundledModel,
   bundledPathologyExample,
   bundledStudy,
   ensureBundledModel,
+  isBundledSlide,
   isBundledStudy,
   isExampleStudy,
 } from '../src/lib/fs/bundled-examples';
@@ -92,8 +94,11 @@ describe('bundled radiology example', () => {
   it('loads the pathology slide, its scale and the tissue model', async () => {
     serveRepo();
     const ex = await bundledPathologyExample();
-    expect(ex.slide.mpp).toBe(0.5);
-    expect(sha256(ex.slide.bytes)).toBe(sha256(readFileSync('examples/pathology/synthetic_he_512.png')));
+    expect(ex.slide.mpp).toBe(4);
+    expect(ex.slide.name).toBe(BUNDLED_SLIDE_NAME);
+    expect(isBundledSlide(ex.slide)).toBe(true);
+    expect(isBundledSlide({ hint: 'slides/colon_he_cptac_coad.jpg' })).toBe(false);
+    expect(sha256(ex.slide.bytes)).toBe(sha256(readFileSync('examples/pathology/colon_he_cptac_coad.jpg')));
     expect(sha256(ex.model.bytes)).toBe(sha256(readFileSync('examples/pathology/tissue_mask.onnx')));
     expect(JSON.parse(new TextDecoder().decode(ex.model.manifest)).name).toBe('Tissue mask (reference manifest)');
   });
@@ -239,20 +244,22 @@ describe('Foundation toy demo', () => {
 });
 
 describe('size of what ships with the app', () => {
-  // 700 KB for everything until the radiology example became a real CT (issue #143). The drawn CT it
-  // replaced was 213 KB of that, so the other files keep the remaining 487 KB, and the one real
-  // study has a budget of its own: 2.5 MB (examples/real/chest_ct.nii.gz is 2.35 MB).
-  it('the one real study stays within 2.5 MB', () => {
+  // One budget of 700 KiB covered everything while both examples were drawn. Both are real images
+  // now (issue #143), and the real study has a budget of its own:
+  //  - examples/real/chest_ct.nii.gz is 2,467,347 B (2,410 KiB) against 2.5 MiB;
+  //  - the other files are 590,581 B (577 KiB) against 600 KiB. Of that the real H&E section
+  //    (examples/pathology/colon_he_cptac_coad.jpg) is 494,156 B (483 KiB).
+  it('the one real study stays within 2.5 MiB', () => {
     expect(statSync(SHIPPED_FILE).size).toBe(SHIPPED_EXAMPLE.bytes);
     expect(SHIPPED_EXAMPLE.bytes).toBeLessThanOrEqual(2.5 * 1024 * 1024);
   });
 
-  it('the other bundled example files stay within 487 KB together', () => {
+  it('the other bundled example files stay within 600 KiB together', () => {
     const files = [
       'examples/offline/threshold_demo_chest.json',
       'examples/threshold_seg.onnx',
-      'examples/pathology/synthetic_he_512.png',
-      'examples/pathology/synthetic_he_512.json',
+      'examples/pathology/colon_he_cptac_coad.jpg',
+      'examples/pathology/colon_he_cptac_coad.json',
       'examples/pathology/tissue_mask.onnx',
       'examples/pathology/tissue_mask.json',
       'examples/foundation/toy_encoder.json',
@@ -263,6 +270,6 @@ describe('size of what ships with the app', () => {
       ...toyDemoFiles().images.map((f) => `examples/foundation/images/${f.name}`),
     ];
     const total = files.reduce((n, f) => n + statSync(f).size, 0);
-    expect(total).toBeLessThanOrEqual(487 * 1024);
+    expect(total).toBeLessThanOrEqual(600 * 1024);
   });
 });

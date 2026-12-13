@@ -130,4 +130,6 @@ one is added.
   heart chambers and vessels.
 - On the image's own grid with the 150 HU window of `examples/offline/threshold_demo.json`
   (spacing 1.316406 × 1.316406 × 5, patch 64 × 64 × 32): 89,644 voxels, 776.7 mL, 4.4%, exactly the
-  voxels over 150 HU. The patch must not be taller than the 41 slices.
+  voxels over 150 HU. A 64 × 64 × 64 patch, taller than the 41 slices, gives the same 89,644 voxels:
+  the volume is padded to the patch and the padding is cropped again (#148,
+  `tests/sliding-window-real-images.test.ts`).

@@ -3,11 +3,13 @@
  * examples that come with the app, a progress count, and a hide switch. The
  * first step opens an example with one click (a CT scan or a tissue slide).
  *
- * A step is done when the app records that it happened: a study or a slide
- * opened or a model run finished (the viewers save those as they happen), an
- * image in the profile's recent files, two models' scores in its benchmark
- * records, saved monitoring records, a saved model storage choice. Opening a
- * step's page is not enough. What is kept here is small: the steps seen done
+ * A step is done when the app records that it happened: a study or the
+ * example slide opened or a model run finished (the viewers save those as
+ * they happen: AppShell for radiology, PathologyShell for the example slide
+ * and a run on it), a radiology image in the profile's recent files, two
+ * models' scores in its benchmark records, saved monitoring records, a saved
+ * model storage choice. Opening a step's page is not enough. What is kept
+ * here is small: the steps seen done
  * and whether the list is hidden, in the profile's own localStorage namespace
  * (`profileScope`), so deleting a profile removes it
  * (lib/state/profile-delete.ts) and profiles never share a list. A step is
@@ -18,7 +20,7 @@
 
 import { firingRuleName, ruleIdOf } from '../monitor/alert-rules';
 import { stopRulesFromLog } from '../monitor/stop-rules';
-import type { RecentFile } from '../state/recent-files';
+import { recentWorkspace, type RecentFile } from '../state/recent-files';
 import type { AuditRecord } from '../monitor/audit-log';
 import { profileScope, type KVStore } from '../workspace/profiles';
 import { commandById, type Command } from './commands';
@@ -146,10 +148,12 @@ export interface ChecklistInputs {
 
 export function checklistSignals(i: ChecklistInputs): ChecklistSignals {
   return {
-    // An image opened in either viewer: the example CT or tissue slide, or one
-    // from this computer. The step offers both ("CT scan", "Tissue slide"), and
-    // the next step's model run is counted in either viewer too.
-    'open-example': i.recentFiles.some((f) => f.kind === 'image'),
+    // A radiology image (the example scan or one from this computer). The
+    // example tissue slide is not read from here: the pathology viewer saves
+    // the step itself when the example opens, and the next one when a model
+    // has run on it (PathologyShell's markStep), the way AppShell does for a
+    // study. A slide of one's own is not the example, so it does not count.
+    'open-example': i.recentFiles.some((f) => f.kind === 'image' && recentWorkspace(f) === 'radiology'),
     compare: new Set(i.records.map((r) => r.model.name)).size >= 2,
     monitor: i.monitoringRecords > 0,
     'model-folder': i.modelStorageChosen,

@@ -120,13 +120,15 @@ export default defineConfig({
         // The JPEG 2000 decoder (OpenJPEG, about 260 KB) is the one WASM file
         // precached, so JPEG 2000 slides open offline from the first visit.
         // The example study that ships with the app (the NIfTI named in
-        // src/lib/fs/shipped-example.ts; today examples/CT_AVM.nii.gz, about
-        // 465 KB) is precached, whatever its name; the example models, slide and
-        // toy-demo files are inside JS chunks or PNGs. The study still needs the viewer,
+        // src/lib/fs/shipped-example.ts; today examples/real/chest_ct.nii.gz,
+        // about 2.4 MB) is precached, whatever its name, and the example tissue
+        // slide by its name; the example models and toy-demo files are inside JS
+        // chunks or PNGs. The study still needs the viewer,
         // and the models the ORT binary: Settings › "Make available offline"
         // fetches those (the list is offline-pack.json, written above).
         globPatterns: [
           '**/*.{js,css,html,ico,png,svg,json,webmanifest}',
+          'assets/colon_he_cptac_coad-*.jpg', // the example tissue slide (about 490 KB)
           '**/openjpegwasm_decode-*.wasm',
           'assets/*.nii-*.gz',
         ],

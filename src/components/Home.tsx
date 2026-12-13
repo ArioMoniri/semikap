@@ -322,12 +322,19 @@ function GettingStarted({
                               size="sm"
                               data-testid={a.testId}
                               onClick={() => onRun(a.command)}
-                              aria-describedby={`home-step-${step.id} home-step-${step.id}-hint`}
+                              title={a.command.description}
+                              aria-describedby={`home-step-${step.id} ${a.testId}-what home-step-${step.id}-hint`}
                             >
                               {a.label}
                             </Button>
                           ))}
                         </div>
+                        {/* What each button opens, for screen readers too (the hover title alone is not enough). */}
+                        {actions.map((a) => (
+                          <span key={a.testId} id={`${a.testId}-what`} className="sr-only">
+                            {a.command.description}
+                          </span>
+                        ))}
                         <p id={`home-step-${step.id}-hint`} className="mt-2 text-body-sm text-muted">
                           {step.hint}
                         </p>
