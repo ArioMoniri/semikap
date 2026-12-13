@@ -55,6 +55,8 @@ test('"Search the public archive (IDC)" opens the IDC source with its first fiel
 
   // From Home.
   await page.goto('/#/home');
+  // On Home the link is under "More tasks" (#140).
+  await page.getByRole('main', { name: 'Home' }).getByRole('button', { name: 'More tasks', exact: true }).click();
   await page.getByRole('main', { name: 'Home' }).getByRole('button', { name: 'Search the public archive (IDC)', exact: true }).click();
   await expect(page).toHaveURL(/#\/review\/radiology\/open$/);
   await expect(idc).toHaveAttribute('aria-checked', 'true');

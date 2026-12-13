@@ -55,8 +55,9 @@ test.describe('a study the viewer did not draw', () => {
     await openCtAvm(page);
 
     await stopDrawing(page, false);
-    await dropFiles(page.getByTestId('image-dropzone'), [example('offline/synthetic_ct.nii.gz')]);
-    await expect(study(page)).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
+    // A second, different real CT (issue #143).
+    await dropFiles(page.getByTestId('image-dropzone'), [example('real/chest_ct.nii.gz')]);
+    await expect(study(page)).toContainText('chest_ct.nii.gz', { timeout: 120_000 });
     const frame = await ohifFrame(page);
     await expect.poll(() => viewportInk(frame), { timeout: 30_000 }).toBeGreaterThan(2000);
     // The first document did paint black: the check above saw the restart's work.
@@ -72,7 +73,7 @@ test.describe('a study the viewer did not draw', () => {
     await openCtAvm(page);
 
     await stopDrawing(page, true);
-    await dropFiles(page.getByTestId('image-dropzone'), [example('offline/synthetic_ct.nii.gz')]);
+    await dropFiles(page.getByTestId('image-dropzone'), [example('real/chest_ct.nii.gz')]);
     await expect(page.getByText(`Could not open the image: ${NOT_DRAWN}`)).toBeVisible({ timeout: 120_000 });
     // Neither study is named: the viewer let go of the first and did not draw the second.
     await expect(study(page)).toContainText('No study open');
@@ -93,7 +94,8 @@ test.describe('a study the viewer did not draw', () => {
       w.__raf = w.requestAnimationFrame;
       w.requestAnimationFrame = (cb) => held.push(cb);
     });
-    await dropFiles(page.getByTestId('image-dropzone'), [example('offline/synthetic_ct.nii.gz')]);
+    // A real CT (issue #143).
+    await dropFiles(page.getByTestId('image-dropzone'), [example('real/chest_ct.nii.gz')]);
     await expect
       .poll(() =>
         frame.evaluate(() => {
@@ -113,7 +115,7 @@ test.describe('a study the viewer did not draw', () => {
       w.requestAnimationFrame = w.__raf;
       for (const cb of w.__held.splice(0)) w.requestAnimationFrame(cb);
     });
-    await expect(study(page)).toContainText('synthetic_ct.nii.gz', { timeout: 60_000 });
+    await expect(study(page)).toContainText('chest_ct.nii.gz', { timeout: 60_000 });
     await expect.poll(() => viewportInk(frame), { timeout: 30_000 }).toBeGreaterThan(2000);
     expect(await frame.evaluate(() => (window as unknown as { __firstDocument?: boolean }).__firstDocument)).toBe(true);
     await expect(page.getByText(NOT_DRAWN)).toHaveCount(0);
