@@ -1,0 +1,342 @@
+{
+  "schema": "tamias.example-sources.v1",
+  "about": "Where the real example images in this folder come from, the licence evidence, and how each file was derived. Read by tests/real-example-ct.test.ts. Written for maintainers; the app does not load this file.",
+  "images": [
+    {
+      "file": "chest_ct.nii.gz",
+      "title": "Chest CT with contrast",
+      "description": "Axial CT of an adult chest with intravenous contrast, from the lung apices to the upper abdomen: lungs, heart and great vessels, ribs and spine, liver dome. A mass is visible in the right lung. Public, de-identified research data.",
+      "modality": "CT",
+      "license": {
+        "short_name": "CC BY 4.0",
+        "long_name": "Creative Commons Attribution 4.0 International",
+        "url": "https://creativecommons.org/licenses/by/4.0/",
+        "evidence": [
+          "IDC API v3, POST /sql on the series index: license_short_name of this series (idc.series_index_row).",
+          "IDC API v3, POST /licenses filtered to this SeriesInstanceUID: one series, CC BY 4.0 (idc.series_licenses).",
+          "IDC API v3, GET /collections/lung_pet_ct_dx: all 2606 series of the collection are CC BY 4.0 (idc.collection.licenses).",
+          "The IDC index names the licence by short name only. The URL is the one IDC gives for the same short name in its analysis results index (see related[].license_url)."
+        ],
+        "not_checked": "The collection page behind the DOI (The Cancer Imaging Archive) could not be opened from the build machine. A person should open https://doi.org/10.7937/TCIA.2020.NNC2-0461 once and confirm it names CC BY 4.0 and no further condition."
+      },
+      "attribution": {
+        "text": "Chest CT from the collection Lung-PET-CT-Dx (Li, Wang, Li, Lu, HuangFu and Wang, 2020, The Cancer Imaging Archive, https://doi.org/10.7937/TCIA.2020.NNC2-0461), obtained from the NCI Imaging Data Commons. Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes were made: one CT series was converted from DICOM to NIfTI; values below -1024 HU (padding outside the round field of view) were set to -1024 HU; the slices were cropped to rows 56-447 of 512 (the body and the table top), 41 of the 52 slices were kept (the six lowest and the five highest, which include the chin, were left out), and each 2 x 2 in-plane block was averaged to one voxel.",
+        "short_text": "Chest CT: Lung-PET-CT-Dx (Li et al. 2020, TCIA) via NCI Imaging Data Commons, CC BY 4.0, modified.",
+        "changes": "Changes were made: one CT series was converted from DICOM to NIfTI; values below -1024 HU (padding outside the round field of view) were set to -1024 HU; the slices were cropped to rows 56-447 of 512 (the body and the table top), 41 of the 52 slices were kept (the six lowest and the five highest, which include the chin, were left out), and each 2 x 2 in-plane block was averaged to one voxel.",
+        "dataset_citation": "Li, P., Wang, S., Li, T., Lu, J., HuangFu, Y., & Wang, D. (2020). A Large-Scale CT and PET/CT Dataset for Lung Cancer Diagnosis (Version 5) [Dataset]. The Cancer Imaging Archive. https://doi.org/10.7937/TCIA.2020.NNC2-0461",
+        "idc_citation": "Fedorov, A., Longabaugh, W. J. R., Pot, D., Clunie, D. A., Pieper, S. D., Gibbs, D. L., Bridge, C., Herrmann, M. D., Homeyer, A., Lewis, R., Aerts, H. J. W. L., Krishnaswamy, D., Thiriveedhi, V. K., Ciausu, C., Schacherer, D. P., Bontempi, D., Pihl, T., Wagner, U., Farahani, K., et al. (2023). National Cancer Institute Imaging Data Commons: Toward Transparency, Reproducibility, and Scalability in Imaging Artificial Intelligence. RadioGraphics, 43(12). https://doi.org/10.1148/rg.230180",
+        "tcia_citation": "Clark, K., Vendt, B., Smith, K., Freymann, J., Kirby, J., Koppel, P., Moore, S., Phillips, S., Maffitt, D., Pringle, M., Tarbox, L., & Prior, F. (2013). The Cancer Imaging Archive (TCIA): Maintaining and Operating a Public Information Repository. Journal of Digital Imaging, 26(6), 1045-1057. https://doi.org/10.1007/s10278-013-9622-7",
+        "no_endorsement": "The creators of the collection, The Cancer Imaging Archive and the NCI Imaging Data Commons do not endorse TAMIAS or this use."
+      },
+      "source": {
+        "archive": "NCI Imaging Data Commons (IDC)",
+        "idc_version": "v25",
+        "collection_id": "lung_pet_ct_dx",
+        "collection_name": "Lung-PET-CT-Dx",
+        "source_DOI": "10.7937/tcia.2020.nnc2-0461",
+        "source_url": "https://doi.org/10.7937/TCIA.2020.NNC2-0461",
+        "StudyInstanceUID": "1.3.6.1.4.1.14519.5.2.1.6655.2359.106022758390603481546783311004",
+        "SeriesInstanceUID": "1.3.6.1.4.1.14519.5.2.1.6655.2359.301330195619744755334771962993",
+        "crdc_series_uuid": "3a6103e0-5730-4ee2-be6b-e36a8fdededc",
+        "download": "https://idc-open-data.s3.amazonaws.com/?list-type=2&prefix=3a6103e0-5730-4ee2-be6b-e36a8fdededc/",
+        "instances": 52
+      },
+      "derived": {
+        "built_by": "scripts/build_real_example_ct.py",
+        "built_with": "Python 3.13, numpy 2.5.5, pydicom 3.0.2",
+        "steps": [
+          "Stored values converted to Hounsfield units (RescaleSlope 1, RescaleIntercept -1024); slices sorted from feet to head.",
+          "Values below -1024 HU (the scanner pads outside its round field of view with -3024) set to -1024 HU.",
+          "In-plane crop: rows 56 to 447 of 0-511 (392 rows: the body and the table top); all 512 columns kept.",
+          "Slab: slices 6 to 46 of 0-51, counted from the feet (41 contiguous slices, 205 mm). The six lowest slices (upper abdomen) and the five highest (shoulders and chin) are left out.",
+          "Each 2 x 2 in-plane block averaged to one voxel (integer mean, halves rounded up). No smoothing, no resampling between slices.",
+          "Written as NIfTI-1, int16 Hounsfield units, scl_slope 1, scl_inter 0, qform and sform from the DICOM geometry, gzip level 9 with a zero timestamp."
+        ],
+        "crop_rows": [
+          56,
+          448
+        ],
+        "crop_cols": [
+          0,
+          512
+        ],
+        "slab": [
+          6,
+          47
+        ],
+        "factor": 2,
+        "dims": [
+          256,
+          196,
+          41
+        ],
+        "spacing_mm": [
+          1.316406,
+          1.316406,
+          5.0
+        ],
+        "affine_ras": [
+          [
+            -1.316406,
+            0.0,
+            0.0,
+            161.7708985
+          ],
+          [
+            0.0,
+            -1.316406,
+            0.0,
+            131.3115305
+          ],
+          [
+            0.0,
+            0.0,
+            5.0,
+            -190.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "axes": "LPS",
+        "datatype": "int16",
+        "hu_min": -1024,
+        "hu_max": 3071,
+        "bytes": 2467347,
+        "sha256": "c128ef26a830ae19bd38961d3aaca094cca5976f37fb0ee0d14f397e4bf8d6e2",
+        "sha256_nii": "718ef628a416f5da64d73a6456b7afcefafcd4809634c889d8cd7201b0fef5fb"
+      },
+      "source_dicom": {
+        "ImageOrientationPatient": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        "PixelSpacing": [
+          0.658203,
+          0.658203
+        ],
+        "Rows": 512,
+        "Columns": 512,
+        "slices": 52,
+        "ImagePositionPatient_first": [
+          -162.1,
+          -168.5,
+          -220.0
+        ],
+        "ImagePositionPatient_last": [
+          -162.1,
+          -168.5,
+          35.0
+        ],
+        "slice_spacing_mm": 5.0,
+        "SliceThickness": 5.0,
+        "RescaleSlope": 1,
+        "RescaleIntercept": -1024,
+        "PatientPosition": "FFS",
+        "FrameOfReferenceUID": "1.3.6.1.4.1.14519.5.2.1.6655.2359.277850730535276201002503592621",
+        "PatientIdentityRemoved": "YES",
+        "DeidentificationMethod": "Per DICOM PS 3.15 AnnexE. Details in 0012,0064",
+        "BurnedInAnnotation": "",
+        "files_sha256": "8e7e27185ccfdf6ed49aa8ba54eeb0e5fb176268e3c875eed11e56df17141415"
+      },
+      "idc": {
+        "retrieved": "2026-12-13",
+        "omitted": "PatientID (the collection's pseudonym for the person) is left out of series_index_row on purpose; the series is cited by its SeriesInstanceUID.",
+        "idc_version": {
+          "idc_version": "v25",
+          "idc_index_data_version": "25.1.1",
+          "api_version": "3.0.0b8",
+          "build": "3c755f1"
+        },
+        "series_index_row": {
+          "collection_id": "lung_pet_ct_dx",
+          "analysis_result_id": null,
+          "SeriesInstanceUID": "1.3.6.1.4.1.14519.5.2.1.6655.2359.301330195619744755334771962993",
+          "StudyInstanceUID": "1.3.6.1.4.1.14519.5.2.1.6655.2359.106022758390603481546783311004",
+          "source_DOI": "10.7937/tcia.2020.nnc2-0461",
+          "PatientAge": "067Y",
+          "PatientSex": "F",
+          "StudyDate": "2009-02-07",
+          "StudyDescription": "LUNG+C",
+          "BodyPartExamined": "CHEST",
+          "Modality": "CT",
+          "SOPClassUID": "1.2.840.10008.5.1.4.1.1.2",
+          "sop_class_name": "CT Image Storage",
+          "TransferSyntaxUID": "1.2.840.10008.1.2.1",
+          "transfer_syntax_name": "Explicit VR Little Endian",
+          "PhotometricInterpretation": "MONOCHROME2",
+          "PixelRepresentation": "1",
+          "Manufacturer": "GE MEDICAL SYSTEMS",
+          "ManufacturerModelName": "Discovery CT750 HD",
+          "SeriesDate": "2009-02-07",
+          "SeriesDescription": "5mm Lung SS50",
+          "SeriesNumber": "3",
+          "instanceCount": 52,
+          "license_short_name": "CC BY 4.0",
+          "series_init_idc_version": 2,
+          "series_revised_idc_version": 2,
+          "aws_bucket": "idc-open-data",
+          "crdc_series_uuid": "3a6103e0-5730-4ee2-be6b-e36a8fdededc",
+          "series_aws_url": "s3://idc-open-data/3a6103e0-5730-4ee2-be6b-e36a8fdededc/*",
+          "series_size_MB": 27.500476
+        },
+        "series_licenses": [
+          {
+            "license_short_name": "CC BY 4.0",
+            "series": 1,
+            "size_TB": 0.0
+          }
+        ],
+        "collection": {
+          "collection_id": "lung_pet_ct_dx",
+          "collection_name": "Lung-PET-CT-Dx",
+          "cancer_types": "Lung Cancer",
+          "tumor_locations": "Lung",
+          "species": "Human",
+          "subjects": 355,
+          "supporting_data": "Image Analyses, Software/Source Code",
+          "description": "This dataset consists of CT and PET-CT DICOM images of lung cancer subjects with XML Annotation\nfiles that indicate tumor location with bounding boxes. The images were retrospectively acquired\nfrom patients with suspicion of lung cancer, and who underwent standard-of-care lung biopsy and\nPET/CT. Subjects were grouped according to a tissue histopathological diagnosis. Patients with\nNames/IDs containing the letter ,,A,, were diagnosed with Adenocarcinoma, ,,B,, with Small Cell\nCarcinoma, ,,C,, with Large Cell Carcinoma, and ,,G,, with Squamous Cell Carcinoma.\nPlease see the LUNG-PET-CT-Dx (https://doi.org/10.7937/TCIA.2020.NNC2-0461) wiki page to learn more\nabout the images and to obtain any supporting metadata for this collection.",
+          "patients": 355,
+          "studies": 436,
+          "series": 2606,
+          "instances": 252446,
+          "size_TB": 0.128,
+          "modalities": [
+            "CT",
+            "PT",
+            "SEG",
+            "SR"
+          ],
+          "licenses": [
+            {
+              "license_short_name": "CC BY 4.0",
+              "series": 2606,
+              "size_TB": 0.128
+            }
+          ]
+        },
+        "citations_apa": {
+          "format": "apa",
+          "citations": [
+            "Li, P., Wang, S., Li, T., Lu, J., HuangFu, Y., &amp; Wang, D. (2020). <i>A Large-Scale CT and PET/CT Dataset for Lung Cancer Diagnosis</i> (Version 5) [Dataset]. The Cancer Imaging Archive. https://doi.org/10.7937/TCIA.2020.NNC2-0461"
+          ],
+          "idc_acknowledgment": "Fedorov, A., Longabaugh, W. J. R., Pot, D., Clunie, D. A., Pieper, S. D., Gibbs, D. L., Bridge, C., Herrmann, M. D., Homeyer, A., Lewis, R., Aerts, H. J. W. L., Krishnaswamy, D., Thiriveedhi, V. K., Ciausu, C., Schacherer, D. P., Bontempi, D., Pihl, T., Wagner, U., Farahani, K., et al. (2023). National Cancer Institute Imaging Data Commons: Toward Transparency,                     Reproducibility, and Scalability in Imaging Artificial                     Intelligence. RadioGraphics, 43(12). https://doi.org/10.1148/rg.230180",
+          "recommendation": "In addition to the per-dataset citations, always acknowledge IDC itself by citing Fedorov et al., https://doi.org/10.1148/rg.230180 (see idc_acknowledgment).",
+          "filters_applied": {
+            "terms": {
+              "SeriesInstanceUID": [
+                "1.3.6.1.4.1.14519.5.2.1.6655.2359.301330195619744755334771962993"
+              ]
+            },
+            "ranges": {},
+            "analysis_results": "include"
+          },
+          "warnings": []
+        },
+        "volume_geometry_index_row": {
+          "SeriesInstanceUID": "1.3.6.1.4.1.14519.5.2.1.6655.2359.301330195619744755334771962993",
+          "single_orientation": true,
+          "orthogonal_orientation": true,
+          "unique_slice_positions": true,
+          "consistent_in_plane_row": true,
+          "consistent_in_plane_col": true,
+          "consistent_pixel_spacing": true,
+          "consistent_image_dimensions": true,
+          "uniform_slice_spacing": true,
+          "obliquity_degrees": 0.0,
+          "regularly_spaced_3d_volume": true,
+          "origin_patient": [
+            -162.1,
+            -168.5,
+            -220.0
+          ],
+          "ImageOrientationPatient": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ],
+          "slice_spacing_mm": 5.0
+        },
+        "ct_index_row": {
+          "SeriesInstanceUID": "1.3.6.1.4.1.14519.5.2.1.6655.2359.301330195619744755334771962993",
+          "ImageType": [
+            "ORIGINAL",
+            "PRIMARY",
+            "AXIAL",
+            "GSI QC"
+          ],
+          "PixelSpacing_row_mm": 0.658203,
+          "PixelSpacing_col_mm": 0.658203,
+          "Rows": 512,
+          "Columns": 512,
+          "SliceThickness": 5.0,
+          "KVP": 140.0,
+          "ScanOptions": [
+            "HELICAL MODE"
+          ],
+          "ConvolutionKernel": [
+            "STANDARD"
+          ],
+          "GantryDetectorTilt": 0.0,
+          "XRayTubeCurrent_min": 260.0,
+          "XRayTubeCurrent_max": 260.0,
+          "FilterType": "BODY FILTER",
+          "Exposure_min": 22.0,
+          "Exposure_max": 22.0,
+          "ExposureTime_min": 400.0,
+          "ExposureTime_max": 400.0,
+          "DataCollectionDiameter": 500.0,
+          "ReconstructionDiameter": 337.0,
+          "SpiralPitchFactor": 1.375
+        },
+        "index_package": "idc-index 0.13.7 with idc-index-data 25.1.1 (volume_geometry_index_row, ct_index_row and related[] come from its tables)"
+      },
+      "related": [
+        {
+          "what": "DICOM-SEG of the lungs for this series (one segment, \"Lung\", made by the nnU-Net model BAMF-Lung-CT; about a tenth of that collection was reviewed by a radiologist). 44 frames of 512 x 512 on the source grid, stored with the row direction reversed (ImageOrientationPatient 1,0,0,0,-1,0), so it must be converted with its own geometry and then cropped and averaged like the CT.",
+          "Modality": "SEG",
+          "SeriesDescription": "AIMI lung and nodule AI segmentation",
+          "SeriesInstanceUID": "1.2.276.0.7230010.3.1.3.17436516.2361912.1720643376.134820",
+          "StudyInstanceUID": "1.3.6.1.4.1.14519.5.2.1.6655.2359.106022758390603481546783311004",
+          "crdc_series_uuid": "9c506bf5-2365-4ea3-9566-f9ca796a816d",
+          "series_aws_url": "s3://idc-open-data/9c506bf5-2365-4ea3-9566-f9ca796a816d/*",
+          "series_size_MB": 1.474176,
+          "analysis_result_id": "bamf_aimi_annotations",
+          "analysis_result_title": "Image segmentations produced by BAMF under the AIMI Annotations initiative",
+          "license_short_name": "CC BY 4.0",
+          "license_url": "https://creativecommons.org/licenses/by/4.0/",
+          "source_DOI": "10.5281/zenodo.8345959",
+          "citation": "Van Oss, J., Murugesan, G. K., McCrumb, D., & Soni, R. (2024). Image segmentations produced by BAMF under the AIMI Annotations initiative (Version v2.0.2) [Data set]. Zenodo. https://doi.org/10.5281/ZENODO.8345959",
+          "shipped": false
+        },
+        {
+          "what": "DICOM SR with the tumour bounding boxes drawn for this series by the collection's annotators (2D boxes per slice, finding site lung).",
+          "Modality": "SR",
+          "SeriesDescription": "Tumor bounding box",
+          "SeriesInstanceUID": "1.2.826.0.1.3680043.8.498.98416165277559562418611729097650914690",
+          "StudyInstanceUID": "1.3.6.1.4.1.14519.5.2.1.6655.2359.106022758390603481546783311004",
+          "crdc_series_uuid": "085f6be9-d6cf-4af8-87da-370d68f91b04",
+          "series_aws_url": "s3://idc-open-data/085f6be9-d6cf-4af8-87da-370d68f91b04/*",
+          "series_size_MB": 0.01324,
+          "analysis_result_id": "lung_pet_ct_dx_annotations",
+          "analysis_result_title": "Lung-PET-CT-Dx-Annotations: Expert annotation of lung tumors for the Lung-PET-CT-Dx collection",
+          "license_short_name": "CC BY 4.0",
+          "license_url": "https://creativecommons.org/licenses/by/4.0/",
+          "source_DOI": "10.5281/zenodo.16989819",
+          "citation": "Krishnaswamy, D., Clunie, D. A., & Fedorov, A. (2025). Lung-PET-CT-Dx-Annotations: Expert annotation of lung tumors for the Lung-PET-CT-Dx collection [Data set]. Zenodo. https://doi.org/10.5281/ZENODO.16989819",
+          "shipped": false
+        }
+      ]
+    }
+  ]
+}
