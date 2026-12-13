@@ -480,6 +480,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **NIfTI studies open the right way round (#150).** A NIfTI whose voxels are not stored in DICOM
+  order (CT_AVM and most converters write RAS) opened turned 180°: P at the top, the patient's left
+  on screen left, and only an MPR round trip showed A at the top. The viewer's first (stack) view
+  draws a slice as stored, so the converter now stores each slice in the order a scanner writes it
+  (axial: A at the top, R on screen left; coronal and sagittal: H at the top) and keeps the file's
+  slice axis. Models, masks, SAM prompts, measurements and both exports still go through the
+  affines, so they land on the same file voxels; reordered files get new derived UIDs, so a
+  DICOM-SEG saved by an earlier version for such a file does not load mirrored. Foundation models
+  given the open series now get its slices the way the viewer shows them.
+  `tests/nifti-display-orientation.test.ts` and `e2e/nifti-orientation.spec.ts` (CT_AVM and the
+  chest CT) check it.
+
 - **Layout and wording polish (#119).** Library's table keeps a licence id such as "CC0-1.0" on one
   line. In Settings only the current section looks current: it takes the accent colour, as in the
   rail, so a section under the pointer no longer looks selected too. A Readers vs AI comparison's

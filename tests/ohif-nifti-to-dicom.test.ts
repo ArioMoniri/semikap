@@ -40,7 +40,7 @@ describe('chooseStorage', () => {
 });
 
 describe('volumeToDicomSeries', () => {
-  it('canonical RAS NIfTI → LPS geometry, consistent UIDs, pixel round-trip', () => {
+  it('canonical RAS NIfTI → LPS geometry in display order, consistent UIDs, pixel round-trip', () => {
     const dims: [number, number, number] = [3, 2, 2];
     const voxels = new Int16Array([-1000, 0, 1, 2, 3, 4, 10, 11, 12, 13, 14, 1500]);
     const series = volumeToDicomSeries(
@@ -61,7 +61,10 @@ describe('volumeToDicomSeries', () => {
       expect(ds.SOPClassUID).toBe('1.2.840.10008.5.1.4.1.1.2');
       expect(ds.Rows).toBe(2);
       expect(ds.Columns).toBe(3);
-      expect(ds.ImageOrientationPatient).toEqual([-1, 0, 0, 0, -1, 0]);
+      // Stored in display order (issue #150): i and j of a RAS file are both
+      // reversed, so rows run to the patient's left and columns to posterior,
+      // as a scanner writes axial slices (A at the top, R on screen left).
+      expect(ds.ImageOrientationPatient).toEqual([1, 0, 0, 0, 1, 0]);
       expect(ds.PixelSpacing).toEqual([0.9, 0.8]);
       expect(ds.SliceThickness).toBeCloseTo(2.5);
       expect(ds.RescaleSlope).toBe(1);
@@ -69,15 +72,17 @@ describe('volumeToDicomSeries', () => {
       expect(ds.PixelRepresentation).toBe(1);
     }
     expect(a.SOPInstanceUID).not.toBe(b.SOPInstanceUID);
-    expect(a.ImagePositionPatient).toEqual([50, 60, 70]);
-    expect(b.ImagePositionPatient).toEqual([50, 60, 72.5]);
+    // First stored voxel = file voxel (2, 1, k): RAS (-48.4, -59.1, z) = LPS (48.4, 59.1, z).
+    expect(a.ImagePositionPatient).toEqual([48.4, 59.1, 70]);
+    expect(b.ImagePositionPatient).toEqual([48.4, 59.1, 72.5]);
     expect(a.InstanceNumber).toBe(1);
     expect(b.InstanceNumber).toBe(2);
     const px = new Int16Array(b.PixelData[0]);
-    expect(Array.from(px)).toEqual([10, 11, 12, 13, 14, 1500]);
+    // File slice 1 is [10 11 12 / 13 14 1500] (i fastest); both axes reversed.
+    expect(Array.from(px)).toEqual([1500, 14, 13, 12, 11, 10]);
   });
 
-  it('oblique + flipped-k affine: IOP from i/j columns, positions follow k', () => {
+  it('oblique + flipped-k affine: IOP from the display-order i/j columns, positions follow k', () => {
     const c = Math.cos(Math.PI / 6);
     const s = Math.sin(Math.PI / 6);
     const series = volumeToDicomSeries(
@@ -89,9 +94,10 @@ describe('volumeToDicomSeries', () => {
       { name: 'mr.nii', modality: 'MR', uid }
     );
     const ds = series.instances.map((i) => readBack(i.bytes));
-    // RAS→LPS negates x and y of every direction.
+    // The file's i (mostly R) and j (mostly A) are reversed for display;
+    // RAS→LPS then negates x and y: row = (c, s, 0), column = (-s, c, 0).
     const iop = ds[0].ImageOrientationPatient as number[];
-    const expected = [-c, -s, 0, s, -c, 0];
+    const expected = [c, s, 0, -s, c, 0];
     iop.forEach((v, i) => expect(v).toBeCloseTo(expected[i]!, 5));
     expect(ds[2].ImagePositionPatient[2]).toBeCloseTo(6);
     expect(ds[0].SOPClassUID).toBe('1.2.840.10008.5.1.4.1.1.4');
@@ -113,7 +119,8 @@ describe('volumeToDicomSeries', () => {
     const md = series.instances[0]!.metadata;
     expect(md.PixelData).toBeUndefined();
     expect(md.SOPInstanceUID).toBeTruthy();
-    expect(md.ImagePositionPatient).toEqual([-0, -0, 0].map((v) => v + 0));
+    // Identity (RAS) affine: display order starts at file voxel (1, 1, 0), RAS (1, 1, 0) = LPS (-1, -1, 0).
+    expect(md.ImagePositionPatient).toEqual([-1, -1, 0]);
     expect(md.SeriesDescription).toBe('x.nrrd');
   });
 

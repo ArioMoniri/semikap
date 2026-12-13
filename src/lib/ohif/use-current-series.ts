@@ -11,6 +11,7 @@ import { useAppStore } from '../state/store';
 import { ohifBridge } from './instance';
 import { lazySeriesSource } from './series-source';
 import { sourceVolumeFor } from './session';
+import { displayVolume } from './nifti-to-dicom';
 
 export function useCurrentSeriesSource(): ImageSource | null {
   const volume = useAppStore((s) => s.volume);
@@ -19,7 +20,12 @@ export function useCurrentSeriesSource(): ImageSource | null {
     const { seriesInstanceUID, displaySetInstanceUID } = volume;
     return lazySeriesSource(volume.name, volume.meta.dims[2], async () => {
       const local = sourceVolumeFor(seriesInstanceUID);
-      if (local) return { voxels: local.voxels, dims: local.dims };
+      // Slices as the viewer draws them (A at the top, patient's right on
+      // the left), not in the file's own in-plane order (issue #150).
+      if (local) {
+        const shown = displayVolume(local);
+        return { voxels: shown.voxels, dims: shown.dims };
+      }
       const v = await ohifBridge.getVolume(displaySetInstanceUID);
       return { voxels: v.voxels, dims: v.dims };
     });

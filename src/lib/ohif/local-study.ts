@@ -10,7 +10,7 @@
  * Nothing leaves the device: every instance URL is a same-origin blob: URL.
  */
 import { buildDicomJsonManifest, parseDicomPart10, type DicomJsonManifest, type ManifestInstance } from './dicom-json';
-import { guessModality, volumeToDicomSeries, type ConvertModality } from './nifti-to-dicom';
+import { displayReorders, guessModality, volumeToDicomSeries, type ConvertModality } from './nifti-to-dicom';
 import { readVolumeFile, type ScalarVolume } from './volume-readers';
 import { contentUids } from './uids';
 import { annotationSeriesLabel, dicomSeriesLabel } from './bridge-core';
@@ -154,7 +154,13 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
         // Study, series and frame-of-reference UIDs, then one per slice.
         let uid = opts.uid;
         if (!uid) {
-          const derived = await contentUids(file.bytes, 3 + vol.dims[2], modality);
+          // Files whose voxels are reordered for display (issue #150) get
+          // UIDs that differ from those of earlier TAMIAS versions, which
+          // stored them in file order: a DICOM-SEG exported against the old
+          // pixel layout then no longer matches by UID, rather than loading
+          // mirrored. Files already in display order keep their UIDs.
+          const salt = displayReorders(vol.affineRas) ? `${modality}:display-order` : modality;
+          const derived = await contentUids(file.bytes, 3 + vol.dims[2], salt);
           let next = 0;
           uid = () => derived[next++]!;
         }
