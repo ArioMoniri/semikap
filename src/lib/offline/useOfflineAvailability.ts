@@ -3,8 +3,8 @@ import { isTauri } from '../desktop/updater';
 import {
   PACK_PARTS,
   cacheStorageLookup,
-  loadOfflinePack,
   packParts,
+  sessionPack,
   type OfflinePack,
   type PackPart,
   type PackStatus,
@@ -45,10 +45,13 @@ let controlWaited = false;
 async function check(): Promise<OfflineAvailability> {
   if (isTauri()) return { kind: 'desktop' };
   const lookup = cacheStorageLookup();
+  // The pack list is read once per page, and asked for now, while the page is still loading: not
+  // when the service worker takes control a moment later, nor again on each check (sessionPack).
+  const reading = lookup ? sessionPack() : null;
   // On a first visit the service worker takes control a moment after the page loads.
   const controlled = lookup ? await serviceWorkerControl(controlWaited ? 0 : CONTROL_WAIT_MS) : false;
   controlWaited = true;
-  const pack = controlled ? await loadOfflinePack() : null;
+  const pack = controlled && reading ? await reading : null;
   if (!lookup || !pack) return { kind: 'unsupported' };
   try {
     const parts = await packParts(pack, lookup);
