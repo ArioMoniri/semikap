@@ -7,7 +7,8 @@
  * "Make available offline" (lib/offline/assets.ts).
  *
  *  - The radiology example: one real study and the model paired with it,
- *    described in one place, shipped-example.ts. Swap the example there.
+ *    described in one place, shipped-example.ts (its words in
+ *    shipped-example-text.ts). Swap the example there.
  *  - The pathology example: an H&E image and a tissue-mask model.
  */
 

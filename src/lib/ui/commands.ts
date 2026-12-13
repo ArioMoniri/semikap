@@ -8,7 +8,8 @@
  */
 
 import { recentWorkspace, type RecentFile } from '../state/recent-files';
-import { SHIPPED_EXAMPLE } from '../fs/shipped-example';
+// The words only: this file is also loaded outside Vite, so nothing it imports may import an image or a model.
+import { SHIPPED_EXAMPLE_TEXT } from '../fs/shipped-example-text';
 import { formatLocalDateTime, relativeTime } from './format';
 import { GLOSSARY, termLabel } from './glossary';
 import type { ComparisonSummary } from '../benchmark/comparisons';
@@ -587,7 +588,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     // "Threshold demo" is the example model's name (Examples, Get started step 2).
     keywords: ['example', 'example study', 'demo', 'try', 'offline', 'threshold demo', 'example model'],
     // Opens it in Review › Radiology; Open › Examples then shows its next step.
-    action: { kind: 'reopen', to: { view: 'radiology', panel: 'open' }, picker: examplePicker(SHIPPED_EXAMPLE.id) },
+    action: { kind: 'reopen', to: { view: 'radiology', panel: 'open' }, picker: examplePicker(SHIPPED_EXAMPLE_TEXT.id) },
   },
   {
     id: 'task:more-examples',

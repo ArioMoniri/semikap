@@ -107,9 +107,12 @@ model runtime (~27 MB) are cached the first time they load, or all at once with 
 Make available offline; after that the examples open and run offline.
 
 Every example image the app offers is a real, public image. The radiology example is described in
-one place, [`src/lib/fs/shipped-example.ts`](../src/lib/fs/shipped-example.ts) (the numbers the
-end-to-end tests expect are in [`e2e/fixtures/example-ct.ts`](../e2e/fixtures/example-ct.ts)), so
-another study can replace it with a change to those two files.
+one place, [`src/lib/fs/shipped-example.ts`](../src/lib/fs/shipped-example.ts) (the image and its
+model) with its words beside it in
+[`src/lib/fs/shipped-example-text.ts`](../src/lib/fs/shipped-example-text.ts) (names, credit and
+licence); the numbers the end-to-end tests expect are in
+[`e2e/fixtures/example-ct.ts`](../e2e/fixtures/example-ct.ts). Another study can replace it with a
+change to those three files.
 
 | File | Size | What it is |
 |---|---|---|
