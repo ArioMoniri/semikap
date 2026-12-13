@@ -2,6 +2,22 @@ import type { ModelManifest, PaddingSpec } from '../../types';
 import { isModelOrientation } from './orientation';
 
 /**
+ * Things in a radiology manifest that are accepted but do nothing, said as
+ * plain warning lines when the model is added. `zscore_volume` takes each
+ * study's own mean and standard deviation, so a `mean` or `std` beside it is
+ * ignored.
+ */
+export function manifestWarnings(raw: unknown): string[] {
+  const norm = (raw as { normalization?: unknown } | null)?.normalization;
+  if (typeof norm !== 'object' || norm === null) return [];
+  const n = norm as Record<string, unknown>;
+  if (n.type === 'zscore_volume' && ('mean' in n || 'std' in n)) {
+    return ["zscore_volume uses each study's own mean and standard deviation: the manifest's mean and std are ignored."];
+  }
+  return [];
+}
+
+/**
  * Validate a parsed JSON object as a ModelManifest. Throws with a precise
  * error message on the first malformed field. This is intentionally strict;
  * the manifest drives every preprocessing decision and a silent default
@@ -55,11 +71,24 @@ export function parseManifest(raw: unknown): ModelManifest {
         max: expectNumber(norm as Record<string, unknown>, 'max'),
       };
       break;
+    case 'zscore_volume': {
+      const clip = (norm as Record<string, unknown>).clip;
+      if (clip === undefined) normalization = { type: 'zscore_volume' };
+      else if (
+        Array.isArray(clip) &&
+        clip.length === 2 &&
+        clip.every((v) => typeof v === 'number' && Number.isFinite(v)) &&
+        (clip[0] as number) < (clip[1] as number)
+      ) {
+        normalization = { type: 'zscore_volume', clip: [clip[0] as number, clip[1] as number] };
+      } else throw new Error('Manifest "normalization.clip" must be [low, high] with low < high.');
+      break;
+    }
     case 'none':
       normalization = { type: 'none' };
       break;
     default:
-      throw new Error(`Manifest "normalization.type" must be window|zscore|minmax|none.`);
+      throw new Error(`Manifest "normalization.type" must be window|zscore|zscore_volume|minmax|none.`);
   }
 
   const inf = m.inference;

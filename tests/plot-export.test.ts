@@ -182,12 +182,21 @@ describe('downloadBlob', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('saves the blob under the given name and releases its address', () => {
-    const { saved, anchor } = captureDownload();
-    const blob = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' });
-    downloadBlob('chart.png', blob);
-    expect(saved.blob).toBe(blob);
-    expect(anchor.click).toHaveBeenCalledOnce();
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test');
+    // The address is released a minute after the click, not at once: WebKit cancels the
+    // download otherwise (tests/ui-download.test.ts).
+    vi.useFakeTimers();
+    try {
+      const { saved, anchor } = captureDownload();
+      const blob = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' });
+      downloadBlob('chart.png', blob);
+      expect(saved.blob).toBe(blob);
+      expect(anchor.click).toHaveBeenCalledOnce();
+      expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(60_000);
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
