@@ -162,11 +162,64 @@ export async function writeFileInto(
   }
 }
 
+/** The newline that must come before text appended to a file of this size and last byte: none for an empty file or one that ends on a newline. */
+async function separatorFor(file: Blob): Promise<string> {
+  if (file.size === 0) return '';
+  const last = new Uint8Array(await file.slice(file.size - 1).arrayBuffer())[0];
+  return last === 0x0a ? '' : '\n';
+}
+
+/**
+ * Append text to a file as lines: a newline first unless the file is empty or
+ * already ends on one, so the text always starts on a line of its own, also
+ * after a last line a crash left unfinished (that line then reads as corrupt
+ * and is skipped, never joined to the new one). Only the new bytes are
+ * written: `createWritable({ keepExistingData: true })`, a seek to the end and
+ * a write. The browser commits the stream on close and drops it on abort, so a
+ * failed append (quota, a crash) leaves the file as it was.
+ */
+export async function appendLinesInto(dir: FileSystemDirectoryHandle, name: string, text: string): Promise<void> {
+  const fh = await dir.getFileHandle(name, { create: true });
+  const file = await fh.getFile();
+  const data = new TextEncoder().encode((await separatorFor(file)) + text);
+  const w = await fh.createWritable({ keepExistingData: true });
+  try {
+    // seek, then write: an engine (or stand-in) without seek throws here instead of writing in the wrong place.
+    await w.seek(file.size);
+    await w.write(data);
+    await w.close();
+  } catch (e) {
+    await w.abort?.().catch(() => undefined);
+    throw e;
+  }
+}
+
+/** The text of a file, or '' when it is not there. */
+async function textOf(dir: FileSystemDirectoryHandle, name: string): Promise<string> {
+  try {
+    return await (await (await dir.getFileHandle(name)).getFile()).text();
+  } catch {
+    return '';
+  }
+}
+
+/** `before` with `text` appended as lines (the rule of appendLinesInto). */
+function joinLines(before: string, text: string): string {
+  return before === '' || before.endsWith('\n') ? before + text : `${before}\n${text}`;
+}
+
 export interface SessionStore {
   /** The directory to read from: OPFS, or memory once OPFS failed. */
   dir(): Promise<FileSystemDirectoryHandle>;
   /** Write a file; falls back to memory (for the rest of the session) when OPFS refuses. */
   write(name: string, data: Uint8Array | string): Promise<void>;
+  /**
+   * Append lines to a file (see appendLinesInto). Where the browser cannot
+   * append in place, the file is rewritten with the lines added; where OPFS
+   * refuses even that (quota, a private window), the file and its new lines
+   * move to memory for the rest of the session, as `write` does.
+   */
+  append(name: string, text: string): Promise<void>;
   /** False once the files live in memory only. */
   persistent(): boolean;
 }
@@ -211,6 +264,25 @@ export function sessionStore(name: string | null): SessionStore {
         warnStorage(`OPFS folder ${key || '/'}`, e);
         fallback = memory();
         await writeFileInto(fallback, file, data);
+      }
+    },
+    async append(file, text) {
+      const dir = await resolve();
+      try {
+        await appendLinesInto(dir, file, text);
+        return;
+      } catch (e) {
+        if (dir === fallback) throw e;
+        const before = await textOf(dir, file);
+        try {
+          // No positioned writes here (an older engine): the whole file, still without parsing it.
+          await writeFileInto(dir, file, joinLines(before, text));
+          return;
+        } catch {
+          warnStorage(`OPFS folder ${key || '/'}`, e);
+          fallback = memory();
+          await writeFileInto(fallback, file, joinLines(before, text));
+        }
       }
     },
     persistent: () => {
@@ -377,20 +449,28 @@ class MemoryFileHandle {
     return new File([this.data], this.name);
   }
 
-  async createWritable() {
-    const chunks: Uint8Array[] = [];
+  /** Like OPFS: changes go to a copy that replaces the file on close; `keepExistingData` starts the copy from the file. */
+  async createWritable(opts?: { keepExistingData?: boolean }) {
+    let copy = opts?.keepExistingData ? this.data.slice() : new Uint8Array(0);
+    let cursor = 0;
     return {
       write: async (d: unknown) => {
-        chunks.push(await toBytes(d));
+        const positioned = !!d && typeof d === 'object' && (d as { type?: unknown }).type === 'write' && typeof (d as { position?: unknown }).position === 'number';
+        const at = positioned ? (d as { position: number }).position : cursor;
+        const bytes = await toBytes(d);
+        if (at + bytes.length > copy.length) {
+          const grown = new Uint8Array(at + bytes.length);
+          grown.set(copy);
+          copy = grown;
+        }
+        copy.set(bytes, at);
+        cursor = at + bytes.length;
+      },
+      seek: async (position: number) => {
+        cursor = position;
       },
       close: async () => {
-        const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
-        let at = 0;
-        for (const c of chunks) {
-          out.set(c, at);
-          at += c.length;
-        }
-        this.data = out;
+        this.data = copy;
       },
       abort: async () => undefined,
     };
