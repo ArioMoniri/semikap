@@ -677,7 +677,8 @@ export class OhifBridge {
       this.checkCurrent(seq);
       this.watchErrors();
       const ds = this.tryActiveDisplaySet();
-      const now = `${this.displaySetCount()}|${ds?.displaySetInstanceUID ?? ''}`;
+      // Progress: a display set arrived or was rebuilt, or the active one changed.
+      const now = `${this.displaySetKey()}|${ds?.displaySetInstanceUID ?? ''}`;
       if (now !== progress) {
         progress = now;
         movedAt = Date.now();
@@ -1076,12 +1077,16 @@ export class OhifBridge {
     return ds;
   }
 
-  /** How many display sets OHIF has (0 while it restarts). */
-  private displaySetCount(): number {
+  /**
+   * The display sets OHIF has, by UID ('' while it restarts): changes when
+   * a series arrives, and when OHIF rebuilds one with a new UID.
+   */
+  private displaySetKey(): string {
     try {
-      return this.getWindow()?.services?.displaySetService.getActiveDisplaySets().length ?? 0;
+      const sets = this.getWindow()?.services?.displaySetService.getActiveDisplaySets() ?? [];
+      return sets.map((d) => d.displaySetInstanceUID).join(',');
     } catch {
-      return 0;
+      return '';
     }
   }
 

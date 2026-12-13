@@ -467,6 +467,26 @@ describe('OhifBridge', () => {
     expect(shown.SeriesInstanceUID).toBe('CT1');
   }, 15_000);
 
+  it('a whole study whose SEGs arrive one by one before its CT is waited for while series keep arriving', async () => {
+    const { win, ds, state } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    state.frozen = true;
+    // The viewport still shows another study until the CT arrives.
+    ds.StudyInstanceUID = 'OLD';
+    const seg = (n: number) => ({ displaySetInstanceUID: `DS-SEG${n}`, StudyInstanceUID: 'ST', SeriesInstanceUID: `SEG${n}`, Modality: 'SEG' });
+    let sets: unknown[] = [seg(1)];
+    win.services!.displaySetService.getActiveDisplaySets = () => sets as never;
+    // A new SEG every 3 s, each under the 5 s with nothing new; the CT after 9 s.
+    setTimeout(() => (sets = [seg(1), seg(2)]), 3_000);
+    setTimeout(() => (sets = [seg(1), seg(2), seg(3)]), 6_000);
+    setTimeout(() => {
+      ds.StudyInstanceUID = 'ST';
+      sets = [ds, seg(1), seg(2), seg(3)];
+    }, 9_000);
+    const shown = await bridge.openIdcStudy('ST', [], { timeoutMs: 60_000, jumpToMiddle: false });
+    expect(shown.StudyInstanceUID).toBe('ST');
+  }, 20_000);
+
   it('shows a SEG on the image series it labels and waits for its segmentation', async () => {
     const { win, ds } = fakeOhif();
     const { bridge } = bridgeWith(win);
