@@ -42,6 +42,9 @@ function serveRepo() {
   return seen;
 }
 
+/** The shipped study's file in the repository. */
+const SHIPPED_FILE = `examples/real/${SHIPPED_EXAMPLE.fileName}`;
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe('bundled radiology example', () => {
@@ -51,22 +54,22 @@ describe('bundled radiology example', () => {
     expect(study.name).toBe(BUNDLED_STUDY_NAME);
     expect(study.hint).toBe(BUNDLED_STUDY_HINT);
     // A real CT (issue #143), the file the descriptor names.
-    expect(BUNDLED_STUDY_NAME).toBe('CT_AVM.nii.gz');
-    expect(sha256(study.bytes)).toBe(sha256(readFileSync(`examples/${SHIPPED_EXAMPLE.fileName}`)));
+    expect(BUNDLED_STUDY_NAME).toBe('chest_ct.nii.gz');
+    expect(sha256(study.bytes)).toBe(sha256(readFileSync(SHIPPED_FILE)));
     expect(seen.every((u) => !/^https?:/.test(u))).toBe(true);
     expect(isBundledStudy({ source: { hint: study.hint } })).toBe(true);
     // The same file chosen from disk is the user's own study, not the example.
-    expect(isBundledStudy({ source: { hint: 'CT_AVM.nii.gz' } })).toBe(false);
+    expect(isBundledStudy({ source: { hint: 'chest_ct.nii.gz' } })).toBe(false);
     expect(isBundledStudy(null)).toBe(false);
   });
 
-  it('can be opened as another example that shows the same image', async () => {
+  it('can be opened under another example\'s name, and is then that example', async () => {
     serveRepo();
-    const study = await bundledStudy('example:avm-vessel-bandpass-model');
+    const study = await bundledStudy('example:another');
     expect(study.name).toBe(BUNDLED_STUDY_NAME);
     expect(isBundledStudy({ source: { hint: study.hint } })).toBe(false);
     expect(isExampleStudy({ source: { hint: study.hint } })).toBe(true);
-    expect(isExampleStudy({ source: { hint: 'CT_AVM.nii.gz' } })).toBe(false);
+    expect(isExampleStudy({ source: { hint: 'chest_ct.nii.gz' } })).toBe(false);
     expect(isExampleStudy({ source: null })).toBe(false);
     expect(isExampleStudy(null)).toBe(false);
   });
@@ -236,12 +239,17 @@ describe('Foundation toy demo', () => {
 });
 
 describe('size of what ships with the app', () => {
-  it('the bundled example files stay within 800 KB together', () => {
-    // 700 KB until the radiology example became a real CT (issue #143): the
-    // drawn one was 213 KB, CT_AVM.nii.gz is 474 KB. Today's total is 768 KB.
+  // 700 KB for everything until the radiology example became a real CT (issue #143). The drawn CT it
+  // replaced was 213 KB of that, so the other files keep the remaining 487 KB, and the one real
+  // study has a budget of its own: 2.5 MB (examples/real/chest_ct.nii.gz is 2.35 MB).
+  it('the one real study stays within 2.5 MB', () => {
+    expect(statSync(SHIPPED_FILE).size).toBe(SHIPPED_EXAMPLE.bytes);
+    expect(SHIPPED_EXAMPLE.bytes).toBeLessThanOrEqual(2.5 * 1024 * 1024);
+  });
+
+  it('the other bundled example files stay within 487 KB together', () => {
     const files = [
-      `examples/${SHIPPED_EXAMPLE.fileName}`,
-      'examples/offline/threshold_demo_cta.json',
+      'examples/offline/threshold_demo_chest.json',
       'examples/threshold_seg.onnx',
       'examples/pathology/synthetic_he_512.png',
       'examples/pathology/synthetic_he_512.json',
@@ -255,6 +263,6 @@ describe('size of what ships with the app', () => {
       ...toyDemoFiles().images.map((f) => `examples/foundation/images/${f.name}`),
     ];
     const total = files.reduce((n, f) => n + statSync(f).size, 0);
-    expect(total).toBeLessThanOrEqual(800 * 1024);
+    expect(total).toBeLessThanOrEqual(487 * 1024);
   });
 });

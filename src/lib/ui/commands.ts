@@ -603,7 +603,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     id: 'task:more-examples',
     title: 'See all radiology examples',
     description: 'The example that comes with the app and the ones to download, with their sizes',
-    keywords: ['examples', 'example list', 'download an example', 'demo'],
+    keywords: ['examples', 'radiology examples', 'example list', 'download an example', 'demo'],
     // Shows Open › Examples with its first button focused.
     action: { kind: 'reopen', to: { view: 'radiology', panel: 'open' }, picker: 'radiology-examples' },
   },

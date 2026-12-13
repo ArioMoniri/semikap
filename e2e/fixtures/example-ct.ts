@@ -4,30 +4,33 @@
  * shipped, change the descriptor and these numbers, nothing else.
  *
  * The numbers are computed from the file, not read off the screen:
- * tests/shipped-example.test.ts recomputes them from examples/CT_AVM.nii.gz
- * with the app's own reader and the example model's settings.
+ * tests/shipped-example.test.ts recomputes them from
+ * examples/real/chest_ct.nii.gz with the app's own reader and the example
+ * model's settings (tests/real-example-ct.test.ts has the same 89,644 voxels
+ * from the app's sliding-window code). Nothing here says which way up the
+ * image is drawn: no spec asserts orientation (issue #150).
  */
 export const EXAMPLE_CT = {
   /** File name, as the top bar and recent files show it. */
-  fileName: 'CT_AVM.nii.gz',
+  fileName: 'chest_ct.nii.gz',
   /** Row title in Open › Examples. */
-  rowName: 'Head CT angiogram',
+  rowName: 'Chest CT',
   /** Path in the repository (specs that drop it as a local file read it from here). */
-  repoPath: 'examples/CT_AVM.nii.gz',
+  repoPath: 'examples/real/chest_ct.nii.gz',
   /** Grid, as the status bar and the export summary write it. */
-  dims: [256, 242, 154] as const,
-  dimsText: '256 × 242 × 154',
-  /** Voxel spacing in mm, from the NIfTI header. */
-  spacing: [0.719942569732666, 0.7209135890007019, 1] as const,
+  dims: [256, 196, 41] as const,
+  dimsText: '256 × 196 × 41',
+  /** Voxel spacing in mm, as the NIfTI header holds it (32-bit floats). */
+  spacing: [1.3164060115814209, 1.3164060115814209, 5] as const,
   /** The example model paired with it. */
   model: {
     name: 'Example model: threshold demo',
-    label: 'bright_voxels',
-    /** Voxels over half of the 0 to 255 window (stored value over 127.5). */
-    voxels: 157_535,
-    voxelsText: '157,535',
-    /** voxels × 0.719942569732666 × 0.7209135890007019 × 1 mm³. */
-    volumeMl: 81.76,
-    volumeText: '81.76 mL',
+    label: 'over_150_HU',
+    /** Voxels over 150 HU. */
+    voxels: 89_644,
+    voxelsText: '89,644',
+    /** voxels × 1.316406 × 1.316406 × 5 mm³. */
+    volumeMl: 776.73,
+    volumeText: '776.73 mL',
   },
 } as const;

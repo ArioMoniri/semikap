@@ -50,6 +50,7 @@ import {
   type ChecklistState,
   type StepId,
 } from '../lib/ui/getting-started';
+import { SHIPPED_EXAMPLE } from '../lib/fs/shipped-example';
 import { PRIVACY_NOTE } from '../lib/ui/privacy';
 import { formatLocalMinute } from '../lib/ui/format';
 import { cn } from '../lib/ui/cn';
@@ -330,6 +331,12 @@ function GettingStarted({
                         <p id={`home-step-${step.id}-hint`} className="mt-2 text-body-sm text-muted">
                           {step.hint}
                         </p>
+                        {step.id === 'open-example' && (
+                          // The CT is a CC BY image: its credit is shown where it is offered.
+                          <p data-testid="home-example-credit" className="mt-1 text-caption text-subtle">
+                            {SHIPPED_EXAMPLE.summary}
+                          </p>
+                        )}
                       </>
                     ) : (
                       <>

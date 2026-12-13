@@ -71,8 +71,8 @@ test.describe('with no third-party hosts', () => {
     // The row says what the image is, where it is from and under which licence: a real CT.
     const bundled = shippedRow(page);
     await expect(bundled).toHaveCount(1);
-    await expect(bundled).toContainText('Real CT angiogram of the head');
-    await expect(bundled).toContainText('From niivue-demo-images, BSD 2-Clause.');
+    await expect(bundled).toContainText(EXAMPLE_CT.rowName);
+    await expect(bundled).toContainText('Chest CT: Lung-PET-CT-Dx (Li et al. 2020, TCIA) via NCI Imaging Data Commons, CC BY 4.0, modified.');
     await expect(page.getByTestId('examples-panel')).not.toContainText(/synthetic|made up|phantom/i);
 
     // Next step: focus waits on "Run the example model", even after the viewer has
@@ -81,7 +81,7 @@ test.describe('with no third-party hosts', () => {
     await expect(run).toBeFocused();
     await page.waitForTimeout(2_500);
     await expect(run).toBeFocused();
-    await expect(bundled.getByText('Marks the brightest voxels: the larger vessels. Not a clinical model.')).toBeVisible();
+    await expect(bundled.getByText('Marks every voxel over 150 HU: bone, and vessels with contrast. Not a clinical model.')).toBeVisible();
     // Where it works offline is said under "Manage downloads".
     await page.getByRole('button', { name: 'Manage downloads' }).click();
     await expect(page.getByTestId('examples-panel')).toContainText(
@@ -302,7 +302,7 @@ test.describe('offline, with the service worker installed', () => {
       });
       page.once('dialog', (d) => void d.accept());
       // The same real CT, chosen as a local file this time.
-      await dropFiles(page.getByTestId('image-dropzone'), [example(EXAMPLE_CT.fileName)]);
+      await dropFiles(page.getByTestId('image-dropzone'), [example(EXAMPLE_CT.repoPath.slice('examples/'.length))]);
       await expect
         .poll(
           () =>
@@ -392,7 +392,7 @@ test.describe('offline, with the service worker installed', () => {
       await page.getByRole('radio', { name: 'Examples' }).click();
       // Offline: the shipped example opens, the downloads say they need a connection.
       const downloads = page.getByRole('button', { name: /^Download and (open|load)$/ });
-      await expect(downloads).toHaveCount(4);
+      await expect(downloads).toHaveCount(5);
       for (const b of await downloads.all()) await expect(b).toBeDisabled();
       await shippedRow(page).getByRole('button', { name: 'Open', exact: true }).click();
       await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });

@@ -8,6 +8,7 @@ import { EmptyState } from './ui/EmptyState';
 import { offlineExplanation, viewerMissingOffline, viewerReloadDelayMs } from '../lib/offline/assets';
 import { VIEWER_NOT_SAVED, VIEWER_OFFLINE_NOTE_ID } from '../lib/ui/example-copy';
 import { isTauri } from '../lib/desktop/updater';
+import { SHIPPED_EXAMPLE } from '../lib/fs/shipped-example';
 
 /** How long the viewer may take to start offline before the shell checks why. */
 const OFFLINE_START_CHECK_MS = 6_000;
@@ -220,6 +221,10 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples }: Pr
                 }
               >
                 Drop DICOM, NIfTI or NRRD files here, or choose Open in the side panel.
+                {/* The example is a CC BY image: its credit is shown where it is offered. */}
+                <span data-testid="viewer-example-credit" className="mt-2 block text-caption text-subtle">
+                  The example. {SHIPPED_EXAMPLE.summary}
+                </span>
               </EmptyState>
             ) : (
               <p className="text-body text-muted">Starting viewer…</p>

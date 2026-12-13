@@ -7,12 +7,14 @@ import { ohifFrame, shippedExampleRow, viewportInk, waitForViewer } from './fixt
  * Issue #140: one click from Home to a drawn study, and Review › Radiology ›
  * Open › Examples as one flat list with sizes and real download progress.
  *
- * The example that comes with the app is a real CT (issue #143,
+ * The example that comes with the app is a real chest CT (issue #143,
  * e2e/fixtures/example-ct.ts). No test here uses the network: requests to the
  * one host examples are downloaded from are answered by the test, from files
  * of this repository. The two images that are not in the repository
  * (CT_Abdo.nii.gz and mni152.nii.gz) are answered with the bytes of the real
- * CT that is, so what the viewer draws is a real image in every test.
+ * head CT angiogram that is (examples/CT_AVM.nii.gz), so what the viewer
+ * draws is a real image in every test. No test says which way up an image is
+ * drawn (issue #150).
  *
  * Criterion 12 (offline before the viewer is saved) needs the service worker:
  * e2e/offline-examples.spec.ts, "after a Home-only visit…".
@@ -22,6 +24,10 @@ test.use({ serviceWorkers: 'block' });
 
 const EXAMPLE_HOST = 'https://raw.githubusercontent.com/**';
 const SIZE_LABEL = /(Comes with the app|\d+(\.\d+)? (KB|MB) download|Saved on this device)/;
+/** The real image the two files that are not in this repository are answered with (463 KB). */
+const STAND_IN = 'examples/CT_AVM.nii.gz';
+/** The credit shown wherever the example CT is offered (examples/real/SOURCES.json, attribution.short_text). */
+const CREDIT_LINE = 'Chest CT: Lung-PET-CT-Dx (Li et al. 2020, TCIA) via NCI Imaging Data Commons, CC BY 4.0, modified.';
 const PROGRESS_TEXT = /\d+ (KB|MB) of \d+ (KB|MB)/;
 
 const home = (page: Page) => page.getByRole('main', { name: 'Home' });
@@ -39,8 +45,8 @@ const primaryButtons = (scope: Locator) => scope.locator('button.bg-accent-fill:
 /** The bytes the test answers a download with. */
 function exampleBytes(url: string): Buffer {
   const name = new URL(url).pathname.split('/').pop()!;
-  // Not in this repository: answered with the real CT that is (see the note at the top).
-  if (name === 'CT_Abdo.nii.gz' || name === 'mni152.nii.gz') return readFileSync(EXAMPLE_CT.repoPath);
+  // Not in this repository: answered with a real CT that is (see the note at the top).
+  if (name === 'CT_Abdo.nii.gz' || name === 'mni152.nii.gz') return readFileSync(STAND_IN);
   return readFileSync(`examples/${name}`);
 }
 
@@ -138,6 +144,8 @@ test.describe('from Home', () => {
     // A cold profile: nothing stored.
     await page.goto('/');
     await expect(home(page).getByTestId('home-example-ct')).toBeVisible();
+    // The CT is a CC BY image: its credit is on Home, beside the button that opens it.
+    await expect(home(page).getByTestId('home-example-credit')).toHaveText(CREDIT_LINE);
     expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => /recent|gettingStarted/.test(k)))).toEqual([]);
     // A person reads Home for a moment; the viewer starts in the background meanwhile.
     await viewerStarted(page);
@@ -227,6 +235,8 @@ test.describe('the empty viewer', () => {
     await expect(viewer).toContainText('No series open');
     await expect(viewer).not.toContainText('Data panel');
     await expect(viewer.getByRole('button')).toHaveText(['Choose files', 'Open the example', 'More examples']);
+    // The example's credit is shown where it is offered.
+    await expect(viewer.getByTestId('viewer-example-credit')).toContainText(CREDIT_LINE);
     // Open starts on Local for a first visit.
     await expect(page.getByRole('radio', { name: 'Local' })).toBeChecked();
 
@@ -258,7 +268,7 @@ test.describe('Open › Examples', () => {
   test('criterion 6: a flat list, one button and a size per row, no select', async ({ page, context }) => {
     await serveExamples(context);
     await openExamples(page);
-    expect(await rows(page).count()).toBeGreaterThanOrEqual(5);
+    await expect(rows(page)).toHaveCount(6);
     const check = async () => {
       for (const r of await rows(page).all()) {
         await expect(r.getByRole('button')).toHaveCount(1);
@@ -271,10 +281,18 @@ test.describe('Open › Examples', () => {
       'Comes with the app',
       '7.4 MB download',
       '4.1 MB download',
-      '1 KB download',
+      '464 KB download',
+      '464 KB download',
       '1 KB download',
     ]);
-    await expect(rows(page).getByRole('button')).toHaveText(['Open', 'Download and open', 'Download and open', 'Download and open', 'Download and load']);
+    await expect(rows(page).getByRole('button')).toHaveText([
+      'Open',
+      'Download and open',
+      'Download and open',
+      'Download and open',
+      'Download and open',
+      'Download and load',
+    ]);
     await expect(list(page).locator('select')).toHaveCount(0);
     await expect(list(page).getByRole('combobox')).toHaveCount(0);
     await expect(list(page).getByRole('listbox')).toHaveCount(0);
@@ -282,11 +300,14 @@ test.describe('Open › Examples', () => {
     await expect(primaryButtons(panel(page))).toHaveText('Open');
 
     // Each row says in one line what the image is, where it is from and its licence.
-    await expect(rows(page).nth(0)).toContainText('Real CT angiogram of the head, vessels only. From niivue-demo-images, BSD 2-Clause.');
+    // The first is the real chest CT, with the credit its licence (CC BY 4.0) asks for.
+    await expect(rows(page).nth(0)).toContainText(EXAMPLE_CT.rowName);
+    await expect(rows(page).nth(0)).toContainText(CREDIT_LINE);
     await expect(rows(page).nth(1)).toContainText('Real abdominal CT with a simple threshold model. From niivue-demo-images, BSD 2-Clause.');
     await expect(rows(page).nth(2)).toContainText('From niivue-demo-images, BSD 2-Clause.');
-    // The image that comes with the app is not in Hounsfield units: no row of it says HU.
-    await expect(rows(page).nth(0)).not.toContainText('HU');
+    // The head CT angiogram is not in Hounsfield units, and its row says so.
+    await expect(rows(page).nth(3)).toContainText('Head CT angiogram');
+    await expect(rows(page).nth(3)).toContainText('Real CT angiogram of the head, vessels only; values are not in HU.');
     await expect(page.getByTestId('examples-panel')).not.toContainText(/synthetic|made up|phantom|\bkit\b|\bbundle\b/i);
 
     // File names, delete and sources are behind one disclosure, closed at first.
@@ -297,7 +318,9 @@ test.describe('Open › Examples', () => {
     await expect(page.getByText('No example has been downloaded.')).toBeVisible();
     const credits = page.getByTestId('example-credits').getByRole('listitem');
     await expect(credits).toHaveCount(await rows(page).count());
-    await expect(credits.nth(0)).toContainText('CT_AVM.nii.gz from github.com/niivue/niivue-demo-images (BSD 2-Clause, © 2022 Chris Rorden)');
+    await expect(credits.nth(0)).toContainText('Chest CT from the collection Lung-PET-CT-Dx (Li, Wang, Li, Lu, HuangFu and Wang, 2020, The Cancer Imaging Archive');
+    await expect(credits.nth(0)).toContainText('Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes were made:');
+    await expect(credits.nth(3)).toContainText('CT_AVM.nii.gz from github.com/niivue/niivue-demo-images (BSD 2-Clause, © 2022 Chris Rorden)');
     await expect(credits.nth(1)).toContainText('CT_Abdo.nii.gz from github.com/niivue/niivue-demo-images (BSD 2-Clause, © 2022 Chris Rorden)');
     await expect(credits.nth(2)).toContainText('mni152.nii.gz from github.com/niivue/niivue-demo-images (BSD 2-Clause, © 2022 Chris Rorden)');
     await manage.click();
@@ -552,7 +575,7 @@ test.describe('Open › Examples', () => {
     await context.setOffline(true);
     try {
       const downloads = page.getByRole('button', { name: /^Download and (open|load)$/ });
-      await expect(downloads).toHaveCount(4);
+      await expect(downloads).toHaveCount(5);
       for (const b of await downloads.all()) await expect(b).toBeDisabled();
       for (const r of await rows(page).filter({ has: downloads }).all()) await expect(r).toContainText('Needs a network connection');
       await expect(row(page, 'Abdominal CT').getByTestId('example-size')).toHaveText('Needs a network connection (7.4 MB).');
@@ -574,7 +597,7 @@ test.describe('Open › Examples', () => {
     await serveExamples(context);
     await openExamples(page);
     await page.getByRole('radio', { name: 'Examples' }).focus();
-    const expected = ['Open', 'Download and open', 'Download and open', 'Download and open', 'Download and load', 'Manage downloads'];
+    const expected = ['Open', 'Download and open', 'Download and open', 'Download and open', 'Download and open', 'Download and load', 'Manage downloads'];
     for (const name of expected) {
       await page.keyboard.press('Tab');
       expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe(name);
@@ -604,6 +627,15 @@ test.describe('Open › Examples', () => {
     await page.reload();
     await waitForViewer(page);
     await expect(page.getByRole('radio', { name: 'Public archive (IDC)' })).toBeChecked();
+  });
+
+  test('Settings › About gives the example image\'s attribution in full', async ({ page }) => {
+    await page.goto('/#/settings/about');
+    const credit = page.getByTestId('about-example-credit');
+    await expect(credit.getByRole('heading', { name: 'Example image' })).toBeVisible();
+    await expect(credit).toContainText('Chest CT from the collection Lung-PET-CT-Dx (Li, Wang, Li, Lu, HuangFu and Wang, 2020, The Cancer Imaging Archive, https://doi.org/10.7937/TCIA.2020.NNC2-0461)');
+    await expect(credit).toContainText('Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes were made:');
+    await expect(credit).toContainText('do not endorse TAMIAS or this use.');
   });
 
   test('the palette lists all examples and opens the example CT', async ({ page }) => {

@@ -8,15 +8,22 @@ import { describe, expect, it } from 'vitest';
 import { EXAMPLES, exampleById } from '../src/lib/fs/examples';
 import { openExampleOf } from '../src/lib/fs/example-open';
 import { SHIPPED_EXAMPLE } from '../src/lib/fs/shipped-example';
+import { STATIC_COMMANDS, bestHit, searchCommands } from '../src/lib/ui/commands';
 import { downloadLabel } from '../src/lib/ui/example-copy';
 
 describe('examples list', () => {
-  it('has at least five rows with distinct ids and names, the shipped one first', () => {
-    expect(EXAMPLES.length).toBeGreaterThanOrEqual(5);
-    expect(new Set(EXAMPLES.map((e) => e.id)).size).toBe(EXAMPLES.length);
+  it('has six rows with distinct ids and names, the shipped one first and the only one with nothing to download', () => {
+    expect(EXAMPLES.map((e) => e.id)).toEqual([
+      SHIPPED_EXAMPLE.id,
+      'liver-vessels-ct-abdo',
+      'brain-mr-mni',
+      'avm-threshold',
+      'avm-vessel-bandpass-model',
+      'liver-vessel-band-model',
+    ]);
     expect(new Set(EXAMPLES.map((e) => e.name)).size).toBe(EXAMPLES.length);
-    expect(EXAMPLES[0]!.id).toBe(SHIPPED_EXAMPLE.id);
     expect(EXAMPLES.filter((e) => e.files.length === 0)).toHaveLength(1);
+    expect(EXAMPLES.filter((e) => e.image?.kind === 'shipped')).toHaveLength(1);
   });
 
   it('writes every row in plain words within 120 characters', () => {
@@ -33,27 +40,41 @@ describe('examples list', () => {
 
   it('offers no made-up image: each one is a real public image with source and licence in its line', () => {
     const withImage = EXAMPLES.filter((e) => e.image !== null);
-    expect(withImage.length).toBeGreaterThanOrEqual(4);
+    expect(withImage.length).toBeGreaterThanOrEqual(5);
     for (const e of EXAMPLES) {
       expect(`${e.name} ${e.summary}`, e.id).not.toMatch(/synthetic|phantom|made up|drawn/i);
       // Source and licence, in the row and in full.
-      expect(e.summary, e.id).toMatch(/BSD 2-Clause|CC0/);
-      expect(e.credit, e.id).toMatch(/github\.com\/(niivue\/niivue-demo-images|ArioMoniri\/semikap)/);
-      // The licence an earlier README claimed for these images was not the repository's.
+      expect(e.summary, e.id).toMatch(/BSD 2-Clause|CC0|CC BY 4\.0/);
+      expect(e.credit, e.id).toMatch(/github\.com\/(niivue\/niivue-demo-images|ArioMoniri\/semikap)|doi\.org\/10\.7937\/TCIA/);
+    }
+    for (const e of EXAMPLES.filter((x) => x.files.length > 0)) {
+      // The licence an earlier README claimed for the niivue-demo-images files was not the repository's.
       expect(`${e.summary} ${e.credit}`, e.id).not.toMatch(/CC[- ]BY/i);
     }
     for (const e of withImage.filter((x) => x.image!.kind === 'file')) {
-      expect(e.summary, e.id).toContain('niivue-demo-images, BSD 2-Clause');
+      expect(e.summary, e.id).toMatch(/niivue-demo-images, BSD 2-Clause|Model made for TAMIAS, CC0/);
       expect(e.credit, e.id).toContain('© 2022 Chris Rorden');
     }
+    // The shipped one is CC BY 4.0, and its row carries the credit that licence asks for.
+    expect(EXAMPLES[0]!.summary).toBe(SHIPPED_EXAMPLE.summary);
+    expect(EXAMPLES[0]!.summary).toContain('CC BY 4.0');
+    expect(EXAMPLES[0]!.credit).toBe(SHIPPED_EXAMPLE.credit);
   });
 
-  it('never says HU about an image that is not in HU, and does not call a threshold a vessel model', () => {
-    // CT_AVM.nii.gz holds scaled values 0 to 563, not Hounsfield units (radiologist simulation F-15).
-    for (const e of EXAMPLES.filter((x) => x.image?.kind === 'shipped')) {
-      expect(`${e.name} ${e.summary} ${e.nextHelper}`, e.id).not.toMatch(/\bHU\b|Hounsfield/);
+  it('says HU only about images that are in HU, and does not call a threshold a vessel model', () => {
+    // CT_AVM.nii.gz holds scaled values 0 to 563, not Hounsfield units (radiologist simulation
+    // F-15): its rows say so, and never give a threshold in HU.
+    const headCta = EXAMPLES.filter((x) => x.image?.kind === 'file' && x.image.name === 'CT_AVM.nii.gz');
+    expect(headCta.map((e) => e.id)).toEqual(['avm-threshold', 'avm-vessel-bandpass-model']);
+    expect(headCta[0]!.name).toBe('Head CT angiogram');
+    expect(headCta[0]!.summary).toContain('values are not in HU');
+    for (const e of headCta) {
+      expect(`${e.name} ${e.nextHelper}`, e.id).not.toMatch(/\bHU\b|Hounsfield/);
+      expect(e.summary.replace('values are not in HU', ''), e.id).not.toMatch(/\bHU\b|Hounsfield/);
     }
-    expect(`${SHIPPED_EXAMPLE.summary} ${SHIPPED_EXAMPLE.model.helper}`).not.toMatch(/\bHU\b|Hounsfield/);
+    // The chest CT is in Hounsfield units (tests/real-example-ct.test.ts), so its model's line may say 150 HU.
+    expect(SHIPPED_EXAMPLE.model.helper).toMatch(/over 150 HU/);
+    expect(SHIPPED_EXAMPLE.model.helper).toMatch(/bone/);
     // The band threshold marks bone as well as vessels on a real CT: the rows say so.
     for (const e of EXAMPLES.filter((x) => x.model?.kind === 'files' && x.model.onnx === 'liver_vessel_band.onnx')) {
       expect(`${e.name} ${e.summary}`, e.id).not.toMatch(/liver|vessel/i);
@@ -75,7 +96,7 @@ describe('examples list', () => {
 
   it('states the real size of every file that is in this repository', () => {
     const own = EXAMPLES.flatMap((e) => e.files).filter((f) => f.url.includes('/ArioMoniri/semikap/'));
-    expect(own.length).toBeGreaterThanOrEqual(4);
+    expect(own.length).toBeGreaterThanOrEqual(8);
     for (const f of own) expect(f.bytes, f.name).toBe(statSync(`examples/${f.name}`).size);
   });
 
@@ -107,10 +128,24 @@ describe('examples list', () => {
     for (const e of EXAMPLES) if (e.image?.kind === 'file') expect(e.files.map((f) => f.name)).toContain(e.image.name);
   });
 
-  it('still finds the example that ships with the app under its former ids', () => {
+  it('still finds the example that ships with the app under its former id, and the head CT angiogram under its own', () => {
     expect(exampleById('synthetic-ct')?.id).toBe(SHIPPED_EXAMPLE.id);
-    expect(exampleById('avm-threshold')?.id).toBe(SHIPPED_EXAMPLE.id);
+    expect(exampleById('avm-threshold')?.name).toBe('Head CT angiogram');
     expect(exampleById('nope')).toBeNull();
+  });
+});
+
+describe('the palette finds the examples', () => {
+  const best = (query: string) => {
+    const groups = searchCommands(STATIC_COMMANDS, query);
+    return groups.flatMap((g) => g.items)[bestHit(groups)]?.command.id;
+  };
+
+  it('by the words a person would type', () => {
+    expect(best('radiology examples')).toBe('task:more-examples');
+    expect(best('example list')).toBe('task:more-examples');
+    expect(best('download an example')).toBe('task:more-examples');
+    expect(best('example ct')).toBe('task:open-example');
   });
 });
 

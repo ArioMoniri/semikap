@@ -121,9 +121,10 @@ test('each task card and link opens the page it names', async ({ page }) => {
   ];
   for (const [name, landed] of links) {
     await gotoHome(page);
-    // The links are behind one "More tasks" disclosure (#140).
-    await expect(home(page).getByRole('button', { name, exact: true })).toBeHidden();
-    await moreTasks(page).click();
+    // The links are behind one "More tasks" disclosure (#140): closed when Home opens. It stays
+    // as it was left while Home stays on screen (under the "Add a model" sheet).
+    if (name === links[0]![0]) await expect(home(page).getByRole('button', { name, exact: true })).toBeHidden();
+    if ((await moreTasks(page).getAttribute('aria-expanded')) !== 'true') await moreTasks(page).click();
     await home(page).getByRole('button', { name, exact: true }).click();
     await landed();
   }

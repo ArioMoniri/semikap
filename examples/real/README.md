@@ -6,8 +6,10 @@ names a person. [`SOURCES.json`](SOURCES.json) holds, for each image, the archiv
 series, the licence evidence, the derivation and the hashes; `tests/real-example-ct.test.ts` checks
 the files against it.
 
-The app does not offer these files yet. Wiring the CT in as the example that comes with the app is
-tracked in issue #143.
+The chest CT is the radiology example that comes with the app (issue #143): Home's "CT scan", the
+empty viewer's "Open the example" and the first row of Review › Radiology › Open › Examples open it,
+with the credit line below shown next to each. It is described in one place,
+[`src/lib/fs/shipped-example.ts`](../../src/lib/fs/shipped-example.ts).
 
 | File | Size | What it is | Licence |
 |---|---|---|---|

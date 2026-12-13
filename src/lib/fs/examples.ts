@@ -69,6 +69,16 @@ const NIIVUE_DEMO_BASE = 'https://raw.githubusercontent.com/niivue/niivue-demo-i
 const NIIVUE_REPO = 'github.com/niivue/niivue-demo-images (BSD 2-Clause, © 2022 Chris Rorden)';
 const OWN_MODEL = 'Model made for TAMIAS (CC0), from github.com/ArioMoniri/semikap.';
 
+/** The head CT angiogram: one file, shared by its two rows. */
+const HEAD_CTA_FILE: ExampleFileSpec = {
+  name: 'CT_AVM.nii.gz',
+  description: 'Head CT angiogram',
+  url: `${SELF_BASE_URL}/CT_AVM.nii.gz`,
+  bytes: 474_370,
+};
+const HEAD_CTA_CREDIT =
+  `CT_AVM.nii.gz from ${NIIVUE_REPO}. That repository names github.com/IbisNeuronav/PRISMDatabase as its origin.`;
+
 const LIVER_MODEL_FILES: ExampleFileSpec[] = [
   {
     name: 'liver_vessel_band.onnx',
@@ -140,17 +150,43 @@ export const EXAMPLES: readonly Example[] = [
     ],
   },
   {
+    // CT_AVM.nii.gz holds scaled values from 0 to 563, not Hounsfield units: the row says so.
+    id: 'avm-threshold',
+    name: 'Head CT angiogram',
+    summary: 'Real CT angiogram of the head, vessels only; values are not in HU. From niivue-demo-images, BSD 2-Clause.',
+    credit: `${HEAD_CTA_CREDIT} ${OWN_MODEL}`,
+    image: { kind: 'file', name: 'CT_AVM.nii.gz' },
+    model: { kind: 'files', onnx: 'threshold_seg.onnx', manifest: 'threshold_seg.json' },
+    nextHelper: 'Marks the brightest voxels: the larger vessels. Not a clinical model.',
+    files: [
+      HEAD_CTA_FILE,
+      {
+        name: 'threshold_seg.onnx',
+        description: 'Threshold model, brightest voxels',
+        url: `${SELF_BASE_URL}/threshold_seg.onnx`,
+        bytes: 310,
+      },
+      {
+        name: 'threshold_seg.json',
+        description: 'Settings of the threshold model',
+        url: `${SELF_BASE_URL}/threshold_seg.json`,
+        bytes: 531,
+      },
+    ],
+  },
+  {
     id: 'avm-vessel-bandpass-model',
-    name: `${SHIPPED_EXAMPLE.name}, second model`,
+    name: 'Head CT angiogram, second model',
     summary: 'The same image with a second model, to compare two models in Evaluate. Model made for TAMIAS, CC0.',
-    credit: `${SHIPPED_EXAMPLE.credit} ${OWN_MODEL}`,
-    image: { kind: 'shipped' },
+    credit: `${HEAD_CTA_CREDIT} ${OWN_MODEL}`,
+    image: { kind: 'file', name: 'CT_AVM.nii.gz' },
     model: { kind: 'files', onnx: 'avm_vessel_bandpass.onnx', manifest: 'avm_vessel_bandpass.json' },
     nextHelper: 'Marks mid-bright voxels and leaves out the brightest. Not a clinical model.',
     files: [
+      HEAD_CTA_FILE,
       {
         name: 'avm_vessel_bandpass.onnx',
-        description: 'Second model for the example that comes with the app',
+        description: 'Second model for the head CT angiogram',
         url: `${SELF_BASE_URL}/avm_vessel_bandpass.onnx`,
         bytes: 462,
       },
@@ -174,10 +210,9 @@ export const EXAMPLES: readonly Example[] = [
   },
 ];
 
-/** Ids earlier versions used for what is now the example that ships with the app. */
+/** The id an earlier version used for the example that ships with the app. */
 const FORMER_IDS: Record<string, string> = {
   'synthetic-ct': SHIPPED_EXAMPLE.id,
-  'avm-threshold': SHIPPED_EXAMPLE.id,
 };
 
 export function exampleById(id: string): Example | null {

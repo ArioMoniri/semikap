@@ -14,8 +14,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `scripts/build_real_example_ct.py` downloads the series, crops it to the body, keeps 41 of 52
   slices (none with the chin), averages 2 × 2 in-plane and prints the SHA-256; `--check` rebuilds
   and compares. `examples/real/README.md` gives the attribution text, citations and derivation,
-  `examples/real/SOURCES.json` the archive's records for the series and the hashes. The file is
-  not offered in the app yet, and the app gains no network call. `tests/real-example-ct.test.ts`
+  `examples/real/SOURCES.json` the archive's records for the series and the hashes. The app
+  offers it as the radiology example (#140, under Changed), and gains no network call. `tests/real-example-ct.test.ts`
   checks the hash, the grid against the DICOM geometry, the orientation by anatomy, the Hounsfield
   values, and that no header field or record can name a person.
 
@@ -405,9 +405,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   "Tissue slide": "CT scan" opens the example CT in Review › Radiology and puts focus on "Run the
   example model", so a result is two clicks from Home. The empty viewer's "Open the example" does
   the same, with "More examples" beside it. "Tissue slide" opens Review › Pathology › Open; opening
-  the slide itself with that click is #141. The example that comes with the app is now a real CT
-  (`CT_AVM.nii.gz`, a head CT angiogram with the vessels only, 463 KB) instead of the drawn one; the
-  drawn CT is no longer offered. Its model marks the brightest voxels (157,535 voxels, 81.76 mL).
+  the slide itself with that click is #141. The example that comes with the app is now a real chest
+  CT in Hounsfield units (`examples/real/chest_ct.nii.gz`, Lung-PET-CT-Dx, CC BY 4.0, 2.35 MB)
+  instead of the drawn one; the drawn CT is no longer offered. Its credit line is shown where the
+  example is offered (Home, the empty viewer, its row in the list) and the full attribution under
+  Manage downloads and in Settings › About. Its model marks every voxel over 150 HU, bone and
+  vessels with contrast (89,644 voxels, 776.73 mL). The head CT angiogram (`CT_AVM.nii.gz`) is a
+  download again, and its row says its values are not in HU.
   The top bar shows "Example" beside an example's name, and Export says "Example result. Not a
   clinical model." and offers "Open another example".
   Review › Radiology › Open › Examples is one flat list: one row per example with one line of text
@@ -427,7 +431,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   "Opens …" path shows on hover or keyboard focus (screen readers always get it).
   `examples/README.md` now states the licence the source repository really has: BSD 2-Clause for
   niivue-demo-images (it said CC-BY-SA), with the origin each image names. The service worker
-  precache grows by 255 KB (the real CT is 474,370 bytes, the drawn one was 213,125).
+  precache grows by 2.15 MB (the real CT is 2,467,347 bytes, the drawn one was 213,125).
 - **Evaluate › Readers vs AI: the interval of the difference is BCa (#116).** With the readers'
   majority as the reference, the 95% case bootstrap interval is now bias-corrected and accelerated
   instead of plain percentiles. In a seeded simulation of an AI as good as the readers, "Above" by
