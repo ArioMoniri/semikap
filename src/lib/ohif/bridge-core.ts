@@ -158,7 +158,7 @@ export function dropPreviewLabels(labels: Uint8Array | Uint16Array, segmentIndic
 
 /** One number the viewer worked out for a measurement. */
 export interface MeasurementValue {
-  /** Plain name: Length, Width, Area, Mean, SD or Max. */
+  /** Plain name: Length, Width, Area, Mean, SD, Max or Angle. */
   name: string;
   value: number;
   /** As the viewer gives it ("mm", "mm²", "HU"); empty when it gives none. */
@@ -168,21 +168,23 @@ export interface MeasurementValue {
 /**
  * The text the viewer shows for a measurement. OHIF 3.13 keeps it as
  * `{ primary: string[], secondary: string[] }` (the value, then the series
- * and image number); older builds kept an array of lines or one string.
- * Anything that is not text or a number is left out, never printed as an
- * object.
+ * and image number): `text` is every line of `primary`. Older builds kept an
+ * array of lines or one string, whose later lines named the series (on a
+ * NIfTI, the file name) and the image: only the first line, the value, is
+ * kept from those. Anything that is not text or a number is left out, never
+ * printed as an object.
  */
 export function measurementText(displayText: unknown): { text: string; secondary?: string[] } {
   const lines = (v: unknown): string[] =>
-    (Array.isArray(v) ? v : [v])
+    (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/\r?\n/) : [v])
       .filter((x): x is string | number => typeof x === 'string' || typeof x === 'number')
       .map((x) => tidyMeasurementLine(String(x)))
-      .filter((x): x is string => x !== null);
+      .filter((x): x is string => x !== null && x.trim() !== '');
   if (displayText && typeof displayText === 'object' && !Array.isArray(displayText)) {
     const { primary, secondary } = displayText as { primary?: unknown; secondary?: unknown };
     return { text: lines(primary).join(' '), ...(secondary === undefined ? {} : { secondary: lines(secondary) }) };
   }
-  return { text: lines(displayText).join(' ') };
+  return { text: lines(displayText)[0] ?? '' };
 }
 
 /** A number written out in full: digits, an optional fraction and exponent. */
@@ -213,19 +215,22 @@ export function tidyMeasurementLine(line: string): string | null {
 }
 
 /** Which statistics of a measurement are passed on, under which name, and where the viewer keeps each unit. */
-const MEASUREMENT_STATS: ReadonlyArray<[field: string, name: string, unitField: string]> = [
+const MEASUREMENT_STATS: ReadonlyArray<[field: string, name: string, unitField: string, fallbackUnit?: string]> = [
   ['length', 'Length', 'unit'],
   ['width', 'Width', 'widthUnit'],
   ['area', 'Area', 'areaUnit'],
   ['mean', 'Mean', 'modalityUnit'],
   ['stdDev', 'SD', 'modalityUnit'],
   ['max', 'Max', 'modalityUnit'],
+  // Angle and Cobb angle keep the angle in degrees and name no unit.
+  ['angle', 'Angle', 'angleUnit', '°'],
 ];
 
 /**
  * The numbers behind a measurement, from the statistics the viewer keeps per
  * image (or per volume, for a mark drawn on a reformatted view): length and
- * width for line tools; area, mean, SD and max for regions. Numbers the viewer
+ * width for line tools; area, mean, SD and max for regions; the angle (in
+ * degrees) for the angle and Cobb angle tools. Numbers the viewer
  * has not worked out are left out.
  */
 export function measurementValues(stats: unknown): MeasurementValue[] {
@@ -233,10 +238,10 @@ export function measurementValues(stats: unknown): MeasurementValue[] {
   for (const entry of Object.values(stats as Record<string, unknown>)) {
     if (!entry || typeof entry !== 'object') continue;
     const e = entry as Record<string, unknown>;
-    const values = MEASUREMENT_STATS.flatMap(([field, name, unitField]) => {
+    const values = MEASUREMENT_STATS.flatMap(([field, name, unitField, fallbackUnit = '']) => {
       const value = e[field];
       if (typeof value !== 'number' || !Number.isFinite(value)) return [];
-      return [{ name, value, unit: typeof e[unitField] === 'string' ? (e[unitField] as string) : '' }];
+      return [{ name, value, unit: typeof e[unitField] === 'string' ? (e[unitField] as string) : fallbackUnit }];
     });
     if (values.length) return values;
   }

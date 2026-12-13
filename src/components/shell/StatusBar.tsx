@@ -3,6 +3,7 @@ import { useAppStore } from '../../lib/state/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { getProfile } from '../../lib/workspace/profiles';
 import { PRIVACY_NOTE } from '../../lib/ui/privacy';
+import { TimeLeftTracker } from '../../lib/ui/time-left';
 import { StatusDot } from '../ui/Tag';
 import { cn } from '../../lib/ui/cn';
 
@@ -30,6 +31,39 @@ function useOnline(): boolean {
 }
 
 /**
+ * Time left on the running job ("about 4 min left"), or null when there is
+ * not enough progress to estimate from (lib/ui/time-left.ts). Every progress
+ * change is fed to the tracker as it arrives; while a job runs, a 1 s tick
+ * counts the text down and drops it if the job stalls.
+ */
+function useTimeLeft(): string | null {
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => {
+    const tracker = new TimeLeftTracker();
+    let tick: number | undefined;
+    const show = () => setText(tracker.text(Date.now()));
+    const feed = (progress: { active: boolean; stage: string; fraction: number }) => {
+      tracker.update(progress, Date.now());
+      show();
+      if (progress.active && tick === undefined) tick = window.setInterval(show, 1_000);
+      else if (!progress.active && tick !== undefined) {
+        window.clearInterval(tick);
+        tick = undefined;
+      }
+    };
+    feed(useAppStore.getState().progress);
+    const off = useAppStore.subscribe((s, prev) => {
+      if (s.progress !== prev.progress) feed(s.progress);
+    });
+    return () => {
+      off();
+      window.clearInterval(tick);
+    };
+  }, []);
+  return text;
+}
+
+/**
  * 24px status bar (spec 3.2): compute backend, WASM threading, the running
  * job, active profile, network state, research-use notice and version. It
  * replaces the GPU card, the No-upload badge and the header badges.
@@ -39,6 +73,7 @@ export function StatusBar() {
   const progress = useAppStore((s) => s.progress);
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const online = useOnline();
+  const left = useTimeLeft();
   const profile = profileId ? getProfile(profileId) : null;
 
   const threads = backend?.wasmThreads ?? (backend?.crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 1, 8) : 1);
@@ -75,12 +110,16 @@ export function StatusBar() {
             )}
           </Item>
         )}
+        {/* With #168's flat row (#136 reconcile): percentage first and never cut ("27% inference"), the stage
+            truncates, then " · {left}" in a shrink-0 span; raise the Item's min-width while `left` shows, and put
+            `left` in its title. useTimeLeft needs useState in the React import. */}
         {progress.active && (
           <Item>
             <StatusDot status="running">
               <span className="truncate">
                 {progress.stage}
                 {pct}
+                {left && <span data-testid="time-left"> · {left}</span>}
               </span>
             </StatusDot>
           </Item>
