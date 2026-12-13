@@ -108,6 +108,9 @@ const byIndex = (frames: SegFrameSpec[]) => {
   return out;
 };
 
+const NONE_ON =
+  'None of the segmented voxels of this DICOM-SEG falls on a voxel of the series open in the viewer (it lies outside the series, or its segments are smaller than the series\u2019 voxels), so it cannot be used as its reference. Check that it was made for this series.';
+
 describe('DICOM-SEG in Evaluate: frames placed by geometry on a real CT opened head first (S10)', () => {
   it('sparse frames, shuffled, Dimension Index Values in frame order: each frame lands on its own slice', () => {
     const frames = shuffle(drawn.map((k) => ({ segment: 1, position: centre(T, 0, 0, k), pixels: sliceOf(truth, k) })));
@@ -143,7 +146,9 @@ describe('DICOM-SEG in Evaluate: frames placed by geometry on a real CT opened h
     const out = readDicomSeg(seg(frames, { spacingBetweenSlices: T.spacing[2] }), open);
     expect(differing(out.mask, want)).toBe(0);
     expect(out.segmentNames).toEqual({ 1: 'bone', 2: 'vessel' });
-    expect(out.note).toMatch(/^Segment 1 \(bone\) overlaps segment 2 \(vessel\) in [\d,]+ voxels; segment 2 is kept there\.$/);
+    // Segment numbers only: the note names no label text from the file.
+    expect(out.note).not.toMatch(/bone|vessel/);
+    expect(out.note).toMatch(/^Segment 1 overlaps segment 2 in [\d,]+ voxels; segment 2 is kept there\.$/);
   });
 
   it('a frame without a position: refused with one sentence that names nothing from the file', () => {
@@ -171,7 +176,7 @@ describe('DICOM-SEG in Evaluate: frames placed by geometry on a real CT opened h
       message = (e as Error).message;
     }
     expect(message).toBe(
-      'None of the segmented voxels of this DICOM-SEG lie inside the series open in the viewer, so it cannot be used as its reference. Check that it was made for this series.'
+      NONE_ON
     );
     expect(message).not.toMatch(/2\.25\.|bone/);
   });
@@ -190,5 +195,111 @@ describe('DICOM-SEG in Evaluate: frames placed by geometry on a real CT opened h
     expect(out.note).toBe(
       `${lost.toLocaleString('en')} segmented voxels of this DICOM-SEG lie outside the series open in the viewer and were left out; 4 of its slices lie wholly outside it.`
     );
+  });
+});
+
+/**
+ * Review of PR #201: what is left out is counted the way the resampling
+ * reads the SEG (each voxel of the open series takes its nearest SEG voxel),
+ * so the note and the refusal agree with the reference that is scored.
+ * A 4 × 4 × 4 series of 1 mm voxels; hand-computed truth.
+ */
+describe('DICOM-SEG in Evaluate: left out and refused as the resampling reads it (review of #201)', () => {
+  const S: VolumeGeometry = { dims: [4, 4, 4], spacing: [1, 1, 1], origin: [0, 0, 0], direction: [1, 0, 0, 0, 1, 0, 0, 0, 1] };
+  const ones = (n: number) => Array.from({ length: n }, () => 1);
+  const zeros = (n: number) => Array.from({ length: n }, () => 0);
+  const small = (frames: SegFrameSpec[], o: { rows?: number; columns?: number; pixelSpacing?: number[]; spacingBetweenSlices?: number; segments?: Array<{ number: number; label: string }> } = {}) =>
+    segFile({
+      type: 'BINARY',
+      rows: o.rows ?? 4,
+      columns: o.columns ?? 4,
+      pixelSpacing: o.pixelSpacing ?? [1, 1],
+      sharedOrientation: [1, 0, 0, 0, 1, 0],
+      spacingBetweenSlices: o.spacingBetweenSlices ?? 1,
+      ...(o.segments ? { segments: o.segments } : {}),
+      frames,
+    });
+  const sum = (m: ArrayLike<number>) => Array.from(m).reduce((s, v) => s + (v ? 1 : 0), 0);
+  const refusal = (f: () => unknown) => {
+    try {
+      f();
+    } catch (e) {
+      return (e as Error).message;
+    }
+    return '';
+  };
+  const left = (n: number, slices = 0) =>
+    `${n} segmented voxels of this DICOM-SEG lie outside the series open in the viewer and were left out` +
+    (slices ? `; ${slices} of its slices lie${slices === 1 ? 's' : ''} wholly outside it.` : '.');
+
+  it('A: 3 mm slices, the first one\u2019s centre just outside but still read by slice 0: kept; only the far slice is left out', () => {
+    const fr = [-1.4, 1.6, 4.6].map((z, k) => ({ segment: 1, position: [0, 0, z], pixels: k === 1 ? zeros(16) : ones(16) }));
+    const out = readDicomSeg(small(fr, { spacingBetweenSlices: 3 }), S);
+    expect(sum(out.mask)).toBe(16);
+    expect(out.note).toBe(left(16, 1));
+  });
+
+  it('B: 4 mm pixels, the segmented column\u2019s centre outside the series but read by column 0: kept, nothing said', () => {
+    const fr = [0, 1, 2, 3].map((z) => ({ segment: 1, position: [-1.5, 0, z], pixels: [1, 0, 1, 0] }));
+    const out = readDicomSeg(small(fr, { rows: 2, columns: 2, pixelSpacing: [4, 4] }), S);
+    expect(sum(out.mask)).toBe(16);
+    expect(out.note).toBeUndefined();
+  });
+
+  it('C: slices half a slice off the series: every series voxel is filled, nothing is said to be left out', () => {
+    const fr = [0.5, 1.5, 2.5, 3.5].map((z) => ({ segment: 1, position: [0, 0, z], pixels: ones(16) }));
+    const out = readDicomSeg(small(fr), S);
+    expect(sum(out.mask)).toBe(64);
+    expect(out.note).toBeUndefined();
+  });
+
+  it('D: a finer SEG whose only voxel lies between the series\u2019 sampling points: refused, not an empty reference', () => {
+    const pd = zeros(256);
+    pd[1 + 16] = 1;
+    const fr = [0, 1, 2, 3].map((z) => ({ segment: 1, position: [-0.375, -0.375, z], pixels: z === 0 ? pd : zeros(256) }));
+    expect(refusal(() => readDicomSeg(small(fr, { rows: 16, columns: 16, pixelSpacing: [0.25, 0.25] }), S))).toBe(NONE_ON);
+  });
+
+  it('F, G: wholly outside in plane, or segmented only on a slice exactly half a slice before the series: refused', () => {
+    const f = [0, 1, 2, 3].map((z) => ({ segment: 1, position: [10, 0, z], pixels: ones(16) }));
+    expect(refusal(() => readDicomSeg(small(f), S))).toBe(NONE_ON);
+    const g = [-0.5, 0.5, 1.5, 2.5, 3.5].map((z, k) => ({ segment: 1, position: [0, 0, z], pixels: k === 0 ? ones(16) : zeros(16) }));
+    expect(refusal(() => readDicomSeg(small(g), S))).toBe(NONE_ON);
+  });
+
+  it('E: one segment inside and one wholly outside: refused by its number, not scored against nothing', () => {
+    const fr = [
+      { segment: 1, position: [0, 0, 0], pixels: ones(16) },
+      { segment: 2, position: [0, 0, 9], pixels: ones(16) },
+    ];
+    const msg = refusal(() =>
+      readDicomSeg(small(fr, { segments: [{ number: 1, label: 'alpha' }, { number: 2, label: 'beta' }] }), S)
+    );
+    expect(msg).toBe(
+      'Segment 2 of this DICOM-SEG falls on no voxel of the series open in the viewer, so it would be scored against nothing. Remove it from the file, or open the series it was made for.'
+    );
+    expect(msg).not.toMatch(/alpha|beta/);
+  });
+
+  it('shifted in plane by two columns or rows, either way: half of every slice is left out, no slice wholly', () => {
+    for (const shift of [
+      [2, 0],
+      [-2, 0],
+      [0, 2],
+      [0, -2],
+    ]) {
+      const fr = [0, 1, 2, 3].map((z) => ({ segment: 1, position: [shift[0]!, shift[1]!, z], pixels: ones(16) }));
+      const out = readDicomSeg(small(fr), S);
+      expect(sum(out.mask), `shift ${shift}`).toBe(32);
+      expect(out.note, `shift ${shift}`).toBe(left(32));
+    }
+  });
+
+  it('a finer stack across the series: voxels between its sampling points are not said to be left out', () => {
+    // 20 slices 0.2 mm apart from z = -0.45 to 3.35, all inside the series' extent (-0.5 to 3.5).
+    const fr = Array.from({ length: 20 }, (_, k) => ({ segment: 1, position: [0, 0, -0.45 + 0.2 * k], pixels: ones(16) }));
+    const out = readDicomSeg(small(fr, { spacingBetweenSlices: 0.2 }), S);
+    expect(sum(out.mask)).toBe(64);
+    expect(out.note).toBeUndefined();
   });
 });

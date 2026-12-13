@@ -292,21 +292,23 @@ function onOpenGrid(target: VolumeGeometry, s: { r: Vec3; c: Vec3; n: Vec3; ps: 
 
 /** Segmented voxels of a SEG that the open series cannot hold. */
 export interface OutsideTarget {
-  /** Segmented voxels whose centre lies outside the open series. */
+  /** Segmented voxels left out: never read by the resampling, and beyond the open series. */
   voxels: number;
-  /** All segmented voxels. */
-  total: number;
-  /** Slices of the SEG with segmented voxels, all of them outside the open series. */
+  /** Slices of the SEG with segmented voxels, all of them left out. */
   slices: number;
 }
 
 /**
- * How much of a label mask on the SEG's own grid lies outside the open
- * series: a voxel is outside when its centre falls on no voxel of the series
- * (nearest voxel, as the resampling picks it). Frames that match no slice of
- * the series would otherwise drop out of the reference without a word.
+ * How much of a label mask on the SEG's own grid is left out of the open
+ * series. The resampling reads, for each voxel of the series, its nearest
+ * SEG voxel (`sampled` marks those it read); a segmented voxel is left out
+ * when it was never read and its centre lies beyond the series, at least
+ * half a voxel past its first or last voxel on any axis (or exactly half a
+ * voxel, a tie the resampling did not take). A finer SEG has
+ * voxels between the series' sampling points that are never read; those lie
+ * inside the series and are not counted, as any downsampling drops them.
  */
-export function outsideTarget(mask: ArrayLike<number>, own: VolumeGeometry, target: VolumeGeometry): OutsideTarget {
+export function outsideTarget(mask: ArrayLike<number>, sampled: ArrayLike<number>, own: VolumeGeometry, target: VolumeGeometry): OutsideTarget {
   const [sx, sy, sz] = own.dims;
   const [tx, ty, tz] = target.dims;
   const axis = (g: VolumeGeometry, a: number): Vec3 => [0, 1, 2].map((d) => g.direction[3 * a + d]! * g.spacing[a]!) as Vec3;
@@ -326,8 +328,8 @@ export function outsideTarget(mask: ArrayLike<number>, own: VolumeGeometry, targ
     return [q[0] - o[0], q[1] - o[1], q[2] - o[2]];
   };
   const [di, dj, dk] = [step(si), step(sj), step(sk)];
+  const beyond = (v: number, n: number) => v <= -0.5 || v >= n - 0.5;
   let voxels = 0;
-  let total = 0;
   let slices = 0;
   for (let k = 0; k < sz; k++) {
     let inSlice = 0;
@@ -337,17 +339,17 @@ export function outsideTarget(mask: ArrayLike<number>, own: VolumeGeometry, targ
       for (let i = 0; i < sx; i++) {
         if (!mask[base + i]) continue;
         inSlice++;
-        const x = Math.round(o[0] + i * di[0] + j * dj[0] + k * dk[0]);
-        const y = Math.round(o[1] + i * di[1] + j * dj[1] + k * dk[1]);
-        const z = Math.round(o[2] + i * di[2] + j * dj[2] + k * dk[2]);
-        if (x < 0 || y < 0 || z < 0 || x >= tx || y >= ty || z >= tz) outSlice++;
+        if (sampled[base + i]) continue;
+        const x = o[0] + i * di[0] + j * dj[0] + k * dk[0];
+        const y = o[1] + i * di[1] + j * dj[1] + k * dk[1];
+        const z = o[2] + i * di[2] + j * dj[2] + k * dk[2];
+        if (beyond(x, tx) || beyond(y, ty) || beyond(z, tz)) outSlice++;
       }
     }
-    total += inSlice;
     voxels += outSlice;
     if (inSlice > 0 && outSlice === inSlice) slices++;
   }
-  return { voxels, total, slices };
+  return { voxels, slices };
 }
 
 // --- RTSTRUCT contour rasterization ---

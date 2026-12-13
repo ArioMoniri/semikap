@@ -173,7 +173,7 @@ describe('M4: overlapping segments', () => {
       { segment: 2, position: at4(0), pixels: ones(16) },
     ];
     expect(() => readDicomSeg(segFile({ ...fourByFour, segments, frames }), T4)).toThrow(
-      'Segment 1 (lesion) lies entirely inside segment 2 (liver) in this DICOM-SEG, and a reference holds one label per voxel; save the segments as separate files and score them one at a time.'
+      'Segment 1 lies entirely inside segment 2 in this DICOM-SEG, and a reference holds one label per voxel; save the segments as separate files and score them one at a time.'
     );
   });
 
@@ -187,7 +187,7 @@ describe('M4: overlapping segments', () => {
       const out = readDicomSeg(segFile({ ...fourByFour, segments, frames: order ? fr.reverse() : fr }), T4);
       expect(out.mask[5]).toBe(1);
       expect(out.mask[6]).toBe(2);
-      expect(out.note).toContain('Segment 1 (lesion) overlaps segment 2 (liver) in 1 voxel; segment 2 is kept there.');
+      expect(out.note).toContain('Segment 1 overlaps segment 2 in 1 voxel; segment 2 is kept there.');
     }
   });
 });
