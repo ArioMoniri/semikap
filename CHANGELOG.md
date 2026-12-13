@@ -8,6 +8,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **A real, openly licensed chest CT for the examples (part of #143).** `examples/real/chest_ct.nii.gz`
+  (2.35 MB, 256 × 196 × 41 voxels at 1.32 × 1.32 × 5 mm, int16 Hounsfield units) is derived from one CT
+  series of the collection Lung-PET-CT-Dx in the public archive IDC, licence CC BY 4.0.
+  `scripts/build_real_example_ct.py` downloads the series, crops it to the body, keeps 41 of 52
+  slices (none with the chin), averages 2 × 2 in-plane and prints the SHA-256; `--check` rebuilds
+  and compares. `examples/real/README.md` gives the attribution text, citations and derivation,
+  `examples/real/SOURCES.json` the archive's records for the series and the hashes. The file is
+  not offered in the app yet, and the app gains no network call. `tests/real-example-ct.test.ts`
+  checks the hash, the grid against the DICOM geometry, the orientation by anatomy, the Hounsfield
+  values, and that no header field or record can name a person.
+
 - **Evaluate › Readers vs AI (#98).** Step 1's Readers vs AI is available. Step 2 imports a table of
   case-level reads from a local file (a row per case, a column per reader, one for the AI and an
   optional reference; "Download template"), or "Use the example reads": 40 made-up cases that come
@@ -486,6 +497,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   keeps the file name and drops the dimensions whole when they do not fit (the full text is in its
   tooltip). In Windows contrast themes the selected tab and the selected segment are marked in the
   highlight colour and the others carry no line.
+- **A study opened offline after using the viewer online no longer says "Connect once" (#124).**
+  Opening the same study again restarts the viewer. The check for a viewer that cannot start
+  offline, set when the earlier viewer document loaded, could fire while the new one was starting,
+  and the open failed with "Connect once to download the viewer and model runtime" although every
+  file the viewer used was cached. The check now ends once its document has started, or when
+  another document replaces it. The bridge also took 8 s without the viewer starting, or without a
+  study appearing, as proof that it cannot: on a busy machine a viewer that starts fine can take
+  that long. It now says "Connect once" only on real evidence: a viewer script or stylesheet that
+  failed to load, the browser's error page, or a viewer page whose first script never ran.
+- **An IDC DICOM-SEG opens on a slow connection (#124).** Opened with its CT, the SEG's own data
+  can arrive well before the CT's. After 5 s the viewer took it for a SEG opened alone and failed
+  with "the viewer loaded only a DICOM-SEG series, which has no images of its own". It now waits
+  while a series it asked for has not arrived, and only gives up when nothing new came for 5 s. If
+  the image series never arrives, the message says that only the SEG did and which series did not.
 - **Layout and wording polish (#119).** Library's table keeps a licence id such as "CC0-1.0" on one
   line. In Settings only the current section looks current: it takes the accent colour, as in the
   rail, so a section under the pointer no longer looks selected too. A Readers vs AI comparison's
