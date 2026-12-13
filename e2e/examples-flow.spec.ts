@@ -10,11 +10,10 @@ import { ohifFrame, shippedExampleRow, viewportInk, waitForViewer } from './fixt
  * The example that comes with the app is a real chest CT (issue #143,
  * e2e/fixtures/example-ct.ts). No test here uses the network: requests to the
  * one host examples are downloaded from are answered by the test, from files
- * of this repository. The two images that are not in the repository
- * (CT_Abdo.nii.gz and mni152.nii.gz) are answered with the bytes of the real
- * head CT angiogram that is (examples/CT_AVM.nii.gz), so what the viewer
- * draws is a real image in every test. No test says which way up an image is
- * drawn (issue #150).
+ * of this repository. Every download that finishes is the head CT angiogram,
+ * whose three files are here; the two images that are not in the repository
+ * (CT_Abdo.nii.gz and mni152.nii.gz) are only started, cancelled or failed.
+ * No test says which way up an image is drawn (issue #150).
  *
  * Criterion 12 (offline before the viewer is saved) needs the service worker:
  * e2e/offline-examples.spec.ts, "after a Home-only visit…".
@@ -105,6 +104,44 @@ async function viewerStarted(page: Page): Promise<void> {
       { timeout: 90_000 },
     )
     .toBe(true);
+}
+
+/**
+ * Lets a test hold back the page's drawing. React draws a change that does not
+ * come straight from a click or a key in a later task, and the browser does
+ * not promise that this task runs before the next frame: on a busy computer
+ * frames can come first. `hold()` keeps those tasks waiting and `release()`
+ * lets them run, so a test can let frames pass before the change is drawn.
+ * Only the app's own window is touched, not the viewer's frame.
+ */
+async function drawingHeldBack(page: Page): Promise<{ hold(): Promise<void>; release(): Promise<void> }> {
+  type Held = { __held: (() => void)[] | null };
+  await page.addInitScript(() => {
+    if (window.top !== window) return;
+    const w = window as unknown as { __held: (() => void)[] | null };
+    w.__held = null;
+    const Native = window.MessageChannel;
+    window.MessageChannel = class extends Native {
+      constructor() {
+        super();
+        const post = this.port2.postMessage.bind(this.port2) as (message: unknown) => void;
+        this.port2.postMessage = (message: unknown) => {
+          if (w.__held) w.__held.push(() => post(message));
+          else post(message);
+        };
+      }
+    };
+  });
+  return {
+    hold: () => page.evaluate(() => void ((window as unknown as Held).__held = [])),
+    release: () =>
+      page.evaluate(() => {
+        const w = window as unknown as Held;
+        const waiting = w.__held ?? [];
+        w.__held = null;
+        for (const run of waiting) run();
+      }),
+  };
 }
 
 async function openExamples(page: Page): Promise<void> {
@@ -729,6 +766,48 @@ test.describe('Open › Examples', () => {
     await expect(study(page)).not.toContainText('CT_AVM.nii.gz');
     expect(await savedFiles(page)).toEqual([...HEAD_FILES].sort());
     await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+
+  // CI failed here once in two runs (#173): focus was asked for one frame after the saved copy
+  // was removed, the frame came before the page had drawn the row again, and the button was
+  // still the disabled "Open". This test makes frames pass first, every time.
+  test('a saved copy removed while the page draws late: focus still lands on "Download and open", and stays', async ({
+    page,
+    context,
+  }) => {
+    await serveExamples(context);
+    const drawing = await drawingHeldBack(page);
+    await page.goto('/#/review/radiology/open');
+    await waitForViewer(page);
+    await page.evaluate(async (files) => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle('tamias-examples', { create: true });
+      for (const name of files) {
+        const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+        await w.write('<html>Not Found</html>');
+        await w.close();
+      }
+    }, HEAD_FILES);
+    await page.getByRole('radio', { name: 'Examples' }).click();
+    const head = row(page, HEAD);
+    const open = head.getByRole('button', { name: `Open ${HEAD}`, exact: true });
+    await expect(open).toBeEnabled();
+
+    await drawing.hold();
+    await open.click();
+    // The copy is gone; the row on screen is still the old one, and frames pass.
+    await expect.poll(() => savedFiles(page)).toEqual([]);
+    await page.waitForTimeout(500);
+    await expect(head).toHaveAttribute('data-state', 'saved');
+    await drawing.release();
+
+    await expect(head.getByRole('alert')).toHaveText('The saved copy could not be read and was removed. Download it again.');
+    const again = head.getByRole('button', { name: `Download and open ${HEAD}`, exact: true });
+    await expect(again).toBeEnabled();
+    await expect(again).toBeFocused();
+    // Nothing takes focus away afterwards.
+    await page.waitForTimeout(1_000);
+    await expect(again).toBeFocused();
   });
 
   test('every row is reached and used from the keyboard, in order', async ({ page, context }) => {

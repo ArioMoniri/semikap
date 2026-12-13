@@ -131,11 +131,21 @@ export function ExamplesPanel({ onOpenPanel }: { onOpenPanel?(p: 'run' | 'segmen
     });
   }, []);
 
-  const focusRow = useCallback((id: string) => {
-    requestAnimationFrame(() =>
-      listRef.current?.querySelector<HTMLElement>(`[data-reopen="${examplePicker(id)}"]`)?.focus({ preventScroll: true })
-    );
-  }, []);
+  // Focus for a row's button is asked for here and given below, after the list has
+  // been drawn with the row as it now is. Not a frame after asking: a frame can come
+  // before the list is drawn again, and then the button is still disabled (an open
+  // that failed) and cannot take focus, so focus stayed on nothing.
+  const [focusWanted, setFocusWanted] = useState<string | null>(null);
+  const focusRow = setFocusWanted;
+  useEffect(() => {
+    if (focusWanted === null) return;
+    // An open or a model load ends in a moment, and until then every button is disabled.
+    if (active && active.phase !== 'download') return;
+    setFocusWanted(null);
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-reopen="${examplePicker(focusWanted)}"]`)
+      ?.focus({ preventScroll: true });
+  }, [focusWanted, active]);
 
   /**
    * A saved copy that is not the file the list names: its files go, and the
