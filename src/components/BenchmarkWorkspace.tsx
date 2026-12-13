@@ -884,11 +884,12 @@ export function BenchmarkWorkspace({
           segmentNames?: Record<number, string>;
           note?: string;
         };
-        if (volume) {
-          const problem = segReferenceProblem(bytes, {
-            seriesInstanceUID: volume.seriesInstanceUID,
-            frameOfReferenceUID: frameOfReferenceOf(ohifBridge.findDisplaySetForSeries(volume.seriesInstanceUID)?.instance),
-          });
+        const open = volume && {
+          seriesInstanceUID: volume.seriesInstanceUID,
+          frameOfReferenceUID: frameOfReferenceOf(ohifBridge.findDisplaySetForSeries(volume.seriesInstanceUID)?.instance),
+        };
+        if (open) {
+          const problem = segReferenceProblem(bytes, open);
           if (problem) {
             setError(problem);
             return;
@@ -897,7 +898,7 @@ export function BenchmarkWorkspace({
         if (isDicomSeg(bytes)) {
           // Placed by its own geometry onto the grid of the open series (issue #174).
           const ds = volume ? ohifBridge.findDisplaySetForSeries(volume.seriesInstanceUID) ?? ohifBridge.tryActiveDisplaySet() : null;
-          out = readDicomSeg(bytes, ds ? await ohifBridge.geometryOf(ds) : undefined);
+          out = readDicomSeg(bytes, ds ? await ohifBridge.geometryOf(ds) : undefined, open || undefined);
         } else {
           if (!volume) throw new Error('RTSTRUCT needs the reference image loaded first (for its grid).');
           const rt = readRtStruct(bytes, {

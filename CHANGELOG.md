@@ -601,10 +601,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the Maximum Fractional Value) and LABELMAP (8 or 16 bits, the value is the segment number) are
   each read by their own rule, uncompressed or RLE; several segments per file keep their numbers
   and names; every frame is placed by its own position and orientation and the result is put on the
-  open series' grid, so frames in any order and left-out empty slices are handled. A SEG whose
-  geometry cannot be worked out is refused with a plain sentence. Round trip on both CTs in
+  open series' grid, so frames in any order and left-out empty slices are handled. The slice step
+  is Spacing Between Slices, else the open series' step when the frames lie on its slices, else the
+  step from the gaps between frames (the load message says which was inferred); Slice Thickness is
+  not taken as a step. A SEG is refused with one plain sentence, never scored on a guess, when its
+  geometry is missing or inconsistent (no positions, Dimension Index Values only, frames at one
+  position, uneven or mismatched spacing), when its pixel data or an RLE frame is cut short or
+  damaged (checked before memory is allocated, with a 268-million-voxel cap), when one segment lies
+  entirely inside another, or when it is big-endian or deflated. Partial overlaps and a SEG that
+  names no series to check are read with a note. Round trip on both CTs in
   `examples/`, opened as NIfTI and as DICOM: Dice 1.000 (`e2e/seg-reference.spec.ts`,
-  `tests/dicom-seg-geometry.test.ts`; rules in docs/EVALUATION.md).
+  `tests/dicom-seg-geometry.test.ts`, `tests/dicom-seg-review.test.ts`, and
+  `tests/dicom-seg-real-ct.test.ts` against an independent nearest-neighbour resampling of both
+  CTs; rules in docs/EVALUATION.md).
   **Run again:** any evaluation whose reference was a DICOM-SEG file (Score cases with a `.dcm`
   SEG as ground truth, and the leaderboard rows made from it). NIfTI, RTSTRUCT, viewer and
   model-result references are not affected.

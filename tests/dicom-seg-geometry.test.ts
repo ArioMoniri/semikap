@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import * as dcmjsNs from 'dcmjs';
 import { readDicomSeg } from '../src/lib/datasets/dicom-seg-import';
 import { segReferenceProblem } from '../src/lib/datasets/seg-reference';
 import type { VolumeGeometry } from '../src/lib/ohif/geometry';
+import { AXIAL, segFile } from './fixtures/dicom-seg-file';
 
 /**
  * Issue #174: DICOM-SEG references read by their own type rule and placed by
@@ -12,11 +12,6 @@ import type { VolumeGeometry } from '../src/lib/ohif/geometry';
  * e2e/seg-reference.spec.ts.
  */
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const dcmjs = dcmjsNs as any;
-const SEG_STORAGE = '1.2.840.10008.5.1.4.1.1.66.4';
-const LABELMAP_SEG_STORAGE = '1.2.840.10008.5.1.4.1.1.66.7';
-
 /** The open series in these tests: 3 columns × 2 rows × 4 slices, axial, 0.5 × 0.8 mm pixels, 2 mm apart, from z = 10. */
 const OPEN: VolumeGeometry = {
   dims: [3, 2, 4],
@@ -24,146 +19,8 @@ const OPEN: VolumeGeometry = {
   origin: [-1, -2, 10],
   direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
 };
-const AXIAL = [1, 0, 0, 0, 1, 0];
 /** ImagePositionPatient of slice k of OPEN. */
 const at = (k: number) => [-1, -2, 10 + 2 * k];
-
-interface Frame {
-  /** Segment number (BINARY / FRACTIONAL); left out for LABELMAP. */
-  segment?: number;
-  /** Image Position (Patient); undefined leaves the plane position out. */
-  position?: number[];
-  /** Per-frame orientation, overriding the shared one. */
-  orientation?: number[];
-  /** Dimension Index Values, written as given (they may disagree with the positions). */
-  div?: number[];
-  /** Row-major pixel values, rows × columns. */
-  pixels: number[];
-}
-
-interface SegSpec {
-  type: 'BINARY' | 'FRACTIONAL' | 'LABELMAP';
-  bits?: 1 | 8 | 16;
-  maxFractional?: number;
-  rows?: number;
-  columns?: number;
-  frames: Frame[];
-  segments?: Array<{ number: number; label: string }>;
-  pixelSpacing?: number[];
-  spacingBetweenSlices?: number;
-  sharedOrientation?: number[] | null;
-  referencedSeries?: string;
-  frameOfReference?: string;
-  /** RLE Lossless, one fragment per frame (what OHIF's export writes). */
-  rle?: boolean;
-}
-
-/** PackBits: a replicate run for repeated bytes, literal runs otherwise (PS3.5 G.3.1). */
-function packBits(bytes: number[]): number[] {
-  const out: number[] = [];
-  let i = 0;
-  while (i < bytes.length) {
-    let run = 1;
-    while (i + run < bytes.length && bytes[i + run] === bytes[i] && run < 128) run++;
-    if (run >= 2) {
-      out.push(257 - run, bytes[i]!);
-      i += run;
-      continue;
-    }
-    let lit = 1;
-    while (i + lit < bytes.length && lit < 128 && bytes[i + lit] !== bytes[i + lit + 1]) lit++;
-    out.push(lit - 1, ...bytes.slice(i, i + lit));
-    i += lit;
-  }
-  return out;
-}
-
-/** One RLE frame: header with the segment offsets, then one segment per byte, most significant first. */
-function rleFrame(values: number[], bits: number): ArrayBuffer {
-  const per = bits / 8;
-  const segments = Array.from({ length: per }, (_, s) => packBits(values.map((v) => (v >> (8 * (per - 1 - s))) & 0xff)));
-  const header = new DataView(new ArrayBuffer(64));
-  header.setUint32(0, per, true);
-  let off = 64;
-  segments.forEach((seg, s) => {
-    header.setUint32(4 + 4 * s, off, true);
-    off += seg.length;
-  });
-  const out = new Uint8Array(off);
-  out.set(new Uint8Array(header.buffer), 0);
-  let o = 64;
-  for (const seg of segments) {
-    out.set(seg, o);
-    o += seg.length;
-  }
-  return out.buffer;
-}
-
-function pack(spec: SegSpec, bits: number): ArrayBuffer {
-  const values = spec.frames.flatMap((f) => f.pixels);
-  if (bits === 1) {
-    const out = new Uint8Array(Math.ceil(values.length / 8));
-    values.forEach((v, i) => {
-      if (v) out[i >> 3]! |= 1 << (i & 7);
-    });
-    return out.buffer;
-  }
-  if (bits === 16) return new Uint16Array(values).buffer;
-  return new Uint8Array(values).buffer;
-}
-
-/** A DICOM-SEG Part-10 file written with dcmjs, as an outside tool would write it. */
-function segFile(spec: SegSpec): Uint8Array {
-  const bits = spec.bits ?? (spec.type === 'BINARY' ? 1 : 8);
-  const labelmap = spec.type === 'LABELMAP';
-  const sop = labelmap ? LABELMAP_SEG_STORAGE : SEG_STORAGE;
-  const meta = {
-    FileMetaInformationVersion: new Uint8Array([0, 1]).buffer,
-    MediaStorageSOPClassUID: sop,
-    MediaStorageSOPInstanceUID: '2.25.1',
-    TransferSyntaxUID: spec.rle ? '1.2.840.10008.1.2.5' : '1.2.840.10008.1.2.1',
-    ImplementationClassUID: '2.25.2',
-  };
-  const dict = new dcmjs.data.DicomDict(dcmjs.data.DicomMetaDictionary.denaturalizeDataset(meta));
-  const pixelMeasures: Record<string, unknown> = { PixelSpacing: spec.pixelSpacing ?? [0.8, 0.5], SliceThickness: 2 };
-  if (spec.spacingBetweenSlices !== undefined) pixelMeasures.SpacingBetweenSlices = spec.spacingBetweenSlices;
-  const shared: Record<string, unknown> = { PixelMeasuresSequence: [pixelMeasures] };
-  if (spec.sharedOrientation !== null) shared.PlaneOrientationSequence = [{ ImageOrientationPatient: spec.sharedOrientation ?? AXIAL }];
-  const segments = spec.segments ?? [{ number: 1, label: 'one' }];
-  dict.dict = dcmjs.data.DicomMetaDictionary.denaturalizeDataset({
-    SOPClassUID: sop,
-    SOPInstanceUID: '2.25.1',
-    SeriesInstanceUID: '2.25.3',
-    StudyInstanceUID: '2.25.4',
-    FrameOfReferenceUID: spec.frameOfReference ?? '2.25.6',
-    Modality: 'SEG',
-    Rows: spec.rows ?? 2,
-    Columns: spec.columns ?? 3,
-    NumberOfFrames: spec.frames.length,
-    BitsAllocated: bits,
-    BitsStored: bits,
-    HighBit: bits - 1,
-    SamplesPerPixel: 1,
-    PhotometricInterpretation: 'MONOCHROME2',
-    PixelRepresentation: 0,
-    SegmentationType: spec.type,
-    ...(spec.type === 'FRACTIONAL'
-      ? { SegmentationFractionalType: 'PROBABILITY', MaximumFractionalValue: spec.maxFractional ?? 255 }
-      : {}),
-    ReferencedSeriesSequence: [{ SeriesInstanceUID: spec.referencedSeries ?? '2.25.5', ReferencedInstanceSequence: [] }],
-    SegmentSequence: segments.map((s) => ({ SegmentNumber: s.number, SegmentLabel: s.label, SegmentAlgorithmType: 'MANUAL' })),
-    SharedFunctionalGroupsSequence: [shared],
-    PerFrameFunctionalGroupsSequence: spec.frames.map((f) => ({
-      ...(f.segment !== undefined ? { SegmentIdentificationSequence: [{ ReferencedSegmentNumber: f.segment }] } : {}),
-      ...(f.div ? { FrameContentSequence: [{ DimensionIndexValues: f.div }] } : {}),
-      ...(f.position ? { PlanePositionSequence: [{ ImagePositionPatient: f.position }] } : {}),
-      ...(f.orientation ? { PlaneOrientationSequence: [{ ImageOrientationPatient: f.orientation }] } : {}),
-    })),
-    PixelData: spec.rle ? spec.frames.map((f) => rleFrame(f.pixels, bits)) : [pack(spec, bits)],
-    _vrMap: { PixelData: bits === 16 ? 'OW' : 'OB' },
-  });
-  return new Uint8Array(dict.write());
-}
 
 /** Labels of slice k of a mask on OPEN (3 × 2 per slice). */
 const slice = (mask: ArrayLike<number>, k: number) => Array.from(mask).slice(6 * k, 6 * k + 6);
@@ -361,23 +218,24 @@ describe('DICOM-SEG reference: frames placed by their own position', () => {
 describe('DICOM-SEG reference: refused when it cannot be placed', () => {
   it('no slice positions and no open series: refused with one sentence', () => {
     expect(() => readDicomSeg(segFile({ type: 'BINARY', frames: [{ segment: 1, div: [1, 1], pixels: A }] }))).toThrow(
-      /^This DICOM-SEG gives no slice positions/
+      'This DICOM-SEG gives no slice positions, so it cannot be placed on the image.'
     );
   });
 
-  it('no slice positions, open series of the same size: placed by Dimension Index Values, and it says so', () => {
-    const out = readDicomSeg(
-      segFile({
-        type: 'BINARY',
-        frames: [
-          { segment: 1, div: [1, 4], pixels: B },
-          { segment: 1, div: [1, 1], pixels: A },
-        ],
-      }),
-      OPEN
-    );
-    expect([0, 1, 2, 3].map((k) => slice(out.mask, k))).toEqual([A, EMPTY, EMPTY, B]);
-    expect(out.note).toMatch(/no slice positions/);
+  it('no slice positions, open series of the same size: refused, not placed by Dimension Index Values (review M3)', () => {
+    // Index numbers can count from either end, so placing by them could flip the slices.
+    expect(() =>
+      readDicomSeg(
+        segFile({
+          type: 'BINARY',
+          frames: [
+            { segment: 1, div: [1, 4], pixels: B },
+            { segment: 1, div: [1, 1], pixels: A },
+          ],
+        }),
+        OPEN
+      )
+    ).toThrow('This DICOM-SEG gives no slice positions, so it cannot be placed on the image.');
   });
 
   it('frames in different orientations are refused', () => {

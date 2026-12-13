@@ -13,9 +13,10 @@
  *   3. resamples onto the grid of the series open in the viewer, through
  *      patient coordinates, so it lines up voxel for voxel with the masks
  *      read from the viewer.
- * Dimension Index Values are used only when no frame has a position, and
- * only onto an open series of the same size, with a note that says so. A SEG
- * that cannot be placed is refused with one plain sentence.
+ * A SEG whose frames give no position is refused (Dimension Index Values can
+ * count from either end). A SEG that is incomplete, cannot be placed, or
+ * whose segments hide one another is refused with one plain sentence; what
+ * had to be worked out is said in the load message (`note`).
  *
  * Whether the SEG belongs to the open series at all is `segReferenceProblem`
  * (seg-reference.ts), checked before this is called.
@@ -23,12 +24,15 @@
 
 import * as dcmjsDefault from 'dcmjs';
 import {
+  MAX_SEG_VOXELS,
+  TOO_LARGE,
   reconstructSegVolume,
   segStackGeometry,
   type FramePlane,
   type ImportedMask,
   type SegmentationKind,
   type SegFrame,
+  type SegOverlap,
 } from './dicom-reconstruct';
 import { resampleLabelsToGeometry } from '../ohif/bridge-core';
 import { parseDicomPart10 } from '../ohif/dicom-json';
@@ -53,7 +57,7 @@ export interface DicomSegReference extends ImportedMask {
   spacing: Vec3;
   /** SegmentNumber → SegmentLabel, for the segments that have one. */
   segmentNames: Record<number, string>;
-  /** Set when the frames were placed by Dimension Index Values (no positions in the file). */
+  /** What had to be worked out (slice step, overlaps, unchecked series), for the load message. */
   note?: string;
 }
 
@@ -72,12 +76,30 @@ function first(v: unknown): Record<string, unknown> | undefined {
   return asArray(v)[0] as Record<string, unknown> | undefined;
 }
 
-/** Whether the bytes are a DICOM file whose Modality is SEG (read up to the pixel data only). */
+const DEFLATE = '1.2.840.10008.1.2.1.99';
+const BIG_ENDIAN = '1.2.840.10008.1.2.2';
+const INCOMPLETE = 'This DICOM-SEG file is incomplete (its pixel data is cut short); copy or export it again.';
+const DAMAGED = 'A compressed frame of this DICOM-SEG is damaged; copy or export it again.';
+const UNREADABLE = 'This file could not be read as DICOM (it may be cut short, or not be a DICOM file); copy or export it again.';
+const DEFLATED = 'This DICOM file is deflate-compressed, which cannot be read here; save it uncompressed or RLE-compressed.';
+const UNCHECKED = 'This file does not say which series it belongs to; it was placed by its positions. Check it is for this study.';
+
+/** The file's transfer syntax is deflate (its data set cannot be parsed without inflating it). */
+function isDeflated(bytes: Uint8Array): boolean {
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 2048)));
+  return head.includes(DEFLATE);
+}
+
+/**
+ * Whether the bytes should go to the DICOM-SEG reader: a DICOM file whose
+ * Modality is SEG (read up to the pixel data only), or a deflated file, whose
+ * modality cannot be seen and which the reader refuses with a plain sentence.
+ */
 export function isDicomSeg(bytes: Uint8Array): boolean {
   try {
     return parseDicomPart10(bytes).Modality === 'SEG';
   } catch {
-    return false;
+    return isDeflated(bytes);
   }
 }
 
@@ -91,30 +113,39 @@ function parse(bytes: Uint8Array): { ds: Record<string, unknown>; transferSyntax
   };
 }
 
+/** The series open in the viewer, to say when the SEG could not be matched to it. */
+export interface OpenSeriesIds {
+  seriesInstanceUID: string;
+  frameOfReferenceUID?: string;
+}
+
 /**
  * Parse a DICOM-SEG to a label mask (label = segment number), with the
  * SegmentLabel of each segment that has one, so scores can name the labels.
  * With `target` (the open series' grid) the mask is on that grid; without,
  * on the SEG's own grid. Throws with one plain sentence when it cannot.
+ * `note` says what had to be worked out (slice step, overlaps, unchecked UIDs).
  */
-export function readDicomSeg(bytes: Uint8Array, target?: VolumeGeometry): DicomSegReference {
+export function readDicomSeg(bytes: Uint8Array, target?: VolumeGeometry, open?: OpenSeriesIds): DicomSegReference {
+  if (isDeflated(bytes)) throw new Error(DEFLATED);
   let ds: Record<string, unknown>;
   let transferSyntax: string;
   try {
     ({ ds, transferSyntax } = parse(bytes));
-  } catch (e) {
-    throw new Error(`Not a valid DICOM file (${(e as Error).message}).`);
+  } catch {
+    throw new Error(UNREADABLE);
   }
   if (ds.Modality !== 'SEG') {
     throw new Error(`DICOM Modality is "${String(ds.Modality)}", expected "SEG".`);
   }
+  if (transferSyntax === BIG_ENDIAN) throw new Error('This DICOM-SEG is stored big-endian, which cannot be read here; save it as little endian.');
   const rows = num(ds.Rows);
   const columns = num(ds.Columns);
   const numberOfFrames = num(ds.NumberOfFrames, 1);
   const bitsAllocated = num(ds.BitsAllocated, 1);
-  if (!rows || !columns || !numberOfFrames) {
-    throw new Error('This DICOM-SEG has no Rows, Columns or Number of Frames.');
-  }
+  if (!numberOfFrames) throw new Error('This DICOM-SEG has no frames.');
+  if (!rows || !columns) throw new Error('This DICOM-SEG does not give its Rows and Columns, so its pixels cannot be read.');
+  if (rows * columns * numberOfFrames > MAX_SEG_VOXELS) throw new Error(TOO_LARGE);
   const kind = segmentationKind(ds, bitsAllocated);
   const pixelData = pixels(ds.PixelData, transferSyntax, { rows, columns, frames: numberOfFrames, bitsAllocated });
 
@@ -127,42 +158,30 @@ export function readDicomSeg(bytes: Uint8Array, target?: VolumeGeometry): DicomS
   };
   const planes: FramePlane[] = [];
   const segments: number[] = [];
-  const dimIndex: Array<number | undefined> = [];
   for (let i = 0; i < numberOfFrames; i++) {
     const position = nums(fromGroups('PlanePositionSequence', 'ImagePositionPatient', i));
     const orientation = nums(fromGroups('PlaneOrientationSequence', 'ImageOrientationPatient', i)) ?? nums(ds.ImageOrientationPatient);
+    const pixelSpacing = nums(fromGroups('PixelMeasuresSequence', 'PixelSpacing', i)) ?? nums(ds.PixelSpacing);
+    const between = num(fromGroups('PixelMeasuresSequence', 'SpacingBetweenSlices', i), NaN);
+    const segId = first(perFrame[i]?.SegmentIdentificationSequence) ?? first(shared?.SegmentIdentificationSequence);
+    const segment = segId ? num(segId.ReferencedSegmentNumber, 1) : 1;
+    segments.push(segment);
     planes.push({
       ...(position && position.length >= 3 ? { position: position.slice(0, 3) as Vec3 } : {}),
       ...(orientation ? { orientation } : {}),
+      ...(pixelSpacing ? { pixelSpacing } : {}),
+      ...(Number.isFinite(between) ? { spacingBetweenSlices: between } : {}),
+      segment: kind === 'LABELMAP' ? 0 : segment,
     });
-    const segId = first(perFrame[i]?.SegmentIdentificationSequence) ?? first(shared?.SegmentIdentificationSequence);
-    segments.push(segId ? num(segId.ReferencedSegmentNumber, 1) : 1);
-    const div = nums(first(perFrame[i]?.FrameContentSequence)?.DimensionIndexValues);
-    dimIndex.push(div ? div[div.length - 1] : undefined);
   }
-  const pixelSpacing = nums(fromGroups('PixelMeasuresSequence', 'PixelSpacing', 0)) ?? nums(ds.PixelSpacing);
-  const between = num(fromGroups('PixelMeasuresSequence', 'SpacingBetweenSlices', 0), NaN);
-
-  let geometry: VolumeGeometry;
-  let z: number[];
-  let note: string | undefined;
-  if (planes.every((p) => !p.position)) {
-    // Last resort: Dimension Index Values, onto an open series of the same size.
-    const fitsTarget =
-      target &&
-      target.dims[0] === columns &&
-      target.dims[1] === rows &&
-      dimIndex.every((d) => d !== undefined && Number.isInteger(d) && d >= 1 && d <= target.dims[2]);
-    if (!fitsTarget) {
-      throw new Error('This DICOM-SEG gives no slice positions for its frames, so it cannot be placed on the image.');
-    }
-    geometry = target;
-    z = dimIndex.map((d) => d! - 1);
-    note = 'The file has no slice positions, so its frames were placed by their index numbers on the open series.';
-  } else {
-    const hints = [...(target && parallelSlices(target, planes) ? [target.spacing[2]] : []), ...(between > 0 ? [between] : [])];
-    ({ geometry, z } = segStackGeometry(planes, { rows, columns, ...(pixelSpacing ? { pixelSpacing } : {}), stepHints: hints }));
-  }
+  const thickness = num(fromGroups('PixelMeasuresSequence', 'SliceThickness', 0), NaN);
+  const stack = segStackGeometry(planes, {
+    rows,
+    columns,
+    ...(thickness > 0 ? { sliceThickness: thickness } : {}),
+    ...(target ? { target } : {}),
+  });
+  const { geometry, z } = stack;
 
   const frames: SegFrame[] = segments.map((segment, f) => ({ segment, z: z[f]! }));
   const own = reconstructSegVolume({
@@ -176,25 +195,51 @@ export function readDicomSeg(bytes: Uint8Array, target?: VolumeGeometry): DicomS
     frames,
   });
   const segmentNames = namesOf(ds);
-  if (!target || geometry === target) {
-    return { mask: own.mask, dims: [...geometry.dims] as Vec3, spacing: [...geometry.spacing] as Vec3, segmentNames, ...(note ? { note } : {}) };
-  }
-  // SEG grid → open series grid, through patient coordinates (nearest neighbour).
-  const onTarget = resampleLabelsToGeometry(
-    { labels: own.mask, dims: geometry.dims, affineRas: affineRasToLps(geometryToAffine(geometry)) },
-    target
-  );
-  return { mask: Uint8Array.from(onTarget), dims: [...target.dims] as Vec3, spacing: [...target.spacing] as Vec3, segmentNames };
+  const notes = [stack.note, overlapNote(own.mask, own.overlaps, segmentNames), uidNote(ds, open)].filter(Boolean).join(' ');
+  const out = target
+    ? Uint8Array.from(
+        // SEG grid → open series grid, through patient coordinates (nearest neighbour).
+        resampleLabelsToGeometry({ labels: own.mask, dims: geometry.dims, affineRas: affineRasToLps(geometryToAffine(geometry)) }, target)
+      )
+    : own.mask;
+  const grid = target ?? geometry;
+  return { mask: out, dims: [...grid.dims] as Vec3, spacing: [...grid.spacing] as Vec3, segmentNames, ...(notes ? { note: notes } : {}) };
 }
 
-/** The open series' slices run along the SEG's frame normal. */
-function parallelSlices(target: VolumeGeometry, planes: FramePlane[]): boolean {
-  const o = planes.find((p) => p.orientation)?.orientation;
-  if (!o) return false;
-  const n = [o[1]! * o[5]! - o[2]! * o[4]!, o[2]! * o[3]! - o[0]! * o[5]!, o[0]! * o[4]! - o[1]! * o[3]!];
-  const k = target.direction.slice(6, 9);
-  const len = Math.hypot(n[0]!, n[1]!, n[2]!) * Math.hypot(k[0]!, k[1]!, k[2]!);
-  return len > 0 && Math.abs(Math.abs(n[0]! * k[0]! + n[1]! * k[1]! + n[2]! * k[2]!) / len - 1) < 1e-3;
+function segmentName(n: number, names: Record<number, string>): string {
+  return names[n] ? `Segment ${n} (${names[n]})` : `Segment ${n}`;
+}
+
+/** One sentence per overlap; refuses when a segment is left with no voxel. */
+function overlapNote(mask: Uint8Array, overlaps: SegOverlap[], names: Record<number, string>): string {
+  if (overlaps.length === 0) return '';
+  const left = new Map<number, number>();
+  for (const v of mask) if (v) left.set(v, (left.get(v) ?? 0) + 1);
+  const lowerName = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+  for (const o of overlaps) {
+    if (!left.get(o.lost)) {
+      throw new Error(
+        `${segmentName(o.lost, names)} lies entirely inside ${lowerName(segmentName(o.kept, names))} in this DICOM-SEG, and a reference holds one label per voxel; save the segments as separate files and score them one at a time.`
+      );
+    }
+  }
+  return overlaps
+    .map(
+      (o) =>
+        `${segmentName(o.lost, names)} overlaps ${lowerName(segmentName(o.kept, names))} in ${o.voxels.toLocaleString('en')} voxel${o.voxels === 1 ? '' : 's'}; segment ${o.kept} is kept there.`
+    )
+    .join(' ');
+}
+
+/** Said when neither the referenced series nor the frame of reference could be matched to the open series. */
+function uidNote(ds: Record<string, unknown>, open: OpenSeriesIds | undefined): string {
+  if (!open) return '';
+  const series = asArray(ds.ReferencedSeriesSequence).some((it) => {
+    const u = (it as { SeriesInstanceUID?: unknown } | undefined)?.SeriesInstanceUID;
+    return typeof u === 'string' && u.length > 0;
+  });
+  const frame = typeof ds.FrameOfReferenceUID === 'string' && ds.FrameOfReferenceUID.length > 0;
+  return series || (frame && open.frameOfReferenceUID) ? '' : UNCHECKED;
 }
 
 function segmentationKind(ds: Record<string, unknown>, bitsAllocated: number): SegmentationKind {
@@ -203,7 +248,7 @@ function segmentationKind(ds: Record<string, unknown>, bitsAllocated: number): S
     if (bitsAllocated === 1 && t !== 'BINARY') throw new Error(`This DICOM-SEG is ${t} with 1 bit per pixel, which is not valid.`);
     if (bitsAllocated === 16 && t !== 'LABELMAP') throw new Error(`This DICOM-SEG is ${t} with 16 bits per pixel, which is not valid.`);
     if (bitsAllocated !== 1 && bitsAllocated !== 8 && bitsAllocated !== 16) {
-      throw new Error(`This DICOM-SEG has ${bitsAllocated} bits per pixel, which cannot be read.`);
+      throw new Error(`This DICOM-SEG has ${bitsAllocated} bits per pixel; only 1, 8 and 16 can be read.`);
     }
     return t;
   }
@@ -211,16 +256,23 @@ function segmentationKind(ds: Record<string, unknown>, bitsAllocated: number): S
   throw new Error('This DICOM-SEG does not say its Segmentation Type (BINARY, FRACTIONAL or LABELMAP), so its pixels cannot be read.');
 }
 
-/** The pixel bytes of all frames, uncompressed. */
+/** The pixel bytes of all frames, uncompressed; refused when the file holds fewer than the frames need. */
 function pixels(v: unknown, transferSyntax: string, f: { rows: number; columns: number; frames: number; bitsAllocated: number }): Uint8Array {
   const fragments = frameBuffers(v);
-  if (fragments.length === 0) throw new Error('This DICOM-SEG has no pixel data.');
-  if (transferSyntax === EXPLICIT_LE || transferSyntax === IMPLICIT_LE) return concat(fragments);
+  if (fragments.length === 0) throw new Error(INCOMPLETE);
+  const framePixels = f.rows * f.columns;
+  if (transferSyntax === EXPLICIT_LE || transferSyntax === IMPLICIT_LE) {
+    const data = concat(fragments);
+    if (data.length < Math.ceil((framePixels * f.frames * f.bitsAllocated) / 8)) throw new Error(INCOMPLETE);
+    return data;
+  }
   if (transferSyntax === RLE_LOSSLESS) {
-    if (f.bitsAllocated === 1) throw new Error('This DICOM-SEG stores 1-bit pixels RLE-compressed, which cannot be read.');
-    if (fragments.length !== f.frames) throw new Error('The compressed frames of this DICOM-SEG do not match its Number of Frames.');
+    if (f.bitsAllocated === 1) {
+      throw new Error('This DICOM-SEG stores 1-bit pixels RLE-compressed, which cannot be read here; save it uncompressed.');
+    }
+    if (fragments.length < f.frames) throw new Error(INCOMPLETE);
+    if (fragments.length > f.frames) throw new Error(DAMAGED);
     const bytesPer = f.bitsAllocated / 8;
-    const framePixels = f.rows * f.columns;
     const out = new Uint8Array(framePixels * bytesPer * f.frames);
     fragments.forEach((frag, i) => out.set(decodeRleFrame(frag, framePixels, bytesPer), i * framePixels * bytesPer));
     return out;
@@ -231,17 +283,19 @@ function pixels(v: unknown, transferSyntax: string, f: { rows: number; columns: 
 /**
  * One DICOM RLE Lossless frame (PS3.5 Annex G): a 64-byte header with the
  * segment offsets, then one PackBits segment per byte of a pixel, most
- * significant byte first. Returns little-endian pixels.
+ * significant byte first. Every segment must lie inside the frame and give
+ * exactly one byte per pixel. Returns little-endian pixels.
  */
 function decodeRleFrame(frame: Uint8Array, pixelCount: number, bytesPerPixel: number): Uint8Array {
-  if (frame.length < 64) throw new Error('A compressed frame of this DICOM-SEG is cut short.');
+  if (frame.length <= 64) throw new Error(INCOMPLETE);
   const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
   const count = view.getUint32(0, true);
-  if (count !== bytesPerPixel) throw new Error('A compressed frame of this DICOM-SEG has an unexpected layout.');
+  if (count !== bytesPerPixel) throw new Error(DAMAGED);
   const out = new Uint8Array(pixelCount * bytesPerPixel);
   for (let s = 0; s < count; s++) {
     const start = view.getUint32(4 + 4 * s, true);
     const end = s + 1 < count ? view.getUint32(8 + 4 * s, true) : frame.length;
+    if (start < 64 || start >= end || end > frame.length) throw new Error(DAMAGED);
     // Segment s holds byte (count - 1 - s) of each little-endian pixel.
     const byte = count - 1 - s;
     let p = start;
@@ -249,12 +303,15 @@ function decodeRleFrame(frame: Uint8Array, pixelCount: number, bytesPerPixel: nu
     while (p < end && o < pixelCount) {
       const n = (frame[p++]! << 24) >> 24;
       if (n >= 0) {
-        for (let k = 0; k <= n && o < pixelCount && p < end; k++) out[o++ * bytesPerPixel + byte] = frame[p++]!;
+        if (p + n + 1 > end) throw new Error(INCOMPLETE);
+        for (let k = 0; k <= n && o < pixelCount; k++) out[o++ * bytesPerPixel + byte] = frame[p++]!;
       } else if (n !== -128) {
+        if (p >= end) throw new Error(INCOMPLETE);
         const b = frame[p++]!;
         for (let k = 0; k < 1 - n && o < pixelCount; k++) out[o++ * bytesPerPixel + byte] = b;
       }
     }
+    if (o < pixelCount) throw new Error(INCOMPLETE);
   }
   return out;
 }
