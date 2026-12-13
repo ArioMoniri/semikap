@@ -133,6 +133,43 @@ test('four readers and an AI column: set up in four steps, placed on the readers
   expect(errors).toEqual([]);
 });
 
+test('a large table: "Working out the interval…" with progress and Cancel, then "Work it out" gives the result (#161)', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/#/evaluate/new/type');
+  await setup(page).getByRole('radio', { name: /^Readers vs AI/ }).check();
+  await setup(page).getByRole('button', { name: /^Next: choose the cases/ }).click();
+  // 20,000 cases and four readers: the bootstrap takes long enough to see it working and cancel it.
+  const rows = Array.from({ length: 20_000 }, (_, i) => {
+    const t = i % 2 ? 'present' : 'absent';
+    const flip = (on: boolean) => (on ? (t === 'present' ? 'absent' : 'present') : t);
+    return [`c${i}`, t, flip(i % 7 === 0), flip(i % 11 === 0), flip(i % 13 === 0), flip(i % 9 === 0)].join(',');
+  });
+  const csv = ['case,R1,R2,R3,R4,AI', ...rows, ''].join('\n');
+  await setup(page).getByTestId('reads-file').setInputFiles({ name: 'large.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await expect(setup(page)).toContainText(/20,?000 cases, 4 readers/);
+  await setup(page).getByRole('button', { name: 'Add these reads' }).click();
+  await setup(page).getByRole('button', { name: /^Next: choose the models/ }).click();
+  await setup(page).getByRole('checkbox', { name: /^AI/ }).check();
+  await setup(page).getByRole('button', { name: /^Next: review and run/ }).click();
+  await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
+
+  const working = page.getByTestId('readers-working');
+  await expect(working.getByRole('status')).toHaveText('Working out the interval…');
+  await expect(working.getByRole('progressbar', { name: 'Working out the interval' })).toBeVisible();
+  // No number before the result.
+  await expect(page.getByTestId('readers-sentence')).toHaveCount(0);
+  await working.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(working.getByRole('status')).toHaveText('The interval was not worked out.');
+  await expect(page.getByTestId('readers-sentence')).toHaveCount(0);
+  await working.getByRole('button', { name: 'Work it out', exact: true }).click();
+  const summary = page.getByRole('region', { name: 'Summary', exact: true });
+  await expect(summary.getByTestId('readers-sentence')).toBeVisible({ timeout: 60_000 });
+  await expect(summary.locator('[data-chip]')).not.toBeEmpty();
+  await expect(working).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('fewer than three readers or ten cases says so instead of placing the AI', async ({ page }) => {
   await page.goto('/#/evaluate/new/type');
   await setup(page).getByRole('radio', { name: /^Readers vs AI/ }).check();
