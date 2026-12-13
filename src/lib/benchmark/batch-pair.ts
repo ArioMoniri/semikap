@@ -306,7 +306,7 @@ function mappingRecord(mapping: BatchMapping, modelLabels: Readonly<Record<numbe
   const byLabel = new Map(mapping.rows.map((r) => [r.to, r.from]));
   return {
     list: mapping.list.schema.name,
-    rows: orderedLabels(mapping.list).map((l) => ({ label: l.name, from: (byLabel.get(l.value) ?? []).map((v) => modelLabelName(modelLabels, v)) })),
+    rows: orderedLabels(mapping.list).map((l) => ({ label: l.name, from: (byLabel.get(l.value) ?? []).map((v) => modelLabelName(modelLabels, v)), value: l.value })),
     leftOut: unusedModelLabels(modelLabels, mapping.rows).map((l) => modelLabelName(modelLabels, l.value)),
   };
 }
