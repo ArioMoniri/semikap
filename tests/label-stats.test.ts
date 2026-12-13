@@ -15,6 +15,7 @@ import {
   labelSummary,
   rankedPairs,
   sortedQuantile,
+  type LabelNamer,
 } from '../src/lib/insights/label-stats';
 import { quantile } from '../src/lib/plots/kit';
 import type { SegMetrics } from '../src/lib/metrics/segmentation';
@@ -49,9 +50,11 @@ function rec(
   caseId: string,
   model: string,
   labels: Record<number, Vol>,
-  extra: Partial<BenchmarkRecord['case']> = {}
+  extra: Partial<BenchmarkRecord['case']> = {},
+  more: Partial<BenchmarkRecord> = {}
 ): BenchmarkRecord {
   return {
+    ...more,
     schema: 'tamias.benchmark.v1',
     id: `r${n++}`,
     profileId: 'p',
@@ -81,22 +84,23 @@ const FIVE: BenchmarkRecord[] = [
   rec('c5', 'A', { 1: ml(1000), 2: ml(0), 3: ml(0) }),
 ];
 
+/** One label, one case per value (in mL), ids c1, c2, … */
+const oneLabel = (mls: number[]) => mls.map((v, i) => rec(`c${i + 1}`, 'A', { 1: ml(v * 10) }));
+
 describe('labelSummary', () => {
-  it('gives present, share, median, 10th and 90th percentile, min, max and outliers, as worked out by hand', () => {
+  it('gives present, share, median, min, max and outliers, as worked out by hand', () => {
     const s = labelSummary(FIVE, REFERENCE);
     expect(s.cases).toBe(5);
-    expect(s.labels.map((l) => l.label)).toEqual([1, 2, 3]);
+    expect(s.labels.map((l) => l.name)).toEqual(['Label 1', 'Label 2', 'Label 3']);
     const one = s.labels[0]!;
     expect(one.unit).toBe('mL');
     expect(one.present).toBe(5);
+    expect(one.known).toBe(5);
     expect(one.share).toBe(1);
     // Sorted 2, 4, 6, 8, 100. Linear interpolation between ranks (numpy's default):
-    // position (n − 1)·p = 4p. Median at 2 → 6. p10 at 0.4 → 2 + 0.4·2 = 2.8.
-    // p90 at 3.6 → 8 + 0.6·92 = 63.2. Q1 at 1 → 4, Q3 at 3 → 8, IQR 4,
-    // fences 4 − 6 = −2 and 8 + 6 = 14: only 100 (c5) is beyond.
+    // position (n − 1)·p = 4p. Median at 2 → 6. Q1 at 1 → 4, Q3 at 3 → 8, IQR 4,
+    // fences 4 − 6 = −2 and 8 + 6 = 14: 100 (c5) is beyond, and above 2 × the median (12).
     expect(one.median).toBe(6);
-    expect(one.p10).toBeCloseTo(2.8, 12);
-    expect(one.p90).toBeCloseTo(63.2, 12);
     expect(one.q1).toBe(4);
     expect(one.q3).toBe(8);
     expect(one.min).toBe(2);
@@ -108,56 +112,91 @@ describe('labelSummary', () => {
     const two = s.labels[1]!;
     expect(two.present).toBe(2);
     expect(two.share).toBeCloseTo(2 / 5, 12);
-    // 5 and 7 mL: median 6; p10 at 0.1 → 5.2; p90 at 0.9 → 6.8.
     expect(two.median).toBe(6);
-    expect(two.p10).toBeCloseTo(5.2, 12);
-    expect(two.p90).toBeCloseTo(6.8, 12);
     // Fewer than 4 cases: no outlier rule.
     expect(two.fences).toBeNull();
     expect(two.outliers).toEqual([]);
-    // Absent cases are left out of the values but counted in the share's denominator.
-    expect(two.values.map((v) => v.caseId)).toEqual(['c1', 'c2']);
+    // Absent cases are left out of the sizes but counted in the share's denominator.
+    expect(two.sizes.map((v) => v.caseId)).toEqual(['c1', 'c2']);
+  });
+
+  it('gives the 10th and 90th percentile only from 10 cases with a size', () => {
+    // 5 cases: not shown.
+    const five = labelSummary(FIVE, REFERENCE).labels[0]!;
+    expect(five.p10).toBeNaN();
+    expect(five.p90).toBeNaN();
+    // 9 cases: still not; median, smallest and largest stay.
+    const nine = labelSummary(oneLabel([1, 2, 3, 4, 5, 6, 7, 8, 9]), REFERENCE).labels[0]!;
+    expect(nine.p10).toBeNaN();
+    expect(nine.median).toBe(5);
+    expect([nine.min, nine.max]).toEqual([1, 9]);
+    // 12 cases 1 … 12: position 11p. p10 at 1.1 → 2 + 0.1 = 2.1; p90 at 9.9 → 10 + 0.9 = 10.9.
+    const twelve = labelSummary(oneLabel([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]), REFERENCE).labels[0]!;
+    expect(twelve.p10).toBeCloseTo(2.1, 12);
+    expect(twelve.p90).toBeCloseTo(10.9, 12);
+    expect(twelve.median).toBe(6.5);
+  });
+
+  it('flags a case only beyond the fences and outside half to twice the median', () => {
+    const at = (mls: number[]) => labelSummary(oneLabel(mls), REFERENCE).labels[0]!.outliers.map((o) => o.value);
+    const nines = Array<number>(9).fill(10);
+    // IQR 0, so 11 and 14 are beyond the fences, but within 5 to 20 (half to twice the median 10): a tight label is not flagged.
+    expect(at([...nines.slice(0, 8), 11, 14])).toEqual([]);
+    // 25 is above twice the median: flagged.
+    expect(at([...nines, 25])).toEqual([25]);
+    // Low side: 6 is within half the median, 4 is below it.
+    expect(at([...nines, 6])).toEqual([]);
+    expect(at([...nines, 4])).toEqual([4]);
   });
 
   it('a label scored everywhere and present nowhere has 0 present and no figures', () => {
     const three = labelSummary(FIVE, REFERENCE).labels[2]!;
     expect(three.present).toBe(0);
     expect(three.share).toBe(0);
-    expect(three.values).toEqual([]);
+    expect(three.sizes).toEqual([]);
     for (const k of ['median', 'p10', 'p90', 'min', 'max'] as const) expect(three[k]).toBeNaN();
     expect(three.outliers).toEqual([]);
   });
 
-  it('records without mL fall back to voxels for the whole label, and say how many', () => {
+  it('keeps mL for the rows that have it; rows without mL count as present but have no size', () => {
     const recs = [
-      rec('c1', 'A', { 1: ml(20), 2: ml(10) }),
-      rec('c2', 'A', { 1: { ref: 40 }, 2: ml(30) }),
+      rec('c1', 'A', { 1: ml(20), 2: { ref: 10 } }),
+      rec('c2', 'A', { 1: { ref: 40 }, 2: { ref: 30 } }),
       rec('c3', 'A', { 1: ml(60), 2: { ref: 0 } }),
     ];
-    const s = labelSummary(recs, REFERENCE);
-    const [one, two] = s.labels;
-    // c2 has no mL for label 1: label 1 is in voxels, c1 and c3 too (never 2 mL next to 40 voxels).
-    expect(one!.unit).toBe('voxels');
+    const [one, two] = labelSummary(recs, REFERENCE).labels;
+    // c2 has no mL for label 1: label 1 stays in mL, c2 counts for the share but has no size.
+    expect(one!.unit).toBe('mL');
     expect(one!.lackingMl).toBe(1);
-    expect(one!.values.map((v) => v.value)).toEqual([20, 40, 60]);
-    expect(one!.median).toBe(40);
-    // Label 2: c3 has 0 voxels and no mL; 0 voxels is 0 mL, so label 2 stays in mL.
-    expect(two!.unit).toBe('mL');
+    expect(one!.present).toBe(3);
+    expect(one!.share).toBe(1);
+    expect(one!.sizes.map((v) => v.value)).toEqual([2, 6]);
+    expect(one!.median).toBe(4);
+    // Label 2 has no mL in any row: voxels, said to be possibly of different sizes.
+    expect(two!.unit).toBe('voxels');
     expect(two!.lackingMl).toBe(0);
     expect(two!.present).toBe(2);
-    expect(two!.values.map((v) => v.value)).toEqual([1, 3]);
+    expect(two!.sizes.map((v) => v.value)).toEqual([10, 30]);
   });
 
-  it('imported scores with no volume count as "no volume", not as absent', () => {
-    const recs = [
-      rec('c1', 'A', { 1: { ref: NaN, pred: NaN } }),
-      rec('c2', 'A', { 1: { ref: NaN, pred: NaN } }),
-    ];
-    const one = labelSummary(recs, REFERENCE).labels[0]!;
-    expect(one.cases).toBe(2);
-    expect(one.present).toBe(0);
-    expect(one.noValue).toBe(2);
-    expect(one.unit).toBe('voxels');
+  it('rows with no stored volume are left out of the share and are not "lacking mL"', () => {
+    const scored = Array.from({ length: 10 }, (_, i) => rec(`s${i}`, 'A', { 1: ml(10 + i) }));
+    const imported = Array.from({ length: 10 }, (_, i) => rec(`i${i}`, 'A', { 1: { ref: NaN, pred: NaN } }));
+    const one = labelSummary([...scored, ...imported], REFERENCE).labels[0]!;
+    expect(one.cases).toBe(20);
+    expect(one.noValue).toBe(10);
+    expect(one.known).toBe(10);
+    expect(one.present).toBe(10);
+    // 10 of the 10 cases with a stored volume, not 10 of 20.
+    expect(one.share).toBe(1);
+    expect(one.lackingMl).toBe(0);
+    expect(one.unit).toBe('mL');
+
+    const none = labelSummary(imported, REFERENCE).labels[0]!;
+    expect(none.known).toBe(0);
+    expect(none.present).toBe(0);
+    expect(none.share).toBeNaN();
+    expect(none.lackingMl).toBe(0);
   });
 
   it('two models over the same three cases count the reference once per case', () => {
@@ -172,36 +211,74 @@ describe('labelSummary', () => {
     ];
     const ref = labelSummary(recs, REFERENCE);
     expect(ref.cases).toBe(3);
+    expect(ref.refConflicts).toBe(0);
     expect(ref.labels[0]!.present).toBe(2);
-    expect(ref.labels[0]!.values).toEqual([
+    expect(ref.labels[0]!.sizes).toEqual([
       { caseId: 'case1', value: 1 },
       { caseId: 'case2', value: 2 },
     ]);
-    // A model's own predicted volumes.
     const a = labelSummary(recs, 'A@1');
     expect(a.cases).toBe(3);
     expect(a.labels[0]!.present).toBe(3);
-    expect(a.labels[0]!.values.map((v) => v.value)).toEqual([1.2, 2.5, 0.3]);
+    expect(a.labels[0]!.sizes.map((v) => v.value)).toEqual([1.2, 2.5, 0.3]);
     const b = labelSummary(recs, 'B@1');
     expect(b.labels[0]!.present).toBe(1);
     expect(b.labels[0]!.median).toBe(0.8);
     expect(labelSources(recs)).toEqual(['A@1', 'B@1']);
   });
 
+  it("a model's case uses its last record", () => {
+    const recs = [rec('c1', 'A', { 1: { ref: 10, pred: 10, refMl: 1, predMl: 1 } }), rec('c1', 'A', { 1: { ref: 10, pred: 30, refMl: 1, predMl: 3 } })];
+    expect(labelSummary(recs, 'A@1').labels[0]!.sizes).toEqual([{ caseId: 'c1', value: 3 }]);
+  });
+
+  it('a reference that differs between models is taken from the first record and counted', () => {
+    const recs = [
+      rec('c1', 'A', { 1: { ref: 10, refMl: 1 } }),
+      rec('c1', 'B', { 1: { ref: 12, refMl: 1.2 } }),
+      rec('c2', 'A', { 1: { ref: 20, refMl: 2 } }),
+      rec('c2', 'B', { 1: { ref: 20, refMl: 2 } }),
+    ];
+    const s = labelSummary(recs, REFERENCE);
+    expect(s.refConflicts).toBe(1);
+    expect(s.labels[0]!.sizes).toEqual([
+      { caseId: 'c1', value: 1 },
+      { caseId: 'c2', value: 2 },
+    ]);
+  });
+
+  it('merges labels by name when result sets number them differently', () => {
+    // Set X calls 1 Liver and 2 Spleen; set Y the other way round.
+    const lists: Record<string, Record<number, string>> = { X: { 1: 'Liver', 2: 'Spleen' }, Y: { 1: 'Spleen', 2: 'Liver' } };
+    const namer: LabelNamer = (r, v) => lists[r.labelListId ?? '']?.[v];
+    const recs = [
+      rec('x1', 'A', { 1: ml(100), 2: ml(10) }, {}, { labelListId: 'X', datasetName: 'x.csv' }),
+      rec('y1', 'A', { 1: ml(20), 2: ml(200) }, {}, { labelListId: 'Y', datasetName: 'y.csv' }),
+      // A label no list names keeps its number.
+      rec('y2', 'A', { 3: ml(5) }, {}, { labelListId: 'Y', datasetName: 'y.csv' }),
+    ];
+    const s = labelSummary(recs, REFERENCE, namer);
+    expect(s.labels.map((l) => [l.name, l.sizes.map((v) => v.value)])).toEqual([
+      ['Liver', [10, 20]],
+      ['Spleen', [1, 2]],
+      ['Label 3', [0.5]],
+    ]);
+    // Without names the values are the labels.
+    expect(labelSummary(recs, REFERENCE).labels.map((l) => l.name)).toEqual(['Label 1', 'Label 2', 'Label 3']);
+  });
+
   it('records with no segmentation give no cases and no labels', () => {
-    const cls: BenchmarkRecord = {
-      ...rec('c1', 'A', {}),
-      task: 'classification',
-      segmentation: undefined,
-    };
+    const cls: BenchmarkRecord = { ...rec('c1', 'A', {}), task: 'classification', segmentation: undefined };
     expect(labelSummary([cls], REFERENCE)).toMatchObject({ cases: 0, labels: [] });
     expect(labelSources([cls])).toEqual([]);
   });
 
-  it('is memoised on the records array and the source', () => {
+  it('is memoised on the records array, the source and the namer', () => {
     expect(labelSummary(FIVE, REFERENCE)).toBe(labelSummary(FIVE, REFERENCE));
     expect(labelSummary(FIVE, 'A@1')).not.toBe(labelSummary(FIVE, REFERENCE));
     expect(labelSummary([...FIVE], REFERENCE)).not.toBe(labelSummary(FIVE, REFERENCE));
+    const namer: LabelNamer = () => undefined;
+    expect(labelSummary(FIVE, REFERENCE, namer)).toBe(labelSummary(FIVE, REFERENCE, namer));
   });
 });
 
@@ -209,8 +286,7 @@ describe('sortedQuantile', () => {
   it("gives the same numbers as the chart kit's quantile", () => {
     const values = Array.from({ length: 37 }, (_, i) => ((i * 7919) % 101) / 3);
     const sorted = [...values].sort((a, b) => a - b);
-    for (const p of [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1])
-      expect(sortedQuantile(sorted, p)).toBe(quantile(values, p));
+    for (const p of [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1]) expect(sortedQuantile(sorted, p)).toBe(quantile(values, p));
     expect(sortedQuantile([], 0.5)).toBeNaN();
   });
 });
@@ -218,7 +294,7 @@ describe('sortedQuantile', () => {
 describe('coOccurrence', () => {
   it('gives row-conditional shares with counts; the diagonal is the present count', () => {
     const co = coOccurrence(FIVE, REFERENCE);
-    expect(co.labels).toEqual([1, 2, 3]);
+    expect(co.labels).toEqual(['Label 1', 'Label 2', 'Label 3']);
     const s = labelSummary(FIVE, REFERENCE);
     co.labels.forEach((_, i) => expect(co.both[i]![i]).toBe(s.labels[i]!.present));
     // Of the 5 cases with label 1, 2 (c1, c2) have label 2: 2 / 5.
@@ -231,15 +307,12 @@ describe('coOccurrence', () => {
     expect(co.share[0]![2]).toBe(0);
   });
 
-  it('ranks ordered pairs, strongest first', () => {
+  it('ranks ordered pairs, strongest first, leaving out labels in no case', () => {
     const pairs = rankedPairs(coOccurrence(FIVE, REFERENCE));
-    // Rows with cases: label 1 (→2: 0.4, →3: 0) and label 2 (→1: 1, →3: 0).
+    // Label 3 is in no case: no pair has it at either end.
     expect(pairs.map((p) => [p.from, p.to, p.share])).toEqual([
-      [2, 1, 1],
-      [1, 2, 0.4],
-      // Equal shares: the row with more cases first.
-      [1, 3, 0],
-      [2, 3, 0],
+      ['Label 2', 'Label 1', 1],
+      ['Label 1', 'Label 2', 0.4],
     ]);
     expect(pairs[0]).toMatchObject({ both: 2, of: 2 });
   });

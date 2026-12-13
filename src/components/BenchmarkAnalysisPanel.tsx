@@ -334,8 +334,9 @@ export function BenchmarkAnalysisPanel({
         )}
       </div>
 
-      <LabelInsights records={records} />
-
+      {/* One slot with the audit line, so the section's other children keep the ids React gives them. */}
+      <>
+      <LabelInsights records={records} id={subgroups ? 'analysis' : 'comparison'} />
       {/* Network audit from this session's resource timings (doc §4.10). */}
       <p className={netAudit.uploadedExternally ? 'text-body-sm text-danger' : 'text-body-sm text-muted'}>
         Network this session: {count(netAudit.total, 'request')},{' '}
@@ -343,6 +344,7 @@ export function BenchmarkAnalysisPanel({
         {netAudit.uploadedExternally ? 'An external upload was detected.' : 'No images or results were uploaded.'}
         {netAudit.externalHosts.length > 0 ? ` External hosts: ${netAudit.externalHosts.slice(0, 5).join(', ')}.` : ''}
       </p>
+      </>
     </section>
   );
 }

@@ -14,6 +14,11 @@ import { BANDS, NARROW_BANDS, readChestCt, slabCounts, type Band } from './real-
  * The bundled example results (e2e/comparison-page.spec.ts's comparison) are
  * scores only, made up and without volumes: the section shows their one label
  * and says the volumes are not stored.
+ *
+ * Conventions checked here (corrected after the review of PR 181): the count
+ * is of the cases with a stored volume; the 10th to 90th percentile needs 10
+ * cases with the label; an outlier is beyond Tukey's fences and also outside
+ * half to twice the label's median.
  */
 
 const PROFILE = 'local-default';
@@ -114,12 +119,27 @@ function stats(byCase: Map<string, number>) {
   const present = [...byCase].filter(([, v]) => v > 0);
   const vs = present.map(([, v]) => v);
   const [a, b] = [q7(vs, 0.25), q7(vs, 0.75)];
+  const median = q7(vs, 0.5);
   const outliers =
     vs.length >= 4
-      ? present.filter(([, v]) => v < a - 1.5 * (b - a) || v > b + 1.5 * (b - a)).map(([id]) => id)
+      ? present
+          .filter(([, v]) => v < a - 1.5 * (b - a) || v > b + 1.5 * (b - a))
+          .filter(([, v]) => v < median / 2 || v > median * 2)
+          .map(([id]) => id)
       : [];
-  return { present: vs.length, median: q7(vs, 0.5), p10: q7(vs, 0.1), p90: q7(vs, 0.9), outliers };
+  const spread = vs.length >= 10;
+  return {
+    present: vs.length,
+    median,
+    min: Math.min(...vs),
+    max: Math.max(...vs),
+    p10: spread ? q7(vs, 0.1) : NaN,
+    p90: spread ? q7(vs, 0.9) : NaN,
+    outliers,
+  };
 }
+/** A number as the CSV writes it: whole, or to `digits` significant figures. */
+const csvNum = (v: number, digits = 6) => (Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(digits))));
 /** mL as the section writes it: 3 significant figures, whole numbers from 100. */
 const ml = (v: number) => (v >= 100 ? v.toFixed(0) : v.toPrecision(3));
 
@@ -199,7 +219,7 @@ async function openFromSummary(page: Page): Promise<Locator> {
     .getByRole('tab', { name: /^Subgroups/ })
     .click();
   await page.getByRole('button', { name: 'More analysis' }).click();
-  const section = page.getByTestId('label-insights');
+  const section = page.getByTestId('label-insights-comparison');
   await expect(section).toBeVisible();
   return section;
 }
@@ -238,18 +258,26 @@ test("real CT volumes: one row per label, outliers named and ringed, a model's o
   const table = section.getByRole('table', { name: 'Labels in this set' });
   const rows = table.locator('tbody tr');
   await expect(rows).toHaveCount(BANDS.length);
+  // Dense is in fewer than 10 cases: no 10th to 90th percentile for it.
+  expect(all.find((s) => s.band.name === 'Dense')!.present).toBeLessThan(10);
   for (const [i, s] of all.entries()) {
     const row = rows.nth(i);
     await expect(row.getByRole('cell').nth(0)).toHaveText(s.band.name);
     await expect(row.getByRole('cell').nth(1)).toHaveText(
       `${s.present} of ${data.cases.length} (${Math.round((s.present / data.cases.length) * 100)}%)`
     );
-    await expect(row.getByRole('cell').nth(2)).toHaveText(`${ml(s.median)} mL`);
-    await expect(row.getByRole('cell').nth(3)).toHaveText(`${ml(s.p10)} to ${ml(s.p90)} mL`);
+    await expect(row.getByRole('cell').nth(2)).toHaveText(String(s.outliers.length));
+    await expect(row.getByRole('cell').nth(3)).toHaveText(`${ml(s.median)} mL`);
+    await expect(row.getByRole('cell').nth(4)).toHaveText(
+      Number.isFinite(s.p10) ? `${ml(s.p10)} to ${ml(s.p90)} mL` : '–'
+    );
   }
 
-  // Outliers: named in text, and one hollow ring each in the strip.
+  // Outliers: named in text, with the rule, and one hollow ring each in the strip.
   const text = section.getByTestId('label-outliers');
+  await expect(text).toContainText(
+    'Outside 1.5 × IQR of the label’s volumes and outside half to twice its median:'
+  );
   for (const s of all) for (const id of s.outliers) await expect(text).toContainText(id);
   const strip = section.getByRole('region', { name: 'Size by label' });
   const totalOutliers = all.reduce((n, s) => n + s.outliers.length, 0);
@@ -269,6 +297,16 @@ test("real CT volumes: one row per label, outliers named and ringed, a model's o
   );
   expect(summaryCsv.name).toBe('labels-in-this-set.csv');
   expect(summaryCsv.lines).toHaveLength(BANDS.length + 1);
+  expect(summaryCsv.lines[0]).toBe(
+    'Label,Unit,Cases with results,Cases with no volume,Cases with a volume,Cases with the label,Share,Cases with the label but no mL,Median,10th percentile,90th percentile,Smallest,Largest,Outliers (outside 1.5 × IQR of the label’s volumes and outside half to twice its median)'
+  );
+  const n = data.cases.length;
+  {
+    const d = all.find((s) => s.band.name === 'Dense')!;
+    expect(summaryCsv.lines[BANDS.findIndex((b) => b.name === 'Dense') + 1]).toBe(
+      `Dense,mL,${n},0,${n},${d.present},${csvNum(d.present / n, 4)},0,${csvNum(d.median)},,,${csvNum(d.min)},${csvNum(d.max)},${d.outliers.join(' ')}`
+    );
+  }
   const stripCsv = await csvOf(page, strip.getByRole('button', { name: 'More for Size by label' }));
   expect(stripCsv.name).toBe('label-sizes-ml.csv');
   expect(stripCsv.lines).toHaveLength(all.reduce((n, s) => n + s.present, 0) + 1);
@@ -293,6 +331,19 @@ test("real CT volumes: one row per label, outliers named and ringed, a model's o
   await expect(
     grid.getByRole('row', { name: `Dense Dense ${dense.present} ${dense.present} 1` })
   ).toHaveCount(1);
+  // Off the diagonal, row-conditional: of Bone's cases, the share that also have Dense.
+  const has = (name: string) =>
+    new Set([...data.ref.get(BANDS.find((b) => b.name === name)!.value)!].filter(([, v]) => v > 0).map(([id]) => id));
+  const [bone, dn] = [has('Bone'), has('Dense')];
+  const both = [...bone].filter((id) => dn.has(id)).length;
+  expect(both).toBeGreaterThan(0);
+  expect(bone.size).toBeGreaterThan(both);
+  await expect(
+    grid.getByRole('row', {
+      name: `Bone Dense ${bone.size} ${both} ${String(Number((both / bone.size).toFixed(3)))}`,
+      exact: true,
+    })
+  ).toHaveCount(1);
 
   // A model's predicted volumes replace the reference's.
   await section
@@ -301,7 +352,7 @@ test("real CT volumes: one row per label, outliers named and ringed, a model's o
   const a = BANDS.map((b) => ({ band: b, ...stats(data.pred.get('Band model A')!.get(b.value)!) }));
   expect(a.map((s) => ml(s.median))).not.toEqual(all.map((s) => ml(s.median)));
   for (const [i, s] of a.entries()) {
-    await expect(rows.nth(i).getByRole('cell').nth(2)).toHaveText(
+    await expect(rows.nth(i).getByRole('cell').nth(3)).toHaveText(
       s.present ? `${ml(s.median)} mL` : '–'
     );
   }
@@ -331,12 +382,25 @@ test('more than 12 labels: the ranked pairs replace the grid', async ({ page }) 
     frame.getByRole('button', { name: 'More for Labels that occur together' })
   );
   expect(csv.name).toBe('label-pairs.csv');
-  // Every ordered pair whose first label is in some case: (labels present somewhere) × 12.
-  const somewhere = NARROW_BANDS.filter((b) =>
-    [...data.ref.get(b.value)!.values()].some((v) => v > 0)
-  ).length;
+  // Every ordered pair of two labels that are each in some case: present × (present − 1).
+  const inSome = NARROW_BANDS.filter((b) => [...data.ref.get(b.value)!.values()].some((v) => v > 0));
+  const somewhere = inSome.length;
   expect(somewhere).toBeLessThan(13);
-  expect(csv.lines).toHaveLength(somewhere * 12 + 1);
+  expect(csv.lines).toHaveLength(somewhere * (somewhere - 1) + 1);
+  // The first ranked pair, worked out here: share of the first label's cases, then the larger count, then label order.
+  const sets = inSome.map(
+    (b) => new Set([...data.ref.get(b.value)!].filter(([, v]) => v > 0).map(([id]) => id))
+  );
+  const pairs = inSome.flatMap((a, i) =>
+    inSome.flatMap((b, j) => {
+      if (i === j) return [];
+      const together = [...sets[i]!].filter((id) => sets[j]!.has(id)).length;
+      return [{ from: a.name, to: b.name, of: sets[i]!.size, both: together, i, j }];
+    })
+  );
+  pairs.sort((x, y) => y.both / y.of - x.both / x.of || y.of - x.of || x.i - y.i || x.j - y.j);
+  const top = pairs[0]!;
+  expect(csv.lines[1]).toBe(`1,${top.from},${top.to},${top.of},${top.both},${csvNum(top.both / top.of, 4)}`);
   // A label in no case is a row with 0 of 13.
   const rows = section.getByRole('table', { name: 'Labels in this set' }).locator('tbody tr');
   await expect(rows.filter({ hasText: '0 of 13 (0%)' })).toHaveCount(13 - somewhere);
@@ -355,8 +419,11 @@ test('the bundled example results: one row per label, with no volumes stored', a
   await section.getByRole('button', { name: /^Labels in this set/ }).click();
   const rows = section.getByRole('table', { name: 'Labels in this set' }).locator('tbody tr');
   await expect(rows).toHaveCount(1);
-  await expect(rows.first()).toContainText('0 of 24 (0%)');
-  await expect(section).toContainText('Label 1: 24 cases have scores but no stored volume');
+  // Corrected convention: a case with no stored volume is left out of the count, so no "0 of 24".
+  await expect(rows.first().getByRole('cell').nth(1)).toHaveText('–');
+  await expect(section).toContainText(
+    'None of the 24 cases has a stored volume (imported scores carry none), so there are no label counts or sizes.'
+  );
   await expect(section.getByRole('region', { name: 'Size by label' })).toHaveCount(0);
 });
 
@@ -385,10 +452,73 @@ test('results with no segmentation show the empty state', async ({ page }) => {
   });
   await page.goto('/#/evaluate/analysis');
   await page.reload();
-  const section = page.getByTestId('label-insights');
+  const section = page.getByTestId('label-insights-analysis');
   await expect(section.getByTestId('label-insights-summary')).toHaveText('No segmentation results');
   await section.getByRole('button', { name: /^Labels in this set/ }).click();
   await expect(section).toContainText(
     'These results have no segmentation scores. Label statistics need per-label volumes.'
   );
+});
+
+test('a label with no mL is drawn in voxels and says sizes may not compare', async ({ page }) => {
+  // The real voxel counts, with Bone's mL left out (as results from a file without the voxel size).
+  const data = seed(BANDS);
+  for (const r of data.records as Array<{ segmentation: Array<Record<string, unknown>> }>)
+    for (const s of r.segmentation)
+      if (s.label === 5) {
+        delete s.refVolumeMl;
+        delete s.predVolumeMl;
+      }
+  await store(page, data, BANDS);
+  const section = await openSection(page);
+  await section.getByRole('button', { name: /^Labels in this set/ }).click();
+  const bone = [...data.ref.get(5)!.values()].map((v) => Math.round(v / ct.voxelMl));
+  const median = q7(bone, 0.5);
+  const row = section.getByRole('table', { name: 'Labels in this set' }).locator('tbody tr').nth(4);
+  await expect(row.getByRole('cell').nth(0)).toHaveText('Bone');
+  await expect(row.getByRole('cell').nth(3)).toHaveText(`${Math.round(median).toLocaleString('en-US')} voxels`);
+  await expect(section).toContainText(
+    'Bone is in voxels: no case has a volume in mL. Voxel sizes may differ between cases; sizes are not comparable across cases with different spacing.'
+  );
+  await expect(section.getByRole('region', { name: 'Size by label, voxels' })).toBeVisible();
+  await expect(section.getByRole('region', { name: 'Size by label, mL' })).toBeVisible();
+});
+
+test('Analysis first, then a comparison: two sections, each its own, only the one on screen works', async ({ page }) => {
+  const data = seed(BANDS);
+  await store(page, data, BANDS);
+  await page.goto('/#/evaluate/analysis');
+  await page.reload();
+  const analysis = page.getByTestId('label-insights-analysis');
+  // Pooled over every result set: the reference of the 13 slabs.
+  await expect(analysis.getByTestId('label-insights-summary')).toContainText(`${BANDS.length} labels;`);
+  await analysis.getByRole('button', { name: /^Labels in this set/ }).click();
+  await expect(analysis).toContainText('pooled over every result set on this page (labels matched by name)');
+  await page.goto('/#/evaluate');
+  const section = await openSection(page);
+  await expect(page.getByTestId('label-insights-comparison')).toHaveCount(1);
+  await expect(section.getByTestId('label-insights-summary')).toContainText(`${BANDS.length} labels;`);
+  await section.getByRole('button', { name: /^Labels in this set/ }).click();
+  await expect(section.getByRole('table', { name: 'Labels in this set' })).toBeVisible();
+  await expect(section).not.toContainText('pooled over');
+  // Only the comparison's section is visible; a hidden Analysis page, if still mounted, has no second visible copy.
+  await expect(page.locator('[data-testid^="label-insights-"][data-state]:visible')).toHaveCount(1);
+});
+
+test('the summary table says when it scrolls sideways, and the outliers column is in view', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 900 });
+  const data = seed(BANDS);
+  await store(page, data, BANDS);
+  const section = await openSection(page);
+  await section.getByRole('button', { name: /^Labels in this set/ }).click();
+  const region = section.getByRole('region', { name: 'Each label, table' });
+  // At 768 px the table's box is narrower than the table: the hint says it scrolls.
+  const wide = await region.evaluate((el) =>
+    [el, el.firstElementChild!].some((b) => b.scrollWidth > b.clientWidth + 1)
+  );
+  expect(wide).toBe(true);
+  await expect(section.getByTestId('label-table-scrolls')).toBeVisible();
+  const head = section.getByRole('table', { name: 'Labels in this set' }).getByRole('columnheader', { name: 'Outliers' });
+  const [box, cell] = [await region.boundingBox(), await head.boundingBox()];
+  expect(cell!.x + cell!.width).toBeLessThanOrEqual(box!.x + box!.width + 1);
 });
