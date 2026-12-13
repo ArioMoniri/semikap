@@ -23,7 +23,7 @@ class FakeWorker {
   listeners: Record<string, Array<(e: unknown) => void>> = {};
   terminated = false;
   posted: unknown[] = [];
-  constructor(private readonly behave: 'run' | 'fail-to-load' | 'crash-after-progress' = 'run') {}
+  constructor(private readonly behave: 'run' | 'fail-to-load' | 'crash-after-progress' | 'post-error' = 'run') {}
   addEventListener(type: string, fn: (e: unknown) => void) {
     (this.listeners[type] ??= []).push(fn);
   }
@@ -35,6 +35,11 @@ class FakeWorker {
     setTimeout(() => {
       if (this.behave === 'fail-to-load') return this.emit('error', { message: 'could not load' });
       const send = (m: StatsMessage) => this.emit('message', { data: m });
+      // What stats.worker.ts posts when the job throws (for example an empty input).
+      if (this.behave === 'post-error') {
+        send({ type: 'progress', fraction: 0.2 });
+        return send({ type: 'error', message: 'boom' });
+      }
       if (this.behave === 'crash-after-progress') {
         send({ type: 'progress', fraction: 0.1 });
         return this.emit('error', { message: 'out of memory' });
@@ -96,6 +101,23 @@ describe('runStats', () => {
 
   it('a worker that stops half way: an error, not a result', async () => {
     await expect(runStats(readersJob, { makeWorker: () => new FakeWorker('crash-after-progress') as unknown as Worker }).result).rejects.toThrow(/stopped/);
+  });
+
+  it('a worker that answers with an error: the job fails with its message, and the page shows the error', async () => {
+    const w = new FakeWorker('post-error');
+    const err = await runStats(readersJob, { makeWorker: () => w as unknown as Worker }).result.then(
+      () => null,
+      (e: unknown) => e
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(StatsCancelled);
+    expect((err as Error).message).toBe('boom');
+    expect(w.terminated).toBe(true);
+    // The state useStatsJob keeps for a job that rejected with an Error that is not StatsCancelled.
+    const input = {};
+    const actions = { cancel: () => undefined, retry: () => undefined };
+    const held: Held<unknown> = { input, run: 0, status: 'error', progress: 0, message: (err as Error).message };
+    expect(jobView(held, input, 0, actions)).toMatchObject({ status: 'error', message: 'boom' });
   });
 
   it('a worker that cannot be made: runs in the page', async () => {

@@ -142,4 +142,52 @@ describe('the Leaderboard answer is kept while its inputs stay the same', () => 
     expect(canon(third)).toBe(canon(answerOf(pairedOf(fewer), true)));
     expect(canon(third)).not.toBe(canon(first));
   });
+
+  it('each input on its own, with the same leaderboard, is worked out again', async () => {
+    const { comparisonAnswer } = await import('../src/lib/benchmark/answer');
+    const paired = pairedOf(records);
+    expect(paired.lb).not.toBeNull();
+    expect(paired.models.length).toBeGreaterThan(1);
+    const otherMetric = paired.metricOptions.find((m) => m.key !== paired.metric && m.perCase);
+    expect(otherMetric).toBeDefined();
+    // One changed value per input of the answer; everything else, the leaderboard included, is the same object.
+    const changes: { [K in keyof Paired]?: Paired[K] } = {
+      records: records.slice(0, 300),
+      metric: otherMetric!.key,
+      metricOptions: [...paired.metricOptions],
+      models: [...paired.models].reverse(),
+      mode: 'vs-baseline',
+      base: paired.models[1]!,
+      adjust: 'bh',
+      alpha: 0.01,
+      margin: 0.05,
+      clusterOf: (caseId: string) => `cluster of ${caseId}`,
+    };
+    expect(Object.keys(changes).sort()).toEqual(
+      ['adjust', 'alpha', 'base', 'clusterOf', 'margin', 'metric', 'metricOptions', 'mode', 'models', 'records'],
+    );
+    const first = answerOf(paired, true);
+    for (const [key, value] of Object.entries(changes)) {
+      // The original inputs again first, so the cache holds them before one input changes.
+      expect(canon(answerOf(paired, true)), key).toBe(canon(first));
+      calls.answer = 0;
+      const changed = { ...paired, [key]: value } as Paired;
+      const got = answerOf(changed, true);
+      expect(calls.answer, `${key}: worked out again`).toBe(1);
+      const scratch = comparisonAnswer({
+        records: changed.records,
+        lb: changed.lb!,
+        metric: changed.metric,
+        metricOptions: changed.metricOptions,
+        models: changed.models,
+        mode: changed.mode,
+        baseline: changed.base,
+        adjust: changed.adjust,
+        alpha: changed.alpha,
+        margin: changed.margin,
+        clusterOf: changed.clusterOf,
+      });
+      expect(canon(got), `${key}: same as from scratch`).toBe(canon(scratch));
+    }
+  });
 });
