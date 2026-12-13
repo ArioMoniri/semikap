@@ -701,6 +701,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Pathology shows the slide at once when you come back to it (#197).** While another view was on
+  screen, the slide viewer shrank to one pixel and grew back only a frame after Pathology was
+  shown again, so the slide flashed blank or blurry. The viewer now stops resizing while it is
+  hidden, and comes back as it was.
 - **Evaluate's batch runs feed a model what Review feeds it (#167).** The Batch tool and New
   comparison › Run on images gave a model the file's voxels in the order they are stored, while
   Review › Run turns them to the order the model's settings ask for (`orientation`, such as RAS).
