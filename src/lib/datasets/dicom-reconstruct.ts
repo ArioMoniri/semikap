@@ -127,17 +127,23 @@ export interface SegStack {
 
 /** Most voxels a SEG (its frames, or its grid) may have: 2^28. */
 export const MAX_SEG_VOXELS = 268_435_456;
-export const TOO_LARGE = 'This DICOM-SEG is too large to read here (more than 268 million voxels).';
-const NOT_PLACED = 'so it cannot be placed on the image.';
+export const TOO_LARGE =
+  'This DICOM-SEG is too large to read here (more than 268 million voxels); save the segmentation on the grid of the series it was drawn on, or as NIfTI on that grid.';
+/** The end of every sentence that refuses a SEG whose geometry cannot be worked out, with what to do instead. */
+const NOT_PLACED = 'so it cannot be placed on the image. Export the segmentation again from the program that made it, or save it as NIfTI.';
 
 const close = (a: number, b: number, rel = 1e-3) => Math.abs(a - b) <= rel * Math.max(Math.abs(a), Math.abs(b), 1e-9);
-const mm = (x: number) => `${Number(x.toFixed(3))} mm`;
+const mm = (x: number, digits = 3) => `${Number(x.toFixed(digits))} mm`;
+/** How far a header's Spacing Between Slices may be off the frames' own even step (rounding when it was written). */
+const SBS_ROUNDING = 0.005;
 
 /**
  * The SEG's own grid from the position and orientation of every frame,
  * never from the frame order. Frames may come in any order and empty slices
  * may be left out. The slice step is, in this order:
- *  1. Spacing Between Slices, when the file gives it (it must fit the frames);
+ *  1. Spacing Between Slices, when the file gives it and fits the frames; when
+ *     it is off by rounding (under 0.5 %) and the frames lie on one even step,
+ *     that step, with a note; otherwise refused;
  *  2. when the frames lie on the slices of the open series with its pixel
  *     grid (a SEG made on that series): the series' step, so slices with no
  *     frame are empty; unless Slice Thickness equals the gap between frames,
@@ -211,8 +217,18 @@ export function segStackGeometry(
   let step: number;
   let note: string | undefined;
   if (sbs !== undefined) {
-    if (!fits(sbs)) throw new Error(`The frame positions in this DICOM-SEG do not match its Spacing Between Slices, ${NOT_PLACED}`);
-    step = sbs;
+    if (fits(sbs)) step = sbs;
+    else {
+      // A header value rounded when written (0.703125 printed as 0.703) is off by a little on every slice, which adds up
+      // over a long stack. When the frames lie on an even step within SBS_ROUNDING of it, that step is the true one.
+      const count = Math.round(span / sbs);
+      const own = count > 0 ? span / count : NaN;
+      if (!(Math.abs(own - sbs) <= SBS_ROUNDING * sbs) || !fits(own)) {
+        throw new Error(`The frame positions in this DICOM-SEG do not match its Spacing Between Slices, ${NOT_PLACED}`);
+      }
+      step = own;
+      note = `The file gives its Spacing Between Slices as ${mm(sbs, 5)}, but its frames lie ${mm(own, 5)} apart; ${mm(own, 5)} was used.`;
+    }
   } else if (distinct.length === 1) {
     step = target && parallel(target, n) ? tStep : opts.sliceThickness && opts.sliceThickness > 0 ? opts.sliceThickness : 1;
   } else {

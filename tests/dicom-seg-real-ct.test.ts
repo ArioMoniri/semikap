@@ -205,5 +205,36 @@ for (const ct of CTS) {
       check('tilted 3 degrees, every other slice drawn, no Spacing Between Slices', seg(G, kept), nn(G2c, s2o, T), /taken as/);
       console.log(results.splice(0).join('\n'));
     }, 120_000);
+
+    it('Spacing Between Slices 0.1 % off on the open series\u2019 slices: the frames\u2019 own step is used, and it says so', () => {
+      const rounded = /^The file gives its Spacing Between Slices as [\d.]+ mm, but its frames lie [\d.]+ mm apart; [\d.]+ mm was used\.$/;
+      // The open series' own slices, every frame kept, the spacing written 0.1 % too large.
+      check('open grid, Spacing Between Slices 0.1 % too large', seg(T, frames(T, truth, true), T.spacing[2] * 1.001), truth, rounded);
+      console.log(results.splice(0).join('\n'));
+    }, 120_000);
+
+    it('Spacing Between Slices printed to 3 decimals on 300 thin slices: the frames\u2019 own step is used, and it says so', () => {
+      const rounded = /^The file gives its Spacing Between Slices as [\d.]+ mm, but its frames lie [\d.]+ mm apart; [\d.]+ mm was used\.$/;
+      // 300 thinner slices over the same span, 101 × 101 pixels, moved off half-voxel ties; spacing printed to 3 decimals.
+      const F: Grid = {
+        ...T,
+        dims: [101, 101, 300],
+        origin: shifted([0.37, 0.29, 0.41]),
+        spacing: [(T.spacing[0] * nx) / 101, (T.spacing[1] * ny) / 101, (T.spacing[2] * (nz - 1)) / 299],
+      };
+      const sf = nn(T, truth, F);
+      const printed = Number(F.spacing[2].toFixed(3));
+      expect(printed).not.toBe(F.spacing[2]);
+      check(`300 slices, Spacing Between Slices ${printed} for ${F.spacing[2].toFixed(5)}`, seg(F, frames(F, sf, true), printed), nn(F, sf, T), rounded);
+      console.log(results.splice(0).join('\n'));
+    }, 120_000);
+
+    it('Spacing Between Slices 1 % or 10 % off the frame positions is still refused', () => {
+      for (const f of [1.01, 1.1, 0.99, 0.9]) {
+        expect(() => readDicomSeg(seg(T, frames(T, truth, true), T.spacing[2] * f), open)).toThrow(
+          /^The frame positions in this DICOM-SEG do not match its Spacing Between Slices, so it cannot be placed on the image\./
+        );
+      }
+    }, 120_000);
   });
 }

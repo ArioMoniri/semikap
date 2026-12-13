@@ -109,7 +109,12 @@ async function segFields(seg: Buffer) {
  * written with dcmjs from the NIfTI's own affine: one frame per slice that
  * has a labelled voxel, empty slices left out, frames in a shuffled order.
  */
-async function externalSeg(file: Nifti, labelled: Set<number>, ref: { study: string; series: string; frameOfReference: string }): Promise<Buffer> {
+async function externalSeg(
+  file: Nifti,
+  labelled: Set<number>,
+  ref: { study: string; series: string; frameOfReference: string },
+  uids = true
+): Promise<Buffer> {
   const dcmjs = await dcmjsLib();
   const [nx, ny, nz] = file.dims;
   const lps = (ijk: number[]) => {
@@ -153,7 +158,8 @@ async function externalSeg(file: Nifti, labelled: Set<number>, ref: { study: str
     SOPInstanceUID: uid,
     StudyInstanceUID: ref.study,
     SeriesInstanceUID: `${uid}.1`,
-    FrameOfReferenceUID: ref.frameOfReference,
+    // Without `uids`: no source series and an empty frame of reference, so neither can be checked.
+    FrameOfReferenceUID: uids ? ref.frameOfReference : '',
     Modality: 'SEG',
     SeriesNumber: 300,
     Rows: ny,
@@ -166,7 +172,7 @@ async function externalSeg(file: Nifti, labelled: Set<number>, ref: { study: str
     BitsStored: 1,
     HighBit: 0,
     SegmentationType: 'BINARY',
-    ReferencedSeriesSequence: [{ SeriesInstanceUID: ref.series, ReferencedInstanceSequence: [] }],
+    ...(uids ? { ReferencedSeriesSequence: [{ SeriesInstanceUID: ref.series, ReferencedInstanceSequence: [] }] } : {}),
     SegmentSequence: [{ SegmentNumber: 1, SegmentLabel: 'bright_voxels', SegmentAlgorithmType: 'MANUAL' }],
     SharedFunctionalGroupsSequence: [
       {
@@ -184,6 +190,8 @@ async function externalSeg(file: Nifti, labelled: Set<number>, ref: { study: str
   });
   return Buffer.from(dict.write());
 }
+
+const UNCHECKED = 'This file does not say which series it belongs to; it was placed by its positions. Check it is for this study.';
 
 /** Dice of two voxel sets, computed here. */
 function dice(a: Set<number>, b: Set<number>): number {
@@ -269,10 +277,12 @@ async function toScoreCases(page: Page): Promise<void> {
   if (await surface.isVisible()) await surface.uncheck();
 }
 
-/** Load `seg` as the reference and score the latest model result: the mean Dice shown. */
-async function scoreWithSegReference(page: Page, name: string, seg: Buffer): Promise<string> {
+/** Load `seg` as the reference (its load message containing `note`, if given) and score the latest model result: the mean Dice shown. */
+async function scoreWithSegReference(page: Page, name: string, seg: Buffer, note?: string): Promise<string> {
   await page.getByLabel('Ground-truth mask file').setInputFiles({ name, mimeType: 'application/dicom', buffer: seg });
-  await expect(page.getByText(`Loaded DICOM reference "${name}"`, { exact: false })).toBeVisible({ timeout: 60_000 });
+  const loaded = page.getByText(`Loaded DICOM reference "${name}"`, { exact: false });
+  await expect(loaded).toBeVisible({ timeout: 60_000 });
+  if (note) await expect(loaded).toContainText(note);
   const surface = page.getByLabel('Compute surface distances (HD95, ASSD). Slower on large volumes.');
   if (await surface.isChecked()) await surface.uncheck();
   await page.getByRole('button', { name: 'Score against reference' }).click();
@@ -321,6 +331,9 @@ for (const ct of CTS) {
       expect(await scoreWithSegReference(page, 'outside_seg.dcm', outside)).toBe('1.000');
       const outsideMirror = await externalSeg(file, mirror, fields);
       expect(await scoreWithSegReference(page, 'mirrored_seg.dcm', outsideMirror)).toBe(mirrorDice);
+      // A SEG that names no series and no frame of reference: placed by its positions, and the load message says so.
+      const noUids = await externalSeg(file, labelled, fields, false);
+      expect(await scoreWithSegReference(page, 'no_uid_seg.dcm', noUids, UNCHECKED)).toBe('1.000');
       await page.screenshot({ path: test.info().outputPath('nifti-study-scored.png') });
       expect(errors).toEqual([]);
 

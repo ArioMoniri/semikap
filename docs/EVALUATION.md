@@ -576,8 +576,11 @@ A DICOM-SEG is read by its own rules (`src/lib/datasets/dicom-seg-import.ts`):
   come in any order, and slices left out of the file (often the empty ones) are empty.
   The frames are then resampled onto the open series by nearest neighbour.
 - The slice step is worked out in this order:
-  1. Spacing Between Slices, when the file gives it. If the frame positions do not
-     match it, the file is refused.
+  1. Spacing Between Slices, when the file gives it. A value rounded when it was
+     written (0.703125 printed as 0.703) adds up to a visible error over a long stack,
+     so when the frames lie on one even step less than 0.5 % from it, that step is used
+     and the message after loading gives both numbers. If the frame positions are further
+     off (1 % or more), the file is refused.
   2. Otherwise, when the frames lie on the open series' grid (same orientation and
      pixel spacing, on its pixels and on its slices), the open series' step. If that
      leaves slices with no frame between the first and the last, they are read as empty
@@ -589,7 +592,9 @@ A DICOM-SEG is read by its own rules (`src/lib/datasets/dicom-seg-import.ts`):
   Slice Thickness is not used as the step: a slice can be thicker or thinner than the
   distance between slices. It is only used to tell that frames one thickness apart
   form a coarser stack than the open series, so that they are not read with gaps.
-- A SEG is refused, with one sentence that says why, when:
+- A SEG is refused, with one sentence that says why and what to do instead (for a
+  file whose geometry cannot be worked out: export it again from the program that made
+  it, or save it as NIfTI), when:
   - it was made for another series or frame of reference than the open one;
   - a frame has no position, or the file gives no orientation or pixel spacing (Dimension
     Index Values alone do not say where a frame lies);

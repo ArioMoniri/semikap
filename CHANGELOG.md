@@ -630,7 +630,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   each read by their own rule, uncompressed or RLE; several segments per file keep their numbers
   and names; every frame is placed by its own position and orientation and the result is put on the
   open series' grid, so frames in any order and left-out empty slices are handled. The slice step
-  is Spacing Between Slices, else the open series' step when the frames lie on its slices, else the
+  is Spacing Between Slices (or the frames' own even step when the header value is off by rounding,
+  under 0.5 %), else the open series' step when the frames lie on its slices, else the
   step from the gaps between frames (the load message says which was inferred); Slice Thickness is
   not taken as a step. A SEG is refused with one plain sentence, never scored on a guess, when its
   geometry is missing or inconsistent (no positions, Dimension Index Values only, frames at one

@@ -90,8 +90,28 @@ describe('H2: a SEG on a coarser grid is placed as nearest-neighbour resampling 
   it('Spacing Between Slices that does not match the frame positions is refused', () => {
     const frames = [0, 3].map((k) => ({ segment: 1, position: at4(k), pixels: ones(16) }));
     expect(() => readDicomSeg(segFile({ ...fourByFour, spacingBetweenSlices: 2, frames }), T4)).toThrow(
-      'The frame positions in this DICOM-SEG do not match its Spacing Between Slices, so it cannot be placed on the image.'
+      'The frame positions in this DICOM-SEG do not match its Spacing Between Slices, so it cannot be placed on the image. ' +
+        'Export the segmentation again from the program that made it, or save it as NIfTI.'
     );
+  });
+
+  it('a negative Spacing Between Slices is read by its size, and zero as not given (as before)', () => {
+    const neg = readDicomSeg(segFile({ ...coarse, spacingBetweenSlices: -2, frames: coarseFrames }), T4);
+    expect(Array.from(neg.mask)).toEqual(expected);
+    expect(neg.note ?? '').not.toMatch(/slice spacing|Spacing Between Slices/);
+    const zero = readDicomSeg(segFile({ ...coarse, spacingBetweenSlices: 0, frames: coarseFrames }), T4);
+    expect(Array.from(zero.mask)).toEqual(expected);
+    expect(zero.note).toContain('it was taken as 2 mm from the positions of its frames');
+  });
+
+  it('a Spacing Between Slices rounded in the header (0.3 %, negative) gives way to the frames’ own step, and it says so', () => {
+    // 11 frames 1 mm apart; 10 × 0.003 mm = 0.03 mm off at the far end, more than the 0.02 mm a frame may be off.
+    const frames = Array.from({ length: 11 }, (_, k) => ({ segment: 1, position: at4(k), pixels: ones(16) }));
+    const out = readDicomSeg(segFile({ ...fourByFour, spacingBetweenSlices: -1.003, frames }), T4);
+    expect(Array.from(out.mask)).toEqual(ones(64));
+    expect(out.note).toBe('The file gives its Spacing Between Slices as 1.003 mm, but its frames lie 1 mm apart; 1 mm was used.');
+    // 0.8 % off: refused.
+    expect(() => readDicomSeg(segFile({ ...fourByFour, spacingBetweenSlices: 1.008, frames }), T4)).toThrow(/do not match its Spacing Between Slices/);
   });
 });
 
@@ -113,7 +133,8 @@ describe('M5: the slice step from the frame positions', () => {
   it('frames whose gaps are not multiples of one step are refused as not evenly spaced', () => {
     const frames = [0, 2, 5].map((z) => ({ segment: 1, position: [0, 0, z], pixels: [1] }));
     expect(() => readDicomSeg(segFile({ type: 'BINARY', rows: 1, columns: 1, pixelSpacing: [1, 1], frames }))).toThrow(
-      'The slices of this DICOM-SEG are not evenly spaced, so it cannot be placed on the image.'
+      'The slices of this DICOM-SEG are not evenly spaced, so it cannot be placed on the image. ' +
+        'Export the segmentation again from the program that made it, or save it as NIfTI.'
     );
   });
 });
@@ -122,7 +143,8 @@ describe('M3: no slice positions', () => {
   it('refused even with Dimension Index Values and an open series of the same size', () => {
     const frames = [0, 1, 2, 3].map((k) => ({ segment: 1, div: [1, 4 - k], pixels: ones(16) }));
     expect(() => readDicomSeg(segFile({ ...fourByFour, frames }), T4)).toThrow(
-      'This DICOM-SEG gives no slice positions, so it cannot be placed on the image.'
+      'This DICOM-SEG gives no slice positions, so it cannot be placed on the image. ' +
+        'Export the segmentation again from the program that made it, or save it as NIfTI.'
     );
   });
 
@@ -210,7 +232,9 @@ describe('H1 / M6: incomplete and oversized files are refused', () => {
     const t0 = performance.now();
     expect(() =>
       readDicomSeg(segFile({ type: 'LABELMAP', bits: 8, rows: 30000, columns: 30000, frames: [{ position: [0, 0, 0], pixels: [] }], rawPixel: new Uint8Array(1024).buffer }), T4)
-    ).toThrow('This DICOM-SEG is too large to read here (more than 268 million voxels).');
+    ).toThrow(
+      'This DICOM-SEG is too large to read here (more than 268 million voxels); save the segmentation on the grid of the series it was drawn on, or as NIfTI on that grid.'
+    );
     expect(() =>
       readDicomSeg(segFile({ type: 'LABELMAP', bits: 8, rows: 1000, columns: 1000, frames: [{ position: [0, 0, 0], pixels: [] }], rawPixel: new Uint8Array(1024).buffer }), T4)
     ).toThrow(INCOMPLETE);
