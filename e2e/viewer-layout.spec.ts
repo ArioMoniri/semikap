@@ -13,8 +13,8 @@ import { radiologyMain, radiologyShown, settledPanels, viewerPanels, type Viewer
  * 280 px (Studies strip, image, segmentation panel) became 787 / 271 / 9.
  *
  * The radiology tests open the real head and neck CT that comes with the
- * app (examples/CT_AVM.nii.gz). The pathology test opens the example slide
- * the app ships, the only slide in the repository.
+ * app (examples/CT_AVM.nii.gz). The pathology test opens the real example
+ * slide the app ships.
  */
 
 // The one-off "ready to work offline" card is not part of any screen measured here.
@@ -342,9 +342,9 @@ test('Pathology keeps the slide where it was after leaving and coming back', asy
   await page.goto('/#/review/pathology/open');
   const viewer = page.getByTestId('pathology-viewer');
   await expect(viewer).toBeVisible();
-  await page.getByRole('radio', { name: 'Examples' }).click();
-  await page.getByRole('button', { name: 'Load example slide and model' }).click();
-  await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('512 × 512 px');
+  // The real example slide that comes with the app (CPTAC-COAD, CC BY 4.0).
+  await page.getByRole('region', { name: 'Whole-slide viewer' }).getByRole('button', { name: 'Open the example' }).click();
+  await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('2,560 × 1,024 px');
   const box = (await viewer.boundingBox())!;
   // Zoom in off-centre so a reset or a re-fit would show.
   await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.4);
