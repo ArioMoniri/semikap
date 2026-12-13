@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **`zscore_volume` normalisation for segmentation models (ported from 0.16.2).** A model
+  manifest can ask for nnU-Net's per-study z-score (`{"type": "zscore_volume"}`, optionally with
+  `"clip": [low, high]`), so nnU-Net models that use it can be added; before, their manifest was
+  refused. See docs/MODEL_LOADING.md §13.
+
 - **Evaluate › Readers: agreement by slice, and a reader-pair grid (#132).** After "Compare
   readers", a closed row "Agreement by slice" names the slices with the lowest agreement. Opened,
   it shows a bar per drawn slice (the lowest Dice of any two readers there; with several labels,
@@ -521,6 +526,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **Surface distances (HD95, ASSD) are much faster on large masks (ported from 0.16.2).** They
+  now come from an exact distance transform instead of comparing every pair of surface voxels:
+  on the example CT's grid (256 × 242 × 154) with a shifted copy of a thresholded mask, about 2 s
+  instead of 10 s to 75 s, with the same numbers. Masks where one side is empty give the same
+  result as before.
+
 - **No more freezes in Monitor, Evaluate analysis, the Leaderboard and Readers vs AI on large tables
   (#161).** Results are the same to the bit (golden tests in `tests/perf-golden.test.ts` on seeded
   tables up to 50,000 rows and the example results, captured before the change). Thirteen group-bys
@@ -639,6 +650,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `UPDATE_SCREENSHOTS=1`.
 
 ### Fixed
+
+- **Less memory on long model runs (ported from 0.16.2).** The model's session and its tensors
+  are freed after every run, each patch's tensors as soon as the patch is done, and the CPU
+  runtime no longer keeps its peak memory. Many runs in a row (Batch, Run on images) should no
+  longer build up memory, which in the Linux desktop app could close the page.
+
+- **Chart, table and record downloads in Safari and the desktop app (ported from 0.16.2).** The
+  file's temporary address is now released a minute after the download starts instead of at
+  once, which WebKit can treat as a cancelled download. Not yet checked in a WebKit browser.
 
 - **Review › Radiology: the viewer keeps its layout, and the image keeps its room (#139).** Leaving
   Review with a study open and coming back no longer breaks the viewer: its columns went from

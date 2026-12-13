@@ -296,6 +296,12 @@ async function blendedScores(
           }
         }
 
+        // Free this patch's tensors now: an output on WebGPU holds a GPU buffer
+        // until disposed, and JavaScriptCore (Safari, the desktop web view)
+        // collects late. The patch buffer itself is reused for the next patch.
+        input.dispose?.();
+        for (const t of Object.values(output)) t.dispose?.();
+
         tileIdx++;
         opts.onProgress?.(tileIdx / totalTiles);
       }
