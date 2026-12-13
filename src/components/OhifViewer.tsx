@@ -5,7 +5,7 @@ import { onViewerLoaded, syncActiveSeries, syncSegmentations } from '../lib/ohif
 import { pickFiles, readDroppedFiles, type PickedFile } from '../lib/fs/filesystem';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
-import { offlineExplanation, viewerMissingOffline, viewerReloadDelayMs } from '../lib/offline/assets';
+import { offlineExplanation, viewerMissingOffline, viewerReloadDelayMs, watchViewerStart } from '../lib/offline/assets';
 import { VIEWER_NOT_SAVED, VIEWER_OFFLINE_NOTE_ID } from '../lib/ui/example-copy';
 import { isTauri } from '../lib/desktop/updater';
 import { SHIPPED_EXAMPLE } from '../lib/fs/shipped-example';
@@ -87,8 +87,8 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples }: Pr
     let cancelled = false;
     let off: (() => void) | undefined;
     setViewerReady(false);
-    ohifBridge
-      .waitForReady(120_000)
+    const started = ohifBridge.waitForReady(120_000);
+    started
       .then(() => {
         if (cancelled) return;
         setViewerReady(true);
@@ -110,14 +110,24 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples }: Pr
         if (await offlineExplanation(e)) markUnavailable(true);
         else pushError(`Viewer: ${e.message}`);
       });
-    const check = window.setTimeout(() => {
-      void viewerMissingOffline().then((missing) => {
-        if (missing && !cancelled && !ohifBridge.isReady()) markUnavailable(true);
-      });
-    }, OFFLINE_START_CHECK_MS);
+    // Only until this document has started: a restart for the next study is not a viewer that cannot start.
+    const stopCheck = watchViewerStart({
+      delayMs: OFFLINE_START_CHECK_MS,
+      started,
+      isReady: () => ohifBridge.isReady(),
+      missing: viewerMissingOffline,
+      document: () => {
+        try {
+          return frameRef.current?.contentDocument ?? null;
+        } catch {
+          return null;
+        }
+      },
+      onCannotStart: () => markUnavailable(true),
+    });
     return () => {
       cancelled = true;
-      window.clearTimeout(check);
+      stopCheck();
       off?.();
     };
   }, [loadKey, setViewerReady, pushError, markUnavailable]);
