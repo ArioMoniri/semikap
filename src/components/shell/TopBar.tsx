@@ -22,21 +22,38 @@ export function StudyContext() {
   // NIfTI / NRRD files carry no modality: the converter guesses CT or MR.
   const converted = volume?.origin === 'local' && volume.sourceFormat !== 'dicom';
   const convertedAs = meta?.modality === 'CT' || meta?.modality === 'MR' ? meta.modality : null;
+  // "CT · 256 × 242 × 154 · 0.80 × 0.80 × 1.00 mm"
+  const details = meta
+    ? `${meta.modality ? `${meta.modality} · ` : ''}${meta.dims.join(' × ')} · ${meta.spacing.map((s) => s.toFixed(2)).join(' × ')} mm`
+    : '';
   return (
     <div className="flex min-w-0 items-center gap-3">
-      <div role="status" aria-label="Study" className="min-w-0 truncate text-body">
+      {/*
+        The file name comes first and is the last thing to be cut. The
+        details sit on the same line while they fit whole; when they do not
+        they wrap to a second line that this one-line box does not show, so
+        a size is never cut mid-number. The full text is in the title (and
+        is still read out: the wrapped line is only clipped).
+      */}
+      <div
+        role="status"
+        aria-label="Study"
+        title={volume ? (details ? `${volume.name} · ${details}` : volume.name) : undefined}
+        className="flex h-5 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden text-body leading-5"
+      >
         {volume ? (
           <>
-            <span className="text-fg">{volume.name}</span>
-            {meta && (
-              <span className="ml-2 text-body-sm text-muted tabular-nums">
-                {meta.modality ? `${meta.modality} · ` : ''}
-                {meta.dims.join(' × ')} · {meta.spacing.map((s) => s.toFixed(2)).join(' × ')} mm
+            <span data-study-name="" className="min-w-0 max-w-full truncate text-fg">
+              {volume.name}
+            </span>
+            {details && (
+              <span data-study-details="" className="whitespace-nowrap text-body-sm text-muted tabular-nums">
+                {details}
               </span>
             )}
           </>
         ) : (
-          <span className="text-muted">
+          <span className="min-w-0 max-w-full truncate text-muted">
             {ready ? 'No study open' : unavailable ? 'Viewer not available offline' : 'Starting viewer…'}
           </span>
         )}
@@ -46,7 +63,7 @@ export function StudyContext() {
           className="flex shrink-0 items-center gap-1.5 text-body-sm text-muted"
           title="NIfTI and NRRD files do not record the modality. Change it if the guess is wrong; the study is reopened."
         >
-          Open as
+          <span className="hidden min-[1100px]:inline">Open as</span>
           <select
             aria-label="Modality of the converted series"
             value={convertedAs}

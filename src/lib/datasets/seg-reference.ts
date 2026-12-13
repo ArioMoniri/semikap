@@ -1,7 +1,8 @@
 /**
  * Whether a DICOM-SEG picked as an Evaluate reference was made for the series
- * open in the viewer. Its voxels are read in its own frame order and laid on
- * the open grid as they are, so a SEG of another series (or of a NIfTI file as
+ * open in the viewer. Its frames are placed by their patient positions
+ * (dicom-seg-import.ts, issue #174), which only mean the same thing in the
+ * same frame of reference, so a SEG of another series (or of a NIfTI file as
  * an earlier TAMIAS version stored it, before issue #150) would be scored
  * against the wrong voxels without any sign of it.
  */

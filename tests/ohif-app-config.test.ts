@@ -49,12 +49,27 @@ describe('ohif/app-config.js segmentation-mode customization', () => {
     expect(Object.keys(merged).sort()).toEqual(['MeasurementTools', 'primary']);
   });
 
-  it('starts the segmentation mode with the Studies (thumbnail) panel collapsed', () => {
-    const cfg = loadConfig() as { modesConfiguration?: Record<string, unknown> };
+  it("starts the segmentation mode with both of the viewer's own panels collapsed (#139)", () => {
+    const cfg = loadConfig() as { modesConfiguration?: Record<string, { routes?: unknown }> };
     // modeFactory applies these immutability-helper commands to the mode
     // instance (modes/basic modeFactory, OHIF v3.13.18).
-    expect(cfg.modesConfiguration?.['@ohif/mode-segmentation']).toEqual({
-      routes: { 0: { layoutInstance: { props: { leftPanelClosed: { $set: true } } } } },
+    expect(cfg.modesConfiguration?.['@ohif/mode-segmentation']?.routes).toEqual({
+      0: { layoutInstance: { props: { leftPanelClosed: { $set: true }, rightPanelClosed: { $set: true } } } },
+    });
+  });
+
+  it('opens the segmentation panel when a segmentation is added, and for nothing else', () => {
+    const cfg = loadConfig() as { modesConfiguration?: Record<string, { activatePanelTriggers?: unknown }> };
+    // The mode's own list is empty; `sourceEvents` are names of segmentationService.EVENTS
+    // (modes/basic addActivatePanelTriggers, OHIF v3.13.18).
+    expect(cfg.modesConfiguration?.['@ohif/mode-segmentation']?.activatePanelTriggers).toEqual({
+      $set: [
+        {
+          panelId: '@ohif/extension-cornerstone.panelModule.panelSegmentationWithToolsLabelMap',
+          sourceServiceName: 'segmentationService',
+          sourceEvents: ['SEGMENTATION_ADDED'],
+        },
+      ],
     });
   });
 
@@ -76,19 +91,19 @@ describe('ohif/app-config.js TAMIAS chrome', () => {
     expect(config.showPatientInfo).toBe('disabled');
   });
 
-  it('replaces the OHIF logo with a plain TAMIAS wordmark', () => {
+  it('leaves the logo slot empty: the top bar above the viewer already carries the wordmark (#139, L-04)', () => {
     const react = { createElement: (type: string, props: unknown, ...children: unknown[]) => ({ type, props, children }) };
-    expect(config.whiteLabeling?.createLogoComponentFn?.(react)).toEqual({
-      type: 'span',
-      props: { className: 'tamias-wordmark' },
-      children: ['TAMIAS'],
-    });
+    const slot = config.whiteLabeling?.createLogoComponentFn?.(react);
+    // An element all the same: with none, OHIF's header falls back to its own logo.
+    expect(slot).toEqual({ type: 'span', props: { 'data-tamias-logo-slot': '', 'aria-hidden': 'true' }, children: [] });
+    expect(JSON.stringify(slot)).not.toContain('TAMIAS');
   });
 
   it('themes OHIF with the TAMIAS accent rgb(47 111 214)', () => {
     const css = readFileSync('ohif/tamias-theme.css', 'utf8');
     expect(css).toMatch(/--primary: 217 67% 51%;/);
     expect(css).toMatch(/--highlight: 217 67% 51%;/);
-    expect(css).toContain('.tamias-wordmark');
+    // No wordmark in the viewer, so no style for one.
+    expect(css).not.toContain('wordmark');
   });
 });
