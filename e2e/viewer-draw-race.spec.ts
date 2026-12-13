@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { dropFiles, example, ohifFrame, openCtAvm, viewportInk, waitForViewer } from './fixtures/ohif';
+import { shownError } from './fixtures/notices';
 
 /**
  * #112: under load OHIF could finish an open with the series in the viewport
@@ -73,7 +74,7 @@ test.describe('a study the viewer did not draw', () => {
 
     await stopDrawing(page, true);
     await dropFiles(page.getByTestId('image-dropzone'), [example('offline/synthetic_ct.nii.gz')]);
-    await expect(page.getByText(`Could not open the image: ${NOT_DRAWN}`)).toBeVisible({ timeout: 120_000 });
+    await expect(shownError(page, `Could not open the image: ${NOT_DRAWN}`)).toBeVisible({ timeout: 120_000 });
     // Neither study is named: the viewer let go of the first and did not draw the second.
     await expect(study(page)).toContainText('No study open');
     expect(await undrawn(page)).toBeGreaterThan(0);

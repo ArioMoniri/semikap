@@ -1,5 +1,15 @@
-import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { addModelInReview, example, openCtAvm, waitForViewer } from './ohif';
+
+/**
+ * The text of the error line in the status bar, as a person sees it. The line
+ * also holds a second copy, the alert's words for screen readers (said at
+ * most once every 2 s, M5); that copy is hidden from sight, and the visible
+ * text is hidden from screen readers, so each meets the sentence once.
+ */
+export function shownError(page: Page, text: string | RegExp): Locator {
+  return page.locator('[data-notice="error"] [data-status-text]').getByText(text);
+}
 
 /**
  * The layout rule for notices (issue #138, acceptance criterion 15):

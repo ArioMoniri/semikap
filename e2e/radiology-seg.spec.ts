@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, openCtAvm, savedFile, viewportInk, waitForViewer, type DropFile } from './fixtures/ohif';
+import { shownError } from './fixtures/notices';
 
 /**
  * DICOM-SEG round trip in OHIF: a model result on CT_AVM is exported as a
@@ -151,7 +152,7 @@ test.describe('DICOM-SEG in OHIF', () => {
     await waitForViewer(page);
     await page.getByRole('tab', { name: 'Open' }).click();
     await dropFiles(page.getByTestId('image-dropzone'), [seg]);
-    await expect(page.getByText(/only_seg\.dcm is a DICOM-SEG and the image series it labels is not loaded/)).toBeVisible();
+    await expect(shownError(page, /only_seg\.dcm is a DICOM-SEG and the image series it labels is not loaded/)).toBeVisible();
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open');
 
     // The next open that works clears that error.

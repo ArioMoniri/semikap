@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { addModelInReview, dropFiles, example, openCtAvm, waitForViewer } from './fixtures/ohif';
-import { expectNothingFloatsOverWork, exposeStores, failingSaveDialog, noticeLayout, openCtWithResult, stubDesktopUpdate } from './fixtures/notices';
+import { expectNothingFloatsOverWork, exposeStores, failingSaveDialog, noticeLayout, openCtWithResult, shownError, stubDesktopUpdate } from './fixtures/notices';
 
 /**
  * Notices (issue #138): everything the app has to say is in the status bar.
@@ -290,6 +290,35 @@ test.describe('errors, after the review', () => {
     await expect(row).toContainText('scan\uFFFDgpj.exe');
     await expect(row).not.toContainText('\u202E');
     await expect(row.locator('bdi')).toHaveCount(1);
+  });
+
+  test('a screen reader meets the error sentence once, and a person sees it once', async ({ page }) => {
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    await dropNotAnImage(page, 'notes.txt');
+    const sentence = 'Could not open the image: No readable image in the selection (notes.txt: not a DICOM, NIfTI or NRRD file)';
+    await expect(shownError(page, sentence)).toBeVisible({ timeout: 30_000 });
+    // The accessibility tree, as a screen reader browses it: one text node holds the sentence, inside the alert.
+    const cdp = await page.context().newCDPSession(page);
+    const said = async () => {
+      const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as {
+        nodes: { ignored: boolean; role?: { value: string }; name?: { value: string } }[];
+      };
+      return nodes.filter((n) => !n.ignored && n.role?.value === 'StaticText' && n.name?.value.includes(sentence)).length;
+    };
+    expect(await said()).toBe(1);
+    await expect(page.getByRole('alert', { name: 'Errors' })).toContainText(sentence);
+    // Still once after the announcement, while the line stays.
+    await page.waitForTimeout(3_000);
+    expect(await said()).toBe(1);
+    // On screen, once: the copy for screen readers takes no room.
+    const seen = await page.getByText(sentence).evaluateAll((els) =>
+      els.filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 1 && r.height > 1;
+      }).length
+    );
+    expect(seen).toBe(1);
   });
 
   test('a burst of errors is announced once, then summed up; the count is true (M5)', async ({ page }) => {
