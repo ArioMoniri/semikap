@@ -1,4 +1,4 @@
-import type { ModelManifest } from '../../types';
+import type { ModelManifest, PaddingSpec } from '../../types';
 import { isModelOrientation } from './orientation';
 
 /**
@@ -69,6 +69,9 @@ export function parseManifest(raw: unknown): ModelManifest {
   const infObj = inf as Record<string, unknown>;
   let inference: ModelManifest['inference'];
   if (infObj.type === 'whole') {
+    if (infObj.padding !== undefined) {
+      throw new Error('Manifest "inference.padding" is for "sliding_window" models only; a whole-volume model is not padded.');
+    }
     inference = { type: 'whole' };
   } else if (infObj.type === 'sliding_window') {
     inference = {
@@ -76,6 +79,7 @@ export function parseManifest(raw: unknown): ModelManifest {
       patch: expectTriple(infObj, 'patch'),
       overlap: expectNumber(infObj, 'overlap'),
     };
+    if (infObj.padding !== undefined) inference.padding = parsePadding(infObj.padding);
   } else {
     throw new Error('Manifest "inference.type" must be whole|sliding_window.');
   }
@@ -156,6 +160,27 @@ export function parseManifest(raw: unknown): ModelManifest {
     manifest.tta = { flips };
   }
   return manifest;
+}
+
+/**
+ * "constant" (the value 0), {"mode": "constant", "value": <number>} or "edge"
+ * ({"mode": "edge"}, the form the app stores, is read too).
+ */
+function parsePadding(v: unknown): PaddingSpec {
+  if (v === 'constant') return { mode: 'constant', value: 0 };
+  if (v === 'edge') return { mode: 'edge' };
+  if (typeof v === 'object' && v !== null && !Array.isArray(v)) {
+    const o = v as Record<string, unknown>;
+    const keys = Object.keys(o).sort().join(',');
+    if (o.mode === 'edge' && keys === 'mode') return { mode: 'edge' };
+    if (o.mode === 'constant' && (keys === 'mode' || keys === 'mode,value')) {
+      if (typeof o.value !== 'number' || !Number.isFinite(o.value)) {
+        throw new Error('Manifest "inference.padding.value" must be a finite number.');
+      }
+      return { mode: 'constant', value: o.value };
+    }
+  }
+  throw new Error('Manifest "inference.padding" must be "constant", "edge" or {"mode": "constant", "value": <number>}.');
 }
 
 function expectString(o: Record<string, unknown>, key: string): string {

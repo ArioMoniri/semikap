@@ -52,9 +52,23 @@ export type NormalizationSpec =
   | { type: 'minmax'; min: number; max: number }
   | { type: 'none' };
 
+/**
+ * What a sliding-window model's patch holds past the edge of a volume smaller
+ * than the patch: a constant in the model's input space (after normalisation;
+ * the default is 0, as MONAI and nnU-Net pad), or a copy of the nearest voxel
+ * ("edge"). See src/lib/inference/sliding-window.ts and docs/MODEL_LOADING.md.
+ */
+export type PaddingSpec = { mode: 'constant'; value: number } | { mode: 'edge' };
+
 export type InferenceSpec =
   | { type: 'whole' }
-  | { type: 'sliding_window'; patch: [number, number, number]; overlap: number };
+  | {
+      type: 'sliding_window';
+      patch: [number, number, number];
+      overlap: number;
+      /** Absent: the constant 0. */
+      padding?: PaddingSpec;
+    };
 
 /** Test-time augmentation. Phase 5: only horizontal-axis flip-and-average. */
 export interface TtaSpec {
