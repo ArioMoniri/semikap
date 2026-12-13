@@ -25,8 +25,8 @@ import { loadToyDemo } from '../lib/foundation/toy-demo';
 import type { AuditRecord } from '../lib/monitor/audit-log';
 import { TOY_IMAGES_NOTE, durationText, expectedRunSeconds, imageVerdict, toyExampleSets } from '../lib/monitor/input-verdict';
 import { EMBEDDING_DRIFT_DEFAULTS, type EmbeddingDriftResult } from '../lib/monitor/embedding-drift';
-import { comparableSets, embeddingSet, embeddingSetName, encoderVersion, type EmbeddingModelId, type EmbeddingSet, type EmbeddingSide } from '../lib/monitor/embedding-sets';
-import { useCurrentSeriesSource } from '../lib/ohif/use-current-series';
+import { comparableSets, embeddingSet, embeddingSetName, encoderVersion, orientationNote, type EmbeddingModelId, type EmbeddingSet, type EmbeddingSide } from '../lib/monitor/embedding-sets';
+import { currentSeriesReordered, useCurrentSeriesSource } from '../lib/ohif/use-current-series';
 import { clearEmbeddingSet, loadEmbeddingSets, saveEmbeddingSet } from '../lib/state/profile-data';
 import { count, formatDateTime, formatP } from '../lib/ui/format';
 import { Scatter } from './plots/Plots';
@@ -256,7 +256,7 @@ export function EmbeddingDriftPanel({
       onProgress: (p) => setProgress({ text: `${label}: embedding image ${Math.min(p.done + 1, p.total)} of ${p.total}`, fraction: p.done / Math.max(1, p.total) }),
     });
     if (r.n > 0) MEASURED.set(m.id, (performance.now() - started) / 1000 / r.n);
-    return embeddingSet({ name, source: s.kind, model: modelIdOf(m), n: r.n, d: r.d, data: r.data });
+    return embeddingSet({ name, source: s.kind, model: modelIdOf(m), n: r.n, d: r.d, data: r.data, appVersion: __APP_VERSION__ });
   }
 
   /**
@@ -294,6 +294,7 @@ export function EmbeddingDriftPanel({
         ctl.signal,
       );
       setResult(r);
+      setNotice(orientationNote(a, b, currentSeriesReordered()));
       if (!isExample) onResult(r, encoderVersion(a.model));
     } catch (e) {
       if (ctl.signal.aborted) setNotice('Cancelled.');

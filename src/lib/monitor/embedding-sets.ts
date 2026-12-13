@@ -29,6 +29,14 @@ export interface EmbeddingSet {
   /** n × d, row-major. */
   data: Float32Array;
   createdAt: string;
+  /**
+   * Slice order the images were read in. "display": NIfTI / NRRD slices as
+   * the viewer draws them (A at the top, R on the left; issue #150). Absent
+   * on sets saved by earlier versions, which read them in file order.
+   */
+  sliceOrder?: 'display';
+  /** TAMIAS version that computed the set, when known. */
+  appVersion?: string;
 }
 
 /**
@@ -53,13 +61,16 @@ export function embeddingSetName(typed: string, side: EmbeddingSide): string {
 
 let counter = 0;
 
-export function embeddingSet(s: Omit<EmbeddingSet, 'key' | 'createdAt'> & { key?: string; createdAt?: string }): EmbeddingSet {
+export function embeddingSet(
+  s: Omit<EmbeddingSet, 'key' | 'createdAt' | 'sliceOrder'> & { key?: string; createdAt?: string }
+): EmbeddingSet {
   if (!Number.isInteger(s.n) || !Number.isInteger(s.d) || s.data.length !== s.n * s.d) {
     throw new Error(`An embedding set of ${s.n} × ${s.d} needs ${s.n * s.d} values, got ${s.data.length}.`);
   }
   counter += 1;
   return {
     ...s,
+    sliceOrder: 'display',
     key: s.key ?? `emb-${Date.now().toString(36)}-${counter}`,
     createdAt: s.createdAt ?? new Date().toISOString(),
   };
@@ -93,4 +104,19 @@ export function isEmbeddingSet(v: unknown): v is EmbeddingSet {
     !!s.model &&
     typeof s.model.label === 'string'
   );
+}
+
+/**
+ * A one-line note when one set of a comparison was computed from the open
+ * series before NIfTI / NRRD slices were stored in display order (issue #150;
+ * such sets carry no `sliceOrder`) and the other was computed since, from a
+ * file whose slices that changed (`seriesReordered`). Null otherwise: DICOM
+ * series, files already in display order, folders, two sets of the same era.
+ */
+export function orientationNote(a: EmbeddingSet, b: EmbeddingSet, seriesReordered: boolean): string | null {
+  if (!seriesReordered) return null;
+  const before = (s: EmbeddingSet) => s.source === 'series' && s.sliceOrder === undefined;
+  const since = (s: EmbeddingSet) => s.sliceOrder === 'display';
+  if (!((before(a) && since(b)) || (before(b) && since(a)))) return null;
+  return 'One set was computed before NIfTI slices were shown A at the top, R on the left; the drift may be only that.';
 }
