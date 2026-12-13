@@ -436,6 +436,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   1 and 2. The example model (`scripts/build_tissue_mask_onnx.py`) now marks everything darker
   than bare glass, which is the section on a real slide (about 36% of this one), and reads the
   slide at its own 4 µm/px. The files that come with the app grow from about 530 KB to about 800 KB.
+  The licence name in the row and in Details links to the licence text, and a result JSON of a run
+  on the example carries its source and credit. Asking for the example from Home, the palette or
+  Recent while another slide has brush strokes, a measurement or a SAM mask now asks "Replace the
+  open slide?" first; Cancel keeps everything. Focus reaches "Run on whole slide" in the same frame
+  as the button. A file name with markup or direction controls is shown as plain text in an
+  error and can no longer turn the sentence around. Offline, a run says only the model runtime is
+  missing. The source record no longer keeps the study id or the archive's storage ids.
 
 - **Evaluate › Readers vs AI: the interval of the difference is BCa (#116).** With the readers'
   majority as the reference, the 95% case bootstrap interval is now bias-corrected and accelerated

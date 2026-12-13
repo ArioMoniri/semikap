@@ -33,9 +33,6 @@
         "source_url": "https://doi.org/10.5281/zenodo.12666784",
         "SeriesInstanceUID": "1.3.6.1.4.1.5962.99.1.188878827.930833010.1640866418667.2.0",
         "SOPInstanceUID": "1.3.6.1.4.1.5962.99.1.188878827.930833010.1640866418667.28.0",
-        "crdc_series_uuid": "d77f85fb-b172-4077-90d2-1c48b07c53a8",
-        "crdc_instance_uuid": "c7b53ed9-3dd3-4e10-886e-9784ded4f017",
-        "download": "https://idc-open-data.s3.amazonaws.com/d77f85fb-b172-4077-90d2-1c48b07c53a8/c7b53ed9-3dd3-4e10-886e-9784ded4f017.dcm",
         "instances_used": 1,
         "instances_in_series": 6,
         "sha256": "a69a1c8605429587e8c3179394a14caaf4e8a0e8a8be29b0ed24af93f164352b"
@@ -95,13 +92,12 @@
       },
       "idc": {
         "retrieved": "2026-12-13",
-        "omitted": "Fields about the person or the day of the examination are left out of the archive rows on purpose: PatientID (the collection's case id), PatientAge, PatientSex, StudyDate and SeriesDate from series_index_row. The slide is cited by its SeriesInstanceUID.",
+        "omitted": "Fields about the person or the day of the examination are left out of the archive rows on purpose: PatientID (the collection's case id), PatientAge, PatientSex, StudyDate and SeriesDate from series_index_row. The StudyInstanceUID and the archive's storage ids (CRDC UUIDs, bucket paths) are left out too: they are not needed to cite the slide. The slide is cited by its SeriesInstanceUID; scripts/build_pathology_example.py has the download location.",
         "idc_version": "v25",
         "series_index_row": {
           "collection_id": "cptac_coad",
           "analysis_result_id": null,
           "SeriesInstanceUID": "1.3.6.1.4.1.5962.99.1.188878827.930833010.1640866418667.2.0",
-          "StudyInstanceUID": "2.25.197804901342611105211373781614158762651",
           "source_DOI": "10.5281/zenodo.12666784",
           "StudyDescription": "Histopathology",
           "BodyPartExamined": null,
@@ -121,8 +117,6 @@
           "series_init_idc_version": 7,
           "series_revised_idc_version": 25,
           "aws_bucket": "idc-open-data",
-          "crdc_series_uuid": "d77f85fb-b172-4077-90d2-1c48b07c53a8",
-          "series_aws_url": "s3://idc-open-data/d77f85fb-b172-4077-90d2-1c48b07c53a8/*",
           "series_size_MB": 75.879532
         },
         "collection": {

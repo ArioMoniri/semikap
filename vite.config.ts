@@ -125,7 +125,8 @@ export default defineConfig({
         // and the models the ORT binary: Settings › "Make available offline"
         // fetches those (the list is offline-pack.json, written above).
         globPatterns: [
-          '**/*.{js,css,html,ico,png,jpg,svg,json,webmanifest}', // jpg: the example tissue slide (about 490 KB)
+          '**/*.{js,css,html,ico,png,svg,json,webmanifest}',
+          'assets/colon_he_cptac_coad-*.jpg', // the example tissue slide (about 490 KB)
           '**/openjpegwasm_decode-*.wasm',
           'assets/synthetic_ct.nii-*.gz',
         ],

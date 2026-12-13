@@ -27,8 +27,12 @@ const SLIDE_STEM = 'colon_he_cptac_coad';
 const SLIDE_W = 2560;
 const SLIDE_H = 1024;
 const SLIDE_MPP = 4;
-/** Share of the slide the example model marks as tissue (941,5xx of 2,621,440 px; decoders differ by a few px). */
-const TISSUE_SHARE = [0.354, 0.364] as const;
+/**
+ * Share of the slide the example model marks as tissue: 941,569 of 2,621,440 px
+ * (35.918 %) with onnxruntime on libjpeg-turbo's decode. JPEG decoders differ by
+ * a few pixels, far less than the 0.1 percentage point allowed either side.
+ */
+const TISSUE_SHARE = [0.35818, 0.36018] as const;
 
 // Requests made by the app's service worker bypass page.route().
 test.use({ serviceWorkers: 'block' });
@@ -268,6 +272,17 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
   expect(sidecar.researchUseOnly).toBe(true);
   expect(sidecar.statement).toMatch(/Research use only/);
   expect(sidecar.slide.mpp).toEqual({ x: SLIDE_MPP, y: SLIDE_MPP, source: 'sidecar' });
+  // The example's licence (CC BY 4.0) goes with work made from it: source and credit are in the file.
+  const credit = JSON.parse(readFileSync(join(EXAMPLES, `${SLIDE_STEM}.json`), 'utf8'));
+  expect(sidecar.slide.source).toMatchObject({
+    title: 'DICOM converted Slide Microscopy images for the CPTAC-COAD collection',
+    creators: expect.stringMatching(/^Clunie, D\., .*Fedorov, A\.$/),
+    doi: '10.5281/zenodo.12666784',
+    license: 'CC BY 4.0',
+    licenseUrl: credit.licenseUrl,
+    changes: expect.stringMatching(/^Changed: /),
+    attribution: credit.attribution,
+  });
   expect(sidecar.slide.sha256).toBe(
     createHash('sha256')
       .update(readFileSync(join(EXAMPLES, SLIDE)))

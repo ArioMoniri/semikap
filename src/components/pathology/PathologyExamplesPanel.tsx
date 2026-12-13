@@ -1,5 +1,7 @@
+import { useId } from 'react';
 import { ArrowRight, Loader2, Play } from 'lucide-react';
 import { BUNDLED_SLIDE } from '../../lib/fs/bundled-examples';
+import { ExternalLink } from '../ExternalLink';
 import { Button } from '../ui/Button';
 import { InlineMessage } from '../ui/Panel';
 import { RunProgress } from './PathologyInferencePanel';
@@ -29,6 +31,7 @@ interface Props {
 export function PathologyExamplesPanel({ state, onOpen, onRun, onShowResult }: Props) {
   const run = usePathologyRun();
   const opened = state === 'ready' || state === 'done';
+  const nextId = useId();
 
   return (
     <div className="space-y-2 rounded-sm border border-line p-2 text-body-sm" data-testid="example-row">
@@ -41,7 +44,7 @@ export function PathologyExamplesPanel({ state, onOpen, onRun, onShowResult }: P
         </div>
         <p className="text-muted">{BUNDLED_SLIDE.summary}</p>
         <p className="text-caption text-muted" data-testid="example-source">
-          Source: {BUNDLED_SLIDE.source}. Licence: {BUNDLED_SLIDE.license}.
+          Source: {BUNDLED_SLIDE.source}. Licence: <LicenceLink />.
         </p>
         <details className="text-caption text-muted">
           <summary className="cursor-pointer select-none rounded-sm py-0.5 hover:text-fg">Credit</summary>
@@ -68,8 +71,10 @@ export function PathologyExamplesPanel({ state, onOpen, onRun, onShowResult }: P
       )}
 
       {state === 'ready' && (
-        <section aria-label="Next step" className="space-y-1.5 border-t border-line pt-2">
-          <h5 className="text-caption font-medium tracking-[0.02em] text-muted">Next step</h5>
+        <section aria-labelledby={nextId} className="space-y-1.5 border-t border-line pt-2">
+          <h5 id={nextId} className="text-caption font-medium tracking-[0.02em] text-muted">
+            Next step
+          </h5>
           <Button
             variant="primary"
             size="sm"
@@ -101,5 +106,18 @@ export function PathologyExamplesPanel({ state, onOpen, onRun, onShowResult }: P
         </section>
       )}
     </div>
+  );
+}
+
+/**
+ * The example's licence name as a link to the licence text (CC BY 4.0 asks
+ * for its text or address to go with the image). A plain navigation in a new
+ * tab, or the default browser in the desktop app; nothing is fetched.
+ */
+export function LicenceLink() {
+  return (
+    <ExternalLink href={BUNDLED_SLIDE.licenseUrl} className="text-accent underline underline-offset-2 hover:text-fg">
+      {BUNDLED_SLIDE.license}
+    </ExternalLink>
   );
 }

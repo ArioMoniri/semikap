@@ -15,8 +15,10 @@ import * as ort from 'onnxruntime-web';
 import { parsePathologyManifest } from '../src/lib/pathology/manifest';
 import { runTileInference } from '../src/lib/pathology/tile-inference';
 import { decodeRasterImage } from '../src/lib/pathology/tilesources/raster';
-import { BUNDLED_SLIDE, BUNDLED_SLIDE_NAME } from '../src/lib/fs/bundled-examples';
+import { BUNDLED_SLIDE, BUNDLED_SLIDE_CREDIT, BUNDLED_SLIDE_NAME } from '../src/lib/fs/bundled-examples';
 import { STATIC_COMMANDS, recentEntries } from '../src/lib/ui/commands';
+import { CONNECT_ONCE } from '../src/lib/offline/assets';
+import { pathologyRunError } from '../src/components/pathology/run-state';
 
 const DIR = 'examples/pathology';
 const SLIDE = join(DIR, 'colon_he_cptac_coad.jpg');
@@ -168,8 +170,39 @@ describe('the example slide is a real, public image', () => {
     walk(JSON.parse(texts[0]!));
     walk(JSON.parse(texts[1]!));
     expect(keys.filter((k) => /patient|age$|sex|birth|date|time/i.test(k))).toEqual([]);
-    // The collection's case ids look like 01CO002: none is written down, in any of the three files.
-    for (const text of texts) expect(text).not.toMatch(/\b\d{2}CO\d{3}\b/);
+    // Nor any identifier of the person's container, specimen, accession or study.
+    expect(keys.filter((k) => /container|specimen|accession|patient|study.?instance/i.test(k))).toEqual([]);
+    // The slide is cited by its series; the archive's storage ids are not needed for that.
+    expect(keys.filter((k) => /crdc|aws_url|download/i.test(k))).toEqual([]);
+    expect(texts[0]).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/);
+    expect(texts[0]).not.toMatch(/"2\.25\.\d+"/);
+  });
+
+  it('no file of this feature writes down a case id of the collection', () => {
+    // Case ids in this collection are two digits, the letters C and O, then three
+    // digits. The pattern is put together from parts so that this file does not match it.
+    const caseId = new RegExp(['\\b\\d{2}', 'C', 'O', '\\d{3}\\b'].join(''));
+    const files = [
+      ...readdirSync(DIR)
+        .filter((f) => /\.(json|md)$/.test(f))
+        .map((f) => join(DIR, f)),
+      ...readdirSync('tests')
+        .filter((f) => /^pathology/.test(f))
+        .map((f) => join('tests', f)),
+      ...readdirSync('e2e')
+        .filter((f) => /^pathology/.test(f))
+        .map((f) => join('e2e', f)),
+      ...readdirSync('scripts')
+        .filter((f) => /pathology|tissue_mask/.test(f))
+        .map((f) => join('scripts', f)),
+      ...readdirSync('src/components/pathology').map((f) => join('src/components/pathology', f)),
+      'src/lib/fs/bundled-examples.ts',
+      'docs/PATHOLOGY.md',
+      'CHANGELOG.md',
+    ];
+    expect(files).toContain('tests/pathology-example.test.ts');
+    expect(files).toContain('scripts/build_pathology_example.py');
+    for (const f of files) expect(readFileSync(f, 'utf8'), f).not.toMatch(caseId);
   });
 
   it('is not the drawn image, and no drawn image is left in the kit', () => {
@@ -212,7 +245,7 @@ describe('the example slide carries nothing but pixels', () => {
       /physician/i,
       /\b(19|20)\d{6}\b/, // a DICOM date
       /1\.3\.6\.1\.4\.1\.5962/, // the source UIDs
-      /\b\d{2}CO\d{3}\b/, // a collection case id
+      new RegExp(['\\b\\d{2}', 'C', 'O', '\\d{3}\\b'].join('')), // a collection case id
     ]) {
       expect(headers, String(word)).not.toMatch(word);
     }
@@ -288,5 +321,37 @@ describe('asking for the example', () => {
     const [ex, local] = recentEntries([slide('example:colon-he'), slide('slides/x.svs')]);
     expect(ex!.command.action).toMatchObject({ kind: 'reopen', to: { view: 'pathology', panel: 'open' }, picker: 'pathology-example' });
     expect(local!.command.action).toMatchObject({ kind: 'reopen', picker: 'pathology-slide' });
+  });
+});
+
+describe('the credit that goes with the example', () => {
+  it('names title, creators, DOI, licence and what was changed, read from the sidecar', () => {
+    expect(BUNDLED_SLIDE_CREDIT).toEqual({
+      title: 'DICOM converted Slide Microscopy images for the CPTAC-COAD collection',
+      creators: 'Clunie, D., Clifford, W., Pot, D., Wagner, U., Farahani, K., Kim, E., & Fedorov, A.',
+      year: 2024,
+      doi: '10.5281/zenodo.12666784',
+      license: 'CC BY 4.0',
+      licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+      changes: 'Changed: one pyramid level cropped to 2560 x 1024 px and saved as JPEG.',
+      attribution: sidecar.attribution,
+    });
+    expect(BUNDLED_SLIDE.licenseUrl).toBe(sidecar.licenseUrl);
+  });
+
+  it('is precached by name: the service worker does not take every JPEG in the build', () => {
+    const config = readFileSync('vite.config.ts', 'utf8');
+    const globs = [...(config.match(/globPatterns:\s*\[([^\]]*)\]/)?.[1] ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1]!);
+    expect(globs).toContain('assets/colon_he_cptac_coad-*.jpg');
+    expect(globs.filter((g) => /\bjpe?g\b/.test(g))).toEqual(['assets/colon_he_cptac_coad-*.jpg']);
+  });
+});
+
+describe('a run that cannot start offline', () => {
+  it('names only the model runtime: the pathology viewer comes with the app', () => {
+    const offline = pathologyRunError(CONNECT_ONCE, new Error('Failed to fetch'));
+    expect(offline).toBe('Connect once to download the model runtime, then this works offline.');
+    expect(offline).not.toMatch(/viewer/);
+    expect(pathologyRunError(null, new Error('bad model'))).toBe('Inference failed: bad model');
   });
 });

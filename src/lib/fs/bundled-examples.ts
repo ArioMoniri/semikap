@@ -136,6 +136,26 @@ export const BUNDLED_SLIDE = {
   dimensions: `${slideSidecar.width.toLocaleString('en')} × ${slideSidecar.height.toLocaleString('en')} px, ${slideSidecar.mpp} µm/px`,
 } as const;
 
+/**
+ * The example's credit in parts, for the result file of a run on it (CC BY
+ * 4.0 asks for creators, title, the licence and what was changed). Read from
+ * the sidecar's attribution sentence, so there is one source for the credit.
+ */
+export const BUNDLED_SLIDE_CREDIT = (() => {
+  const a = slideSidecar.attribution;
+  const m = /^(.+?) \((\d{4})\)\. (.+?) \[Data set\]\. .+? https:\/\/doi\.org\/(\S+?)\. Licensed under .+?\. (Changed: .+)$/.exec(a);
+  return {
+    title: m?.[3] ?? null,
+    creators: m?.[1] ?? null,
+    year: m ? Number(m[2]) : null,
+    doi: m?.[4] ?? slideSidecar.source.doi,
+    license: BUNDLED_SLIDE.license,
+    licenseUrl: BUNDLED_SLIDE.licenseUrl,
+    changes: m?.[5] ?? null,
+    attribution: a,
+  };
+})();
+
 /** True when the open slide is the bundled example. */
 export function isBundledSlide(slide: { hint: string } | null): boolean {
   return slide?.hint === BUNDLED_SLIDE_HINT;

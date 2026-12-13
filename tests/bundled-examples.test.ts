@@ -186,9 +186,10 @@ describe('Foundation toy demo', () => {
 });
 
 describe('size of what ships with the app', () => {
-  // 700 KB while the pathology example was a drawn 217 KB PNG. The real H&E
-  // section that replaced it (issue #143) is 494 KB, so the files are 804 KB.
-  it('the bundled example files stay within 850 KB together', () => {
+  // The budget was 700 KiB while the pathology example was a drawn 212 KiB PNG.
+  // The real H&E section that replaced it (issue #143) is 494,156 B (483 KiB),
+  // so the files are now 803,698 B (785 KiB) against a budget of 850 KiB.
+  it('the bundled example files stay within 850 KiB together', () => {
     const files = [
       'examples/offline/synthetic_ct.nii.gz',
       'examples/offline/threshold_demo.json',

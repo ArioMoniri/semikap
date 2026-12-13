@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Crosshair } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { CollapsibleSection } from '../ui/Collapsible';
@@ -15,7 +15,8 @@ import { useLibraryStore } from '../../lib/state/libraryStore';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { noteModelUsed, rememberPathologyModel } from '../../lib/registry/library-actions';
 import type { PathologyModelRecord } from '../../lib/pathology/model-record';
-import { PathologyExamplesPanel, type ExampleState } from './PathologyExamplesPanel';
+import { LicenceLink, PathologyExamplesPanel, type ExampleState } from './PathologyExamplesPanel';
+import { ConfirmDialog } from '../ui/Dialog';
 import { PathologyError } from './PathologyError';
 import { slideProblem, type SlideProblem } from './slide-problem';
 import { PathologyTools } from './PathologyTools';
@@ -371,18 +372,54 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     }
   }, [slide, model, onStep, handleSlide, handleModelLoaded]);
 
+  /**
+   * The open slide's name when opening the example would throw away work on
+   * it (brush strokes, a measurement or a SAM mask), else null. The example
+   * already open with its model is not opened again, so nothing is lost then.
+   */
+  const unsavedWorkOn = useCallback((): string | null => {
+    if (!slide || (isBundledSlide(slide) && model)) return null;
+    if (measurement || samMask) return slide.name;
+    return viewer()?.getBrushBuffer().buffer.some((v) => v !== 0) ? slide.name : null;
+  }, [slide, model, measurement, samMask, viewer]);
+
+  /** Asked before a request from Home, the palette or Recent replaces a slide with work on it. */
+  const [replaceAsk, setReplaceAsk] = useState<string | null>(null);
+  /**
+   * The control in this view that last had focus. The request comes from the
+   * palette or Home, which leave focus nowhere; Cancel puts it back here.
+   */
+  const lastFocus = useRef<HTMLElement | null>(null);
+  const refocus = useRef(false);
+  const cancelReplace = useCallback(() => {
+    refocus.current = true;
+    setReplaceAsk(null);
+  }, []);
+  // After the question has gone and the page behind it is live again.
+  useEffect(() => {
+    if (replaceAsk !== null || !refocus.current) return;
+    refocus.current = false;
+    const el = lastFocus.current;
+    if (el?.isConnected && el.getClientRects().length > 0) el.focus({ preventScroll: true });
+  }, [replaceAsk]);
+  const requestExample = useCallback(() => {
+    const name = unsavedWorkOn();
+    if (name === null) void openExample();
+    else setReplaceAsk(name);
+  }, [unsavedWorkOn, openExample]);
+
   // Requests from Home and the palette. A recent slide opened again is chosen
   // from Local; the example opens by itself, also when this view mounts after
   // the request was made (first visit).
-  const openExampleRef = useRef(openExample);
-  openExampleRef.current = openExample;
+  const requestExampleRef = useRef(requestExample);
+  requestExampleRef.current = requestExample;
   useEffect(() => {
     const onReopen = (e: Event) => {
       const picker = (e as CustomEvent<ReopenPicker>).detail;
       if (picker === 'pathology-slide') setSource('local');
-      if (takeReopen(EXAMPLE_REQUEST)) void openExampleRef.current();
+      if (takeReopen(EXAMPLE_REQUEST)) requestExampleRef.current();
     };
-    if (takeReopen(EXAMPLE_REQUEST)) void openExampleRef.current();
+    if (takeReopen(EXAMPLE_REQUEST)) requestExampleRef.current();
     window.addEventListener(REOPEN_EVENT, onReopen);
     return () => window.removeEventListener(REOPEN_EVENT, onReopen);
   }, []);
@@ -395,8 +432,10 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         : 'ready'
       : 'closed';
 
-  // After each render: the focus asked for by openExample, once its button is there.
-  useEffect(() => {
+  // After each render: the focus asked for by openExample, once its button is
+  // there. A layout effect, so focus is there in the same frame as the button
+  // (a passive effect waited behind the slide's first tiles, up to seconds).
+  useLayoutEffect(() => {
     if (exampleFocus.current) focusExample();
   });
 
@@ -419,7 +458,16 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const problem = error ? <PathologyError problem={error} onDismiss={dismissProblem} /> : null;
 
   return (
-    <main aria-label="Pathology" data-view="pathology" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none">
+    <main
+      aria-label="Pathology"
+      data-view="pathology"
+      tabIndex={-1}
+      className="flex min-h-0 min-w-0 flex-1 outline-none"
+      onFocus={(e) => {
+        // Not the question itself: React passes its events up from the portal.
+        if (e.target !== e.currentTarget && e.currentTarget.contains(e.target)) lastFocus.current = e.target;
+      }}
+    >
       <LeftPanel width={width} onWidth={onWidth} collapsed={collapsed} keepMounted label="Pathology panel">
         <Tabs items={STEP_TABS} value={step} onChange={onStep} label="Pathology steps" idBase="path" />
         <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto">
@@ -623,6 +671,23 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         )}
       </section>
 
+      {replaceAsk !== null && (
+        <ConfirmDialog
+          title="Replace the open slide?"
+          description={
+            <>
+              Your drawing on <bdi className="break-all font-medium text-fg">{replaceAsk}</bdi> is not saved.
+            </>
+          }
+          confirmLabel="Replace"
+          onConfirm={() => {
+            setReplaceAsk(null);
+            void openExample();
+          }}
+          onClose={cancelReplace}
+        />
+      )}
+
       {inspectorOpen && (
         <InspectorFrame>
           <CollapsibleSection title="Slide" defaultOpen>
@@ -697,7 +762,9 @@ function SlideInfo({
           </div>
           <div>
             <dt className="inline text-subtle">Licence: </dt>
-            <dd className="inline">{BUNDLED_SLIDE.license}</dd>
+            <dd className="inline">
+              <LicenceLink />
+            </dd>
           </div>
         </>
       ) : null}

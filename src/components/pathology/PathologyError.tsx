@@ -5,12 +5,24 @@ import { Button } from '../ui/Button';
 import { InlineMessage } from '../ui/Panel';
 import type { SlideProblem } from './slide-problem';
 
+/** A number for each problem shown, so a new problem gets a new message element. */
+const problemKeys = new WeakMap<SlideProblem, number>();
+let lastKey = 0;
+function keyOf(problem: SlideProblem): number {
+  let key = problemKeys.get(problem);
+  if (key === undefined) problemKeys.set(problem, (key = ++lastKey));
+  return key;
+}
+
 /**
  * A slide or example that could not be opened, said under the control that
  * was used: the same inline message Radiology's panels use, with the sentence
  * once, the file name once (a long one cut in the middle, whole in its
  * tooltip), the loader's explanation behind a disclosure, and a 24 px dismiss
- * button. The icon keeps it apart from helper text in forced colours.
+ * button. The icon keeps it apart from helper text in forced colours. The
+ * name is text in a <bdi>, so whatever direction its letters have, the
+ * sentence around it reads in order (slideProblem has already replaced
+ * direction controls); each new problem is a new element.
  */
 export function PathologyError({ problem, onDismiss }: { problem: SlideProblem; onDismiss(): void }) {
   const [open, setOpen] = useState(false);
@@ -23,12 +35,12 @@ export function PathologyError({ problem, onDismiss }: { problem: SlideProblem; 
     <div className="flex items-start gap-1.5" data-testid="pathology-error">
       <CircleAlert aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0 stroke-[1.5] text-danger" />
       <div className="min-w-0 flex-1 space-y-1">
-        <InlineMessage tone="danger">
+        <InlineMessage key={keyOf(problem)} tone="danger">
           {problem.before}
           {problem.name !== null && (
-            <span title={cut ? problem.name : undefined} className="font-medium">
+            <bdi title={cut ? problem.name : undefined} className="font-medium">
               {open ? problem.name : problem.shownName}
-            </span>
+            </bdi>
           )}
           {problem.after}
         </InlineMessage>

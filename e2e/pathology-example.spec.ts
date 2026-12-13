@@ -13,7 +13,11 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
  *  - Get started counts the tissue slide and its run as steps 1 and 2;
  *  - the slide picker's buttons stay inside their box (finding L-03);
  *  - a slide that cannot be opened is said once, with the file name once and
- *    a dismiss button of at least 24 x 24 px (finding E-03);
+ *    a dismiss button of at least 24 x 24 px (finding E-03); a name with
+ *    markup or direction controls is shown as text and cannot turn the
+ *    sentence around;
+ *  - the licence is a link to its text;
+ *  - asking for the example while another slide has drawing on it asks first;
  *  - the example needs no network: it opens with the browser offline.
  *
  * The example is a real H&E section (colon, CPTAC-COAD collection of the
@@ -77,6 +81,88 @@ async function expectInside(inner: Locator, outer: Locator): Promise<void> {
   expect(a.y + a.height).toBeLessThanOrEqual(b.y + b.height + 0.5);
 }
 
+const LICENCE_URL = 'https://creativecommons.org/licenses/by/4.0/';
+
+/** A link to the licence text that opens in a new tab and sends no referrer. */
+async function expectLicenceLink(link: Locator): Promise<void> {
+  await expect(link).toHaveAttribute('href', LICENCE_URL);
+  await expect(link).toHaveAttribute('target', '_blank');
+  const rel = ((await link.getAttribute('rel')) ?? '').split(/\s+/);
+  expect(rel).toEqual(expect.arrayContaining(['noopener', 'noreferrer']));
+}
+
+/**
+ * The characters of `el`'s text, in the order they are stored, are laid out
+ * left to right (a new line may start further left). False when part of the
+ * text is drawn reversed.
+ */
+async function readsLeftToRight(el: Locator): Promise<boolean> {
+  return el.evaluate((root) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const rects: DOMRect[] = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const text = n.textContent ?? '';
+      for (let i = 0; i < text.length; i++) {
+        if (/\s/.test(text[i]!)) continue;
+        const r = document.createRange();
+        r.setStart(n, i);
+        r.setEnd(n, i + 1);
+        const box = r.getBoundingClientRect();
+        if (box.width > 0) rects.push(box);
+      }
+    }
+    if (rects.length < 10) return false;
+    return rects.every((b, i) => i === 0 || b.top > rects[i - 1]!.top + 2 || b.left >= rects[i - 1]!.left - 0.5);
+  });
+}
+
+/** A slide of the user's own: the real example image, chosen from disk under another name. */
+async function openOwnSlide(page: Page, name: string): Promise<void> {
+  const chooser = page.waitForEvent('filechooser');
+  await panel(page).getByRole('button', { name: 'Open slide' }).click();
+  await (await chooser).setFiles({
+    name,
+    buffer: readFileSync(`examples/pathology/${SLIDE}`),
+    mimeType: 'image/jpeg',
+  });
+  await expect(slideMeta(page)).toContainText(name);
+}
+
+/** Overlay canvas pixels that are not transparent (brush strokes, results). */
+async function paintedPixels(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const c = document.querySelector<HTMLCanvasElement>('[data-testid="pathology-overlay-canvas"]');
+    if (!c || c.width === 0) return 0;
+    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i]! !== 0) n++;
+    return n;
+  });
+}
+
+/** One brush stroke across the middle of the viewer, then back to Pan. */
+async function paintStroke(page: Page): Promise<void> {
+  const box = (await page.getByTestId('pathology-viewer').boundingBox())!;
+  const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.getByRole('button', { name: 'Brush', exact: true }).click();
+  await page.mouse.move(cx - 40, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 40, cy, { steps: 6 });
+  await page.mouse.up();
+  await page.getByRole('button', { name: 'Pan', exact: true }).click();
+  await expect.poll(() => paintedPixels(page)).toBeGreaterThan(100);
+}
+
+async function runPaletteCommand(page: Page, query: string): Promise<void> {
+  await expect(async () => {
+    if (!(await palette(page).isVisible())) await page.keyboard.press('Control+K');
+    await expect(paletteField(page)).toBeFocused({ timeout: 1000 });
+  }).toPass();
+  await paletteField(page).fill(query);
+  await expect(palette(page).getByRole('option').first()).toContainText('Open the example tissue slide');
+  await page.keyboard.press('Enter');
+}
+
 /** Buttons with the filled (primary) look that are shown in the pathology panel. */
 async function primaryButtons(page: Page): Promise<string[]> {
   return panel(page).evaluate((el) =>
@@ -121,7 +207,13 @@ test.describe('the example in one request', () => {
     await expect(page).toHaveURL(/#\/review\/pathology\/open$/);
     // One primary button in the panel: the next step.
     expect(await primaryButtons(page)).toEqual(['Run on whole slide']);
-    await expect(exampleRow(page).getByRole('region', { name: 'Next step' })).toContainText('Not a clinical model.');
+    const next = exampleRow(page).getByRole('region', { name: 'Next step' });
+    await expect(next).toContainText('Not a clinical model.');
+    // Named by its heading, not by a second copy of the words.
+    expect(await next.getAttribute('aria-label')).toBeNull();
+    const heading = await next.getAttribute('aria-labelledby');
+    expect(heading).toBeTruthy();
+    await expect(page.locator(`[id="${heading}"]`)).toHaveText('Next step');
     // Focus stays there (nothing takes it back once the slide has drawn).
     await page.waitForTimeout(1500);
     await expect(runButton(page)).toBeFocused();
@@ -181,6 +273,8 @@ test.describe('the example in one request', () => {
     await expect(row.getByTestId('example-source')).toHaveText(
       'Source: CPTAC-COAD, NCI Imaging Data Commons (IDC). Licence: CC BY 4.0.'
     );
+    // CC BY 4.0 asks for the licence text or its address: the licence name is a link to it.
+    await expectLicenceLink(row.getByTestId('example-source').getByRole('link', { name: 'CC BY 4.0', exact: true }));
     await row.getByText('Credit', { exact: true }).click();
     await expect(row).toContainText('Clunie');
     await expect(row).toContainText('10.5281/zenodo.12666784');
@@ -194,6 +288,7 @@ test.describe('the example in one request', () => {
     const details = page.getByRole('complementary', { name: 'Details' });
     await expect(details).toContainText('Source: CPTAC-COAD, NCI Imaging Data Commons (IDC)');
     await expect(details).toContainText('Licence: CC BY 4.0');
+    await expectLicenceLink(details.getByRole('link', { name: 'CC BY 4.0', exact: true }));
     await expect(details).toContainText('4.0000 µm/px (from the sidecar file)');
     expect(errors).toEqual([]);
   });
@@ -213,6 +308,87 @@ test.describe('the example in one request', () => {
     await expect(slideMeta(page)).toContainText(SLIDE, { timeout: 10_000 });
     await expect(runButton(page)).toBeFocused();
     expect(chooser).toBe(false);
+  });
+
+  test('focus is on "Run on whole slide" in the same frame the button appears', async ({ page }) => {
+    // For each time the button is put in the page: did it already have focus when
+    // the page next noticed the change? A focus set later (after other work) is a gap.
+    await page.addInitScript(() => {
+      const w = window as unknown as { __runFocus: boolean[] };
+      w.__runFocus = [];
+      let seen: Element | null = null;
+      new MutationObserver(() => {
+        const b = Array.from(document.querySelectorAll('[data-reopen="pathology-example"]')).find(
+          (el) => el.textContent?.includes('Run on whole slide')
+        );
+        if (b && b !== seen) w.__runFocus.push(document.activeElement === b);
+        seen = b ?? null;
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+    });
+    await openPathology(page);
+    await page.getByRole('region', { name: 'Whole-slide viewer' }).getByRole('button', { name: 'Open the example' }).click();
+    await expect(runButton(page)).toBeFocused({ timeout: 10_000 });
+    expect(await page.evaluate(() => (window as unknown as { __runFocus: boolean[] }).__runFocus)).toEqual([true]);
+  });
+});
+
+test.describe('asking for the example over a slide with work on it', () => {
+  test.use({ serviceWorkers: 'block' });
+  const OWN = 'my_section.jpg';
+
+  test('a drawn-on slide: the palette asks first; Cancel keeps the slide, the drawing and focus', async ({ page }) => {
+    const errors = watchErrors(page);
+    await openPathology(page);
+    await openOwnSlide(page, OWN);
+    await paintStroke(page);
+    const painted = await paintedPixels(page);
+    // Where focus was before the request.
+    const pan = page.getByRole('button', { name: 'Pan', exact: true });
+    await pan.focus();
+
+    await runPaletteCommand(page, 'example tissue slide');
+    const ask = page.getByRole('alertdialog', { name: 'Replace the open slide?' });
+    await expect(ask).toBeVisible();
+    await expect(ask).toContainText(`Your drawing on ${OWN} is not saved.`);
+    await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await expect(ask.getByRole('button', { name: 'Replace' })).toBeVisible();
+    // Nothing is replaced while it asks.
+    await expect(slideMeta(page)).toContainText(OWN);
+
+    await ask.getByRole('button', { name: 'Cancel' }).click();
+    await expect(ask).toHaveCount(0);
+    await expect(slideMeta(page)).toContainText(OWN);
+    await expect(slideMeta(page)).not.toContainText(SLIDE);
+    expect(await paintedPixels(page)).toBe(painted);
+    await expect(pan).toBeFocused();
+    // Esc is Cancel too.
+    await runPaletteCommand(page, 'example tissue slide');
+    await expect(ask).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(ask).toHaveCount(0);
+    await expect(slideMeta(page)).toContainText(OWN);
+    expect(errors).toEqual([]);
+  });
+
+  test('a drawn-on slide: Replace opens the example with focus on the next step', async ({ page }) => {
+    await openPathology(page);
+    await openOwnSlide(page, OWN);
+    await paintStroke(page);
+    await runPaletteCommand(page, 'example tissue slide');
+    const ask = page.getByRole('alertdialog', { name: 'Replace the open slide?' });
+    await ask.getByRole('button', { name: 'Replace' }).click();
+    await expect(ask).toHaveCount(0);
+    await expect(slideMeta(page)).toContainText(SLIDE, { timeout: 10_000 });
+    await expect(runButton(page)).toBeFocused();
+  });
+
+  test('a slide with nothing drawn on it is replaced with no question', async ({ page }) => {
+    await openPathology(page);
+    await openOwnSlide(page, OWN);
+    await runPaletteCommand(page, 'example tissue slide');
+    await expect(slideMeta(page)).toContainText(SLIDE, { timeout: 10_000 });
+    await expect(runButton(page)).toBeFocused();
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
   });
 });
 
@@ -316,6 +492,38 @@ test.describe('slide picker and errors', () => {
     await expect(problem.getByRole('alert')).toHaveText(`${name} is not a supported slide.`);
     await expectInside(problem, panel(page));
     expect(await panel(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  });
+
+  test('E-03: a file name with markup is shown as text; nothing is made from it', async ({ page }) => {
+    await openPathology(page);
+    const name = '<img src=x onerror=window.__fromName=1>.txt';
+    await pickSlide(page, name);
+    const problem = panel(page).getByTestId('pathology-error');
+    const alert = problem.getByRole('alert');
+    await expect(alert).toHaveText(`${name} is not a supported slide.`);
+    // The name is one text node in its own isolate; no element came from it.
+    await expect(alert.locator('bdi')).toHaveText(name);
+    expect(await alert.evaluate((el) => el.querySelectorAll('img, [onerror]').length)).toBe(0);
+    expect(await page.evaluate(() => (window as unknown as { __fromName?: number }).__fromName)).toBeUndefined();
+    expect(await page.locator('img[src="x"]').count()).toBe(0);
+    expect(await readsLeftToRight(alert)).toBe(true);
+  });
+
+  test('E-03: a direction override in a file name cannot turn the sentence around, now or for the next file', async ({ page }) => {
+    await openPathology(page);
+    // Looks like "a…exe.jpg" when the override is obeyed.
+    await pickSlide(page, 'a\u202egpj.exe.txt');
+    const problem = panel(page).getByTestId('pathology-error');
+    const alert = problem.getByRole('alert');
+    // The control shows as a placeholder; the name sits in its own isolate.
+    await expect(alert).toHaveText('a\ufffdgpj.exe.txt is not a supported slide.');
+    await expect(alert.locator('bdi')).toHaveText('a\ufffdgpj.exe.txt');
+    expect(await readsLeftToRight(alert)).toBe(true);
+
+    // The next problem reads in order too.
+    await pickSlide(page, 'notes.txt');
+    await expect(alert).toHaveText('notes.txt is not a supported slide.');
+    expect(await readsLeftToRight(alert)).toBe(true);
   });
 
   test('E-03: a damaged slide keeps its reason in the sentence and the advice behind "What to try"', async ({ page }) => {

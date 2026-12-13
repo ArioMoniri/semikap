@@ -18,7 +18,7 @@ import { appendAudit } from '../../lib/fs/audit';
 import { watchWorker } from '../../lib/diagnostics/crash-log';
 import { offlineExplanation } from '../../lib/offline/assets';
 import { InlineMessage } from '../ui/Panel';
-import { pathologyRun, setPathologyRun, usePathologyRun } from './run-state';
+import { pathologyRun, pathologyRunError, setPathologyRun, usePathologyRun } from './run-state';
 
 interface Props {
   slide: PickedSlide | null;
@@ -106,8 +106,7 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
         });
       } catch (e) {
         // Offline before the model runtime was downloaded: one plain sentence.
-        const offline = await offlineExplanation(e);
-        setPathologyRun({ error: offline ?? `Inference failed: ${(e as Error).message}` });
+        setPathologyRun({ error: pathologyRunError(await offlineExplanation(e), e) });
       } finally {
         setPathologyRun({ active: false });
         worker.terminate();

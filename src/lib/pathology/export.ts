@@ -40,6 +40,20 @@ export interface SidecarInputs {
   /** Names of the image files written alongside this sidecar. */
   files: Record<string, string>;
   measurement?: DistanceMeasurement | null;
+  /** Where the slide is from and its credit: given for the example slide (CC BY 4.0), not for the user's own. */
+  slideSource?: SlideSource;
+}
+
+/** Source and credit of a public slide, as its licence asks to keep with derived work. */
+export interface SlideSource {
+  title: string | null;
+  creators: string | null;
+  year: number | null;
+  doi: string;
+  license: string;
+  licenseUrl: string;
+  changes: string | null;
+  attribution: string;
 }
 
 function slideRecord(
@@ -75,7 +89,7 @@ export function buildResultSidecar(i: SidecarInputs) {
     tamiasVersion: i.appVersion,
     /** `mpp` is the calibration the run used, which may differ from the one
      *  on screen at export time. */
-    slide: slideRecord(i.slide, i.result.calibration),
+    slide: { ...slideRecord(i.slide, i.result.calibration), ...(i.slideSource ? { source: i.slideSource } : {}) },
     model: {
       name: manifest.name,
       version: manifest.version,

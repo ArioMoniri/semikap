@@ -6,7 +6,7 @@
  * this adds "Could not open …" only when one does not.
  */
 export interface SlideProblem {
-  /** The file's whole name, or null when the problem is not about one file. */
+  /** The file's whole name (direction controls shown as U+FFFD), or null when the problem is not about one file. */
   name: string | null;
   /** The summary sentence is `before` + the name + `after`. */
   before: string;
@@ -28,8 +28,19 @@ export function middleEllipsis(text: string, head: number, tail: number): string
   return text.length <= head + tail + 1 ? text : `${text.slice(0, head)}…${text.slice(text.length - tail)}`;
 }
 
-export function slideProblem(name: string | null, message: string): SlideProblem {
-  const said = message.trim();
+/**
+ * Direction controls: embeddings and overrides (U+202A to U+202E), isolates
+ * (U+2066 to U+2069) and the two marks (U+200E, U+200F). In a file name they
+ * can turn the app's own sentence around ("a\u202Egpj.exe.txt" reads as a
+ * .jpg); each is shown as U+FFFD instead, so the name reads as stored.
+ */
+const DIRECTION_CONTROLS = /[\u202A-\u202E\u2066-\u2069\u200E\u200F]/g;
+
+const visible = (text: string): string => text.replace(DIRECTION_CONTROLS, '\uFFFD');
+
+export function slideProblem(rawName: string | null, message: string): SlideProblem {
+  const name = rawName === null ? null : visible(rawName);
+  const said = visible(message).trim();
   const named = name !== null && said.includes(name);
   const text = name !== null && !named ? `Could not open ${name}. ${said}` : said;
   const at = name === null ? -1 : text.indexOf(name);
