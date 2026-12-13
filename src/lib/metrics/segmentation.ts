@@ -16,6 +16,8 @@
  *    surface metrics = NaN (a distance to an empty surface is undefined).
  */
 
+import { directedDistancesEdt } from './edt';
+
 export interface SegMetrics {
   /** Label these metrics were computed for (foreground label; 0 = background excluded). */
   label: number;
@@ -45,7 +47,7 @@ export interface SegMetrics {
 }
 
 export interface SegMetricsOptions {
-  /** Compute HD95/ASSD (O(surfaceA·surfaceB); skip for very large volumes). Default true. */
+  /** Compute HD95/ASSD (an exact distance transform, linear in the voxels the two surfaces span). Default true. */
   surface?: boolean;
 }
 
@@ -114,8 +116,8 @@ export function surfaceVoxels(
 
 /**
  * Directed nearest-surface distances (mm) from every voxel in `from` to the
- * nearest voxel in `to`. Brute force O(|from|·|to|); callers should run this
- * off the main thread for large volumes.
+ * nearest voxel in `to`. Brute force O(|from|·|to|): used only for small
+ * surfaces, where it is quicker than the distance transform.
  */
 function directedDistances(
   from: number[],
@@ -178,6 +180,9 @@ export interface SurfaceMetrics {
   assdMm: number;
 }
 
+/** Above this many surface-voxel pairs, distances come from the distance transform (src/lib/metrics/edt.ts). */
+const BRUTE_FORCE_MAX_PAIRS = 4_000_000;
+
 /** HD95 (max of directed 95th percentiles) and ASSD (mean of all symmetric distances). */
 export function surfaceMetrics(
   ref: Uint8Array,
@@ -190,8 +195,10 @@ export function surfaceMetrics(
   if (sa.length === 0 || sb.length === 0) {
     return { hd95Mm: NaN, assdMm: NaN };
   }
-  const dAB = directedDistances(sa, sb, dims, spacing);
-  const dBA = directedDistances(sb, sa, dims, spacing);
+  // Both give the same exact distances; the search is quicker for small surfaces.
+  const dist = sa.length * sb.length > BRUTE_FORCE_MAX_PAIRS ? directedDistancesEdt : directedDistances;
+  const dAB = dist(sa, sb, dims, spacing);
+  const dBA = dist(sb, sa, dims, spacing);
   const sortedAB = [...dAB].sort((a, b) => a - b);
   const sortedBA = [...dBA].sort((a, b) => a - b);
   const hd95 = Math.max(percentile(sortedAB, 95), percentile(sortedBA, 95));

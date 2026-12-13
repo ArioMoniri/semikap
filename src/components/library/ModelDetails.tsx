@@ -67,9 +67,11 @@ function describePreprocessing(p: NonNullable<RegistryEntry['preprocessing']>): 
       ? `window ${n.level}/${n.width}`
       : n.type === 'zscore'
         ? `z-score (mean ${n.mean}, sd ${n.std})`
-        : n.type === 'minmax'
-          ? `min-max ${n.min} to ${n.max}`
-          : 'no normalisation';
+        : n.type === 'zscore_volume'
+          ? `z-score per volume${n.clip ? ` (clipped to ${n.clip[0]} to ${n.clip[1]})` : ''}`
+          : n.type === 'minmax'
+            ? `min-max ${n.min} to ${n.max}`
+            : 'no normalisation';
   const inf = p.inference.type === 'whole' ? 'whole volume' : `sliding window ${p.inference.patch.join('×')}, overlap ${p.inference.overlap}`;
   return `${p.spacing.join(' × ')} mm, ${p.orientation}, ${norm}, ${inf}`;
 }

@@ -49,6 +49,8 @@ export type Orientation = 'native' | 'RAS' | 'LPS' | (string & {});
 export type NormalizationSpec =
   | { type: 'window'; level: number; width: number }
   | { type: 'zscore'; mean: number; std: number }
+  /** Per-volume z-score (nnU-Net ZScoreNormalization): the volume's own mean and standard deviation, after an optional clip. */
+  | { type: 'zscore_volume'; clip?: [number, number] }
   | { type: 'minmax'; min: number; max: number }
   | { type: 'none' };
 
