@@ -579,6 +579,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Evaluate reads a DICOM-SEG reference correctly (#174).** A DICOM-SEG given as the reference
+  in Score cases was read in frame order, ignoring where each frame lies, and an 8-bit SEG was read
+  as FRACTIONAL, so the LABELMAP SEG that TAMIAS itself exports came out empty: the same model
+  result scored Dice 0.000 against its own SEG. Now BINARY (1 bit), FRACTIONAL (at or above half of
+  the Maximum Fractional Value) and LABELMAP (8 or 16 bits, the value is the segment number) are
+  each read by their own rule, uncompressed or RLE; several segments per file keep their numbers
+  and names; every frame is placed by its own position and orientation and the result is put on the
+  open series' grid, so frames in any order and left-out empty slices are handled. A SEG whose
+  geometry cannot be worked out is refused with a plain sentence. Round trip on both CTs in
+  `examples/`, opened as NIfTI and as DICOM: Dice 1.000 (`e2e/seg-reference.spec.ts`,
+  `tests/dicom-seg-geometry.test.ts`; rules in docs/EVALUATION.md).
+  **Run again:** any evaluation whose reference was a DICOM-SEG file (Score cases with a `.dcm`
+  SEG as ground truth, and the leaderboard rows made from it). NIfTI, RTSTRUCT, viewer and
+  model-result references are not affected.
 - **NIfTI studies open the right way round (#150).** A NIfTI whose voxels are not stored in DICOM
   order (CT_AVM and most converters write RAS) opened turned 180°: P at the top, the patient's left
   on screen left, and only an MPR round trip showed A at the top. The viewer's first (stack) view

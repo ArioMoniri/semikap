@@ -35,7 +35,7 @@ import { appendRecord, listRecords, clearRecords } from '../lib/benchmark/store'
 import { readNiftiMask } from '../lib/datasets/nifti-mask';
 import { alignToPrediction } from '../lib/metrics/align';
 import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../lib/metrics/mask-diff';
-import { readDicomSeg } from '../lib/datasets/dicom-seg-import';
+import { isDicomSeg, readDicomSeg } from '../lib/datasets/dicom-seg-import';
 import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import { segReferenceProblem } from '../lib/datasets/seg-reference';
 import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } from '../lib/ui/workspace';
@@ -881,6 +881,7 @@ export function BenchmarkWorkspace({
           dims: [number, number, number];
           spacing?: [number, number, number];
           segmentNames?: Record<number, string>;
+          note?: string;
         };
         if (volume) {
           const problem = segReferenceProblem(bytes, {
@@ -892,9 +893,11 @@ export function BenchmarkWorkspace({
             return;
           }
         }
-        try {
-          out = readDicomSeg(bytes);
-        } catch {
+        if (isDicomSeg(bytes)) {
+          // Placed by its own geometry onto the grid of the open series (issue #174).
+          const ds = volume ? ohifBridge.findDisplaySetForSeries(volume.seriesInstanceUID) ?? ohifBridge.tryActiveDisplaySet() : null;
+          out = readDicomSeg(bytes, ds ? await ohifBridge.geometryOf(ds) : undefined);
+        } else {
           if (!volume) throw new Error('RTSTRUCT needs the reference image loaded first (for its grid).');
           const rt = readRtStruct(bytes, {
             origin: volume.meta.origin,
@@ -912,7 +915,7 @@ export function BenchmarkWorkspace({
             spacing: out.spacing ?? (volume?.meta.spacing ?? [1, 1, 1]),
             ...(out.segmentNames && Object.keys(out.segmentNames).length ? { segmentNames: out.segmentNames } : {}),
           },
-          `Loaded DICOM reference "${file.name}" (${out.dims.join('×')}).`
+          `Loaded DICOM reference "${file.name}" (${out.dims.join('×')}).${out.note ? ` ${out.note}` : ''}`
         );
         return;
       }

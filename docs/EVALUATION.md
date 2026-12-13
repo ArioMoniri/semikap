@@ -550,6 +550,41 @@ implemented from the publications cited below, not from any other tool's code.
 | What is the reference when there are several readers? | Majority vote, intersection, union, STAPLE | `buildConsensus`, `src/lib/consensus/fusion.ts` |
 | Is a model within reader variability? | Model's mean Dice against the range of reader-pair means on the same cases; paired difference with a t interval | `src/lib/agreement/reader-band.ts` |
 
+### Reference masks: NIfTI, DICOM-SEG and RTSTRUCT
+
+Evaluate → Score cases takes the reference ("ground truth") from the viewer, from
+another model's result, or from a file: NIfTI (`.nii`, `.nii.gz`), DICOM-SEG or
+RTSTRUCT (`.dcm`). Every reference is put on the grid of the series open in the
+viewer before it is scored, through patient coordinates, so it lines up voxel for
+voxel with the model result.
+
+A DICOM-SEG is read by its own rules (`src/lib/datasets/dicom-seg-import.ts`):
+
+| Segmentation Type | Pixels | In the segment |
+|---|---|---|
+| BINARY | 1 bit, packed across frames (8 bits from some writers) | any value above 0 |
+| FRACTIONAL | 8 bits | at or above half of the Maximum Fractional Value (255 if not given): 128 of 255 |
+| LABELMAP | 8 or 16 bits (what TAMIAS and OHIF export) | the value is the segment number; 0 is none |
+
+- Each segment's Segment Number is its label value, and its Segment Label is the name
+  shown in the scores. Where segments overlap, the higher number is kept.
+- Every frame is placed by its own Image Position and Image Orientation (the frame's
+  functional group, else the shared one), never by the order of the frames. Frames can
+  come in any order, and slices left out of the file (often the empty ones) are empty.
+  The slice step is the open series' step when the frames lie on it, else Spacing
+  Between Slices, else the smallest gap between frames.
+- Only when no frame has a position are Dimension Index Values used, and only on an
+  open series of the same size; the message after loading says so.
+- A SEG is refused, with a sentence that says why, when it was made for another series
+  or frame of reference than the open one, when its frames are in different
+  orientations, shifted against each other or not evenly spaced, or when its geometry is
+  missing. It is never read silently.
+- Uncompressed and RLE Lossless files are read; other compressions are refused.
+
+Before issue #174, DICOM-SEG references were read in frame order and an 8-bit SEG as
+FRACTIONAL, so a SEG exported by TAMIAS scored Dice 0. Scores against a DICOM-SEG
+reference made before that fix should be run again.
+
 ### Label schemas
 
 Readers and models often number the same structure differently. A label schema
