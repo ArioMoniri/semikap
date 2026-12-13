@@ -45,7 +45,6 @@ import { RUN_MODEL_EVENT } from '../lib/ui/commands';
 import { offlineExplanation } from '../lib/offline/assets';
 import { holdFocus } from '../lib/ui/focus';
 import { getEntry } from '../lib/registry/registry';
-import { providerLabel } from '../lib/inference/where-models-run';
 
 /** The mapping a run uses: the rows the reader confirmed, and the list they are for. */
 interface RunMapping {
@@ -242,7 +241,8 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         active: false,
         stage: 'done',
         fraction: 1,
-        message: `on ${providerLabel(res.provider)} in ${(res.elapsedMs / 1000).toFixed(1)} s · input ${input.axes}${
+        // The provider's own id (wasm, webgpu, webnn, native): e2e/offline-examples.spec.ts matches it.
+        message: `on ${res.provider} in ${(res.elapsedMs / 1000).toFixed(1)} s · input ${input.axes}${
           model.manifest.orientation === 'native' || !model.manifest.orientation ? ' (native)' : ''
         }`,
       });
