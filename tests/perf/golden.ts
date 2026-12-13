@@ -39,7 +39,7 @@ export function canon(x: unknown): string {
 export const digest = (x: unknown): string => createHash('sha256').update(canon(x)).digest('hex');
 
 export type Rng = () => number;
-export const rngOf = (seed: number): Rng => mulberry32(seed);
+const rngOf = (seed: number): Rng => mulberry32(seed);
 const pick = <T>(r: Rng, xs: readonly T[]): T => xs[(r() * xs.length) | 0]!;
 const hex = (r: Rng, n: number) => Array.from({ length: n }, () => ((r() * 16) | 0).toString(16)).join('');
 

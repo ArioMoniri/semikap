@@ -1,8 +1,8 @@
 /**
  * Issue #161: timing guards against a baseline measured in the same test
- * (tests/perf/ratio.ts), not wall-clock limits. With 16 or 32 times the rows,
- * the work must take less than 6 times the linear ratio (less than 96 or 192
- * times as long). On a loaded 4-core machine the linear code measured 10 to 55
+ * (tests/perf/ratio.ts), not wall-clock limits. With 8, 16 or 32 times the
+ * rows, the work must take less than 6 times the linear ratio (less than 48,
+ * 96 or 192 times as long). On a loaded 4-core machine the linear code measured 10 to 55
  * times for 16 times the rows (garbage collection and cache misses grow with
  * the heap); the quadratic code it replaced measured 166 (Readers vs AI) and
  * 559 (Monitor's group-by), and grows with the square of the size ratio.
@@ -21,10 +21,12 @@ const T = { timeout: 180_000 };
 const limit = (times: number) => 6 * times;
 
 describe('linear in the number of rows', () => {
-  it('Monitor overview: 32,000 records against 2,000', T, () => {
-    const [small, big] = [monitorRecords(2_000, 1), monitorRecords(32_000, 2)];
+  it('Monitor overview: 64,000 records against 8,000', T, () => {
+    // A baseline large enough not to sit in the processor's cache, where 2,000 records measured
+    // up to 130 times for 16 times the records under a loaded machine.
+    const [small, big] = [monitorRecords(8_000, 1), monitorRecords(64_000, 2)];
     const run = (records: typeof small) => () => monitorOverview({ records, entries: [], driftAlarms: [], reference: 'read' });
-    expect(growth(run(small), run(big))).toBeLessThan(limit(16));
+    expect(growth(run(small), run(big))).toBeLessThan(limit(8));
   });
 
   it('Evaluate analysis: 32,000 rows against 2,000', T, () => {

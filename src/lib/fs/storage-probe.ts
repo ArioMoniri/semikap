@@ -178,7 +178,7 @@ async function separatorFor(file: Blob): Promise<string> {
  * a write. The browser commits the stream on close and drops it on abort, so a
  * failed append (quota, a crash) leaves the file as it was.
  */
-export async function appendLinesInto(dir: FileSystemDirectoryHandle, name: string, text: string): Promise<void> {
+async function appendLinesInto(dir: FileSystemDirectoryHandle, name: string, text: string): Promise<void> {
   const fh = await dir.getFileHandle(name, { create: true });
   const file = await fh.getFile();
   const data = new TextEncoder().encode((await separatorFor(file)) + text);
