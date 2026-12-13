@@ -148,7 +148,7 @@
       },
       "idc": {
         "retrieved": "2026-12-13",
-        "omitted": "PatientID (the collection's pseudonym for the person) is left out of series_index_row on purpose; the series is cited by its SeriesInstanceUID.",
+        "omitted": "Fields about the person or the day of the examination are left out of the archive rows on purpose: PatientID (the collection's pseudonym), PatientAge, PatientSex, StudyDate and SeriesDate from series_index_row; the exposure times from ct_index_row. The series is cited by its SeriesInstanceUID.",
         "idc_version": {
           "idc_version": "v25",
           "idc_index_data_version": "25.1.1",
@@ -161,9 +161,6 @@
           "SeriesInstanceUID": "1.3.6.1.4.1.14519.5.2.1.6655.2359.301330195619744755334771962993",
           "StudyInstanceUID": "1.3.6.1.4.1.14519.5.2.1.6655.2359.106022758390603481546783311004",
           "source_DOI": "10.7937/tcia.2020.nnc2-0461",
-          "PatientAge": "067Y",
-          "PatientSex": "F",
-          "StudyDate": "2009-02-07",
           "StudyDescription": "LUNG+C",
           "BodyPartExamined": "CHEST",
           "Modality": "CT",
@@ -175,7 +172,6 @@
           "PixelRepresentation": "1",
           "Manufacturer": "GE MEDICAL SYSTEMS",
           "ManufacturerModelName": "Discovery CT750 HD",
-          "SeriesDate": "2009-02-07",
           "SeriesDescription": "5mm Lung SS50",
           "SeriesNumber": "3",
           "instanceCount": 52,
@@ -293,8 +289,6 @@
           "FilterType": "BODY FILTER",
           "Exposure_min": 22.0,
           "Exposure_max": 22.0,
-          "ExposureTime_min": 400.0,
-          "ExposureTime_max": 400.0,
           "DataCollectionDiameter": 500.0,
           "ReconstructionDiameter": 337.0,
           "SpiralPitchFactor": 1.375

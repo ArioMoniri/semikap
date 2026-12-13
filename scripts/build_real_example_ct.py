@@ -79,6 +79,8 @@ SLAB = (6, 47)
 FACTOR = 2
 
 AIR_HU = -1024
+# Columns of IDC's series index that --idc-record leaves out (kept out of SOURCES.json).
+PERSONAL_FIELDS = ("PatientID", "PatientAge", "PatientSex", "StudyDate", "SeriesDate")
 DESCRIP = "CT chest, IDC Lung-PET-CT-Dx, CC BY 4.0, modified"
 S3_NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 
@@ -304,9 +306,8 @@ def idc_record() -> dict:
 
     terms = {"filters": {"terms": {"SeriesInstanceUID": [SERIES_INSTANCE_UID]}}}
     series = post("/sql", {"sql": "SELECT * FROM index WHERE SeriesInstanceUID = ?", "params": [SERIES_INSTANCE_UID], "max_rows": 2})
-    row = dict(series["rows"][0])
-    # The collection's own pseudonym for the person is not needed to cite the series.
-    row.pop("PatientID", None)
+    # Nothing about the person or the day of the examination is needed to cite the series.
+    row = {k: v for k, v in series["rows"][0].items() if k not in PERSONAL_FIELDS}
     collection = json.loads(http_get(f"{IDC_API}/collections/{COLLECTION_ID}"))
     return {
         "idc_version": json.loads(http_get(IDC_API + "/version")),

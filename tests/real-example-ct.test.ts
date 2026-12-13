@@ -63,6 +63,7 @@ interface SourceImage {
     series_index_row: Record<string, unknown>;
     series_licenses: Array<{ license_short_name: string; series: number }>;
     collection: { licenses: Array<{ license_short_name: string; series: number }>; series: number };
+    retrieved: string;
     volume_geometry_index_row: { origin_patient: number[]; ImageOrientationPatient: number[]; slice_spacing_mm: number };
   };
   related: Array<{ license_short_name: string; shipped: boolean; SeriesInstanceUID: string }>;
@@ -207,6 +208,55 @@ describe('examples/real: nothing that could name a person', () => {
     expect(Object.keys(src.idc.series_index_row)).not.toContain('PatientID');
     // The archive's own statement that the source headers were de-identified.
     expect(src.source_dicom.PatientIdentityRemoved).toBe('YES');
+  });
+
+  it('no key of the record is about the person or the day of the examination', () => {
+    const PERSONAL = /age|sex|birth|date|time|weight|size$|ethnic|institution|station|operator|physician|referring|accession/i;
+    // Keys that match by spelling only: the list of images, DICOM geometry and image type, a package note.
+    const ALLOWED = new Set([
+      'images',
+      'ImageOrientationPatient',
+      'ImagePositionPatient_first',
+      'ImagePositionPatient_last',
+      'consistent_image_dimensions',
+      'ImageType',
+      'index_package',
+    ]);
+    const keys: string[] = [];
+    const values: string[] = [];
+    const walk = (node: unknown, path: string): void => {
+      if (Array.isArray(node)) node.forEach((v, i) => walk(v, `${path}[${i}]`));
+      else if (node !== null && typeof node === 'object') {
+        for (const [k, v] of Object.entries(node)) {
+          keys.push(k);
+          if (PERSONAL.test(k) && !ALLOWED.has(k)) throw new Error(`SOURCES.json: "${path}.${k}" looks like a field about a person`);
+          walk(v, `${path}.${k}`);
+        }
+      } else if (typeof node === 'string') values.push(node);
+    };
+    walk(sources, '');
+    // The walk reached the archive rows, and every allowed key is still in use.
+    expect(keys).toContain('license_short_name');
+    for (const k of ALLOWED) expect(keys, k).toContain(k);
+    for (const k of ['PatientID', 'PatientAge', 'PatientSex', 'StudyDate', 'SeriesDate']) expect(keys).not.toContain(k);
+    // The same test catches each kind of field it is meant to catch.
+    for (const k of ['PatientAge', 'PatientSex', 'PatientBirthDate', 'StudyDate', 'AcquisitionTime', 'PatientWeight', 'PatientSize', 'EthnicGroup', 'InstitutionName', 'StationName', 'OperatorsName', 'ReferringPhysicianName', 'AccessionNumber']) {
+      expect(PERSONAL.test(k), k).toBe(true);
+    }
+    // No value is a DICOM age, and the only calendar date is the day the record was read.
+    expect(values.filter((v) => /^\d{3}[DWMY]$/.test(v))).toEqual([]);
+    expect(values.filter((v) => /^\d{4}-?\d{2}-?\d{2}$/.test(v))).toEqual([src.idc.retrieved]);
+  });
+
+  it('the README says no more about the person than "an adult"', () => {
+    const readme = readFileSync(`${DIR}/README.md`, 'utf8');
+    expect(readme).toMatch(/\ban adult\b/);
+    // The day the archive was read is the one date in it.
+    const text = readme.replace(`read on ${src.idc.retrieved}`, '');
+    expect(text).not.toMatch(/\b\d{4}-\d{2}-\d{2}\b|\b(19|20)\d{6}\b/); // a date
+    expect(text).not.toMatch(/\b\d{1,3}[- ]?(y|yo|yrs?|years?)\b|\b0\d{2}Y\b|year[- ]old|\baged?\b/i); // an age
+    expect(text).not.toMatch(/\b(fe)?male\b|\bwom[ae]n\b|\bm[ae]n\b|\b(she|he|her|his)\b|\bsex\b|\bgender\b/i); // sex
+    expect(text).not.toMatch(/\b(kg|lbs?)\b|\bweigh|ethnic|\bphysician\b|\boperator\b/i); // weight, ethnicity, staff
   });
 });
 

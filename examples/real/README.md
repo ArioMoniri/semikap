@@ -106,7 +106,9 @@ empty except the description "CT chest, IDC Lung-PET-CT-Dx, CC BY 4.0, modified"
 extension, and the gzip container carries no file name or time. The source DICOM headers say the
 archive removed the patient identity (DICOM PS 3.15 Annex E) and shifted the dates. No DICOM file
 is in the repository. `SOURCES.json` holds the collection id and the study and series instance UIDs,
-which are the public citation; the collection's pseudonym for the person is left out on purpose.
+which are the public citation. The collection's pseudonym for the person and the archive's fields
+about the person and the day of the examination are left out of it on purpose, and a test fails if
+one is added.
 
 **Related data in the same archive, not shipped.** Both are CC BY 4.0 and listed under `related` in
 `SOURCES.json` with their identifiers and citations:
