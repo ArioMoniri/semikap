@@ -7,6 +7,7 @@ import {
   encodeGrayPng,
   exportStem,
 } from '../src/lib/pathology/export';
+import { BUNDLED_SLIDE_CREDIT } from '../src/lib/fs/bundled-examples';
 import type { PathologyManifest, PathologyRunOutput } from '../src/types';
 
 const manifest: PathologyManifest = {
@@ -39,10 +40,10 @@ describe('exportStem', () => {
   it('produces a filesystem-safe stem from slide and model names', () => {
     expect(
       exportStem(
-        ['synthetic_he_512.png', 'Tissue mask (reference manifest)'],
+        ['colon_he_cptac_coad.jpg', 'Tissue mask (reference manifest)'],
         new Date(Date.UTC(2026, 0, 2, 3, 4, 5))
       )
-    ).toBe('synthetic_he_512__Tissue_mask_reference_manifest__2026-01-02T03-04-05');
+    ).toBe('colon_he_cptac_coad__Tissue_mask_reference_manifest__2026-01-02T03-04-05');
     expect(exportStem(['slide.ome.tiff'], new Date(Date.UTC(2026, 0, 2)))).toBe(
       'slide__2026-01-02T00-00-00'
     );
@@ -54,7 +55,7 @@ describe('buildResultSidecar', () => {
     const sidecar = buildResultSidecar({
       appVersion: '0.15.0',
       slide: {
-        name: 'synthetic_he_512.png',
+        name: 'colon_he_cptac_coad.jpg',
         bytes: 1000,
         width: 512,
         height: 512,
@@ -102,6 +103,34 @@ describe('buildResultSidecar', () => {
     expect(sidecar.result.transparentLabel).toBe(0);
     expect(sidecar.model.activation).toBe('none');
     expect(sidecar.model.padColor).toBe('#ffffff');
+  });
+});
+
+describe('buildResultSidecar on the example slide', () => {
+  const inputs = {
+    appVersion: '0.15.0',
+    slide: { name: 'colon_he_cptac_coad.jpg', bytes: 10, width: 512, height: 512, mppX: 4, mppY: 4, mppSource: 'sidecar' as const },
+    model: { manifest, sha256: 'ab'.repeat(32), fileName: 'tissue_mask.onnx' },
+    result,
+    files: {},
+  };
+
+  it('carries the source and credit of the image when it is the example', () => {
+    const sidecar = buildResultSidecar({ ...inputs, slideSource: BUNDLED_SLIDE_CREDIT });
+    expect(sidecar.slide.source).toEqual({
+      title: 'DICOM converted Slide Microscopy images for the CPTAC-COAD collection',
+      creators: 'Clunie, D., Clifford, W., Pot, D., Wagner, U., Farahani, K., Kim, E., & Fedorov, A.',
+      year: 2024,
+      doi: '10.5281/zenodo.12666784',
+      license: 'CC BY 4.0',
+      licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+      changes: 'Changed: one pyramid level cropped to 2560 x 1024 px and saved as JPEG.',
+      attribution: BUNDLED_SLIDE_CREDIT.attribution,
+    });
+  });
+
+  it('says nothing about a source for a slide of the user', () => {
+    expect('source' in buildResultSidecar(inputs).slide).toBe(false);
   });
 });
 
