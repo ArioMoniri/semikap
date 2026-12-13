@@ -368,14 +368,6 @@ export type ReopenPicker =
   /** Review › Radiology › Open › Examples: the list, with its first button focused. */
   | 'radiology-examples'
   | ExamplePicker
-  /**
-   * Review › Pathology: open the example slide and its model at once and move
-   * focus to the next step, the control that carries
-   * `data-reopen="pathology-example"`. Home's "Tissue slide" asks for it
-   * (#140); the pathology viewer honours it in #141. Until then the request
-   * only shows Review › Pathology › Open.
-   */
-  | 'pathology-example'
   /** Review › Radiology › Open › Public archive (IDC): its first search field. */
   | 'radiology-idc'
   | 'radiology-model'
@@ -383,6 +375,11 @@ export type ReopenPicker =
   /** Review › Radiology › Segment: the label list chooser (Home's Annotate). */
   | 'radiology-annotate'
   | 'pathology-slide'
+  /**
+   * Review › Pathology: open the example slide and its model now, without a
+   * further click, and put focus on the next step ("Run on whole slide").
+   */
+  | 'pathology-example'
   | 'pathology-model'
   /** Library › Datasets: the Add a dataset sheet's folder button. */
   | 'library-dataset';
@@ -593,13 +590,6 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     action: { kind: 'reopen', to: { view: 'radiology', panel: 'open' }, picker: examplePicker(SHIPPED_EXAMPLE.id) },
   },
   {
-    id: 'task:open-example-slide',
-    title: 'Open the example slide',
-    description: 'A tissue slide that comes with the app; no download',
-    keywords: ['example', 'demo', 'try', 'pathology', 'tissue', 'histology', 'slide'],
-    action: { kind: 'reopen', to: { view: 'pathology', panel: 'open' }, picker: 'pathology-example' },
-  },
-  {
     id: 'task:more-examples',
     title: 'See all radiology examples',
     description: 'The example that comes with the app and the ones to download, with their sizes',
@@ -642,6 +632,14 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     description: 'View a pathology slide in this browser',
     keywords: ['pathology', 'slide', 'wsi', 'svs', 'tiff', 'histology'],
     action: { kind: 'go', to: { view: 'pathology', panel: 'open' } },
+  },
+  {
+    id: 'task:open-example-slide',
+    title: 'Open the example tissue slide',
+    description: 'A tissue slide that comes with the app, with a tissue-mask model; no download',
+    keywords: ['pathology', 'slide', 'example', 'demo', 'try', 'tissue', 'h&e', 'histology', 'offline'],
+    // Opens the slide and its model at once; focus lands on "Run on whole slide".
+    action: { kind: 'reopen', to: { view: 'pathology', panel: 'open' }, picker: 'pathology-example' },
   },
   {
     id: 'task:score-case',

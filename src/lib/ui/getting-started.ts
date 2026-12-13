@@ -3,8 +3,8 @@
  * examples that come with the app, a progress count, and a hide switch. The
  * first step opens an example with one click (a CT scan or a tissue slide).
  *
- * A step is done when the app records that it happened: a study opened or
- * a model run finished (AppShell saves those as they happen), a radiology
+ * A step is done when the app records that it happened: a study or a slide
+ * opened or a model run finished (the viewers save those as they happen), an
  * image in the profile's recent files, two models' scores in its benchmark
  * records, saved monitoring records, a saved model storage choice. Opening a
  * step's page is not enough. What is kept here is small: the steps seen done
@@ -18,7 +18,7 @@
 
 import { firingRuleName, ruleIdOf } from '../monitor/alert-rules';
 import { stopRulesFromLog } from '../monitor/stop-rules';
-import { recentWorkspace, type RecentFile } from '../state/recent-files';
+import type { RecentFile } from '../state/recent-files';
 import type { AuditRecord } from '../monitor/audit-log';
 import { profileScope, type KVStore } from '../workspace/profiles';
 import { commandById, type Command } from './commands';
@@ -146,9 +146,10 @@ export interface ChecklistInputs {
 
 export function checklistSignals(i: ChecklistInputs): ChecklistSignals {
   return {
-    // A radiology image (the example scan or one from this computer). A
-    // pathology slide is not the study the next step runs a model on.
-    'open-example': i.recentFiles.some((f) => f.kind === 'image' && recentWorkspace(f) === 'radiology'),
+    // An image opened in either viewer: the example CT or tissue slide, or one
+    // from this computer. The step offers both ("CT scan", "Tissue slide"), and
+    // the next step's model run is counted in either viewer too.
+    'open-example': i.recentFiles.some((f) => f.kind === 'image'),
     compare: new Set(i.records.map((r) => r.model.name)).size >= 2,
     monitor: i.monitoringRecords > 0,
     'model-folder': i.modelStorageChosen,
