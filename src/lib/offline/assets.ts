@@ -336,7 +336,10 @@ export async function viewerMissingOffline(): Promise<boolean> {
  * restarts the viewer; a check still running from the earlier document
  * would otherwise fire while the new one starts and say "Connect once…",
  * though every file the viewer used is cached (#124). The new document's
- * load sets its own check.
+ * load sets its own check. The check also belongs to the document on screen
+ * when it was set (`document`): a restart before `started` settles, or the
+ * viewer emptied while it starts, puts another document there, and the
+ * check says nothing.
  */
 export function watchViewerStart(opts: {
   delayMs: number;
@@ -344,13 +347,21 @@ export function watchViewerStart(opts: {
   started: Promise<unknown>;
   isReady(): boolean;
   missing(): Promise<boolean>;
+  /** The viewer document on screen now (compared by identity). */
+  document(): unknown;
   onCannotStart(): void;
 }): () => void {
   let stopped = false;
+  const armed = opts.document();
+  const current = () => !stopped && opts.document() === armed;
   const timer = setTimeout(() => {
-    void opts.missing().then((missing) => {
-      if (missing && !stopped && !opts.isReady()) opts.onCannotStart();
-    });
+    if (!current()) return;
+    opts
+      .missing()
+      .then((missing) => {
+        if (missing && current() && !opts.isReady()) opts.onCannotStart();
+      })
+      .catch(() => undefined);
   }, opts.delayMs);
   const stop = () => {
     stopped = true;

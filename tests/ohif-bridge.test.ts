@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { OhifBridge, type OhifWindowLike, type TamiasOhifRegistry } from '../src/lib/ohif/bridge';
 import type { DicomJsonManifest } from '../src/lib/ohif/dicom-json';
 import { CONNECT_ONCE } from '../src/lib/offline/assets';
@@ -134,6 +134,9 @@ function localSeries(seed: number) {
   });
 }
 
+// A fake-timer test that fails must not leave fake timers to the next one.
+afterEach(() => void vi.useRealTimers());
+
 describe('OhifBridge', () => {
   it('opens a manifest by registering it and navigating to the dicomjson route', async () => {
     const { win, pushed } = fakeOhif();
@@ -178,22 +181,147 @@ describe('OhifBridge', () => {
     await expect(bridge.openManifest(manifest)).resolves.toMatchObject({ displaySetInstanceUID: 'DS1' });
   });
 
-  it('offline with files missing and nothing moving, the wait ends after the stall window', async () => {
-    const { win, state } = fakeOhif();
-    const { bridge } = bridgeWith(win);
-    state.frozen = true;
-    bridge.offlineStallMs = 400;
-    const changes: boolean[] = [];
-    bridge.onUnavailableChange((on) => changes.push(on));
-    let offline = false;
-    bridge.offlineAssetsMissing = async () => offline;
-    const manifest: DicomJsonManifest = { studies: [{ StudyInstanceUID: 'ST2', NumInstances: 2, Modalities: 'CT', series: [] }] };
-    const t0 = Date.now();
-    const opening = bridge.openManifest(manifest, { timeoutMs: 60_000 });
-    setTimeout(() => (offline = true), 200);
-    await expect(opening).rejects.toThrow(CONNECT_ONCE);
-    expect(Date.now() - t0).toBeLessThan(3_000);
-    expect(changes).toEqual([false, true]);
+  it('offline with files missing, an open where nothing moves for long but no viewer file failed is not cut short (#124)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { win, state } = fakeOhif();
+      const { bridge } = bridgeWith(win);
+      state.frozen = true;
+      const changes: boolean[] = [];
+      bridge.onUnavailableChange((on) => changes.push(on));
+      bridge.offlineAssetsMissing = async () => true;
+      const manifest: DicomJsonManifest = { studies: [{ StudyInstanceUID: 'ST2', NumInstances: 2, Modalities: 'CT', series: [] }] };
+      const opening = bridge.openManifest(manifest, { timeoutMs: 30_000 });
+      const outcome = opening.then(
+        () => 'opened',
+        (e: Error) => e.message
+      );
+      // Under load a study that opens fine can take this long: time alone is no evidence.
+      await vi.advanceTimersByTimeAsync(31_000);
+      const said = await outcome;
+      expect(said).toMatch(/^Timed out waiting for OHIF to display the study/);
+      expect(said).not.toContain(CONNECT_ONCE);
+      expect(changes).toEqual([false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offline with files missing, a viewer file the document's boot script saw fail ends the wait (#124)", async () => {
+    vi.useFakeTimers();
+    try {
+      const { win, state } = fakeOhif();
+      const { bridge } = bridgeWith(win);
+      state.frozen = true;
+      bridge.offlineAssetsMissing = async () => true;
+      // A failure from before this open does not count.
+      win.__tamiasAssetFailures = [{ url: 'http://app.test/ohif/old.js', at: Date.now() - 60_000 }];
+      const manifest: DicomJsonManifest = { studies: [{ StudyInstanceUID: 'ST2', NumInstances: 2, Modalities: 'CT', series: [] }] };
+      const t0 = Date.now();
+      const opening = bridge.openManifest(manifest, { timeoutMs: 60_000 });
+      const outcome = opening.then(
+        () => 'opened',
+        (e: Error) => e.message
+      );
+      await vi.advanceTimersByTimeAsync(3_000);
+      win.__tamiasAssetFailures.push({ url: 'http://app.test/ohif/1234.bundle.0123456789abcdef.js', at: Date.now() });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await outcome).toContain(CONNECT_ONCE);
+      expect(Date.now() - t0).toBeLessThan(4_500);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('offline with files missing, a viewer restart whose new document takes over 8 s to start is not cut short (#124)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { win } = fakeOhif();
+      const { bridge } = bridgeWith(win);
+      const services = win.services;
+      win.location.replace = () => {
+        // A new document that starts slowly (a busy machine) from cached files.
+        delete win.__tamiasStudies;
+        win.services = undefined;
+        win.__tamiasBoot = true;
+        win.document = { readyState: 'complete' };
+        setTimeout(() => (win.services = services), 12_000);
+      };
+      const manifest: DicomJsonManifest = { studies: [{ StudyInstanceUID: 'ST', NumInstances: 2, Modalities: 'CT', series: [] }] };
+      await bridge.openManifest(manifest);
+      bridge.offlineAssetsMissing = async () => true;
+      // The same study again: the viewer restarts.
+      const again = bridge.openManifest(manifest).then(
+        (ds) => ds.displaySetInstanceUID,
+        (e: Error) => e.message
+      );
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await again).toBe('DS1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('offline with files missing, a failure of the document a restart replaces, still on screen for a moment, does not count (#124)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { win } = fakeOhif();
+      const { bridge } = bridgeWith(win);
+      const manifest: DicomJsonManifest = { studies: [{ StudyInstanceUID: 'ST', NumInstances: 2, Modalities: 'CT', series: [] }] };
+      await bridge.openManifest(manifest);
+      // The old document once failed to load an optional stylesheet; it had started anyway.
+      win.__tamiasAssetFailures = [{ url: 'http://app.test/ohif/1602.css', at: Date.now() + 1 }];
+      const services = win.services;
+      win.location.replace = () => {
+        // The old document stays until the new one replaces it 3 s later.
+        setTimeout(() => {
+          delete win.__tamiasStudies;
+          win.__tamiasAssetFailures = [];
+          win.__tamiasBoot = true;
+          win.services = services;
+        }, 3_000);
+        win.services = undefined;
+      };
+      bridge.offlineAssetsMissing = async () => true;
+      vi.advanceTimersByTime(5);
+      const again = bridge.openManifest(manifest).then(
+        (ds) => ds.displaySetInstanceUID,
+        (e: Error) => e.message
+      );
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(await again).toBe('DS1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('offline with files missing, a restarted viewer whose first script never ran cannot start, and says so within seconds (#124)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { win } = fakeOhif();
+      const { bridge } = bridgeWith(win);
+      const manifest: DicomJsonManifest = { studies: [{ StudyInstanceUID: 'ST', NumInstances: 2, Modalities: 'CT', series: [] }] };
+      await bridge.openManifest(manifest);
+      win.location.replace = () => {
+        // The cached page loaded, but none of its scripts could (gone from the cache).
+        delete win.__tamiasStudies;
+        delete win.__tamiasBoot;
+        win.services = undefined;
+        win.document = { readyState: 'complete' };
+      };
+      bridge.offlineAssetsMissing = async () => true;
+      const t0 = Date.now();
+      let at = 0;
+      const again = bridge.openManifest(manifest).then(
+        () => 'opened',
+        (e: Error) => ((at = Date.now()), e.message)
+      );
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await again).toContain(CONNECT_ONCE);
+      expect(at - t0).toBeLessThan(2_500);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a viewer script that fails to load offline ends the wait within about a second', async () => {
@@ -219,7 +347,6 @@ describe('OhifBridge', () => {
   it('offline with files missing, an open that keeps making progress is not cut short', async () => {
     const { win, state } = fakeOhif();
     const { bridge } = bridgeWith(win);
-    bridge.offlineStallMs = 300;
     bridge.offlineAssetsMissing = async () => true;
     state.frozen = true;
     const manifest: DicomJsonManifest = { studies: [{ StudyInstanceUID: 'ST', NumInstances: 2, Modalities: 'CT', series: [] }] };
@@ -452,6 +579,8 @@ describe('OhifBridge', () => {
   }, 15_000);
 
   it('a SEG that arrives before the image series it is opened with is waited for, not taken for a SEG alone (#124)', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
     const { win, ds, state } = fakeOhif();
     const { bridge } = bridgeWith(win);
     // A slow connection: the SEG's display set is there at once, the CT's only after 6 s.
@@ -463,11 +592,14 @@ describe('OhifBridge', () => {
       ds.SeriesInstanceUID = 'CT1';
       win.services!.displaySetService.getActiveDisplaySets = () => [ds, seg];
     }, 6_000);
-    const shown = await bridge.openIdcStudy('ST', ['CT1', 'SEG1'], { timeoutMs: 60_000, jumpToMiddle: false });
-    expect(shown.SeriesInstanceUID).toBe('CT1');
-  }, 15_000);
+    const opening = bridge.openIdcStudy('ST', ['CT1', 'SEG1'], { timeoutMs: 60_000, jumpToMiddle: false });
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect((await opening).SeriesInstanceUID).toBe('CT1');
+  });
 
   it('a whole study whose SEGs arrive one by one before its CT is waited for while series keep arriving', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
     const { win, ds, state } = fakeOhif();
     const { bridge } = bridgeWith(win);
     state.frozen = true;
@@ -483,9 +615,130 @@ describe('OhifBridge', () => {
       ds.StudyInstanceUID = 'ST';
       sets = [ds, seg(1), seg(2), seg(3)];
     }, 9_000);
-    const shown = await bridge.openIdcStudy('ST', [], { timeoutMs: 60_000, jumpToMiddle: false });
-    expect(shown.StudyInstanceUID).toBe('ST');
-  }, 20_000);
+    const opening = bridge.openIdcStudy('ST', [], { timeoutMs: 60_000, jumpToMiddle: false });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await opening).StudyInstanceUID).toBe('ST');
+  });
+
+  it('a SEG opened with a series that never arrives waits the full time, then says only the SEG arrived and which series did not', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { win, ds, state } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    state.frozen = true;
+    ds.StudyInstanceUID = 'OLD';
+    const seg = { displaySetInstanceUID: 'DS9', StudyInstanceUID: 'ST', SeriesInstanceUID: 'SEG1', Modality: 'SEG' };
+    win.services!.displaySetService.getActiveDisplaySets = () => [ds, seg];
+    const outcome = bridge.openIdcStudy('ST', ['CT1', 'SEG1'], { timeoutMs: 30_000, jumpToMiddle: false }).then(
+      () => 'opened',
+      (e: Error) => e.message
+    );
+    let settled = false;
+    void outcome.then(() => (settled = true));
+    // The CT may still be on its way: no "SEG alone" verdict after 5 s.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(21_000);
+    const said = await outcome;
+    expect(said).toMatch(/^Timed out waiting for OHIF to display the study: only the DICOM-SEG series arrived within 30 s; 1 of the 2 series asked for did not \(CT1\)/);
+    expect(said).not.toMatch(/image server|no images of its own/);
+  });
+
+  it('progress is a new display set of the opened study, though the count stays the same', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { win, ds, state } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    state.frozen = true;
+    ds.StudyInstanceUID = 'OLD';
+    // OHIF rebuilds the SEG's display set (a new UID) every 3 s, while the CT is on its way.
+    let n = 0;
+    const seg = () => ({ displaySetInstanceUID: `DS-SEG-${n}`, StudyInstanceUID: 'ST', SeriesInstanceUID: 'SEG1', Modality: 'SEG' });
+    let sets: unknown[] = [ds, seg()];
+    win.services!.displaySetService.getActiveDisplaySets = () => sets as never;
+    const rebuild = setInterval(() => {
+      n++;
+      sets = [ds, seg()];
+    }, 3_000);
+    onTestFinished(() => clearInterval(rebuild));
+    setTimeout(() => {
+      clearInterval(rebuild);
+      ds.StudyInstanceUID = 'ST';
+      ds.SeriesInstanceUID = 'CT1';
+      sets = [ds, seg()];
+    }, 9_000);
+    const outcome = bridge.openIdcStudy('ST', ['SEG1'], { timeoutMs: 60_000, jumpToMiddle: false }).then(
+      () => 'shown',
+      (e: Error) => e.message
+    );
+    let settled = false;
+    void outcome.then(() => (settled = true));
+    // Still waiting at 10 s: each rebuild is progress, so no "SEG alone" verdict after 5 s.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(settled).toBe(false);
+  });
+
+  it("another study's display sets are no progress of this open", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { win, ds, state } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    state.frozen = true;
+    ds.StudyInstanceUID = 'OLD';
+    const seg = { displaySetInstanceUID: 'DS9', StudyInstanceUID: 'ST', SeriesInstanceUID: 'SEG1', Modality: 'SEG' };
+    // Another study's display set is rebuilt every 2 s; this open has only its SEG.
+    win.services!.displaySetService.getActiveDisplaySets = () => [{ ...ds, displaySetInstanceUID: `OLD-${Math.floor(Date.now() / 2_000)}` }, seg];
+    const t0 = Date.now();
+    let at = 0;
+    const outcome = bridge.openIdcStudy('ST', ['SEG1'], { timeoutMs: 60_000, jumpToMiddle: false }).then(
+      () => 'shown',
+      (e: Error) => ((at = Date.now()), e.message)
+    );
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await outcome).toMatch(/cannot be shown: the viewer loaded only a DICOM-SEG series, which has no images of its own/);
+    expect(at - t0).toBeLessThan(6_000);
+  });
+
+  it("a series asked for counts as arrived only as the opened study's", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { win, ds, state } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    state.frozen = true;
+    // CT1 is on screen as part of another study; this study's CT1 has not arrived.
+    ds.StudyInstanceUID = 'OLD';
+    ds.SeriesInstanceUID = 'CT1';
+    const seg = { displaySetInstanceUID: 'DS9', StudyInstanceUID: 'ST', SeriesInstanceUID: 'SEG1', Modality: 'SEG' };
+    win.services!.displaySetService.getActiveDisplaySets = () => [ds, seg];
+    let settled = false;
+    const outcome = bridge.openIdcStudy('ST', ['CT1', 'SEG1'], { timeoutMs: 60_000, jumpToMiddle: false }).then(
+      () => 'shown',
+      (e: Error) => e.message
+    );
+    void outcome.then(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(settled).toBe(false);
+  });
+
+  it('a whole study (no series list) with only a SEG so far is waited for past 5 s: its image series may be on its way', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { win, ds, state } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    state.frozen = true;
+    ds.StudyInstanceUID = 'OLD';
+    const seg = { displaySetInstanceUID: 'DS9', StudyInstanceUID: 'ST', SeriesInstanceUID: 'SEG1', Modality: 'SEG' };
+    let sets: unknown[] = [ds, seg];
+    win.services!.displaySetService.getActiveDisplaySets = () => sets as never;
+    // The CT arrives 8 s after the last SEG.
+    setTimeout(() => {
+      ds.StudyInstanceUID = 'ST';
+      sets = [ds, seg];
+    }, 8_000);
+    const opening = bridge.openIdcStudy('ST', [], { timeoutMs: 60_000, jumpToMiddle: false });
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect((await opening).StudyInstanceUID).toBe('ST');
+  });
 
   it('shows a SEG on the image series it labels and waits for its segmentation', async () => {
     const { win, ds } = fakeOhif();

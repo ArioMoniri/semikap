@@ -135,4 +135,29 @@ describe('ohif/tamias-boot.js', () => {
     expect(errors.map((e) => e.status)).toEqual([403, 0, 503, 0]);
     expect(errors.every((e) => typeof e.at === 'number')).toBe(true);
   });
+
+  it('says it ran, and records the viewer scripts and stylesheets that fail to load, from the start of the document (#124)', () => {
+    const listeners: Array<{ type: string; fn: (e: unknown) => void; capture?: boolean }> = [];
+    const win: Record<string, unknown> = {
+      location: { href: 'http://app.test/ohif/', origin: 'http://app.test' },
+      fetch: () => Promise.resolve(new Response('')),
+      addEventListener: (type: string, fn: (e: unknown) => void, capture?: boolean) => listeners.push({ type, fn, capture }),
+    };
+    win.parent = {};
+    runInNewContext(SRC, { window: win, URL, Response, Promise, Date, XMLHttpRequest: FakeXhr, setInterval, clearInterval });
+    expect(win.__tamiasBoot).toBe(true);
+    const capture = listeners.filter((l) => l.type === 'error' && l.capture);
+    expect(capture).toHaveLength(1);
+    const fail = (target: unknown) => capture[0]!.fn({ target });
+    fail({ tagName: 'SCRIPT', src: 'http://app.test/ohif/app-config.js' });
+    fail({ tagName: 'LINK', rel: 'stylesheet', href: 'http://app.test/ohif/app.bundle.css' });
+    // Not the viewer's own files, or not ones it needs to start: not recorded.
+    fail({ tagName: 'LINK', rel: 'icon', href: 'http://app.test/ohif/assets/favicon.ico' });
+    fail({ tagName: 'SCRIPT', src: 'https://elsewhere.test/ohif/x.js' });
+    fail({ tagName: 'IMG', src: 'http://app.test/ohif/assets/logo.png' });
+    fail(null);
+    const failures = win.__tamiasAssetFailures as Array<{ url: string; at: number }>;
+    expect(failures.map((f) => f.url)).toEqual(['http://app.test/ohif/app-config.js', 'http://app.test/ohif/app.bundle.css']);
+    expect(failures.every((f) => typeof f.at === 'number')).toBe(true);
+  });
 });

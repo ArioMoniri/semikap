@@ -112,6 +112,13 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
       started,
       isReady: () => ohifBridge.isReady(),
       missing: viewerMissingOffline,
+      document: () => {
+        try {
+          return frameRef.current?.contentDocument ?? null;
+        } catch {
+          return null;
+        }
+      },
       onCannotStart: () => markUnavailable(true),
     });
     return () => {
