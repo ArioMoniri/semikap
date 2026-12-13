@@ -208,6 +208,90 @@ async function writeAndCompare(
   );
 }
 
+/** Make OHIF's own brush (or another labelmap tool) paint segment `segment` of `segId` in the active viewport. */
+async function useBrush(frame: Frame, segId: string, segment: number, tool = 'CircularBrush'): Promise<string | undefined> {
+  return frame.evaluate(
+    ({ segId, segment, tool }) => {
+      const w = window as any;
+      const s = w.services;
+      const vpId = s.viewportGridService.getActiveViewportId();
+      s.segmentationService.setActiveSegmentation?.(vpId, segId);
+      s.segmentationService.setActiveSegment(segId, segment);
+      const vp = s.cornerstoneViewportService.getCornerstoneViewport(vpId);
+      const tg = w.cornerstoneTools.ToolGroupManager.getToolGroupForViewport(vpId, vp.renderingEngineId);
+      const name = Object.keys(tg.toolOptions ?? {}).find((t) => new RegExp(tool).test(t));
+      w.commandsManager.runCommand('setToolActiveToolbar', { toolName: name });
+      return name;
+    },
+    { segId, segment, tool }
+  );
+}
+
+/** A mouse stroke across the viewport (points as fractions of its size); `between` runs after the first move, mouse still down. */
+async function strokeAcross(page: Page, frame: Frame, pts: Array<[number, number]>, between?: () => Promise<void>): Promise<void> {
+  const box = (await frame.locator('.cornerstone-viewport-element').first().boundingBox())!;
+  const at = (f: [number, number]): [number, number] => [box.x + box.width * f[0], box.y + box.height * f[1]];
+  await page.mouse.move(...at(pts[0]!));
+  await page.mouse.down();
+  for (let i = 1; i < pts.length; i++) {
+    await page.mouse.move(...at(pts[i]!), { steps: 6 });
+    if (i === 1 && between) await between();
+  }
+  await page.mouse.up();
+}
+
+/** Keep the whole label volume of a segmentation in the page; returns its number. */
+const snapLabels = (page: Page, segId: string) =>
+  page.evaluate(async (x) => {
+    const w = window as any;
+    w.__snaps = w.__snaps ?? [];
+    w.__snaps.push((await w.__bridge.readSegmentation(x)).labels);
+    return w.__snaps.length - 1;
+  }, segId);
+/** Voxels that differ between two kept volumes. */
+const labelsDiffer = (page: Page, a: number, b: number) =>
+  page.evaluate(([x, y]) => {
+    const s = (window as any).__snaps;
+    let n = 0;
+    for (let i = 0; i < s[x].length; i++) if (s[x][i] !== s[y][i]) n++;
+    return n;
+  }, [a, b]);
+/** The segments of a segmentation as OHIF lists them, and as the bridge lists them for the app. */
+const segmentsNow = (page: Page, frame: Frame, segId: string) =>
+  Promise.all([
+    frame.evaluate((x) => Object.keys((window as any).services.segmentationService.getSegmentation(x).segments).filter((k) => (window as any).services.segmentationService.getSegmentation(x).segments[k]).map(Number), segId),
+    page.evaluate((x) => ((window as any).__bridge.listSegmentations() as Array<{ segmentationId: string; segments: Array<{ index: number }> }>).find((v) => v.segmentationId === x)?.segments.map((v) => v.index), segId),
+  ]).then(([ohif, bridge]) => ({ ohif, bridge }));
+
+/** An empty segmentation with segments A (1) and B (2), on the CT as `window.__bridge` sees it. */
+async function emptyHand(page: Page): Promise<string> {
+  return page.evaluate(
+    ({ dims }) =>
+      (window as any).__bridge.writeLabelmap({
+        labels: new Uint8Array(dims[0] * dims[1] * dims[2]),
+        dims,
+        name: 'Hand',
+        segments: [
+          { index: 1, label: 'A', color: '#ff0000' },
+          { index: 2, label: 'B', color: '#0000ff' },
+        ],
+      }),
+    { dims: [NX, NY, NZ] }
+  );
+}
+
+/** A rectangle written into one axial plane through the bridge. */
+const writeRect = (page: Page, input: Record<string, unknown> & { rect: [number, number, number, number] }) =>
+  page.evaluate(
+    async ({ input, nx, per }) => {
+      const { rect, ...rest } = input as any;
+      const mask = new Uint8Array(per);
+      for (let y = rect[1]; y < rect[3]; y++) for (let x = rect[0]; x < rect[2]; x++) mask[x + nx * y] = 1;
+      return (window as any).__bridge.writePlaneIntoSegmentation({ mask, mode: 'fill-empty-and-same', ...rest });
+    },
+    { input, nx: NX, per: PER }
+  );
+
 test.describe('Viewer bridge: slices and plane writes', () => {
   test.setTimeout(300_000);
 
@@ -481,8 +565,30 @@ test.describe('Viewer bridge: slices and plane writes', () => {
     // A tool's own preview writes are not on the person's undo history.
     expect(preview.result).toMatchObject({ undoable: false });
     expect(preview).toMatchObject({ wrongOnPlane: 0, changedElsewhere: 0 });
-    // The viewer draws it, and OHIF's own segmentation panel lists it: OHIF 3.13.18 has no way to filter that panel.
-    await expect(frame.getByText('Scratch layer').first()).toBeVisible();
+    // The viewer draws it, and OHIF's own segmentation panel lists it (OHIF 3.13.18 has no way to filter that panel),
+    // under a name that says what it is, whatever the tool called it; its segments are locked. The panel keeps
+    // showing the person's segmentation as the one being edited.
+    await expect(frame.getByRole('combobox').filter({ hasText: 'Organs' }).first()).toBeVisible();
+    const inViewer = () =>
+      frame.evaluate(
+        ({ segId, person }) => {
+          const s = (window as any).services;
+          const vp = s.viewportGridService.getActiveViewportId();
+          return {
+            name: s.segmentationService.getSegmentation(segId).label,
+            locked: Object.values(s.segmentationService.getSegmentation(segId).segments).map((x: any) => !!x?.locked),
+            painting: s.segmentationService.getActiveSegmentation(vp)?.segmentationId === person ? 'person' : 'other',
+          };
+        },
+        { segId: scratch, person: id }
+      );
+    // The brush still paints into the person's segmentation, also after a click on the preview in OHIF's panel.
+    expect(await inViewer()).toEqual({ name: 'Preview (not saved)', locked: [true], painting: 'person' });
+    await frame.evaluate((segId) => {
+      const s = (window as any).services;
+      s.segmentationService.setActiveSegmentation(s.viewportGridService.getActiveViewportId(), segId);
+    }, scratch);
+    await expect.poll(inViewer).toEqual({ name: 'Preview (not saved)', locked: [true], painting: 'person' });
     const inkWithScratch = await labelInk(frame);
     await page.waitForTimeout(1_500);
     // The app's Export step still offers only the person's segmentation: no picker.
@@ -542,7 +648,7 @@ test.describe('Viewer bridge: slices and plane writes', () => {
       [second, false],
     ]);
     await expect.poll(() => labelInk(frame)).toBeLessThan(inkWithScratch);
-    await expect(frame.getByText('Scratch layer')).toHaveCount(0);
+    expect(await frame.evaluate((segId) => !!(window as any).services.segmentationService.getSegmentation(segId), scratch)).toBe(false);
     await page.waitForTimeout(2_000);
     // About the scratch layer: one event, the bridge's (the viewer may still be busy with the person's segmentations).
     const aboutScratch = async () => (await eventsOf(page, 'segmentations-changed')).filter((e) => e.segmentationId === scratch || e.segmentationId === undefined);
@@ -860,6 +966,11 @@ test.describe('Viewer bridge: slices and plane writes', () => {
       return { target, axial: (await b.getSliceInfo({ viewportId: 'mpr-axial' })).index, active: s.viewportGridService.getActiveViewportId() };
     });
     expect(named).toEqual({ target: { index: 70, axis: 1, clamped: false, viewportId: 'mpr-coronal' }, axial: 30, active: 'mpr-axial' });
+    // This CT is stored RAS (its sform is a positive diagonal); the app stores it in display order, rows of the
+    // grid running to posterior (grid row = 241 - file j). The coronal view looks along LPS -y (anterior) and
+    // counts its slices that way, so the viewer's own number for grid row 70 is 241 - 70: the bridge hides that.
+    expect(await frame.evaluate(() => (window as any).services.cornerstoneViewportService.getCornerstoneViewport('mpr-coronal').getCurrentImageIdIndex())).toBe(NY - 1 - 70);
+    expect(await page.evaluate(() => (window as any).__bridge.readerSliceNumber({ axis: 1, index: 70 }))).toMatchObject({ position: NY - 70, count: NY });
 
     // A coronal plane (row 100 of every slice) written in place: only that row changes, and the viewports repaint.
     await frame.evaluate(() => (window as any).services.viewportGridService.setActiveViewportId('mpr-axial'));
@@ -888,7 +999,8 @@ test.describe('Viewer bridge: slices and plane writes', () => {
     await expect.poll(() => labelInk(frame)).toBeGreaterThan(inkBefore);
 
     // A length drawn on the sagittal view is listed on the plane of the series grid it was drawn on.
-    // This CT's sagittal viewport counts the other way round, so the viewer's own number differs.
+    // Grid columns run to patient left (grid column = 255 - file i, the file's i running to the right), and the
+    // sagittal view looks along LPS +x (left): here the viewer's own number and the grid agree.
     await frame.evaluate(() => (window as any).services.viewportGridService.setActiveViewportId('mpr-sagittal'));
     await page.evaluate(() => (window as any).__bridge.goToSlice(60));
     await page.waitForTimeout(500);
@@ -897,11 +1009,11 @@ test.describe('Viewer bridge: slices and plane writes', () => {
     const [sagittal] = await page.evaluate(() => (window as any).__bridge.listMeasurements());
     expect(sagittal).toMatchObject({ toolName: 'Length', sliceIndex: 60, plane: 'sagittal' });
     // The reader's number for that plane: what the sagittal overlay shows.
-    expect(sagittal.readerSlice).toMatchObject({ position: NX - 60, count: NX });
+    expect(sagittal.readerSlice).toMatchObject({ position: 60 + 1, count: NX });
     await expect.poll(() => overlaySliceText(frame, 'mpr-sagittal')).toBe(sagittal.readerSlice.text.replace(/\s+/g, ''));
     expect(sagittal.text).toMatch(/^\d+(\.\d+)? mm$/);
     expect(sagittal.values).toEqual([{ name: 'Length', value: expect.any(Number), unit: 'mm' }]);
-    expect(await frame.evaluate(() => (window as any).services.cornerstoneViewportService.getCornerstoneViewport('mpr-sagittal').getCurrentImageIdIndex())).toBe(NX - 1 - 60);
+    expect(await frame.evaluate(() => (window as any).services.cornerstoneViewportService.getCornerstoneViewport('mpr-sagittal').getCurrentImageIdIndex())).toBe(60);
   });
 
   test('a measurement is listed with the value the viewer shows, its slice, its plane and its numbers', async ({ page }) => {
@@ -1006,5 +1118,108 @@ test.describe('Viewer bridge: slices and plane writes', () => {
     await expect.poll(() => labelInk(frame)).toBeGreaterThan(1_000);
     // The study strip still shows the study: the open, and its draw check, finished normally.
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz');
+  });
+  test('segments a person deletes after a bridge write stay deleted; a segment OHIF drops is put back', async ({ page }) => {
+    test.setTimeout(400_000);
+    const frame = await openCtWithBridge(page);
+    await page.evaluate(() => (window as any).__bridge.goToSlice(77));
+    const id = await emptyHand(page);
+    await page.waitForTimeout(4_000);
+    await collectEvents(page);
+    // Two segments a tool adds, then the person deletes both, one after the other, the way the panel's Delete does
+    // (OHIF 3.13.18 clears the voxels of only the first segment deleted in a segmentation).
+    await writeRect(page, { segmentationId: id, segmentValue: 3, plane: { axis: 2, index: 77 }, rect: [5, 5, 25, 25], segment: { label: 'Three' }, token: 'w3' });
+    await writeRect(page, { segmentationId: id, segmentValue: 4, plane: { axis: 2, index: 77 }, rect: [40, 5, 60, 25], segment: { label: 'Four' }, token: 'w4' });
+    expect(await segmentsNow(page, frame, id)).toEqual({ ohif: [1, 2, 3, 4], bridge: [1, 2, 3, 4] });
+    await page.waitForTimeout(1_500);
+    await frame.evaluate((x) => (window as any).services.segmentationService.removeSegment(x, 3), id);
+    await page.waitForTimeout(500);
+    await frame.evaluate((x) => (window as any).services.segmentationService.removeSegment(x, 4), id);
+    // Gone, and still gone 12 s later, after OHIF's statistics have come and gone.
+    for (const wait of [200, 12_000]) {
+      await page.waitForTimeout(wait);
+      expect(await segmentsNow(page, frame, id), `after ${wait} ms`).toEqual({ ohif: [1, 2], bridge: [1, 2] });
+    }
+    const bridgeEvents = (await eventsOf(page, 'segmentations-changed')).filter((e) => e.source === 'bridge').map((e) => e.token);
+    expect(bridgeEvents).toEqual(['w3', 'w4']);
+
+    // The other direction: OHIF writes back a copy of the segment list taken before a write (as its statistics do,
+    // seconds later on this CT). The segment the write added leaves the list while its voxels stay; the bridge puts it back.
+    await frame.evaluate((x) => ((window as any).__copy = JSON.parse(JSON.stringify((window as any).services.segmentationService.getSegmentation(x).segments))), id);
+    await collectEvents(page);
+    await writeRect(page, { segmentationId: id, segmentValue: 5, plane: { axis: 2, index: 77 }, rect: [80, 5, 100, 25], segment: { label: 'Five', color: '#00ff80' }, token: 'w5' });
+    const writtenBack = await frame.evaluate((x) => {
+      const w = window as any;
+      const update = w.cornerstoneTools?.segmentation?.updateSegmentations;
+      if (typeof update !== 'function') return false;
+      update([{ segmentationId: x, payload: { segments: w.__copy } }]);
+      return true;
+    }, id);
+    expect(writtenBack).toBe(true);
+    await expect.poll(() => segmentsNow(page, frame, id)).toEqual({ ohif: [1, 2, 5], bridge: [1, 2, 5] });
+    await page.waitForTimeout(3_000);
+    expect(await segmentsNow(page, frame, id)).toEqual({ ohif: [1, 2, 5], bridge: [1, 2, 5] });
+    expect(await frame.evaluate((x) => (window as any).services.segmentationService.getSegmentation(x).segments['5'].label, id)).toBe('Five');
+    expect((await eventsOf(page, 'segmentations-changed')).filter((e) => e.source === 'bridge').map((e) => e.token)).toEqual(['w5', 'w5']);
+  });
+
+  test("a write during a person's brush stroke waits for mouse-up; undoing everything gives back the start exactly; undo takes out a segment a write added", async ({ page }) => {
+    const frame = await openCtWithBridge(page);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.evaluate(() => (window as any).__bridge.goToSlice(77));
+    const id = await emptyHand(page);
+    await page.waitForTimeout(3_000);
+    expect(await useBrush(frame, id, 1)).toBeTruthy();
+    const history = () => frame.evaluate(() => (window as any).cornerstone.utilities.HistoryMemo.DefaultHistoryMemo.undoAvailable as number);
+    const run = (command: 'undo' | 'redo') => frame.evaluate((c) => (window as any).commandsManager.runCommand(c), command);
+    const h0 = await history();
+    const s0 = await snapLabels(page, id);
+    // Mouse down, paint A; a tool writes B across the stroke's rows (replace) while the mouse is still down; the stroke goes on.
+    let pendingAtMouseUp: unknown = 'not asked';
+    await strokeAcross(page, frame, [[0.4, 0.5], [0.46, 0.5], [0.55, 0.5]], async () => {
+      await page.evaluate(
+        ({ segId, nx, ny }) => {
+          const w = window as any;
+          const mask = new Uint8Array(nx * ny);
+          for (let y = 100; y < 140; y++) for (let x = 0; x < nx; x++) mask[x + nx * y] = 1;
+          w.__mid = { state: 'pending' };
+          w.__bridge.writePlaneIntoSegmentation({ segmentationId: segId, segmentValue: 2, plane: { axis: 2, index: 77 }, mask, mode: 'replace', token: 'mid' }).then(
+            (r: unknown) => (w.__mid = { state: 'done', r }),
+            (e: Error) => (w.__mid = { state: 'failed', message: e.message })
+          );
+        },
+        { segId: id, nx: NX, ny: NY }
+      );
+      await page.waitForTimeout(600);
+      pendingAtMouseUp = await page.evaluate(() => (window as any).__mid.state);
+    });
+    // The write waited for the stroke, then landed after it on the history.
+    expect(pendingAtMouseUp).toBe('pending');
+    await expect.poll(() => page.evaluate(() => (window as any).__mid.state)).toBe('done');
+    expect(await page.evaluate(() => (window as any).__mid.r)).toMatchObject({ undoable: true, token: 'mid' });
+    await page.waitForTimeout(800);
+    const s1 = await snapLabels(page, id);
+    expect(await labelsDiffer(page, s0, s1)).toBeGreaterThan(1_000);
+    expect(await history()).toBe(h0 + 2);
+    // Undo both: exactly the start, not a voxel left. Redo both: exactly the end.
+    await run('undo');
+    await run('undo');
+    await expect.poll(async () => labelsDiffer(page, s0, await snapLabels(page, id))).toBe(0);
+    await run('redo');
+    await run('redo');
+    await expect.poll(async () => labelsDiffer(page, s1, await snapLabels(page, id))).toBe(0);
+
+    // A write that adds a segment: undo takes the segment out of the list again (nothing exported for it), redo puts it back.
+    await writeRect(page, { segmentationId: id, segmentValue: 7, plane: { axis: 2, index: 30 }, rect: [10, 10, 50, 50], segment: { label: 'Tool lesion' }, origin: 'semiautomatic', algorithm: { name: 'Tool', version: '1' } });
+    expect(await segmentsNow(page, frame, id)).toEqual({ ohif: [1, 2, 7], bridge: [1, 2, 7] });
+    await run('undo');
+    await expect.poll(() => segmentsNow(page, frame, id)).toEqual({ ohif: [1, 2], bridge: [1, 2] });
+    await page.waitForTimeout(3_000);
+    expect(await segmentsNow(page, frame, id)).toEqual({ ohif: [1, 2], bridge: [1, 2] });
+    await run('redo');
+    await expect.poll(() => segmentsNow(page, frame, id)).toEqual({ ohif: [1, 2, 7], bridge: [1, 2, 7] });
+    expect(await frame.evaluate((x) => (window as any).services.segmentationService.getSegmentation(x).segments['7'].label, id)).toBe('Tool lesion');
+    expect(errors).toEqual([]);
   });
 });

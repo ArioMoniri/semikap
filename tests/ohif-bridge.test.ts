@@ -12,7 +12,17 @@ const registries = new WeakMap<OhifWindowLike, TamiasOhifRegistry>();
 function fakeOhif([nx, ny, nz]: [number, number, number] = [3, 2, 2]) {
   const registry: TamiasOhifRegistry = { manifests: new Map() };
   /** While true, navigation does not change what OHIF shows (a stuck or failed open). */
-  const state = { frozen: false };
+  const state = {
+    frozen: false,
+    /**
+     * As OHIF 3.13.18: deleting a segment clears its voxels only for the first
+     * segment deleted in a segmentation; from the second on they stay (#149
+     * review, probe P8). True here leaves them every time.
+     */
+    keepVoxelsOnDelete: false,
+  };
+  /** The segmentation each viewport paints into (OHIF's active segmentation). */
+  const activeSegmentation = new Map<string, string>();
   // Slices 2 mm apart going down from z = 10; pixel values count up through the volume.
   const imageIds = Array.from({ length: nz }, (_, k) => `img:${k}`);
   const planes: Record<string, unknown> = Object.fromEntries(
@@ -26,7 +36,10 @@ function fakeOhif([nx, ny, nz]: [number, number, number] = [3, 2, 2]) {
   );
   const ds = { displaySetInstanceUID: 'DS1', StudyInstanceUID: 'ST', SeriesInstanceUID: 'SE', Modality: 'CT', imageIds };
   const segImages: Record<string, Uint8Array> = {};
-  const segs = new Map<string, { segmentationId: string; label: string; segments: Record<string, { label: string; active?: boolean }>; representationData: { Labelmap: { imageIds: string[]; referencedImageIds: string[] } } }>();
+  const segs = new Map<
+    string,
+    { segmentationId: string; label: string; segments: Record<string, { label: string; active?: boolean; locked?: boolean }>; representationData: { Labelmap: { imageIds: string[]; referencedImageIds: string[] } } }
+  >();
   const calls: string[] = [];
   const events = new Map<string, Array<(payload?: unknown) => void>>();
   const emit = (name: string, payload?: unknown) => [...(events.get(`evt:${name}`) ?? [])].forEach((cb) => cb(payload));
@@ -72,7 +85,7 @@ function fakeOhif([nx, ny, nz]: [number, number, number] = [3, 2, 2]) {
         getDisplaySetsUIDsForViewport: () => [ds.displaySetInstanceUID],
       },
       segmentationService: {
-        ...pubsub(['SEGMENTATION_ADDED', 'SEGMENTATION_MODIFIED', 'SEGMENTATION_DATA_MODIFIED', 'SEGMENTATION_REMOVED']),
+        ...pubsub(['SEGMENTATION_ADDED', 'SEGMENTATION_MODIFIED', 'SEGMENTATION_DATA_MODIFIED', 'SEGMENTATION_REMOVED', 'SEGMENTATION_REPRESENTATION_MODIFIED']),
         async createLabelmapForDisplaySet(d, opts) {
           const id = opts.segmentationId ?? `seg${segs.size + 1}`;
           const ids = d.imageIds!.map((r) => `${id}:${r}`);
@@ -86,8 +99,37 @@ function fakeOhif([nx, ny, nz]: [number, number, number] = [3, 2, 2]) {
           calls.push(`create:${opts.label}`);
           return id;
         },
+        // As OHIF 3.13: the segmentation just shown becomes the one the viewport paints into.
         async addSegmentationRepresentation(vp, o) {
           calls.push(`rep:${vp}:${o.segmentationId}`);
+          activeSegmentation.set(vp, o.segmentationId);
+        },
+        getActiveSegmentation: (vp) => segs.get(activeSegmentation.get(vp) ?? ''),
+        setActiveSegmentation(vp, id) {
+          activeSegmentation.set(vp, id);
+          calls.push(`activeSegmentation:${vp}:${id}`);
+          emit('SEGMENTATION_REPRESENTATION_MODIFIED', { segmentationId: id, viewportId: vp });
+        },
+        getViewportIdsWithSegmentation: (id) => (segs.has(id) ? ['vp1'] : []),
+        setSegmentLocked(id, index, locked) {
+          const x = segs.get(id)!.segments[String(index)]!;
+          if (locked) x.locked = true;
+          else delete x.locked;
+          calls.push(`locked:${id}:${index}:${locked}`);
+          emit('SEGMENTATION_MODIFIED', { segmentationId: id });
+        },
+        // As OHIF 3.13.18 (deleteSegmentCommand, the panel's Delete): the segment leaves the list,
+        // its voxels are cleared or left behind (keepVoxelsOnDelete), then the change is announced.
+        removeSegment(id, index) {
+          const seg = segs.get(id)!;
+          const rest = { ...seg.segments };
+          delete rest[String(index)];
+          seg.segments = rest;
+          if (!state.keepVoxelsOnDelete) {
+            for (const img of seg.representationData.Labelmap.imageIds) segImages[img]?.forEach((v, i, a) => v === index && (a[i] = 0));
+          }
+          calls.push(`removeSegment:${id}:${index}`);
+          emit('SEGMENTATION_MODIFIED', { segmentationId: id });
         },
         getSegmentation: (id) => segs.get(id),
         getSegmentations: () => [...segs.values()],
@@ -97,8 +139,8 @@ function fakeOhif([nx, ny, nz]: [number, number, number] = [3, 2, 2]) {
           const seg = segs.get(id)!;
           const index = config.segmentIndex!;
           for (const x of Object.values(seg.segments)) delete x.active;
-          seg.segments = { ...seg.segments, [index]: { label: config.label ?? `Segment ${index}`, active: true } };
-          calls.push(`addSegment:${id}:${index}:${config.label}:${config.color?.join(',') ?? ''}`);
+          seg.segments = { ...seg.segments, [index]: { label: config.label ?? `Segment ${index}`, active: true, ...(config.isLocked ? { locked: true } : {}) } };
+          calls.push(`addSegment:${id}:${index}:${config.label}:${config.color?.join(',') ?? ''}${config.isLocked ? ':locked' : ''}`);
           for (let i = 0; i < 3; i++) emit('SEGMENTATION_MODIFIED', { segmentationId: id });
         },
         setActiveSegment(id, index) {
@@ -155,7 +197,7 @@ function fakeOhif([nx, ny, nz]: [number, number, number] = [3, 2, 2]) {
     },
   };
   registries.set(win, registry);
-  return { win, ds, state, calls, pushed, segImages, events, emit, freed };
+  return { win, ds, state, calls, pushed, segImages, events, emit, freed, activeSegmentation, segs };
 }
 
 function bridgeWith(win: OhifWindowLike) {
@@ -1983,6 +2025,163 @@ describe('OhifBridge: slices, plane writes and removing a segmentation', () => {
     emit('SEGMENTATION_MODIFIED', { segmentationId: id });
     expect(calls).toEqual([]);
     expect(bridge.listSegmentations()[0]!.segments.map((x) => x.index)).toEqual([1, 2]);
+  });
+
+  it('a segment a person deletes stays deleted, also when the viewer leaves its voxels behind', async () => {
+    const { bridge, id, calls, emit, win, segImages, state } = await gridSegmentation();
+    // As OHIF 3.13.18 from the second deletion in a segmentation on: the voxels stay.
+    state.keepVoxelsOnDelete = true;
+    const svc = win.services!.segmentationService;
+    const add = (value: number, index: number, label: string) =>
+      bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: value, plane: { axis: 2, index }, mask: MASK, mode: 'fill-empty-and-same', segment: { label }, token: `w${value}` });
+    await add(7, 2, 'Seven');
+    await add(8, 0, 'Eight');
+    const events: BridgeEvent[] = [];
+    bridge.subscribe((e) => e.type === 'segmentations-changed' && events.push(e));
+    calls.length = 0;
+    // The person deletes both, one after the other, in OHIF's panel.
+    svc.removeSegment!(id, 7);
+    svc.removeSegment!(id, 8);
+    // OHIF's late statistics, written back from a copy taken before: the list without them.
+    emit('SEGMENTATION_MODIFIED', { segmentationId: id });
+    expect(calls).toEqual([`removeSegment:${id}:7`, `removeSegment:${id}:8`]);
+    expect(bridge.listSegmentations()[0]!.segments.map((x) => x.index)).toEqual([1, 2]);
+    expect(events.every((e) => e.type === 'segmentations-changed' && e.source === 'viewer')).toBe(true);
+    // The voxels the viewer left behind are still there ...
+    expect(Array.from(segImages[`${id}:img:2`]!).filter((v) => v === 7)).toHaveLength(8);
+    // ... and a later write that adds 7 again clears them first: the new segment is only what this write puts.
+    const again = await bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 7, plane: { axis: 2, index: 1 }, mask: [1, ...new Array(15).fill(0)], mode: 'replace', segment: { label: 'Seven again' } });
+    expect(again).toMatchObject({ addedSegment: true, changedVoxels: 1 + 8 });
+    const back = await bridge.readSegmentation(id);
+    expect(Array.from(back.labels).filter((v) => v === 7)).toHaveLength(1);
+    // Segment 8 was not written again: its left-behind voxels stay (OHIF's own behaviour), not a segment.
+    expect(Array.from(segImages[`${id}:img:0`]!).filter((v) => v === 8)).toHaveLength(8);
+  });
+
+  it("a person's change passed on inside the echo window is the new reference: a change back is passed on too", async () => {
+    const { bridge, id, emit, win } = await gridSegmentation();
+    const events: BridgeEvent[] = [];
+    bridge.subscribe((e) => e.type === 'segmentations-changed' && events.push(e));
+    await bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 1, plane: { axis: 2, index: 1 }, mask: MASK, mode: 'replace', token: 't' });
+    const seg = win.services!.segmentationService.getSegmentation(id)!;
+    const rename = (label: string) => {
+      seg.segments['2']!.label = label;
+      emit('SEGMENTATION_MODIFIED', { segmentationId: id });
+    };
+    rename('X');
+    rename('Spleen');
+    expect(events.map((e) => (e.type === 'segmentations-changed' ? e.source : ''))).toEqual(['bridge', 'viewer', 'viewer']);
+    // Lock, and unlock again.
+    seg.segments['1'] = { ...seg.segments['1']!, locked: true };
+    emit('SEGMENTATION_MODIFIED', { segmentationId: id });
+    delete seg.segments['1']!.locked;
+    emit('SEGMENTATION_MODIFIED', { segmentationId: id });
+    expect(events).toHaveLength(5);
+    // The statistics echo with the list as it is now is still held back, for every subscriber alike.
+    const second: BridgeEvent[] = [];
+    bridge.subscribe((e) => e.type === 'segmentations-changed' && second.push(e));
+    emit('SEGMENTATION_MODIFIED', { segmentationId: id });
+    expect(events).toHaveLength(5);
+    expect(second).toEqual([]);
+    rename('Y');
+    expect(events).toHaveLength(6);
+    expect(second).toHaveLength(1);
+  });
+
+  it('undo of a write that added a segment removes the segment again, and redo adds it back', async () => {
+    const { bridge, id, win, calls, segImages } = await gridSegmentation();
+    const history = withHistory(win);
+    await bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 7, plane: { axis: 2, index: 2 }, mask: MASK, mode: 'fill-empty-and-same', segment: { label: 'Lesion', color: '#00ff80' } });
+    const segments = () => bridge.listSegmentations()[0]!.segments.map((x) => `${x.index}:${x.label}`);
+    expect(segments()).toEqual(['1:Liver', '2:Spleen', '7:Lesion']);
+    calls.length = 0;
+    history[0]!.restoreMemo(true);
+    expect(segments()).toEqual(['1:Liver', '2:Spleen']);
+    // Removed without a step of its own on the history (that would end the redo).
+    expect(calls).toContain(`removeSegment:${id}:7`);
+    expect(history).toHaveLength(1);
+    history[0]!.restoreMemo(false);
+    expect(segments()).toEqual(['1:Liver', '2:Spleen', '7:Lesion']);
+    expect(calls).toContain(`addSegment:${id}:7:Lesion:0,255,128,255`);
+    // The segment the person paints with is still theirs.
+    expect(win.services!.segmentationService.getSegmentation(id)!.segments['1']).toMatchObject({ active: true });
+    // A segment that also holds a person's voxels by the time of the undo stays.
+    segImages[`${id}:img:0`]![0] = 7;
+    history[0]!.restoreMemo(true);
+    expect(segments()).toEqual(['1:Liver', '2:Spleen', '7:Lesion']);
+  });
+
+  it('a write while a brush stroke is in progress waits for the stroke to end, then lands after it on the history', async () => {
+    const { bridge, id, win, segImages } = await gridSegmentation();
+    const history = withHistory(win);
+    // A labelmap tool in the middle of a stroke: cornerstone keeps its edit data and its open memo.
+    const brush: Record<string, unknown> = { createMemo: () => undefined, _editData: {}, memo: { id: 'stroke' } };
+    (win.cornerstoneTools as unknown as Record<string, unknown>).ToolGroupManager = { getAllToolGroups: () => [{ _toolInstances: { Brush: brush, Length: { _editData: {} } } }] };
+    let done = false;
+    const pending = bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 2, plane: { axis: 2, index: 1 }, mask: MASK, mode: 'replace', token: 'mid' }).then((r) => ((done = true), r));
+    await new Promise((r) => setTimeout(r, 120));
+    expect(done).toBe(false);
+    expect(Array.from(segImages[`${id}:img:1`]!)).toEqual([1, 1, 2, 2, 1, 1, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // Mouse up: the brush pushes its stroke and lets go.
+    history.push({ id: 'stroke', operationType: 'labelmap', restoreMemo: () => undefined });
+    brush._editData = null;
+    brush.memo = null;
+    const out = await pending;
+    expect(out).toMatchObject({ changedVoxels: 8, undoable: true });
+    expect(history.map((h) => h.id)).toEqual(['stroke', 'tamias-plane-write-mid']);
+  });
+
+  it('a write gives up in plain words when a brush stroke does not end, and writes nothing', async () => {
+    const { bridge, id, win, labels } = await gridSegmentation();
+    const history = withHistory(win);
+    (win.cornerstoneTools as unknown as Record<string, unknown>).ToolGroupManager = { getAllToolGroups: () => [{ _toolInstances: { Brush: { createMemo: () => undefined, _editData: {}, memo: {} } } }] };
+    vi.useFakeTimers();
+    const pending = bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 2, plane: { axis: 2, index: 1 }, mask: MASK, mode: 'replace' });
+    const outcome = pending.then(() => 'written', (e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(await outcome).toBe('A brush stroke in the viewer has not ended; nothing was written. Try again when the stroke is done.');
+    vi.useRealTimers();
+    expect(Array.from((await bridge.readSegmentation(id)).labels)).toEqual(Array.from(labels));
+    expect(history).toEqual([]);
+    // A scratch layer (a tool's own preview, not on the history) is written at once.
+    const scratch = await bridge.writeLabelmap({ labels: new Uint8Array(48), dims: GRID, name: 'Preview', segments: [{ index: 1, label: 'Preview' }], scratch: true });
+    expect((await bridge.writePlaneIntoSegmentation({ segmentationId: scratch, segmentValue: 1, plane: { axis: 2, index: 0 }, mask: MASK, mode: 'replace' })).changedVoxels).toBe(8);
+  });
+
+  it('a scratch layer is named as a preview, its segments are locked, and the viewport keeps painting into the person\'s segmentation', async () => {
+    const { bridge, id, win, activeSegmentation, emit } = await gridSegmentation();
+    const svc = win.services!.segmentationService;
+    expect(activeSegmentation.get('vp1')).toBe(id);
+    const scratch = await bridge.writeLabelmap({ labels: new Uint8Array(48), dims: GRID, name: 'My tool', segments: [{ index: 1, label: 'Mask' }], scratch: true });
+    const seg = svc.getSegmentation(scratch)!;
+    expect(seg.label).toBe('Preview (not saved)');
+    expect(seg.segments['1']).toMatchObject({ locked: true });
+    // Shown, but the brush still paints into the person's segmentation.
+    expect(activeSegmentation.get('vp1')).toBe(id);
+    // Made active by hand (a click on it in OHIF's panel): the person's segmentation is made active again.
+    svc.setActiveSegmentation!('vp1', scratch);
+    expect(activeSegmentation.get('vp1')).toBe(id);
+    // The tool's own writes still land, and a segment they add is locked too.
+    const out = await bridge.writePlaneIntoSegmentation({ segmentationId: scratch, segmentValue: 2, plane: { axis: 2, index: 0 }, mask: MASK, mode: 'replace', segment: { label: 'Second' } });
+    expect(out).toMatchObject({ changedVoxels: 8, addedSegment: true });
+    expect(svc.getSegmentation(scratch)!.segments['2']).toMatchObject({ locked: true });
+    expect(Array.from(bridge.readSegmentationPlane({ segmentationId: scratch, segmentValue: 2, plane: { axis: 2, index: 0 } }))).toEqual(Array.from(MASK));
+    // With no person's segmentation in the viewport, the preview is left as it is.
+    bridge.removeSegmentation(id, { onlyScratch: false });
+    emit('SEGMENTATION_REPRESENTATION_MODIFIED', { segmentationId: scratch, viewportId: 'vp1' });
+    svc.setActiveSegmentation!('vp1', scratch);
+    expect(activeSegmentation.get('vp1')).toBe(scratch);
+  });
+
+  it('forgets what it kept about segmentations of a study that is closed', async () => {
+    const { bridge, id, segs, emit } = await gridSegmentation();
+    await bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 7, plane: { axis: 2, index: 2 }, mask: MASK, mode: 'replace', segment: { label: 'Lesion' } });
+    const kept = () => [bridge['addedSegments'].size, bridge['recentWrites'].size];
+    expect(kept()).toEqual([1, 1]);
+    // Another study opened in the same viewer document: the segmentation is gone, without a removal event.
+    segs.delete(id);
+    emit('DISPLAY_SETS_ADDED', {});
+    expect(kept()).toEqual([0, 0]);
   });
 
   it('holds back the statistics echo of a segmentation it created, not what follows', async () => {

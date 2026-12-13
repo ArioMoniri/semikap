@@ -137,11 +137,16 @@ export type LabelSlices = ReadonlyArray<{ [i: number]: number; length: number } 
  * A fraction is refused rather than rounded: a write must land on exactly
  * one plane.
  */
+/** A value as a message shows it: text in quotes, so "5" does not read as the number 5. */
+function shown(v: unknown): string {
+  return typeof v === 'string' ? JSON.stringify(v) : String(v);
+}
+
 function checkPlane(dims: Vec3, plane: unknown): asserts plane is PlaneRef {
   const p = (plane ?? {}) as { axis?: unknown; index?: unknown };
   if (typeof plane !== 'object' || plane === null) throw new Error('No plane was given (it needs an axis and an index)');
-  if (p.axis !== 0 && p.axis !== 1 && p.axis !== 2) throw new Error(`The plane's axis must be 0, 1 or 2 (columns, rows or slices), not ${String(p.axis)}`);
-  if (typeof p.index !== 'number' || !Number.isInteger(p.index)) throw new Error(`The plane index must be a whole number, not ${String(p.index)}`);
+  if (p.axis !== 0 && p.axis !== 1 && p.axis !== 2) throw new Error(`The plane's axis must be 0, 1 or 2 (columns, rows or slices), not ${shown(p.axis)}`);
+  if (typeof p.index !== 'number' || !Number.isInteger(p.index)) throw new Error(`The plane index must be a whole number, not ${shown(p.index)}`);
   if (p.index < 0 || p.index >= dims[p.axis]) throw new Error(`Plane ${p.index} is outside the volume (0 to ${dims[p.axis] - 1} along this axis)`);
 }
 
@@ -158,7 +163,7 @@ function checkMask(mask: unknown, width: number, height: number): asserts mask i
   if (m.length !== width * height) throw new Error(`Mask is ${m.length} pixels, the plane is ${width} × ${height}`);
   for (let i = 0; i < m.length; i++) {
     const v = m[i];
-    if (v !== 0 && v !== 1) throw new Error(`The mask holds ${String(v)} at pixel ${i}; only 0 (outside) and 1 (inside) are allowed. Threshold it first.`);
+    if (v !== 0 && v !== 1) throw new Error(`The mask holds ${shown(v)} at pixel ${i}; only 0 (outside) and 1 (inside) are allowed. Threshold it first.`);
   }
 }
 

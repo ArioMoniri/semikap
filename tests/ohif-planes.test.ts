@@ -215,9 +215,10 @@ describe('writePlaneIntoSlices', () => {
       [{ axis: 1, index: 1.5 }, /whole number, not 1.5/],
       [{ axis: 0, index: 1.5 }, /whole number, not 1.5/],
       [{ axis: 2, index: Number.NaN }, /whole number, not NaN/],
-      [{ axis: 2, index: '1' }, /whole number, not 1/],
-      [{ axis: 3, index: 0 }, /axis must be 0, 1 or 2/],
-      [{ axis: '2', index: 0 }, /axis must be 0, 1 or 2/],
+      // Text is quoted, so "5" does not read as the number 5 (#149 review, L-b).
+      [{ axis: 2, index: '1' }, /whole number, not "1"$/],
+      [{ axis: 3, index: 0 }, /axis must be 0, 1 or 2 \(columns, rows or slices\), not 3$/],
+      [{ axis: '2', index: 0 }, /axis must be 0, 1 or 2 \(columns, rows or slices\), not "2"$/],
       [{ axis: 2, index: -1 }, /outside the volume \(0 to 2/],
       [undefined, /No plane/],
     ];
@@ -239,6 +240,7 @@ describe('writePlaneIntoSlices', () => {
       expect(() => writePlaneIntoSlices(slices, DIMS, { axis: 2, index: 1 }, mask, 1, 'fill-empty-and-same'), String(v)).toThrow(/only 0 \(outside\) and 1 \(inside\)/);
     }
     expect(() => writePlaneIntoSlices(slices, DIMS, { axis: 2, index: 1 }, [true, ...new Array(15).fill(0)] as never, 1, 'replace')).toThrow(/holds true at pixel 0/);
+    expect(() => writePlaneIntoSlices(slices, DIMS, { axis: 2, index: 1 }, ['1', ...new Array(15).fill(0)] as never, 1, 'replace')).toThrow(/holds "1" at pixel 0/);
     expect(copy(slices)).toEqual(before);
     // A typed array of 0 and 1 is fine.
     expect(writePlaneIntoSlices(slices, DIMS, { axis: 2, index: 1 }, Uint8Array.from(MASK), 1, 'fill-empty-and-same')).toBe(4);
