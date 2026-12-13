@@ -18,10 +18,11 @@ import { casePairing, recordModelKey } from '../src/lib/eval/compare-records';
 import { displayNames } from '../src/lib/benchmark/verdict';
 import { forestFromGroups } from '../src/lib/plots/distributions';
 import type { BenchmarkRecord } from '../src/lib/benchmark/types';
+import type * as AnswerModule from '../src/lib/benchmark/answer';
 
 const calls = vi.hoisted(() => ({ answer: 0 }));
 vi.mock('../src/lib/benchmark/answer', async (orig) => {
-  const real = await orig<typeof import('../src/lib/benchmark/answer')>();
+  const real = await orig<typeof AnswerModule>();
   return {
     ...real,
     comparisonAnswer: (...args: Parameters<typeof real.comparisonAnswer>) => {

@@ -139,7 +139,8 @@ export interface PermutationResult {
 export function permutationTest(
   d: readonly number[],
   alpha = 0.05,
-  opts: { maxExactN?: number; mcSamples?: number; seed?: number } = {}
+  /** `onProgress` hears how many Monte Carlo samples are done; it changes no result. */
+  opts: { maxExactN?: number; mcSamples?: number; seed?: number; onProgress?: (done: number, total: number) => void } = {}
 ): PermutationResult {
   const n = d.length;
   if (n < 1) throw new Error('permutationTest: empty input.');
@@ -164,9 +165,11 @@ export function permutationTest(
   const samples = opts.mcSamples ?? 10000;
   const rng = mulberry32(opts.seed ?? 12345);
   let ge = 1; // include observed (add-one correction)
+  const every = Math.max(1, Math.floor(samples / 50));
   for (let s = 0; s < samples; s++) {
     const val = absMeanFrom(() => (rng() < 0.5 ? -1 : 1));
     if (val >= observed - 1e-12) ge++;
+    if (opts.onProgress && (s + 1) % every === 0) opts.onProgress(s + 1, samples);
   }
   const p = ge / (samples + 1);
   return { meanDiff: d.reduce((s, v) => s + v, 0) / n, pValue: p, method: 'monte-carlo', iterations: samples, significant: p < alpha, alpha };

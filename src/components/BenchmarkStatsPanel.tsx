@@ -10,10 +10,11 @@
  * All local. See docs/benchmark/STATS.md.
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sigma } from 'lucide-react';
 import { resampledTtest, kfoldTtest, repeatedKfoldTtest, pairedDifferences } from '../lib/stats/corrected-tests';
-import { wilcoxonSignedRank, permutationTest, bootstrapDiffCI } from '../lib/stats/paired-tests';
+import { wilcoxonSignedRank, bootstrapDiffCI } from '../lib/stats/paired-tests';
+import { runStats, StatsCancelled, type RunningStats } from '../lib/stats/stats-runner';
 import { bayesianCorrelatedTtest, rhoFromSizes } from '../lib/stats/bayesian';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import {
@@ -66,6 +67,10 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
   const [lines, setLines] = useState<string[] | null>(null);
   const [sig, setSig] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The permutation test runs in the stats worker (issue #161); a new run or leaving the page stops it.
+  const [running, setRunning] = useState<RunningStats<unknown> | null>(null);
+  const current = useRef<RunningStats<unknown> | null>(null);
+  useEffect(() => () => current.current?.cancel(), []);
 
   if (models.length < 2) {
     return (
@@ -78,7 +83,14 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
   const needsSizes = test === 'resampled' || test === 'repeated-kfold' || test === 'bayesian';
   const needsK = test === 'kfold' || test === 'repeated-kfold';
 
+  function stop() {
+    current.current?.cancel();
+    current.current = null;
+    setRunning(null);
+  }
+
   function run() {
+    stop();
     setError(null);
     setLines(null);
     setSig(null);
@@ -122,9 +134,25 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
         setLines([head, `W ${fmt(x.statistic, 1)} · z ${fmt(x.z, 3)} · p ${formatP(x.pValue)} · n ${x.n}`]);
         setSig(x.significant);
       } else if (test === 'permutation') {
-        const x = permutationTest(diffs);
-        setLines([head, `mean(A−B) ${fmt(x.meanDiff)} · p ${formatP(x.pValue)} · ${x.method} (${x.iterations})`]);
-        setSig(x.significant);
+        const job = runStats({ kind: 'permutationTest', d: diffs });
+        current.current = job;
+        setRunning(job);
+        const mine = () => current.current === job;
+        job.result.then(
+          (x) => {
+            if (!mine()) return;
+            current.current = null;
+            setRunning(null);
+            setLines([head, `mean(A−B) ${fmt(x.meanDiff)} · p ${formatP(x.pValue)} · ${x.method} (${x.iterations})`]);
+            setSig(x.significant);
+          },
+          (e: unknown) => {
+            if (!mine() || e instanceof StatsCancelled) return;
+            current.current = null;
+            setRunning(null);
+            setError(e instanceof Error ? e.message : String(e));
+          }
+        );
       } else if (test === 'bootstrap') {
         const x = bootstrapDiffCI(diffs);
         setLines([head, `mean(A−B) ${fmt(x.meanDiff)} · 95% CI [${fmt(x.ciLow)}, ${fmt(x.ciHigh)}] · p ${formatP(x.pValue)}`]);
@@ -200,6 +228,13 @@ export function BenchmarkStatsPanel({ records }: { records: BenchmarkRecord[] })
         )}
         <Button onClick={run}><Sigma /> Run test</Button>
       </div>
+
+      {running && (
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-muted" role="status">Running the permutation test…</span>
+          <Button size="xs" variant="ghost" onClick={stop}>Cancel</Button>
+        </div>
+      )}
 
       {lines && (
         <div className={`space-y-0.5 rounded border px-2 py-1 ${sig === true ? 'border-line  text-success' : 'border-line bg-raised text-fg'}`}>
