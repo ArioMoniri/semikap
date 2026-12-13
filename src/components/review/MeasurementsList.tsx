@@ -3,14 +3,12 @@ import { Copy, Download } from 'lucide-react';
 import { ohifBridge } from '../../lib/ohif/instance';
 import { useAppStore } from '../../lib/state/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
-import { downloadText } from '../../lib/ui/download';
 import {
-  CSV_BOM,
-  MEASUREMENT_FILES,
-  measurementsCsv,
-  measurementsJson,
+  measurementPlace,
   measurementsTitle,
   measurementsTsv,
+  saveMeasurementsCsv,
+  saveMeasurementsJson,
   toEntries,
   toolName,
   type MeasurementEntry,
@@ -28,7 +26,16 @@ function same(a: readonly MeasurementEntry[], b: readonly MeasurementEntry[]): b
     a.length === b.length &&
     a.every((x, i) => {
       const y = b[i]!;
-      return x.key === y.key && x.tool === y.tool && x.label === y.label && x.value === y.value;
+      return (
+        x.key === y.key &&
+        x.tool === y.tool &&
+        x.label === y.label &&
+        x.value === y.value &&
+        x.plane === y.plane &&
+        x.slice === y.slice &&
+        x.sliceCount === y.sliceCount &&
+        JSON.stringify(x.values) === JSON.stringify(y.values)
+      );
     })
   );
 }
@@ -55,7 +62,7 @@ const NONE: MeasurementEntry[] = [];
 /**
  * Review › Radiology › Details: "Measurements: 4", closed until opened
  * (remembered per profile) and always closed again when there are none.
- * Open, it lists tool, label and value, with Download (JSON), Copy and,
+ * Open, it lists tool, label, slice and value, with Download (JSON), Copy and,
  * under More, a spreadsheet file. Nothing here leaves the device.
  */
 export function MeasurementsList() {
@@ -109,6 +116,7 @@ export function MeasurementsList() {
                   </Th>
                   <Th>Tool</Th>
                   <Th>Label</Th>
+                  <Th>Slice</Th>
                   <Th numeric>Value</Th>
                 </tr>
               </THead>
@@ -122,6 +130,12 @@ export function MeasurementsList() {
                     <Td className="max-w-24 truncate" title={e.label || undefined}>
                       {e.label || <span className="text-subtle">None</span>}
                     </Td>
+                    <Td
+                      className="whitespace-nowrap"
+                      title={e.slice !== null && e.sliceCount !== null ? `${measurementPlace(e)} of ${e.sliceCount}` : undefined}
+                    >
+                      {measurementPlace(e)}
+                    </Td>
                     <Td numeric className="whitespace-normal" title={e.value ?? undefined}>
                       {e.value ?? <span className="text-subtle">Not read</span>}
                     </Td>
@@ -132,15 +146,11 @@ export function MeasurementsList() {
           </div>
           {unread && (
             <InlineMessage role="note">
-              Values marked “Not read” are shown next to the mark in the viewer. This list cannot read them yet.
+              “Not read”: the viewer has no value for that mark yet.
             </InlineMessage>
           )}
           <div className="flex items-center gap-2">
-            <Button
-              onClick={() =>
-                downloadText(MEASUREMENT_FILES.json, measurementsJson(entries, __APP_VERSION__), 'application/json')
-              }
-            >
+            <Button onClick={() => saveMeasurementsJson(entries, __APP_VERSION__)}>
               <Download aria-hidden /> Download (JSON)
             </Button>
             <Button onClick={copy}>
@@ -151,13 +161,7 @@ export function MeasurementsList() {
               items={[
                 {
                   label: 'Download for spreadsheets (CSV)',
-                  onSelect: () =>
-                    // TODO(#126): pass { bom: true } to downloadText once the chart kit's option is merged, and drop CSV_BOM.
-                    downloadText(
-                      MEASUREMENT_FILES.csv,
-                      CSV_BOM + measurementsCsv(entries, __APP_VERSION__),
-                      'text/csv;charset=utf-8'
-                    ),
+                  onSelect: () => saveMeasurementsCsv(entries, __APP_VERSION__),
                 },
               ]}
             />

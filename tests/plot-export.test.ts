@@ -162,14 +162,18 @@ describe('downloadText', () => {
     expect(new Uint8Array(await saved.blob!.arrayBuffer())).toEqual(new Uint8Array([0x78]));
   });
 
-  it('only the chart frame asks for the mark', () => {
+  it('only the chart frame and the measurements CSV ask for the mark', () => {
     const walk = (dir: string): string[] =>
       readdirSync(dir).flatMap((f) => {
         const p = join(dir, f);
         return statSync(p).isDirectory() ? walk(p) : /\.tsx?$/.test(p) ? [p] : [];
       });
     const asking = walk('src').filter((f) => /downloadText\([^;]*bom:\s*true/s.test(readFileSync(f, 'utf8')));
-    expect(asking.map((f) => f.replace(/\\/g, '/'))).toEqual(['src/components/plots/ChartFrame.tsx']);
+    expect(asking.map((f) => f.replace(/\\/g, '/')).sort()).toEqual([
+      'src/components/plots/ChartFrame.tsx',
+      // Review › Details › "Download for spreadsheets (CSV)" (#136): a CSV for spreadsheet programs.
+      'src/lib/review/measurements.ts',
+    ]);
   });
 });
 

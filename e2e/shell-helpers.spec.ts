@@ -12,8 +12,10 @@ import { addModelInReview, example, openCtAvm, waitForViewer } from './fixtures/
 interface ViewerMeasurement {
   toolName: string;
   label: string;
-  /** The first line of the value the viewer draws next to the mark ("37.9 mm"). */
+  /** The value the viewer draws next to the mark ("37.9 mm"), its lines joined. */
   primary: string;
+  /** The viewer's second line (series and image), which must not reach a download. */
+  secondary: string;
 }
 
 async function viewerMeasurements(frame: Frame): Promise<ViewerMeasurement[]> {
@@ -21,11 +23,52 @@ async function viewerMeasurements(frame: Frame): Promise<ViewerMeasurement[]> {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const w = window as any;
     return w.services.measurementService.getMeasurements().map((m: Record<string, unknown>) => {
-      const text = m.displayText as { primary?: string[] } | string[] | string | undefined;
-      const primary = Array.isArray(text) ? text[0] : typeof text === 'string' ? text : text?.primary?.[0];
-      return { toolName: String(m.toolName ?? ''), label: String(m.label ?? ''), primary: String(primary ?? '') };
+      const text = m.displayText as { primary?: string[]; secondary?: string[] } | string[] | string | undefined;
+      const primary = Array.isArray(text) ? text.join(' ') : typeof text === 'string' ? text : (text?.primary ?? []).join(' ');
+      const secondary = text && typeof text === 'object' && !Array.isArray(text) ? (text.secondary ?? []).join(' ') : '';
+      return { toolName: String(m.toolName ?? ''), label: String(m.label ?? ''), primary: String(primary ?? ''), secondary };
     });
   });
+}
+
+/** The slice the viewer's overlay shows the reader, "(126/154)", read from the overlay itself. */
+async function overlaySlice(frame: Frame): Promise<{ position: number; count: number } | null> {
+  const text = await frame.evaluate(() => {
+    let el: Element | null = document.querySelector('[data-viewport-uid]');
+    for (let up = 0; el && up < 10; up++, el = el.parentElement) {
+      const hit = Array.from(el.querySelectorAll('.overlay-item'))
+        .map((e) => e.textContent ?? '')
+        .find((t) => /\d+\/\d+/.test(t));
+      if (hit) return hit.replace(/\s+/g, '');
+    }
+    return '';
+  });
+  const m = /(\d+)\/(\d+)/.exec(text);
+  return m ? { position: Number(m[1]), count: Number(m[2]) } : null;
+}
+
+/** Scroll the viewer `steps` slices on with the mouse wheel and wait until its overlay settles. */
+async function scrollSlices(page: Page, frame: Frame, steps: number): Promise<{ position: number; count: number }> {
+  const v = await viewport(page, frame);
+  const before = await overlaySlice(frame);
+  await page.mouse.move(v.x + v.w / 2, v.y + v.h / 2);
+  for (let i = 0; i < steps; i++) {
+    await page.mouse.wheel(0, 100);
+    await page.waitForTimeout(120);
+  }
+  let last = '';
+  await expect
+    .poll(
+      async () => {
+        const now = JSON.stringify(await overlaySlice(frame));
+        const settled = now === last && now !== JSON.stringify(before) && now !== 'null';
+        last = now;
+        return settled;
+      },
+      { timeout: 10_000, intervals: [300] }
+    )
+    .toBe(true);
+  return (await overlaySlice(frame))!;
 }
 
 async function pickTool(frame: Frame, toolName: string): Promise<void> {
@@ -104,6 +147,8 @@ test.describe('measurements list (Review › Radiology › Details)', () => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
+    const logs: string[] = [];
+    page.on('console', (msg) => logs.push(msg.text()));
     const requests: string[] = [];
     await page.goto('/#/radiology');
     await waitForViewer(page);
@@ -129,17 +174,34 @@ test.describe('measurements list (Review › Radiology › Details)', () => {
     await row.click();
     await expect(row).toHaveAttribute('aria-expanded', 'false');
 
-    // Place one length measurement through the viewer.
-    await drawLengths(page, frame, 1);
+    // Go to a known slice, as the overlay shows it, and place one length measurement there.
+    const drawnOn = await scrollSlices(page, frame, 5);
+    expect(drawnOn.count).toBeGreaterThan(1);
+    const v = await viewport(page, frame);
+    await pickTool(frame, 'Length');
+    await drag(page, [v.x + v.w * 0.3, v.y + v.h * 0.4], [v.x + v.w * 0.55, v.y + v.h * 0.45]);
     const one = details.getByRole('button', { name: 'Measurements: 1' });
     await expect(one).toBeVisible();
     await expect(one).toHaveAttribute('aria-expanded', 'false');
     await expect(section.getByRole('table')).toHaveCount(0);
+    // The viewer works the number out a moment after release: wait until two reads agree.
+    let lastText = '';
+    await expect
+      .poll(
+        async () => {
+          const now = (await viewerMeasurements(frame))[0]?.primary ?? '';
+          const settled = now !== '' && now === lastText;
+          lastText = now;
+          return settled ? now : '';
+        },
+        { timeout: 20_000, intervals: [400] }
+      )
+      .toMatch(/^\d+(\.\d+)? mm$/);
 
-    // Opening it lists tool, label and value.
+    // Opening it lists tool, label, slice and value: the viewer's own text, in mm.
     await one.click();
     const table = section.getByRole('table', { name: 'Measurements' });
-    await expect(table.getByRole('columnheader')).toHaveText(['#', 'Tool', 'Label', 'Value']);
+    await expect(table.getByRole('columnheader')).toHaveText(['#', 'Tool', 'Label', 'Slice', 'Value']);
     await expect(table.locator('tbody tr')).toHaveCount(1);
     const [m] = await viewerMeasurements(frame);
     expect(m!.toolName).toBe('Length');
@@ -147,16 +209,18 @@ test.describe('measurements list (Review › Radiology › Details)', () => {
     const cells = table.locator('tbody tr').first().getByRole('cell');
     await expect(cells.nth(1)).toHaveText('Length');
     await expect(cells.nth(2)).toHaveText('None');
-    // The value is the viewer's own text. The bridge of this build cannot read it
-    // (see the pull request, "Not done"): then the cell says so, and never shows a
-    // garbled value.
-    const valueText = (await cells.nth(3).innerText()).trim();
-    expect(valueText === 'Not read' || valueText.includes(m!.primary), `value cell: ${valueText}`).toBe(true);
+    await expect(cells.nth(3)).toHaveText(`Axial ${drawnOn.position}`);
+    await expect(cells.nth(4)).toHaveText(m!.primary);
+    await expect(section).not.toContainText('Not read');
+    await expect(section.getByRole('note')).toHaveCount(0);
     await expect(section).not.toContainText('[object');
-    if (valueText === 'Not read') {
-      test.info().annotations.push({ type: 'bridge gap', description: 'listMeasurements() gave no value text; the list shows "Not read".' });
-      await expect(section.getByRole('note')).toContainText('This list cannot read them yet');
-    }
+
+    // Scrolling the viewer to another slice changes nothing in the list: it names the slice drawn on.
+    const elsewhere = await scrollSlices(page, frame, 3);
+    expect(elsewhere.position).not.toBe(drawnOn.position);
+    await page.waitForTimeout(500);
+    await expect(cells.nth(3)).toHaveText(`Axial ${drawnOn.position}`);
+    await expect(cells.nth(4)).toHaveText(m!.primary);
 
     // A label typed in the viewer shows in the list.
     await frame.evaluate(() => {
@@ -177,20 +241,28 @@ test.describe('measurements list (Review › Radiology › Details)', () => {
     expect(doc.measurements).toHaveLength(expected.length);
     expected.forEach((e, i) => {
       const got = doc.measurements[i];
-      expect(Object.keys(got).sort()).toEqual(['label', 'number', 'tool', 'value']);
+      expect(Object.keys(got).sort()).toEqual(['label', 'number', 'plane', 'slice', 'sliceCount', 'tool', 'value', 'values']);
       expect(got.tool).toBe(e.toolName);
       expect(got.label).toBe(e.label);
-      expect(got.value === null || String(got.value).includes(e.primary)).toBe(true);
+      expect(got.value).toBe(e.primary);
     });
+    const [saved] = doc.measurements;
+    expect(saved).toMatchObject({ plane: 'axial', slice: drawnOn.position, sliceCount: drawnOn.count });
+    expect(saved.values).toEqual([{ name: 'Length', value: expect.any(Number), unit: 'mm' }]);
+    // The number is the one behind the text, which the viewer rounds.
+    expect(Math.abs(saved.values[0].value - parseFloat(m!.primary))).toBeLessThan(0.51);
     const jsonText = json.bytes.toString('utf8');
-    expect(jsonText).not.toMatch(/patient|accession|StudyInstanceUID|SeriesInstanceUID|SOPInstanceUID|CT_AVM|\d+\.\d+\.\d+\.\d+\.\d+/i);
+    expect(jsonText).not.toMatch(/patient|accession|StudyInstanceUID|SeriesInstanceUID|SOPInstanceUID|CT_AVM|nii|secondary|instance|\d+\.\d+\.\d+\.\d+\.\d+/i);
+    // The viewer's second line (series and image text) is left out.
+    expect(expected[0]!.secondary).toMatch(/\S/);
+    expect(jsonText).not.toContain(expected[0]!.secondary);
 
     // Copy: tab-separated rows.
     await section.getByRole('button', { name: 'Copy' }).click();
     await expect(section.getByRole('button', { name: 'Copied' })).toBeVisible();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
-    expect(copied.split('\n')[0]).toBe('Tool\tLabel\tValue');
-    expect(copied.split('\n')[1]).toMatch(/^Length\tLésion 1\t/);
+    expect(copied.split('\n')[0]).toBe('Tool\tLabel\tSlice\tValue');
+    expect(copied.split('\n')[1]).toBe(`Length\tLésion 1\tAxial ${drawnOn.position}\t${m!.primary}`);
 
     // More › spreadsheet file: CSV with a byte-order mark, accents intact.
     await section.getByRole('button', { name: 'More measurement actions' }).click();
@@ -198,9 +270,20 @@ test.describe('measurements list (Review › Radiology › Details)', () => {
     expect(csv.name).toBe('measurements.csv');
     expect([...csv.bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
     const lines = csv.bytes.subarray(3).toString('utf8').trimEnd().split('\n');
-    expect(lines[0]).toBe('number,tool,label,value,app_version');
-    expect(lines[1]).toMatch(/^1,Length,Lésion 1,/);
+    expect(lines[0]).toBe('number,tool,label,value,plane,slice,slice_count,length,length_unit,app_version');
+    expect(lines[1]).toBe(
+      `1,Length,Lésion 1,${m!.primary},axial,${drawnOn.position},${drawnOn.count},${saved.values[0].value},mm,${doc.appVersion}`
+    );
     expect(lines).toHaveLength(2);
+    const csvText = csv.bytes.toString('utf8');
+    expect(csvText).not.toMatch(/patient|accession|CT_AVM|nii|instance|\d+\.\d+\.\d+\.\d+\.\d+/i);
+    expect(csvText).not.toContain(expected[0]!.secondary);
+
+    // Nothing about the measurements is kept in the page's storage, and nothing is logged.
+    const stored = await page.evaluate(() => JSON.stringify(Object.entries(localStorage)) + JSON.stringify(Object.entries(sessionStorage)));
+    expect(stored).not.toContain('Lésion 1');
+    expect(stored).not.toContain(m!.primary);
+    expect(logs.filter((l) => l.includes('Lésion 1') || l.includes(m!.primary))).toEqual([]);
 
     // The open state is remembered for this profile.
     await page.getByRole('button', { name: 'Hide details' }).click();

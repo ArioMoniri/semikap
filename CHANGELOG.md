@@ -10,16 +10,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - **Review › Radiology: measurements list, and time left on a model run (#136).** Details shows
   "Measurements: N" for the open study, closed until opened (remembered per profile) and closed
-  again when there are none. Open, it lists each mark's tool, label and value, with Download
-  (JSON), Copy (tab-separated rows) and, under More, a CSV for spreadsheet programs (UTF-8 with a
+  again when there are none. Open, it lists each mark's tool, label, slice ("Axial 41", the number
+  the viewer's overlay shows) and value as the viewer writes it ("37.9 mm"), with Download (JSON),
+  Copy (tab-separated rows) and, under More, a CSV for spreadsheet programs (UTF-8 with a
   byte-order mark; text that would run as a formula is escaped). The downloads hold the tool, the
-  label, the value text and the app version only: no patient, study or series identifier, and
-  fixed file names. The viewer bridge does not pass on the value text yet, so the value reads
-  "Not read" until it does. The status bar adds "about 4 min left" next to a model run's
-  percentage: nothing until 3 progress samples at least a second apart and 10 percent are done,
-  then the pace of the last 5 steps; rounded to minutes ("under a minute left", "about 15 min
-  left", "more than 12 h left"), never negative, hidden when the run stalls or the estimate
-  passes two days.
+  label, the value text, the numbers behind it with their units, the plane, the slice number and
+  the app version only: no patient, study, series or image identifier, not the viewer's second
+  line (series and image text), and fixed file names. The status bar adds "about 4 min left" next
+  to a model run's percentage: nothing until 3 progress samples at least a second apart and 10
+  percent are done, then the pace of the last 5 steps; rounded to minutes ("under a minute left",
+  "about 15 min left", "more than 12 h left"), never negative, hidden when the run stalls or the
+  estimate passes two days.
 - **Review › Run: match a model's labels to your label list (#128).** With a label list in use, a
   model of two or more labels opens "Match labels" when you press Run. Each of your labels gets a
   row; the model's labels are matched by name, by another name the list gives, by side written
@@ -634,6 +635,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Review › Radiology: the viewer keeps its layout, and the image keeps its room (#139).** Leaving
+  Review with a study open and coming back no longer breaks the viewer: its columns went from
+  33 / 754 / 280 px to 787 / 271 / 9 px and stayed that way, with the image in a narrow strip. A
+  hidden Radiology workspace was `display: none`, the viewer measured its panels at 0 px wide and
+  kept the sizes it worked out from that. It now stays laid out at its real size under the view on
+  screen, invisible (the viewer's own document is inert), so it cannot be focused, clicked or
+  read, and takes no keys. With a study open the image area is at least 480 px wide in every window
+  from 1024x768 to 1920x1080 at 100 to 150 % zoom: the viewer's own segmentation panel starts
+  collapsed and opens when a segmentation is added; a side panel wider than the window allows is
+  drawn narrower; where the side panel and Details do not fit together, opening one closes the
+  other and says so (opening it again undoes it); and below about 940 px of window width the two
+  open over the viewer as drawers with a scrim, which a click, Escape or a newly opened study
+  closes. The side panel keeps its state while closed. The viewer's header no longer repeats the
+  TAMIAS wordmark. The rail's tooltip waits 600 ms on hover and goes away on click. The top bar
+  keeps the file name and drops the dimensions whole when they do not fit (the full text is in its
+  tooltip). In Windows contrast themes the selected tab and the selected segment are marked in the
+  highlight colour and the others carry no line. A study that finishes opening while Review is
+  hidden no longer takes the keyboard: the viewer gets focus once Review is shown again, and if a
+  script in it takes focus while hidden, focus goes straight back to where it was. Narrowing the
+  window into drawers with a study open closes the side panel or Details (and says so) instead of
+  laying it over the image. A drawer takes focus when opened, Escape closes it from anywhere on the
+  page, and focus goes back to what opened it. The drawer's scrim is dark in both themes, and the
+  side panel's resize handle reports the widest it can go in the window.
 - **NIfTI studies open the right way round (#150).** A NIfTI whose voxels are not stored in DICOM
   order (CT_AVM and most converters write RAS) opened turned 180°: P at the top, the patient's left
   on screen left, and only an MPR round trip showed A at the top. The viewer's first (stack) view
