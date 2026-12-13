@@ -205,6 +205,9 @@ export function surfaceMetrics(
     const nsd = sa.length === sb.length ? 1 : 0;
     return { hd95Mm: NaN, assdMm: NaN, nsd2Mm: nsd, nsd5Mm: nsd };
   }
+  // Brute force, O(surfaceA·surfaceB): about 5 s for one 40k × 40k-surface-voxel structure. PR #195
+  // adds an exact distance transform (src/lib/metrics/edt.ts, directedDistancesEdt) that gives the same
+  // distances far faster; switch these two calls to it once that PR is merged.
   const dAB = directedDistances(sa, sb, dims, spacing);
   const dBA = directedDistances(sb, sa, dims, spacing);
   const sortedAB = [...dAB].sort((a, b) => a - b);

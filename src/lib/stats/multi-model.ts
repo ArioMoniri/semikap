@@ -13,7 +13,7 @@
  * paired t leaderboard already uses (./paired-t holmAdjust), not a second copy.
  */
 
-import { logGamma } from './corrected-tests';
+import { ibeta, logGamma } from './corrected-tests';
 import { normalTwoTailedP } from './normal';
 import { wilcoxonSignedRank } from './paired-tests';
 import { holmAdjust } from './paired-t';
@@ -117,12 +117,92 @@ export function friedmanTest(matrix: readonly (readonly number[])[], higherIsBet
   return { statistic: chi2, df: k - 1, pValue: chi2Sf(chi2, k - 1), meanRanks: bestSums.map((s) => s / n), n, k };
 }
 
+export interface ImanDavenportResult {
+  statistic: number;
+  df1: number;
+  df2: number;
+  pValue: number;
+}
+
+/**
+ * Iman-Davenport F from a Friedman result (Iman & Davenport 1980; Demšar 2006,
+ * eq. 3): F = (N−1)χ² / (N(k−1) − χ²) on k−1 and (k−1)(N−1) degrees of freedom.
+ * Less conservative than the χ² approximation, which Demšar recommends it over.
+ */
+export function imanDavenport(fr: FriedmanResult): ImanDavenportResult {
+  const { statistic: chi2, n, k } = fr;
+  const df1 = k - 1;
+  const df2 = (k - 1) * (n - 1);
+  const denom = n * (k - 1) - chi2;
+  if (df2 <= 0) return { statistic: NaN, df1, df2, pValue: NaN };
+  if (denom <= 1e-12 * n * k) return { statistic: Infinity, df1, df2, pValue: 0 };
+  const f = ((n - 1) * chi2) / denom;
+  // P(F > f) = I_{df2/(df2 + df1·f)}(df2/2, df1/2)
+  const pValue = f <= 0 ? 1 : ibeta(df2 / (df2 + df1 * f), df2 / 2, df1 / 2);
+  return { statistic: f, df1, df2, pValue };
+}
+
+/** Largest sample (pairs for the signed-rank test, each group for Mann-Whitney) given an exact p. */
+const EXACT_MAX_N = 25;
+
+/** Which null distribution a p-value comes from. */
+export type PMethod = 'exact' | 'normal';
+
+/** Values equal to 12 significant digits count as tied (so 0.91 − 0.85 and 0.94 − 0.88 tie). */
+function hasTies(xs: readonly number[]): boolean {
+  const seen = new Set<string>();
+  for (const v of xs) {
+    const k = v === 0 ? '0' : v.toPrecision(12);
+    if (seen.has(k)) return true;
+    seen.add(k);
+  }
+  return false;
+}
+
+/** Number of subsets of {1..n} with each rank sum s = 0..n(n+1)/2. */
+function signedRankCounts(n: number): number[] {
+  const max = (n * (n + 1)) / 2;
+  const c = new Array<number>(max + 1).fill(0);
+  c[0] = 1;
+  for (let r = 1; r <= n; r++) for (let s = (r * (r + 1)) / 2; s >= r; s--) c[s]! += c[s - r]!;
+  return c;
+}
+
+/**
+ * Two-sided Wilcoxon signed-rank test on paired differences. Exact null
+ * distribution (as R's wilcox.test and scipy.stats.wilcoxon) when there are no
+ * zero differences, no tied |d| and at most {@link EXACT_MAX_N} pairs; otherwise
+ * the normal approximation with tie and continuity correction (./paired-tests),
+ * zeros dropped.
+ */
+export function signedRankTest(d: readonly number[]): { pValue: number; method: PMethod } {
+  const n = d.length;
+  const abs = d.map((v) => Math.abs(v));
+  if (n >= 1 && n <= EXACT_MAX_N && !d.some((v) => v === 0) && !hasTies(abs)) {
+    const order = abs.map((v, i) => [v, i] as const).sort((x, y) => x[0] - y[0]);
+    let rPlus = 0;
+    order.forEach(([, i], r) => {
+      if (d[i]! > 0) rPlus += r + 1;
+    });
+    const t = Math.min(rPlus, (n * (n + 1)) / 2 - rPlus);
+    const c = signedRankCounts(n);
+    let le = 0;
+    for (let s = 0; s <= t; s++) le += c[s]!;
+    return { pValue: Math.min(1, (2 * le) / 2 ** n), method: 'exact' };
+  }
+  // Normal approximation; p is capped at 1 for the Holm step.
+  return { pValue: Math.min(1, wilcoxonSignedRank(d).pValue), method: 'normal' };
+}
+
 export interface PairwiseResult {
   a: string;
   b: string;
   /** mean(a − b) */
   meanDiff: number;
   pRaw: number;
+  method: PMethod;
+  /** Differences that are not zero: the n of the test (zero differences are dropped). */
+  nonZero: number;
   pHolm: number;
   significant: boolean;
 }
@@ -139,13 +219,15 @@ export function pairwiseWilcoxonHolm(
   for (let i = 0; i < k; i++) {
     for (let j = i + 1; j < k; j++) {
       const d = matrix.map((r) => r[i]! - r[j]!);
-      const nonZero = d.some((v) => v !== 0);
+      const nonZero = d.filter((v) => v !== 0).length;
+      const t = nonZero ? signedRankTest(d) : { pValue: 1, method: 'exact' as const };
       pairs.push({
         a: names[i]!,
         b: names[j]!,
         meanDiff: d.reduce((s, v) => s + v, 0) / d.length,
-        // The erf approximation can put p a hair above 1 at z = 0 (erf(0) ≈ 1e-9); Holm needs p ≤ 1.
-        pRaw: nonZero ? Math.min(1, wilcoxonSignedRank(d).pValue) : 1,
+        pRaw: t.pValue,
+        method: t.method,
+        nonZero,
       });
     }
   }
@@ -156,6 +238,7 @@ export function pairwiseWilcoxonHolm(
 export interface MannWhitneyResult {
   statistic: number;
   pValue: number;
+  method: PMethod;
   medianA: number;
   medianB: number;
   /** Rank-biserial effect size (−1..1), positive when A tends to be larger. */
@@ -168,7 +251,28 @@ function median(xs: readonly number[]): number {
   return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
 }
 
-/** Two-sided Mann-Whitney U (normal approximation, tie + continuity correction). */
+/**
+ * Frequencies of U = 0..n1·n2 under the null: the coefficients of the Gaussian
+ * binomial [n1+n2 choose n1]_q, built as ∏ (1 − q^(n2+i)) / (1 − q^i), i = 1..n1.
+ */
+function mannWhitneyCounts(n1: number, n2: number): number[] {
+  const max = n1 * n2;
+  const c = new Array<number>(max + 1).fill(0);
+  c[0] = 1;
+  for (let i = 1; i <= n1; i++) {
+    const m = n2 + i;
+    for (let u = max; u >= m; u--) c[u]! -= c[u - m]!;
+    for (let u = i; u <= max; u++) c[u]! += c[u - i]!;
+  }
+  return c;
+}
+
+/**
+ * Two-sided Mann-Whitney U. Exact null distribution (as R's wilcox.test and
+ * scipy.stats.mannwhitneyu method="exact") when there are no ties and each group
+ * has at most {@link EXACT_MAX_N} values; otherwise the normal approximation
+ * with tie and continuity correction.
+ */
 export function mannWhitneyU(a: readonly number[], b: readonly number[]): MannWhitneyResult {
   const n1 = a.length;
   const n2 = b.length;
@@ -184,10 +288,25 @@ export function mannWhitneyU(a: readonly number[], b: readonly number[]): MannWh
   const mu = (n1 * n2) / 2;
   const sigma = Math.sqrt(((n1 * n2) / 12) * (n + 1 - tie / (n * (n - 1))));
   const u = Math.max(u1, n1 * n2 - u1);
-  const z = sigma === 0 ? 0 : Math.max(0, u - mu - 0.5) / sigma;
+  let pValue: number;
+  let method: PMethod;
+  if (n1 <= EXACT_MAX_N && n2 <= EXACT_MAX_N && !hasTies([...a, ...b])) {
+    const c = mannWhitneyCounts(n1, n2);
+    let ge = 0;
+    for (let k = Math.round(u); k <= n1 * n2; k++) ge += c[k]!;
+    let total = 0;
+    for (const v of c) total += v;
+    pValue = Math.min(1, (2 * ge) / total);
+    method = 'exact';
+  } else {
+    const z = sigma === 0 ? 0 : Math.max(0, u - mu - 0.5) / sigma;
+    pValue = sigma === 0 ? 1 : Math.min(1, normalTwoTailedP(z));
+    method = 'normal';
+  }
   return {
     statistic: u1,
-    pValue: sigma === 0 ? 1 : Math.min(1, normalTwoTailedP(z)),
+    pValue,
+    method,
     medianA: median(a),
     medianB: median(b),
     effectSize: (2 * u1) / (n1 * n2) - 1,

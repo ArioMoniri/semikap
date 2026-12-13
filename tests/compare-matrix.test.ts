@@ -145,15 +145,20 @@ describe('missing values and re-runs follow the current app', () => {
 });
 
 describe('crossDatasetPairs', () => {
-  it('pairs raw datasets only, ignoring post-processed variants', () => {
+  it('pairs datasets with different base ids and the same post-processing; never a dataset with its own variant', () => {
     expect(crossDatasetPairs(['crlm', 'crlm [lcc]', 'hcc-tace-seg', 'hcc-tace-seg [fov]', 'msd-task03-liver'])).toEqual([
       ['crlm', 'hcc-tace-seg'],
       ['crlm', 'msd-task03-liver'],
       ['hcc-tace-seg', 'msd-task03-liver'],
     ]);
+    expect(crossDatasetPairs(['a [lcc]', 'b [lcc]', 'b'])).toEqual([['a [lcc]', 'b [lcc]']]);
   });
-  it('falls back to the first two keys when fewer than two raw datasets exist', () => {
-    expect(crossDatasetPairs(['crlm', 'crlm [lcc]'])).toEqual([['crlm', 'crlm [lcc]']]);
+  // Changed from v0.16.2, which fell back to the first two keys (a dataset and its own
+  // post-processed variant): that ran Mann-Whitney on the same cases as if they were
+  // independent groups. There is no fallback now.
+  it('gives no pair when no two datasets differ in base id at the same post-processing', () => {
+    expect(crossDatasetPairs(['crlm', 'crlm [lcc]'])).toEqual([]);
+    expect(crossDatasetPairs(['A', 'A [lcc]', 'B [fov]'])).toEqual([]);
     expect(crossDatasetPairs(['crlm'])).toEqual([]);
   });
 });

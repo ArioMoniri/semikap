@@ -47,11 +47,13 @@ df = k·r − 1
 
 ### Numerical precision
 Student-t p-values (incomplete beta) match SciPy/mpmath to ~1e-8 across adversarial
-grids. The z-based tests (DeLong / McNemar / Wilcoxon) use a normal CDF built on the
-Abramowitz-Stegun 7.1.26 erf (documented |err| < 1.5e-7 → p accurate to ~7 sig figs),
-which is more than sufficient for benchmarking and confirmed adequate by an
-independent biostatistician review (DeLong cross-validated against R `pROC::roc.test`
-to 10 significant figures).
+grids. The z-based tests (DeLong / McNemar / Wilcoxon / Mann-Whitney) use a normal
+CDF built on erfc computed from the regularised incomplete gamma function
+Q(1/2, x²) (series and continued fraction, Numerical Recipes §6.2), which matches
+`scipy.special.erfc` and `scipy.stats.norm.sf` to 1e-12 relative error from x = 0 to
+x = 12 (erfc ≈ 1.4e-64; `tests/normal-erfc.test.ts`). It replaced the Abramowitz-Stegun 7.1.26
+erf (absolute error 1.5e-7), whose relative error reached 0.4% at p ≈ 1e-9 and more
+below. No reference value in the existing tests changed with the replacement.
 
 ## Additional comparison methods
 
@@ -92,37 +94,59 @@ All local / on-device — the on-prem invariant guard covers `src/lib/stats/` an
 
 ## Several models, several datasets (`multi-model.ts`, `benchmark/compare.ts`, `benchmark/report-tables.ts`)
 
-Ported from the released line (v0.16.2). Pure code with tests; no screen uses it yet.
-Input is a cases × models matrix of one measure on one dataset (`recordsToMatrix`): complete
-cases only, one value per model and case (a later record replaces an earlier one, as in the
-paired comparison), and a value that is not a number (HD95/ASSD with exactly one mask empty)
-is missing, so the case leaves that measure's matrix for every model and is counted under
-"Missing". Each post-processing variant of a dataset (`"<dataset> [lcc]"`) is its own dataset.
+Ported from the released line (v0.16.2) and corrected after the review of PR #196. Pure code
+with tests; no screen uses it yet.
+Input is a cases × models matrix of one measure on one structure of one dataset
+(`recordsToMatrix`): complete cases only, one value per model and case (a later record
+replaces an earlier one, as in the paired comparison), and a value that is not a number is
+missing, so the case leaves that measure's matrix for every model and is counted under
+"Missing". A value is missing when exactly one mask is empty (HD95, ASSD and NSD are
+undefined) or when surface distances were not computed for the case (HD95, ASSD and NSD;
+Evaluate computes them only when asked). Each post-processing variant of a dataset
+(`"<dataset> [lcc]"`) is its own dataset.
+
+Structures are named from the records: "whole_liver" (label 1) and "tumour" (label 2) only
+for records scored with the liver/tumour groups (`labelGroups: "liver-tumour"`, which
+`scoreLiverTumourCase` writes); otherwise from the record's `labelNames`, otherwise
+`label_<n>`. The released line named label 1 "whole_liver" whatever the data was.
 
 | Test or measure | Where | Formula source | Reference values in the tests |
 |---|---|---|---|
 | Friedman χ² with tie correction, mean ranks (1 = best) | `stats/multi-model.ts` `friedmanTest` | Friedman (1937); Demšar (2006) §3.2.2 | `scipy.stats.friedmanchisquare` (`tests/multi-model.test.ts`) |
+| Iman-Davenport F = (N−1)χ² / (N(k−1) − χ²) on k−1 and (k−1)(N−1) df, reported with every Friedman test | `imanDavenport` (F tail from the incomplete beta) | Iman & Davenport (1980); Demšar (2006) eq. 3 | `scipy.stats.f.sf` (`tests/multi-model.test.ts`, `tests/report-tables-review.test.ts`) |
 | χ² survival function | `chi2Sf` (regularised incomplete gamma) | Numerical Recipes §6.2 series / continued fraction | `scipy.stats.chi2.sf` |
-| Nemenyi critical difference `CD = q₀.₀₅ · sqrt(k(k+1)/(6N))`, k = 2..10 | `nemenyiCriticalDifference` | Demšar (2006) Table 5a | Demšar's worked example (k = 4, N = 14: CD = 1.25); `scipy.stats.studentized_range.ppf(0.95, k, inf)/√2` |
-| Pairwise Wilcoxon signed-rank, Holm-corrected | `pairwiseWilcoxonHolm` (Wilcoxon from `paired-tests.ts`, Holm from `paired-t.ts`) | Holm (1979) | `scipy.stats.wilcoxon(d, correction=True, method="approx")`; R `p.adjust(…, "holm")` |
-| Mann-Whitney U, two-sided, normal approximation with tie and continuity correction; rank-biserial r = 2U/(n₁n₂) − 1 | `mannWhitneyU` | Mann & Whitney (1947) | `scipy.stats.mannwhitneyu(a, b, alternative="two-sided", method="asymptotic", use_continuity=True)` |
+| Nemenyi critical difference `CD = q₀.₀₅ · sqrt(k(k+1)/(6N))`, k = 2..10; pairs are listed only when the Iman-Davenport test rejects at α = 0.05 | `nemenyiCriticalDifference` | Demšar (2006) Table 5a | Demšar's worked example (k = 4, N = 14: CD = 1.25); `scipy.stats.studentized_range.ppf(0.95, k, inf)/√2` |
+| Pairwise Wilcoxon signed-rank, two-sided, Holm-corrected: exact when no difference is zero or tied and n ≤ 25, else the normal approximation with continuity correction (zero differences dropped); each result says which | `signedRankTest`, `pairwiseWilcoxonHolm` (approximation from `paired-tests.ts`, Holm from `paired-t.ts`) | Wilcoxon (1945); Holm (1979) | `scipy.stats.wilcoxon(d, method="exact")` and `(d, correction=True, method="approx")`; R `p.adjust(…, "holm")` |
+| Holm family: the k(k−1)/2 model pairs of one dataset × structure × measure. There is no correction across measures, structures or datasets | `buildReportFiles` | Holm (1979) | — |
+| Mann-Whitney U, two-sided: exact when there are no ties and each group has at most 25 values, else the normal approximation with tie and continuity correction; rank-biserial r = 2U/(n₁n₂) − 1. Only between different datasets with the same post-processing, never a dataset and its own post-processed variant (those are the same cases) | `mannWhitneyU`; pairs from `benchmark/compare.ts` `crossDatasetPairs` | Mann & Whitney (1947) | `scipy.stats.mannwhitneyu(a, b, method="exact")` and `(…, method="asymptotic", use_continuity=True)` |
 | Percentile bootstrap CI of the median paired difference (2000 resamples, mulberry32 seed 1; descriptive) | `report-tables.ts` `bootstrapMedianCI` | Efron & Tibshirani (1993) | deterministic, brackets the median (`tests/report-tables.test.ts`) |
-| Smallest attainable Wilcoxon p for n pairs | `minWilcoxonP` | same normal approximation | `scipy.stats.wilcoxon(range(1, 11), …)` = 0.00592 |
+| Power note: the smallest raw pairwise p of the section against the first Holm threshold 0.05/m; when every pair was tested exactly, the exact bound 2/2ⁿ | `buildReportFiles` | — | `tests/report-tables-review.test.ts` |
 | External-only Friedman / Nemenyi (models not trained on the dataset, every case they share) | `buildReportFiles` | as above | `tests/report-tables.test.ts` |
-| Normalised surface Dice at τ = 2 and 5 mm: share of the surface voxels of both masks within τ of the other surface (both empty = 1, one empty = 0) | `metrics/segmentation.ts` `surfaceMetrics` | Nikolov et al. (2021) | hand-counted masks (`tests/benchmark-extensions.test.ts`) |
-| Lesion-wise detection: 26-connected reference components ≥ 0.5 mL, detected when any voxel is predicted; predicted components ≥ 0.5 mL touching no reference are false positives; pooled sensitivity with a Wilson 95% CI | `metrics/lesions.ts`, Wilson from `benchmark/concordance.ts` | Wilson (1927) | hand-counted masks; `scipy.stats.binomtest(8, 10).proportion_ci(method="wilson")` |
+| Normalised surface Dice at τ = 2 and 5 mm: share of the surface voxels of both masks within τ of the other surface (both empty = 1, one empty = 0). Surface voxels are counted, as MONAI's `compute_surface_dice` does; Nikolov et al. weight surface elements by area, so values can differ slightly from theirs | `metrics/segmentation.ts` `surfaceMetrics` | Nikolov et al. (2021), counted as in MONAI | hand-counted masks (`tests/benchmark-extensions.test.ts`) |
+| Lesion-wise detection: 26-connected reference components of at least a minimum volume (0.5 mL by default; the caller can change it and the value used is recorded), matched one to one with predicted components by overlap, largest overlap first; a matched lesion is detected, so one predicted blob spanning two lesions detects one. Predicted components of at least the minimum touching no reference are false positives; pooled sensitivity with a Wilson 95% CI | `metrics/lesions.ts`, Wilson from `benchmark/concordance.ts` | Wilson (1927) | hand-counted masks, including one blob over two lesions and a whole-volume prediction; `scipy.stats.binomtest(8, 10).proportion_ci(method="wilson")` |
 | Tumour inclusion: share of reference tumour voxels the model labels liver or tumour | `metrics/label-groups.ts`, `metrics/score.ts` | — | hand-counted masks |
-| Volume agreement: Bland–Altman bias and 95% limits (bias ± 1.96 SD) and ICC(A,1) | `plots/agreement.ts` `blandAltman`, `agreement/icc.ts` (ICC(2,1) = ICC(A,1)) | Bland & Altman (1986); Shrout & Fleiss (1979); McGraw & Wong (1996) | Shrout & Fleiss Table 2 (ICC(2,1) = 0.29), equal to the released ICC(A,1) to 1e-12 |
-| Label groups (whole liver = liver ∪ tumour; tumour) and FOV (HU ≤ −1500) / largest 6-connected component clean-up | `metrics/label-groups.ts`, `metrics/postprocess.ts` | — | hand-counted masks (`tests/label-groups.test.ts`, `tests/postprocess.test.ts`) |
+| Volume agreement per structure: Bland–Altman bias and 95% limits (bias ± 1.96 SD) and ICC(A,1) with its 95% CI; a note below 5 cases; cases without a recorded or derivable volume are counted | `plots/agreement.ts` `blandAltman`, `agreement/icc.ts` (ICC(2,1) = ICC(A,1)) | Bland & Altman (1986); Shrout & Fleiss (1979); McGraw & Wong (1996) case A | Shrout & Fleiss Table 2 (ICC(2,1) = 0.29), equal to the released ICC(A,1) to 1e-12; the CI against an independent McGraw & Wong computation with `scipy.stats.f.ppf` |
+| Label groups (whole liver = liver ∪ tumour; tumour) and FOV (HU ≤ −1500) / largest 6-connected component clean-up. A bare "lesion", "mass" or "cancer" label is the tumour only in a model whose other labels are all liver | `metrics/label-groups.ts`, `metrics/postprocess.ts` | — | hand-counted masks (`tests/label-groups.test.ts`, `tests/postprocess.test.ts`) |
+
+Small samples: the Friedman χ² and the Iman-Davenport F are both approximations; Demšar
+(2006) asks for N > 10 and k > 5, and the report says so in every section below that.
+Several studies of one patient are treated as independent cases (patient ids are not used
+by these tests), so p-values and intervals are optimistic when a dataset holds repeat
+studies of a patient.
 
 The report files (`buildReportFiles`) are made from the pseudonymised records of
 `benchmark/export-privacy.ts`: case ids, file names and dataset names appear only as salted
-pseudonyms (`tests/report-tables-privacy.test.ts`).
+pseudonyms (`tests/report-tables-privacy.test.ts`). Free text the report prints (notes, model
+names and versions, provider and environment strings, label names) goes through
+`sanitizeFreeText`, which masks file paths, file names and DICOM caret names
+(`DOE^JANE` → `<name>`).
 
 - Demšar, J. (2006). *Statistical Comparisons of Classifiers over Multiple Data Sets.* JMLR 7, 1–30.
+- Iman, R. L. & Davenport, J. M. (1980). *Approximations of the critical region of the Friedman statistic.* Communications in Statistics — Theory and Methods 9(6), 571–595.
 - Holm, S. (1979). *A Simple Sequentially Rejective Multiple Test Procedure.* Scand. J. Statist. 6, 65–70.
 - Mann, H. B. & Whitney, D. R. (1947). *On a Test of Whether one of Two Random Variables is Stochastically Larger than the Other.* Ann. Math. Statist. 18, 50–60.
 - Nikolov, S. et al. (2021). *Clinically Applicable Segmentation of Head and Neck Anatomy for Radiotherapy.* J. Med. Internet Res. 23(7), e26151.
 - Shrout, P. E. & Fleiss, J. L. (1979). *Intraclass Correlations: Uses in Assessing Rater Reliability.* Psychological Bulletin 86(2), 420–428.
 - McGraw, K. O. & Wong, S. P. (1996). *Forming Inferences about Some Intraclass Correlation Coefficients.* Psychological Methods 1(1), 30–46.
+- Wilcoxon, F. (1945). *Individual Comparisons by Ranking Methods.* Biometrics Bulletin 1(6), 80–83.
 - Wilson, E. B. (1927). *Probable Inference, the Law of Succession, and Statistical Inference.* JASA 22, 209–212.

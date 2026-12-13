@@ -179,6 +179,14 @@ export interface BenchmarkRecord {
   tumourInclusion?: number;
   /** Lesion-wise detection of the tumour structure (models with a tumour class only). */
   lesions?: LesionDetection;
+  /**
+   * "liver-tumour": `segmentation` holds the liver/tumour groups of
+   * ../metrics/label-groups (label 1 = whole liver = liver ∪ tumour, label 2 =
+   * tumour), not the model's own label ids. Without it a label is only a number.
+   */
+  labelGroups?: 'liver-tumour';
+  /** Names of the scored labels (label id → name), when the scorer knew them. */
+  labelNames?: Record<number, string>;
   createdAt: string;
   appVersion: string;
 }

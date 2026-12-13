@@ -102,3 +102,27 @@ describe('report tables: no identifier reaches a file or a file name', () => {
     expect(c['per_case.csv']).not.toBe(a['per_case.csv']);
   });
 });
+
+describe('report tables: free text goes through one sanitiser (review of #196, M7)', () => {
+  it('a note, a model name, the provider, the environment and label names lose paths and DICOM names', async () => {
+    const free = records.map((r) => ({
+      ...r,
+      model: { ...r.model, name: `${r.model.name} DOE^JANE`, version: '/Users/dr/PACS/v1' },
+      runtime: { ...r.runtime, provider: 'wasm (/Users/dr/PACS/ort.wasm)' },
+      env: { provider: 'wasm', appVersion: 'x', cpuModel: 'DOE^JANE^M workstation', os: 'Linux /Users/dr/PACS', ortVersion: 'Smith_John.ort' },
+      labelNames: { 1: '/Users/dr/PACS/DOE^JANE', 2: 'DOE^JANE' },
+    }));
+    const files = await buildReportFiles(free, { salt: SALT, methodsNotes: ['Exported from /Users/dr/PACS/DOE^JANE for the paper.', 'Reader: DOE^JANE.'] });
+    // The report is real, the notes are printed and the models are still told apart.
+    expect(files['REPORT.md']).toContain('### Datasets and models');
+    expect(files['REPORT.md']).toContain('- Exported from <path> for the paper.');
+    expect(files['REPORT.md']).toContain('- Reader: <name>.');
+    expect(files['REPORT.md']).toMatch(/3 models × 3 complete cases/);
+    for (const [name, text] of Object.entries(files)) {
+      expect(leaksIn(name), `file name ${name}`).toEqual([]);
+      expect(leaksIn(text), `content of ${name}`).toEqual([]);
+      // No caret name survives (the report's own "2/2^n" has a digit after the caret).
+      expect(text, `content of ${name}`).not.toMatch(/[A-Za-z]\^|\^[A-Za-z]/);
+    }
+  });
+});

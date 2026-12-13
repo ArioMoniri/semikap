@@ -19,7 +19,7 @@
 
 import type { BenchmarkRecord } from './types';
 import type { SegMetrics } from '../metrics/segmentation';
-import { mannWhitneyU } from '../stats/multi-model';
+import { mannWhitneyU, type PMethod } from '../stats/multi-model';
 import { recordModelKey } from '../eval/compare-records';
 
 /**
@@ -55,15 +55,20 @@ export function datasetKey(r: Pick<BenchmarkRecord, 'datasetName' | 'postprocess
 }
 
 /**
- * Dataset pairs for across-dataset comparisons: every pair of raw (not post-processed)
- * datasets, so a dataset is never compared with its own post-processed variant. With fewer
- * than two raw datasets, falls back to the first two keys.
+ * Dataset pairs for across-dataset comparisons: two keys pair only when their
+ * base datasets differ and their post-processing is the same, so a dataset is
+ * never compared with its own post-processed variant (those are the same cases,
+ * not independent groups). No pair when none qualifies. (v0.16.2 fell back to
+ * the first two keys, which could be a dataset and its own variant.)
  */
 export function crossDatasetPairs(datasets: readonly string[]): [string, string][] {
-  const raw = datasets.filter((d) => !/ \[[^\]]*\]$/.test(d));
-  const pool = raw.length >= 2 ? raw : datasets.slice(0, 2);
+  const post = (d: string) => / \[([^\]]*)\]$/.exec(d)?.[1] ?? '';
   const pairs: [string, string][] = [];
-  for (let a = 0; a < pool.length; a++) for (let b = a + 1; b < pool.length; b++) pairs.push([pool[a]!, pool[b]!]);
+  for (let a = 0; a < datasets.length; a++)
+    for (let b = a + 1; b < datasets.length; b++) {
+      const [x, y] = [datasets[a]!, datasets[b]!];
+      if (post(x) === post(y) && baseDatasetId(x) !== baseDatasetId(y)) pairs.push([x, y]);
+    }
   return pairs;
 }
 
@@ -176,6 +181,8 @@ export interface CrossDatasetRow {
   mean: number[];
   /** Mann-Whitney U between the first two datasets (NaN if either is empty). */
   pValue: number;
+  /** How pValue was computed: exact (no ties, small groups) or the normal approximation; null without a test. */
+  method: PMethod | null;
   effectSize: number;
 }
 
@@ -204,6 +211,7 @@ export function crossDatasetSummary(
       median: med,
       mean,
       pValue: mw ? mw.pValue : NaN,
+      method: mw ? mw.method : null,
       effectSize: mw ? mw.effectSize : NaN,
     };
   });

@@ -121,6 +121,9 @@ describe('lesion detection', () => {
     for (const m of s.segmentation) expect(m.dice).toBeCloseTo(1, 6);
     expect(s.lesions).toMatchObject({ refLesions: 1, tp: 1, fn: 0, fpComponents: 0 });
     expect(scoreLiverTumourCase(ref, pred, dims, [1, 1, 1], groups.slice(0, 1)).lesions).toBeUndefined();
+    // Both carry the marker the report needs before it names label 1 "whole_liver".
+    expect(s.labelGroups).toBe('liver-tumour');
+    expect(scoreLiverTumourCase(ref, pred, dims, [1, 1, 1], groups.slice(0, 1)).labelGroups).toBe('liver-tumour');
   });
   it('scoreLesions maps model labels and is undefined without a tumour class', () => {
     const grid = { dims: [4, 1, 1] as const, spacing: [10, 10, 10] as const }; // 1 mL voxels
@@ -152,6 +155,45 @@ function releasedIccA1(x: readonly (readonly number[])[]): number {
   const mse = (sst - ssr - ssc) / ((n - 1) * (k - 1));
   return (msr - mse) / (msr + (k - 1) * mse + (k * (msc - mse)) / n);
 }
+
+describe('lesion matching is one-to-one, by overlap', () => {
+  // Hand-drawn masks, 1 mm³ voxels, minimum lesion 0.002 mL (2 voxels). The released line counted
+  // every lesion any predicted voxel touched, so one blob could detect several lesions.
+  it('one predicted blob spanning two lesions detects one of them', () => {
+    const ref = new Uint8Array([1, 1, 0, 1, 1, 0]);
+    const pred = new Uint8Array([1, 1, 1, 1, 1, 0]);
+    expect(lesionDetection(ref, pred, [6, 1, 1], [1, 1, 1], 0.002)).toMatchObject({ refLesions: 2, tp: 1, fn: 1, fpComponents: 0 });
+  });
+  it('a prediction covering the whole volume detects one lesion, not all', () => {
+    const ref = new Uint8Array(36);
+    ref[0] = ref[1] = 1;
+    ref[34] = ref[35] = 1;
+    expect(lesionDetection(ref, new Uint8Array(36).fill(1), [6, 6, 1], [1, 1, 1], 0.002)).toMatchObject({ refLesions: 2, tp: 1, fn: 1 });
+  });
+  it('matches by overlap, largest first: a blob goes to the lesion it overlaps most', () => {
+    // 8 × 3 grid. L1 = x 0..2 on every row (9 voxels); L2 = x 4..7 on row 0.
+    // P1 = x 2..6 on row 0 (1 voxel of L1, 3 of L2); P2 = x 0..1 on row 2 (2 voxels of L1).
+    const nx = 8;
+    const ref = new Uint8Array(24);
+    const pred = new Uint8Array(24);
+    for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) ref[x + nx * y] = 1;
+    for (let x = 4; x < 8; x++) ref[x] = 1;
+    for (let x = 2; x < 7; x++) pred[x] = 1;
+    pred[0 + nx * 2] = pred[1 + nx * 2] = 1;
+    // Greedy by overlap: P1–L2 (3), then P2–L1 (2). Taking the first blob found per lesion would pair P1 with L1 and miss L2.
+    expect(lesionDetection(ref, pred, [8, 3, 1], [1, 1, 1], 0.002)).toMatchObject({ refLesions: 2, tp: 2, fn: 0, fpComponents: 0 });
+  });
+  it('detection is by overlap, not by the blob centroid', () => {
+    // Lesion x 0..3; prediction x 3..9 overlaps it at x = 3 while its centroid (x = 6) lies outside.
+    const ref = new Uint8Array(12).fill(1, 0, 4);
+    const pred = new Uint8Array(12).fill(1, 3, 10);
+    expect(lesionDetection(ref, pred, [12, 1, 1], [1, 1, 1], 0.002)).toMatchObject({ refLesions: 1, tp: 1 });
+    // And a blob whose centroid would fall in a lesion's gap but touches no lesion voxel does not detect it.
+    const ring = new Uint8Array([1, 1, 0, 1, 1]);
+    const centre = new Uint8Array([0, 0, 1, 0, 0]);
+    expect(lesionDetection(ring, centre, [5, 1, 1], [1, 1, 1], 0.002)).toMatchObject({ tp: 0, fn: 2 });
+  });
+});
 
 describe('tumour inclusion', () => {
   it('is the share of reference tumour voxels the model calls liver or tumour; undefined without reference tumour', () => {
@@ -246,13 +288,14 @@ describe('post-processing is part of the dataset key', () => {
 describe('report: NSD, lesion detection, volume agreement, methods', () => {
   const cases = ['c1', 'c2', 'c3'];
   const withNew = cases.flatMap((c, i) => [
-    rec('A', c, { postprocess: ['lcc'], lesions: { minVolumeMl: 0.5, refLesions: 2, tp: 1 + (i % 2), fn: 1 - (i % 2), fpComponents: i } }, {
+    // Group-scored records (../src/lib/metrics/label-groups) carry the marker the report needs for "whole_liver".
+    rec('A', c, { labelGroups: 'liver-tumour', postprocess: ['lcc'], lesions: { minVolumeMl: 0.5, refLesions: 2, tp: 1 + (i % 2), fn: 1 - (i % 2), fpComponents: i } }, {
       nsd2Mm: 0.8 + i / 100,
       nsd5Mm: 0.9,
       refVolumeMl: 1000 + 100 * i,
       predVolumeMl: 1010 + 100 * i,
     }),
-    rec('B', c, { postprocess: ['lcc'] }, { nsd2Mm: 0.7 + i / 50, nsd5Mm: 0.85, refVolumeMl: 1000 + 100 * i, predVolumeMl: 1100 + 90 * i }),
+    rec('B', c, { labelGroups: 'liver-tumour', postprocess: ['lcc'] }, { nsd2Mm: 0.7 + i / 50, nsd5Mm: 0.85, refVolumeMl: 1000 + 100 * i, predVolumeMl: 1100 + 90 * i }),
   ]);
   const filesP = buildReportFiles(withNew, { salt: SALT });
   // Dataset names reach the files as pseudonyms (../benchmark/export-privacy).
@@ -280,7 +323,8 @@ describe('report: NSD, lesion detection, volume agreement, methods', () => {
     expect(a.bias).toBeCloseTo(10, 10);
     expect(a.loaLow).toBeCloseTo(10, 10);
     expect(a.icc).toBeGreaterThan(0.99);
-    expect(files['volume_agreement.csv']!.split('\n')[0]).toBe('dataset,model,n,mean_ref_ml,mean_pred_ml,bias_ml,sd_diff_ml,loa_low_ml,loa_high_ml,icc_a1');
+    // Review of #196: a structure column, cases without a volume, and the ICC's 95% CI were added.
+    expect(files['volume_agreement.csv']!.split('\n')[0]).toBe('dataset,structure,model,n,n_without_volume,mean_ref_ml,mean_pred_ml,bias_ml,sd_diff_ml,loa_low_ml,loa_high_ml,icc_a1,icc_ci95_lo,icc_ci95_hi');
     expect(files['REPORT.md']).toContain('## Volume agreement');
   });
   it('methods state the post-processing applied', async () => {

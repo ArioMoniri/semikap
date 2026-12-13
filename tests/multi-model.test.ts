@@ -5,7 +5,10 @@ import {
   mannWhitneyU,
   nemenyiCriticalDifference,
   chi2Sf,
+  signedRankTest,
+  imanDavenport,
 } from '../src/lib/stats/multi-model';
+import { wilcoxonSignedRank } from '../src/lib/stats/paired-tests';
 import { holmAdjust } from '../src/lib/stats/paired-t';
 
 // Ported from the released line (v0.16.2, tests/multi-model.test.ts).
@@ -55,7 +58,8 @@ describe('multi-model statistics (SciPy-pinned)', () => {
     const pw = pairwiseWilcoxonHolm(M, ['a', 'b', 'c', 'd']);
     expect(pw).toHaveLength(6);
     const ac = pw.find((p) => p.a === 'a' && p.b === 'c')!;
-    expect(ac.pRaw).toBeCloseTo(0.022494271222449652, 6); // repo erf ≈1e-7
+    expect(ac.pRaw).toBeCloseTo(0.022494271222449652, 10); // tied |d|: normal approximation
+    expect(ac.method).toBe('normal');
     expect(ac.meanDiff).toBeCloseTo((0.95 + 0.91 + 0.88 + 0.96 + 0.9 + 0.93 + 0.85 - (0.9 + 0.85 + 0.8 + 0.93 + 0.86 + 0.88 + 0.79)) / 7, 10);
     for (const p of pw) expect(p.pHolm).toBeGreaterThanOrEqual(p.pRaw);
     const adj = holmAdjust(pw.map((p) => p.pRaw));
@@ -74,7 +78,8 @@ describe('multi-model statistics (SciPy-pinned)', () => {
   });
 
   it('a pair whose signed-rank z is 0 gets p = 1, never above (the Holm step rejects p > 1)', () => {
-    // One non-zero difference: T = 0, mean 0.5, continuity 0.5 → z = 0; erf(0) ≈ 1e-9 would give p = 1.000000001.
+    // One non-zero difference: T = 0, mean 0.5, continuity 0.5 → z = 0. The old A&S erf(0) ≈ 1e-9 gave
+    // p = 1.000000001 here; ../src/lib/stats/normal now gives erfc(0) = 1 exactly, and p is also capped at 1.
     const pw = pairwiseWilcoxonHolm(
       [
         [0.91, 0.91],
@@ -122,5 +127,69 @@ describe('multi-model statistics (SciPy-pinned)', () => {
   it('rejects ragged input and NaNs', () => {
     expect(() => friedmanTest([[1, 2], [1]])).toThrow();
     expect(() => friedmanTest([[1, NaN, 2]])).toThrow();
+  });
+});
+
+describe('exact tests for small samples without ties (as R and SciPy)', () => {
+  // Made-up differences with no ties and no zeros.
+  const d10 = [0.013, -0.021, 0.034, 0.002, 0.051, 0.047, -0.008, 0.029, 0.066, 0.018];
+  it('signed-rank: exact for n ≤ 25 = scipy.stats.wilcoxon(d, method="exact")', () => {
+    const r = signedRankTest(d10);
+    expect(r.method).toBe('exact');
+    expect(r.pValue).toBeCloseTo(0.037109375, 12);
+    const d25 = Array.from({ length: 25 }, (_, i) => (i + 1) * (i % 3 ? 1 : -1) * 0.001 + 0.0001 * i);
+    expect(signedRankTest(d25)).toMatchObject({ method: 'exact' });
+    expect(signedRankTest(d25).pValue).toBeCloseTo(0.11993378400802612, 12);
+    // Smallest exact p with n pairs is 2/2ⁿ: n = 7 → 0.015625.
+    expect(signedRankTest([1, 2, 3, 4, 5, 6, 7]).pValue).toBeCloseTo(0.015625, 14);
+  });
+  it('signed-rank: ties, zeros or n > 25 use the normal approximation with continuity correction', () => {
+    const tied = [0.05, 0.06, 0.08, 0.03, 0.04, 0.05, 0.06];
+    expect(signedRankTest(tied)).toEqual({ pValue: wilcoxonSignedRank(tied).pValue, method: 'normal' });
+    expect(signedRankTest([0, ...d10]).method).toBe('normal');
+    const d26 = Array.from({ length: 26 }, (_, i) => (i + 1) * (i % 3 ? 1 : -1));
+    expect(signedRankTest(d26).method).toBe('normal');
+    // Floating-point noise does not hide a tie: 0.91 − 0.85 and 0.94 − 0.88.
+    expect(signedRankTest([0.91 - 0.85, 0.94 - 0.88, 0.02, 0.03]).method).toBe('normal');
+  });
+  it('the pairwise table uses it: an exact pair says so', () => {
+    const m = d10.map((v, i) => [1 + v, 1, 0.5 + i / 100]);
+    const pw = pairwiseWilcoxonHolm(m, ['a', 'b', 'c']);
+    const ab = pw.find((p) => p.a === 'a' && p.b === 'b')!;
+    expect(ab.method).toBe('exact');
+    expect(ab.pRaw).toBeCloseTo(0.037109375, 12);
+  });
+  it('Mann-Whitney: exact without ties for n ≤ 25 each = scipy.stats.mannwhitneyu(x, y, method="exact")', () => {
+    const r1 = mannWhitneyU([0.9, 0.8, 0.85], [0.7, 0.75]);
+    expect(r1).toMatchObject({ method: 'exact', statistic: 6 });
+    expect(r1.pValue).toBeCloseTo(0.2, 12);
+    const r2 = mannWhitneyU([0.91, 0.88, 0.85, 0.8, 0.87, 0.89, 0.93, 0.86], [0.75, 0.82, 0.7, 0.79, 0.81, 0.68, 0.77]);
+    expect(r2.statistic).toBe(54);
+    expect(r2.pValue).toBeCloseTo(0.0012432012432012432, 12);
+    const r3 = mannWhitneyU([1.1, 2.3, 0.4, 5.6, 3.3, 2.2, 0.9, 4.1, 1.7, 3.9, 2.8, 0.2], [2.5, 6.1, 4.4, 5.2, 3.6, 7.0, 4.9, 1.5, 6.6, 5.8]);
+    expect(r3.statistic).toBe(19);
+    expect(r3.pValue).toBeCloseTo(0.005644510288473137, 12);
+  });
+  it('Mann-Whitney: ties keep the normal approximation', () => {
+    expect(mannWhitneyU([0.95, 0.91, 0.88, 0.96, 0.9, 0.93, 0.85], [0.8, 0.85, 0.83, 0.9, 0.78, 0.88, 0.84, 0.86]).method).toBe('normal');
+  });
+});
+
+describe('Iman-Davenport F (Demšar 2006, eq. 3)', () => {
+  it('F = (N−1)χ² / (N(k−1) − χ²) with p = scipy.stats.f.sf(F, k−1, (k−1)(N−1))', () => {
+    const r = imanDavenport(friedmanTest(M));
+    expect(r.statistic).toBeCloseTo(63.00000000000016, 9);
+    expect(r.df1).toBe(3);
+    expect(r.df2).toBe(18);
+    expect(r.pValue / 9.617189067869075e-10).toBeCloseTo(1, 9);
+    const ties = [[0, 0, 0, 0.5], [1, 1, 0.9, 1], [0, 0.2, 0.2, 0], [0.8, 0.8, 0.8, 0.8], [0.5, 0.4, 0.5, 0.4], [0, 0, 0.1, 0], [0.9, 0.9, 0.7, 0.9], [0.3, 0.3, 0.3, 0.2]];
+    const t = imanDavenport(friedmanTest(ties));
+    expect(t.statistic).toBeCloseTo(0.11602209944751082, 10);
+    expect(t.pValue).toBeCloseTo(0.9497188297906433, 10);
+  });
+  it('a perfect ordering (χ² = N(k−1)) gives F = ∞ and p = 0', () => {
+    const r = imanDavenport(friedmanTest([[3, 2, 1], [3, 2, 1], [3, 2, 1]]));
+    expect(r.statistic).toBe(Infinity);
+    expect(r.pValue).toBe(0);
   });
 });

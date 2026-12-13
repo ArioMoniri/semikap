@@ -20,9 +20,23 @@ import type { CaseMeta } from '../datasets/manifest';
 import type { StoredDicomDataset } from '../datasets/dicom-manifest';
 import { exportDeidentificationMethod, exportStudyDate } from '../datasets/dicom-manifest';
 import { hmacSha256Hex } from '../crypto/hmac';
-import { sanitizeErrorMessage } from './runtime-log';
+import { maskPaths, sanitizeErrorMessage } from './runtime-log';
 
 export type PseudonymKind = 'case' | 'image' | 'ref' | 'dataset' | 'run' | 'profile' | 'station';
+
+/** A DICOM person name ("DOE^JANE", "DOE^JANE^M", "^JANE"): components joined by carets. */
+const CARET_NAME = /[^\s^,;:"'<>()[\]{}|]*\^[^\s,;:"'<>()[\]{}|]*/g;
+
+/**
+ * Free text an export prints (a note, a model name or version, a provider or
+ * environment string, a label name): file paths, URLs and file names become
+ * `<path>` / `<file>` (as in error messages) and DICOM-style caret names
+ * become `<name>`. Nothing else is changed, so ordinary text reads as written.
+ */
+export function sanitizeFreeText(text: string): string {
+  // Punctuation that ends a sentence stays outside the mask ("Reader: DOE^JANE." → "Reader: <name>.").
+  return maskPaths(text).replace(CARET_NAME, (m) => `<name>${/[.]*$/.exec(m)![0]}`);
+}
 
 /** Hex characters kept from the HMAC (64 bits: collisions are negligible at dataset sizes). */
 const PSEUDONYM_HEX = 16;

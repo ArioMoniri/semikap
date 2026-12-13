@@ -1,9 +1,16 @@
 /**
  * Lesion-wise detection for the tumour structure: reference lesions are
  * 26-connected components of the reference tumour mask with volume ≥ a
- * minimum (default 0.5 mL); a lesion is detected when any of its voxels is
- * predicted tumour. Predicted components ≥ the same minimum that touch no
- * reference tumour voxel are false-positive components.
+ * minimum (0.5 mL unless the caller gives another). Lesions and predicted
+ * components are matched one to one by overlap: pairs are taken largest
+ * overlap (voxels) first, each lesion and each predicted component at most
+ * once, so one predicted blob spanning two lesions detects one of them. A
+ * matched lesion is detected (TP), an unmatched one missed (FN). Predicted
+ * components ≥ the same minimum that touch no reference tumour voxel are
+ * false-positive components; one that touches reference tumour but is left
+ * unmatched (a second piece of a split lesion) is neither.
+ * (v0.16.2 counted a lesion as detected when any predicted voxel touched it,
+ * so a prediction covering the whole volume detected every lesion.)
  * Volumes are x-fastest: index = x + nx * (y + ny * z).
  *
  * Mask-based, one structure at a time. ./detection.ts is the box-based
@@ -89,20 +96,41 @@ export function lesionDetection(
   const p = labelComponents26(pred, dims);
   const hit = new Uint8Array(r.count + 1);
   const touches = new Uint8Array(p.count + 1);
+  // Overlap voxels per (reference component, predicted component).
+  const overlap = new Map<number, number>();
+  const stride = p.count + 1;
   for (let i = 0; i < ref.length; i++) {
     if (ref[i] && pred[i]) {
-      hit[r.labels[i]!] = 1;
-      touches[p.labels[i]!] = 1;
+      const a = r.labels[i]!;
+      const b = p.labels[i]!;
+      hit[a] = 1;
+      touches[b] = 1;
+      const key = a * stride + b;
+      overlap.set(key, (overlap.get(key) ?? 0) + 1);
     }
+  }
+  // One-to-one matching of scored lesions, largest overlap first (ties: lower ids first).
+  const pairs = [...overlap]
+    .map(([key, n]) => ({ a: Math.floor(key / stride), b: key % stride, n }))
+    .filter((q) => big(r.sizes[q.a]!))
+    .sort((x, y) => y.n - x.n || x.a - y.a || x.b - y.b);
+  const refMatched = new Uint8Array(r.count + 1);
+  const predUsed = new Uint8Array(p.count + 1);
+  for (const q of pairs) {
+    if (refMatched[q.a] || predUsed[q.b]) continue;
+    refMatched[q.a] = 1;
+    predUsed[q.b] = 1;
   }
   let refLesions = 0;
   let tp = 0;
   const refComponents: { volumeMl: number; detected: boolean }[] = [];
   for (let k = 1; k <= r.count; k++) {
-    refComponents.push({ volumeMl: +(r.sizes[k]! * voxelMl).toPrecision(5), detected: !!hit[k] });
-    if (!big(r.sizes[k]!)) continue;
+    const scored = big(r.sizes[k]!);
+    // Lesions below the minimum are not scored; for them "detected" means touched.
+    refComponents.push({ volumeMl: +(r.sizes[k]! * voxelMl).toPrecision(5), detected: scored ? !!refMatched[k] : !!hit[k] });
+    if (!scored) continue;
     refLesions++;
-    if (hit[k]) tp++;
+    if (refMatched[k]) tp++;
   }
   let fpComponents = 0;
   for (let k = 1; k <= p.count; k++) if (big(p.sizes[k]!) && !touches[k]) fpComponents++;

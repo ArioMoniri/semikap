@@ -56,8 +56,16 @@ export interface MappedLabelGroup {
   predMembers: number[];
 }
 
-const TUMOUR_RE = /^((liver|hepatic)[ _-]?)?(tumou?r|lesion|mass|cancer)s?$|^hcc$/i;
+/** A tumour name in any model: "liver tumour", "hepatic lesion", a plain "tumor", "HCC". */
+const TUMOUR_RE = /^(liver|hepatic)[ _-]?(tumou?r|lesion|mass|cancer)s?$|^tumou?rs?$|^hcc$/i;
+/**
+ * A bare "lesion" / "mass" / "cancer": the liver tumour only in a model whose
+ * other labels are all liver (or background). In a multi-organ model it could
+ * be any organ's. (v0.16.2 accepted it in any model.)
+ */
+const BARE_TUMOUR_RE = /^(lesion|mass|cancer)s?$/i;
 const LIVER_RE = /^liver([ _-]?parenchyma)?$/i;
+const BACKGROUND_RE = /^(background|bg)?$/i;
 
 /**
  * Canonical liver/tumour groups for a model from its manifest label names.
@@ -66,7 +74,8 @@ const LIVER_RE = /^liver([ _-]?parenchyma)?$/i;
 export function groupsForModelLabels(labels: Record<number, string>): MappedLabelGroup[] {
   const entries = Object.entries(labels).map(([k, v]) => [Number(k), v.trim()] as const);
   const liver = entries.filter(([, n]) => LIVER_RE.test(n)).map(([k]) => k);
-  const tumour = entries.filter(([, n]) => TUMOUR_RE.test(n)).map(([k]) => k);
+  const liverOnly = entries.every(([k, n]) => k === 0 || BACKGROUND_RE.test(n) || LIVER_RE.test(n) || BARE_TUMOUR_RE.test(n));
+  const tumour = entries.filter(([, n]) => TUMOUR_RE.test(n) || (liverOnly && BARE_TUMOUR_RE.test(n))).map(([k]) => k);
   if (!liver.length) throw new Error('Model has no "liver" output label; cannot score against liver ground truth.');
   const groups: MappedLabelGroup[] = [
     { id: 1, name: LIVER_TUMOUR_GROUPS[0]!.name, refMembers: [1, 2], predMembers: [...liver, ...tumour].sort((a, b) => a - b) },
@@ -128,15 +137,17 @@ export function scoreLiverTumourCase(
   spacing: [number, number, number],
   groups: readonly MappedLabelGroup[],
   opts: SegMetricsOptions & { minLesionMl?: number } = {}
-): { segmentation: SegMetrics[]; lesions?: LesionDetection; tumourInclusion?: number } {
+): { segmentation: SegMetrics[]; labelGroups: 'liver-tumour'; lesions?: LesionDetection; tumourInclusion?: number } {
   const segmentation = scoreLabelGroupsMapped(ref, pred, dims, spacing, groups, opts);
   const liver = groups.find((g) => g.id === 1);
   const inc = liver ? tumourInclusion(ref, pred, liver.predMembers) : undefined;
   const incl = inc === undefined ? {} : { tumourInclusion: inc };
+  // The marker the report needs before it calls label 1 "whole liver" (../benchmark/report-tables).
+  const labelGroups = 'liver-tumour' as const;
   const t = groups.find((g) => g.id === 2);
-  if (!t) return { segmentation, ...incl };
+  if (!t) return { segmentation, labelGroups, ...incl };
   const lesions = lesionDetection(groupMask(ref, t.refMembers), groupMask(pred, t.predMembers), dims, spacing, opts.minLesionMl);
-  return { segmentation, lesions, ...incl };
+  return { segmentation, labelGroups, lesions, ...incl };
 }
 
 /** Binary ref/pred masks per canonical group (for the in-app scoring worker). */

@@ -1,6 +1,7 @@
 /**
  * Manuscript tables and a statistical report from tamias.benchmark.v1
- * records. Ported from the released line (v0.16.2); no screen uses it yet.
+ * records. Ported from the released line (v0.16.2) and corrected after the
+ * review of PR #196; no screen uses it yet.
  *
  * {@link buildReportFiles} returns { file name: content }: per_case.csv,
  * summary.csv, friedman.csv, nemenyi_pairs.csv,
@@ -9,17 +10,24 @@
  * and REPORT.md with an auto-generated Methods section. {@link reportZip}
  * packs them into one stored ZIP (../export/zip).
  *
+ * Structures are named from the records: "whole_liver" / "tumour" only for
+ * records scored with the liver/tumour groups (`labelGroups`), otherwise the
+ * record's label name, otherwise "label_<n>". v0.16.2 called label 1
+ * "whole_liver" and label 2 "tumour" whatever the data was.
+ *
  * Privacy: every table is built from the sanitised view of the records
  * (./export-privacy sanitizeForExport), never from the records themselves, so
  * case ids, image and reference file names, dataset names and patient ids
  * do not reach a file or a file name: they appear as salted pseudonyms
- * (case-…, dataset-…) or not at all.
+ * (case-…, dataset-…) or not at all. Free text the report prints (notes, model
+ * names and versions, provider and environment strings, label names) goes
+ * through sanitizeFreeText, which masks paths, file names and caret names.
  *
  * Datasets are keyed by datasetKey(), so each post-processing variant
  * ("<dataset> [lcc]") is analysed separately, never pooled. Re-runs and
  * missing values follow the current app (see ./compare).
  */
-import type { BenchmarkRecord } from './types';
+import type { BenchmarkRecord, ReproEnv } from './types';
 import {
   recordsToMatrix,
   crossDatasetSummary,
@@ -31,21 +39,17 @@ import {
   postprocessLabel,
   type SegMetricKey,
 } from './compare';
-import { sanitizeForExport } from './export-privacy';
+import { sanitizeForExport, sanitizeFreeText } from './export-privacy';
 import { recordModelKey } from '../eval/compare-records';
 import type { SegMetrics } from '../metrics/segmentation';
 import { intraclassCorrelation } from '../agreement/icc';
 import { wilsonInterval } from './concordance';
 import { blandAltman } from '../plots/agreement';
-import { friedmanTest, nemenyiCriticalDifference, pairwiseWilcoxonHolm } from '../stats/multi-model';
-import { mulberry32, wilcoxonSignedRank } from '../stats/paired-tests';
+import { friedmanTest, imanDavenport, nemenyiCriticalDifference, pairwiseWilcoxonHolm } from '../stats/multi-model';
+import { mulberry32 } from '../stats/paired-tests';
+import { csvNumber, csvText } from '../plots/export';
 import { zipStored } from '../export/zip';
 import type { Bytes } from '../../types';
-
-/** Smallest two-sided p the (normal-approximation) signed-rank test can reach with n pairs. */
-export function minWilcoxonP(n: number): number {
-  return n > 0 ? wilcoxonSignedRank(Array.from({ length: n }, (_, i) => i + 1)).pValue : NaN;
-}
 
 /** Deterministic percentile bootstrap CI of the median of `d` (mulberry32, fixed seed). */
 export function bootstrapMedianCI(d: readonly number[], reps = 2000, seed = 1): [number, number] {
@@ -81,13 +85,12 @@ export function runtimeSummary(records: readonly BenchmarkRecord[]): string {
   return [...parts].map(([k, n]) => `${k} [${n} record${n === 1 ? '' : 's'}]`).join('; ') || 'not recorded';
 }
 
-/** Quote CSV text; prefix cells a spreadsheet would evaluate as a formula. */
-function csvText(v: string): string {
-  const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
-  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-}
-
-/** Reference / predicted volume (mL); derived from voxel counts + volumeDiffMl for records predating refVolumeMl/predVolumeMl. */
+/**
+ * Reference / predicted volume (mL); derived from voxel counts + volumeDiffMl
+ * for records predating refVolumeMl/predVolumeMl. Null when it cannot be
+ * derived (such an old record with equal voxel counts carries no voxel size);
+ * callers count those cases rather than drop them silently.
+ */
 function volumesMl(m: SegMetrics): { ref: number; pred: number } | null {
   if (Number.isFinite(m.refVolumeMl) && Number.isFinite(m.predVolumeMl)) return { ref: m.refVolumeMl!, pred: m.predVolumeMl! };
   const dv = m.predVoxels - m.refVoxels;
@@ -100,6 +103,8 @@ export interface VolumeAgreementRow {
   dataset: string;
   model: string;
   n: number;
+  /** Cases with this label but no recorded or derivable volume (left out of n). */
+  nWithoutVolume: number;
   meanRefMl: number;
   meanPredMl: number;
   bias: number;
@@ -107,6 +112,9 @@ export interface VolumeAgreementRow {
   loaLow: number;
   loaHigh: number;
   icc: number;
+  /** McGraw & Wong (1996) 95% CI of the ICC (NaN when ../agreement/icc reports none). */
+  iccLow: number;
+  iccHigh: number;
   points: { mean: number; diff: number }[];
 }
 
@@ -114,10 +122,8 @@ export interface VolumeAgreementRow {
 export function volumeAgreementRows(records: readonly BenchmarkRecord[], label = 1): VolumeAgreementRow[] {
   const out: VolumeAgreementRow[] = [];
   for (const [k, recs] of latestByDatasetModel(records)) {
-    const pairs = recs
-      .map((r) => r.segmentation?.find((s) => s.label === label))
-      .map((m) => (m ? volumesMl(m) : null))
-      .filter((v): v is { ref: number; pred: number } => v !== null);
+    const scored = recs.map((r) => r.segmentation?.find((s) => s.label === label)).filter((m): m is SegMetrics => m !== undefined);
+    const pairs = scored.map(volumesMl).filter((v): v is { ref: number; pred: number } => v !== null);
     if (pairs.length < 2) continue;
     const [dataset, model] = JSON.parse(k) as [string, string];
     const ba = blandAltman(pairs);
@@ -126,6 +132,7 @@ export function volumeAgreementRows(records: readonly BenchmarkRecord[], label =
       dataset,
       model,
       n: pairs.length,
+      nWithoutVolume: scored.length - pairs.length,
       meanRefMl: avg(pairs.map((p) => p.ref)),
       meanPredMl: avg(pairs.map((p) => p.pred)),
       bias: ba.bias,
@@ -133,11 +140,16 @@ export function volumeAgreementRows(records: readonly BenchmarkRecord[], label =
       loaLow: ba.loaLow,
       loaHigh: ba.loaHigh,
       // ICC(A,1) = Shrout & Fleiss ICC(2,1): the readers' implementation (../agreement/icc).
-      icc: intraclassCorrelation(pairs.map((p) => [p.ref, p.pred])).icc21.icc,
+      ...iccOf(pairs),
       points: ba.points,
     });
   }
   return out;
+}
+
+function iccOf(pairs: readonly { ref: number; pred: number }[]): { icc: number; iccLow: number; iccHigh: number } {
+  const e = intraclassCorrelation(pairs.map((p) => [p.ref, p.pred])).icc21;
+  return { icc: e.icc, iccLow: e.low, iccHigh: e.high };
 }
 
 export interface LesionDetectionRow {
@@ -202,7 +214,7 @@ export interface ReportOptions {
    * the other models. Without it no model is marked.
    */
   trainedOn?: (modelKey: string, datasetId: string) => boolean;
-  /** Notes listed under "Datasets and models", written as given (public dataset and model facts only). */
+  /** Notes listed under "Datasets and models" (public dataset and model facts only); paths and caret names are masked. */
   methodsNotes?: readonly string[];
 }
 
@@ -215,16 +227,30 @@ export async function buildReportFiles(records: readonly BenchmarkRecord[], opts
   const canonical = records
     .filter((r) => r.task === 'segmentation')
     .map((r) => ({ ...r, datasetName: canonicalDatasetId(r.datasetName) }));
-  const { records: safe } = await sanitizeForExport(canonical, null, { salt: opts.salt });
+  const safe = (await sanitizeForExport(canonical, null, { salt: opts.salt })).records.map(sanitizeRecordText);
   const originalDataset = new Map(safe.map((r, i) => [r.datasetName, canonical[i]!.datasetName]));
+  const originalModel = new Map(safe.map((r, i) => [recordModelKey(r), recordModelKey(canonical[i]!)]));
   const trainedOn = opts.trainedOn;
   const inTraining = trainedOn
     ? (key: string, ds: string) => {
         const base = baseDatasetId(ds);
-        return trainedOn(key, originalDataset.get(base) ?? base);
+        return trainedOn(originalModel.get(key) ?? key, originalDataset.get(base) ?? base);
       }
     : () => false;
-  return reportFiles(safe, inTraining, opts.methodsNotes ?? []);
+  return reportFiles(safe, inTraining, (opts.methodsNotes ?? []).map(sanitizeFreeText));
+}
+
+/** The free-text fields the report prints, through sanitizeFreeText. */
+function sanitizeRecordText(r: BenchmarkRecord): BenchmarkRecord {
+  const t = sanitizeFreeText;
+  const out: BenchmarkRecord = {
+    ...r,
+    model: { ...r.model, name: t(r.model.name), version: t(r.model.version) },
+    runtime: { ...r.runtime, provider: t(r.runtime.provider) },
+  };
+  if (r.env) out.env = Object.fromEntries(Object.entries(r.env).map(([k, v]) => [k, typeof v === 'string' ? t(v) : v])) as unknown as ReproEnv;
+  if (r.labelNames) out.labelNames = Object.fromEntries(Object.entries(r.labelNames).map(([k, v]) => [k, t(v)]));
+  return out;
 }
 
 /** Pack report files into one stored ZIP (the writer the reproducibility bundle uses). */
@@ -236,30 +262,66 @@ export function reportZip(files: Record<string, string>, when?: Date): Bytes {
   );
 }
 
+/** Structure names of records scored with the liver/tumour groups (../metrics/label-groups). */
+const GROUP_STRUCTURES: Record<number, string> = { 1: 'whole_liver', 2: 'tumour' };
+
+/**
+ * The structure a record's label stands for: the group name for records with
+ * the liver/tumour marker, else the record's label name (as a file-name-safe
+ * word), else "label_<n>".
+ */
+function structureName(r: BenchmarkRecord, label: number): string {
+  if (r.labelGroups === 'liver-tumour') return GROUP_STRUCTURES[label] ?? `label_${label}`;
+  const named = r.labelNames?.[label]
+    ?.trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}.-]+/gu, '_')
+    .replace(/^[_.]+|_+$/g, '');
+  return named || `label_${label}`;
+}
+
+/** The records that score `structure`, each reduced to that one entry (as label 1), so a matrix never mixes structures. */
+function projectStructure(records: readonly BenchmarkRecord[], structure: string): BenchmarkRecord[] {
+  const out: BenchmarkRecord[] = [];
+  for (const r of records) {
+    const m = r.segmentation?.find((x) => structureName(r, x.label) === structure);
+    if (m) out.push({ ...r, segmentation: [{ ...m, label: 1 }] });
+  }
+  return out;
+}
+
+const STRUCTURE_ORDER = ['whole_liver', 'tumour'];
+const byStructure = (a: string, b: string) => {
+  const ia = STRUCTURE_ORDER.indexOf(a);
+  const ib = STRUCTURE_ORDER.indexOf(b);
+  return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+};
+
+/** 3 significant figures, trailing zeros dropped (0.0496, 0.05, 0.0167). */
+const sig3 = (v: number) => String(Number(v.toPrecision(3)));
+/** A p-value in a table cell. */
+const pCell = (p: number) => (!Number.isFinite(p) ? '—' : p < 0.001 ? '<0.001' : sig3(p));
+/** A p-value in prose: "p < 0.001" or "p = 0.0496" (never "p = <0.001"). */
+const pText = (p: number) => (!Number.isFinite(p) ? 'p = —' : p < 0.001 ? 'p < 0.001' : `p = ${sig3(p)}`);
+/** A model key without its trailing "@version" (a name may itself contain "@"). */
+const bareModel = (key: string) => key.replace(/@[^@]*$/, '');
+/** Text for a Markdown table cell or line: "|" escaped, "—" when empty. */
+const mdText = (t: string) => t.replace(/\|/g, '\\|') || '—';
+
 function reportFiles(
   records: readonly BenchmarkRecord[],
   inTraining: (modelKey: string, datasetKey: string) => boolean,
   methodsNotes: readonly string[]
 ): Record<string, string> {
   const files: Record<string, string> = {};
-  const LABELS: Record<number, string> = { 1: 'whole_liver', 2: 'tumour' };
   const METRICS: SegMetricKey[] = ['dice', 'iou', 'hd95Mm', 'assdMm', 'volumetricSimilarity', 'nsd2Mm', 'nsd5Mm'];
+  // Numbers to 6 significant digits; an infinite statistic (an Iman-Davenport F with a zero denominator) as "Inf", which R and pandas read.
   const csv = (rows: (string | number)[][]) =>
     rows
-      .map((r) =>
-        r
-          .map((v) =>
-            typeof v === 'number'
-              ? Number.isFinite(v)
-                ? +v.toPrecision(6)
-                : ''
-              : csvText(v)
-          )
-          .join(',')
-      )
+      .map((r) => r.map((v) => (typeof v === 'number' ? (v === Infinity ? 'Inf' : csvNumber(v, 6)) : csvText(v))).join(','))
       .join('\n') + '\n';
-  const fmt = (v: number, d = 3) => (Number.isFinite(v) ? v.toFixed(d) : '—');
-  const fp = (p: number) => (!Number.isFinite(p) ? '—' : p < 0.001 ? '<0.001' : p.toFixed(3));
+  const fmt = (v: number, d = 3) => (Number.isFinite(v) ? v.toFixed(d) : v === Infinity ? '∞' : '—');
+  const model = (key: string) => mdText(bareModel(key));
   const describe = (xs: number[]) => {
     const s = [...xs].sort((a, b) => a - b);
     const q = (p: number) => {
@@ -271,6 +333,20 @@ function reportFiles(
     const sd = Math.sqrt(xs.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, xs.length - 1));
     return { n: xs.length, mean, sd, median: q(0.5), q1: q(0.25), q3: q(0.75) };
   };
+  // Nemenyi pairs (mean ranks, lower = better) whose difference exceeds the CD.
+  const nemenyiPairs = <T extends { rank: number }>(rows: readonly T[], cd: number) => {
+    const out: { better: T; worse: T }[] = [];
+    const sorted = [...rows].sort((a, b) => a.rank - b.rank);
+    for (let a = 0; a < sorted.length; a++)
+      for (let b = a + 1; b < sorted.length; b++) if (sorted[b]!.rank - sorted[a]!.rank > cd) out.push({ better: sorted[a]!, worse: sorted[b]! });
+    return out;
+  };
+  const smallN = (n: number, k: number) =>
+    (n > 10 && k > 5 ? '' : ` With N = ${n} cases and k = ${k} models the χ² approximation is rough (Demšar 2006 asks for N > 10 and k > 5); both tests are approximate here.`) +
+    (k === 2 ? ' With two models the Friedman test is a sign test with a rough approximation; read the paired Wilcoxon test.' : '');
+
+  const structures = [...new Set(records.flatMap((r) => (r.segmentation ?? []).map((m) => structureName(r, m.label))))].sort(byStructure);
+  const anyGroups = records.some((r) => r.labelGroups === 'liver-tumour');
 
   // per-case
   const perCase: (string | number)[][] = [
@@ -284,7 +360,7 @@ function reportFiles(
         r.case.caseId,
         recordModelKey(r),
         r.model.sha256,
-        LABELS[m.label] ?? String(m.label),
+        structureName(r, m.label),
         ...METRICS.map((k) => m[k] ?? NaN),
         vol?.ref ?? NaN,
         vol?.pred ?? NaN,
@@ -297,10 +373,11 @@ function reportFiles(
   const datasets = [...new Set(records.map(datasetKey))].sort();
   // Models evaluated on their own training data are flagged (†): optimistic, not an external test.
   let anyDagger = false;
+  let anyCross = false;
   const md: string[] = [
     '# TAMIAS benchmark — statistical report',
     '',
-    `Records: ${records.length}. Datasets: ${datasets.join(', ')}.`,
+    `Records: ${records.length}. Datasets: ${datasets.join(', ')}. Structures: ${structures.join(', ') || 'none'}.`,
     '',
   ];
   const summary: (string | number)[][] = [
@@ -324,41 +401,70 @@ function reportFiles(
     ],
   ];
   const friedman: (string | number)[][] = [
-    ['dataset', 'structure', 'metric', 'k_models', 'n_cases', 'chi2', 'df', 'p', 'nemenyi_cd', 'min_wilcoxon_p', 'holm_first_threshold', 'nemenyi_sig_pairs'],
+    [
+      'dataset',
+      'structure',
+      'metric',
+      'k_models',
+      'n_cases',
+      'chi2',
+      'df',
+      'p',
+      'iman_davenport_f',
+      'id_df1',
+      'id_df2',
+      'id_p',
+      'nemenyi_cd',
+      'nemenyi_applied',
+      'nemenyi_sig_pairs',
+      'min_pairwise_p',
+      'holm_first_threshold',
+    ],
   ];
   const nemenyi: (string | number)[][] = [['dataset', 'structure', 'metric', 'better', 'worse', 'rank_better', 'rank_worse', 'rank_diff', 'cd']];
 
-  for (const label of [1, 2]) {
+  for (const structure of structures) {
+    const sRecords = projectStructure(records, structure);
+    const sDatasets = [...new Set(sRecords.map(datasetKey))].sort();
     for (const metric of ['dice', 'hd95Mm', 'nsd2Mm', 'nsd5Mm'] as SegMetricKey[]) {
-      for (const ds of datasets) {
-        const m = recordsToMatrix(records, { dataset: ds, label, metric });
+      for (const ds of sDatasets) {
+        const m = recordsToMatrix(sRecords, { dataset: ds, label: 1, metric });
         if (m.models.length < 2 || m.cases.length < 2) continue;
+        const k = m.models.length;
+        const n = m.cases.length;
         const fr = friedmanTest(m.values, m.higherIsBetter);
-        const cd =
-          m.models.length <= 10 ? nemenyiCriticalDifference(m.models.length, m.cases.length) : NaN;
+        const id = imanDavenport(fr);
+        // Post-hoc only after the omnibus test rejects (Demšar 2006).
+        const applied = id.pValue < 0.05;
+        const cd = k <= 10 ? nemenyiCriticalDifference(k, n) : NaN;
+        const short = (name: string) => model(name) + (inTraining(name, ds) ? ' †' : '');
         // Models trained on this dataset (†) inflate the omnibus test and shift everyone's mean ranks:
         // repeat Friedman / Nemenyi on the external models only, over every case THEY share (the †
         // model may cover fewer cases, which would otherwise shrink the external analysis too).
-        const nExternal = m.models.filter((n) => !inTraining(n, ds)).length;
+        const nExternal = m.models.filter((name) => !inTraining(name, ds)).length;
         let externalNote = '';
-        if (nExternal >= 2 && nExternal < m.models.length) {
+        if (nExternal >= 2 && nExternal < k) {
           const em = recordsToMatrix(
-            records.filter((r) => !inTraining(recordModelKey(r), ds)),
-            { dataset: ds, label, metric }
+            sRecords.filter((r) => !inTraining(recordModelKey(r), ds)),
+            { dataset: ds, label: 1, metric }
           );
           if (em.models.length >= 2 && em.cases.length >= 2) {
             const efr = friedmanTest(em.values, em.higherIsBetter);
+            const eid = imanDavenport(efr);
+            const eApplied = eid.pValue < 0.05;
             const ecd = em.models.length <= 10 ? nemenyiCriticalDifference(em.models.length, em.cases.length) : NaN;
-            const order = em.models.map((n, i) => ({ n: n.replace(/@.*/, ''), r: efr.meanRanks[i]! })).sort((a, b) => a.r - b.r);
-            let pairs = 0;
-            for (let a = 0; a < order.length; a++) for (let b = a + 1; b < order.length; b++) if (order[b]!.r - order[a]!.r > ecd) pairs++;
-            externalNote = ` External models only (excluding †; ${em.models.length} models × ${em.cases.length} complete cases): Friedman χ²(${efr.df}) = ${efr.statistic.toFixed(2)}, p = ${fp(efr.pValue)}; Nemenyi CD = ${fmt(ecd, 2)} → ${pairs} pair(s) differ; best mean rank ${order[0]!.n} (${order[0]!.r.toFixed(2)}).`;
-            friedman.push([ds, LABELS[label]!, `${metric} (external only)`, em.models.length, em.cases.length, efr.statistic, efr.df, efr.pValue, ecd, NaN, NaN, pairs]);
+            const order = em.models.map((name, i) => ({ name, rank: efr.meanRanks[i]! })).sort((a, b) => a.rank - b.rank);
+            const pairs = eApplied && Number.isFinite(ecd) ? nemenyiPairs(order, ecd).length : NaN;
+            externalNote = ` External models only (excluding †; ${em.models.length} models × ${em.cases.length} complete cases): Friedman χ²(${efr.df}) = ${efr.statistic.toFixed(2)}, ${pText(efr.pValue)}; Iman-Davenport F(${eid.df1}, ${eid.df2}) = ${fmt(eid.statistic, 2)}, ${pText(eid.pValue)}; ${
+              eApplied ? `Nemenyi CD = ${fmt(ecd, 2)} → ${Number.isFinite(pairs) ? pairs : 'n/a'} pair(s) differ` : 'Nemenyi not applied'
+            }; best mean rank ${model(order[0]!.name)} (${order[0]!.rank.toFixed(2)}).`;
+            friedman.push([ds, structure, `${metric} (external only)`, em.models.length, em.cases.length, efr.statistic, efr.df, efr.pValue, eid.statistic, eid.df1, eid.df2, eid.pValue, ecd, String(eApplied), pairs, NaN, NaN]);
           }
         }
         const pw = pairwiseWilcoxonHolm(m.values, m.models);
-        const minP = minWilcoxonP(m.cases.length);
+        const minP = Math.min(...pw.map((p) => p.pRaw));
         const holmFirst = 0.05 / Math.max(1, pw.length);
+        const nExact = pw.filter((p) => p.method === 'exact').length;
         const rows = m.models
           .map((name, j) => ({
             name,
@@ -379,30 +485,32 @@ function reportFiles(
             return [r.name, { med: medD, ci: r.j === top.j ? ([0, 0] as [number, number]) : bootstrapMedianCI(d) }];
           })
         );
-        const nemPairs: { better: (typeof rows)[number]; worse: (typeof rows)[number] }[] = [];
-        for (let a = 0; a < rows.length; a++)
-          for (let b = a + 1; b < rows.length; b++)
-            if (rows[b]!.rank - rows[a]!.rank > cd) nemPairs.push({ better: rows[a]!, worse: rows[b]! });
+        const nemPairs = applied && Number.isFinite(cd) ? nemenyiPairs(rows, cd) : [];
         for (const p of nemPairs)
-          nemenyi.push([ds, LABELS[label]!, metric, p.better.name, p.worse.name, p.better.rank, p.worse.rank, p.worse.rank - p.better.rank, cd]);
+          nemenyi.push([ds, structure, metric, p.better.name, p.worse.name, p.better.rank, p.worse.rank, p.worse.rank - p.better.rank, cd]);
         friedman.push([
           ds,
-          LABELS[label]!,
+          structure,
           metric,
-          m.models.length,
-          m.cases.length,
+          k,
+          n,
           fr.statistic,
           fr.df,
           fr.pValue,
+          id.statistic,
+          id.df1,
+          id.df2,
+          id.pValue,
           cd,
+          String(applied),
+          applied && Number.isFinite(cd) ? nemPairs.length : NaN,
           minP,
           holmFirst,
-          Number.isFinite(cd) ? nemPairs.length : NaN,
         ]);
         for (const r of rows)
           summary.push([
             ds,
-            LABELS[label]!,
+            structure,
             metric,
             r.name,
             r.d.n,
@@ -418,20 +526,35 @@ function reportFiles(
             eff.get(r.name)!.ci[1],
             String(inTraining(r.name, ds)),
           ]);
-        files[`pairwise_${fileSafe(ds)}_${LABELS[label]}_${metric}.csv`] = csv([
-          ['model_a', 'model_b', 'mean_diff_a_minus_b', 'p_raw', 'p_holm', 'significant_0.05'],
-          ...pw.map((p) => [p.a, p.b, p.meanDiff, p.pRaw, p.pHolm, String(p.significant)]),
+        files[`pairwise_${fileSafe(ds)}_${structure}_${metric}.csv`] = csv([
+          ['model_a', 'model_b', 'mean_diff_a_minus_b', 'p_raw', 'p_holm', 'significant_0.05', 'method'],
+          ...pw.map((p) => [p.a, p.b, p.meanDiff, p.pRaw, p.pHolm, String(p.significant), p.method]),
         ]);
-        const short = (n: string) => n.replace(/@.*/, '') + (inTraining(n, ds) ? ' †' : '');
-        if (m.models.some((n) => inTraining(n, ds))) anyDagger = true;
-        const powerNote =
-          minP > holmFirst
-            ? ` With n = ${m.cases.length} the smallest attainable Wilcoxon p is ${minP.toFixed(4)} > the first Holm threshold ${holmFirst.toFixed(4)}, so no pairwise comparison can reach significance at this sample size — read the rank/CD analysis and the paired effect sizes instead.`
+        if (m.models.some((name) => inTraining(name, ds))) anyDagger = true;
+        // Read from the p-values shown, never from a tie-free minimum (v0.16.2 did, and contradicted itself with ties).
+        let powerNote = '';
+        if (pw.length && !pw.some((p) => p.significant)) {
+          const allExact = pw.every((p) => p.method === 'exact' && p.nonZero === n);
+          const bound = 2 / 2 ** n;
+          powerNote =
+            allExact && bound > holmFirst
+              ? ` Every pair was tested exactly (no ties or zero differences): with n = ${n} the exact signed-rank test cannot give a two-sided p below 2/2^${n} = ${sig3(bound)}, above the first Holm threshold 0.05/${pw.length} = ${sig3(holmFirst)}, so no pair could reach significance at this sample size. Read the ranks and the paired effect sizes instead.`
+              : ` The smallest raw pairwise p is ${pCell(minP)}, above the first Holm threshold 0.05/${pw.length} = ${sig3(holmFirst)}.`;
+        }
+        const nNormal = pw.length - nExact;
+        const approxNote =
+          nNormal && n <= 25
+            ? ` ${nNormal} pair(s) have tied or zero differences, so the exact test does not apply and the normal approximation is used; at n = ${n} its p-values are approximate.`
             : '';
+        const nemenyiText = !applied
+          ? ' Nemenyi post-hoc not applied (Iman-Davenport p ≥ 0.05).'
+          : Number.isFinite(cd)
+            ? ` Nemenyi CD (α = 0.05) = ${fmt(cd, 2)} ranks → ${nemPairs.length} pair(s) differ${nemPairs.length ? `: ${nemPairs.map((p) => `${short(p.better.name)} ranks better than ${short(p.worse.name)}`).join('; ')}` : ''}.`
+            : ' Nemenyi CD is not tabulated for more than 10 models.';
         md.push(
-          `## ${ds} — ${LABELS[label]} — ${metric}`,
+          `## ${ds} — ${structure} — ${metric}`,
           '',
-          `${m.models.length} models × ${m.cases.length} complete cases${m.droppedCases.length ? ` (${m.droppedCases.length} incomplete excluded)` : ''}. Friedman χ²(${fr.df}) = ${fr.statistic.toFixed(2)}, p = ${fp(fr.pValue)}; Nemenyi CD (α=0.05) = ${fmt(cd, 2)} ranks → ${Number.isFinite(cd) ? `${nemPairs.length} pair(s) differ${nemPairs.length ? `: ${nemPairs.map((p) => `${short(p.better.name)} > ${short(p.worse.name)}`).join('; ')}` : ''}` : 'n/a'}. ${pw.filter((p) => p.significant).length}/${pw.length} pairwise Wilcoxon comparisons significant after Holm.${powerNote}${externalNote}`,
+          `${k} models × ${n} complete cases${m.droppedCases.length ? ` (${m.droppedCases.length} incomplete excluded)` : ''}. Friedman χ²(${fr.df}) = ${fr.statistic.toFixed(2)}, ${pText(fr.pValue)}; Iman-Davenport F(${id.df1}, ${id.df2}) = ${fmt(id.statistic, 2)}, ${pText(id.pValue)}.${smallN(n, k)}${nemenyiText} ${pw.filter((p) => p.significant).length}/${pw.length} pairwise Wilcoxon comparisons significant after Holm (${nExact} exact, ${nNormal} normal approximation).${approxNote}${powerNote}${externalNote}`,
           '',
           `| Model | Mean ± SD | Median [IQR] | Mean rank | Paired median Δ vs ${short(top.name)} [descriptive 95% CI] | Missing |`,
           '|---|---|---|---|---|---|',
@@ -443,29 +566,32 @@ function reportFiles(
         );
       }
       const crossRows: (string | number)[][] = [];
-      for (const pair of crossDatasetPairs(datasets)) {
-        const cross = crossDatasetSummary(records, { label, metric, datasets: pair }).filter((r) => r.median.some(Number.isFinite));
+      for (const pair of crossDatasetPairs(sDatasets)) {
+        const cross = crossDatasetSummary(sRecords, { label: 1, metric, datasets: pair }).filter((r) => r.median.some(Number.isFinite));
         if (!cross.length) continue;
-        const dagger = (model: string) => pair.some((d) => inTraining(model, d));
+        const dagger = (name: string) => pair.some((d) => inTraining(name, d));
         if (cross.some((r) => dagger(r.model))) anyDagger = true;
+        anyCross = true;
         crossRows.push(
-          ...cross.map((r) => [pair[0], pair[1], r.model, r.n[0]!, r.n[1]!, r.median[0]!, r.median[1]!, r.median[0]! - r.median[1]!, r.pValue, r.effectSize])
+          ...cross.map((r) => [pair[0], pair[1], r.model, r.n[0]!, r.n[1]!, r.median[0]!, r.median[1]!, r.median[0]! - r.median[1]!, r.pValue, r.effectSize, r.method ?? ''])
         );
         md.push(
-          `## Across datasets — ${pair[0]} vs ${pair[1]} — ${LABELS[label]} — ${metric}`,
+          `## Across datasets — ${pair[0]} vs ${pair[1]} — ${structure} — ${metric}`,
           '',
-          `| Model | Median ${pair[0]} (n) | Median ${pair[1]} (n) | Δ | Mann-Whitney p | r |`,
+          'Two different case sets with the same post-processing (independent groups).',
+          '',
+          `| Model | Median ${pair[0]} (n) | Median ${pair[1]} (n) | Δ | Mann-Whitney p (method) | r |`,
           '|---|---|---|---|---|---|',
           ...cross.map(
             (r) =>
-              `| ${r.model.replace(/@.*/, '')}${dagger(r.model) ? ' †' : ''} | ${fmt(r.median[0]!)} (${r.n[0]}) | ${fmt(r.median[1]!)} (${r.n[1]}) | ${fmt(r.median[0]! - r.median[1]!)} | ${fp(r.pValue)} | ${fmt(r.effectSize, 2)} |`
+              `| ${model(r.model)}${dagger(r.model) ? ' †' : ''} | ${fmt(r.median[0]!)} (${r.n[0]}) | ${fmt(r.median[1]!)} (${r.n[1]}) | ${fmt(r.median[0]! - r.median[1]!)} | ${pCell(r.pValue)}${r.method ? ` (${r.method})` : ''} | ${fmt(r.effectSize, 2)} |`
           ),
           ''
         );
       }
       if (crossRows.length)
-        files[`cross_dataset_${LABELS[label]}_${metric}.csv`] = csv([
-          ['dataset_a', 'dataset_b', 'model', 'n_a', 'n_b', 'median_a', 'median_b', 'delta_median', 'mann_whitney_p', 'rank_biserial'],
+        files[`cross_dataset_${structure}_${metric}.csv`] = csv([
+          ['dataset_a', 'dataset_b', 'model', 'n_a', 'n_b', 'median_a', 'median_b', 'delta_median', 'mann_whitney_p', 'rank_biserial', 'mann_whitney_method'],
           ...crossRows,
         ]);
     }
@@ -487,46 +613,58 @@ function reportFiles(
       '|---|---|---|---|---|---|',
       ...lesions.map(
         (l) =>
-          `| ${l.dataset} | ${l.model.replace(/@.*/, '')} | ${l.cases} | ${l.tp}/${l.refLesions} | ${fmt(l.sensitivity)} [${fmt(l.ciLow)}, ${fmt(l.ciHigh)}] | ${fmt(l.fpPerCase, 2)} |`
+          `| ${l.dataset} | ${model(l.model)} | ${l.cases} | ${l.tp}/${l.refLesions} | ${fmt(l.sensitivity)} [${fmt(l.ciLow)}, ${fmt(l.ciHigh)}] | ${fmt(l.fpPerCase, 2)} |`
       ),
       ''
     );
   }
-  const volumes = volumeAgreementRows(records);
+  const volumes = structures.flatMap((structure) => volumeAgreementRows(projectStructure(records, structure)).map((v) => ({ structure, ...v })));
   if (volumes.length) {
     files['volume_agreement.csv'] = csv([
-      ['dataset', 'model', 'n', 'mean_ref_ml', 'mean_pred_ml', 'bias_ml', 'sd_diff_ml', 'loa_low_ml', 'loa_high_ml', 'icc_a1'],
-      ...volumes.map((v) => [v.dataset, v.model, v.n, v.meanRefMl, v.meanPredMl, v.bias, v.sdDiff, v.loaLow, v.loaHigh, v.icc]),
+      ['dataset', 'structure', 'model', 'n', 'n_without_volume', 'mean_ref_ml', 'mean_pred_ml', 'bias_ml', 'sd_diff_ml', 'loa_low_ml', 'loa_high_ml', 'icc_a1', 'icc_ci95_lo', 'icc_ci95_hi'],
+      ...volumes.map((v) => [v.dataset, v.structure, v.model, v.n, v.nWithoutVolume, v.meanRefMl, v.meanPredMl, v.bias, v.sdDiff, v.loaLow, v.loaHigh, v.icc, v.iccLow, v.iccHigh]),
     ]);
+    const small = volumes.filter((v) => v.n < 5);
+    const oneDataset = new Set(volumes.map((v) => v.dataset)).size === 1;
+    const without = volumes.reduce((a, v) => a + v.nWithoutVolume, 0);
     md.push(
-      '## Volume agreement (whole liver, mL)',
+      '## Volume agreement (mL)',
       '',
-      '| Dataset | Model | n | Mean ref / pred | Bias (pred − ref) | 95% limits of agreement | ICC(A,1) |',
-      '|---|---|---|---|---|---|---|',
+      '| Dataset | Structure | Model | n | Mean ref / pred | Bias (pred − ref) | 95% limits of agreement | ICC(A,1) [95% CI] |',
+      '|---|---|---|---|---|---|---|---|',
       ...volumes.map(
         (v) =>
-          `| ${v.dataset} | ${v.model.replace(/@.*/, '')} | ${v.n} | ${fmt(v.meanRefMl, 0)} / ${fmt(v.meanPredMl, 0)} | ${fmt(v.bias, 1)} | ${fmt(v.loaLow, 1)} to ${fmt(v.loaHigh, 1)} | ${fmt(v.icc)} |`
+          `| ${v.dataset} | ${v.structure} | ${model(v.model)} | ${v.n} | ${fmt(v.meanRefMl, 0)} / ${fmt(v.meanPredMl, 0)} | ${fmt(v.bias, 1)} | ${fmt(v.loaLow, 1)} to ${fmt(v.loaHigh, 1)} | ${fmt(v.icc)} [${fmt(v.iccLow)}, ${fmt(v.iccHigh)}] |`
       ),
-      ''
+      '',
+      ...(small.length
+        ? [
+            `ICC with fewer than 5 cases (${small.map((v) => (oneDataset ? model(v.model) : `${model(v.model)} on ${v.dataset}`)).join(', ')}): the interval is too wide to read; report the Bland–Altman limits instead.`,
+            '',
+          ]
+        : []),
+      ...(without
+        ? [`${without} case(s) without a recorded or derivable volume are left out (older records with equal predicted and reference voxel counts carry no voxel size).`, '']
+        : [])
     );
   }
 
   const variants = [...new Set(records.map(postprocessLabel))].sort();
   const postText = variants.some(Boolean)
     ? ` Post-processing: ${variants
-        .map((v) => (v ? `${v.split('+').map((o) => POSTPROCESS_TEXT[o] ?? o).join(', then ')} [${v}]` : 'none (raw model output)'))
+        .map((v) => (v ? `${v.split('+').map((o) => POSTPROCESS_TEXT[o] ?? o).join(', then ')} [${v}]` : 'none recorded (raw model output)'))
         .join('; ')}. The post-processing is recorded per record and each variant is analysed as its own dataset (suffix in brackets), never pooled with other variants.`
-    : ' No post-processing (no largest-connected-component or field-of-view/body-mask filtering) was applied, so HD95/ASSD include distant false-positive islands.';
+    : ' No post-processing is recorded on these records (no largest-connected-component or field-of-view filtering), so HD95/ASSD include any distant false-positive islands.';
   const hasNsd = records.some((r) => r.segmentation?.some((m) => m.nsd2Mm !== undefined));
   const extraScoring = [
     hasNsd
-      ? 'Normalised Surface Dice (NSD; Nikolov et al. 2021) at τ = 2 mm and 5 mm: the fraction of the surface voxels of both masks lying within τ of the other surface, from the same surface distances as HD95 and ASSD (both masks empty = 1, exactly one empty = 0; higher is better).'
+      ? 'Normalised Surface Dice (NSD) at τ = 2 mm and 5 mm: the fraction of the surface voxels of both masks lying within τ of the other surface, from the same surface distances as HD95 and ASSD (both masks empty = 1, exactly one empty = 0; higher is better). It counts surface voxels (as MONAI’s compute_surface_dice does); Nikolov et al. weight surface elements by area (2021), so values can differ slightly from theirs.'
       : '',
     lesions.length
-      ? `Lesion detection: reference lesions are 26-connected components of the reference tumour mask with volume ≥ ${[...new Set(lesions.map((l) => l.minVolumeMl))].join('/')} mL; a lesion is detected when any of its voxels is predicted tumour; predicted tumour components of at least the same volume that touch no reference tumour are false positives. Sensitivity is pooled over lesions with a Wilson 95% CI (lesions within a patient are treated as independent, so the CI is optimistic).`
+      ? `Lesion detection: reference lesions are 26-connected components of the reference tumour mask with volume ≥ ${[...new Set(lesions.map((l) => l.minVolumeMl))].join('/')} mL (the minimum recorded with the results; 0.5 mL is the default and can be changed). Reference lesions and predicted tumour components are matched one to one by overlap, largest overlap first, and a matched lesion is detected, so one predicted component spanning two lesions detects one of them; predicted tumour components of at least the same volume that touch no reference tumour are false positives. Sensitivity is pooled over lesions with a Wilson 95% CI (lesions within a patient are treated as independent, so the CI is optimistic).`
       : '',
     volumes.length
-      ? 'Volume agreement: predicted vs reference whole-liver volume (mL) per model and dataset — Bland–Altman bias (pred − ref) with 95% limits of agreement (bias ± 1.96 SD) and ICC(A,1) (two-way random effects, absolute agreement, single rater; McGraw & Wong 1996).'
+      ? 'Volume agreement: predicted vs reference volume (mL) per structure, model and dataset — Bland–Altman bias (pred − ref) with 95% limits of agreement (bias ± 1.96 SD) and ICC(A,1) (two-way random effects, absolute agreement, single rater) with its 95% CI (McGraw & Wong 1996, case A).'
       : '',
   ]
     .filter(Boolean)
@@ -537,9 +675,19 @@ function reportFiles(
     '',
     `Runtime, as recorded with the results: ${runtimeSummary(records)}.${postText}`,
     '',
-    `Scoring: each model is mapped from its own label space; whole liver = liver ∪ tumour labels (models without a tumour class are scored on their liver label against the whole-liver reference, so this comparison also measures whether a model includes large tumours in the organ); tumour = tumour label (only models with a tumour class). Dice, IoU, HD95 and ASSD (exact Euclidean distances between surface voxels, with the voxel spacing, mm). Both masks empty: Dice = 1, HD95 = ASSD = 0. Exactly one mask empty: Dice = 0 and HD95/ASSD are undefined; such a case has no value for that measure, so it is left out of that measure's analysis for every model (complete cases only) and counted per model under Missing.${extraScoring}`,
+    ...(anyGroups
+      ? [
+          'Scoring: whole liver = liver ∪ tumour labels of each model, mapped from its own label space (models without a tumour class are scored on their liver label against the whole-liver reference, so this comparison also measures whether a model includes large tumours in the organ); tumour = tumour label (only models with a tumour class). This holds for the records scored with the liver/tumour groups; any other structure is named from the label names recorded with the results, or label_<n> when none are recorded.',
+          '',
+        ]
+      : []),
+    `Measures: Dice, IoU, HD95 and ASSD (exact Euclidean distances between surface voxels, with the voxel spacing, mm). Both masks empty: Dice = 1, HD95 = ASSD = 0. A case has no value for a measure when exactly one mask is empty (Dice = 0; HD95, ASSD and NSD undefined) or because surface distances were not computed for it (HD95, ASSD and NSD); such a case is left out of that measure's analysis for every model (complete cases only) and counted per model under Missing.${extraScoring}`,
     '',
-    'Statistics: Friedman test on per-case scores (complete cases; when a model was run on a case more than once, the later record replaces the earlier one), mean ranks with Nemenyi critical difference (Demšar 2006; pairs whose mean-rank difference exceeds the CD are listed); pairwise Wilcoxon signed-rank (normal approximation with continuity correction) with Holm correction — the smallest attainable p for the given n is reported, and with ≤ 10 cases and many models Holm-corrected pairwise significance is unattainable by construction; paired median difference versus the top-ranked model with a percentile bootstrap 95% CI (2000 resamples, fixed seed; descriptive, not a hypothesis test). Across datasets: two-sided Mann-Whitney U with rank-biserial r per model; datasets differ in patients, scanners, slice thickness, contrast phase, tumour burden and annotation protocol, so this contrast is descriptive (confounded), not a causal domain-shift estimate.',
+    `Statistics: Friedman test on per-case scores (complete cases; when a model was run on a case more than once, the later record replaces the earlier one), with the Iman-Davenport F (Iman & Davenport 1980), which Demšar (2006) prefers to the χ² approximation; both are approximate for small N. Mean ranks with the Nemenyi critical difference (Demšar 2006); Nemenyi pairs are listed only when the Iman-Davenport test rejects at α = 0.05. Pairwise Wilcoxon signed-rank tests, two-sided: exact (as scipy.stats.wilcoxon method="exact" and R's wilcox.test) when no difference is zero or tied and n ≤ 25, otherwise the normal approximation with continuity correction (zero differences dropped); each section says how many pairs used which. Holm’s correction is applied within each dataset × structure × measure, over its k(k−1)/2 model pairs; there is no correction across measures, structures or datasets. Paired median difference versus the top-ranked model with a percentile bootstrap 95% CI (2000 resamples, fixed seed; descriptive, not a hypothesis test). Several studies of one patient are treated as independent cases (patient ids are not used), so p-values and intervals are optimistic when a dataset holds repeat studies of a patient.${
+      anyCross
+        ? ' Across datasets: two-sided Mann-Whitney U (exact when there are no ties and each group has at most 25 cases, otherwise the normal approximation with tie and continuity correction) with rank-biserial r per model, only between different datasets with the same post-processing; a dataset is never compared with its own post-processed variant (the same cases: that would be a paired comparison, which this report does not make). The datasets may differ in patients, scanners, slice thickness, contrast phase, disease burden and annotation protocol, so this contrast is descriptive (confounded), not a causal domain-shift estimate.'
+        : ''
+    }`,
     ''
   );
   if (anyDagger)
@@ -547,7 +695,7 @@ function reportFiles(
       '† Model evaluated on (a subset of) its own training data — resubstitution, optimistic; rank it separately from external models.',
       ''
     );
-  if (methodsNotes.length) md.push('### Datasets and models', '', ...methodsNotes.map((n) => `- ${n}`), '');
+  if (methodsNotes.length) md.push('### Datasets and models', '', ...methodsNotes.map((n) => `- ${mdText(n)}`), '');
   files['REPORT.md'] = md.join('\n');
   return files;
 }

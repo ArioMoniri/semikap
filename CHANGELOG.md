@@ -11,6 +11,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Multi-model statistics in the code, not yet on a screen (#192).** Ported from 0.16.2: Friedman
   and Nemenyi ranks, Holm-corrected Wilcoxon, Mann-Whitney U across datasets, label groups, NSD,
   lesion detection, volume agreement and report tables (pseudonymised). A later slice shows them.
+  Corrected on the way: exact Wilcoxon and Mann-Whitney tests for small samples, the
+  Iman-Davenport F with Nemenyi only after it rejects, an accurate normal tail for every z-based
+  p-value, one-to-one lesion matching, structures named from the records rather than by label
+  number, no Mann-Whitney test between a dataset and its own post-processed copy, ICC intervals,
+  and masked paths and names in the report's free text.
 
 - **Evaluate: label statistics across cases (#134).** A closed section "Labels in this set" under
   a comparison's Subgroups › More analysis (and Evaluate › Analysis, pooled over every result set

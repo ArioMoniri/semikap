@@ -66,6 +66,17 @@ describe('model-specific label mapping', () => {
     expect(groupsForModelLabels({ 7: 'tumsomething', 8: 'liver' })).toHaveLength(1);
   });
 
+  it('a bare "lesion" / "mass" / "cancer" is the tumour only when every other label is liver', () => {
+    // Changed from v0.16.2, which took a bare "Lesion" of any multi-organ model as the liver tumour.
+    const multiOrgan = { 0: 'background', 1: 'liver', 2: 'kidney', 3: 'Lesion', 4: 'mass', 5: 'cancer' };
+    expect(groupsForModelLabels(multiOrgan)).toEqual([{ id: 1, name: expect.stringMatching(/liver/), refMembers: [1, 2], predMembers: [1] }]);
+    expect(groupsForModelLabels({ 0: 'background', 1: 'liver', 2: 'Lesion' })[1]!.predMembers).toEqual([2]);
+    expect(groupsForModelLabels({ 1: 'liver', 2: 'mass' })[1]!.predMembers).toEqual([2]);
+    // Names that say liver, and a plain tumour or HCC, stay recognised in any model.
+    expect(groupsForModelLabels({ 1: 'liver', 2: 'kidney', 3: 'liver tumour', 4: 'HCC' })[1]!.predMembers).toEqual([3, 4]);
+    expect(groupsForModelLabels({ 1: 'liver', 2: 'kidney', 3: 'tumor' })[1]!.predMembers).toEqual([3]);
+  });
+
   it('throws when a model has no liver label', () => {
     expect(() => groupsForModelLabels({ 0: 'background', 1: 'spleen' })).toThrow(/liver/);
   });

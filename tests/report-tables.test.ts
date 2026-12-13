@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { buildReportFiles, minWilcoxonP, bootstrapMedianCI, runtimeSummary } from '../src/lib/benchmark/report-tables';
+import { buildReportFiles, bootstrapMedianCI, runtimeSummary } from '../src/lib/benchmark/report-tables';
 import { pseudonym } from '../src/lib/benchmark/export-privacy';
-import { mannWhitneyU } from '../src/lib/stats/multi-model';
+import { mannWhitneyU, signedRankTest } from '../src/lib/stats/multi-model';
+import { wilcoxonSignedRank } from '../src/lib/stats/paired-tests';
 import type { BenchmarkRecord } from '../src/lib/benchmark/types';
 
 // Ported from the released line (v0.16.2, tests/report-tables.test.ts, commits dee6099 and
@@ -9,6 +10,8 @@ import type { BenchmarkRecord } from '../src/lib/benchmark/types';
 // the comments. Changed on purpose: the report is built from pseudonymised records (dataset
 // names appear as dataset-… pseudonyms), and whether a model was trained on a dataset is passed
 // in (`trainedOn`) instead of read from the catalogue, which this slice does not bring.
+// The records below carry the liver/tumour group marker (`labelGroups`), which the report now
+// needs before it calls label 1 "whole_liver" (review of #196, H3).
 
 const SALT = 'r'.repeat(64);
 const ds = (name: string) => pseudonym(SALT, 'dataset', name);
@@ -24,6 +27,7 @@ function rec(model: string, dsName: string, caseId: string, dice: number): Bench
     case: { caseId, imageName: caseId },
     runtime: { provider: 'cpu', inferMs: 1000, totalMs: 1 },
     segmentation: [{ label: 1, dice, iou: dice, precision: 1, recall: 1, f1: dice, tp: 1, fp: 0, fn: 0, refVoxels: 1, predVoxels: 1, volumeDiffMl: 0, volumetricSimilarity: 1, hd95Mm: 1 - dice, assdMm: 0 }],
+    labelGroups: 'liver-tumour',
     createdAt: '',
     appVersion: 'x',
   };
@@ -61,11 +65,14 @@ describe('buildReportFiles', () => {
 });
 
 describe('report-tables verifier fixes', () => {
-  it('minWilcoxonP(10) ≈ 0.0059 (> 0.05/45) — the power note is emitted', () => {
+  it('n = 10 differences 1..10: approximate p 0.0059, exact p 2/2^10 (the report now uses the exact one)', () => {
+    // Was a test of minWilcoxonP, removed in the review of #196 (H2): the report no longer claims a
+    // tie-free "smallest attainable" p. The same two numbers are pinned here instead.
     // scipy.stats.wilcoxon(range(1, 11), correction=True, method='approx').pvalue = 0.005921537024148715
-    expect(minWilcoxonP(10)).toBeCloseTo(0.0059, 3);
-    expect(minWilcoxonP(10)).toBeCloseTo(0.005921537024148715, 6);
-    expect(minWilcoxonP(10)).toBeGreaterThan(0.05 / 45);
+    const d = Array.from({ length: 10 }, (_, i) => i + 1);
+    expect(wilcoxonSignedRank(d).pValue).toBeCloseTo(0.005921537024148715, 6);
+    // scipy.stats.wilcoxon(range(1, 11), method='exact').pvalue = 0.001953125
+    expect(signedRankTest(d)).toEqual({ pValue: 0.001953125, method: 'exact' });
   });
   it('bootstrap CI is deterministic and brackets the median', () => {
     const d = [0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07];
