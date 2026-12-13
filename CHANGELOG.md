@@ -480,6 +480,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **A study opened offline after using the viewer online no longer says "Connect once" (#124).**
+  Opening the same study again restarts the viewer. The check for a viewer that cannot start
+  offline, set when the earlier viewer document loaded, could fire while the new one was starting,
+  and the open failed with "Connect once to download the viewer and model runtime" although every
+  file the viewer used was cached. The check now ends once its document has started, or when
+  another document replaces it. The bridge also took 8 s without the viewer starting, or without a
+  study appearing, as proof that it cannot: on a busy machine a viewer that starts fine can take
+  that long. It now says "Connect once" only on real evidence: a viewer script or stylesheet that
+  failed to load, the browser's error page, or a viewer page whose first script never ran.
+- **An IDC DICOM-SEG opens on a slow connection (#124).** Opened with its CT, the SEG's own data
+  can arrive well before the CT's. After 5 s the viewer took it for a SEG opened alone and failed
+  with "the viewer loaded only a DICOM-SEG series, which has no images of its own". It now waits
+  while a series it asked for has not arrived, and only gives up when nothing new came for 5 s. If
+  the image series never arrives, the message says that only the SEG did and which series did not.
 - **Layout and wording polish (#119).** Library's table keeps a licence id such as "CC0-1.0" on one
   line. In Settings only the current section looks current: it takes the accent colour, as in the
   rail, so a section under the pointer no longer looks selected too. A Readers vs AI comparison's
