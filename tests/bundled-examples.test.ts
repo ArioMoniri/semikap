@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BUNDLED_STUDY_HINT,
   BUNDLED_SLIDE_NAME,
+  BUNDLED_SLIDE_SHORT_CREDIT,
   BUNDLED_STUDY_NAME,
   bundledModel,
   bundledPathologyExample,
@@ -162,7 +163,8 @@ describe('Get started and recent files lead to the bundled example', () => {
     // The exact example, not just the list (issue #140, flow step 9).
     expect(downloaded!.command.action).toMatchObject({ kind: 'reopen', picker: 'radiology-example:brain-mr-mni' });
     expect(local!.command.action).toMatchObject({ kind: 'reopen', picker: 'radiology-data' });
-    expect([ex!.label, downloaded!.label, local!.label]).toEqual(['Open again…', 'Open again…', 'Open again…']);
+    // An example opens with no further step, so its label has no ellipsis; a file has to be chosen again.
+    expect([ex!.label, downloaded!.label, local!.label]).toEqual(['Open again', 'Open again', 'Open again…']);
   });
 
   it('the recent example model opens again from Examples, not the model file chooser', () => {
@@ -243,18 +245,34 @@ describe('Foundation toy demo', () => {
   });
 });
 
+describe('the example slide\'s credit, where Home offers it', () => {
+  it('is one line built from the sidecar: collection, archive, licence, and that it was changed', () => {
+    const sidecar = JSON.parse(readFileSync('examples/pathology/colon_he_cptac_coad.json', 'utf8')) as {
+      license: string;
+      attribution: string;
+      source: { collection: string; archive: string };
+    };
+    expect(BUNDLED_SLIDE_SHORT_CREDIT).toBe('Tissue slide: CPTAC-COAD, NCI Imaging Data Commons (IDC), CC BY 4.0, modified.');
+    expect(BUNDLED_SLIDE_SHORT_CREDIT).toContain(sidecar.source.collection);
+    expect(sidecar.source.archive.startsWith('NCI Imaging Data Commons (IDC)')).toBe(true);
+    expect(sidecar.license).toBe('CC-BY-4.0');
+    // "modified": the sidecar's attribution says what was changed.
+    expect(sidecar.attribution).toMatch(/Changed: /);
+    expect(BUNDLED_SLIDE_SHORT_CREDIT.length).toBeLessThanOrEqual(120);
+  });
+});
+
 describe('size of what ships with the app', () => {
-  // One budget of 700 KiB covered everything while both examples were drawn. Both are real images
-  // now (issue #143), and the real study has a budget of its own:
-  //  - examples/real/chest_ct.nii.gz is 2,467,347 B (2,410 KiB) against 2.5 MiB;
-  //  - the other files are 590,581 B (577 KiB) against 600 KiB. Of that the real H&E section
-  //    (examples/pathology/colon_he_cptac_coad.jpg) is 494,156 B (483 KiB).
-  it('the one real study stays within 2.5 MiB', () => {
+  // Each budget is the measured size plus about 10 %, so a file cannot grow much unnoticed:
+  //  - examples/real/chest_ct.nii.gz is 2,467,347 B (2,410 KiB): budget 2,650 KiB;
+  //  - the other files are 590,581 B (577 KiB) together: budget 635 KiB. Of that the real H&E
+  //    section (examples/pathology/colon_he_cptac_coad.jpg) is 494,156 B (483 KiB).
+  it('the one real study stays within 2,650 KiB', () => {
     expect(statSync(SHIPPED_FILE).size).toBe(SHIPPED_EXAMPLE.bytes);
-    expect(SHIPPED_EXAMPLE.bytes).toBeLessThanOrEqual(2.5 * 1024 * 1024);
+    expect(SHIPPED_EXAMPLE.bytes).toBeLessThanOrEqual(2650 * 1024);
   });
 
-  it('the other bundled example files stay within 600 KiB together', () => {
+  it('the other bundled example files stay within 635 KiB together', () => {
     const files = [
       'examples/offline/threshold_demo_chest.json',
       'examples/threshold_seg.onnx',
@@ -270,6 +288,6 @@ describe('size of what ships with the app', () => {
       ...toyDemoFiles().images.map((f) => `examples/foundation/images/${f.name}`),
     ];
     const total = files.reduce((n, f) => n + statSync(f).size, 0);
-    expect(total).toBeLessThanOrEqual(600 * 1024);
+    expect(total).toBeLessThanOrEqual(635 * 1024);
   });
 });

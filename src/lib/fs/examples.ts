@@ -19,6 +19,7 @@
 
 import type { Bytes } from '../../types';
 import { asBytes } from '../../types';
+import { sha256Hex } from './opfs';
 import { sessionStore } from './storage-probe';
 import { SHIPPED_EXAMPLE } from './shipped-example';
 
@@ -31,11 +32,19 @@ export interface ExampleFileSpec {
   description: string;
   /** Absolute URL it is fetched from. */
   url: string;
-  /** Its size in bytes, used until the server says (Content-Length). */
+  /** Its exact size in bytes. A download of another size is not kept. */
   bytes: number;
+  /**
+   * SHA-256 of the file, lower-case hex. A download is kept only when its
+   * bytes have this hash, so an error page, a cut-off file or another file
+   * under the same name is never saved as the example
+   * (tests/examples-list.test.ts checks each against the file where the
+   * repository has it).
+   */
+  sha256: string;
 }
 
-export interface ExampleFile extends Omit<ExampleFileSpec, 'bytes'> {
+export interface ExampleFile extends Omit<ExampleFileSpec, 'bytes' | 'sha256'> {
   /** Size the list expects. */
   expected: number;
   /** Bytes in the saved copy, or null if not downloaded. */
@@ -66,7 +75,14 @@ export interface Example {
 const SELF_BASE_URL = 'https://raw.githubusercontent.com/ArioMoniri/semikap/main/examples';
 const NIIVUE_DEMO_BASE = 'https://raw.githubusercontent.com/niivue/niivue-demo-images/main';
 
-const NIIVUE_REPO = 'github.com/niivue/niivue-demo-images (BSD 2-Clause, © 2022 Chris Rorden)';
+/**
+ * Where three of the images were taken from. Its BSD 2-Clause licence covers
+ * that repository; its README names each image's own origin, and a row never
+ * shows a licence name unless the image's own source states one.
+ */
+const NIIVUE_REPO = 'github.com/niivue/niivue-demo-images';
+const REPO_LICENCE_NOTE =
+  'The BSD 2-Clause licence of niivue-demo-images covers that repository; it is not a statement about this image.';
 const OWN_MODEL = 'Model made for TAMIAS (CC0), from github.com/ArioMoniri/semikap.';
 
 /** The head CT angiogram: one file, shared by its two rows. */
@@ -75,9 +91,12 @@ const HEAD_CTA_FILE: ExampleFileSpec = {
   description: 'Head CT angiogram',
   url: `${SELF_BASE_URL}/CT_AVM.nii.gz`,
   bytes: 474_370,
+  sha256: 'f91976458e16f3c3392dffd9504435d553c6af58bf033e7047579212f2f58f32',
 };
 const HEAD_CTA_CREDIT =
-  `CT_AVM.nii.gz from ${NIIVUE_REPO}. That repository names github.com/IbisNeuronav/PRISMDatabase as its origin.`;
+  `CT_AVM.nii.gz, as distributed in ${NIIVUE_REPO}, which names github.com/IbisNeuronav/PRISMDatabase (IBIS) as ` +
+  `its origin. Neither states terms for this image. ${REPO_LICENCE_NOTE} TAMIAS downloads its copy from ` +
+  'github.com/ArioMoniri/semikap.';
 
 const LIVER_MODEL_FILES: ExampleFileSpec[] = [
   {
@@ -85,12 +104,14 @@ const LIVER_MODEL_FILES: ExampleFileSpec[] = [
     description: 'Threshold model, 100 to 280 HU',
     url: `${SELF_BASE_URL}/liver_vessel_band.onnx`,
     bytes: 466,
+    sha256: '31039f6a9ac081d891380424079182f5204c0473dcdc1f980cfdf58708b5e982',
   },
   {
     name: 'liver_vessel_band.json',
     description: 'Settings of the threshold model',
     url: `${SELF_BASE_URL}/liver_vessel_band.json`,
     bytes: 550,
+    sha256: '0086e8c823dbb80316c908374d8f78382176fa66befb5e3355d2c850c7318598',
   },
 ];
 
@@ -103,7 +124,8 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: SHIPPED_EXAMPLE.id,
     name: SHIPPED_EXAMPLE.name,
-    summary: SHIPPED_EXAMPLE.summary,
+    // The title already says "Chest CT": the line under it is the credit alone.
+    summary: SHIPPED_EXAMPLE.shortCredit,
     credit: SHIPPED_EXAMPLE.credit,
     image: { kind: 'shipped' },
     model: { kind: 'shipped' },
@@ -113,10 +135,11 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'liver-vessels-ct-abdo',
     name: 'Abdominal CT',
-    summary: 'Real abdominal CT with a simple threshold model. From niivue-demo-images, BSD 2-Clause.',
+    summary: 'Real abdominal CT (3D Slicer sample CTA-cardio, via niivue-demo-images). Image terms not stated. Model CC0.',
     credit:
-      `CT_Abdo.nii.gz from ${NIIVUE_REPO}. That repository says it was provided by Steve Pieper ` +
-      `and comes from a 3D Slicer example dataset (CTA-cardio). ${OWN_MODEL}`,
+      `CT_Abdo.nii.gz, downloaded from ${NIIVUE_REPO}, which says it was provided by Steve Pieper and comes from ` +
+      `a 3D Slicer example dataset (CTA-cardio). Terms for the image are not stated there. ${REPO_LICENCE_NOTE} ` +
+      OWN_MODEL,
     image: { kind: 'file', name: 'CT_Abdo.nii.gz' },
     model: { kind: 'files', onnx: 'liver_vessel_band.onnx', manifest: 'liver_vessel_band.json' },
     nextHelper: 'Marks every voxel between 100 and 280 HU: vessels with contrast, and bone too. Not a clinical model.',
@@ -126,6 +149,7 @@ export const EXAMPLES: readonly Example[] = [
         description: 'Abdominal CT',
         url: `${NIIVUE_DEMO_BASE}/CT_Abdo.nii.gz`,
         bytes: 7_753_434,
+        sha256: 'cfa3081e28fdcd6392d9c63de44851769983df26c931434529ae735c36eab0b3',
       },
       ...LIVER_MODEL_FILES,
     ],
@@ -133,10 +157,11 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'brain-mr-mni',
     name: 'Brain MR template',
-    summary: 'Average T1 brain of 152 people (ICBM 152). Image only. From niivue-demo-images, BSD 2-Clause.',
+    summary: 'Average T1 brain (ICBM 152 2009, McConnell Brain Imaging Centre, MNI), via niivue-demo-images. Image only.',
     credit:
-      `mni152.nii.gz from ${NIIVUE_REPO}. That repository says it is derived from the ICBM 152 ` +
-      'Nonlinear atlases, version 2009 (McConnell Brain Imaging Centre, Montreal Neurological Institute).',
+      `mni152.nii.gz, downloaded from ${NIIVUE_REPO}, which says it is derived from the ICBM 152 Nonlinear ` +
+      'atlases, version 2009 (McConnell Brain Imaging Centre, Montreal Neurological Institute). The atlas has its ' +
+      `own terms of use, published by that centre; they were not re-read for this list. ${REPO_LICENCE_NOTE}`,
     image: { kind: 'file', name: 'mni152.nii.gz' },
     model: null,
     nextHelper: 'No model comes with this image. Outline a structure yourself with a click or a box.',
@@ -146,6 +171,7 @@ export const EXAMPLES: readonly Example[] = [
         description: 'Brain MR template',
         url: `${NIIVUE_DEMO_BASE}/mni152.nii.gz`,
         bytes: 4_336_029,
+        sha256: 'dbbd4542823c1e2b12265c9b7e3cf959ee02ff7829bbf05cdcfbecc0013a00fa',
       },
     ],
   },
@@ -153,7 +179,7 @@ export const EXAMPLES: readonly Example[] = [
     // CT_AVM.nii.gz holds scaled values from 0 to 563, not Hounsfield units: the row says so.
     id: 'avm-threshold',
     name: 'Head CT angiogram',
-    summary: 'Real CT angiogram of the head, vessels only; values are not in HU. From niivue-demo-images, BSD 2-Clause.',
+    summary: 'Real head CT angiogram; values are not in HU (IBIS PRISMDatabase, via niivue-demo-images). Image terms not stated.',
     credit: `${HEAD_CTA_CREDIT} ${OWN_MODEL}`,
     image: { kind: 'file', name: 'CT_AVM.nii.gz' },
     model: { kind: 'files', onnx: 'threshold_seg.onnx', manifest: 'threshold_seg.json' },
@@ -165,19 +191,21 @@ export const EXAMPLES: readonly Example[] = [
         description: 'Threshold model, brightest voxels',
         url: `${SELF_BASE_URL}/threshold_seg.onnx`,
         bytes: 310,
+        sha256: '68db998884ab5884200d9d21cde7feb36fb07aa3595daff336f2a37b35d8376f',
       },
       {
         name: 'threshold_seg.json',
         description: 'Settings of the threshold model',
         url: `${SELF_BASE_URL}/threshold_seg.json`,
         bytes: 531,
+        sha256: '55d81a06ad0d06368fe280125d263c13b135644ef5749116c6428686c5161382',
       },
     ],
   },
   {
     id: 'avm-vessel-bandpass-model',
     name: 'Head CT angiogram, second model',
-    summary: 'The same image with a second model, to compare two models in Evaluate. Model made for TAMIAS, CC0.',
+    summary: 'The same image with a second model, to compare two models in Evaluate. Image: as above. Model CC0.',
     credit: `${HEAD_CTA_CREDIT} ${OWN_MODEL}`,
     image: { kind: 'file', name: 'CT_AVM.nii.gz' },
     model: { kind: 'files', onnx: 'avm_vessel_bandpass.onnx', manifest: 'avm_vessel_bandpass.json' },
@@ -189,12 +217,14 @@ export const EXAMPLES: readonly Example[] = [
         description: 'Second model for the head CT angiogram',
         url: `${SELF_BASE_URL}/avm_vessel_bandpass.onnx`,
         bytes: 462,
+        sha256: 'd33bdeef3acde4e226f5fe81bd95505152c47dad0e3c4b75006d237aa3926fad',
       },
       {
         name: 'avm_vessel_bandpass.json',
         description: 'Settings of the second model',
         url: `${SELF_BASE_URL}/avm_vessel_bandpass.json`,
         bytes: 547,
+        sha256: '05a376f86852188425c4221c94487078fed4110e2875c32c6ad7d586c24b997b',
       },
     ],
   },
@@ -273,6 +303,14 @@ export async function deleteExample(name: string): Promise<void> {
   await dir.removeEntry(name).catch(() => undefined);
 }
 
+/** Remove the saved files of one example (a file two examples share is downloaded again by either). */
+export async function deleteExampleFiles(id: string): Promise<void> {
+  const ex = exampleById(id);
+  if (!ex) return;
+  const dir = await root();
+  for (const f of ex.files) await dir.removeEntry(f.name).catch(() => undefined);
+}
+
 /** Remove every downloaded example file. */
 export async function deleteAllExamples(): Promise<void> {
   const dir = await root();
@@ -291,7 +329,13 @@ export type DownloadFailure =
   /** The server answered with an error status. */
   | { kind: 'server'; status: number }
   /** The browser would not keep the file. */
-  | { kind: 'storage'; bytes: number };
+  | { kind: 'storage'; bytes: number }
+  /**
+   * What arrived is not the file the list names: another size or another
+   * SHA-256 (an error page answered with 200, a cut-off body, a changed file).
+   * Nothing of it is written.
+   */
+  | { kind: 'corrupt' };
 
 export class ExampleDownloadError extends Error {
   constructor(readonly failure: DownloadFailure) {
@@ -333,6 +377,17 @@ export interface DownloadOptions {
   fetch?: typeof fetch;
   store?: ExampleStore;
   now?(): number;
+  /**
+   * True when `data` is the file `spec` names. The default compares the size
+   * and the SHA-256 (WebCrypto; no network). Replaced only by unit tests that
+   * count made-up bytes.
+   */
+  verify?(spec: ExampleFileSpec, data: Uint8Array): Promise<boolean>;
+}
+
+/** The size and the SHA-256 of a download against the list. */
+export async function isTheListedFile(spec: ExampleFileSpec, data: Uint8Array): Promise<boolean> {
+  return data.byteLength === spec.bytes && (await sha256Hex(asBytes(data))) === spec.sha256;
 }
 
 const isAbort = (e: unknown, signal?: AbortSignal) =>
@@ -361,6 +416,7 @@ export async function downloadExample(id: string, opts: DownloadOptions = {}): P
   const files = opts.store ?? browserStore;
   const now = opts.now ?? (() => performance.now());
   const stallMs = opts.stallMs ?? 20_000;
+  const verify = opts.verify ?? isTheListedFile;
 
   const saved = await Promise.all(ex.files.map((f) => files.has(f.name)));
   const missing = ex.files.filter((_, i) => !saved[i]);
@@ -439,6 +495,9 @@ export async function downloadExample(id: string, opts: DownloadOptions = {}): P
         whole.set(c, at);
         at += c.byteLength;
       }
+      // Kept only if it is the file the list names, byte for byte: checked
+      // before anything is written, so a bad answer never shows as saved.
+      if (!(await verify(f, whole))) throw new ExampleDownloadError({ kind: 'corrupt' });
       try {
         await files.write(f.name, whole);
       } catch {

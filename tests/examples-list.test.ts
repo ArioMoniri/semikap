@@ -38,27 +38,58 @@ describe('examples list', () => {
     }
   });
 
-  it('offers no made-up image: each one is a real public image with source and licence in its line', () => {
+  it('offers no made-up image: each one is a real public image, with its source in its line', () => {
     const withImage = EXAMPLES.filter((e) => e.image !== null);
     expect(withImage.length).toBeGreaterThanOrEqual(5);
     for (const e of EXAMPLES) {
       expect(`${e.name} ${e.summary}`, e.id).not.toMatch(/synthetic|phantom|made up|drawn/i);
-      // Source and licence, in the row and in full.
-      expect(e.summary, e.id).toMatch(/BSD 2-Clause|CC0|CC BY 4\.0/);
       expect(e.credit, e.id).toMatch(/github\.com\/(niivue\/niivue-demo-images|ArioMoniri\/semikap)|doi\.org\/10\.7937\/TCIA/);
     }
-    for (const e of EXAMPLES.filter((x) => x.files.length > 0)) {
-      // The licence an earlier README claimed for the niivue-demo-images files was not the repository's.
-      expect(`${e.summary} ${e.credit}`, e.id).not.toMatch(/CC[- ]BY/i);
-    }
-    for (const e of withImage.filter((x) => x.image!.kind === 'file')) {
-      expect(e.summary, e.id).toMatch(/niivue-demo-images, BSD 2-Clause|Model made for TAMIAS, CC0/);
-      expect(e.credit, e.id).toContain('© 2022 Chris Rorden');
-    }
-    // The shipped one is CC BY 4.0, and its row carries the credit that licence asks for.
-    expect(EXAMPLES[0]!.summary).toBe(SHIPPED_EXAMPLE.summary);
-    expect(EXAMPLES[0]!.summary).toContain('CC BY 4.0');
+    // The shipped one is CC BY 4.0 by its own source, and its row carries the credit that licence
+    // asks for: the short attribution without the "Chest CT: " the row's title already says.
+    expect(SHIPPED_EXAMPLE.summary).toBe(`${EXAMPLES[0]!.name}: ${EXAMPLES[0]!.summary}`);
+    expect(EXAMPLES[0]!.summary).toBe(SHIPPED_EXAMPLE.shortCredit);
+    expect(EXAMPLES[0]!.summary).toMatch(/^Lung-PET-CT-Dx .*CC BY 4\.0, modified\.$/);
     expect(EXAMPLES[0]!.credit).toBe(SHIPPED_EXAMPLE.credit);
+  });
+
+  it('never puts a licence name next to an image whose own source does not state one', () => {
+    // Three images were taken from niivue-demo-images. Its BSD 2-Clause licence covers that
+    // repository, not the images: its README names each image's own origin (review of #173, H2).
+    const LICENCE = /BSD|CC[- ]BY|CC0|MIT\b|Apache|public domain|licen[cs]ed? under/i;
+    const fromNiivue = EXAMPLES.filter((e) => e.image?.kind === 'file');
+    expect(fromNiivue.map((e) => e.id)).toEqual([
+      'liver-vessels-ct-abdo',
+      'brain-mr-mni',
+      'avm-threshold',
+      'avm-vessel-bandpass-model',
+    ]);
+    for (const e of fromNiivue) {
+      // What the line says about the image: everything but the words about the model.
+      const aboutImage = e.summary.replace(/ Model CC0\.$/, '');
+      expect(aboutImage, e.id).not.toMatch(LICENCE);
+      // The full credit names the repository's licence only to say what it does not cover.
+      expect(e.credit, e.id).toContain(
+        'The BSD 2-Clause licence of niivue-demo-images covers that repository; it is not a statement about this image.'
+      );
+      expect(e.credit.replace(/The BSD 2-Clause licence of niivue-demo-images covers[^.]*\./, ''), e.id).not.toMatch(/BSD|CC[- ]BY/i);
+    }
+    const line = (id: string) => EXAMPLES.find((e) => e.id === id)!.summary;
+    // No terms are stated for these two by their source: the row says so.
+    expect(line('liver-vessels-ct-abdo')).toBe(
+      'Real abdominal CT (3D Slicer sample CTA-cardio, via niivue-demo-images). Image terms not stated. Model CC0.'
+    );
+    expect(line('avm-threshold')).toBe(
+      'Real head CT angiogram; values are not in HU (IBIS PRISMDatabase, via niivue-demo-images). Image terms not stated.'
+    );
+    expect(line('avm-vessel-bandpass-model')).toContain('Image: as above.');
+    // The template has terms of its own, which were not read for this list: the row names the source only.
+    expect(line('brain-mr-mni')).toBe(
+      'Average T1 brain (ICBM 152 2009, McConnell Brain Imaging Centre, MNI), via niivue-demo-images. Image only.'
+    );
+    expect(EXAMPLES.find((e) => e.id === 'brain-mr-mni')!.credit).toContain('they were not re-read for this list');
+    // The models were made for TAMIAS and are CC0: that is theirs to state.
+    expect(line('liver-vessel-band-model')).toContain('Made for TAMIAS, CC0.');
   });
 
   it('says HU only about images that are in HU, and does not call a threshold a vessel model', () => {

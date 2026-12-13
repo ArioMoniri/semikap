@@ -22,10 +22,12 @@
 import imageUrl from '../../../examples/real/chest_ct.nii.gz?url&no-inline';
 import modelUrl from '../../../examples/threshold_seg.onnx?url&inline';
 import modelManifest from '../../../examples/offline/threshold_demo_chest.json';
-import { SHIPPED_EXAMPLE_TEXT, exampleHint } from './shipped-example-text';
+import { SHIPPED_EXAMPLE_TEXT, exampleHint, shippedShortCredit } from './shipped-example-text';
 
 export const SHIPPED_EXAMPLE = {
   ...SHIPPED_EXAMPLE_TEXT,
+  /** `summary` without its leading "Chest CT: ", where the image has just been named. */
+  shortCredit: shippedShortCredit(),
   /** Same-origin asset (precached by the service worker). */
   imageUrl,
   /** The model paired with it: the threshold graph of the test kit, set for this image. */

@@ -5,13 +5,14 @@ import {
   ExampleDownloadError,
   deleteAllExamples,
   deleteExample,
+  deleteExampleFiles,
   downloadExample,
   exampleById,
   savedExampleFiles,
   type DownloadProgress,
   type Example,
 } from '../lib/fs/examples';
-import { loadExampleModel, openExample, openExampleOf } from '../lib/fs/example-open';
+import { SavedExampleError, loadExampleModel, openExample, openExampleOf } from '../lib/fs/example-open';
 import { useAppStore } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import {
@@ -26,6 +27,7 @@ import { holdFocus } from '../lib/ui/focus';
 import { isTauri } from '../lib/desktop/updater';
 import { OfflineAssetsError } from '../lib/offline/assets';
 import {
+  SAVED_COPY_REMOVED,
   VIEWER_OFFLINE_NOTE_ID,
   downloadLabel,
   failureText,
@@ -135,9 +137,25 @@ export function ExamplesPanel({ onOpenPanel }: { onOpenPanel?(p: 'run' | 'segmen
     );
   }, []);
 
+  /**
+   * A saved copy that is not the file the list names: its files go, and the
+   * row is "Download and open" again with one sentence saying why.
+   */
+  const dropSavedCopy = useCallback(
+    async (ex: Example): Promise<void> => {
+      await deleteExampleFiles(ex.id);
+      await refresh();
+      setFailure(ex.id, SAVED_COPY_REMOVED);
+      focusRow(ex.id);
+    },
+    [refresh, setFailure, focusRow]
+  );
+
   const open = useCallback(
     async (ex: Example): Promise<void> => {
-      setActive({ id: ex.id, phase: 'open' });
+      // A download that is running keeps its bar: this open (the example that
+      // comes with the app, asked for from Home) does not wait for it.
+      setActive((a) => (a?.phase === 'download' ? a : { id: ex.id, phase: 'open' }));
       setFailure(ex.id, null);
       try {
         if (await openExample(ex)) {
@@ -146,21 +164,24 @@ export function ExamplesPanel({ onOpenPanel }: { onOpenPanel?(p: 'run' | 'segmen
           holdFocus(() => nextStep.current);
         }
       } catch (e) {
+        if (e instanceof SavedExampleError) await dropSavedCopy(ex);
         // The viewer is not saved for offline use: the viewer says so itself, once.
-        if (!(e instanceof OfflineAssetsError) && !useAppStore.getState().viewerUnavailable) {
+        else if (!(e instanceof OfflineAssetsError) && !useAppStore.getState().viewerUnavailable) {
           setFailure(ex.id, failureMessage('open the example', e));
         }
       } finally {
-        setActive(null);
+        setActive((a) => (a?.phase === 'download' ? a : null));
       }
     },
-    [setFailure]
+    [setFailure, dropSavedCopy]
   );
 
   const download = useCallback(
     async (ex: Example): Promise<void> => {
       const ctl = new AbortController();
       abort.current = ctl;
+      // The study open now: if another is opened while this downloads, the download does not replace it.
+      const studyAtStart = useAppStore.getState().volume;
       const bar = statusBar();
       const size = missingBytes(ex);
       setFailure(ex.id, null);
@@ -190,6 +211,12 @@ export function ExamplesPanel({ onOpenPanel }: { onOpenPanel?(p: 'run' | 'segmen
         await refresh();
       }
       if (result === 'done') {
+        setActive(null);
+        if (useAppStore.getState().volume !== studyAtStart) {
+          // Another study was opened meanwhile: that one stays. The row now says "Saved on this device" with Open.
+          setAnnouncement(`${ex.name} is saved on this device.`);
+          return;
+        }
         // "Download and open": it opens by itself.
         await open(ex);
         return;
@@ -213,12 +240,13 @@ export function ExamplesPanel({ onOpenPanel }: { onOpenPanel?(p: 'run' | 'segmen
         // The Run panel starts as soon as it has re-rendered with the model.
         window.dispatchEvent(new Event(RUN_MODEL_EVENT));
       } catch (e) {
-        setFailure(ex.id, failureMessage('load the example model', e));
+        if (e instanceof SavedExampleError) await dropSavedCopy(ex);
+        else setFailure(ex.id, failureMessage('load the example model', e));
       } finally {
         setActive(null);
       }
     },
-    [onOpenPanel, setFailure]
+    [onOpenPanel, setFailure, dropSavedCopy]
   );
 
   // An example asked for from Home, the empty viewer or a recent file: taken
@@ -233,7 +261,9 @@ export function ExamplesPanel({ onOpenPanel }: { onOpenPanel?(p: 'run' | 'segmen
     return () => window.removeEventListener(REOPEN_EVENT, take);
   }, []);
   useEffect(() => {
-    if (requested === null || active) return;
+    if (requested === null) return;
+    // An open or a model load ends in a moment: wait for it. A download can take minutes: do not.
+    if (active && active.phase !== 'download') return;
     const ex = exampleById(requested);
     if (!ex || (ex.files.length > 0 && saved === null)) return;
     setRequested(null);
@@ -243,8 +273,6 @@ export function ExamplesPanel({ onOpenPanel }: { onOpenPanel?(p: 'run' | 'segmen
   }, [requested, active, saved, current, missingBytes, viewerUnavailable, open, focusRow]);
 
   const busy = active !== null;
-  // One primary button in the panel: the next step once an example is open, else the first row's Open.
-  const primaryId = current ? null : EXAMPLES[0]!.id;
 
   return (
     <div data-testid="examples-panel">
@@ -269,7 +297,6 @@ export function ExamplesPanel({ onOpenPanel }: { onOpenPanel?(p: 'run' | 'segmen
             online={online}
             viewerUnavailable={viewerUnavailable}
             hasStudy={volume !== null}
-            primary={primaryId === ex.id}
             failure={failures[ex.id] ?? null}
             nextStep={nextStep}
             onOpen={() => void open(ex)}
@@ -317,7 +344,6 @@ function ExampleRow({
   online,
   viewerUnavailable,
   hasStudy,
-  primary,
   failure,
   nextStep,
   onOpen,
@@ -339,7 +365,6 @@ function ExampleRow({
   online: boolean;
   viewerUnavailable: boolean;
   hasStudy: boolean;
-  primary: boolean;
   failure: string | null;
   nextStep: RefObject<HTMLButtonElement>;
   onOpen(): void;
@@ -409,7 +434,14 @@ function ExampleRow({
           <span className="min-w-0 text-caption text-muted tabular-nums" data-testid="example-progress-text">
             {text}
           </span>
-          <Button size="sm" className="shrink-0" onClick={onCancel} data-reopen={reopen}>
+          <Button
+            size="sm"
+            className="shrink-0"
+            onClick={onCancel}
+            data-reopen={reopen}
+            id={`${titleId}-cancel`}
+            aria-labelledby={`${titleId}-cancel ${titleId}`}
+          >
             Cancel
           </Button>
         </div>
@@ -423,7 +455,7 @@ function ExampleRow({
       ? modelOnly
         ? 'Load'
         : 'Open'
-      : failure
+      : failure && failure !== SAVED_COPY_REMOVED
         ? 'Try again'
         : modelOnly
           ? 'Download and load'
@@ -446,11 +478,16 @@ function ExampleRow({
           </span>
           <Button
             size="sm"
-            variant={primary ? 'primary' : 'secondary'}
+            // Never the primary button: with nothing open that is the viewer's "Choose files",
+            // and once an example is open it is that row's next step.
+            variant="secondary"
             className="shrink-0"
             onClick={savedHere ? onOpen : onDownload}
             disabled={disabled}
             aria-busy={opening || undefined}
+            // Six rows, one button each: the name says which ("Download and open Abdominal CT").
+            id={`${titleId}-do`}
+            aria-labelledby={`${titleId}-do ${titleId}`}
             aria-describedby={cn(`${titleId}-size`, savedHere && blockedByViewer && VIEWER_OFFLINE_NOTE_ID)}
             data-reopen={reopen}
           >

@@ -4,6 +4,7 @@
  * UnknownError; IndexedDB open or put fails). Small session data (benchmark
  * results, audit log, example kits) is kept in memory; caches are skipped.
  */
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDirectory, setStorageEnv } from '../src/lib/fs/storage-probe';
 import { appendRecord, appendRecords, clearRecords, listRecords } from '../src/lib/benchmark/store';
@@ -104,18 +105,19 @@ describe('audit log without OPFS', () => {
 });
 
 describe('example kits without OPFS', () => {
-  const fakeFetch = () =>
+  // The real files of this repository: a download is kept only when it is the listed file.
+  const repoFetch = () =>
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) => new Response(new TextEncoder().encode(`bytes of ${url.split('/').pop()}`)))
+      vi.fn(async (url: string) => new Response(new Uint8Array(readFileSync(`examples/${url.split('/').pop()}`))))
     );
 
   it('downloads a radiology example into memory', async () => {
     blockedOpfs();
-    fakeFetch();
-    expect(await downloadExample('brain-mr-mni')).toBe('done');
-    expect((await listExampleFiles('brain-mr-mni'))[0]!.bytes).toBeGreaterThan(0);
-    expect(await readExample('mni152.nii.gz')).not.toBeNull();
+    repoFetch();
+    expect(await downloadExample('avm-threshold')).toBe('done');
+    expect((await listExampleFiles('avm-threshold')).map((f) => f.bytes)).toEqual([474_370, 310, 531]);
+    expect((await readExample('CT_AVM.nii.gz'))?.byteLength).toBe(474_370);
   });
 });
 

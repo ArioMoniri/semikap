@@ -72,7 +72,8 @@ test.describe('with no third-party hosts', () => {
     const bundled = shippedRow(page);
     await expect(bundled).toHaveCount(1);
     await expect(bundled).toContainText(EXAMPLE_CT.rowName);
-    await expect(bundled).toContainText('Chest CT: Lung-PET-CT-Dx (Li et al. 2020, TCIA) via NCI Imaging Data Commons, CC BY 4.0, modified.');
+    // The row's title says "Chest CT"; the line under it is the credit its licence asks for.
+    await expect(bundled).toContainText('Lung-PET-CT-Dx (Li et al. 2020, TCIA) via NCI Imaging Data Commons, CC BY 4.0, modified.');
     await expect(page.getByTestId('examples-panel')).not.toContainText(/synthetic|made up|phantom/i);
 
     // Next step: focus waits on "Run the example model", even after the viewer has
@@ -128,7 +129,7 @@ test.describe('with no third-party hosts', () => {
     await waitForViewer(page);
     await page.getByRole('tab', { name: 'Open' }).click();
     await page.getByRole('radio', { name: 'Examples' }).click();
-    await shippedRow(page).getByRole('button', { name: 'Open', exact: true }).click();
+    await shippedRow(page).getByRole('button', { name: `Open ${EXAMPLE_CT.rowName}`, exact: true }).click();
     await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
     await page.getByRole('tab', { name: 'Run' }).click();
     const manifest = JSON.parse(readFileSync('examples/offline/threshold_demo.json', 'utf8')) as Record<string, unknown>;
@@ -205,7 +206,7 @@ test.describe('offline, with the service worker installed', () => {
       await expect(viewer).toContainText(VIEWER_NOT_SAVED);
       await expect(study(page)).toContainText('Viewer not available offline');
       // The example cannot open: its button is disabled and points to that one sentence.
-      const open = shippedRow(page).getByRole('button', { name: 'Open', exact: true });
+      const open = shippedRow(page).getByRole('button', { name: `Open ${EXAMPLE_CT.rowName}`, exact: true });
       await expect(open).toBeDisabled({ timeout: 10_000 });
       expect(Date.now() - t0).toBeLessThan(25_000);
       await expect(open).not.toHaveAttribute('aria-busy', 'true');
@@ -241,7 +242,7 @@ test.describe('offline, with the service worker installed', () => {
       )
       .toBe(true);
     await context.setOffline(true);
-    const open = shippedRow(page).getByRole('button', { name: 'Open', exact: true });
+    const open = shippedRow(page).getByRole('button', { name: `Open ${EXAMPLE_CT.rowName}`, exact: true });
     try {
       // No reload: the page keeps running as it was. "CT scan" tries to open the example at once.
       const t0 = Date.now();
@@ -280,7 +281,7 @@ test.describe('offline, with the service worker installed', () => {
     await page.reload();
     await waitForViewer(page);
     await page.getByRole('radio', { name: 'Examples' }).click();
-    await shippedRow(page).getByRole('button', { name: 'Open', exact: true }).click();
+    await shippedRow(page).getByRole('button', { name: `Open ${EXAMPLE_CT.rowName}`, exact: true }).click();
     await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
     await page.getByRole('button', { name: 'Run the example model' }).click();
     const frame = await ohifFrame(page);
@@ -391,10 +392,10 @@ test.describe('offline, with the service worker installed', () => {
       await page.getByRole('tab', { name: 'Open' }).click();
       await page.getByRole('radio', { name: 'Examples' }).click();
       // Offline: the shipped example opens, the downloads say they need a connection.
-      const downloads = page.getByRole('button', { name: /^Download and (open|load)$/ });
+      const downloads = page.getByRole('button', { name: /^Download and (open|load) / });
       await expect(downloads).toHaveCount(5);
       for (const b of await downloads.all()) await expect(b).toBeDisabled();
-      await shippedRow(page).getByRole('button', { name: 'Open', exact: true }).click();
+      await shippedRow(page).getByRole('button', { name: `Open ${EXAMPLE_CT.rowName}`, exact: true }).click();
       await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
       await expect(study(page)).toContainText(EXAMPLE_CT.dimsText);
       await page.getByRole('button', { name: 'Run the example model' }).click();

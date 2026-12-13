@@ -63,6 +63,11 @@ test('a first run (nothing stored, no hash) lands on Home', async ({ page }) => 
   await expect(checklist(page).getByRole('button')).toHaveText(['CT scan', 'Tissue slide', 'Hide this list']);
   await expect(checklist(page).getByTestId('home-example-ct')).toHaveCount(1);
   await expect(checklist(page).getByTestId('home-example-slide')).toHaveCount(1);
+  // Both examples are CC BY images: each one's credit is shown where it is offered.
+  await expect(checklist(page).getByTestId('home-example-credit')).toContainText('Lung-PET-CT-Dx');
+  await expect(checklist(page).getByTestId('home-example-slide-credit')).toHaveText(
+    'Tissue slide: CPTAC-COAD, NCI Imaging Data Commons (IDC), CC BY 4.0, modified.',
+  );
   await expect(checklist(page).getByRole('button', { name: 'Start' })).toHaveCount(0);
   await expect(home(page)).toContainText('Images, masks and results stay on this device.');
   await expect(home(page)).toContainText('Nothing yet.');

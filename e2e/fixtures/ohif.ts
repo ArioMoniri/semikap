@@ -79,7 +79,7 @@ export function shippedExampleRow(page: Page): Locator {
  */
 export async function openShippedExample(page: Page): Promise<void> {
   await page.getByRole('radio', { name: 'Examples' }).click();
-  await shippedExampleRow(page).getByRole('button', { name: 'Open', exact: true }).click();
+  await shippedExampleRow(page).getByRole('button', { name: `Open ${EXAMPLE_CT.rowName}`, exact: true }).click();
   await expect(page.getByRole('status', { name: 'Study' })).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
 }
 

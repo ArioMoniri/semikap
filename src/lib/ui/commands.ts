@@ -1028,7 +1028,11 @@ export interface RecentEntry {
   command: Command;
   /** "Image", "Model". */
   kindLabel: string;
-  /** "Load again" when it reloads at once, "Open again…" otherwise (an example opens at once; a file has to be chosen). */
+  /**
+   * "Load again" for a model that reloads at once, "Open again" for an example
+   * (it opens with no further step), "Open again…" for a file that has to be
+   * chosen again: the ellipsis says there is one more step.
+   */
   label: string;
   /** "2 h ago", "yesterday". */
   relative: string;
@@ -1078,7 +1082,7 @@ export function recentEntries(files: readonly RecentFile[], opts: RecentOptions 
       file: f,
       command,
       kindLabel,
-      label: reload ? 'Load again' : 'Open again…',
+      label: reload ? 'Load again' : f.path.startsWith('example:') ? 'Open again' : 'Open again…',
       relative,
       full: formatLocalDateTime(f.loadedAt),
       iso: f.loadedAt,

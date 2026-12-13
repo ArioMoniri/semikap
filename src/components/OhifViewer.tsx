@@ -22,6 +22,8 @@ interface Props {
   onOpenExample(): void;
   /** Show the list of examples in the side panel. */
   onMoreExamples(): void;
+  /** Open › Examples is on screen: its first row already shows the example's credit. */
+  examplesListShown?: boolean;
 }
 
 const IMAGE_ACCEPT: Record<string, string[]> = {
@@ -37,7 +39,7 @@ const IMAGE_ACCEPT: Record<string, string[]> = {
  * uses for SAM prompts are added to that mode by ohif/app-config.js, so there
  * is no mode switch that could drop unsaved labelmaps.
  */
-export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples }: Props) {
+export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, examplesListShown = false }: Props) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const volume = useAppStore((s) => s.volume);
   const ready = useAppStore((s) => s.viewerReady);
@@ -231,10 +233,13 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples }: Pr
                 }
               >
                 Drop DICOM, NIfTI or NRRD files here, or choose Open in the side panel.
-                {/* The example is a CC BY image: its credit is shown where it is offered. */}
-                <span data-testid="viewer-example-credit" className="mt-2 block text-caption text-subtle">
-                  The example. {SHIPPED_EXAMPLE.summary}
-                </span>
+                {/* The example is a CC BY image: its credit is shown where it is offered. While the
+                    examples list is shown beside the viewer, the list's first row carries it. */}
+                {!examplesListShown && (
+                  <span data-testid="viewer-example-credit" className="mt-2 block text-caption text-subtle">
+                    The example is a chest CT. Credit: {SHIPPED_EXAMPLE.shortCredit}
+                  </span>
+                )}
               </EmptyState>
             ) : (
               <p className="text-body text-muted">Starting viewer…</p>

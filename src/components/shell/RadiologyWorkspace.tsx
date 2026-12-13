@@ -171,6 +171,7 @@ export function RadiologyWorkspace({
           onOpenPanel('open');
           showExamples();
         }}
+        examplesListShown={panel === 'open' && source === 'examples' && !nav.collapsed.radiology}
       />
       {inspectorOpen && <RadiologyInspector />}
     </main>

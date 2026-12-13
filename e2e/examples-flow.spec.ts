@@ -24,10 +24,13 @@ test.use({ serviceWorkers: 'block' });
 
 const EXAMPLE_HOST = 'https://raw.githubusercontent.com/**';
 const SIZE_LABEL = /(Comes with the app|\d+(\.\d+)? (KB|MB) download|Saved on this device)/;
-/** The real image the two files that are not in this repository are answered with (463 KB). */
-const STAND_IN = 'examples/CT_AVM.nii.gz';
+/** The download whose three files are all in this repository: a real head CT angiogram and its model. */
+const HEAD = 'Head CT angiogram';
+const HEAD_FILES = ['CT_AVM.nii.gz', 'threshold_seg.onnx', 'threshold_seg.json'];
 /** The credit shown wherever the example CT is offered (examples/real/SOURCES.json, attribution.short_text). */
 const CREDIT_LINE = 'Chest CT: Lung-PET-CT-Dx (Li et al. 2020, TCIA) via NCI Imaging Data Commons, CC BY 4.0, modified.';
+/** The first row's button: each of the six buttons is named with its row (review of #173, M3). */
+const OPEN_SHIPPED = `Open ${EXAMPLE_CT.rowName}`;
 const PROGRESS_TEXT = /\d+ (KB|MB) of \d+ (KB|MB)/;
 
 const home = (page: Page) => page.getByRole('main', { name: 'Home' });
@@ -45,8 +48,9 @@ const primaryButtons = (scope: Locator) => scope.locator('button.bg-accent-fill:
 /** The bytes the test answers a download with. */
 function exampleBytes(url: string): Buffer {
   const name = new URL(url).pathname.split('/').pop()!;
-  // Not in this repository: answered with a real CT that is (see the note at the top).
-  if (name === 'CT_Abdo.nii.gz' || name === 'mni152.nii.gz') return readFileSync(STAND_IN);
+  // The two images from niivue-demo-images are not in this repository. No test lets their
+  // download finish; if one did, the app would refuse this answer (it is not the listed file).
+  if (name === 'CT_Abdo.nii.gz' || name === 'mni152.nii.gz') return Buffer.from('not in this repository');
   return readFileSync(`examples/${name}`);
 }
 
@@ -146,6 +150,8 @@ test.describe('from Home', () => {
     await expect(home(page).getByTestId('home-example-ct')).toBeVisible();
     // The CT is a CC BY image: its credit is on Home, beside the button that opens it.
     await expect(home(page).getByTestId('home-example-credit')).toHaveText(CREDIT_LINE);
+    // The tissue slide is a CC BY image too: its credit is beside the CT's (review of #173, M1).
+    await expect(home(page).getByTestId('home-example-slide-credit')).toHaveText('Tissue slide: CPTAC-COAD, NCI Imaging Data Commons (IDC), CC BY 4.0, modified.');
     expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => /recent|gettingStarted/.test(k)))).toEqual([]);
     // A person reads Home for a moment; the viewer starts in the background meanwhile.
     await viewerStarted(page);
@@ -198,28 +204,30 @@ test.describe('from Home', () => {
     await expect(errorList(page)).toHaveCount(0);
   });
 
-  test('criterion 13: after a reload, "Open again…" on Home opens the same example', async ({ page, context }) => {
+  test('criterion 13: after a reload, "Open again" on Home opens the same example', async ({ page, context }) => {
     const external = await serveExamples(context);
     await openExamples(page);
-    const brain = row(page, 'Brain MR template');
-    await brain.getByRole('button', { name: 'Download and open' }).click();
-    await expect(study(page)).toContainText('mni152.nii.gz', { timeout: 120_000 });
-    expect(external.map((u) => u.split('/').pop())).toEqual(['mni152.nii.gz']);
+    const head = row(page, HEAD);
+    await head.getByRole('button', { name: 'Download and open' }).click();
+    await expect(study(page)).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
+    expect(external.map((u) => u.split('/').pop())).toEqual(HEAD_FILES);
 
     await page.reload();
     await page.goto('/#/home');
-    const recent = home(page).getByRole('button', { name: 'mni152.nii.gz' });
-    await expect(recent).toContainText('Open again…');
+    const recent = home(page).getByRole('button', { name: 'CT_AVM.nii.gz' });
+    // No ellipsis: an example opens with no further step (a file of one's own says "Open again…").
+    await expect(recent).toContainText('Open again');
+    await expect(recent).not.toContainText('…');
     await expect(recent).toContainText('Review › Radiology › Open');
     await viewerStarted(page);
     await recent.click();
     // The same study, from the copy saved on this device: no second download, no file to choose.
-    await expect(study(page)).toContainText('mni152.nii.gz', { timeout: 10_000 });
-    expect(external).toHaveLength(1);
+    await expect(study(page)).toContainText('CT_AVM.nii.gz', { timeout: 10_000 });
+    expect(external).toHaveLength(HEAD_FILES.length);
     // Open remembers the source used last, and the row shows its next step.
     await expect(page.getByRole('radio', { name: 'Examples' })).toBeChecked();
-    await expect(brain).toContainText('Saved on this device');
-    await expect(brain.getByRole('button', { name: 'Outline a structure' })).toBeFocused();
+    await expect(head).toContainText('Saved on this device');
+    await expect(head.getByRole('button', { name: 'Run the example model' })).toBeFocused();
   });
 });
 
@@ -236,7 +244,7 @@ test.describe('the empty viewer', () => {
     await expect(viewer).not.toContainText('Data panel');
     await expect(viewer.getByRole('button')).toHaveText(['Choose files', 'Open the example', 'More examples']);
     // The example's credit is shown where it is offered.
-    await expect(viewer.getByTestId('viewer-example-credit')).toContainText(CREDIT_LINE);
+    await expect(viewer.getByTestId('viewer-example-credit')).toHaveText(`The example is a chest CT. Credit: ${CREDIT_LINE.replace('Chest CT: ', '')}`);
     // Open starts on Local for a first visit.
     await expect(page.getByRole('radio', { name: 'Local' })).toBeChecked();
 
@@ -296,18 +304,28 @@ test.describe('Open › Examples', () => {
     await expect(list(page).locator('select')).toHaveCount(0);
     await expect(list(page).getByRole('combobox')).toHaveCount(0);
     await expect(list(page).getByRole('listbox')).toHaveCount(0);
-    // One primary button: the example that needs no download.
-    await expect(primaryButtons(panel(page))).toHaveText('Open');
+    // One primary button on the screen while nothing is open: the viewer's "Choose files".
+    // The list's buttons are all secondary (review of #173, L6).
+    await expect(primaryButtons(panel(page))).toHaveCount(0);
+    await expect(primaryButtons(page.getByRole('region', { name: 'Image viewer' }))).toHaveText('Choose files');
+    // The credit is on screen once: in the first row, not a second time in the viewer (L1).
+    await expect(page.getByTestId('viewer-example-credit')).toHaveCount(0);
 
     // Each row says in one line what the image is, where it is from and its licence.
     // The first is the real chest CT, with the credit its licence (CC BY 4.0) asks for.
     await expect(rows(page).nth(0)).toContainText(EXAMPLE_CT.rowName);
-    await expect(rows(page).nth(0)).toContainText(CREDIT_LINE);
-    await expect(rows(page).nth(1)).toContainText('Real abdominal CT with a simple threshold model. From niivue-demo-images, BSD 2-Clause.');
-    await expect(rows(page).nth(2)).toContainText('From niivue-demo-images, BSD 2-Clause.');
+    // (The title says "Chest CT", so the line under it starts at the collection.)
+    await expect(rows(page).nth(0)).toContainText(CREDIT_LINE.replace('Chest CT: ', ''));
+    await expect(rows(page).nth(0)).not.toContainText('Chest CT: ');
+    // The three images taken from niivue-demo-images name their own origin, and no licence:
+    // that repository's BSD licence is not a statement about the images (review of #173, H2).
+    await expect(rows(page).nth(1)).toContainText('Real abdominal CT (3D Slicer sample CTA-cardio, via niivue-demo-images). Image terms not stated. Model CC0.');
+    await expect(rows(page).nth(2)).toContainText('Average T1 brain (ICBM 152 2009, McConnell Brain Imaging Centre, MNI), via niivue-demo-images. Image only.');
     // The head CT angiogram is not in Hounsfield units, and its row says so.
-    await expect(rows(page).nth(3)).toContainText('Head CT angiogram');
-    await expect(rows(page).nth(3)).toContainText('Real CT angiogram of the head, vessels only; values are not in HU.');
+    await expect(rows(page).nth(3)).toContainText(HEAD);
+    await expect(rows(page).nth(3)).toContainText('Real head CT angiogram; values are not in HU (IBIS PRISMDatabase, via niivue-demo-images). Image terms not stated.');
+    await expect(rows(page).nth(4)).toContainText('Image: as above.');
+    for (const i of [1, 2, 3, 4]) await expect(rows(page).nth(i)).not.toContainText(/BSD|CC BY/);
     await expect(page.getByTestId('examples-panel')).not.toContainText(/synthetic|made up|phantom|\bkit\b|\bbundle\b/i);
 
     // File names, delete and sources are behind one disclosure, closed at first.
@@ -320,13 +338,16 @@ test.describe('Open › Examples', () => {
     await expect(credits).toHaveCount(await rows(page).count());
     await expect(credits.nth(0)).toContainText('Chest CT from the collection Lung-PET-CT-Dx (Li, Wang, Li, Lu, HuangFu and Wang, 2020, The Cancer Imaging Archive');
     await expect(credits.nth(0)).toContainText('Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes were made:');
-    await expect(credits.nth(3)).toContainText('CT_AVM.nii.gz from github.com/niivue/niivue-demo-images (BSD 2-Clause, © 2022 Chris Rorden)');
-    await expect(credits.nth(1)).toContainText('CT_Abdo.nii.gz from github.com/niivue/niivue-demo-images (BSD 2-Clause, © 2022 Chris Rorden)');
-    await expect(credits.nth(2)).toContainText('mni152.nii.gz from github.com/niivue/niivue-demo-images (BSD 2-Clause, © 2022 Chris Rorden)');
+    await expect(credits.nth(3)).toContainText('names github.com/IbisNeuronav/PRISMDatabase (IBIS) as its origin. Neither states terms for this image.');
+    await expect(credits.nth(1)).toContainText('comes from a 3D Slicer example dataset (CTA-cardio). Terms for the image are not stated there.');
+    await expect(credits.nth(2)).toContainText('The atlas has its own terms of use, published by that centre; they were not re-read for this list.');
+    for (const i of [1, 2, 3]) {
+      await expect(credits.nth(i)).toContainText('The BSD 2-Clause licence of niivue-demo-images covers that repository; it is not a statement about this image.');
+    }
     await manage.click();
 
     // With an example open, its row turns into the next step: still one button and a size.
-    await shippedExampleRow(page).getByRole('button', { name: 'Open', exact: true }).click();
+    await shippedExampleRow(page).getByRole('button', { name: OPEN_SHIPPED, exact: true }).click();
     await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
     await expect(rows(page).nth(0).getByRole('button')).toHaveText('Run the example model');
     await check();
@@ -403,6 +424,8 @@ test.describe('Open › Examples', () => {
         const resp = await real(input, init);
         if (!resp.ok) return resp;
         const all = new Uint8Array(await resp.arrayBuffer());
+        // Only the image is slowed; the two small model files arrive as they are.
+        if (all.length < 10_000) return new Response(all, { status: 200, headers: { 'content-length': String(all.length) } });
         const part = Math.ceil(all.length / 20);
         let at = 0;
         let timer: ReturnType<typeof setInterval>;
@@ -428,31 +451,31 @@ test.describe('Open › Examples', () => {
       };
     });
     await openExamples(page);
-    const brain = row(page, 'Brain MR template');
-    await brain.getByRole('button', { name: 'Download and open' }).click();
-    const bar = brain.getByRole('progressbar');
-    const text = brain.getByTestId('example-progress-text');
+    const head = row(page, HEAD);
+    await head.getByRole('button', { name: 'Download and open' }).click();
+    const bar = head.getByRole('progressbar');
+    const text = head.getByTestId('example-progress-text');
     const now = async () => Number(await bar.getAttribute('aria-valuenow'));
 
-    // Bytes received so far of the size the server gave (the stand-in file is 463 KB).
-    await expect(text).toHaveText(/^\d+ KB of 463 KB$/);
+    // Bytes received so far of the three files' size (475,211 bytes: 464 KB).
+    await expect(text).toHaveText(/^\d+ KB of 464 KB$/);
     await expect.poll(now).toBeGreaterThan(0);
     const early = await now();
     expect(early).toBeLessThan(50);
     await expect(text).not.toContainText('left');
     // Later: further on, never backwards, and a time left once two seconds of data are in.
-    await expect(text).toHaveText(/^\d+ KB of 463 KB, about \d+ s left$/, { timeout: 5_000 });
+    await expect(text).toHaveText(/^\d+ KB of 464 KB, about \d+ s left$/, { timeout: 5_000 });
     const later = await now();
     expect(later).toBeGreaterThan(early);
     expect(later).toBeLessThanOrEqual(100);
     await expect(statusBar(page)).toContainText(/Downloading example \d+%/);
     // The bar's own text says the same to assistive technology.
-    await expect(bar).toHaveAttribute('aria-valuetext', /^\d+ %, \d+ KB of 463 KB/);
+    await expect(bar).toHaveAttribute('aria-valuetext', /^\d+ %, \d+ KB of 464 KB/);
 
     // It ends by itself: the study opens and the status bar lets go of the line.
-    await expect(study(page)).toContainText('mni152.nii.gz', { timeout: 120_000 });
+    await expect(study(page)).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
     await expect(statusBar(page)).not.toContainText('Downloading example');
-    await expect(brain.getByRole('progressbar')).toHaveCount(0);
+    await expect(head.getByRole('progressbar')).toHaveCount(0);
   });
 
   test('criterion 9: when the download ends the study opens by itself, with focus on the next step', async ({ page, context }) => {
@@ -460,32 +483,32 @@ test.describe('Open › Examples', () => {
     const clicks = await countClicks(page);
     await openExamples(page);
     const before = await clicks();
-    const abdo = row(page, 'Abdominal CT');
-    await abdo.getByRole('button', { name: 'Download and open' }).click();
-    await expect(study(page)).toContainText('CT_Abdo.nii.gz', { timeout: 120_000 });
+    const head = row(page, HEAD);
+    await head.getByRole('button', { name: 'Download and open' }).click();
+    await expect(study(page)).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
     // One click did it all.
     expect((await clicks()) - before).toBe(1);
     const frame = await ohifFrame(page);
     await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
-    const next = abdo.getByRole('button', { name: 'Run the example model' });
+    const next = head.getByRole('button', { name: 'Run the example model' });
     await expect(next).toBeFocused();
-    await expect(abdo.getByRole('button')).toHaveCount(1);
-    await expect(abdo.getByTestId('example-size')).toHaveText('Saved on this device');
+    await expect(head.getByRole('button')).toHaveCount(1);
+    await expect(head.getByTestId('example-size')).toHaveText('Saved on this device');
     await expect(primaryButtons(panel(page))).toHaveCount(1);
     // Start and end were announced, nothing in between is left.
-    await expect(announcement(page)).toHaveText('Abdominal CT is open.');
+    await expect(announcement(page)).toHaveText(`${HEAD} is open.`);
     // The three files, once each, in order; all saved.
-    expect(external.map((u) => u.split('/').pop())).toEqual(['CT_Abdo.nii.gz', 'liver_vessel_band.onnx', 'liver_vessel_band.json']);
-    expect(await savedFiles(page)).toEqual(['CT_Abdo.nii.gz', 'liver_vessel_band.json', 'liver_vessel_band.onnx']);
-    // The model that shares those files needs no download any more.
-    const liverModel = row(page, 'Threshold model, for your own CT');
-    await expect(liverModel.getByTestId('example-size')).toHaveText('Saved on this device');
-    await expect(liverModel.getByRole('button')).toHaveText('Load');
+    expect(external.map((u) => u.split('/').pop())).toEqual(HEAD_FILES);
+    expect(await savedFiles(page)).toEqual([...HEAD_FILES].sort());
+    // The row that shares the image needs only its own model now.
+    const second = row(page, 'Head CT angiogram, second model');
+    await expect(second.getByTestId('example-size')).toHaveText('1 KB download');
+    await expect(second.getByRole('button')).toHaveText('Download and open');
 
-    // Saved files can be removed under "Manage downloads"; the row then offers the download again.
+    // Saved files can be removed under "Manage downloads"; the row then offers the whole download again.
     await page.getByRole('button', { name: 'Manage downloads' }).click();
-    await page.getByRole('button', { name: 'Delete liver_vessel_band.onnx' }).click();
-    await expect(liverModel.getByTestId('example-size')).toHaveText('1 KB download');
+    await page.getByRole('button', { name: 'Delete CT_AVM.nii.gz' }).click();
+    await expect(second.getByTestId('example-size')).toHaveText('464 KB download');
     await page.getByRole('button', { name: 'Remove all downloaded examples' }).click();
     await expect(page.getByText('No example has been downloaded.')).toBeVisible();
     expect(await savedFiles(page)).toEqual([]);
@@ -495,16 +518,16 @@ test.describe('Open › Examples', () => {
   test('criterion 10: a failed download says so once, in the row, with one way on', async ({ page, context }) => {
     await serveExamples(context, { status: 404 });
     await openExamples(page);
-    const abdo = row(page, 'Abdominal CT');
-    await abdo.getByRole('button', { name: 'Download and open' }).click();
-    const alert = abdo.getByRole('alert');
+    const head = row(page, HEAD);
+    await head.getByRole('button', { name: 'Download and open' }).click();
+    const alert = head.getByRole('alert');
     await expect(alert).toHaveCount(1);
     await expect(alert).toHaveText('The download server answered 404. Try again later, or use the example that comes with the app.');
     await expect(alert).toContainText('404');
     await expect(alert).not.toContainText(';');
     await expect(alert).not.toContainText(/\.json|\.onnx|\.nii|https?:/);
-    await expect(abdo.getByRole('button')).toHaveText('Try again');
-    await expect(abdo.getByRole('button', { name: 'Try again' })).toBeFocused();
+    await expect(head.getByRole('button')).toHaveText('Try again');
+    await expect(head.getByRole('button', { name: 'Try again' })).toBeFocused();
     // One message in one place: no second copy in the shell's error list or in another row.
     await expect(page.getByRole('alert')).toHaveCount(1);
     await expect(errorList(page)).toHaveCount(0);
@@ -515,8 +538,8 @@ test.describe('Open › Examples', () => {
     // The server is back: "Try again" downloads and opens, and the message goes.
     await context.unroute(EXAMPLE_HOST);
     await serveExamples(context);
-    await abdo.getByRole('button', { name: 'Try again' }).click();
-    await expect(study(page)).toContainText('CT_Abdo.nii.gz', { timeout: 120_000 });
+    await head.getByRole('button', { name: 'Try again' }).click();
+    await expect(study(page)).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
     await expect(page.getByRole('alert')).toHaveCount(0);
   });
 
@@ -530,13 +553,13 @@ test.describe('Open › Examples', () => {
       return route.fulfill({ status: 200, body, headers: { 'content-length': String(body.length), 'access-control-allow-origin': '*' } });
     });
     await openExamples(page);
-    const abdo = row(page, 'Abdominal CT');
-    await abdo.getByRole('button', { name: 'Download and open' }).click();
-    await expect(abdo.getByRole('alert')).toHaveText('The connection was lost. 1 of 3 files saved.');
-    await expect(abdo.getByRole('button')).toHaveText('Try again');
+    const head = row(page, HEAD);
+    await head.getByRole('button', { name: 'Download and open' }).click();
+    await expect(head.getByRole('alert')).toHaveText('The connection was lost. 1 of 3 files saved.');
+    await expect(head.getByRole('button')).toHaveText('Try again');
     // What is left to download is the two small files.
-    await expect(abdo.getByTestId('example-size')).toHaveText('1 KB download');
-    expect(await savedFiles(page)).toEqual(['CT_Abdo.nii.gz']);
+    await expect(head.getByTestId('example-size')).toHaveText('1 KB download');
+    expect(await savedFiles(page)).toEqual(['CT_AVM.nii.gz']);
     await expect(page.getByRole('alert')).toHaveCount(1);
   });
 
@@ -574,7 +597,7 @@ test.describe('Open › Examples', () => {
     await openExamples(page);
     await context.setOffline(true);
     try {
-      const downloads = page.getByRole('button', { name: /^Download and (open|load)$/ });
+      const downloads = page.getByRole('button', { name: /^Download and (open|load) / });
       await expect(downloads).toHaveCount(5);
       for (const b of await downloads.all()) await expect(b).toBeDisabled();
       for (const r of await rows(page).filter({ has: downloads }).all()) await expect(r).toContainText('Needs a network connection');
@@ -583,7 +606,7 @@ test.describe('Open › Examples', () => {
       // The size is the button's description, so a screen reader hears why it is disabled.
       await expect(row(page, 'Abdominal CT').getByRole('button')).toHaveAccessibleDescription('Needs a network connection (7.4 MB).');
       // The example that comes with the app needs none.
-      await expect(shippedExampleRow(page).getByRole('button', { name: 'Open', exact: true })).toBeEnabled();
+      await expect(shippedExampleRow(page).getByRole('button', { name: OPEN_SHIPPED, exact: true })).toBeEnabled();
       await expect(page.getByTestId('examples-panel').getByRole('alert')).toHaveCount(0);
     } finally {
       await context.setOffline(false);
@@ -591,6 +614,121 @@ test.describe('Open › Examples', () => {
     // Back online, the downloads are offered again.
     await expect(row(page, 'Abdominal CT').getByRole('button', { name: 'Download and open' })).toBeEnabled();
     await expect(row(page, 'Abdominal CT').getByTestId('example-size')).toHaveText('7.4 MB download');
+  });
+
+  test('an error page answered with 200 is not saved as the example: one sentence, "Try again", nothing kept', async ({
+    page,
+    context,
+  }) => {
+    // What a proxy or a sign-in wall sends: status 200 and a page instead of the file.
+    await context.route(EXAMPLE_HOST, (route) =>
+      route.fulfill({
+        status: 200,
+        body: '<!doctype html><html><body><h1>Sign in to continue</h1></body></html>',
+        headers: { 'content-type': 'text/html', 'access-control-allow-origin': '*' },
+      }),
+    );
+    await openExamples(page);
+    const head = row(page, HEAD);
+    await head.getByRole('button', { name: 'Download and open' }).click();
+    const alert = head.getByRole('alert');
+    await expect(alert).toHaveText('The download was not the expected file, so nothing was saved. Try again.');
+    await expect(page.getByRole('alert')).toHaveCount(1);
+    await expect(head).toHaveAttribute('data-state', 'download');
+    await expect(head.getByRole('button')).toHaveText('Try again');
+    await expect(head.getByTestId('example-size')).toHaveText('464 KB download');
+    await expect(study(page)).toContainText('No study open');
+    expect(await savedFiles(page)).toEqual([]);
+    await expect(errorList(page)).toHaveCount(0);
+
+    // The real files: "Try again" downloads and opens, and the message goes.
+    await context.unroute(EXAMPLE_HOST);
+    await serveExamples(context);
+    await head.getByRole('button', { name: 'Try again' }).click();
+    await expect(study(page)).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+
+  test('a file cut short is not saved, even when the server\'s size agrees with what came', async ({ page, context }) => {
+    await context.route(EXAMPLE_HOST, (route) => {
+      const whole = exampleBytes(route.request().url());
+      const body = whole.subarray(0, Math.min(whole.length, 200_000));
+      return route.fulfill({ status: 200, body, headers: { 'content-length': String(body.length), 'access-control-allow-origin': '*' } });
+    });
+    await openExamples(page);
+    const head = row(page, HEAD);
+    await head.getByRole('button', { name: 'Download and open' }).click();
+    await expect(head.getByRole('alert')).toHaveText('The download was not the expected file, so nothing was saved. Try again.');
+    await expect(page.getByTestId('examples-panel')).not.toContainText('Failed to fetch');
+    await expect(head.getByRole('button')).toHaveText('Try again');
+    expect(await savedFiles(page)).toEqual([]);
+    await expect(study(page)).toContainText('No study open');
+  });
+
+  test('a saved copy that is not the listed file is removed when opened, and the row offers the download again', async ({
+    page,
+    context,
+  }) => {
+    const external = await serveExamples(context);
+    await page.goto('/#/review/radiology/open');
+    await waitForViewer(page);
+    // What a version before this check could leave behind: an error page saved under the image's name.
+    await page.evaluate(async (files) => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle('tamias-examples', { create: true });
+      for (const [name, text] of files) {
+        const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+        await w.write(text);
+        await w.close();
+      }
+    }, HEAD_FILES.map((n) => [n, '<html>Not Found</html>'] as const));
+    await page.getByRole('radio', { name: 'Examples' }).click();
+    const head = row(page, HEAD);
+    await expect(head.getByTestId('example-size')).toHaveText('Saved on this device');
+    await head.getByRole('button', { name: `Open ${HEAD}`, exact: true }).click();
+
+    await expect(head.getByRole('alert')).toHaveText('The saved copy could not be read and was removed. Download it again.');
+    await expect(page.getByRole('alert')).toHaveCount(1);
+    await expect(head).toHaveAttribute('data-state', 'download');
+    const again = head.getByRole('button', { name: `Download and open ${HEAD}`, exact: true });
+    await expect(again).toBeFocused();
+    await expect(head.getByTestId('example-size')).toHaveText('464 KB download');
+    expect(await savedFiles(page)).toEqual([]);
+    await expect(study(page)).toContainText('No study open');
+    await expect(errorList(page)).toHaveCount(0);
+    expect(external).toEqual([]);
+
+    // One press: the real files are fetched and the study opens.
+    await again.click();
+    await expect(study(page)).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(await savedFiles(page)).toEqual([...HEAD_FILES].sort());
+  });
+
+  test('"CT scan" during a download opens at once, and the finished download does not replace it', async ({ page, context }) => {
+    // The download's answers are held back for 8 s.
+    await serveExamples(context, { delayMs: 8_000 });
+    await openExamples(page);
+    const head = row(page, HEAD);
+    await head.getByRole('button', { name: 'Download and open' }).click();
+    await expect(head.getByRole('progressbar')).toBeVisible();
+
+    // Home, then "CT scan": the example that comes with the app does not wait for the download.
+    await page.evaluate(() => void (window.location.hash = '#/home'));
+    await home(page).getByTestId('home-example-ct').click();
+    await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 7_000 });
+    // The download goes on meanwhile, with its bar.
+    await expect(head.getByRole('progressbar')).toBeVisible();
+
+    // When it ends, the study the reader opened stays; the row is saved, with Open.
+    await expect(head.getByTestId('example-size')).toHaveText('Saved on this device', { timeout: 60_000 });
+    await expect(head.getByRole('button')).toHaveText('Open');
+    await expect(announcement(page)).toHaveText(`${HEAD} is saved on this device.`);
+    await page.waitForTimeout(1_500);
+    await expect(study(page)).toContainText(EXAMPLE_CT.fileName);
+    await expect(study(page)).not.toContainText('CT_AVM.nii.gz');
+    expect(await savedFiles(page)).toEqual([...HEAD_FILES].sort());
+    await expect(page.getByRole('alert')).toHaveCount(0);
   });
 
   test('every row is reached and used from the keyboard, in order', async ({ page, context }) => {
@@ -604,9 +742,20 @@ test.describe('Open › Examples', () => {
       // The focus ring shows.
       expect(await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)).not.toBe('none');
     }
+    // Each button is named with its row, so no two of the six have the same name (review of #173, M3).
+    const names = [
+      OPEN_SHIPPED,
+      'Download and open Abdominal CT',
+      'Download and open Brain MR template',
+      `Download and open ${HEAD}`,
+      'Download and open Head CT angiogram, second model',
+      'Download and load Threshold model, for your own CT',
+    ];
+    for (const [i, name] of names.entries()) await expect(rows(page).nth(i).getByRole('button')).toHaveAccessibleName(name);
+    expect(new Set(names).size).toBe(6);
     // Back to the first row; Enter opens it.
     for (let i = 0; i < expected.length - 1; i++) await page.keyboard.press('Shift+Tab');
-    await expect(shippedExampleRow(page).getByRole('button', { name: 'Open', exact: true })).toBeFocused();
+    await expect(shippedExampleRow(page).getByRole('button', { name: OPEN_SHIPPED, exact: true })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
     await expect(page.getByRole('button', { name: 'Run the example model' })).toBeFocused();
@@ -641,15 +790,21 @@ test.describe('Open › Examples', () => {
   test('the palette lists all examples and opens the example CT', async ({ page }) => {
     const palette = page.getByRole('dialog', { name: 'Command palette' });
     const field = palette.getByRole('combobox', { name: 'Search or run a command' });
+    // The shortcut is pressed again if the app was not listening yet (right after a load).
+    const openPalette = () =>
+      expect(async () => {
+        if (!(await palette.isVisible())) await page.keyboard.press('Control+K');
+        await expect(field).toBeFocused({ timeout: 1000 });
+      }).toPass();
     await page.goto('/#/evaluate/leaderboard');
-    await page.keyboard.press('Control+K');
+    await openPalette();
     await field.fill('radiology examples');
     await expect(palette.getByRole('option', { selected: true })).toContainText('See all radiology examples');
     await page.keyboard.press('Enter');
     await expect(page.getByRole('radio', { name: 'Examples' })).toBeChecked();
     await expect(list(page)).toBeFocused();
 
-    await page.keyboard.press('Control+K');
+    await openPalette();
     await field.fill('example ct');
     await expect(palette.getByRole('option', { selected: true })).toContainText('Open the example CT');
     await page.keyboard.press('Enter');

@@ -50,5 +50,15 @@ export const SHIPPED_EXAMPLE_TEXT = {
   },
 } as const;
 
+/**
+ * The short credit without its leading "Chest CT: ", for places that have
+ * just named the image (the row titled "Chest CT", "The example is a chest
+ * CT.").
+ */
+export const shippedShortCredit = (): string => {
+  const { name, summary } = SHIPPED_EXAMPLE_TEXT;
+  return summary.startsWith(`${name}: `) ? summary.slice(name.length + 2) : summary;
+};
+
 /** Path hint of an example's study: `example:<id>` (recent files reopen it by this). */
 export const exampleHint = (id: string): string => `example:${id}`;

@@ -5,6 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   ETA_AFTER_MS,
+  DOWNLOAD_NOT_THE_FILE,
+  SAVED_COPY_REMOVED,
   VIEWER_NOT_SAVED,
   downloadLabel,
   failureText,
@@ -81,6 +83,7 @@ describe('a download that stopped', () => {
     { kind: 'server', status: 404 },
     { kind: 'server', status: 503 },
     { kind: 'storage', bytes: 7_753_434 },
+      { kind: 'corrupt' },
   ];
 
   it('says what happened in one or two plain sentences', () => {
@@ -90,6 +93,7 @@ describe('a download that stopped', () => {
       'The download server answered 404. Try again later, or use the example that comes with the app.',
       'The download server answered 503. Try again later, or use the example that comes with the app.',
       'Not enough browser storage. This example needs 7.4 MB.',
+      'The download was not the expected file, so nothing was saved. Try again.',
     ]);
   });
 
@@ -112,6 +116,16 @@ describe('a download that stopped', () => {
       // No list of failures strung together with semicolons (one clause after one is fine).
       expect(t.split(';').length).toBeLessThanOrEqual(2);
       expect(t).not.toMatch(/\bkit\b|\bbundle\b/i);
+    }
+  });
+
+  it('says in plain words that a download was not the expected file, and that a bad saved copy was removed', () => {
+    expect(failureText({ kind: 'corrupt' })).toBe('The download was not the expected file, so nothing was saved. Try again.');
+    expect(failureText({ kind: 'corrupt' }, false)).toBe(DOWNLOAD_NOT_THE_FILE);
+    expect(SAVED_COPY_REMOVED).toBe('The saved copy could not be read and was removed. Download it again.');
+    for (const t of [DOWNLOAD_NOT_THE_FILE, SAVED_COPY_REMOVED]) {
+      expect(t.length, t).toBeLessThanOrEqual(120);
+      expect(t).not.toMatch(/sha|hash|checksum|corrupt|\.nii|https?:/i);
     }
   });
 

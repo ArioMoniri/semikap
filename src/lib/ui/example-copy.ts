@@ -69,8 +69,16 @@ export function failureText(f: DownloadFailure, online = true): string {
       return `The download server answered ${f.status}. Try again later, or use the example that comes with the app.`;
     case 'storage':
       return `Not enough browser storage. This example needs ${formatBytes(f.bytes)}.`;
+    case 'corrupt':
+      return DOWNLOAD_NOT_THE_FILE;
   }
 }
+
+/** A download that is not the file the list names (wrong size or SHA-256). Nothing was kept. */
+export const DOWNLOAD_NOT_THE_FILE = 'The download was not the expected file, so nothing was saved. Try again.';
+
+/** A saved example that could not be read: its files were removed and the row offers the download again. */
+export const SAVED_COPY_REMOVED = 'The saved copy could not be read and was removed. Download it again.';
 
 /** Said once, in the viewer, when it is not saved for offline use and there is no network. */
 export const VIEWER_NOT_SAVED = 'The viewer is not saved for offline use yet. Connect once, then it works offline.';

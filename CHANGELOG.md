@@ -501,7 +501,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   disabled and the viewer says so once. Saved files, delete, and sources and licences are under
   "Manage downloads". Open remembers the source used last (Local, Examples or the public archive)
   for each profile, and a recent example on Home opens that example again at once. Downloads still
-  come from raw.githubusercontent.com only; no new host.
+  come from raw.githubusercontent.com only; no new host. A download is kept only when it is the
+  listed file: its size and SHA-256 are checked in the browser before anything is written, so an
+  error page, a cut-off file or another file under the same name is never shown as "Saved on this
+  device" (the row says "The download was not the expected file, so nothing was saved. Try
+  again."). A saved copy that fails the same check when opened is removed, and the row offers the
+  download again. The rows of the three images taken from niivue-demo-images name each image's own
+  origin and no licence: that repository's BSD licence is not a statement about the images. If
+  another study is opened while an example downloads, the download is saved but does not replace
+  it, and "CT scan" on Home opens at once during a download. Each of the six buttons is named with
+  its row ("Download and open Abdominal CT"). Home shows the tissue slide's credit beside the CT's.
+  A recent example says "Open again" without an ellipsis, since nothing more has to be chosen.
   Home is shorter: the six "Also" links are behind one "More tasks" disclosure, and a task card's
   "Opens …" path shows on hover or keyboard focus (screen readers always get it).
   `examples/README.md` now states the licence the source repository really has: BSD 2-Clause for

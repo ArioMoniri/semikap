@@ -153,6 +153,13 @@ export const BUNDLED_SLIDE_CREDIT = (() => {
   };
 })();
 
+/**
+ * The slide's credit in one line, shown where it is offered beside the CT's
+ * (Home's Get started): what it is, collection, archive, licence, and that it
+ * was changed. Built from the sidecar's fields, like the row's source and licence.
+ */
+export const BUNDLED_SLIDE_SHORT_CREDIT = `Tissue slide: ${BUNDLED_SLIDE.source}, ${BUNDLED_SLIDE.license}, modified.`;
+
 /** True when the open slide is the bundled example. */
 export function isBundledSlide(slide: { hint: string } | null): boolean {
   return slide?.hint === BUNDLED_SLIDE_HINT;

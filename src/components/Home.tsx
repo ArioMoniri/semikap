@@ -51,6 +51,7 @@ import {
   type StepId,
 } from '../lib/ui/getting-started';
 import { SHIPPED_EXAMPLE } from '../lib/fs/shipped-example';
+import { BUNDLED_SLIDE_SHORT_CREDIT } from '../lib/fs/bundled-examples';
 import { PRIVACY_NOTE } from '../lib/ui/privacy';
 import { formatLocalMinute } from '../lib/ui/format';
 import { cn } from '../lib/ui/cn';
@@ -339,10 +340,15 @@ function GettingStarted({
                           {step.hint}
                         </p>
                         {step.id === 'open-example' && (
-                          // The CT is a CC BY image: its credit is shown where it is offered.
-                          <p data-testid="home-example-credit" className="mt-1 text-caption text-subtle">
-                            {SHIPPED_EXAMPLE.summary}
-                          </p>
+                          // Both are CC BY images: each one's credit is shown where it is offered.
+                          <>
+                            <p data-testid="home-example-credit" className="mt-1 text-caption text-subtle">
+                              {SHIPPED_EXAMPLE.summary}
+                            </p>
+                            <p data-testid="home-example-slide-credit" className="mt-1 text-caption text-subtle">
+                              {BUNDLED_SLIDE_SHORT_CREDIT}
+                            </p>
+                          </>
                         )}
                       </>
                     ) : (
