@@ -65,7 +65,7 @@ export function cacheStorageLookup(): CacheLookup | null {
 }
 
 /** The build's offline-pack.json (precached), or null in a dev server or a test. */
-export async function loadOfflinePack(fetcher: Fetcher = (u, i) => fetch(u, i), base = appBase()): Promise<OfflinePack | null> {
+async function loadOfflinePack(fetcher: Fetcher = (u, i) => fetch(u, i), base = appBase()): Promise<OfflinePack | null> {
   try {
     const res = await fetcher(`${base}offline-pack.json`, { credentials: 'same-origin' });
     if (!res.ok) return null;
