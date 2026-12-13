@@ -11,8 +11,20 @@ type Tensor = Ort.Tensor;
  *   - For each patch: run the model, weight the output with a Gaussian kernel
  *     centred on the patch (so contributions taper at tile boundaries), and
  *     accumulate into a per-class sum buffer plus a per-voxel weight buffer.
- *   - At the end: per-voxel argmax over (sum / weight). Equivalent to the
- *     argmax over sum alone, so we skip the division.
+ *   - Per-voxel argmax over (sum / weight). Equivalent to the argmax over sum
+ *     alone, so we skip the division.
+ *
+ * Memory (issue #194): patches are visited z-outer, so once every patch that
+ * starts at a given z has run, no later patch touches the slices below the
+ * next start: those slices are final. They are handed on (argmaxed into the
+ * mask, or copied out for {@link slidingWindowScores}) and the window moves up.
+ * The class sums and the weights therefore span one patch depth of slices,
+ * C × X × Y × min(Z, PZ) floats, instead of the whole volume. The result is
+ * the same, bit for bit: the same patches in the same order, so every voxel
+ * receives the same float32 additions in the same order, and moving the window
+ * copies values without changing them. This is the rolling window of v0.16.2,
+ * with the padding of #148 below: on an axis where the volume is smaller than
+ * the patch the window holds the volume's own slices, not the padding.
  *
  * The Gaussian weighting eliminates the ridge artefacts you get with uniform
  * (constant=1) blending where two tiles meet — a clinically meaningful win at
@@ -83,7 +95,11 @@ export interface SlidingWindowResult {
   numClasses: number;
 }
 
-/** Blended model output before the argmax, on the volume grid (x fastest). */
+/**
+ * Blended model output before the argmax, on the volume grid (x fastest). It
+ * is the whole volume, so {@link slidingWindowScores} holds it all; the
+ * mask alone ({@link slidingWindowInference}) needs only the z-window.
+ */
 export interface SlidingWindowScores {
   /** Weighted sum of the model output, class after class: `sums[c * X * Y * Z + z * X * Y + y * X + x]`. */
   sums: Float32Array;
@@ -123,23 +139,56 @@ function clampIndex(i: number, extent: number): number {
  * Run the model over the volume patch by patch and blend its output: the
  * weighted class sums and the weights, before the argmax.
  */
-export function slidingWindowScores(
+export async function slidingWindowScores(
   session: InferenceSession,
   volume: Float32Array,
   dims: [number, number, number],
   opts: SlidingWindowOptions
 ): Promise<SlidingWindowScores> {
-  return blendedScores(session, volume, dims, opts, Infinity);
+  const [X, Y, Z] = dims;
+  const volVox = X * Y * Z;
+  let sums: Float32Array | null = null;
+  let weights: Float32Array | null = null;
+  const numClasses = await blendTiles(session, volume, dims, opts, Infinity, (w) => {
+    const n = (w.zTo - w.zFrom) * X * Y;
+    const out = w.zFrom * X * Y;
+    sums ??= new Float32Array(w.numClasses * volVox);
+    weights ??= new Float32Array(volVox);
+    for (let c = 0; c < w.numClasses; c++) sums.set(w.sums.subarray(c * w.winVox, c * w.winVox + n), c * volVox + out);
+    weights.set(w.weights.subarray(0, n), out);
+  });
+  if (!sums || !weights) throw new Error('Inference produced no output.');
+  return { sums, weights, dims, numClasses };
 }
 
-/** {@link slidingWindowScores}, refusing a model with more than `maxClasses` classes at its first patch. */
-async function blendedScores(
+/**
+ * Slices [zFrom, zTo) of the volume, final: no later patch touches them. They
+ * are the first slices of the window (volume slice z is window slice
+ * z - zFrom), and class c of a voxel sits `c * winVox` after its weight's index.
+ */
+interface FinalSlices {
+  zFrom: number;
+  zTo: number;
+  sums: Float32Array;
+  weights: Float32Array;
+  winVox: number;
+  numClasses: number;
+}
+
+/**
+ * Run the model patch by patch and blend its output in the rolling z-window,
+ * handing each run of final slices to `onFinal`, in order, every slice once.
+ * Refuses a model with more than `maxClasses` classes at its first patch.
+ * Returns the class count.
+ */
+async function blendTiles(
   session: InferenceSession,
   volume: Float32Array,
   dims: [number, number, number],
   opts: SlidingWindowOptions,
-  maxClasses: number
-): Promise<SlidingWindowScores> {
+  maxClasses: number,
+  onFinal: (slices: FinalSlices) => void
+): Promise<number> {
   const [X, Y, Z] = dims;
   const [PX, PY, PZ] = opts.patch;
   for (const n of [X, Y, Z, PX, PY, PZ]) {
@@ -177,10 +226,33 @@ async function blendedScores(
   const totalTiles = ax.starts.length * ay.starts.length * az.starts.length;
   let tileIdx = 0;
 
+  const slabXY = X * Y;
+  const patchSlabXY = PX * PY;
+
   // The number of classes comes from the first patch.
   let numClasses = 0;
+  // The rolling z-window: the slices one patch covers (all of them where the
+  // volume is smaller than the patch along z), from volume slice `base` up.
+  const depth = az.span;
+  const winVox = slabXY * depth;
   let sums: Float32Array | null = null;
-  const weights = new Float32Array(X * Y * Z);
+  const weights = new Float32Array(winVox);
+  let base = 0;
+  /** Hand on slices [base, zTo): every patch that reaches them has run. */
+  const finish = (zTo: number) => {
+    if (sums && zTo > base) onFinal({ zFrom: base, zTo, sums, weights, winVox, numClasses });
+  };
+  /** Move the window up to start at `newBase`; the slices below it are finished. */
+  const shift = (newBase: number) => {
+    const k = (newBase - base) * slabXY;
+    const shiftBuf = (buf: Float32Array, o: number) => {
+      buf.copyWithin(o, o + k, o + winVox);
+      buf.fill(0, o + winVox - k, o + winVox);
+    };
+    if (sums) for (let c = 0; c < numClasses; c++) shiftBuf(sums, c * winVox);
+    shiftBuf(weights, 0);
+    base = newBase;
+  };
 
   // Reusable patch buffer. Every position is written for every tile.
   const patchBuf = new Float32Array(PX * PY * PZ);
@@ -191,10 +263,12 @@ async function blendedScores(
   // The runtime the session was created with (src/lib/inference/ort-runtime.ts).
   const { ort } = await import('./ort-runtime');
 
-  const slabXY = X * Y;
-  const patchSlabXY = PX * PY;
-
   for (const z0 of az.starts) {
+    // Patches start in increasing z: slices below this start are final.
+    if (z0 > base) {
+      finish(z0);
+      shift(z0);
+    }
     for (const y0 of ay.starts) {
       for (const x0 of ax.starts) {
         // Copy the patch from the volume. A position past the volume on a
@@ -259,10 +333,11 @@ async function blendedScores(
           } else if (C !== numClasses) {
             throw new Error(`The model returned ${numClasses} classes for one patch and ${C} for another.`);
           }
-          sums ??= new Float32Array(C * X * Y * Z);
+          sums ??= new Float32Array(C * winVox);
 
           // Accumulate weighted logits: only the patch positions that hold
-          // volume voxels, each to its own voxel.
+          // volume voxels, each to its own voxel (volume slice sz is window
+          // slice sz - base).
           const sl = sums;
           const pzEnd = az.before + az.span;
           const pyEnd = ay.before + ay.span;
@@ -271,13 +346,13 @@ async function blendedScores(
           const xShift = x0 - ax.before;
           for (let c = 0; c < C; c++) {
             const cOffOut = c * (PX * PY * PZ);
-            const cOffSum = c * (X * Y * Z);
+            const cOffSum = c * winVox;
             for (let pz = az.before; pz < pzEnd; pz++) {
-              const sz = z0 + pz - az.before;
+              const wz = z0 + pz - az.before - base;
               for (let py = ay.before; py < pyEnd; py++) {
                 const sy = y0 + py - ay.before;
                 const srcRow = cOffOut + pz * patchSlabXY + py * PX;
-                const dstRow = cOffSum + sz * slabXY + sy * X + xShift;
+                const dstRow = cOffSum + wz * slabXY + sy * X + xShift;
                 const kRow = pz * patchSlabXY + py * PX;
                 for (let px = ax.before; px < pxEnd; px++) {
                   sl[dstRow + px] = sl[dstRow + px]! + data[srcRow + px]! * kernel[kRow + px]!;
@@ -287,10 +362,10 @@ async function blendedScores(
           }
           // Spatial weights only depend on (px, py, pz).
           for (let pz = az.before; pz < pzEnd; pz++) {
-            const sz = z0 + pz - az.before;
+            const wz = z0 + pz - az.before - base;
             for (let py = ay.before; py < pyEnd; py++) {
               const sy = y0 + py - ay.before;
-              const dstRow = sz * slabXY + sy * X + xShift;
+              const dstRow = wz * slabXY + sy * X + xShift;
               const kRow = pz * patchSlabXY + py * PX;
               for (let px = ax.before; px < pxEnd; px++) {
                 weights[dstRow + px] = weights[dstRow + px]! + kernel[kRow + px]!;
@@ -313,7 +388,8 @@ async function blendedScores(
   }
 
   if (!sums) throw new Error('Inference produced no output.');
-  return { sums, weights, dims, numClasses };
+  finish(Z);
+  return numClasses;
 }
 
 export async function slidingWindowInference(
@@ -322,31 +398,30 @@ export async function slidingWindowInference(
   dims: [number, number, number],
   opts: SlidingWindowOptions
 ): Promise<SlidingWindowResult> {
-  const { sums, weights, numClasses } = await blendedScores(session, volume, dims, opts, MAX_CLASSES);
   const [X, Y, Z] = dims;
-
-  // Argmax per voxel. Argmax over (sum/weight) == argmax over sum because the
-  // divisor is the same for every class. Voxels with zero weight stay 0.
+  const slabXY = X * Y;
   const mask = new Uint8Array(new ArrayBuffer(X * Y * Z)) as Bytes;
-  const slab = X * Y;
-  for (let z = 0; z < Z; z++) {
-    for (let y = 0; y < Y; y++) {
-      for (let x = 0; x < X; x++) {
-        const idx = z * slab + y * X + x;
-        if (weights[idx] === 0) continue;
-        let best = 0;
-        let bestVal = -Infinity;
-        for (let c = 0; c < numClasses; c++) {
-          const v = sums[c * X * Y * Z + idx]!;
-          if (v > bestVal) {
-            bestVal = v;
-            best = c;
-          }
+
+  // Argmax per voxel, slab by slab as the window finishes them. Argmax over
+  // (sum/weight) == argmax over sum because the divisor is the same for every
+  // class. Voxels with zero weight stay 0.
+  const numClasses = await blendTiles(session, volume, dims, opts, MAX_CLASSES, ({ zFrom, zTo, sums, weights, winVox, numClasses: C }) => {
+    const end = (zTo - zFrom) * slabXY;
+    const out = zFrom * slabXY;
+    for (let idx = 0; idx < end; idx++) {
+      if (weights[idx] === 0) continue;
+      let best = 0;
+      let bestVal = -Infinity;
+      for (let c = 0; c < C; c++) {
+        const v = sums[c * winVox + idx]!;
+        if (v > bestVal) {
+          bestVal = v;
+          best = c;
         }
-        mask[idx] = best;
       }
+      mask[out + idx] = best;
     }
-  }
+  });
 
   return { mask, dims, numClasses };
 }
