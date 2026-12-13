@@ -2255,7 +2255,8 @@ describe('OhifBridge: the measurement list', () => {
       onSlice(0, { displayText: null }),
     ]);
     const rows = bridge.listMeasurements();
-    expect(rows.map((r) => r.text)).toEqual(['37.9 mm', '1104 mm² Max: 236 HU', '12.5 mm (axial)', '8 mm', '', '5 mm', '7 mm 3', '', '', '']);
+    // An array of lines (older viewers) keeps its first line only: later lines named the series and image (#144 review).
+    expect(rows.map((r) => r.text)).toEqual(['37.9 mm', '1104 mm² Max: 236 HU', '12.5 mm', '8 mm', '', '5 mm', '7 mm 3', '', '', '']);
     // The viewer's second line stays apart from the value.
     expect(rows[0]!.secondary).toEqual(['S: 1 I: 3']);
     expect(rows[1]!.secondary).toEqual([]);

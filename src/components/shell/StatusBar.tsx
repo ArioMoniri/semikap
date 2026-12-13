@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAppStore } from '../../lib/state/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { getProfile } from '../../lib/workspace/profiles';
@@ -8,6 +8,7 @@ import { useOnline } from '../../lib/ui/useOnline';
 import { useNotices } from '../../lib/ui/notice-store';
 import type { BackendInfo } from '../../types';
 import { PRIVACY_NOTE } from '../../lib/ui/privacy';
+import { TimeLeftTracker } from '../../lib/ui/time-left';
 import { StatusDot } from '../ui/Tag';
 import { cn } from '../../lib/ui/cn';
 
@@ -71,6 +72,40 @@ function useWholeFacts() {
 }
 
 /**
+ * Time left on the running job ("about 4 min left"), or null when there is
+ * not enough progress to estimate from (lib/ui/time-left.ts). Every progress
+ * change is fed to the tracker as it arrives; while a job runs, a 1 s tick
+ * counts the text down and drops it if the job stalls.
+ */
+function useTimeLeft(): string | null {
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => {
+    const tracker = new TimeLeftTracker();
+    let tick: number | undefined;
+    const show = () => setText(tracker.text(Date.now()));
+    const feed = (progress: { active: boolean; stage: string; fraction: number }) => {
+      tracker.update(progress, Date.now());
+      show();
+      if (progress.active && tick === undefined) tick = window.setInterval(show, 1_000);
+      else if (!progress.active && tick !== undefined) {
+        window.clearInterval(tick);
+        tick = undefined;
+      }
+    };
+    feed(useAppStore.getState().progress);
+    const off = useAppStore.subscribe((s, prev) => {
+      if (s.progress !== prev.progress) feed(s.progress);
+    });
+    return () => {
+      off();
+      window.clearInterval(tick);
+    };
+  }, []);
+  return text;
+}
+
+
+/**
  * 24px status bar (spec 3.2): where models run, the running job, then every
  * notice the app has (messages, problems, a waiting update, offline use; see
  * StatusNotices), the research-use notice, network state, active profile and
@@ -85,6 +120,7 @@ export function StatusBar() {
   // While an error line is shown it needs the room: the rail hint waits (H2).
   const hint = useNotices((s) => (s.fresh ? '' : s.hint));
   const facts = useWholeFacts();
+  const left = useTimeLeft();
   const profile = profileId ? getProfile(profileId) : null;
 
   const threads = backend?.wasmThreads ?? (backend?.crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 1, 8) : 1);
@@ -107,10 +143,16 @@ export function StatusBar() {
       )}
       {progress.active && (
         // The percentage first, and never cut: only the stage gives way (N4).
-        <Item title={pct ? `${pct} ${progress.stage}` : progress.stage} className="min-w-[3.75rem]">
+        // With the time left ("27% inference · about 4 min left"): it never shrinks, and the Item is wider
+        // while it shows (#136).
+        <Item
+          title={[pct, progress.stage].filter(Boolean).join(' ') + (left ? ` · ${left}` : '')}
+          className={left ? 'min-w-[8.5rem]' : 'min-w-[3.75rem]'}
+        >
           <StatusDot status="running" className="min-w-0">
             {pct && <span className="shrink-0">{pct}</span>}
             <span className="min-w-0 truncate">{progress.stage}</span>
+            {left && <span data-testid="time-left" className="shrink-0">&nbsp;· {left}</span>}
           </StatusDot>
         </Item>
       )}
