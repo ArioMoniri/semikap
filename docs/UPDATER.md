@@ -12,11 +12,12 @@ flowchart LR
   Releases -- TAMIAS_x64.dmg.sig<br/>TAMIAS_x64.msi.sig<br/>tamias_amd64.AppImage.sig<br/>latest.json (signed) --> App
   App -- verify Ed25519 sig<br/>install + relaunch --> Done[on the new version]
 
-  Tag[git push --tags<br/>v0.3.0] --> Action[tauri-release.yml]
+  Push[branch push of<br/>.github/release-tag] --> TagWf[tag-release.yml<br/>creates vX.Y.Z]
+  TagWf -- workflow_dispatch --> Action[tauri-release.yml]
   Action -- build + sign + publish --> Releases
 ```
 
-## 🆕 From zero on a brand-new machine
+## From zero on a brand-new machine
 
 If you've only ever interacted with the repo through the GitHub web UI and have nothing on disk yet, this is the full sequence. **Run every command in your local terminal**, not in the browser.
 
@@ -108,31 +109,7 @@ You don't need it on disk anymore for normal releases — CI uses the GitHub sec
 
 ### Step 7 — Cut your first release
 
-```sh
-node scripts/release.mjs minor    # bumps 0.2.0 → 0.3.0, commits, tags v0.3.0, pushes
-```
-
-Watch the Actions tab on GitHub: `https://github.com/ArioMoniri/semikap/actions`. You'll see two workflows kick off:
-- **CI** — typecheck / lint / build (fast, ~2 min)
-- **Desktop release** — builds + signs installers for macOS / Windows / Linux (~20–40 min)
-
-When the Desktop release workflow finishes, a **draft release** appears at `https://github.com/ArioMoniri/semikap/releases`. Open it, edit the description if you like, and click **Publish release**.
-
-That's it. The download buttons in the README now serve real installers, and every existing desktop install will pick the update up within 6 hours.
-
-### Subsequent releases (every time you ship)
-
-Just one command, from the repo root:
-
-```sh
-node scripts/release.mjs patch   # 0.3.0 → 0.3.1
-# or:
-node scripts/release.mjs minor   # 0.3.0 → 0.4.0
-# or:
-node scripts/release.mjs major   # 0.3.0 → 1.0.0
-```
-
-Then promote the resulting draft release in the GitHub UI.
+Follow [Cutting a release](#cutting-a-release) below. Every later release works the same way.
 
 ---
 
@@ -153,29 +130,87 @@ Then add two GitHub Actions secrets to the repo:
 
 Commit the public-key change and push. Done.
 
-## Cutting a release (~10 seconds)
+## Cutting a release
 
-```sh
-node scripts/release.mjs minor    # 0.2.0 → 0.3.0; commits, tags v0.3.0, pushes
-node scripts/release.mjs patch    # 0.2.0 → 0.2.1
-node scripts/release.mjs 1.0.0    # explicit version
-```
+A release needs no local machine: one commit on `claude/modest-meitner-wf8k6h` or `main` starts
+everything, and the release is published and marked latest at the end without anyone clicking
+Publish.
 
-The script:
+### The version rule
 
-1. Refuses to run if the working tree is dirty or if you're not on `main` (override with `--any-branch`).
-2. Bumps the semver in `package.json`, `src-tauri/Cargo.toml` (and the app's entry in the committed `src-tauri/Cargo.lock`), `src-tauri/tauri.conf.json`.
-3. Commits `chore(release): vX.Y.Z`.
-4. Tags `vX.Y.Z`.
-5. Pushes (override with `--no-push`).
+The new version must be **above the latest published release**. Installed apps only install a
+strictly higher version, so a lower one marked latest would leave every newer install without
+updates. The workflows refuse such a release (see [Safety checks](#safety-checks)).
 
-The tag push triggers [`tauri-release.yml`](../.github/workflows/tauri-release.yml), which:
+The latest published release is v0.16.2 (built from an earlier line), while this line is at 0.15.0.
+So the next release from this line is **0.17.0**: `scripts/release.mjs patch` (0.15.1) and
+`scripts/release.mjs minor` (0.16.0) give versions the workflows refuse.
 
-1. Builds installers for macOS-arm64, macOS-x64, Linux-x64, Windows-x64.
-2. **Signs each bundle** with the private key from the GitHub secret. `tauri.conf.json` has `bundle.createUpdaterArtifacts: false`; the workflow passes `--config src-tauri/tauri.updater.conf.json`, which turns it on for the release build only.
-3. Publishes a draft GitHub Release with the installers + `latest.json` (the updater manifest).
+### Steps
 
-Promote the draft to "Latest" in the GitHub UI when you're ready and **every existing install picks the update up automatically** the next time it launches (or within 6 hours).
+1. **The release commit.** In one commit, pushed to (or merged into) `claude/modest-meitner-wf8k6h`
+   or `main`:
+   - set the version in `package.json`, `package-lock.json` (its top-level `version` and
+     `packages[""].version`), `src-tauri/Cargo.toml`, the `tamias` entry in `src-tauri/Cargo.lock`
+     and `src-tauri/tauri.conf.json`;
+   - in `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] — <short title>` and add a new,
+     empty `## [Unreleased]` above it. The release notes are this section, so write it for users;
+   - set the first line of `.github/release-tag` to `vX.Y.Z`.
+2. **The tag.** The push changes `.github/release-tag`, which starts
+   [`tag-release.yml`](../.github/workflows/tag-release.yml). It checks the tag against
+   `package.json` and the latest published release, creates the annotated tag `vX.Y.Z` at the
+   pushed commit and starts the desktop release on that tag. (A tag pushed with the workflow's
+   own token starts no workflow by itself; a `workflow_dispatch` sent with it does.)
+3. **The desktop release.** [`tauri-release.yml`](../.github/workflows/tauri-release.yml) runs:
+   - `guard`: refuses anything but a `vX.Y.Z` tag that matches `package.json` and is above the
+     latest published release;
+   - `create-draft`: one draft release for the tag;
+   - `build`: installers for macOS arm64, macOS x64, Linux x64 and Windows x64. Each updater
+     bundle is signed with the private key from the GitHub secret. `tauri.conf.json` has
+     `bundle.createUpdaterArtifacts: false`; the workflow passes
+     `--config src-tauri/tauri.updater.conf.json`, which turns it on for the release build only;
+   - `alias-assets`: un-drafts the release without marking it latest (the following `gh release`
+     commands cannot see drafts), writes the notes from the CHANGELOG section, adds
+     version-less copies of the installers (`Tamias_aarch64.dmg` and so on), builds `latest.json`
+     from the `.sig` files fetched by asset id, and attaches the smoke-test kit;
+   - `publish`: checks the guard again, requires `latest.json` on the release, writes the notes
+     plus a download table, marks the release latest and deletes any other draft release.
+
+   From then on `releases/latest/download/latest.json` serves the new version, and every
+   installed app offers the update on its next check (at launch, then every 6 hours).
+
+If step 2 could not start the desktop release, start it by hand: **Actions → Desktop release →
+Run workflow**, and pick the tag (not a branch) under "Use workflow from".
+
+### From a local machine
+
+`node scripts/release.mjs X.Y.Z` still works: it bumps the version files (not
+`package-lock.json` or the CHANGELOG), commits, tags and pushes. A tag pushed with your own
+credentials starts `tauri-release.yml` directly, and the same guard and publish job apply. It
+refuses to run off `main` unless you pass `--any-branch`.
+
+### Moving a tag
+
+If a release failed before it was finished, fix the problem in a new commit and add a line
+`retag` to `.github/release-tag` in the same push. `tag-release.yml` then deletes the unfinished
+release and moves the tag to the new commit. It refuses once the release has `latest.json`: a
+finished release is never rewritten; cut the next version instead.
+
+### Safety checks
+
+- `tag-release.yml` only runs for pushes to `claude/modest-meitner-wf8k6h` and `main` that change
+  `.github/release-tag`. If the tag already exists (and there is no `retag` line), it does
+  nothing. The file names v0.15.0 until the next release commit, so it does nothing today.
+- `tauri-release.yml` runs nothing past `guard` unless it runs for a `vX.Y.Z` tag that equals
+  `package.json`'s version and is above the latest published release (or is that release, for a
+  re-run). `publish` checks again right before marking latest.
+- The notes backfill ([`release-notes.yml`](../.github/workflows/release-notes.yml)) only runs by
+  hand. It rewrites the notes of every published `vX.Y.Z` release from its CHANGELOG section and
+  deletes draft releases. Releases without a section (v0.3.0, v0.4.0, v0.5.1) get a pointer to
+  the CHANGELOG instead.
+- Pull requests that change `src-tauri/` run
+  [`desktop-build-check.yml`](../.github/workflows/desktop-build-check.yml): a release-profile
+  build on all four targets plus `cargo test`, nothing published.
 
 ## Local builds and debug builds
 

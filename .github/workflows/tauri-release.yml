@@ -16,6 +16,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Nothing below runs unless this passes. It refuses a run that is not for a vX.Y.Z tag, whose
+  # version is not package.json's, or that is not above the latest published release
+  # (scripts/release/release_guard.py). Installed apps only take a strictly higher version, so
+  # a lower one marked latest would leave every newer install without updates.
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check tag, package.json and the latest published release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF: ${{ github.ref }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -e
+          [[ "$REF" == refs/tags/v* ]] || { echo "::error::run this workflow on a vX.Y.Z tag, not $REF"; exit 1; }
+          gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s 'add // []' > /tmp/rels.json
+          python3 scripts/release/release_guard.py --tag "$TAG" --releases /tmp/rels.json
+
   # v0.8.6 — single-job draft creation. Pre-v0.8.6 each matrix
   # platform job called tauri-action with `releaseDraft: true`, and
   # tauri-action's "find or create" race window let two parallel
@@ -28,6 +49,8 @@ jobs:
   # If the draft already exists (workflow re-run after a flake), we
   # reuse it instead of creating a duplicate.
   create-draft:
+    needs: guard
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -125,6 +148,8 @@ jobs:
       - name: Install npm dependencies
         run: npm ci --no-audit --no-fund
 
+      # Issue #192: the catalogue slice adds VITE_HF_MIRROR_OWNER (repo variable HF_MIRROR_OWNER)
+      # here and in the Tauri build env below.
       - name: Build frontend
         run: npm run build
 
@@ -222,6 +247,8 @@ jobs:
           # on: the .app.tar.gz / AppImage / setup.exe bundles get their
           # .sig files for latest.json (the build fails if the key is
           # missing, which is what a release wants).
+          # Issue #192: the native-runtime slice appends
+          # `--features custom-protocol,ort-static -- --no-default-features` here.
           args: --target ${{ matrix.target }} --config src-tauri/tauri.updater.conf.json
 
   # Republish each platform-specific bundle under a stable, version-less alias
@@ -259,6 +286,28 @@ jobs:
           fi
           echo "  resolved release id: $RELEASE_ID for tag $TAG"
           echo "release_id=$RELEASE_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Un-draft (not yet latest) so tag-based gh release commands can see it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.rel.outputs.release_id }}
+        run: |
+          set -e
+          # `gh release download/upload <tag>` cannot resolve draft releases
+          # ("release not found"), which every step below relies on. The
+          # `publish` job marks it latest once latest.json is attached.
+          gh api -X PATCH "repos/${{ github.repository }}/releases/$RELEASE_ID" -F draft=false -f make_latest=false --jq '.html_url'
+
+      - name: Release notes from CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          RELEASE_ID: ${{ steps.rel.outputs.release_id }}
+        run: |
+          set -e
+          # CHANGELOG section now (latest.json's notes read it); download links are added by `publish`.
+          python3 scripts/release/release_notes.py --tag "$TAG" --repo "${{ github.repository }}" > /tmp/body.md
+          gh api -X PATCH "repos/${{ github.repository }}/releases/$RELEASE_ID" -F body=@/tmp/body.md --jq '.id' >/dev/null
 
       - name: Mirror versioned bundles → versionless aliases
         env:
@@ -327,12 +376,14 @@ jobs:
           rm -f /tmp/sigs/*
 
           # Fetch every .sig present on the release. Order doesn't matter.
+          # By asset id (not `gh release download <tag>`, which can miss assets
+          # uploaded moments earlier and cannot see draft releases).
           gh api "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" \
-            --jq '.[] | select(.name|endswith(".sig")) | .name' > /tmp/sig_names.txt
+            --jq '.[] | select(.name|endswith(".sig")) | "\(.id) \(.name)"' > /tmp/sig_names.txt
           echo ".sig files on release:"
           sed 's|^|  |' /tmp/sig_names.txt
-          while IFS= read -r sig; do
-            gh release download "$TAG" --repo "$REPO" -p "$sig" -D /tmp/sigs --clobber
+          while read -r id sig; do
+            gh api "repos/$REPO/releases/assets/$id" -H "Accept: application/octet-stream" > "/tmp/sigs/$sig"
           done < /tmp/sig_names.txt
 
           # Pull the release body so latest.json's `notes` field stays in sync.
@@ -416,3 +467,40 @@ jobs:
             gh release upload "$TAG" "/tmp/kit/$f" --repo "${{ github.repository }}" --clobber
             echo "  uploaded $f"
           done
+
+  # Publish the finished release (it stays a draft until every asset and
+  # latest.json are attached), mark it latest, and delete stale drafts left by
+  # earlier interrupted runs so the release list only shows published versions
+  # in chronological order. Tags are never deleted. The guard is checked again
+  # right before marking latest: the builds take long enough for another
+  # release to have been published meanwhile.
+  publish:
+    needs: alias-assets
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publish, mark latest, clean stale drafts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -e
+          gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s 'add // []' > /tmp/rels.json
+          python3 scripts/release/release_guard.py --tag "$TAG" --releases /tmp/rels.json
+          RELEASE_ID=$(jq -r --arg t "$TAG" '[.[] | select(.tag_name==$t)] | sort_by(.created_at) | reverse | .[0].id' /tmp/rels.json)
+          [ -n "$RELEASE_ID" ] && [ "$RELEASE_ID" != "null" ] || { echo "::error::no release for $TAG"; exit 1; }
+          gh api "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" > /tmp/assets.json
+          jq -e '.[] | select(.name=="latest.json")' /tmp/assets.json >/dev/null || { echo "::error::$TAG has no latest.json; not publishing"; exit 1; }
+          python3 scripts/release/release_notes.py --tag "$TAG" --repo "$REPO" --assets /tmp/assets.json > /tmp/body.md
+          gh api -X PATCH "repos/$REPO/releases/$RELEASE_ID" -F draft=false -f make_latest=true -F body=@/tmp/body.md --jq '.html_url'
+          jq -r --arg id "$RELEASE_ID" '.[] | select(.draft and ((.id|tostring) != $id)) | "\(.id) \(.tag_name)"' /tmp/rels.json |
+            while read -r id tag; do
+              echo "deleting stale draft $id ($tag)"
+              gh api -X DELETE "repos/$REPO/releases/$id"
+            done

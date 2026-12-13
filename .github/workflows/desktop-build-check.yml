@@ -1,0 +1,61 @@
+name: Desktop build check
+
+# Compiles the desktop app for every release target and runs the Rust tests, without
+# packaging, signing or publishing, so build problems surface in the pull request instead of
+# at release time. Issue #192: the native-runtime slice switches both cargo commands to
+# `--no-default-features --features custom-protocol,ort-static` (the release features).
+on:
+  pull_request:
+    paths: ['src-tauri/**', '.github/workflows/desktop-build-check.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-build-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos-latest, target: aarch64-apple-darwin }
+          - { platform: macos-latest, target: x86_64-apple-darwin }
+          - { platform: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { platform: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: check-${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: check-${{ runner.os }}-${{ matrix.target }}-cargo-
+      - name: Linux system dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Frontend placeholder dist (tauri needs frontendDist to exist)
+        shell: bash
+        run: mkdir -p dist && echo '<!doctype html><title>check</title>' > dist/index.html
+      - name: Build (release profile, as shipped)
+        shell: bash
+        working-directory: src-tauri
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      # The x86_64 macOS binary is cross-compiled on an arm64 runner and is not run.
+      - name: Rust tests
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        working-directory: src-tauri
+        run: cargo test --release --locked --target ${{ matrix.target }}
