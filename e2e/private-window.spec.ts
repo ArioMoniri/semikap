@@ -12,8 +12,7 @@ import { ohifFrame, openCtAvm, waitForViewer } from './fixtures/ohif';
 // Requests made by the app's service worker bypass page.route().
 test.use({ serviceWorkers: 'block' });
 
-const NOTICE =
-  'This browser window does not allow local storage (a private window?). Models and results will not be kept after you close it.';
+const NOTICE = 'This window cannot save files. Models and results are lost when you close it.';
 
 async function blockStorage(page: Page): Promise<string[]> {
   const errors: string[] = [];

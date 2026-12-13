@@ -65,7 +65,7 @@ export function cacheStorageLookup(): CacheLookup | null {
 }
 
 /** The build's offline-pack.json (precached), or null in a dev server or a test. */
-export async function loadOfflinePack(fetcher: Fetcher = (u, i) => fetch(u, i), base = appBase()): Promise<OfflinePack | null> {
+async function loadOfflinePack(fetcher: Fetcher = (u, i) => fetch(u, i), base = appBase()): Promise<OfflinePack | null> {
   try {
     const res = await fetcher(`${base}offline-pack.json`, { credentials: 'same-origin' });
     if (!res.ok) return null;
@@ -81,9 +81,13 @@ let packOnce: Promise<OfflinePack | null> | null = null;
 
 /**
  * The build's pack list, read once per session (it does not change while the
- * page runs); asked again only if it could not be read.
+ * page runs); asked again only if it could not be read. Every reader uses
+ * this: the status bar's "Offline use" check, the startup tidy and the
+ * runtime check each fetched it again, so the page still made requests
+ * seconds after it had loaded (on Home, the status bar's check read it twice
+ * when the service worker took control, and the tidy once more at 5 s).
  */
-function sessionPack(): Promise<OfflinePack | null> {
+export function sessionPack(): Promise<OfflinePack | null> {
   packOnce ??= loadOfflinePack().then((pack) => {
     if (!pack) packOnce = null;
     return pack;
@@ -310,7 +314,7 @@ export async function pruneStaleCaches(
 /** At startup: tidy what an earlier build left, if this build lists its files. */
 export async function pruneStaleCachesAtStartup(): Promise<void> {
   if (isTauri() || typeof caches === 'undefined') return;
-  const pack = await loadOfflinePack();
+  const pack = await sessionPack();
   if (pack) await pruneStaleCaches(pack);
 }
 
@@ -422,7 +426,7 @@ export async function runtimeCacheState(o: {
 async function runtimeCached(): Promise<boolean | null> {
   const controlled = typeof navigator !== 'undefined' && !!navigator.serviceWorker?.controller;
   const lookup = cacheStorageLookup();
-  const pack = controlled && lookup ? await loadOfflinePack() : null;
+  const pack = controlled && lookup ? await sessionPack() : null;
   return runtimeCacheState({ controlled, lookup, pack });
 }
 

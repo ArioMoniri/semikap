@@ -416,11 +416,14 @@ test('the rail tooltip waits on hover, goes away on click and stays away (L-05)'
   await page.goto('/#/home');
   await expect(page.getByRole('main', { name: 'Home' })).toBeVisible();
   const review = rail(page).getByRole('button', { name: 'Review', exact: true });
-  const tip = review.locator('[role="tooltip"]');
+  // The shortcut is shown in the status bar, under the rail (#138, F-23).
+  const tip = page.getByRole('contentinfo', { name: 'Status' }).getByRole('tooltip');
 
   await review.hover();
   // 600 ms before it shows on hover.
-  expect(await tip.evaluate((el) => getComputedStyle(el).transitionDelay)).toBe('0.6s');
+  const hovered = Date.now();
+  await page.waitForTimeout(300);
+  if (Date.now() - hovered < 550) await expect(tip).toHaveCount(0);
   await expect(tip).toBeVisible();
   await expect(tip).toHaveText('Alt+Shift+1 Radiology · Alt+Shift+2 Pathology');
 
@@ -452,8 +455,8 @@ test('the rail tooltip waits on hover, goes away on click and stays away (L-05)'
   await rail(page).getByRole('button', { name: 'Home', exact: true }).focus();
   await page.keyboard.press('ArrowDown');
   await expect(review).toBeFocused();
-  expect(await tip.evaluate((el) => getComputedStyle(el).transitionDelay)).toBe('0s');
-  await expect(tip).toBeVisible();
+  // At once: no wait on keyboard focus.
+  await expect(tip).toBeVisible({ timeout: 300 });
   // Enter puts it away like a click does (the same item: its panel toggles, focus stays).
   await page.keyboard.press('Enter');
   await expect(tip).toBeHidden();

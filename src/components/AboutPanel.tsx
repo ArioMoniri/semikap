@@ -5,6 +5,7 @@ import { checkDesktopUpdate, desktopInfo, isTauri, type DesktopUpdateInfo } from
 import { Button } from './ui/Button';
 import { InlineMessage, KeyValue } from './ui/Panel';
 import { ExternalLink } from './ExternalLink';
+import { WEB_UPDATE_ADVICE } from '../lib/ui/notices';
 
 const REPO_URL = 'https://github.com/ArioMoniri/semikap';
 const RELEASES_URL = `${REPO_URL}/releases`;
@@ -20,8 +21,9 @@ type CheckState =
 
 /**
  * Settings → About: what TAMIAS is, the installed version, the update check
- * (Tauri's signed updater on desktop; the web app updates on reload) and the
- * project links. Version numbers live here, not in the working UI.
+ * (Tauri's signed updater on desktop; on the web a new version waits until
+ * "Update ready" is chosen or every TAMIAS tab is closed) and the project
+ * links. Version numbers live here, not in the working UI.
  */
 export function AboutPanel() {
   const [state, setState] = useState<CheckState>({ kind: 'idle' });
@@ -91,7 +93,7 @@ export function AboutPanel() {
       {state.kind === 'idle' && (
         <InlineMessage>
           {!isTauri()
-            ? 'The web app picks up a new version the next time the page is reloaded.'
+            ? WEB_UPDATE_ADVICE
             : desktopInfo()?.debugBuild
               ? 'This is a debug build of the desktop app; it does not check for updates.'
               : 'The desktop app checks for updates every 6 hours.'}
@@ -102,7 +104,7 @@ export function AboutPanel() {
         <InlineMessage>This is a debug build of the desktop app; it does not check for updates.</InlineMessage>
       )}
       {state.kind === 'browser' && (
-        <InlineMessage>Reload the page to pick up a new version of the web app.</InlineMessage>
+        <InlineMessage>{WEB_UPDATE_ADVICE}</InlineMessage>
       )}
       {state.kind === 'available' && (
         <div className="space-y-2 rounded-sm border border-line p-3">

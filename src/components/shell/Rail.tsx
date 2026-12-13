@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Activity,
   Boxes,
@@ -18,6 +18,7 @@ import {
   type WorkspaceId,
 } from '../../lib/ui/workspace';
 import { cn } from '../../lib/ui/cn';
+import { useNotices } from '../../lib/ui/notice-store';
 import { IS_MAC } from './useNav';
 
 /** A rail destination: a view, or Review (its two viewers, Radiology and Pathology). */
@@ -88,11 +89,13 @@ function onRailKey(e: KeyboardEvent<HTMLElement>) {
 /**
  * 64px labelled rail (UX spec §3.1): an icon with its name under it, so
  * nothing has to be recalled from a tooltip. The active workspace's button
- * toggles its left panel; the others switch view. The tooltip gives the
- * keyboard shortcut: at once on keyboard focus, after 600 ms on hover. A
- * click puts it away until the pointer has left the item and come back, so
- * it does not sit over the panel the click opened (#139, L-05). Monitor
- * carries a warning dot while stop-rule alarms wait for a decision (`alerts`).
+ * toggles its left panel; the others switch view. On hover and keyboard focus
+ * the status bar, under the rail, gives the keyboard shortcut: a tooltip
+ * beside the rail lay on the side panel's first rows (issue #138, F-23). A
+ * click puts it away until the pointer has left the item and come back, so it
+ * does not stay while the panel the click opened is used (#139, L-05).
+ * Monitor carries a warning dot while stop-rule alarms wait for a decision
+ * (`alerts`).
  */
 export function Rail({
   nav,
@@ -111,6 +114,10 @@ export function Rail({
   // click moves focus to the page it opens, so blur does not bring the
   // tooltip back; after Enter or Space (no pointer to leave) blur does.
   const [quiet, setQuiet] = useState<{ id: Destination; byKey: boolean } | null>(null);
+  // On hover the hint waits 600 ms, so passing over the rail does not flash it (#139, L-05).
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const stopHover = () => window.clearTimeout(hoverTimer.current);
+  useEffect(() => stopHover, []);
   const current = destinationOf(nav.view);
   const tabStop = stop ?? current;
   const button = (item: RailItem) => {
@@ -119,6 +126,7 @@ export function Rail({
     const label = item.id === 'review' ? REVIEW_TITLE : VIEW_TITLES[item.id];
     const dot = item.id === 'monitor' && alerts > 0;
     const expanded = isWorkspace(nav.view) && active ? !nav.collapsed[nav.view] : undefined;
+    const hint = item.keys.length > 0 ? tooltip(item, IS_MAC) : '';
     return (
       <button
         key={item.id}
@@ -126,16 +134,33 @@ export function Rail({
         onClick={(e) => {
           // A click from the keyboard has no click count.
           setQuiet({ id: item.id, byKey: e.detail === 0 });
+          stopHover();
+          if (hint) useNotices.getState().setHint('');
           onSelect(viewOf(item.id, nav));
         }}
         onPointerLeave={() => setQuiet((q) => (q?.id === item.id ? null : q))}
-        onBlur={() => setQuiet((q) => (q?.id === item.id && q.byKey ? null : q))}
         aria-label={item.id === 'review' ? REVIEW_TITLE : railItemLabel(item.id, alerts)}
         aria-current={active ? 'page' : undefined}
         aria-expanded={expanded}
         aria-keyshortcuts={item.keys.length ? item.keys.join(' ') : undefined}
         tabIndex={tabStop === item.id ? 0 : -1}
-        onFocus={() => setStop(item.id)}
+        onFocus={(e) => {
+          setStop(item.id);
+          // On keyboard focus at once.
+          if (hint && quiet?.id !== item.id && e.currentTarget.matches(':focus-visible')) useNotices.getState().setHint(hint);
+        }}
+        onBlur={() => {
+          setQuiet((q) => (q?.id === item.id && q.byKey ? null : q));
+          if (hint) useNotices.getState().setHint('');
+        }}
+        onMouseEnter={() => {
+          stopHover();
+          if (hint && quiet?.id !== item.id) hoverTimer.current = window.setTimeout(() => useNotices.getState().setHint(hint), 600);
+        }}
+        onMouseLeave={(e) => {
+          stopHover();
+          if (hint && !e.currentTarget.matches(':focus-visible')) useNotices.getState().setHint('');
+        }}
         data-rail-item={item.id}
         className={cn(
           'group relative flex h-12 w-[60px] flex-col items-center justify-center gap-0.5 rounded-md transition-colors motion-reduce:transition-none',
@@ -167,21 +192,6 @@ export function Rail({
         >
           {label}
         </span>
-        {item.keys.length > 0 && (
-          <span
-            role="tooltip"
-            data-quiet={quiet?.id === item.id ? '' : undefined}
-            className={cn(
-              'pointer-events-none invisible absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-line bg-panel px-2 py-1 font-mono text-caption text-muted shadow-overlay',
-              // Shown at once on keyboard focus; on hover after 600 ms (hidden again at once).
-              // The delay is written as a property: `delay-[600ms]` is ambiguous with tailwindcss-animate's.
-              quiet?.id !== item.id &&
-                'transition-[visibility] duration-0 group-hover:visible group-hover:[transition-delay:600ms] group-focus-visible:visible group-focus-visible:[transition-delay:0ms]'
-            )}
-          >
-            {tooltip(item, IS_MAC)}
-          </span>
-        )}
       </button>
     );
   };
