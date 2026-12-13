@@ -29,11 +29,3 @@ html .hover\:bg-primary-light:hover,
 html .focus\:bg-primary-light:focus {
   background-color: rgb(47 111 214);
 }
-
-/* Plain wordmark in place of the OHIF logo (ohif/app-config.js whiteLabeling). */
-.tamias-wordmark {
-  font: 600 14px/1 system-ui, -apple-system, 'Segoe UI', sans-serif;
-  letter-spacing: 0.08em;
-  color: hsl(var(--foreground));
-  user-select: none;
-}

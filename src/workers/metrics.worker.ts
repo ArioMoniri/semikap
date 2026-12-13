@@ -9,12 +9,19 @@ import * as Comlink from 'comlink';
 import { scoreSegmentation, type ScoreInputs } from '../lib/metrics/score';
 import type { MultiLabelResult } from '../lib/metrics/segmentation';
 import { segmentationAgreement, type PairGrid, type ReaderMask, type SegmentationAgreement } from '../lib/agreement/segmentation';
+import { sliceAgreementAll, type SliceAgreementResult, type SliceAxis } from '../lib/agreement/slice-agreement';
 import type { ConsensusInput, ConsensusMethod } from '../lib/consensus/fusion';
 import { buildConsensusWithRecord, type ConsensusRecord, type ConsensusSummary } from '../lib/consensus/record';
 
 export interface MetricsApi {
   computeSegmentation(input: ScoreInputs): Promise<MultiLabelResult>;
   computeReaderAgreement(readers: ReaderMask[], grid: PairGrid): Promise<SegmentationAgreement>;
+  /** Agreement for the whole volume and slice by slice along `axis`, from one transfer of the masks. */
+  computeReaderAgreementBySlice(
+    readers: ReaderMask[],
+    grid: PairGrid,
+    axis: SliceAxis
+  ): Promise<{ agreement: SegmentationAgreement; slices: SliceAgreementResult }>;
   /** The readers' masks are transferred in (not copied) and the consensus mask transferred back. */
   computeConsensus(
     inputs: ConsensusInput[],
@@ -29,6 +36,9 @@ const api: MetricsApi = {
   },
   async computeReaderAgreement(readers, grid) {
     return segmentationAgreement(readers, grid);
+  },
+  async computeReaderAgreementBySlice(readers, grid, axis) {
+    return { agreement: segmentationAgreement(readers, grid), slices: sliceAgreementAll(readers, grid.dims, axis) };
   },
   async computeConsensus(inputs, method, grid) {
     const out = await buildConsensusWithRecord(inputs, method, grid);
