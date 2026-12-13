@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, FileJson } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Copy, Download, FileJson } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { gzipBytes, writeNifti1Uint8 } from '../lib/export/nifti';
 import { useLabelSchemaStore } from '../lib/labels/store';
@@ -12,20 +12,112 @@ import { maskForExport } from '../lib/export/mask-grid';
 import { affineSpacing } from '../lib/inference/orientation';
 import { convertedSeriesFor, ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
 import { zipStored } from '../lib/export/zip';
-import { labelStats, type LabelStat } from '../lib/export/stats';
+import {
+  formatMl,
+  gridOnSource,
+  labelStatsChunked,
+  labelTableTsv,
+  measuredGrid,
+  originWord,
+  sliceRangeText,
+  voxelVolumeMm3,
+  type LabelGrid,
+  type LabelRow,
+  type LabelStat,
+} from '../lib/export/stats';
+import { buildLabelsSidecar, labelDetails, labelsFileName, labelsSidecarJson } from '../lib/export/labels-sidecar';
+import type { SegmentLabelRef } from '../lib/labels/dicom';
+import type { SegmentOrigin } from '../lib/ohif/seg-provenance';
 import { isBundledStudy } from '../lib/fs/bundled-examples';
 import { EmptyState } from './ui/EmptyState';
 import { Field, Select } from './ui/Input';
-import { Section } from './ui/Panel';
+import { InlineMessage, Section } from './ui/Panel';
+import { Term } from './ui/Term';
 import { Table, THead, Td, Th, Tr } from './ui/Table';
 import { Button } from './ui/Button';
 
 const KNOWN_EXT = /\.(nii\.gz|nii|nrrd|dcm|dicom)$/i;
 
+/** What the label table shows for one segmentation, as read from the viewer. */
+interface LabelTable {
+  id: string;
+  grid: LabelGrid;
+  rows: LabelStat[];
+  segments: { index: number; label: string }[];
+  origins: Map<number, SegmentOrigin>;
+  refs: Map<number, SegmentLabelRef>;
+  /** The viewer bridge's warning when the series' slices are unevenly spaced. */
+  spacingWarning: string | null;
+}
+
 /**
- * Export the model result and any OHIF segmentation. Masks are read from
- * the viewer, so edits made with OHIF's segmentation tools are included.
- * DICOM-SEG is written by OHIF itself.
+ * Read a segmentation from the viewer and measure its labels. The count is
+ * chunked (it hands control back every few milliseconds), so a large volume
+ * does not hold up the page. `signal` stops it when the answer is no longer
+ * wanted.
+ */
+async function readLabelTable(id: string, signal?: AbortSignal): Promise<LabelTable> {
+  const seg = await ohifBridge.readSegmentation(id);
+  const ds = ohifBridge.findDisplaySetForSeries(seg.seriesInstanceUID);
+  const spacingWarning = ds ? ohifBridge.spacingWarningOf(ds) : null;
+  // A local NIfTI / NRRD file: the steps of the file itself, not of the converted series the viewer shows.
+  const grid = gridOnSource(measuredGrid(seg, spacingWarning), sourceVolumeFor(seg.seriesInstanceUID));
+  const rows = await labelStatsChunked(seg.labels, grid, seg.segments, signal ? { signal } : {});
+  // Who made each label. A segmentation TAMIAS did not write has no record: the viewer's own brush.
+  const origins = await ohifBridge.segmentOrigins(id).catch(() => new Map<number, SegmentOrigin>());
+  return { id, grid, rows, segments: seg.segments, origins, refs: ohifBridge.segmentLabelRefs(id), spacingWarning };
+}
+
+/** A label name that may wrap after an underscore, hyphen, slash or dot, as model outputs name their labels. */
+function breakable(name: string): ReactNode[] {
+  return name.split(/(?<=[_\-/.])/).flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]));
+}
+
+/** Put text on the clipboard; the older command is the fallback where the clipboard API is refused. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    area.remove();
+    return ok;
+  }
+}
+
+/** True while the element is laid out and on screen (false inside a hidden step). */
+function useShown(ref: RefObject<HTMLElement | null>): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setShown(true);
+      return;
+    }
+    const io = new IntersectionObserver((entries) => setShown(entries[entries.length - 1]!.isIntersecting));
+    io.observe(el);
+    return () => io.disconnect();
+  }, [ref]);
+  return shown;
+}
+
+/**
+ * Export any OHIF segmentation, and show how large its labels are. Masks
+ * are read from the viewer, so edits made with OHIF's segmentation tools are
+ * included. DICOM-SEG is written by OHIF itself.
  */
 export function ExportPanel() {
   const result = useAppStore((s) => s.result);
@@ -34,9 +126,14 @@ export function ExportPanel() {
   const runMeta = useAppStore((s) => s.runMeta);
   const segmentations = useAppStore((s) => s.segmentations);
   const pushError = useAppStore((s) => s.pushError);
+  const labelSchema = useLabelSchemaStore((s) => s.schema);
+  const labelLists = useLabelSchemaStore((s) => s.lists);
 
   const [busy, setBusy] = useState<string | null>(null);
   const [picked, setPicked] = useState<string>('');
+  const [copied, setCopied] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const shown = useShown(rootRef);
 
   // Default to the segmentation the latest model run wrote.
   const segmentationId = useMemo(() => {
@@ -48,30 +145,38 @@ export function ExportPanel() {
   }, [picked, segmentations, result]);
   const segLabel = segmentations.find((s) => s.segmentationId === segmentationId)?.label ?? 'segmentation';
 
-  // Label volumes of the selected segmentation, re-read from the viewer when
+  // The labels of the selected segmentation, re-read from the viewer when
   // OHIF reports a change (brush / eraser edits), so they never go stale.
-  const [stats, setStats] = useState<{ id: string; spacing: [number, number, number]; rows: LabelStat[] } | null>(null);
+  // Only while this step is on screen: reading a large volume back on every
+  // brush stroke would slow drawing down for a table nobody is looking at.
+  const [table, setTable] = useState<LabelTable | null>(null);
+  const [readError, setReadError] = useState<{ id: string; message: string } | null>(null);
+  const tableId = useRef('');
   useEffect(() => {
-    if (!segmentationId) {
-      setStats(null);
-      return;
-    }
-    let cancelled = false;
-    const t = setTimeout(() => {
-      ohifBridge
-        .readSegmentation(segmentationId)
-        .then((seg) => {
-          if (!cancelled) setStats({ id: segmentationId, spacing: seg.spacing, rows: labelStats(seg.labels, seg.spacing, seg.segments) });
-        })
-        .catch(() => {
-          if (!cancelled) setStats(null);
-        });
-    }, 300);
+    if (!segmentationId || !shown) return;
+    const stop = new AbortController();
+    // The first read of a segmentation starts at once; later ones wait for the edits to settle.
+    const t = setTimeout(
+      () => {
+        readLabelTable(segmentationId, stop.signal)
+          .then((next) => {
+            if (stop.signal.aborted) return;
+            tableId.current = next.id;
+            setTable(next);
+            setReadError(null);
+          })
+          .catch((e: unknown) => {
+            if (stop.signal.aborted) return;
+            setReadError({ id: segmentationId, message: (e as Error).message });
+          });
+      },
+      tableId.current === segmentationId ? 300 : 0
+    );
     return () => {
-      cancelled = true;
+      stop.abort();
       clearTimeout(t);
     };
-  }, [segmentationId, segmentations]);
+  }, [segmentationId, segmentations, shown]);
 
   const baseName = useMemo(() => {
     const v = volume?.name ?? 'tamias';
@@ -122,6 +227,50 @@ export function ExportPanel() {
       setBusy(null);
     }
   }, [segmentationId, segLabel, baseName, volume, modelOf, model, pushError]);
+
+  // Colours and codes of the labels: from the label list a segment was made
+  // from, else by name in the active list, else the colours the model declares.
+  const modelColors = result?.segmentationId === segmentationId ? model?.manifest.output.colors : undefined;
+  const detailsOf = useCallback(
+    (t: LabelTable) =>
+      labelDetails(t.segments, { schema: labelSchema, lists: labelLists, refs: t.refs, ...(modelColors ? { colors: modelColors } : {}) }),
+    [labelSchema, labelLists, modelColors]
+  );
+
+  // The labels file: what each value in the mask means. Read afresh, so it
+  // describes the same voxels a mask saved now holds.
+  const handleExportLabels = useCallback(async () => {
+    if (!segmentationId) return;
+    setBusy('labels');
+    try {
+      await ensureStudyDisplayed();
+      const fresh = await readLabelTable(segmentationId);
+      tableId.current = fresh.id;
+      setTable(fresh);
+      setReadError(null);
+      const file = buildLabelsSidecar({
+        appVersion: __APP_VERSION__,
+        grid: fresh.grid,
+        stats: fresh.rows,
+        origins: fresh.origins,
+        details: detailsOf(fresh),
+      });
+      const mask = maskExportName({ series: volume?.name ?? baseName, model: modelOf(segmentationId), segmentation: segLabel, kind: 'nifti' });
+      const suggested = labelsFileName(mask);
+      const ok = await saveBytes(new TextEncoder().encode(labelsSidecarJson(file)), suggested, 'TAMIAS labels file', '.json');
+      if (ok) {
+        await appendAudit({
+          kind: 'export',
+          message: `Saved labels file ${suggested} (${file.labels.length} labels)`,
+          details: { segmentation: segLabel, model: model?.manifest.name, modelHash: model?.hash, labels: file.labels.length },
+        });
+      }
+    } catch (e) {
+      pushError(`Labels file export failed: ${(e as Error).message}`);
+    } finally {
+      setBusy(null);
+    }
+  }, [segmentationId, segLabel, baseName, volume, modelOf, model, detailsOf, pushError]);
 
   // A NIfTI / NRRD source is shown as a DICOM series TAMIAS converted (UIDs
   // derived from the file). DICOM-SEG references that series, so offer it
@@ -265,87 +414,177 @@ export function ExportPanel() {
     </div>
   );
 
-  if (!result) {
+  if (!result && segmentations.length === 0) {
     return (
-      <Section title="Export">
-        {segmentations.length > 0 ? (
-          <>
-            {segmentPicker}
-            {segButtons}
-          </>
-        ) : (
+      <div ref={rootRef}>
+        <Section title="Export">
           <EmptyState compact title="Nothing to export yet">
             Run a model in the Run step, or draw a segmentation in the viewer.
           </EmptyState>
-        )}
-      </Section>
+        </Section>
+      </div>
     );
   }
 
-  const labels = model?.manifest.output.labels ?? {};
-  const colors = model?.manifest.output.colors ?? {};
-  const spacing = stats?.id === segmentationId ? stats.spacing : result.spacing;
-  const voxToMl = (spacing[0] * spacing[1] * spacing[2]) / 1000;
-  const rows: { index: number; label: string; voxels: number; ml: number }[] =
-    stats?.id === segmentationId
-      ? stats.rows
-      : Object.entries(result.labelCounts)
-          .filter(([k]) => k !== '0')
-          .map(([k, voxels]) => ({ index: Number(k), label: labels[Number(k)] ?? `class ${k}`, voxels, ml: voxels * voxToMl }));
+  const current = table?.id === segmentationId ? table : null;
+  const failed = readError?.id === segmentationId ? readError.message : null;
+  const details = current ? detailsOf(current) : null;
+  const rows: LabelRow[] = current ? current.rows.map((r) => ({ ...r, origin: originWord(current.origins.get(r.index)) })) : [];
+  // Without a trusted voxel size there are no volumes: the table shows voxels.
+  const inMl = current ? voxelVolumeMm3(current.grid) !== null : true;
+  const anyColor = !!details && rows.some((r) => details.get(r.index)?.color);
+
+  const copyTable = async () => {
+    if (await copyText(labelTableTsv(rows))) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2500);
+    } else {
+      pushError('The table could not be copied: this browser did not allow the clipboard.');
+    }
+  };
 
   return (
-    <>
+    <div ref={rootRef}>
       <Section title="Export">
         {segmentPicker}
         {segButtons}
-        <Button variant="ghost" size="sm" onClick={handleExportRepro} disabled={busy !== null} title="Input and model hashes, run settings and per-label counts">
-          <FileJson /> {busy === 'repro' ? 'Saving' : 'Save run details (JSON)'}
-        </Button>
+        <div className="flex flex-wrap gap-x-1 gap-y-0.5">
+          {segmentationId && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleExportLabels}
+              disabled={busy !== null}
+              title="What each value in the mask means: name, colour, codes, volume, slices and origin. Nothing about the patient."
+            >
+              <FileJson /> {busy === 'labels' ? 'Saving' : 'Save labels file (JSON)'}
+            </Button>
+          )}
+          {result && (
+            <Button variant="ghost" size="sm" onClick={handleExportRepro} disabled={busy !== null} title="Input and model hashes, run settings and per-label counts">
+              <FileJson /> {busy === 'repro' ? 'Saving' : 'Save run details (JSON)'}
+            </Button>
+          )}
+        </div>
       </Section>
-      <Section title="Result">
-        {isBundledStudy(volume) && <p className="text-body-sm font-medium text-fg">Example result from synthetic data</p>}
-        <p className="text-body-sm text-muted">
-          Finished in {(result.elapsedMs / 1000).toFixed(1)} s{runMeta ? ` on ${runMeta.provider.toUpperCase()}` : ''}.
-        </p>
-        <Table aria-label="Labels" className="table-fixed">
-          <colgroup>
-            <col />
-            <col className="w-[72px]" />
-            <col className="w-[84px]" />
-          </colgroup>
-          <THead>
-            <tr>
-              <Th>Label</Th>
-              <Th numeric>Voxels</Th>
-              <Th numeric>Volume (mL)</Th>
-            </tr>
-          </THead>
-          <tbody>
-            {rows.map(({ index: idx, label: name, voxels: count, ml }) => {
-              const color = colors[idx];
-              return (
-                <Tr key={idx}>
-                  <Td>
-                    <span className="flex min-w-0 items-center gap-2" title={name}>
-                      <span
-                        aria-hidden
-                        className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm bg-data-1"
-                        style={color ? { background: color } : undefined}
-                      />
-                      <span className="truncate">{name}</span>
-                    </span>
-                  </Td>
-                  <Td numeric>{count.toLocaleString('en')}</Td>
-                  <Td numeric>{ml.toFixed(2)}</Td>
-                </Tr>
-              );
-            })}
-          </tbody>
-        </Table>
-        <p className="text-caption text-subtle">
-          Read from the viewer, so your edits are included. Research use only; not for clinical decisions.
-        </p>
-      </Section>
-    </>
+      {result && (
+        <Section title="Result">
+          {isBundledStudy(volume) && <p className="text-body-sm font-medium text-fg">Example result from synthetic data</p>}
+          <p className="text-body-sm text-muted">
+            Finished in {(result.elapsedMs / 1000).toFixed(1)} s{runMeta ? ` on ${runMeta.provider.toUpperCase()}` : ''}.
+          </p>
+        </Section>
+      )}
+      {segmentationId && (
+        <Section
+          title="Label volumes"
+          actions={
+            rows.length > 0 && (
+              <>
+                <span role="status" className="text-caption text-muted">
+                  {copied ? 'Copied' : ''}
+                </span>
+                <Button variant="ghost" size="xs" onClick={() => void copyTable()} title="Copy the table as tab-separated text, to paste into a spreadsheet">
+                  <Copy /> Copy
+                </Button>
+              </>
+            )
+          }
+        >
+          {!current && !failed && (
+            <p role="status" className="text-body-sm text-muted">
+              Reading the labels from the viewer
+            </p>
+          )}
+          {failed && (
+            <InlineMessage tone="warning" role="status">
+              The labels could not be read from the viewer: {failed}
+            </InlineMessage>
+          )}
+          {current && rows.length === 0 && <p className="text-body-sm text-muted">This segmentation has no labels yet.</p>}
+          {current && rows.length > 0 && (
+            <>
+              <Table aria-label="Label volumes" className="table-fixed">
+                <colgroup>
+                  <col />
+                  <col className="w-[58px]" />
+                  <col className="w-[66px]" />
+                  <col className="w-[54px]" />
+                </colgroup>
+                <THead>
+                  <tr>
+                    <Th className="px-1.5">Label</Th>
+                    <Th numeric className="h-auto whitespace-normal px-1.5 py-1 leading-tight">
+                      {inMl ? 'Volume (mL)' : 'Voxels'}
+                    </Th>
+                    <Th numeric className="px-1.5" title="First and last slice the label is on, as the viewer numbers them">
+                      Slices
+                    </Th>
+                    <Th className="px-1.5">
+                      <Term id="label-origin">Origin</Term>
+                    </Th>
+                  </tr>
+                </THead>
+                <tbody>
+                  {rows.map((r) => {
+                    const color = details?.get(r.index)?.color;
+                    const slices = sliceRangeText(r);
+                    return (
+                      <Tr key={r.index}>
+                        <Td className="px-1.5 py-1 leading-tight">
+                          <span className="flex min-w-0 items-start gap-1.5">
+                            {anyColor && (
+                              <span
+                                aria-hidden
+                                className={
+                                  color
+                                    ? 'mt-[3px] inline-block h-2.5 w-2.5 shrink-0 rounded-sm'
+                                    : 'mt-[3px] inline-block h-2.5 w-2.5 shrink-0 rounded-sm border border-line-strong'
+                                }
+                                style={color ? { background: color } : undefined}
+                              />
+                            )}
+                            {/* A long name wraps instead of being cut: "Left lung, upper lobe" and "…, lower lobe" must stay apart. */}
+                            <span className="min-w-0 [overflow-wrap:anywhere]" data-cell>
+                              {breakable(r.label)}
+                            </span>
+                          </span>
+                        </Td>
+                        <Td numeric className="px-1.5" title={`${r.voxels.toLocaleString('en')} voxels`}>
+                          {inMl && r.ml !== null ? formatMl(r.ml) : r.voxels.toLocaleString('en')}
+                        </Td>
+                        <Td numeric className="px-1.5" title={r.sliceCount ? `On ${r.sliceCount} ${r.sliceCount === 1 ? 'slice' : 'slices'}` : 'On no slice'}>
+                          <span data-cell aria-hidden={r.sliceCount > 0}>
+                            {slices}
+                          </span>
+                          {r.sliceCount > 0 && (
+                            <span className="sr-only">
+                              {r.firstSlice === r.lastSlice ? `slice ${slices}` : `slices ${r.firstSlice! + 1} to ${r.lastSlice! + 1}`}, on {r.sliceCount}
+                            </span>
+                          )}
+                        </Td>
+                        <Td className="whitespace-normal px-1.5 py-0.5 leading-tight">{r.origin}</Td>
+                      </Tr>
+                    );
+                  })}
+                </tbody>
+              </Table>
+              {!inMl && (
+                <InlineMessage tone="warning" role="note">
+                  {current.spacingWarning
+                    ? `${current.spacingWarning} Volumes are left out; the table counts voxels.`
+                    : current.grid.dims[2] === 1
+                      ? 'This series has one slice, so its slice spacing is not known. Volumes are left out; the table counts voxels.'
+                      : 'This series does not give a usable voxel size. Volumes are left out; the table counts voxels.'}
+                </InlineMessage>
+              )}
+              <p className="text-caption text-subtle">
+                Read from the viewer, so your edits are included. Research use only; not for clinical decisions.
+              </p>
+            </>
+          )}
+        </Section>
+      )}
+    </div>
   );
 }

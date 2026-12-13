@@ -91,6 +91,15 @@ const ENTRIES = [
     range: 'Any value',
   },
   {
+    id: 'label-origin',
+    label: 'Origin',
+    technical: 'Segment Algorithm Type',
+    definition:
+      'hand: drawn by a person. tool: made by a model or an assisted tool. tool, edited: a model result changed by hand.',
+    direction: 'n/a',
+    docs: 'EVALUATION.md#labels-file',
+  },
+  {
     id: 'inference-time',
     label: 'Time per case',
     technical: 'Inference time',

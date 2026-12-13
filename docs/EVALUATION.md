@@ -560,6 +560,87 @@ so labels pair by meaning; without one, labels pair by value. Each profile has i
 active schema, removed with the profile. Four example schemas are in
 `examples/label-schemas/`.
 
+### Labels file
+
+A NIfTI mask holds numbers only. Review › Radiology › Export › "Save labels file (JSON)"
+writes a small file to keep next to it (`<mask>_seg.labels.json`) that says what each
+value means and how large it is. The same numbers are in the Export step's "Label
+volumes" table, for any segmentation: drawn by hand, made with a tool, or a model result.
+
+```json
+{
+  "schema": "tamias.labels.v1",
+  "schemaVersion": 1,
+  "app": { "name": "TAMIAS", "version": "0.15.0" },
+  "statement": "Research use only; not for clinical decisions.",
+  "grid": {
+    "size": [256, 242, 154],
+    "spacingMm": [0.72, 0.721, 1],
+    "voxelVolumeMm3": 0.51912,
+    "sliceDirection": [0, 0, -1]
+  },
+  "labels": [
+    {
+      "value": 1,
+      "name": "Liver",
+      "color": "#22aa66",
+      "codes": { "type": { "scheme": "SCT", "value": "10200004", "meaning": "Liver" } },
+      "voxels": 2931044,
+      "volumeMl": 1521.56356128,
+      "firstSlice": 41,
+      "lastSlice": 97,
+      "sliceCount": 57,
+      "origin": "semi-automatic",
+      "algorithm": { "name": "Liver model", "version": "1.2" }
+    }
+  ]
+}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `schema`, `schemaVersion` | `"tamias.labels.v1"`, `1` | a reader refuses a version it does not know |
+| `app.version` | string | the TAMIAS version that wrote the file |
+| `grid.size` | three whole numbers | columns, rows and slices of the series the labels were made on |
+| `grid.spacingMm` | three numbers, or `null` | column step, row step and slice step; `null` when not known (see below) |
+| `grid.voxelVolumeMm3` | number, or `null` | volume of one voxel |
+| `grid.sliceDirection` | three numbers, or `null` | patient direction (LPS unit vector) in which slice numbers grow |
+| `labels[].value` | whole number from 1 | the value in the mask; each appears once, sorted |
+| `labels[].name` | string | the segment's name in the viewer |
+| `labels[].color` | `#rrggbb`, or `null` | from the label list, else the model; `null` when neither gives one |
+| `labels[].codes` | object, optional | `category`, `type`, `typeModifier`, `anatomicRegion`, each `{ scheme, value, meaning }`; only when a label list gives codes for the label |
+| `labels[].voxels` | whole number | 0 for a label that was erased |
+| `labels[].volumeMl` | number, or `null` | `voxels × grid.voxelVolumeMm3 / 1000`; `null` when the spacing is not known |
+| `labels[].firstSlice`, `lastSlice` | whole number from 1, or `null` | first and last slice the label is on; `null` for an empty label |
+| `labels[].sliceCount` | whole number | slices the label is on; smaller than `lastSlice − firstSlice + 1` when slices in between are empty |
+| `labels[].origin` | `manual` \| `semi-automatic` \| `automatic` | as DICOM's Segment Algorithm Type |
+| `labels[].algorithm` | `{ name, version }`, optional | the model or tool, unless the label is manual |
+
+Volume is the voxel count times the volume of one voxel of the series grid. One voxel is
+the box spanned by the grid's three steps, so its volume is the product of the spacings
+for any straight grid, rotated or not, and smaller when the slice step is not at a right
+angle to the slice plane (a CT gantry tilt): the absolute determinant of the voxel-to-
+patient matrix. The spacing, and with it every volume, is `null` when the series has one
+slice only or its slices are unevenly spaced; the table then shows voxels and the
+spacing warning.
+
+Slices are counted along the series' own slice axis (the stack the viewer scrolls
+through), whatever its direction in the patient, and numbered from 1 as the viewer
+numbers them. For a NIfTI source the mask file keeps the source file's voxel order
+(`docs/MODEL_LOADING.md` §10), which can run the other way: use `grid.sliceDirection` to
+relate the two.
+
+Origin: `manual` is drawn by a person (the table says "hand"); `automatic` is a model's
+output nobody has changed ("tool"); `semi-automatic` is the output of a tool a person
+steered ("tool"), or a model's output a person has changed since ("tool, edited"). A
+segmentation TAMIAS did not write itself (the viewer's own brush, or a segmentation
+file that was opened) has no record and counts as manual.
+
+The file holds nothing about the patient or the study: no names, ids, UIDs, dates, file
+names or positions. `tests/export-labels-sidecar.test.ts` fails if a DICOM patient
+attribute name appears in it, and `parseLabelsSidecar`
+(`src/lib/export/labels-sidecar.ts`) is the strict reader: unknown keys are rejected.
+
 ### Agreement between readers' segmentations
 
 Choose two or more segmentations of the same series in the viewer, or add mask files

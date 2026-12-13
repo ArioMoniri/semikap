@@ -8,6 +8,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Review › Radiology › Export: label volumes for every segmentation (#131).** The label table is
+  shown for any segmentation, including one drawn by hand with no model run (it used to appear
+  only after a run). Columns: label, volume in mL, slices (first to last, as the viewer numbers
+  them) and origin: "hand", "tool" or "tool, edited". "Copy" puts the table on the clipboard as
+  tab-separated rows, with the label value, voxels and slice count as well. "Save labels file
+  (JSON)" writes `<mask>_seg.labels.json` to keep next to the NIfTI mask: value, name, colour,
+  codes from the label list, voxels, mL, slices and origin per label, the grid's size and spacing
+  and the app version, and nothing about the patient (`tamias.labels.v1`, described in
+  `docs/EVALUATION.md`). Volume is voxels times the voxel volume of the source grid: the file's
+  own affine for a NIfTI or NRRD source (the converted series the viewer shows keeps six
+  decimals), and the distance between slice planes when a stack is tilted. When the slices are
+  unevenly spaced, or there is one slice only, the table shows voxels with the spacing warning
+  instead of mL. The table is read while the Export step is on screen, and counted in short
+  chunks, so a large volume does not hold up the page. The NIfTI mask itself is unchanged.
 - **Evaluate › Readers vs AI (#98).** Step 1's Readers vs AI is available. Step 2 imports a table of
   case-level reads from a local file (a row per case, a column per reader, one for the AI and an
   optional reference; "Download template"), or "Use the example reads": 40 made-up cases that come
