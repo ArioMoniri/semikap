@@ -191,7 +191,7 @@ export const SETTINGS = [
     page: 'storage',
     section: 'Storage',
     description: 'Keep the viewer and the model runtimes in this browser so they work without a network.',
-    keywords: ['offline', 'make available offline', 'no network', 'cache', 'download', 'viewer', 'runtime', 'transformers.js'],
+    keywords: ['offline', 'make available offline', 'save everything for a demo', 'demo', 'no network', 'cache', 'download', 'viewer', 'runtime', 'transformers.js'],
   },
   {
     id: 'huggingface-token',

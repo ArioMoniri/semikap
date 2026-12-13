@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Save everything for a demo, in one action (#142).** Settings › Storage › Offline use and the
+  examples' "Manage downloads" have one button, "Save everything for a demo". It saves the viewer,
+  the model runtime and every example on this device; the size it gives comes from the build's
+  offline-pack.json and the example list. One list shows each item with the same bar as an example
+  download, and Cancel stops it, keeping what was saved. It ends with "Demo ready. Works without a
+  network." and the status bar's "Offline use: ready". An item that cannot be saved says why (a
+  server error, no network, browser storage full) and has its own "Try again", which saves only
+  that item. A second click while it runs starts nothing new, and both places show the same run.
+  The desktop app ships the viewer and runtime, so there it saves the examples only. It uses the
+  existing downloads, with no new network host.
 - **Multi-model statistics in the code, not yet on a screen (#192).** Ported from 0.16.2: Friedman
   and Nemenyi ranks, Holm-corrected Wilcoxon, Mann-Whitney U across datasets, label groups, NSD,
   lesion detection, volume agreement and report tables (pseudonymised). A later slice shows them.
