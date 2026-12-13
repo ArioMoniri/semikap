@@ -483,9 +483,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   inputs change, and the Leaderboard's answer is reused when the page is shown again. The Readers vs
   AI jackknife is linear (totals minus the left-out case on typed arrays), and the bootstrap and the
   permutation test run in a new stats worker with progress and Cancel ("Working out the interval…"),
-  in the page where no worker starts. Saving results appends only the new lines to the results file
-  instead of rewriting it; a last line cut short by a crash is skipped and the next append starts on
-  a new line. Timing tests compare against a baseline measured in the same test instead of
+  in the page where no worker starts. Saving results writes only the new lines to the end of the
+  results file instead of reading, parsing and rewriting it; the browser still copies the file to
+  commit the write, so an append still takes longer as the file grows (2.7 to 5.4 times faster than
+  before in Chromium). A last line cut short by a crash is skipped and the next append starts on
+  a new line; a file that cannot be read is left alone, and a write the browser committed is not
+  written twice. Timing tests compare against a baseline measured in the same test instead of
   wall-clock limits.
 - **Pathology: the example is a real slide, and one click opens it (#141, part of #143).** The
   drawn 512 px tile is gone. The example is a real H&E section of colon tissue from the public

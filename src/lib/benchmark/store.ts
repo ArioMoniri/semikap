@@ -7,7 +7,8 @@
  * thin wrapper. Where OPFS is unavailable or refuses writes (a private window,
  * an insecure context) the records are kept in memory for the session.
  *
- * An append writes only the new lines; changes still take turns: within a tab
+ * An append writes only the new lines (the browser still copies the file to
+ * commit them, so its cost grows with the file); changes still take turns: within a tab
  * (a queue) and across the tabs of one browser (a Web Lock per file, where the
  * browser has Web Locks). After a change the other tabs are told which
  * profile's results changed (BroadcastChannel), so they read them again.
@@ -151,9 +152,12 @@ function inTurn(profileId: string, change: () => Promise<void>): Promise<void> {
 }
 
 /**
- * Append records to the end of the profile's file: only the new lines are
- * written, the file is neither read back nor parsed (issue #161: rewriting it
- * took 3.4 s at 50,000 records). The bytes are those a rewrite gave (one
+ * Append records to the end of the profile's file: the app writes only the
+ * new lines and neither reads the file back nor parses it (issue #161:
+ * rewriting it took 3.4 s at 50,000 records). The browser still copies the
+ * file and swaps the copy in on close, so an append costs time in proportion
+ * to the file's size (measured in Chromium's OPFS: one record into 5,000
+ * records 22 ms, into 50,000 174 ms). The bytes are those a rewrite gave (one
  * record per line, no newline at the end). A last line a crash left unfinished
  * stays where it is, is skipped when the file is read, and the new records
  * start on a line of their own.

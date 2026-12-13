@@ -173,10 +173,14 @@ async function separatorFor(file: Blob): Promise<string> {
  * Append text to a file as lines: a newline first unless the file is empty or
  * already ends on one, so the text always starts on a line of its own, also
  * after a last line a crash left unfinished (that line then reads as corrupt
- * and is skipped, never joined to the new one). Only the new bytes are
- * written: `createWritable({ keepExistingData: true })`, a seek to the end and
- * a write. The browser commits the stream on close and drops it on abort, so a
- * failed append (quota, a crash) leaves the file as it was.
+ * and is skipped, never joined to the new one). The app writes only the new
+ * bytes: `createWritable({ keepExistingData: true })`, a seek to the end and a
+ * write. The browser still copies the file into the stream and swaps the copy
+ * in on close (Chromium does), so an append takes time in proportion to the
+ * file's size; that copy is what makes it safe: the browser drops the stream
+ * on abort, so a failed append (quota, a crash) leaves the file as it was.
+ * A close that reports a failure after the browser committed the new bytes
+ * counts as done, so the caller does not write the same lines a second time.
  */
 async function appendLinesInto(dir: FileSystemDirectoryHandle, name: string, text: string): Promise<void> {
   const fh = await dir.getFileHandle(name, { create: true });
@@ -187,19 +191,41 @@ async function appendLinesInto(dir: FileSystemDirectoryHandle, name: string, tex
     // seek, then write: an engine (or stand-in) without seek throws here instead of writing in the wrong place.
     await w.seek(file.size);
     await w.write(data);
-    await w.close();
   } catch (e) {
     await w.abort?.().catch(() => undefined);
     throw e;
   }
+  try {
+    await w.close();
+  } catch (e) {
+    if (await endsWithBytes(fh, file.size, data)) return;
+    throw e;
+  }
 }
 
-/** The text of a file, or '' when it is not there. */
+/** The file is `size` bytes followed by exactly `data` (an append that committed). False when it cannot be read. */
+async function endsWithBytes(fh: FileSystemFileHandle, size: number, data: Uint8Array): Promise<boolean> {
+  try {
+    const now = await fh.getFile();
+    if (now.size !== size + data.length) return false;
+    const tail = new Uint8Array(await now.slice(size).arrayBuffer());
+    return tail.every((b, i) => b === data[i]);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The text of a file, or '' when it is not there. Any other failure to read it
+ * is thrown: rewriting a file that could not be read would replace it with
+ * the new lines alone.
+ */
 async function textOf(dir: FileSystemDirectoryHandle, name: string): Promise<string> {
   try {
     return await (await (await dir.getFileHandle(name)).getFile()).text();
-  } catch {
-    return '';
+  } catch (e) {
+    if ((e as { name?: unknown } | null)?.name === 'NotFoundError') return '';
+    throw e;
   }
 }
 
@@ -217,7 +243,8 @@ export interface SessionStore {
    * Append lines to a file (see appendLinesInto). Where the browser cannot
    * append in place, the file is rewritten with the lines added; where OPFS
    * refuses even that (quota, a private window), the file and its new lines
-   * move to memory for the rest of the session, as `write` does.
+   * move to memory for the rest of the session, as `write` does. A file that
+   * is there but cannot be read is left alone, and the append fails.
    */
   append(name: string, text: string): Promise<void>;
   /** False once the files live in memory only. */

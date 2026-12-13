@@ -17,6 +17,10 @@ interface FakeOpts {
   failWrites?: () => Error;
   /** An engine without positioned writes: createWritable refuses options. */
   noKeepExisting?: boolean;
+  /** Throw this from every read of a file that is there (a read the browser refuses). */
+  failReads?: () => Error;
+  /** close() commits the new bytes and then rejects (a commit whose answer is lost). */
+  closeCommitsThenThrows?: boolean;
 }
 
 /** OPFS as browsers do it: a writable is a copy that replaces the file on close and is dropped on abort. */
@@ -35,6 +39,7 @@ function fakeOpfs(opts: FakeOpts = {}) {
       return {
         async getFile() {
           stats.getFile++;
+          if (opts.failReads) throw opts.failReads();
           return new Blob([files.get(name)! as Uint8Array<ArrayBuffer>]);
         },
         async createWritable(w?: { keepExistingData?: boolean }) {
@@ -61,6 +66,7 @@ function fakeOpfs(opts: FakeOpts = {}) {
             },
             async close() {
               if (!aborted) files.set(name, copy);
+              if (opts.closeCommitsThenThrows) throw new DOMException('The operation failed.', 'UnknownError');
             },
             async abort() {
               aborted = true;
@@ -186,6 +192,41 @@ describe('appendRecords writes only the new lines', () => {
     await appendRecords('p', recs.slice(0, 4));
     await appendRecords('p', recs.slice(4, 9));
     expect(fs.text()).toBe(serializeNdjson(recs.slice(0, 9)));
+  });
+
+  it('a file that is there but cannot be read: the append fails and the file keeps its bytes', async () => {
+    const opts: FakeOpts = {};
+    const fs = fakeOpfs(opts);
+    await appendRecords('p', recs.slice(0, 5));
+    const before = fs.text();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    opts.failReads = () => new DOMException('The file could not be read.', 'NotReadableError');
+    await expect(appendRecords('p', recs.slice(5, 8))).rejects.toMatchObject({ name: 'NotReadableError' });
+    expect(fs.text()).toBe(before);
+    opts.failReads = undefined;
+    expect((await listRecords('p')).map((r) => r.id)).toEqual(recs.slice(0, 5).map((r) => r.id));
+  });
+
+  it('a close that fails after the browser committed: the records are in the file once', async () => {
+    const opts: FakeOpts = {};
+    const fs = fakeOpfs(opts);
+    await appendRecords('p', recs.slice(0, 5));
+    opts.closeCommitsThenThrows = true;
+    await appendRecords('p', recs.slice(5, 8));
+    opts.closeCommitsThenThrows = false;
+    expect(fs.text()).toBe(serializeNdjson(recs.slice(0, 8)));
+    expect((await listRecords('p')).map((r) => r.id)).toEqual(recs.slice(0, 8).map((r) => r.id));
+  });
+
+  it('the same record appended twice in a row is kept twice, also where the file is rewritten', async () => {
+    for (const opts of [{}, { noKeepExisting: true }] as FakeOpts[]) {
+      setStorageEnv(null);
+      const fs = fakeOpfs(opts);
+      await appendRecords('p', recs.slice(0, 3));
+      await appendRecord('p', recs[2]!);
+      expect(fs.text()).toBe(serializeNdjson([...recs.slice(0, 3), recs[2]!]));
+      expect(await listRecords('p')).toHaveLength(4);
+    }
   });
 
   it('without OPFS (a private window) records are appended in memory', async () => {
