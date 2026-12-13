@@ -169,7 +169,7 @@ describe('downloadText', () => {
         return statSync(p).isDirectory() ? walk(p) : /\.tsx?$/.test(p) ? [p] : [];
       });
     const asking = walk('src').filter((f) => /downloadText\([^;]*bom:\s*true/s.test(readFileSync(f, 'utf8')));
-    expect(asking.map((f) => f.replace(/\/g, '/')).sort()).toEqual([
+    expect(asking.map((f) => f.replace(/\\/g, '/')).sort()).toEqual([
       'src/components/evaluate/LabelInsights.tsx',
       'src/components/plots/ChartFrame.tsx',
       // Review › Details › "Download for spreadsheets (CSV)" (#136): a CSV for spreadsheet programs.
