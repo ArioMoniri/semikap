@@ -253,8 +253,8 @@ test.describe('Evaluate batch runs and Review agree', () => {
     // New comparison › Run on images says so before it runs.
     await page.evaluate(() => void (window.location.hash = '#/evaluate/new/cases?kind=segmentation&source=images'));
     const setup = page.getByRole('region', { name: 'New comparison' });
-    await setup.getByRole('button', { name: 'Images', exact: true }).setInputFiles(image);
-    await setup.getByRole('button', { name: 'Reference masks', exact: true }).setInputFiles({ ...reference, name: 'CT_AVM.nii.gz' });
+    await setup.getByRole('button', { name: 'Images', exact: true }).setInputFiles({ name: image.name, mimeType: 'application/gzip', buffer: image.buffer });
+    await setup.getByRole('button', { name: 'Reference masks', exact: true }).setInputFiles({ name: 'CT_AVM.nii.gz', mimeType: 'application/octet-stream', buffer: reference.buffer });
     await setup.getByRole('button', { name: /^Next: choose the models/ }).click();
     await setup.getByRole('checkbox', { name: new RegExp(`^${MODEL.replace(/[()]/g, '\\$&')}`) }).check();
     await setup.getByRole('checkbox', { name: /^Example model: threshold demo/ }).check();

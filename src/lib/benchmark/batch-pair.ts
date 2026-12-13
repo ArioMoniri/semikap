@@ -108,7 +108,7 @@ function onImageGrid(
 }
 
 /** A batch reference that does not lie on its image (the case is not scored). */
-export const REFERENCE_OFF_GRID =
+const REFERENCE_OFF_GRID =
   'The reference mask does not lie on the image’s grid (another size, spacing or position), so this case was not scored. Save it on the image’s grid and run again.';
 
 /**
