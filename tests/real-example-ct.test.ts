@@ -455,8 +455,9 @@ describe('threshold test model on the real CT', () => {
 
   it('on its own grid with a 150 HU window marks exactly the voxels over 150 HU: 89,644 voxels, 776.7 mL', async () => {
     // What a manifest for this image as the shipped example would say: its own spacing (no
-    // resampling), the window of examples/offline/threshold_demo.json, and a patch no taller than
-    // the volume. The volume has 41 slices; a 64-slice patch does not fit it.
+    // resampling), the window of examples/offline/threshold_demo.json, and a 32-slice patch.
+    // A 64-slice patch, taller than the 41 slices, gives the same voxels since #148
+    // (tests/sliding-window-real-images.test.ts).
     const demo = read('examples/offline/threshold_demo.json');
     const r = await run({ ...demo, spacing: src.derived.spacing_mm, inference: { type: 'sliding_window', patch: [64, 64, 32], overlap: 0.25 } });
     expect(r.grid).toEqual([256, 196, 41]);

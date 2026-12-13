@@ -39,6 +39,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   checks the hash, the grid against the DICOM geometry, the orientation by anatomy, the Hounsfield
   values, and that no header field or record can name a person.
 
+- **Chart kit (#126).** Four building blocks for the charts to come (slice map, reader agreement
+  by slice, label statistics); no screen uses them yet. `HeatGrid` prints the value in every cell
+  and picks light or dark text by the cell's lightness (at least 4.5:1 in both themes). `SliceStrip`
+  draws rows of cells along the slices with a line at the current slice; a cell's shape (solid,
+  hollow, hatched, dotted) carries its meaning, not its colour, and a key in the drawing names each
+  shape. `DotStrip` draws one dot per case on a linear or log axis with a median tick and a spread
+  bar, and says how many cases each row has. Each takes plain data and a `summary` that is its
+  accessible name; every cell or dot is reachable with the keyboard (one Tab stop per chart, then
+  the arrow keys, Home and End) and shows the same tooltip on focus as on hover.
+  - Charts are never scaled: each measures the room it has and lays itself out again, so text
+    stays 11 or 12 px from a 320 px panel up; `width` is the widest a chart is drawn. A chart too
+    wide for its panel scrolls in its own box.
+  - Slices are counted from 1 wherever a person reads them, as the viewer does ("78/154");
+    `sliceNumber` is the one place that says so. With more slices than pixels, slices share
+    columns and the chart says so ("1 column = 4 slices (the last one 6); the table lists each
+    slice."). A single gap still shows, and so does a slice a row has no cell for: its column is
+    hollow and names the slice ("gap on slice 2502", "nothing on slice 79"). A click on a column and
+    Enter on it open that same slice.
+  - A value outside the axis is drawn at the edge with a triangle and "Off scale" in the key, and a
+    spread bar that runs past the axis ends in the same triangle; a value that is not a number or
+    is infinite is left out, counted in a note, and reads "–" in the table.
+  - A heat grid's `domain` may be given high end first for a measure where lower is better: the
+    ramp is turned round and the scale reads in that order.
+  - Cells and dots that can be selected answer a click sent by a screen reader as they answer
+    Enter.
+  - `quantile` gives the median and percentiles numpy gives by default.
+  - `ChartFrame` adds the heading, a caption and a menu: Show as table (every plotted value, 500
+    rows at a time, with First, Earlier rows, Later rows and Last; paging never drops keyboard
+    focus), Download image (PNG at twice the size, with the title, the caption and clear space
+    around, painted on this device with no network request) and Download data (CSV with a
+    byte-order mark; text a spreadsheet would run as a formula is made plain text; numbers are
+    written in full, and a column is rounded only when its caller sets `csvPrecision`).
+  - New one-hue colour tokens `--ramp-1` to `--ramp-5` with their text colours `--ramp-ink-1` to
+    `--ramp-ink-5`, for both themes; no status colour is reused. `downloadText` gains an opt-in
+    `{ bom: true }`; existing downloads are unchanged.
 - **Evaluate › Readers vs AI (#98).** Step 1's Readers vs AI is available. Step 2 imports a table of
   case-level reads from a local file (a row per case, a column per reader, one for the AI and an
   optional reference; "Download template"), or "Use the example reads": 40 made-up cases that come
@@ -533,6 +568,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   formats" or "What to try", and Dismiss is a 24 px button that hands focus back to the picker.
   The red box at the top of the panel, which repeated the name and the whole explanation, is gone.
 
+- **Model runs on a study smaller than the model's patch gave a wrong mask (#148).** Where a
+  sliding-window model's patch was larger than the study along an axis, the part of the patch past
+  the volume was read and written with flat indexes: one label's output landed on the next
+  label's first slices and rows ran on into the next row. The volume now sits in the middle of the
+  patch, the rest is padded and only the volume's voxels are written back. Padding is the
+  constant 0 by default, as in MONAI and nnU-Net; a manifest can set `"inference": {…,
+  "padding": "edge"}` (copies of the nearest voxel) or `{"mode": "constant", "value": <number>}`,
+  in the model's input space (docs/MODEL_LOADING.md, section 11); other values are refused when
+  the model is added. With the test kit's threshold model (one voxel at a time, so the same with
+  any padding): the app's example scan, 56 slices, 54,314 voxels before, now the 17,206 over
+  150 HU; a real 41-slice chest CT, 578,837 before, now 89,644 (776.7 mL); a 40-slice slab of the
+  real head and neck CT, 706,754 before, now 33,596. **Studies at least as large as the patch on
+  every axis give the same result, bit for bit, with any padding.**
+  **Results to run again:** earlier results (single run, batch, exported mask, Dice, volume) of a
+  sliding-window model on a study with fewer voxels than the patch on one of the model's axes:
+  voxel count × voxel size ÷ manifest `spacing`, rounded, on the axes after the manifest's
+  `orientation`. Stored results do not record the study's size. Whole-volume and pathology models
+  are not affected. A model output not the size of its patch, a volume that does not match its
+  grid, a patch that is not a whole number of at least 1, and more than 256 classes (a mask holds
+  labels 0 to 255) are now refused with a message.
 - **A study opened offline after using the viewer online no longer says "Connect once" (#124).**
   Opening the same study again restarts the viewer. The check for a viewer that cannot start
   offline, set when the earlier viewer document loaded, could fire while the new one was starting,
