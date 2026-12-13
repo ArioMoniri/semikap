@@ -1,0 +1,363 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+/**
+ * The pathology example and the slide picker (issue #141, and the pathology
+ * part of #143):
+ *
+ *  - one click on Home (or the palette's command) opens the real example slide and
+ *    its model, with "Run on whole slide" as the one primary next step and
+ *    focus on it; one more press shows a result (uxtest criterion 4);
+ *  - "Open the example" in the empty viewer does the same in one click, and
+ *    the example's row says where the image is from and its licence;
+ *  - Get started counts the tissue slide and its run as steps 1 and 2;
+ *  - the slide picker's buttons stay inside their box (finding L-03);
+ *  - a slide that cannot be opened is said once, with the file name once and
+ *    a dismiss button of at least 24 x 24 px (finding E-03);
+ *  - the example needs no network: it opens with the browser offline.
+ *
+ * The example is a real H&E section (colon, CPTAC-COAD collection of the
+ * public archive IDC, CC BY 4.0), 2560 x 1024 px. See examples/pathology/README.md.
+ */
+
+const SLIDE = 'colon_he_cptac_coad.jpg';
+
+const panel = (page: Page) => page.getByRole('complementary', { name: 'Pathology panel' });
+const slideMeta = (page: Page) => page.getByRole('status', { name: 'Slide metadata' });
+const exampleRow = (page: Page) => panel(page).getByTestId('example-row');
+const runButton = (page: Page) => exampleRow(page).getByRole('button', { name: 'Run on whole slide' });
+const checklist = (page: Page) => page.getByRole('region', { name: 'Get started' });
+const palette = (page: Page) => page.getByRole('dialog', { name: 'Command palette' });
+const paletteField = (page: Page) => palette(page).getByRole('combobox', { name: 'Search or run a command' });
+
+function watchErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  return errors;
+}
+
+async function openPathology(page: Page): Promise<void> {
+  // Force the <input type=file> picker so Playwright can drive file choosers.
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    delete w.showOpenFilePicker;
+    delete w.showSaveFilePicker;
+  });
+  await page.goto('/#/review/pathology/open');
+  await expect(page.getByTestId('pathology-viewer')).toBeVisible();
+}
+
+async function pickSlide(page: Page, name: string, text = 'not an image'): Promise<void> {
+  const chooser = page.waitForEvent('filechooser');
+  await panel(page).getByRole('button', { name: 'Open slide' }).click();
+  await (await chooser).setFiles({ name, buffer: Buffer.from(text), mimeType: 'application/octet-stream' });
+}
+
+/** Green (model colour) pixels on the overlay canvas. */
+async function greenPixels(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const c = document.querySelector<HTMLCanvasElement>('[data-testid="pathology-overlay-canvas"]');
+    if (!c || c.width === 0) return 0;
+    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    let green = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3]! !== 0 && d[i + 1]! > d[i]! && d[i + 1]! > d[i + 2]!) green++;
+    }
+    return green;
+  });
+}
+
+/** `inner` lies inside `outer` (half a pixel of rounding allowed). */
+async function expectInside(inner: Locator, outer: Locator): Promise<void> {
+  const [a, b] = [await inner.boundingBox(), await outer.boundingBox()];
+  if (!a || !b) throw new Error('element not laid out');
+  expect(a.x).toBeGreaterThanOrEqual(b.x - 0.5);
+  expect(a.y).toBeGreaterThanOrEqual(b.y - 0.5);
+  expect(a.x + a.width).toBeLessThanOrEqual(b.x + b.width + 0.5);
+  expect(a.y + a.height).toBeLessThanOrEqual(b.y + b.height + 0.5);
+}
+
+/** Buttons with the filled (primary) look that are shown in the pathology panel. */
+async function primaryButtons(page: Page): Promise<string[]> {
+  return panel(page).evaluate((el) =>
+    Array.from(el.querySelectorAll<HTMLElement>('button'))
+      .filter((b) => b.classList.contains('bg-accent-fill') && b.getClientRects().length > 0)
+      .map((b) => b.innerText.trim())
+  );
+}
+
+test.describe('the example in one request', () => {
+  // Requests made by a service worker are not seen by the page's listeners.
+  test.use({ serviceWorkers: 'block' });
+
+  test('criterion 4: from Home on a cold profile, one request opens the slide with the next step focused, one press runs it', async ({
+    page,
+    baseURL,
+  }) => {
+    const errors = watchErrors(page);
+    // Nothing is fetched from another host: the slide and the model come with the app.
+    const origin = new URL(baseURL!).origin;
+    const external: string[] = [];
+    page.on('request', (r) => {
+      if (/^(https?|wss?):/.test(r.url()) && new URL(r.url()).origin !== origin) external.push(r.url());
+    });
+    await page.goto('/');
+    await expect(page.getByRole('main', { name: 'Home' })).toBeVisible();
+    await expect(checklist(page)).toContainText('0 of 5');
+
+    // One click on Home. It makes the request { kind: 'reopen', to: Review › Pathology › Open,
+    // picker: 'pathology-example' }; the pathology viewer does the rest.
+    const homeButton = page.getByRole('main', { name: 'Home' }).getByTestId('home-example-slide');
+    await expect(homeButton).toHaveCount(1);
+    await expect(homeButton).toHaveAccessibleDescription(/real H&E section that comes with the app/);
+    const started = Date.now();
+    await homeButton.click();
+
+    // Within 10 s: the slide is drawn and named, and focus is on the next step.
+    await expect(slideMeta(page)).toBeVisible({ timeout: 10_000 });
+    await expect(runButton(page)).toBeFocused({ timeout: Math.max(1, 10_000 - (Date.now() - started)) });
+    await expect(slideMeta(page)).toContainText(SLIDE);
+    await expect(slideMeta(page)).toContainText('2,560 × 1,024 px · 1 level · 4.000 µm/px');
+    await expect(page).toHaveURL(/#\/review\/pathology\/open$/);
+    // One primary button in the panel: the next step.
+    expect(await primaryButtons(page)).toEqual(['Run on whole slide']);
+    await expect(exampleRow(page).getByRole('region', { name: 'Next step' })).toContainText('Not a clinical model.');
+    // Focus stays there (nothing takes it back once the slide has drawn).
+    await page.waitForTimeout(1500);
+    await expect(runButton(page)).toBeFocused();
+
+    // One press: the tissue mask is drawn and Export is shown, with focus on its tab.
+    await page.keyboard.press('Enter');
+    await expect.poll(() => greenPixels(page), { timeout: 60_000 }).toBeGreaterThan(1000);
+    const exportTab = panel(page).getByRole('tab', { name: 'Export', selected: true });
+    await expect(exportTab).toBeVisible();
+    await expect(exportTab).toBeFocused();
+    await expect(panel(page).getByRole('button', { name: /Overlay PNG/ })).toBeVisible();
+
+    // Back on Open, the row leads to the result instead of asking to run again.
+    await panel(page).getByRole('tab', { name: 'Open' }).click();
+    await expect(exampleRow(page)).toContainText('The tissue mask is drawn on the slide in green.');
+    await exampleRow(page).getByRole('button', { name: 'Show the result' }).click();
+    await expect(exportTab).toBeVisible();
+
+    // Get started counts the tissue slide and its run: steps 1 and 2.
+    await page.goto('/#/home');
+    await expect(checklist(page)).toContainText('2 of 5');
+    expect(external).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('the palette makes the same request: "Open the example tissue slide"', async ({ page }) => {
+    await page.goto('/#/evaluate');
+    await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
+    await expect(async () => {
+      if (!(await palette(page).isVisible())) await page.keyboard.press('Control+K');
+      await expect(paletteField(page)).toBeFocused({ timeout: 1000 });
+    }).toPass();
+    await paletteField(page).fill('example tissue slide');
+    await expect(palette(page).getByRole('option').first()).toContainText('Open the example tissue slide');
+    await page.keyboard.press('Enter');
+    await expect(slideMeta(page)).toContainText(SLIDE, { timeout: 10_000 });
+    await expect(runButton(page)).toBeFocused();
+    await expect(page).toHaveURL(/#\/review\/pathology\/open$/);
+  });
+
+  test('the empty viewer: "Open the example" is one click, and the row says source and licence', async ({ page }) => {
+    const errors = watchErrors(page);
+    await openPathology(page);
+    const viewer = page.getByRole('region', { name: 'Whole-slide viewer' });
+    await expect(viewer).toContainText('a real tissue section that comes with the app');
+    await viewer.getByRole('button', { name: 'Open the example' }).click();
+
+    await expect(slideMeta(page)).toContainText(SLIDE);
+    await expect(runButton(page)).toBeFocused();
+    await expect(panel(page).getByRole('radio', { name: 'Examples' })).toBeChecked();
+    await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');
+
+    // Where the image is from and what its licence allows, in the row itself.
+    const row = exampleRow(page);
+    await expect(row.getByRole('heading', { name: 'Colon tissue slide' })).toBeVisible();
+    await expect(row.getByTestId('example-size')).toHaveText('Comes with the app');
+    await expect(row.getByTestId('example-source')).toHaveText(
+      'Source: CPTAC-COAD, NCI Imaging Data Commons (IDC). Licence: CC BY 4.0.'
+    );
+    await row.getByText('Credit', { exact: true }).click();
+    await expect(row).toContainText('Clunie');
+    await expect(row).toContainText('10.5281/zenodo.12666784');
+    await expect(row).toContainText('Licensed under CC BY 4.0. Changed:');
+    await expect(row).toContainText('A public research image with no patient details. Not for diagnosis.');
+    // Nothing in the row runs out of the panel.
+    expect(await panel(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+    // Details repeats source and licence with the slide's numbers.
+    await page.getByRole('button', { name: 'Show details' }).click();
+    const details = page.getByRole('complementary', { name: 'Details' });
+    await expect(details).toContainText('Source: CPTAC-COAD, NCI Imaging Data Commons (IDC)');
+    await expect(details).toContainText('Licence: CC BY 4.0');
+    await expect(details).toContainText('4.0000 µm/px (from the sidecar file)');
+    expect(errors).toEqual([]);
+  });
+
+  test('the example in Recent opens again from Home with no file picker', async ({ page }) => {
+    await openPathology(page);
+    await page.getByRole('region', { name: 'Whole-slide viewer' }).getByRole('button', { name: 'Open the example' }).click();
+    await expect(slideMeta(page)).toContainText(SLIDE);
+
+    // A new visit: nothing is open; Home lists the slide under Continue.
+    await page.goto('/#/home');
+    await page.reload();
+    const recent = page.getByRole('main', { name: 'Home' }).getByRole('region', { name: 'Continue where you left off' });
+    let chooser = false;
+    page.on('filechooser', () => (chooser = true));
+    await recent.getByRole('button', { name: SLIDE, exact: true }).click();
+    await expect(slideMeta(page)).toContainText(SLIDE, { timeout: 10_000 });
+    await expect(runButton(page)).toBeFocused();
+    expect(chooser).toBe(false);
+  });
+});
+
+test.describe('slide picker and errors', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  for (const size of [
+    { name: 'the default 300 px panel', viewport: { width: 1440, height: 900 }, narrow: false },
+    { name: 'the narrowest panel (260 px)', viewport: { width: 1366, height: 768 }, narrow: true },
+  ]) {
+    test(`L-03: the picker's buttons stay inside its box at ${size.name}`, async ({ page }) => {
+      await page.setViewportSize(size.viewport);
+      await openPathology(page);
+      if (size.narrow) {
+        const handle = page.getByRole('separator', { name: 'Resize pathology panel' });
+        await handle.focus();
+        for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowLeft');
+        for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowLeft');
+      }
+      const width = (await panel(page).boundingBox())!.width;
+      expect(width).toBe(size.narrow ? 260 : 300);
+
+      const open = panel(page).getByRole('button', { name: 'Open slide' });
+      const folder = panel(page).getByRole('button', { name: 'Open folder' });
+      const formats = panel(page).getByTestId('pathology-slide-formats');
+      // The dashed drop box is the buttons' and the formats' common container.
+      const box = panel(page).locator('div.border-dashed').filter({ has: page.getByRole('button', { name: 'Open slide' }) });
+      await expect(box).toHaveCount(1);
+      await expectInside(open, box);
+      await expectInside(folder, box);
+      await expectInside(formats, box);
+      // The formats read as one paragraph, under the buttons.
+      expect(await formats.evaluate((el) => el.tagName)).toBe('P');
+      await expect(formats).toHaveText('OME-TIFF, TIFF, SVS, NDPI, SCN, MRXS, CZI, JPEG 2000, PNG, JPEG');
+      const [o, f] = [(await open.boundingBox())!, (await formats.boundingBox())!];
+      expect(f.y).toBeGreaterThanOrEqual(o.y + o.height);
+      // Neither button's label is cut.
+      for (const b of [open, folder]) {
+        expect(await b.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+      expect(await panel(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    });
+  }
+
+  test('E-03: a slide that cannot be opened is said once, names the file once, and has a 24 px dismiss', async ({ page }) => {
+    await openPathology(page);
+    await pickSlide(page, 'notes.txt');
+
+    const problem = panel(page).getByTestId('pathology-error');
+    await expect(problem).toHaveCount(1);
+    const alert = problem.getByRole('alert');
+    await expect(alert).toHaveText('notes.txt is not a supported slide.');
+    // Once on the whole page: no second copy in a banner or a toast.
+    await expect(page.getByRole('alert')).toHaveCount(1);
+    await expect(page.getByText('not a supported slide')).toHaveCount(1);
+    const body = await page.locator('body').innerText();
+    expect(body.split('notes.txt').length - 1).toBe(1);
+    // The same inline message Radiology's panels use, under the picker.
+    await expect(alert).toHaveClass(/text-body-sm/);
+    await expect(alert).toHaveClass(/text-danger/);
+    const open = panel(page).getByRole('button', { name: 'Open slide' });
+    expect((await problem.boundingBox())!.y).toBeGreaterThan((await open.boundingBox())!.y);
+    await expectInside(problem, panel(page));
+
+    // The long explanation is one press away, and still does not repeat the name.
+    const more = problem.getByRole('button', { name: 'Supported formats' });
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await expect(problem).not.toContainText('TAMIAS opens');
+    await more.click();
+    await expect(more).toHaveAttribute('aria-expanded', 'true');
+    await expect(problem).toContainText('TAMIAS opens OME-TIFF, pyramidal TIFF, Aperio SVS');
+    expect((await page.locator('body').innerText()).split('notes.txt').length - 1).toBe(1);
+
+    // Dismiss: at least 24 x 24 px, by keyboard, and focus goes back to the picker.
+    const dismiss = problem.getByRole('button', { name: 'Dismiss', exact: true });
+    const size = (await dismiss.boundingBox())!;
+    expect(size.width).toBeGreaterThanOrEqual(24);
+    expect(size.height).toBeGreaterThanOrEqual(24);
+    expect((await more.boundingBox())!.height).toBeGreaterThanOrEqual(24);
+    await dismiss.focus();
+    await page.keyboard.press('Enter');
+    await expect(problem).toHaveCount(0);
+    await expect(open).toBeFocused();
+  });
+
+  test('E-03: a long file name is cut in the middle, whole on request, and stays inside the panel', async ({ page }) => {
+    await openPathology(page);
+    const name = `scan_${'left_lower_lobe_'.repeat(7)}level_3_recut_final.txt`;
+    expect(name.length).toBeGreaterThan(120);
+    await pickSlide(page, name);
+
+    const problem = panel(page).getByTestId('pathology-error');
+    const shown = `${name.slice(0, 24)}…${name.slice(-28)}`;
+    await expect(problem.getByRole('alert')).toHaveText(`${shown} is not a supported slide.`);
+    await expect(problem.getByTitle(name)).toHaveText(shown);
+    await expectInside(problem, panel(page));
+    expect(await panel(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+    // Opening the disclosure gives the whole name, wrapped, still inside the panel.
+    await problem.getByRole('button', { name: 'Supported formats' }).click();
+    await expect(problem.getByRole('alert')).toHaveText(`${name} is not a supported slide.`);
+    await expectInside(problem, panel(page));
+    expect(await panel(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  });
+
+  test('E-03: a damaged slide keeps its reason in the sentence and the advice behind "What to try"', async ({ page }) => {
+    await openPathology(page);
+    const chooser = page.waitForEvent('filechooser');
+    await panel(page).getByRole('button', { name: 'Open slide' }).click();
+    await (await chooser).setFiles({
+      name: 'broken.svs',
+      buffer: Buffer.concat([Buffer.from([0x49, 0x49, 0x2a, 0x00, 0xff, 0xff, 0xff, 0x7f]), Buffer.alloc(64)]),
+      mimeType: 'application/octet-stream',
+    });
+    const problem = panel(page).getByTestId('pathology-error');
+    await expect(problem.getByRole('alert')).toHaveText(/^Aperio SVS file broken\.svs could not be opened: \S[^\n]*$/);
+    await expect(problem).not.toContainText('Common causes');
+    await expect(problem).not.toContainText('bioformats2raw');
+    await problem.getByRole('button', { name: 'What to try' }).click();
+    await expect(problem).toContainText('bioformats2raw');
+    // A problem shown while Examples is selected sits under the example row instead.
+    await panel(page).getByRole('radio', { name: 'Examples' }).click();
+    await expectInside(problem, panel(page));
+    expect((await problem.boundingBox())!.y).toBeGreaterThan((await exampleRow(page).boundingBox())!.y);
+  });
+});
+
+test.describe('offline', () => {
+  test('the example slide comes with the app: it is precached and opens with no network', async ({ page, context }) => {
+    test.setTimeout(180_000);
+    // The built service worker lists the image, so it is on the device after the first visit.
+    expect(readFileSync('dist/sw.js', 'utf8')).toMatch(/assets\/colon_he_cptac_coad-[\w-]+\.jpg/);
+
+    await page.goto('/#/review/pathology/open');
+    await expect
+      .poll(() => page.evaluate(() => navigator.serviceWorker.ready.then(() => !!navigator.serviceWorker.controller)), {
+        timeout: 90_000,
+      })
+      .toBe(true);
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.getByTestId('pathology-viewer')).toBeVisible();
+    await page.getByRole('region', { name: 'Whole-slide viewer' }).getByRole('button', { name: 'Open the example' }).click();
+    await expect(slideMeta(page)).toContainText(SLIDE, { timeout: 30_000 });
+    await expect(slideMeta(page)).toContainText('2,560 × 1,024 px');
+    await expect(runButton(page)).toBeFocused();
+  });
+});

@@ -1,0 +1,164 @@
+{
+  "schema": "tamias.example-sources.v1",
+  "about": "Where the real example slide in this folder comes from, the licence evidence, and how the file was derived. Same layout as examples/real/SOURCES.json. Read by tests/pathology-example.test.ts. Written for maintainers; the app reads the sidecar colon_he_cptac_coad.json, which must agree with this file.",
+  "images": [
+    {
+      "file": "colon_he_cptac_coad.jpg",
+      "title": "Colon tissue slide",
+      "description": "A whole H&E-stained section of colon tissue at low power (4 µm/px), from the public CPTAC-COAD (colon adenocarcinoma) collection. The source file says colon and H&E; it does not say whether this section holds tumour. Public, de-identified research data; the slide's label and overview images are not part of it.",
+      "modality": "SM",
+      "license": {
+        "short_name": "CC BY 4.0",
+        "long_name": "Creative Commons Attribution 4.0 International License",
+        "url": "https://creativecommons.org/licenses/by/4.0/",
+        "evidence": [
+          "IDC API v3, POST /sql on the series index: license_short_name of this series (idc.series_index_row).",
+          "IDC API v3, POST /sql on collections_index: the licence, its URL, the citation and the de-identifying party of the collection's slide microscopy source (idc.collection.sources)."
+        ],
+        "not_checked": "The data set page behind the DOI (Zenodo) could not be opened from the build machine. A person should open https://doi.org/10.5281/zenodo.12666784 once and confirm it names CC BY 4.0 and no further condition."
+      },
+      "attribution": {
+        "text": "Clunie, D., Clifford, W., Pot, D., Wagner, U., Farahani, K., Kim, E., & Fedorov, A. (2024). DICOM converted Slide Microscopy images for the CPTAC-COAD collection [Data set]. Zenodo. https://doi.org/10.5281/zenodo.12666784. Licensed under CC BY 4.0. Changed: one pyramid level cropped to 2560 x 1024 px and saved as JPEG.",
+        "short_text": "Colon tissue slide: CPTAC-COAD (Clunie et al. 2024, Zenodo) via NCI Imaging Data Commons, CC BY 4.0, modified.",
+        "changes": "Changed: one pyramid level cropped to 2560 x 1024 px and saved as JPEG.",
+        "dataset_citation": "Clunie, D., Clifford, W., Pot, D., Wagner, U., Farahani, K., Kim, E., & Fedorov, A. (2024). DICOM converted Slide Microscopy images for the CPTAC-COAD collection [Data set]. Zenodo. https://doi.org/10.5281/zenodo.12666784",
+        "no_endorsement": "The creators of the data set, The Cancer Imaging Archive and the NCI Imaging Data Commons do not endorse TAMIAS or this use."
+      },
+      "source": {
+        "archive": "NCI Imaging Data Commons (IDC)",
+        "idc_version": "v25",
+        "collection_id": "cptac_coad",
+        "collection_name": "CPTAC-COAD",
+        "source_DOI": "10.5281/zenodo.12666784",
+        "source_url": "https://doi.org/10.5281/zenodo.12666784",
+        "SeriesInstanceUID": "1.3.6.1.4.1.5962.99.1.188878827.930833010.1640866418667.2.0",
+        "SOPInstanceUID": "1.3.6.1.4.1.5962.99.1.188878827.930833010.1640866418667.28.0",
+        "crdc_series_uuid": "d77f85fb-b172-4077-90d2-1c48b07c53a8",
+        "crdc_instance_uuid": "c7b53ed9-3dd3-4e10-886e-9784ded4f017",
+        "download": "https://idc-open-data.s3.amazonaws.com/d77f85fb-b172-4077-90d2-1c48b07c53a8/c7b53ed9-3dd3-4e10-886e-9784ded4f017.dcm",
+        "instances_used": 1,
+        "instances_in_series": 6,
+        "sha256": "a69a1c8605429587e8c3179394a14caaf4e8a0e8a8be29b0ed24af93f164352b"
+      },
+      "derived": {
+        "built_by": "scripts/build_pathology_example.py",
+        "steps": [
+          "One instance of the series downloaded from IDC's public bucket and its SHA-256 checked: the 2880 x 1545 px pyramid level (JPEG 2000, pixel spacing 0.0040016 mm). The label and overview (macro) images are separate instances; they are never downloaded.",
+          "Its 84 tiles of 256 x 256 px decoded and put together.",
+          "Crop to x 0 to 2560, y 0 to 1024: the whole tissue section. The part cut off is bare glass. No resampling.",
+          "Saved from the pixel array alone as progressive JPEG, quality 72, 4:2:0 chroma: a JFIF header and image data, no EXIF, ICC profile, comment, date, case id or UID."
+        ],
+        "crop": [
+          0,
+          0,
+          2560,
+          1024
+        ],
+        "dims": [
+          2560,
+          1024
+        ],
+        "source_pixel_spacing_mm": 0.0040016,
+        "mpp": 4.0,
+        "mpp_note": "The source level's spacing is 4.0016 µm; the sidecar declares 4.0 µm/px (0.04 % smaller), the resolution the example model reads.",
+        "jpeg": {
+          "quality": 72,
+          "subsampling": "4:2:0",
+          "progressive": true
+        },
+        "bytes": 494156,
+        "sha256": "1c9ab3217dfbb760918e9cbdfb4d77e47d732f05db0abcffa84e29f9e7b93dea"
+      },
+      "source_dicom": {
+        "ImageType": [
+          "DERIVED",
+          "PRIMARY",
+          "VOLUME",
+          "RESAMPLED"
+        ],
+        "Rows_total": 1545,
+        "Columns_total": 2880,
+        "tile": [
+          256,
+          256
+        ],
+        "frames": 84,
+        "PixelSpacing": [
+          0.0040016,
+          0.0040016
+        ],
+        "anatomy": "Colon (SNOMED CT 71854001)",
+        "stain": "hematoxylin stain, water soluble eosin stain",
+        "ClinicalTrialProtocolName": "CPTAC Colon Adenocarcinoma",
+        "BurnedInAnnotation": "NO",
+        "deidentification": "The file carries no PatientIdentityRemoved or DeidentificationMethod element. That the collection was de-identified before publication, and by whom (TCIA), is from the archive's own record (idc.collection.sources[].provenance)."
+      },
+      "idc": {
+        "retrieved": "2026-12-13",
+        "omitted": "Fields about the person or the day of the examination are left out of the archive rows on purpose: PatientID (the collection's case id), PatientAge, PatientSex, StudyDate and SeriesDate from series_index_row. The slide is cited by its SeriesInstanceUID.",
+        "idc_version": "v25",
+        "series_index_row": {
+          "collection_id": "cptac_coad",
+          "analysis_result_id": null,
+          "SeriesInstanceUID": "1.3.6.1.4.1.5962.99.1.188878827.930833010.1640866418667.2.0",
+          "StudyInstanceUID": "2.25.197804901342611105211373781614158762651",
+          "source_DOI": "10.5281/zenodo.12666784",
+          "StudyDescription": "Histopathology",
+          "BodyPartExamined": null,
+          "Modality": "SM",
+          "SOPClassUID": "1.2.840.10008.5.1.4.1.1.77.1.6",
+          "sop_class_name": "VL Whole Slide Microscopy Image Storage",
+          "TransferSyntaxUID": "1.2.840.10008.1.2.1,1.2.840.10008.1.2.4.91",
+          "transfer_syntax_name": "Explicit VR Little Endian,JPEG 2000",
+          "PhotometricInterpretation": "RGB,YBR_FULL_422",
+          "PixelRepresentation": "0",
+          "Manufacturer": "Leica Biosystems",
+          "ManufacturerModelName": "Aperio converted by com.pixelmed.convert.TIFFToDicom",
+          "SeriesDescription": "HE",
+          "SeriesNumber": "1",
+          "instanceCount": 6,
+          "license_short_name": "CC BY 4.0",
+          "series_init_idc_version": 7,
+          "series_revised_idc_version": 25,
+          "aws_bucket": "idc-open-data",
+          "crdc_series_uuid": "d77f85fb-b172-4077-90d2-1c48b07c53a8",
+          "series_aws_url": "s3://idc-open-data/d77f85fb-b172-4077-90d2-1c48b07c53a8/*",
+          "series_size_MB": 75.879532
+        },
+        "collection": {
+          "collection_id": "cptac_coad",
+          "collection_name": "CPTAC-COAD",
+          "cancer_types": "Colon Cancer",
+          "tumor_locations": "Colon",
+          "species": "Human",
+          "subjects": 178,
+          "supporting_data": "Clinical, Genomics, Proteomics",
+          "sources": [
+            {
+              "source_id": "cptac_coad",
+              "source_title": "DICOM converted Slide Microscopy images for the CPTAC-COAD collection",
+              "source_type": "original_data",
+              "source_doi": "10.5281/zenodo.12666784",
+              "source_url": "https://doi.org/10.5281/zenodo.12666784",
+              "modalities": "SM",
+              "license": {
+                "license_url": "https://creativecommons.org/licenses/by/4.0/",
+                "license_long_name": "Creative Commons Attribution 4.0 International License",
+                "license_short_name": "CC BY 4.0"
+              },
+              "citation": "Clunie, D., Clifford, W., Pot, D., Wagner, U., Farahani, K., Kim, E., &amp; Fedorov, A. (2024).\n<i>DICOM converted Slide Microscopy images for the CPTAC-COAD collection</i> [Data set]. Zenodo.\nhttps://doi.org/10.5281/ZENODO.12666784",
+              "provenance": {
+                "data_contributor": "IDC",
+                "source_data_provider": "TCIA",
+                "deidentification_party": "TCIA",
+                "dicom_conversion_by": "IDC"
+              },
+              "Access": "Public",
+              "ImageTypes": "SM"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

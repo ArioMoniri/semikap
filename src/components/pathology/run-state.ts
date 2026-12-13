@@ -1,0 +1,35 @@
+import { useSyncExternalStore } from 'react';
+import type { PathologyInferenceProgress } from '../../workers/pathology-inference.worker';
+
+/**
+ * The one pathology run: whether it is going, how far it is, and why the last
+ * one failed. Kept outside the components so a second click, or a panel
+ * mounted again while a run is going, cannot start another worker, and so the
+ * Run step and the example's "Next step" show the same progress and error.
+ */
+export interface PathologyRunState {
+  active: boolean;
+  progress: PathologyInferenceProgress | null;
+  error: string | null;
+}
+
+let state: PathologyRunState = { active: false, progress: null, error: null };
+const listeners = new Set<() => void>();
+
+export function setPathologyRun(patch: Partial<PathologyRunState>): void {
+  state = { ...state, ...patch };
+  listeners.forEach((l) => l());
+}
+
+export const pathologyRun = (): PathologyRunState => state;
+
+function subscribe(l: () => void) {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+}
+
+export function usePathologyRun(): PathologyRunState {
+  return useSyncExternalStore(subscribe, pathologyRun);
+}

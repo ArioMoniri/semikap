@@ -39,10 +39,10 @@ describe('exportStem', () => {
   it('produces a filesystem-safe stem from slide and model names', () => {
     expect(
       exportStem(
-        ['synthetic_he_512.png', 'Tissue mask (reference manifest)'],
+        ['colon_he_cptac_coad.jpg', 'Tissue mask (reference manifest)'],
         new Date(Date.UTC(2026, 0, 2, 3, 4, 5))
       )
-    ).toBe('synthetic_he_512__Tissue_mask_reference_manifest__2026-01-02T03-04-05');
+    ).toBe('colon_he_cptac_coad__Tissue_mask_reference_manifest__2026-01-02T03-04-05');
     expect(exportStem(['slide.ome.tiff'], new Date(Date.UTC(2026, 0, 2)))).toBe(
       'slide__2026-01-02T00-00-00'
     );
@@ -54,7 +54,7 @@ describe('buildResultSidecar', () => {
     const sidecar = buildResultSidecar({
       appVersion: '0.15.0',
       slide: {
-        name: 'synthetic_he_512.png',
+        name: 'colon_he_cptac_coad.jpg',
         bytes: 1000,
         width: 512,
         height: 512,

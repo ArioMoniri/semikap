@@ -11,7 +11,8 @@
  *  - "Example model: threshold demo": the 310-byte threshold graph of the
  *    test kit (examples/threshold_seg.onnx) with a manifest that marks voxels
  *    over 150 HU on the phantom's grid. Not a clinical model.
- *  - The pathology example: a synthetic H&E image and a tissue-mask model.
+ *  - The pathology example: a real H&E section from a public collection and a
+ *    tissue-mask model (see the Pathology part below).
  */
 
 import type { Bytes, ModelManifest } from '../../types';
@@ -22,8 +23,8 @@ import type { PickedFile } from './filesystem';
 import phantomUrl from '../../../examples/offline/synthetic_ct.nii.gz?url&no-inline';
 import thresholdModelUrl from '../../../examples/threshold_seg.onnx?url&inline';
 import thresholdManifest from '../../../examples/offline/threshold_demo.json';
-import slideUrl from '../../../examples/pathology/synthetic_he_512.png?url&no-inline';
-import slideSidecar from '../../../examples/pathology/synthetic_he_512.json';
+import slideUrl from '../../../examples/pathology/colon_he_cptac_coad.jpg?url&no-inline';
+import slideSidecar from '../../../examples/pathology/colon_he_cptac_coad.json';
 import tissueModelUrl from '../../../examples/pathology/tissue_mask.onnx?url&inline';
 import tissueManifest from '../../../examples/pathology/tissue_mask.json?raw';
 
@@ -112,14 +113,42 @@ export async function ensureBundledModel(
 
 // --- Pathology ---------------------------------------------------------------
 
+/** File name of the bundled slide, as the viewer, exports and recent files show it. */
+export const BUNDLED_SLIDE_NAME = 'colon_he_cptac_coad.jpg';
+
+/** Path hint of the bundled slide: how the pathology panel knows the open slide is the example. */
+const BUNDLED_SLIDE_HINT = 'example:colon-he';
 
 /**
- * The pathology example: a 512 × 512 synthetic H&E image (CC0, made by
- * scripts/build-pathology-sample.mjs, 0.5 µm/px from its sidecar) and the
- * 448-byte tissue-mask model with its manifest. Bundled like the CT phantom.
+ * What the example's row says (Review › Pathology › Open › Examples). Source,
+ * licence and credit are read from the sidecar that ships beside the image
+ * (examples/pathology/colon_he_cptac_coad.json), so the app, the README and
+ * the file cannot disagree.
+ */
+export const BUNDLED_SLIDE = {
+  title: 'Colon tissue slide',
+  summary: 'A real H&E section of colon tissue at low power, with a simple tissue-mask model.',
+  size: 'Comes with the app',
+  source: `${slideSidecar.source.collection}, ${slideSidecar.source.archive.split(',')[0]}`,
+  license: slideSidecar.license.replace(/^CC-BY-/, 'CC BY '),
+  licenseUrl: slideSidecar.licenseUrl,
+  attribution: slideSidecar.attribution,
+  dimensions: `${slideSidecar.width.toLocaleString('en')} × ${slideSidecar.height.toLocaleString('en')} px, ${slideSidecar.mpp} µm/px`,
+} as const;
+
+/** True when the open slide is the bundled example. */
+export function isBundledSlide(slide: { hint: string } | null): boolean {
+  return slide?.hint === BUNDLED_SLIDE_HINT;
+}
+
+/**
+ * The pathology example: a 2560 × 1024 px region of a real H&E slide (colon
+ * tissue, CPTAC-COAD collection of the public archive IDC, CC BY 4.0;
+ * made by scripts/build_pathology_example.py, 4 µm/px from its sidecar) and
+ * the 457-byte tissue-mask model with its manifest. Bundled like the CT.
  */
 export async function bundledPathologyExample(): Promise<{
-  slide: { name: string; bytes: Bytes; mpp: number | null };
+  slide: { name: string; hint: string; bytes: Bytes; mpp: number | null };
   model: { name: string; bytes: Bytes; manifest: Bytes };
 }> {
   const [slide, model] = await Promise.all([
@@ -128,7 +157,7 @@ export async function bundledPathologyExample(): Promise<{
   ]);
   const mpp = typeof slideSidecar.mpp === 'number' && slideSidecar.mpp > 0 ? slideSidecar.mpp : null;
   return {
-    slide: { name: 'synthetic_he_512.png', bytes: slide, mpp },
+    slide: { name: BUNDLED_SLIDE_NAME, hint: BUNDLED_SLIDE_HINT, bytes: slide, mpp },
     model: { name: 'tissue_mask.onnx', bytes: model, manifest: asBytes(new TextEncoder().encode(tissueManifest)) },
   };
 }

@@ -1,0 +1,22 @@
+{
+  "description": "Real H&E-stained section of colon tissue from the public CPTAC-COAD (colon adenocarcinoma) collection, the whole tissue section at low power. The source file says colon and H&E; it does not say whether this section holds tumour. De-identified research data; no label or overview image.",
+  "mpp": 4.0,
+  "width": 2560,
+  "height": 1024,
+  "sha256": "1c9ab3217dfbb760918e9cbdfb4d77e47d732f05db0abcffa84e29f9e7b93dea",
+  "source": {
+    "archive": "NCI Imaging Data Commons (IDC), data version 25",
+    "collection": "CPTAC-COAD",
+    "collectionId": "cptac_coad",
+    "doi": "10.5281/zenodo.12666784",
+    "seriesInstanceUID": "1.3.6.1.4.1.5962.99.1.188878827.930833010.1640866418667.2.0",
+    "sopInstanceUID": "1.3.6.1.4.1.5962.99.1.188878827.930833010.1640866418667.28.0",
+    "file": "s3://idc-open-data/d77f85fb-b172-4077-90d2-1c48b07c53a8/c7b53ed9-3dd3-4e10-886e-9784ded4f017.dcm",
+    "pixelSpacingMm": 0.0040016
+  },
+  "license": "CC-BY-4.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": "Clunie, D., Clifford, W., Pot, D., Wagner, U., Farahani, K., Kim, E., & Fedorov, A. (2024). DICOM converted Slide Microscopy images for the CPTAC-COAD collection [Data set]. Zenodo. https://doi.org/10.5281/zenodo.12666784. Licensed under CC BY 4.0. Changed: one pyramid level cropped to 2560 x 1024 px and saved as JPEG.",
+  "derivation": "The 2880 x 1545 px pyramid level (pixel spacing 4.0016 µm, JPEG 2000) of the series, cropped to x 0..2560, y 0..1024 without resampling and saved as progressive JPEG, quality 72, 4:2:0. The declared 4.0 µm/px is the source spacing rounded (0.04 % smaller).",
+  "generator": "scripts/build_pathology_example.py"
+}
