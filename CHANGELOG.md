@@ -21,6 +21,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   CSV downloads; the CSV holds slice numbers, reader names as typed and numbers only. The work is
   one pass per slice over the masks in the metrics worker, with the whole-volume agreement.
 
+- **Review › Run: match a model's labels to your label list (#128).** With a label list in use, a
+  model of two or more labels opens "Match labels" when you press Run. Each of your labels gets a
+  row; the model's labels are matched by name, by another name the list gives, by side written
+  another way ("kidney_left" for "Left kidney"; a left and right pair goes into one label without a
+  side) and as singular or plural. The sheet says "N of M matched automatically" and puts the rows
+  with no match first, each with an icon and the words "No match". A row can take several model
+  labels (they become one segment), or be left empty (no segment). Model labels you do not use are
+  listed under "Model labels not used" and left out of the result; after the run a line names them.
+  The result carries the list's names, numbers, colours and codes. The mapping is kept for that
+  model and that label list, in your profile on this device, so the next run starts at once; the
+  Run options show "Mapping saved" with "Change" to open it again and Reset to forget it. The saved
+  mapping keeps the names of your labels and of the model's labels, and follows the names: the
+  same model with its labels in another order fills the same labels. If a label it uses is retired
+  or renamed, or the model's labels change, the row reads "old" (opened: "Out of date") and Run
+  shows the sheet again with what changed marked, instead of dropping voxels or filling a label
+  by number. A model label another row uses moves only when you choose it (Enter, or leaving the
+  field), not while you browse a list with the arrow keys; the sheet then says what moved. With no
+  label list, or a model of one label, Run starts as before. A small test model with five labels
+  for the example head and neck CT is in `examples/label-mapping` (intensity bands, test only, not
+  a clinical model; `scripts/build_vessel_bands_onnx.py`).
 - **Review › Radiology › Export: label volumes for every segmentation (#131).** The label table is
   shown for any segmentation, including one drawn by hand with no model run (it used to appear
   only after a run). Columns: label, volume in mL, slices (first to last, as the stack position
@@ -468,6 +488,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **No more freezes in Monitor, Evaluate analysis, the Leaderboard and Readers vs AI on large tables
+  (#161).** Results are the same to the bit (golden tests in `tests/perf-golden.test.ts` on seeded
+  tables up to 50,000 rows and the example results, captured before the change). Thirteen group-bys
+  that copied the whole group on every insert now append (`src/lib/collections/group.ts`); Monitor
+  sorts by date with each date parsed once. The Analysis page keeps each of its parts until its own
+  inputs change, and the Leaderboard's answer is reused when the page is shown again. The Readers vs
+  AI jackknife is linear (totals minus the left-out case on typed arrays), and the bootstrap and the
+  permutation test run in a new stats worker with progress and Cancel ("Working out the interval…"),
+  in the page where no worker starts. Saving results writes only the new lines to the end of the
+  results file instead of reading, parsing and rewriting it; the browser still copies the file to
+  commit the write, so an append still takes longer as the file grows (2.7 to 5.4 times faster than
+  before in Chromium). A last line cut short by a crash is skipped and the next append starts on
+  a new line; a file that cannot be read is left alone, and a write the browser committed is not
+  written twice. Timing tests compare against a baseline measured in the same test instead of
+  wall-clock limits.
+- **Pathology: the example is a real slide, and one click opens it (#141, part of #143).** The
+  drawn 512 px tile is gone. The example is a real H&E section of colon tissue from the public
+  CPTAC-COAD collection in the NCI Imaging Data Commons (CC BY 4.0), one low-power level of the
+  slide cropped to 2560 x 1024 px at 4 µm/px and saved as a 494 KB JPEG with no metadata and no
+  label image. Source, series ids, licence, credit and the exact steps are in
+  `examples/pathology/README.md` and, with the licence evidence, in `examples/pathology/SOURCES.json`
+  (no case id, age, sex or dates); `scripts/build_pathology_example.py` rebuilds the file. It comes
+  with the app and is on the device after the first visit, so it opens offline. Home has it one
+  click away ("Open the example tissue slide", first of the "Also:" links). That link, "Open the
+  example" in the empty viewer, Examples' one row and the palette's command open the slide and its
+  model at once, then the row shows one next step, "Run on whole slide", with focus
+  on it; after the run Export is shown and the row leads to the result. The row gives the source
+  and licence, with the credit behind "Credit". Get started counts the slide and its run as steps
+  1 and 2. The example model (`scripts/build_tissue_mask_onnx.py`) now marks everything darker
+  than bare glass, which is the section on a real slide (about 36% of this one), and reads the
+  slide at its own 4 µm/px. The files that come with the app grow from about 530 KB to about 800 KB.
+  The licence name in the row and in Details links to the licence text, and a result JSON of a run
+  on the example carries its source and credit. Asking for the example from Home, the palette or
+  Recent while another slide has brush strokes, a measurement or a SAM mask now asks "Replace the
+  open slide?" first; Cancel keeps everything. Focus reaches "Run on whole slide" in the same frame
+  as the button. A file name with markup or direction controls is shown as plain text in an
+  error and can no longer turn the sentence around. Offline, a run says only the model runtime is
+  missing. The source record no longer keeps the study id or the archive's storage ids.
+
 - **Evaluate › Readers vs AI: the interval of the difference is BCa (#116).** With the readers'
   majority as the reference, the 95% case bootstrap interval is now bias-corrected and accelerated
   instead of plain percentiles. In a seeded simulation of an AI as good as the readers, "Above" by
@@ -547,6 +606,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `UPDATE_SCREENSHOTS=1`.
 
 ### Fixed
+
+- **NIfTI studies open the right way round (#150).** A NIfTI whose voxels are not stored in DICOM
+  order (CT_AVM and most converters write RAS) opened turned 180°: P at the top, the patient's left
+  on screen left, and only an MPR round trip showed A at the top. The viewer's first (stack) view
+  draws a slice as stored, so the converter now stores each slice in the order a scanner writes it
+  (axial: A at the top, R on screen left; coronal and sagittal: H at the top) and keeps the file's
+  slice axis. Models, masks, SAM prompts, measurements and both exports still go through the
+  affines, so they land on the same file voxels; reordered files get new derived UIDs, so a
+  DICOM-SEG saved by an earlier version for such a file does not load mirrored. Foundation models
+  given the open series now get its slices the way the viewer shows them.
+  `tests/nifti-display-orientation.test.ts` and `e2e/nifti-orientation.spec.ts` (CT_AVM and the
+  chest CT) check it.
+  **Upgrade note.** This affects NIfTI and NRRD files whose voxels were not already in display
+  order (CT_AVM; files already in it, such as the chest CT, keep their UIDs and their old SEGs). A
+  DICOM-SEG saved by an earlier version for such a file no longer opens with it: the image opens
+  without it and a message says why. Open the old SEG together with the "Converted DICOM series"
+  zip exported at the same time, which still works, or draw it again. Evaluate refuses a DICOM-SEG
+  reference made for another series or frame of reference, and embedding drift notes when a saved
+  series baseline was computed before the slices were turned (new sets record their slice order).
+  `tests/orientation-upgrade.test.ts` checks these.
+- **Pathology: the slide picker stays in its box, and a slide that cannot be opened is said once
+  (#141).** "Open slide" and "Open folder" sit on their own line and wrap, so neither leaves the
+  dashed box at any panel width; the formats are one paragraph under them. A file that cannot be
+  opened is reported under the picker in the same inline style as Radiology, once: the sentence
+  names the file once ("notes.txt is not a supported slide."), a long name is cut in the middle
+  with the whole name one press away, the list of formats or the advice is behind "Supported
+  formats" or "What to try", and Dismiss is a 24 px button that hands focus back to the picker.
+  The red box at the top of the panel, which repeated the name and the whole explanation, is gone.
 
 - **Model runs on a study smaller than the model's patch gave a wrong mask (#148).** Where a
   sliding-window model's patch was larger than the study along an axis, the part of the patch past
