@@ -32,7 +32,7 @@ import type { SegmentLabelRef } from '../lib/labels/dicom';
 import { dicomSeriesLabel } from '../lib/ohif/bridge-core';
 import type { ReadSegmentationResult } from '../lib/ohif/bridge';
 import type { SegmentOrigin } from '../lib/ohif/seg-provenance';
-import { isBundledStudy } from '../lib/fs/bundled-examples';
+import { isExampleStudy } from '../lib/fs/bundled-examples';
 import { EmptyState } from './ui/EmptyState';
 import { Field, Select } from './ui/Input';
 import { InlineMessage, Section } from './ui/Panel';
@@ -130,7 +130,7 @@ function useShown(ref: RefObject<HTMLElement | null>): boolean {
  * are read from the viewer, so edits made with OHIF's segmentation tools are
  * included. DICOM-SEG is written by OHIF itself.
  */
-export function ExportPanel() {
+export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examples (offered after an example's result). */ onOpenAnotherExample?(): void } = {}) {
   const result = useAppStore((s) => s.result);
   const volume = useAppStore((s) => s.volume);
   const model = useAppStore((s) => s.model);
@@ -508,10 +508,15 @@ export function ExportPanel() {
       </Section>
       {result && (
         <Section title="Result">
-          {isBundledStudy(volume) && <p className="text-body-sm font-medium text-fg">Example result from synthetic data</p>}
+          {isExampleStudy(volume) && <p className="text-body-sm font-medium text-fg">Example result. Not a clinical model.</p>}
           <p className="text-body-sm text-muted">
             Finished in {(result.elapsedMs / 1000).toFixed(1)} s{runMeta ? ` on ${runMeta.provider.toUpperCase()}` : ''}.
           </p>
+          {isExampleStudy(volume) && onOpenAnotherExample && (
+            <Button size="sm" onClick={onOpenAnotherExample}>
+              Open another example
+            </Button>
+          )}
         </Section>
       )}
       {segmentationId && (

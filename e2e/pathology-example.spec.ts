@@ -10,7 +10,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
  *    focus on it; one more press shows a result (uxtest criterion 4);
  *  - "Open the example" in the empty viewer does the same in one click, and
  *    the example's row says where the image is from and its licence;
- *  - Get started counts the tissue slide and its run as steps 1 and 2;
+ *  - Get started counts the tissue slide and its run as steps 1 and 2 (a slide
+ *    of one's own, and a run on it, count as neither);
  *  - the slide picker's buttons stay inside their box (finding L-03);
  *  - a slide that cannot be opened is said once, with the file name once and
  *    a dismiss button of at least 24 x 24 px (finding E-03); a name with
@@ -191,10 +192,12 @@ test.describe('the example in one request', () => {
     await expect(page.getByRole('main', { name: 'Home' })).toBeVisible();
     await expect(checklist(page)).toContainText('0 of 5');
 
-    // One click on Home. It makes the request { kind: 'reopen', to: Review › Pathology › Open,
-    // picker: 'pathology-example' }; the pathology viewer does the rest.
+    // One click on Home: "Tissue slide", in Get started's first step (#140). It makes the request
+    // { kind: 'reopen', to: Review › Pathology › Open, picker: 'pathology-example' }; the pathology
+    // viewer does the rest.
     const homeButton = page.getByRole('main', { name: 'Home' }).getByTestId('home-example-slide');
     await expect(homeButton).toHaveCount(1);
+    await expect(checklist(page).getByTestId('home-example-slide')).toHaveText('Tissue slide');
     await expect(homeButton).toHaveAccessibleDescription(/real H&E section that comes with the app/);
     const started = Date.now();
     await homeButton.click();
@@ -380,6 +383,77 @@ test.describe('asking for the example over a slide with work on it', () => {
     await expect(ask).toHaveCount(0);
     await expect(slideMeta(page)).toContainText(SLIDE, { timeout: 10_000 });
     await expect(runButton(page)).toBeFocused();
+  });
+
+  test('a drawn-on slide: Home\'s "Tissue slide" button asks too, and a slide of one\'s own is not step 1', async ({
+    page,
+  }) => {
+    const errors = watchErrors(page);
+    await openPathology(page);
+    await openOwnSlide(page, OWN);
+    await paintStroke(page);
+    const painted = await paintedPixels(page);
+    const home = page.getByRole('main', { name: 'Home' });
+    const goHome = () => page.evaluate(() => void (window.location.hash = '#/home'));
+
+    // Home, with the slide still open behind it. A slide of one's own is not the example:
+    // "Open an example" is still the step to do, so its two buttons are there.
+    await goHome();
+    await expect(home).toBeVisible();
+    await expect(checklist(page)).toContainText('0 of 5');
+    const homeButton = home.getByTestId('home-example-slide');
+    await expect(homeButton).toHaveCount(1);
+    await expect(homeButton).toHaveText('Tissue slide');
+
+    // The button makes the palette's request, so it asks before the drawing is lost.
+    await homeButton.click();
+    const ask = page.getByRole('alertdialog', { name: 'Replace the open slide?' });
+    await expect(ask).toBeVisible();
+    await expect(ask).toContainText(`Your drawing on ${OWN} is not saved.`);
+    await expect(page).toHaveURL(/#\/review\/pathology\/open$/);
+    await expect(slideMeta(page)).toContainText(OWN);
+    await ask.getByRole('button', { name: 'Cancel' }).click();
+    await expect(ask).toHaveCount(0);
+    await expect(slideMeta(page)).toContainText(OWN);
+    await expect(slideMeta(page)).not.toContainText(SLIDE);
+    expect(await paintedPixels(page)).toBe(painted);
+
+    // Asked again from Home, Replace opens the example with focus on the next step.
+    await goHome();
+    await expect(checklist(page)).toContainText('0 of 5');
+    await homeButton.click();
+    await ask.getByRole('button', { name: 'Replace' }).click();
+    await expect(ask).toHaveCount(0);
+    await expect(slideMeta(page)).toContainText(SLIDE, { timeout: 10_000 });
+    await expect(runButton(page)).toBeFocused();
+    // Now the example is open: step 1.
+    await goHome();
+    await expect(checklist(page)).toContainText('1 of 5');
+    expect(errors).toEqual([]);
+  });
+
+  test('a model run on a slide of one\'s own is not Get started step 2', async ({ page }) => {
+    await openPathology(page);
+    // The example first: step 1, and its model is loaded.
+    await page.getByRole('region', { name: 'Whole-slide viewer' }).getByRole('button', { name: 'Open the example' }).click();
+    await expect(runButton(page)).toBeFocused({ timeout: 10_000 });
+    // Then a slide of one's own, and the same model run on it.
+    await panel(page).getByRole('radio', { name: 'Local' }).click();
+    await openOwnSlide(page, OWN);
+    await panel(page).getByRole('tab', { name: 'Run' }).click();
+    // A plain JPEG says nothing about its scale: enter it, as the Run panel asks.
+    await panel(page).getByLabel('Resolution').fill('4');
+    await panel(page).getByRole('button', { name: 'Apply' }).click();
+    await expect(slideMeta(page)).toContainText('4.000 µm/px');
+    await panel(page).getByRole('button', { name: 'Run on whole slide' }).click();
+    await expect.poll(() => greenPixels(page), { timeout: 60_000 }).toBeGreaterThan(1000);
+    await expect(panel(page).getByRole('tab', { name: 'Export', selected: true })).toBeVisible();
+
+    await page.evaluate(() => void (window.location.hash = '#/home'));
+    const list = checklist(page);
+    await expect(list).toContainText('1 of 5');
+    // "Run a model on it" is the step to do next: it has the Start button.
+    await expect(list.getByRole('button', { name: 'Start' })).toHaveAccessibleDescription('Run a model on it');
   });
 
   test('a slide with nothing drawn on it is replaced with no question', async ({ page }) => {

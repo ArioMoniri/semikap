@@ -8,6 +8,8 @@
  */
 
 import { recentWorkspace, type RecentFile } from '../state/recent-files';
+// The words only: this file is also loaded outside Vite, so nothing it imports may import an image or a model.
+import { SHIPPED_EXAMPLE_TEXT } from '../fs/shipped-example-text';
 import { formatLocalDateTime, relativeTime } from './format';
 import { GLOSSARY, termLabel } from './glossary';
 import type { ComparisonSummary } from '../benchmark/comparisons';
@@ -324,17 +326,49 @@ export function takeReopen<P extends ReopenPicker>(pickers: readonly P[]): P | n
   return p as P;
 }
 
+/** The picker that opens one example of Review › Radiology › Open › Examples at once. */
+export const examplePicker = (id: string): ExamplePicker => `radiology-example:${id}`;
+
+/** The example a picker asks to open, or null when it asks for something else. */
+export function exampleOfPicker(picker: ReopenPicker | null | undefined): string | null {
+  return picker?.startsWith('radiology-example:') ? picker.slice('radiology-example:'.length) : null;
+}
+
+/**
+ * The example asked for, if one is: it is then forgotten. Open › Examples
+ * takes it when it mounts (a first visit) and on REOPEN_EVENT.
+ */
+export function takeExampleReopen(): string | null {
+  const id = exampleOfPicker(pendingReopen);
+  if (id !== null) pendingReopen = null;
+  return id;
+}
+
+/** The picker asked for and not taken yet, left in place (the page that shows its part reads it). */
+export function pendingReopenPicker(): ReopenPicker | null {
+  return pendingReopen;
+}
+
 /**
  * Dispatched on window to run the loaded model on the open study as soon as
  * both are ready (Radiology's Run panel listens). "Run the example model".
  */
 export const RUN_MODEL_EVENT = 'tamias:run-model';
 
+/**
+ * Review › Radiology › Open › Examples, one example: it is opened at once
+ * (no second click), then focus goes to its next step. Home's "CT scan", the
+ * empty viewer's "Open the example" and a recent example use it. When its
+ * files are not on this device, its "Download and open" button is focused.
+ */
+export type ExamplePicker = `radiology-example:${string}`;
+
 /** The file pickers a recent file is opened again from (`data-reopen` on the control). */
 export type ReopenPicker =
   | 'radiology-data'
-  /** Review › Radiology › Open › Examples: the bundled example's Open button. */
+  /** Review › Radiology › Open › Examples: the list, with its first button focused. */
   | 'radiology-examples'
+  | ExamplePicker
   /** Review › Radiology › Open › Public archive (IDC): its first search field. */
   | 'radiology-idc'
   | 'radiology-model'
@@ -549,11 +583,19 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   },
   {
     id: 'task:open-example',
-    title: 'Open an example study',
-    description: 'A synthetic CT that comes with the app, no download',
+    title: 'Open the example CT',
+    description: 'A real CT that comes with the app, opened at once; no download',
     // "Threshold demo" is the example model's name (Examples, Get started step 2).
-    keywords: ['example', 'demo', 'try', 'phantom', 'synthetic', 'offline', 'threshold demo', 'example model'],
-    // Shows Open › Examples with its Open button focused.
+    keywords: ['example', 'example study', 'demo', 'try', 'offline', 'threshold demo', 'example model'],
+    // Opens it in Review › Radiology; Open › Examples then shows its next step.
+    action: { kind: 'reopen', to: { view: 'radiology', panel: 'open' }, picker: examplePicker(SHIPPED_EXAMPLE_TEXT.id) },
+  },
+  {
+    id: 'task:more-examples',
+    title: 'See all radiology examples',
+    description: 'The example that comes with the app and the ones to download, with their sizes',
+    keywords: ['examples', 'radiology examples', 'example list', 'download an example', 'demo'],
+    // Shows Open › Examples with its first button focused.
     action: { kind: 'reopen', to: { view: 'radiology', panel: 'open' }, picker: 'radiology-examples' },
   },
   {
@@ -971,10 +1013,10 @@ function reopenTarget(f: RecentFile): { to: NavTarget; picker: ReopenPicker } {
           picker: f.path.startsWith('example:') ? 'pathology-example' : 'pathology-slide',
         };
       }
-      // An example (bundled, or downloaded into browser storage) opens again from Examples.
+      // An example (shipped, or downloaded into browser storage) is opened again at once.
       return {
         to: { view: 'radiology', panel: 'open' },
-        picker: f.path.startsWith('example:') ? 'radiology-examples' : 'radiology-data',
+        picker: f.path.startsWith('example:') ? examplePicker(f.path.slice('example:'.length)) : 'radiology-data',
       };
     case 'model':
       if (pathology) return { to: { view: 'pathology', panel: 'run' }, picker: 'pathology-model' };
@@ -993,7 +1035,11 @@ export interface RecentEntry {
   command: Command;
   /** "Image", "Model". */
   kindLabel: string;
-  /** "Load again" when it reloads at once, "Open again…" when the file has to be chosen. */
+  /**
+   * "Load again" for a model that reloads at once, "Open again" for an example
+   * (it opens with no further step), "Open again…" for a file that has to be
+   * chosen again: the ellipsis says there is one more step.
+   */
   label: string;
   /** "2 h ago", "yesterday". */
   relative: string;
@@ -1043,7 +1089,7 @@ export function recentEntries(files: readonly RecentFile[], opts: RecentOptions 
       file: f,
       command,
       kindLabel,
-      label: reload ? 'Load again' : 'Open again…',
+      label: reload ? 'Load again' : f.path.startsWith('example:') ? 'Open again' : 'Open again…',
       relative,
       full: formatLocalDateTime(f.loadedAt),
       iso: f.loadedAt,

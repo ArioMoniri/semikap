@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useAppStore } from '../../lib/state/store';
 import { openLocalFiles } from '../../lib/ohif/session';
 import { ohifBridge } from '../../lib/ohif/instance';
@@ -12,14 +12,26 @@ import { SamPanel } from '../SamPanel';
 import { ExportPanel } from '../ExportPanel';
 import { OhifViewer } from '../OhifViewer';
 import { Segmented, Tabs, tabPanelProps } from '../ui/Tabs';
-import { REOPEN_EVENT, panelNav, takeReopen, type ReopenPicker } from '../../lib/ui/commands';
+import {
+  REOPEN_EVENT,
+  exampleOfPicker,
+  examplePicker,
+  panelNav,
+  pendingReopenPicker,
+  requestReopen,
+  takeReopen,
+  type ReopenPicker,
+} from '../../lib/ui/commands';
+import { SHIPPED_EXAMPLE } from '../../lib/fs/shipped-example';
+import type { OpenSource } from '../../lib/ui/open-source';
+import { useOpenSource } from './useOpenSource';
 import { cn } from '../../lib/ui/cn';
 import { LeftPanel } from './LeftPanel';
 import { RadiologyInspector } from './Inspector';
 
 const PANEL_TABS = panelNav('radiology').map(({ id, label }) => ({ id, label }));
 
-type DataSource = 'local' | 'examples' | 'idc';
+type DataSource = OpenSource;
 
 const SOURCE_PICKERS = ['radiology-data', 'radiology-examples', 'radiology-idc'] as const;
 const SOURCE_OF: Record<(typeof SOURCE_PICKERS)[number], DataSource> = {
@@ -28,6 +40,8 @@ const SOURCE_OF: Record<(typeof SOURCE_PICKERS)[number], DataSource> = {
   'radiology-idc': 'idc',
 };
 function sourceFor(picker: ReopenPicker | null): DataSource | null {
+  // One example asked for by name: Examples shows it; the list itself takes the request and opens it.
+  if (exampleOfPicker(picker) !== null) return 'examples';
   return picker && Object.hasOwn(SOURCE_OF, picker) ? SOURCE_OF[picker as keyof typeof SOURCE_OF] : null;
 }
 
@@ -103,7 +117,8 @@ export function RadiologyWorkspace({
   // an example (and "Open an example study") from Examples; "Search the public
   // archive (IDC)" and `#/radiology/idc` show the IDC source. On a first visit
   // the request came before this mounted, so it is taken here.
-  const [source, setSource] = useState<DataSource>(() => sourceFor(takeReopen(SOURCE_PICKERS)) ?? 'local');
+  // Otherwise the source used last comes back (kept for the profile).
+  const [source, setSource] = useOpenSource(() => sourceFor(takeReopen(SOURCE_PICKERS) ?? pendingReopenPicker()));
   useEffect(() => {
     const onReopen = (e: Event) => {
       const s = sourceFor((e as CustomEvent<ReopenPicker>).detail);
@@ -113,8 +128,17 @@ export function RadiologyWorkspace({
     };
     window.addEventListener(REOPEN_EVENT, onReopen);
     return () => window.removeEventListener(REOPEN_EVENT, onReopen);
-  }, []);
+  }, [setSource]);
   const panel = nav.panel.radiology ?? 'open';
+  /** Open › Examples, with focus on the list. */
+  const showExamples = useCallback(() => {
+    requestReopen('radiology-examples');
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        document.querySelector<HTMLElement>('[data-reopen="radiology-examples"]')?.focus({ preventScroll: true })
+      )
+    );
+  }, []);
 
   /** Open picked / dropped files (one volume or a DICOM series) in OHIF. */
   const openFiles = useCallback(
@@ -332,7 +356,7 @@ export function RadiologyWorkspace({
               />
             </div>
             {source === 'local' && <LocalFilePicker onPicked={(f) => void openFiles(f)} current={volume} />}
-            {source === 'examples' && <ExamplesPanel onOpenModel={() => onOpenPanel('run')} />}
+            {source === 'examples' && <ExamplesPanel onOpenPanel={onOpenPanel} />}
             {source === 'idc' && <IdcBrowser />}
           </div>
           <div {...tabPanelProps('rad', 'run', panel === 'run')}>
@@ -342,21 +366,27 @@ export function RadiologyWorkspace({
             <SamPanel />
           </div>
           <div {...tabPanelProps('rad', 'export', panel === 'export')}>
-            <ExportPanel />
+            <ExportPanel
+              onOpenAnotherExample={() => {
+                onOpenPanel('open');
+                showExamples();
+              }}
+            />
           </div>
         </div>
       </LeftPanel>
       <div ref={columnRef} className="relative flex min-h-0 min-w-0 flex-1" data-testid="viewer-column" {...inertProps(over)}>
         <OhifViewer
           onFilesDropped={(f) => void openFiles(f)}
-          onOpenExamples={() => {
-            setSource('examples');
+          onOpenExample={() => {
             onOpenPanel('open');
+            requestReopen(examplePicker(SHIPPED_EXAMPLE.id));
           }}
-          onSearchIdc={() => {
-            setSource('idc');
+          onMoreExamples={() => {
             onOpenPanel('open');
+            showExamples();
           }}
+          examplesListShown={panel === 'open' && source === 'examples' && !nav.collapsed.radiology}
         />
       </div>
       {over && (
