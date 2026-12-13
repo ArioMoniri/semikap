@@ -4,8 +4,8 @@
 
 TAMIAS is a **browser-only** PWA. The privacy claim — *no patient data leaves the device* — is enforced by three layers:
 
-1. **In-page CSP** (`index.html`): `default-src 'self'`, `connect-src 'self' blob: data:`. The browser physically refuses any `fetch()` / `XHR` to a non-origin endpoint. Verifiable in DevTools → Network.
-2. **Local file I/O only**: image and model bytes are read via the File System Access API (Chromium) or `<input type="file">`. The page never reads from a remote URL.
+1. **In-page CSP** (`index.html`): `default-src 'self'`; `connect-src` allows the app's origin plus the hosts of downloads the user starts (Hugging Face, raw.githubusercontent.com) and the IDC archive. The browser refuses any `fetch()` / `XHR` to another host. Verifiable in DevTools → Network.
+2. **Local file I/O**: local image and model bytes are read via the File System Access API (Chromium) or `<input type="file">`. Remote reads happen only for downloads and IDC studies the user starts; nothing is sent.
 3. **No analytics, no telemetry**: nothing in the bundle phones home.
 
 The only network traffic the user should ever see is the initial download of static assets from the host you deployed TAMIAS on.
