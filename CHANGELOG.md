@@ -8,6 +8,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Evaluate: label statistics across cases (#134).** A closed section "Labels in this set" under
+  a comparison's Subgroups › More analysis (and Evaluate › Analysis, pooled over every result set
+  there, labels matched by name) with a one-line summary. Open, it shows per label the cases that
+  have it, the outlier count, median, 10th to 90th percentile, smallest and largest volume, and
+  outlier cases named in text and drawn as hollow rings; a strip of every case's volume on a log
+  axis (above 300 cases a label, counts per bin instead of one dot a case); and which labels occur
+  together (share of the row label's cases, counts on the diagonal; with more than 12 labels a
+  ranked list of the strongest and weakest pairs, labels in no case left out). "Volumes from"
+  switches between the reference and one model's predicted volumes. Each view has a table and a
+  CSV download. Conventions: a case is counted once whatever number of models scored it; the
+  count is of the cases with a stored volume (imported scores without one are left out and said
+  so); quartiles and percentiles interpolate between ranks, the 10th to 90th percentile from 10
+  cases; an outlier is outside 1.5 × IQR and outside half to twice the label's median; mL where a
+  label has it (rows with voxels only are left out of the sizes and counted in a note), voxels
+  only when no row has mL, with a note that voxel sizes may differ. Nothing is worked out while
+  the section is hidden, and nothing is written to storage.
 - **Evaluate › Readers: agreement by slice, and a reader-pair grid (#132).** After "Compare
   readers", a closed row "Agreement by slice" names the slices with the lowest agreement. Opened,
   it shows a bar per drawn slice (the lowest Dice of any two readers there; with several labels,

@@ -230,12 +230,47 @@ describe('group-bys (13 sites)', () => {
   });
 });
 
+/**
+ * The markup with the one element whose opening tag carries `marker` cut out,
+ * children and all. Throws unless the marker is there exactly once.
+ */
+function cutElement(html: string, marker: RegExp): string {
+  const found = [...html.matchAll(new RegExp(marker.source, 'g'))];
+  if (found.length !== 1) throw new Error(`expected the marker ${marker} once, found it ${found.length} times`);
+  const start = html.lastIndexOf('<', found[0]!.index);
+  const tag = /^<([a-zA-Z][\w-]*)/.exec(html.slice(start))![1]!;
+  const tags = new RegExp(`<(/?)${tag}(?=[\\s>/])[^>]*>`, 'g');
+  tags.lastIndex = start;
+  let depth = 0;
+  for (let m = tags.exec(html); m; m = tags.exec(html)) {
+    depth += m[1] ? -1 : 1;
+    if (depth === 0) return html.slice(0, start) + html.slice(tags.lastIndex);
+  }
+  throw new Error(`the element with ${marker} is not closed`);
+}
+
+/** The root of the "Labels in this set" section (#134), on either mount. */
+const LABEL_INSIGHTS = /data-testid="label-insights-(analysis|comparison)"/;
+
 describe('Evaluate analysis', () => {
   it('the Analysis page as rendered (BenchmarkAnalysisPanel.tsx)', T, async () => {
+    // The "Labels in this set" section (#134) came after these hashes were taken: it is cut out of
+    // the markup (exactly once, or cutElement throws) so the rest of the page is held to the same
+    // hashes. The section has its own tests: tests/label-insights.test.tsx, tests/label-stats.test.ts
+    // and e2e/label-insights.spec.ts.
+    const page = (props: Parameters<typeof BenchmarkAnalysisPanel>[0]) =>
+      cutElement(renderToStaticMarkup(createElement(BenchmarkAnalysisPanel, props)), LABEL_INSIGHTS);
     for (const [name, recs] of await recordSets()) {
-      golden(`analysisPanel/${name}`, renderToStaticMarkup(createElement(BenchmarkAnalysisPanel, { records: recs, profileId: null })));
-      golden(`analysisPanel/${name}/no-subgroups`, renderToStaticMarkup(createElement(BenchmarkAnalysisPanel, { records: recs, profileId: null, subgroups: false })));
+      golden(`analysisPanel/${name}`, page({ records: recs, profileId: null }));
+      golden(`analysisPanel/${name}/no-subgroups`, page({ records: recs, profileId: null, subgroups: false }));
     }
+  });
+
+  it('cutElement removes exactly the marked element, once', () => {
+    const html = '<p>a</p><div x="1" data-testid="label-insights-analysis"><div><div>in</div></div>b</div><div>c</div>';
+    expect(cutElement(html, LABEL_INSIGHTS)).toBe('<p>a</p><div>c</div>');
+    expect(() => cutElement('<div></div>', LABEL_INSIGHTS)).toThrow('found it 0 times');
+    expect(() => cutElement(html + html, LABEL_INSIGHTS)).toThrow('found it 2 times');
   });
 
   it('the paired comparison and its answer (usePairedComparison.ts)', T, async () => {
