@@ -1,0 +1,664 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import { EXAMPLE_CT } from './fixtures/example-ct';
+import { ohifFrame, shippedExampleRow, viewportInk, waitForViewer } from './fixtures/ohif';
+
+/**
+ * Issue #140: one click from Home to a drawn study, and Review › Radiology ›
+ * Open › Examples as one flat list with sizes and real download progress.
+ *
+ * The example that comes with the app is a real CT (issue #143,
+ * e2e/fixtures/example-ct.ts). No test here uses the network: requests to the
+ * one host examples are downloaded from are answered by the test, from files
+ * of this repository. The two images that are not in the repository
+ * (CT_Abdo.nii.gz and mni152.nii.gz) are answered with the bytes of the real
+ * CT that is, so what the viewer draws is a real image in every test.
+ *
+ * Criterion 12 (offline before the viewer is saved) needs the service worker:
+ * e2e/offline-examples.spec.ts, "after a Home-only visit…".
+ */
+
+test.use({ serviceWorkers: 'block' });
+
+const EXAMPLE_HOST = 'https://raw.githubusercontent.com/**';
+const SIZE_LABEL = /(Comes with the app|\d+(\.\d+)? (KB|MB) download|Saved on this device)/;
+const PROGRESS_TEXT = /\d+ (KB|MB) of \d+ (KB|MB)/;
+
+const home = (page: Page) => page.getByRole('main', { name: 'Home' });
+const study = (page: Page) => page.getByRole('status', { name: 'Study' });
+const panel = (page: Page) => page.getByRole('complementary', { name: 'Radiology panel' });
+const statusBar = (page: Page) => page.getByRole('contentinfo', { name: 'Status' });
+const list = (page: Page) => page.getByTestId('examples-list');
+const rows = (page: Page) => page.getByTestId('example-row');
+const row = (page: Page, name: string) => page.locator('[data-testid="example-row"]', { has: page.getByText(name, { exact: true }) });
+const announcement = (page: Page) => page.getByTestId('examples-announcement');
+const errorList = (page: Page) => page.getByRole('alert', { name: 'Errors' });
+/** Filled (primary) buttons that show. */
+const primaryButtons = (scope: Locator) => scope.locator('button.bg-accent-fill:visible');
+
+/** The bytes the test answers a download with. */
+function exampleBytes(url: string): Buffer {
+  const name = new URL(url).pathname.split('/').pop()!;
+  // Not in this repository: answered with the real CT that is (see the note at the top).
+  if (name === 'CT_Abdo.nii.gz' || name === 'mni152.nii.gz') return readFileSync(EXAMPLE_CT.repoPath);
+  return readFileSync(`examples/${name}`);
+}
+
+/** Answer the example host from the repository, after `delayMs`, or with `status`. Returns the addresses asked for. */
+async function serveExamples(context: BrowserContext, opts: { delayMs?: number; status?: number } = {}): Promise<string[]> {
+  const seen: string[] = [];
+  await context.route(EXAMPLE_HOST, async (route) => {
+    const url = route.request().url();
+    seen.push(url);
+    try {
+      if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+      if (opts.status && opts.status !== 200) {
+        await route.fulfill({ status: opts.status, body: 'Not Found', headers: { 'access-control-allow-origin': '*' } });
+        return;
+      }
+      const body = exampleBytes(url);
+      await route.fulfill({
+        status: 200,
+        body,
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-length': String(body.length),
+          'access-control-allow-origin': '*',
+        },
+      });
+    } catch {
+      /* the page cancelled the request while the answer was held back */
+    }
+  });
+  return seen;
+}
+
+/** Count the clicks a person makes (pointer or keyboard activation), on the page itself. */
+async function countClicks(page: Page): Promise<() => Promise<number>> {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __clicks: number };
+    w.__clicks = 0;
+    window.addEventListener('click', (e) => void (e.isTrusted && w.__clicks++), true);
+  });
+  return () => page.evaluate(() => (window as unknown as { __clicks: number }).__clicks);
+}
+
+/** The viewer starts in the background while Home shows; true once it has. */
+async function viewerStarted(page: Page): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const frame = document.querySelector<HTMLIFrameElement>('iframe[title="OHIF viewer"]');
+          return !!(frame?.contentWindow as unknown as { services?: unknown } | null)?.services;
+        }),
+      { timeout: 90_000 },
+    )
+    .toBe(true);
+}
+
+async function openExamples(page: Page): Promise<void> {
+  await page.goto('/#/review/radiology/open');
+  await waitForViewer(page);
+  await page.getByRole('radio', { name: 'Examples' }).click();
+  await expect(rows(page).first()).toBeVisible();
+  // Sizes are read from browser storage: wait until every row says one.
+  await expect(page.getByTestId('example-size').filter({ hasText: SIZE_LABEL })).toHaveCount(await rows(page).count());
+}
+
+/** Names of the files kept in the examples folder of browser storage. */
+const savedFiles = (page: Page) =>
+  page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const names: string[] = [];
+    try {
+      const dir = await root.getDirectoryHandle('tamias-examples');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      for await (const name of (dir as any).keys()) names.push(name as string);
+    } catch {
+      /* the folder was never made */
+    }
+    return names.sort();
+  });
+
+test.describe('from Home', () => {
+  // Two time limits of the issue are checked against the clock (10 s to a drawn
+  // study, 30 s to a result). On a machine that runs other suites at the same
+  // time a single run can miss them, so these tests get two more attempts; the
+  // limits themselves are the issue's.
+  test.describe.configure({ retries: 2 });
+  test.setTimeout(240_000);
+
+  test('criteria 1, 2, 3: one click draws the example CT with focus on the next step; a second click gives a result', async ({
+    page,
+    context,
+  }) => {
+    const external = await serveExamples(context);
+    const clicks = await countClicks(page);
+    // A cold profile: nothing stored.
+    await page.goto('/');
+    await expect(home(page).getByTestId('home-example-ct')).toBeVisible();
+    expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => /recent|gettingStarted/.test(k)))).toEqual([]);
+    // A person reads Home for a moment; the viewer starts in the background meanwhile.
+    await viewerStarted(page);
+
+    // 1. One click, and within 10 s the top bar names the study and the viewer has drawn it.
+    const t0 = Date.now();
+    await home(page).getByTestId('home-example-ct').click();
+    await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 10_000 });
+    const frame = await ohifFrame(page);
+    await expect.poll(() => viewportInk(frame), { timeout: Math.max(1, 10_000 - (Date.now() - t0)) }).toBeGreaterThan(2000);
+    test.info().annotations.push({ type: 'Home to a drawn study', description: `${Date.now() - t0} ms` });
+    expect(await clicks()).toBe(1);
+    await expect(study(page)).toContainText(EXAMPLE_CT.dimsText);
+    // The top bar marks it as an example.
+    await expect(page.getByRole('banner').getByText('Example', { exact: true })).toBeVisible();
+
+    // 2. Focus is on the one next step, and it is the only primary button of the side panel.
+    const run = page.getByRole('button', { name: 'Run the example model' });
+    await expect(run).toBeFocused();
+    expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Run the example model');
+    await expect(primaryButtons(panel(page))).toHaveCount(1);
+    await expect(primaryButtons(panel(page))).toHaveText('Run the example model');
+    // It stays there after the viewer has finished taking focus for the new study.
+    await page.waitForTimeout(2_000);
+    await expect(run).toBeFocused();
+    await expect(announcement(page)).toHaveText(`${EXAMPLE_CT.rowName} is open.`);
+
+    // 3. The second click: within 30 s Export is selected and the result table has a row.
+    const t1 = Date.now();
+    await run.click();
+    await expect(page.getByRole('tab', { name: 'Export', selected: true })).toBeVisible({ timeout: 30_000 });
+    const result = page.getByRole('tabpanel', { name: 'Export' }).getByRole('table');
+    await expect(result.locator('tbody tr')).not.toHaveCount(0, { timeout: Math.max(1, 30_000 - (Date.now() - t1)) });
+    test.info().annotations.push({ type: 'Run to a result', description: `${Date.now() - t1} ms` });
+    expect(await clicks()).toBe(2);
+    // The numbers are the file's own (tests/shipped-example.test.ts recomputes them).
+    const line = result.getByRole('row', { name: new RegExp(EXAMPLE_CT.model.label) });
+    await expect(line).toContainText(EXAMPLE_CT.model.voxelsText);
+    await expect(line).toContainText(String(EXAMPLE_CT.model.volumeMl));
+    await expect(page.getByText('Example result. Not a clinical model.')).toBeVisible();
+    await expect(frame.getByText(EXAMPLE_CT.model.label).first()).toBeVisible();
+
+    // The end of the flow offers the way on: another example, one click away.
+    await page.getByRole('button', { name: 'Open another example' }).click();
+    await expect(page.getByRole('tab', { name: 'Open', selected: true })).toBeVisible();
+    await expect(page.getByRole('radio', { name: 'Examples' })).toBeChecked();
+    await expect(list(page)).toBeFocused();
+    // Nothing was downloaded on the way.
+    expect(external).toEqual([]);
+    await expect(errorList(page)).toHaveCount(0);
+  });
+
+  test('criterion 13: after a reload, "Open again…" on Home opens the same example', async ({ page, context }) => {
+    const external = await serveExamples(context);
+    await openExamples(page);
+    const brain = row(page, 'Brain MR template');
+    await brain.getByRole('button', { name: 'Download and open' }).click();
+    await expect(study(page)).toContainText('mni152.nii.gz', { timeout: 120_000 });
+    expect(external.map((u) => u.split('/').pop())).toEqual(['mni152.nii.gz']);
+
+    await page.reload();
+    await page.goto('/#/home');
+    const recent = home(page).getByRole('button', { name: 'mni152.nii.gz' });
+    await expect(recent).toContainText('Open again…');
+    await expect(recent).toContainText('Review › Radiology › Open');
+    await viewerStarted(page);
+    await recent.click();
+    // The same study, from the copy saved on this device: no second download, no file to choose.
+    await expect(study(page)).toContainText('mni152.nii.gz', { timeout: 10_000 });
+    expect(external).toHaveLength(1);
+    // Open remembers the source used last, and the row shows its next step.
+    await expect(page.getByRole('radio', { name: 'Examples' })).toBeChecked();
+    await expect(brain).toContainText('Saved on this device');
+    await expect(brain.getByRole('button', { name: 'Outline a structure' })).toBeFocused();
+  });
+});
+
+test.describe('the empty viewer', () => {
+  test.setTimeout(240_000);
+
+  test('criterion 5: "Open the example" opens the CT with no further click', async ({ page, context }) => {
+    const external = await serveExamples(context);
+    const clicks = await countClicks(page);
+    await page.goto('/#/review/radiology/open');
+    await waitForViewer(page);
+    const viewer = page.getByRole('region', { name: 'Image viewer' });
+    await expect(viewer).toContainText('No series open');
+    await expect(viewer).not.toContainText('Data panel');
+    await expect(viewer.getByRole('button')).toHaveText(['Choose files', 'Open the example', 'More examples']);
+    // Open starts on Local for a first visit.
+    await expect(page.getByRole('radio', { name: 'Local' })).toBeChecked();
+
+    await viewer.getByRole('button', { name: 'Open the example' }).click();
+    await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
+    expect(await clicks()).toBe(1);
+    const frame = await ohifFrame(page);
+    await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+    // The side panel shows where it came from, with the next step focused.
+    await expect(page.getByRole('radio', { name: 'Examples' })).toBeChecked();
+    await expect(page.getByRole('button', { name: 'Run the example model' })).toBeFocused();
+    expect(external).toEqual([]);
+  });
+
+  test('"More examples" shows the list in the side panel and puts focus on it', async ({ page }) => {
+    await page.goto('/#/review/radiology/run');
+    await waitForViewer(page);
+    await page.getByRole('region', { name: 'Image viewer' }).getByRole('button', { name: 'More examples' }).click();
+    await expect(page.getByRole('tab', { name: 'Open', selected: true })).toBeVisible();
+    await expect(page.getByRole('radio', { name: 'Examples' })).toBeChecked();
+    await expect(list(page)).toBeFocused();
+    await expect(rows(page)).not.toHaveCount(0);
+  });
+});
+
+test.describe('Open › Examples', () => {
+  test.setTimeout(240_000);
+
+  test('criterion 6: a flat list, one button and a size per row, no select', async ({ page, context }) => {
+    await serveExamples(context);
+    await openExamples(page);
+    expect(await rows(page).count()).toBeGreaterThanOrEqual(5);
+    const check = async () => {
+      for (const r of await rows(page).all()) {
+        await expect(r.getByRole('button')).toHaveCount(1);
+        await expect(r.getByTestId('example-size')).toHaveCount(1);
+        await expect(r.getByTestId('example-size')).toHaveText(SIZE_LABEL);
+      }
+    };
+    await check();
+    await expect(rows(page).getByTestId('example-size')).toHaveText([
+      'Comes with the app',
+      '7.4 MB download',
+      '4.1 MB download',
+      '1 KB download',
+      '1 KB download',
+    ]);
+    await expect(rows(page).getByRole('button')).toHaveText(['Open', 'Download and open', 'Download and open', 'Download and open', 'Download and load']);
+    await expect(list(page).locator('select')).toHaveCount(0);
+    await expect(list(page).getByRole('combobox')).toHaveCount(0);
+    await expect(list(page).getByRole('listbox')).toHaveCount(0);
+    // One primary button: the example that needs no download.
+    await expect(primaryButtons(panel(page))).toHaveText('Open');
+
+    // Each row says in one line what the image is, where it is from and its licence.
+    await expect(rows(page).nth(0)).toContainText('Real CT angiogram of the head, vessels only. From niivue-demo-images, BSD 2-Clause.');
+    await expect(rows(page).nth(1)).toContainText('Real abdominal CT with a simple threshold model. From niivue-demo-images, BSD 2-Clause.');
+    await expect(rows(page).nth(2)).toContainText('From niivue-demo-images, BSD 2-Clause.');
+    // The image that comes with the app is not in Hounsfield units: no row of it says HU.
+    await expect(rows(page).nth(0)).not.toContainText('HU');
+    await expect(page.getByTestId('examples-panel')).not.toContainText(/synthetic|made up|phantom|\bkit\b|\bbundle\b/i);
+
+    // File names, delete and sources are behind one disclosure, closed at first.
+    const manage = page.getByRole('button', { name: 'Manage downloads' });
+    await expect(manage).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('example-credits')).toBeHidden();
+    await manage.click();
+    await expect(page.getByText('No example has been downloaded.')).toBeVisible();
+    const credits = page.getByTestId('example-credits').getByRole('listitem');
+    await expect(credits).toHaveCount(await rows(page).count());
+    await expect(credits.nth(0)).toContainText('CT_AVM.nii.gz from github.com/niivue/niivue-demo-images (BSD 2-Clause, © 2022 Chris Rorden)');
+    await expect(credits.nth(1)).toContainText('CT_Abdo.nii.gz from github.com/niivue/niivue-demo-images (BSD 2-Clause, © 2022 Chris Rorden)');
+    await expect(credits.nth(2)).toContainText('mni152.nii.gz from github.com/niivue/niivue-demo-images (BSD 2-Clause, © 2022 Chris Rorden)');
+    await manage.click();
+
+    // With an example open, its row turns into the next step: still one button and a size.
+    await shippedExampleRow(page).getByRole('button', { name: 'Open', exact: true }).click();
+    await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
+    await expect(rows(page).nth(0).getByRole('button')).toHaveText('Run the example model');
+    await check();
+    await expect(primaryButtons(panel(page))).toHaveText('Run the example model');
+  });
+
+  test('criteria 7, 8: a download shows a bar, bytes and Cancel at once; Cancel leaves nothing behind', async ({ page, context }) => {
+    const external = await serveExamples(context, { delayMs: 5_000 });
+    await openExamples(page);
+    const abdo = row(page, 'Abdominal CT');
+    await expect(abdo.getByTestId('example-size')).toHaveText('7.4 MB download');
+    await abdo.getByRole('button', { name: 'Download and open' }).click();
+
+    // 7. Within a second: a determinate bar, bytes of bytes, Cancel, and the status bar.
+    const bar = abdo.getByRole('progressbar');
+    await expect(bar).toHaveAttribute('aria-valuenow', /^\d+$/, { timeout: 1_000 });
+    await expect(bar).toHaveAttribute('aria-valuemin', '0');
+    await expect(bar).toHaveAttribute('aria-valuemax', '100');
+    await expect(bar).toHaveAccessibleName('Downloading Abdominal CT');
+    await expect(bar).toHaveAttribute('aria-valuetext', /^\d+ %, \d+ (KB|MB) of \d+ (KB|MB)/);
+    await expect(abdo.getByTestId('example-progress-text')).toHaveText(PROGRESS_TEXT, { timeout: 1_000 });
+    await expect(abdo).toContainText(PROGRESS_TEXT);
+    await expect(abdo.getByRole('button', { name: 'Cancel' })).toBeVisible({ timeout: 1_000 });
+    await expect(abdo.getByRole('button')).toHaveCount(1);
+    await expect(statusBar(page)).toContainText('Downloading example', { timeout: 1_000 });
+    await expect(statusBar(page)).toContainText(/Downloading example \d+%/);
+    // Said once to screen readers, with the size.
+    await expect(announcement(page)).toHaveText('Downloading Abdominal CT, 7.4 MB.');
+    await expect(announcement(page)).toHaveAttribute('aria-live', 'polite');
+    // No time left is said before data has arrived for two seconds.
+    await expect(abdo).not.toContainText(/ left/);
+    // The other rows wait their turn.
+    await expect(row(page, 'Brain MR template').getByRole('button')).toBeDisabled();
+
+    // 8. Cancel: within a second the row offers the download again, with no error.
+    const cancel = abdo.getByRole('button', { name: 'Cancel' });
+    await cancel.focus();
+    await page.keyboard.press('Enter');
+    const again = abdo.getByRole('button', { name: 'Download and open' });
+    await expect(again).toBeVisible({ timeout: 1_000 });
+    await expect(again).toBeEnabled();
+    await expect(again).toBeFocused();
+    await expect(abdo.getByRole('progressbar')).toHaveCount(0);
+    await expect(page.getByTestId('examples-panel').getByRole('alert')).toHaveCount(0);
+    await expect(errorList(page)).toHaveCount(0);
+    await expect(statusBar(page)).not.toContainText('Downloading example');
+    await expect(announcement(page)).toHaveText('Download cancelled.');
+    await expect(abdo.getByTestId('example-size')).toHaveText('7.4 MB download');
+    await expect(study(page)).toContainText('No study open');
+
+    // Nothing is kept of it: not in browser storage, not in the list of saved files.
+    expect(await savedFiles(page)).toEqual([]);
+    await page.getByRole('button', { name: 'Manage downloads' }).click();
+    await expect(page.getByText('No example has been downloaded.')).toBeVisible();
+    // Only the first file was asked for; the answer held back by the test never arrived.
+    expect(external.map((u) => u.split('/').pop())).toEqual(['CT_Abdo.nii.gz']);
+    await page.waitForTimeout(5_500);
+    expect(await savedFiles(page)).toEqual([]);
+    await expect(study(page)).toContainText('No study open');
+  });
+
+  test('criterion 7 in motion: the bar and the bytes follow the stream; a time left is said after two seconds of data', async ({
+    page,
+    context,
+  }) => {
+    await serveExamples(context);
+    // The answer arrives whole from the test; hand it to the app in 20 parts, one every 300 ms
+    // (6 s in all), as a slow connection would.
+    await page.addInitScript(() => {
+      const real = window.fetch.bind(window);
+      window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (!url.startsWith('https://raw.githubusercontent.com/')) return real(input, init);
+        const resp = await real(input, init);
+        if (!resp.ok) return resp;
+        const all = new Uint8Array(await resp.arrayBuffer());
+        const part = Math.ceil(all.length / 20);
+        let at = 0;
+        let timer: ReturnType<typeof setInterval>;
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            timer = setInterval(() => {
+              if (at >= all.length) {
+                clearInterval(timer);
+                c.close();
+                return;
+              }
+              c.enqueue(all.subarray(at, at + part));
+              at += part;
+            }, 300);
+            init?.signal?.addEventListener('abort', () => {
+              clearInterval(timer);
+              c.error(new DOMException('Aborted', 'AbortError'));
+            });
+          },
+          cancel: () => clearInterval(timer),
+        });
+        return new Response(body, { status: 200, headers: { 'content-length': String(all.length) } });
+      };
+    });
+    await openExamples(page);
+    const brain = row(page, 'Brain MR template');
+    await brain.getByRole('button', { name: 'Download and open' }).click();
+    const bar = brain.getByRole('progressbar');
+    const text = brain.getByTestId('example-progress-text');
+    const now = async () => Number(await bar.getAttribute('aria-valuenow'));
+
+    // Bytes received so far of the size the server gave (the stand-in file is 463 KB).
+    await expect(text).toHaveText(/^\d+ KB of 463 KB$/);
+    await expect.poll(now).toBeGreaterThan(0);
+    const early = await now();
+    expect(early).toBeLessThan(50);
+    await expect(text).not.toContainText('left');
+    // Later: further on, never backwards, and a time left once two seconds of data are in.
+    await expect(text).toHaveText(/^\d+ KB of 463 KB, about \d+ s left$/, { timeout: 5_000 });
+    const later = await now();
+    expect(later).toBeGreaterThan(early);
+    expect(later).toBeLessThanOrEqual(100);
+    await expect(statusBar(page)).toContainText(/Downloading example \d+%/);
+    // The bar's own text says the same to assistive technology.
+    await expect(bar).toHaveAttribute('aria-valuetext', /^\d+ %, \d+ KB of 463 KB/);
+
+    // It ends by itself: the study opens and the status bar lets go of the line.
+    await expect(study(page)).toContainText('mni152.nii.gz', { timeout: 120_000 });
+    await expect(statusBar(page)).not.toContainText('Downloading example');
+    await expect(brain.getByRole('progressbar')).toHaveCount(0);
+  });
+
+  test('criterion 9: when the download ends the study opens by itself, with focus on the next step', async ({ page, context }) => {
+    const external = await serveExamples(context);
+    const clicks = await countClicks(page);
+    await openExamples(page);
+    const before = await clicks();
+    const abdo = row(page, 'Abdominal CT');
+    await abdo.getByRole('button', { name: 'Download and open' }).click();
+    await expect(study(page)).toContainText('CT_Abdo.nii.gz', { timeout: 120_000 });
+    // One click did it all.
+    expect((await clicks()) - before).toBe(1);
+    const frame = await ohifFrame(page);
+    await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+    const next = abdo.getByRole('button', { name: 'Run the example model' });
+    await expect(next).toBeFocused();
+    await expect(abdo.getByRole('button')).toHaveCount(1);
+    await expect(abdo.getByTestId('example-size')).toHaveText('Saved on this device');
+    await expect(primaryButtons(panel(page))).toHaveCount(1);
+    // Start and end were announced, nothing in between is left.
+    await expect(announcement(page)).toHaveText('Abdominal CT is open.');
+    // The three files, once each, in order; all saved.
+    expect(external.map((u) => u.split('/').pop())).toEqual(['CT_Abdo.nii.gz', 'liver_vessel_band.onnx', 'liver_vessel_band.json']);
+    expect(await savedFiles(page)).toEqual(['CT_Abdo.nii.gz', 'liver_vessel_band.json', 'liver_vessel_band.onnx']);
+    // The model that shares those files needs no download any more.
+    const liverModel = row(page, 'Threshold model, for your own CT');
+    await expect(liverModel.getByTestId('example-size')).toHaveText('Saved on this device');
+    await expect(liverModel.getByRole('button')).toHaveText('Load');
+
+    // Saved files can be removed under "Manage downloads"; the row then offers the download again.
+    await page.getByRole('button', { name: 'Manage downloads' }).click();
+    await page.getByRole('button', { name: 'Delete liver_vessel_band.onnx' }).click();
+    await expect(liverModel.getByTestId('example-size')).toHaveText('1 KB download');
+    await page.getByRole('button', { name: 'Remove all downloaded examples' }).click();
+    await expect(page.getByText('No example has been downloaded.')).toBeVisible();
+    expect(await savedFiles(page)).toEqual([]);
+    await expect(errorList(page)).toHaveCount(0);
+  });
+
+  test('criterion 10: a failed download says so once, in the row, with one way on', async ({ page, context }) => {
+    await serveExamples(context, { status: 404 });
+    await openExamples(page);
+    const abdo = row(page, 'Abdominal CT');
+    await abdo.getByRole('button', { name: 'Download and open' }).click();
+    const alert = abdo.getByRole('alert');
+    await expect(alert).toHaveCount(1);
+    await expect(alert).toHaveText('The download server answered 404. Try again later, or use the example that comes with the app.');
+    await expect(alert).toContainText('404');
+    await expect(alert).not.toContainText(';');
+    await expect(alert).not.toContainText(/\.json|\.onnx|\.nii|https?:/);
+    await expect(abdo.getByRole('button')).toHaveText('Try again');
+    await expect(abdo.getByRole('button', { name: 'Try again' })).toBeFocused();
+    // One message in one place: no second copy in the shell's error list or in another row.
+    await expect(page.getByRole('alert')).toHaveCount(1);
+    await expect(errorList(page)).toHaveCount(0);
+    await expect(statusBar(page)).not.toContainText('Downloading example');
+    expect(await savedFiles(page)).toEqual([]);
+    await expect(row(page, 'Brain MR template').getByRole('button')).toHaveText('Download and open');
+
+    // The server is back: "Try again" downloads and opens, and the message goes.
+    await context.unroute(EXAMPLE_HOST);
+    await serveExamples(context);
+    await abdo.getByRole('button', { name: 'Try again' }).click();
+    await expect(study(page)).toContainText('CT_Abdo.nii.gz', { timeout: 120_000 });
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+
+  test('a connection lost part way says how much was saved and keeps it', async ({ page, context }) => {
+    // The image arrives, then the connection goes.
+    let n = 0;
+    await context.route(EXAMPLE_HOST, async (route) => {
+      n += 1;
+      if (n > 1) return route.abort('internetdisconnected');
+      const body = exampleBytes(route.request().url());
+      return route.fulfill({ status: 200, body, headers: { 'content-length': String(body.length), 'access-control-allow-origin': '*' } });
+    });
+    await openExamples(page);
+    const abdo = row(page, 'Abdominal CT');
+    await abdo.getByRole('button', { name: 'Download and open' }).click();
+    await expect(abdo.getByRole('alert')).toHaveText('The connection was lost. 1 of 3 files saved.');
+    await expect(abdo.getByRole('button')).toHaveText('Try again');
+    // What is left to download is the two small files.
+    await expect(abdo.getByTestId('example-size')).toHaveText('1 KB download');
+    expect(await savedFiles(page)).toEqual(['CT_Abdo.nii.gz']);
+    await expect(page.getByRole('alert')).toHaveCount(1);
+  });
+
+  test('going offline during a download says so in plain words, not "Failed to fetch"', async ({ page, context }) => {
+    // The answer is held back until the test lets the connection drop.
+    let drop!: () => void;
+    const dropped = new Promise<void>((r) => void (drop = r));
+    await context.route(EXAMPLE_HOST, async (route) => {
+      await dropped;
+      await route.abort('internetdisconnected').catch(() => undefined);
+    });
+    await openExamples(page);
+    const abdo = row(page, 'Abdominal CT');
+    await abdo.getByRole('button', { name: 'Download and open' }).click();
+    await expect(abdo.getByRole('progressbar')).toBeVisible();
+    await context.setOffline(true);
+    try {
+      drop();
+      const alert = abdo.getByRole('alert');
+      await expect(alert).toHaveText('You are offline. Connect once to download this example.');
+      await expect(page.getByRole('alert')).toHaveCount(1);
+      await expect(page.getByTestId('examples-panel')).not.toContainText('Failed to fetch');
+      // Nothing to press until there is a network again.
+      await expect(abdo.getByRole('button', { name: 'Try again' })).toBeDisabled();
+      await expect(abdo.getByTestId('example-size')).toHaveText('Needs a network connection (7.4 MB).');
+      expect(await savedFiles(page)).toEqual([]);
+    } finally {
+      await context.setOffline(false);
+    }
+    await expect(abdo.getByRole('button', { name: 'Try again' })).toBeEnabled();
+  });
+
+  test('criterion 11: with no network, downloads are disabled and say what they need', async ({ page, context }) => {
+    await serveExamples(context);
+    await openExamples(page);
+    await context.setOffline(true);
+    try {
+      const downloads = page.getByRole('button', { name: /^Download and (open|load)$/ });
+      await expect(downloads).toHaveCount(4);
+      for (const b of await downloads.all()) await expect(b).toBeDisabled();
+      for (const r of await rows(page).filter({ has: downloads }).all()) await expect(r).toContainText('Needs a network connection');
+      await expect(row(page, 'Abdominal CT').getByTestId('example-size')).toHaveText('Needs a network connection (7.4 MB).');
+      await expect(row(page, 'Brain MR template').getByTestId('example-size')).toHaveText('Needs a network connection (4.1 MB).');
+      // The size is the button's description, so a screen reader hears why it is disabled.
+      await expect(row(page, 'Abdominal CT').getByRole('button')).toHaveAccessibleDescription('Needs a network connection (7.4 MB).');
+      // The example that comes with the app needs none.
+      await expect(shippedExampleRow(page).getByRole('button', { name: 'Open', exact: true })).toBeEnabled();
+      await expect(page.getByTestId('examples-panel').getByRole('alert')).toHaveCount(0);
+    } finally {
+      await context.setOffline(false);
+    }
+    // Back online, the downloads are offered again.
+    await expect(row(page, 'Abdominal CT').getByRole('button', { name: 'Download and open' })).toBeEnabled();
+    await expect(row(page, 'Abdominal CT').getByTestId('example-size')).toHaveText('7.4 MB download');
+  });
+
+  test('every row is reached and used from the keyboard, in order', async ({ page, context }) => {
+    await serveExamples(context);
+    await openExamples(page);
+    await page.getByRole('radio', { name: 'Examples' }).focus();
+    const expected = ['Open', 'Download and open', 'Download and open', 'Download and open', 'Download and load', 'Manage downloads'];
+    for (const name of expected) {
+      await page.keyboard.press('Tab');
+      expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe(name);
+      // The focus ring shows.
+      expect(await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)).not.toBe('none');
+    }
+    // Back to the first row; Enter opens it.
+    for (let i = 0; i < expected.length - 1; i++) await page.keyboard.press('Shift+Tab');
+    await expect(shippedExampleRow(page).getByRole('button', { name: 'Open', exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
+    await expect(page.getByRole('button', { name: 'Run the example model' })).toBeFocused();
+  });
+
+  test('Open remembers the source used last, for this profile', async ({ page }) => {
+    await page.goto('/#/review/radiology/open');
+    await waitForViewer(page);
+    await expect(page.getByRole('radio', { name: 'Local' })).toBeChecked();
+    await page.getByRole('radio', { name: 'Examples' }).click();
+    await page.reload();
+    await waitForViewer(page);
+    await expect(page.getByRole('radio', { name: 'Examples' })).toBeChecked();
+    await expect(rows(page).first()).toBeVisible();
+    // Kept in the profile's own namespace, so deleting the profile removes it.
+    expect(await page.evaluate(() => localStorage.getItem('tamias.radiology.openSource.v1__u_local-default'))).toBe('examples');
+    await page.getByRole('radio', { name: 'Public archive (IDC)' }).click();
+    await page.reload();
+    await waitForViewer(page);
+    await expect(page.getByRole('radio', { name: 'Public archive (IDC)' })).toBeChecked();
+  });
+
+  test('the palette lists all examples and opens the example CT', async ({ page }) => {
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    const field = palette.getByRole('combobox', { name: 'Search or run a command' });
+    await page.goto('/#/evaluate/leaderboard');
+    await page.keyboard.press('Control+K');
+    await field.fill('radiology examples');
+    await expect(palette.getByRole('option', { selected: true })).toContainText('See all radiology examples');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('radio', { name: 'Examples' })).toBeChecked();
+    await expect(list(page)).toBeFocused();
+
+    await page.keyboard.press('Control+K');
+    await field.fill('example ct');
+    await expect(palette.getByRole('option', { selected: true })).toContainText('Open the example CT');
+    await page.keyboard.press('Enter');
+    await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
+    await expect(page.getByRole('button', { name: 'Run the example model' })).toBeFocused();
+  });
+});
+
+test.describe('window sizes', () => {
+  for (const [width, height] of [
+    [1024, 768],
+    [1366, 768],
+    [1920, 1080],
+  ] as const) {
+    test(`${width} × ${height}: Home and the examples list fit, nothing is cut off`, async ({ page, context }) => {
+      await serveExamples(context);
+      await page.setViewportSize({ width, height });
+      await page.goto('/');
+      await expect(home(page).getByTestId('home-example-ct')).toBeVisible();
+      // Home does not scroll sideways, and the first step's buttons are in view without scrolling.
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await expect(home(page).getByTestId('home-example-ct')).toBeInViewport();
+      await expect(home(page).getByTestId('home-example-slide')).toBeInViewport();
+      await expect(home(page).getByRole('list', { name: 'Tasks' }).getByRole('button')).toHaveCount(4);
+
+      await openExamples(page);
+      // No row's text or button is cut off by the panel.
+      const cut = await rows(page).evaluateAll((els) =>
+        els.flatMap((el) =>
+          [el, ...Array.from(el.querySelectorAll<HTMLElement>('button, p, span, div'))]
+            .filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX !== 'visible')
+            .map((x) => x.textContent ?? ''),
+        ),
+      );
+      expect(cut).toEqual([]);
+      const panelBox = (await panel(page).boundingBox())!;
+      for (const b of await rows(page).getByRole('button').all()) {
+        const box = (await b.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(panelBox.x);
+        expect(box.x + box.width).toBeLessThanOrEqual(panelBox.x + panelBox.width);
+      }
+    });
+  }
+});

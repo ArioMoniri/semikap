@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { addModelInReview, dropFiles, example, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohif';
+import { addModelInReview, dropFiles, example, ohifFrame, shippedExampleRow as shippedRow, viewportInk, waitForViewer } from './fixtures/ohif';
+import { EXAMPLE_CT } from './fixtures/example-ct';
 
 /**
  * The examples that ship with the app (UX spec §4). Steps 1 and 2 of the
- * checklist (open the synthetic CT, run the example model) and the Foundation
+ * checklist (open the example CT, a real one, and run the example model) and the Foundation
  * toy demo use no host but the app's own: every request to another origin is
  * refused and recorded. Then, truly offline with the service worker installed:
  * before the viewer and model runtime were ever downloaded the app says so
@@ -13,9 +14,13 @@ import { addModelInReview, dropFiles, example, ohifFrame, viewportInk, waitForVi
  */
 
 const CONNECT_ONCE = 'Connect once to download the viewer and model runtime, then this works offline.';
+/** Said once, in the viewer, when it is not saved for offline use (#140). */
+const VIEWER_NOT_SAVED = 'The viewer is not saved for offline use yet. Connect once, then it works offline.';
 
 const checklist = (page: Page) => page.getByRole('region', { name: 'Get started' });
 const study = (page: Page) => page.getByRole('status', { name: 'Study' });
+/** How often a sentence shows on the page. */
+const timesShown = (page: Page, text: string) => page.getByText(text, { exact: false }).filter({ visible: true }).count();
 
 /** Refuse and record every request that leaves the app's origin (pages and workers). */
 async function blockOtherOrigins(context: BrowserContext, origin: string): Promise<string[]> {
@@ -57,19 +62,18 @@ test.describe('with no third-party hosts', () => {
     await page.goto('/');
     await expect(checklist(page)).toContainText('0 of 5');
 
-    // Step 1's Start lands on Open › Examples with the bundled example's Open button focused.
-    await checklist(page).getByRole('button', { name: 'Start' }).click();
-    await waitForViewer(page);
-    const open = page.getByRole('button', { name: 'Open the example' });
-    await expect(open).toBeFocused();
-    const bundled = page.getByRole('region', { name: 'Example that comes with the app' });
-    await expect(bundled).toContainText('Not from a patient');
-    await expect(bundled).toContainText('Works offline after the viewer and model runtime have loaded once.');
-    await open.click();
-    await expect(study(page)).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
-    await expect(study(page)).toContainText('112 × 112 × 56');
+    // Step 1's "CT scan" opens the example at once: one click from Home to a drawn study (#140).
+    await checklist(page).getByTestId('home-example-ct').click();
+    await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
+    await expect(study(page)).toContainText(EXAMPLE_CT.dimsText);
     const frame = await ohifFrame(page);
     await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+    // The row says what the image is, where it is from and under which licence: a real CT.
+    const bundled = shippedRow(page);
+    await expect(bundled).toHaveCount(1);
+    await expect(bundled).toContainText('Real CT angiogram of the head');
+    await expect(bundled).toContainText('From niivue-demo-images, BSD 2-Clause.');
+    await expect(page.getByTestId('examples-panel')).not.toContainText(/synthetic|made up|phantom/i);
 
     // Next step: focus waits on "Run the example model", even after the viewer has
     // finished taking focus for the new study.
@@ -77,12 +81,22 @@ test.describe('with no third-party hosts', () => {
     await expect(run).toBeFocused();
     await page.waitForTimeout(2_500);
     await expect(run).toBeFocused();
-    await expect(page.getByText('Example model: threshold demo. It marks voxels over 150 HU')).toBeVisible();
+    await expect(bundled.getByText('Marks the brightest voxels: the larger vessels. Not a clinical model.')).toBeVisible();
+    // Where it works offline is said under "Manage downloads".
+    await page.getByRole('button', { name: 'Manage downloads' }).click();
+    await expect(page.getByTestId('examples-panel')).toContainText(
+      'The example that comes with the app works offline after the viewer and model runtime have loaded once.',
+    );
+    await run.focus();
     await page.keyboard.press('Enter');
-    await expect(frame.getByText('over_150_HU').first()).toBeVisible({ timeout: 120_000 });
-    // A finished run opens Export, which says the result comes from synthetic data.
+    await expect(frame.getByText(EXAMPLE_CT.model.label).first()).toBeVisible({ timeout: 120_000 });
+    // A finished run opens Export, which says the result is an example's.
     await expect(page.getByRole('tab', { name: 'Export', selected: true })).toBeVisible();
-    await expect(page.getByText('Example result from synthetic data')).toBeVisible();
+    await expect(page.getByText('Example result. Not a clinical model.')).toBeVisible();
+    // The numbers are the file's own (tests/shipped-example.test.ts recomputes them).
+    const result = page.getByRole('row', { name: new RegExp(EXAMPLE_CT.model.label) });
+    await expect(result).toContainText(EXAMPLE_CT.model.voxelsText);
+    await expect(result).toContainText(String(EXAMPLE_CT.model.volumeMl));
     await page.getByRole('tab', { name: 'Run' }).click();
     await expect(page.getByText(/^Finished on (wasm|webgpu|webnn)/)).toBeVisible();
     await expect(page.getByRole('button', { name: /Run model on this series/ })).toBeEnabled();
@@ -100,7 +114,7 @@ test.describe('with no third-party hosts', () => {
     await waitForViewer(page);
     const runSection = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Run', exact: true }) });
     await runSection.getByRole('button', { name: 'Try with example data' }).click();
-    await expect(study(page)).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
+    await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
     const run = page.getByRole('button', { name: 'Run model on this series' });
     await expect(run).toBeEnabled();
     await expect(run).toBeFocused();
@@ -114,8 +128,8 @@ test.describe('with no third-party hosts', () => {
     await waitForViewer(page);
     await page.getByRole('tab', { name: 'Open' }).click();
     await page.getByRole('radio', { name: 'Examples' }).click();
-    await page.getByRole('button', { name: 'Open the example' }).click();
-    await expect(study(page)).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
+    await shippedRow(page).getByRole('button', { name: 'Open', exact: true }).click();
+    await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
     await page.getByRole('tab', { name: 'Run' }).click();
     const manifest = JSON.parse(readFileSync('examples/offline/threshold_demo.json', 'utf8')) as Record<string, unknown>;
     delete manifest.sha256;
@@ -184,16 +198,22 @@ test.describe('offline, with the service worker installed', () => {
     await context.setOffline(true);
     try {
       await page.reload();
-      await checklist(page).getByRole('button', { name: 'Start' }).click();
-      const viewer = page.getByRole('region', { name: 'Image viewer' });
-      await expect(viewer).toContainText('Viewer not available offline yet', { timeout: 15_000 });
-      await expect(viewer).toContainText(CONNECT_ONCE);
-      await expect(study(page)).toContainText('Viewer not available offline');
-      // Opening the example says the same, at once.
       const t0 = Date.now();
-      await page.getByRole('button', { name: 'Open the example' }).click();
-      await expect(page.getByText(`Could not open the example: ${CONNECT_ONCE}`)).toBeVisible({ timeout: 10_000 });
-      expect(Date.now() - t0).toBeLessThan(10_000);
+      await checklist(page).getByTestId('home-example-ct').click();
+      const viewer = page.getByRole('region', { name: 'Image viewer' });
+      await expect(viewer).toContainText('Viewer not available offline', { timeout: 15_000 });
+      await expect(viewer).toContainText(VIEWER_NOT_SAVED);
+      await expect(study(page)).toContainText('Viewer not available offline');
+      // The example cannot open: its button is disabled and points to that one sentence.
+      const open = shippedRow(page).getByRole('button', { name: 'Open', exact: true });
+      await expect(open).toBeDisabled({ timeout: 10_000 });
+      expect(Date.now() - t0).toBeLessThan(25_000);
+      await expect(open).not.toHaveAttribute('aria-busy', 'true');
+      await expect(open).toHaveAccessibleDescription(new RegExp(VIEWER_NOT_SAVED.replace(/\./g, '\\.')));
+      // Said once, in one place (#140): no second copy in the side panel, no raw error.
+      expect(await timesShown(page, 'The viewer is not saved for offline use yet')).toBe(1);
+      await expect(page.getByText(/Could not open the example/)).toHaveCount(0);
+      await expect(page.getByTestId('examples-panel').getByRole('alert')).toHaveCount(0);
       await expect(page.getByText(/named property|Failed to create inference session/)).toHaveCount(0);
       expect(errors.filter((e) => /named property/.test(e))).toEqual([]);
     } finally {
@@ -221,26 +241,31 @@ test.describe('offline, with the service worker installed', () => {
       )
       .toBe(true);
     await context.setOffline(true);
-    const open = page.getByRole('button', { name: 'Open the example' });
+    const open = shippedRow(page).getByRole('button', { name: 'Open', exact: true });
     try {
-      // No reload: the page keeps running as it was.
-      await checklist(page).getByRole('button', { name: 'Start' }).click();
+      // No reload: the page keeps running as it was. "CT scan" tries to open the example at once.
       const t0 = Date.now();
-      await open.click();
-      await expect(page.getByText(`Could not open the example: ${CONNECT_ONCE}`)).toBeVisible({ timeout: 5_000 });
+      await checklist(page).getByTestId('home-example-ct').click();
+      const viewer = page.getByRole('region', { name: 'Image viewer' });
+      await expect(viewer).toContainText('Viewer not available offline', { timeout: 5_000 });
       expect(Date.now() - t0).toBeLessThan(5_000);
-      await expect(open).toBeEnabled();
+      await expect(viewer).toContainText(VIEWER_NOT_SAVED);
+      // The row is not left busy; its button waits for the viewer.
+      await expect(open).toBeDisabled();
       await expect(open).not.toHaveAttribute('aria-busy', 'true');
-      await expect(page.getByRole('region', { name: 'Image viewer' })).toContainText('Viewer not available offline yet');
+      expect(await timesShown(page, 'The viewer is not saved for offline use yet')).toBe(1);
+      await expect(page.getByText(/Could not open the example/)).toHaveCount(0);
     } finally {
       await context.setOffline(false);
     }
     // Back online, no reload: the viewer starts afresh and the example opens.
-    await expect(page.getByText(`Could not open the example: ${CONNECT_ONCE}`)).toHaveCount(0);
+    await expect(page.getByText(VIEWER_NOT_SAVED)).toHaveCount(0);
     await waitForViewer(page);
+    await expect(open).toBeEnabled();
     await open.click();
-    await expect(study(page)).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
+    await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
     await expect(page.getByText(CONNECT_ONCE)).toHaveCount(0);
+    await expect(page.getByText(VIEWER_NOT_SAVED)).toHaveCount(0);
   });
 
   test('after using the viewer online, the connection drops: the model runs and a study opens offline, no reload', async ({
@@ -255,11 +280,11 @@ test.describe('offline, with the service worker installed', () => {
     await page.reload();
     await waitForViewer(page);
     await page.getByRole('radio', { name: 'Examples' }).click();
-    await page.getByRole('button', { name: 'Open the example' }).click();
-    await expect(study(page)).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
+    await shippedRow(page).getByRole('button', { name: 'Open', exact: true }).click();
+    await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
     await page.getByRole('button', { name: 'Run the example model' }).click();
     const frame = await ohifFrame(page);
-    await expect(frame.getByText('over_150_HU').first()).toBeVisible({ timeout: 120_000 });
+    await expect(frame.getByText(EXAMPLE_CT.model.label).first()).toBeVisible({ timeout: 120_000 });
     await page.getByRole('tab', { name: 'Run' }).click();
     await expect(page.getByText(/^Finished on (wasm|webgpu|webnn)/)).toBeVisible();
 
@@ -276,7 +301,8 @@ test.describe('offline, with the service worker installed', () => {
         w.__before = true;
       });
       page.once('dialog', (d) => void d.accept());
-      await dropFiles(page.getByTestId('image-dropzone'), [example('offline/synthetic_ct.nii.gz')]);
+      // The same real CT, chosen as a local file this time.
+      await dropFiles(page.getByTestId('image-dropzone'), [example(EXAMPLE_CT.fileName)]);
       await expect
         .poll(
           () =>
@@ -291,9 +317,12 @@ test.describe('offline, with the service worker installed', () => {
         )
         .toBe(true);
       await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
-      await expect(study(page)).toContainText('synthetic_ct.nii.gz');
+      await expect(study(page)).toContainText(EXAMPLE_CT.fileName);
+      // Opened from disk it is the user's own study, no longer marked as the example.
+      await expect(study(page)).not.toContainText('Example');
       await expect(page.getByText(CONNECT_ONCE)).toHaveCount(0);
-      await expect(page.getByText('Viewer not available offline yet')).toHaveCount(0);
+      await expect(page.getByText(VIEWER_NOT_SAVED)).toHaveCount(0);
+      await expect(page.getByText('Viewer not available offline')).toHaveCount(0);
     } finally {
       await context.setOffline(false);
     }
@@ -361,13 +390,20 @@ test.describe('offline, with the service worker installed', () => {
       await waitForViewer(page);
       await page.getByRole('tab', { name: 'Open' }).click();
       await page.getByRole('radio', { name: 'Examples' }).click();
-      await page.getByRole('button', { name: 'Open the example' }).click();
-      await expect(study(page)).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
-      await expect(study(page)).toContainText('112 × 112 × 56');
+      // Offline: the shipped example opens, the downloads say they need a connection.
+      const downloads = page.getByRole('button', { name: /^Download and (open|load)$/ });
+      await expect(downloads).toHaveCount(4);
+      for (const b of await downloads.all()) await expect(b).toBeDisabled();
+      await shippedRow(page).getByRole('button', { name: 'Open', exact: true }).click();
+      await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
+      await expect(study(page)).toContainText(EXAMPLE_CT.dimsText);
       await page.getByRole('button', { name: 'Run the example model' }).click();
       const frame = await ohifFrame(page);
-      await expect(frame.getByText('over_150_HU').first()).toBeVisible({ timeout: 120_000 });
-      await expect(page.getByText('Example result from synthetic data')).toBeVisible();
+      await expect(frame.getByText(EXAMPLE_CT.model.label).first()).toBeVisible({ timeout: 120_000 });
+      await expect(page.getByText('Example result. Not a clinical model.')).toBeVisible();
+      const result = page.getByRole('row', { name: new RegExp(EXAMPLE_CT.model.label) });
+      await expect(result).toContainText(EXAMPLE_CT.model.voxelsText);
+      await expect(result).toContainText(String(EXAMPLE_CT.model.volumeMl));
     } finally {
       await context.setOffline(false);
     }

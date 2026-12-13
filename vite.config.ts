@@ -119,15 +119,16 @@ export default defineConfig({
         // via runtimeCaching, so the first install pays only ~1 MB.
         // The JPEG 2000 decoder (OpenJPEG, about 260 KB) is the one WASM file
         // precached, so JPEG 2000 slides open offline from the first visit.
-        // The bundled example study (examples/offline/synthetic_ct.nii.gz,
-        // about 210 KB) is precached; the example models, slide and toy-demo
-        // files are inside JS chunks or PNGs. The study still needs the viewer,
+        // The example study that ships with the app (the NIfTI named in
+        // src/lib/fs/shipped-example.ts; today examples/CT_AVM.nii.gz, about
+        // 465 KB) is precached, whatever its name; the example models, slide and
+        // toy-demo files are inside JS chunks or PNGs. The study still needs the viewer,
         // and the models the ORT binary: Settings › "Make available offline"
         // fetches those (the list is offline-pack.json, written above).
         globPatterns: [
           '**/*.{js,css,html,ico,png,svg,json,webmanifest}',
           '**/openjpegwasm_decode-*.wasm',
-          'assets/synthetic_ct.nii-*.gz',
+          'assets/*.nii-*.gz',
         ],
         // Not precached, cached at runtime on first use (see runtimeCaching below) so
         // the shell install stays small and both still work offline afterwards:

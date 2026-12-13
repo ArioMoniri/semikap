@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Frame, type Locator, type Page } from '@playwright/test';
+import { EXAMPLE_CT } from './example-ct';
 
 /** Helpers shared by the radiology (OHIF) specs. */
 
@@ -64,6 +65,22 @@ export async function openCtAvm(page: Page): Promise<Frame> {
   const frame = await ohifFrame(page);
   await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
   return frame;
+}
+
+/** The row of the example that comes with the app, in Review › Radiology › Open › Examples. */
+export function shippedExampleRow(page: Page): Locator {
+  return page.getByTestId('example-row').filter({ hasText: 'Comes with the app' });
+}
+
+/**
+ * On Review › Radiology › Open: choose Examples and open the example that
+ * comes with the app (a real CT, e2e/fixtures/example-ct.ts). Resolves when
+ * the top bar names it.
+ */
+export async function openShippedExample(page: Page): Promise<void> {
+  await page.getByRole('radio', { name: 'Examples' }).click();
+  await shippedExampleRow(page).getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
 }
 
 /**

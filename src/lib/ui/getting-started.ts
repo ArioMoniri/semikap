@@ -1,6 +1,7 @@
 /**
  * Home's "Get started" checklist (UX spec §4): five steps that use the
- * bundled examples, a progress count, and a hide switch.
+ * examples that come with the app, a progress count, and a hide switch. The
+ * first step opens an example with one click (a CT scan or a tissue slide).
  *
  * A step is done when the app records that it happened: a study opened or
  * a model run finished (AppShell saves those as they happen), a radiology
@@ -25,9 +26,14 @@ import { commandById, type Command } from './commands';
 export const GETTING_STARTED_STEPS = [
   {
     id: 'open-example',
-    title: 'Open an example study',
-    hint: 'Opens Review › Radiology › Open › Examples. The synthetic CT comes with the app; no download.',
+    title: 'Open an example',
+    hint: 'Both come with the app. Nothing is downloaded.',
     command: 'task:open-example',
+    // One click each: the viewer opens with the example drawn, then shows the next step.
+    actions: [
+      { label: 'CT scan', command: 'task:open-example', testId: 'home-example-ct' },
+      { label: 'Tissue slide', command: 'task:open-example-slide', testId: 'home-example-slide' },
+    ],
   },
   {
     id: 'run-model',
@@ -58,6 +64,8 @@ export const GETTING_STARTED_STEPS = [
   title: string;
   hint: string;
   command: string;
+  /** Buttons shown in place of the one "Start" (the first is the primary one; it runs `command`). */
+  actions?: ReadonlyArray<{ label: string; command: string; testId: string }>;
 }>;
 
 export type StepId = (typeof GETTING_STARTED_STEPS)[number]['id'];
@@ -65,6 +73,13 @@ export type Step = (typeof GETTING_STARTED_STEPS)[number];
 
 const STEP_IDS: readonly string[] = GETTING_STARTED_STEPS.map((s) => s.id);
 const isStepId = (v: unknown): v is StepId => typeof v === 'string' && STEP_IDS.includes(v);
+
+/** The buttons of a step that offers more than "Start"; none for the others. */
+export function stepActions(id: StepId): ReadonlyArray<{ label: string; command: Command; testId: string }> {
+  const step: Step = GETTING_STARTED_STEPS.find((s) => s.id === id)!;
+  if (!('actions' in step)) return [];
+  return step.actions.map((a) => ({ label: a.label, command: commandById(a.command)!, testId: a.testId }));
+}
 
 /** The registry command a step's Start button runs. */
 export function stepCommand(id: StepId): Command {

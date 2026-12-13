@@ -223,8 +223,8 @@ export function InferencePanel({ onOpenData }: Props = {}) {
     void handleRun();
   }, [runRequested, ready, handleRun]);
 
-  // "Try with example data": the bundled phantom when no study is open, and
-  // the threshold demo model when no model is loaded.
+  // "Try with example data": the example study that comes with the app when
+  // no study is open, and its model when no model is loaded.
   const runButton = useRef<HTMLButtonElement>(null);
   const loadExample = useCallback(async () => {
     if (!useAppStore.getState().volume) {

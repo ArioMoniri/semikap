@@ -13,7 +13,7 @@ import { affineSpacing } from '../lib/inference/orientation';
 import { convertedSeriesFor, ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
 import { zipStored } from '../lib/export/zip';
 import { labelStats, type LabelStat } from '../lib/export/stats';
-import { isBundledStudy } from '../lib/fs/bundled-examples';
+import { isExampleStudy } from '../lib/fs/bundled-examples';
 import { EmptyState } from './ui/EmptyState';
 import { Field, Select } from './ui/Input';
 import { Section } from './ui/Panel';
@@ -27,7 +27,7 @@ const KNOWN_EXT = /\.(nii\.gz|nii|nrrd|dcm|dicom)$/i;
  * the viewer, so edits made with OHIF's segmentation tools are included.
  * DICOM-SEG is written by OHIF itself.
  */
-export function ExportPanel() {
+export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examples (offered after an example's result). */ onOpenAnotherExample?(): void } = {}) {
   const result = useAppStore((s) => s.result);
   const volume = useAppStore((s) => s.volume);
   const model = useAppStore((s) => s.model);
@@ -303,7 +303,7 @@ export function ExportPanel() {
         </Button>
       </Section>
       <Section title="Result">
-        {isBundledStudy(volume) && <p className="text-body-sm font-medium text-fg">Example result from synthetic data</p>}
+        {isExampleStudy(volume) && <p className="text-body-sm font-medium text-fg">Example result. Not a clinical model.</p>}
         <p className="text-body-sm text-muted">
           Finished in {(result.elapsedMs / 1000).toFixed(1)} s{runMeta ? ` on ${runMeta.provider.toUpperCase()}` : ''}.
         </p>
@@ -345,6 +345,11 @@ export function ExportPanel() {
         <p className="text-caption text-subtle">
           Read from the viewer, so your edits are included. Research use only; not for clinical decisions.
         </p>
+        {isExampleStudy(volume) && onOpenAnotherExample && (
+          <Button size="sm" onClick={onOpenAnotherExample}>
+            Open another example
+          </Button>
+        )}
       </Section>
     </>
   );

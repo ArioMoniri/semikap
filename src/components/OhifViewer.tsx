@@ -5,7 +5,8 @@ import { onViewerLoaded, syncActiveSeries, syncSegmentations } from '../lib/ohif
 import { pickFiles, readDroppedFiles, type PickedFile } from '../lib/fs/filesystem';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
-import { CONNECT_ONCE, offlineExplanation, viewerMissingOffline, viewerReloadDelayMs } from '../lib/offline/assets';
+import { offlineExplanation, viewerMissingOffline, viewerReloadDelayMs } from '../lib/offline/assets';
+import { VIEWER_NOT_SAVED, VIEWER_OFFLINE_NOTE_ID } from '../lib/ui/example-copy';
 import { isTauri } from '../lib/desktop/updater';
 
 /** How long the viewer may take to start offline before the shell checks why. */
@@ -16,8 +17,10 @@ const VIEWER_LOAD_FAILED = 'The viewer could not load. Check the connection, the
 interface Props {
   /** Files dropped anywhere on the viewer, or chosen from the empty state. */
   onFilesDropped(files: PickedFile[]): void;
-  onOpenExamples(): void;
-  onSearchIdc(): void;
+  /** Open the example that comes with the app, at once. */
+  onOpenExample(): void;
+  /** Show the list of examples in the side panel. */
+  onMoreExamples(): void;
 }
 
 const IMAGE_ACCEPT: Record<string, string[]> = {
@@ -33,7 +36,7 @@ const IMAGE_ACCEPT: Record<string, string[]> = {
  * uses for SAM prompts are added to that mode by ohif/app-config.js, so there
  * is no mode switch that could drop unsaved labelmaps.
  */
-export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Props) {
+export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples }: Props) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const volume = useAppStore((s) => s.volume);
   const ready = useAppStore((s) => s.viewerReady);
@@ -184,15 +187,16 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
           // The viewer area stays dark in both themes, so this uses the dark tokens.
           <div className="dark absolute inset-0 grid place-items-center bg-viewer">
             {unavailable ? (
+              // The one place that says so: the side panel only disables its Open buttons (and points here).
               <EmptyState
-                title="Viewer not available offline yet"
+                title="Viewer not available offline"
                 actions={
                   <Button variant="primary" onClick={retry}>
                     Try again
                   </Button>
                 }
               >
-                {CONNECT_ONCE}
+                <span id={VIEWER_OFFLINE_NOTE_ID}>{VIEWER_NOT_SAVED}</span>
               </EmptyState>
             ) : ready ? (
               <EmptyState
@@ -202,12 +206,20 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
                     <Button variant="primary" onClick={() => void chooseFiles()}>
                       Choose files
                     </Button>
-                    <Button onClick={onOpenExamples}>Open an example</Button>
-                    <Button onClick={onSearchIdc}>Search IDC</Button>
+                    <Button onClick={onOpenExample} data-testid="viewer-open-example">
+                      Open the example
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={onMoreExamples}
+                      className="h-7 rounded-sm px-1 text-body-sm text-accent underline-offset-2 hover:underline"
+                    >
+                      More examples
+                    </button>
                   </>
                 }
               >
-                Drop DICOM, NIfTI or NRRD files here, or open one from the Data panel.
+                Drop DICOM, NIfTI or NRRD files here, or choose Open in the side panel.
               </EmptyState>
             ) : (
               <p className="text-body text-muted">Starting viewer…</p>

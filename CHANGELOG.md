@@ -389,6 +389,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **Examples: one click from Home to a drawn study (#140), and every example is a real image
+  (#143).** Home's first Get started step is "Open an example" with two buttons, "CT scan" and
+  "Tissue slide": "CT scan" opens the example CT in Review › Radiology and puts focus on "Run the
+  example model", so a result is two clicks from Home. The empty viewer's "Open the example" does
+  the same, with "More examples" beside it. "Tissue slide" opens Review › Pathology › Open; opening
+  the slide itself with that click is #141. The example that comes with the app is now a real CT
+  (`CT_AVM.nii.gz`, a head CT angiogram with the vessels only, 463 KB) instead of the drawn one; the
+  drawn CT is no longer offered. Its model marks the brightest voxels (157,535 voxels, 81.76 mL).
+  The top bar shows "Example" beside an example's name, and Export says "Example result. Not a
+  clinical model." and offers "Open another example".
+  Review › Radiology › Open › Examples is one flat list: one row per example with one line of text
+  (what it is, its source and licence), its size ("Comes with the app", "7.4 MB download", "Saved
+  on this device") and one button. No menu to choose from first. A download shows a real progress
+  bar with the bytes received of the bytes expected, a time left once data has arrived for two
+  seconds, and Cancel; the status bar shows "Downloading example 67%". When it ends the example
+  opens by itself. Cancel or a lost connection never leaves part of a file behind; files that
+  arrived whole are kept, so trying again continues. A failure is one sentence in the row with "Try
+  again", never a list of addresses. With no network the download buttons are disabled and say
+  "Needs a network connection (7.4 MB)."; when the viewer is not saved for offline use, "Open" is
+  disabled and the viewer says so once. Saved files, delete, and sources and licences are under
+  "Manage downloads". Open remembers the source used last (Local, Examples or the public archive)
+  for each profile, and a recent example on Home opens that example again at once. Downloads still
+  come from raw.githubusercontent.com only; no new host.
+  Home is shorter: the six "Also" links are behind one "More tasks" disclosure, and a task card's
+  "Opens …" path shows on hover or keyboard focus (screen readers always get it).
+  `examples/README.md` now states the licence the source repository really has: BSD 2-Clause for
+  niivue-demo-images (it said CC-BY-SA), with the origin each image names. The service worker
+  precache grows by 255 KB (the real CT is 474,370 bytes, the drawn one was 213,125).
 - **Evaluate › Readers vs AI: the interval of the difference is BCa (#116).** With the readers'
   majority as the reference, the 95% case bootstrap interval is now bias-corrected and accelerated
   instead of plain percentiles. In a seeded simulation of an AI as good as the readers, "Above" by

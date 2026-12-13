@@ -1,6 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { EXAMPLE_CT } from './fixtures/example-ct';
+import { openShippedExample } from './fixtures/ohif';
 
 /**
  * Review (UX spec §3.2, §13 PR 12): Radiology and Pathology are one rail
@@ -26,14 +28,13 @@ const study = (page: Page) => page.getByRole('status', { name: 'Study' });
 const slideMeta = (page: Page) => page.getByRole('status', { name: 'Slide metadata' });
 
 async function waitForOhif(page: Page): Promise<void> {
-  await expect(study(page)).toContainText(/No study open|synthetic_ct/, { timeout: 90_000 });
+  await expect(study(page)).toContainText(new RegExp(`No study open|${EXAMPLE_CT.fileName.replace(/\./g, '\\.')}`), { timeout: 90_000 });
 }
 
+/** The example that comes with the app: a real CT (e2e/fixtures/example-ct.ts). */
 async function openExampleStudy(page: Page): Promise<void> {
   await steps(page, 'Radiology').getByRole('tab', { name: 'Open' }).click();
-  await page.getByRole('radio', { name: 'Examples' }).click();
-  await page.getByRole('button', { name: 'Open the example' }).click();
-  await expect(study(page)).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
+  await openShippedExample(page);
 }
 
 async function openExampleSlide(page: Page): Promise<void> {
@@ -168,7 +169,7 @@ test('switching between Radiology and Pathology keeps the open study and slide, 
 
   await page.keyboard.press('Alt+Shift+1');
   await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
-  await expect(study(page)).toContainText('synthetic_ct.nii.gz');
+  await expect(study(page)).toContainText(EXAMPLE_CT.fileName);
   expect(
     await frame.evaluate((el: HTMLIFrameElement) => (el.contentWindow as Window & { __probe?: string }).__probe)
   ).toBe('kept');
@@ -182,7 +183,7 @@ test('switching between Radiology and Pathology keeps the open study and slide, 
   await expect(page).toHaveURL(/#\/review\/pathology\//);
   await expect(slideMeta(page)).toContainText('synthetic_he_512.png');
   await switchTo(page, 'Radiology');
-  await expect(study(page)).toContainText('synthetic_ct.nii.gz');
+  await expect(study(page)).toContainText(EXAMPLE_CT.fileName);
   expect(errors).toEqual([]);
 });
 

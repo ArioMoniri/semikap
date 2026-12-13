@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDirectory, setStorageEnv } from '../src/lib/fs/storage-probe';
 import { appendRecord, appendRecords, clearRecords, listRecords } from '../src/lib/benchmark/store';
 import { appendAudit, readAuditLog } from '../src/lib/fs/audit';
-import { downloadExampleKit, listBundleFiles, readExample } from '../src/lib/fs/examples';
+import { downloadExample, listExampleFiles, readExample } from '../src/lib/fs/examples';
 import { cacheModel, listCachedModels, loadCachedModel } from '../src/lib/fs/opfs';
 import { listSamBlobs, readSamBlob, writeSamBlob } from '../src/lib/sam/cache';
 import { openCachedFile, readCachedFile } from '../src/lib/foundation/cache';
@@ -110,12 +110,11 @@ describe('example kits without OPFS', () => {
       vi.fn(async (url: string) => new Response(new TextEncoder().encode(`bytes of ${url.split('/').pop()}`)))
     );
 
-  it('downloads a radiology example bundle into memory', async () => {
+  it('downloads a radiology example into memory', async () => {
     blockedOpfs();
     fakeFetch();
-    const r = await downloadExampleKit(undefined, 'brain-mr-mni');
-    expect(r.errors).toEqual([]);
-    expect((await listBundleFiles('brain-mr-mni'))[0]!.bytes).toBeGreaterThan(0);
+    expect(await downloadExample('brain-mr-mni')).toBe('done');
+    expect((await listExampleFiles('brain-mr-mni'))[0]!.bytes).toBeGreaterThan(0);
     expect(await readExample('mni152.nii.gz')).not.toBeNull();
   });
 });
