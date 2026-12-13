@@ -400,6 +400,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **No more freezes in Monitor, Evaluate analysis, the Leaderboard and Readers vs AI on large tables
+  (#161).** Results are the same to the bit (golden tests in `tests/perf-golden.test.ts` on seeded
+  tables up to 50,000 rows and the example results, captured before the change). Thirteen group-bys
+  that copied the whole group on every insert now append (`src/lib/collections/group.ts`); Monitor
+  sorts by date with each date parsed once. The Analysis page keeps each of its parts until its own
+  inputs change, and the Leaderboard's answer is reused when the page is shown again. The Readers vs
+  AI jackknife is linear (totals minus the left-out case on typed arrays), and the bootstrap and the
+  permutation test run in a new stats worker with progress and Cancel ("Working out the interval…"),
+  in the page where no worker starts. Saving results appends only the new lines to the results file
+  instead of rewriting it; a last line cut short by a crash is skipped and the next append starts on
+  a new line. Timing tests compare against a baseline measured in the same test instead of
+  wall-clock limits.
+
 - **Evaluate › Readers vs AI: the interval of the difference is BCa (#116).** With the readers'
   majority as the reference, the 95% case bootstrap interval is now bias-corrected and accelerated
   instead of plain percentiles. In a seeded simulation of an AI as good as the readers, "Above" by

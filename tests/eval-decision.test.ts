@@ -136,13 +136,32 @@ describe('compareThresholdWeightedScores', () => {
     expect(r.meanDiff).toBeCloseTo(flat.meanDiff, 14);
   });
   it('scoring 2000 cases with five kernels stays fast (weights computed once per ν)', () => {
+    // Issue #161: a ratio to a baseline measured here, not a wall-clock limit (400 ms failed on
+    // loaded machines). The baseline is what computing the weights per case would cost: building
+    // the scorer for 100 cases (both models), times 20. Scoring all 2000 cases and 200 resamples
+    // measured about 1/50 of that per-case cost; it must stay under 1/4 of it.
     const nu: ThresholdWeight = { kind: 'kernels', centers: [0.05, 0.1, 0.2, 0.3, 0.5], width: 0.02 };
     const n = 2000;
     const y = Array.from({ length: n }, (_, i) => i % 2);
     const p = Array.from({ length: n }, (_, i) => ((i * 7919) % 1000) / 1000);
-    const t0 = performance.now();
-    compareThresholdWeightedScores(p, p.map((v) => 1 - v), y, nu, { samples: 200 });
-    expect(performance.now() - t0).toBeLessThan(400);
+    const fastest = (run: () => unknown) => {
+      let best = Infinity;
+      for (let i = 0; i < 3; i++) {
+        const t0 = performance.now();
+        run();
+        best = Math.min(best, performance.now() - t0);
+      }
+      return best;
+    };
+    const compare = fastest(() => compareThresholdWeightedScores(p, p.map((v) => 1 - v), y, nu, { samples: 200 }));
+    const perCase100 = fastest(() => {
+      for (let i = 0; i < 100; i++) {
+        thresholdScorer(nu)(p[i]!, y[i]!);
+        thresholdScorer(nu)(1 - p[i]!, y[i]!);
+      }
+    });
+    // Per-case weights for all 2000 cases would cost 20 times perCase100.
+    expect(compare).toBeLessThan((20 * perCase100) / 4);
   });
   it('requires aligned inputs', () => {
     expect(() => compareThresholdWeightedScores([0.1], [0.2, 0.3], [0, 1], { kind: 'uniform' })).toThrow(/length/);
