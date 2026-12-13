@@ -582,7 +582,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     id: 'task:export',
     title: 'Export the result',
     description: 'Save the segmentation and a report',
-    keywords: ['export', 'save', 'download', 'dicom seg', 'nifti', 'report'],
+    keywords: ['export', 'save', 'download', 'dicom seg', 'nifti', 'report', 'label volumes', 'volume', 'ml', 'labels file'],
     action: { kind: 'go', to: { view: 'radiology', panel: 'export' } },
   },
   {
