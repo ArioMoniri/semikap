@@ -735,6 +735,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Pathology shows the slide at once when you come back to it (#197).** While another view was on
+  screen, the slide viewer shrank to one pixel and grew back only a frame after Pathology was
+  shown again, so the slide flashed blank or blurry. The viewer now stops resizing while it is
+  hidden, and comes back as it was.
 - **Less memory on long model runs (ported from 0.16.2).** The model's session and its tensors
   are freed after every run, each patch's tensors as soon as the patch is done, and the CPU
   runtime no longer keeps its peak memory. Many runs in a row (Batch, Run on images) should no
