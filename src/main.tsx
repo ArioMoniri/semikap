@@ -2,7 +2,6 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { UpdatePrompt } from './components/UpdatePrompt';
 import { toast } from './components/ui/Toast';
 import { initTheme } from './lib/ui/theme';
 import { startCrashReporting, startDesktopNotices } from './lib/diagnostics/startup';
@@ -11,7 +10,9 @@ import { startProfileSwitchReset } from './lib/state/profile-switch';
 import { startResultsSync } from './lib/state/results-sync';
 import { migrateSharedProfileData } from './lib/state/profile-migration';
 import { removeLegacyExampleFolders } from './lib/fs/legacy-cleanup';
+import { probeStorage } from './lib/fs/storage-probe';
 import { pruneStaleCachesAtStartup } from './lib/offline/assets';
+import { startUpdateChecks } from './lib/offline/app-updates';
 import '@fontsource-variable/inter/wght.css';
 import './index.css';
 
@@ -33,15 +34,21 @@ startResultsSync();
 void removeLegacyExampleFolders();
 // Offline copies of the viewer and model runtime from an earlier version are no longer needed.
 window.setTimeout(() => void pruneStaleCachesAtStartup(), 5_000);
+// The service worker and a waiting version are watched outside React: a release that throws while
+// rendering can still be replaced ("Reload app" on the error screen lets the waiting version in).
+startUpdateChecks();
+// Can this window save files? Asked now; the storage strip appears when the answer comes (StorageNotice).
+void probeStorage();
 
 const container = document.getElementById('root');
 if (!container) throw new Error('Missing #root element in index.html');
 
+// At once: nothing waits for the storage check (waiting delayed the first frame past the page's
+// load, so an address change made right after load could be lost; see useNav).
 createRoot(container).render(
   <StrictMode>
     <ErrorBoundary>
       <App />
-      <UpdatePrompt />
     </ErrorBoundary>
   </StrictMode>
 );

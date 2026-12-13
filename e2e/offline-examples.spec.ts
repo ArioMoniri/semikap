@@ -145,7 +145,9 @@ test.describe('with no third-party hosts', () => {
     // The model was added although its check found problems: a plain sentence, with the runtime's real error under Details.
     const alert = page.getByRole('alert', { name: 'Errors' });
     await expect(alert).toContainText('This model could not be started. Library › Details lists the problems found.', { timeout: 60_000 });
-    await expect(alert).toContainText(/Inference failed: /);
+    // The runtime's own error is in the Problems list, behind "Technical details".
+    await alert.getByRole('button', { name: 'Details' }).click();
+    await expect(page.getByRole('dialog', { name: 'Problems' })).toContainText(/Inference failed: /);
     await expect(page.getByText(CONNECT_ONCE)).toHaveCount(0);
   });
 

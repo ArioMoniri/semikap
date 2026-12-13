@@ -104,7 +104,10 @@ interface AppState {
   progress: ProgressState;
   setProgress(p: Partial<ProgressState>): void;
 
+  /** The latest 10 different errors; a repeat moves to the end with its count raised. */
   errors: AppError[];
+  /** Different errors dropped from `errors` to keep it at 10 (the Problems list says "and N earlier"). */
+  errorsEarlier: number;
   pushError(message: string, opts?: { stack?: string; kind?: AppError['kind'] }): void;
   /** Clear every error, or only those of one kind (a new study open clears 'study'). */
   clearErrors(kind?: AppError['kind']): void;
@@ -242,6 +245,8 @@ export interface UserPrefs {
 export interface AppError {
   message: string;
   stack?: string;
+  /** How many times this message happened; 1 when absent. */
+  count?: number;
   /**
    * 'study': the study failed to open or load. Such errors are stale once
    * another open starts, and the session clears them then.
@@ -257,6 +262,17 @@ const PREFS_KEY = 'tamias.userPrefs.v2';
  * carried over once, the token is dropped, and the key is deleted.
  */
 const LEGACY_PREFS_KEY = 'tamias.userPrefs.v1';
+
+/**
+ * Counts of the problems dropped from `errors` (past the latest 10), so one
+ * that comes back is not counted twice and keeps its count (N3). At most 200
+ * are remembered; a problem forgotten past that is counted as new again.
+ */
+const droppedErrors = new Map<string, number>();
+function rememberDropped(e: AppError): void {
+  droppedErrors.set(e.message, e.count ?? 1);
+  if (droppedErrors.size > 200) droppedErrors.delete(droppedErrors.keys().next().value!);
+}
 
 export const useAppStore = create<AppState>((set) => ({
   backend: null,
@@ -367,19 +383,34 @@ export const useAppStore = create<AppState>((set) => ({
     set((s) => ({ progress: { ...s.progress, ...p } as ProgressState })),
 
   errors: [],
+  errorsEarlier: 0,
   pushError: (message, opts) =>
-    set((s) => ({
-      errors: [
-        ...s.errors.slice(-9),
+    set((s) => {
+      const same = s.errors.find((e) => e.message === message);
+      // A problem dropped earlier that comes back is the same problem: its count goes on (N3).
+      const before = same ? 0 : (droppedErrors.get(message) ?? 0);
+      droppedErrors.delete(message);
+      const stack = opts?.stack ?? same?.stack;
+      const count = same ? (same.count ?? 1) + 1 : before + 1;
+      const kept = [
+        ...s.errors.filter((e) => e !== same),
         {
           message,
-          ...(opts?.stack !== undefined ? { stack: opts.stack } : {}),
+          ...(count > 1 ? { count } : {}),
+          ...(stack !== undefined ? { stack } : {}),
           ...(opts?.kind !== undefined ? { kind: opts.kind } : {}),
         },
-      ],
-    })),
+      ];
+      const drop = Math.max(0, kept.length - 10);
+      for (const e of kept.slice(0, drop)) rememberDropped(e);
+      return { errors: kept.slice(drop), errorsEarlier: Math.max(0, s.errorsEarlier + drop - (before > 0 ? 1 : 0)) };
+    }),
   clearErrors: (kind) =>
-    set((s) => ({ errors: kind ? s.errors.filter((e) => e.kind !== kind) : [] })),
+    set((s) => {
+      if (kind) return { errors: s.errors.filter((e) => e.kind !== kind) };
+      droppedErrors.clear();
+      return { errors: [], errorsEarlier: 0 };
+    }),
 
   sam: {
     modelLoaded: false,

@@ -1,6 +1,6 @@
 # Auto-updates
 
-The TAMIAS desktop app self-updates. On launch (and every 6 hours after) it checks `https://github.com/ArioMoniri/semikap/releases/latest/download/latest.json`. When a newer **signed** bundle is published, the in-app toast offers a one-click "Install update" that downloads, verifies, and relaunches.
+The TAMIAS desktop app self-updates. On launch (and every 6 hours after) it checks `https://github.com/ArioMoniri/semikap/releases/latest/download/latest.json`. When a newer **signed** bundle is published, the status bar shows "Update ready"; pressing it opens a small dialog with "Restart to update" that downloads, verifies, and relaunches.
 
 This is the same pattern Sparkle popularised on macOS, implemented via Tauri's official updater plugin so it works identically on macOS, Windows, and Linux.
 
@@ -322,4 +322,4 @@ Re-run `node scripts/init-updater.mjs` after deleting `tauri-signing.key`. **Exi
 
 ## Browser PWA updates
 
-The in-browser PWA uses the standard service-worker update mechanism (no signing — the source is the host you deployed on). When a new build is detected, the same toast offers a one-click reload. Background update polling: 60 minutes.
+The in-browser PWA uses the standard service-worker update mechanism (no signing — the source is the host you deployed on). When a new build is detected it is downloaded and waits: the status bar shows "Update ready", and the page reloads only when you press "Reload now" in its dialog, never by itself (a reload closes the open study or slide). With every tab closed, the next visit starts on the new build. If another tab applied the update, this tab's status bar says "Out of date" and asks for a reload (its old files are gone). If a build throws while it renders, "Reload app" on the error screen first lets a waiting build take over, and with none waiting asks the server once, so a fixed build replaces a broken one. Background update polling: 60 minutes.
