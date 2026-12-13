@@ -4,7 +4,7 @@
  *
  * What it does:
  *   1. Validates the working tree is clean and you're on `main` (or you pass --any-branch).
- *   2. Bumps `package.json`, `src-tauri/Cargo.toml` (and the app entry in
+ *   2. Bumps `package.json`, `package-lock.json`, `src-tauri/Cargo.toml` (and the app entry in
  *      `src-tauri/Cargo.lock`) and `src-tauri/tauri.conf.json` to a new semver.
  *   3. Commits the bump.
  *   4. Tags `v<version>`.
@@ -12,7 +12,8 @@
  *
  * The push triggers `.github/workflows/tauri-release.yml`, which builds
  * desktop installers for macOS / Windows / Linux, signs them, and publishes
- * a draft GitHub Release with the auto-update `latest.json` manifest.
+ * a GitHub Release with the auto-update `latest.json` manifest. It is not marked latest until
+ * "Publish release (mark latest)" is run for the tag (see docs/UPDATER.md).
  *
  * Usage:
  *   node scripts/release.mjs patch          # 0.2.0 -> 0.2.1
@@ -102,9 +103,14 @@ const current = pkg.version;
 const next = bump(current, bumpArg);
 process.stdout.write(`▶ ${current} → ${next}\n`);
 
-// 3. Patch package.json
+// 3. Patch package.json and package-lock.json (top level and the root package), which the
+//    release workflows require to equal the tag (scripts/release/release_guard.py).
 pkg.version = next;
 writeJson('package.json', pkg);
+const pkgLock = readJson('package-lock.json');
+pkgLock.version = next;
+if (pkgLock.packages?.['']) pkgLock.packages[''].version = next;
+writeJson('package-lock.json', pkgLock);
 
 // 4. Patch src-tauri/Cargo.toml (line-based; safe for the simple shape used here).
 const cargoPath = resolve(REPO, 'src-tauri/Cargo.toml');
@@ -134,7 +140,7 @@ tauriConf.version = next;
 writeJson('src-tauri/tauri.conf.json', tauriConf);
 
 // 6. Commit + tag.
-sh(`git add package.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json`);
+sh(`git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json`);
 sh(`git commit -m "chore(release): v${next}"`, { stdio: 'inherit' });
 sh(`git tag -a v${next} -m "TAMIAS v${next}"`, { stdio: 'inherit' });
 process.stdout.write(`✓ Tagged v${next}\n`);
