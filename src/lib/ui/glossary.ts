@@ -91,6 +91,15 @@ const ENTRIES = [
     range: 'Any value',
   },
   {
+    id: 'label-origin',
+    label: 'Origin',
+    technical: 'Segment Algorithm Type',
+    definition: "tool: a model's result. tool, edited: changed by hand since. assisted: a tool a person steered; edits not tracked.",
+    whenToUse: 'hand: recorded as drawn here. not recorded: drawn with a viewer tool or opened from a file, so TAMIAS has no record.',
+    direction: 'n/a',
+    docs: 'EVALUATION.md#labels-file',
+  },
+  {
     id: 'inference-time',
     label: 'Time per case',
     technical: 'Inference time',
