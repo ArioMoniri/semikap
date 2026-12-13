@@ -9,6 +9,7 @@
  */
 
 import type { SegMetrics } from '../metrics/segmentation';
+import type { LesionDetection } from '../metrics/lesions';
 import type { ClassificationMetrics } from '../metrics/classification';
 import type { BenchmarkTask, CaseMeta } from '../datasets/manifest';
 
@@ -41,6 +42,24 @@ export interface ReproEnv {
   crossOriginIsolated?: boolean;
   userAgent?: string;
   appVersion: string;
+  /*
+   * Hardware and runner fields, added with the multi-model report (ported from
+   * v0.16.2). The app records cores, memory and the operating system at the
+   * coarseness the runtime log already keeps (./runtime-log); the CPU model and
+   * onnxruntime version come only from records written by a headless runner.
+   */
+  /** Where the run happened: browser, desktop app, or a headless runner. */
+  runner?: 'browser' | 'desktop' | 'headless';
+  /** Logical CPU cores visible to the runtime (navigator.hardwareConcurrency). */
+  cpuCores?: number;
+  /** CPU model string (headless runner only; browsers do not expose it). */
+  cpuModel?: string;
+  /** Device memory in GB (navigator.deviceMemory, coarse and capped by the browser). */
+  memoryGb?: number;
+  /** Operating system family (macOS, Windows, Linux…), as the runtime log reports it. */
+  os?: string;
+  /** onnxruntime package and version, e.g. "onnxruntime-node 1.22.0" (headless runner). */
+  ortVersion?: string;
 }
 
 export interface BenchmarkModelRef {
@@ -108,8 +127,12 @@ export interface BenchmarkRuntime {
 export interface BenchmarkLabelMapping {
   /** The label list's name. */
   list: string;
-  /** One row per label of the list, in the list's order; `from` is empty for a label left empty. */
-  rows: Array<{ label: string; from: string[] }>;
+  /**
+   * One row per label of the list, in the list's order; `from` is empty for a
+   * label left empty. `value` is the label's value in the scored mask (the
+   * `label` of its segmentation entry); absent on records written before it was kept.
+   */
+  rows: Array<{ label: string; from: string[]; value?: number }>;
   /** Model labels no row names: not scored. */
   leftOut: string[];
 }
@@ -158,6 +181,32 @@ export interface BenchmarkRecord {
    * (lib/benchmark/result-sets.ts).
    */
   importId?: string;
+  /*
+   * Fields of the multi-model report (ported from v0.16.2). All optional:
+   * records written before they existed read unchanged.
+   */
+  /**
+   * Prediction post-processing applied before scoring, canonical order
+   * (e.g. ["fov", "lcc"], ../metrics/postprocess); absent or empty = raw model
+   * output. Part of the dataset key in comparisons (./compare) so variants are
+   * never mixed.
+   */
+  postprocess?: string[];
+  /**
+   * Fraction of reference tumour voxels the model labels as whole liver (liver ∪
+   * tumour labels); absent when the reference has no tumour or the record predates it.
+   */
+  tumourInclusion?: number;
+  /** Lesion-wise detection of the tumour structure (models with a tumour class only). */
+  lesions?: LesionDetection;
+  /**
+   * "liver-tumour": `segmentation` holds the liver/tumour groups of
+   * ../metrics/label-groups (label 1 = whole liver = liver ∪ tumour, label 2 =
+   * tumour), not the model's own label ids. Without it a label is only a number.
+   */
+  labelGroups?: 'liver-tumour';
+  /** Names of the scored labels (label id → name), when the scorer knew them. */
+  labelNames?: Record<number, string>;
   createdAt: string;
   appVersion: string;
 }

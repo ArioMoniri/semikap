@@ -4,12 +4,16 @@
  * Turns a resolved runtime {@link BackendInfo} into a portable {@link ReproEnv}
  * so benchmark records carry what hardware/runtime produced them and can be
  * compared across browsers and devices. Pure — the only ambient access is a
- * guarded read of `globalThis.navigator?.userAgent`, which is absent under
- * Node and simply omitted. No PHI, no network, no DOM mutation.
+ * guarded read of `globalThis.navigator` (userAgent, hardwareConcurrency,
+ * deviceMemory) and of whether a window exists; whatever is absent is simply
+ * omitted. Cores, memory and the OS family are what the runtime log
+ * (./runtime-log) already records for every run, at the same coarseness.
+ * No PHI, no network, no DOM mutation.
  */
 
 import type { BackendInfo } from '../../types';
 import type { ReproEnv } from './types';
+import { parseUserAgent } from './runtime-log';
 
 /**
  * Capture the reproducibility environment from a backend + app version.
@@ -35,8 +39,18 @@ export function captureEnv(backend: BackendInfo | null, appVersion: string): Rep
     env.crossOriginIsolated = backend.crossOriginIsolated;
   }
 
-  const nav = globalThis.navigator;
+  const nav = globalThis.navigator as (Navigator & { deviceMemory?: number }) | undefined;
   if (nav?.userAgent !== undefined) env.userAgent = nav.userAgent;
+  // The same hardware facts, at the same coarseness, as the runtime log keeps
+  // (./runtime-log: hardwareConcurrency, deviceMemory, OS family from the user agent).
+  if (typeof nav?.hardwareConcurrency === 'number') env.cpuCores = nav.hardwareConcurrency;
+  if (typeof nav?.deviceMemory === 'number') env.memoryGb = nav.deviceMemory;
+  if (nav?.userAgent) {
+    const os = parseUserAgent(nav.userAgent).os;
+    if (os !== 'Unknown') env.os = os;
+  }
+  // Node also has a navigator; only a window means a browser or the desktop WebView.
+  if ('window' in globalThis) env.runner = '__TAURI_INTERNALS__' in globalThis ? 'desktop' : 'browser';
 
   return env;
 }

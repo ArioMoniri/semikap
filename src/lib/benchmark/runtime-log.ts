@@ -107,9 +107,14 @@ const PATH_RULES: ReadonlyArray<[RegExp, string]> = [
  * number) and the result is cut to 300 characters.
  */
 export function sanitizeErrorMessage(message: string): string {
-  let out = String(message);
+  return maskPaths(message).slice(0, MAX_ERROR_CHARS);
+}
+
+/** `text` with file paths, URLs and file names replaced by `<path>` or `<file>`, at its full length. */
+export function maskPaths(text: string): string {
+  let out = String(text);
   for (const [re, by] of PATH_RULES) out = out.replace(re, by);
-  return out.slice(0, MAX_ERROR_CHARS);
+  return out;
 }
 
 function cleanSamples(parsed: unknown): RuntimeSample[] {

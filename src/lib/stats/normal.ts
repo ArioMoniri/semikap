@@ -1,24 +1,76 @@
 /**
  * Standard-normal helpers (erf-based), shared by the z-based comparison tests
  * (DeLong, McNemar, Wilcoxon normal approximation). Pure, no dependencies.
+ *
+ * erf and erfc come from the regularised incomplete gamma function,
+ * erf(x) = P(1/2, x²) and erfc(x) = Q(1/2, x²) (Numerical Recipes, 3rd ed.,
+ * §6.2: series below x² = 1.5, Lentz continued fraction above). Both keep
+ * their relative accuracy (about 1e-15) in the tails, so a p-value of 1e-10 is
+ * right to all its printed digits. They replaced the Abramowitz & Stegun
+ * 7.1.26 formula (absolute error 1.5e-7), whose relative error reached 1% at
+ * p ≈ 1e-14 and which gave p = 1.000000001 at z = 0.
  */
 
-/** Error function via Abramowitz & Stegun 7.1.26 (|abs err| < 1.5e-7). */
-export function erf(x: number): number {
-  const sign = x < 0 ? -1 : 1;
-  const ax = Math.abs(x);
-  const t = 1 / (1 + 0.3275911 * ax);
-  const y =
-    1 -
-    ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) *
-      t *
-      Math.exp(-ax * ax);
-  return sign * y;
+/** ln Γ(1/2) = ln √π. */
+const LN_GAMMA_HALF = 0.5 * Math.log(Math.PI);
+
+/** P(1/2, x) by its series (x ≥ 0, used for x < 1.5). */
+function gammaPHalfSeries(x: number): number {
+  if (x === 0) return 0;
+  let ap = 0.5;
+  let del = 1 / 0.5;
+  let sum = del;
+  for (let n = 0; n < 1000; n++) {
+    ap += 1;
+    del *= x / ap;
+    sum += del;
+    if (Math.abs(del) < Math.abs(sum) * 1e-17) break;
+  }
+  return sum * Math.exp(-x + 0.5 * Math.log(x) - LN_GAMMA_HALF);
 }
 
-/** Standard-normal CDF Φ(z). */
+/** Q(1/2, x) by its continued fraction (modified Lentz; used for x ≥ 1.5). */
+function gammaQHalfFraction(x: number): number {
+  const tiny = 1e-300;
+  let b = x + 1 - 0.5;
+  let c = 1 / tiny;
+  let d = 1 / b;
+  let h = d;
+  for (let i = 1; i < 1000; i++) {
+    const an = -i * (i - 0.5);
+    b += 2;
+    d = an * d + b;
+    if (Math.abs(d) < tiny) d = tiny;
+    c = b + an / c;
+    if (Math.abs(c) < tiny) c = tiny;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) < 1e-16) break;
+  }
+  return Math.exp(-x + 0.5 * Math.log(x) - LN_GAMMA_HALF) * h;
+}
+
+/** Complementary error function, accurate relative to its value in the tails. */
+export function erfc(x: number): number {
+  if (Number.isNaN(x)) return NaN;
+  if (x < 0) return 2 - erfc(-x);
+  const z = x * x;
+  return z < 1.5 ? 1 - gammaPHalfSeries(z) : gammaQHalfFraction(z);
+}
+
+/** Error function (odd; accurate relative to its value near 0 as well). */
+export function erf(x: number): number {
+  if (Number.isNaN(x)) return NaN;
+  const ax = Math.abs(x);
+  const z = ax * ax;
+  const v = z < 1.5 ? gammaPHalfSeries(z) : 1 - gammaQHalfFraction(z);
+  return x < 0 ? -v : v;
+}
+
+/** Standard-normal CDF Φ(z) = erfc(−z/√2)/2 (accurate in the lower tail). */
 export function normalCdf(z: number): number {
-  return 0.5 * (1 + erf(z / Math.SQRT2));
+  return 0.5 * erfc(-z / Math.SQRT2);
 }
 
 /**
@@ -48,8 +100,8 @@ export function normalQuantile(p: number): number {
   );
 }
 
-/** Two-tailed normal p-value = 2·Φ(−|z|). */
+/** Two-tailed normal p-value = 2·Φ(−|z|) = erfc(|z|/√2). */
 export function normalTwoTailedP(z: number): number {
   if (!Number.isFinite(z)) return NaN;
-  return 2 * normalCdf(-Math.abs(z));
+  return erfc(Math.abs(z) / Math.SQRT2);
 }
