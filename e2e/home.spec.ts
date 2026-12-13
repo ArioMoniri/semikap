@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { EXAMPLE_CT } from './fixtures/example-ct';
 
 /**
  * Home and the labelled rail (docs/design/UX_SIMPLIFICATION.md §3.1, §4,
@@ -16,6 +17,8 @@ const field = (page: Page) =>
   palette(page).getByRole('combobox', { name: 'Search or run a command' });
 const card = (page: Page, name: string) =>
   home(page).getByRole('list', { name: 'Tasks' }).getByRole('button', { name, exact: true });
+const moreTasks = (page: Page) => home(page).getByRole('button', { name: 'More tasks', exact: true });
+const study = (page: Page) => page.getByRole('status', { name: 'Study' });
 
 function watchErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -56,7 +59,16 @@ test('a first run (nothing stored, no hash) lands on Home', async ({ page }) => 
   // Four task cards, the checklist at 0 of 5, the privacy line, no alert.
   await expect(home(page).getByRole('list', { name: 'Tasks' }).getByRole('button')).toHaveCount(4);
   await expect(checklist(page)).toContainText('0 of 5');
-  await expect(checklist(page).getByRole('button', { name: 'Start' })).toHaveCount(1);
+  // Only the step to do next offers buttons: the two examples that come with the app (#140).
+  await expect(checklist(page).getByRole('button')).toHaveText(['CT scan', 'Tissue slide', 'Hide this list']);
+  await expect(checklist(page).getByTestId('home-example-ct')).toHaveCount(1);
+  await expect(checklist(page).getByTestId('home-example-slide')).toHaveCount(1);
+  // Both examples are CC BY images: each one's credit is shown where it is offered.
+  await expect(checklist(page).getByTestId('home-example-credit')).toContainText('Lung-PET-CT-Dx');
+  await expect(checklist(page).getByTestId('home-example-slide-credit')).toHaveText(
+    'Tissue slide: CPTAC-COAD, NCI Imaging Data Commons (IDC), CC BY 4.0, modified.',
+  );
+  await expect(checklist(page).getByRole('button', { name: 'Start' })).toHaveCount(0);
   await expect(home(page)).toContainText('Images, masks and results stay on this device.');
   await expect(home(page)).toContainText('Nothing yet.');
   await expect(home(page).getByRole('region', { name: /need.? a decision/ })).toHaveCount(0);
@@ -114,6 +126,10 @@ test('each task card and link opens the page it names', async ({ page }) => {
   ];
   for (const [name, landed] of links) {
     await gotoHome(page);
+    // The links are behind one "More tasks" disclosure (#140): closed when Home opens. It stays
+    // as it was left while Home stays on screen (under the "Add a model" sheet).
+    if (name === links[0]![0]) await expect(home(page).getByRole('button', { name, exact: true })).toBeHidden();
+    if ((await moreTasks(page).getAttribute('aria-expanded')) !== 'true') await moreTasks(page).click();
     await home(page).getByRole('button', { name, exact: true }).click();
     await landed();
   }
@@ -236,10 +252,12 @@ test('the checklist hides, stays hidden, and comes back from the palette', async
 test('the checklist reads real state and Start opens the step', async ({ page }) => {
   await page.goto('/');
   await expect(checklist(page)).toContainText('0 of 5');
-  // Start on the first step opens Review › Radiology › Open.
-  await checklist(page).getByRole('button', { name: 'Start' }).click();
+  // "CT scan" on the first step opens Review › Radiology › Open and the example itself,
+  // so the step is done once the study is open (#140).
+  await checklist(page).getByTestId('home-example-ct').click();
   await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
   await expect(selectedTab(page, 'Radiology steps')).toHaveText('Open');
+  await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
 
   // Load the bundled example pair on the Leaderboard: "Compare two models" is done.
   await page.goto('/#/evaluate/leaderboard');
@@ -247,7 +265,10 @@ test('the checklist reads real state and Start opens the step', async ({ page })
   await board.getByRole('button', { name: 'Try with example data' }).click();
   await expect(board.getByRole('button', { name: 'Try with example data' })).toHaveCount(0);
   await page.getByRole('button', { name: 'TAMIAS Home' }).click();
-  await expect(checklist(page)).toContainText('1 of 5');
+  // The example study and the comparison: two steps.
+  await expect(checklist(page)).toContainText('2 of 5');
+  await expect(checklist(page).getByRole('listitem').nth(0)).toContainText('(done)');
+  await expect(checklist(page).getByRole('listitem').nth(1)).not.toContainText('(done)');
   await expect(checklist(page).getByRole('listitem').nth(2)).toContainText('(done)');
 
   // The last step is done when a choice is saved, not when its page opens.
@@ -420,9 +441,10 @@ test('the rail is one Tab stop; arrows, Home and End move along it', async ({ pa
   await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
 });
 
-test('the "Also:" links describe themselves to screen readers', async ({ page }) => {
+test('the "More tasks" links describe themselves to screen readers', async ({ page }) => {
   await page.goto('/');
   await expect(home(page)).toBeVisible();
+  await moreTasks(page).click();
   const link = home(page).getByRole('button', { name: 'Try a foundation model', exact: true });
   const description = await link.getAttribute('title');
   expect(description).toBeTruthy();
@@ -452,7 +474,8 @@ test('forced colours: the active rail item, the progress bar and primary buttons
   const bar = await checklist(page).getByRole('progressbar').evaluate(edge, 'border');
   expect(bar.style).toBe('solid');
   expect(bar.width).toBeGreaterThanOrEqual(1);
-  const start = await checklist(page).getByRole('button', { name: 'Start' }).evaluate(edge, 'border');
+  // The primary button of the step to do next.
+  const start = await checklist(page).getByTestId('home-example-ct').evaluate(edge, 'border');
   expect(start.style).toBe('solid');
   expect(start.width).toBeGreaterThanOrEqual(1);
   expect(start.color).not.toMatch(transparent);
@@ -575,4 +598,47 @@ test('the alert card names up to 3 waiting rules with model and date, then how m
   const shown = await rows.evaluateAll((els) => els.reduce((n, el) => n + Number(el.getAttribute('data-count')), 0));
   await expect(alert.getByTestId('home-alert-more')).toHaveText(`and ${total - shown} more`);
   expect(errors).toEqual([]);
+});
+
+test('Home is short: four tasks, one "More tasks" disclosure, paths on hover or focus (#140)', async ({ page }) => {
+  await gotoHome(page);
+  const tasks = home(page).getByRole('list', { name: 'Tasks' });
+  await expect(tasks.getByRole('button')).toHaveCount(4);
+
+  // The other tasks are behind one disclosure, closed at first.
+  const more = moreTasks(page);
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  const links = home(page).getByRole('list', { name: 'More tasks' });
+  await expect(links).toBeHidden();
+  await expect(home(page)).not.toContainText('Also:');
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await expect(links.getByRole('button')).toHaveCount(6);
+  await expect(more).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(links).toBeHidden();
+
+  // "Opens …" shows only on the card under the pointer or with keyboard focus.
+  const shown = (name: string) =>
+    card(page, name)
+      .getByTestId('task-path')
+      .evaluate((el) => getComputedStyle(el).opacity);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.mouse.move(0, 0);
+  for (const name of ['Compare two models', 'Check a model over time', 'Review a study', 'Annotate']) {
+    expect(await shown(name), name).toBe('0');
+  }
+  await card(page, 'Review a study').hover();
+  expect(await shown('Review a study')).toBe('1');
+  expect(await shown('Annotate')).toBe('0');
+  await page.mouse.move(0, 0);
+  expect(await shown('Review a study')).toBe('0');
+  await more.focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(card(page, 'Annotate')).toBeFocused();
+  expect(await shown('Annotate')).toBe('1');
+  await expect(card(page, 'Annotate').getByTestId('task-path')).toHaveText('Opens Review › Radiology › Segment');
+  // Screen readers get the path whether it shows or not.
+  await expect(card(page, 'Compare two models')).toHaveAccessibleDescription(/Opens Evaluate › New comparison/);
 });

@@ -88,8 +88,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `scripts/build_real_example_ct.py` downloads the series, crops it to the body, keeps 41 of 52
   slices (none with the chin), averages 2 × 2 in-plane and prints the SHA-256; `--check` rebuilds
   and compares. `examples/real/README.md` gives the attribution text, citations and derivation,
-  `examples/real/SOURCES.json` the archive's records for the series and the hashes. The file is
-  not offered in the app yet, and the app gains no network call. `tests/real-example-ct.test.ts`
+  `examples/real/SOURCES.json` the archive's records for the series and the hashes. The app
+  offers it as the radiology example (#140, under Changed), and gains no network call. `tests/real-example-ct.test.ts`
   checks the hash, the grid against the DICOM geometry, the orientation by anatomy, the Hounsfield
   values, and that no header field or record can name a person.
 
@@ -540,6 +540,48 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **README rewritten against the app as it is now,** with new screenshots of the real example images
   (chest CT, head and neck CT angiogram, colon slide). The old empty-workspace screenshots, which
   showed the earlier layout, are removed. The #124 entry below is corrected.
+- **Examples: one click from Home to a drawn study (#140), and every example is a real image
+  (#143).** Home's first Get started step is "Open an example" with two buttons, "CT scan" and
+  "Tissue slide": "CT scan" opens the example CT in Review › Radiology and puts focus on "Run the
+  example model", so a result is two clicks from Home. The empty viewer's "Open the example" does
+  the same, with "More examples" beside it. "Tissue slide" opens the example slide in Review ›
+  Pathology with that one click (#141, below). The example that comes with the app is now a real chest
+  CT in Hounsfield units (`examples/real/chest_ct.nii.gz`, Lung-PET-CT-Dx, CC BY 4.0, 2.35 MB)
+  instead of the drawn one; the drawn CT is no longer offered. Its credit line is shown where the
+  example is offered (Home, the empty viewer, its row in the list) and the full attribution under
+  Manage downloads and in Settings › About. Its model marks every voxel over 150 HU, bone and
+  vessels with contrast (89,644 voxels, 776.73 mL). The head CT angiogram (`CT_AVM.nii.gz`) is a
+  download again, and its row says its values are not in HU.
+  The top bar shows "Example" beside an example's name, and Export says "Example result. Not a
+  clinical model." and offers "Open another example".
+  Review › Radiology › Open › Examples is one flat list: one row per example with one line of text
+  (what it is, its source and licence), its size ("Comes with the app", "7.4 MB download", "Saved
+  on this device") and one button. No menu to choose from first. A download shows a real progress
+  bar with the bytes received of the bytes expected, a time left once data has arrived for two
+  seconds, and Cancel; the status bar shows "Downloading example 67%". When it ends the example
+  opens by itself. Cancel or a lost connection never leaves part of a file behind; files that
+  arrived whole are kept, so trying again continues. A failure is one sentence in the row with "Try
+  again", never a list of addresses. With no network the download buttons are disabled and say
+  "Needs a network connection (7.4 MB)."; when the viewer is not saved for offline use, "Open" is
+  disabled and the viewer says so once. Saved files, delete, and sources and licences are under
+  "Manage downloads". Open remembers the source used last (Local, Examples or the public archive)
+  for each profile, and a recent example on Home opens that example again at once. Downloads still
+  come from raw.githubusercontent.com only; no new host. A download is kept only when it is the
+  listed file: its size and SHA-256 are checked in the browser before anything is written, so an
+  error page, a cut-off file or another file under the same name is never shown as "Saved on this
+  device" (the row says "The download was not the expected file, so nothing was saved. Try
+  again."). A saved copy that fails the same check when opened is removed, and the row offers the
+  download again. The rows of the three images taken from niivue-demo-images name each image's own
+  origin and no licence: that repository's BSD licence is not a statement about the images. If
+  another study is opened while an example downloads, the download is saved but does not replace
+  it, and "CT scan" on Home opens at once during a download. Each of the six buttons is named with
+  its row ("Download and open Abdominal CT"). Home shows the tissue slide's credit beside the CT's.
+  A recent example says "Open again" without an ellipsis, since nothing more has to be chosen.
+  Home is shorter: the six "Also" links are behind one "More tasks" disclosure, and a task card's
+  "Opens …" path shows on hover or keyboard focus (screen readers always get it).
+  `examples/README.md` now states the licence the source repository really has: BSD 2-Clause for
+  niivue-demo-images (it said CC-BY-SA), with the origin each image names. The service worker
+  precache grows by 2.15 MB (the real CT is 2,467,347 bytes, the drawn one was 213,125).
 - **No more freezes in Monitor, Evaluate analysis, the Leaderboard and Readers vs AI on large tables
   (#161).** Results are the same to the bit (golden tests in `tests/perf-golden.test.ts` on seeded
   tables up to 50,000 rows and the example results, captured before the change). Thirteen group-bys
@@ -563,7 +605,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `examples/pathology/README.md` and, with the licence evidence, in `examples/pathology/SOURCES.json`
   (no case id, age, sex or dates); `scripts/build_pathology_example.py` rebuilds the file. It comes
   with the app and is on the device after the first visit, so it opens offline. Home has it one
-  click away ("Open the example tissue slide", first of the "Also:" links). That link, "Open the
+  click away ("Tissue slide" in Get started, see #140 above). That button, "Open the
   example" in the empty viewer, Examples' one row and the palette's command open the slide and its
   model at once, then the row shows one next step, "Run on whole slide", with focus
   on it; after the run Export is shown and the row leads to the result. The row gives the source

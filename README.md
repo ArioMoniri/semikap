@@ -18,28 +18,31 @@ What it is not:
 
 ## Try it in two minutes
 
-You need the app (see [Install](#install)) and, for the CTs, a copy of this repository's
+You need the app (see [Install](#install)) and, for step 3, a copy of this repository's
 `examples/` folder. All three images are real, public, de-identified research images.
 
 1. **Pathology, nothing to download.** Open **Review › Pathology** and click **Open the
-   example** in the empty viewer (or, on Home, "Open the example tissue slide"). A real H&E
+   example** in the empty viewer (or, on Home, **Tissue slide** under Get started). A real H&E
    section of colon opens with a small tissue-mask model. Press **Run on whole slide**: the
    tissue is painted green and the Export step opens.
-2. **Chest CT.** Open **Review › Radiology**. In the Open step, drop
-   `examples/real/chest_ct.nii.gz` on "Open files" (or use **Choose files**). It is a
-   contrast chest CT, 256 × 196 × 41 voxels, in Hounsfield units.
+2. **Chest CT, nothing to download.** On Home, click **CT scan** under Get started (or
+   **Open the example** in the empty viewer of Review › Radiology). A contrast chest CT
+   opens, 256 × 196 × 41 voxels, in Hounsfield units, with focus on **Run the example
+   model**. Files of your own open from the Open step: drop them on "Open files" or use
+   **Choose files**.
 3. **Run a model.** In the Run step, add `examples/threshold_seg.onnx` and
    `examples/threshold_seg.json`, then press **Run model on this series**. The result is a
    segmentation in the viewer. The Export step lists its volume in mL and the slices it
    covers.
-4. **Head and neck CT angiogram.** `examples/CT_AVM.nii.gz` opens the same way. In the app,
-   Radiology › Open › **Larger real examples** downloads it with its threshold model
-   ("Head and neck CT with threshold model", about 470 KB) and opens both.
+4. **Head and neck CT angiogram.** `examples/CT_AVM.nii.gz` opens from the Open step like
+   any file. In the app, Review › Radiology › Open › **Examples** lists it as "Head CT
+   angiogram": **Download and open** fetches it with its threshold model (464 KB) and opens
+   it. Its values are not in Hounsfield units.
 
 The threshold models are test graphs of a few hundred bytes. They mark bright voxels; they
-are not clinical models. Radiology's "Comes with the app" example is a drawn CT phantom for
-an offline smoke test, not a patient image; offering the real chest CT there instead is
-tracked in issue #143.
+are not clinical models. Radiology's "Comes with the app" example is the real chest CT of
+step 2 (issue #143). The drawn CT phantom stays in the repository as a test image and is no
+longer offered in the app.
 
 <p>
   <img src="docs/assets/screenshots/readme-pathology.png" width="49%" alt="Pathology: the real colon slide with the tissue mask drawn in green">
@@ -233,7 +236,7 @@ ensembles are run elsewhere.
   browser (localStorage, IndexedDB, OPFS) per profile. A profile can have a passphrase.
   Deleting a profile removes its data. Settings › Privacy shows the local activity log and
   which sites the window has contacted.
-- **Offline.** The app is a PWA. The pathology example, the drawn CT phantom and its example
+- **Offline.** The app is a PWA. The pathology example, the chest CT and its example
   model come with the app. The viewer (about 50 MB) and the model runtime are cached the first
   time they load, or all at once with Settings › Storage › **Make available offline**, which
   shows the size first. Offline before that, the viewer says "Connect once to download the
