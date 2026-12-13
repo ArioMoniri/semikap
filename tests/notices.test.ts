@@ -9,6 +9,7 @@ import {
   offlineUseItem,
   plainError,
   reloadLoss,
+  updateReadyText,
   safeText,
   plainReleaseNotes,
   problemText,
@@ -214,12 +215,32 @@ describe('what a reload loses (M3)', () => {
     );
   });
 
-  it('says plainly what is lost when there is no count', () => {
-    expect(reloadLoss({ studyOpen: true, segmentations: 0 })).toBe('Reloading closes the open study. Unsaved labels and results are lost.');
-    // No study known to be open (a slide may be): no claim about what is open.
-    expect(reloadLoss({ studyOpen: false, segmentations: 0 })).toBe(
-      'Reloading closes any open study or slide. Unsaved labels and results are lost.'
+  it('threatens no loss when nothing is open (N1)', () => {
+    expect(reloadLoss({ studyOpen: false, segmentations: 0 })).toBe('');
+    expect(reloadLoss({ studyOpen: false, segmentations: 0, measurements: 0, taskRunning: false, slideWork: false })).toBe('');
+    expect(updateReadyText({ studyOpen: false, slideWork: false })).toBe('A new version is ready.');
+  });
+
+  it('a study with nothing drawn or measured is only closed (N1)', () => {
+    expect(reloadLoss({ studyOpen: true, segmentations: 0 })).toBe('Reloading closes the open study; open it again afterwards.');
+    expect(reloadLoss({ studyOpen: true, segmentations: 0, verb: 'Restarting' })).toBe(
+      'Restarting closes the open study; open it again afterwards.'
     );
+    expect(updateReadyText({ studyOpen: true, slideWork: false })).toBe('A new version is ready. Reload when you are done with this study.');
+  });
+
+  it('names only what is really at risk (N1)', () => {
+    expect(reloadLoss({ studyOpen: true, segmentations: 0, measurements: 2 })).toBe(
+      'Reloading closes the open study. Its 2 measurements will be lost.'
+    );
+    expect(reloadLoss({ studyOpen: true, segmentations: 1, measurements: 1 })).toBe(
+      'Reloading closes the open study. Its segmentation will be lost unless you exported it. Its measurement will be lost too.'
+    );
+    expect(reloadLoss({ studyOpen: false, segmentations: 0, taskRunning: true })).toBe('Reloading stops the task under way.');
+    expect(reloadLoss({ studyOpen: false, segmentations: 0, slideWork: true })).toBe(
+      'Reloading closes the open slide. What you drew or measured on it will be lost.'
+    );
+    expect(updateReadyText({ studyOpen: false, slideWork: true })).toBe('A new version is ready. Reload when you are done with this slide.');
   });
 });
 
@@ -286,9 +307,33 @@ describe('errors are announced at most once every 2 s (M5)', () => {
       vi.advanceTimersByTime(5_000);
       announce('SAM: no slice');
       expect(said).toEqual(['Export failed: disk full', '49 more problems', 'SAM: no slice']);
+      // The same problem again is not one more problem (N2): the bar still says one.
       announce('SAM: no slice');
+      announce('SAM: no mask');
       vi.advanceTimersByTime(2_000);
-      expect(said.at(-1)).toBe('1 more problem');
+      expect(said.slice(-2)).toEqual(['SAM: no slice', '1 more problem']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts different problems, as the bar does (N2)', () => {
+    vi.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const announce = errorAnnouncer((t) => said.push(t));
+      // 200 errors from 5 messages: the bar says "5 problems".
+      for (let i = 0; i < 200; i++) announce(`Problem ${i % 5}`);
+      vi.advanceTimersByTime(2_000);
+      expect(said).toEqual(['Problem 0', '4 more problems']);
+      // More of the same in the next window: nothing new to say.
+      for (let i = 0; i < 20; i++) announce(`Problem ${i % 5}`);
+      vi.advanceTimersByTime(2_000);
+      expect(said).toEqual(['Problem 0', '4 more problems']);
+      // Quiet, then the same problem again: said at once, as a new arrival.
+      vi.advanceTimersByTime(5_000);
+      announce('Problem 3');
+      expect(said.at(-1)).toBe('Problem 3');
     } finally {
       vi.useRealTimers();
     }

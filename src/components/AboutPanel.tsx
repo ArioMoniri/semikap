@@ -20,8 +20,9 @@ type CheckState =
 
 /**
  * Settings → About: what TAMIAS is, the installed version, the update check
- * (Tauri's signed updater on desktop; the web app updates on reload) and the
- * project links. Version numbers live here, not in the working UI.
+ * (Tauri's signed updater on desktop; on the web a new version waits until
+ * "Update ready" is chosen or every TAMIAS tab is closed) and the project
+ * links. Version numbers live here, not in the working UI.
  */
 export function AboutPanel() {
   const [state, setState] = useState<CheckState>({ kind: 'idle' });

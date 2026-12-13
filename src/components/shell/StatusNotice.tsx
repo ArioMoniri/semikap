@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CircleAlert } from 'lucide-react';
+import { CircleAlert, HardDriveDownload } from 'lucide-react';
 import { useAppStore } from '../../lib/state/store';
 import { useOfflineAvailability } from '../../lib/offline/useOfflineAvailability';
 import { settingAnchorId } from '../../lib/ui/commands';
@@ -8,7 +8,7 @@ import { mergeProblems, offlineUseItem, plainError, problemText, problemsLabel, 
 import { StorageItem } from '../StorageNotice';
 import { UpdateItem } from '../UpdatePrompt';
 import { Button } from '../ui/Button';
-import { StatusItem, StatusLink } from '../ui/StatusItem';
+import { StatusItem, StatusLink, type Compact } from '../ui/StatusItem';
 import { StatusDot } from '../ui/Tag';
 import { useOnline } from '../../lib/ui/useOnline';
 import { NoticeSlot } from '../ui/Toast';
@@ -134,6 +134,15 @@ function focusSetting(selector: string, frames = 90): void {
  * What works without a connection, from the check Settings › Storage makes
  * (B-04). It goes there: that is where the rest is saved.
  */
+const offlineIcon = <HardDriveDownload aria-hidden="true" />;
+const compacts = new Map<string, Compact>();
+/** One object per short label, so the link measures its forms only when they change. */
+function compact(short: string): Compact {
+  let c = compacts.get(short);
+  if (!c) compacts.set(short, (c = { short, icon: offlineIcon }));
+  return c;
+}
+
 function OfflineItem() {
   const [state, refresh] = useOfflineAvailability();
   const saving = useNotices((s) => s.offlineSaving);
@@ -167,6 +176,8 @@ function OfflineItem() {
       // "saving 42%" changes with each file: say only where it ends up.
       say={saving === null ? item.label : undefined}
       href="#/settings/storage"
+      // In a narrow bar it gives way first: "Saving 42%", then its icon alone (N4).
+      compact={compact(item.short)}
       onClick={() => requestAnimationFrame(() => focusSetting(`#${settingAnchorId('offline')}`))}
     />
   );

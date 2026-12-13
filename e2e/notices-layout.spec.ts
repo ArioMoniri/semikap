@@ -151,6 +151,11 @@ test('a study and its errors: nothing on the viewer, its slice index or a contro
   // The real CT, with a model result: the Export step's save buttons are what will fail.
   await openCtWithResult(page);
   const save = page.getByRole('button', { name: 'Save NIfTI (.nii.gz)' });
+  // Narrowing the window into drawers closes the side panel (#139), and it stays closed: open it again to save.
+  const saveNow = async () => {
+    if ((await railItem(page, 'Review').getAttribute('aria-expanded')) === 'false') await railItem(page, 'Review').click();
+    await save.click();
+  };
 
   // A study open, the side panel collapsed: the old card lay on the viewer here.
   await railItem(page, 'Review').click();
@@ -173,10 +178,14 @@ test('a study and its errors: nothing on the viewer, its slice index or a contro
       await hover();
       const tip = (await hint.boundingBox())!;
       const bar = (await statusBar(page).boundingBox())!;
-      const panel = (await page.getByRole('complementary', { name: 'Radiology panel' }).boundingBox())!;
       expect(tip.y).toBeGreaterThanOrEqual(bar.y - 0.5);
       expect(tip.y + tip.height).toBeLessThanOrEqual(bar.y + bar.height + 0.5);
-      expect(tip.y).toBeGreaterThanOrEqual(panel.y + panel.height - 0.5);
+      // Below about 940 px the side panel is a drawer (#139) and is closed here: then there is no panel to lie on.
+      const side = page.getByRole('complementary', { name: 'Radiology panel' });
+      if (await side.isVisible()) {
+        const panel = (await side.boundingBox())!;
+        expect(tip.y).toBeGreaterThanOrEqual(panel.y + panel.height - 0.5);
+      }
       // Nor does it lie on a control of the status bar.
       const covered = await hint.evaluate((el) => {
         const r = el.getBoundingClientRect();
@@ -200,20 +209,20 @@ test('a study and its errors: nothing on the viewer, its slice index or a contro
     await alert.getByRole('button', { name: 'Details' }).focus();
   };
   const stillShown = async () => expect(alert).toBeVisible();
-  await save.click();
+  await saveNow();
   await expect(alert).toContainText('Export failed');
   await expect(problemsItem(page, 1)).toBeVisible();
   await everySize(page, '4 one error', { prepare: hold, also: stillShown });
 
   // Three long errors: before, a card 426 px tall on the viewer.
-  await save.click();
+  await saveNow();
   await expect(problemsItem(page, 2)).toBeVisible();
-  await save.click();
+  await saveNow();
   await expect(problemsItem(page, 3)).toBeVisible();
   await expect(alert.locator('[title*="/attempt-3/"]')).toBeVisible();
   await everySize(page, '5 three long errors', { prepare: hold, also: stillShown });
-  // The same with the panel collapsed.
-  await railItem(page, 'Review').click();
+  // The same with the panel collapsed (narrowing into drawers may have closed it already, #139).
+  if ((await railItem(page, 'Review').getAttribute('aria-expanded')) === 'true') await railItem(page, 'Review').click();
   await expect(railItem(page, 'Review')).toHaveAttribute('aria-expanded', 'false');
   await everySize(page, '6 three long errors, panel collapsed', { prepare: hold, also: stillShown });
 
@@ -246,7 +255,7 @@ test('a study and its errors: nothing on the viewer, its slice index or a contro
   // F-08: the error line does not follow the user to Home. The problems stay one press away in the status bar.
   await railItem(page, 'Review').click();
   await expect(railItem(page, 'Review')).toHaveAttribute('aria-expanded', 'true');
-  await save.click();
+  await saveNow();
   await expect(problemsItem(page, 4)).toBeVisible();
   await expect(alert).toBeVisible();
   await railItem(page, 'Home').click();
@@ -338,7 +347,8 @@ test('everything in the status bar at once, at narrow sizes and zooms: nothing o
   await dropFiles(page.getByTestId('image-dropzone'), [{ name, base64: Buffer.from('this is not an image at all').toString('base64') }]);
   await expect(problemsItem(page, 3)).toBeVisible({ timeout: 30_000 });
   const alert = page.getByRole('alert', { name: 'Errors' });
-  await setStores(page, { progress: { active: true, stage: LONG_STAGE, fraction: 0.42 } }, { updateReady: true, held: true });
+  // "Make available offline" is running too (N4: it gives way first).
+  await setStores(page, { progress: { active: true, stage: LONG_STAGE, fraction: 0.42 } }, { updateReady: true, held: true, offlineSaving: 42 });
   await page.context().setOffline(true);
   await expect(statusBar(page).getByRole('button', { name: 'Update ready' })).toBeVisible();
   await expect(alert).toBeVisible();

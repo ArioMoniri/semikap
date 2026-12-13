@@ -64,12 +64,26 @@ export function startUpdateChecks(): void {
   else watchWebUpdates();
 }
 
+/** "Reload app" on the error screen: what its button says (N5). */
+export type ReloadState = 'idle' | 'reloading' | 'failed';
+/** After the reload was asked for, how long the page may still be here before the button says it did not work. */
+const RELOAD_GIVE_UP_MS = 10_000;
+
 /**
  * Reload to get out of a broken state (the error screen's "Reload app"): a
  * waiting version takes over first, and with none waiting the server is asked
  * once, so a fixed build replaces one that crashes (sw-update.ts, `recover`).
+ * That can take up to 12 s, so `onState` hears "reloading" at once, and
+ * "failed" if the page is still here a while after the reload was asked for.
  */
-export function reloadApp(): void {
-  if (watch) void watch.recover();
-  else window.location.reload();
+export function reloadApp(
+  onState: (s: ReloadState) => void = () => undefined,
+  recover: () => Promise<void> = () => (watch ? watch.recover() : Promise.resolve(window.location.reload())),
+  giveUpMs = RELOAD_GIVE_UP_MS
+): void {
+  onState('reloading');
+  recover().then(
+    () => void setTimeout(() => onState('failed'), giveUpMs),
+    () => onState('failed')
+  );
 }

@@ -49,6 +49,8 @@ interface NoticeState {
   offlineSaving: number | null;
   /** What the error alert says now: at most once every 2 s (see errorAnnouncer). */
   spoken: string;
+  /** Whether the open slide has work on it that a reload would lose (set by the pathology view, N1). */
+  slideWork: (() => boolean) | null;
   /** The desktop updater found a version. */
   desktopUpdate: DesktopUpdateInfo | null;
   /** The storage check's answer: can this window keep files? Null until known. */
@@ -85,6 +87,7 @@ export const useNotices = create<NoticeState>((set) => ({
   outOfDate: false,
   offlineSaving: null,
   spoken: '',
+  slideWork: null,
   desktopUpdate: null,
   canSave: null,
   storageStripClosed: false,

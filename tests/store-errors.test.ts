@@ -35,6 +35,21 @@ describe('error counts', () => {
     expect(s.errors[1]).toMatchObject({ message: 'a', count: 2, stack: 'at a', kind: 'study' });
   });
 
+  it('a dropped problem that comes back is one problem, and keeps its count (N3)', () => {
+    const { pushError } = useAppStore.getState();
+    pushError('Disk full');
+    pushError('Disk full');
+    for (let i = 0; i < 10; i++) pushError(`Problem ${i}`);
+    let s = useAppStore.getState();
+    expect(s.errors.map((e) => e.message)).not.toContain('Disk full');
+    expect(s.errors.length + s.errorsEarlier).toBe(11);
+    pushError('Disk full');
+    s = useAppStore.getState();
+    // Still 11 different problems, and this one has happened 3 times.
+    expect(s.errors.length + s.errorsEarlier).toBe(11);
+    expect(s.errors.at(-1)).toMatchObject({ message: 'Disk full', count: 3 });
+  });
+
   it('clearing every error forgets the earlier ones too', () => {
     for (let i = 0; i < 12; i++) useAppStore.getState().pushError(`Problem ${i}`);
     useAppStore.getState().clearErrors();

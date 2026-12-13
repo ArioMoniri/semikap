@@ -519,8 +519,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
     problem, "Technical details" when there are any, and "Dismiss all". Esc closes the newest
     notice (an open Problems list first). An error is announced once (the alert is no longer
     inside a polite live region), and a burst is announced at most once every 2 s: the first at
-    once, then "4 more problems". Counts are true past 10: "15 times", "50 problems" (the list
-    shows the latest 10, then "and 40 earlier"). After "Dismiss error" or Esc on the line, focus
+    once, then how many different problems came meanwhile ("4 more problems", the same count as
+    the bar; repeats of one problem are not counted again). Counts are true past 10: "15 times", "50 problems" (the list
+    shows the latest 10, then "and 40 earlier"; a problem that comes back after it was pushed out
+    of the list is still one problem, and its count goes on). After "Dismiss error" or Esc on the line, focus
     goes to "N problems", or to the page when none is left. Text from a file is shown as written:
     direction controls in a file name are shown as "�" and cannot reverse the sentence. Going to
     another workspace folds the line into "N problems": an error no longer follows the user to
@@ -528,16 +530,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - At every size down to 683x384 and at 125 and 150 % zoom, nothing in the status bar overlaps or
     is cut: an error keeps its icon, "Error", "Details" and its dismiss button, and only the text
     is shortened with "…"; the left items and the rail hint give way first, and the hint waits
-    while an error is shown. Status-bar items are 24 px tall. "Offline" stays visible while an
+    while an error is shown. "Offline use" gives way before the error text and the running job:
+    "Saving 42%", then its icon alone (its name stays "Offline use: saving 42%"). A running job
+    shows its percentage first ("42% Running…"), and the percentage is never cut. Status-bar items
+    are 24 px tall. "Offline" stays visible while an
     error takes the room of the facts on the right.
   - Messages ("Added … to Library.") are one line in the same place; "Show all" opens a message
     that does not fit. "Model run finished." has one action, "Show result".
-  - Updates: the web dialog says what a reload loses, from what the close-study warning counts
-    ("Reloading closes the open study. Its 2 segmentations will be lost unless you exported
-    them."). Settings › About says how a web update is applied: it waits for "Update ready" or for
+  - Updates: the web and desktop dialogs say only what a reload or restart really loses: the
+    open study's segmentations ("Its 2 segmentations will be lost unless you exported them.") and
+    measurements, the work on an open slide, and a job under way. A study with nothing on it is
+    "closed; open it again afterwards", and with nothing open there is no warning at all (and no
+    "when you are done with this study"). Settings › About says how a web update is applied: it waits for "Update ready" or for
     every TAMIAS tab to be closed (a reload alone no longer does it). The desktop dialog is titled with the short version ("TAMIAS 0.16.0-rc.1 is ready to
-    install", the full string in the tooltip), says "Restarting closes the open study. Unsaved
-    results are lost.", keeps the whole release notes under "What changed" and has one way out,
+    install", the full string in the tooltip), says what restarting loses as the web dialog does, keeps the whole release notes under "What changed" and has one way out,
     "Not now".
   - Storage: the strip for a window that cannot save files has a warning tone and icon, reads "This
     window cannot save files. Models and results are lost when you close it.", and leaves "Not
@@ -682,7 +688,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   error from loading a part of the app says the same instead of "Failed to fetch dynamically
   imported module". If a version throws while it renders, "Reload app" on the error screen first
   lets a waiting version take over, and with none waiting asks the server once, so a fixed build
-  replaces a broken one.
+  replaces a broken one. While it looks (up to about 12 s) the button says "Reloading…" and cannot
+  be pressed again; if the page is still there 10 s after the reload was asked for, it says "The
+  app did not reload. Close this tab and open TAMIAS again." and can be pressed again.
   **Upgrading:** after this update, close every TAMIAS tab or window once to finish updating. A
   tab still on the previous version does not reload by itself any more.
 - **A link opened while the app was starting could be lost (#138).** An address change that

@@ -101,8 +101,10 @@ test('a new version waits for "Reload now": the open study is not lost', async (
   await item.click();
   const dialog = page.getByRole('dialog', { name: 'Update ready' });
   await expect(dialog).toContainText('A new version is ready.');
-  // What "Reload now" loses, said plainly (M3): a study is open, with no segmentation to count.
-  await expect(dialog).toContainText('Reloading closes the open study. Unsaved labels and results are lost.');
+  // What "Reload now" does, said plainly (M3, N1): a study is open with nothing drawn on it, so nothing is lost.
+  await expect(dialog).toContainText('A new version is ready. Reload when you are done with this study.');
+  await expect(dialog).toContainText('Reloading closes the open study; open it again afterwards.');
+  await expect(dialog).not.toContainText('lost');
   await dialog.getByRole('button', { name: 'Not now' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(item).toBeFocused();
@@ -159,7 +161,8 @@ test('another tab applying the update does not reload this one', async ({ browse
   await stale.click();
   const dialog = first.getByRole('dialog', { name: 'Out of date' });
   await expect(dialog).toContainText('This tab is out of date. Reload it to keep working.');
-  await expect(dialog).toContainText('Reloading closes the open study. Unsaved labels and results are lost.');
+  await expect(dialog).toContainText('Reloading closes the open study; open it again afterwards.');
+  await expect(dialog).not.toContainText('lost');
   // "Reload now" reloads it onto the new version.
   await first.evaluate(() => {
     (window as unknown as { __sameDocument?: boolean }).__sameDocument = true;

@@ -2,7 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { appendAudit } from '../lib/fs/audit';
 import { recordCrash } from '../lib/diagnostics/crash-log';
 import { saveCrashReport } from '../lib/diagnostics/save-report';
-import { reloadApp } from '../lib/offline/app-updates';
+import { reloadApp, type ReloadState } from '../lib/offline/app-updates';
 import { plainError } from '../lib/ui/notices';
 
 interface Props {
@@ -11,6 +11,8 @@ interface Props {
 
 interface State {
   error: Error | null;
+  /** "Reload app" can take a few seconds to find a fixed version (N5). */
+  reload: ReloadState;
 }
 
 /**
@@ -21,9 +23,9 @@ interface State {
  * pushError() flow.
  */
 export class ErrorBoundary extends Component<Props, State> {
-  state: State = { error: null };
+  state: State = { error: null, reload: 'idle' };
 
-  static getDerivedStateFromError(error: Error): State {
+  static getDerivedStateFromError(error: Error): Partial<State> {
     return { error };
   }
 
@@ -38,7 +40,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   /** A waiting version takes over first, so a release that crashes here is not reloaded for ever (H1). */
   private handleReload = (): void => {
-    reloadApp();
+    reloadApp((reload) => this.setState({ reload }));
   };
 
   private handleDismiss = (): void => {
@@ -76,11 +78,16 @@ export class ErrorBoundary extends Component<Props, State> {
             <button
               type="button"
               onClick={this.handleReload}
-              className="rounded bg-accent-fill px-3 py-1.5 text-body-sm font-medium text-accent-contrast hover:bg-hover"
+              disabled={this.state.reload === 'reloading'}
+              className="rounded bg-accent-fill px-3 py-1.5 text-body-sm font-medium text-accent-contrast hover:bg-hover disabled:opacity-60"
             >
-              Reload app
+              {this.state.reload === 'reloading' ? 'Reloading…' : 'Reload app'}
             </button>
           </div>
+          <p role="status" className="text-body-sm text-fg">
+            {this.state.reload === 'reloading' && 'Looking for a fixed version, then reloading.'}
+            {this.state.reload === 'failed' && 'The app did not reload. Close this tab and open TAMIAS again.'}
+          </p>
           <p className="text-caption text-muted">
             The error was saved to the crash log in Settings, with file names, IDs and dates removed. Nothing
             was sent off your device; save the report to attach it to a bug report.

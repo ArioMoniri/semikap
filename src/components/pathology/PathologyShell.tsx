@@ -41,6 +41,7 @@ import { detectPathologyFormat } from '../../types';
 import type { DisplayRange, PathologyRunOutput, PickedSlide, SlideMetadata } from '../../types';
 import { EmptyState } from '../ui/EmptyState';
 import { DisplayWindowControls } from './DisplayWindowControls';
+import { useNotices } from '../../lib/ui/notice-store';
 
 export interface SlideCalibration {
   x: number;
@@ -382,6 +383,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     if (measurement || samMask) return slide.name;
     return viewer()?.getBrushBuffer().buffer.some((v) => v !== 0) ? slide.name : null;
   }, [slide, model, measurement, samMask, viewer]);
+  // The update dialog says a reload loses this work only when there is some (N1).
+  useEffect(() => {
+    useNotices.setState({ slideWork: () => unsavedWorkOn() !== null });
+    return () => useNotices.setState({ slideWork: null });
+  }, [unsavedWorkOn]);
 
   /** Asked before a request from Home, the palette or Recent replaces a slide with work on it. */
   const [replaceAsk, setReplaceAsk] = useState<string | null>(null);

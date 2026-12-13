@@ -88,7 +88,7 @@ export function StatusBar() {
   const profile = profileId ? getProfile(profileId) : null;
 
   const threads = backend?.wasmThreads ?? (backend?.crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 1, 8) : 1);
-  const pct = progress.fraction >= 0 ? ` ${Math.round(progress.fraction * 100)}%` : '';
+  const pct = progress.fraction >= 0 ? `${Math.round(progress.fraction * 100)}%` : '';
 
   return (
     // One row of items, so the bar decides what gives way first: the plain facts at the right, then the
@@ -106,12 +106,11 @@ export function StatusBar() {
         <Item>Checking compute backend</Item>
       )}
       {progress.active && (
-        <Item title={`${progress.stage}${pct}`}>
+        // The percentage first, and never cut: only the stage gives way (N4).
+        <Item title={pct ? `${pct} ${progress.stage}` : progress.stage} className="min-w-[3.75rem]">
           <StatusDot status="running" className="min-w-0">
-            <span className="truncate">
-              {progress.stage}
-              {pct}
-            </span>
+            {pct && <span className="shrink-0">{pct}</span>}
+            <span className="min-w-0 truncate">{progress.stage}</span>
           </StatusDot>
         </Item>
       )}

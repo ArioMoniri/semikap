@@ -296,6 +296,37 @@ export async function statusBarLayout(page: Page): Promise<string[]> {
       if (getComputedStyle(t).overflowX !== 'visible') continue;
       if ((t as HTMLElement).scrollWidth > (t as HTMLElement).clientWidth + 1) out.push(`${say(t)} spills out of its box`);
     }
+    // What gives way first (N4): "Offline use" shrinks to its icon before the error text or the running job is cut,
+    // and the job's percentage is the first thing it shows.
+    const cut = (el: Element | null) => !!el && seen(el) && (el as HTMLElement).scrollWidth > (el as HTMLElement).clientWidth + 1;
+    const errorText = bar.querySelector('[data-notice="error"] .truncate');
+    const run = Array.from(bar.querySelectorAll<HTMLElement>('[data-status-text][title*="%"]')).find(seen) ?? null;
+    const runText = run?.querySelector('.truncate') ?? null;
+    const offline = bar.querySelector('[data-status-item="offline"]');
+    const offlineWidth = offline && seen(offline) ? offline.getBoundingClientRect().width : 0;
+    for (const [name, el] of [['the error text', errorText], ['the running job', runText]] as const) {
+      if (cut(el) && offlineWidth > 50) out.push(`"Offline use" keeps ${Math.round(offlineWidth)} px while ${name} is cut`);
+    }
+    if (run) {
+      const pct = /\d+%/.exec(run.getAttribute('title') ?? '')?.[0] ?? '';
+      const text = (run.textContent ?? '').trim();
+      if (!text.startsWith(pct)) out.push(`the running job does not show its percentage first ("${text.slice(0, 20)}")`);
+      else {
+        // The percentage is drawn inside what the item and its text let show.
+        const walk = document.createTreeWalker(run, NodeFilter.SHOW_TEXT);
+        for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+          const at = (node.textContent ?? '').indexOf(pct);
+          if (at < 0) continue;
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + pct.length);
+          const right = range.getBoundingClientRect().right;
+          const clip = Math.min(run.getBoundingClientRect().right, (node.parentElement ?? run).getBoundingClientRect().right);
+          if (right > clip + 0.5) out.push(`the running job's ${pct} is cut`);
+          break;
+        }
+      }
+    }
     for (const c of controls) {
       const r = c.getBoundingClientRect();
       if (r.left < b.left - 0.5 || r.right > b.right + 0.5 || r.right > window.innerWidth + 0.5 || r.left < -0.5) out.push(`${say(c)} is cut by the bar or the window`);

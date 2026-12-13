@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { addModelInReview, dropFiles, example, openCtAvm, waitForViewer } from './fixtures/ohif';
-import { expectNothingFloatsOverWork, exposeStores, failingSaveDialog, noticeLayout, openCtWithResult, shownError, stubDesktopUpdate } from './fixtures/notices';
+import { expectNothingFloatsOverWork, exposeStores, failingSaveDialog, noticeLayout, openCtWithResult, setStores, shownError, stubDesktopUpdate } from './fixtures/notices';
 
 /**
  * Notices (issue #138): everything the app has to say is in the status bar.
@@ -465,6 +465,50 @@ test('Settings › About says how a web update is applied: not "reload the page"
   await expect(page.getByText(/picks? up a new version/)).toHaveCount(0);
 });
 
+test.describe('the web update dialog with nothing open (N1)', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('it asks nothing about a study and threatens no loss', async ({ page }) => {
+    await exposeStores(page);
+    await page.goto('/#/home');
+    await expect(page.getByRole('main', { name: 'Home' })).toBeVisible();
+    await setStores(page, null, { updateReady: true });
+    await statusBar(page).getByRole('button', { name: 'Update ready' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Update ready' });
+    await expect(dialog).toContainText('A new version is ready.');
+    await expect(dialog).not.toContainText('study');
+    await expect(dialog).not.toContainText('lost');
+    await expect(dialog.getByRole('button', { name: 'Reload now' })).toBeVisible();
+  });
+});
+
+test.describe('the error screen (N5)', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('"Reload app" says it is reloading, and cannot be pressed twice', async ({ page }) => {
+    await exposeStores(page);
+    await page.goto('/#/home');
+    await expect(page.getByRole('main', { name: 'Home' })).toBeVisible();
+    // Make the app throw while it renders: the status bar reads a job that is not there.
+    await setStores(page, { progress: null });
+    await expect(page.getByText('Something went wrong')).toBeVisible();
+    // Each state of the button until the page goes, kept across the reload.
+    await page.evaluate(() => {
+      const button = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Reload app')!;
+      const note = () => {
+        const seen = JSON.parse(sessionStorage.getItem('__reloadButton') ?? '[]') as string[];
+        seen.push(`${button.textContent}${button.disabled ? ' (disabled)' : ''}`);
+        sessionStorage.setItem('__reloadButton', JSON.stringify(seen));
+      };
+      new MutationObserver(note).observe(button, { childList: true, characterData: true, subtree: true, attributes: true });
+    });
+    await page.getByRole('button', { name: 'Reload app' }).click();
+    await expect(page.getByRole('main', { name: 'Home' })).toBeVisible({ timeout: 30_000 });
+    const seen = await page.evaluate(() => JSON.parse(sessionStorage.getItem('__reloadButton') ?? '[]') as string[]);
+    expect(seen).toContain('Reloading… (disabled)');
+  });
+});
+
 test.describe('storage that cannot save (a private window, simulated)', () => {
   test.use({ serviceWorkers: 'block' });
 
@@ -571,7 +615,9 @@ test.describe('the desktop app with an update waiting (the updater is stubbed)',
     await expect(item).toHaveAttribute('aria-expanded', 'true');
     // The full version string is the title's tooltip.
     await expect(dialog.getByRole('heading')).toHaveAttribute('title', 'TAMIAS 0.16.0-rc.1+build.20261213');
-    await expect(dialog).toContainText('Restarting closes the open study. Unsaved results are lost.');
+    // Nothing is open on Home: restarting threatens no loss (N1).
+    await expect(dialog).not.toContainText('closes the open study');
+    await expect(dialog).not.toContainText('lost');
     // The notes are behind "What changed", whole.
     const notes = dialog.getByText('the first start after the update takes longer than usual while they are unpacked.');
     await expect(notes).toBeHidden();

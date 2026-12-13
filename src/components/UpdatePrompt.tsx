@@ -3,13 +3,34 @@ import { Button } from './ui/Button';
 import { StatusItem } from './ui/StatusItem';
 import { useAppStore } from '../lib/state/store';
 import { useNotices } from '../lib/ui/notice-store';
-import { OUT_OF_DATE, displayVersion, plainReleaseNotes, reloadLoss } from '../lib/ui/notices';
+import { ohifBridge } from '../lib/ohif/instance';
+import { OUT_OF_DATE, displayVersion, plainReleaseNotes, reloadLoss, updateReadyText, type AtRisk } from '../lib/ui/notices';
 
-/** What "Reload now" loses, from what the close-study warning counts (M3). */
-function ReloadLoss() {
+/** What is open or under way now, read when the dialog is drawn (M3, N1). */
+function useAtRisk(): AtRisk {
   const studyOpen = useAppStore((s) => s.volume !== null);
   const segmentations = useAppStore((s) => s.segmentations.length);
-  return <p className="mt-1 text-muted">{reloadLoss({ studyOpen, segmentations })}</p>;
+  const taskRunning = useAppStore((s) => s.progress.active);
+  const slideWork = useNotices((s) => s.slideWork);
+  return {
+    studyOpen,
+    segmentations,
+    measurements: studyOpen ? ohifBridge.listMeasurements().length : 0,
+    taskRunning,
+    slideWork: slideWork?.() ?? false,
+  };
+}
+
+/** What "Reload now" (or "Restart") loses; nothing at all when nothing is open (N1). */
+function ReloadLoss({ verb = 'Reloading' }: { verb?: AtRisk['verb'] }) {
+  const text = reloadLoss({ ...useAtRisk(), verb });
+  return text ? <p className="mt-1 text-muted">{text}</p> : null;
+}
+
+/** The web dialog's first sentence: "when you are done with this study" only when one is open. */
+function ReadyText() {
+  const risk = useAtRisk();
+  return <p className="text-fg">{updateReadyText({ studyOpen: risk.studyOpen, slideWork: risk.slideWork ?? false })}</p>;
 }
 
 /**
@@ -52,7 +73,7 @@ export function UpdateItem() {
       >
         {(close) => (
           <>
-            <p className="text-muted">Restarting closes the open study. Unsaved results are lost.</p>
+            <ReloadLoss verb="Restarting" />
             {notes && (
               <details className="mt-2">
                 <summary className="cursor-pointer select-none text-fg hover:underline">What changed</summary>
@@ -121,7 +142,7 @@ export function UpdateItem() {
     >
       {(close) => (
         <>
-          <p className="text-fg">A new version is ready. Reload when you are done with this study.</p>
+          <ReadyText />
           <ReloadLoss />
           <div className="mt-3 flex gap-2">
             <Button variant="primary" size="xs" onClick={reload}>

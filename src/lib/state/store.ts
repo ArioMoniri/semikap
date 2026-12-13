@@ -263,6 +263,17 @@ const PREFS_KEY = 'tamias.userPrefs.v2';
  */
 const LEGACY_PREFS_KEY = 'tamias.userPrefs.v1';
 
+/**
+ * Counts of the problems dropped from `errors` (past the latest 10), so one
+ * that comes back is not counted twice and keeps its count (N3). At most 200
+ * are remembered; a problem forgotten past that is counted as new again.
+ */
+const droppedErrors = new Map<string, number>();
+function rememberDropped(e: AppError): void {
+  droppedErrors.set(e.message, e.count ?? 1);
+  if (droppedErrors.size > 200) droppedErrors.delete(droppedErrors.keys().next().value!);
+}
+
 export const useAppStore = create<AppState>((set) => ({
   backend: null,
   setBackend: (b) => set({ backend: b }),
@@ -376,21 +387,30 @@ export const useAppStore = create<AppState>((set) => ({
   pushError: (message, opts) =>
     set((s) => {
       const same = s.errors.find((e) => e.message === message);
+      // A problem dropped earlier that comes back is the same problem: its count goes on (N3).
+      const before = same ? 0 : (droppedErrors.get(message) ?? 0);
+      droppedErrors.delete(message);
       const stack = opts?.stack ?? same?.stack;
+      const count = same ? (same.count ?? 1) + 1 : before + 1;
       const kept = [
         ...s.errors.filter((e) => e !== same),
         {
           message,
-          ...(same ? { count: (same.count ?? 1) + 1 } : {}),
+          ...(count > 1 ? { count } : {}),
           ...(stack !== undefined ? { stack } : {}),
           ...(opts?.kind !== undefined ? { kind: opts.kind } : {}),
         },
       ];
       const drop = Math.max(0, kept.length - 10);
-      return { errors: kept.slice(drop), errorsEarlier: s.errorsEarlier + drop };
+      for (const e of kept.slice(0, drop)) rememberDropped(e);
+      return { errors: kept.slice(drop), errorsEarlier: Math.max(0, s.errorsEarlier + drop - (before > 0 ? 1 : 0)) };
     }),
   clearErrors: (kind) =>
-    set((s) => (kind ? { errors: s.errors.filter((e) => e.kind !== kind) } : { errors: [], errorsEarlier: 0 })),
+    set((s) => {
+      if (kind) return { errors: s.errors.filter((e) => e.kind !== kind) };
+      droppedErrors.clear();
+      return { errors: [], errorsEarlier: 0 };
+    }),
 
   sam: {
     modelLoaded: false,
