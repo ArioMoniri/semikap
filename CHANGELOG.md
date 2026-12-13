@@ -389,6 +389,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **Notices: nothing floats over the work (#138).** Every notice is now in the status bar, and
+  nothing is laid over the viewer or a control. The card that sat bottom left beside the rail is
+  gone. In its place the status bar has items that appear only while they apply: "Offline use: app
+  only", "incomplete" or "ready" (a link to Settings › Storage, reading the same state as that
+  page; "ready" only when the viewer and both model runtimes are saved), "Update ready", "Not
+  saving" and "1 problem" / "N problems". An item opens a small dialog above itself when pressed;
+  Esc, "Close", "Not now" or a press outside close it and focus goes back to the item. A new item
+  is highlighted for 2 s and said once to a screen reader; nothing that needs an action is removed
+  on a timer.
+  - Errors: the newest error is one line in the status bar for 8 s (it waits while it has focus or
+    the pointer), marked with an icon and the word "Error", with "Details" and a dismiss button.
+    Identical errors are one problem with a count ("4 times"). A long path or file name is
+    shortened in the middle; the Problems list has the whole text, "Copy" and "Dismiss" for each
+    problem, "Technical details" when there are any, and "Dismiss all". Esc closes the newest
+    notice. An error is announced once (the alert is no longer inside a polite live region).
+    Going to another workspace folds the line into "N problems": an error no longer follows the
+    user to Home and lies on its cards.
+  - Messages ("Added … to Library.") are one line in the same place; "Show all" opens a message
+    that does not fit. "Model run finished." has one action, "Show result".
+  - Updates: the desktop dialog is titled with the short version ("TAMIAS 0.16.0-rc.1 is ready to
+    install", the full string in the tooltip), says "Restarting closes the open study. Unsaved
+    results are lost.", keeps the whole release notes under "What changed" and has one way out,
+    "Not now".
+  - Storage: the strip for a window that cannot save files has a warning tone and icon, reads "This
+    window cannot save files. Models and results are lost when you close it.", is in the page from
+    its first frame, and leaves "Not saving" in the status bar once dismissed.
+  - The status bar says where models run in plain words, "Runs on this computer's CPU" or "…
+    graphics card"; WebGPU, WASM and the thread count are in the tooltip. In a narrow window the
+    facts on the right (Research use only, No network uploads, Profile, version) give way first.
+  - The rail's keyboard shortcut hint ("Alt+Shift+1 Radiology · Alt+Shift+2 Pathology") is shown
+    at the left end of the status bar, under the rail, instead of beside the rail on the side
+    panel's first rows.
+  - A Playwright helper, `expectNothingFloatsOverWork`, checks the rule, and
+    `e2e/notices-layout.spec.ts` runs it at every window size and zoom of the first-use test and
+    the radiologist simulation (683x512 to 1920x1080) in both themes.
 - **Evaluate › Readers vs AI: the interval of the difference is BCa (#116).** With the readers'
   majority as the reference, the 95% case bootstrap interval is now bias-corrected and accelerated
   instead of plain percentiles. In a seeded simulation of an AI as good as the readers, "Above" by
@@ -469,6 +504,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **A new app version no longer reloads the page by itself (#138).** In the browser, a new build
+  used to take over as soon as it was downloaded and the page reloaded 1 to 2 s later, closing the
+  open study, slide or run. The new build now waits: the status bar shows "Update ready", and the
+  page reloads only on "Reload now". Another tab applying the update does not reload this one.
 - **Layout and wording polish (#119).** Library's table keeps a licence id such as "CC0-1.0" on one
   line. In Settings only the current section looks current: it takes the accent colour, as in the
   rail, so a section under the pointer no longer looks selected too. A Readers vs AI comparison's

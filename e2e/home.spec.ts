@@ -167,11 +167,11 @@ test('the rail shows every label as text, untruncated at 64 px', async ({ page }
     });
     expect(fit, label).toEqual({ overflow: false, inside: true, size: '11px' });
   }
-  // The active item keeps its accent bar and aria-current; the tooltip gives the shortcut.
+  // The active item keeps its accent bar and aria-current; the status bar, under the rail, gives the shortcut.
   const bench = rail(page).getByRole('button', { name: 'Evaluate', exact: true });
   await expect(bench).toHaveAttribute('aria-current', 'page');
   await bench.hover();
-  await expect(bench.getByRole('tooltip')).toHaveText('Alt+Shift+3');
+  await expect(page.getByRole('contentinfo', { name: 'Status' }).getByRole('tooltip')).toHaveText('Alt+Shift+3');
 });
 
 test('keyboard: Tab reaches the rail and the cards, Enter opens', async ({ page }) => {
@@ -486,15 +486,22 @@ test('opening a setting from Home or the palette scrolls only the settings conte
   expect(await shell()).toEqual({ scrollTop: 0, headerTop: 0 });
 });
 
-test('the offline notice sits clear of the rail', async ({ page }) => {
+test('offline use is a status-bar item that says what is saved, and nothing floats over Home', async ({ page }) => {
   await page.goto('/');
-  const note = page.getByRole('status').filter({ hasText: 'Ready to work offline' });
-  await expect(note).toBeVisible({ timeout: 60_000 });
-  // Only the app shell is installed: the note points to where the viewer and models are made offline.
-  await expect(note).toContainText('Make available offline');
-  const n = (await note.boundingBox())!;
+  // Only the app shell is installed on a first visit: the item does not say "ready".
+  const item = page.getByRole('contentinfo', { name: 'Status' }).getByRole('link', { name: 'Offline use: app only' });
+  await expect(item).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Ready to work offline')).toHaveCount(0);
+  // It is inside the status bar, clear of the rail and of the page.
+  const n = (await item.boundingBox())!;
   const r = (await rail(page).boundingBox())!;
+  const m = (await home(page).boundingBox())!;
   expect(n.x).toBeGreaterThanOrEqual(r.x + r.width);
+  expect(n.y).toBeGreaterThanOrEqual(m.y + m.height);
+  // It goes to where the viewer and models are saved for offline use.
+  await item.click();
+  await expect(page).toHaveURL(/#\/settings\/storage$/);
+  await expect(page.getByTestId('offline-status')).toContainText('Available offline: viewer');
 });
 
 test('Alt+Shift digits open the same workspaces as before, from Home', async ({ page }) => {

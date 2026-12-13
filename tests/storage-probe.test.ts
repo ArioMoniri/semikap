@@ -86,7 +86,7 @@ describe('storage probe', () => {
 
   it('has a plain notice for windows that cannot keep data', () => {
     expect(STORAGE_UNAVAILABLE_NOTICE).toBe(
-      'This browser window does not allow local storage (a private window?). Models and results will not be kept after you close it.'
+      'This window cannot save files. Models and results are lost when you close it.'
     );
   });
 });

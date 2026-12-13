@@ -23,8 +23,7 @@
  * The navigator, IndexedDB and localStorage are injectable so tests run in node.
  */
 
-export const STORAGE_UNAVAILABLE_NOTICE =
-  'This browser window does not allow local storage (a private window?). Models and results will not be kept after you close it.';
+export const STORAGE_UNAVAILABLE_NOTICE = 'This window cannot save files. Models and results are lost when you close it.';
 
 /** The parts of `localStorage` used here. */
 export interface LocalStorageLike {
@@ -344,6 +343,11 @@ export function probeStorage(): Promise<StorageStatus> {
     return s;
   })();
   return statusPromise;
+}
+
+/** The probe's answer if it is already known (the shell asks while it draws its first frame). */
+export function storageStatusNow(): StorageStatus | null {
+  return status;
 }
 
 /** Hear the probe's answer (at once when it is known). Returns an unsubscribe function. */

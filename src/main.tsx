@@ -11,6 +11,7 @@ import { startProfileSwitchReset } from './lib/state/profile-switch';
 import { startResultsSync } from './lib/state/results-sync';
 import { migrateSharedProfileData } from './lib/state/profile-migration';
 import { removeLegacyExampleFolders } from './lib/fs/legacy-cleanup';
+import { probeStorage } from './lib/fs/storage-probe';
 import { pruneStaleCachesAtStartup } from './lib/offline/assets';
 import '@fontsource-variable/inter/wght.css';
 import './index.css';
@@ -37,11 +38,16 @@ window.setTimeout(() => void pruneStaleCachesAtStartup(), 5_000);
 const container = document.getElementById('root');
 if (!container) throw new Error('Missing #root element in index.html');
 
-createRoot(container).render(
-  <StrictMode>
-    <ErrorBoundary>
-      <App />
-      <UpdatePrompt />
-    </ErrorBoundary>
-  </StrictMode>
-);
+const root = createRoot(container);
+const mount = () =>
+  root.render(
+    <StrictMode>
+      <ErrorBoundary>
+        <App />
+        <UpdatePrompt />
+      </ErrorBoundary>
+    </StrictMode>
+  );
+// Can this window save files? The answer takes a few milliseconds and decides whether the first
+// frame has the storage strip; waiting for it (0.4 s at most) keeps the page from jumping later.
+void Promise.race([probeStorage(), new Promise((resolve) => window.setTimeout(resolve, 400))]).then(mount, mount);

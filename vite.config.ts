@@ -89,8 +89,14 @@ export default defineConfig({
     react(),
     offlinePack(),
     VitePWA({
-      registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      // "prompt": a new version's service worker installs and then waits. The
+      // app shows "Update ready" in the status bar and only "Reload now" lets
+      // it take over (src/lib/offline/sw-update.ts). With "autoUpdate" the page
+      // reloaded by itself 1 to 2 s after a new build was found, and the open
+      // study was gone (issue #138, B-05).
+      registerType: 'prompt',
+      // The app registers the worker itself (src/components/UpdatePrompt.tsx).
+      injectRegister: false,
       strategies: 'generateSW',
       includeAssets: ['favicon.svg', 'coi-serviceworker.min.js'],
       manifest: {
@@ -114,6 +120,11 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // A first install takes control of the page that installed it, so the
+        // viewer and model runtime it fetches are cached from the first visit.
+        // (autoUpdate used to turn this on; an update still waits, see above.)
+        clientsClaim: true,
+        skipWaiting: false,
         // Precache only the small, always-needed shell. WASM (25+ MB ORT
         // bundle) and large model files are deliberately fetched on demand
         // via runtimeCaching, so the first install pays only ~1 MB.

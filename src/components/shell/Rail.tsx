@@ -18,6 +18,7 @@ import {
   type WorkspaceId,
 } from '../../lib/ui/workspace';
 import { cn } from '../../lib/ui/cn';
+import { useNotices } from '../../lib/ui/notice-store';
 import { IS_MAC } from './useNav';
 
 /** A rail destination: a view, or Review (its two viewers, Radiology and Pathology). */
@@ -88,9 +89,11 @@ function onRailKey(e: KeyboardEvent<HTMLElement>) {
 /**
  * 64px labelled rail (UX spec §3.1): an icon with its name under it, so
  * nothing has to be recalled from a tooltip. The active workspace's button
- * toggles its left panel; the others switch view. The tooltip on hover and
- * focus gives the keyboard shortcut. Monitor carries a warning dot while
- * stop-rule alarms wait for a decision (`alerts`).
+ * toggles its left panel; the others switch view. On hover and keyboard focus
+ * the status bar, under the rail, gives the keyboard shortcut: a tooltip
+ * beside the rail lay on the side panel's first rows (issue #138, F-23).
+ * Monitor carries a warning dot while stop-rule alarms wait for a decision
+ * (`alerts`).
  */
 export function Rail({
   nav,
@@ -113,6 +116,7 @@ export function Rail({
     const label = item.id === 'review' ? REVIEW_TITLE : VIEW_TITLES[item.id];
     const dot = item.id === 'monitor' && alerts > 0;
     const expanded = isWorkspace(nav.view) && active ? !nav.collapsed[nav.view] : undefined;
+    const hint = item.keys.length > 0 ? tooltip(item, IS_MAC) : '';
     return (
       <button
         key={item.id}
@@ -123,7 +127,19 @@ export function Rail({
         aria-expanded={expanded}
         aria-keyshortcuts={item.keys.length ? item.keys.join(' ') : undefined}
         tabIndex={tabStop === item.id ? 0 : -1}
-        onFocus={() => setStop(item.id)}
+        onFocus={(e) => {
+          setStop(item.id);
+          if (hint && e.currentTarget.matches(':focus-visible')) useNotices.getState().setHint(hint);
+        }}
+        onBlur={() => {
+          if (hint) useNotices.getState().setHint('');
+        }}
+        onMouseEnter={() => {
+          if (hint) useNotices.getState().setHint(hint);
+        }}
+        onMouseLeave={(e) => {
+          if (hint && !e.currentTarget.matches(':focus-visible')) useNotices.getState().setHint('');
+        }}
         data-rail-item={item.id}
         className={cn(
           'group relative flex h-12 w-[60px] flex-col items-center justify-center gap-0.5 rounded-md transition-colors motion-reduce:transition-none',
@@ -155,14 +171,6 @@ export function Rail({
         >
           {label}
         </span>
-        {item.keys.length > 0 && (
-          <span
-            role="tooltip"
-            className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 hidden -translate-y-1/2 whitespace-nowrap rounded-md border border-line bg-panel px-2 py-1 font-mono text-caption text-muted shadow-overlay group-hover:block group-focus-visible:block"
-          >
-            {tooltip(item, IS_MAC)}
-          </span>
-        )}
       </button>
     );
   };

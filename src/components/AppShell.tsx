@@ -193,8 +193,10 @@ export function AppShell() {
     setPanel('radiology', 'export');
     // A model result lasts until reload; the checklist keeps the step done.
     markStepDone('run-model');
-    if (viewRef.current !== 'radiology') toast('Model run finished. The result is in Review › Radiology › Export.', 'success');
-  }, [setPanel]);
+    if (viewRef.current !== 'radiology') {
+      toast('Model run finished.', 'success', { action: { label: 'Show result', run: () => openPanel('radiology', 'export') }, durationMs: 10_000 });
+    }
+  }, [setPanel, openPanel]);
   const openEvaluate = useCallback((p: PanelId<'evaluate'>) => openPanel('evaluate', p), [openPanel]);
   // A step of New comparison, or a saved comparison (`#/evaluate/<id>`).
   const routeEvaluate = useCallback(
@@ -377,7 +379,7 @@ export function AppShell() {
       />
       <AddModelSheet />
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
-      <Toaster />
+      <Toaster view={nav.view} />
     </div>
   );
 }
