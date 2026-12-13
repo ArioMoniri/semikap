@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAppStore } from '../../lib/state/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { getProfile } from '../../lib/workspace/profiles';
@@ -37,6 +37,31 @@ function Fact({ children, title }: { children: ReactNode; title?: string }) {
   );
 }
 
+/**
+ * The facts at the right end give way whole: one that would show only in part
+ * (its left end cut by the bar) is hidden instead, so no fact is half there.
+ */
+function useWholeFacts() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = ref.current;
+    if (!box || typeof ResizeObserver === 'undefined') return;
+    const look = () => {
+      const left = box.getBoundingClientRect().left;
+      for (const el of Array.from(box.children) as HTMLElement[]) {
+        el.style.visibility = '';
+        const r = el.getBoundingClientRect();
+        if (r.top >= box.getBoundingClientRect().bottom) continue; // wrapped out of sight already
+        if (r.left < left - 0.5) el.style.visibility = 'hidden';
+      }
+    };
+    const watch = new ResizeObserver(look);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, []);
+  return ref;
+}
+
 function useOnline(): boolean {
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
   useEffect(() => {
@@ -65,6 +90,7 @@ export function StatusBar() {
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const online = useOnline();
   const hint = useNotices((s) => s.hint);
+  const facts = useWholeFacts();
   const profile = profileId ? getProfile(profileId) : null;
 
   const threads = backend?.wasmThreads ?? (backend?.crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 1, 8) : 1);
@@ -96,7 +122,7 @@ export function StatusBar() {
       </div>
       <div className="flex min-w-0 shrink-[999] items-stretch justify-end">
         <StatusNotices />
-        <div className="flex h-6 min-w-0 shrink-[999] flex-wrap content-start items-stretch justify-end overflow-hidden">
+        <div ref={facts} className="flex h-6 min-w-0 shrink-[999] flex-wrap content-start items-stretch justify-end overflow-hidden">
           <Fact>Research use only</Fact>
           <Fact title={PRIVACY_NOTE}>
             {online ? 'No network uploads' : <StatusDot status="neutral">Offline · no network uploads</StatusDot>}
