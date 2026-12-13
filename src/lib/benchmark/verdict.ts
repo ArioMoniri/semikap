@@ -46,6 +46,7 @@
 
 import { MIN_RANK_UNITS, betterOf, studentTQuantile, type Adjustment, type Leaderboard, type PairComparison } from '../stats/paired-t';
 import { count, pClause, pDigitsFor } from '../ui/format';
+import { pushTo } from '../collections/group';
 
 export type VerdictChip = 'clear' | 'none' | 'equivalent' | 'too-few' | 'not-comparable';
 
@@ -536,7 +537,7 @@ function mixedSentence(verdicts: readonly MetricVerdict[]): string {
   for (const v of verdicts) {
     const o = outcome(v);
     if (o === null) continue;
-    groups.set(o, [...(groups.get(o) ?? []), v.metric.plain]);
+    pushTo(groups, o, v.metric.plain);
   }
   const part = (o: string, plains: readonly string[], clipTo?: number) => {
     if (o === 'no-difference') return `no clear difference on ${joinAnd(plains)}`;

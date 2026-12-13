@@ -20,6 +20,7 @@
 import { profileScope, type KVStore } from '../workspace/profiles';
 import { profileDataKV, type AsyncKV } from '../state/profile-data';
 import type { BackendInfo } from '../../types';
+import { pushTo } from '../collections/group';
 
 /** Time per stage, in ms. Stages a path does not have are left out. */
 export interface RuntimeTimings {
@@ -365,7 +366,7 @@ export function summarizeRuntime(samples: readonly RuntimeSample[]): RuntimeSumm
   const groups = new Map<string, RuntimeSample[]>();
   for (const s of samples) {
     const key = `${s.model.name} ${s.model.version}\u0000${environmentLabel(s)}`;
-    groups.set(key, [...(groups.get(key) ?? []), s]);
+    pushTo(groups, key, s);
   }
   return [...groups].map(([key, list]) => {
     const [model, environment] = key.split('\u0000') as [string, string];

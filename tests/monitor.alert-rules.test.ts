@@ -514,6 +514,21 @@ describe('overview status', () => {
     // 23:00 at UTC-5 is 04:00 UTC on the 11th: later than 01:00 UTC.
     expect(monitorOverview({ records: rs, entries: [], driftAlarms: [], reference: 'read' })[0]!.last30.to).toBe('2024-03-10T23:00:00-05:00');
   });
+
+  it('keeps exams at the same time in the order they came, for the versions and the latest exam (#161)', () => {
+    // Four exams at one instant written four ways, and an older one last. Expected values
+    // were produced by the code before #161 (f4d69f7), so this pins that order.
+    const rs = [
+      exam(1, '2024-03-11T04:00:00Z', 'positive', 'positive', '3.3.0'),
+      exam(2, '2024-03-10T23:00:00-05:00', 'negative', 'positive', '3.1.0'),
+      exam(3, '2024-03-11T04:00:00.000Z', 'positive', 'negative', '3.2.0'),
+      exam(4, '2024-03-01T00:00:00Z', 'negative', 'negative', '3.0.0'),
+      exam(5, '2024-03-11T04:00:00+00:00', 'positive', 'positive', '3.1.0'),
+    ];
+    const [m] = monitorOverview({ records: rs, entries: [], driftAlarms: [], reference: 'read' });
+    expect(m!.versions).toEqual(['3.0.0', '3.3.0', '3.1.0', '3.2.0']);
+    expect(m!.last30).toMatchObject({ from: '2024-03-01T00:00:00Z', to: '2024-03-11T04:00:00+00:00', exams: 5 });
+  });
 });
 
 describe('honest rule status (Phase 3, #91)', () => {

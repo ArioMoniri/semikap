@@ -19,6 +19,7 @@ import type { BenchmarkRecord } from '../benchmark/types';
 import { studentTQuantile } from '../stats/paired-t';
 import { mulberry32 } from '../stats/paired-tests';
 import { normalCdf, normalQuantile } from '../stats/normal';
+import { pushTo } from '../collections/group';
 
 /** One case's reader-to-reader Dice, one value per pair of readers. */
 export interface ReaderCaseAgreement {
@@ -159,7 +160,7 @@ export function modelsAgainstReaders(records: readonly BenchmarkRecord[], reader
   for (const r of records) {
     if (r.task !== 'segmentation' || !r.segmentation || r.segmentation.length === 0) continue;
     const key = `${r.model.name}\u0000${r.model.version}`;
-    groups.set(key, [...(groups.get(key) ?? []), r]);
+    pushTo(groups, key, r);
   }
   const out: ModelAgainstReaders[] = [];
   for (const recs of groups.values()) {
@@ -287,7 +288,15 @@ export function majorityRead(reads: ReadonlyArray<string | null | undefined>): s
 
 const avg = (xs: readonly number[]) => (xs.length ? mean(xs) : NaN);
 
-export function readersVsAi(input: ReadsInput, opts: { samples?: number; seed?: number; interval?: 'percentile' | 'bca' } = {}): ReadersVsAi {
+/** How the consensus bootstrap runs; `onProgress` hears how many resamples are done (it changes no result). */
+export interface ReadersOptions {
+  samples?: number;
+  seed?: number;
+  interval?: 'percentile' | 'bca';
+  onProgress?: (done: number, total: number) => void;
+}
+
+export function readersVsAi(input: ReadsInput, opts: ReadersOptions = {}): ReadersVsAi {
   const column = !!input.reference;
   const nCases = input.values.length;
   const k = input.readers.length;
@@ -385,32 +394,62 @@ function consensusBootstrap(
   judged: readonly (readonly boolean[])[],
   aiRight: readonly (readonly number[])[],
   readerRight: readonly (readonly number[])[],
-  opts: { samples?: number; seed?: number; interval?: 'percentile' | 'bca' }
+  opts: ReadersOptions
 ): { mean: number; low: number; high: number } {
   const n = judged.length;
   const k = judged[0]?.length ?? 0;
-  const statistic = (draw: (i: number) => number, m = n): number => {
-    const sum = new Array<number>(k).fill(0);
-    const cnt = new Array<number>(k).fill(0);
-    for (let t = 0; t < m; t++) {
-      const i = draw(t);
-      for (let j = 0; j < k; j++) {
-        if (!judged[i]![j]) continue;
-        cnt[j]!++;
-        sum[j]! += aiRight[i]![j]! - readerRight[i]![j]!;
+  // Case-by-reader matrices: whether case i is judged against reader j's
+  // reference, and the AI right minus reader j right there (-1, 0 or 1).
+  // Every sum below is a sum of these integers, so it is exact in any order:
+  // the same doubles as summing case by case, and a leave-one-out sum is the
+  // total minus the case (issue #161: O(n k) per jackknife instead of O(n² k)).
+  const on = new Uint8Array(n * k);
+  const delta = new Int8Array(n * k);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < k; j++) {
+      if (!judged[i]![j]) continue;
+      on[i * k + j] = 1;
+      delta[i * k + j] = aiRight[i]![j]! - readerRight[i]![j]!;
+    }
+  }
+  const sum = new Float64Array(k);
+  const cnt = new Int32Array(k);
+  // The mean over readers with a case of their mean δ, as mean() adds them: in reader order.
+  const statistic = (): number => {
+    let s = 0;
+    let m = 0;
+    for (let j = 0; j < k; j++) {
+      if (cnt[j]! > 0) {
+        s += sum[j]! / cnt[j]!;
+        m++;
       }
     }
-    const deltas = sum.flatMap((s, j) => (cnt[j]! > 0 ? [s / cnt[j]!] : []));
-    return deltas.length ? mean(deltas) : NaN;
+    return m ? s / m : NaN;
   };
-  const observed = statistic((t) => t);
+  const add = (i: number) => {
+    const o = i * k;
+    for (let j = 0; j < k; j++) {
+      if (!on[o + j]) continue;
+      cnt[j]!++;
+      sum[j]! += delta[o + j]!;
+    }
+  };
+  for (let i = 0; i < n; i++) add(i);
+  const totalSum = Float64Array.from(sum);
+  const totalCnt = Int32Array.from(cnt);
+  const observed = statistic();
   const rng = mulberry32(opts.seed ?? READERS_BOOTSTRAP_SEED);
   const samples = opts.samples ?? READERS_BOOTSTRAP_SAMPLES;
   const stats: number[] = [];
+  const every = Math.max(1, Math.floor(samples / 50));
   for (let b = 0; b < samples; b++) {
-    const draws = Array.from({ length: n }, () => (rng() * n) | 0);
-    const x = statistic((t) => draws[t]!);
+    // The same random stream as before: n draws per resample, in order.
+    sum.fill(0);
+    cnt.fill(0);
+    for (let t = 0; t < n; t++) add((rng() * n) | 0);
+    const x = statistic();
     if (Number.isFinite(x)) stats.push(x);
+    if (opts.onProgress && (b + 1) % every === 0) opts.onProgress(b + 1, samples);
   }
   if (n < 2 || stats.length === 0) return { mean: observed, low: NaN, high: NaN };
   stats.sort((x, y) => x - y);
@@ -421,7 +460,12 @@ function consensusBootstrap(
   const z0 = normalQuantile(Math.min(1 - 1e-9, Math.max(1e-9, below / stats.length)));
   const jack: number[] = [];
   for (let leave = 0; leave < n; leave++) {
-    const x = statistic((t) => (t < leave ? t : t + 1), n - 1);
+    const o = leave * k;
+    for (let j = 0; j < k; j++) {
+      cnt[j] = totalCnt[j]! - on[o + j]!;
+      sum[j] = totalSum[j]! - delta[o + j]!;
+    }
+    const x = statistic();
     if (Number.isFinite(x)) jack.push(x);
   }
   const jm = mean(jack);

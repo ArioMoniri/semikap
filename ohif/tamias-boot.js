@@ -26,8 +26,35 @@
  *    that window (a DICOM-SEG shown on its series, a resize during the swap)
  *    the late call threw "The stack viewport has been destroyed" as an
  *    uncaught page error. There is nothing left to render, so it is dropped.
+ * 6. Says it ran (`window.__tamiasBoot`), and records the viewer's own
+ *    scripts and stylesheets that fail to load (`window.__tamiasAssetFailures`),
+ *    from the start of the document, before the shell's bridge can watch it.
+ *    Offline, that is the evidence that the viewer cannot start; a document
+ *    that finished loading without this script having run cannot start
+ *    either (#124).
  */
 (function () {
+  // 6. This script ran; viewer files that fail to load.
+  window.__tamiasBoot = true;
+  var assetFailures = [];
+  window.__tamiasAssetFailures = assetFailures;
+  if (typeof window.addEventListener === 'function') {
+    // A script or stylesheet's error event does not bubble: listen while it travels down.
+    window.addEventListener(
+      'error',
+      function (e) {
+        var el = e && e.target;
+        if (!el || (el.tagName !== 'SCRIPT' && el.tagName !== 'LINK')) return;
+        if (el.tagName === 'LINK' && !/stylesheet/i.test(String(el.rel || ''))) return;
+        var url = String(el.src || el.href || '');
+        if (url.indexOf(window.location.origin + '/ohif/') !== 0) return;
+        assetFailures.push({ url: url, at: Date.now() });
+        if (assetFailures.length > 50) assetFailures.shift();
+      },
+      true
+    );
+  }
+
   window.PUBLIC_URL = '/ohif/';
   window.browserImportFunction = function (n) {
     return import(n);

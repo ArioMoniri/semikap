@@ -18,6 +18,7 @@ export function OptionsSummary({
   settings,
   onReset,
   title = 'Options',
+  stateLabel,
   children,
   className,
 }: {
@@ -26,6 +27,8 @@ export function OptionsSummary({
   settings: readonly OptionSetting[];
   onReset(): void;
   title?: string;
+  /** Replaces the word "Changed" in the tag when the state needs its own name, e.g. "Out of date". */
+  stateLabel?: string;
   children: ReactNode;
   className?: string;
 }) {
@@ -70,7 +73,7 @@ export function OptionsSummary({
           id={stateId}
           title={isDefault ? 'Every setting is at its default.' : `Changed: ${changed.join(', ')}`}
         >
-          {isDefault ? 'Defaults' : 'Changed'}
+          {isDefault ? 'Defaults' : (stateLabel ?? 'Changed')}
         </Tag>
         {!isDefault && (
           <Button

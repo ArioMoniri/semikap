@@ -3,7 +3,19 @@
  * display it. Nothing is written to disk or sent anywhere: the Part-10 bytes
  * become same-origin blob: URLs listed in a DICOM-JSON manifest.
  *
- * Geometry: the source affine (voxel → RAS) is flipped to DICOM LPS, then
+ * Display order: OHIF's default (stack) viewport draws a slice as stored,
+ * column index left to right and row index top to bottom, and derives its
+ * camera and orientation markers from ImageOrientationPatient. The voxels
+ * are therefore first reordered (a pure permutation / flip, see
+ * {@link displayVolume}) so the stored rows and columns follow the
+ * radiological convention a scanner writes: axial slices with patient left
+ * to the right of the column index and posterior down the rows (A at the
+ * top, patient's right on screen left), coronal L / I, sagittal P / I. The
+ * slice axis stays the file's own. The source file's grid is kept separately
+ * (LocalStudy.sourceVolumes) and every voxel mapping goes through the
+ * affines, so models, masks and exports are unaffected by the reorder.
+ *
+ * Geometry: the (reordered) affine (voxel → RAS) is flipped to DICOM LPS, then
  *   ImageOrientationPatient = unit(i column), unit(j column)
  *   PixelSpacing            = [|j column|, |i column|]   (row, column)
  *   ImagePositionPatient_k  = affine · (0, 0, k)
@@ -13,8 +25,9 @@
 
 import * as dcmjsNs from 'dcmjs';
 import { randomUid } from './uids';
-import { affineRasToLps, cross, dot, normalize, sliceGeometry } from './geometry';
+import { affineRasToLps, cross, dot, normalize, sliceGeometry, type Affine } from './geometry';
 import type { ScalarVolume, ScalarVoxels } from './volume-readers';
+import { axisCodes, reorientVolume, type AxisCode } from '../inference/orientation';
 
 interface DcmjsWriter {
   data: {
@@ -84,6 +97,39 @@ function sliceOrientationType(normal: readonly number[]): 'AXIAL' | 'CORONAL' | 
   return m === a[2] ? 'AXIAL' : m === a[1] ? 'CORONAL' : 'SAGITTAL';
 }
 
+/**
+ * Voxel order a converted series is stored in (axis code, RAS letters): the
+ * slice axis of the file, with the in-plane axes of the radiological
+ * convention for that plane. Axial: i to patient left, j to posterior (A at
+ * the top, R on screen left). Coronal: i to left, j to inferior (S at the
+ * top, R on screen left). Sagittal: i to posterior, j to inferior (S at the
+ * top, A on screen left). The same orders a scanner writes
+ * (ImageOrientationPatient 1/0/0/0/1/0, 1/0/0/0/0/-1, 0/1/0/0/0/-1).
+ */
+export function displayAxisCode(affineRas: Affine): AxisCode {
+  const k = axisCodes(affineRas)[2]!;
+  if (k === 'S' || k === 'I') return `LP${k}`;
+  if (k === 'A' || k === 'P') return `LI${k}`;
+  return `PI${k}`;
+}
+
+/** True when {@link displayVolume} reorders the voxels of a volume with this affine. */
+export function displayReorders(affineRas: Affine): boolean {
+  return axisCodes(affineRas) !== displayAxisCode(affineRas);
+}
+
+/**
+ * `vol` in display order ({@link displayAxisCode}): the same object when the
+ * file is already in that order, otherwise a permuted / flipped copy of the
+ * voxels (same array type, no interpolation) with the matching affine.
+ */
+export function displayVolume(vol: ScalarVolume): ScalarVolume {
+  if (!displayReorders(vol.affineRas)) return vol;
+  const Ctor = vol.voxels.constructor as new (n: number) => ScalarVoxels;
+  const out = reorientVolume(vol, displayAxisCode(vol.affineRas), (n) => new Ctor(n));
+  return { voxels: out.voxels as ScalarVoxels, dims: out.dims, affineRas: out.affineRas };
+}
+
 export interface ConvertOptions {
   /** Source file name; used as study/series description. */
   name: string;
@@ -118,8 +164,9 @@ const ds6 = (v: number) => {
   return Object.is(r, -0) ? 0 : r;
 };
 
-export function volumeToDicomSeries(vol: ScalarVolume, opts: ConvertOptions): ConvertedSeries {
+export function volumeToDicomSeries(source: ScalarVolume, opts: ConvertOptions): ConvertedSeries {
   const uid = opts.uid ?? randomUid;
+  const vol = displayVolume(source);
   const [nx, ny, nz] = vol.dims;
   const lps = affineRasToLps(vol.affineRas);
   const geo = sliceGeometry(lps, nz);

@@ -19,6 +19,7 @@ import type { StoredDicomDataset } from '../datasets/dicom-manifest';
 import { exportDeidentificationMethod, exportStudyDate, summarizeDicomManifest } from '../datasets/dicom-manifest';
 import type { DatasetLockV2 } from '../datasets/lock';
 import type { ModelRecord } from '../registry/model-record';
+import { pushTo } from '../collections/group';
 
 export type ClaimStatus = 'filled' | 'partial' | 'authors';
 
@@ -224,7 +225,7 @@ const performance: Fill = (c) => {
   const byModel = new Map<string, number[]>();
   for (const r of segRecords(c)) {
     const k = `${r.model.name} ${r.model.version}`;
-    byModel.set(k, [...(byModel.get(k) ?? []), mean(r.segmentation!.map((s) => s.dice))]);
+    pushTo(byModel, k, mean(r.segmentation!.map((s) => s.dice)));
   }
   for (const [k, d] of byModel) lines.push(`${k}: mean Dice ${fmt(mean(d))} over ${d.length} cases`);
   for (const r of clsRecords(c)) {

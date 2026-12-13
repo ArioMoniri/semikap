@@ -23,7 +23,7 @@
 import { useMemo } from 'react';
 import { Download } from 'lucide-react';
 import type { Comparison } from '../../lib/benchmark/comparisons';
-import { readersVsAi, type ReadersVsAi } from '../../lib/agreement/reader-band';
+import type { ReadersVsAi } from '../../lib/agreement/reader-band';
 import { caseAgreement } from '../../lib/agreement/case-reads';
 import { readsExportCsv, type ReadsTable } from '../../lib/benchmark/reads';
 import { readersMeta, readersVerdict, READERS_CHIP_STATUS, READERS_MRMC_LINE, type ReadersVerdict } from '../../lib/benchmark/readers-verdict';
@@ -39,6 +39,7 @@ import { Table, THead, Th, Td, Tr } from '../ui/Table';
 import { Term } from '../ui/Term';
 import type { TermId } from '../../lib/ui/glossary';
 import { useReads } from './useReads';
+import { useStatsJob, type StatsJobState } from '../useStatsJob';
 
 const pct = (x: number) => (Number.isFinite(x) ? `${(x * 100).toFixed(1)}%` : '—');
 const signedPts = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(1)} points`;
@@ -88,16 +89,49 @@ function RangeDot({ r, v, aiName }: { r: ReadersVsAi; v: ReadersVerdict; aiName:
   );
 }
 
-function Loaded({ reads, name }: { reads: ReadsTable; name: string }) {
-  const r = useMemo(
-    () => readersVsAi({ readers: reads.readers, values: reads.values, ai: reads.ai.values, reference: reads.reference }),
-    [reads]
+/** The comparison as a stats job: it runs in the stats worker, off the page (issue #161). */
+const readersJob = (reads: ReadsTable) =>
+  ({ kind: 'readersVsAi', input: { readers: reads.readers, values: reads.values, ai: reads.ai.values, reference: reads.reference } }) as const;
+
+/** While the comparison is worked out: what is happening, how far it is, and Cancel; after a cancel, start it again. */
+function Working({ job }: { job: Exclude<StatsJobState<unknown>, { status: 'done' }> }) {
+  return (
+    <section aria-label="Summary" className="space-y-2 rounded-sm border border-line bg-panel p-4" data-testid="readers-working">
+      {job.status === 'working' ? (
+        <>
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-body text-muted" role="status">
+              Working out the interval…
+            </p>
+            <Button size="xs" variant="ghost" onClick={job.cancel}>
+              Cancel
+            </Button>
+          </div>
+          <progress className="h-1 w-full max-w-[320px] accent-accent" aria-label="Working out the interval" max={1} value={job.progress} />
+        </>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-body text-muted" role={job.status === 'error' ? 'alert' : 'status'}>
+            {job.status === 'error' ? `The interval could not be worked out: ${job.message}` : 'The interval was not worked out.'}
+          </p>
+          <Button size="xs" variant="secondary" onClick={job.retry}>
+            Work it out
+          </Button>
+        </div>
+      )}
+    </section>
   );
-  const v = readersVerdict(r);
+}
+
+export function ReadersResultLoaded({ reads, name }: { reads: ReadsTable; name: string }) {
+  const job = useStatsJob(reads, readersJob);
   const between = useMemo(
     () => caseAgreement({ readers: reads.readers, caseIds: reads.cases, values: reads.values }, 'categories'),
     [reads]
   );
+  if (job.status !== 'done') return <Working job={job} />;
+  const r = job.result;
+  const v = readersVerdict(r);
   const stats = between.kind === 'categories' ? between : null;
 
   return (
@@ -221,7 +255,7 @@ export function ReadersResult({ comparison: c }: { comparison: Comparison }) {
   if (!reads) {
     return <EmptyState title="This comparison's reads are no longer kept">Import the table again and set up a new comparison.</EmptyState>;
   }
-  return <Loaded reads={reads} name={c.models[0]?.name ?? reads.ai.name} />;
+  return <ReadersResultLoaded reads={reads} name={c.models[0]?.name ?? reads.ai.name} />;
 }
 
 /** `text` with a Term on `words`, so a long sentence wraps as text and only a short phrase is the Term. */

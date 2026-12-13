@@ -20,6 +20,92 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   then the pace of the last 5 steps; rounded to minutes ("under a minute left", "about 15 min
   left", "more than 12 h left"), never negative, hidden when the run stalls or the estimate
   passes two days.
+- **Review › Run: match a model's labels to your label list (#128).** With a label list in use, a
+  model of two or more labels opens "Match labels" when you press Run. Each of your labels gets a
+  row; the model's labels are matched by name, by another name the list gives, by side written
+  another way ("kidney_left" for "Left kidney"; a left and right pair goes into one label without a
+  side) and as singular or plural. The sheet says "N of M matched automatically" and puts the rows
+  with no match first, each with an icon and the words "No match". A row can take several model
+  labels (they become one segment), or be left empty (no segment). Model labels you do not use are
+  listed under "Model labels not used" and left out of the result; after the run a line names them.
+  The result carries the list's names, numbers, colours and codes. The mapping is kept for that
+  model and that label list, in your profile on this device, so the next run starts at once; the
+  Run options show "Mapping saved" with "Change" to open it again and Reset to forget it. The saved
+  mapping keeps the names of your labels and of the model's labels, and follows the names: the
+  same model with its labels in another order fills the same labels. If a label it uses is retired
+  or renamed, or the model's labels change, the row reads "old" (opened: "Out of date") and Run
+  shows the sheet again with what changed marked, instead of dropping voxels or filling a label
+  by number. A model label another row uses moves only when you choose it (Enter, or leaving the
+  field), not while you browse a list with the arrow keys; the sheet then says what moved. With no
+  label list, or a model of one label, Run starts as before. A small test model with five labels
+  for the example head and neck CT is in `examples/label-mapping` (intensity bands, test only, not
+  a clinical model; `scripts/build_vessel_bands_onnx.py`).
+- **Review › Radiology › Export: label volumes for every segmentation (#131).** The label table is
+  shown for any segmentation, including one drawn by hand with no model run (it used to appear
+  only after a run). Columns: label, volume in mL, slices (first to last, as the stack position
+  the viewer shows; with the slice count when slices in between are empty, "1–154 (3 slices)")
+  and origin: "tool", "tool, edited", "assisted", "hand", or "not recorded" when TAMIAS has no
+  record of how the label was made (the viewer's own brush and tools, or a segmentation opened
+  from a file, a model's DICOM-SEG included). "Copy" puts the table on the clipboard as
+  tab-separated rows, with the label value, voxels and slice count as well. "Save labels file
+  (JSON)" writes `<mask>_seg.labels.json` to keep next to the NIfTI mask: value, name, colour,
+  codes from the label list, voxels, mL, slices along the viewer's stack and along the saved
+  mask's own third axis, and origin per label, the grid's size and spacing, the mask's size and
+  the app version, and nothing about the patient (`tamias.labels.v1`, described in
+  `docs/EVALUATION.md`). Volume is voxels times the voxel volume of the source grid: the file's
+  own affine for a NIfTI or NRRD source (the converted series the viewer shows keeps six
+  decimals), and the distance between slice planes when a stack is tilted. When the slices are
+  unevenly spaced, all lie at one position, or there is one slice only, the table shows voxels
+  with the spacing warning instead of mL. After an edit the table says it is updating until the
+  new numbers are read. The table is read only while the Export step is on screen. The count is
+  done in short chunks; reading the mask from the viewer and checking the origins after an edit
+  are not, and take a moment on a large volume. The NIfTI mask itself is unchanged.
+- **A real, openly licensed chest CT for the examples (part of #143).** `examples/real/chest_ct.nii.gz`
+  (2.35 MB, 256 × 196 × 41 voxels at 1.32 × 1.32 × 5 mm, int16 Hounsfield units) is derived from one CT
+  series of the collection Lung-PET-CT-Dx in the public archive IDC, licence CC BY 4.0.
+  `scripts/build_real_example_ct.py` downloads the series, crops it to the body, keeps 41 of 52
+  slices (none with the chin), averages 2 × 2 in-plane and prints the SHA-256; `--check` rebuilds
+  and compares. `examples/real/README.md` gives the attribution text, citations and derivation,
+  `examples/real/SOURCES.json` the archive's records for the series and the hashes. The file is
+  not offered in the app yet, and the app gains no network call. `tests/real-example-ct.test.ts`
+  checks the hash, the grid against the DICOM geometry, the orientation by anatomy, the Hounsfield
+  values, and that no header field or record can name a person.
+
+- **Chart kit (#126).** Four building blocks for the charts to come (slice map, reader agreement
+  by slice, label statistics); no screen uses them yet. `HeatGrid` prints the value in every cell
+  and picks light or dark text by the cell's lightness (at least 4.5:1 in both themes). `SliceStrip`
+  draws rows of cells along the slices with a line at the current slice; a cell's shape (solid,
+  hollow, hatched, dotted) carries its meaning, not its colour, and a key in the drawing names each
+  shape. `DotStrip` draws one dot per case on a linear or log axis with a median tick and a spread
+  bar, and says how many cases each row has. Each takes plain data and a `summary` that is its
+  accessible name; every cell or dot is reachable with the keyboard (one Tab stop per chart, then
+  the arrow keys, Home and End) and shows the same tooltip on focus as on hover.
+  - Charts are never scaled: each measures the room it has and lays itself out again, so text
+    stays 11 or 12 px from a 320 px panel up; `width` is the widest a chart is drawn. A chart too
+    wide for its panel scrolls in its own box.
+  - Slices are counted from 1 wherever a person reads them, as the viewer does ("78/154");
+    `sliceNumber` is the one place that says so. With more slices than pixels, slices share
+    columns and the chart says so ("1 column = 4 slices (the last one 6); the table lists each
+    slice."). A single gap still shows, and so does a slice a row has no cell for: its column is
+    hollow and names the slice ("gap on slice 2502", "nothing on slice 79"). A click on a column and
+    Enter on it open that same slice.
+  - A value outside the axis is drawn at the edge with a triangle and "Off scale" in the key, and a
+    spread bar that runs past the axis ends in the same triangle; a value that is not a number or
+    is infinite is left out, counted in a note, and reads "–" in the table.
+  - A heat grid's `domain` may be given high end first for a measure where lower is better: the
+    ramp is turned round and the scale reads in that order.
+  - Cells and dots that can be selected answer a click sent by a screen reader as they answer
+    Enter.
+  - `quantile` gives the median and percentiles numpy gives by default.
+  - `ChartFrame` adds the heading, a caption and a menu: Show as table (every plotted value, 500
+    rows at a time, with First, Earlier rows, Later rows and Last; paging never drops keyboard
+    focus), Download image (PNG at twice the size, with the title, the caption and clear space
+    around, painted on this device with no network request) and Download data (CSV with a
+    byte-order mark; text a spreadsheet would run as a formula is made plain text; numbers are
+    written in full, and a column is rounded only when its caller sets `csvPrecision`).
+  - New one-hue colour tokens `--ramp-1` to `--ramp-5` with their text colours `--ramp-ink-1` to
+    `--ramp-ink-5`, for both themes; no status colour is reused. `downloadText` gains an opt-in
+    `{ bom: true }`; existing downloads are unchanged.
 - **Evaluate › Readers vs AI (#98).** Step 1's Readers vs AI is available. Step 2 imports a table of
   case-level reads from a local file (a row per case, a column per reader, one for the AI and an
   optional reference; "Download template"), or "Use the example reads": 40 made-up cases that come
@@ -398,8 +484,75 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - Accrual and completeness, concordance by use case and algorithm per month with Wilson 95%
     intervals, and a concordant/discordant case list with CSV download, on the Monitoring page.
   - Ages built from years now use the dashboard age groups (<18, 18-29, ..., 70+).
+- **Viewer bridge: slices and plane writes (#125).** For the tools that build on it; no screen
+  changes yet. `goToSlice(k)` shows a slice of the active viewport and says when `k` was out of
+  range. `subscribe` sends `slice-changed` (index and axis) once per change, not per redraw. Slice
+  numbers count planes of the series grid on stack and three-plane views alike.
+  `writePlaneIntoSegmentation` writes a slice mask into one label of a segmentation that exists,
+  in place: `fill-empty-and-same` adds to the label and never erases a voxel, `replace` makes the
+  label on that plane exactly the mask. A label value that is not a segment yet adds one with its
+  name and colour. `removeSegmentation` removes a segmentation and frees its label images. A plane
+  a tool wrote is reported as semi-automatic, and as edited once a person changes it. A
+  segmentation id from before the viewer restarted fails with a plain message; nothing is written.
+  A segmentation can be marked as a tool's scratch layer.
+  After review: a plane write is one step of the viewer's undo history, in order with brush strokes
+  (`writePlanesIntoSegmentation` writes several planes as one step, one repaint, one event).
+  `readSegmentationPlane` reads one plane back. `goToSlice` and `getSliceInfo` take a `viewportId`,
+  and `getSliceInfo` / `readerSliceNumber` give the slice number the viewer's overlay shows.
+  Events say who made a change (`source`, `token`); the viewer's late statistics echo of a bridge
+  write is not passed on. A segment a tool wrote into that holds a person's voxels stays
+  semi-automatic and edited, and names every algorithm that wrote into it. Scratch layers stay out
+  of the app's lists, Export and the close-study warning, cannot be exported, and are the only ones
+  `removeSegmentation` removes unless told otherwise. Plane indices that are not whole numbers and
+  masks that hold anything but 0 and 1 are refused before anything is written.
+- **Measurement list from the viewer.** `listMeasurements()` gave "[object Object]" as a
+  measurement's value, because OHIF 3.13 keeps the text as two lists of lines. It now gives the
+  value the viewer shows ("37.9 mm"), with the viewer's second line apart. Each row also says
+  which slice and plane the mark is on (axial, coronal, sagittal or oblique) and carries the
+  numbers behind the text with their units: length and width for line tools; area, mean, SD and
+  max for regions, and the slice number the reader sees. Raw floating point in the text is rounded
+  and a line with no number yet (NaN) is left out. No study, series or image identifier is passed on.
 
 ### Changed
+
+- **No more freezes in Monitor, Evaluate analysis, the Leaderboard and Readers vs AI on large tables
+  (#161).** Results are the same to the bit (golden tests in `tests/perf-golden.test.ts` on seeded
+  tables up to 50,000 rows and the example results, captured before the change). Thirteen group-bys
+  that copied the whole group on every insert now append (`src/lib/collections/group.ts`); Monitor
+  sorts by date with each date parsed once. The Analysis page keeps each of its parts until its own
+  inputs change, and the Leaderboard's answer is reused when the page is shown again. The Readers vs
+  AI jackknife is linear (totals minus the left-out case on typed arrays), and the bootstrap and the
+  permutation test run in a new stats worker with progress and Cancel ("Working out the interval…"),
+  in the page where no worker starts. Saving results writes only the new lines to the end of the
+  results file instead of reading, parsing and rewriting it; the browser still copies the file to
+  commit the write, so an append still takes longer as the file grows (2.7 to 5.4 times faster than
+  before in Chromium). A last line cut short by a crash is skipped and the next append starts on
+  a new line; a file that cannot be read is left alone, and a write the browser committed is not
+  written twice. Timing tests compare against a baseline measured in the same test instead of
+  wall-clock limits.
+- **Pathology: the example is a real slide, and one click opens it (#141, part of #143).** The
+  drawn 512 px tile is gone. The example is a real H&E section of colon tissue from the public
+  CPTAC-COAD collection in the NCI Imaging Data Commons (CC BY 4.0), one low-power level of the
+  slide cropped to 2560 x 1024 px at 4 µm/px and saved as a 494 KB JPEG with no metadata and no
+  label image. Source, series ids, licence, credit and the exact steps are in
+  `examples/pathology/README.md` and, with the licence evidence, in `examples/pathology/SOURCES.json`
+  (no case id, age, sex or dates); `scripts/build_pathology_example.py` rebuilds the file. It comes
+  with the app and is on the device after the first visit, so it opens offline. Home has it one
+  click away ("Open the example tissue slide", first of the "Also:" links). That link, "Open the
+  example" in the empty viewer, Examples' one row and the palette's command open the slide and its
+  model at once, then the row shows one next step, "Run on whole slide", with focus
+  on it; after the run Export is shown and the row leads to the result. The row gives the source
+  and licence, with the credit behind "Credit". Get started counts the slide and its run as steps
+  1 and 2. The example model (`scripts/build_tissue_mask_onnx.py`) now marks everything darker
+  than bare glass, which is the section on a real slide (about 36% of this one), and reads the
+  slide at its own 4 µm/px. The files that come with the app grow from about 530 KB to about 800 KB.
+  The licence name in the row and in Details links to the licence text, and a result JSON of a run
+  on the example carries its source and credit. Asking for the example from Home, the palette or
+  Recent while another slide has brush strokes, a measurement or a SAM mask now asks "Replace the
+  open slide?" first; Cancel keeps everything. Focus reaches "Run on whole slide" in the same frame
+  as the button. A file name with markup or direction controls is shown as plain text in an
+  error and can no longer turn the sentence around. Offline, a run says only the model runtime is
+  missing. The source record no longer keeps the study id or the archive's storage ids.
 
 - **Evaluate › Readers vs AI: the interval of the difference is BCa (#116).** With the readers'
   majority as the reference, the 95% case bootstrap interval is now bias-corrected and accelerated
@@ -481,6 +634,68 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **NIfTI studies open the right way round (#150).** A NIfTI whose voxels are not stored in DICOM
+  order (CT_AVM and most converters write RAS) opened turned 180°: P at the top, the patient's left
+  on screen left, and only an MPR round trip showed A at the top. The viewer's first (stack) view
+  draws a slice as stored, so the converter now stores each slice in the order a scanner writes it
+  (axial: A at the top, R on screen left; coronal and sagittal: H at the top) and keeps the file's
+  slice axis. Models, masks, SAM prompts, measurements and both exports still go through the
+  affines, so they land on the same file voxels; reordered files get new derived UIDs, so a
+  DICOM-SEG saved by an earlier version for such a file does not load mirrored. Foundation models
+  given the open series now get its slices the way the viewer shows them.
+  `tests/nifti-display-orientation.test.ts` and `e2e/nifti-orientation.spec.ts` (CT_AVM and the
+  chest CT) check it.
+  **Upgrade note.** This affects NIfTI and NRRD files whose voxels were not already in display
+  order (CT_AVM; files already in it, such as the chest CT, keep their UIDs and their old SEGs). A
+  DICOM-SEG saved by an earlier version for such a file no longer opens with it: the image opens
+  without it and a message says why. Open the old SEG together with the "Converted DICOM series"
+  zip exported at the same time, which still works, or draw it again. Evaluate refuses a DICOM-SEG
+  reference made for another series or frame of reference, and embedding drift notes when a saved
+  series baseline was computed before the slices were turned (new sets record their slice order).
+  `tests/orientation-upgrade.test.ts` checks these.
+- **Pathology: the slide picker stays in its box, and a slide that cannot be opened is said once
+  (#141).** "Open slide" and "Open folder" sit on their own line and wrap, so neither leaves the
+  dashed box at any panel width; the formats are one paragraph under them. A file that cannot be
+  opened is reported under the picker in the same inline style as Radiology, once: the sentence
+  names the file once ("notes.txt is not a supported slide."), a long name is cut in the middle
+  with the whole name one press away, the list of formats or the advice is behind "Supported
+  formats" or "What to try", and Dismiss is a 24 px button that hands focus back to the picker.
+  The red box at the top of the panel, which repeated the name and the whole explanation, is gone.
+
+- **Model runs on a study smaller than the model's patch gave a wrong mask (#148).** Where a
+  sliding-window model's patch was larger than the study along an axis, the part of the patch past
+  the volume was read and written with flat indexes: one label's output landed on the next
+  label's first slices and rows ran on into the next row. The volume now sits in the middle of the
+  patch, the rest is padded and only the volume's voxels are written back. Padding is the
+  constant 0 by default, as in MONAI and nnU-Net; a manifest can set `"inference": {…,
+  "padding": "edge"}` (copies of the nearest voxel) or `{"mode": "constant", "value": <number>}`,
+  in the model's input space (docs/MODEL_LOADING.md, section 11); other values are refused when
+  the model is added. With the test kit's threshold model (one voxel at a time, so the same with
+  any padding): the app's example scan, 56 slices, 54,314 voxels before, now the 17,206 over
+  150 HU; a real 41-slice chest CT, 578,837 before, now 89,644 (776.7 mL); a 40-slice slab of the
+  real head and neck CT, 706,754 before, now 33,596. **Studies at least as large as the patch on
+  every axis give the same result, bit for bit, with any padding.**
+  **Results to run again:** earlier results (single run, batch, exported mask, Dice, volume) of a
+  sliding-window model on a study with fewer voxels than the patch on one of the model's axes:
+  voxel count × voxel size ÷ manifest `spacing`, rounded, on the axes after the manifest's
+  `orientation`. Stored results do not record the study's size. Whole-volume and pathology models
+  are not affected. A model output not the size of its patch, a volume that does not match its
+  grid, a patch that is not a whole number of at least 1, and more than 256 classes (a mask holds
+  labels 0 to 255) are now refused with a message.
+- **A study opened offline after using the viewer online no longer says "Connect once" (#124).**
+  Opening the same study again restarts the viewer. The check for a viewer that cannot start
+  offline, set when the earlier viewer document loaded, could fire while the new one was starting,
+  and the open failed with "Connect once to download the viewer and model runtime" although every
+  file the viewer used was cached. The check now ends once its document has started, or when
+  another document replaces it. The bridge also took 8 s without the viewer starting, or without a
+  study appearing, as proof that it cannot: on a busy machine a viewer that starts fine can take
+  that long. It now says "Connect once" only on real evidence: a viewer script or stylesheet that
+  failed to load, the browser's error page, or a viewer page whose first script never ran.
+- **An IDC DICOM-SEG opens on a slow connection (#124).** Opened with its CT, the SEG's own data
+  can arrive well before the CT's. After 5 s the viewer took it for a SEG opened alone and failed
+  with "the viewer loaded only a DICOM-SEG series, which has no images of its own". It now waits
+  while a series it asked for has not arrived, and only gives up when nothing new came for 5 s. If
+  the image series never arrives, the message says that only the SEG did and which series did not.
 - **Layout and wording polish (#119).** Library's table keeps a licence id such as "CC0-1.0" on one
   line. In Settings only the current section looks current: it takes the accent colour, as in the
   rail, so a section under the pointer no longer looks selected too. A Readers vs AI comparison's
