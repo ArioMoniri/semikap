@@ -11,7 +11,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **`zscore_volume` normalisation for segmentation models (ported from 0.16.2).** A model
   manifest can ask for nnU-Net's per-study z-score (`{"type": "zscore_volume"}`, optionally with
   `"clip": [low, high]`), so nnU-Net models that use it can be added; before, their manifest was
-  refused. See docs/MODEL_LOADING.md §13.
+  refused. The statistics are taken after resampling to the model's spacing, as 0.16.2 did;
+  nnU-Net takes them before. On the example CTs that changes a voxel's value by up to 0.33
+  (CT_AVM, to 1 mm) and 0.07 (chest CT) standard deviations. A `mean` or `std` beside it is
+  ignored, and adding the model says so. See docs/MODEL_LOADING.md §13.
 
 - **Evaluate: label statistics across cases (#134).** A closed section "Labels in this set" under
   a comparison's Subgroups › More analysis (and Evaluate › Analysis, pooled over every result set
@@ -545,8 +548,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Surface distances (HD95, ASSD) are much faster on large masks (ported from 0.16.2).** They
   now come from an exact distance transform instead of comparing every pair of surface voxels:
   on the example CT's grid (256 × 242 × 154) with a shifted copy of a thresholded mask, about 2 s
-  instead of 10 s to 75 s, with the same numbers. Masks where one side is empty give the same
-  result as before.
+  instead of 10 s to 75 s, with the same numbers. It needs 4 bytes per voxel of the region the
+  two surfaces span. Masks where one side is empty give the same result as before.
 
 - **README rewritten against the app as it is now,** with new screenshots of the real example images
   (chest CT, head and neck CT angiogram, colon slide). The old empty-workspace screenshots, which
@@ -675,9 +678,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   runtime no longer keeps its peak memory. Many runs in a row (Batch, Run on images) should no
   longer build up memory, which in the Linux desktop app could close the page.
 
-- **Chart, table and record downloads in Safari and the desktop app (ported from 0.16.2).** The
-  file's temporary address is now released a minute after the download starts instead of at
-  once, which WebKit can treat as a cancelled download. Not yet checked in a WebKit browser.
+- **Downloads in Safari and the desktop app (ported from 0.16.2).** The file's temporary address
+  is now released a minute after the download starts instead of at once, which WebKit can treat
+  as a cancelled download. This covers every download the app makes, including the comparison
+  bundle, the results template, the Evaluate CSV, JSON and report files, and pathology exports
+  where the browser cannot open a save dialog. Not yet checked in a WebKit browser.
 
 - **Evaluate reads a DICOM-SEG reference correctly (#174).** A DICOM-SEG given as the reference
   in Score cases was read in frame order, ignoring where each frame lies, and an 8-bit SEG was read

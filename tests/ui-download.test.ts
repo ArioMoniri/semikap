@@ -7,6 +7,8 @@
  * to its native download handler after click() returns. Revoking the URL straight after
  * click() cancels that download, so the URL is revoked a minute later instead.
  */
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { downloadBlob, downloadText } from '../src/lib/ui/download';
 
@@ -74,5 +76,20 @@ describe('downloadBlob / downloadText: the object URL is revoked late', () => {
     expect(revoke).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(revoke.mock.calls).toEqual([['blob:1'], ['blob:2']]);
+  });
+});
+
+describe('every download goes through the helper', () => {
+  it('no other file revokes an object URL itself (the viewer bridge frees its own image URLs, not downloads)', () => {
+    const walk = (dir: string): string[] =>
+      readdirSync(dir).flatMap((f) => {
+        const p = join(dir, f);
+        return statSync(p).isDirectory() ? walk(p) : /\.tsx?$/.test(p) ? [p] : [];
+      });
+    const revoking = walk('src')
+      .filter((f) => /URL\.revokeObjectURL\(/.test(readFileSync(f, 'utf8')))
+      .map((f) => f.replace(/\\/g, '/'))
+      .sort();
+    expect(revoking).toEqual(['src/lib/ohif/bridge.ts', 'src/lib/ui/download.ts']);
   });
 });

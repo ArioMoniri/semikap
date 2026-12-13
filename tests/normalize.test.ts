@@ -1,8 +1,11 @@
 /**
  * `zscore_volume` normalisation (ported from the released line, v0.16.2 commit 65c85e1):
- * nnU-Net's ZScoreNormalization for CT and MR, where each volume is standardised with its
- * own mean and standard deviation, optionally after clipping to a range. nnU-Net models
- * exported for TAMIAS name it in their manifest; before this the manifest was refused.
+ * nnU-Net's ZScoreNormalization, where each volume is standardised with its own mean and
+ * standard deviation, optionally after clipping to a range. nnU-Net's default for CT is
+ * CTNormalization (fixed dataset statistics, in TAMIAS a `zscore` with a fixed mean and
+ * std); ZScoreNormalization is its default for other modalities, and any model whose
+ * plans name it uses it. Before this such a manifest was refused. TAMIAS takes the
+ * statistics on the resampled volume (as v0.16.2 did); see docs/MODEL_LOADING.md §13.
  *
  * The arrays are MADE UP and tiny (3 or 4 values) so the expected numbers can be worked out
  * by hand.
@@ -11,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { normalize, preparePreprocessing } from '../src/lib/inference/preprocess';
 import { parseManifest } from '../src/lib/inference/manifest';
+import { checkModelFiles, chosenFiles } from '../src/lib/registry/add-model';
 import type { ModelManifest } from '../src/types';
 
 const base = () => JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8')) as Record<string, unknown>;
@@ -62,5 +66,29 @@ describe('zscore_volume normalisation', () => {
 
   it('the error for an unknown type lists zscore_volume', () => {
     expect(() => parseManifest({ ...base(), normalization: { type: 'percentile' } })).toThrow(/zscore_volume/);
+  });
+
+  it('adding a model: a zscore_volume manifest that also gives a mean or std gets a warning that they are ignored', async () => {
+    const onnx = new File([readFileSync('examples/threshold_seg.onnx')], 'threshold_seg.onnx');
+    const lines = async (normalization: unknown) => {
+      const manifest = new File([JSON.stringify({ ...base(), normalization })], 'm.json');
+      const c = await checkModelFiles(chosenFiles([manifest, onnx]));
+      if (c.state !== 'ready') throw new Error(`not ready: ${c.state}`);
+      return c.lines;
+    };
+    const ignored = /mean and std .*ignored/;
+    for (const n of [
+      { type: 'zscore_volume', mean: -500, std: 495 },
+      { type: 'zscore_volume', std: 495 },
+      { type: 'zscore_volume', mean: 0, clip: [-100, 200] },
+    ]) {
+      const warn = (await lines(n)).filter((l) => ignored.test(l.text));
+      expect(warn).toHaveLength(1);
+      expect(warn[0]!.tone).toBe('warning');
+      expect(warn[0]!.text.length).toBeLessThanOrEqual(120);
+    }
+    for (const n of [{ type: 'zscore_volume' }, { type: 'zscore', mean: -500, std: 495 }]) {
+      expect((await lines(n)).some((l) => ignored.test(l.text))).toBe(false);
+    }
   });
 });

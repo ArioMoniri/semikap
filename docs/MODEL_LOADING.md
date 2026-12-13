@@ -345,13 +345,26 @@ manifest `spacing`.
 | `"minmax"` | `min`, `max` | (x − min) / (max − min) |
 | `"none"` | none | x, unchanged |
 
-`zscore_volume` is nnU-Net's `ZScoreNormalization`, for a model whose nnU-Net
-plans name it: each study is standardised with its own statistics. TAMIAS
-always takes them over the whole volume, as nnU-Net does when the plans say
-`use_mask_for_norm: false`; with `true`, nnU-Net takes them inside the
-non-zero region only, so such a model can see slightly different values here.
-A volume whose voxels are all equal becomes all zeros. A missing or unknown `type`, or a `clip` that is not two
-numbers with low < high, is refused when the model is added.
+`zscore_volume` is nnU-Net's `ZScoreNormalization`, its default for modalities
+other than CT (for CT nnU-Net defaults to `CTNormalization`, which uses fixed
+dataset statistics: a `zscore` with a fixed mean and std here), and used by any
+model whose nnU-Net plans name it. Each study is standardised with its own
+statistics. Two differences from nnU-Net:
+
+- **Order.** TAMIAS takes the mean and standard deviation of the volume after
+  it has been resampled to the manifest `spacing`, as v0.16.2 did. nnU-Net
+  normalises on the image's own grid and then resamples. Interpolation changes
+  the statistics a little: measured on the example CT (`CT_AVM.nii.gz`,
+  resampled to 1 mm) the two orders differ by up to 0.33 standard deviations
+  at a voxel, and on the chest CT (to 1.5 × 1.5 × 3 mm) by up to 0.07.
+- **Region.** TAMIAS always uses the whole volume, as nnU-Net does when the
+  plans say `use_mask_for_norm: false`; with `true`, nnU-Net uses the non-zero
+  region only.
+
+A volume whose voxels are all equal becomes all zeros. A `mean` or `std` given
+beside `zscore_volume` is ignored, and adding the model says so. A missing or
+unknown `type`, or a `clip` that is not two numbers with low < high, is refused
+when the model is added.
 
 ```json
 "normalization": { "type": "zscore_volume", "clip": [-1000, 1000] }

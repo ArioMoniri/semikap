@@ -2,6 +2,22 @@ import type { ModelManifest, PaddingSpec } from '../../types';
 import { isModelOrientation } from './orientation';
 
 /**
+ * Things in a radiology manifest that are accepted but do nothing, said as
+ * plain warning lines when the model is added. `zscore_volume` takes each
+ * study's own mean and standard deviation, so a `mean` or `std` beside it is
+ * ignored.
+ */
+export function manifestWarnings(raw: unknown): string[] {
+  const norm = (raw as { normalization?: unknown } | null)?.normalization;
+  if (typeof norm !== 'object' || norm === null) return [];
+  const n = norm as Record<string, unknown>;
+  if (n.type === 'zscore_volume' && ('mean' in n || 'std' in n)) {
+    return ["zscore_volume uses each study's own mean and standard deviation: the manifest's mean and std are ignored."];
+  }
+  return [];
+}
+
+/**
  * Validate a parsed JSON object as a ModelManifest. Throws with a precise
  * error message on the first malformed field. This is intentionally strict;
  * the manifest drives every preprocessing decision and a silent default

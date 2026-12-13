@@ -68,4 +68,36 @@ describe('sliding window: per-patch tensors are disposed', () => {
     expect(run).toHaveBeenCalledTimes(1);
     expect(disposed).toEqual({ inputs: 1, outputs: 1 });
   });
+
+  it('disposes the patch tensors when the output is refused (wrong shape, or a class count that changes)', async () => {
+    // A model that returns 4 axes instead of 5: refused at the first patch.
+    const wrongShape = countingSession();
+    wrongShape.run.mockImplementationOnce(async (feeds: Record<string, FakeTensor>) => {
+      const inp = feeds.x!;
+      const own = inp.dispose?.bind(inp);
+      inp.dispose = () => {
+        wrongShape.disposed.inputs++;
+        own?.();
+      };
+      return { y: { data: new Float32Array(64), dims: [2, 4, 4, 4], dispose: () => wrongShape.disposed.outputs++ } };
+    });
+    await expect(
+      slidingWindowInference(wrongShape.session as never, new Float32Array(64), [4, 4, 4], { patch: [4, 4, 4], overlap: 0 })
+    ).rejects.toThrow(/4 axes, not 5/);
+    expect(wrongShape.disposed).toEqual({ inputs: 1, outputs: 1 });
+
+    // Two classes at the first patch, three at the second: refused at the second.
+    const changing = countingSession();
+    const first = changing.run.getMockImplementation()!;
+    changing.run.mockImplementationOnce(first).mockImplementationOnce(async (feeds: Record<string, FakeTensor>) => {
+      const out = await first(feeds);
+      const [, , Z, Y, X] = out.y.dims as number[];
+      return { y: { ...out.y, data: new Float32Array(3 * X! * Y! * Z!), dims: [1, 3, Z!, Y!, X!] } };
+    });
+    await expect(
+      slidingWindowInference(changing.session as never, new Float32Array(512), [8, 8, 8], { patch: [4, 4, 4], overlap: 0 })
+    ).rejects.toThrow(/2 classes for one patch and 3 for another/);
+    expect(changing.run).toHaveBeenCalledTimes(2);
+    expect(changing.disposed).toEqual({ inputs: 2, outputs: 2 });
+  });
 });
