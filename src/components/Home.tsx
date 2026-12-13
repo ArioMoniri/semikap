@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowRight,
   Boxes,
+  ChevronRight,
   Circle,
   CircleCheck,
   File,
@@ -39,6 +40,7 @@ import {
   checklistSignals,
   checklistView,
   readChecklist,
+  stepActions,
   stepCommand,
   stepsToRecord,
   updateChecklist,
@@ -48,6 +50,8 @@ import {
   type ChecklistState,
   type StepId,
 } from '../lib/ui/getting-started';
+import { SHIPPED_EXAMPLE } from '../lib/fs/shipped-example';
+import { BUNDLED_SLIDE_SHORT_CREDIT } from '../lib/fs/bundled-examples';
 import { PRIVACY_NOTE } from '../lib/ui/privacy';
 import { formatLocalMinute } from '../lib/ui/format';
 import { cn } from '../lib/ui/cn';
@@ -70,9 +74,6 @@ const LINK_ICONS: Record<string, LucideIcon> = {
   'task:add-model': Plus,
 };
 
-/** #141: "Open the example tissue slide", first of the "Also:" links (see the note there). */
-const EXAMPLE_SLIDE: readonly Command[] = [commandById('task:open-example-slide')].filter((c) => c !== undefined);
-
 const MAX_RECENT = 3;
 
 /** One task card: the whole card is the button; its name is the title alone. */
@@ -86,7 +87,7 @@ function TaskCard({ command, onRun }: { command: Command; onRun(c: Command): voi
         onClick={() => onRun(command)}
         aria-labelledby={`${id}-t`}
         aria-describedby={`${id}-d ${id}-w`}
-        className="flex w-full items-start gap-3 rounded-md border border-line bg-panel p-4 text-left transition-colors hover:border-line-strong hover:bg-hover motion-reduce:transition-none"
+        className="group flex w-full items-start gap-3 rounded-md border border-line bg-panel px-4 pb-2 pt-4 text-left transition-colors hover:border-line-strong hover:bg-hover motion-reduce:transition-none"
       >
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">
           <Icon aria-hidden="true" className="h-4 w-4 stroke-[1.5]" />
@@ -98,7 +99,12 @@ function TaskCard({ command, onRun }: { command: Command; onRun(c: Command): voi
           <span id={`${id}-d`} className="mt-1 block text-body text-muted">
             {command.description}
           </span>
-          <span id={`${id}-w`} className="mt-2 block text-body-sm text-subtle">
+          {/* Where it leads: shown on hover or keyboard focus, always in the accessible description. */}
+          <span
+            id={`${id}-w`}
+            data-testid="task-path"
+            className="mt-1 block text-caption text-subtle opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none"
+          >
             Opens {commandPath(command)}
           </span>
         </span>
@@ -175,6 +181,57 @@ function useProfileFacts(profileId: string | null) {
   return facts.profileId === profileId ? facts : null;
 }
 
+/**
+ * The less common tasks, behind one "More tasks" switch so Home opens with
+ * the four cards only. Each link says what it does to screen readers too, not
+ * only in its hover title; the description sits outside the button so it is
+ * not read as part of the name.
+ */
+function MoreTasks({ onRun }: { onRun(c: Command): void }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <div className="mt-4 text-body-sm">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex items-center gap-1 rounded-sm text-accent underline-offset-2 hover:underline"
+      >
+        <ChevronRight
+          aria-hidden="true"
+          className={cn('h-3.5 w-3.5 stroke-[1.5] transition-transform motion-reduce:transition-none', open && 'rotate-90')}
+        />
+        More tasks
+      </button>
+      <ul id={id} hidden={!open} aria-label="More tasks" className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        {HOME_LINKS.map((c) => {
+          const Icon = LINK_ICONS[c.id] ?? ArrowRight;
+          const descId = `home-link-${c.id.replace(/[^a-z0-9]+/gi, '-')}`;
+          return (
+            <li key={c.id} className="inline-flex">
+              <button
+                type="button"
+                onClick={() => onRun(c)}
+                title={c.description}
+                aria-describedby={descId}
+                className="inline-flex items-center gap-1.5 rounded-sm text-accent underline-offset-2 hover:underline"
+              >
+                <Icon aria-hidden="true" className="h-3.5 w-3.5 stroke-[1.5]" />
+                {c.title}
+              </button>
+              <span id={descId} className="sr-only">
+                {c.description}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 const NO_CHECKLIST: ChecklistState = { done: [], hidden: false };
 
 /**
@@ -205,11 +262,13 @@ function GettingStarted({
   state,
   signals,
   onStart,
+  onRun,
   onHide,
 }: {
   state: ChecklistState;
   signals: ChecklistSignals;
   onStart(id: StepId): void;
+  onRun(c: Command): void;
   onHide(): void;
 }) {
   const view = checklistView(state, signals);
@@ -235,8 +294,10 @@ function GettingStarted({
       <ol className="mt-3 space-y-2.5">
         {view.steps.map((step) => {
           const next = step.id === view.next;
+          const actions = next ? stepActions(step.id) : [];
           return (
-            <li key={step.id} className="flex gap-2">
+            // In a narrow window the card sits above the tasks and shows only the step to do next.
+            <li key={step.id} className={cn('gap-2', next ? 'flex' : 'hidden lg:flex')}>
               {step.done ? (
                 <CircleCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 stroke-[1.5] text-success" />
               ) : (
@@ -252,16 +313,58 @@ function GettingStarted({
                 {step.done && <span className="sr-only"> (done)</span>}
                 {next && (
                   <>
-                    <p className="mt-0.5 text-body-sm text-muted">{step.hint}</p>
-                    <Button
-                      variant="primary"
-                      size="xs"
-                      className="mt-2"
-                      onClick={() => onStart(step.id)}
-                      aria-describedby={`home-step-${step.id}`}
-                    >
-                      Start
-                    </Button>
+                    {actions.length > 0 ? (
+                      <>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {actions.map((a, i) => (
+                            <Button
+                              key={a.testId}
+                              variant={i === 0 ? 'primary' : 'secondary'}
+                              size="sm"
+                              data-testid={a.testId}
+                              onClick={() => onRun(a.command)}
+                              title={a.command.description}
+                              aria-describedby={`home-step-${step.id} ${a.testId}-what home-step-${step.id}-hint`}
+                            >
+                              {a.label}
+                            </Button>
+                          ))}
+                        </div>
+                        {/* What each button opens, for screen readers too (the hover title alone is not enough). */}
+                        {actions.map((a) => (
+                          <span key={a.testId} id={`${a.testId}-what`} className="sr-only">
+                            {a.command.description}
+                          </span>
+                        ))}
+                        <p id={`home-step-${step.id}-hint`} className="mt-2 text-body-sm text-muted">
+                          {step.hint}
+                        </p>
+                        {step.id === 'open-example' && (
+                          // Both are CC BY images: each one's credit is shown where it is offered.
+                          <>
+                            <p data-testid="home-example-credit" className="mt-1 text-caption text-subtle">
+                              {SHIPPED_EXAMPLE.summary}
+                            </p>
+                            <p data-testid="home-example-slide-credit" className="mt-1 text-caption text-subtle">
+                              {BUNDLED_SLIDE_SHORT_CREDIT}
+                            </p>
+                          </>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <p className="mt-0.5 text-body-sm text-muted">{step.hint}</p>
+                        <Button
+                          variant="primary"
+                          size="xs"
+                          className="mt-2"
+                          onClick={() => onStart(step.id)}
+                          aria-describedby={`home-step-${step.id}`}
+                        >
+                          Start
+                        </Button>
+                      </>
+                    )}
                     <span id={`home-step-${step.id}`} className="sr-only">
                       {step.title}
                     </span>
@@ -368,36 +471,7 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
                 <TaskCard key={c.id} command={c} onRun={onRun} />
               ))}
             </ul>
-            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-body-sm">
-              <span className="text-subtle">Also:</span>
-              {/* #141: the example tissue slide, one click from Home. #140 gives Get started a
-                  "Tissue slide" button with the same test id and command; when both are merged,
-                  keep that one and drop this entry (EXAMPLE_SLIDE and the data-testid below). */}
-              {[...EXAMPLE_SLIDE, ...HOME_LINKS].map((c) => {
-                const Icon = LINK_ICONS[c.id] ?? ArrowRight;
-                const descId = `home-link-${c.id.replace(/[^a-z0-9]+/gi, '-')}`;
-                // The description is for screen readers too, not only the hover title;
-                // it sits outside the button so it is not read as part of the name.
-                return (
-                  <span key={c.id} className="inline-flex">
-                    <button
-                      type="button"
-                      data-testid={EXAMPLE_SLIDE.includes(c) ? 'home-example-slide' : undefined}
-                      onClick={() => onRun(c)}
-                      title={c.description}
-                      aria-describedby={descId}
-                      className="inline-flex items-center gap-1.5 rounded-sm text-accent underline-offset-2 hover:underline"
-                    >
-                      <Icon aria-hidden="true" className="h-3.5 w-3.5 stroke-[1.5]" />
-                      {c.title}
-                    </button>
-                    <span id={descId} className="sr-only">
-                      {c.description}
-                    </span>
-                  </span>
-                );
-              })}
-            </div>
+            <MoreTasks onRun={onRun} />
           </section>
 
           <section aria-labelledby="home-recent" className="mt-10">
@@ -418,11 +492,14 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
           </section>
         </div>
 
-        <div className="min-w-0 space-y-3">
+        {/* Narrow windows: one column, with "Get started" first so the way to an example is not below the fold. */}
+        <div className="contents min-w-0 lg:block lg:space-y-3">
           {!checklist.hidden && (
-            <GettingStarted state={checklist} signals={signals} onStart={startStep} onHide={hide} />
+            <div className="order-first min-w-0 lg:order-none">
+              <GettingStarted state={checklist} signals={signals} onStart={startStep} onRun={onRun} onHide={hide} />
+            </div>
           )}
-          <p role="status" className={cn('text-body-sm text-muted', !justHidden && 'sr-only')}>
+          <p role="status" className={cn('order-first text-body-sm text-muted lg:order-none', !justHidden && 'sr-only')}>
             {checklist.hidden && justHidden
               ? 'Checklist hidden. Search for “Show getting started” to bring it back.'
               : ''}

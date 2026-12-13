@@ -63,7 +63,13 @@ const STEP_TABS = panelNav('pathology').map(({ id, label }) => ({ id, label }));
 /** The request Home and the palette make: open the example slide and its model now. */
 const EXAMPLE_REQUEST = ['pathology-example'] as const;
 
-/** Record a Get started step for the active profile (Home counts the tissue slide too). */
+/**
+ * Record a Get started step for the active profile. Home counts the example
+ * tissue slide and a model run on it as steps 1 and 2; this is the one place
+ * that says so for pathology (lib/ui/getting-started.ts reads recent files
+ * for radiology only). A slide of one's own is not the example: it marks
+ * neither step.
+ */
 function markStep(id: StepId): void {
   const profileId = useBenchmarkStore.getState().currentProfileId;
   if (profileId) updateChecklist(profileId, (s) => withStepDone(s, id));
@@ -247,7 +253,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     (output: PathologyRunOutput, record: PathologyModelRecord) => {
       setResult({ output, model: record });
       readyStep('export');
-      markStep('run-model');
+      // "Run a model on it": on the example, the slide step 1 opened.
+      if (isBundledSlide(slide)) markStep('run-model');
       resultFocus.current = true;
       const colors = resolveLabelColors(record.manifest.output);
       viewer()?.setOverlay('model', {
@@ -264,7 +271,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         opacity: 0.55,
       });
     },
-    [viewer, readyStep]
+    [viewer, readyStep, slide]
   );
 
   const handleModelLoaded = useCallback((m: PathologyModelRecord) => {
