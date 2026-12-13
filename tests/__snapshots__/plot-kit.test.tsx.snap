@@ -2,20 +2,536 @@
 
 exports[`DotStrip (criteria 1, 7) > matches the snapshots: empty, one row, many rows > empty 1`] = `"<div role="group" aria-label="Volume of each label across 4 cases; 1 outlier." data-chart-empty="" class="py-1 text-body text-muted">This comparison has no segmentation results.</div>"`;
 
-exports[`DotStrip (criteria 1, 7) > matches the snapshots: empty, one row, many rows > many rows 1`] = `"<div class="relative w-full" style="max-width:560px"><svg viewBox="0 0 560 180" class="block h-auto w-full overflow-visible" role="group" aria-label="Volume of each label across 4 cases; 1 outlier." data-chart=""><g aria-hidden="true"><line x1="221.76150249668484" x2="221.76150249668484" y1="6" y2="120" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><line x1="375.4364731555477" x2="375.4364731555477" y1="6" y2="120" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><line x1="515.663237929574" x2="515.663237929574" y1="6" y2="120" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><line x1="90" x2="548" y1="120" y2="120" class="stroke-line-strong forced-colors:stroke-[color:CanvasText]" stroke-width="1"></line><g font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums"><text x="221.76150249668484" y="134" text-anchor="middle">300</text><text x="375.4364731555477" y="134" text-anchor="middle">1000</text><text x="515.663237929574" y="134" text-anchor="middle">3000</text></g><text x="319" y="150" text-anchor="middle" font-size="12" class="fill-muted forced-colors:fill-[CanvasText]">Volume (mL), log scale</text><g><text x="0" y="21" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Liver</text><line x1="399.7672371600068" x2="452.57130389357377" y1="38" y2="38" stroke-width="2" stroke-linecap="round" class="stroke-muted forced-colors:stroke-[color:CanvasText]"></line></g><g><text x="0" y="59" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Spleen</text><line x1="124.48202100389173" x2="203.49612484967795" y1="76" y2="76" stroke-width="2" stroke-linecap="round" class="stroke-muted forced-colors:stroke-[color:CanvasText]"></line></g><g><text x="0" y="97" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Gallbladder</text></g></g><g data-mark="0" tabindex="0" role="img" aria-label="Liver · Case 01: 1422" data-kind="dot" class="outline-none"><circle data-export="skip" cx="420.3739298826584" cy="21" r="9" fill="transparent"></circle><circle cx="420.3739298826584" cy="21" r="4" stroke-width="1" class="fill-data-1 forced-colors:fill-[CanvasText] stroke-panel forced-colors:stroke-[color:Canvas]"></circle></g><g data-mark="1" tabindex="-1" role="img" aria-label="Liver · Case 02: 1510" data-kind="dot" class="outline-none"><circle data-export="skip" cx="428.03810856749084" cy="12.5" r="9" fill="transparent"></circle><circle cx="428.03810856749084" cy="12.5" r="4" stroke-width="1" class="fill-data-1 forced-colors:fill-[CanvasText] stroke-panel forced-colors:stroke-[color:Canvas]"></circle></g><g data-mark="2" tabindex="-1" role="img" aria-label="Liver · Case 03: 1515" data-kind="dot" class="outline-none"><circle data-export="skip" cx="428.46005904074775" cy="29.5" r="9" fill="transparent"></circle><circle cx="428.46005904074775" cy="29.5" r="4" stroke-width="1" class="fill-data-1 forced-colors:fill-[CanvasText] stroke-panel forced-colors:stroke-[color:Canvas]"></circle></g><g data-mark="3" tabindex="-1" role="img" aria-label="Liver · Case 07: 2950, Outlier" data-kind="ring" class="outline-none"><circle data-export="skip" cx="513.5179789961085" cy="21" r="9" fill="transparent"></circle><circle cx="513.5179789961085" cy="21" r="3.25" stroke-width="1.5" class="fill-panel forced-colors:fill-[Canvas] stroke-data-1 forced-colors:stroke-[color:CanvasText]"></circle></g><g data-mark="4" tabindex="-1" role="img" aria-label="Spleen · Case 01: 180" data-kind="dot" class="outline-none"><circle data-export="skip" cx="156.5597699808211" cy="59" r="9" fill="transparent"></circle><circle cx="156.5597699808211" cy="59" r="4" stroke-width="1" class="fill-data-1 forced-colors:fill-[CanvasText] stroke-panel forced-colors:stroke-[color:Canvas]"></circle></g><g data-mark="5" tabindex="-1" role="img" aria-label="Spleen · Case 02: 205" data-kind="dot" class="outline-none"><circle data-export="skip" cx="173.15973851484836" cy="59" r="9" fill="transparent"></circle><circle cx="173.15973851484836" cy="59" r="4" stroke-width="1" class="fill-data-1 forced-colors:fill-[CanvasText] stroke-panel forced-colors:stroke-[color:Canvas]"></circle></g><g aria-hidden="true" pointer-events="none"><line data-testid="dot-median" x1="425.4766867879064" x2="425.4766867879064" y1="8" y2="41" stroke-width="2" class="stroke-fg forced-colors:stroke-[color:CanvasText]"></line><line data-testid="dot-median" x1="163.46090480086187" x2="163.46090480086187" y1="46" y2="79" stroke-width="2" class="stroke-fg forced-colors:stroke-[color:CanvasText]"></line></g><g aria-hidden="true" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]"><g><circle cx="8" cy="166" r="4" class="fill-data-1 forced-colors:fill-[CanvasText]"></circle><text x="22" y="166" dominant-baseline="central">Case</text></g><g><circle cx="68.64" cy="166" r="3.25" stroke-width="1.5" class="fill-panel forced-colors:fill-[Canvas] stroke-data-1 forced-colors:stroke-[color:CanvasText]"></circle><text x="82.64" y="166" dominant-baseline="central">Outlier</text></g><g><line x1="147.76" x2="147.76" y1="160" y2="172" stroke-width="2" class="stroke-fg forced-colors:stroke-[color:CanvasText]"></line><text x="161.76" y="166" dominant-baseline="central">Median</text></g><g><line x1="212.72" x2="228.72" y1="166" y2="166" stroke-width="2" stroke-linecap="round" class="stroke-muted forced-colors:stroke-[color:CanvasText]"></line><text x="234.72" y="166" dominant-baseline="central">10th to 90th percentile</text></g></g></svg></div>"`;
+exports[`DotStrip (criteria 1, 7) > matches the snapshots: empty, one row, many rows > many rows 1`] = `
+"<div class="relative w-full" style="max-width:560px">
+<div data-chart-scroll="" class="w-0 min-w-full overflow-x-auto overflow-y-hidden">
+<svg width="560" height="178" viewBox="0 0 560 178" class="block max-w-none" role="group" aria-label="Volume of each label across 4 cases; 1 outlier." aria-describedby=":R0:" data-chart="">
+<g aria-hidden="true">
+<line x1="209.91849105080868" x2="209.91849105080868" y1="6" y2="120" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<line x1="349.1218277014378" x2="349.1218277014378" y1="6" y2="120" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<line x1="476.1433814429326" x2="476.1433814429326" y1="6" y2="120" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<line x1="90" x2="506" y1="120" y2="120" class="stroke-line-strong forced-colors:stroke-[color:CanvasText]" stroke-width="1">
+</line>
+<g font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums">
+<text x="209.91849105080868" y="134" text-anchor="middle">300</text>
+<text x="349.1218277014378" y="134" text-anchor="middle">1000</text>
+<text x="476.1433814429326" y="134" text-anchor="middle">3000</text>
+</g>
+<text x="298" y="150" text-anchor="middle" font-size="12" class="fill-muted forced-colors:fill-[CanvasText]">Volume (mL), log scale</text>
+<g>
+<text x="0" y="21" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Liver</text>
+<text data-testid="dot-count" x="560" y="21" text-anchor="end" dominant-baseline="central" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums">4 cases</text>
+<line x1="371.16135384000614" x2="418.99284029821484" y1="38" y2="38" stroke-width="2" stroke-linecap="round" class="stroke-muted forced-colors:stroke-[color:CanvasText]">
+</line>
+</g>
+<g>
+<text x="0" y="59" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Spleen</text>
+<text data-testid="dot-count" x="560" y="59" text-anchor="end" dominant-baseline="central" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums">2 cases</text>
+<line x1="121.7998575909692" x2="193.37317138849752" y1="76" y2="76" stroke-width="2" stroke-linecap="round" class="stroke-muted forced-colors:stroke-[color:CanvasText]">
+</line>
+</g>
+<g>
+<text x="0" y="97" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Gallbladder</text>
+<text data-testid="dot-count" x="560" y="97" text-anchor="end" dominant-baseline="central" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums">0 cases</text>
+</g>
+</g>
+<circle data-mark="0" tabindex="0" role="img" aria-label="Liver · Case 01: 1422" data-kind="dot" cx="389.82750599236317" cy="21" r="4" stroke-width="1" class="outline-none fill-data-1 forced-colors:fill-[CanvasText] stroke-panel forced-colors:stroke-[color:Canvas]">
+</circle>
+<circle data-mark="1" tabindex="-1" role="img" aria-label="Liver · Case 02: 1510" data-kind="dot" cx="396.7699458772787" cy="12.5" r="4" stroke-width="1" class="outline-none fill-data-1 forced-colors:fill-[CanvasText] stroke-panel forced-colors:stroke-[color:Canvas]">
+</circle>
+<circle data-mark="2" tabindex="-1" role="img" aria-label="Liver · Case 03: 1515" data-kind="dot" cx="397.1521611041751" cy="29.5" r="4" stroke-width="1" class="outline-none fill-data-1 forced-colors:fill-[CanvasText] stroke-panel forced-colors:stroke-[color:Canvas]">
+</circle>
+<circle data-mark="3" tabindex="-1" role="img" aria-label="Liver · Case 07: 2950, Outlier" data-kind="ring" cx="474.2001424090309" cy="21" r="3.25" stroke-width="1.5" class="outline-none fill-panel forced-colors:fill-[Canvas] stroke-data-1 forced-colors:stroke-[color:CanvasText]">
+</circle>
+<circle data-mark="4" tabindex="-1" role="img" aria-label="Spleen · Case 01: 180" data-kind="dot" cx="150.8568320005644" cy="59" r="4" stroke-width="1" class="outline-none fill-data-1 forced-colors:fill-[CanvasText] stroke-panel forced-colors:stroke-[color:Canvas]">
+</circle>
+<circle data-mark="5" tabindex="-1" role="img" aria-label="Spleen · Case 02: 205" data-kind="dot" cx="165.89357479820347" cy="59" r="4" stroke-width="1" class="outline-none fill-data-1 forced-colors:fill-[CanvasText] stroke-panel forced-colors:stroke-[color:Canvas]">
+</circle>
+<g aria-hidden="true" pointer-events="none">
+<line data-testid="dot-median" x1="394.44973422043535" x2="394.44973422043535" y1="8" y2="41" stroke-width="2" class="stroke-fg forced-colors:stroke-[color:CanvasText]">
+</line>
+<line data-testid="dot-median" x1="157.10808416939057" x2="157.10808416939057" y1="46" y2="79" stroke-width="2" class="stroke-fg forced-colors:stroke-[color:CanvasText]">
+</line>
+</g>
+<g aria-hidden="true" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" data-chart-key="">
+<g>
+<circle cx="6" cy="168" r="4" class="fill-data-1 forced-colors:fill-[CanvasText]">
+</circle>
+<text x="18" y="168" dominant-baseline="central">Case</text>
+</g>
+<g>
+<circle cx="62.64" cy="168" r="3.25" stroke-width="1.5" class="fill-panel forced-colors:fill-[Canvas] stroke-data-1 forced-colors:stroke-[color:CanvasText]">
+</circle>
+<text x="74.64" y="168" dominant-baseline="central">Outlier</text>
+</g>
+<g>
+<line x1="137.76" x2="137.76" y1="162" y2="174" stroke-width="2" class="stroke-fg forced-colors:stroke-[color:CanvasText]">
+</line>
+<text x="149.76" y="168" dominant-baseline="central">Median</text>
+</g>
+<g>
+<line x1="200.72" x2="212.72" y1="168" y2="168" stroke-width="2" stroke-linecap="round" class="stroke-muted forced-colors:stroke-[color:CanvasText]">
+</line>
+<text x="218.72" y="168" dominant-baseline="central">10th to 90th percentile</text>
+</g>
+</g>
+<rect data-export="skip" data-testid="dot-row-target" x="90" y="6" width="416" height="38" fill="transparent">
+</rect>
+<rect data-export="skip" data-testid="dot-row-target" x="90" y="44" width="416" height="38" fill="transparent">
+</rect>
+<rect data-export="skip" data-testid="dot-row-target" x="90" y="82" width="416" height="38" fill="transparent">
+</rect>
+</svg>
+</div>
+<span id=":R0:" class="sr-only">Arrow keys move between dots.</span>
+</div>"
+`;
 
-exports[`DotStrip (criteria 1, 7) > matches the snapshots: empty, one row, many rows > one row 1`] = `"<div class="relative w-full" style="max-width:560px"><svg viewBox="0 0 560 104" class="block h-auto w-full overflow-visible" role="group" aria-label="Volume of each label across 4 cases; 1 outlier." data-chart=""><g aria-hidden="true"><line x1="96.09282700421947" x2="96.09282700421947" y1="6" y2="44" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><line x1="264.86919831223634" x2="264.86919831223634" y1="6" y2="44" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><line x1="433.6455696202531" x2="433.6455696202531" y1="6" y2="44" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><line x1="56" x2="548" y1="44" y2="44" class="stroke-line-strong forced-colors:stroke-[color:CanvasText]" stroke-width="1"></line><g font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums"><text x="96.09282700421947" y="58" text-anchor="middle">1300</text><text x="264.86919831223634" y="58" text-anchor="middle">1400</text><text x="433.6455696202531" y="58" text-anchor="middle">1500</text></g><text x="302" y="74" text-anchor="middle" font-size="12" class="fill-muted forced-colors:fill-[CanvasText]">Volume (mL)</text><g><text x="0" y="21" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Liver</text></g></g><g data-mark="0" tabindex="0" role="img" aria-label="Liver · Case 01: 1422" data-kind="dot" class="outline-none"><circle data-export="skip" cx="302" cy="21" r="9" fill="transparent"></circle><circle cx="302" cy="21" r="4" stroke-width="1" class="fill-data-1 forced-colors:fill-[CanvasText] stroke-panel forced-colors:stroke-[color:Canvas]"></circle></g><g aria-hidden="true" pointer-events="none"></g><g aria-hidden="true" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]"><g><circle cx="8" cy="90" r="4" class="fill-data-1 forced-colors:fill-[CanvasText]"></circle><text x="22" y="90" dominant-baseline="central">Case</text></g></g></svg></div>"`;
+exports[`DotStrip (criteria 1, 7) > matches the snapshots: empty, one row, many rows > one row 1`] = `
+"<div class="relative w-full" style="max-width:560px">
+<div data-chart-scroll="" class="w-0 min-w-full overflow-x-auto overflow-y-hidden">
+<svg width="560" height="102" viewBox="0 0 560 102" class="block max-w-none" role="group" aria-label="Volume of each label across 4 cases; 1 outlier." aria-describedby=":R0:" data-chart="">
+<g aria-hidden="true">
+<line x1="93.60689170182847" x2="93.60689170182847" y1="6" y2="44" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<line x1="250.07665260196907" x2="250.07665260196907" y1="6" y2="44" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<line x1="406.54641350210966" x2="406.54641350210966" y1="6" y2="44" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<line x1="56" x2="513" y1="44" y2="44" class="stroke-line-strong forced-colors:stroke-[color:CanvasText]" stroke-width="1">
+</line>
+<g font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums">
+<text x="93.60689170182847" y="58" text-anchor="middle">1300</text>
+<text x="250.07665260196907" y="58" text-anchor="middle">1400</text>
+<text x="406.54641350210966" y="58" text-anchor="middle">1500</text>
+</g>
+<text x="284.5" y="74" text-anchor="middle" font-size="12" class="fill-muted forced-colors:fill-[CanvasText]">Volume (mL)</text>
+<g>
+<text x="0" y="21" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Liver</text>
+<text data-testid="dot-count" x="560" y="21" text-anchor="end" dominant-baseline="central" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums">1 case</text>
+</g>
+</g>
+<circle data-mark="0" tabindex="0" role="img" aria-label="Liver · Case 01: 1422" data-kind="dot" cx="284.5" cy="21" r="4" stroke-width="1" class="outline-none fill-data-1 forced-colors:fill-[CanvasText] stroke-panel forced-colors:stroke-[color:Canvas]">
+</circle>
+<g aria-hidden="true" pointer-events="none">
+</g>
+<g aria-hidden="true" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" data-chart-key="">
+<g>
+<circle cx="6" cy="92" r="4" class="fill-data-1 forced-colors:fill-[CanvasText]">
+</circle>
+<text x="18" y="92" dominant-baseline="central">Case</text>
+</g>
+</g>
+<rect data-export="skip" data-testid="dot-row-target" x="56" y="6" width="457" height="38" fill="transparent">
+</rect>
+</svg>
+</div>
+<span id=":R0:" class="sr-only">Arrow keys move between dots.</span>
+</div>"
+`;
 
-exports[`HeatGrid (criteria 1, 2, 7) > matches the snapshots: empty, one row, many rows > empty 1`] = `"<div role="group" aria-label="Mean overlap for each pair of readers; lowest 0.58, Reader 2 with Reader 4." data-chart-empty="" class="py-1 text-body text-muted">Add masks from two readers.</div>"`;
+exports[`HeatGrid (criteria 1, 2, 7) > matches the snapshots: empty, one row, many rows > empty 1`] = `"<div role="group" aria-label="Mean overlap for each pair of readers; lowest 0.21, Reader 3 with Reader 2." data-chart-empty="" class="py-1 text-body text-muted">Add masks from two readers.</div>"`;
 
-exports[`HeatGrid (criteria 1, 2, 7) > matches the snapshots: empty, one row, many rows > many rows 1`] = `"<div class="relative w-full" style="max-width:326px"><svg viewBox="0 0 326 174" class="block h-auto w-full overflow-visible" role="group" aria-label="Mean overlap for each pair of readers; lowest 0.58, Reader 2 with Reader 4." data-chart=""><g font-size="12" class="fill-muted forced-colors:fill-[CanvasText]" aria-hidden="true"><text x="95.76" y="14" text-anchor="middle">Reader 1</text><text x="161.76" y="14" text-anchor="middle">Reader 2</text><text x="227.76" y="14" text-anchor="middle">Reader 3</text><text x="293.76" y="14" text-anchor="middle">Reader 4</text><text x="55.760000000000005" y="36" text-anchor="end" dominant-baseline="central">Reader 1</text><text x="55.760000000000005" y="66" text-anchor="end" dominant-baseline="central">Reader 2</text><text x="55.760000000000005" y="96" text-anchor="end" dominant-baseline="central">Reader 3</text><text x="55.760000000000005" y="126" text-anchor="end" dominant-baseline="central">Reader 4</text></g><g data-mark="0" tabindex="0" role="img" aria-label="Reader 1: 40, cases read" class="outline-none"><rect x="63.760000000000005" y="22" width="64" height="28" rx="2" class="fill-transparent stroke-line-strong forced-colors:stroke-[color:CanvasText]" stroke-width="1"></rect><text data-cell-text="" x="95.76" y="36" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-muted forced-colors:fill-[CanvasText]">40</text></g><g data-mark="1" tabindex="-1" role="img" aria-label="Reader 1 · Reader 2: 0.91" class="outline-none"><rect x="129.76" y="22" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-5))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0"></rect><text data-cell-text="" x="161.76" y="36" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-5))] forced-colors:fill-[CanvasText]">0.91</text></g><g data-mark="2" tabindex="-1" role="img" aria-label="Reader 1 · Reader 3: 0.84" class="outline-none"><rect x="195.76" y="22" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-5))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0"></rect><text data-cell-text="" x="227.76" y="36" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-5))] forced-colors:fill-[CanvasText]">0.84</text></g><g data-mark="3" tabindex="-1" role="img" aria-label="Reader 1 · Reader 4: 0.62" class="outline-none"><rect x="261.76" y="22" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-4))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0"></rect><text data-cell-text="" x="293.76" y="36" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-4))] forced-colors:fill-[CanvasText]">0.62</text></g><g data-mark="4" tabindex="-1" role="img" aria-label="Reader 2 · Reader 1: 0.91" class="outline-none"><rect x="63.760000000000005" y="52" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-5))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0"></rect><text data-cell-text="" x="95.76" y="66" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-5))] forced-colors:fill-[CanvasText]">0.91</text></g><g data-mark="5" tabindex="-1" role="img" aria-label="Reader 2: No value" class="outline-none"><rect x="129.76" y="52" width="64" height="28" rx="2" class="fill-transparent stroke-line-strong forced-colors:stroke-[color:CanvasText]" stroke-width="1"></rect><text data-cell-text="" x="161.76" y="66" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-muted forced-colors:fill-[CanvasText]">–</text></g><g data-mark="6" tabindex="-1" role="img" aria-label="Reader 2 · Reader 3: 0.88" class="outline-none"><rect x="195.76" y="52" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-5))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0"></rect><text data-cell-text="" x="227.76" y="66" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-5))] forced-colors:fill-[CanvasText]">0.88</text></g><g data-mark="7" tabindex="-1" role="img" aria-label="Reader 2 · Reader 4: 0.58" class="outline-none"><rect x="261.76" y="52" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-3))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0"></rect><text data-cell-text="" x="293.76" y="66" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-3))] forced-colors:fill-[CanvasText]">0.58</text></g><g data-mark="8" tabindex="-1" role="img" aria-label="Reader 3 · Reader 1: 0.84" class="outline-none"><rect x="63.760000000000005" y="82" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-5))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0"></rect><text data-cell-text="" x="95.76" y="96" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-5))] forced-colors:fill-[CanvasText]">0.84</text></g><g data-mark="9" tabindex="-1" role="img" aria-label="Reader 3 · Reader 2: 0.88" class="outline-none"><rect x="129.76" y="82" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-5))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0"></rect><text data-cell-text="" x="161.76" y="96" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-5))] forced-colors:fill-[CanvasText]">0.88</text></g><g data-mark="10" tabindex="-1" role="img" aria-label="Reader 3: No value" class="outline-none"><rect x="195.76" y="82" width="64" height="28" rx="2" class="fill-transparent stroke-line-strong forced-colors:stroke-[color:CanvasText]" stroke-width="1"></rect><text data-cell-text="" x="227.76" y="96" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-muted forced-colors:fill-[CanvasText]">–</text></g><g data-mark="11" tabindex="-1" role="img" aria-label="Reader 3 · Reader 4: 0.66" class="outline-none"><rect x="261.76" y="82" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-4))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0"></rect><text data-cell-text="" x="293.76" y="96" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-4))] forced-colors:fill-[CanvasText]">0.66</text></g><g data-mark="12" tabindex="-1" role="img" aria-label="Reader 4 · Reader 1: 0.62" class="outline-none"><rect x="63.760000000000005" y="112" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-4))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0"></rect><text data-cell-text="" x="95.76" y="126" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-4))] forced-colors:fill-[CanvasText]">0.62</text></g><g data-mark="13" tabindex="-1" role="img" aria-label="Reader 4 · Reader 2: 0.58" class="outline-none"><rect x="129.76" y="112" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-3))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0"></rect><text data-cell-text="" x="161.76" y="126" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-3))] forced-colors:fill-[CanvasText]">0.58</text></g><g data-mark="14" tabindex="-1" role="img" aria-label="Reader 4 · Reader 3: 0.66" class="outline-none"><rect x="195.76" y="112" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-4))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0"></rect><text data-cell-text="" x="227.76" y="126" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-4))] forced-colors:fill-[CanvasText]">0.66</text></g><g data-mark="15" tabindex="-1" role="img" aria-label="Reader 4: No value" class="outline-none"><rect x="261.76" y="112" width="64" height="28" rx="2" class="fill-transparent stroke-line-strong forced-colors:stroke-[color:CanvasText]" stroke-width="1"></rect><text data-cell-text="" x="293.76" y="126" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-muted forced-colors:fill-[CanvasText]">–</text></g><g aria-hidden="true" font-size="11" style="font-variant-numeric:tabular-nums"><text x="0" y="160" dominant-baseline="central" class="fill-muted forced-colors:fill-[CanvasText]">0.00</text><rect x="32.64" y="154" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-1))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]"></rect><rect x="56.64" y="154" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-2))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]"></rect><rect x="80.64" y="154" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-3))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]"></rect><rect x="104.64" y="154" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-4))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]"></rect><rect x="128.64" y="154" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-5))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]"></rect><text x="158.64" y="160" dominant-baseline="central" class="fill-muted forced-colors:fill-[CanvasText]">1.00</text><text x="195.27999999999997" y="160" dominant-baseline="central" class="fill-fg forced-colors:fill-[CanvasText]">Mean overlap (Dice)</text></g></svg></div>"`;
+exports[`HeatGrid (criteria 1, 2, 7) > matches the snapshots: empty, one row, many rows > many rows 1`] = `
+"<div class="relative w-full" style="max-width:720px">
+<div data-chart-scroll="" class="w-0 min-w-full overflow-x-auto overflow-y-hidden">
+<svg width="330" height="144" viewBox="0 0 330 144" class="block max-w-none" role="group" aria-label="Mean overlap for each pair of readers; lowest 0.21, Reader 3 with Reader 2." aria-describedby=":R0:" data-chart="">
+<g font-size="12" class="fill-muted forced-colors:fill-[CanvasText]" aria-hidden="true">
+<text x="96" y="14" text-anchor="middle">Reader 1</text>
+<text x="162" y="14" text-anchor="middle">Reader 2</text>
+<text x="228" y="14" text-anchor="middle">Reader 3</text>
+<text x="294" y="14" text-anchor="middle">Reader 4</text>
+<text x="56" y="36" text-anchor="end" dominant-baseline="central">Reader 1</text>
+<text x="56" y="66" text-anchor="end" dominant-baseline="central">Reader 2</text>
+<text x="56" y="96" text-anchor="end" dominant-baseline="central">Reader 3</text>
+</g>
+<g data-mark="0" tabindex="0" role="img" aria-label="Reader 1: 40, cases read" class="outline-none">
+<rect x="64" y="22" width="64" height="28" rx="2" class="fill-transparent stroke-line-strong forced-colors:stroke-[color:CanvasText]" stroke-width="1">
+</rect>
+<text data-cell-text="" x="96" y="36" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-muted forced-colors:fill-[CanvasText]">40</text>
+</g>
+<g data-mark="1" tabindex="-1" role="img" aria-label="Reader 1 · Reader 2: 0.91" class="outline-none">
+<rect x="130" y="22" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-5))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0">
+</rect>
+<text data-cell-text="" x="162" y="36" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-5))] forced-colors:fill-[CanvasText]">0.91</text>
+</g>
+<g data-mark="2" tabindex="-1" role="img" aria-label="Reader 1 · Reader 3: 0.84" class="outline-none">
+<rect x="196" y="22" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-5))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0">
+</rect>
+<text data-cell-text="" x="228" y="36" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-5))] forced-colors:fill-[CanvasText]">0.84</text>
+</g>
+<g data-mark="3" tabindex="-1" role="img" aria-label="Reader 1 · Reader 4: 0.62" class="outline-none">
+<rect x="262" y="22" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-4))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0">
+</rect>
+<text data-cell-text="" x="294" y="36" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-4))] forced-colors:fill-[CanvasText]">0.62</text>
+</g>
+<g data-mark="4" tabindex="-1" role="img" aria-label="Reader 2 · Reader 1: 0.47" class="outline-none">
+<rect x="64" y="52" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-3))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0">
+</rect>
+<text data-cell-text="" x="96" y="66" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-3))] forced-colors:fill-[CanvasText]">0.47</text>
+</g>
+<g data-mark="5" tabindex="-1" role="img" aria-label="Reader 2: No value" class="outline-none">
+<rect x="130" y="52" width="64" height="28" rx="2" class="fill-transparent stroke-line-strong forced-colors:stroke-[color:CanvasText]" stroke-width="1">
+</rect>
+<text data-cell-text="" x="162" y="66" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-muted forced-colors:fill-[CanvasText]">–</text>
+</g>
+<g data-mark="6" tabindex="-1" role="img" aria-label="Reader 2 · Reader 3: 0.88" class="outline-none">
+<rect x="196" y="52" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-5))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0">
+</rect>
+<text data-cell-text="" x="228" y="66" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-5))] forced-colors:fill-[CanvasText]">0.88</text>
+</g>
+<g data-mark="7" tabindex="-1" role="img" aria-label="Reader 2 · Reader 4: 0.58" class="outline-none">
+<rect x="262" y="52" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-3))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0">
+</rect>
+<text data-cell-text="" x="294" y="66" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-3))] forced-colors:fill-[CanvasText]">0.58</text>
+</g>
+<g data-mark="8" tabindex="-1" role="img" aria-label="Reader 3 · Reader 1: 0.33" class="outline-none">
+<rect x="64" y="82" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-2))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0">
+</rect>
+<text data-cell-text="" x="96" y="96" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-2))] forced-colors:fill-[CanvasText]">0.33</text>
+</g>
+<g data-mark="9" tabindex="-1" role="img" aria-label="Reader 3 · Reader 2: 0.21" class="outline-none">
+<rect x="130" y="82" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-2))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0">
+</rect>
+<text data-cell-text="" x="162" y="96" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-2))] forced-colors:fill-[CanvasText]">0.21</text>
+</g>
+<g data-mark="10" tabindex="-1" role="img" aria-label="Reader 3: No value" class="outline-none">
+<rect x="196" y="82" width="64" height="28" rx="2" class="fill-transparent stroke-line-strong forced-colors:stroke-[color:CanvasText]" stroke-width="1">
+</rect>
+<text data-cell-text="" x="228" y="96" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-muted forced-colors:fill-[CanvasText]">–</text>
+</g>
+<g data-mark="11" tabindex="-1" role="img" aria-label="Reader 3 · Reader 4: 0.66" class="outline-none">
+<rect x="262" y="82" width="64" height="28" rx="2" class="fill-[rgb(var(--ramp-4))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0">
+</rect>
+<text data-cell-text="" x="294" y="96" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-4))] forced-colors:fill-[CanvasText]">0.66</text>
+</g>
+<g aria-hidden="true" font-size="11" style="font-variant-numeric:tabular-nums" data-chart-key="">
+<text x="0" y="130" dominant-baseline="central" class="fill-muted forced-colors:fill-[CanvasText]">0.00</text>
+<rect x="32.64" y="124" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-1))] forced-colors:hidden">
+</rect>
+<rect x="56.64" y="124" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-2))] forced-colors:hidden">
+</rect>
+<rect x="80.64" y="124" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-3))] forced-colors:hidden">
+</rect>
+<rect x="104.64" y="124" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-4))] forced-colors:hidden">
+</rect>
+<rect x="128.64" y="124" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-5))] forced-colors:hidden">
+</rect>
+<text x="158.64" y="130" dominant-baseline="central" class="fill-muted forced-colors:fill-[CanvasText]">1.00</text>
+<text x="195.27999999999997" y="130" dominant-baseline="central" class="fill-fg forced-colors:fill-[CanvasText]">Mean overlap (Dice)</text>
+</g>
+</svg>
+</div>
+<span id=":R0:" class="sr-only">Arrow keys move between cells.</span>
+</div>"
+`;
 
-exports[`HeatGrid (criteria 1, 2, 7) > matches the snapshots: empty, one row, many rows > one row 1`] = `"<div class="relative w-full" style="max-width:286px"><svg viewBox="0 0 286 84" class="block h-auto w-full overflow-visible" role="group" aria-label="Mean overlap for each pair of readers; lowest 0.58, Reader 2 with Reader 4." data-chart=""><g font-size="12" class="fill-muted forced-colors:fill-[CanvasText]" aria-hidden="true"><text x="75" y="14" text-anchor="middle">Liver</text><text x="127" y="14" text-anchor="middle">Spleen</text><text x="179" y="14" text-anchor="middle">Kidney</text><text x="42" y="36" text-anchor="end" dominant-baseline="central">Liver</text></g><g data-mark="0" tabindex="0" role="img" aria-label="Liver: 1.00" class="outline-none"><rect x="50" y="22" width="50" height="28" rx="2" class="fill-[rgb(var(--ramp-5))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0"></rect><text data-cell-text="" x="75" y="36" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-5))] forced-colors:fill-[CanvasText]">1.00</text></g><g data-mark="1" tabindex="-1" role="img" aria-label="Liver · Spleen: 0.42" class="outline-none"><rect x="102" y="22" width="50" height="28" rx="2" class="fill-[rgb(var(--ramp-3))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0"></rect><text data-cell-text="" x="127" y="36" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-3))] forced-colors:fill-[CanvasText]">0.42</text></g><g data-mark="2" tabindex="-1" role="img" aria-label="Liver · Kidney: 0.07" class="outline-none"><rect x="154" y="22" width="50" height="28" rx="2" class="fill-[rgb(var(--ramp-1))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0"></rect><text data-cell-text="" x="179" y="36" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-1))] forced-colors:fill-[CanvasText]">0.07</text></g><g aria-hidden="true" font-size="11" style="font-variant-numeric:tabular-nums"><text x="0" y="70" dominant-baseline="central" class="fill-muted forced-colors:fill-[CanvasText]">0.00</text><rect x="32.64" y="64" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-1))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]"></rect><rect x="56.64" y="64" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-2))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]"></rect><rect x="80.64" y="64" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-3))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]"></rect><rect x="104.64" y="64" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-4))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]"></rect><rect x="128.64" y="64" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-5))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]"></rect><text x="158.64" y="70" dominant-baseline="central" class="fill-muted forced-colors:fill-[CanvasText]">1.00</text><text x="195.27999999999997" y="70" dominant-baseline="central" class="fill-fg forced-colors:fill-[CanvasText]">Share of cases</text></g></svg></div>"`;
+exports[`HeatGrid (criteria 1, 2, 7) > matches the snapshots: empty, one row, many rows > one row 1`] = `
+"<div class="relative w-full" style="max-width:720px">
+<div data-chart-scroll="" class="w-0 min-w-full overflow-x-auto overflow-y-hidden">
+<svg width="282" height="84" viewBox="0 0 282 84" class="block max-w-none" role="group" aria-label="Mean overlap for each pair of readers; lowest 0.21, Reader 3 with Reader 2." aria-describedby=":R0:" data-chart="">
+<g font-size="12" class="fill-muted forced-colors:fill-[CanvasText]" aria-hidden="true">
+<text x="75.5" y="14" text-anchor="middle">Liver</text>
+<text x="128.5" y="14" text-anchor="middle">Spleen</text>
+<text x="181.5" y="14" text-anchor="middle">Kidney</text>
+<text x="42" y="36" text-anchor="end" dominant-baseline="central">Liver</text>
+</g>
+<g data-mark="0" tabindex="0" role="img" aria-label="Liver: 1.00" class="outline-none">
+<rect x="50" y="22" width="51" height="28" rx="2" class="fill-[rgb(var(--ramp-5))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0">
+</rect>
+<text data-cell-text="" x="75.5" y="36" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-5))] forced-colors:fill-[CanvasText]">1.00</text>
+</g>
+<g data-mark="1" tabindex="-1" role="img" aria-label="Liver · Spleen: 0.42" class="outline-none">
+<rect x="103" y="22" width="51" height="28" rx="2" class="fill-[rgb(var(--ramp-3))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0">
+</rect>
+<text data-cell-text="" x="128.5" y="36" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-3))] forced-colors:fill-[CanvasText]">0.42</text>
+</g>
+<g data-mark="2" tabindex="-1" role="img" aria-label="Liver · Kidney: 0.07" class="outline-none">
+<rect x="156" y="22" width="51" height="28" rx="2" class="fill-[rgb(var(--ramp-1))] forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]" stroke-width="0">
+</rect>
+<text data-cell-text="" x="181.5" y="36" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" style="font-variant-numeric:tabular-nums" class="fill-[rgb(var(--ramp-ink-1))] forced-colors:fill-[CanvasText]">0.07</text>
+</g>
+<g aria-hidden="true" font-size="11" style="font-variant-numeric:tabular-nums" data-chart-key="">
+<text x="0" y="70" dominant-baseline="central" class="fill-muted forced-colors:fill-[CanvasText]">0.00</text>
+<rect x="32.64" y="64" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-1))] forced-colors:hidden">
+</rect>
+<rect x="56.64" y="64" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-2))] forced-colors:hidden">
+</rect>
+<rect x="80.64" y="64" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-3))] forced-colors:hidden">
+</rect>
+<rect x="104.64" y="64" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-4))] forced-colors:hidden">
+</rect>
+<rect x="128.64" y="64" width="22" height="12" rx="2" class="fill-[rgb(var(--ramp-5))] forced-colors:hidden">
+</rect>
+<text x="158.64" y="70" dominant-baseline="central" class="fill-muted forced-colors:fill-[CanvasText]">1.00</text>
+<text x="195.27999999999997" y="70" dominant-baseline="central" class="fill-fg forced-colors:fill-[CanvasText]">Share of cases</text>
+</g>
+</svg>
+</div>
+<span id=":R0:" class="sr-only">Arrow keys move between cells.</span>
+</div>"
+`;
 
-exports[`SliceStrip (criteria 1, 7) > matches the snapshots: empty, one row, many rows, value bars > empty 1`] = `"<div role="group" aria-label="Where each label is drawn: 3 labels, slices 41 to 51." data-chart-empty="" class="py-1 text-body text-muted">Draw or run a model to see where each label is.</div>"`;
+exports[`SliceStrip (criteria 1, 7) > matches the snapshots: empty, one row, many rows, value bars > empty 1`] = `"<div role="group" aria-label="Where each label is drawn: 3 labels, slices 42 to 52." data-chart-empty="" class="py-1 text-body text-muted">Draw or run a model to see where each label is.</div>"`;
 
-exports[`SliceStrip (criteria 1, 7) > matches the snapshots: empty, one row, many rows, value bars > many rows 1`] = `"<div class="relative w-full" style="max-width:640px"><svg viewBox="0 0 640 100" class="block h-auto w-full overflow-visible" role="group" aria-label="Where each label is drawn: 3 labels, slices 41 to 51." data-chart=""><g aria-hidden="true"><rect x="0" y="22" width="8" height="8" rx="2" style="fill:rgb(220 80 60)" class="forced-colors:hidden"></rect><text x="14" y="26" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Liver</text><rect x="107" y="18" width="484" height="16" rx="2" class="fill-raised forced-colors:fill-[Canvas]"></rect><text x="599" y="26" dominant-baseline="central" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]">1 gap</text></g><g aria-hidden="true"><rect x="0" y="44" width="8" height="8" rx="2" style="fill:rgb(60 160 90)" class="forced-colors:hidden"></rect><text x="14" y="48" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Spleen</text><rect x="107" y="40" width="484" height="16" rx="2" class="fill-raised forced-colors:fill-[Canvas]"></rect></g><g aria-hidden="true"><rect x="0" y="66" width="8" height="8" rx="2" style="fill:rgb(70 110 220)" class="forced-colors:hidden"></rect><text x="14" y="70" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Kidney, left</text><rect x="107" y="62" width="484" height="16" rx="2" class="fill-raised forced-colors:fill-[Canvas]"></rect></g><g data-mark="0" tabindex="0" role="button" aria-label="Liver: Slice 41" data-kind="solid" class="outline-none" shape-rendering="crispEdges"><rect x="305" y="18" width="5" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]"></rect></g><g data-mark="1" tabindex="-1" role="button" aria-label="Liver: Slice 42" data-kind="solid" class="outline-none" shape-rendering="crispEdges"><rect x="310" y="18" width="5" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]"></rect></g><g data-mark="2" tabindex="-1" role="button" aria-label="Liver: Slice 43, gap" data-kind="outline" class="outline-none" shape-rendering="crispEdges"><path d="M315 18.5H320M315 33.5H320M315.5 18.5V33.5M319.5 18.5V33.5" fill="none" stroke-width="1" class="stroke-data-1 forced-colors:stroke-[color:CanvasText]"></path></g><g data-mark="3" tabindex="-1" role="button" aria-label="Liver: Slice 44" data-kind="solid" class="outline-none" shape-rendering="crispEdges"><rect x="320" y="18" width="5" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]"></rect></g><g data-mark="4" tabindex="-1" role="button" aria-label="Liver: Slice 45, to check" data-kind="hatch" class="outline-none" shape-rendering="crispEdges"><rect x="325" y="18" width="5" height="16" fill-opacity="0.22" class="fill-data-1 forced-colors:fill-[CanvasText]"></rect><path d="M325 33L326 34M325 29L330 34M325 25L330 30M325 21L330 26M326 18L330 22" fill="none" stroke-width="1" class="stroke-data-1 forced-colors:stroke-[color:CanvasText]"></path></g><g data-mark="5" tabindex="-1" role="button" aria-label="Spleen: Slice 50" data-kind="solid" class="outline-none" shape-rendering="crispEdges"><rect x="349" y="40" width="5" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]"></rect></g><g data-mark="6" tabindex="-1" role="button" aria-label="Spleen: Slice 51" data-kind="solid" class="outline-none" shape-rendering="crispEdges"><rect x="354" y="40" width="5" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]"></rect></g><g aria-hidden="true" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums"><text x="0" y="92">Slice</text><g><line x1="109.42" x2="109.42" y1="79" y2="82" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="109.42" y="92" text-anchor="middle">0</text></g><g><line x1="206.22" x2="206.22" y1="79" y2="82" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="206.22" y="92" text-anchor="middle">20</text></g><g><line x1="303.02000000000004" x2="303.02000000000004" y1="79" y2="82" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="303.02000000000004" y="92" text-anchor="middle">40</text></g><g><line x1="399.82" x2="399.82" y1="79" y2="82" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="399.82" y="92" text-anchor="middle">60</text></g><g><line x1="496.62" x2="496.62" y1="79" y2="82" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="496.62" y="92" text-anchor="middle">80</text></g></g><g aria-hidden="true" data-testid="slice-playhead"><line x1="361.1" x2="361.1" y1="14" y2="80" stroke-width="1.5" class="stroke-fg forced-colors:stroke-[color:Highlight]"></line><text x="361.1" y="10" text-anchor="middle" font-size="11" font-weight="600" class="fill-fg forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums">52</text></g><rect data-export="skip" data-testid="slice-row-target" x="107" y="15" width="484" height="22" fill="transparent" class="cursor-pointer"></rect><rect data-export="skip" data-testid="slice-row-target" x="107" y="37" width="484" height="22" fill="transparent" class="cursor-pointer"></rect><rect data-export="skip" data-testid="slice-row-target" x="107" y="59" width="484" height="22" fill="transparent" class="cursor-pointer"></rect></svg></div>"`;
+exports[`SliceStrip (criteria 1, 7) > matches the snapshots: empty, one row, many rows, value bars > many rows 1`] = `
+"<div class="relative w-full" style="max-width:640px">
+<div data-chart-scroll="" class="w-0 min-w-full overflow-x-auto overflow-y-hidden">
+<svg width="640" height="120" viewBox="0 0 640 120" class="block max-w-none" role="group" aria-label="Where each label is drawn: 3 labels, slices 42 to 52." aria-describedby=":R0:" data-chart="">
+<g aria-hidden="true">
+<rect x="0" y="22" width="8" height="8" rx="2" style="fill:rgb(220 80 60)" class="forced-colors:hidden">
+</rect>
+<text x="14" y="26" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Liver</text>
+<rect x="107" y="18" width="494" height="16" rx="2" class="fill-raised forced-colors:fill-[Canvas]">
+</rect>
+<text x="609" y="26" dominant-baseline="central" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]">1 gap</text>
+</g>
+<g aria-hidden="true">
+<rect x="0" y="44" width="8" height="8" rx="2" style="fill:rgb(60 160 90)" class="forced-colors:hidden">
+</rect>
+<text x="14" y="48" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Spleen</text>
+<rect x="107" y="40" width="494" height="16" rx="2" class="fill-raised forced-colors:fill-[Canvas]">
+</rect>
+</g>
+<g aria-hidden="true">
+<rect x="0" y="66" width="8" height="8" rx="2" style="fill:rgb(70 110 220)" class="forced-colors:hidden">
+</rect>
+<text x="14" y="70" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Kidney, left</text>
+<rect x="107" y="62" width="494" height="16" rx="2" class="fill-raised forced-colors:fill-[Canvas]">
+</rect>
+</g>
+<g data-mark="0" tabindex="0" role="button" aria-label="Liver: Slice 42" data-kind="solid" class="outline-none" shape-rendering="crispEdges">
+<rect x="310" y="18" width="4" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]">
+</rect>
+</g>
+<g data-mark="1" tabindex="-1" role="button" aria-label="Liver: Slice 43" data-kind="solid" class="outline-none" shape-rendering="crispEdges">
+<rect x="314" y="18" width="5" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]">
+</rect>
+</g>
+<g data-mark="2" tabindex="-1" role="button" aria-label="Liver: Slice 44, gap" data-kind="outline" class="outline-none" shape-rendering="crispEdges">
+<path d="M319 18.5H324M319 33.5H324" fill="none" stroke-width="1" class="stroke-data-1 forced-colors:stroke-[color:CanvasText]">
+</path>
+</g>
+<g data-mark="3" tabindex="-1" role="button" aria-label="Liver: Slice 45" data-kind="solid" class="outline-none" shape-rendering="crispEdges">
+<rect x="324" y="18" width="5" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]">
+</rect>
+</g>
+<g data-mark="4" tabindex="-1" role="button" aria-label="Liver: Slice 46, to check" data-kind="hatch" class="outline-none" shape-rendering="crispEdges">
+<rect x="329" y="18" width="5" height="16" fill-opacity="0.22" class="fill-data-1 forced-colors:fill-[CanvasText]">
+</rect>
+<path d="M329 33L330 34M329 29L334 34M329 25L334 30M329 21L334 26M330 18L334 22" fill="none" stroke-width="1" class="stroke-data-1 forced-colors:stroke-[color:CanvasText]">
+</path>
+</g>
+<g data-mark="5" tabindex="-1" role="button" aria-label="Spleen: Slice 51" data-kind="solid" class="outline-none" shape-rendering="crispEdges">
+<rect x="354" y="40" width="5" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]">
+</rect>
+</g>
+<g data-mark="6" tabindex="-1" role="button" aria-label="Spleen: Slice 52" data-kind="solid" class="outline-none" shape-rendering="crispEdges">
+<rect x="359" y="40" width="5" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]">
+</rect>
+</g>
+<g aria-hidden="true" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums">
+<text x="0" y="92">Slice</text>
+<g data-testid="slice-tick">
+<line x1="203.33" x2="203.33" y1="79" y2="82" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<text x="203.33" y="92" text-anchor="middle">20</text>
+</g>
+<g data-testid="slice-tick">
+<line x1="302.13" x2="302.13" y1="79" y2="82" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<text x="302.13" y="92" text-anchor="middle">40</text>
+</g>
+<g data-testid="slice-tick">
+<line x1="400.93" x2="400.93" y1="79" y2="82" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<text x="400.93" y="92" text-anchor="middle">60</text>
+</g>
+<g data-testid="slice-tick">
+<line x1="499.73" x2="499.73" y1="79" y2="82" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<text x="499.73" y="92" text-anchor="middle">80</text>
+</g>
+<g data-testid="slice-tick">
+<line x1="598.53" x2="598.53" y1="79" y2="82" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<text x="598.53" y="92" text-anchor="middle">100</text>
+</g>
+</g>
+<g aria-hidden="true" data-testid="slice-playhead">
+<line x1="366.35" x2="366.35" y1="14" y2="80" stroke-width="1.5" class="stroke-fg forced-colors:stroke-[color:Highlight]">
+</line>
+<text x="366.35" y="10" text-anchor="middle" font-size="11" font-weight="600" class="fill-fg forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums">53</text>
+</g>
+<g aria-hidden="true" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" data-chart-key="">
+<g>
+<rect x="0.5" y="105.5" width="11" height="9" fill="none" stroke-width="1" class="stroke-data-1 forced-colors:stroke-[color:CanvasText]">
+</rect>
+<text x="18" y="110" dominant-baseline="central">gap</text>
+</g>
+<g>
+<rect x="50.480000000000004" y="105" width="12" height="10" fill-opacity="0.22" class="fill-data-1 forced-colors:fill-[CanvasText]">
+</rect>
+<path d="M50.48 114.48L51 115M50.48 110.48L55 115M50.48 106.48L59 115M53 105L62.48 114.48M57 105L62.48 110.48M61 105L62.48 106.48" fill="none" stroke-width="1" class="stroke-data-1 forced-colors:stroke-[color:CanvasText]">
+</path>
+<text x="68.48" y="110" dominant-baseline="central">to check</text>
+</g>
+</g>
+<rect data-export="skip" data-testid="slice-row-target" x="107" y="15" width="494" height="22" fill="transparent" class="cursor-pointer">
+</rect>
+<rect data-export="skip" data-testid="slice-row-target" x="107" y="37" width="494" height="22" fill="transparent" class="cursor-pointer">
+</rect>
+<rect data-export="skip" data-testid="slice-row-target" x="107" y="59" width="494" height="22" fill="transparent" class="cursor-pointer">
+</rect>
+</svg>
+</div>
+<span id=":R0:" class="sr-only">Arrow keys move between cells. Enter goes to the slice.</span>
+</div>"
+`;
 
-exports[`SliceStrip (criteria 1, 7) > matches the snapshots: empty, one row, many rows, value bars > one row 1`] = `"<div class="relative w-full" style="max-width:640px"><svg viewBox="0 0 640 56" class="block h-auto w-full overflow-visible" role="group" aria-label="Where each label is drawn: 3 labels, slices 41 to 51." data-chart=""><g aria-hidden="true"><text x="0" y="26" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Liver</text><rect x="46" y="18" width="586" height="16" rx="2" class="fill-raised forced-colors:fill-[Canvas]"></rect></g><g data-mark="0" tabindex="0" role="img" aria-label="Liver: Slice 12" data-kind="solid" class="outline-none" shape-rendering="crispEdges"><rect x="280" y="18" width="18" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]"></rect></g><g data-mark="1" tabindex="-1" role="img" aria-label="Liver: Slice 13" data-kind="solid" class="outline-none" shape-rendering="crispEdges"><rect x="300" y="18" width="17" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]"></rect></g><g data-mark="2" tabindex="-1" role="img" aria-label="Liver: Slice 14" data-kind="solid" class="outline-none" shape-rendering="crispEdges"><rect x="319" y="18" width="18" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]"></rect></g><g aria-hidden="true" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums"><text x="0" y="48">Slice</text><g><line x1="55.766666666666666" x2="55.766666666666666" y1="35" y2="38" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="55.766666666666666" y="48" text-anchor="middle">0</text></g><g><line x1="153.43333333333337" x2="153.43333333333337" y1="35" y2="38" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="153.43333333333337" y="48" text-anchor="middle">5</text></g><g><line x1="251.10000000000002" x2="251.10000000000002" y1="35" y2="38" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="251.10000000000002" y="48" text-anchor="middle">10</text></g><g><line x1="348.76666666666665" x2="348.76666666666665" y1="35" y2="38" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="348.76666666666665" y="48" text-anchor="middle">15</text></g><g><line x1="446.43333333333334" x2="446.43333333333334" y1="35" y2="38" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="446.43333333333334" y="48" text-anchor="middle">20</text></g><g><line x1="544.1" x2="544.1" y1="35" y2="38" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="544.1" y="48" text-anchor="middle">25</text></g></g><rect data-export="skip" data-testid="slice-row-target" x="46" y="15" width="586" height="22" fill="transparent"></rect></svg></div>"`;
+exports[`SliceStrip (criteria 1, 7) > matches the snapshots: empty, one row, many rows, value bars > one row 1`] = `
+"<div class="relative w-full" style="max-width:640px">
+<div data-chart-scroll="" class="w-0 min-w-full overflow-x-auto overflow-y-hidden">
+<svg width="640" height="58" viewBox="0 0 640 58" class="block max-w-none" role="group" aria-label="Where each label is drawn: 3 labels, slices 42 to 52." aria-describedby=":R0:" data-chart="">
+<g aria-hidden="true">
+<text x="0" y="26" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">Liver</text>
+<rect x="46" y="18" width="590" height="16" rx="2" class="fill-raised forced-colors:fill-[Canvas]">
+</rect>
+</g>
+<g data-mark="0" tabindex="0" role="img" aria-label="Liver: Slice 13" data-kind="solid" class="outline-none" shape-rendering="crispEdges">
+<rect x="282" y="18" width="18" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]">
+</rect>
+</g>
+<g data-mark="1" tabindex="-1" role="img" aria-label="Liver: Slice 14" data-kind="solid" class="outline-none" shape-rendering="crispEdges">
+<rect x="302" y="18" width="17" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]">
+</rect>
+</g>
+<g data-mark="2" tabindex="-1" role="img" aria-label="Liver: Slice 15" data-kind="solid" class="outline-none" shape-rendering="crispEdges">
+<rect x="321" y="18" width="18" height="16" class="fill-data-1 forced-colors:fill-[CanvasText]">
+</rect>
+</g>
+<g aria-hidden="true" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums">
+<text x="0" y="48">Slice</text>
+<g data-testid="slice-tick">
+<line x1="134.5" x2="134.5" y1="35" y2="38" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<text x="134.5" y="48" text-anchor="middle">5</text>
+</g>
+<g data-testid="slice-tick">
+<line x1="232.83333333333334" x2="232.83333333333334" y1="35" y2="38" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<text x="232.83333333333334" y="48" text-anchor="middle">10</text>
+</g>
+<g data-testid="slice-tick">
+<line x1="331.1666666666667" x2="331.1666666666667" y1="35" y2="38" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<text x="331.1666666666667" y="48" text-anchor="middle">15</text>
+</g>
+<g data-testid="slice-tick">
+<line x1="429.5" x2="429.5" y1="35" y2="38" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<text x="429.5" y="48" text-anchor="middle">20</text>
+</g>
+<g data-testid="slice-tick">
+<line x1="527.8333333333334" x2="527.8333333333334" y1="35" y2="38" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<text x="527.8333333333334" y="48" text-anchor="middle">25</text>
+</g>
+<g data-testid="slice-tick">
+<line x1="626.1666666666667" x2="626.1666666666667" y1="35" y2="38" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<text x="626.1666666666667" y="48" text-anchor="middle">30</text>
+</g>
+</g>
+<g aria-hidden="true" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" data-chart-key="">
+</g>
+<rect data-export="skip" data-testid="slice-row-target" x="46" y="15" width="590" height="22" fill="transparent">
+</rect>
+</svg>
+</div>
+<span id=":R0:" class="sr-only">Arrow keys move between cells.</span>
+</div>"
+`;
 
-exports[`SliceStrip (criteria 1, 7) > matches the snapshots: empty, one row, many rows, value bars > value bars 1`] = `"<div class="relative w-full" style="max-width:640px"><svg viewBox="0 0 640 88" class="block h-auto w-full overflow-visible" role="group" aria-label="Lowest overlap by slice." data-chart=""><g aria-hidden="true"><text x="0" y="42" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">All labels</text><rect x="112" y="18" width="455" height="48" rx="2" class="fill-raised forced-colors:fill-[Canvas]"></rect><g font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums"><text x="106" y="22" text-anchor="end" dominant-baseline="central">1.00</text><text x="106" y="62" text-anchor="end" dominant-baseline="central">0.00</text><line x1="112" x2="567" y1="66" y2="66" class="stroke-line-strong forced-colors:stroke-[color:CanvasText]" stroke-width="1"></line></g></g><g data-mark="0" tabindex="0" role="img" aria-label="All labels · Slice 50: 0.91" data-kind="solid" class="outline-none" shape-rendering="crispEdges"><rect x="329" y="22" width="19" height="44" class="fill-data-1 forced-colors:fill-[CanvasText]"></rect></g><g data-mark="1" tabindex="-1" role="img" aria-label="All labels · Slice 51: 0.74" data-kind="solid" class="outline-none" shape-rendering="crispEdges"><rect x="350" y="30" width="20" height="36" class="fill-data-1 forced-colors:fill-[CanvasText]"></rect></g><g data-mark="2" tabindex="-1" role="img" aria-label="All labels · Slice 52: 0.40" data-kind="solid" class="outline-none" shape-rendering="crispEdges"><rect x="372" y="47" width="20" height="19" class="fill-data-1 forced-colors:fill-[CanvasText]"></rect></g><g data-mark="3" tabindex="-1" role="img" aria-label="All labels: Slice 53, one reader only" data-kind="dot" class="outline-none"><rect x="394" y="58" width="19" height="8" class="fill-data-ref forced-colors:fill-[CanvasText]"></rect><circle cx="403.5" cy="53" r="3" class="fill-data-ref forced-colors:fill-[CanvasText]"></circle></g><g aria-hidden="true"><line x1="112" x2="567" y1="28" y2="28" stroke-width="1.5" stroke-dasharray="6 4" class="stroke-muted forced-colors:stroke-[color:CanvasText]"></line><text x="575" y="28" dominant-baseline="central" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]">mean 0.80</text></g><g aria-hidden="true" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums"><text x="0" y="80">Slice</text><g><line x1="122.83333333333333" x2="122.83333333333333" y1="67" y2="70" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="122.83333333333333" y="80" text-anchor="middle">40</text></g><g><line x1="231.16666666666669" x2="231.16666666666669" y1="67" y2="70" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="231.16666666666669" y="80" text-anchor="middle">45</text></g><g><line x1="339.5" x2="339.5" y1="67" y2="70" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="339.5" y="80" text-anchor="middle">50</text></g><g><line x1="447.8333333333333" x2="447.8333333333333" y1="67" y2="70" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="447.8333333333333" y="80" text-anchor="middle">55</text></g><g><line x1="556.1666666666667" x2="556.1666666666667" y1="67" y2="70" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1"></line><text x="556.1666666666667" y="80" text-anchor="middle">60</text></g></g><rect data-export="skip" data-testid="slice-row-target" x="112" y="15" width="455" height="54" fill="transparent"></rect></svg></div>"`;
+exports[`SliceStrip (criteria 1, 7) > matches the snapshots: empty, one row, many rows, value bars > value bars 1`] = `
+"<div class="relative w-full" style="max-width:640px">
+<div data-chart-scroll="" class="w-0 min-w-full overflow-x-auto overflow-y-hidden">
+<svg width="640" height="108" viewBox="0 0 640 108" class="block max-w-none" role="group" aria-label="Lowest overlap by slice." aria-describedby=":R0:" data-chart="">
+<g aria-hidden="true">
+<text x="0" y="42" dominant-baseline="central" font-size="12" class="fill-fg forced-colors:fill-[CanvasText]">All labels</text>
+<rect x="112" y="18" width="464" height="48" rx="2" class="fill-raised forced-colors:fill-[Canvas]">
+</rect>
+<g font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums">
+<text x="106" y="22" text-anchor="end" dominant-baseline="central">1.00</text>
+<text x="106" y="62" text-anchor="end" dominant-baseline="central">0.00</text>
+<line x1="112" x2="576" y1="66" y2="66" class="stroke-line-strong forced-colors:stroke-[color:CanvasText]" stroke-width="1">
+</line>
+</g>
+</g>
+<g data-mark="0" tabindex="0" role="img" aria-label="All labels · Slice 51: 0.91" data-kind="solid" class="outline-none" shape-rendering="crispEdges">
+<rect x="333" y="22" width="20" height="44" class="fill-data-1 forced-colors:fill-[CanvasText]">
+</rect>
+</g>
+<g data-mark="1" tabindex="-1" role="img" aria-label="All labels · Slice 52: 0.74" data-kind="solid" class="outline-none" shape-rendering="crispEdges">
+<rect x="355" y="30" width="20" height="36" class="fill-data-1 forced-colors:fill-[CanvasText]">
+</rect>
+</g>
+<g data-mark="2" tabindex="-1" role="img" aria-label="All labels · Slice 53: 0.40" data-kind="solid" class="outline-none" shape-rendering="crispEdges">
+<rect x="377" y="47" width="20" height="19" class="fill-data-1 forced-colors:fill-[CanvasText]">
+</rect>
+</g>
+<g data-mark="3" tabindex="-1" role="img" aria-label="All labels: Slice 54, one reader only" data-kind="dot" class="outline-none">
+<rect x="399" y="58" width="20" height="8" class="fill-data-ref forced-colors:fill-[CanvasText]">
+</rect>
+<circle cx="409" cy="53" r="3" class="fill-data-ref forced-colors:fill-[CanvasText]">
+</circle>
+</g>
+<g aria-hidden="true" data-testid="slice-reference">
+<line x1="112" x2="576" y1="28" y2="28" stroke-width="3.5" class="stroke-panel forced-colors:stroke-[color:Canvas]">
+</line>
+<line x1="112" x2="576" y1="28" y2="28" stroke-width="1.5" stroke-dasharray="6 4" class="stroke-fg forced-colors:stroke-[color:CanvasText]">
+</line>
+<text x="584" y="28" dominant-baseline="central" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]">mean 0.80</text>
+</g>
+<g aria-hidden="true" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" style="font-variant-numeric:tabular-nums">
+<text x="0" y="80">Slice</text>
+<g data-testid="slice-tick">
+<line x1="211.42857142857144" x2="211.42857142857144" y1="67" y2="70" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<text x="211.42857142857144" y="80" text-anchor="middle">45</text>
+</g>
+<g data-testid="slice-tick">
+<line x1="321.9047619047619" x2="321.9047619047619" y1="67" y2="70" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<text x="321.9047619047619" y="80" text-anchor="middle">50</text>
+</g>
+<g data-testid="slice-tick">
+<line x1="432.38095238095235" x2="432.38095238095235" y1="67" y2="70" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<text x="432.38095238095235" y="80" text-anchor="middle">55</text>
+</g>
+<g data-testid="slice-tick">
+<line x1="542.8571428571429" x2="542.8571428571429" y1="67" y2="70" class="stroke-line forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-opacity:0.4]" stroke-width="1">
+</line>
+<text x="542.8571428571429" y="80" text-anchor="middle">60</text>
+</g>
+</g>
+<g aria-hidden="true" font-size="11" class="fill-muted forced-colors:fill-[CanvasText]" data-chart-key="">
+<g>
+<rect x="3" y="98" width="6" height="5" class="fill-data-ref forced-colors:fill-[CanvasText]">
+</rect>
+<circle cx="6" cy="95" r="2" class="fill-data-ref forced-colors:fill-[CanvasText]">
+</circle>
+<text x="18" y="98" dominant-baseline="central">one reader only</text>
+</g>
+</g>
+<rect data-export="skip" data-testid="slice-row-target" x="112" y="15" width="464" height="54" fill="transparent">
+</rect>
+</svg>
+</div>
+<span id=":R0:" class="sr-only">Arrow keys move between cells.</span>
+</div>"
+`;

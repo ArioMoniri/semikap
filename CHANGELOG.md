@@ -12,16 +12,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   by slice, label statistics); no screen uses them yet. `HeatGrid` prints the value in every cell
   and picks light or dark text by the cell's lightness (at least 4.5:1 in both themes). `SliceStrip`
   draws rows of cells along the slices with a line at the current slice; a cell's shape (solid,
-  hollow, hatched, dotted) carries its meaning, not its colour. `DotStrip` draws one dot per case
-  on a linear or log axis with a median tick and a spread bar. Each takes plain data and a
-  `summary` that is its accessible name; every cell or dot is reachable with the keyboard (one Tab
-  stop per chart, then the arrow keys, Home and End) and shows the same tooltip on focus as on
-  hover. `ChartFrame` adds the heading, a caption and a menu: Show as table (every plotted value),
-  Download image (PNG, twice the chart's size, painted on this device with no network request) and
-  Download data (CSV, with a byte-order mark so spreadsheet programs read non-ASCII labels). New
-  one-hue colour tokens `--ramp-1` to `--ramp-5` with their text colours `--ramp-ink-1` to
-  `--ramp-ink-5`, for both themes; no status colour is reused. `downloadText` gains an opt-in
-  `{ bom: true }`; existing downloads are unchanged.
+  hollow, hatched, dotted) carries its meaning, not its colour, and a key in the drawing names each
+  shape. `DotStrip` draws one dot per case on a linear or log axis with a median tick and a spread
+  bar, and says how many cases each row has. Each takes plain data and a `summary` that is its
+  accessible name; every cell or dot is reachable with the keyboard (one Tab stop per chart, then
+  the arrow keys, Home and End) and shows the same tooltip on focus as on hover.
+  - Charts are never scaled: each measures the room it has and lays itself out again, so text
+    stays 11 or 12 px from a 320 px panel up; `width` is the widest a chart is drawn. A chart too
+    wide for its panel scrolls in its own box.
+  - Slices are counted from 1 wherever a person reads them, as the viewer does ("78/154");
+    `sliceNumber` is the one place that says so. With more slices than pixels, slices share
+    columns, a single gap still shows, and the chart says "1 column = N slices".
+  - A value outside the axis is drawn at the edge with a triangle and "Off scale" in the key; a
+    value that is not a number is left out, counted in a note, and reads "–" in the table.
+  - `quantile` gives the median and percentiles numpy gives by default.
+  - `ChartFrame` adds the heading, a caption and a menu: Show as table (every plotted value, 500
+    rows at a time), Download image (PNG at twice the size, with the title, the caption and clear
+    space around, painted on this device with no network request) and Download data (CSV with a
+    byte-order mark; text a spreadsheet would run as a formula is made plain text; numbers to 6
+    significant digits unless asked for all).
+  - New one-hue colour tokens `--ramp-1` to `--ramp-5` with their text colours `--ramp-ink-1` to
+    `--ramp-ink-5`, for both themes; no status colour is reused. `downloadText` gains an opt-in
+    `{ bom: true }`; existing downloads are unchanged.
 - **Evaluate › Readers vs AI (#98).** Step 1's Readers vs AI is available. Step 2 imports a table of
   case-level reads from a local file (a row per case, a column per reader, one for the AI and an
   optional reference; "Download template"), or "Use the example reads": 40 made-up cases that come

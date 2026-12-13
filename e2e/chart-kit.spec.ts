@@ -22,10 +22,27 @@ const CHARTS = [
   { id: 'kit-slice-map', key: 'sliceMap', file: 'slice-map' },
   { id: 'kit-share', key: 'share', file: 'brightest-share-by-slice' },
   { id: 'kit-volumes', key: 'volumes', file: 'volume-by-band' },
+  { id: 'kit-counts', key: 'counts', file: 'voxels-of-the-brightest-band' },
 ] as const;
 
 /** What the page draws with all the data, and with one row. */
 const many = kitData('many');
+
+/**
+ * The volume chart's numbers, worked out apart from the kit: with numpy on
+ * the same image (np.median and np.percentile with their defaults, outliers
+ * by 1.5 times the interquartile range of log10 of the volume). The page
+ * works them out with the kit's `quantile`; these say what it must get.
+ * Written as the CSV writes them, to 6 significant digits.
+ */
+const NUMPY = [
+  { label: '100 to 199', n: 22, median: '280', p10: '181.7', p90: '412.53', outliers: 2 },
+  { label: '200 to 299', n: 21, median: '141.2', p10: '90.8', p90: '261.1', outliers: 1 },
+  { label: '300 to 399', n: 20, median: '91.1', p10: '55.73', p90: '183.42', outliers: 1 },
+  { label: '400 to 499', n: 20, median: '70.05', p10: '35.73', p90: '154.57', outliers: 0 },
+  { label: '500 or more', n: 11, median: '4.2', p10: '1', p90: '11.9', outliers: 1 },
+];
+const volumesSummary = (outliers: number) => `Volume of each brightness band on every 7th slice; ${outliers} slices are outliers.`;
 
 let dir = '';
 
@@ -73,7 +90,16 @@ function pngColours(page: Page, file: Buffer) {
       const key = `${data[i]} ${data[i + 1]} ${data[i + 2]}`;
       counts[key] = (counts[key] ?? 0) + 1;
     }
-    return { corner: `${data[0]} ${data[1]} ${data[2]}`, alpha: data[3], counts };
+    // Which rows and columns hold a pixel that is not the corner's colour.
+    const rows = new Array<boolean>(bitmap.height).fill(false);
+    const cols = new Array<boolean>(bitmap.width).fill(false);
+    for (let y = 0; y < bitmap.height; y++) {
+      for (let x = 0; x < bitmap.width; x++) {
+        const i = (y * bitmap.width + x) * 4;
+        if (data[i] !== data[0] || data[i + 1] !== data[1] || data[i + 2] !== data[2]) rows[y] = cols[x] = true;
+      }
+    }
+    return { corner: `${data[0]} ${data[1]} ${data[2]}`, alpha: data[3], counts, rows, cols };
   }, file.toString('base64'));
 }
 
@@ -93,7 +119,7 @@ test('the test page is not part of the app, and carries the app policy', async (
   const policy = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
   expect(policy).toBe(appCsp());
   expect(policy).toContain("script-src 'self' 'wasm-unsafe-eval'");
-  await expect(page.getByTestId('chart-frame')).toHaveCount(4);
+  await expect(page.getByTestId('chart-frame')).toHaveCount(5);
   expect(await cspViolations(page)).toEqual([]);
 });
 
@@ -101,17 +127,54 @@ test('each primitive is a group named by its summary, drawn from plain props', a
   await open(page);
   // The measurements are what the image holds: 154 slices, five bands, and a brightest band with gaps.
   expect(many.sliceMap.range).toEqual([0, 153]);
-  expect(many.sliceMap.summary).toBe('Where each brightness band lies: 5 bands on slices 0 to 153, 57 gaps in all.');
-  for (const name of [many.grid.summary, many.sliceMap.summary, many.share.summary, many.volumes.summary]) {
+  expect(many.sliceMap.summary).toBe('Where each brightness band lies: 5 bands on slices 1 to 154, 57 gaps in all.');
+  const outliers = NUMPY.reduce((n, row) => n + row.outliers, 0);
+  expect(outliers).toBe(5);
+  for (const name of [many.grid.summary, many.sliceMap.summary, many.share.summary, volumesSummary(outliers), many.counts.summary]) {
     await expect(page.getByRole('group', { name, exact: true })).toBeVisible();
   }
   const counts = plotted('many');
-  expect(counts).toEqual({ grid: 25, sliceMap: 726, share: 154, volumes: 94 });
+  expect(counts).toEqual({ grid: 25, sliceMap: 726, share: 154, volumes: 94, counts: 84 });
   for (const c of CHARTS) await expect(page.getByTestId(c.id).locator('[data-mark]')).toHaveCount(counts[c.key]);
   // The heat grid prints a value in every cell.
   const texts = await page.getByTestId('kit-grid').locator('[data-cell-text]').allTextContents();
   expect(texts).toHaveLength(counts.grid);
   expect(texts.every((t) => /^(\d\.\d\d|–)$/.test(t))).toBe(true);
+  // Each chart says in the accessibility tree how the keyboard moves in it, and where its table is.
+  await expect(page.getByRole('group', { name: many.grid.summary, exact: true })).toHaveAccessibleDescription(
+    'Arrow keys move between cells. Table view in the menu.'
+  );
+  await expect(page.getByRole('group', { name: many.sliceMap.summary, exact: true })).toHaveAccessibleDescription(
+    'Arrow keys move between cells. Enter goes to the slice. Table view in the menu.'
+  );
+  await expect(page.getByRole('group', { name: many.counts.summary, exact: true })).toHaveAccessibleDescription(
+    'Arrow keys move between dots. Enter selects one. Table view in the menu.'
+  );
+});
+
+test('the volume chart shows the median, the spread and the outliers numpy gets from the same image', async ({ page }) => {
+  await open(page);
+  const chart = page.getByTestId('kit-volumes');
+  // How many slices each row has, at its end, and one hollow ring for each outlier.
+  await expect(chart.getByTestId('dot-count')).toHaveText(NUMPY.map((row) => `${row.n} slices`));
+  await expect(chart.locator('[data-kind="ring"]')).toHaveCount(NUMPY.reduce((n, row) => n + row.outliers, 0));
+  await expect(chart.getByTestId('dot-median')).toHaveCount(NUMPY.length);
+  // The key says what a hollow ring is, with the rule.
+  await expect(chart.locator('[data-chart-key] text')).toHaveText([
+    'Slice',
+    'Outlier (1.5 × IQR of the log volume)',
+    'Median',
+    '10th to 90th percentile',
+  ]);
+  // The table has the numbers themselves.
+  const frame = chart.getByTestId('chart-frame');
+  await choose(page, frame, 'Show as table');
+  for (const row of NUMPY) {
+    const lines = frame.locator('tbody tr').filter({ has: page.getByRole('cell', { name: row.label, exact: true }) });
+    await expect(lines).toHaveCount(row.n);
+    await expect(lines.first().getByRole('cell')).toHaveText([row.label, /^Slice \d+$/, /^[\d.]+$/, /^(yes)?$/, row.median, row.p10, row.p90]);
+    await expect(lines.filter({ has: page.getByRole('cell', { name: 'yes', exact: true }) })).toHaveCount(row.outliers);
+  }
 });
 
 test('Show as table lists every plotted value, and Show as chart brings the chart back', async ({ page }) => {
@@ -123,7 +186,9 @@ test('Show as table lists every plotted value, and Show as chart brings the char
     await expect(page.getByRole('menuitem')).toHaveText(['Show as table', 'Download image (PNG)', 'Download data (CSV)']);
     await page.getByRole('menuitem', { name: 'Show as table' }).click();
     await expect(frame).toHaveAttribute('data-view', 'table');
-    await expect(frame.locator('tbody tr')).toHaveCount(counts[c.key]);
+    // A long table shows 500 rows at a time.
+    await expect(frame.locator('tbody tr')).toHaveCount(Math.min(500, counts[c.key]));
+    await expect(frame.getByTestId('chart-table-pages')).toHaveCount(counts[c.key] > 500 ? 1 : 0);
     await expect(frame.locator('svg[data-chart]')).toBeHidden();
     // Focus is back on the menu button, which now offers the chart.
     await expect(menuButton(frame)).toBeFocused();
@@ -139,10 +204,27 @@ test('Show as table lists every plotted value, and Show as chart brings the char
   await choose(page, grid, 'Show as table');
   await expect(grid.getByRole('columnheader')).toHaveText(['Brightness', 'Other brightness', 'Share of slices in common']);
   expect(await grid.locator('tbody tr td:last-child').allTextContents()).toEqual(printed);
+
+  // The slice map has 726 rows: two pages, every row on one of them, slices counted from 1.
+  const map = page.getByTestId('kit-slice-map').getByTestId('chart-frame');
+  await choose(page, map, 'Show as table');
+  const pager = map.getByTestId('chart-table-pages');
+  await expect(pager).toContainText('Rows 1 to 500 of 726');
+  await expect(pager.getByRole('button', { name: 'Earlier rows' })).toBeDisabled();
+  const rowText = () =>
+    map.locator('tbody tr').evaluateAll((trs) => trs.map((tr) => Array.from(tr.querySelectorAll('td'), (td) => td.textContent).join('|')));
+  const firstPage = await rowText();
+  expect(firstPage[0]).toBe(`100 to 199|${many.sliceMap.rows[0]!.cells[0]!.index + 1}|`);
+  await pager.getByRole('button', { name: 'Later rows' }).click();
+  await expect(pager).toContainText('Rows 501 to 726 of 726');
+  await expect(pager.getByRole('button', { name: 'Later rows' })).toBeDisabled();
+  const all = [...firstPage, ...(await rowText())];
+  const expected = many.sliceMap.rows.flatMap((row) => row.cells.map((cell) => `${row.label}|${cell.index + 1}|${cell.note ?? ''}`));
+  expect(all).toEqual(expected);
 });
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`Download image (PNG), ${theme}: a PNG at twice the chart's size, with the theme's colours and no network request`, async ({ page }) => {
+  test(`Download image (PNG), ${theme}: twice the chart's size with its title, caption and clear space, and no network request`, async ({ page }) => {
     await open(page, { theme });
     const requests: string[] = [];
     page.on('request', (r) => requests.push(r.url()));
@@ -154,13 +236,30 @@ for (const theme of ['light', 'dark'] as const) {
         const r = el.getBoundingClientRect();
         return { width: r.width, height: r.height, box: el.viewBox.baseVal.width, boxHeight: el.viewBox.baseVal.height };
       });
-      // At this window size the chart is at its natural size: one drawing unit is one pixel.
-      expect(shown.width).toBeCloseTo(shown.box, 0);
+      // The chart is never scaled: one drawing unit is one pixel.
+      expect(shown.width).toBe(shown.box);
+      expect(shown.height).toBe(shown.boxHeight);
+      const line = await frame.evaluate((el) => ({
+        title: Number.parseFloat(getComputedStyle(el.querySelector('h3')!).lineHeight),
+        caption: Number.parseFloat(getComputedStyle(el.querySelector(':scope > p')!).lineHeight),
+      }));
       const png = await download(page, frame, 'Download image (PNG)');
       expect(png.name).toBe(`${c.file}.png`);
       expect(png.file.length).toBeGreaterThan(1500);
-      expect(pngSize(png.file)).toEqual({ width: Math.round(shown.width * 2), height: Math.round(shown.height * 2) });
-      expect(pngSize(png.file)).toEqual({ width: Math.round(shown.box * 2), height: Math.round(shown.boxHeight * 2) });
+      // 12 px of clear space on every side, the title above the chart and the caption under it, each 8 px from it.
+      const size = pngSize(png.file);
+      expect(size.width).toBe(Math.round((shown.box + 24) * 2));
+      const words = size.height / 2 - shown.boxHeight - 24 - 16;
+      const captionLines = (words - line.title) / line.caption;
+      expect([1, 2, 3], `${c.id}: one title line and whole caption lines, got ${captionLines}`).toContain(captionLines);
+      const image = await pngColours(page, png.file);
+      const any = (flags: boolean[], from: number, to: number) => flags.slice(from, to).some(Boolean);
+      expect(any(image.rows, 0, 24), `${c.id}: top edge`).toBe(false);
+      expect(any(image.rows, size.height - 24, size.height), `${c.id}: bottom edge`).toBe(false);
+      expect(any(image.cols, 0, 24), `${c.id}: left edge`).toBe(false);
+      expect(any(image.cols, size.width - 24, size.width), `${c.id}: right edge`).toBe(false);
+      expect(any(image.rows, 24, 24 + line.title * 2), `${c.id}: title`).toBe(true);
+      expect(any(image.rows, size.height - 24 - line.caption * 2, size.height - 24), `${c.id}: caption`).toBe(true);
       await expect(frame.getByRole('alert')).toHaveCount(0);
     }
 
@@ -199,7 +298,7 @@ test('the image leaves out the focus ring and the hover outline', async ({ page 
     const b64 = await page.evaluate((t) => (window as unknown as { __kitPng(t: string): Promise<string> }).__kitPng(t), id);
     return pngColours(page, Buffer.from(b64, 'base64'));
   };
-  for (const id of ['kit-grid', 'kit-slice-map', 'kit-volumes']) {
+  for (const id of ['kit-grid', 'kit-slice-map', 'kit-volumes', 'kit-counts']) {
     const chart = page.getByTestId(id);
     const plain = await image(id);
     await menuButton(chart).focus();
@@ -232,15 +331,25 @@ test('Download data (CSV): a byte-order mark, every value, and a non-ASCII label
       const gap = brightest.cells.find((cell) => cell.note === 'gap')!;
       expect(lines[0]).toBe('Brightness,Slice,Note');
       expect(lines.filter((l) => l.startsWith('500 or more,'))).toHaveLength(brightest.cells.length);
-      expect(lines).toContain(`500 or more,${gap.index},gap`);
-      expect(lines).toContain('100 to 199,77,');
+      // Slices are counted from 1 in what a person reads: index 77 is slice 78.
+      expect(lines).toContain(`500 or more,${gap.index + 1},gap`);
+      expect(lines).toContain('100 to 199,78,');
+      expect(lines).not.toContain('100 to 199,0,');
     }
     if (c.key === 'volumes') {
       // A header with a letter outside ASCII, and two with a comma inside.
-      expect(lines[0]).toBe('Brightness,Slice,Volume (mm³),Outlier,Median,"10th to 90th percentile, low","10th to 90th percentile, high"');
-      const first = many.volumes.rows[0]!;
-      const point = first.points.find((pt) => pt.id === 's77')!;
-      expect(lines).toContain(`100 to 199,Slice 77,${point.value},,${first.median},${first.spread![0]},${first.spread![1]}`);
+      expect(lines[0]).toBe(
+        'Brightness,Slice,Volume (mm³),Outlier (1.5 × IQR of the log volume),Median,"10th to 90th percentile, low","10th to 90th percentile, high"'
+      );
+      const point = many.volumes.rows[0]!.points.find((pt) => pt.id === 's77')!;
+      expect(lines).toContain(`100 to 199,Slice 78,${point.value},,280,181.7,412.53`);
+      // Every row ends with its band's median and percentiles, as numpy gives them.
+      for (const row of NUMPY) {
+        const own = lines.filter((l) => l.startsWith(`${row.label},`));
+        expect(own, row.label).toHaveLength(row.n);
+        expect(own.every((l) => l.endsWith(`,${row.median},${row.p10},${row.p90}`)), row.label).toBe(true);
+        expect(own.filter((l) => l.split(',')[3] === 'yes'), row.label).toHaveLength(row.outliers);
+      }
     }
   }
   expect(requests.filter((u) => !u.startsWith('blob:'))).toEqual([]);
@@ -272,6 +381,7 @@ test('every cell and point is reachable with the keyboard, one Tab stop per char
     sliceMap: many.sliceMap.rows.map((r) => r.cells.length),
     share: many.share.rows.map((r) => r.cells.length),
     volumes: many.volumes.rows.map((r) => r.points.length),
+    counts: many.counts.rows.map((r) => r.points.length),
   };
   for (const c of CHARTS) {
     const chart = page.getByTestId(c.id);
@@ -320,23 +430,40 @@ test('every cell and point is reachable with the keyboard, one Tab stop per char
   expect(await focusedMark(grid)).toBe(0);
 });
 
+/** Where each mark of a chart is on the page (the centre of a dot, the middle of a cell), with its name and kind. */
+const markCentres = (chart: Locator) =>
+  chart.locator('[data-mark]').evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        mark: Number(el.getAttribute('data-mark')),
+        name: el.getAttribute('aria-label')!,
+        kind: el.getAttribute('data-kind'),
+        x: r.x + r.width / 2,
+        y: r.y + r.height / 2,
+      };
+    })
+  );
+const spot = (m: { x: number; y: number }) => `${m.x.toFixed(2)} ${m.y.toFixed(2)}`;
+
 test('focus and hover show the same tooltip, which is also the mark\'s name; Esc hides it', async ({ page }) => {
   await open(page);
-  // A dot that no other dot covers, so the pointer can only mean that one.
+  // A dot that has its place to itself, so the pointer at its centre can only mean that one.
   await page.getByTestId('kit-volumes').scrollIntoViewIfNeeded();
-  const freeDot = await page.getByTestId('kit-volumes').evaluate((el) => {
-    const marks = Array.from(el.querySelectorAll('[data-mark]'));
-    const free = marks.filter((m) => {
-      const r = m.getBoundingClientRect();
-      return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('[data-mark]') === m;
-    });
-    return Number(free.at(-1)!.getAttribute('data-mark'));
-  });
+  const dots = await markCentres(page.getByTestId('kit-volumes'));
+  const freeDot = dots.filter((d) => dots.filter((o) => spot(o) === spot(d)).length === 1).at(-1)!.mark;
   const picks = [
     { id: 'kit-grid', mark: 9, expected: [many.grid.data.values[1]![4]!.toFixed(2), '200 to 299 · 500 or more'] },
     { id: 'kit-volumes', mark: freeDot, expected: null },
-    { id: 'kit-share', mark: 20, expected: [many.share.rows[0]!.cells[20]!.value!.toFixed(2), 'All bands · Slice 20'] },
+    { id: 'kit-share', mark: 20, expected: [many.share.rows[0]!.cells[20]!.value!.toFixed(2), 'All bands · Slice 21'] },
   ];
+  // Esc that the chart does not use goes on to the page.
+  await page.evaluate(() => {
+    const w = window as unknown as { __escapes: number };
+    w.__escapes = 0;
+    document.addEventListener('keydown', (e) => e.key === 'Escape' && w.__escapes++);
+  });
+  const escapes = () => page.evaluate(() => (window as unknown as { __escapes: number }).__escapes);
   for (const pick of picks) {
     const chart = page.getByTestId(pick.id);
     const mark = chart.locator(`[data-mark="${pick.mark}"]`);
@@ -348,8 +475,13 @@ test('focus and hover show the same tooltip, which is also the mark\'s name; Esc
     const [value, label, note] = onFocus;
     expect(await mark.getAttribute('aria-label')).toBe(`${label}: ${value}${note ? `, ${note}` : ''}`);
 
+    // The first Esc closes the tooltip and stops there; with no tooltip open, Esc is not the chart's to keep.
+    const before = await escapes();
     await page.keyboard.press('Escape');
     await expect(chart.getByTestId('chart-tip')).toHaveCount(0);
+    expect(await escapes()).toBe(before);
+    await page.keyboard.press('Escape');
+    expect(await escapes()).toBe(before + 1);
     // Take focus off the chart, so what shows next is from the pointer alone.
     await chart.getByRole('heading').click();
     await expect(chart.getByTestId('chart-tip')).toHaveCount(0);
@@ -366,11 +498,88 @@ test('focus and hover show the same tooltip, which is also the mark\'s name; Esc
   }
 });
 
+test('dot strip: every dot answers to its own centre, however close the others are', async ({ page }) => {
+  await open(page);
+  const selected = () => page.evaluate(() => (window as unknown as { __kitSelected: string[] }).__kitSelected);
+  for (const id of ['kit-volumes', 'kit-counts']) {
+    const chart = page.getByTestId(id);
+    await chart.scrollIntoViewIfNeeded();
+    // The pointer is read by one target per row, not by the dots: a dot has no hit area to steal a neighbour's pointer with.
+    await expect(chart.getByTestId('dot-row-target')).toHaveCount(id === 'kit-volumes' ? 5 : 1);
+    await expect(chart.locator('[data-mark] *')).toHaveCount(0);
+    const dots = await markCentres(chart);
+    expect(dots.length).toBe(plotted('many')[id === 'kit-volumes' ? 'volumes' : 'counts']);
+    for (const dot of dots) {
+      await page.mouse.move(dot.x, dot.y);
+      const [value, label, note] = await tipLines(chart);
+      const said = `${label}: ${value}${note ? `, ${note}` : ''}`;
+      // The dots that share this exact place; a dot alone at its place must be the one named.
+      const here = dots.filter((o) => spot(o) === spot(dot)).map((o) => o.name);
+      expect(here, `${id}, mark ${dot.mark}`).toContain(said);
+      if (here.length > 1) expect(said, `${id}, mark ${dot.mark}`).toContain(`${here.length - 1} more at this place`);
+    }
+    await page.mouse.move(2, 2);
+  }
+
+  // The brightest band's voxel counts are small whole numbers, so slices tie: the chart says so and counts its dots.
+  const counts = page.getByTestId('kit-counts');
+  const dots = await markCentres(counts);
+  const places = new Set(dots.map(spot));
+  expect(places.size).toBeLessThan(dots.length);
+  await expect(counts.getByTestId('dot-count')).toHaveText(['84 slices']);
+  const note = (await counts.locator('[data-chart-note]').allTextContents()).join(' ');
+  const covered = Number(/^(\d+) slices are drawn on top of another\. The table lists every one\.$/.exec(note)?.[1]);
+  expect(covered).toBeGreaterThanOrEqual(dots.length - places.size);
+  expect(covered).toBeLessThan(dots.length);
+
+  // A click selects the dot under the pointer, and the keyboard goes on from it.
+  const points = many.counts.rows[0]!.points;
+  const lone = dots.filter((d) => dots.filter((o) => spot(o) === spot(d)).length === 1);
+  expect(lone.length).toBeGreaterThan(2);
+  for (const dot of [lone[0]!, lone.at(-1)!]) {
+    await page.mouse.click(dot.x, dot.y);
+    const point = points.find((pt) => dot.name.startsWith(`500 or more · ${pt.label}:`))!;
+    expect((await selected()).at(-1)).toBe(`b500:${point.id}`);
+    expect(await focusedMark(counts)).toBe(dot.mark);
+  }
+});
+
+test('an arrow key moves the ring and the Tab stop and leaves every mark as it was', async ({ page }) => {
+  await open(page);
+  for (const c of CHARTS) {
+    const chart = page.getByTestId(c.id);
+    await menuButton(chart).focus();
+    await page.keyboard.press('Tab');
+    expect(await focusedMark(chart)).toBe(0);
+    // Everything that changes inside the drawing while the keyboard moves one mark on.
+    await chart.locator('svg[data-chart]').evaluate((svg) => {
+      const seen: string[] = [];
+      (window as unknown as { __changes: string[] }).__changes = seen;
+      new MutationObserver((records) => {
+        for (const r of records) {
+          const el = r.target as Element;
+          if (r.type === 'attributes') seen.push(`${el.hasAttribute('data-mark') ? 'mark' : (el.getAttribute('data-testid') ?? el.tagName)} ${r.attributeName}`);
+          else for (const n of [...Array.from(r.addedNodes), ...Array.from(r.removedNodes)]) seen.push(`${(n as Element).getAttribute?.('data-testid') ?? n.nodeName} ${r.type}`);
+        }
+      }).observe(svg, { subtree: true, attributes: true, childList: true, characterData: true });
+    });
+    await page.keyboard.press('ArrowRight');
+    expect(await focusedMark(chart)).toBe(1);
+    await expect(chart.getByTestId('chart-tip')).toBeVisible();
+    const changes = await page.evaluate(() => (window as unknown as { __changes: string[] }).__changes);
+    // Two marks swap their place in the Tab order; the rest is the focus ring. No mark is drawn again.
+    expect(changes.filter((ch) => ch.startsWith('mark ')), c.id).toEqual(['mark tabindex', 'mark tabindex']);
+    expect(changes.filter((ch) => !ch.startsWith('mark ') && !ch.startsWith('chart-focus-ring ')), c.id).toEqual([]);
+    await expect(chart.locator('[data-mark][tabindex="0"]')).toHaveCount(1);
+  }
+});
+
 test('slice strip: a gap cell says so, and Enter or a click asks for that slice', async ({ page }) => {
   await open(page);
   const strip = page.getByTestId('kit-slice-map');
   const selected = () => page.evaluate(() => (window as unknown as { __kitSelected: string[] }).__kitSelected);
   await expect(strip.getByTestId('slice-playhead')).toBeVisible();
+  await expect(strip.getByTestId('slice-playhead')).toHaveText(String(many.sliceMap.current + 1));
 
   // From the measurements: the brightest band's first gap, the cell above it, a cell with few voxels, a slice outside the band.
   const rows = many.sliceMap.rows;
@@ -379,14 +588,15 @@ test('slice strip: a gap cell says so, and Enter or a click asks for that slice'
   const gap = brightest.cells[gapAt]!;
   const few = brightest.cells.find((c) => c.mark === 'hatch')!;
   const outside = brightest.cells[0]!.index - 1;
-  const tipOf = (row: typeof brightest, cell: { index: number; note?: string }) => [`Slice ${cell.index}`, row.label, ...(cell.note ? [cell.note] : [])];
+  // What a person reads counts slices from 1; what the page is asked to go to is the index, from 0.
+  const tipOf = (row: typeof brightest, cell: { index: number; note?: string }) => [`Slice ${cell.index + 1}`, row.label, ...(cell.note ? [cell.note] : [])];
   expect(outside).toBeGreaterThanOrEqual(0);
 
   await strip.locator('[data-mark="0"]').focus();
   expect(await tipLines(strip)).toEqual(tipOf(rows[0]!, rows[0]!.cells[0]!));
   const gapMark = strip.locator(`[data-mark="${rows.slice(0, 4).reduce((n, r) => n + r.cells.length, 0) + gapAt}"]`);
   await gapMark.focus();
-  expect(await tipLines(strip)).toEqual([`Slice ${gap.index}`, '500 or more', 'gap']);
+  expect(await tipLines(strip)).toEqual([`Slice ${gap.index + 1}`, '500 or more', 'gap']);
   await expect(gapMark).toHaveAttribute('data-kind', 'outline');
   await expect(gapMark).toHaveAttribute('role', 'button');
   await page.keyboard.press('Enter');
@@ -401,8 +611,21 @@ test('slice strip: a gap cell says so, and Enter or a click asks for that slice'
   await expect(targets).toHaveCount(5);
   const row = (await targets.nth(4).boundingBox())!;
   const xOf = (slice: number) => row.x + ((slice + 0.5) / 154) * row.width;
+  // Ticks stand on round slice numbers as printed, and each is over its own slice: "50" over index 49.
+  const ticks = await strip.getByTestId('slice-tick').evaluateAll((els) =>
+    els.map((el) => ({ text: el.textContent!, x: el.closest('svg')!.getBoundingClientRect().x + Number(el.querySelector('line')!.getAttribute('x1')) }))
+  );
+  expect(ticks.map((t) => t.text)).toEqual(['50', '100', '150']);
+  for (const t of ticks) expect(t.x, `tick ${t.text}`).toBeCloseTo(xOf(Number(t.text) - 1), 0);
+  // The playhead is over the slice on screen, and the key under the strip names each shape.
+  const playhead = await strip
+    .getByTestId('slice-playhead')
+    .locator('line')
+    .evaluate((el) => el.closest('svg')!.getBoundingClientRect().x + Number(el.getAttribute('x1')));
+  expect(playhead).toBeCloseTo(xOf(many.sliceMap.current), 0);
+  await expect(strip.locator('[data-chart-key] text')).toHaveText(['10 voxels or more', 'None there', 'Under 10 voxels']);
   await page.mouse.move(xOf(few.index), row.y + row.height / 2);
-  expect(await tipLines(strip)).toEqual([`Slice ${few.index}`, '500 or more', 'under 10 voxels']);
+  expect(await tipLines(strip)).toEqual([`Slice ${few.index + 1}`, '500 or more', 'under 10 voxels']);
   await page.mouse.click(xOf(few.index), row.y + row.height / 2);
   expect((await selected()).at(-1)).toBe(`b500:${few.index}`);
   await expect(strip.locator('[data-kind="hatch"]:focus')).toHaveCount(1);
@@ -418,9 +641,14 @@ test('empty and one-row states: a plain line and no menu when there is nothing t
   await expect(page.locator('svg[data-chart]')).toHaveCount(0);
   // Each chart is one plain line that says what to do, still named by its summary.
   const empty = kitData('empty');
-  for (const chart of [empty.grid, empty.sliceMap, empty.share, empty.volumes]) {
-    await expect(page.getByRole('group', { name: chart.summary, exact: true })).toHaveText(chart.empty);
-  }
+  const lines = [
+    { summary: empty.grid.summary, empty: empty.grid.empty },
+    { summary: empty.sliceMap.summary, empty: empty.sliceMap.empty },
+    { summary: empty.share.summary, empty: empty.share.empty },
+    { summary: volumesSummary(0), empty: empty.volumes.empty },
+    { summary: empty.counts.summary, empty: empty.counts.empty },
+  ];
+  for (const chart of lines) await expect(page.getByRole('group', { name: chart.summary, exact: true })).toHaveText(chart.empty);
   await expect(page.getByText('Open an image to see where each brightness band lies.')).toBeVisible();
 
   await open(page, { state: 'one' });
@@ -433,19 +661,126 @@ test('empty and one-row states: a plain line and no menu when there is nothing t
   }
 });
 
-test('a narrow panel shrinks the charts instead of scrolling sideways', async ({ page }) => {
-  await page.setViewportSize({ width: 420, height: 900 });
+for (const width of [320, 360, 760]) {
+  test(`at ${width} px the charts are laid out again, not scaled: text stays 11 px or more and nothing scrolls sideways`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page);
+    for (const c of CHARTS) {
+      const frame = page.getByTestId(c.id).getByTestId('chart-frame');
+      const fit = await frame.evaluate((el) => {
+        const svg = el.querySelector<SVGSVGElement>('svg[data-chart]')!;
+        const box = svg.getBoundingClientRect();
+        const texts = Array.from(svg.querySelectorAll('text'));
+        return {
+          frame: el.clientWidth,
+          scroll: el.scrollWidth,
+          svg: box.width,
+          drawn: svg.viewBox.baseVal.width,
+          // The size each piece of text has on screen: its font size times the drawing's scale.
+          sizes: texts.map((t) => (Number.parseFloat(getComputedStyle(t).fontSize) * box.width) / svg.viewBox.baseVal.width),
+          // Text that runs outside the drawing would be cut off.
+          cut: texts.filter((t) => {
+            const r = t.getBoundingClientRect();
+            return r.width > 0 && (r.left < box.left - 0.5 || r.right > box.right + 0.5);
+          }).map((t) => t.textContent),
+        };
+      });
+      expect(fit.svg, c.id).toBe(fit.drawn);
+      expect(fit.sizes.length, c.id).toBeGreaterThan(3);
+      expect(Math.min(...fit.sizes), c.id).toBeGreaterThanOrEqual(11);
+      expect(fit.cut, c.id).toEqual([]);
+      expect(fit.scroll, c.id).toBeLessThanOrEqual(fit.frame);
+      expect(fit.svg, c.id).toBeLessThanOrEqual(fit.frame);
+    }
+    // The heat grid still prints its values.
+    const cells = page.getByTestId('kit-grid').locator('[data-cell-text]');
+    await expect(cells).toHaveCount(25);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  });
+}
+
+test('slice map at 360 px: slices share columns, and every gap in the real image still shows', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 900 });
+  await open(page);
+  const strip = page.getByTestId('kit-slice-map');
+  const note = (await strip.locator('[data-chart-note]').allTextContents()).join(' ');
+  const per = Number(/^1 column = (\d+) slices; a column shows any slice in it that is not solid\.$/.exec(note)?.[1]);
+  expect(per).toBeGreaterThan(1);
+  const columns = await strip.locator('[data-mark]').evaluateAll((els) =>
+    els.map((el) => ({ name: el.getAttribute('aria-label')!, kind: el.getAttribute('data-kind'), width: el.getBoundingClientRect().width }))
+  );
+  // Fewer marks than slices, and each at least 4 px wide.
+  expect(columns.length).toBeLessThan(plotted('many').sliceMap / 2);
+  expect(Math.min(...columns.map((col) => col.width))).toBeGreaterThanOrEqual(4);
+  // From the measurements: what each column must show. A gap wins over a thin slice, which wins over a full one.
+  const worst = { outline: 2, hatch: 1, solid: 0 } as const;
+  let seen = 0;
+  let hollow = 0;
+  for (const row of many.sliceMap.rows) {
+    const own = columns.filter((col) => col.name.startsWith(`${row.label}: Slice `));
+    expect(own.length, row.label).toBeGreaterThan(0);
+    for (const col of own) {
+      const [, from, to] = /: Slice (\d+)(?: to (\d+))?/.exec(col.name)!;
+      const cells = row.cells.filter((cell) => cell.index + 1 >= Number(from) && cell.index + 1 <= Number(to ?? from));
+      expect(cells.length, col.name).toBeGreaterThan(0);
+      const kind = cells.map((cell) => cell.mark ?? 'solid').sort((a, b) => worst[b] - worst[a])[0]!;
+      expect(col.kind, col.name).toBe(kind);
+      seen += cells.length;
+      if (kind === 'outline') hollow++;
+    }
+    // No gap of this band is lost: each lies in a column that is drawn hollow.
+    for (const gap of row.cells.filter((cell) => cell.mark === 'outline')) {
+      const col = own.find((o) => {
+        const [, from, to] = /: Slice (\d+)(?: to (\d+))?/.exec(o.name)!;
+        return gap.index + 1 >= Number(from) && gap.index + 1 <= Number(to ?? from);
+      });
+      expect(col?.kind, `${row.label}, slice ${gap.index + 1}`).toBe('outline');
+    }
+  }
+  expect(seen).toBe(plotted('many').sliceMap);
+  expect(hollow).toBeGreaterThan(0);
+  // A column's tooltip says on how many of its slices the note holds.
+  const gapColumn = columns.findIndex((col) => col.kind === 'outline');
+  await strip.locator(`[data-mark="${gapColumn}"]`).focus();
+  expect((await tipLines(strip)).at(-1)).toMatch(/^gap on \d of \d/);
+});
+
+test('a panel too narrow for a chart: the chart scrolls in its own box and the page does not', async ({ page }) => {
+  await page.setViewportSize({ width: 240, height: 900 });
   await open(page);
   for (const c of CHARTS) {
-    const frame = page.getByTestId(c.id).getByTestId('chart-frame');
-    const fit = await frame.evaluate((el) => {
-      const svg = el.querySelector('svg[data-chart]')!;
-      return { frame: el.clientWidth, scroll: el.scrollWidth, svg: svg.getBoundingClientRect().width };
+    const chart = page.getByTestId(c.id);
+    const fit = await chart.evaluate((el) => {
+      const strip = el.querySelector('[data-chart-scroll]')!;
+      const svg = el.querySelector<SVGSVGElement>('svg[data-chart]')!;
+      return {
+        room: strip.clientWidth,
+        inside: strip.scrollWidth,
+        svg: svg.getBoundingClientRect().width,
+        drawn: svg.viewBox.baseVal.width,
+        sizes: Array.from(svg.querySelectorAll('text'), (t) => Number.parseFloat(getComputedStyle(t).fontSize)),
+        frame: el.clientWidth,
+        frameScroll: el.scrollWidth,
+      };
     });
-    expect(fit.scroll, c.id).toBeLessThanOrEqual(fit.frame);
-    expect(fit.svg, c.id).toBeLessThanOrEqual(fit.frame);
+    // Still not scaled, and wider than its box: the box scrolls.
+    expect(fit.svg, c.id).toBe(fit.drawn);
+    expect(Math.min(...fit.sizes), c.id).toBeGreaterThanOrEqual(11);
+    expect(fit.inside, c.id).toBeGreaterThan(fit.room);
+    expect(fit.frameScroll, c.id).toBeLessThanOrEqual(fit.frame);
   }
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // The keyboard brings a mark at the far end into view, and its tooltip stays inside the box.
+  const grid = page.getByTestId('kit-grid');
+  await grid.locator('[data-mark="4"]').focus();
+  await expect(grid.getByTestId('chart-tip')).toBeVisible();
+  const seen = await grid.evaluate((el) => {
+    const strip = el.querySelector('[data-chart-scroll]')!.getBoundingClientRect();
+    const mark = el.querySelector('[data-mark="4"]')!.getBoundingClientRect();
+    return mark.left >= strip.left - 1 && mark.right <= strip.right + 1;
+  });
+  expect(seen).toBe(true);
 });
 
 test('forced colours: cells become outlined boxes with readable numbers', async ({ page }) => {
@@ -463,16 +798,29 @@ test('forced colours: cells become outlined boxes with readable numbers', async 
     return out;
   });
   expect(system.canvas).not.toBe(system.text);
-  const cell = page.getByTestId('kit-grid').locator('[data-mark="1"]');
+  const grid = page.getByTestId('kit-grid');
+  const cell = grid.locator('[data-mark="1"]');
   const paint = await cell.evaluate((el) => ({
     fill: getComputedStyle(el.querySelector('rect')!).fill,
     stroke: getComputedStyle(el.querySelector('rect')!).stroke,
     text: getComputedStyle(el.querySelector('text')!).fill,
   }));
   expect(paint).toEqual({ fill: system.canvas, stroke: system.text, text: system.text });
-  // Strip cells and dots are drawn in the text colour: shape, not hue, carries the meaning.
+  // The scale under the grid keeps its numbers; its colour swatches would all be one colour, so they are hidden.
+  const scale = grid.locator('[data-chart-key]');
+  expect(await scale.locator('rect').count()).toBeGreaterThan(0);
+  for (const swatch of await scale.locator('rect').all()) await expect(swatch).toBeHidden();
+  expect(await scale.locator('text').count()).toBeGreaterThan(1);
+  for (const label of await scale.locator('text').all()) await expect(label).toBeVisible();
+  // Strip cells and dots are drawn in the text colour: shape, not hue, carries the meaning, and the key names the shapes.
   const solid = page.getByTestId('kit-slice-map').locator('[data-kind="solid"] rect').first();
   expect(await solid.evaluate((el) => getComputedStyle(el).fill)).toBe(system.text);
-  const dot = page.getByTestId('kit-volumes').locator('[data-kind="dot"] circle:not([data-export])').first();
+  await expect(page.getByTestId('kit-slice-map').locator('[data-chart-key] text')).toHaveText(['10 voxels or more', 'None there', 'Under 10 voxels']);
+  const dot = page.getByTestId('kit-volumes').locator('circle[data-kind="dot"]').first();
   expect(await dot.evaluate((el) => getComputedStyle(el).fill)).toBe(system.text);
+  const ring = page.getByTestId('kit-volumes').locator('circle[data-kind="ring"]').first();
+  expect(await ring.evaluate((el) => ({ fill: getComputedStyle(el).fill, stroke: getComputedStyle(el).stroke }))).toEqual({
+    fill: system.canvas,
+    stroke: system.text,
+  });
 });

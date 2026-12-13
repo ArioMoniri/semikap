@@ -5,61 +5,98 @@
  * Usage (plain data in; put it inside a ChartFrame for the table view and
  * the downloads):
  *
+ *   const values = cases.map((c) => c.volume);
  *   const rows: DotStripRow[] = [
- *     { id: 'liver', label: 'Liver', median: 1480, spread: [1210, 1830], points: [
- *       { id: 'c01', label: 'Case 01', value: 1422 },
- *       { id: 'c07', label: 'Case 07', value: 2950, outlier: true },   // hollow ring
- *     ] },
+ *     { id: 'liver', label: 'Liver',
+ *       median: quantile(values, 0.5), spread: [quantile(values, 0.1), quantile(values, 0.9)],
+ *       points: [
+ *         { id: 'c01', label: 'Case 01', value: 1422 },
+ *         { id: 'c07', label: 'Case 07', value: 2950, outlier: true },   // hollow ring
+ *       ] },
  *   ];
- *   const titles = { rowTitle: 'Label', pointTitle: 'Case', valueTitle: 'Volume (mL)', spreadTitle: '10th to 90th percentile' };
+ *   const titles = { rowTitle: 'Label', pointTitle: 'Case', valueTitle: 'Volume (mL)',
+ *     spreadTitle: '10th to 90th percentile', outlierTitle: 'Outlier (1.5 × IQR)' };
  *   <ChartFrame title="Volume by label" caption="…" table={dotStripTable(rows, titles)}>
  *     <DotStrip rows={rows} {...titles} scale="log" summary="Volume of each label across 40 cases; 2 outliers." />
  *   </ChartFrame>
  *
+ * Width. `width` is the widest the strip is drawn (default 560 px). The
+ * strip measures the room it has and lays itself out at that width; it is
+ * never scaled, so text is 11 or 12 px at every width. Under 240 px it keeps
+ * that width and scrolls sideways in its own box.
+ *
  * - `summary` is the chart's accessible name. `empty` is the line shown when
  *   there are no rows.
  * - The caller works out `median`, `spread` and which points are `outlier`;
- *   the strip only draws them. An outlier is a hollow ring, so it does not
- *   rely on colour, and the legend under the axis names each shape.
+ *   the strip only draws them. Use `quantile` from the kit for the first two,
+ *   and say the outlier rule in `outlierTitle` or in the caption. An outlier
+ *   is a hollow ring, so it does not rely on colour, and the key under the
+ *   axis names each shape.
+ * - Row ids must be unique, and point ids unique within a row.
+ * - The end of each row says how many points it has ("21 cases"). Dots with
+ *   close values step onto lanes above and below the centre line. When there
+ *   are more than the lanes hold, dots land on each other: a note under the
+ *   key says how many, and a dot's tooltip says how many more share its
+ *   place. Every point stays reachable with the keyboard and is in the table.
  * - `scale="log"` needs positive values; `domain` defaults to the range of
- *   the data with a little room.
+ *   the data with a little room. A value outside the axis (zero or less on a
+ *   log axis, or outside a `domain` you set) is drawn as a triangle at that
+ *   end, with "Off scale" in the key and the tooltip. A value that is not a
+ *   finite number is left out and counted in a note. The spread bar is cut at
+ *   the axis ends, and a median outside the axis is not drawn.
  * - Keyboard: the strip is one Tab stop; Left and Right move along a row in
  *   value order, Up and Down change row, Home and End go to the row's ends.
- *   Focus and hover show the same tooltip. With `onSelect`, a click, Enter
- *   or Space on a dot calls it with the point id and the row id.
+ *   Focus and hover show the same tooltip; the pointer picks the dot whose
+ *   centre is nearest. With `onSelect`, a click, Enter or Space on a dot
+ *   calls it with the point id and the row id.
  */
+import { useMemo, type MouseEvent } from 'react';
 import {
   axisScale,
   axisTicks,
   fitLabel,
+  flowItems,
+  offRange,
+  offScalePath,
   paddedDomain,
-  textWidth,
+  placeDots,
+  spacedTicks,
   tickLabel,
   tipText,
+  wrapText,
   type AxisScale,
+  type DotStripPoint,
   type DotStripRow,
   type DotStripTitles,
   type MarkTip,
+  type Measure,
 } from '../../lib/plots/kit';
 import {
   AXIS,
   ChartEmpty,
+  ChartKey,
   ChartSurface,
   GRID,
   INK,
   INK_MUTED,
+  KEY_GAP,
+  KEY_LINE,
+  KEY_SWATCH,
   LABEL,
   MARK_FILL,
   MARK_STROKE,
   MarkRing,
   TICK,
+  type KeyEntry,
+  type KeyShape,
   type MarkBox,
 } from './ChartParts';
-import { useMarks } from './useMarks';
+import { markProps, useChartWidth, useMarks, useMeasure } from './useMarks';
 
 export interface DotStripProps extends DotStripTitles {
   /** The chart's accessible name: what it shows, in one sentence. */
   summary: string;
+  /** Row ids must be unique, and point ids unique within a row. */
   rows: DotStripRow[];
   scale?: AxisScale;
   /** The axis range. Default: the range of the data, with a little room. */
@@ -68,7 +105,7 @@ export interface DotStripProps extends DotStripTitles {
   format?: (value: number) => string;
   /** Called on a click, Enter or Space on a dot. */
   onSelect?: (pointId: string, rowId: string) => void;
-  /** Natural width in px; the strip shrinks with a narrower panel. Default 560. */
+  /** The widest the strip is drawn, in px; it lays out at the room it has, up to this. Default 560. */
   width?: number;
   /** The line shown when there are no rows. */
   empty?: string;
@@ -80,56 +117,195 @@ const ROW_H = 38;
 /** Within a row: the dots' centre line, and the spread bar under them. */
 const DOTS_Y = 15;
 const SPREAD_Y = 32;
-const AXIS_H = 38;
-const LEGEND_H = 22;
+const AXIS_H = 40;
 const R = 4;
 /** Dots closer than this do not share a lane: one steps above or below the centre line. */
 const CROWD = R * 2 + 1;
-const LANES = [0, -8.5, 8.5];
+/** How far from a dot's centre the pointer still means that dot. */
+const REACH = 10;
+const MIN_WIDTH = 240;
+
+interface DotMark {
+  key: string;
+  r: number;
+  point: DotStripPoint;
+  x: number;
+  y: number;
+  box: MarkBox;
+  tip: MarkTip;
+  /** The value is off the axis: below (-1) or above (1). */
+  off: -1 | 0 | 1;
+}
+
+type LayoutInput = Required<
+  Pick<DotStripProps, 'rows' | 'scale' | 'format' | 'pointTitle' | 'valueTitle' | 'spreadTitle' | 'outlierTitle' | 'offScaleTitle'>
+> &
+  Pick<DotStripProps, 'domain' | 'pointPlural'>;
+
+/** Everything the strip draws, placed for a room of `room` px. */
+function layOut(p: LayoutInput, room: number, measure: Measure) {
+  const { rows, scale, format } = p;
+  const one = p.pointTitle.toLowerCase();
+  const many = p.pointPlural ?? `${one}s`;
+  // How many points a row has, at its end. Words too long for that narrow column are left to the key; the number stays.
+  const worded = rows.map((row) => `${row.points.length} ${row.points.length === 1 ? one : many}`);
+  const wordsFit = Math.max(0, ...worded.map((c) => measure(c, TICK))) <= Math.max(72, Math.min(110, room * 0.25));
+  const counted = wordsFit ? worded : rows.map((row) => String(row.points.length));
+
+  const labelWant = Math.max(40, ...rows.map((r) => measure(r.label, LABEL))) + 16;
+  const labelW = Math.round(Math.min(150, labelWant, Math.max(64, room * 0.3)));
+  const countW = Math.ceil(Math.max(0, ...counted.map((c) => measure(c, TICK)))) + 10;
+  const x0 = labelW;
+  const x1 = Math.max(x0 + 60, room - countW);
+  const width = x1 + countW;
+  const [lowX, highX] = [x0 + R + 2, x1 - R - 2];
+
+  const finite = (v: number | undefined): v is number => v !== undefined && Number.isFinite(v);
+  const all = rows.flatMap((r) => [...r.points.map((pt) => pt.value), r.median, ...(r.spread ?? [])]).filter(finite);
+  const dom = p.domain ?? paddedDomain(all, scale);
+  const sx = axisScale(scale, dom, [lowX, highX]);
+  /** Where a value is on the axis; a value with no place on it sits at the end it lies beyond. */
+  const place = (v: number) => {
+    const off = scale === 'log' && v <= 0 ? -1 : offRange(v, dom);
+    return { off, x: off < 0 ? lowX : off > 0 ? highX : sx(v) };
+  };
+  const rowTop = (r: number) => TOP + r * ROW_H;
+
+  // Marks in reading order: row by row, by value. Crowded dots step to a lane above or below the centre line.
+  let notNumbers = 0;
+  let covered = 0;
+  const marks: DotMark[] = [];
+  const rowStart: number[] = [];
+  const rowCount: number[] = [];
+  rows.forEach((row, r) => {
+    const points = row.points.filter((pt) => Number.isFinite(pt.value)).sort((a, b) => a.value - b.value);
+    notNumbers += row.points.length - points.length;
+    const placed = points.map((pt) => place(pt.value));
+    const lanes = placeDots(placed.map((pl) => pl.x), CROWD);
+    // Dots that land on the very same spot: each says how many more are there.
+    const spot = (n: number) => `${Math.round(placed[n]!.x * 2)}:${lanes[n]!.lane}`;
+    const sharing = new Map<string, number>();
+    points.forEach((_, n) => sharing.set(spot(n), (sharing.get(spot(n)) ?? 0) + 1));
+    rowStart.push(marks.length);
+    rowCount.push(points.length);
+    points.forEach((point, n) => {
+      const { off, x } = placed[n]!;
+      const y = rowTop(r) + DOTS_Y + lanes[n]!.lane;
+      if (lanes[n]!.covered) covered++;
+      const more = sharing.get(spot(n))! - 1;
+      const notes = [
+        point.outlier ? p.outlierTitle : '',
+        off ? p.offScaleTitle.toLowerCase() : '',
+        more ? `${more} more at this place` : '',
+      ].filter(Boolean);
+      marks.push({
+        key: `${row.id}:${point.id}`,
+        r,
+        point,
+        x,
+        y,
+        box: { x: x - R, y: y - R, width: R * 2, height: R * 2 },
+        tip: { value: format(point.value), label: `${row.label} · ${point.label}`, note: notes.join(', ') || undefined },
+        off,
+      });
+    });
+  });
+
+  const bottom = TOP + rows.length * ROW_H;
+  const tickAt = axisTicks(scale, dom, Math.max(2, Math.floor((x1 - x0) / 90)));
+  const tickLabels = spacedTicks(
+    tickAt.map((t) => ({ x: sx(t), text: tickLabel(t) })),
+    (t) => t.x,
+    (t) => measure(t.text, TICK)
+  );
+  const axisTitle = fitLabel(scale === 'log' ? `${p.valueTitle}, log scale` : p.valueTitle, width, LABEL, measure);
+
+  const rowLabels = rows.map((row, r) => {
+    const spread =
+      row.spread && finite(row.spread[0]) && finite(row.spread[1]) && place(row.spread[1]).off >= 0 && place(row.spread[0]).off <= 0
+        ? ([place(row.spread[0]).x, place(row.spread[1]).x] as const)
+        : null;
+    return {
+      y: rowTop(r),
+      text: fitLabel(row.label, labelW - 12, LABEL, measure),
+      count: counted[r]!,
+      spread,
+      median: finite(row.median) && place(row.median).off === 0 ? sx(row.median) : null,
+    };
+  });
+
+  // The key names each shape that is drawn, so no meaning rests on colour.
+  const shapes: { shape: KeyShape; label: string }[] = [
+    { shape: 'dot', label: p.pointTitle },
+    ...(marks.some((m) => m.point.outlier) ? [{ shape: 'ring' as const, label: p.outlierTitle }] : []),
+    ...(marks.some((m) => m.off) ? [{ shape: 'off' as const, label: p.offScaleTitle }] : []),
+    ...(rowLabels.some((r) => r.median !== null) ? [{ shape: 'median' as const, label: 'Median' }] : []),
+    ...(rowLabels.some((r) => r.spread) ? [{ shape: 'spread' as const, label: p.spreadTitle }] : []),
+  ];
+  const titled = shapes.map((t) => ({ ...t, label: fitLabel(t.label, width - KEY_SWATCH, TICK, measure) }));
+  const places = flowItems(
+    titled.map((t) => KEY_SWATCH + measure(t.label, TICK)),
+    width,
+    KEY_GAP
+  );
+  const key: KeyEntry[] = titled.map((t, i) => ({ ...t, ...places[i]! }));
+  const keyLines = Math.max(...key.map((k) => k.line)) + 1;
+
+  const said: string[] = [];
+  if (covered) {
+    said.push(`${covered} ${covered === 1 ? `${one} is` : `${many} are`} drawn on top of another. The table lists every one.`);
+  }
+  if (notNumbers) said.push(`${notNumbers} ${notNumbers === 1 ? 'value is not a number and is' : 'values are not numbers and are'} not drawn.`);
+  const notes = said.flatMap((s) => wrapText(s, width, TICK, measure));
+  const keyY = bottom + AXIS_H;
+
+  return {
+    width,
+    height: keyY + (keyLines + notes.length) * KEY_LINE + 2,
+    x0,
+    x1,
+    bottom,
+    marks,
+    rowStart,
+    rowCount,
+    grid: tickAt.map((t) => sx(t)),
+    tickLabels,
+    axisTitle,
+    rowLabels,
+    key,
+    keyY,
+    notes,
+  };
+}
 
 export function DotStrip({
   summary,
   rows,
   pointTitle = 'Point',
+  pointPlural,
   valueTitle,
   spreadTitle = 'Spread',
   outlierTitle = 'Outlier',
+  offScaleTitle = 'Off scale',
   scale = 'linear',
   domain,
   format = tickLabel,
   onSelect,
-  width = 560,
+  width: maxWidth = 560,
   empty = 'Nothing to show yet.',
   className,
 }: DotStripProps) {
-  const labelW = Math.round(Math.min(150, Math.max(40, ...rows.map((r) => textWidth(r.label, LABEL))) + 16));
-  const x0 = labelW;
-  const x1 = width - 12;
-  const all = rows.flatMap((r) => [...r.points.map((p) => p.value), ...(r.median !== undefined ? [r.median] : []), ...(r.spread ?? [])]);
-  const dom = domain ?? paddedDomain(all, scale);
-  const sx = axisScale(scale, dom, [x0 + R + 2, x1 - R - 2]);
-  const rowTop = (r: number) => TOP + r * ROW_H;
-
-  // Marks in reading order: row by row, by value. Crowded dots step to a lane above or below the centre line.
-  const flat = rows.flatMap((row, r) => {
-    const placed: { x: number; lane: number }[] = [];
-    return row.points
-      .slice()
-      .sort((a, b) => a.value - b.value)
-      .map((point) => {
-        const x = sx(point.value);
-        // The first lane with room; when all three are taken, the one where the overlap is smallest.
-        const room = (l: number) => Math.min(...placed.filter((p) => p.lane === l).map((p) => Math.abs(p.x - x)));
-        const lane = LANES.find((l) => room(l) >= CROWD) ?? LANES.slice().sort((a, b) => room(b) - room(a))[0]!;
-        placed.push({ x, lane });
-        return { row, r, point, x, y: rowTop(r) + DOTS_Y + lane };
-      });
-  });
-  const rowStart = rows.map((_, r) => flat.findIndex((m) => m.r === r));
-  const rowCount = rows.map((_, r) => flat.filter((m) => m.r === r).length);
+  const { box, width: room, ready } = useChartWidth(maxWidth, MIN_WIDTH);
+  const measure = useMeasure();
+  const L = useMemo(
+    () => layOut({ rows, scale, domain, format, pointTitle, pointPlural, valueTitle, spreadTitle, outlierTitle, offScaleTitle }, room, measure),
+    [rows, scale, domain, format, pointTitle, pointPlural, valueTitle, spreadTitle, outlierTitle, offScaleTitle, room, measure]
+  );
+  const { marks: flat, rowStart, rowCount } = L;
 
   const marks = useMarks({
     count: flat.length,
+    layout: L,
     move(from, key) {
       const { r, x } = flat[from]!;
       const [start, end] = [rowStart[r]!, rowStart[r]! + rowCount[r]! - 1];
@@ -148,160 +324,188 @@ export function DotStrip({
       }
       return null;
     },
-    onActivate: onSelect ? (i) => onSelect(flat[i]!.point.id, flat[i]!.row.id) : undefined,
+    onActivate: onSelect ? (i) => onSelect(flat[i]!.point.id, rows[flat[i]!.r]!.id) : undefined,
   });
 
-  if (rows.length === 0) return <ChartEmpty summary={summary}>{empty}</ChartEmpty>;
-
-  const bottom = TOP + rows.length * ROW_H;
-  const height = bottom + AXIS_H + LEGEND_H;
-  const ticks = axisTicks(scale, dom, Math.max(3, Math.floor((x1 - x0) / 90)));
-  const hasOutlier = flat.some((m) => m.point.outlier);
-  const hasMedian = rows.some((r) => r.median !== undefined);
-  const hasSpread = rows.some((r) => r.spread);
-
-  const boxOf = (m: (typeof flat)[number]): MarkBox => ({ x: m.x - R, y: m.y - R, width: R * 2, height: R * 2 });
-  const tipOf = ({ row, point }: (typeof flat)[number]): MarkTip => ({
-    value: format(point.value),
-    label: `${row.label} · ${point.label}`,
-    note: point.outlier ? outlierTitle : undefined,
-  });
-  const shown = marks.shown === null ? null : flat[marks.shown];
-  const ringed = marks.ringed === null ? null : flat[marks.ringed];
-  const hovered = shown && shown !== ringed ? shown : null;
-
-  // The legend names each shape, so no meaning rests on colour.
-  const legend: { key: 'dot' | 'ring' | 'median' | 'spread'; label: string }[] = [
-    { key: 'dot', label: pointTitle },
-    ...(hasOutlier ? [{ key: 'ring' as const, label: outlierTitle }] : []),
-    ...(hasMedian ? [{ key: 'median' as const, label: 'Median' }] : []),
-    ...(hasSpread ? [{ key: 'spread' as const, label: spreadTitle }] : []),
-  ];
-  let legendX = 0;
-  const legendY = bottom + AXIS_H + 8;
-
-  return (
-    <ChartSurface
-      width={width}
-      height={height}
-      summary={summary}
-      tip={shown ? { box: boxOf(shown), tip: tipOf(shown) } : null}
-      svgRef={marks.rootProps.ref}
-      svgProps={{
-        onFocus: marks.rootProps.onFocus,
-        onBlur: marks.rootProps.onBlur,
-        onKeyDown: marks.rootProps.onKeyDown,
-        onPointerLeave: () => marks.hover(null),
-      }}
-      className={className}
-    >
-      <g aria-hidden="true">
-        {ticks.map((t) => (
-          <line key={t} x1={sx(t)} x2={sx(t)} y1={TOP} y2={bottom} className={GRID} strokeWidth={1} />
-        ))}
-        <line x1={x0} x2={x1} y1={bottom} y2={bottom} className={AXIS} strokeWidth={1} />
-        <g fontSize={TICK} className={INK_MUTED} style={{ fontVariantNumeric: 'tabular-nums' }}>
-          {ticks.map((t) => (
-            <text key={t} x={sx(t)} y={bottom + 14} textAnchor="middle">
-              {tickLabel(t)}
-            </text>
+  const canSelect = !!onSelect;
+  // The drawing depends on the layout alone: moving the pointer or the keyboard does not draw the dots again.
+  const drawing = useMemo(() => {
+    // Until the box has been measured there is nothing to draw: see `useChartWidth`.
+    if (!ready) return null;
+    const { x0, x1, bottom } = L;
+    return (
+      <>
+        <g aria-hidden="true">
+          {L.grid.map((x) => (
+            <line key={x} x1={x} x2={x} y1={TOP} y2={bottom} className={GRID} strokeWidth={1} />
           ))}
-        </g>
-        <text x={(x0 + x1) / 2} y={bottom + 30} textAnchor="middle" fontSize={LABEL} className={INK_MUTED}>
-          {scale === 'log' ? `${valueTitle}, log scale` : valueTitle}
-        </text>
-        {rows.map((row, r) => (
-          <g key={row.id}>
-            <text x={0} y={rowTop(r) + DOTS_Y} dominantBaseline="central" fontSize={LABEL} className={INK}>
-              {fitLabel(row.label, labelW - 12, LABEL)}
-            </text>
-            {row.spread && (
-              <line
-                x1={sx(row.spread[0])}
-                x2={sx(row.spread[1])}
-                y1={rowTop(r) + SPREAD_Y}
-                y2={rowTop(r) + SPREAD_Y}
-                strokeWidth={2}
-                strokeLinecap="round"
-                className="stroke-muted forced-colors:stroke-[color:CanvasText]"
-              />
-            )}
+          <line x1={x0} x2={x1} y1={bottom} y2={bottom} className={AXIS} strokeWidth={1} />
+          <g fontSize={TICK} className={INK_MUTED} style={{ fontVariantNumeric: 'tabular-nums' }}>
+            {L.tickLabels.map((t) => (
+              <text key={t.text} x={t.x} y={bottom + 14} textAnchor="middle">
+                {t.text}
+              </text>
+            ))}
           </g>
-        ))}
-      </g>
-      {flat.map((m, i) => (
-        <g
-          key={`${m.row.id}:${m.point.id}`}
-          {...marks.markProps(i)}
-          role={onSelect ? 'button' : 'img'}
-          aria-label={tipText(tipOf(m))}
-          data-kind={m.point.outlier ? 'ring' : 'dot'}
-          className={onSelect ? 'cursor-pointer outline-none' : 'outline-none'}
-          onPointerEnter={() => marks.hover(i)}
-          onClick={() => {
-            marks.select(i);
-            onSelect?.(m.point.id, m.row.id);
-          }}
-        >
-          {/* A pointer target larger than the dot. */}
-          <circle data-export="skip" cx={m.x} cy={m.y} r={9} fill="transparent" />
-          {m.point.outlier ? (
-            <circle cx={m.x} cy={m.y} r={R - 0.75} strokeWidth={1.5} className={`fill-panel forced-colors:fill-[Canvas] ${MARK_STROKE}`} />
-          ) : (
-            <circle cx={m.x} cy={m.y} r={R} strokeWidth={1} className={`${MARK_FILL} stroke-panel forced-colors:stroke-[color:Canvas]`} />
-          )}
-        </g>
-      ))}
-      <g aria-hidden="true" pointerEvents="none">
-        {rows.map(
-          (row, r) =>
-            row.median !== undefined && (
-              <line
-                key={row.id}
-                data-testid="dot-median"
-                x1={sx(row.median)}
-                x2={sx(row.median)}
-                y1={rowTop(r) + 2}
-                y2={rowTop(r) + SPREAD_Y + 3}
-                strokeWidth={2}
-                className="stroke-fg forced-colors:stroke-[color:CanvasText]"
-              />
-            )
-        )}
-      </g>
-      <g aria-hidden="true" fontSize={TICK} className={INK_MUTED}>
-        {legend.map((item) => {
-          const x = legendX;
-          legendX += 22 + textWidth(item.label, TICK) + 14;
-          return (
-            <g key={item.key}>
-              {item.key === 'dot' && <circle cx={x + 8} cy={legendY} r={R} className={MARK_FILL} />}
-              {item.key === 'ring' && (
-                <circle cx={x + 8} cy={legendY} r={R - 0.75} strokeWidth={1.5} className={`fill-panel forced-colors:fill-[Canvas] ${MARK_STROKE}`} />
-              )}
-              {item.key === 'median' && (
-                <line x1={x + 8} x2={x + 8} y1={legendY - 6} y2={legendY + 6} strokeWidth={2} className="stroke-fg forced-colors:stroke-[color:CanvasText]" />
-              )}
-              {item.key === 'spread' && (
+          <text x={(x0 + x1) / 2} y={bottom + 30} textAnchor="middle" fontSize={LABEL} className={INK_MUTED}>
+            {L.axisTitle}
+          </text>
+          {L.rowLabels.map((label, r) => (
+            <g key={rows[r]!.id}>
+              <text x={0} y={label.y + DOTS_Y} dominantBaseline="central" fontSize={LABEL} className={INK}>
+                {label.text}
+              </text>
+              <text
+                data-testid="dot-count"
+                x={L.width}
+                y={label.y + DOTS_Y}
+                textAnchor="end"
+                dominantBaseline="central"
+                fontSize={TICK}
+                className={INK_MUTED}
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+              >
+                {label.count}
+              </text>
+              {label.spread && (
                 <line
-                  x1={x}
-                  x2={x + 16}
-                  y1={legendY}
-                  y2={legendY}
+                  x1={label.spread[0]}
+                  x2={label.spread[1]}
+                  y1={label.y + SPREAD_Y}
+                  y2={label.y + SPREAD_Y}
                   strokeWidth={2}
                   strokeLinecap="round"
                   className="stroke-muted forced-colors:stroke-[color:CanvasText]"
                 />
               )}
-              <text x={x + 22} y={legendY} dominantBaseline="central">
-                {item.label}
-              </text>
             </g>
+          ))}
+        </g>
+        {L.marks.map((m, i) => {
+          const common = {
+            ...markProps(i),
+            role: canSelect ? 'button' : 'img',
+            'aria-label': tipText(m.tip),
+          };
+          if (m.off) {
+            return <path key={m.key} {...common} data-kind="off" d={offScalePath(m.x, m.y, m.off < 0 ? 'left' : 'right')} className={`outline-none ${INK}`} />;
+          }
+          return m.point.outlier ? (
+            <circle
+              key={m.key}
+              {...common}
+              data-kind="ring"
+              cx={m.x}
+              cy={m.y}
+              r={R - 0.75}
+              strokeWidth={1.5}
+              className={`outline-none fill-panel forced-colors:fill-[Canvas] ${MARK_STROKE}`}
+            />
+          ) : (
+            <circle
+              key={m.key}
+              {...common}
+              data-kind="dot"
+              cx={m.x}
+              cy={m.y}
+              r={R}
+              strokeWidth={1}
+              className={`outline-none ${MARK_FILL} stroke-panel forced-colors:stroke-[color:Canvas]`}
+            />
           );
         })}
-      </g>
-      {hovered && <MarkRing box={boxOf(hovered)} focus={false} radius={R} />}
-      {ringed && <MarkRing box={boxOf(ringed)} focus radius={R} />}
+        <g aria-hidden="true" pointerEvents="none">
+          {L.rowLabels.map(
+            (label, r) =>
+              label.median !== null && (
+                <line
+                  key={rows[r]!.id}
+                  data-testid="dot-median"
+                  x1={label.median}
+                  x2={label.median}
+                  y1={label.y + 2}
+                  y2={label.y + SPREAD_Y + 3}
+                  strokeWidth={2}
+                  className="stroke-fg forced-colors:stroke-[color:CanvasText]"
+                />
+              )
+          )}
+        </g>
+        <ChartKey entries={L.key} notes={L.notes} y={L.keyY} />
+      </>
+    );
+  }, [L, rows, canSelect, ready]);
+
+  if (rows.length === 0) return <ChartEmpty summary={summary}>{empty}</ChartEmpty>;
+
+  const shown = marks.shown === null ? null : flat[marks.shown];
+  const ringed = marks.ringed === null ? null : flat[marks.ringed];
+  const hovered = shown && shown !== ringed ? shown : null;
+
+  /**
+   * The dot of row `r` whose centre is nearest the pointer, within reach.
+   * Dots are in value order, so in x order: a search finds the neighbourhood
+   * and only the dots within reach on either side are compared.
+   */
+  const nearest = (e: MouseEvent<SVGRectElement>, r: number): number | null => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = L.x0 + (e.clientX - rect.left);
+    const py = L.rowLabels[r]!.y + (e.clientY - rect.top);
+    let [lo, hi] = [rowStart[r]!, rowStart[r]! + rowCount[r]!];
+    const end = hi;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (flat[mid]!.x < px - REACH) lo = mid + 1;
+      else hi = mid;
+    }
+    let best: number | null = null;
+    let bestD = REACH * REACH;
+    for (let i = lo; i < end && flat[i]!.x <= px + REACH; i++) {
+      const d = (flat[i]!.x - px) ** 2 + (flat[i]!.y - py) ** 2;
+      // On a tie the later dot wins: it is the one drawn on top.
+      if (d <= bestD) [best, bestD] = [i, d];
+    }
+    return best;
+  };
+
+  return (
+    <ChartSurface
+      box={box}
+      width={L.width}
+      height={L.height}
+      maxWidth={maxWidth}
+      summary={summary}
+      hint={onSelect ? 'Arrow keys move between dots. Enter selects one.' : 'Arrow keys move between dots.'}
+      tip={shown ? { box: shown.box, tip: shown.tip } : null}
+      svgRef={marks.rootProps.ref}
+      svgProps={{ onFocus: marks.rootProps.onFocus, onBlur: marks.rootProps.onBlur, onKeyDown: marks.rootProps.onKeyDown }}
+      className={className}
+    >
+      {drawing}
+      {hovered && <MarkRing box={hovered.box} focus={false} radius={R} />}
+      {ringed && <MarkRing box={ringed.box} focus radius={R} />}
+      {/* One pointer target per row: it finds the dot whose centre is nearest, so close dots do not steal each other's pointer. */}
+      {L.rowLabels.map((label, r) => (
+        <rect
+          key={rows[r]!.id}
+          data-export="skip"
+          data-testid="dot-row-target"
+          x={L.x0}
+          y={label.y}
+          width={L.x1 - L.x0}
+          height={ROW_H}
+          fill="transparent"
+          className={onSelect && marks.shown !== null ? 'cursor-pointer' : undefined}
+          onPointerMove={(e) => marks.hover(nearest(e, r))}
+          onPointerLeave={() => marks.hover(null)}
+          onClick={(e) => {
+            const hit = nearest(e, r);
+            if (hit === null) return;
+            marks.select(hit);
+            onSelect?.(flat[hit]!.point.id, rows[r]!.id);
+          }}
+        />
+      ))}
     </ChartSurface>
   );
 }

@@ -26,12 +26,25 @@ export interface ChartTable {
   rows: ChartCell[][];
 }
 
-/** A number as the table view shows it: `digits` decimals at most, trailing zeros dropped. */
+/** How a missing value is written wherever the kit prints one: an en dash. */
+export const MISSING = '–';
+
+/**
+ * The one rule for a value that is not there. null, undefined, NaN and
+ * ±Infinity are all "missing": a chart cell and the table view print "–",
+ * the CSV leaves the field empty, and a strip leaves the mark out and counts
+ * it in a note.
+ */
+export function isMissing(value: number | null | undefined): value is null | undefined {
+  return value === null || value === undefined || !Number.isFinite(value);
+}
+
+/** A cell as the table view shows it: `digits` decimals at most, trailing zeros dropped; "–" when missing. */
 export function formatCell(value: ChartCell, digits = 3): string {
-  if (value === null) return '';
   if (typeof value === 'string') return value;
-  if (!Number.isFinite(value)) return '';
-  return String(Number(value.toFixed(digits)));
+  if (isMissing(value)) return MISSING;
+  const text = String(Number(value.toFixed(digits)));
+  return text === '-0' ? '0' : text;
 }
 
 /* ------------------------------------------------------------------ */
@@ -52,7 +65,7 @@ export interface HeatGridData {
   rows: string[];
   /** Column labels, left to right. */
   columns: string[];
-  /** `values[row][column]`; null draws an empty outlined cell. */
+  /** `values[row][column]`; null (or a value that is not a finite number) draws an empty outlined cell with "–". */
   values: (number | null)[][];
   /** What a row is ("Reader"); used in the table header. */
   rowTitle?: string;
@@ -66,12 +79,36 @@ export interface HeatGridData {
 /** The ramp has five steps (`--ramp-1` … `--ramp-5` in src/index.css). */
 export type RampStep = 1 | 2 | 3 | 4 | 5;
 
-/** Which of the five ramp steps a value falls in: equal bins over the domain, ends clamped. */
-export function rampStep(value: number, domain: readonly [number, number] = [0, 1]): RampStep {
+/**
+ * The four values where one ramp step ends and the next begins: the domain
+ * cut into five equal bins. Worked out once from the ends of the domain, so
+ * a bin edge such as 0.6 on [0.5, 1] is 0.6 and not 0.6000000000000001.
+ */
+export function rampThresholds(domain: readonly [number, number]): [number, number, number, number] {
   const [lo, hi] = domain;
-  const t = hi > lo ? (value - lo) / (hi - lo) : 0;
-  const step = Math.floor(Math.min(1, Math.max(0, t)) * 5) + 1;
-  return Math.min(5, step) as RampStep;
+  const at = (k: number) => Number((lo + ((hi - lo) * k) / 5).toPrecision(12));
+  return [at(1), at(2), at(3), at(4)];
+}
+
+/**
+ * Which of the five ramp steps a value falls in; a value on a bin edge
+ * belongs to the higher bin and the ends are clamped. With `digits`, the
+ * value is first rounded as it is printed, so two cells that print the same
+ * number always take the same colour.
+ */
+export function rampStep(value: number, domain: readonly [number, number] = [0, 1], digits?: number): RampStep {
+  const [lo, hi] = domain;
+  if (!(hi > lo)) return 1;
+  const v = digits === undefined ? value : Number(value.toFixed(digits));
+  const slack = (hi - lo) * 1e-9;
+  let step = 1;
+  for (const t of rampThresholds(domain)) if (v >= t - slack) step++;
+  return step as RampStep;
+}
+
+/** Whether a value lies below (-1), inside (0) or above (1) a range. */
+export function offRange(value: number, range: readonly [number, number]): -1 | 0 | 1 {
+  return value < range[0] ? -1 : value > range[1] ? 1 : 0;
 }
 
 type Rgb = readonly [number, number, number];
@@ -100,9 +137,10 @@ export function inkFor<T extends Rgb>(cell: Rgb, inks: readonly [T, T]): T {
   return contrastRatio(inks[0], cell) >= contrastRatio(inks[1], cell) ? inks[0] : inks[1];
 }
 
-/** Two decimals, trailing zeros kept, so a column of cells lines up ("0.80"). */
-export function formatValue(value: number): string {
-  return value.toFixed(2);
+/** Two decimals by default, trailing zeros kept, so a column of cells lines up ("0.80"); never "-0.00". */
+export function formatValue(value: number, digits = 2): string {
+  const text = value.toFixed(digits);
+  return Number(text) === 0 ? text.replace('-', '') : text;
 }
 
 /** One table row per cell: row label, column label, value (a plain cell gives its text). */
@@ -111,7 +149,8 @@ export function heatGridTable(data: HeatGridData): ChartTable {
   const rows: ChartCell[][] = [];
   data.rows.forEach((row, r) =>
     data.columns.forEach((column, c) => {
-      rows.push([row, column, plain.get(`${r}:${c}`) ?? data.values[r]?.[c] ?? null]);
+      const v = data.values[r]?.[c];
+      rows.push([row, column, plain.get(`${r}:${c}`) ?? (isMissing(v) ? null : v)]);
     })
   );
   return {
@@ -156,21 +195,53 @@ export interface SliceStripRow {
   cells: SliceStripCell[];
 }
 
+/**
+ * The number a slice is known by: one more than its index, as the viewer
+ * counts ("78/154" is index 77). Indexes in the kit's data (`cells[].index`,
+ * `range`, `current`, what `onSelect` gets) start at 0; what a person reads
+ * (ticks, the playhead, tooltips, the table, the CSV) starts at 1.
+ */
+export function sliceNumber(index: number): number {
+  return index + 1;
+}
+
 /** Words for the strip's axes, shared by the chart and its table. */
 export interface SliceStripTitles {
   /** What a row is ("Label"). Table header only. */
   rowTitle?: string;
   /** What the index is. Default "Slice". */
   indexTitle?: string;
+  /** Its plural in lower case, for notes ("1 column = 4 slices"). Default: `indexTitle` in lower case with an s. */
+  indexPlural?: string;
   /** What a cell's value is ("Lowest overlap (Dice)"). */
   valueTitle?: string;
-  /** The text for an index. Default: the number itself. */
+  /** The text for an index. Default: its slice number, `sliceNumber(index)`, so the first slice reads 1. */
   indexLabel?: (index: number) => string;
 }
 
-/** One table row per drawn cell: row label, index, value (when any cell has one), note (when any has one). */
-export function sliceStripTable(rows: readonly SliceStripRow[], titles: SliceStripTitles = {}): ChartTable {
-  const cells = rows.flatMap((r) => r.cells.map((c) => ({ r, c })));
+/** A range given either way round, lowest first. */
+export function orderedRange(range: readonly [number, number]): [number, number] {
+  return range[0] <= range[1] ? [range[0], range[1]] : [range[1], range[0]];
+}
+
+/**
+ * One table row per cell the chart can draw: row label, slice number, value
+ * (when any cell has one), note (when any has one). With `range`, cells
+ * outside it are left out, as they are in the chart. A value that is not a
+ * finite number is listed as missing.
+ */
+export function sliceStripTable(
+  rows: readonly SliceStripRow[],
+  titles: SliceStripTitles = {},
+  range?: readonly [number, number]
+): ChartTable {
+  const [first, last] = range ? orderedRange(range) : [-Infinity, Infinity];
+  const cells = rows.flatMap((r) =>
+    r.cells
+      .filter((c) => c.index >= first && c.index <= last)
+      .sort((a, b) => a.index - b.index)
+      .map((c) => ({ r, c }))
+  );
   const hasValue = cells.some(({ c }) => c.value !== undefined);
   const hasNote = cells.some(({ c }) => c.note);
   const indexLabel = titles.indexLabel;
@@ -181,16 +252,74 @@ export function sliceStripTable(rows: readonly SliceStripRow[], titles: SliceStr
       ...(hasValue ? [{ label: titles.valueTitle ?? 'Value', numeric: true }] : []),
       ...(hasNote ? [{ label: 'Note' }] : []),
     ],
-    rows: cells
-      .slice()
-      .sort((a, b) => rows.indexOf(a.r) - rows.indexOf(b.r) || a.c.index - b.c.index)
-      .map(({ r, c }) => [
-        r.label,
-        indexLabel ? indexLabel(c.index) : c.index,
-        ...(hasValue ? [c.value ?? null] : []),
-        ...(hasNote ? [c.note ?? ''] : []),
-      ]),
+    rows: cells.map(({ r, c }) => [
+      r.label,
+      indexLabel ? indexLabel(c.index) : sliceNumber(c.index),
+      ...(hasValue ? [isMissing(c.value) ? null : c.value] : []),
+      ...(hasNote ? [c.note ?? ''] : []),
+    ]),
   };
+}
+
+/** Which mark stands for a column of several cells: the one that most needs a look. */
+const MARK_RANK: Record<SliceMark, number> = { solid: 0, dot: 1, hatch: 2, outline: 3 };
+
+/** One drawn column of a strip row: a single cell, or several slices that share a few pixels. */
+export interface SliceColumn {
+  /** The column's place on the axis, counted from the first index in steps of `per`. */
+  slot: number;
+  /** First and last index the column covers. */
+  from: number;
+  to: number;
+  /** The mark it is drawn with. Worst wins: hollow over hatched over dot over solid. */
+  mark: SliceMark;
+  /** The lowest (or highest) value among its cells, when any has one. */
+  value?: number;
+  /** The index a click or Enter goes to: the first cell that has the column's mark. */
+  pick: number;
+  cells: SliceStripCell[];
+}
+
+/** How many columns of `per` indexes the range from `first` to `last` has; what is left over joins the last one. */
+export function sliceSlots(first: number, last: number, per: number): number {
+  return Math.max(1, Math.floor((last - first + 1) / per));
+}
+
+/**
+ * A row's cells as drawn columns of `per` indexes each. With `per` 1 every
+ * cell is its own column. With more, a column takes the mark that most needs
+ * a look, so one hollow or hatched slice among many solid ones still shows.
+ * `cells` must be sorted by index and lie inside the range that starts at
+ * `first`. Give `last`, the range's last index, and the indexes left over at
+ * the end join the last column, so no column is narrower than `per`.
+ */
+export function sliceColumns(
+  cells: readonly SliceStripCell[],
+  first: number,
+  per: number,
+  combine: 'lowest' | 'highest' = 'lowest',
+  last?: number
+): SliceColumn[] {
+  const slots = last === undefined ? Infinity : sliceSlots(first, last, per);
+  const out: SliceColumn[] = [];
+  for (const cell of cells) {
+    const slot = Math.min(slots - 1, Math.floor((cell.index - first) / per));
+    const mark = cell.mark ?? 'solid';
+    let col = out[out.length - 1];
+    if (!col || col.slot !== slot) {
+      const from = first + slot * per;
+      col = { slot, from, to: slot === slots - 1 ? last! : from + per - 1, mark, pick: cell.index, cells: [] };
+      out.push(col);
+    } else if (MARK_RANK[mark] > MARK_RANK[col.mark]) {
+      col.mark = mark;
+      col.pick = cell.index;
+    }
+    col.cells.push(cell);
+    if (cell.value !== undefined) {
+      col.value = col.value === undefined ? cell.value : combine === 'lowest' ? Math.min(col.value, cell.value) : Math.max(col.value, cell.value);
+    }
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------------ */
@@ -222,15 +351,22 @@ export interface DotStripTitles {
   rowTitle?: string;
   /** What a dot is ("Case"). Legend and table header. */
   pointTitle?: string;
+  /** Its plural in lower case, for the count at the end of a row ("21 cases"). Default: `pointTitle` in lower case with an s. */
+  pointPlural?: string;
   /** The value with its unit ("Volume (mL)"). Axis title and table header. */
   valueTitle: string;
   /** What the thin bar spans ("10th to 90th percentile"). Legend and table header. */
   spreadTitle?: string;
-  /** What a hollow ring means. Default "Outlier". */
+  /** What a hollow ring means; say the rule ("Outlier (1.5 × IQR)"). Default "Outlier". */
   outlierTitle?: string;
+  /** What a triangle at an end of the axis means. Default "Off scale". */
+  offScaleTitle?: string;
 }
 
-/** One table row per dot: row label, point label, value; outlier, median and spread columns when used. */
+/**
+ * One table row per point: row label, point label, value; outlier, median and
+ * spread columns when used. A value that is not a finite number is listed as missing.
+ */
 export function dotStripTable(rows: readonly DotStripRow[], titles: DotStripTitles): ChartTable {
   const hasOutlier = rows.some((r) => r.points.some((p) => p.outlier));
   const hasMedian = rows.some((r) => r.median !== undefined);
@@ -249,13 +385,64 @@ export function dotStripTable(rows: readonly DotStripRow[], titles: DotStripTitl
       r.points.map((p) => [
         r.label,
         p.label,
-        p.value,
+        isMissing(p.value) ? null : p.value,
         ...(hasOutlier ? [p.outlier ? 'yes' : ''] : []),
-        ...(hasMedian ? [r.median ?? null] : []),
-        ...(hasSpread ? [r.spread?.[0] ?? null, r.spread?.[1] ?? null] : []),
+        ...(hasMedian ? [isMissing(r.median) ? null : r.median] : []),
+        ...(hasSpread ? [isMissing(r.spread?.[0]) ? null : r.spread[0], isMissing(r.spread?.[1]) ? null : r.spread[1]] : []),
       ])
     ),
   };
+}
+
+/** Where the lanes of a dot row lie, as offsets from its centre line: the middle first, then out, then between. */
+const DOT_LANES: readonly number[] = [0, -8.5, 8.5, -4.25, 4.25];
+
+/**
+ * A lane for each dot of a row, so dots with close values do not hide each
+ * other. `xs` are the dots' positions in px, lowest first. A dot takes the
+ * first lane where the last dot is `crowd` px or more away; when no lane has
+ * room, the one where the last dot is furthest, and of those the one with
+ * the fewest dots. `covered` marks a dot that still lands within `same` px
+ * of the dot before it in its lane. One pass.
+ */
+export function placeDots(
+  xs: readonly number[],
+  crowd: number,
+  lanes: readonly number[] = DOT_LANES,
+  same = 2.5
+): { lane: number; covered: boolean }[] {
+  const last = lanes.map(() => -Infinity);
+  const held = lanes.map(() => 0);
+  return xs.map((x) => {
+    let pick = last.findIndex((at) => x - at >= crowd);
+    if (pick < 0) {
+      pick = 0;
+      for (let l = 1; l < last.length; l++) {
+        if (last[l]! < last[pick]! || (last[l] === last[pick] && held[l]! < held[pick]!)) pick = l;
+      }
+    }
+    const covered = x - last[pick]! < same;
+    last[pick] = x;
+    held[pick]!++;
+    return { lane: lanes[pick]!, covered };
+  });
+}
+
+/**
+ * The p-th quantile (p from 0 to 1) of the finite values, by linear
+ * interpolation between the two nearest ranks: the same number numpy's
+ * `quantile` and `percentile` give by default. NaN when there are no values.
+ * Use it for a row's `median` (p = 0.5) and `spread`.
+ */
+export function quantile(values: readonly number[], p: number): number {
+  const sorted = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  if (sorted.length === 0) return Number.NaN;
+  const at = (sorted.length - 1) * Math.min(1, Math.max(0, p));
+  const lo = Math.floor(at);
+  const [a, b] = [sorted[lo]!, sorted[Math.min(sorted.length - 1, lo + 1)]!];
+  const t = at - lo;
+  // The two forms agree in exact arithmetic; each is the more accurate one near its end.
+  return t >= 0.5 ? b - (b - a) * (1 - t) : a + (b - a) * t;
 }
 
 /* ------------------------------------------------------------------ */
@@ -264,7 +451,12 @@ export function dotStripTable(rows: readonly DotStripRow[], titles: DotStripTitl
 
 export type AxisScale = 'linear' | 'log';
 
-/** Maps a value in `domain` to a position in `range`; log needs a positive domain and clamps below it. */
+/**
+ * Maps a value in `domain` to a position in `range`. A log axis needs a
+ * positive domain; a value at or below zero has no place on it and maps to
+ * the low end. The charts mark such a value, and any value outside the
+ * domain, as off scale rather than draw it as if it were there.
+ */
 export function axisScale(kind: AxisScale, domain: readonly [number, number], range: readonly [number, number]) {
   const [d0, d1] = domain;
   const [r0, r1] = range;
@@ -285,10 +477,20 @@ function niceTicks(lo: number, hi: number, count: number): number[] {
   return out;
 }
 
-/** Tick values inside the domain: round steps (linear) or 1, 2, 5 per decade (log; decades only when there are many). */
+/**
+ * Tick values inside the domain: round steps (linear) or 1, 2, 5 per decade
+ * (log; decades only when there are many). `count` is about how many are
+ * wanted; a linear axis always gets two or more, so a short axis still says
+ * what its scale is.
+ */
 export function axisTicks(kind: AxisScale, domain: readonly [number, number], count = 5): number[] {
   const [lo, hi] = domain;
-  if (kind === 'linear') return niceTicks(lo, hi, count).filter((t) => t >= lo - 1e-9 && t <= hi + 1e-9);
+  if (kind === 'linear') {
+    for (let n = count; ; n++) {
+      const ticks = niceTicks(lo, hi, n).filter((t) => t >= lo - 1e-9 && t <= hi + 1e-9);
+      if (ticks.length >= 2 || n >= count + 8) return ticks;
+    }
+  }
   const out: number[] = [];
   const decades = Math.log10(hi / lo);
   const mults = decades > 4 ? [1] : decades > 1.5 ? [1, 3] : [1, 2, 5];
@@ -318,16 +520,81 @@ export function tickLabel(v: number): string {
   return String(Number(v.toFixed(Math.abs(v) < 1 ? 3 : 2)));
 }
 
-/** Rough width of text in the UI face, in px (Inter averages about 0.56 em per character). */
-export function textWidth(text: string, fontPx: number): number {
-  return text.length * fontPx * 0.56;
+/** How wide a text is, in px, at a font size and weight. */
+export type Measure = (text: string, fontPx: number, weight?: number) => number;
+
+/**
+ * Rough width of text in the UI face, in px (Inter averages about 0.56 em per
+ * character). The charts measure real text in the browser
+ * (src/lib/plots/measure.ts); this is what they fall back to where there is
+ * no page, as on the server and in unit tests.
+ */
+export const textWidth: Measure = (text, fontPx) => Array.from(text).length * fontPx * 0.56;
+
+/** The text as the pieces a reader sees as one character each, so a cut never splits an emoji or an accent. */
+export function graphemes(text: string): string[] {
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    return Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (s) => s.segment);
+  }
+  return Array.from(text);
 }
 
 /** The text, cut with an ellipsis when it would be wider than `maxPx`. */
-export function fitLabel(text: string, maxPx: number, fontPx: number): string {
-  if (textWidth(text, fontPx) <= maxPx) return text;
-  const keep = Math.max(1, Math.floor(maxPx / (fontPx * 0.56)) - 1);
-  return `${text.slice(0, keep).trimEnd()}…`;
+export function fitLabel(text: string, maxPx: number, fontPx: number, measure: Measure = textWidth, weight?: number): string {
+  if (measure(text, fontPx, weight) <= maxPx) return text;
+  const parts = graphemes(text);
+  const cut = (n: number) => `${parts.slice(0, n).join('').trimEnd()}…`;
+  let [lo, hi] = [1, parts.length - 1];
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (measure(cut(mid), fontPx, weight) <= maxPx) lo = mid;
+    else hi = mid - 1;
+  }
+  return cut(Math.max(1, lo));
+}
+
+/** The text broken into lines no wider than `maxPx`, at spaces; a single word that is too wide is cut. */
+export function wrapText(text: string, maxPx: number, fontPx: number, measure: Measure = textWidth): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const next = line ? `${line} ${word}` : word;
+    if (!line || measure(next, fontPx) <= maxPx) line = next;
+    else {
+      lines.push(line);
+      line = word;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.map((l) => fitLabel(l, maxPx, fontPx, measure));
+}
+
+/**
+ * Places for items of the given widths set in a row with `gap` between them,
+ * starting a new line when the next would pass `maxPx`.
+ */
+export function flowItems(widths: readonly number[], maxPx: number, gap: number): { x: number; line: number }[] {
+  let [x, line] = [0, 0];
+  return widths.map((w) => {
+    if (x > 0 && x + w > maxPx) {
+      x = 0;
+      line++;
+    }
+    const at = { x, line };
+    x += w + gap;
+    return at;
+  });
+}
+
+/** The ticks whose labels fit side by side: a label that would touch the one before it is dropped. */
+export function spacedTicks<T>(ticks: readonly T[], centre: (t: T) => number, width: (t: T) => number, air = 6): T[] {
+  let edge = -Infinity;
+  return ticks.filter((t) => {
+    const half = width(t) / 2;
+    if (centre(t) - half < edge + air) return false;
+    edge = centre(t) + half;
+    return true;
+  });
 }
 
 /**
@@ -347,6 +614,15 @@ export function hatchPath(x: number, y: number, w: number, h: number, gap = 4): 
     parts.push(`M${n(x + u1)} ${n(y + h - (c - u1))}L${n(x + u2)} ${n(y + h - (c - u2))}`);
   }
   return parts.join('');
+}
+
+/** A small triangle that points out of the plot: the mark for a value that is off the scale. */
+export function offScalePath(cx: number, cy: number, towards: 'left' | 'right' | 'up' | 'down', size = 4): string {
+  const s = size;
+  if (towards === 'left') return `M${cx - s} ${cy}L${cx + s} ${cy - s}V${cy + s}Z`;
+  if (towards === 'right') return `M${cx + s} ${cy}L${cx - s} ${cy - s}V${cy + s}Z`;
+  if (towards === 'up') return `M${cx} ${cy - s}L${cx + s} ${cy + s}H${cx - s}Z`;
+  return `M${cx} ${cy + s}L${cx + s} ${cy - s}H${cx - s}Z`;
 }
 
 /* ------------------------------------------------------------------ */

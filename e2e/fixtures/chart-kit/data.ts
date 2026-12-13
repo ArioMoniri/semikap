@@ -3,8 +3,11 @@
  * real image: examples/CT_AVM.nii.gz, the head and neck CT that comes with
  * the app (niivue-demo-images, CC-BY-SA; see examples/README.md). Nothing
  * here is made up. The image is read in Node, when the spec builds the page,
- * and its voxels are sorted into five brightness bands; the four charts show
+ * and its voxels are sorted into five brightness bands; the charts show
  * where those bands lie.
+ *
+ * Slices are counted from 0 here, as the image stores them, and the charts
+ * print them from 1, as the viewer does: index 77 is "slice 78".
  *
  * "Brightness" is the value the file stores (0 to 563 after its own scaling),
  * not Hounsfield units: this demo image was saved with 8 bits per voxel.
@@ -67,6 +70,8 @@ function measure(): Measured {
 }
 
 const round = (v: number, digits: number) => Number(v.toFixed(digits));
+/** The number a person reads for a slice index (the kit's `sliceNumber`). */
+const shown = (index: number) => index + 1;
 
 /** For each pair of bands: of the slices that hold either, the share that hold both. */
 function grid(state: KitState, m: Measured) {
@@ -123,13 +128,15 @@ function sliceMap(state: KitState, m: Measured) {
   });
   return {
     title: 'Slice map',
-    caption: `Slices of the example CT where each brightness band has voxels. Hollow: none there. Hatched: under ${FEW}.`,
-    summary: `Where each brightness band lies: ${rows.length} bands on slices 0 to ${m.slices - 1}, ${gapsInAll} gaps in all.`,
+    caption: 'Slices of the example CT where each brightness band has voxels.',
+    summary: `Where each brightness band lies: ${rows.length} bands on slices 1 to ${m.slices}, ${gapsInAll} gaps in all.`,
     empty: 'Open an image to see where each brightness band lies.',
     rows,
     range: [0, m.slices - 1] as [number, number],
     current: Math.floor(m.slices / 2),
     titles: { rowTitle: 'Brightness' },
+    // The words for the key under the strip.
+    markTitles: { solid: `${FEW} voxels or more`, outline: 'None there', hatch: `Under ${FEW} voxels` },
   };
 }
 
@@ -149,7 +156,7 @@ function share(state: KitState, m: Measured) {
   return {
     title: 'Brightest share by slice',
     caption: 'Of the voxels at 100 or more on each slice, the share at 300 or more. A grey bar with a dot: none at 100 or more.',
-    summary: `Share of bright voxels at 300 or more, by slice: lowest on slice ${lowest?.index ?? 0}, mean ${mean.toFixed(2)}.`,
+    summary: `Share of bright voxels at 300 or more, by slice: lowest on slice ${shown(lowest?.index ?? 0)}, mean ${mean.toFixed(2)}.`,
     empty: 'Open an image to see how bright each slice is.',
     rows: state === 'empty' ? [] : [{ id: 'bright', label: 'All bands', cells }],
     range: [0, m.slices - 1] as [number, number],
@@ -160,45 +167,65 @@ function share(state: KitState, m: Measured) {
   };
 }
 
-/** One dot for every 7th slice: the volume of each band on that slice. */
+/**
+ * One dot for every 7th slice: the volume of each band on that slice. Only
+ * the points are worked out here. The page works out each row's median,
+ * spread and outliers with the kit's own `quantile`, and the spec checks them
+ * against numbers from numpy.
+ */
 function volumes(state: KitState, m: Measured) {
   const bands = state === 'empty' ? [] : state === 'one' ? [0] : BANDS.map((_, b) => b);
-  let outliers = 0;
   const rows = bands.map((b) => {
-    const points: { id: string; label: string; value: number; outlier?: boolean }[] = [];
+    const points: { id: string; label: string; value: number }[] = [];
     for (let k = 0; k < m.slices; k += STEP) {
       if (state === 'one' && k !== 77) continue;
       // A slice without the band has no place on a log axis; the slice map shows those.
-      if (m.counts[b]![k]! > 0) points.push({ id: `s${k}`, label: `Slice ${k}`, value: round(m.counts[b]![k]! * m.voxel, 1) });
+      if (m.counts[b]![k]! > 0) points.push({ id: `s${k}`, label: `Slice ${shown(k)}`, value: round(m.counts[b]![k]! * m.voxel, 1) });
     }
-    if (points.length < 5) return { id: BANDS[b]!.id, label: BANDS[b]!.label, points };
-    const sorted = points.map((p) => p.value).sort((x, y) => x - y);
-    const q = (p: number) => sorted[Math.min(sorted.length - 1, Math.round(p * (sorted.length - 1)))]!;
-    // Outliers by the usual 1.5 times the interquartile range, on the log of the volume.
-    const [q1, q3] = [Math.log10(q(0.25)), Math.log10(q(0.75))];
-    for (const p of points) {
-      const v = Math.log10(p.value);
-      if (v < q1 - 1.5 * (q3 - q1) || v > q3 + 1.5 * (q3 - q1)) {
-        p.outlier = true;
-        outliers++;
-      }
-    }
-    return { id: BANDS[b]!.id, label: BANDS[b]!.label, points, median: q(0.5), spread: [q(0.1), q(0.9)] as [number, number] };
+    return { id: BANDS[b]!.id, label: BANDS[b]!.label, points };
   });
   return {
     title: 'Volume by band',
     caption: `One dot for every ${STEP}th slice that has the band. Tick: the median. Bar: the 10th to 90th percentile.`,
-    summary: `Volume of each brightness band on every ${STEP}th slice; ${outliers} slices are outliers.`,
     empty: 'Open an image to see how much of it each brightness band takes.',
     rows,
-    titles: { rowTitle: 'Brightness', pointTitle: 'Slice', valueTitle: 'Volume (mm³)', spreadTitle: '10th to 90th percentile' },
+    step: STEP,
+    titles: {
+      rowTitle: 'Brightness',
+      pointTitle: 'Slice',
+      valueTitle: 'Volume (mm³)',
+      spreadTitle: '10th to 90th percentile',
+      outlierTitle: 'Outlier (1.5 × IQR of the log volume)',
+    },
+  };
+}
+
+/**
+ * One dot for every slice that has the brightest band: how many of its
+ * voxels the slice holds. The counts are small whole numbers, so many slices
+ * share a value: this is the chart with tied and crowded dots.
+ */
+function counts(state: KitState, m: Measured) {
+  const band = BANDS.length - 1;
+  const points: { id: string; label: string; value: number }[] = [];
+  for (let k = 0; k < m.slices && state !== 'empty'; k++) {
+    if (state === 'one' && points.length === 1) break;
+    if (m.counts[band]![k]! > 0) points.push({ id: `s${k}`, label: `Slice ${shown(k)}`, value: m.counts[band]![k]! });
+  }
+  return {
+    title: 'Voxels of the brightest band',
+    caption: 'One dot for every slice that has voxels at 500 or more: how many it has.',
+    summary: `Voxels at 500 or more on each of the ${points.length} slices that have any; most slices have only a few.`,
+    empty: 'Open an image to count its brightest voxels by slice.',
+    rows: state === 'empty' ? [] : [{ id: BANDS[band]!.id, label: BANDS[band]!.label, points }],
+    titles: { rowTitle: 'Brightness', pointTitle: 'Slice', valueTitle: 'Voxels' },
   };
 }
 
 /** Everything the page draws in one state. */
 export function kitData(state: KitState) {
   const m = measure();
-  return { grid: grid(state, m), sliceMap: sliceMap(state, m), share: share(state, m), volumes: volumes(state, m) };
+  return { grid: grid(state, m), sliceMap: sliceMap(state, m), share: share(state, m), volumes: volumes(state, m), counts: counts(state, m) };
 }
 export type KitData = ReturnType<typeof kitData>;
 
@@ -211,5 +238,6 @@ export function plotted(state: KitState) {
     sliceMap: cells(d.sliceMap.rows),
     share: cells(d.share.rows),
     volumes: d.volumes.rows.reduce((n, r) => n + r.points.length, 0),
+    counts: d.counts.rows.reduce((n, r) => n + r.points.length, 0),
   };
 }

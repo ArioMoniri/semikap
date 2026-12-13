@@ -15,43 +15,80 @@
  *     <HeatGrid {...data} summary="Mean overlap for each pair of readers; lowest 0.71, Reader 2 with Reader 4." />
  *   </ChartFrame>
  *
+ * Width. `width` is the widest the grid is drawn (default 720 px). The grid
+ * measures the room it has and lays itself out at that width; it is never
+ * scaled, so cell values and labels are 12 px at every width. A cell is
+ * never narrower than its printed value. When the columns do not fit at that
+ * least cell width, the grid keeps it and scrolls sideways in its own box.
+ * The value is therefore printed in every cell at every width.
+ *
  * - `summary` is the chart's accessible name: say what it shows and the one
  *   thing to notice. `empty` is the line shown when there are no rows.
  * - Colour is five steps of one hue over `domain` (default 0 to 1), low to
- *   high. The printed number carries the value; the colour only helps the eye
- *   find the high and low cells. Text is dark or light by the step, 4.5:1 or
- *   more in both themes.
+ *   high. A value is rounded to `digits` decimals (default 2) before it is
+ *   printed and before it is coloured, so cells that print the same number
+ *   have the same colour. With your own `format`, set `digits` to match it.
+ *   The printed number carries the value; the colour only helps the eye find
+ *   the high and low cells. Text is dark or light by the step, 4.5:1 or more
+ *   in both themes.
+ * - A value outside `domain` keeps its own printed number and takes the end
+ *   colour; the scale under the grid then reads "≤" or "≥" at that end.
+ * - null, and any value that is not a finite number, is a missing value: an
+ *   outlined cell with "–", "No value" in the tooltip, "–" in the table.
  * - `plain` cells take no ramp colour and print their own text (a diagonal
  *   that shows a count).
+ * - Row and column labels need not be unique, but a reader cannot tell two
+ *   equal labels apart: give each its own.
  * - Keyboard: the grid is one Tab stop; arrow keys move between cells, Home
  *   and End go to the ends of a row, Ctrl+Home and Ctrl+End to the corners.
  *   Focus and hover show the same tooltip. Long labels are cut with an
  *   ellipsis in the drawing; the tooltip and the table have them in full.
  */
+import { useMemo, type PointerEvent } from 'react';
 import {
   fitLabel,
   formatValue,
+  isMissing,
+  MISSING,
+  offRange,
   rampStep,
-  textWidth,
   tipText,
+  wrapText,
   type HeatGridData,
+  type HeatGridPlainCell,
   type MarkTip,
+  type Measure,
   type RampStep,
 } from '../../lib/plots/kit';
-import { ChartEmpty, ChartSurface, INK, INK_MUTED, LABEL, MarkRing, TICK, type MarkBox } from './ChartParts';
-import { useMarks } from './useMarks';
+import {
+  ChartEmpty,
+  ChartSurface,
+  EDGE,
+  INK,
+  INK_MUTED,
+  LABEL,
+  MarkRing,
+  TICK,
+  type MarkBox,
+} from './ChartParts';
+import { markProps, useChartWidth, useMarks, useMeasure } from './useMarks';
 
 export interface HeatGridProps extends HeatGridData {
   /** The chart's accessible name: what it shows, in one sentence. */
   summary: string;
   /** The value range the ramp covers. Default 0 to 1. */
   domain?: [number, number];
-  /** The text printed in a cell. Default: two decimals. */
+  /** Decimals a value is rounded to before it is printed and coloured. Default 2. */
+  digits?: number;
+  /** The text printed in a cell. Default: `digits` decimals. With your own, set `digits` to match. */
   format?: (value: number) => string;
   /** The line shown when there are no rows or no columns. */
   empty?: string;
-  /** Cell size in px at natural width. Default: 28 high, and 48 to 96 wide to fit the column labels. */
+  /** The widest the grid is drawn, in px; it lays out at the room it has, up to this. Default 720. */
+  width?: number;
+  /** A fixed cell width in px. Default: as wide as the room allows, from the width of the printed value up to 96. */
   cellWidth?: number;
+  /** Cell height in px. Default 28. */
   cellHeight?: number;
   className?: string;
 }
@@ -74,11 +111,141 @@ const STEP_INK: Record<RampStep, string> = {
 const STEPS: RampStep[] = [1, 2, 3, 4, 5];
 
 /** Forced colours drop the ramp: every cell is an outlined box with its number. */
-const FORCED_CELL = 'forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]';
+const FORCED_CELL =
+  'forced-colors:fill-[Canvas] forced-colors:stroke-[color:CanvasText] forced-colors:[stroke-width:1]';
 
 const GAP = 2;
-const HEAD = 22;
-const SCALE_H = 34;
+/** Height of one line of column labels, and the space under them. */
+const HEAD_LINE = 14;
+const HEAD_GAP = 8;
+const SWATCH = 22;
+const SCALE_W = 5 * SWATCH + 4 * GAP;
+/** Defaults that keep their identity between renders, so the layout is not worked out again for nothing. */
+const UNIT: [number, number] = [0, 1];
+const NO_PLAIN: HeatGridPlainCell[] = [];
+
+interface Cell {
+  key: string;
+  box: MarkBox;
+  text: string;
+  tip: MarkTip;
+  step: RampStep | null;
+}
+
+/** Everything the grid draws, placed for a room of `room` px. */
+function layOut(
+  p: Required<
+    Pick<
+      HeatGridProps,
+      'rows' | 'columns' | 'values' | 'plain' | 'domain' | 'digits' | 'format' | 'cellHeight'
+    >
+  > &
+    Pick<HeatGridProps, 'valueTitle' | 'cellWidth'>,
+  room: number,
+  measure: Measure
+) {
+  const { rows, columns, values, domain, format, cellHeight } = p;
+  const nCols = columns.length;
+  const plainAt = new Map(p.plain.map((c) => [`${c.row}:${c.column}`, c]));
+  let [below, above] = [false, false];
+  const texts = rows.map((_, r) =>
+    columns.map((_, c) => {
+      const plain = plainAt.get(`${r}:${c}`);
+      const raw = values[r]?.[c];
+      const v = isMissing(raw) ? null : raw;
+      if (!plain && v !== null) {
+        const off = offRange(Number(v.toFixed(p.digits)), domain);
+        if (off < 0) below = true;
+        if (off > 0) above = true;
+      }
+      return { plain, v, text: plain ? plain.text : v === null ? MISSING : format(v) };
+    })
+  );
+
+  // A cell is never narrower than the widest value printed in it.
+  const widestText = Math.max(0, ...texts.flat().map((t) => measure(t.text, LABEL, 500)));
+  const least = Math.max(30, Math.ceil(widestText) + 6);
+  const natural = Math.min(
+    96,
+    Math.max(48, least, Math.ceil(Math.max(0, ...columns.map((c) => measure(c, LABEL)))) + 10)
+  );
+  const labelWant = Math.max(40, ...rows.map((r) => measure(r, LABEL))) + 10;
+  const labelW = Math.round(Math.min(148, labelWant, Math.max(56, room * 0.35)));
+  const fits = Math.floor((room - labelW - EDGE - (nCols - 1) * GAP) / Math.max(1, nCols));
+  const cellW = p.cellWidth ?? Math.max(least, Math.min(natural, fits));
+  // A column label that does not fit on one line takes a second; what is still too long is cut.
+  const heads = columns.map((label) => {
+    const lines = wrapText(label, cellW + GAP - 2, LABEL, measure);
+    return lines.length <= 2
+      ? lines
+      : [lines[0]!, fitLabel(lines.slice(1).join(' '), cellW + GAP - 2, LABEL, measure)];
+  });
+  const HEAD = Math.max(1, ...heads.map((h) => h.length)) * HEAD_LINE + HEAD_GAP;
+  const gridW = nCols * cellW + (nCols - 1) * GAP;
+  const gridH = rows.length * cellHeight + (rows.length - 1) * GAP;
+  const bodyW = labelW + gridW + EDGE;
+
+  const cells: Cell[] = texts.flatMap((line, r) =>
+    line.map(({ plain, v, text }, c) => ({
+      key: `${r}:${c}`,
+      box: {
+        x: labelW + c * (cellW + GAP),
+        y: HEAD + r * (cellHeight + GAP),
+        width: cellW,
+        height: cellHeight,
+      },
+      text,
+      tip: {
+        value: plain ? plain.text : v === null ? 'No value' : format(v),
+        label: rows[r] === columns[c] ? rows[r]! : `${rows[r]} · ${columns[c]}`,
+        note: plain?.note,
+      },
+      step: plain || v === null ? null : rampStep(v, domain, p.digits),
+    }))
+  );
+
+  // The scale under the grid: lowest value, the five steps, highest value, what the number is.
+  const lo = `${below ? '≤ ' : ''}${format(domain[0])}`;
+  const hi = `${above ? '≥ ' : ''}${format(domain[1])}`;
+  const loW = measure(lo, TICK) + 8;
+  const hiX = loW + SCALE_W + 8;
+  const endX = hiX + measure(hi, TICK);
+  const titleW = p.valueTitle ? measure(p.valueTitle, TICK) : 0;
+  const view = Math.max(room, bodyW);
+  const oneLine = endX + 12 + titleW <= view;
+  const scaleY = HEAD + gridH + 14;
+  return {
+    width: Math.ceil(Math.max(bodyW, oneLine && p.valueTitle ? endX + 12 + titleW : endX)),
+    height: HEAD + gridH + (oneLine || !p.valueTitle ? 34 : 50),
+    cellW,
+    cells,
+    // Label lines sit on the grid: a one-line label is on the lowest line.
+    columnLabels: heads.flatMap((lines, c) =>
+      lines.map((text, n) => ({
+        x: labelW + c * (cellW + GAP) + cellW / 2,
+        y: HEAD - HEAD_GAP - (lines.length - 1 - n) * HEAD_LINE,
+        text,
+      }))
+    ),
+    rowLabels: rows.map((label, r) => ({
+      y: HEAD + r * (cellHeight + GAP) + cellHeight / 2,
+      text: fitLabel(label, labelW - 10, LABEL, measure),
+    })),
+    labelW,
+    scale: {
+      y: scaleY,
+      lo,
+      hi,
+      x: loW,
+      hiX,
+      title: p.valueTitle
+        ? oneLine
+          ? { x: endX + 12, y: scaleY + 6, text: p.valueTitle }
+          : { x: 0, y: scaleY + 26, text: fitLabel(p.valueTitle, view, TICK, measure) }
+        : null,
+    },
+  };
+}
 
 export function HeatGrid({
   summary,
@@ -86,18 +253,45 @@ export function HeatGrid({
   columns,
   values,
   valueTitle,
-  plain = [],
-  domain = [0, 1],
-  format = formatValue,
+  plain = NO_PLAIN,
+  domain = UNIT,
+  digits = 2,
+  format: formatProp,
   empty = 'Nothing to show yet.',
-  cellWidth: cellWidthProp,
+  width: maxWidth = 720,
+  cellWidth,
   cellHeight = 28,
   className,
 }: HeatGridProps) {
   const nCols = columns.length;
   const count = rows.length * nCols;
+  const { box, width: room, ready } = useChartWidth(maxWidth, 160);
+  const measure = useMeasure();
+  const L = useMemo(() => {
+    const format = formatProp ?? ((v: number) => formatValue(v, digits));
+    return layOut(
+      { rows, columns, values, plain, domain, digits, format, cellHeight, valueTitle, cellWidth },
+      room,
+      measure
+    );
+  }, [
+    rows,
+    columns,
+    values,
+    plain,
+    domain,
+    digits,
+    formatProp,
+    cellHeight,
+    valueTitle,
+    cellWidth,
+    room,
+    measure,
+  ]);
+
   const marks = useMarks({
     count,
+    layout: L,
     move(from, key, ctrl) {
       const [r, c] = [Math.floor(from / nCols), from % nCols];
       if (key === 'ArrowLeft') return c > 0 ? from - 1 : null;
@@ -109,130 +303,140 @@ export function HeatGrid({
     },
   });
 
+  // The drawing depends on the layout alone: moving the pointer or the keyboard does not draw the cells again.
+  // Until the box has been measured there is nothing to draw: see `useChartWidth`.
+  const drawing = useMemo(
+    () =>
+      ready && (
+        <>
+          <g fontSize={LABEL} className={INK_MUTED} aria-hidden="true">
+            {L.columnLabels.map((label, c) => (
+              <text key={c} x={label.x} y={label.y} textAnchor="middle">
+                {label.text}
+              </text>
+            ))}
+            {L.rowLabels.map((label, r) => (
+              <text
+                key={r}
+                x={L.labelW - 8}
+                y={label.y}
+                textAnchor="end"
+                dominantBaseline="central"
+              >
+                {label.text}
+              </text>
+            ))}
+          </g>
+          {L.cells.map((cell, i) => (
+            <g
+              key={cell.key}
+              {...markProps(i)}
+              role="img"
+              aria-label={tipText(cell.tip)}
+              className="outline-none"
+            >
+              <rect
+                {...cell.box}
+                rx={2}
+                className={
+                  cell.step
+                    ? `${STEP_FILL[cell.step]} ${FORCED_CELL}`
+                    : 'fill-transparent stroke-line-strong forced-colors:stroke-[color:CanvasText]'
+                }
+                strokeWidth={cell.step ? 0 : 1}
+              />
+              <text
+                data-cell-text=""
+                x={cell.box.x + cell.box.width / 2}
+                y={cell.box.y + cell.box.height / 2}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontSize={LABEL}
+                fontWeight={500}
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+                className={
+                  cell.step ? `${STEP_INK[cell.step]} forced-colors:fill-[CanvasText]` : INK_MUTED
+                }
+              >
+                {cell.text}
+              </text>
+            </g>
+          ))}
+          <g
+            aria-hidden="true"
+            fontSize={TICK}
+            style={{ fontVariantNumeric: 'tabular-nums' }}
+            data-chart-key=""
+          >
+            <text x={0} y={L.scale.y + 6} dominantBaseline="central" className={INK_MUTED}>
+              {L.scale.lo}
+            </text>
+            {/* In forced colours the steps would all be the same box: the two numbers say the range. */}
+            {STEPS.map((s, i) => (
+              <rect
+                key={s}
+                x={L.scale.x + i * (SWATCH + GAP)}
+                y={L.scale.y}
+                width={SWATCH}
+                height={12}
+                rx={2}
+                className={`${STEP_FILL[s]} forced-colors:hidden`}
+              />
+            ))}
+            <text
+              x={L.scale.hiX}
+              y={L.scale.y + 6}
+              dominantBaseline="central"
+              className={INK_MUTED}
+            >
+              {L.scale.hi}
+            </text>
+            {L.scale.title && (
+              <text
+                x={L.scale.title.x}
+                y={L.scale.title.y}
+                dominantBaseline="central"
+                className={INK}
+              >
+                {L.scale.title.text}
+              </text>
+            )}
+          </g>
+        </>
+      ),
+    [L, ready]
+  );
+
   if (count === 0) return <ChartEmpty summary={summary}>{empty}</ChartEmpty>;
 
-  // Wide enough for the longest column label, within what the column count leaves room for.
-  const widest = Math.max(...columns.map((c) => textWidth(c, LABEL))) + 10;
-  const cellWidth = cellWidthProp ?? Math.round(Math.max(48, Math.min(widest, 96, 720 / nCols)));
-
-  const labelW = Math.min(148, Math.max(40, ...rows.map((r) => textWidth(r, LABEL))) + 10);
-  const gridW = nCols * cellWidth + (nCols - 1) * GAP;
-  const gridH = rows.length * cellHeight + (rows.length - 1) * GAP;
-  const scaleW = 5 * 22 + 4 * GAP;
-  const scaleText = `${format(domain[0])}${format(domain[1])}${valueTitle ?? ''}`;
-  const width = Math.ceil(Math.max(labelW + gridW, scaleW + textWidth(scaleText, TICK) + 32));
-  const height = HEAD + gridH + SCALE_H;
-
-  const plainAt = new Map(plain.map((p) => [`${p.row}:${p.column}`, p]));
-  const cells = rows.flatMap((row, r) =>
-    columns.map((column, c) => {
-      const p = plainAt.get(`${r}:${c}`);
-      const v = values[r]?.[c] ?? null;
-      const box: MarkBox = {
-        x: labelW + c * (cellWidth + GAP),
-        y: HEAD + r * (cellHeight + GAP),
-        width: cellWidth,
-        height: cellHeight,
-      };
-      const text = p ? p.text : v === null ? '–' : format(v);
-      const tip: MarkTip = {
-        value: p ? p.text : v === null ? 'No value' : format(v),
-        label: row === column ? row : `${row} · ${column}`,
-        note: p?.note,
-      };
-      return { key: `${r}:${c}`, box, text, tip, step: p || v === null ? null : rampStep(v, domain) };
-    })
-  );
-  const shown = marks.shown === null ? null : cells[marks.shown];
-  const ringed = marks.ringed === null ? null : cells[marks.ringed];
+  const shown = marks.shown === null ? null : L.cells[marks.shown];
+  const ringed = marks.ringed === null ? null : L.cells[marks.ringed];
   const hovered = shown && shown !== ringed ? shown : null;
-
-  // The scale under the grid: lowest value, the five steps, highest value, what the number is.
-  const scaleY = HEAD + gridH + 14;
-  const scaleX = textWidth(format(domain[0]), TICK) + 8;
+  const over = (e: PointerEvent<SVGSVGElement>) => {
+    const mark = (e.target as Element).closest('[data-mark]');
+    marks.hover(mark ? Number(mark.getAttribute('data-mark')) : null);
+  };
 
   return (
     <ChartSurface
-      width={width}
-      height={height}
+      box={box}
+      width={L.width}
+      height={L.height}
+      maxWidth={maxWidth}
       summary={summary}
+      hint="Arrow keys move between cells."
       tip={shown ? { box: shown.box, tip: shown.tip } : null}
       svgRef={marks.rootProps.ref}
       svgProps={{
         onFocus: marks.rootProps.onFocus,
         onBlur: marks.rootProps.onBlur,
         onKeyDown: marks.rootProps.onKeyDown,
+        onPointerMove: over,
         onPointerLeave: () => marks.hover(null),
       }}
       className={className}
     >
-      <g fontSize={LABEL} className={INK_MUTED} aria-hidden="true">
-        {columns.map((column, c) => (
-          <text key={c} x={labelW + c * (cellWidth + GAP) + cellWidth / 2} y={HEAD - 8} textAnchor="middle">
-            {fitLabel(column, cellWidth + GAP - 2, LABEL)}
-          </text>
-        ))}
-        {rows.map((row, r) => (
-          <text key={r} x={labelW - 8} y={HEAD + r * (cellHeight + GAP) + cellHeight / 2} textAnchor="end" dominantBaseline="central">
-            {fitLabel(row, labelW - 10, LABEL)}
-          </text>
-        ))}
-      </g>
-      {cells.map((cell, i) => (
-        <g
-          key={cell.key}
-          {...marks.markProps(i)}
-          role="img"
-          aria-label={tipText(cell.tip)}
-          className="outline-none"
-          onPointerEnter={() => marks.hover(i)}
-        >
-          <rect
-            {...cell.box}
-            rx={2}
-            className={
-              cell.step
-                ? `${STEP_FILL[cell.step]} ${FORCED_CELL}`
-                : 'fill-transparent stroke-line-strong forced-colors:stroke-[color:CanvasText]'
-            }
-            strokeWidth={cell.step ? 0 : 1}
-          />
-          <text
-            data-cell-text=""
-            x={cell.box.x + cellWidth / 2}
-            y={cell.box.y + cellHeight / 2}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fontSize={LABEL}
-            fontWeight={500}
-            style={{ fontVariantNumeric: 'tabular-nums' }}
-            className={cell.step ? `${STEP_INK[cell.step]} forced-colors:fill-[CanvasText]` : INK_MUTED}
-          >
-            {cell.text}
-          </text>
-        </g>
-      ))}
-      <g aria-hidden="true" fontSize={TICK} style={{ fontVariantNumeric: 'tabular-nums' }}>
-        <text x={0} y={scaleY + 6} dominantBaseline="central" className={INK_MUTED}>
-          {format(domain[0])}
-        </text>
-        {STEPS.map((s, i) => (
-          <rect key={s} x={scaleX + i * (22 + GAP)} y={scaleY} width={22} height={12} rx={2} className={`${STEP_FILL[s]} ${FORCED_CELL}`} />
-        ))}
-        <text x={scaleX + scaleW + 8} y={scaleY + 6} dominantBaseline="central" className={INK_MUTED}>
-          {format(domain[1])}
-        </text>
-        {valueTitle && (
-          <text
-            x={scaleX + scaleW + 8 + textWidth(format(domain[1]), TICK) + 12}
-            y={scaleY + 6}
-            dominantBaseline="central"
-            className={INK}
-          >
-            {valueTitle}
-          </text>
-        )}
-      </g>
+      {drawing}
       {hovered && <MarkRing box={hovered.box} focus={false} />}
       {ringed && <MarkRing box={ringed.box} focus />}
     </ChartSurface>

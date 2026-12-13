@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CSV_TYPE, fileStem, tableToCsv } from '../src/lib/plots/export';
+import { CSV_TYPE, csvNumber, csvText, fileStem, tableToCsv } from '../src/lib/plots/export';
 import type { ChartTable } from '../src/lib/plots/kit';
-import { parseCsvLines } from '../src/lib/monitor/csv';
+import { csvCell, parseCsvLines } from '../src/lib/monitor/csv';
 import { downloadBlob, downloadText } from '../src/lib/ui/download';
 
 /**
@@ -35,15 +35,67 @@ describe('tableToCsv', () => {
     expect(csv).toContain('"one reader\nonly"');
   });
 
-  it('keeps numbers in full and leaves a missing value empty', () => {
+  it('writes numbers to 6 significant digits, whole numbers in full, and leaves a missing value empty', () => {
     const rows = parseCsvLines(csv).map((r) => r.cells);
     expect(rows[1]).toEqual(['Böbrek (sağ)', '41', '0.8125', '']);
     expect(rows[2]![2]).toBe('');
+    // 1/3 is 0.3333333333333333: sixteen digits a reader of the file has no use for.
+    expect(rows[3]![2]).toBe('0.333333');
+    expect(csvNumber(183.42000000000004)).toBe('183.42');
+    expect(csvNumber(412.53000000000003)).toBe('412.53');
+    expect(csvNumber(0.000123456789)).toBe('0.000123457');
+    // A whole number keeps every digit, however long.
+    expect(csvNumber(12345678)).toBe('12345678');
+    expect(csvNumber(-3)).toBe('-3');
+    expect(csvNumber(0)).toBe('0');
+  });
+
+  it('writes every digit when asked', () => {
+    const rows = parseCsvLines(tableToCsv(table, { full: true })).map((r) => r.cells);
     expect(Number(rows[3]![2])).toBe(1 / 3);
+    expect(csvNumber(183.42000000000004, true)).toBe('183.42000000000004');
   });
 
   it('writes nothing for a value that is not a finite number', () => {
     expect(tableToCsv({ columns: [{ label: 'v' }], rows: [[Number.NaN], [Number.POSITIVE_INFINITY]] })).toBe('v\r\n\r\n\r\n');
+    expect(csvNumber(null)).toBe('');
+    expect(csvNumber(Number.NEGATIVE_INFINITY, true)).toBe('');
+  });
+
+  it('makes text a spreadsheet would run as a formula into plain text, and leaves numbers alone', () => {
+    // A leading =, +, -, @, tab or carriage return starts a formula in spreadsheet programs.
+    expect(csvText('=SUM(A1:A9)')).toBe("'=SUM(A1:A9)");
+    expect(csvText('+1+2')).toBe("'+1+2");
+    expect(csvText('-2+3')).toBe("'-2+3");
+    expect(csvText('@cmd')).toBe("'@cmd");
+    expect(csvText('\t=1+1')).toBe('"\'\t=1+1"');
+    expect(csvText('\r=1+1')).toBe('"\'\r=1+1"');
+    // Quoting still applies after the apostrophe.
+    expect(csvText('=HYPERLINK("http://x","y")')).toBe('"\'=HYPERLINK(""http://x"",""y"")"');
+    // Ordinary text is untouched, also when one of those characters is not first.
+    expect(csvText('Liver')).toBe('Liver');
+    expect(csvText('a=b')).toBe('a=b');
+    expect(csvText('10 - 20')).toBe('10 - 20');
+    expect(csvText('')).toBe('');
+
+    const risky: ChartTable = {
+      columns: [{ label: '=cmd|x' }, { label: 'Value', numeric: true }],
+      rows: [
+        ['=1+1', -5],
+        ['@SUM(1)', -0.25],
+        ['-case 7', 3],
+      ],
+    };
+    // Labels in the header and in the rows are made safe; -5 and -0.25 are numbers and stay numbers.
+    expect(tableToCsv(risky)).toBe("'=cmd|x,Value\r\n'=1+1,-5\r\n'@SUM(1),-0.25\r\n'-case 7,3\r\n");
+    const back = parseCsvLines(tableToCsv(risky)).map((r) => r.cells);
+    expect(back.slice(1).map((r) => Number(r[1]))).toEqual([-5, -0.25, 3]);
+  });
+
+  it('quotes with the shared csvCell of src/lib/monitor/csv.ts, not a copy of it', () => {
+    for (const text of ['plain', 'a,b', 'say "hi"', 'two\nlines', 'tab\there']) expect(csvText(text)).toBe(csvCell(text));
+    expect(readFileSync('src/lib/plots/export.ts', 'utf8')).toMatch(/import \{ csvCell \} from '\.\.\/monitor\/csv';/);
+    expect(readFileSync('src/lib/plots/export.ts', 'utf8')).not.toMatch(/function csvCell/);
   });
 });
 

@@ -18,7 +18,7 @@ import { DotStrip } from '../../../src/components/plots/DotStrip';
 import { HeatGrid } from '../../../src/components/plots/HeatGrid';
 import { SliceStrip } from '../../../src/components/plots/SliceStrip';
 import { svgToPng } from '../../../src/lib/plots/export';
-import { dotStripTable, heatGridTable, sliceStripTable } from '../../../src/lib/plots/kit';
+import { dotStripTable, heatGridTable, quantile, sliceStripTable, type DotStripRow } from '../../../src/lib/plots/kit';
 import type { KitData, KitState } from './data';
 
 /** Put in by the build (e2e/fixtures/chart-kit.ts): the data for each state. */
@@ -45,7 +45,29 @@ const selected: string[] = [];
   return btoa(text);
 };
 
-const { grid, sliceMap, share, volumes } = __KIT_DATA__[state];
+const { grid, sliceMap, share, volumes, counts } = __KIT_DATA__[state];
+
+/**
+ * What a caller of the kit does with its points: the median and the 10th to
+ * 90th percentile from the kit's `quantile`, and outliers by 1.5 times the
+ * interquartile range on the log of the volume. Rows with under 5 points get none.
+ */
+let outliers = 0;
+const volumeRows: DotStripRow[] = volumes.rows.map((row) => {
+  const values = row.points.map((p) => p.value);
+  if (values.length < 5) return row;
+  const logs = values.map((v) => Math.log10(v));
+  const [q1, q3] = [quantile(logs, 0.25), quantile(logs, 0.75)];
+  const out = (v: number) => Math.log10(v) < q1 - 1.5 * (q3 - q1) || Math.log10(v) > q3 + 1.5 * (q3 - q1);
+  outliers += values.filter(out).length;
+  return {
+    ...row,
+    points: row.points.map((p) => (out(p.value) ? { ...p, outlier: true } : p)),
+    median: quantile(values, 0.5),
+    spread: [quantile(values, 0.1), quantile(values, 0.9)],
+  };
+});
+const volumeSummary = `Volume of each brightness band on every ${volumes.step}th slice; ${outliers} slices are outliers.`;
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -57,12 +79,13 @@ createRoot(document.getElementById('root')!).render(
           </ChartFrame>
         </div>
         <div data-testid="kit-slice-map">
-          <ChartFrame title={sliceMap.title} caption={sliceMap.caption} table={sliceStripTable(sliceMap.rows, sliceMap.titles)}>
+          <ChartFrame title={sliceMap.title} caption={sliceMap.caption} table={sliceStripTable(sliceMap.rows, sliceMap.titles, sliceMap.range)}>
             <SliceStrip
               rows={sliceMap.rows}
               range={sliceMap.range}
               current={sliceMap.current}
               {...sliceMap.titles}
+              markTitles={sliceMap.markTitles}
               onSelect={(index, rowId) => selected.push(`${rowId}:${index}`)}
               summary={sliceMap.summary}
               empty={sliceMap.empty}
@@ -70,7 +93,7 @@ createRoot(document.getElementById('root')!).render(
           </ChartFrame>
         </div>
         <div data-testid="kit-share">
-          <ChartFrame title={share.title} caption={share.caption} table={sliceStripTable(share.rows, share.titles)}>
+          <ChartFrame title={share.title} caption={share.caption} table={sliceStripTable(share.rows, share.titles, share.range)}>
             <SliceStrip
               rows={share.rows}
               range={share.range}
@@ -83,8 +106,19 @@ createRoot(document.getElementById('root')!).render(
           </ChartFrame>
         </div>
         <div data-testid="kit-volumes">
-          <ChartFrame title={volumes.title} caption={volumes.caption} table={dotStripTable(volumes.rows, volumes.titles)}>
-            <DotStrip rows={volumes.rows} {...volumes.titles} scale="log" summary={volumes.summary} empty={volumes.empty} />
+          <ChartFrame title={volumes.title} caption={volumes.caption} table={dotStripTable(volumeRows, volumes.titles)}>
+            <DotStrip rows={volumeRows} {...volumes.titles} scale="log" summary={volumeSummary} empty={volumes.empty} />
+          </ChartFrame>
+        </div>
+        <div data-testid="kit-counts">
+          <ChartFrame title={counts.title} caption={counts.caption} table={dotStripTable(counts.rows, counts.titles)}>
+            <DotStrip
+              rows={counts.rows}
+              {...counts.titles}
+              onSelect={(pointId, rowId) => selected.push(`${rowId}:${pointId}`)}
+              summary={counts.summary}
+              empty={counts.empty}
+            />
           </ChartFrame>
         </div>
       </div>

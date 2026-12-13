@@ -14,21 +14,43 @@
  * `transform` attributes. An element marked `data-export="skip"` (focus
  * rings, pointer targets) is left out.
  */
-import type { ChartTable } from './kit';
+import { csvCell } from '../monitor/csv';
+import { isMissing, type ChartTable } from './kit';
 
-/** Quote a CSV cell when it holds a comma, a quote or a line break. */
-function csvCell(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+/**
+ * A text cell made safe for a spreadsheet: one that starts with =, +, -, @,
+ * a tab or a carriage return would be run as a formula there, so it gets a
+ * leading apostrophe and is read as text. Quoting is the shared `csvCell`.
+ */
+export function csvText(value: string): string {
+  return csvCell(/^[=+\-@\t\r]/.test(value) ? `'${value}` : value);
 }
 
 /**
- * RFC 4180 text for a chart's table: a header line, CRLF line ends, numbers
- * written in full. Save it through `downloadText` with the `bom` option on, so
- * spreadsheet programs read it as UTF-8.
+ * A number as the CSV writes it: whole numbers in full, others to 6
+ * significant digits (0.3333333333333333 is 0.333333) unless `full` is set.
+ * Nothing for a missing value.
  */
-export function tableToCsv(table: ChartTable): string {
+export function csvNumber(value: number | null, full = false): string {
+  if (isMissing(value)) return '';
+  if (full || Number.isInteger(value)) return String(value);
+  return String(Number(value.toPrecision(6)));
+}
+
+export interface CsvOptions {
+  /** Write every number with all its digits instead of 6 significant ones. */
+  full?: boolean;
+}
+
+/**
+ * RFC 4180 text for a chart's table: a header line and CRLF line ends. A
+ * missing value (null or not a finite number) is an empty field; numbers are
+ * never changed into text. Save it through `downloadText` with the `bom`
+ * option on, so spreadsheet programs read it as UTF-8.
+ */
+export function tableToCsv(table: ChartTable, options: CsvOptions = {}): string {
   const line = (cells: readonly (string | number | null)[]) =>
-    cells.map((c) => csvCell(c === null ? '' : typeof c === 'number' ? (Number.isFinite(c) ? String(c) : '') : c)).join(',');
+    cells.map((c) => (typeof c === 'string' ? csvText(c) : csvNumber(c, options.full))).join(',');
   return [line(table.columns.map((c) => c.label)), ...table.rows.map(line)].join('\r\n') + '\r\n';
 }
 
@@ -159,25 +181,89 @@ function backgroundBehind(el: Element): string {
   return getComputedStyle(document.documentElement).colorScheme.includes('dark') ? 'rgb(0, 0, 0)' : 'rgb(255, 255, 255)';
 }
 
+/** A line of words to put on the image, in the face and colour of an element of the page. */
+export interface PngWords {
+  text: string;
+  /** The element whose font and colour the words take (the frame's heading, its caption). */
+  like: Element;
+}
+
 export interface PngOptions {
   /** Device pixels per CSS pixel. Default 2. */
   scale?: number;
+  /** Clear space around the chart, in CSS px. Default 0; ChartFrame asks for 12. */
+  padding?: number;
+  /** Written above the chart, so the image says what it shows when it stands alone in a report. */
+  title?: PngWords;
+  /** Written under the chart. */
+  caption?: PngWords;
 }
 
-/** Paint a chart's SVG onto a new canvas at its natural size times `scale`, on the surface it sits on. */
+interface Block {
+  lines: string[];
+  font: string;
+  color: string;
+  lineHeight: number;
+}
+
+/** The words broken into lines that fit `width`, with the font and colour of their element. */
+function block(ctx: CanvasRenderingContext2D, words: PngWords | undefined, width: number): Block | null {
+  if (!words?.text.trim()) return null;
+  const cs = getComputedStyle(words.like);
+  const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const size = Number.parseFloat(cs.fontSize) || 12;
+  ctx.font = font;
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words.text.split(/\s+/).filter(Boolean)) {
+    const next = line ? `${line} ${word}` : word;
+    if (!line || ctx.measureText(next).width <= width) line = next;
+    else {
+      lines.push(line);
+      line = word;
+    }
+  }
+  if (line) lines.push(line);
+  return { lines, font, color: cs.color, lineHeight: Number.parseFloat(cs.lineHeight) || Math.round(size * 1.4) };
+}
+
+function write(ctx: CanvasRenderingContext2D, b: Block, x: number, y: number): void {
+  ctx.font = b.font;
+  ctx.fillStyle = b.color;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  b.lines.forEach((line, i) => ctx.fillText(line, x, y + i * b.lineHeight + b.lineHeight / 2));
+}
+
+/** Space between the title, the chart and the caption on the image. */
+const BLOCK_GAP = 8;
+
+/**
+ * Paint a chart's SVG onto a new canvas at its natural size times `scale`,
+ * on the surface it sits on, with the padding, title and caption asked for.
+ */
 function paintSvg(svg: SVGSVGElement, options: PngOptions = {}): HTMLCanvasElement {
   const scale = options.scale ?? 2;
+  const pad = options.padding ?? 0;
   const { width, height } = svgSize(svg);
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('This browser gave no drawing surface.');
+  const title = block(ctx, options.title, width);
+  const caption = block(ctx, options.caption, width);
+  const above = title ? title.lines.length * title.lineHeight + BLOCK_GAP : 0;
+  const under = caption ? caption.lines.length * caption.lineHeight + BLOCK_GAP : 0;
+  canvas.width = Math.round((width + pad * 2) * scale);
+  canvas.height = Math.round((height + pad * 2 + above + under) * scale);
   ctx.fillStyle = backgroundBehind(svg);
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const box = svg.viewBox.baseVal;
   ctx.scale(scale, scale);
+  if (title) write(ctx, title, pad, pad);
+  if (caption) write(ctx, caption, pad, pad + above + height + BLOCK_GAP);
+  ctx.translate(pad, pad + above);
+  const box = svg.viewBox.baseVal;
   if (box && box.width > 0) ctx.translate(-box.x, -box.y);
+  ctx.globalAlpha = 1;
   for (const child of svg.children) paintElement(ctx, child, 1);
   return canvas;
 }

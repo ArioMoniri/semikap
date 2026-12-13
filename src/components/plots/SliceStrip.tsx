@@ -12,63 +12,117 @@
  *       { index: 44, mark: 'hatch', note: 'to check' },   // hatched cell
  *     ] },
  *   ];
- *   <ChartFrame title="Slice map" caption="…" table={sliceStripTable(rows, { rowTitle: 'Label' })}>
- *     <SliceStrip rows={rows} range={[0, 119]} current={52} onSelect={(slice) => goTo(slice)}
- *       summary="Where each label is drawn: 3 labels, slices 41 to 97." />
+ *   const range: [number, number] = [0, 119];
+ *   <ChartFrame title="Slice map" caption="…" table={sliceStripTable(rows, { rowTitle: 'Label' }, range)}>
+ *     <SliceStrip rows={rows} range={range} current={52} onSelect={(index) => goTo(index)}
+ *       markTitles={{ solid: 'Drawn', outline: 'Gap', hatch: 'To check' }}
+ *       summary="Where each label is drawn: 3 labels, slices 42 to 98." />
  *   </ChartFrame>
+ *
+ * Slice numbers. Indexes in the data start at 0, as the viewer stores them:
+ * `cells[].index`, `range`, `current`, and the index `onSelect` is called
+ * with. What a person reads starts at 1, as the viewer shows it ("78/154" is
+ * index 77): ticks, the playhead, tooltips, accessible names, the table and
+ * the CSV all print `sliceNumber(index)`. Write the numbers in `summary`,
+ * captions and notes the same way. Pass `indexLabel` only for an axis that is
+ * not slices.
+ *
+ * Width. `width` is the widest the strip is drawn (default 640 px). The
+ * strip measures the room it has and lays itself out at that width; it is
+ * never scaled, so text is 11 or 12 px at every width. Under 240 px it keeps
+ * that width and scrolls sideways in its own box.
+ *
+ * Many slices. When a slice would get less than 3 px, slices share columns
+ * of 4 px or more, and a note under the strip says how many ("1 column = 12
+ * slices"; the last column takes the slices left over). A column is drawn
+ * as the slice in it that most needs a look:
+ * hollow over hatched over solid, so one gap among hundreds of slices still
+ * shows. A column of value bars is drawn at its lowest value (`combine`).
+ * Marks, the keyboard and tooltips then go by column; the table and the CSV
+ * always list every slice.
  *
  * - `summary` is the chart's accessible name. `empty` is the line shown when
  *   there are no rows.
  * - A cell's `mark` is its shape (solid, outline, hatch, dot): the shape
- *   carries the meaning, and every row is drawn in one colour. Hollow or
- *   hatched cells that touch draw as one run. Give a cell
+ *   carries the meaning, and every row is drawn in one colour. Give a cell
  *   that is not solid a `note`; it is where the meaning is said in words
- *   (tooltip, accessible name, table).
+ *   (tooltip, accessible name, table). `markTitles` are the words for the key
+ *   under the strip; without them a shape's first note is used, and solid has
+ *   no entry. The key is part of the drawing, so the image has it too.
  * - Cells with a `value` make the rows taller and draw bars on a value axis
  *   (`valueDomain`, default 0 to 1), with an optional dashed `reference` line.
- * - `current` draws the playhead. With `onSelect`, a click anywhere on a row
- *   and Enter or Space on a cell call it with the index and the row id.
+ *   A value outside the axis is drawn to the edge with a small triangle and
+ *   "Off scale" in the key (judged as the value is printed, so -0.0001 that
+ *   reads "0.00" is on an axis from 0); a value that is not a finite number is left out
+ *   and counted in a note. A reference outside the axis is named, not drawn.
+ * - Row `id`s must be unique, and a row should have one cell per index. Two
+ *   cells on one index are drawn as one (worst wins) and listed twice in the table.
+ * - `range` may be given either way round. Cells outside it are not drawn and
+ *   not in the table when the table is given the same range.
+ * - `current` draws the playhead; outside `range`, a note says where it is.
+ *   With `onSelect`, a click anywhere on a row and Enter or Space on a cell
+ *   call it with the index (from 0) and the row id.
  * - Keyboard: the strip is one Tab stop; Left and Right move along a row,
  *   Up and Down change row, Home and End go to the row's ends. Focus and
  *   hover show the same tooltip.
  */
+import { useMemo, type MouseEvent } from 'react';
 import {
   axisTicks,
   fitLabel,
+  flowItems,
   formatValue,
   hatchPath,
-  textWidth,
+  offRange,
+  offScalePath,
+  orderedRange,
+  sliceColumns,
+  sliceNumber,
+  sliceSlots,
+  spacedTicks,
   tipText,
+  wrapText,
   type MarkTip,
-  type SliceStripCell,
+  type Measure,
+  type SliceColumn,
+  type SliceMark,
   type SliceStripRow,
   type SliceStripTitles,
 } from '../../lib/plots/kit';
 import {
   AXIS,
   ChartEmpty,
+  ChartKey,
   ChartSurface,
+  EDGE,
   GRID,
   INK,
   INK_MUTED,
+  KEY_GAP,
+  KEY_LINE,
+  KEY_SWATCH,
   LABEL,
   MARK_FILL,
   MARK_STROKE,
   MarkRing,
+  REF_FILL,
   TICK,
+  type KeyEntry,
+  type KeyShape,
   type MarkBox,
 } from './ChartParts';
-import { useMarks } from './useMarks';
+import { markProps, useChartWidth, useMarks, useMeasure } from './useMarks';
 
 export interface SliceStripProps extends SliceStripTitles {
   /** The chart's accessible name: what it shows, in one sentence. */
   summary: string;
+  /** Row ids must be unique. */
   rows: SliceStripRow[];
-  /** First and last index on the axis, both included. */
+  /** First and last index on the axis, both included, counted from 0. */
   range: [number, number];
-  /** The index the playhead marks (the slice on screen). */
+  /** The index the playhead marks (the slice on screen), counted from 0. */
   current?: number;
-  /** Called on a click on a row and on Enter or Space on a cell. */
+  /** Called on a click on a row and on Enter or Space on a cell, with the index counted from 0. */
   onSelect?: (index: number, rowId: string) => void;
   /** The range of cell values. Default 0 to 1. */
   valueDomain?: [number, number];
@@ -76,7 +130,13 @@ export interface SliceStripProps extends SliceStripTitles {
   format?: (value: number) => string;
   /** A dashed line across value rows, with its name ("mean 0.82"). */
   reference?: { value: number; label: string };
-  /** Natural width in px; the strip shrinks with a narrower panel. Default 640. */
+  /** Which value a column of several slices is drawn at. Default 'lowest'. */
+  combine?: 'lowest' | 'highest';
+  /** Words for the key under the strip: what each shape means ("Drawn", "Gap", "To check"). */
+  markTitles?: Partial<Record<SliceMark, string>>;
+  /** What the triangle on a value outside the axis means. Default "Off scale". */
+  offScaleTitle?: string;
+  /** The widest the strip is drawn, in px; it lays out at the room it has, up to this. Default 640. */
   width?: number;
   /** The line shown when there are no rows. */
   empty?: string;
@@ -85,9 +145,31 @@ export interface SliceStripProps extends SliceStripTitles {
 
 const TOP = 18;
 const ROW_GAP = 6;
-const AXIS_H = 22;
+const AXIS_H = 24;
+const MIN_WIDTH = 240;
+/** A slice narrower than this shares a column with its neighbours; a shared column is at least `COLUMN` wide. */
+const NARROW = 3;
+const COLUMN = 4;
+const UNIT: [number, number] = [0, 1];
+const NO_TITLES: Partial<Record<SliceMark, string>> = {};
+const KEY_ORDER: SliceMark[] = ['solid', 'outline', 'hatch', 'dot'];
+const KEY_SHAPE: Record<SliceMark, KeyShape> = { solid: 'solid', outline: 'outline', hatch: 'hatch', dot: 'none' };
+const defaultIndexLabel = (index: number) => String(sliceNumber(index));
 
-/** A hollow cell: its top and bottom edges, and the side edges that do not touch another hollow cell. */
+interface StripMark {
+  key: string;
+  r: number;
+  column: SliceColumn;
+  box: MarkBox;
+  tip: MarkTip;
+  /** The value is outside the value axis: below (-1) or above (1). */
+  off: -1 | 0 | 1;
+  /** A neighbour that touches on that side closes the cell there, so a hollow cell needs no edge of its own. */
+  joinLeft: boolean;
+  joinRight: boolean;
+}
+
+/** A hollow cell: its top and bottom edges, and the side edges that no neighbour closes. */
 function outlinePath(box: MarkBox, joinLeft: boolean, joinRight: boolean): string {
   const [l, r, t, b] = [box.x, box.x + box.width, box.y + 0.5, box.y + box.height - 0.5];
   return [
@@ -97,6 +179,197 @@ function outlinePath(box: MarkBox, joinLeft: boolean, joinRight: boolean): strin
   ].join('');
 }
 
+type LayoutInput = Required<
+  Pick<SliceStripProps, 'rows' | 'range' | 'valueDomain' | 'format' | 'combine' | 'markTitles' | 'offScaleTitle' | 'indexTitle' | 'indexLabel'>
+> &
+  Pick<SliceStripProps, 'current' | 'reference' | 'indexPlural'>;
+
+/** Everything the strip draws, placed for a room of `room` px. */
+function layOut(p: LayoutInput, room: number, measure: Measure) {
+  const { rows, format, indexTitle, indexLabel, reference } = p;
+  const [first, last] = orderedRange(p.range);
+  const span = Math.max(1, last - first + 1);
+  const [v0, v1] = p.valueDomain;
+  /** Below, on or above the value axis, judged as the value is printed: -0.0001 reads "0.00" and is on an axis from 0. */
+  const offAxis = (v: number) => {
+    const printed = Number(format(v));
+    return offRange(Number.isFinite(printed) ? printed : v, p.valueDomain);
+  };
+
+  // What can be drawn: cells inside the range whose value, if they have one, is a number.
+  let notNumbers = 0;
+  const drawable = rows.map((row) =>
+    row.cells
+      .filter((c) => c.index >= first && c.index <= last)
+      .filter((c) => {
+        const ok = c.value === undefined || Number.isFinite(c.value);
+        if (!ok) notNumbers++;
+        return ok;
+      })
+      .sort((a, b) => a.index - b.index)
+  );
+  const hasValues = drawable.some((cells) => cells.some((c) => c.value !== undefined));
+  const rowH = hasValues ? 48 : 16;
+  const hasSwatch = rows.some((r) => r.swatch);
+  const swatchW = hasSwatch ? 14 : 0;
+
+  const labelWant = Math.max(measure(indexTitle, TICK), ...rows.map((r) => measure(r.label, LABEL) + swatchW)) + 12;
+  const labelW = Math.round(Math.min(150, labelWant, Math.max(64, room * 0.3)));
+  const refOff = hasValues && reference ? offAxis(reference.value) : 0;
+  const refText = hasValues && reference ? (refOff ? `${reference.label}, ${p.offScaleTitle.toLowerCase()}` : reference.label) : '';
+  // Notes at the end of a row get a capped column; a longer one is cut.
+  const noteWant = Math.max(0, ...[...rows.map((r) => r.note ?? ''), refText].map((n) => (n ? measure(n, TICK) : 0)));
+  const noteW = noteWant ? Math.ceil(Math.min(noteWant, Math.max(48, Math.min(120, room * 0.22)))) : 0;
+  const valueAxisW = hasValues ? Math.ceil(Math.max(measure(format(v0), TICK), measure(format(v1), TICK))) + 8 : 0;
+  const x0 = labelW + valueAxisW;
+  const stripW = Math.max(40, Math.round(room - x0 - (noteW ? noteW + 8 : EDGE)));
+  const width = x0 + stripW + (noteW ? noteW + 8 : EDGE);
+
+  const cellW = stripW / span;
+  const per = cellW >= NARROW ? 1 : Math.ceil(COLUMN / cellW);
+  // Neighbouring cells of a label join into one band; bars keep a sliver of air when there is room.
+  const gap = per > 1 ? 0 : hasValues ? (cellW >= 10 ? 2 : cellW >= 4 ? 1 : 0) : cellW >= 12 ? 2 : 0;
+  const rowY = (r: number) => TOP + r * (rowH + ROW_GAP);
+  const bottom = TOP + rows.length * rowH + (rows.length - 1) * ROW_GAP;
+  // Column edges sit on whole pixels (when columns are wide enough), so a band has no seams.
+  const edge = (index: number) => {
+    const x = x0 + (index - first) * cellW;
+    return cellW * per >= 2 ? Math.round(x) : x;
+  };
+  const centre = (index: number) => x0 + (index - first + 0.5) * cellW;
+  const barH = (v: number) => Math.max(2, Math.round(((Math.min(v1, Math.max(v0, v)) - v0) / (v1 - v0 || 1)) * rowH));
+  const where = (c: SliceColumn) =>
+    per === 1 ? `${indexTitle} ${indexLabel(c.pick)}` : `${indexTitle} ${indexLabel(c.from)} to ${indexLabel(c.to)}`;
+
+  const marks: StripMark[] = [];
+  const rowStart: number[] = [];
+  const rowCount: number[] = [];
+  const slotMark = rows.map(() => new Map<number, number>());
+  drawable.forEach((cells, r) => {
+    const row = rows[r]!;
+    const columns = sliceColumns(cells, first, per, p.combine, last);
+    rowStart.push(marks.length);
+    rowCount.push(columns.length);
+    columns.forEach((column, n) => {
+      const bar = column.value !== undefined && column.mark !== 'dot';
+      const off = bar ? offAxis(column.value!) : 0;
+      const h = bar ? barH(column.value!) : column.mark === 'dot' && hasValues ? 8 : rowH;
+      const x = edge(column.from);
+      const box = { x, y: rowY(r) + rowH - h, width: Math.max(1, edge(column.to + 1) - x - gap), height: h };
+
+      // What the column's cells say in words; for several slices, on how many of them.
+      const covered = column.to - column.from + 1;
+      const said = new Map<string, number>();
+      for (const c of column.cells) if (c.note) said.set(c.note, (said.get(c.note) ?? 0) + 1);
+      const notes = [...said].map(([note, n]) => (per === 1 ? note : `${note} on ${n} of ${covered}`));
+      if (off) notes.push(p.offScaleTitle.toLowerCase());
+      const note = notes.join(', ') || undefined;
+      const several = column.cells.filter((c) => c.value !== undefined).length > 1;
+      const tip: MarkTip = bar
+        ? { value: `${several ? `${p.combine} ` : ''}${format(column.value!)}`, label: `${row.label} · ${where(column)}`, note }
+        : { value: where(column), label: row.label, note };
+
+      const touches = (other: SliceColumn | undefined, step: number) =>
+        gap === 0 && !!other && other.slot === column.slot + step && (other.mark === 'outline' || other.mark === 'solid');
+      slotMark[r]!.set(column.slot, marks.length);
+      marks.push({
+        key: `${row.id}:${column.slot}`,
+        r,
+        column,
+        box,
+        tip,
+        off,
+        joinLeft: touches(columns[n - 1], -1),
+        joinRight: touches(columns[n + 1], 1),
+      });
+    });
+  });
+
+  // Ticks on the numbers a person reads: with slices counted from 1, at 25, 50, 75 and not at 24, 49, 74.
+  const shownAs = (index: number) => Number(indexLabel(index));
+  const shift = shownAs(first) - first;
+  const numbered = Number.isFinite(shift) && shownAs(last) - last === shift;
+  const tickCount = Math.min(8, Math.max(2, Math.floor(stripW / 70)));
+  const tickAt = axisTicks('linear', numbered ? [first + shift, last + shift] : [first, last], tickCount)
+    .filter(Number.isInteger)
+    .map((t) => (numbered ? t - shift : t));
+  const ticks = spacedTicks(
+    tickAt.map((t) => ({ x: centre(t), text: indexLabel(t) })),
+    (t) => t.x,
+    (t) => measure(t.text, TICK)
+  );
+
+  // The key: what each shape that is drawn means, in the caller's words or in the first note that says it.
+  const drawn = new Set(marks.map((m) => m.column.mark));
+  const noteOf = (mark: SliceMark) => marks.find((m) => m.column.mark === mark)?.column.cells.find((c) => (c.mark ?? 'solid') === mark)?.note;
+  const titled = KEY_ORDER.filter((mark) => drawn.has(mark)).flatMap((mark) => {
+    const label = p.markTitles[mark] ?? noteOf(mark);
+    return label ? [{ shape: KEY_SHAPE[mark], label }] : [];
+  });
+  if (marks.some((m) => m.off)) titled.push({ shape: 'off', label: p.offScaleTitle });
+  const places = flowItems(
+    titled.map((t) => KEY_SWATCH + measure(t.label, TICK)),
+    width,
+    KEY_GAP
+  );
+  const key: KeyEntry[] = titled.map((t, i) => ({ ...t, ...places[i]! }));
+  const keyLines = key.length ? Math.max(...key.map((k) => k.line)) + 1 : 0;
+
+  const one = indexTitle.toLowerCase();
+  const many = p.indexPlural ?? `${one}s`;
+  const said: string[] = [];
+  if (per > 1) {
+    said.push(
+      hasValues
+        ? `1 column = ${per} ${many}, drawn at its ${p.combine} value.`
+        : `1 column = ${per} ${many}; a column shows any ${one} in it that is not solid.`
+    );
+  }
+  if (notNumbers) said.push(`${notNumbers} ${notNumbers === 1 ? 'value is not a number and is' : 'values are not numbers and are'} not drawn.`);
+  const playing = p.current !== undefined && p.current >= first && p.current <= last;
+  if (p.current !== undefined && !playing) {
+    said.push(`${indexTitle} ${indexLabel(p.current)} is ${p.current < first ? 'before' : 'after'} the ${many} shown here.`);
+  }
+  const notes = said.flatMap((s) => wrapText(s, width, TICK, measure));
+  const keyY = bottom + AXIS_H;
+
+  return {
+    width,
+    height: keyY + (keyLines + notes.length) * KEY_LINE + (keyLines + notes.length ? 2 : 0),
+    first,
+    last,
+    span,
+    per,
+    slots: sliceSlots(first, last, per),
+    x0,
+    stripW,
+    rowH,
+    bottom,
+    hasValues,
+    hasSwatch,
+    marks,
+    rowStart,
+    rowCount,
+    slotMark,
+    rowLabels: rows.map((row, r) => ({
+      y: rowY(r),
+      text: fitLabel(row.label, labelW - swatchW - 6, LABEL, measure),
+      note: row.note ? fitLabel(row.note, noteW, TICK, measure) : '',
+    })),
+    valueEnds: [format(v0), format(v1)] as const,
+    reference:
+      hasValues && reference
+        ? { text: fitLabel(refText, noteW, TICK, measure), up: refOff ? null : barH(reference.value), above: refOff > 0 }
+        : null,
+    ticks,
+    indexTitle,
+    playhead: playing ? { x: centre(p.current!), text: indexLabel(p.current!) } : null,
+    key,
+    keyY,
+    notes,
+  };
+}
+
 export function SliceStrip({
   summary,
   rows,
@@ -104,42 +377,45 @@ export function SliceStrip({
   current,
   onSelect,
   indexTitle = 'Slice',
-  indexLabel = String,
-  valueDomain = [0, 1],
+  indexPlural,
+  indexLabel = defaultIndexLabel,
+  valueDomain = UNIT,
   format = formatValue,
   reference,
-  width = 640,
+  combine = 'lowest',
+  markTitles = NO_TITLES,
+  offScaleTitle = 'Off scale',
+  width: maxWidth = 640,
   empty = 'Nothing to show yet.',
   className,
 }: SliceStripProps) {
-  const [first, last] = range;
-  const span = Math.max(1, last - first + 1);
-  const inRange = (c: SliceStripCell) => c.index >= first && c.index <= last;
-  // Marks in reading order: row by row, left to right.
-  const flat = rows.flatMap((row, r) =>
-    row.cells
-      .filter(inRange)
-      .slice()
-      .sort((a, b) => a.index - b.index)
-      .map((cell) => ({ row, r, cell }))
+  const { box, width: room, ready } = useChartWidth(maxWidth, MIN_WIDTH);
+  const measure = useMeasure();
+  const L = useMemo(
+    () =>
+      layOut(
+        { rows, range, current, valueDomain, format, reference, combine, markTitles, offScaleTitle, indexTitle, indexPlural, indexLabel },
+        room,
+        measure
+      ),
+    [rows, range, current, valueDomain, format, reference, combine, markTitles, offScaleTitle, indexTitle, indexPlural, indexLabel, room, measure]
   );
-  const rowStart = rows.map((_, r) => flat.findIndex((m) => m.r === r));
-  const rowCount = rows.map((_, r) => flat.filter((m) => m.r === r).length);
+  const { marks: flat, rowStart, rowCount } = L;
 
   /** The mark of row `r` nearest to `index`, or null for a row without marks. */
   const nearestIn = (r: number, index: number): number | null => {
     if (!rowCount[r]) return null;
+    const far = (i: number) => Math.max(0, flat[i]!.column.from - index, index - flat[i]!.column.to);
     let best = rowStart[r]!;
-    for (let i = best; i < rowStart[r]! + rowCount[r]!; i++) {
-      if (Math.abs(flat[i]!.cell.index - index) < Math.abs(flat[best]!.cell.index - index)) best = i;
-    }
+    for (let i = best; i < rowStart[r]! + rowCount[r]!; i++) if (far(i) < far(best)) best = i;
     return best;
   };
 
   const marks = useMarks({
     count: flat.length,
+    layout: L,
     move(from, key) {
-      const { r, cell } = flat[from]!;
+      const { r, column } = flat[from]!;
       const [start, end] = [rowStart[r]!, rowStart[r]! + rowCount[r]! - 1];
       if (key === 'ArrowLeft') return from > start ? from - 1 : null;
       if (key === 'ArrowRight') return from < end ? from + 1 : null;
@@ -147,216 +423,199 @@ export function SliceStrip({
       if (key === 'End') return end;
       const step = key === 'ArrowUp' ? -1 : 1;
       for (let next = r + step; next >= 0 && next < rows.length; next += step) {
-        const hit = nearestIn(next, cell.index);
+        const hit = nearestIn(next, column.pick);
         if (hit !== null) return hit;
       }
       return null;
     },
-    onActivate: onSelect ? (i) => onSelect(flat[i]!.cell.index, flat[i]!.row.id) : undefined,
+    onActivate: onSelect ? (i) => onSelect(flat[i]!.column.pick, rows[flat[i]!.r]!.id) : undefined,
   });
 
+  const canSelect = !!onSelect;
+  // The drawing depends on the layout alone: moving the pointer or the keyboard does not draw the cells again.
+  const drawing = useMemo(() => {
+    // Until the box has been measured there is nothing to draw: see `useChartWidth`.
+    if (!ready) return null;
+    const { x0, stripW, rowH, bottom } = L;
+    return (
+      <>
+        {L.rowLabels.map((label, r) => {
+          const row = rows[r]!;
+          const y = label.y;
+          return (
+            <g key={row.id} aria-hidden="true">
+              {row.swatch && (
+                <rect x={0} y={y + rowH / 2 - 4} width={8} height={8} rx={2} style={{ fill: row.swatch }} className="forced-colors:hidden" />
+              )}
+              <text x={L.hasSwatch ? 14 : 0} y={y + rowH / 2} dominantBaseline="central" fontSize={LABEL} className={INK}>
+                {label.text}
+              </text>
+              {/* The row's track: where a cell could be. */}
+              <rect x={x0} y={y} width={stripW} height={rowH} rx={2} className="fill-raised forced-colors:fill-[Canvas]" />
+              {L.hasValues && (
+                <g fontSize={TICK} className={INK_MUTED} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  <text x={x0 - 6} y={y + 4} textAnchor="end" dominantBaseline="central">
+                    {L.valueEnds[1]}
+                  </text>
+                  <text x={x0 - 6} y={y + rowH - 4} textAnchor="end" dominantBaseline="central">
+                    {L.valueEnds[0]}
+                  </text>
+                  <line x1={x0} x2={x0 + stripW} y1={y + rowH} y2={y + rowH} className={AXIS} strokeWidth={1} />
+                </g>
+              )}
+              {label.note && (
+                <text x={x0 + stripW + 8} y={y + rowH / 2} dominantBaseline="central" fontSize={TICK} className={INK_MUTED}>
+                  {label.note}
+                </text>
+              )}
+            </g>
+          );
+        })}
+        {L.marks.map((m, i) => {
+          const { box } = m;
+          const mark = m.column.mark;
+          return (
+            <g
+              key={m.key}
+              {...markProps(i)}
+              role={canSelect ? 'button' : 'img'}
+              aria-label={tipText(m.tip)}
+              data-kind={mark}
+              className="outline-none"
+              shapeRendering={mark === 'dot' ? undefined : 'crispEdges'}
+            >
+              {mark === 'solid' && <rect {...box} className={MARK_FILL} />}
+              {mark === 'outline' && <path d={outlinePath(box, m.joinLeft, m.joinRight)} fill="none" strokeWidth={1} className={MARK_STROKE} />}
+              {mark === 'hatch' && (
+                <>
+                  <rect {...box} fillOpacity={0.22} className={MARK_FILL} />
+                  <path d={hatchPath(box.x, box.y, box.width, box.height, 4)} fill="none" strokeWidth={1} className={MARK_STROKE} />
+                </>
+              )}
+              {mark === 'dot' && (
+                <>
+                  <rect {...box} className={REF_FILL} />
+                  <circle cx={box.x + box.width / 2} cy={box.y - 5} r={Math.min(3, Math.max(1.5, box.width / 2))} className={REF_FILL} />
+                </>
+              )}
+              {m.off !== 0 && (
+                <path
+                  data-off-scale=""
+                  shapeRendering="auto"
+                  d={offScalePath(box.x + box.width / 2, m.off > 0 ? box.y - 3 : box.y + box.height + 3, m.off > 0 ? 'up' : 'down', 2.5)}
+                  className={INK}
+                />
+              )}
+            </g>
+          );
+        })}
+        {L.reference &&
+          L.rowLabels.map((label, r) => {
+            const ref = L.reference!;
+            const y = ref.up === null ? (ref.above ? label.y + 4 : label.y + rowH - 4) : label.y + rowH - ref.up;
+            return (
+              <g key={rows[r]!.id} aria-hidden="true" data-testid="slice-reference">
+                {ref.up !== null && (
+                  <>
+                    {/* A band of the surface colour under the line, so it reads across bars of any height. */}
+                    <line x1={x0} x2={x0 + stripW} y1={y} y2={y} strokeWidth={3.5} className="stroke-panel forced-colors:stroke-[color:Canvas]" />
+                    <line
+                      x1={x0}
+                      x2={x0 + stripW}
+                      y1={y}
+                      y2={y}
+                      strokeWidth={1.5}
+                      strokeDasharray="6 4"
+                      className="stroke-fg forced-colors:stroke-[color:CanvasText]"
+                    />
+                  </>
+                )}
+                <text x={x0 + stripW + 8} y={y} dominantBaseline="central" fontSize={TICK} className={INK_MUTED}>
+                  {ref.text}
+                </text>
+              </g>
+            );
+          })}
+        <g aria-hidden="true" fontSize={TICK} className={INK_MUTED} style={{ fontVariantNumeric: 'tabular-nums' }}>
+          <text x={0} y={bottom + 14}>
+            {L.indexTitle}
+          </text>
+          {L.ticks.map((t) => (
+            <g key={t.text} data-testid="slice-tick">
+              <line x1={t.x} x2={t.x} y1={bottom + 1} y2={bottom + 4} className={GRID} strokeWidth={1} />
+              <text x={t.x} y={bottom + 14} textAnchor="middle">
+                {t.text}
+              </text>
+            </g>
+          ))}
+        </g>
+        {L.playhead && (
+          <g aria-hidden="true" data-testid="slice-playhead">
+            <line
+              x1={L.playhead.x}
+              x2={L.playhead.x}
+              y1={TOP - 4}
+              y2={bottom + 2}
+              strokeWidth={1.5}
+              className="stroke-fg forced-colors:stroke-[color:Highlight]"
+            />
+            <text
+              x={Math.min(Math.max(L.playhead.x, x0 + 12), x0 + stripW - 12)}
+              y={TOP - 8}
+              textAnchor="middle"
+              fontSize={TICK}
+              fontWeight={600}
+              className={INK}
+              style={{ fontVariantNumeric: 'tabular-nums' }}
+            >
+              {L.playhead.text}
+            </text>
+          </g>
+        )}
+        <ChartKey entries={L.key} notes={L.notes} y={L.keyY} />
+      </>
+    );
+  }, [L, rows, canSelect, ready]);
+
   if (rows.length === 0) return <ChartEmpty summary={summary}>{empty}</ChartEmpty>;
-
-  const hasValues = flat.some((m) => m.cell.value !== undefined);
-  const rowH = hasValues ? 48 : 16;
-  const notes = rows.map((r) => r.note ?? '');
-  const refText = hasValues && reference ? reference.label : '';
-  const noteW = Math.max(0, ...[...notes, refText].map((n) => (n ? textWidth(n, TICK) + 10 : 0)));
-  const hasSwatch = rows.some((r) => r.swatch);
-  const valueAxisW = hasValues ? Math.max(textWidth(format(valueDomain[0]), TICK), textWidth(format(valueDomain[1]), TICK)) + 8 : 0;
-  const labelW = Math.round(
-    Math.min(150, Math.max(textWidth(indexTitle, TICK), ...rows.map((r) => textWidth(r.label, LABEL) + (hasSwatch ? 14 : 0))) + 12)
-  );
-  const x0 = labelW + Math.round(valueAxisW);
-  const stripW = Math.max(40, Math.round(width - x0 - noteW - 8));
-  const cellW = stripW / span;
-  // Neighbouring cells of a label join into one band; bars keep a sliver of air when there is room.
-  const gap = hasValues ? (cellW >= 10 ? 2 : cellW >= 4 ? 1 : 0) : cellW >= 12 ? 2 : 0;
-  const height = TOP + rows.length * rowH + (rows.length - 1) * ROW_GAP + AXIS_H;
-  const rowY = (r: number) => TOP + r * (rowH + ROW_GAP);
-  // Cell edges sit on whole pixels (when cells are wide enough), so a band has no seams.
-  const edge = (index: number) => {
-    const x = x0 + (index - first) * cellW;
-    return cellW >= 2 ? Math.round(x) : x;
-  };
-  const cellX = (index: number) => x0 + (index - first) * cellW;
-  const [v0, v1] = valueDomain;
-  const barH = (v: number) => Math.max(2, Math.round(((Math.min(v1, Math.max(v0, v)) - v0) / (v1 - v0 || 1)) * rowH));
-
-  const boxOf = ({ r, cell }: (typeof flat)[number]): MarkBox => {
-    const h = cell.value !== undefined ? barH(cell.value) : cell.mark === 'dot' && hasValues ? 8 : rowH;
-    const x = edge(cell.index);
-    return { x, y: rowY(r) + rowH - h, width: Math.max(1, edge(cell.index + 1) - x - gap), height: h };
-  };
-  const tipOf = ({ row, cell }: (typeof flat)[number]): MarkTip => {
-    const where = `${indexTitle} ${indexLabel(cell.index)}`;
-    return cell.value !== undefined
-      ? { value: format(cell.value), label: `${row.label} · ${where}`, note: cell.note }
-      : { value: where, label: row.label, note: cell.note };
-  };
-
-  /** Whether mark `i` and its neighbour on that side are hollow cells that touch: they draw as one hollow run. */
-  const joins = (i: number, side: -1 | 1) => {
-    const [m, other] = [flat[i]!, flat[i + side]];
-    return gap === 0 && !!other && other.r === m.r && other.cell.index === m.cell.index + side && other.cell.mark === 'outline';
-  };
 
   const shown = marks.shown === null ? null : flat[marks.shown];
   const ringed = marks.ringed === null ? null : flat[marks.ringed];
   const hovered = shown && shown !== ringed ? shown : null;
 
   /** The index under the pointer, and the mark there if the row has one. */
-  const at = (e: { clientX: number; currentTarget: Element }, r: number) => {
+  const at = (e: MouseEvent<SVGRectElement>, r: number) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const index = Math.min(last, Math.max(first, first + Math.floor(((e.clientX - rect.left) / rect.width) * span)));
-    const hit = nearestIn(r, index);
-    return { index, mark: hit !== null && flat[hit]!.cell.index === index ? hit : null };
+    const index = Math.min(L.last, Math.max(L.first, L.first + Math.floor(((e.clientX - rect.left) / rect.width) * L.span)));
+    return { index, mark: L.slotMark[r]!.get(Math.min(L.slots - 1, Math.floor((index - L.first) / L.per))) ?? null };
   };
-
-  const ticks = axisTicks('linear', [first, last], Math.min(8, Math.max(2, Math.floor(stripW / 70)))).filter(Number.isInteger);
-  const playX = current !== undefined && current >= first && current <= last ? cellX(current) + cellW / 2 : null;
-  const bottom = TOP + rows.length * rowH + (rows.length - 1) * ROW_GAP;
 
   return (
     <ChartSurface
-      width={width}
-      height={height}
+      box={box}
+      width={L.width}
+      height={L.height}
+      maxWidth={maxWidth}
       summary={summary}
-      tip={shown ? { box: boxOf(shown), tip: tipOf(shown) } : null}
+      hint={onSelect ? 'Arrow keys move between cells. Enter goes to the slice.' : 'Arrow keys move between cells.'}
+      tip={shown ? { box: shown.box, tip: shown.tip } : null}
       svgRef={marks.rootProps.ref}
       svgProps={{ onFocus: marks.rootProps.onFocus, onBlur: marks.rootProps.onBlur, onKeyDown: marks.rootProps.onKeyDown }}
       className={className}
     >
-      {rows.map((row, r) => {
-        const y = rowY(r);
-        return (
-          <g key={row.id} aria-hidden="true">
-            {row.swatch && (
-              <rect x={0} y={y + rowH / 2 - 4} width={8} height={8} rx={2} style={{ fill: row.swatch }} className="forced-colors:hidden" />
-            )}
-            <text x={hasSwatch ? 14 : 0} y={y + rowH / 2} dominantBaseline="central" fontSize={LABEL} className={INK}>
-              {fitLabel(row.label, labelW - (hasSwatch ? 14 : 0) - 6, LABEL)}
-            </text>
-            {/* The row's track: where a cell could be. */}
-            <rect x={x0} y={y} width={stripW} height={rowH} rx={2} className="fill-raised forced-colors:fill-[Canvas]" />
-            {hasValues && (
-              <g fontSize={TICK} className={INK_MUTED} style={{ fontVariantNumeric: 'tabular-nums' }}>
-                <text x={x0 - 6} y={y + 4} textAnchor="end" dominantBaseline="central">
-                  {format(v1)}
-                </text>
-                <text x={x0 - 6} y={y + rowH - 4} textAnchor="end" dominantBaseline="central">
-                  {format(v0)}
-                </text>
-                <line x1={x0} x2={x0 + stripW} y1={y + rowH} y2={y + rowH} className={AXIS} strokeWidth={1} />
-              </g>
-            )}
-            {row.note && (
-              <text x={x0 + stripW + 8} y={y + rowH / 2} dominantBaseline="central" fontSize={TICK} className={INK_MUTED}>
-                {row.note}
-              </text>
-            )}
-          </g>
-        );
-      })}
-      {flat.map((m, i) => {
-        const box = boxOf(m);
-        const mark = m.cell.mark ?? 'solid';
-        return (
-          <g
-            key={`${m.row.id}:${m.cell.index}`}
-            {...marks.markProps(i)}
-            role={onSelect ? 'button' : 'img'}
-            aria-label={tipText(tipOf(m))}
-            data-kind={mark}
-            className="outline-none"
-            shapeRendering={mark === 'dot' ? undefined : 'crispEdges'}
-          >
-            {mark === 'solid' && <rect {...box} className={MARK_FILL} />}
-            {mark === 'outline' && (
-              <path d={outlinePath(box, joins(i, -1), joins(i, 1))} fill="none" strokeWidth={1} className={MARK_STROKE} />
-            )}
-            {mark === 'hatch' && (
-              <>
-                <rect {...box} fillOpacity={0.22} className={MARK_FILL} />
-                <path d={hatchPath(box.x, box.y, box.width, box.height, 4)} fill="none" strokeWidth={1} className={MARK_STROKE} />
-              </>
-            )}
-            {mark === 'dot' && (
-              <>
-                <rect {...box} className="fill-data-ref forced-colors:fill-[CanvasText]" />
-                <circle
-                  cx={box.x + box.width / 2}
-                  cy={box.y - 5}
-                  r={Math.min(3, Math.max(1.5, box.width / 2))}
-                  className="fill-data-ref forced-colors:fill-[CanvasText]"
-                />
-              </>
-            )}
-          </g>
-        );
-      })}
-      {hasValues &&
-        reference &&
-        rows.map((row, r) => {
-          const y = rowY(r) + rowH - barH(reference.value);
-          return (
-            <g key={row.id} aria-hidden="true">
-              <line
-                x1={x0}
-                x2={x0 + stripW}
-                y1={y}
-                y2={y}
-                strokeWidth={1.5}
-                strokeDasharray="6 4"
-                className="stroke-muted forced-colors:stroke-[color:CanvasText]"
-              />
-              <text x={x0 + stripW + 8} y={y} dominantBaseline="central" fontSize={TICK} className={INK_MUTED}>
-                {reference.label}
-              </text>
-            </g>
-          );
-        })}
-      <g aria-hidden="true" fontSize={TICK} className={INK_MUTED} style={{ fontVariantNumeric: 'tabular-nums' }}>
-        <text x={0} y={bottom + 14}>
-          {indexTitle}
-        </text>
-        {ticks.map((t) => (
-          <g key={t}>
-            <line x1={cellX(t) + cellW / 2} x2={cellX(t) + cellW / 2} y1={bottom + 1} y2={bottom + 4} className={GRID} strokeWidth={1} />
-            <text x={cellX(t) + cellW / 2} y={bottom + 14} textAnchor="middle">
-              {indexLabel(t)}
-            </text>
-          </g>
-        ))}
-      </g>
-      {playX !== null && (
-        <g aria-hidden="true" data-testid="slice-playhead">
-          <line x1={playX} x2={playX} y1={TOP - 4} y2={bottom + 2} strokeWidth={1.5} className="stroke-fg forced-colors:stroke-[color:Highlight]" />
-          <text
-            x={Math.min(Math.max(playX, x0 + 12), x0 + stripW - 12)}
-            y={TOP - 8}
-            textAnchor="middle"
-            fontSize={TICK}
-            fontWeight={600}
-            className={INK}
-            style={{ fontVariantNumeric: 'tabular-nums' }}
-          >
-            {indexLabel(current!)}
-          </text>
-        </g>
-      )}
-      {hovered && <MarkRing box={boxOf(hovered)} focus={false} radius={0} />}
-      {ringed && <MarkRing box={boxOf(ringed)} focus radius={0} />}
+      {drawing}
+      {hovered && <MarkRing box={hovered.box} focus={false} radius={0} />}
+      {ringed && <MarkRing box={ringed.box} focus radius={0} />}
       {/* One pointer target per row: the pointer only has to be over the slice, not on a thin cell. */}
-      {rows.map((row, r) => (
+      {L.rowLabels.map((label, r) => (
         <rect
-          key={row.id}
+          key={rows[r]!.id}
           data-export="skip"
           data-testid="slice-row-target"
-          x={x0}
-          y={rowY(r) - ROW_GAP / 2}
-          width={stripW}
-          height={rowH + ROW_GAP}
+          x={L.x0}
+          y={label.y - ROW_GAP / 2}
+          width={L.stripW}
+          height={L.rowH + ROW_GAP}
           fill="transparent"
           className={onSelect ? 'cursor-pointer' : undefined}
           onPointerMove={(e) => marks.hover(at(e, r).mark)}
@@ -364,7 +623,7 @@ export function SliceStrip({
           onClick={(e) => {
             const hit = at(e, r);
             if (hit.mark !== null) marks.select(hit.mark);
-            onSelect?.(hit.index, row.id);
+            onSelect?.(hit.index, rows[r]!.id);
           }}
         />
       ))}
