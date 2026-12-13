@@ -16,6 +16,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   (CT_AVM, to 1 mm) and 0.07 (chest CT) standard deviations. A `mean` or `std` beside it is
   ignored, and adding the model says so. See docs/MODEL_LOADING.md §13.
 
+- **Release tooling from v0.16.2 (#192).** A release can be cut from a branch push of
+  `.github/release-tag`; it is built, signed and attached with notes from this file, then marked
+  latest only by a hand-run, confirmed publish step, and only for a tag above the latest
+  published version whose version files all agree. Pull requests touching `src-tauri/` build
+  the desktop app on all four targets. The 0.16.0 to 0.16.2 entries below are copied in.
 - **Evaluate: label statistics across cases (#134).** A closed section "Labels in this set" under
   a comparison's Subgroups › More analysis (and Evaluate › Analysis, pooled over every result set
   there, labels matched by name) with a one-line summary. Open, it shows per label the cases that
@@ -725,6 +730,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   as a cancelled download. This covers every download the app makes, including the comparison
   bundle, the results template, the Evaluate CSV, JSON and report files, and pathology exports
   where the browser cannot open a save dialog. Not yet checked in a WebKit browser.
+- **Orientation letters on a newly opened viewport, and in MPR.** Now and then, mostly on a busy
+  computer, a study opened with no orientation letters (A, R, …) on the viewport until you scrolled
+  or zoomed, and the three MPR views always opened without them: the viewer draws them only when the
+  view's camera changes, and all of those changes could come before the letters were ready to listen.
+  When a viewport has drawn and its letters are missing, the viewer now gets one camera update that
+  changes nothing on screen, so the letters appear, MPR included.
 
 - **Evaluate's batch runs feed a model what Review feeds it (#167).** The Batch tool and New
   comparison › Run on images gave a model the file's voxels in the order they are stored, while
@@ -801,6 +812,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   laying it over the image. A drawer takes focus when opened, Escape closes it from anywhere on the
   page, and focus goes back to what opened it. The drawer's scrim is dark in both themes, and the
   side panel's resize handle reports the widest it can go in the window.
+
 - **NIfTI studies open the right way round (#150).** A NIfTI whose voxels are not stored in DICOM
   order (CT_AVM and most converters write RAS) opened turned 180°: P at the top, the patient's left
   on screen left, and only an MPR round trip showed A at the top. The viewer's first (stack) view
@@ -1586,6 +1598,165 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   from TotalSegmentator's Pyodide runtime. The desktop policy also drops `https://github.com`
   and `https://*.githubusercontent.com` in favour of `https://raw.githubusercontent.com`, the
   only GitHub host the app fetches from (example kits).
+
+## [0.16.2] — Reliable multi-file record import, faster reports, complete figure export
+
+### Fixed
+
+- **Importing several record files keeps every record.** Imports in the comparison panel now run one
+  after another against the latest record list, and the picker accepts several files at once. Store
+  appends are serialized and batched (one write per import instead of one full rewrite per record).
+- **External-only Friedman/Nemenyi uses every case the external models share.** When a model evaluated
+  on its own training data (†) covers fewer cases, the external-only analysis is no longer cut down to
+  that model's cases; the note states models × complete cases.
+- **Across-datasets comparisons pair raw datasets.** With post-processed variants loaded, the figure and
+  table no longer compare a dataset with its own variant. `cross_dataset_*.csv` covers every pair of raw
+  datasets (new `dataset_a`/`dataset_b` columns) and the figure has a pair picker.
+- **"Export all figures" includes every cross-dataset pair.** The report still shows the pair chosen in
+  the picker, but every other pair's figure (raw-dataset pairs and each post-processed variant vs its raw
+  dataset) is registered for the .zip too; the per-figure SVG/PNG buttons are unchanged.
+- **Importing record files is several times faster with the report open.** The power / sample-size curve
+  reuses one integration per (n, α) across datasets (the MDD scales with the SD), a multi-file import
+  re-renders the report once per batch instead of once per file, messages no longer recompute the report,
+  and the cross-dataset summary groups records once. Four ~1,700-record files: ≈ 22 s → ≈ 4.5 s with the
+  report open (≈ 2.8 s → ≈ 1.5 s closed) in Chromium.
+- **Release tagging works when the branch has moved on.** The tag workflow checks out full history, so
+  creating the release tag no longer fails once newer commits land on the branch.
+- **Re-scoring saved masks supports ensembles** (`scripts/bench/rescore.ts`), and it also writes
+  `records_raw.ndjson` (unchanged masks, current metric set).
+
+## [0.16.1] — Native desktop inference, 5-fold nnU-Net, CRLM external test set, exportable figures
+
+### Added
+
+- **Every benchmark figure in the report, exportable**: volume Bland–Altman (whole liver, tumour),
+  tumour inclusion, lesion detection, bootstrap rank uncertainty, Demšar critical-difference diagrams,
+  power / sample size, runtime, metric vs case attribute, post-processing effect, per-case strip plots,
+  Holm heatmap, cross-dataset dumbbell, and the mask grid with a failures list — each as SVG or
+  300-dpi PNG, or all at once ("Export all figures (.zip)"). One colour and marker per model across all
+  plots (colour-blind-safe), † for models scored on their own training data.
+- **nnU-Net 5-fold ensemble** (`nnunet_liver_lits_ens5`): folds 1–4 of Zenodo 11582728 exported and
+  parity-checked alongside fold 0; ensemble inference averages the members' logits per tile like
+  `nnUNetv2_predict`, with optional mirror test-time augmentation (8 flips).
+- **TCIA Colorectal-Liver-Metastases** (CRLM, IDC) as an external test set for every catalogue model,
+  and all 82 QC-passing HCC-TACE-Seg cases (QC flow log for both), usable in-app and in CI.
+- Records carry `tumourInclusion` (share of the reference tumour a model labels as liver) and
+  per-lesion detection details.
+- **Your own Hugging Face account** (Catalogue → "Your Hugging Face account"): each user can point the
+  catalogue at their own model mirror and use their own token (private/gated mirrors). Stored only on the
+  device, sent only to huggingface.co (web and desktop); public mirrors need no token, and models stay
+  sha256-pinned.
+
+### Fixed
+
+- **3D inference in the Linux desktop app no longer gets killed.** The desktop app now runs
+  3D models with native ONNX Runtime in its Rust process, one sliding-window tile per
+  binary IPC call. Before, WebKitGTK's web process grew past ~9 GB and was killed. SegFormer
+  on HCC_002 now finishes in 64–91 s (Dice 0.948) and UNETR (371 MB) in 196–206 s (Dice 0.945).
+  Both match the headless runner, and the webview stays under 4 GB. The browser keeps
+  WebGPU/WASM.
+
+### Changed
+
+- Release notes are generated from the CHANGELOG with download links for the attached installers; old
+  releases were backfilled and leftover drafts removed.
+- CI builds every desktop target with the release features before a release (desktop build check).
+
+## [0.16.0] — Model & dataset catalogue, multi-model statistics, orientation-correct inference
+
+TAMIAS becomes a model benchmarking platform for published models: pick models and
+public datasets from a catalogue, run them all on the same cases, and compare them with
+the right statistics — per dataset and across datasets.
+
+### Added
+
+- **Model & Dataset Catalogue** (sidebar → Catalogue). Ten published liver-CT models from
+  Zenodo — the nine LightningMedSeg3D nets (doi:10.5281/zenodo.21037952; BTCV 13-organ) and
+  nnU-Net v2 liver + lesions (doi:10.5281/zenodo.11582728; LiTS) — exported to ONNX by
+  `.github/workflows/zenodo-models.yml` with a PyTorch-vs-ONNX parity check and published
+  as the `zenodo-models-v1` release. Load any model with one click (sha256-verified,
+  OPFS-cached); the desktop app downloads through a native command (`catalog_fetch`,
+  host allowlist enforced on every redirect).
+- **HCC-TACE-Seg straight from TCIA** (doi:10.7937/TCIA.5FNA-0924) via the NCI Imaging
+  Data Commons public bucket: 10 QC'd cases, CT + expert DICOM-SEG ground truth, the
+  annotated contrast phase selected automatically, GT placed on the CT grid by DICOM
+  geometry and set as the Benchmark reference. Plus MSD Task03 Liver and BTCV entries.
+- **Multi-model & cross-dataset comparison** (Benchmark → comparison panel + full-width
+  report): Friedman test with mean ranks and Nemenyi critical difference, Holm-corrected
+  pairwise Wilcoxon heatmap, per-case strip/box plots, and per-model dataset shift
+  (Mann-Whitney U). Import `tamias.benchmark.v1` NDJSON/JSON records.
+- **Headless benchmark runner** (`scripts/bench/run-benchmark.ts`) using TAMIAS's own
+  preprocessing, sliding-window inference and scoring (onnxruntime-node backend), and a
+  CI workflow (`benchmark.yml`) that runs every catalogue model on every catalogue dataset.
+- `zscore_volume` normalisation (nnU-Net ZScoreNormalization).
+- Label-group scoring: each model's own label space mapped to whole liver (liver ∪
+  tumour) and tumour.
+- **In-app batch benchmark** (Catalogue → Batch; Examples → Benchmark kits): every selected
+  model on every selected case (TCIA/IDC or local NIfTI), auto-scored, feeding the statistics.
+  Stop/resume, "skip recorded" pairs, and state that survives collapsing the panel.
+- **Mask comparison grid**: every model's prediction on the same key slice, radiological
+  view, ground-truth whole liver (orange) and tumour (yellow) outlines; runs or imported
+  `<model>__<case>.nii.gz` masks.
+- **Export tables (.zip)** from the report: per-case, summary, Friedman, Nemenyi pairs,
+  pairwise, cross-dataset CSVs and REPORT.md with an auto-generated Methods section.
+- Report statistics: Nemenyi critical-difference pairs, paired median differences vs the
+  top model with bootstrap 95% CIs, the smallest attainable Wilcoxon p (power note), failure
+  counts, and a † flag for models scored on their own training data.
+- **Import your own** (Catalogue): a Zenodo record by id/DOI/URL (ONNX + manifest loaded directly; PyTorch
+  checkpoints matched by md5 to their verified full-precision ONNX export; otherwise the exact conversion
+  command), a local DICOM CT + DICOM-SEG folder, or an IDC CT/SEG series pair.
+- Benchmark kits live in the example loader's Bundle picker (dataset + model rows, Open kit).
+- Hugging Face mirror owner is a build setting (`VITE_HF_MIRROR_OWNER`, repo variable `HF_MIRROR_OWNER`),
+  so forks mirror to and trust their own account; downloads stay sha256-pinned.
+- Records carry the hardware/runtime (runner, cores, CPU model, RAM, OS, onnxruntime version, peak RSS);
+  the report's Methods states the runtime recorded, and repeats Friedman/Nemenyi on external models only
+  when a model is scored on its own training data.
+- Sensitivity re-scoring (`scripts/bench/rescore.ts`): largest connected component and
+  hole-filled reference, without re-running inference.
+
+### Changed
+
+- The main viewer now defaults to **radiological convention** (patient right on image
+  left); the Layout-panel toggle and Flip-H hotkey still switch it, and the choice persists.
+- Examples card defaults to the benchmark kits; its other entries are real public sample
+  scans (niivue-demo-images CT_AVM, CT_Abdo, MNI152), image-only.
+- Removed the hand-built demo models and their kits (`threshold_seg`, AVM / liver-vessel
+  band-pass and threshold ONNX), their generator scripts, and the in-repo `CT_AVM.nii.gz`
+  copy; `examples/` now documents where real data and models come from.
+- Removed the Pathology "Examples" kit (procedurally generated H&E patch + toy tissue-mask
+  ONNX) and its generator; `tissue_mask.json` stays as a reference manifest template.
+- Removed the Pyodide TotalSegmentator runner, which could never install its dependencies
+  in WASM; `pypi.org` / `files.pythonhosted.org` dropped from the CSP.
+- TotalSegmentator "Pick local manifest" / drop now also takes the `.onnx` (SHA-256-checked)
+  or downloads `model.url`, so a local manifest is actually runnable.
+- The results-import CSV template is header-only (no example numbers that could be
+  imported as results).
+
+### Fixed
+
+- User preferences and recent files were never restored after a reload (their
+  localStorage keys were read before initialisation and fell back to defaults).
+- Sliding-window inference keeps only one patch depth of class sums (rolling z-window,
+  bit-identical output), so large CTs at fine model spacing no longer run out of memory.
+- ONNX sessions and tensors are released after every run (batch memory growth).
+- Surface metrics undefined by an empty prediction are scored as failures (worst value)
+  instead of silently dropping the case; re-runs no longer double-count in cross-dataset tests.
+- BTCV ground truth is remapped (liver = 6) before scoring; BTCV citation corrected to the
+  Synapse challenge set (Landman 2015).
+
+- **`manifest.orientation` was ignored** — volumes were fed in file voxel order. Inference
+  now reorients to the model's training orientation (nibabel-exact axis codes) and maps
+  the mask back.
+- DICOM series loaded through NiiVue exposed no voxel→world affine (sform only); the
+  viewer now falls back to NiiVue's 4×4 affine.
+- DICOM-SEG import could place sparse SEG frames on the wrong CT slices; the catalogue
+  uses a geometry-aware mapper (ImagePositionPatient/Orientation), cross-checked against
+  highdicom (Dice 1.000 on all HCC cases).
+
+### Performance
+
+- HD95/ASSD use an exact anisotropic Euclidean distance transform (O(N)) instead of an
+  O(|A|·|B|) brute-force search — full-resolution CT scores in about a second.
 
 ## [0.15.0] — Batch benchmarking, Excel-results import & mask-difference visuals
 
