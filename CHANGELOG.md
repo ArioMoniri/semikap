@@ -8,6 +8,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **A real, openly licensed chest CT for the examples (part of #143).** `examples/real/chest_ct.nii.gz`
+  (2.35 MB, 256 × 196 × 41 voxels at 1.32 × 1.32 × 5 mm, int16 Hounsfield units) is derived from one CT
+  series of the collection Lung-PET-CT-Dx in the public archive IDC, licence CC BY 4.0.
+  `scripts/build_real_example_ct.py` downloads the series, crops it to the body, keeps 41 of 52
+  slices (none with the chin), averages 2 × 2 in-plane and prints the SHA-256; `--check` rebuilds
+  and compares. `examples/real/README.md` gives the attribution text, citations and derivation,
+  `examples/real/SOURCES.json` the archive's records for the series and the hashes. The file is
+  not offered in the app yet, and the app gains no network call. `tests/real-example-ct.test.ts`
+  checks the hash, the grid against the DICOM geometry, the orientation by anatomy, the Hounsfield
+  values, and that no header field or record can name a person.
+
 - **Evaluate › Readers vs AI (#98).** Step 1's Readers vs AI is available. Step 2 imports a table of
   case-level reads from a local file (a row per case, a column per reader, one for the AI and an
   optional reference; "Download template"), or "Use the example reads": 40 made-up cases that come
