@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Review › Radiology: measurements list, and time left on a model run (#136).** Details shows
+  "Measurements: N" for the open study, closed until opened (remembered per profile) and closed
+  again when there are none. Open, it lists each mark's tool, label and value, with Download
+  (JSON), Copy (tab-separated rows) and, under More, a CSV for spreadsheet programs (UTF-8 with a
+  byte-order mark; text that would run as a formula is escaped). The downloads hold the tool, the
+  label, the value text and the app version only: no patient, study or series identifier, and
+  fixed file names. The viewer bridge does not pass on the value text yet, so the value reads
+  "Not read" until it does. The status bar adds "about 4 min left" next to a model run's
+  percentage: nothing until 3 progress samples at least a second apart and 10 percent are done,
+  then the pace of the last 5 steps; rounded to minutes ("under a minute left", "about 15 min
+  left", "more than 12 h left"), never negative, hidden when the run stalls or the estimate
+  passes two days.
 - **Evaluate › Readers vs AI (#98).** Step 1's Readers vs AI is available. Step 2 imports a table of
   case-level reads from a local file (a row per case, a column per reader, one for the AI and an
   optional reference; "Download template"), or "Use the example reads": 40 made-up cases that come
