@@ -24,18 +24,31 @@ import { maskPaths, sanitizeErrorMessage } from './runtime-log';
 
 export type PseudonymKind = 'case' | 'image' | 'ref' | 'dataset' | 'run' | 'profile' | 'station';
 
-/** A DICOM person name ("DOE^JANE", "DOE^JANE^M", "^JANE"): components joined by carets. */
-const CARET_NAME = /[^\s^,;:"'<>()[\]{}|]*\^[^\s,;:"'<>()[\]{}|]*/g;
+/** URLs: masked first, so the path rules below do not split one. */
+const URL_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>()]*/gi;
+/**
+ * An absolute or home path, to its end: folder names may hold spaces
+ * ("/Volumes/PACS/Patients/John Smith 1234567/CT"), so the match runs to the
+ * last "/" on the line and then to the end of that last name.
+ */
+const SPACED_PATH = /(?<=^|[\s"'(=:])(?:~|\.{1,2})?\/(?:[^\n"'<>()]*\/)?[^\s,;"'<>()]*/g;
+/** A relative path: any word with a "/" in it ("export/Jane_Doe_ct"). */
+const RELATIVE_PATH = /[^\s"'<>(),;:/\\]+\/[^\s"'<>(),;]*/g;
+/** A DICOM person name ("DOE^JANE", "DOE^JANE^M", "^JANE", "DOE ^ JANE"): components joined by carets. */
+const CARET_NAME = /[^\s^,;:"'<>()[\]{}|]*(?:\s*\^\s*[^\s^,;:"'<>()[\]{}|]*)+/g;
 
 /**
  * Free text an export prints (a note, a model name or version, a provider or
- * environment string, a label name): file paths, URLs and file names become
- * `<path>` / `<file>` (as in error messages) and DICOM-style caret names
- * become `<name>`. Nothing else is changed, so ordinary text reads as written.
+ * environment string, a label name): URLs, file paths (to their end, spaces
+ * included), relative paths and file names become `<path>` / `<file>`, and
+ * DICOM-style caret names become `<name>`. Other text reads as written. It is
+ * applied when text is written out, never to a key the report groups by (two
+ * models whose names mask alike stay two models).
  */
 export function sanitizeFreeText(text: string): string {
+  const paths = String(text).replace(URL_TEXT, '<path>').replace(SPACED_PATH, '<path>').replace(RELATIVE_PATH, '<path>');
   // Punctuation that ends a sentence stays outside the mask ("Reader: DOE^JANE." → "Reader: <name>.").
-  return maskPaths(text).replace(CARET_NAME, (m) => `<name>${/[.]*$/.exec(m)![0]}`);
+  return maskPaths(paths).replace(CARET_NAME, (m) => `<name>${/[.]*$/.exec(m)![0]}`);
 }
 
 /** Hex characters kept from the HMAC (64 bits: collisions are negligible at dataset sizes). */

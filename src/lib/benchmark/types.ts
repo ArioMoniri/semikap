@@ -127,8 +127,12 @@ export interface BenchmarkRuntime {
 export interface BenchmarkLabelMapping {
   /** The label list's name. */
   list: string;
-  /** One row per label of the list, in the list's order; `from` is empty for a label left empty. */
-  rows: Array<{ label: string; from: string[] }>;
+  /**
+   * One row per label of the list, in the list's order; `from` is empty for a
+   * label left empty. `value` is the label's value in the scored mask (the
+   * `label` of its segmentation entry); absent on records written before it was kept.
+   */
+  rows: Array<{ label: string; from: string[]; value?: number }>;
   /** Model labels no row names: not scored. */
   leftOut: string[];
 }

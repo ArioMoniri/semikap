@@ -183,6 +183,28 @@ describe('lesion matching is one-to-one, by overlap', () => {
     // Greedy by overlap: P1–L2 (3), then P2–L1 (2). Taking the first blob found per lesion would pair P1 with L1 and miss L2.
     expect(lesionDetection(ref, pred, [8, 3, 1], [1, 1, 1], 0.002)).toMatchObject({ refLesions: 2, tp: 2, fn: 0, fpComponents: 0 });
   });
+  it('maximum-cardinality matching: a greedy largest-overlap-first pick would lose a lesion', () => {
+    // Second review of #196. L1 = x 0..11 (12 voxels), L2 = x 14..29 (16); P1 = x 2..25 overlaps L1 by 10 and
+    // L2 by 12; P2 = x 27..29 overlaps L2 by 3. Greedy takes P1–L2 first and leaves L1 unmatched (TP 1);
+    // the most pairs is P1–L1 + P2–L2 (TP 2).
+    const nx = 40;
+    const ref = new Uint8Array(nx).fill(1, 0, 12).fill(1, 14, 30);
+    const pred = new Uint8Array(nx).fill(1, 2, 26).fill(1, 27, 30);
+    expect(lesionDetection(ref, pred, [nx, 1, 1], [1, 1, 1], 1e-6)).toMatchObject({ refLesions: 2, tp: 2, fn: 0, fpComponents: 0 });
+  });
+  it('among matchings with as many pairs, the largest total overlap wins, then the lower lesion number', () => {
+    // P1 = x 0..9 overlaps L1 (x 0..3, 4 voxels) by 4 and L2 (x 5..9, 5 voxels) by 5: one pair either way;
+    // the larger overlap (L2) is the match, so the detected lesion is the 5-voxel one.
+    const a = lesionDetection(new Uint8Array(12).fill(1, 0, 4).fill(1, 5, 10), new Uint8Array(12).fill(1, 0, 10), [12, 1, 1], [1, 1, 1], 1e-6);
+    expect(a.tp).toBe(1);
+    expect(a.refComponents).toEqual([{ volumeMl: 0.005, detected: true }, { volumeMl: 0.004, detected: false }]);
+    // Equal overlap (5 and 5): the lesion first in raster order (lower x) is matched.
+    const b = lesionDetection(new Uint8Array(12).fill(1, 0, 5).fill(1, 6, 11), new Uint8Array(12).fill(1, 0, 11), [12, 1, 1], [1, 1, 1], 1e-6);
+    expect(b.tp).toBe(1);
+    const r = labelComponents26(new Uint8Array(12).fill(1, 0, 5).fill(1, 6, 11), [12, 1, 1]);
+    expect(r.count).toBe(2);
+    expect(b.refComponents.map((c) => c.detected)).toEqual([true, false]);
+  });
   it('detection is by overlap, not by the blob centroid', () => {
     // Lesion x 0..3; prediction x 3..9 overlaps it at x = 3 while its centroid (x = 6) lies outside.
     const ref = new Uint8Array(12).fill(1, 0, 4);

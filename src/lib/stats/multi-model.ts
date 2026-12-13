@@ -135,11 +135,56 @@ export function imanDavenport(fr: FriedmanResult): ImanDavenportResult {
   const df2 = (k - 1) * (n - 1);
   const denom = n * (k - 1) - chi2;
   if (df2 <= 0) return { statistic: NaN, df1, df2, pValue: NaN };
-  if (denom <= 1e-12 * n * k) return { statistic: Infinity, df1, df2, pValue: 0 };
+  // Every case ranks the models the same way: F is infinite and its F-distribution p means nothing
+  // (it read as p < 0.001 before the second review of #196); use friedmanExactP instead.
+  if (denom <= 1e-12 * n * k) return { statistic: Infinity, df1, df2, pValue: NaN };
   const f = ((n - 1) * chi2) / denom;
   // P(F > f) = I_{df2/(df2 + df1·f)}(df2/2, df1/2)
   const pValue = f <= 0 ? 1 : ibeta(df2 / (df2 + df1 * f), df2 / 2, df1 / 2);
   return { statistic: f, df1, df2, pValue };
+}
+
+/** Most rank configurations {@link friedmanExactP} enumerates. */
+const FRIEDMAN_EXACT_CAP = 1_000_000;
+
+/**
+ * Exact permutation p of the Friedman test: under the null each case's ranks
+ * are permuted independently, so all (k!)^N configurations are equally likely;
+ * p is the share whose Σ R_j² (the statistic up to constants, ties kept as
+ * observed) is at least the observed one. Null when (k!)^N exceeds 10^6.
+ */
+export function friedmanExactP(matrix: readonly (readonly number[])[]): number | null {
+  const k = validate(matrix);
+  const n = matrix.length;
+  let kFact = 1;
+  for (let i = 2; i <= k; i++) kFact *= i;
+  if (kFact ** n > FRIEDMAN_EXACT_CAP) return null;
+  const perms: number[][] = [];
+  const build = (prefix: number[], rest: number[]) => {
+    if (!rest.length) perms.push(prefix);
+    rest.forEach((v, i) => build([...prefix, v], [...rest.slice(0, i), ...rest.slice(i + 1)]));
+  };
+  build([], Array.from({ length: k }, (_, i) => i));
+  // Doubled ranks keep average ranks of ties integer.
+  const rows = matrix.map((r) => rankRow(r).map((v) => Math.round(2 * v)));
+  const observed = rows.reduce((acc, r) => acc.map((s, j) => s + r[j]!), new Array<number>(k).fill(0)).reduce((s, v) => s + v * v, 0);
+  // Distribution of the column rank sums, row by row.
+  let states = new Map<string, { sums: number[]; w: number }>([['', { sums: new Array<number>(k).fill(0), w: 1 }]]);
+  for (const row of rows) {
+    const next = new Map<string, { sums: number[]; w: number }>();
+    for (const { sums, w } of states.values())
+      for (const p of perms) {
+        const s2 = sums.map((v, j) => v + row[p[j]!]!);
+        const key = s2.join(',');
+        const e = next.get(key);
+        if (e) e.w += w;
+        else next.set(key, { sums: s2, w });
+      }
+    states = next;
+  }
+  let hit = 0;
+  for (const { sums, w } of states.values()) if (sums.reduce((s, v) => s + v * v, 0) >= observed - 1e-9) hit += w;
+  return hit / kFact ** n;
 }
 
 /** Largest sample (pairs for the signed-rank test, each group for Mann-Whitney) given an exact p. */
@@ -173,9 +218,10 @@ function signedRankCounts(n: number): number[] {
  * distribution (as R's wilcox.test and scipy.stats.wilcoxon) when there are no
  * zero differences, no tied |d| and at most {@link EXACT_MAX_N} pairs; otherwise
  * the normal approximation with tie and continuity correction (./paired-tests),
- * zeros dropped.
+ * zeros dropped. Throws on a difference that is not a finite number.
  */
 export function signedRankTest(d: readonly number[]): { pValue: number; method: PMethod } {
+  if (d.some((v) => !Number.isFinite(v))) throw new RangeError('signed-rank differences must be finite numbers');
   const n = d.length;
   const abs = d.map((v) => Math.abs(v));
   if (n >= 1 && n <= EXACT_MAX_N && !d.some((v) => v === 0) && !hasTies(abs)) {
@@ -271,12 +317,13 @@ function mannWhitneyCounts(n1: number, n2: number): number[] {
  * Two-sided Mann-Whitney U. Exact null distribution (as R's wilcox.test and
  * scipy.stats.mannwhitneyu method="exact") when there are no ties and each group
  * has at most {@link EXACT_MAX_N} values; otherwise the normal approximation
- * with tie and continuity correction.
+ * with tie and continuity correction. Throws on a value that is not a finite number.
  */
 export function mannWhitneyU(a: readonly number[], b: readonly number[]): MannWhitneyResult {
   const n1 = a.length;
   const n2 = b.length;
   if (!n1 || !n2) throw new Error('both samples need values');
+  if ([...a, ...b].some((v) => !Number.isFinite(v))) throw new RangeError('Mann-Whitney values must be finite numbers');
   const ranks = rankRow([...a, ...b]);
   const r1 = ranks.slice(0, n1).reduce((s, v) => s + v, 0);
   const u1 = r1 - (n1 * (n1 + 1)) / 2;

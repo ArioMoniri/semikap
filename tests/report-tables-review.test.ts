@@ -73,7 +73,7 @@ describe('M1: Iman-Davenport, small-N note, Nemenyi only after rejection', () =>
     const rs = M.flatMap((v, i) => ['A', 'B', 'C'].map((m, j) => rec(m, 'crlm', `c${i}`, [seg(1, v[j]!)], LT)));
     const f = await buildReportFiles(rs, { salt: SALT });
     const head = f['friedman.csv']!.split('\n')[0]!.split(',');
-    expect(head).toEqual(['dataset', 'structure', 'metric', 'k_models', 'n_cases', 'chi2', 'df', 'p', 'iman_davenport_f', 'id_df1', 'id_df2', 'id_p', 'nemenyi_cd', 'nemenyi_applied', 'nemenyi_sig_pairs', 'min_pairwise_p', 'holm_first_threshold']);
+    expect(head).toEqual(['dataset', 'structure', 'metric', 'k_models', 'n_cases', 'chi2', 'df', 'p', 'iman_davenport_f', 'id_df1', 'id_df2', 'id_p', 'nemenyi_cd', 'nemenyi_applied', 'nemenyi_sig_pairs', 'min_pairwise_p', 'holm_first_threshold', 'friedman_exact_p']);
     const r = row(f['friedman.csv']!, `${await ds('crlm')},whole_liver,dice,`)!.split(',');
     expect(Number(r[7])).toBeCloseTo(0.7788007830714049, 6);
     expect(Number(r[8])).toBeCloseTo(0.2, 6);
@@ -83,7 +83,9 @@ describe('M1: Iman-Davenport, small-N note, Nemenyi only after rejection', () =>
     expect(r[14]).toBe('');
     const md = f['REPORT.md']!;
     expect(md).toContain('Iman-Davenport F(2, 6) = 0.20, p = 0.824');
-    expect(md).toContain('Nemenyi post-hoc not applied (Iman-Davenport p ≥ 0.05)');
+    // Second review: the gate is the exact permutation p where it can be enumerated (here 1206/1296, scratch py/ref4.py).
+    expect(md).toContain('exact permutation p = 0.931');
+    expect(md).toContain('Nemenyi post-hoc not applied (exact permutation p ≥ 0.05)');
     expect(md).toContain('With N = 4 cases and k = 3 models the χ² approximation is rough (Demšar 2006 asks for N > 10 and k > 5)');
   });
 
@@ -200,7 +202,7 @@ describe('LOW items', () => {
     expect(md).toContain('Holm’s correction is applied within each dataset × structure × measure, over its k(k−1)/2 model pairs; there is no correction across measures, structures or datasets.');
     expect(md).toContain('or because surface distances were not computed for it');
     expect(md).toContain('Several studies of one patient are treated as independent cases');
-    expect(md).toContain('Nemenyi pairs are listed only when the Iman-Davenport test rejects');
+    expect(md).toContain('Nemenyi pairs are listed only when the omnibus test rejects at α = 0.05');
   });
 
   it('NSD is described as surface-voxel counting; the lesion minimum as the recorded value; matching as one-to-one', async () => {
@@ -211,6 +213,147 @@ describe('LOW items', () => {
     const md = (await buildReportFiles(rs, { salt: SALT }))['REPORT.md']!;
     expect(md).toContain('counts surface voxels (as MONAI’s compute_surface_dice does); Nikolov et al. weight surface elements by area');
     expect(md).toContain('volume ≥ 0.5 mL (the minimum recorded with the results; 0.5 mL is the default and can be changed)');
-    expect(md).toContain('matched one to one by overlap');
+    expect(md).toContain('matched one to one over the pairs that overlap: the most pairs (maximum-cardinality matching)');
+  });
+});
+
+// ---- Second review of #196 ----
+
+describe('HIGH: masking a printed name never merges two models', () => {
+  it('two model names that mask to the same text stay two models, numbered by their original names', async () => {
+    // Dice 0.90 / 0.50 / 0.70: before the fix both paths printed as "<path>", were grouped as one model
+    // and the best one vanished ("2 models").
+    const names = ['/Users/dr/models/m2.onnx', '/Users/dr/models/m1.onnx', 'C'];
+    const base = [0.9, 0.5, 0.7];
+    const rs = cases(6).flatMap((c, i) => names.map((m, j) => rec(m === names[0] ? names[1]! : m === names[1] ? names[0]! : m, 'd1', c, [seg(1, base[j]! + 0.001 * i)], LT)));
+    // m1.onnx scores 0.90…, m2.onnx 0.50…, C 0.70….
+    const f = await buildReportFiles(rs, { salt: SALT });
+    const md = f['REPORT.md']!;
+    expect(md).toContain('3 models × 6 complete cases');
+    expect(md).toMatch(/\| <path> \(1\) \| 0\.90\d ± /);
+    expect(md).toMatch(/\| <path> \(2\) \| 0\.50\d ± /);
+    expect(md).toContain('<path> (1) ranks better than <path> (2)');
+    const d = await ds('d1');
+    const summary = f['summary.csv']!;
+    expect(row(summary, `${d},whole_liver,dice,<path>@1 (1),`)!.split(',')[5]).toMatch(/^0\.90/);
+    expect(row(summary, `${d},whole_liver,dice,<path>@1 (2),`)!.split(',')[5]).toMatch(/^0\.50/);
+    expect(f[`pairwise_${d}_whole_liver_dice.csv`]).toContain('<path>@1 (1),<path>@1 (2),');
+    const perCase = f['per_case.csv']!.split('\n').slice(1).filter(Boolean);
+    expect(new Set(perCase.map((l) => l.split(',')[2])).size).toBe(3);
+    expect(f['per_case.csv']).not.toContain('/Users');
+    expect(f['nemenyi_pairs.csv']).toContain('<path>@1 (1),<path>@1 (2)');
+  });
+  it('unet3d_fold0.onnx and unet3d_fold1.onnx both print as <file> (1) and <file> (2)', async () => {
+    const rs = cases(3).flatMap((c, i) => [rec('unet3d_fold0.onnx', 'd1', c, [seg(1, 0.9 + i / 100)], LT), rec('unet3d_fold1.onnx', 'd1', c, [seg(1, 0.8 + i / 100)], LT)]);
+    const md = (await buildReportFiles(rs, { salt: SALT }))['REPORT.md']!;
+    expect(md).toContain('2 models × 3 complete cases');
+    expect(md).toContain('| <file> (1) |');
+    expect(md).toContain('| <file> (2) |');
+  });
+});
+
+describe('M1 (second review): a degenerate Iman-Davenport F never reads as p < 0.001', () => {
+  it('k = 3, N = 3, every case ranked the same way: exact permutation p = 1/36, F not estimable', async () => {
+    const rs = cases(3).flatMap((c, i) => ['A', 'B', 'C'].map((m, j) => rec(m, 'd1', c, [seg(1, 0.9 - 0.1 * j + 0.01 * i)], LT)));
+    const f = await buildReportFiles(rs, { salt: SALT });
+    const md = f['REPORT.md']!;
+    expect(md).toContain('Iman-Davenport F(2, 4) = ∞, p not estimable (every case ranks the models the same way)');
+    expect(md).toContain('exact permutation p = 0.0278');
+    expect(md).not.toMatch(/Iman-Davenport F\(2, 4\) = ∞, p < 0\.001/);
+    const r = row(f['friedman.csv']!, `${await ds('d1')},whole_liver,dice,`)!.split(',');
+    expect(r[11]).toBe('');
+    expect(Number(r[17])).toBeCloseTo(1 / 36, 6);
+  });
+  it('k = 2, N = 6, one model better on every case: exact p = 0.03125 (the sign test)', async () => {
+    const rs = cases(6).flatMap((c, i) => [rec('A', 'd1', c, [seg(1, 0.9 + 0.001 * i)], LT), rec('B', 'd1', c, [seg(1, 0.8 - 0.002 * i)], LT)]);
+    const md = (await buildReportFiles(rs, { salt: SALT }))['REPORT.md']!;
+    expect(md).toContain('exact permutation p = 0.0313');
+    expect(md).toContain('Iman-Davenport F(1, 5) = ∞, p not estimable');
+  });
+  it('an infinite F without an exact p (6^8 configurations) leaves Nemenyi off', async () => {
+    const rs = cases(8).flatMap((c, i) => ['A', 'B', 'C'].map((m, j) => rec(m, 'd1', c, [seg(1, 0.9 - 0.1 * j + 0.001 * i)], LT)));
+    const md = (await buildReportFiles(rs, { salt: SALT }))['REPORT.md']!;
+    expect(md).toContain('Iman-Davenport F(2, 14) = ∞, p not estimable');
+    expect(md).toContain('Nemenyi post-hoc not applied (no estimable omnibus p)');
+  });
+});
+
+describe('M2: free text is masked to the end of a path, and caret names with spaces', () => {
+  it('paths with spaces, relative paths and "DOE ^ JANE"', async () => {
+    const { sanitizeFreeText } = await import('../src/lib/benchmark/export-privacy');
+    expect(sanitizeFreeText('/Volumes/PACS/Patients/John Smith 1234567/CT')).toBe('<path>');
+    expect(sanitizeFreeText('Collected at /Volumes/PACS/Patients/John Smith 1234567/CT for us')).toBe('Collected at <path> for us');
+    expect(sanitizeFreeText('~/scans/jane doe/ct.nii.gz')).toBe('<path>');
+    expect(sanitizeFreeText('export/Jane_Doe_ct')).toBe('<path>');
+    expect(sanitizeFreeText('Reader DOE ^ JANE')).toBe('Reader <name>');
+    expect(sanitizeFreeText('Exported from /Users/dr/PACS/DOE^JANE for the paper.')).toBe('Exported from <path> for the paper.');
+    expect(sanitizeFreeText('nnU-Net v2 Liver+Lesion (BAMF, LiTS)')).toBe('nnU-Net v2 Liver+Lesion (BAMF, LiTS)');
+  });
+  it('the provider and label names are masked (fails if either is printed raw)', async () => {
+    const rs = cases(3).flatMap((c, i) => [
+      rec('A', 'd1', c, [seg(1, 0.9 + i / 100)], { runtime: { provider: 'wasm via /home/jdoe/ort', inferMs: 1, totalMs: 1 }, labelNames: { 1: 'DOE^JANE liver' } }),
+      rec('B', 'd1', c, [seg(1, 0.8)], { runtime: { provider: 'wasm via /home/jdoe/ort', inferMs: 1, totalMs: 1 }, labelNames: { 1: 'DOE^JANE liver' } }),
+    ]);
+    const f = await buildReportFiles(rs, { salt: SALT });
+    for (const [name, text] of Object.entries(f)) {
+      expect(`${name}\n${text}`.toLowerCase(), name).not.toMatch(/jdoe|doe|jane/);
+    }
+    expect(f['REPORT.md']).toContain('wasm via <path>');
+  });
+});
+
+describe('M3: structures follow the label list; unnamed labels are not compared across datasets', () => {
+  const listed = { labelListId: 'L', labelSchemaHash: 'h' };
+  it('label 1 scored with a list and label 1 without one are two structures, never one Mann-Whitney', async () => {
+    const rs = [
+      ...cases(6).flatMap((c, i) => [rec('A', 'liverDS', c, [seg(1, 0.95 - 0.001 * i)], listed), rec('B', 'liverDS', c, [seg(1, 0.85 - 0.001 * i)], listed)]),
+      ...cases(6).flatMap((c, i) => [rec('A', 'btcv', `b${c}`, [seg(1, 0.6 + 0.003 * i)]), rec('B', 'btcv', `b${c}`, [seg(1, 0.5 + 0.003 * i)])]),
+    ];
+    const f = await buildReportFiles(rs, { salt: SALT });
+    expect(Object.keys(f).some((k) => k.startsWith('cross_dataset_'))).toBe(false);
+    const md = f['REPORT.md']!;
+    expect(md).not.toContain('## Across datasets');
+    expect(md).toContain(`## ${await ds('liverDS')} — label_1 — dice`);
+    expect(md).toContain(`## ${await ds('btcv')} — label_1_2 — dice`);
+    expect(md).toContain('label_1 and label_1_2 are kept apart: they were scored with different label lists (or without one)');
+    expect(md).toContain('Records were scored with 2 different label lists (or without one); structures are compared only within one list.');
+  });
+  it('unnamed labels without a list are ranked within each dataset but not compared across datasets', async () => {
+    const rs = ['d1', 'd2'].flatMap((d) => cases(4).flatMap((c, i) => [rec('A', d, c, [seg(1, 0.9 + i / 100)]), rec('B', d, c, [seg(1, 0.8 + i / 100)])]));
+    const f = await buildReportFiles(rs, { salt: SALT });
+    expect(Object.keys(f).some((k) => k.startsWith('cross_dataset_'))).toBe(false);
+    expect(f['REPORT.md']).toContain('label_1 is not compared across datasets: its records carry no label names and no label list');
+  });
+  it('a record scored through a label mapping (#187) is named from the mapping rows', async () => {
+    const mapping = { labelMapping: { list: 'Abdomen', rows: [{ label: 'Liver', from: ['liver'], value: 1 }, { label: 'Spleen', from: ['spleen'], value: 3 }], leftOut: [] } };
+    const rs = cases(3).flatMap((c, i) => [
+      rec('A', 'd1', c, [seg(1, 0.9 + i / 100), seg(3, 0.8)], { ...listed, ...mapping }),
+      rec('B', 'd1', c, [seg(1, 0.8 + i / 100), seg(3, 0.7)], { ...listed, ...mapping }),
+    ]);
+    const f = await buildReportFiles(rs, { salt: SALT });
+    const d = await ds('d1');
+    expect(f[`pairwise_${d}_liver_dice.csv`]).toBeDefined();
+    expect(f[`pairwise_${d}_spleen_dice.csv`]).toBeDefined();
+  });
+});
+
+describe('L4 / L5: wording of lcc, and label names that normalise to the same word', () => {
+  it('lcc says "whole-liver" only for liver/tumour records', async () => {
+    const mk = (extra: Partial<BenchmarkRecord>) =>
+      cases(3).flatMap((c, i) => [rec('A', 'd1', c, [seg(1, 0.9 + i / 100)], { postprocess: ['lcc'], ...extra }), rec('B', 'd1', c, [seg(1, 0.8 + i / 100)], { postprocess: ['lcc'], ...extra })]);
+    const plain = (await buildReportFiles(mk({}), { salt: SALT }))['REPORT.md']!;
+    expect(plain).toContain('largest 3-D connected component (6-connectivity) of the prediction kept');
+    expect(plain).not.toContain('whole-liver');
+    const liver = (await buildReportFiles(mk(LT), { salt: SALT }))['REPORT.md']!;
+    expect(liver).toContain('largest 3-D connected component (6-connectivity) of the whole-liver prediction kept');
+  });
+  it('"Kidney (L)" and "kidney L" become kidney_l and kidney_l_2, both analysed', async () => {
+    const names = { labelNames: { 1: 'Kidney (L)', 2: 'kidney L' } };
+    const rs = cases(4).flatMap((c, i) => ['A', 'B'].map((m, j) => rec(m, 'd1', c, [seg(1, 0.9 - 0.1 * j + 0.01 * i), seg(2, 0.3 + 0.01 * i + 0.05 * j)], names)));
+    const f = await buildReportFiles(rs, { salt: SALT });
+    const d = await ds('d1');
+    expect(f[`pairwise_${d}_kidney_l_dice.csv`]).toBeDefined();
+    expect(f[`pairwise_${d}_kidney_l_2_dice.csv`]).toBeDefined();
+    expect(f['REPORT.md']).toContain('kidney_l and kidney_l_2 are kept apart: their label names differ');
   });
 });

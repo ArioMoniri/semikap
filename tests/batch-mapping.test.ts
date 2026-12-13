@@ -70,9 +70,10 @@ describe('Score cases under a saved label mapping', () => {
     expect(m!.record).toEqual({
       list: 'Vessels list',
       rows: [
-        { label: 'Vessels', from: ['arteries', 'veins'] },
-        { label: 'Nidus', from: ['nidus'] },
-        { label: 'Haemorrhage', from: [] },
+        // `value` (the label's value in the scored mask) is kept since the second review of #196.
+        { label: 'Vessels', from: ['arteries', 'veins'], value: 1 },
+        { label: 'Nidus', from: ['nidus'], value: 2 },
+        { label: 'Haemorrhage', from: [], value: 3 },
       ],
       leftOut: ['calcification'],
     });

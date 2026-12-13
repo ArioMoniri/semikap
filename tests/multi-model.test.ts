@@ -7,6 +7,7 @@ import {
   chi2Sf,
   signedRankTest,
   imanDavenport,
+  friedmanExactP,
 } from '../src/lib/stats/multi-model';
 import { wilcoxonSignedRank } from '../src/lib/stats/paired-tests';
 import { holmAdjust } from '../src/lib/stats/paired-t';
@@ -187,9 +188,39 @@ describe('Iman-Davenport F (Demšar 2006, eq. 3)', () => {
     expect(t.statistic).toBeCloseTo(0.11602209944751082, 10);
     expect(t.pValue).toBeCloseTo(0.9497188297906433, 10);
   });
-  it('a perfect ordering (χ² = N(k−1)) gives F = ∞ and p = 0', () => {
+  it('a perfect ordering (χ² = N(k−1)) gives F = ∞ and no p (the F approximation does not hold there)', () => {
+    // Changed in the second review of #196: p = 0 here read as "p < 0.001" and switched Nemenyi on,
+    // while the exact permutation p of this matrix is 1/36.
     const r = imanDavenport(friedmanTest([[3, 2, 1], [3, 2, 1], [3, 2, 1]]));
     expect(r.statistic).toBe(Infinity);
-    expect(r.pValue).toBe(0);
+    expect(r.pValue).toBeNaN();
+  });
+});
+
+describe('exact Friedman permutation p (rows permuted independently, (k!)^N configurations)', () => {
+  // Reference: brute-force enumeration with itertools.product and scipy.stats.rankdata (scratch py/ref4.py).
+  it('k = 3, N = 3, every case ranked the same way: p = 6/216 = 1/36', () => {
+    expect(friedmanExactP([[3, 2, 1], [3, 2, 1], [3, 2, 1]])).toBeCloseTo(1 / 36, 14);
+  });
+  it('k = 2, N = 6, one model better on every case: p = 2/64 = 0.03125, the exact sign test', () => {
+    // scipy.stats.binomtest(6, 6).pvalue = 0.03125
+    const m = [[0.9, 0.8], [0.85, 0.8], [0.7, 0.6], [0.9, 0.85], [0.8, 0.7], [0.95, 0.9]];
+    expect(friedmanExactP(m)).toBe(0.03125);
+  });
+  it('mixed ranks and ties match the enumeration', () => {
+    expect(friedmanExactP([[0.9, 0.8, 0.7], [0.7, 0.9, 0.8], [0.8, 0.7, 0.9], [0.9, 0.8, 0.7]])).toBeCloseTo(1206 / 1296, 14);
+    expect(friedmanExactP([[1, 1, 2], [3, 1, 2], [2, 2, 2], [1, 3, 2]])).toBeCloseTo(1152 / 1296, 14);
+  });
+  it('is null above the enumeration cap (6^8 configurations > 10^6)', () => {
+    expect(friedmanExactP(Array.from({ length: 8 }, () => [3, 2, 1]))).toBeNull();
+    expect(friedmanExactP(Array.from({ length: 7 }, () => [3, 2, 1]))).toBeCloseTo(6 / 6 ** 7, 14);
+  });
+});
+
+describe('the exported tests reject values that are not finite', () => {
+  it('signedRankTest and mannWhitneyU throw on NaN rather than rank it', () => {
+    expect(() => signedRankTest([0.1, NaN, 0.3])).toThrow(/finite/);
+    expect(() => mannWhitneyU([0.1, NaN], [0.2, 0.3])).toThrow(/finite/);
+    expect(() => mannWhitneyU([0.1, 0.2], [Infinity, 0.3])).toThrow(/finite/);
   });
 });
