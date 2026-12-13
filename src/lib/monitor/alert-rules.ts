@@ -42,6 +42,7 @@ import {
   type StopRuleEntry,
   type StopRuleTrigger,
 } from './stop-rules';
+import { pushTo } from '../collections/group';
 
 export const RULE_METRICS = ['agreement', 'ppa', 'npa', 'aiPositiveRate'] as const;
 export type RuleMetric = (typeof RULE_METRICS)[number];
@@ -303,7 +304,14 @@ function versions(rs: readonly MonitorRecord[]): ModelVersion[] {
 
 /** Oldest first by the time each exam date stands for (offsets differ, so not as text). */
 function byTime(rs: readonly MonitorRecord[]): MonitorRecord[] {
-  return [...rs].sort((a, b) => Date.parse(a.examDate) - Date.parse(b.examDate));
+  // Each date read once, not twice per comparison (issue #161). The comparator
+  // gives the same answer for every pair as comparing the parsed dates inline,
+  // so the stable sort gives the same order, ties and invalid dates included.
+  const at = rs.map((r) => Date.parse(r.examDate));
+  return rs
+    .map((_, i) => i)
+    .sort((a, b) => at[a]! - at[b]!)
+    .map((i) => rs[i]!);
 }
 
 export interface RuleInputs {
@@ -648,7 +656,7 @@ export function ruleRows(
   const by = new Map<string, StopRuleEntry[]>();
   for (const e of entries) {
     const id = rowIdOf(e, rules, reference);
-    by.set(id, [...(by.get(id) ?? []), e]);
+    pushTo(by, id, e);
   }
   const cache = new Map<PeriodUnit, PeriodPoint[]>();
   const series = (unit: PeriodUnit) => {
@@ -1047,7 +1055,7 @@ export function monitorOverview(input: {
   reference: ReferenceKind;
 }): ModelOverview[] {
   const byModel = new Map<string, MonitorRecord[]>();
-  for (const r of input.records) byModel.set(r.aiResult.model, [...(byModel.get(r.aiResult.model) ?? []), r]);
+  for (const r of input.records) pushTo(byModel, r.aiResult.model, r);
   const warnings = input.driftAlarms.filter((a) => a.severity === 'warning').length;
   return [...byModel.keys()].sort().map((model) => {
     const rs = byModel.get(model)!;
