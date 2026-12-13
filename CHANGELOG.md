@@ -759,6 +759,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Sliding-window runs on a large CT use about half the memory (#194, ported from 0.16.2).**
+  The blended model output is kept for one patch depth of slices at a time instead of the whole
+  volume, so a 6-class model on the chest CT at 0.72 × 0.72 × 1 mm (468 × 358 × 205) holds 337 MB
+  instead of 998 MB; peak process memory fell from about 1,470 MB to about 810 MB. Masks are the
+  same, bit for bit, including on studies smaller than the patch (#148).
 - **Pathology shows the slide at once when you come back to it (#197).** While another view was on
   screen, the slide viewer shrank to one pixel and grew back only a frame after Pathology was
   shown again, so the slide flashed blank or blurry. The viewer now stops resizing while it is
