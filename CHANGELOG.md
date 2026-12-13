@@ -770,6 +770,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Evaluate says when part of a DICOM-SEG reference lies outside the open series (#192, S10).**
+  Frames are placed by their own positions (since #174), but frames that match no slice of the
+  series open in the viewer were dropped without a word, so a SEG made for a longer or shifted
+  scan was scored as a smaller, or empty, reference. Now a SEG with nothing inside the open series
+  is refused with one sentence, and otherwise the load message says how many segmented voxels and
+  slices were left out (the out-of-grid guard of 0.16.0). New tests on the real chest CT opened
+  head first: sparse, shuffled frames whose Dimension Index Values disagree with their positions,
+  two overlapping segments, a frame with no position, and frames past the end of the series.
 - **Sliding-window runs on a large CT use about half the memory (#194, ported from 0.16.2).**
   The blended model output is kept for one patch depth of slices at a time instead of the whole
   volume, so a 6-class model on the chest CT at 0.72 × 0.72 × 1 mm (468 × 358 × 205) holds 337 MB

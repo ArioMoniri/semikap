@@ -109,7 +109,11 @@ describe('H2: a SEG on a coarser grid is placed as nearest-neighbour resampling 
     const frames = Array.from({ length: 11 }, (_, k) => ({ segment: 1, position: at4(k), pixels: ones(16) }));
     const out = readDicomSeg(segFile({ ...fourByFour, spacingBetweenSlices: -1.003, frames }), T4);
     expect(Array.from(out.mask)).toEqual(ones(64));
-    expect(out.note).toBe('The file gives its Spacing Between Slices as 1.003 mm, but its frames lie 1 mm apart; 1 mm was used.');
+    // The open series holds 4 of the 11 slices; the other 7 are said to be left out (#192, S10).
+    expect(out.note).toBe(
+      'The file gives its Spacing Between Slices as 1.003 mm, but its frames lie 1 mm apart; 1 mm was used. ' +
+        '112 segmented voxels of this DICOM-SEG lie outside the series open in the viewer and were left out; 7 of its slices lie wholly outside it.'
+    );
     // 0.8 % off: refused.
     expect(() => readDicomSeg(segFile({ ...fourByFour, spacingBetweenSlices: 1.008, frames }), T4)).toThrow(/do not match its Spacing Between Slices/);
   });

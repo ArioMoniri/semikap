@@ -12,7 +12,9 @@
  *      (empty slices) are empty;
  *   3. resamples onto the grid of the series open in the viewer, through
  *      patient coordinates, so it lines up voxel for voxel with the masks
- *      read from the viewer.
+ *      read from the viewer. Segmented voxels on frames that match no slice
+ *      of that series are left out and counted in the load message; a SEG
+ *      with nothing inside the series is refused (`outsideTarget`).
  * A SEG whose frames give no position is refused (Dimension Index Values can
  * count from either end). A SEG that is incomplete, cannot be placed, or
  * whose segments hide one another is refused with one plain sentence; what
@@ -26,6 +28,7 @@ import * as dcmjsDefault from 'dcmjs';
 import {
   MAX_SEG_VOXELS,
   TOO_LARGE,
+  outsideTarget,
   reconstructSegVolume,
   segStackGeometry,
   type FramePlane,
@@ -82,6 +85,8 @@ const INCOMPLETE = 'This DICOM-SEG file is incomplete (its pixel data is cut sho
 const DAMAGED = 'A compressed frame of this DICOM-SEG is damaged; copy or export it again.';
 const UNREADABLE = 'This file could not be read as DICOM (it may be cut short, or not be a DICOM file); copy or export it again.';
 const DEFLATED = 'This DICOM file is deflate-compressed, which cannot be read here; save it uncompressed or RLE-compressed.';
+const NONE_INSIDE =
+  'None of the segmented voxels of this DICOM-SEG lie inside the series open in the viewer, so it cannot be used as its reference. Check that it was made for this series.';
 const UNCHECKED = 'This file does not say which series it belongs to; it was placed by its positions. Check it is for this study.';
 
 /** The file's transfer syntax is deflate (its data set cannot be parsed without inflating it). */
@@ -195,7 +200,9 @@ export function readDicomSeg(bytes: Uint8Array, target?: VolumeGeometry, open?: 
     frames,
   });
   const segmentNames = namesOf(ds);
-  const notes = [stack.note, overlapNote(own.mask, own.overlaps, segmentNames), uidNote(ds, open)].filter(Boolean).join(' ');
+  const notes = [stack.note, overlapNote(own.mask, own.overlaps, segmentNames), target ? outsideNote(own.mask, geometry, target) : '', uidNote(ds, open)]
+    .filter(Boolean)
+    .join(' ');
   const out = target
     ? Uint8Array.from(
         // SEG grid → open series grid, through patient coordinates (nearest neighbour).
@@ -229,6 +236,20 @@ function overlapNote(mask: Uint8Array, overlaps: SegOverlap[], names: Record<num
         `${segmentName(o.lost, names)} overlaps ${lowerName(segmentName(o.kept, names))} in ${o.voxels.toLocaleString('en')} voxel${o.voxels === 1 ? '' : 's'}; segment ${o.kept} is kept there.`
     )
     .join(' ');
+}
+
+/**
+ * Frames that match no slice of the open series: refused when nothing of the
+ * SEG lies inside it (an empty reference would be scored without a word),
+ * else what was left out, for the load message.
+ */
+function outsideNote(mask: Uint8Array, own: VolumeGeometry, target: VolumeGeometry): string {
+  const out = outsideTarget(mask, own, target);
+  if (out.voxels === 0) return '';
+  if (out.voxels === out.total) throw new Error(NONE_INSIDE);
+  const voxels = `${out.voxels.toLocaleString('en')} segmented voxel${out.voxels === 1 ? '' : 's'}`;
+  const slices = out.slices ? `; ${out.slices} of its slices lie${out.slices === 1 ? 's' : ''} wholly outside it` : '';
+  return `${voxels} of this DICOM-SEG ${out.voxels === 1 ? 'lies' : 'lie'} outside the series open in the viewer and ${out.voxels === 1 ? 'was' : 'were'} left out${slices}.`;
 }
 
 /** Said when neither the referenced series nor the frame of reference could be matched to the open series. */
