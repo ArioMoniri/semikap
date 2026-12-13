@@ -8,8 +8,8 @@
  *     niivue-demo-images. Larger than the 64³ patch on every axis, whole; smaller along z
  *     once cut to a 40-slice slab (real voxels, cut in memory here).
  *   - examples/real/chest_ct.nii.gz: a real chest CT (256 × 196 × 41) from the public archive
- *     IDC, CC BY 4.0. It arrives with #147; until it is in the tree those tests are skipped
- *     and say so.
+ *     IDC, CC BY 4.0 (#147), the image the bug was found on. Should the file be missing from
+ *     a tree, its tests are skipped and say so.
  *   - examples/offline/synthetic_ct.nii.gz: the drawn example that ships with the app today
  *     (56 slices). Not a real image; it is here only because its voxel count with the shipped
  *     example model was never pinned and was wrong (54,314 shown, 17,206 right).
@@ -179,7 +179,7 @@ describe.skipIf(!existsSync(DRAWN))('the example that ships with the app (drawn,
   }, 240_000);
 });
 
-const chestNote = existsSync(CHEST) ? '' : ` [SKIPPED: ${CHEST} is not in this tree; it arrives with #147]`;
+const chestNote = existsSync(CHEST) ? '' : ` [SKIPPED: ${CHEST} is not in this tree]`;
 describe.skipIf(!existsSync(CHEST))(`real chest CT (256 × 196 × 41), 41 slices in a 64-slice patch${chestNote}`, () => {
   it('on its own grid with a 150 HU window: the 89,644 voxels over 150 HU, 776.7 mL (578,837 before the fix)', async () => {
     // The shipped example manifest with the image's own spacing and nothing else changed:

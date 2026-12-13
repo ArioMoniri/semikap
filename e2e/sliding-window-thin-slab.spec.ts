@@ -1,16 +1,18 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, savedFile, viewportInk, waitForViewer, type DropFile } from './fixtures/ohif';
 
 /**
- * A study with fewer slices than the model's patch (issue #148), in the browser.
- *
- * The image is real: a 40-slice slab of examples/CT_AVM.nii.gz (the head and neck CT of the
- * test kit, 256 × 242 × 154), cut here and opened through the dropzone like any file. The
- * test kit's threshold model runs on it with a 64 × 64 × 64 patch, 24 slices deeper than the
- * slab. The saved mask must be the threshold of the file, voxel for voxel: 33,596 voxels.
- * Before the fix the app marked 706,754 here.
+ * A study with fewer slices than the model's patch (issue #148), in the browser. Both images
+ * are real and are opened through the dropzone like any file; the test kit's threshold model
+ * runs on them with its 64 × 64 × 64 patch, and the saved mask must be the threshold of the
+ * file, voxel for voxel.
+ *   - A 40-slice slab of examples/CT_AVM.nii.gz (the head and neck CT of the test kit,
+ *     256 × 242 × 154), cut here: 33,596 voxels. Before the fix the app marked 706,754.
+ *   - examples/real/chest_ct.nii.gz (a chest CT from the public archive IDC, CC BY 4.0,
+ *     256 × 196 × 41), the image the bug was found on: the 89,644 voxels over 150 HU,
+ *     776.7 mL. Before the fix: 578,837.
  */
 
 const FROM = 60;
@@ -51,7 +53,7 @@ function readMask(bytes: Buffer): { dims: number[]; srow: number[][]; labels: Ui
   return { dims, srow, labels };
 }
 
-test('a study with fewer slices than the model patch gets the right mask', async ({ page }) => {
+test('a 40-slice slab of the real head and neck CT under a 64-slice patch gets the right mask', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await captureSaves(page);
@@ -108,5 +110,68 @@ test('a study with fewer slices than the model patch gets the right mask', async
     expect(Buffer.from(got).equals(Buffer.from(want)), `slice ${k}`).toBe(true);
     expect(want.some((l) => l === 1), `slice ${k} has marked voxels`).toBe(true);
   }
+  expect(errors).toEqual([]);
+});
+
+const CHEST = 'examples/real/chest_ct.nii.gz';
+
+test('the real chest CT, 41 slices under a 64-slice patch, gets the 89,644 voxels over 150 HU', async ({ page }) => {
+  test.skip(!existsSync(CHEST), `${CHEST} is not in this tree`);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await captureSaves(page);
+  await page.goto('/#/radiology');
+  await waitForViewer(page);
+
+  const gz = readFileSync(CHEST);
+  const raw = gunzipSync(gz);
+  const header = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  const dims = [header.getInt16(42, true), header.getInt16(44, true), header.getInt16(46, true)];
+  expect([...dims, header.getInt16(70, true), header.getFloat32(108, true)]).toEqual([256, 196, 41, 4, 352]);
+  const spacing = [header.getFloat32(80, true), header.getFloat32(84, true), header.getFloat32(88, true)];
+  const count = dims[0]! * dims[1]! * dims[2]!;
+  const hu = new Int16Array(count);
+  for (let i = 0; i < count; i++) hu[i] = header.getInt16(352 + 2 * i, true);
+
+  await dropFiles(page.getByTestId('image-dropzone'), [{ name: 'chest_ct.nii.gz', base64: gz.toString('base64') }]);
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText('chest_ct.nii.gz', { timeout: 120_000 });
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText('256 × 196 × 41');
+  const frame = await ohifFrame(page);
+  await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+
+  // The test kit's model on the image's own voxel size with a 150 HU window (level 150,
+  // width 100: 0.5 is 150 HU), so the output is the voxels over 150 HU. The manifest keeps
+  // its RAS orientation (the file is stored left, posterior, superior) and its 64³ patch.
+  const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8'));
+  manifest.spacing = spacing;
+  manifest.normalization = { type: 'window', level: 150, width: 100 };
+  expect(manifest.inference).toEqual({ type: 'sliding_window', patch: [64, 64, 64], overlap: 0.25 });
+  await page.getByRole('tab', { name: 'Run' }).click();
+  await addModelInReview(page, [
+    example('threshold_seg.onnx'),
+    { name: 'threshold_seg.json', base64: Buffer.from(JSON.stringify(manifest)).toString('base64') },
+  ]);
+  const run = page.getByRole('button', { name: 'Run model on this series' });
+  await expect(run).toBeEnabled({ timeout: 30_000 });
+  await run.click();
+  await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
+
+  await page.getByRole('tab', { name: 'Export' }).click();
+  await page.getByRole('button', { name: /Save NIfTI/ }).click();
+  const out = readMask(await savedFile(page, /^chest_ct_Intensity-Threshold-Test_seg\.nii\.gz$/));
+  expect(out.dims).toEqual(dims);
+  let marked = 0;
+  let expected = 0;
+  let mismatches = 0;
+  for (let i = 0; i < count; i++) {
+    const want = hu[i]! > 150;
+    if (out.labels[i]) marked++;
+    if (want) expected++;
+    if (!!out.labels[i] !== want) mismatches++;
+  }
+  expect(expected).toBe(89_644);
+  expect(marked).toBe(89_644);
+  expect(mismatches).toBe(0);
+  expect((marked * spacing[0]! * spacing[1]! * spacing[2]!) / 1000).toBeCloseTo(776.7, 1);
   expect(errors).toEqual([]);
 });
