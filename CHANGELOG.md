@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Library › Models: label a folder (#133).** A segmentation model for radiology has a "Label a
+  folder" action. Choose a folder of NIfTI images, a folder to save into (or one zip file when the
+  browser cannot write to folders) and check the labels. The model then runs on each image in turn,
+  on this device. Each image gets a mask on its own grid and affine (`<name>.seg.nii.gz`), a labels
+  file (`<name>.seg.labels.json`) and a line in `prelabel.json`. That file lists the model and its
+  hash, the label list and mapping, and per image the status, the reason for a failure and the
+  voxels and mL per label. It holds no paths and no DICOM fields. The mask is the same as Review ›
+  Run gives, voxel for voxel. The labels mapping is applied by name, as in Review. If no mapping is
+  saved, or the saved one is out of date, the sheet says so and offers to check it. A damaged
+  image, or an image with values that are not numbers, fails with a plain reason, and the run goes
+  on. The sheet shows progress and the time left after the first image. "Stop after this image"
+  keeps the masks already written.
 - **Review › Run: match a model's labels to your label list (#128).** With a label list in use, a
   model of two or more labels opens "Match labels" when you press Run. Each of your labels gets a
   row; the model's labels are matched by name, by another name the list gives, by side written

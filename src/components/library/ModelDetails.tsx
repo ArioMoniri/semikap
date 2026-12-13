@@ -1,13 +1,14 @@
 /**
  * Library › Details (UX spec §3.5, §4): the selected model's summary, what it
  * takes and gives, where it is kept, its licence and source, and its ONNX
- * check. Actions: try it in Review, download its model record, compare
+ * check. Actions: try it in Review, label a folder with it (a radiology
+ * segmentation model: PrelabelSheet), download its model record, compare
  * encoders in Evaluate, and remove it (the confirmation names the
  * comparisons and monitored models that use it; they keep their results).
  */
 
 import { useEffect, useState } from 'react';
-import { Download, Play, Trash2 } from 'lucide-react';
+import { Download, FolderOpen, Play, Trash2 } from 'lucide-react';
 import { useAppStore } from '../../lib/state/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { useComparisonStore } from '../../lib/state/comparisonStore';
@@ -41,6 +42,8 @@ import { KeyValue } from '../ui/Panel';
 import { StatusDot, Tag } from '../ui/Tag';
 import { CollapsibleSection } from '../ui/Collapsible';
 import { toast } from '../ui/Toast';
+import { canLabelFolder } from '../../lib/prelabel/cases';
+import { PrelabelSheet } from './PrelabelSheet';
 
 const CHECK: Record<CheckState, { status: 'success' | 'warning' | 'danger' | 'neutral'; word: string }> = {
   passed: { status: 'success', word: 'Passed' },
@@ -136,6 +139,7 @@ export function ModelDetails({
   const slideOpen = useLibraryStore((s) => s.slideOpen);
   const loaded = useFoundationStore((s) => s.models.some((x) => x.info.sha256 === m.key));
   const [confirming, setConfirming] = useState(false);
+  const [labelling, setLabelling] = useState(false);
   const [usage, setUsage] = useState<ModelUsage | null>(null);
 
   // What uses the model is read when the confirmation opens: monitoring and
@@ -193,6 +197,11 @@ export function ModelDetails({
           <Button variant="primary" size="xs" onClick={() => onTry(m)} data-testid="library-try">
             <Play /> {tryLabel(m, { series: seriesOpen, slide: slideOpen })}
           </Button>
+          {canLabelFolder(m) && (
+            <Button size="xs" onClick={() => setLabelling(true)} data-testid="library-label-folder">
+              <FolderOpen /> Label a folder
+            </Button>
+          )}
           {entry && (
             <Button
               size="xs"
@@ -279,6 +288,7 @@ export function ModelDetails({
           <Trash2 /> Remove from Library…
         </Button>
       </div>
+      {labelling && <PrelabelSheet model={m} onClose={() => setLabelling(false)} />}
       {confirming && (
         <ConfirmDialog
           title={`Remove ${m.name}?`}

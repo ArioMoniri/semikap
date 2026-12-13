@@ -1,0 +1,397 @@
+/**
+ * "Label a folder" (#133) on real images, through the app's own inference
+ * worker code and the real ONNX runtime (WASM, in Node).
+ *
+ * The folder:
+ *   - examples/real/chest_ct.nii.gz: a real chest CT from the public archive
+ *     IDC (CC BY 4.0), 256 × 196 × 41, stored LPS (x and y run backwards);
+ *   - examples/CT_AVM.nii.gz: a real head and neck CT angiogram, 256 × 242 ×
+ *     154, stored RAS, uint8 with a scale factor;
+ *   - chest_upper20.nii.gz: the chest CT's upper 20 slices (21 to 40), cut
+ *     here and written with the affine that keeps them where they were;
+ *   - broken.nii.gz: the chest CT's first 4,000 bytes, a file that cannot be read.
+ *
+ * The model is the test kit's threshold graph (examples/threshold_seg.onnx:
+ * label 1 where the input is over 0.5) with a manifest that asks for RAS
+ * input, the chest CT's own voxel size and a 150 / 100 HU window, so the
+ * LPS file is reoriented on the way in and its mask must come back on its
+ * own grid; the head and neck CT is resampled to the chest's voxel size and
+ * back. Every expected label is worked out here, independently of the app
+ * (e2e/fixtures/prelabel.ts): the masks must equal it voxel for voxel.
+ */
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { InferenceApi, InferenceInputs } from '../src/workers/inference.worker';
+import type { PrelabelRecord } from '../src/lib/prelabel/report';
+import type { PrelabelModel } from '../src/lib/prelabel/label-case';
+import { countOnes, cutSlices, readNodeNifti, thresholdLabels, voxelMm3, type NodeNifti, type ThresholdModel } from '../e2e/fixtures/prelabel';
+
+const exposed: { api: InferenceApi | null } = { api: null };
+vi.mock('comlink', () => ({
+  expose: (api: InferenceApi) => void (exposed.api = api),
+  proxy: <T>(x: T) => x,
+}));
+// The worker's session: the real ONNX runtime, with its binary handed over (Node cannot fetch it).
+vi.mock('../src/lib/inference/ort', () => ({
+  createSession: async (bytes: Uint8Array) => {
+    const { ort } = await import('../src/lib/inference/ort-runtime');
+    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.wasmBinary = new Uint8Array(readFileSync('node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm'));
+    return { session: await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] }), provider: 'wasm', attempted: ['wasm'] };
+  },
+}));
+vi.mock('../src/lib/ohif/instance', () => ({ ohifBridge: { clearViewer: () => undefined, isOpening: () => false } }));
+vi.mock('../src/lib/foundation/runtime', () => ({ startedFoundationRuntime: () => ({ unload: async () => undefined }) }));
+
+const { parseManifest } = await import('../src/lib/inference/manifest');
+const { prelabelCases, PRELABEL_FILE } = await import('../src/lib/prelabel/cases');
+const { runPrelabel } = await import('../src/lib/prelabel/run');
+const { folderSink, ZipSink } = await import('../src/lib/prelabel/sinks');
+const { labelCase } = await import('../src/lib/prelabel/label-case');
+const { readNifti } = await import('../src/lib/ohif/volume-readers');
+const { parseLabelsSidecar } = await import('../src/lib/export/labels-sidecar');
+const { readZip } = await import('../src/lib/export/zip');
+
+const CHEST = 'examples/real/chest_ct.nii.gz';
+const HEAD = 'examples/CT_AVM.nii.gz';
+const ONNX = 'examples/threshold_seg.onnx';
+
+const chestBytes = readFileSync(CHEST);
+const files: Record<string, Buffer> = {
+  'chest_ct.nii.gz': chestBytes,
+  'CT_AVM.nii.gz': readFileSync(HEAD),
+  'chest_upper20.nii.gz': cutSlices(chestBytes, 21, 20),
+  'broken.nii.gz': chestBytes.subarray(0, 4000),
+};
+const images: Record<string, NodeNifti> = {
+  'chest_ct.nii.gz': readNodeNifti(files['chest_ct.nii.gz']!),
+  'CT_AVM.nii.gz': readNodeNifti(files['CT_AVM.nii.gz']!),
+  'chest_upper20.nii.gz': readNodeNifti(files['chest_upper20.nii.gz']!),
+};
+
+const chest = images['chest_ct.nii.gz']!;
+/** The chest CT's own voxel size, from its affine. */
+const chestSpacing = [0, 1, 2].map((c) => Math.hypot(chest.srow[0]![c]!, chest.srow[1]![c]!, chest.srow[2]![c]!)) as [number, number, number];
+const THRESHOLD: ThresholdModel = { orientation: 'RAS', spacing: chestSpacing, window: { level: 150, width: 100 } };
+
+const onnx = new Uint8Array(readFileSync(ONNX));
+const sha = createHash('sha256').update(onnx).digest('hex');
+const rawManifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8')) as Record<string, unknown>;
+function thresholdModel(over: Record<string, unknown> = {}): PrelabelModel {
+  const manifest = parseManifest({
+    ...rawManifest,
+    name: 'Threshold 150 HU (test)',
+    orientation: 'RAS',
+    spacing: chestSpacing,
+    normalization: { type: 'window', level: 150, width: 100 },
+    ...over,
+    sha256: sha,
+  });
+  return { hash: sha, bytes: onnx as PrelabelModel['bytes'], manifest };
+}
+
+const infer = (inputs: InferenceInputs) => exposed.api!.run(inputs, () => {});
+
+/** An in-memory folder (the File System Access handle's shape), with the order things were done in. */
+function memoryFolder(log: string[] = []) {
+  const written = new Map<string, Uint8Array>();
+  const dir = {
+    async getFileHandle(name: string) {
+      return {
+        async createWritable() {
+          let data = new Uint8Array();
+          return {
+            write: async (d: Uint8Array) => void (data = new Uint8Array(d)),
+            close: async () => {
+              written.set(name, data);
+              log.push(`write ${name}`);
+            },
+          };
+        },
+      };
+    },
+  };
+  return { written, sink: folderSink(dir), log };
+}
+
+const text = (b: Uint8Array) => new TextDecoder().decode(b);
+const sameAffine = (a: number[][], b: number[][]) => a.slice(0, 3).every((row, r) => row.every((v, c) => Math.abs(v - b[r]![c]!) < 1e-4));
+
+beforeAll(async () => {
+  await import('../src/workers/inference.worker');
+});
+
+describe('a folder of three real CTs and one broken file (criteria 2, 3, 4, 6)', () => {
+  const log: string[] = [];
+  const folder = memoryFolder(log);
+  let record: PrelabelRecord;
+  const rss: number[] = [];
+  const heap: number[] = [];
+  const expected = new Map(Object.entries(images).map(([name, img]) => [name, thresholdLabels(img, THRESHOLD)]));
+
+  beforeAll(async () => {
+    const cases = prelabelCases(Object.keys(files));
+    rss.push(process.memoryUsage().rss);
+    heap.push(process.memoryUsage().heapUsed + process.memoryUsage().arrayBuffers);
+    const res = await runPrelabel({
+      cases,
+      read: async (c) => {
+        log.push(`read ${c.imageName}`);
+        return new Uint8Array(files[c.imageName]!);
+      },
+      model: thresholdModel(),
+      mapping: null,
+      infer,
+      sink: folder.sink,
+      appVersion: 'test',
+      onProgress: () => {
+        // With node --expose-gc, collect first, so the figures show what is still held.
+        (globalThis as { gc?: () => void }).gc?.();
+        const u = process.memoryUsage();
+        rss.push(u.rss);
+        heap.push(u.heapUsed + u.arrayBuffers);
+      },
+    });
+    record = res.record;
+  }, 600_000);
+
+  afterAll(() => {
+    const mb = (x: number) => Math.round(x / 2 ** 20);
+    console.log(`[prelabel] RSS before the run ${mb(rss[0]!)} MB, peak during it ${mb(Math.max(...rss))} MB, after ${mb(rss[rss.length - 1]!)} MB; JS heap + array buffers ${mb(heap[0]!)} MB before, peak ${mb(Math.max(...heap))} MB, after ${mb(heap[heap.length - 1]!)} MB; per step ${heap.map(mb).join(", ")}`);
+  });
+
+  it('writes three masks, their labels files and one prelabel.json', () => {
+    expect([...folder.written.keys()].filter((n) => n !== PRELABEL_FILE).sort()).toEqual([
+      'CT_AVM.seg.labels.json',
+      'CT_AVM.seg.nii.gz',
+      'chest_ct.seg.labels.json',
+      'chest_ct.seg.nii.gz',
+      'chest_upper20.seg.labels.json',
+      'chest_upper20.seg.nii.gz',
+    ]);
+    expect(folder.written.has(PRELABEL_FILE)).toBe(true);
+  });
+
+  it('one case at a time: each image is read only after the previous case was written', () => {
+    const reads = log.filter((l) => l.startsWith('read'));
+    expect(reads).toEqual(['read broken.nii.gz', 'read chest_ct.nii.gz', 'read chest_upper20.nii.gz', 'read CT_AVM.nii.gz']);
+    expect(log.indexOf('read chest_upper20.nii.gz')).toBeGreaterThan(log.indexOf('write chest_ct.seg.labels.json'));
+    expect(log.indexOf('read CT_AVM.nii.gz')).toBeGreaterThan(log.indexOf('write chest_upper20.seg.labels.json'));
+  });
+
+  it.each(Object.keys(images))('%s: the mask has the image’s grid and affine, read back with the app’s NIfTI reader', async (name) => {
+    const stem = name.replace('.nii.gz', '');
+    const mask = await readNifti(folder.written.get(`${stem}.seg.nii.gz`)!);
+    const image = await readNifti(new Uint8Array(files[name]!));
+    expect(mask.dims).toEqual(image.dims);
+    expect(sameAffine(mask.affineRas, image.affineRas)).toBe(true);
+    // And by hand: the sform rows are the image's, bit for bit.
+    const byHand = readNodeNifti(folder.written.get(`${stem}.seg.nii.gz`)!);
+    expect(byHand.srow).toEqual(images[name]!.srow);
+    expect(byHand.datatype).toBe(2);
+  });
+
+  it.each(Object.keys(images))('%s: the mask is the threshold of the image, voxel for voxel', (name) => {
+    const stem = name.replace('.nii.gz', '');
+    const labels = readNodeNifti(folder.written.get(`${stem}.seg.nii.gz`)!).values;
+    const want = expected.get(name)!;
+    let differ = 0;
+    for (let i = 0; i < want.length; i++) if (labels[i] !== want[i]) differ++;
+    expect(differ).toBe(0);
+    expect(countOnes(want)).toBeGreaterThan(1000);
+  });
+
+  it('the chest CT (LPS) and its cut: no resampling, so the mask is exactly "over 150 HU" on the file grid', () => {
+    for (const name of ['chest_ct.nii.gz', 'chest_upper20.nii.gz']) {
+      const img = images[name]!;
+      const want = expected.get(name)!;
+      expect(want.every((l, i) => l === (img.values[i]! > 150 ? 1 : 0)), name).toBe(true);
+    }
+    // The cut is the chest CT's slices 21 to 40, voxel for voxel.
+    const per = chest.dims[0] * chest.dims[1];
+    const whole = expected.get('chest_ct.nii.gz')!;
+    const cut = expected.get('chest_upper20.nii.gz')!;
+    expect(Buffer.from(cut).equals(Buffer.from(whole.subarray(21 * per, 41 * per)))).toBe(true);
+  });
+
+  it('prelabel.json: the model, its file hash, per case per label voxels and mL, and the failed case with its reason', () => {
+    const r = JSON.parse(text(folder.written.get(PRELABEL_FILE)!)) as PrelabelRecord;
+    expect(r).toEqual(record);
+    expect(r.model).toEqual({ name: 'Threshold 150 HU (test)', version: '1.0.0', sha256: sha });
+    expect(r.labelList).toBeNull();
+    expect(r.counts).toEqual({ done: 3, failed: 1, notStarted: 0 });
+    expect(r.endedAt).not.toBeNull();
+    const broken = r.cases.find((c) => c.image === 'broken.nii.gz')!;
+    expect(broken.status).toBe('failed');
+    expect(broken.reason).toBe('The file could not be read as a NIfTI image: it is damaged or cut short.');
+    expect(broken.mask).toBeUndefined();
+    for (const [name, img] of Object.entries(images)) {
+      const c = r.cases.find((x) => x.image === name)!;
+      const voxels = countOnes(expected.get(name)!);
+      expect(c.status).toBe('done');
+      expect(c.labels).toHaveLength(1);
+      expect(c.labels![0]).toMatchObject({ value: 1, name: 'bright_voxels', voxels });
+      expect(c.labels![0]!.volumeMl).toBeCloseTo((voxels * voxelMm3(img.srow)) / 1000, 6);
+    }
+    expect(JSON.stringify(r)).not.toMatch(/examples|\/home|PatientName|PatientID/);
+  });
+
+  it('each labels file (tamias.labels.v1) names the label and gives the same voxels', () => {
+    for (const name of Object.keys(images)) {
+      const stem = name.replace('.nii.gz', '');
+      const side = parseLabelsSidecar(JSON.parse(text(folder.written.get(`${stem}.seg.labels.json`)!)));
+      expect(side.labels.map((l) => [l.value, l.name, l.voxels, l.origin])).toEqual([[1, 'bright_voxels', countOnes(expected.get(name)!), 'automatic']]);
+      expect(side.mask.size).toEqual(images[name]!.dims);
+    }
+  });
+});
+
+describe('Cancel (criterion 5)', () => {
+  it('stops after the case under way; its files stay; the summary lists done, failed and not started', async () => {
+    const folder = memoryFolder();
+    let started = 0;
+    const res = await runPrelabel({
+      cases: prelabelCases(['broken.nii.gz', 'chest_upper20.nii.gz', 'chest_ct.nii.gz', 'CT_AVM.nii.gz']),
+      read: async (c) => {
+        started++;
+        return new Uint8Array(files[c.imageName]!);
+      },
+      model: thresholdModel(),
+      mapping: null,
+      infer,
+      sink: folder.sink,
+      appVersion: 'test',
+      // Cancel is pressed while the second case runs.
+      shouldCancel: () => started >= 2,
+    });
+    expect(started).toBe(2);
+    expect(res.entries.map((e) => [e.case.imageName, e.status])).toEqual([
+      ['broken.nii.gz', 'failed'],
+      ['chest_ct.nii.gz', 'done'],
+      ['chest_upper20.nii.gz', 'not started'],
+      ['CT_AVM.nii.gz', 'not started'],
+    ]);
+    expect([...folder.written.keys()].sort()).toEqual(['chest_ct.seg.labels.json', 'chest_ct.seg.nii.gz', PRELABEL_FILE]);
+    expect(res.record.cancelled).toBe(true);
+    expect(res.record.counts).toEqual({ done: 1, failed: 1, notStarted: 2 });
+  }, 300_000);
+});
+
+describe('cases that fail with a plain reason while the run goes on', () => {
+  /** A tiny float32 NIfTI-1 (MADE UP, 2 × 2 × 2) with one voxel that is not a number. */
+  function nanImage(): Uint8Array {
+    const b = new Uint8Array(352 + 8 * 4);
+    const v = new DataView(b.buffer);
+    v.setInt32(0, 348, true);
+    [3, 2, 2, 2, 1, 1, 1, 1].forEach((d, i) => v.setInt16(40 + 2 * i, d, true));
+    v.setInt16(70, 16, true);
+    v.setInt16(72, 32, true);
+    [1, 1, 1, 1].forEach((p, i) => v.setFloat32(76 + 4 * i, p, true));
+    v.setFloat32(108, 352, true);
+    [0, 200, 300, NaN, 0, 0, 400, 0].forEach((x, i) => v.setFloat32(352 + 4 * i, x, true));
+    return b;
+  }
+
+  it('an image with values that are not numbers is not run; the next case is', async () => {
+    const folder = memoryFolder();
+    const all: Record<string, Uint8Array> = { 'a_nan.nii': nanImage(), 'b.nii.gz': new Uint8Array(files['chest_upper20.nii.gz']!) };
+    const res = await runPrelabel({ cases: prelabelCases(Object.keys(all)), read: async (c) => all[c.imageName]!, model: thresholdModel(), mapping: null, infer, sink: folder.sink, appVersion: 'test' });
+    expect(res.entries.map((e) => [e.status, e.reason])).toEqual([
+      ['failed', 'The image holds 1 voxels that are not numbers; it was not run.'],
+      ['done', undefined],
+    ]);
+  }, 300_000);
+
+  it('a model that names labels above 255: every case fails with the reason, and the run ends', async () => {
+    const folder = memoryFolder();
+    const model = thresholdModel({ output: { type: 'segmentation', labels: { 0: 'background', 1: 'a', 300: 'b' } } });
+    const res = await runPrelabel({ cases: prelabelCases(['x.nii.gz', 'y.nii.gz']), read: async () => new Uint8Array(files['chest_upper20.nii.gz']!), model, mapping: null, infer, sink: folder.sink, appVersion: 'test' });
+    expect(res.entries.map((e) => e.reason)).toEqual([
+      'The model names label 300; a mask file holds labels 0 to 255 only.',
+      'The model names label 300; a mask file holds labels 0 to 255 only.',
+    ]);
+    expect(res.record.counts).toEqual({ done: 0, failed: 2, notStarted: 0 });
+  });
+
+  it('a model that returns more than 256 classes (refused by the sliding window): the case fails with the reason, the next one runs', async () => {
+    const folder = memoryFolder();
+    let n = 0;
+    const flaky = async (inputs: InferenceInputs) => {
+      if (n++ === 0) throw new Error('The model returns 300 classes; a mask holds at most 256 (labels 0 to 255).');
+      return infer(inputs);
+    };
+    const res = await runPrelabel({ cases: prelabelCases(['x.nii.gz', 'y.nii.gz']), read: async () => new Uint8Array(files['chest_upper20.nii.gz']!), model: thresholdModel(), mapping: null, infer: flaky, sink: folder.sink, appVersion: 'test' });
+    expect(res.entries.map((e) => [e.status, e.reason])).toEqual([
+      ['failed', 'The model returns 300 classes; a mask holds at most 256 (labels 0 to 255).'],
+      ['done', undefined],
+    ]);
+  }, 300_000);
+});
+
+describe('time left (criterion 7)', () => {
+  it('is empty until the first mask is written, then the time per case times the cases left', async () => {
+    let t = 0;
+    const seen: string[] = [];
+    const all: Record<string, Uint8Array> = {
+      'a_broken.nii.gz': new Uint8Array(files['broken.nii.gz']!),
+      'b.nii.gz': new Uint8Array(files['chest_upper20.nii.gz']!),
+      'c.nii.gz': new Uint8Array(files['chest_upper20.nii.gz']!),
+      'd.nii.gz': new Uint8Array(files['chest_upper20.nii.gz']!),
+    };
+    await runPrelabel({
+      cases: prelabelCases(Object.keys(all)),
+      // Each image takes two minutes to read on this clock.
+      read: async (c) => ((t += 120_000), all[c.imageName]!),
+      model: thresholdModel(),
+      mapping: null,
+      infer,
+      sink: memoryFolder().sink,
+      appVersion: 'test',
+      clock: () => t,
+      onProgress: (p) => seen.push(`${p.current === null ? '-' : p.current} ${p.timeLeft}`),
+    });
+    expect(seen).toEqual([
+      '- ',
+      '0 ',
+      // The broken file failed: no estimate from it.
+      '- ',
+      '1 ',
+      '- about 4 min left',
+      '2 about 4 min left',
+      '- about 2 min left',
+      '3 about 2 min left',
+      '- ',
+      '- ',
+    ]);
+  }, 300_000);
+});
+
+describe('the zip, when the browser cannot write to a folder (criterion 2)', () => {
+  it('holds the same masks, labels files and record as a folder would', async () => {
+    const zip = new ZipSink();
+    const res = await runPrelabel({
+      cases: prelabelCases(['chest_upper20.nii.gz', 'broken.nii.gz']),
+      read: async (c) => new Uint8Array(files[c.imageName]!),
+      model: thresholdModel(),
+      mapping: null,
+      infer,
+      sink: zip,
+      appVersion: 'test',
+    });
+    const entries = await readZip(new Uint8Array(await zip.finish().arrayBuffer()));
+    expect([...entries.keys()]).toEqual(['chest_upper20.seg.nii.gz', 'chest_upper20.seg.labels.json', PRELABEL_FILE]);
+    expect(JSON.parse(text(entries.get(PRELABEL_FILE)!))).toEqual(res.record);
+    const labels = readNodeNifti(entries.get('chest_upper20.seg.nii.gz')!).values;
+    const want = thresholdLabels(images['chest_upper20.nii.gz']!, THRESHOLD);
+    expect(labels.every((l, i) => l === want[i])).toBe(true);
+  }, 300_000);
+});
+
+describe('one case, alone', () => {
+  it('labelCase on the LPS chest CT keeps the file’s grid and gives the labels and their table', async () => {
+    const r = await labelCase(new Uint8Array(chestBytes), thresholdModel(), null, infer, 'test');
+    expect(r.dims).toEqual([256, 196, 41]);
+    expect(r.stats.map((s) => [s.index, s.voxels])).toEqual([[1, countOnes(thresholdLabels(chest, THRESHOLD))]]);
+  }, 300_000);
+});
