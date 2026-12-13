@@ -169,7 +169,7 @@ export interface OhifWindowLike {
   performance?: { timeOrigin: number };
   /** Paused in a background tab, as cornerstone's drawing is. */
   requestAnimationFrame?(callback: () => void): unknown;
-  document?: { visibilityState?: string };
+  document?: { visibilityState?: string; readyState?: string };
   focus?(): void;
   console?: { error(...args: unknown[]): void };
   PopStateEvent?: typeof PopStateEvent;
@@ -180,6 +180,10 @@ export interface OhifWindowLike {
   __tamiasStudies?: string[];
   /** Failed requests to the IDC image proxy (ohif/tamias-boot.js): HTTP status, 0 = network error. */
   __tamiasHttpErrors?: Array<{ status: number; at: number }>;
+  /** Set by ohif/tamias-boot.js, the document's first script: it ran. */
+  __tamiasBoot?: boolean;
+  /** Viewer scripts and stylesheets of this document that failed to load (ohif/tamias-boot.js). */
+  __tamiasAssetFailures?: Array<{ url: string; at: number }>;
 }
 
 /** Registry the boot shim reads manifests from (lives on the shell window). */
@@ -462,16 +466,13 @@ export class OhifBridge {
   /** How often a wait that shows a sign of trouble asks whether the connection dropped. */
   private static readonly OFFLINE_CHECK_MS = 1_000;
 
-  /** With viewer files missing offline, this long without progress means the open cannot finish. */
-  offlineStallMs = 8_000;
-
   /** When a viewer script or stylesheet last failed to load (0: never). */
   private assetFailedAt = 0;
 
   /**
    * Fail with the plain "connect once" message when there is a sign the open
-   * cannot finish (`evidence`: a viewer file failed to load, or nothing moved
-   * for a while) and the viewer is offline with files missing. Marks the
+   * cannot finish (`evidence`: a viewer file failed to load, or the browser's
+   * error page) and the viewer is offline with files missing. Marks the
    * viewer unavailable, so the shell reloads it when the connection is back
    * (OhifViewer).
    */
@@ -493,13 +494,43 @@ export class OhifBridge {
     }
   }
 
-  /** When the viewer's current document started loading (`fallback` when unknown). */
-  private startedAt(fallback: number): number {
+  /** When a script or stylesheet of the viewer last failed to load (0: never), as the bridge or the document's boot script saw it. */
+  private lastAssetFailure(): number {
+    let boot = 0;
     try {
-      const origin = this.getWindow()?.performance?.timeOrigin;
-      return typeof origin === 'number' && origin > 0 ? Math.min(origin, fallback) : fallback;
+      const list = this.getWindow()?.__tamiasAssetFailures;
+      boot = list?.length ? list[list.length - 1]!.at : 0;
     } catch {
-      return fallback;
+      /* the browser's error page */
+    }
+    return Math.max(this.assetFailedAt, boot);
+  }
+
+  /**
+   * The viewer's current document shows it cannot start: the browser's error
+   * page, a viewer file that failed to load (this document's, or any since
+   * `since`), or a document that finished loading without its first script
+   * (tamias-boot.js) having run. Not the time it has taken: under load a
+   * document that starts fine can take well over 8 s (#124).
+   */
+  private cannotStart(since: number): boolean {
+    if (this.errorPageShown() || this.assetFailedAt >= since) return true;
+    try {
+      const w = this.getWindow();
+      if (!w || !w.location.pathname.startsWith(OHIF_ROOT)) return false;
+      if (w.__tamiasAssetFailures?.length) return true;
+      return w.document?.readyState === 'complete' && !w.__tamiasBoot;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The viewer shows a new document, not the one a restart replaces (marked with __tamiasStudies). */
+  private freshDocument(): boolean {
+    try {
+      return this.getWindow()?.__tamiasStudies === undefined;
+    } catch {
+      return false;
     }
   }
 
@@ -513,9 +544,7 @@ export class OhifBridge {
       // Offline while the viewer is still starting: fail once it shows it cannot start.
       if (Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
         checked = Date.now();
-        await this.failIfAssetsMissing(
-          this.errorPageShown() || this.assetFailedAt >= t0 || Date.now() - this.startedAt(t0) >= this.offlineStallMs
-        );
+        await this.failIfAssetsMissing(this.cannotStart(t0));
       }
       await sleep(100);
     }
@@ -555,9 +584,11 @@ export class OhifBridge {
       // isReady() first: it reads nothing from the browser's error page (another origin).
       if (this.isReady() && this.getWindow()?.__tamiasStudies === undefined) break;
       if (Date.now() - t0 > 60_000) throw new Error('Timed out waiting for the OHIF viewer to restart');
+      this.watchErrors();
       if (Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
         checked = Date.now();
-        await this.failIfAssetsMissing(this.errorPageShown() || Date.now() - t0 >= this.offlineStallMs);
+        // The old document is still on screen until the new one replaces it: only the new one's failures count.
+        await this.failIfAssetsMissing(this.errorPageShown() || (this.freshDocument() && this.cannotStart(t0)));
       }
       await sleep(100);
     }
@@ -628,15 +659,23 @@ export class OhifBridge {
     const wanted = seriesUIDs.length ? ofStudy.filter((d) => seriesUIDs.includes(d.SeriesInstanceUID)) : ofStudy;
     const errors = [...new Set(this.viewerErrors)].slice(-3).join('; ');
     const waited = `${Math.round(waitedMs / 1000)} s`;
+    // A requested series that has not arrived yet may be the image series an
+    // annotation labels: on a slow connection the SEG's few instances arrive
+    // well before the CT's (#124).
+    const missing = seriesUIDs.filter((u) => !ofStudy.some((d) => d.SeriesInstanceUID === u));
     if (wanted.length > 0 && wanted.every((d) => OVERLAY_MODALITIES.has(String(d.Modality)) && !d.imageIds?.length)) {
       const kinds = [...new Set(wanted.map((d) => (d.Modality === 'SEG' ? 'DICOM-SEG' : String(d.Modality))))].join(' / ');
-      return `the viewer loaded only a ${kinds} series, which has no images of its own. Open it together with the image series it labels.`;
+      if (missing.length === 0) {
+        return `the viewer loaded only a ${kinds} series, which has no images of its own. Open it together with the image series it labels.`;
+      }
+      // Counts only: series identifiers stay out of messages, which can end up in a log.
+      return `only the ${kinds} series arrived within ${waited}; ${missing.length} of the ${seriesUIDs.length} series asked for did not, so there is no image to show it on. Try again.`;
     }
     if (errors) return `the viewer failed while loading the study (${errors}).`;
     if (ofStudy.length === 0) {
       return `no series information arrived within ${waited}. The network may be down, or the IDC proxy's daily quota for this network may be used up.`;
     }
-    return `the series information arrived but no image was displayed within ${waited}. The image server may be slow or refusing requests; try again.`;
+    return `the series information arrived but no image was displayed within ${waited}. The images may still be loading or could not be read; try again.`;
   }
 
   /**
@@ -673,7 +712,8 @@ export class OhifBridge {
       this.checkCurrent(seq);
       this.watchErrors();
       const ds = this.tryActiveDisplaySet();
-      const now = `${this.displaySetCount()}|${ds?.displaySetInstanceUID ?? ''}`;
+      // Progress: a display set arrived or was rebuilt, or the active one changed.
+      const now = `${this.displaySetKey(studyUID)}|${ds?.displaySetInstanceUID ?? ''}`;
       if (now !== progress) {
         progress = now;
         movedAt = Date.now();
@@ -685,11 +725,13 @@ export class OhifBridge {
         if (!s?.cornerstoneViewportService || vp?.getCurrentImageId?.()) return ds;
       }
       // The connection may drop while OHIF loads the study: if a viewer file
-      // then fails to load, or nothing moves for a while, say so plainly.
-      // A file that just failed is checked at once, not at the next tick.
-      if (this.unavailable || this.assetFailedAt > checked || Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
+      // then fails to load, say so plainly. A file that just failed is
+      // checked at once, not at the next tick. Nothing moving for a while is
+      // no sign: under load a study that opens fine can take that long (#124).
+      const failedAt = this.lastAssetFailure();
+      if (this.unavailable || failedAt > checked || Date.now() - checked >= OhifBridge.OFFLINE_CHECK_MS) {
         checked = Date.now();
-        await this.failIfAssetsMissing(this.assetFailedAt >= t0 || Date.now() - movedAt >= this.offlineStallMs);
+        await this.failIfAssetsMissing(failedAt >= t0);
       }
       const failure = this.proxyFailureSince(t0);
       if (failure) throw failure;
@@ -697,8 +739,10 @@ export class OhifBridge {
       if (waited > timeoutMs) {
         throw new Error(`Timed out waiting for OHIF to display the study: ${this.stallReason(studyUID, seriesUIDs, waited)}`);
       }
-      // Only annotation series and no image: waiting longer will not help.
-      if (waited > 5_000 && this.stallReason(studyUID, seriesUIDs, waited).includes('no images of its own')) {
+      // Only annotation series and no image, every series asked for there, and
+      // nothing new for 5 s: waiting longer will not help. Not for a whole
+      // study (no series list): its image series may still be on its way.
+      if (seriesUIDs.length > 0 && Date.now() - movedAt > 5_000 && this.stallReason(studyUID, seriesUIDs, waited).includes('no images of its own')) {
         throw new Error(`The study cannot be shown: ${this.stallReason(studyUID, seriesUIDs, waited)}`);
       }
       await sleep(150);
@@ -1072,12 +1116,20 @@ export class OhifBridge {
     return ds;
   }
 
-  /** How many display sets OHIF has (0 while it restarts). */
-  private displaySetCount(): number {
+  /**
+   * The display sets OHIF has of `studyUID`, by UID ('' while it restarts):
+   * changes when a series of the study arrives, and when OHIF rebuilds one
+   * with a new UID. Other studies' display sets are no progress of this open.
+   */
+  private displaySetKey(studyUID: string): string {
     try {
-      return this.getWindow()?.services?.displaySetService.getActiveDisplaySets().length ?? 0;
+      const sets = this.getWindow()?.services?.displaySetService.getActiveDisplaySets() ?? [];
+      return sets
+        .filter((d) => d.StudyInstanceUID === studyUID)
+        .map((d) => d.displaySetInstanceUID)
+        .join(',');
     } catch {
-      return 0;
+      return '';
     }
   }
 
