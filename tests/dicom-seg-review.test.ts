@@ -109,7 +109,11 @@ describe('H2: a SEG on a coarser grid is placed as nearest-neighbour resampling 
     const frames = Array.from({ length: 11 }, (_, k) => ({ segment: 1, position: at4(k), pixels: ones(16) }));
     const out = readDicomSeg(segFile({ ...fourByFour, spacingBetweenSlices: -1.003, frames }), T4);
     expect(Array.from(out.mask)).toEqual(ones(64));
-    expect(out.note).toBe('The file gives its Spacing Between Slices as 1.003 mm, but its frames lie 1 mm apart; 1 mm was used.');
+    // The open series holds 4 of the 11 slices; the other 7 are said to be left out (#192, S10).
+    expect(out.note).toBe(
+      'The file gives its Spacing Between Slices as 1.003 mm, but its frames lie 1 mm apart; 1 mm was used. ' +
+        '112 segmented voxels of this DICOM-SEG lie outside the series open in the viewer and were left out; 7 of its slices lie wholly outside it.'
+    );
     // 0.8 % off: refused.
     expect(() => readDicomSeg(segFile({ ...fourByFour, spacingBetweenSlices: 1.008, frames }), T4)).toThrow(/do not match its Spacing Between Slices/);
   });
@@ -169,7 +173,7 @@ describe('M4: overlapping segments', () => {
       { segment: 2, position: at4(0), pixels: ones(16) },
     ];
     expect(() => readDicomSeg(segFile({ ...fourByFour, segments, frames }), T4)).toThrow(
-      'Segment 1 (lesion) lies entirely inside segment 2 (liver) in this DICOM-SEG, and a reference holds one label per voxel; save the segments as separate files and score them one at a time.'
+      'Segment 1 lies entirely inside segment 2 in this DICOM-SEG, and a reference holds one label per voxel; save the segments as separate files and score them one at a time.'
     );
   });
 
@@ -183,7 +187,7 @@ describe('M4: overlapping segments', () => {
       const out = readDicomSeg(segFile({ ...fourByFour, segments, frames: order ? fr.reverse() : fr }), T4);
       expect(out.mask[5]).toBe(1);
       expect(out.mask[6]).toBe(2);
-      expect(out.note).toContain('Segment 1 (lesion) overlaps segment 2 (liver) in 1 voxel; segment 2 is kept there.');
+      expect(out.note).toContain('Segment 1 overlaps segment 2 in 1 voxel; segment 2 is kept there.');
     }
   });
 });

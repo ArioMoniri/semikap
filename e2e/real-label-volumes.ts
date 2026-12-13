@@ -44,6 +44,8 @@ export interface Ct {
   dims: [number, number, number];
   /** Voxel volume in mL. */
   voxelMl: number;
+  /** Voxel size in mm (x, y, z). */
+  spacing: [number, number, number];
   hu: Int16Array;
 }
 
@@ -61,7 +63,7 @@ export function readChestCt(): Ct {
   const n = dims[0] * dims[1] * dims[2];
   const hu = new Int16Array(n);
   for (let i = 0; i < n; i++) hu[i] = dv.getInt16(offset + 2 * i, true) * slope + inter;
-  return { dims, voxelMl: (pix[0]! * pix[1]! * pix[2]!) / 1000, hu };
+  return { dims, voxelMl: (pix[0]! * pix[1]! * pix[2]!) / 1000, spacing: [pix[0]!, pix[1]!, pix[2]!], hu };
 }
 
 export interface LabelCounts {

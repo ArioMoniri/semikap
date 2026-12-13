@@ -45,7 +45,7 @@ import type { SegMetrics } from '../metrics/segmentation';
 import { intraclassCorrelation } from '../agreement/icc';
 import { wilsonInterval } from './concordance';
 import { blandAltman } from '../plots/agreement';
-import { friedmanExactP, friedmanTest, imanDavenport, nemenyiCriticalDifference, pairwiseWilcoxonHolm } from '../stats/multi-model';
+import { friedmanOmnibus, nemenyiCriticalDifference, pairwiseWilcoxonHolm } from '../stats/multi-model';
 import { mulberry32 } from '../stats/paired-tests';
 import { csvNumber, csvText } from '../plots/export';
 import { zipStored } from '../export/zip';
@@ -91,7 +91,7 @@ export function runtimeSummary(records: readonly BenchmarkRecord[]): string {
  * derived (such an old record with equal voxel counts carries no voxel size);
  * callers count those cases rather than drop them silently.
  */
-function volumesMl(m: SegMetrics): { ref: number; pred: number } | null {
+export function volumesMl(m: SegMetrics): { ref: number; pred: number } | null {
   if (Number.isFinite(m.refVolumeMl) && Number.isFinite(m.predVolumeMl)) return { ref: m.refVolumeMl!, pred: m.predVolumeMl! };
   const dv = m.predVoxels - m.refVoxels;
   if (!dv || !Number.isFinite(m.volumeDiffMl)) return null;
@@ -369,7 +369,7 @@ function structureNames(records: readonly BenchmarkRecord[]): { names: Map<strin
 }
 
 /** The records that score structure `id`, each reduced to that one entry (as label 1), so a matrix never mixes structures. */
-function projectStructure(records: readonly BenchmarkRecord[], id: string): BenchmarkRecord[] {
+export function projectStructure(records: readonly BenchmarkRecord[], id: string): BenchmarkRecord[] {
   const out: BenchmarkRecord[] = [];
   for (const r of records) {
     const m = r.segmentation?.find((x) => structureOf(r, x.label).id === id);
@@ -384,6 +384,18 @@ const byStructure = (a: string, b: string) => {
   const ib = STRUCTURE_ORDER.indexOf(b);
   return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
 };
+
+/**
+ * The structures the records score, named and ordered as the report names
+ * them (masked, file-name-safe; whole liver and tumour first), with whether
+ * a structure means the same thing in every dataset. Pick one and pass its id
+ * to {@link projectStructure}.
+ */
+export function structureChoices(records: readonly BenchmarkRecord[]): { id: string; name: string; fixed: boolean }[] {
+  const seg = records.filter((r) => r.task === 'segmentation');
+  const { names, refs } = structureNames(seg);
+  return [...names].map(([id, name]) => ({ id, name, fixed: refs.get(id)!.fixed })).sort((a, b) => byStructure(a.name, b.name));
+}
 
 /** 3 significant figures, trailing zeros dropped (0.0496, 0.05, 0.0167). */
 const sig3 = (v: number) => String(Number(v.toPrecision(3)));
@@ -416,18 +428,15 @@ function reportFiles(
   const model = (key: string) => mdText(shown.get(key)?.bare ?? bareModel(sanitizeFreeText(key)));
   // The omnibus test that gates Nemenyi: the exact permutation p when it can be enumerated, else Iman-Davenport.
   const omnibus = (values: readonly (readonly number[])[], higherIsBetter: boolean) => {
-    const fr = friedmanTest(values, higherIsBetter);
-    const id = imanDavenport(fr);
-    const exactP = friedmanExactP(values);
+    const { friedman: fr, imanDavenport: id, exactP, p: gateP, rejects } = friedmanOmnibus(values, higherIsBetter);
     const idText =
       id.statistic === Infinity
         ? `Iman-Davenport F(${id.df1}, ${id.df2}) = ∞, p not estimable (every case ranks the models the same way)`
         : `Iman-Davenport F(${id.df1}, ${id.df2}) = ${fmt(id.statistic, 2)}, ${pText(id.pValue)}`;
     const text = `Friedman χ²(${fr.df}) = ${fr.statistic.toFixed(2)}, ${pText(fr.pValue)}${exactP === null ? '' : `; exact permutation ${pText(exactP)}`}; ${idText}`;
-    const gateP = exactP ?? id.pValue;
     const gate = exactP !== null ? 'exact permutation p' : 'Iman-Davenport p';
     const notApplied = Number.isNaN(gateP) ? 'Nemenyi post-hoc not applied (no estimable omnibus p)' : `Nemenyi post-hoc not applied (${gate} ≥ 0.05)`;
-    return { fr, id, exactP, text, applied: gateP < 0.05, notApplied };
+    return { fr, id, exactP, text, applied: rejects, notApplied };
   };
   const describe = (xs: number[]) => {
     const s = [...xs].sort((a, b) => a - b);

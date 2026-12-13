@@ -504,11 +504,14 @@ function invertAffine(m: Affine): Affine {
 /**
  * Nearest-neighbour resample of a label volume (voxel→RAS affine, NIfTI
  * convention) onto a viewer series grid. Used to bring reference masks read
- * from files into the slice order and orientation OHIF uses.
+ * from files into the slice order and orientation OHIF uses. With `sampled`
+ * (one byte per source voxel), every source voxel read is marked 1, so a
+ * caller can tell which ones the target grid never reads.
  */
 export function resampleLabelsToGeometry(
   src: { labels: ArrayLike<number>; dims: Vec3; affineRas: Affine },
-  target: VolumeGeometry
+  target: VolumeGeometry,
+  sampled?: Uint8Array
 ): Uint8Array | Uint16Array {
   const m = multiply(invertAffine(affineRasToLps(src.affineRas)), geometryToAffine(target));
   const [sx, sy, sz] = src.dims;
@@ -527,7 +530,9 @@ export function resampleLabelsToGeometry(
         const y = Math.round(by + m[1]![0]! * i);
         const z = Math.round(bz + m[2]![0]! * i);
         if (x < 0 || y < 0 || z < 0 || x >= sx || y >= sy || z >= sz) continue;
-        out[o] = src.labels[x + sx * (y + sy * z)]!;
+        const s = x + sx * (y + sy * z);
+        out[o] = src.labels[s]!;
+        if (sampled) sampled[s] = 1;
       }
     }
   }

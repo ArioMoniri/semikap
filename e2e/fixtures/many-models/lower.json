@@ -1,0 +1,2962 @@
+[
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +5 HU:chest-ct-lower:slab-11",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +5 HU",
+      "version": "1",
+      "sha256": "1aa15c1af0f34edff4d122eb3e7305c791876b31504727f138ca5d5c890424cc"
+    },
+    "case": {
+      "caseId": "slab-11",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 820,
+      "totalMs": 970
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9954396992666543,
+        "nsd5Mm": 0.9995994330436926,
+        "label": 1,
+        "dice": 0.9375115548160184,
+        "iou": 0.8823734122150175,
+        "precision": 0.9350338045482484,
+        "recall": 0.940002471576866,
+        "f1": 0.9375115548160473,
+        "tp": 15213,
+        "fp": 1057,
+        "fn": 971,
+        "refVoxels": 16184,
+        "predVoxels": 16270,
+        "volumeDiffMl": 0.7451576585509128,
+        "refVolumeMl": 140.2282737905578,
+        "predVolumeMl": 140.97343144910872,
+        "volumetricSimilarity": 0.9973500955198127,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.09452476713900852
+      },
+      {
+        "nsd2Mm": 0.9973509933774835,
+        "nsd5Mm": 0.9986754966887417,
+        "label": 2,
+        "dice": 0.9827814569523406,
+        "iou": 0.9661458333308174,
+        "precision": 1,
+        "recall": 0.9661458333333334,
+        "f1": 0.9827814569536424,
+        "tp": 371,
+        "fp": 0,
+        "fn": 13,
+        "refVoxels": 384,
+        "predVoxels": 371,
+        "volumeDiffMl": -0.11264011117630077,
+        "refVolumeMl": 3.3272155916691917,
+        "predVolumeMl": 3.2145754804928908,
+        "volumetricSimilarity": 0.9827814569536651,
+        "hd95Mm": 0,
+        "assdMm": 0.055072772009767755
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -10 HU:chest-ct-lower:slab-11",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -10 HU",
+      "version": "1",
+      "sha256": "3b26495ea3b9b14ea98df4db551c8f325c084a89f5ac79da8b9e9f1365b767d2"
+    },
+    "case": {
+      "caseId": "slab-11",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 910,
+      "totalMs": 1060
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9879120530473683,
+        "nsd5Mm": 0.9981598400964498,
+        "label": 1,
+        "dice": 0.8659538690948042,
+        "iou": 0.7635966875559107,
+        "precision": 0.8899250081512879,
+        "recall": 0.8432402372713791,
+        "f1": 0.8659538690948316,
+        "tp": 13647,
+        "fp": 1688,
+        "fn": 2537,
+        "refVoxels": 16184,
+        "predVoxels": 15335,
+        "volumeDiffMl": -7.356265722206103,
+        "refVolumeMl": 140.2282737905578,
+        "predVolumeMl": 132.8720080683517,
+        "volumetricSimilarity": 0.973063866239412,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.21100709069155313
+      },
+      {
+        "nsd2Mm": 0.9925280199252802,
+        "nsd5Mm": 0.9937733499377335,
+        "label": 2,
+        "dice": 0.9564134495629435,
+        "iou": 0.9164677804274071,
+        "precision": 0.9164677804295943,
+        "recall": 1,
+        "f1": 0.9564134495641345,
+        "tp": 384,
+        "fp": 35,
+        "fn": 0,
+        "refVoxels": 384,
+        "predVoxels": 419,
+        "volumeDiffMl": 0.3032618377823482,
+        "refVolumeMl": 3.3272155916691917,
+        "predVolumeMl": 3.63047742945154,
+        "volumetricSimilarity": 0.9564134495641887,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.31193874141892586
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +20 HU:chest-ct-lower:slab-11",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +20 HU",
+      "version": "1",
+      "sha256": "477763f80f34ba34752c46d15af18f20afecceabb1de23f0990bdad0481e2f34"
+    },
+    "case": {
+      "caseId": "slab-11",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1040,
+      "totalMs": 1190
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9531225519380817,
+        "nsd5Mm": 0.9937642966816032,
+        "label": 1,
+        "dice": 0.7406386112242428,
+        "iou": 0.5881064941527451,
+        "precision": 0.7513510076927967,
+        "recall": 0.7302273850716757,
+        "f1": 0.740638611224266,
+        "tp": 11818,
+        "fp": 3911,
+        "fn": 4366,
+        "refVoxels": 16184,
+        "predVoxels": 15729,
+        "volumeDiffMl": -3.942403891170527,
+        "refVolumeMl": 140.2282737905578,
+        "predVolumeMl": 136.28586989938728,
+        "volumetricSimilarity": 0.9857424873875854,
+        "hd95Mm": 2.632812023162842,
+        "assdMm": 0.4675872700860977
+      },
+      {
+        "nsd2Mm": 0.9859154929577465,
+        "nsd5Mm": 0.9901408450704225,
+        "label": 2,
+        "dice": 0.9183098591536362,
+        "iou": 0.8489583333311226,
+        "precision": 1,
+        "recall": 0.8489583333333334,
+        "f1": 0.9183098591549296,
+        "tp": 326,
+        "fp": 0,
+        "fn": 58,
+        "refVoxels": 384,
+        "predVoxels": 326,
+        "volumeDiffMl": -0.5025481883250341,
+        "refVolumeMl": 3.3272155916691917,
+        "predVolumeMl": 2.8246674033441574,
+        "volumetricSimilarity": 0.9183098591550446,
+        "hd95Mm": 1.861679235167919,
+        "assdMm": 0.2623902591597117
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -30 HU:chest-ct-lower:slab-11",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -30 HU",
+      "version": "1",
+      "sha256": "50a4e2e2af24d4cc6a2108281cef5283c5114e4e196bec311463e9e4923d1d40"
+    },
+    "case": {
+      "caseId": "slab-11",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1310,
+      "totalMs": 1460
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.8909195775206373,
+        "nsd5Mm": 0.9812912295879744,
+        "label": 1,
+        "dice": 0.5228362351753534,
+        "iou": 0.3539460198154935,
+        "precision": 0.6274984857662023,
+        "recall": 0.44809688581314877,
+        "f1": 0.5228362351753721,
+        "tp": 7252,
+        "fp": 4305,
+        "fn": 8932,
+        "refVoxels": 16184,
+        "predVoxels": 11557,
+        "volumeDiffMl": -40.091214954826434,
+        "refVolumeMl": 140.2282737905578,
+        "predVolumeMl": 100.13705883573138,
+        "volumetricSimilarity": 0.8332071662881715,
+        "hd95Mm": 3.9492180347442627,
+        "assdMm": 0.9347716982517718
+      },
+      {
+        "nsd2Mm": 0.9632925472747497,
+        "nsd5Mm": 0.978865406006674,
+        "label": 2,
+        "dice": 0.8542825361503289,
+        "iou": 0.7456310679597172,
+        "precision": 0.7456310679611651,
+        "recall": 1,
+        "f1": 0.8542825361512792,
+        "tp": 384,
+        "fp": 131,
+        "fn": 0,
+        "refVoxels": 384,
+        "predVoxels": 515,
+        "volumeDiffMl": 1.135065735699646,
+        "refVolumeMl": 3.3272155916691917,
+        "predVolumeMl": 4.462281327368838,
+        "volumetricSimilarity": 0.8542825361514412,
+        "hd95Mm": 3.8552033258756517,
+        "assdMm": 0.8766682223386812
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +5 HU:chest-ct-lower:slab-12",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +5 HU",
+      "version": "1",
+      "sha256": "1aa15c1af0f34edff4d122eb3e7305c791876b31504727f138ca5d5c890424cc"
+    },
+    "case": {
+      "caseId": "slab-12",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 820,
+      "totalMs": 970
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9955188083817218,
+        "nsd5Mm": 0.9996528654380207,
+        "label": 1,
+        "dice": 0.9426912395859334,
+        "iou": 0.8915950334287911,
+        "precision": 0.93972568264754,
+        "recall": 0.945675573002406,
+        "f1": 0.9426912395859631,
+        "tp": 14936,
+        "fp": 958,
+        "fn": 858,
+        "refVoxels": 15794,
+        "predVoxels": 15894,
+        "volumeDiffMl": 0.866462393663852,
+        "refVolumeMl": 136.8490704552688,
+        "predVolumeMl": 137.71553284893264,
+        "volumetricSimilarity": 0.9968442312547338,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.08657886745118401
+      },
+      {
+        "nsd2Mm": 0.9958275382475661,
+        "nsd5Mm": 0.9986091794158554,
+        "label": 2,
+        "dice": 0.9819193324047539,
+        "iou": 0.9644808743143047,
+        "precision": 1,
+        "recall": 0.9644808743169399,
+        "f1": 0.9819193324061196,
+        "tp": 353,
+        "fp": 0,
+        "fn": 13,
+        "refVoxels": 366,
+        "predVoxels": 353,
+        "volumeDiffMl": -0.11264011117630077,
+        "refVolumeMl": 3.1712523608096985,
+        "predVolumeMl": 3.0586122496333976,
+        "volumetricSimilarity": 0.9819193324061447,
+        "hd95Mm": 0,
+        "assdMm": 0.04539867932172651
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -10 HU:chest-ct-lower:slab-12",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -10 HU",
+      "version": "1",
+      "sha256": "3b26495ea3b9b14ea98df4db551c8f325c084a89f5ac79da8b9e9f1365b767d2"
+    },
+    "case": {
+      "caseId": "slab-12",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 910,
+      "totalMs": 1060
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9876137595689457,
+        "nsd5Mm": 0.9981929887965305,
+        "label": 1,
+        "dice": 0.8634228077668343,
+        "iou": 0.759669306816167,
+        "precision": 0.8973570989551322,
+        "recall": 0.8319615043687476,
+        "f1": 0.8634228077668626,
+        "tp": 13140,
+        "fp": 1503,
+        "fn": 2654,
+        "refVoxels": 15794,
+        "predVoxels": 14643,
+        "volumeDiffMl": -9.972982151070937,
+        "refVolumeMl": 136.8490704552688,
+        "predVolumeMl": 126.87608830419785,
+        "volumetricSimilarity": 0.9621841837237585,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.21309810983972563
+      },
+      {
+        "nsd2Mm": 0.9896507115135834,
+        "nsd5Mm": 0.9987063389391979,
+        "label": 2,
+        "dice": 0.9469598965058901,
+        "iou": 0.8992628992606898,
+        "precision": 0.8992628992628993,
+        "recall": 1,
+        "f1": 0.9469598965071151,
+        "tp": 366,
+        "fp": 41,
+        "fn": 0,
+        "refVoxels": 366,
+        "predVoxels": 407,
+        "volumeDiffMl": 0.3552495814021793,
+        "refVolumeMl": 3.1712523608096985,
+        "predVolumeMl": 3.5265019422118775,
+        "volumetricSimilarity": 0.9469598965071837,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.0986915309724423
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +20 HU:chest-ct-lower:slab-12",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +20 HU",
+      "version": "1",
+      "sha256": "477763f80f34ba34752c46d15af18f20afecceabb1de23f0990bdad0481e2f34"
+    },
+    "case": {
+      "caseId": "slab-12",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1040,
+      "totalMs": 1190
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.95890146642655,
+        "nsd5Mm": 0.9942757910985336,
+        "label": 1,
+        "dice": 0.7570748649343724,
+        "iou": 0.6091073738680151,
+        "precision": 0.7692458502156581,
+        "recall": 0.7452830188679245,
+        "f1": 0.7570748649343967,
+        "tp": 11771,
+        "fp": 3531,
+        "fn": 4023,
+        "refVoxels": 15794,
+        "predVoxels": 15302,
+        "volumeDiffMl": -4.2629949768261515,
+        "refVolumeMl": 136.8490704552688,
+        "predVolumeMl": 132.58607547844264,
+        "volumetricSimilarity": 0.9841780293285315,
+        "hd95Mm": 1.861679235167919,
+        "assdMm": 0.429532043808619
+      },
+      {
+        "nsd2Mm": 0.976401179941003,
+        "nsd5Mm": 0.9926253687315634,
+        "label": 2,
+        "dice": 0.9203539822995275,
+        "iou": 0.8524590163911135,
+        "precision": 1,
+        "recall": 0.8524590163934426,
+        "f1": 0.9203539823008848,
+        "tp": 312,
+        "fp": 0,
+        "fn": 54,
+        "refVoxels": 366,
+        "predVoxels": 312,
+        "volumeDiffMl": -0.46788969257848007,
+        "refVolumeMl": 3.1712523608096985,
+        "predVolumeMl": 2.703362668231218,
+        "volumetricSimilarity": 0.9203539823010024,
+        "hd95Mm": 1.861679235167919,
+        "assdMm": 0.19260662606936946
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -30 HU:chest-ct-lower:slab-12",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -30 HU",
+      "version": "1",
+      "sha256": "50a4e2e2af24d4cc6a2108281cef5283c5114e4e196bec311463e9e4923d1d40"
+    },
+    "case": {
+      "caseId": "slab-12",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1310,
+      "totalMs": 1460
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.873914684786712,
+        "nsd5Mm": 0.9783314458286145,
+        "label": 1,
+        "dice": 0.5116647791619285,
+        "iou": 0.3437832902145618,
+        "precision": 0.6336013462976814,
+        "recall": 0.42908699506141573,
+        "f1": 0.511664779161948,
+        "tp": 6777,
+        "fp": 3919,
+        "fn": 9017,
+        "refVoxels": 15794,
+        "predVoxels": 10696,
+        "volumeDiffMl": -44.172252828983176,
+        "refVolumeMl": 136.8490704552688,
+        "predVolumeMl": 92.67681762628561,
+        "volumetricSimilarity": 0.8075500188750544,
+        "hd95Mm": 4.162841322135284,
+        "assdMm": 0.9928668732540759
+      },
+      {
+        "nsd2Mm": 0.9632183908045977,
+        "nsd5Mm": 0.9954022988505747,
+        "label": 2,
+        "dice": 0.8413793103438605,
+        "iou": 0.7261904761890353,
+        "precision": 0.7261904761904762,
+        "recall": 1,
+        "f1": 0.8413793103448275,
+        "tp": 366,
+        "fp": 138,
+        "fn": 0,
+        "refVoxels": 366,
+        "predVoxels": 504,
+        "volumeDiffMl": 1.1957181032561157,
+        "refVolumeMl": 3.1712523608096985,
+        "predVolumeMl": 4.3669704640658145,
+        "volumetricSimilarity": 0.8413793103450099,
+        "hd95Mm": 2.632812023162842,
+        "assdMm": 0.3495096713493098
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +5 HU:chest-ct-lower:slab-13",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +5 HU",
+      "version": "1",
+      "sha256": "1aa15c1af0f34edff4d122eb3e7305c791876b31504727f138ca5d5c890424cc"
+    },
+    "case": {
+      "caseId": "slab-13",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 820,
+      "totalMs": 970
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9963841037011769,
+        "nsd5Mm": 0.9994542043322531,
+        "label": 1,
+        "dice": 0.9425208937403737,
+        "iou": 0.8912903225805876,
+        "precision": 0.9378818737270875,
+        "recall": 0.9472060335961604,
+        "f1": 0.9425208937404059,
+        "tp": 13815,
+        "fp": 915,
+        "fn": 770,
+        "refVoxels": 14585,
+        "predVoxels": 14730,
+        "volumeDiffMl": 1.2563704708125853,
+        "refVolumeMl": 126.37354011587281,
+        "predVolumeMl": 127.6299105866854,
+        "volumetricSimilarity": 0.995053726761044,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.08665401539296334
+      },
+      {
+        "nsd2Mm": 0.9946308724832215,
+        "nsd5Mm": 1,
+        "label": 2,
+        "dice": 0.9718120805356083,
+        "iou": 0.9451697127912659,
+        "precision": 1,
+        "recall": 0.9451697127937336,
+        "f1": 0.9718120805369127,
+        "tp": 362,
+        "fp": 0,
+        "fn": 21,
+        "refVoxels": 383,
+        "predVoxels": 362,
+        "volumeDiffMl": -0.18195710266940893,
+        "refVolumeMl": 3.3185509677325533,
+        "predVolumeMl": 3.136593865063144,
+        "volumetricSimilarity": 0.9718120805369506,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.052654538115631276
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -10 HU:chest-ct-lower:slab-13",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -10 HU",
+      "version": "1",
+      "sha256": "3b26495ea3b9b14ea98df4db551c8f325c084a89f5ac79da8b9e9f1365b767d2"
+    },
+    "case": {
+      "caseId": "slab-13",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 910,
+      "totalMs": 1060
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9908312522297539,
+        "nsd5Mm": 0.9982875490545844,
+        "label": 1,
+        "dice": 0.8692115590438505,
+        "iou": 0.7686774356385179,
+        "precision": 0.9060617329862403,
+        "recall": 0.8352416866643813,
+        "f1": 0.8692115590438816,
+        "tp": 12182,
+        "fp": 1263,
+        "fn": 2403,
+        "refVoxels": 14585,
+        "predVoxels": 13445,
+        "volumeDiffMl": -9.877671287767912,
+        "refVolumeMl": 126.37354011587281,
+        "predVolumeMl": 116.4958688281049,
+        "volumetricSimilarity": 0.9593292900463803,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.19931376946292068
+      },
+      {
+        "nsd2Mm": 0.9826517967781908,
+        "nsd5Mm": 0.9925650557620818,
+        "label": 2,
+        "dice": 0.946716232960413,
+        "iou": 0.8988235294096498,
+        "precision": 0.9009433962264151,
+        "recall": 0.9973890339425587,
+        "f1": 0.9467162329615861,
+        "tp": 382,
+        "fp": 42,
+        "fn": 1,
+        "refVoxels": 383,
+        "predVoxels": 424,
+        "volumeDiffMl": 0.3552495814021793,
+        "refVolumeMl": 3.3185509677325533,
+        "predVolumeMl": 3.6738005491347323,
+        "volumetricSimilarity": 0.9491945477076218,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.13637010995047777
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +20 HU:chest-ct-lower:slab-13",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +20 HU",
+      "version": "1",
+      "sha256": "477763f80f34ba34752c46d15af18f20afecceabb1de23f0990bdad0481e2f34"
+    },
+    "case": {
+      "caseId": "slab-13",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1040,
+      "totalMs": 1190
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9572948802384831,
+        "nsd5Mm": 0.9893930465527401,
+        "label": 1,
+        "dice": 0.769524073624709,
+        "iou": 0.6253873457659234,
+        "precision": 0.7781828379136287,
+        "recall": 0.7610558793280768,
+        "f1": 0.7695240736247356,
+        "tp": 11100,
+        "fp": 3164,
+        "fn": 3485,
+        "refVoxels": 14585,
+        "predVoxels": 14264,
+        "volumeDiffMl": -2.7813442836609648,
+        "refVolumeMl": 126.37354011587281,
+        "predVolumeMl": 123.59219583221184,
+        "volumetricSimilarity": 0.9888730978543454,
+        "hd95Mm": 2.632812023162842,
+        "assdMm": 0.4392287938561977
+      },
+      {
+        "nsd2Mm": 0.9772727272727273,
+        "nsd5Mm": 0.9971590909090909,
+        "label": 2,
+        "dice": 0.9090909090896178,
+        "iou": 0.8333333333311632,
+        "precision": 0.9968847352024922,
+        "recall": 0.835509138381201,
+        "f1": 0.9090909090909091,
+        "tp": 320,
+        "fp": 1,
+        "fn": 63,
+        "refVoxels": 383,
+        "predVoxels": 321,
+        "volumeDiffMl": -0.5372066840715882,
+        "refVolumeMl": 3.3185509677325533,
+        "predVolumeMl": 2.7813442836609648,
+        "volumetricSimilarity": 0.9119318181819432,
+        "hd95Mm": 1.861679235167919,
+        "assdMm": 0.19123046760989626
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -30 HU:chest-ct-lower:slab-13",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -30 HU",
+      "version": "1",
+      "sha256": "50a4e2e2af24d4cc6a2108281cef5283c5114e4e196bec311463e9e4923d1d40"
+    },
+    "case": {
+      "caseId": "slab-13",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1310,
+      "totalMs": 1460
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.8719473882628911,
+        "nsd5Mm": 0.9752858878230637,
+        "label": 1,
+        "dice": 0.4977170862480418,
+        "iou": 0.33130716038365315,
+        "precision": 0.6396425495262704,
+        "recall": 0.40733630442235175,
+        "f1": 0.4977170862480626,
+        "tp": 5941,
+        "fp": 3347,
+        "fn": 8644,
+        "refVoxels": 14585,
+        "predVoxels": 9288,
+        "volumeDiffMl": -45.89651299237424,
+        "refVolumeMl": 126.37354011587281,
+        "predVolumeMl": 80.47702712349857,
+        "volumetricSimilarity": 0.7781175386419898,
+        "hd95Mm": 4.162841322135284,
+        "assdMm": 1.0217350952185926
+      },
+      {
+        "nsd2Mm": 0.9421768707482994,
+        "nsd5Mm": 0.9614512471655329,
+        "label": 2,
+        "dice": 0.863945578230313,
+        "iou": 0.7604790419146498,
+        "precision": 0.7635270541082164,
+        "recall": 0.9947780678851175,
+        "f1": 0.8639455782312925,
+        "tp": 381,
+        "fp": 118,
+        "fn": 2,
+        "refVoxels": 383,
+        "predVoxels": 499,
+        "volumeDiffMl": 1.0050963766500682,
+        "refVolumeMl": 3.3185509677325533,
+        "predVolumeMl": 4.323647344382621,
+        "volumetricSimilarity": 0.8684807256237319,
+        "hd95Mm": 5.802122364845343,
+        "assdMm": 0.8120474470233865
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +5 HU:chest-ct-lower:slab-14",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +5 HU",
+      "version": "1",
+      "sha256": "1aa15c1af0f34edff4d122eb3e7305c791876b31504727f138ca5d5c890424cc"
+    },
+    "case": {
+      "caseId": "slab-14",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 820,
+      "totalMs": 970
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9952850693863903,
+        "nsd5Mm": 0.9995652900852701,
+        "label": 1,
+        "dice": 0.9432536365156012,
+        "iou": 0.8926017340674076,
+        "precision": 0.9374543037554005,
+        "recall": 0.9491251682368775,
+        "f1": 0.9432536365156329,
+        "tp": 14104,
+        "fp": 941,
+        "fn": 756,
+        "refVoxels": 14860,
+        "predVoxels": 15045,
+        "volumeDiffMl": 1.6029554282781262,
+        "refVolumeMl": 128.7563116984484,
+        "predVolumeMl": 130.35926712672654,
+        "volumetricSimilarity": 0.9938137435211505,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.08671372169700689
+      },
+      {
+        "nsd2Mm": 0.9985029940119761,
+        "nsd5Mm": 0.9985029940119761,
+        "label": 2,
+        "dice": 0.9820359281422425,
+        "iou": 0.9647058823501038,
+        "precision": 1,
+        "recall": 0.9647058823529412,
+        "f1": 0.9820359281437125,
+        "tp": 328,
+        "fp": 0,
+        "fn": 12,
+        "refVoxels": 340,
+        "predVoxels": 328,
+        "volumeDiffMl": -0.10397548723966224,
+        "refVolumeMl": 2.9459721384570967,
+        "predVolumeMl": 2.8419966512174346,
+        "volumetricSimilarity": 0.9820359281437394,
+        "hd95Mm": 0,
+        "assdMm": 0.042568641217490044
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -10 HU:chest-ct-lower:slab-14",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -10 HU",
+      "version": "1",
+      "sha256": "3b26495ea3b9b14ea98df4db551c8f325c084a89f5ac79da8b9e9f1365b767d2"
+    },
+    "case": {
+      "caseId": "slab-14",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 910,
+      "totalMs": 1060
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9888219216483285,
+        "nsd5Mm": 0.998703483075198,
+        "label": 1,
+        "dice": 0.8677552736701637,
+        "iou": 0.7664025748947285,
+        "precision": 0.9052493054540137,
+        "recall": 0.8332436069986541,
+        "f1": 0.8677552736701941,
+        "tp": 12382,
+        "fp": 1296,
+        "fn": 2478,
+        "refVoxels": 14860,
+        "predVoxels": 13678,
+        "volumeDiffMl": -10.241585493106731,
+        "refVolumeMl": 128.7563116984484,
+        "predVolumeMl": 118.51472620534167,
+        "volumetricSimilarity": 0.9585815404022721,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.20325221280207434
+      },
+      {
+        "nsd2Mm": 0.9901685393258427,
+        "nsd5Mm": 1,
+        "label": 2,
+        "dice": 0.9522471910098985,
+        "iou": 0.9088471849841586,
+        "precision": 0.9112903225806451,
+        "recall": 0.9970588235294118,
+        "f1": 0.952247191011236,
+        "tp": 339,
+        "fp": 33,
+        "fn": 1,
+        "refVoxels": 340,
+        "predVoxels": 372,
+        "volumeDiffMl": 0.27726796597243264,
+        "refVolumeMl": 2.9459721384570967,
+        "predVolumeMl": 3.2232401044295296,
+        "volumetricSimilarity": 0.9550561797753441,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.08838706665599207
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +20 HU:chest-ct-lower:slab-14",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +20 HU",
+      "version": "1",
+      "sha256": "477763f80f34ba34752c46d15af18f20afecceabb1de23f0990bdad0481e2f34"
+    },
+    "case": {
+      "caseId": "slab-14",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1040,
+      "totalMs": 1190
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9642602586294675,
+        "nsd5Mm": 0.9930760615008655,
+        "label": 1,
+        "dice": 0.7765672199029028,
+        "iou": 0.6347444931476094,
+        "precision": 0.7834006710949805,
+        "recall": 0.7698519515477793,
+        "f1": 0.7765672199029291,
+        "tp": 11440,
+        "fp": 3163,
+        "fn": 3420,
+        "refVoxels": 14860,
+        "predVoxels": 14603,
+        "volumeDiffMl": -2.2268083517160995,
+        "refVolumeMl": 128.7563116984484,
+        "predVolumeMl": 126.52950334673231,
+        "volumetricSimilarity": 0.9912771951260907,
+        "hd95Mm": 1.861679235167919,
+        "assdMm": 0.39892696856864307
+      },
+      {
+        "nsd2Mm": 0.960127591706539,
+        "nsd5Mm": 0.9776714513556619,
+        "label": 2,
+        "dice": 0.912280701752931,
+        "iou": 0.8387096774168953,
+        "precision": 0.9965156794425087,
+        "recall": 0.8411764705882353,
+        "f1": 0.9122807017543861,
+        "tp": 286,
+        "fp": 1,
+        "fn": 54,
+        "refVoxels": 340,
+        "predVoxels": 287,
+        "volumeDiffMl": -0.45922506864184154,
+        "refVolumeMl": 2.9459721384570967,
+        "predVolumeMl": 2.486747069815255,
+        "volumetricSimilarity": 0.9154704944179977,
+        "hd95Mm": 3.723358470335838,
+        "assdMm": 0.3301992657054987
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -30 HU:chest-ct-lower:slab-14",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -30 HU",
+      "version": "1",
+      "sha256": "50a4e2e2af24d4cc6a2108281cef5283c5114e4e196bec311463e9e4923d1d40"
+    },
+    "case": {
+      "caseId": "slab-14",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1310,
+      "totalMs": 1460
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.8650947681380848,
+        "nsd5Mm": 0.9810463723830367,
+        "label": 1,
+        "dice": 0.4845356567700176,
+        "iou": 0.3197275204359499,
+        "precision": 0.6270172063695629,
+        "recall": 0.39481830417227454,
+        "f1": 0.4845356567700375,
+        "tp": 5867,
+        "fp": 3490,
+        "fn": 8993,
+        "refVoxels": 14860,
+        "predVoxels": 9357,
+        "volumeDiffMl": -47.68142552332178,
+        "refVolumeMl": 128.7563116984484,
+        "predVolumeMl": 81.07488617512664,
+        "volumetricSimilarity": 0.7727629351282251,
+        "hd95Mm": 4.162841322135284,
+        "assdMm": 1.032617778222014
+      },
+      {
+        "nsd2Mm": 0.9547123623011016,
+        "nsd5Mm": 0.9804161566707467,
+        "label": 2,
+        "dice": 0.8298653610760957,
+        "iou": 0.7092050209190184,
+        "precision": 0.710691823899371,
+        "recall": 0.9970588235294118,
+        "f1": 0.8298653610771113,
+        "tp": 339,
+        "fp": 138,
+        "fn": 1,
+        "refVoxels": 340,
+        "predVoxels": 477,
+        "volumeDiffMl": 1.1870534793194771,
+        "refVolumeMl": 2.9459721384570967,
+        "predVolumeMl": 4.133025617776574,
+        "volumetricSimilarity": 0.8323133414934734,
+        "hd95Mm": 3.723358470335838,
+        "assdMm": 0.5732152528545761
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +5 HU:chest-ct-lower:slab-15",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +5 HU",
+      "version": "1",
+      "sha256": "1aa15c1af0f34edff4d122eb3e7305c791876b31504727f138ca5d5c890424cc"
+    },
+    "case": {
+      "caseId": "slab-15",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 820,
+      "totalMs": 970
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.995862112868829,
+        "nsd5Mm": 0.9991405926727568,
+        "label": 1,
+        "dice": 0.9465575962058457,
+        "iou": 0.8985375876238277,
+        "precision": 0.9408377625917489,
+        "recall": 0.9523474028053545,
+        "f1": 0.9465575962058758,
+        "tp": 14869,
+        "fp": 935,
+        "fn": 744,
+        "refVoxels": 15613,
+        "predVoxels": 15804,
+        "volumeDiffMl": 1.6549431718979573,
+        "refVolumeMl": 135.2807735227372,
+        "predVolumeMl": 136.93571669463518,
+        "volumetricSimilarity": 0.9939204889072797,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.08347332332656482
+      },
+      {
+        "nsd2Mm": 0.99302649930265,
+        "nsd5Mm": 0.99721059972106,
+        "label": 2,
+        "dice": 0.973500697348712,
+        "iou": 0.9483695652148142,
+        "precision": 1,
+        "recall": 0.9483695652173914,
+        "f1": 0.9735006973500697,
+        "tp": 349,
+        "fp": 0,
+        "fn": 19,
+        "refVoxels": 368,
+        "predVoxels": 349,
+        "volumeDiffMl": -0.16462785479613187,
+        "refVolumeMl": 3.1885816086829752,
+        "predVolumeMl": 3.0239537538868433,
+        "volumetricSimilarity": 0.9735006973501067,
+        "hd95Mm": 0.8556639075278937,
+        "assdMm": 0.10959840342198832
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -10 HU:chest-ct-lower:slab-15",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -10 HU",
+      "version": "1",
+      "sha256": "3b26495ea3b9b14ea98df4db551c8f325c084a89f5ac79da8b9e9f1365b767d2"
+    },
+    "case": {
+      "caseId": "slab-15",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 910,
+      "totalMs": 1060
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.990824773112596,
+        "nsd5Mm": 0.998304577640371,
+        "label": 1,
+        "dice": 0.868322196735452,
+        "iou": 0.7672874684213168,
+        "precision": 0.9026817804810616,
+        "recall": 0.836482418497406,
+        "f1": 0.8683221967354808,
+        "tp": 13060,
+        "fp": 1408,
+        "fn": 2553,
+        "refVoxels": 15613,
+        "predVoxels": 14468,
+        "volumeDiffMl": -9.920994407451106,
+        "refVolumeMl": 135.2807735227372,
+        "predVolumeMl": 125.3597791152861,
+        "volumetricSimilarity": 0.9619361058475462,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.20095997958195788
+      },
+      {
+        "nsd2Mm": 0.988173455978975,
+        "nsd5Mm": 0.9934296977660972,
+        "label": 2,
+        "dice": 0.9645203679356577,
+        "iou": 0.93147208121591,
+        "precision": 0.9338422391857506,
+        "recall": 0.9972826086956522,
+        "f1": 0.964520367936925,
+        "tp": 367,
+        "fp": 26,
+        "fn": 1,
+        "refVoxels": 368,
+        "predVoxels": 393,
+        "volumeDiffMl": 0.216615598415963,
+        "refVolumeMl": 3.1885816086829752,
+        "predVolumeMl": 3.4051972070989383,
+        "volumetricSimilarity": 0.9671484888305294,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.12195045802475726
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +20 HU:chest-ct-lower:slab-15",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +20 HU",
+      "version": "1",
+      "sha256": "477763f80f34ba34752c46d15af18f20afecceabb1de23f0990bdad0481e2f34"
+    },
+    "case": {
+      "caseId": "slab-15",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1040,
+      "totalMs": 1190
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9613003597705247,
+        "nsd5Mm": 0.9908274722069167,
+        "label": 1,
+        "dice": 0.7756782160567602,
+        "iou": 0.6335574733943647,
+        "precision": 0.7851706036745407,
+        "recall": 0.7664126048805483,
+        "f1": 0.7756782160567853,
+        "tp": 11966,
+        "fp": 3274,
+        "fn": 3647,
+        "refVoxels": 15613,
+        "predVoxels": 15240,
+        "volumeDiffMl": -3.231904728366168,
+        "refVolumeMl": 135.2807735227372,
+        "predVolumeMl": 132.04886879437103,
+        "volumetricSimilarity": 0.9879104138981627,
+        "hd95Mm": 2.632812023162842,
+        "assdMm": 0.4124235077820351
+      },
+      {
+        "nsd2Mm": 0.9764359351988218,
+        "nsd5Mm": 0.9852724594992637,
+        "label": 2,
+        "dice": 0.9160530191444536,
+        "iou": 0.8451086956498775,
+        "precision": 1,
+        "recall": 0.845108695652174,
+        "f1": 0.9160530191458027,
+        "tp": 311,
+        "fp": 0,
+        "fn": 57,
+        "refVoxels": 368,
+        "predVoxels": 311,
+        "volumeDiffMl": -0.49388356438839565,
+        "refVolumeMl": 3.1885816086829752,
+        "predVolumeMl": 2.69469804429458,
+        "volumetricSimilarity": 0.9160530191459263,
+        "hd95Mm": 1.861679235167919,
+        "assdMm": 0.32192713575703974
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -30 HU:chest-ct-lower:slab-15",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -30 HU",
+      "version": "1",
+      "sha256": "50a4e2e2af24d4cc6a2108281cef5283c5114e4e196bec311463e9e4923d1d40"
+    },
+    "case": {
+      "caseId": "slab-15",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1310,
+      "totalMs": 1460
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.8653167306722526,
+        "nsd5Mm": 0.97470809573684,
+        "label": 1,
+        "dice": 0.4945110361146478,
+        "iou": 0.3284720432877955,
+        "precision": 0.6269919338973048,
+        "recall": 0.40824953564337413,
+        "f1": 0.49451103611466707,
+        "tp": 6374,
+        "fp": 3792,
+        "fn": 9239,
+        "refVoxels": 15613,
+        "predVoxels": 10166,
+        "volumeDiffMl": -47.19620658287002,
+        "refVolumeMl": 135.2807735227372,
+        "predVolumeMl": 88.08456693986719,
+        "volumetricSimilarity": 0.7887039838628422,
+        "hd95Mm": 4.162841322135284,
+        "assdMm": 1.0411523257075506
+      },
+      {
+        "nsd2Mm": 0.9627851140456183,
+        "nsd5Mm": 0.9699879951980792,
+        "label": 2,
+        "dice": 0.8787515005991852,
+        "iou": 0.7837259100625616,
+        "precision": 0.7870967741935484,
+        "recall": 0.9945652173913043,
+        "f1": 0.8787515006002401,
+        "tp": 366,
+        "fp": 99,
+        "fn": 2,
+        "refVoxels": 368,
+        "predVoxels": 465,
+        "volumeDiffMl": 0.8404685218539364,
+        "refVolumeMl": 3.1885816086829752,
+        "predVolumeMl": 4.029050130536912,
+        "volumetricSimilarity": 0.8835534213686872,
+        "hd95Mm": 5.170389229770589,
+        "assdMm": 0.4707876498700202
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +5 HU:chest-ct-lower:slab-16",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +5 HU",
+      "version": "1",
+      "sha256": "1aa15c1af0f34edff4d122eb3e7305c791876b31504727f138ca5d5c890424cc"
+    },
+    "case": {
+      "caseId": "slab-16",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 820,
+      "totalMs": 970
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9959791559444159,
+        "nsd5Mm": 0.9993244981986619,
+        "label": 1,
+        "dice": 0.9469891919711482,
+        "iou": 0.8993157380253605,
+        "precision": 0.9431665278400717,
+        "recall": 0.950842968800465,
+        "f1": 0.9469891919711786,
+        "tp": 14720,
+        "fp": 887,
+        "fn": 761,
+        "refVoxels": 15481,
+        "predVoxels": 15607,
+        "volumeDiffMl": 1.0917426160164536,
+        "refVolumeMl": 134.13704316310094,
+        "predVolumeMl": 135.22878577911737,
+        "volumetricSimilarity": 0.9959469891919713,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.08082806739056338
+      },
+      {
+        "nsd2Mm": 0.9989189189189189,
+        "nsd5Mm": 1,
+        "label": 2,
+        "dice": 0.9881081081070399,
+        "iou": 0.97649572649364,
+        "precision": 1,
+        "recall": 0.9764957264957265,
+        "f1": 0.988108108108108,
+        "tp": 457,
+        "fp": 0,
+        "fn": 11,
+        "refVoxels": 468,
+        "predVoxels": 457,
+        "volumeDiffMl": -0.09531086330302371,
+        "refVolumeMl": 4.055044002346827,
+        "predVolumeMl": 3.9597331390438035,
+        "volumetricSimilarity": 0.988108108108121,
+        "hd95Mm": 0,
+        "assdMm": 0.018846153307823292
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -10 HU:chest-ct-lower:slab-16",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -10 HU",
+      "version": "1",
+      "sha256": "3b26495ea3b9b14ea98df4db551c8f325c084a89f5ac79da8b9e9f1365b767d2"
+    },
+    "case": {
+      "caseId": "slab-16",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 910,
+      "totalMs": 1060
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9888717570557083,
+        "nsd5Mm": 0.9974860896963197,
+        "label": 1,
+        "dice": 0.868338137695218,
+        "iou": 0.7673123630116244,
+        "precision": 0.9024594161499339,
+        "recall": 0.836703055358181,
+        "f1": 0.868338137695247,
+        "tp": 12953,
+        "fp": 1400,
+        "fn": 2528,
+        "refVoxels": 15481,
+        "predVoxels": 14353,
+        "volumeDiffMl": -9.77369580052825,
+        "refVolumeMl": 134.13704316310094,
+        "predVolumeMl": 124.36334736257268,
+        "volumetricSimilarity": 0.9621907890326485,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.20817496808929767
+      },
+      {
+        "nsd2Mm": 0.995850622406639,
+        "nsd5Mm": 0.9979253112033195,
+        "label": 2,
+        "dice": 0.9688796680487874,
+        "iou": 0.9396378269598801,
+        "precision": 0.9415322580645161,
+        "recall": 0.9978632478632479,
+        "f1": 0.9688796680497926,
+        "tp": 467,
+        "fp": 29,
+        "fn": 1,
+        "refVoxels": 468,
+        "predVoxels": 496,
+        "volumeDiffMl": 0.24260947022587856,
+        "refVolumeMl": 4.055044002346827,
+        "predVolumeMl": 4.297653472572706,
+        "volumetricSimilarity": 0.9709543568465031,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.08335054386492877
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +20 HU:chest-ct-lower:slab-16",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +20 HU",
+      "version": "1",
+      "sha256": "477763f80f34ba34752c46d15af18f20afecceabb1de23f0990bdad0481e2f34"
+    },
+    "case": {
+      "caseId": "slab-16",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1040,
+      "totalMs": 1190
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9584382459697197,
+        "nsd5Mm": 0.9902553873320036,
+        "label": 1,
+        "dice": 0.7751218076583246,
+        "iou": 0.6328154199369623,
+        "precision": 0.7849006622516557,
+        "recall": 0.7655836186292875,
+        "f1": 0.77512180765835,
+        "tp": 11852,
+        "fp": 3248,
+        "fn": 3629,
+        "refVoxels": 15481,
+        "predVoxels": 15100,
+        "volumeDiffMl": -3.301221719859276,
+        "refVolumeMl": 134.13704316310094,
+        "predVolumeMl": 130.83582144324166,
+        "volumetricSimilarity": 0.9875412838036693,
+        "hd95Mm": 2.632812023162842,
+        "assdMm": 0.4188346054643989
+      },
+      {
+        "nsd2Mm": 0.9943946188340808,
+        "nsd5Mm": 0.9955156950672646,
+        "label": 2,
+        "dice": 0.9506726457388446,
+        "iou": 0.9059829059809701,
+        "precision": 1,
+        "recall": 0.905982905982906,
+        "f1": 0.9506726457399104,
+        "tp": 424,
+        "fp": 0,
+        "fn": 44,
+        "refVoxels": 468,
+        "predVoxels": 424,
+        "volumeDiffMl": -0.38124345321209485,
+        "refVolumeMl": 4.055044002346827,
+        "predVolumeMl": 3.6738005491347323,
+        "volumetricSimilarity": 0.9506726457399656,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.10566477478781963
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -30 HU:chest-ct-lower:slab-16",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -30 HU",
+      "version": "1",
+      "sha256": "50a4e2e2af24d4cc6a2108281cef5283c5114e4e196bec311463e9e4923d1d40"
+    },
+    "case": {
+      "caseId": "slab-16",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1310,
+      "totalMs": 1460
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.8530734632683659,
+        "nsd5Mm": 0.9689891896157184,
+        "label": 1,
+        "dice": 0.48915016176120535,
+        "iou": 0.32375829111608484,
+        "precision": 0.6283831728332488,
+        "recall": 0.40042632904851105,
+        "f1": 0.48915016176122456,
+        "tp": 6199,
+        "fp": 3666,
+        "fn": 9282,
+        "refVoxels": 15481,
+        "predVoxels": 9865,
+        "volumeDiffMl": -48.66052802816193,
+        "refVolumeMl": 134.13704316310094,
+        "predVolumeMl": 85.476515134939,
+        "volumetricSimilarity": 0.7784265761856002,
+        "hd95Mm": 4.746369374085855,
+        "assdMm": 1.1032138534474496
+      },
+      {
+        "nsd2Mm": 0.9823356231599607,
+        "nsd5Mm": 0.9911678115799804,
+        "label": 2,
+        "dice": 0.9146221786055794,
+        "iou": 0.8426763110292176,
+        "precision": 0.8457350272232305,
+        "recall": 0.9957264957264957,
+        "f1": 0.9146221786064769,
+        "tp": 466,
+        "fp": 85,
+        "fn": 2,
+        "refVoxels": 468,
+        "predVoxels": 551,
+        "volumeDiffMl": 0.7191637867409971,
+        "refVolumeMl": 4.055044002346827,
+        "predVolumeMl": 4.774207789087825,
+        "volumetricSimilarity": 0.9185475956821212,
+        "hd95Mm": 1.861679235167919,
+        "assdMm": 0.26034218500621914
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +5 HU:chest-ct-lower:slab-17",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +5 HU",
+      "version": "1",
+      "sha256": "1aa15c1af0f34edff4d122eb3e7305c791876b31504727f138ca5d5c890424cc"
+    },
+    "case": {
+      "caseId": "slab-17",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 820,
+      "totalMs": 970
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9966282055247935,
+        "nsd5Mm": 0.9992575865375692,
+        "label": 1,
+        "dice": 0.9480001237355478,
+        "iou": 0.901140908021589,
+        "precision": 0.9402920962199313,
+        "recall": 0.9558355685858649,
+        "f1": 0.9480001237355772,
+        "tp": 15323,
+        "fp": 973,
+        "fn": 708,
+        "refVoxels": 16031,
+        "predVoxels": 16296,
+        "volumeDiffMl": 2.2961253432092077,
+        "refVolumeMl": 138.9025863282521,
+        "predVolumeMl": 141.19871167146133,
+        "volumetricSimilarity": 0.9918025180189937,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.07831753747164798
+      },
+      {
+        "nsd2Mm": 0.997275204359673,
+        "nsd5Mm": 0.9986376021798365,
+        "label": 2,
+        "dice": 0.9795640326968804,
+        "iou": 0.9599465954593325,
+        "precision": 1,
+        "recall": 0.9599465954606141,
+        "f1": 0.9795640326975477,
+        "tp": 719,
+        "fp": 0,
+        "fn": 30,
+        "refVoxels": 749,
+        "predVoxels": 719,
+        "volumeDiffMl": -0.2599387180991556,
+        "refVolumeMl": 6.489803328542251,
+        "predVolumeMl": 6.229864610443096,
+        "volumetricSimilarity": 0.9795640326975616,
+        "hd95Mm": 0,
+        "assdMm": 0.03720472460122758
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -10 HU:chest-ct-lower:slab-17",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -10 HU",
+      "version": "1",
+      "sha256": "3b26495ea3b9b14ea98df4db551c8f325c084a89f5ac79da8b9e9f1365b767d2"
+    },
+    "case": {
+      "caseId": "slab-17",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 910,
+      "totalMs": 1060
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9912023460410557,
+        "nsd5Mm": 0.9980123818833496,
+        "label": 1,
+        "dice": 0.8678396871944977,
+        "iou": 0.7665342773268424,
+        "precision": 0.9084521454396617,
+        "recall": 0.830703012912482,
+        "f1": 0.867839687194526,
+        "tp": 13317,
+        "fp": 1342,
+        "fn": 2714,
+        "refVoxels": 16031,
+        "predVoxels": 14659,
+        "volumeDiffMl": -11.887864041068049,
+        "refVolumeMl": 138.9025863282521,
+        "predVolumeMl": 127.01472228718407,
+        "volumetricSimilarity": 0.9552948843271438,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.20297629848554616
+      },
+      {
+        "nsd2Mm": 0.9986945169712794,
+        "nsd5Mm": 1,
+        "label": 2,
+        "dice": 0.9765013054823913,
+        "iou": 0.9540816326518443,
+        "precision": 0.9553001277139208,
+        "recall": 0.9986648865153538,
+        "f1": 0.9765013054830287,
+        "tp": 748,
+        "fp": 35,
+        "fn": 1,
+        "refVoxels": 749,
+        "predVoxels": 783,
+        "volumeDiffMl": 0.2945972138457097,
+        "refVolumeMl": 6.489803328542251,
+        "predVolumeMl": 6.784400542387961,
+        "volumetricSimilarity": 0.9778067885117638,
+        "hd95Mm": 0,
+        "assdMm": 0.033922982647242875
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +20 HU:chest-ct-lower:slab-17",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +20 HU",
+      "version": "1",
+      "sha256": "477763f80f34ba34752c46d15af18f20afecceabb1de23f0990bdad0481e2f34"
+    },
+    "case": {
+      "caseId": "slab-17",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1040,
+      "totalMs": 1190
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.972835906050905,
+        "nsd5Mm": 0.99372404830581,
+        "label": 1,
+        "dice": 0.792735110463064,
+        "iou": 0.6566372610795707,
+        "precision": 0.8058383812346952,
+        "recall": 0.7800511508951407,
+        "f1": 0.7927351104630892,
+        "tp": 12505,
+        "fp": 3013,
+        "fn": 3526,
+        "refVoxels": 16031,
+        "predVoxels": 15518,
+        "volumeDiffMl": -4.444952079495561,
+        "refVolumeMl": 138.9025863282521,
+        "predVolumeMl": 134.45763424875656,
+        "volumetricSimilarity": 0.9837395797014173,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.36075283382581147
+      },
+      {
+        "nsd2Mm": 0.9928825622775801,
+        "nsd5Mm": 0.99644128113879,
+        "label": 2,
+        "dice": 0.93380782918083,
+        "iou": 0.8758344459267345,
+        "precision": 1,
+        "recall": 0.8758344459279038,
+        "f1": 0.9338078291814947,
+        "tp": 656,
+        "fp": 0,
+        "fn": 93,
+        "refVoxels": 749,
+        "predVoxels": 656,
+        "volumeDiffMl": -0.8058100261073824,
+        "refVolumeMl": 6.489803328542251,
+        "predVolumeMl": 5.683993302434869,
+        "volumetricSimilarity": 0.9338078291815418,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.13063574709630058
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -30 HU:chest-ct-lower:slab-17",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -30 HU",
+      "version": "1",
+      "sha256": "50a4e2e2af24d4cc6a2108281cef5283c5114e4e196bec311463e9e4923d1d40"
+    },
+    "case": {
+      "caseId": "slab-17",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1310,
+      "totalMs": 1460
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.8574725908828621,
+        "nsd5Mm": 0.9731871513752645,
+        "label": 1,
+        "dice": 0.4846316599345842,
+        "iou": 0.31981112916326565,
+        "precision": 0.6321758329987957,
+        "recall": 0.3929262054768885,
+        "f1": 0.4846316599346028,
+        "tp": 6299,
+        "fp": 3665,
+        "fn": 9732,
+        "refVoxels": 16031,
+        "predVoxels": 9964,
+        "volumeDiffMl": -52.5682734235859,
+        "refVolumeMl": 138.9025863282521,
+        "predVolumeMl": 86.33431290466622,
+        "volumetricSimilarity": 0.7666089632621748,
+        "hd95Mm": 4.162841322135284,
+        "assdMm": 1.0732333199242219
+      },
+      {
+        "nsd2Mm": 0.988929889298893,
+        "nsd5Mm": 0.9944649446494465,
+        "label": 2,
+        "dice": 0.9188191881913168,
+        "iou": 0.8498293515348694,
+        "precision": 0.8517673888255416,
+        "recall": 0.9973297730307076,
+        "f1": 0.9188191881918818,
+        "tp": 747,
+        "fp": 130,
+        "fn": 2,
+        "refVoxels": 749,
+        "predVoxels": 877,
+        "volumeDiffMl": 1.1090718638897306,
+        "refVolumeMl": 6.489803328542251,
+        "predVolumeMl": 7.598875192431982,
+        "volumetricSimilarity": 0.9212792127921763,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.16347540857853127
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +5 HU:chest-ct-lower:slab-18",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +5 HU",
+      "version": "1",
+      "sha256": "1aa15c1af0f34edff4d122eb3e7305c791876b31504727f138ca5d5c890424cc"
+    },
+    "case": {
+      "caseId": "slab-18",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 820,
+      "totalMs": 970
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9974305206887386,
+        "nsd5Mm": 0.9994683835907735,
+        "label": 1,
+        "dice": 0.9466906878525372,
+        "iou": 0.8987774786899451,
+        "precision": 0.9398897490030494,
+        "recall": 0.9535907657523651,
+        "f1": 0.9466906878525649,
+        "tp": 16027,
+        "fp": 1025,
+        "fn": 780,
+        "refVoxels": 16807,
+        "predVoxels": 17052,
+        "volumeDiffMl": 2.1228328644764374,
+        "refVolumeMl": 145.6263345030836,
+        "predVolumeMl": 147.74916736756003,
+        "volumetricSimilarity": 0.9927641099855284,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.07845116259398553
+      },
+      {
+        "nsd2Mm": 0.9970220369267421,
+        "nsd5Mm": 0.9988088147706968,
+        "label": 2,
+        "dice": 0.9851101846331238,
+        "iou": 0.9706572769941659,
+        "precision": 1,
+        "recall": 0.9706572769953051,
+        "f1": 0.9851101846337106,
+        "tp": 827,
+        "fp": 0,
+        "fn": 25,
+        "refVoxels": 852,
+        "predVoxels": 827,
+        "volumeDiffMl": -0.216615598415963,
+        "refVolumeMl": 7.382259594016019,
+        "predVolumeMl": 7.165643995600056,
+        "volumetricSimilarity": 0.9851101846337194,
+        "hd95Mm": 0,
+        "assdMm": 0.0327092519227061
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -10 HU:chest-ct-lower:slab-18",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -10 HU",
+      "version": "1",
+      "sha256": "3b26495ea3b9b14ea98df4db551c8f325c084a89f5ac79da8b9e9f1365b767d2"
+    },
+    "case": {
+      "caseId": "slab-18",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 910,
+      "totalMs": 1060
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9929458767713341,
+        "nsd5Mm": 0.9987202696797552,
+        "label": 1,
+        "dice": 0.8647855671389955,
+        "iou": 0.7617816882045223,
+        "precision": 0.9095266233339899,
+        "recall": 0.8242399000416493,
+        "f1": 0.8647855671390224,
+        "tp": 13853,
+        "fp": 1378,
+        "fn": 2954,
+        "refVoxels": 16807,
+        "predVoxels": 15231,
+        "volumeDiffMl": -13.655447324142308,
+        "refVolumeMl": 145.6263345030836,
+        "predVolumeMl": 131.9708871789413,
+        "volumetricSimilarity": 0.9508084150071805,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.20091306982173648
+      },
+      {
+        "nsd2Mm": 0.9983012457531144,
+        "nsd5Mm": 0.9994337485843715,
+        "label": 2,
+        "dice": 0.9648924122304842,
+        "iou": 0.9321663019683456,
+        "precision": 0.9321663019693655,
+        "recall": 1,
+        "f1": 0.9648924122310305,
+        "tp": 852,
+        "fp": 62,
+        "fn": 0,
+        "refVoxels": 852,
+        "predVoxels": 914,
+        "volumeDiffMl": 0.5372066840715882,
+        "refVolumeMl": 7.382259594016019,
+        "predVolumeMl": 7.919466278087607,
+        "volumetricSimilarity": 0.9648924122310505,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.05340787939907409
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +20 HU:chest-ct-lower:slab-18",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +20 HU",
+      "version": "1",
+      "sha256": "477763f80f34ba34752c46d15af18f20afecceabb1de23f0990bdad0481e2f34"
+    },
+    "case": {
+      "caseId": "slab-18",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1040,
+      "totalMs": 1190
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9760921076614618,
+        "nsd5Mm": 0.9957470077161431,
+        "label": 1,
+        "dice": 0.7965246977337386,
+        "iou": 0.6618537964458471,
+        "precision": 0.8137297498603439,
+        "recall": 0.7800321294698638,
+        "f1": 0.7965246977337628,
+        "tp": 13110,
+        "fp": 3001,
+        "fn": 3697,
+        "refVoxels": 16807,
+        "predVoxels": 16111,
+        "volumeDiffMl": -6.03057825990041,
+        "refVolumeMl": 145.6263345030836,
+        "predVolumeMl": 139.5957562431832,
+        "volumetricSimilarity": 0.9788565526459694,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.3418347954439336
+      },
+      {
+        "nsd2Mm": 0.989281210592686,
+        "nsd5Mm": 0.9968474148802018,
+        "label": 2,
+        "dice": 0.925598991172178,
+        "iou": 0.8615023474168292,
+        "precision": 1,
+        "recall": 0.8615023474178404,
+        "f1": 0.9255989911727616,
+        "tp": 734,
+        "fp": 0,
+        "fn": 118,
+        "refVoxels": 852,
+        "predVoxels": 734,
+        "volumeDiffMl": -1.0224256245233454,
+        "refVolumeMl": 7.382259594016019,
+        "predVolumeMl": 6.359833969492674,
+        "volumetricSimilarity": 0.9255989911728085,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.13416707809914655
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -30 HU:chest-ct-lower:slab-18",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -30 HU",
+      "version": "1",
+      "sha256": "50a4e2e2af24d4cc6a2108281cef5283c5114e4e196bec311463e9e4923d1d40"
+    },
+    "case": {
+      "caseId": "slab-18",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1310,
+      "totalMs": 1460
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.859782164231813,
+        "nsd5Mm": 0.9753169027173711,
+        "label": 1,
+        "dice": 0.4834021040109853,
+        "iou": 0.31874111476051187,
+        "precision": 0.6441450366554389,
+        "recall": 0.3868626167668234,
+        "f1": 0.4834021040110033,
+        "tp": 6502,
+        "fp": 3592,
+        "fn": 10305,
+        "refVoxels": 16807,
+        "predVoxels": 10094,
+        "volumeDiffMl": -58.16562048665438,
+        "refVolumeMl": 145.6263345030836,
+        "predVolumeMl": 87.46071401642922,
+        "volumetricSimilarity": 0.7504553734062024,
+        "hd95Mm": 4.162841322135284,
+        "assdMm": 1.0601525092787059
+      },
+      {
+        "nsd2Mm": 0.9880332986472424,
+        "nsd5Mm": 0.9958376690946931,
+        "label": 2,
+        "dice": 0.8865764828299237,
+        "iou": 0.7962616822422465,
+        "precision": 0.7962616822429907,
+        "recall": 1,
+        "f1": 0.886576482830385,
+        "tp": 852,
+        "fp": 218,
+        "fn": 0,
+        "refVoxels": 852,
+        "predVoxels": 1070,
+        "volumeDiffMl": 1.8888880181871974,
+        "refVolumeMl": 7.382259594016019,
+        "predVolumeMl": 9.271147612203217,
+        "volumetricSimilarity": 0.886576482830444,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.22685430478209292
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +5 HU:chest-ct-lower:slab-19",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +5 HU",
+      "version": "1",
+      "sha256": "1aa15c1af0f34edff4d122eb3e7305c791876b31504727f138ca5d5c890424cc"
+    },
+    "case": {
+      "caseId": "slab-19",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 820,
+      "totalMs": 970
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9975430702741105,
+        "nsd5Mm": 0.9994671718666746,
+        "label": 1,
+        "dice": 0.9437570303711758,
+        "iou": 0.8935037273694919,
+        "precision": 0.9386997997880109,
+        "recall": 0.9488690476190477,
+        "f1": 0.9437570303712036,
+        "tp": 15941,
+        "fp": 1041,
+        "fn": 859,
+        "refVoxels": 16800,
+        "predVoxels": 16982,
+        "volumeDiffMl": 1.5769615564682107,
+        "refVolumeMl": 145.56568213552714,
+        "predVolumeMl": 147.14264369199535,
+        "volumetricSimilarity": 0.9946125155408208,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.0818489033513465
+      },
+      {
+        "nsd2Mm": 0.9994553376906318,
+        "nsd5Mm": 1,
+        "label": 2,
+        "dice": 0.9782135076247396,
+        "iou": 0.9573560767580412,
+        "precision": 0.9988876529477196,
+        "recall": 0.9583778014941302,
+        "f1": 0.9782135076252723,
+        "tp": 898,
+        "fp": 1,
+        "fn": 39,
+        "refVoxels": 937,
+        "predVoxels": 899,
+        "volumeDiffMl": -0.32925570959226375,
+        "refVolumeMl": 8.118752628630293,
+        "predVolumeMl": 7.789496919038029,
+        "volumetricSimilarity": 0.97930283224402,
+        "hd95Mm": 0,
+        "assdMm": 0.03157715366145692
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -10 HU:chest-ct-lower:slab-19",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -10 HU",
+      "version": "1",
+      "sha256": "3b26495ea3b9b14ea98df4db551c8f325c084a89f5ac79da8b9e9f1365b767d2"
+    },
+    "case": {
+      "caseId": "slab-19",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 910,
+      "totalMs": 1060
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.993329403369427,
+        "nsd5Mm": 0.9986038286122056,
+        "label": 1,
+        "dice": 0.8702181129967773,
+        "iou": 0.7702531993189009,
+        "precision": 0.908819907977448,
+        "recall": 0.8347619047619048,
+        "f1": 0.8702181129968044,
+        "tp": 14024,
+        "fp": 1407,
+        "fn": 2776,
+        "refVoxels": 16800,
+        "predVoxels": 15431,
+        "volumeDiffMl": -11.861870169258134,
+        "refVolumeMl": 145.56568213552714,
+        "predVolumeMl": 133.703811966269,
+        "volumetricSimilarity": 0.9575253637802129,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.19283521364556283
+      },
+      {
+        "nsd2Mm": 0.9979402677651905,
+        "nsd5Mm": 0.9984552008238929,
+        "label": 2,
+        "dice": 0.964984552007742,
+        "iou": 0.9323383084567838,
+        "precision": 0.9323383084577115,
+        "recall": 1,
+        "f1": 0.964984552008239,
+        "tp": 937,
+        "fp": 68,
+        "fn": 0,
+        "refVoxels": 937,
+        "predVoxels": 1005,
+        "volumeDiffMl": 0.5891944276914194,
+        "refVolumeMl": 8.118752628630293,
+        "predVolumeMl": 8.707947056321713,
+        "volumetricSimilarity": 0.964984552008257,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.05788026014708126
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +20 HU:chest-ct-lower:slab-19",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +20 HU",
+      "version": "1",
+      "sha256": "477763f80f34ba34752c46d15af18f20afecceabb1de23f0990bdad0481e2f34"
+    },
+    "case": {
+      "caseId": "slab-19",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1040,
+      "totalMs": 1190
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9823195955262755,
+        "nsd5Mm": 0.99776313773556,
+        "label": 1,
+        "dice": 0.7890914662172273,
+        "iou": 0.6516524115592565,
+        "precision": 0.8131354594253236,
+        "recall": 0.7664285714285715,
+        "f1": 0.7890914662172515,
+        "tp": 12876,
+        "fp": 2959,
+        "fn": 3924,
+        "refVoxels": 16800,
+        "predVoxels": 15835,
+        "volumeDiffMl": -8.361362098856171,
+        "refVolumeMl": 145.56568213552714,
+        "predVolumeMl": 137.20432003667096,
+        "volumetricSimilarity": 0.9704305193810335,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.3285585155282089
+      },
+      {
+        "nsd2Mm": 0.9884125144843569,
+        "nsd5Mm": 0.996523754345307,
+        "label": 2,
+        "dice": 0.9130938586321476,
+        "iou": 0.8400852878455862,
+        "precision": 0.9987325728770595,
+        "recall": 0.8409818569903948,
+        "f1": 0.9130938586326768,
+        "tp": 788,
+        "fp": 1,
+        "fn": 149,
+        "refVoxels": 937,
+        "predVoxels": 789,
+        "volumeDiffMl": -1.2823643426225009,
+        "refVolumeMl": 8.118752628630293,
+        "predVolumeMl": 6.836388286007792,
+        "volumetricSimilarity": 0.9142526071842907,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.1835724707413784
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -30 HU:chest-ct-lower:slab-19",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -30 HU",
+      "version": "1",
+      "sha256": "50a4e2e2af24d4cc6a2108281cef5283c5114e4e196bec311463e9e4923d1d40"
+    },
+    "case": {
+      "caseId": "slab-19",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1310,
+      "totalMs": 1460
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.8778482159029162,
+        "nsd5Mm": 0.9791342148161565,
+        "label": 1,
+        "dice": 0.5011410976272233,
+        "iou": 0.3343484145398137,
+        "precision": 0.6401665895418788,
+        "recall": 0.41172619047619047,
+        "f1": 0.5011410976272413,
+        "tp": 6917,
+        "fp": 3888,
+        "fn": 9883,
+        "refVoxels": 16800,
+        "predVoxels": 10805,
+        "volumeDiffMl": -51.94442050014793,
+        "refVolumeMl": 145.56568213552714,
+        "predVolumeMl": 93.62126163537921,
+        "volumetricSimilarity": 0.7828291976091366,
+        "hd95Mm": 3.9492180347442627,
+        "assdMm": 0.9951700747339282
+      },
+      {
+        "nsd2Mm": 0.9879807692307693,
+        "nsd5Mm": 0.9923076923076923,
+        "label": 2,
+        "dice": 0.8990384615380294,
+        "iou": 0.8165938864621689,
+        "precision": 0.8180227471566054,
+        "recall": 0.9978655282817502,
+        "f1": 0.8990384615384615,
+        "tp": 935,
+        "fp": 208,
+        "fn": 2,
+        "refVoxels": 937,
+        "predVoxels": 1143,
+        "volumeDiffMl": 1.784912530947535,
+        "refVolumeMl": 8.118752628630293,
+        "predVolumeMl": 9.903665159577828,
+        "volumetricSimilarity": 0.9009615384615861,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.20493228475158448
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +5 HU:chest-ct-lower:slab-20",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +5 HU",
+      "version": "1",
+      "sha256": "1aa15c1af0f34edff4d122eb3e7305c791876b31504727f138ca5d5c890424cc"
+    },
+    "case": {
+      "caseId": "slab-20",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 820,
+      "totalMs": 970
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9976364925549516,
+        "nsd5Mm": 0.9997045615693689,
+        "label": 1,
+        "dice": 0.945993854880615,
+        "iou": 0.8975221437380368,
+        "precision": 0.9416539230678743,
+        "recall": 0.9503739760180459,
+        "f1": 0.9459938548806429,
+        "tp": 16010,
+        "fp": 992,
+        "fn": 836,
+        "refVoxels": 16846,
+        "predVoxels": 17002,
+        "volumeDiffMl": 1.351681334115609,
+        "refVolumeMl": 145.9642548366125,
+        "predVolumeMl": 147.31593617072812,
+        "volumetricSimilarity": 0.9953911604821557,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.07789888249565127
+      },
+      {
+        "nsd2Mm": 0.9966284558327714,
+        "nsd5Mm": 0.9993256911665542,
+        "label": 2,
+        "dice": 0.977747808495632,
+        "iou": 0.9564643799459678,
+        "precision": 0.9986225895316805,
+        "recall": 0.9577278731836195,
+        "f1": 0.9777478084962914,
+        "tp": 725,
+        "fp": 1,
+        "fn": 32,
+        "refVoxels": 757,
+        "predVoxels": 726,
+        "volumeDiffMl": -0.2686033420357941,
+        "refVolumeMl": 6.55912032003536,
+        "predVolumeMl": 6.290516977999565,
+        "volumetricSimilarity": 0.9790964261631968,
+        "hd95Mm": 0,
+        "assdMm": 0.04074113512208889
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -10 HU:chest-ct-lower:slab-20",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -10 HU",
+      "version": "1",
+      "sha256": "3b26495ea3b9b14ea98df4db551c8f325c084a89f5ac79da8b9e9f1365b767d2"
+    },
+    "case": {
+      "caseId": "slab-20",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 910,
+      "totalMs": 1060
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9924983090450716,
+        "nsd5Mm": 0.9988009592326139,
+        "label": 1,
+        "dice": 0.8717333825247227,
+        "iou": 0.7726306610714059,
+        "precision": 0.9041454081632653,
+        "recall": 0.8415647631485219,
+        "f1": 0.8717333825247494,
+        "tp": 14177,
+        "fp": 1503,
+        "fn": 2669,
+        "refVoxels": 16846,
+        "predVoxels": 15680,
+        "volumeDiffMl": -10.102951510120514,
+        "refVolumeMl": 145.9642548366125,
+        "predVolumeMl": 135.861303326492,
+        "volumetricSimilarity": 0.9641517555186631,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.19195384806585392
+      },
+      {
+        "nsd2Mm": 0.993046776232617,
+        "nsd5Mm": 0.9993678887484198,
+        "label": 2,
+        "dice": 0.9570164348919361,
+        "iou": 0.9175757575746454,
+        "precision": 0.9175757575757576,
+        "recall": 1,
+        "f1": 0.9570164348925412,
+        "tp": 757,
+        "fp": 68,
+        "fn": 0,
+        "refVoxels": 757,
+        "predVoxels": 825,
+        "volumeDiffMl": 0.5891944276914194,
+        "refVolumeMl": 6.55912032003536,
+        "predVolumeMl": 7.148314747726779,
+        "volumetricSimilarity": 0.9570164348925683,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.0799547861526097
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift +20 HU:chest-ct-lower:slab-20",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift +20 HU",
+      "version": "1",
+      "sha256": "477763f80f34ba34752c46d15af18f20afecceabb1de23f0990bdad0481e2f34"
+    },
+    "case": {
+      "caseId": "slab-20",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1040,
+      "totalMs": 1190
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9842723656212415,
+        "nsd5Mm": 0.9976562740925772,
+        "label": 1,
+        "dice": 0.7808924661547235,
+        "iou": 0.6405443691186562,
+        "precision": 0.8125922598036069,
+        "recall": 0.7515730737267007,
+        "f1": 0.7808924661547475,
+        "tp": 12661,
+        "fp": 2920,
+        "fn": 4185,
+        "refVoxels": 16846,
+        "predVoxels": 15581,
+        "volumeDiffMl": -10.960749279847727,
+        "refVolumeMl": 145.9642548366125,
+        "predVolumeMl": 135.0035055567648,
+        "volumetricSimilarity": 0.9609892990409239,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.3351604081374458
+      },
+      {
+        "nsd2Mm": 0.984251968503937,
+        "nsd5Mm": 0.9928418038654259,
+        "label": 2,
+        "dice": 0.9148174659979135,
+        "iou": 0.8430079155661702,
+        "precision": 0.9984375,
+        "recall": 0.8441215323645971,
+        "f1": 0.9148174659985683,
+        "tp": 639,
+        "fp": 1,
+        "fn": 118,
+        "refVoxels": 757,
+        "predVoxels": 640,
+        "volumeDiffMl": -1.0137610005867068,
+        "refVolumeMl": 6.55912032003536,
+        "predVolumeMl": 5.545359319448653,
+        "volumetricSimilarity": 0.9162491052255431,
+        "hd95Mm": 1.316406011581421,
+        "assdMm": 0.23460960537039505
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  },
+  {
+    "schema": "tamias.benchmark.v1",
+    "id": "run:Band shift -30 HU:chest-ct-lower:slab-20",
+    "profileId": "default",
+    "datasetName": "chest-ct-lower",
+    "task": "segmentation",
+    "model": {
+      "name": "Band shift -30 HU",
+      "version": "1",
+      "sha256": "50a4e2e2af24d4cc6a2108281cef5283c5114e4e196bec311463e9e4923d1d40"
+    },
+    "case": {
+      "caseId": "slab-20",
+      "imageName": "chest_ct.nii.gz",
+      "meta": {
+        "sliceThicknessMm": 5
+      }
+    },
+    "runtime": {
+      "provider": "wasm",
+      "inferMs": 1310,
+      "totalMs": 1460
+    },
+    "segmentation": [
+      {
+        "nsd2Mm": 0.9027091858332158,
+        "nsd5Mm": 0.9863835191195146,
+        "label": 1,
+        "dice": 0.5118526880203008,
+        "iou": 0.34395297017966414,
+        "precision": 0.6307598678490697,
+        "recall": 0.4306660334797578,
+        "f1": 0.5118526880203189,
+        "tp": 7255,
+        "fp": 4247,
+        "fn": 9591,
+        "refVoxels": 16846,
+        "predVoxels": 11502,
+        "volumeDiffMl": -46.30375031739625,
+        "refVolumeMl": 145.9642548366125,
+        "predVolumeMl": 99.66050451921626,
+        "volumetricSimilarity": 0.811485819105411,
+        "hd95Mm": 2.9435733278854324,
+        "assdMm": 0.9142988893904171
+      },
+      {
+        "nsd2Mm": 0.9641255605381166,
+        "nsd5Mm": 0.9876681614349776,
+        "label": 2,
+        "dice": 0.8475336322865205,
+        "iou": 0.7354085603105687,
+        "precision": 0.7361246348588121,
+        "recall": 0.9986789960369881,
+        "f1": 0.8475336322869955,
+        "tp": 756,
+        "fp": 271,
+        "fn": 1,
+        "refVoxels": 757,
+        "predVoxels": 1027,
+        "volumeDiffMl": 2.3394484628924004,
+        "refVolumeMl": 6.55912032003536,
+        "predVolumeMl": 8.89856878292776,
+        "volumetricSimilarity": 0.8486547085202643,
+        "hd95Mm": 2.850344936468634,
+        "assdMm": 0.35384249019109304
+      }
+    ],
+    "labelNames": {
+      "1": "Soft tissue",
+      "2": "Bone"
+    },
+    "createdAt": "2026-09-20T10:00:00.000Z",
+    "appVersion": "0.16.2"
+  }
+]

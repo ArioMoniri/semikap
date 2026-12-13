@@ -40,6 +40,9 @@
  * - With an empty `table` there is no menu and no caption: an empty chart has
  *   nothing to show as a table, to download or to explain. The chart's own
  *   `empty` line says what to do.
+ * - `onDownload` makes the downloads from something other than the drawing
+ *   on screen (Evaluate › Many models exports a pseudonymised copy of each
+ *   chart): the menu then offers PNG, SVG and CSV, and each calls it.
  * - `actions` is for one or two controls that belong to the chart (a label
  *   chooser); they sit before the menu. Do not put a ChartFrame inside a card.
  */
@@ -71,6 +74,8 @@ export interface ChartFrameProps {
   actions?: ReactNode;
   /** Heading level of the title. Default 3. */
   level?: 2 | 3 | 4;
+  /** Make the downloads elsewhere (PNG, SVG, CSV), instead of from the drawing and `table`. */
+  onDownload?: (format: 'png' | 'svg' | 'csv') => void | Promise<void>;
   /** Start on the table. Default: the chart. */
   defaultView?: 'chart' | 'table';
   className?: string;
@@ -95,6 +100,7 @@ export function ChartFrame({
   actions,
   level = 3,
   defaultView = 'chart',
+  onDownload,
   className,
   children,
 }: ChartFrameProps) {
@@ -127,17 +133,35 @@ export function ChartFrame({
     }
   }
 
-  const items: MenuItem[] = [
+  async function delegated(format: 'png' | 'svg' | 'csv') {
+    setError(null);
+    try {
+      await onDownload?.(format);
+    } catch (e) {
+      setError(failureMessage(format === 'csv' ? 'make the file' : 'make the image', e));
+    }
+  }
+
+  const toggle: MenuItem =
     view === 'chart'
       ? { label: 'Show as table', icon: <Table2 aria-hidden />, onSelect: () => (setPage(0), setView('table')) }
-      : { label: 'Show as chart', icon: <LineChart aria-hidden />, onSelect: () => setView('chart') },
-    { label: 'Download image (PNG)', icon: <Image aria-hidden />, onSelect: () => void downloadPng() },
-    {
-      label: 'Download data (CSV)',
-      icon: <Download aria-hidden />,
-      onSelect: () => downloadText(`${stem}.csv`, tableToCsv(table), CSV_TYPE, { bom: true }),
-    },
-  ];
+      : { label: 'Show as chart', icon: <LineChart aria-hidden />, onSelect: () => setView('chart') };
+  const items: MenuItem[] = onDownload
+    ? [
+        toggle,
+        { label: 'Download image (PNG)', icon: <Image aria-hidden />, onSelect: () => void delegated('png') },
+        { label: 'Download vector image (SVG)', icon: <Image aria-hidden />, onSelect: () => void delegated('svg') },
+        { label: 'Download data (CSV)', icon: <Download aria-hidden />, onSelect: () => void delegated('csv') },
+      ]
+    : [
+        toggle,
+        { label: 'Download image (PNG)', icon: <Image aria-hidden />, onSelect: () => void downloadPng() },
+        {
+          label: 'Download data (CSV)',
+          icon: <Download aria-hidden />,
+          onSelect: () => downloadText(`${stem}.csv`, tableToCsv(table), CSV_TYPE, { bom: true }),
+        },
+      ];
   const hasData = table.rows.length > 0;
   // A long table is shown a page at a time: thousands of rows at once make the page slow to draw and to read.
   const pages = Math.max(1, Math.ceil(table.rows.length / PAGE_ROWS));
