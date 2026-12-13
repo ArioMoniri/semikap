@@ -472,6 +472,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - Accrual and completeness, concordance by use case and algorithm per month with Wilson 95%
     intervals, and a concordant/discordant case list with CSV download, on the Monitoring page.
   - Ages built from years now use the dashboard age groups (<18, 18-29, ..., 70+).
+- **Viewer bridge: slices and plane writes (#125).** For the tools that build on it; no screen
+  changes yet. `goToSlice(k)` shows a slice of the active viewport and says when `k` was out of
+  range. `subscribe` sends `slice-changed` (index and axis) once per change, not per redraw. Slice
+  numbers count planes of the series grid on stack and three-plane views alike.
+  `writePlaneIntoSegmentation` writes a slice mask into one label of a segmentation that exists,
+  in place: `fill-empty-and-same` adds to the label and never erases a voxel, `replace` makes the
+  label on that plane exactly the mask. A label value that is not a segment yet adds one with its
+  name and colour. `removeSegmentation` removes a segmentation and frees its label images. A plane
+  a tool wrote is reported as semi-automatic, and as edited once a person changes it. A
+  segmentation id from before the viewer restarted fails with a plain message; nothing is written.
+  A segmentation can be marked as a tool's scratch layer.
+  After review: a plane write is one step of the viewer's undo history, in order with brush strokes
+  (`writePlanesIntoSegmentation` writes several planes as one step, one repaint, one event).
+  `readSegmentationPlane` reads one plane back. `goToSlice` and `getSliceInfo` take a `viewportId`,
+  and `getSliceInfo` / `readerSliceNumber` give the slice number the viewer's overlay shows.
+  Events say who made a change (`source`, `token`); the viewer's late statistics echo of a bridge
+  write is not passed on. A segment a tool wrote into that holds a person's voxels stays
+  semi-automatic and edited, and names every algorithm that wrote into it. Scratch layers stay out
+  of the app's lists, Export and the close-study warning, cannot be exported, and are the only ones
+  `removeSegmentation` removes unless told otherwise. Plane indices that are not whole numbers and
+  masks that hold anything but 0 and 1 are refused before anything is written.
+- **Measurement list from the viewer.** `listMeasurements()` gave "[object Object]" as a
+  measurement's value, because OHIF 3.13 keeps the text as two lists of lines. It now gives the
+  value the viewer shows ("37.9 mm"), with the viewer's second line apart. Each row also says
+  which slice and plane the mark is on (axial, coronal, sagittal or oblique) and carries the
+  numbers behind the text with their units: length and width for line tools; area, mean, SD and
+  max for regions, and the slice number the reader sees. Raw floating point in the text is rounded
+  and a line with no number yet (NaN) is left out. No study, series or image identifier is passed on.
 
 ### Changed
 
@@ -617,6 +645,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   **Run again:** any evaluation whose reference was a DICOM-SEG file (Score cases with a `.dcm`
   SEG as ground truth, and the leaderboard rows made from it). NIfTI, RTSTRUCT, viewer and
   model-result references are not affected.
+- **Review › Radiology: the viewer keeps its layout, and the image keeps its room (#139).** Leaving
+  Review with a study open and coming back no longer breaks the viewer: its columns went from
+  33 / 754 / 280 px to 787 / 271 / 9 px and stayed that way, with the image in a narrow strip. A
+  hidden Radiology workspace was `display: none`, the viewer measured its panels at 0 px wide and
+  kept the sizes it worked out from that. It now stays laid out at its real size under the view on
+  screen, invisible (the viewer's own document is inert), so it cannot be focused, clicked or
+  read, and takes no keys. With a study open the image area is at least 480 px wide in every window
+  from 1024x768 to 1920x1080 at 100 to 150 % zoom: the viewer's own segmentation panel starts
+  collapsed and opens when a segmentation is added; a side panel wider than the window allows is
+  drawn narrower; where the side panel and Details do not fit together, opening one closes the
+  other and says so (opening it again undoes it); and below about 940 px of window width the two
+  open over the viewer as drawers with a scrim, which a click, Escape or a newly opened study
+  closes. The side panel keeps its state while closed. The viewer's header no longer repeats the
+  TAMIAS wordmark. The rail's tooltip waits 600 ms on hover and goes away on click. The top bar
+  keeps the file name and drops the dimensions whole when they do not fit (the full text is in its
+  tooltip). In Windows contrast themes the selected tab and the selected segment are marked in the
+  highlight colour and the others carry no line. A study that finishes opening while Review is
+  hidden no longer takes the keyboard: the viewer gets focus once Review is shown again, and if a
+  script in it takes focus while hidden, focus goes straight back to where it was. Narrowing the
+  window into drawers with a study open closes the side panel or Details (and says so) instead of
+  laying it over the image. A drawer takes focus when opened, Escape closes it from anywhere on the
+  page, and focus goes back to what opened it. The drawer's scrim is dark in both themes, and the
+  side panel's resize handle reports the widest it can go in the window.
 - **NIfTI studies open the right way round (#150).** A NIfTI whose voxels are not stored in DICOM
   order (CT_AVM and most converters write RAS) opened turned 180°: P at the top, the patient's left
   on screen left, and only an MPR round trip showed A at the top. The viewer's first (stack) view
