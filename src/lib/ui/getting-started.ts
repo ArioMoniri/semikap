@@ -21,6 +21,7 @@ import { recentWorkspace, type RecentFile } from '../state/recent-files';
 import type { AuditRecord } from '../monitor/audit-log';
 import { profileScope, type KVStore } from '../workspace/profiles';
 import { commandById, type Command } from './commands';
+import { pushTo } from '../collections/group';
 
 export const GETTING_STARTED_STEPS = [
   {
@@ -188,7 +189,7 @@ export function pendingAlarmSummaries(
   const groups = new Map<string, typeof pending>();
   for (const e of [...pending].sort((a, b) => b.seq - a.seq)) {
     const id = ruleIdOf(e);
-    groups.set(id, [...(groups.get(id) ?? []), e]);
+    pushTo(groups, id, e);
   }
   const all = [...groups.values()].map((es): PendingAlarmSummary => {
     const models = [...new Set(es.flatMap((e) => (e.trigger.models ?? []).map((m) => `${m.model} ${m.swVersion}`)))];
