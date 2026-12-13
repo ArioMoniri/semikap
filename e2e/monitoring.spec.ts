@@ -134,8 +134,8 @@ test('alarms open stop-rule events that need a decision, and everything lands in
   const before = (await status.textContent())!;
   await openTab(page, 'Agreement');
   await panel.getByRole('button', { name: /^Options/ }).click();
-  await panel.getByLabel('Alarm limit: CUSUM h').fill('5');
-  await expect(panel.getByRole('button', { name: /^Options/ })).toContainText('CUSUM limit 5');
+  await panel.getByLabel('Alarm limit: Running-total limit (CUSUM h)').fill('5');
+  await expect(panel.getByRole('button', { name: /^Options/ })).toContainText('running-total limit 5');
   await openTab(page, 'Alerts');
   await expect(status).not.toHaveText(before);
   await expect(status).toContainText('hash chain intact');

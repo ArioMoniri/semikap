@@ -127,7 +127,7 @@ export function Term({
         aria-describedby={tipId}
         aria-expanded={open}
         onClick={() => dispatch('click')}
-        className="cursor-help rounded-sm underline decoration-muted decoration-dotted decoration-1 underline-offset-[3px] hover:text-fg"
+        className="cursor-help rounded-sm text-left underline decoration-muted decoration-dotted decoration-1 underline-offset-[3px] hover:text-fg"
       >
         {children ?? termLabel(t, variant)}
       </button>

@@ -6,6 +6,7 @@
 
 import { MODEL_STATUS_LABELS, RECENT_DAYS, type ModelOverview, type ModelStatus } from '../lib/monitor/alert-rules';
 import type { Proportion } from '../lib/monitor/concordance';
+import { dateSpan } from '../lib/monitor/input-verdict';
 import { Button } from './ui/Button';
 import { StatusDot, type Status } from './ui/Tag';
 
@@ -39,8 +40,10 @@ export function MonitorOverview({
           </div>
           <dl className="grid min-w-[14rem] flex-1 grid-cols-[auto_1fr] gap-x-3 text-body-sm">
             <dt className="text-muted">Latest {RECENT_DAYS} days of data</dt>
-            <dd className="tabular-nums text-fg">
-              <span className="whitespace-nowrap">{m.last30.from.slice(0, 10)}</span> to <span className="whitespace-nowrap">{m.last30.to.slice(0, 10)}</span>
+            <dd className="text-fg">
+              <span className="whitespace-nowrap" data-testid="monitor-last30">
+                {dateSpan(m.last30.from, m.last30.to)}
+              </span>
             </dd>
             <dt className="text-muted">Exams</dt>
             <dd className="tabular-nums text-fg">{m.last30.exams}</dd>

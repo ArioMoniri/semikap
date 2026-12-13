@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CHIP_MEANING,
   casesByDisagreement,
+  comparisonDescription,
   nextSteps,
   ranking,
   topDisagreements,
@@ -17,6 +18,7 @@ import { segRowsToRecords } from '../src/lib/benchmark/import-records';
 import { compareMetricsFor, metricMapsByModel, patientOfCase } from '../src/lib/eval/compare-records';
 import type { SegResultRow } from '../src/lib/stats/results-import';
 import type { VerdictChip } from '../src/lib/benchmark/verdict';
+import type { Comparison } from '../src/lib/benchmark/comparisons';
 
 /** A repeatable spread around 0, from −1 to 1. */
 const wobble = (i: number) => Math.sin(i * 12.9898) % 1;
@@ -167,5 +169,50 @@ describe('cases by disagreement', () => {
     const rows = casesByDisagreement(three, ['A', 'B', 'C']);
     expect(rows[0]).toMatchObject({ caseId: 'c3', values: [0.7, 0.7, 0.1] });
     expect(rows[0]!.gap).toBeCloseTo(0.6);
+  });
+});
+
+/** The line under a comparison's name (#119): short, and no part said twice. */
+describe('comparisonDescription', () => {
+  const base = {
+    schema: 'tamias.comparison.v1',
+    id: 'cmp-1',
+    source: 'import',
+    createdAt: '2026-12-08T18:54:00Z',
+    updatedAt: '2026-12-08T18:54:00Z',
+  } as const;
+
+  it('Readers vs AI: the readers, the cases, whether the reads are the example, and the day', () => {
+    const c = {
+      ...base,
+      type: 'readers',
+      name: 'Readers vs Example AI',
+      models: [{ id: 'ai', name: 'Example AI' }, ...[1, 2, 3, 4].map((i) => ({ id: `reader-${i}`, name: `Reader ${i}` }))],
+      cases: 40,
+      dataset: 'Reads: Example: 40 cases, 4 readers, imported 18:54',
+      results: { store: 'reads', readsId: 'r1' },
+    } as unknown as Comparison;
+    expect(comparisonDescription(c)).toBe('Readers vs AI · 4 readers · 40 cases · Example reads · saved 2026-12-08');
+    const imported = { ...c, dataset: 'Reads: 12 cases, 3 readers, imported 3 Dec, 12:04', cases: 12, models: c.models.slice(0, 4) } as Comparison;
+    expect(comparisonDescription(imported)).toBe('Readers vs AI · 3 readers · 12 cases · saved 2026-12-08');
+  });
+
+  it('other comparisons: the type, the models unless the name says them, the cases, the source and the day', () => {
+    const c = {
+      ...base,
+      type: 'segmentation',
+      name: 'nnUNet-3d vs UNet-baseline',
+      models: [
+        { id: 'nnUNet-3d@imported', name: 'nnUNet-3d' },
+        { id: 'UNet-baseline@imported', name: 'UNet-baseline' },
+      ],
+      cases: 24,
+      dataset: 'segmentation-results.csv',
+      results: { store: 'benchmark', recordIds: [] },
+    } as unknown as Comparison;
+    expect(comparisonDescription(c)).toBe('Segmentation · 24 cases · segmentation-results.csv · saved 2026-12-08');
+    expect(comparisonDescription({ ...c, name: 'Liver models' })).toBe(
+      'Segmentation · nnUNet-3d vs UNet-baseline · 24 cases · segmentation-results.csv · saved 2026-12-08'
+    );
   });
 });

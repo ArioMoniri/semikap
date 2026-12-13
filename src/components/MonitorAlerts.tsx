@@ -20,7 +20,6 @@ import {
   periodRangeText,
   DEFAULT_RULE_MIN_N,
   ruleDraftErrors,
-  type ConditionPart,
   type CustomRule,
   type HistoryGroup,
   type RuleDraft,
@@ -34,8 +33,8 @@ import { cn } from '../lib/ui/cn';
 import { Button } from './ui/Button';
 import { Sheet } from './ui/Sheet';
 import { StatusDot, Tag, type Status } from './ui/Tag';
-import { Term } from './ui/Term';
 import { StopRuleHistory, type FiringActions, type OnDecide } from './MonitoringAudit';
+import { TermText } from './monitor/TermText';
 
 const FIELD = 'h-7 rounded-sm border border-line-control bg-raised px-2 text-body-sm text-fg hover:border-muted';
 
@@ -44,22 +43,6 @@ const STATUS_DOT: Record<RuleStatus, Status> = { ok: 'success', fired: 'danger',
 /** The value a rule would read now (Agreement's per-period estimate), for the sheet. */
 export type LatestValue = (metric: RuleMetric, unit: PeriodUnit, minN: number) => { period: string; estimate: number; x: number; n: number } | null;
 
-/** A condition in plain words, each technical name once as a Term that explains itself. */
-function ConditionText({ parts }: { parts: readonly ConditionPart[] }) {
-  return (
-    <>
-      {parts.map((p, i) =>
-        typeof p === 'string' ? (
-          <Fragment key={i}>{p}</Fragment>
-        ) : (
-          <Term key={i} id={p.term}>
-            {p.text}
-          </Term>
-        )
-      )}
-    </>
-  );
-}
 
 type Watch = RuleMetric | 'input-change';
 
@@ -124,7 +107,7 @@ function RuleTable({
                 {r.builtIn && <Tag className="ml-1.5 align-middle">Built in</Tag>}
               </td>
               <td className="break-words py-1.5 pr-2 text-muted">{r.watches}</td>
-              <td className="break-words py-1.5 pr-2 text-muted">{r.parts ? <ConditionText parts={r.parts} /> : r.condition}</td>
+              <td className="break-words py-1.5 pr-2 text-muted">{r.parts ? <TermText parts={r.parts} /> : r.condition}</td>
               <td className="py-1.5 pr-2">
                 <StatusDot status={STATUS_DOT[r.status]} className="text-fg">
                   {RULE_STATUS_LABELS[r.status]}

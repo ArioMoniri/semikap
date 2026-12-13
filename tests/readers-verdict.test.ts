@@ -5,8 +5,9 @@
  * leaves out 0; "Too few cases or readers" below 3 readers or when any
  * reader has fewer than 10 cases with a reference, naming the reader.
  */
+import { term } from '../src/lib/ui/glossary';
 import { describe, expect, it } from 'vitest';
-import { READERS_CHIP_LABELS, READERS_CHIP_STATUS, READERS_MRMC_LINE, readersVerdict } from '../src/lib/benchmark/readers-verdict';
+import { READERS_CHIP_LABELS, READERS_CHIP_STATUS, READERS_MRMC_LINE, readersMeta, readersVerdict } from '../src/lib/benchmark/readers-verdict';
 import type { ReadersVsAi } from '../src/lib/agreement/reader-band';
 
 const result = (ai: number, readers: number[], ci: [number, number] = [-0.1, 0.1], cases: number | number[] = 20): ReadersVsAi => ({
@@ -113,5 +114,31 @@ describe('readers verdict', () => {
       reference: 'Readers and the AI are scored against the reference column, on the same cases.',
       point: 'The AI’s dot is its mean agreement on each reader’s cases.',
     });
+  });
+});
+
+/** The line beside the chip (#119): its parts, each after a separator. */
+describe('readersMeta', () => {
+  it('the readers and cases, then the example note', () => {
+    expect(readersMeta(4, 40, true)).toEqual(['4 readers, 40 cases the AI is judged on', 'Example: made-up reads']);
+    expect(readersMeta(1, 1, false)).toEqual(['1 reader, 1 case the AI is judged on']);
+  });
+});
+
+describe('the reference line keeps its Term short (#119)', () => {
+  it('puts the leave-one-out Term on "the other readers’ majority", inside the sentence', () => {
+    const v = readersVerdict(result(0.8, [0.7, 0.9, 0.85]));
+    expect(v.referenceTerm).toBe('the other readers’ majority');
+    expect(v.reference).toContain(v.referenceTerm!);
+  });
+  it('the Term explains the reference without repeating the sentence it sits in', () => {
+    const v = readersVerdict(result(0.8, [0.7, 0.9, 0.85]));
+    const def = term('leave-one-out').definition;
+    // A screen reader reads the definition as the button's description, right after the sentence.
+    expect(def).not.toContain(v.referenceTerm!);
+    expect(v.reference).not.toContain(def.split(/[,;.]/)[0]!);
+  });
+  it('has no Term with a reference column', () => {
+    expect(readersVerdict({ ...result(0.8, [0.7, 0.9, 0.85]), reference: 'column' }).referenceTerm).toBeUndefined();
   });
 });

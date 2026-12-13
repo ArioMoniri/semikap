@@ -11,7 +11,7 @@
 import { useId } from 'react';
 import { periodKey } from '../../lib/monitor/concordance';
 import { DRIFT_DEFAULTS, type DriftParameters, type FieldShares } from '../../lib/monitor/drift';
-import { INPUT_RANGES, longDate, splitFields, type FieldMix, type InputRange, type InputsView, type Verdict } from '../../lib/monitor/input-verdict';
+import { INPUT_RANGES, dateSpan, splitFields, type FieldMix, type InputRange, type InputsView, type Verdict } from '../../lib/monitor/input-verdict';
 import { count, formatP } from '../../lib/ui/format';
 import { cn } from '../../lib/ui/cn';
 import { LineChart, type SeriesColor } from '../plots/Plots';
@@ -69,14 +69,6 @@ const STATUS_TEXT: Record<FieldMix['status'], string> = {
 
 const STATUS_DOT: Record<FieldMix['status'], Status> = { alarm: 'danger', warning: 'warning', none: 'success', 'too-few': 'neutral' };
 
-/** "1 Jan to 22 Feb 2024" */
-function span(from: string, to: string): string {
-  const a = longDate(from).split(' ');
-  const b = longDate(to).split(' ');
-  const short = (p: string[]) => `${p[0]} ${p[1]!.slice(0, 3)}`;
-  return a[2] === b[2] ? `${short(a)} to ${short(b)} ${b[2]}` : `${short(a)} ${a[2]} to ${short(b)} ${b[2]}`;
-}
-
 /** The statistic behind a field, with every name explained. */
 function HowWeDecided({ mix, params }: { mix: FieldMix; params: DriftParameters }) {
   const t = mix.test;
@@ -126,7 +118,7 @@ function MixChart({ shares, label, periodWord }: { shares: FieldShares; label: s
         <span className="font-medium text-fg">Share of exams by {label.toLowerCase()}</span>
         <span className="block" data-testid="chart-reference">
           {reference
-            ? `Reference: ${span(reference.from, reference.to)}, ${count(reference.n, 'exam')}${band ? ' (shaded)' : ', before the range shown'}.`
+            ? `Reference: ${dateSpan(reference.from, reference.to)}, ${count(reference.n, 'exam')}${band ? ' (shaded)' : ', before the range shown'}.`
             : 'No reference period yet.'}
         </span>
       </figcaption>

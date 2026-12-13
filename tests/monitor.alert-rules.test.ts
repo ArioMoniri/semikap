@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_RULE_MIN_N,
+  alarmMessageParts,
   RULE_PRESETS,
   RULE_STATUS_LABELS,
   alarmTriggers,
@@ -13,6 +14,7 @@ import {
   newFiringsAnnouncement,
   prevPeriod,
   firingTerms,
+  firingMethods,
   latestValue,
   nextSteps,
   type RuleChecks,
@@ -382,7 +384,7 @@ describe('the rule list', () => {
     expect(r1).toMatchObject({ status: 'fired', pending: 1, firings: 1, condition: 'Below 0.85 in each of the last 2 months, with at least 10 exams each' });
     expect(rows.find((r) => r.id === 'builtin:embedding')).toMatchObject({ status: 'ok', firings: 0 });
     expect(rows.find((r) => r.id === 'builtin:input')!.condition).toBe(
-      'A new value, a mix shift of 0.25 or more (PSI), or a clear change in a field (chi-square or KS test, p below 0.01 after Holm)',
+      'A new value, a mix shift of 0.25 or more, or a clear change in a field (chi-square or KS test, p below 0.01 after Holm)',
     );
     // Every event belongs to exactly one row.
     expect(rows.reduce((n, r) => n + r.firings, 0)).toBe(entries.length);
@@ -677,7 +679,7 @@ describe('review round 2 (#101)', () => {
       expect(text).not.toMatch(/early.warning/i);
     }
     const perf = rows.find((r) => r.name === 'Agreement drift')!;
-    expect(perf.parts).toContainEqual({ term: 'cusum', text: 'running-total limit 4 (CUSUM)' });
+    expect(perf.parts).toContainEqual({ term: 'cusum', text: 'running-total limit 4' });
     for (const r of rows) {
       for (const p of r.parts ?? []) if (typeof p === 'string') expect(p).not.toMatch(/p below/);
     }
@@ -726,5 +728,71 @@ describe('review round 2 (#101)', () => {
     expect(newFiringsAnnouncement(3, 2)).toBeNull();
     expect(newFiringsAnnouncement(2, 3)).toBe('1 new alert waits for a decision.');
     expect(newFiringsAnnouncement(0, 4)).toBe('4 new alerts wait for a decision.');
+  });
+});
+
+/** Monitor › Agreement › Drift checks (#119): the same plain names as Alerts. */
+describe('drift alarm messages in plain words', () => {
+  const ACRONYM = /\b(CUSUM|Page-Hinkley)\b/;
+  const d = monitorDrift(sample, { stratifyBy: 'modelName' });
+  const sequential = d.alarms.filter((a) => a.method === 'bernoulli-cusum' || a.method === 'page-hinkley');
+
+  it('the running-total limit and the gradual shift check are named plainly', () => {
+    expect(sequential.length).toBeGreaterThan(0);
+    for (const a of sequential) expect(a.message, a.message).not.toMatch(ACRONYM);
+    expect(sequential.find((a) => a.method === 'bernoulli-cusum' && a.layer === 'output' && a.stratum === undefined)!.message).toMatch(
+      /^AI positive rate rose: running-total limit passed on \d{4}-\d{2}-\d{2} \(baseline /
+    );
+    expect(sequential.find((a) => a.method === 'page-hinkley' && a.stratum === undefined)!.message).toMatch(/^AI positive rate rose: gradual shift check fired on \d{4}-\d{2}-\d{2} /);
+    expect(sequential.find((a) => a.layer === 'performance')!.message).toMatch(/^Discordance with the radiologist read rose: running-total limit passed on /);
+  });
+
+  it('splits a message into words and Terms, the technical name in the Term', () => {
+    expect(alarmMessageParts('AI positive rate rose: running-total limit passed on 2024-05-14 (baseline 0.14).')).toEqual([
+      'AI positive rate rose: ',
+      { term: 'cusum', text: 'running-total limit' },
+      ' passed on 2024-05-14 (baseline 0.14).',
+    ]);
+    expect(alarmMessageParts('AI positive rate fell: gradual shift check fired on 2024-05-14.')).toEqual([
+      'AI positive rate fell: ',
+      { term: 'page-hinkley', text: 'gradual shift check' },
+      ' fired on 2024-05-14.',
+    ]);
+    // A message without either is one string.
+    expect(alarmMessageParts('PSI 0.31 on scanner model.')).toEqual(['PSI 0.31 on scanner model.']);
+    for (const a of sequential) {
+      const parts = alarmMessageParts(a.message);
+      expect(parts.map((p) => (typeof p === 'string' ? p : p.text)).join('')).toBe(a.message);
+      expect(parts.some((p) => typeof p !== 'string')).toBe(true);
+    }
+  });
+});
+
+describe('Alerts names the methods as Agreement does (#119)', () => {
+  it('built-in conditions say "running-total limit" and "gradual shift"; CUSUM and Page-Hinkley are only in the Term', () => {
+    const rows = ruleRows([], [], LIMITS, 'read', CHECKED).filter((r) => r.builtIn);
+    const out = rows.find((r) => r.name === 'AI output drift')!;
+    expect(out.parts).toContainEqual({ term: 'cusum', text: 'running-total limit 4' });
+    expect(out.parts).toContainEqual({ term: 'page-hinkley', text: 'gradual shift' });
+    for (const r of rows) expect(r.condition, r.name).not.toMatch(/CUSUM|Page-Hinkley/);
+  });
+
+  it('the scanner mix rule says "mix shift of 0.25 or more"; PSI is only in the Term', () => {
+    const rows = ruleRows([], [], LIMITS, 'read', CHECKED).filter((r) => r.builtIn);
+    const input = rows.find((r) => r.name === 'Scanner and protocol mix')!;
+    expect(input.parts).toContainEqual({ term: 'psi', text: 'mix shift of 0.25 or more' });
+    for (const r of rows) expect(r.condition, r.name).not.toMatch(/\(PSI\)/);
+  });
+
+  it("a firing's method is shown by its plain name; the technical name is in the Term", () => {
+    const ts = stopRuleTriggers(sample, drift);
+    const cusum = ts.find((t) => t.rule === 'bernoulli-cusum')!;
+    expect(firingMethods(cusum)).toEqual([{ term: 'cusum', text: 'Running-total limit' }]);
+    const ph = ts.find((t) => t.rule === 'page-hinkley')!;
+    expect(firingMethods(ph)).toEqual([{ term: 'page-hinkley', text: 'Gradual shift check' }]);
+    for (const t of ts) {
+      expect(firingMethods(t).map((m) => m.term)).toEqual(firingTerms(t));
+      for (const m of firingMethods(t)) expect(m.text, t.rule).not.toMatch(/CUSUM|Page-Hinkley|\(/);
+    }
   });
 });

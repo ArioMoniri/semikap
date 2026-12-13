@@ -159,7 +159,7 @@ test('example records fill Overview and the Agreement charts', async ({ page }) 
   const options = panel(page).getByRole('button', { name: /^Options/ });
   await expect(options).toHaveAttribute('aria-expanded', 'false');
   await expect(options).toContainText('compared with the radiologist read');
-  await expect(panel(page).getByLabel('Alarm limit: CUSUM h')).toHaveCount(0);
+  await expect(panel(page).getByLabel('Alarm limit: Running-total limit (CUSUM h)')).toHaveCount(0);
 
   // Subgroups: the forest chart has its description too.
   await openTab(page, 'Subgroups');
@@ -560,10 +560,20 @@ test('with no records, Alerts shows the empty state; the built-in rules are one 
   await expect(list).not.toContainText(/\bOK\b/);
   await expect(list.getByRole('row', { name: /^Agreement drift/ })).toContainText('No exam records yet');
   await expect(list.getByRole('row', { name: /^Input change \(images\)/ })).toContainText('No image check run yet');
-  // Technical names come once, as terms that explain themselves.
-  const cusum = list.getByRole('button', { name: /\(CUSUM\)/ }).first();
+  // Plain names on screen, as in Agreement (#119); the technical names are one step away, in the terms.
+  const shown = await list.innerText();
+  expect(shown).not.toMatch(/\((CUSUM|Page-Hinkley|PSI)\)/);
+  const cusum = list.getByRole('button', { name: 'running-total limit 4', exact: true }).first();
+  await expect(cusum).toBeVisible();
   await cusum.focus();
-  await expect(page.getByRole('tooltip')).toContainText(/limit/);
+  const tip = page.getByRole('tooltip');
+  await expect(tip).toContainText('Running-total limit (CUSUM)');
+  await expect(tip).toContainText('fires once the running total passes the limit');
+  await cusum.blur();
+  const gradual = list.getByRole('button', { name: 'gradual shift', exact: true });
+  await expect(gradual).toHaveAccessibleDescription(/Page-Hinkley/);
+  const mix = list.getByRole('button', { name: 'mix shift of 0.25 or more', exact: true });
+  await expect(mix).toHaveAccessibleDescription(/PSI/);
 
   // With the sample, the checks run: fired rules say so, the image check still waits for a run.
   await panel(page).getByRole('button', { name: 'Use the sample records' }).click();

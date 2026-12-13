@@ -31,6 +31,14 @@ export const READERS_CHIP_STATUS: Record<ReadersChip, 'success' | 'warning' | 'n
   'too-few': 'neutral',
 };
 
+/**
+ * The parts of the line beside the chip, each shown after a "·": who and how
+ * many cases the AI is judged on, then whether the reads are the made-up example.
+ */
+export function readersMeta(readers: number, cases: number, example: boolean): string[] {
+  return [`${count(readers, 'reader')}, ${count(cases, 'case')} the AI is judged on`, ...(example ? ['Example: made-up reads'] : [])];
+}
+
 /** Fewest readers, and fewest cases with a reference for each reader, for a verdict. */
 const MIN_READERS = 3;
 const MIN_READER_CASES = 10;
@@ -44,6 +52,8 @@ export interface ReadersVerdict {
   sentence: string;
   /** Which reference each was scored against, in one line. */
   reference: string;
+  /** The words of `reference` that the leave-one-out Term goes on, when the readers' majority is the reference. */
+  referenceTerm?: string;
   /** What the AI's dot on the range is, in one line. */
   point: string;
   /** The readers' range (lowest and highest agreement), when there are readers with a score. */
@@ -69,6 +79,7 @@ export function readersVerdict(r: ReadersVsAi): ReadersVerdict {
     reference: column
       ? 'Readers and the AI are scored against the reference column, on the same cases.'
       : 'Each reader is scored against the other readers’ majority, and the AI against that same majority on the same cases.',
+    ...(column ? {} : { referenceTerm: 'the other readers’ majority' }),
     point: column
       ? 'The AI’s dot is its mean agreement on each reader’s cases.'
       : 'The AI’s dot is its mean agreement over those majorities, one per reader.',

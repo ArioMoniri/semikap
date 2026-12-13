@@ -27,7 +27,7 @@ import { count } from '../ui/format';
 import { SETUP_STEPS, type SetupStep } from '../ui/evaluate-route';
 import { profileScope, type KVStore } from '../workspace/profiles';
 import { currentVersion, shortVersion, type DatasetEntry } from '../datasets/store';
-import { readsLabel, type ReadsTable } from './reads';
+import { readsLabel, readsSourceLabel, type ReadsTable } from './reads';
 
 // ---------------------------------------------------------------- types offered
 
@@ -834,7 +834,7 @@ export function comparisonFromDraft(
       // The AI first, then the readers, by "Reader N" only.
       models: [{ id: READS_AI, name: t.ai.name }, ...t.readers.map((r, i) => ({ id: `reader-${i + 1}`, name: r }))],
       cases: t.cases.length,
-      dataset: `Reads: ${readsLabel(t)}`,
+      dataset: readsSourceLabel(t),
       results: { store: 'reads', readsId: t.id },
     };
   }

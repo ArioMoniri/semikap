@@ -720,7 +720,8 @@ function outputForSet(base: MonitorRecord[], mon: MonitorRecord[], p: DriftParam
         compared: 'statistic',
         accessionNumber: r.accessionNumber,
         at: r.examDate,
-        message: `AI positive rate${where} ${word}: ${method === 'bernoulli-cusum' ? 'Bernoulli CUSUM' : 'Page-Hinkley'} crossed its limit on ${r.examDate.slice(0, 10)} (baseline ${fmt(p0, 2)}, monitoring window ${fmt(res.monitoringRate, 2)}).`,
+        // Plain names, as Alerts uses them; the page shows the technical name in a Term.
+        message: `AI positive rate${where} ${word}: ${method === 'bernoulli-cusum' ? 'running-total limit passed' : 'gradual shift check fired'} on ${r.examDate.slice(0, 10)} (baseline ${fmt(p0, 2)}, monitoring window ${fmt(res.monitoringRate, 2)}).`,
       });
     }
   };
@@ -861,7 +862,7 @@ export function performanceDrift(
       compared: 'statistic',
       accessionNumber: r.accessionNumber,
       at: r.examDate,
-      message: `Discordance with ${refWord} rose: Bernoulli CUSUM crossed its limit on ${r.examDate.slice(0, 10)} (baseline discordance ${fmt(q0, 2)}).`,
+      message: `Discordance with ${refWord} rose: running-total limit passed on ${r.examDate.slice(0, 10)} (baseline discordance ${fmt(q0, 2)}).`,
     });
   }
   if (Number.isFinite(test.p) && test.p < p.alpha) {

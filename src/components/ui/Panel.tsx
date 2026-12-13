@@ -71,7 +71,11 @@ export function PageHeader({
         <h1 id={titleId} className="text-heading font-semibold text-fg">
           {title}
         </h1>
-        {description && <p className="max-w-[72ch] text-body text-muted">{description}</p>}
+        {description && (
+          <p className="max-w-[72ch] text-body text-muted" data-testid="page-description">
+            {description}
+          </p>
+        )}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </div>

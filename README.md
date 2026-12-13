@@ -1,26 +1,39 @@
 # TAMIAS
 
 TAMIAS is a workbench for testing medical imaging AI on your own data. You open
-studies or slides, run ONNX models on them, correct the output, and compare models
-case by case with paired statistics. It runs in the browser or as a desktop app.
-Images and results stay on your machine.
+studies or slides, run ONNX models on them and correct the output. You compare models
+case by case with paired statistics, set an AI against your own readers, and watch a
+deployed model over time. It runs in the browser or as a desktop app. Images and
+results stay on your machine.
 
 It is for research use. It is not a medical device, and nothing it produces is meant
 for clinical decisions.
 
-![Radiology workspace: CT series in the OHIF viewer with a model segmentation](docs/assets/screenshots/readme-radiology.png)
+![Review: a CT series in the OHIF viewer with a model segmentation](docs/assets/screenshots/readme-radiology.png)
 
 ## What it does
 
-Radiology and Pathology are the two viewers under **Review**. Both have the same four
-steps in the left panel: Open, Run, Segment and Export.
+The rail on the left has Home, Review, Evaluate, Monitor and Library. Home lists the
+common tasks and a short checklist for a first run. Ctrl K (Cmd K on a Mac) opens a
+command palette that finds any page, task or setting by name.
+
+<p>
+  <img src="docs/assets/screenshots/readme-home.png" width="49%" alt="Home: four common tasks and a first-run checklist">
+  <img src="docs/assets/screenshots/readme-palette.png" width="49%" alt="Command palette: tasks and pages that match &quot;compare&quot;">
+</p>
+
+**Review.** Radiology and Pathology are the two viewers. Both have the same four steps
+in the left panel: Open, Run, Segment and Export.
 
 **Radiology.** DICOM, NIfTI and NRRD open in an embedded [OHIF](https://ohif.org)
 viewer (Cornerstone3D), so window/level, MPR, measurements and the segmentation
 tools are OHIF's own. Public studies can be searched and opened from the NCI
 [Imaging Data Commons](https://portal.imaging.datacommons.cancer.gov/) over DICOMweb.
 A model's output becomes an OHIF segmentation you can edit with brush, eraser and
-threshold tools, then export as DICOM-SEG or as NIfTI on the source grid.
+threshold tools, then export as DICOM-SEG or as NIfTI on the source grid. New segments
+take their names and colours from the label list you choose. Each open checks that the
+viewer drew the study. If it did not, the viewer restarts once, and if it still draws
+nothing the app says so instead of naming the study over a black screen.
 
 **Pathology.** Whole-slide images (OME-TIFF, Aperio SVS including JPEG 2000, Hamamatsu
 NDPI, Leica SCN, 3DHISTECH MRXS, Zeiss CZI, TIFF, JPEG 2000, PNG, JPEG) open in
@@ -32,12 +45,19 @@ decode (for example CZI with JPEG XR) are refused with the conversion to use; se
 **Segment Anything.** SAM 2.1 (Tiny, Base+) and MedSAM run in both modes with point
 and box prompts. Weights are downloaded once from Hugging Face and cached locally.
 
-**Comparing models.** Score each model against a reference (Dice, IoU, HD95, ASSD,
-volume difference; AUC, Brier, calibration for classifiers; FROC for detection) and
-compare them on the same cases:
+**Comparing models.** New comparison sets one up in four steps: what to compare, the
+cases, the models, then review and run. The cases can come from images you run the
+models on, from a results spreadsheet, or from a dataset in Library. Each saved
+comparison has its own page. Its Summary gives the verdict in one sentence, the headline
+measures with their intervals, and the cases where the models disagree most. Cases,
+Statistics, Subgroups and Report hold the detail.
+
+Each model is scored against a reference (Dice, IoU, HD95, ASSD, volume difference;
+AUC, Brier, calibration for classifiers; FROC for detection), and the models are
+compared on the same cases:
 
 - paired t-test on per-case differences, with effect sizes (d_z, g_av) and a
-  leaderboard ranked by t with Holm or Benjamini-Hochberg correction
+  ranking with Holm or Benjamini-Hochberg correction
 - TOST equivalence and non-inferiority against a margin
 - patient-level bootstrap when several cases come from one patient
 - corrected resampled t for cross-validation folds, Wilcoxon, DeLong, McNemar
@@ -46,26 +66,69 @@ compare them on the same cases:
 - step-level scoring of diagnostic agent traces, which separates errors a model makes
   from errors it inherits and names the cheapest fix (prompt, retrieval, or capability)
 
+The Leaderboard shows every model scored in the profile, ranked, with the same paired
+tests. When a task has results in more than one file, it says which files it counts,
+and you can change the choice. By default a newer file with the same model on the same
+cases replaces the older one, and files that each hold another model are paired.
+
+A comparison can be frozen. Freezing pins the results it counts (by SHA-256), the
+reference set, the label lists and the settings, so the verdict can be checked later.
+A frozen comparison downloads as a reproducibility bundle: one ZIP with the hashes,
+settings, statistics and method notes, with pseudonymised case ids and no images.
+Check a bundle re-hashes every file and says whether it matches the freeze.
+
 Methods and references: [docs/EVALUATION.md](docs/EVALUATION.md).
 
-![Evaluate workspace: paired comparison of three models](docs/assets/screenshots/readme-benchmark.png)
+<p>
+  <img src="docs/assets/screenshots/readme-comparison.png" width="49%" alt="A saved comparison: the verdict sentence, the headline measures and where the two models disagree most">
+  <img src="docs/assets/screenshots/readme-leaderboard.png" width="49%" alt="Leaderboard: the runs of each model, the ranking and the paired test">
+</p>
 
-**Monitoring a deployed model.** Import AI results and the radiologist's read, and
-TAMIAS reports agreement (kappa, PABAK, PPA/NPA with Wilson intervals), drift over
-time (chi-square, PSI, CUSUM, Page-Hinkley), and subgroup performance, modelled on the
-ACR Assess-AI registry. Identifiers are pseudonymised with a per-profile salt before
-they are stored. See [docs/MONITORING.md](docs/MONITORING.md).
+**Readers vs AI.** Import a table of reads (a row per case, a column per reader, one for
+the AI and an optional reference), or use the example: 40 made-up cases read by 4
+readers and an AI. The Summary places the AI on the readers' range in one sentence. A
+chip says whether it is within the range, above or below it, or not clearly different.
+Above or below needs the 95% interval of the AI minus the readers to leave out 0; with
+the readers' majority as the reference, that interval is a BCa bootstrap over cases.
+With fewer than 3 readers, or a reader with fewer than 10 cases that have a reference,
+it says so and does not place the AI. Readers are kept as Reader 1, 2 and so on, and case ids as
+pseudonyms. This covers these readers only. It is not a multi-reader multi-case (MRMC)
+analysis, and it takes categorical reads only.
 
-![Monitoring: agreement between the AI and the radiologist's read, by month](docs/assets/screenshots/readme-monitoring.png)
+![Readers vs AI: the AI's agreement placed against the range of four readers](docs/assets/screenshots/readme-readers.png)
+
+**Monitoring a deployed model.** Import AI results and the radiologist's read, or try
+the sample records. Agreement reports kappa, PABAK and PPA/NPA with Wilson intervals,
+month by month, with the values in a table under each chart. Inputs checks whether the
+scanner and protocol mix changed, and, with an image encoder, whether the images did.
+Alerts holds the stop rules: a running-total limit (CUSUM), a gradual shift
+(Page-Hinkley), a mix shift (PSI), and chi-square and KS tests. A rule with nothing to
+check says "Not checked yet", never OK. Each firing names the period it covers and
+waits for a decision, which goes into a hash-chained audit log. Subgroups shows
+performance by scanner, site, sex and age. The record format follows the ACR Assess-AI
+registry. Identifiers are pseudonymised with a per-profile salt before they are stored.
+See [docs/MONITORING.md](docs/MONITORING.md).
+
+![Monitor: agreement between the AI and the radiologist's read, by month](docs/assets/screenshots/readme-monitor.png)
+
+**Library.** Models, datasets and label lists for the profile, in one place. Adding a
+model runs an ONNX check before anything is saved. You can add model card details
+(source, intended use, limitations), and removing a model names the comparisons that
+use it. A dataset is a case list read from a DICOM folder on this device; pixel data
+and file names are not stored. Reading the folder again after a change adds a version. Label lists hold label
+names, colours and guidelines, and scores record which list they were made with.
+
+![Library: three models, one open with its intended use and limitations](docs/assets/screenshots/readme-library.png)
 
 **Foundation models.** Embedding models (DINOv2, RAD-DINO, BiomedCLIP, I-JEPA, the
 V-JEPA 2 encoder on still images), JEPA world models (V-JEPA 2 with its predictor,
 exported with `scripts/vjepa2`), small vision-language models such as SmolVLM, and
 Florence-2 for captions, detection and grounding run locally through ONNX Runtime Web or
-Transformers.js. Larger VLMs like MedGemma need a GPU with 8 GB or more and are untested. Benchmarks include kNN and
-linear-probe accuracy, retrieval, representation quality (RankMe, alignment and
-uniformity, CKA), latent prediction error for world models, VQA accuracy for VLMs, and
-object hallucination (CHAIR, POPE) for captions and detections.
+Transformers.js. They are added in Library, run from Review, and benchmarked in
+Evaluate. Larger VLMs like MedGemma need a GPU with 8 GB or more and are untested.
+Benchmarks include kNN and linear-probe accuracy, retrieval, representation quality
+(RankMe, alignment and uniformity, CKA), latent prediction error for world models, VQA
+accuracy for VLMs, and object hallucination (CHAIR, POPE) for captions and detections.
 Licences are shown and gated per model. See [docs/FOUNDATION_MODELS.md](docs/FOUNDATION_MODELS.md).
 
 ## What stays local
@@ -77,6 +140,8 @@ Licences are shown and gated per model. See [docs/FOUNDATION_MODELS.md](docs/FOU
 - Profiles, model registry, recent files, foundation-model settings, benchmark runs and
   monitoring records are stored in the browser (localStorage, IndexedDB, OPFS) per
   profile. A profile can have a passphrase. Deleting a profile removes its data.
+- Two tabs of one profile take turns when they save results, and each tab reads the
+  results again after another tab changes them, so neither shows or exports old ones.
 
 ## Running it
 
@@ -151,9 +216,10 @@ small threshold model and its manifest for a first run.
 | [CONTRIBUTING](CONTRIBUTING.md), [SECURITY](SECURITY.md) | How to contribute, threat model |
 | [CHANGELOG](CHANGELOG.md) | Release notes |
 
-Screenshots of every workspace in both themes are in [docs/assets/screenshots](docs/assets/screenshots/);
-`npm run e2e` regenerates them with `UPDATE_SCREENSHOTS=1` (workspaces) or
-`UPDATE_README_SCREENSHOTS=1` (the ones above).
+Screenshots of every workspace in both themes are in [docs/assets/screenshots](docs/assets/screenshots/).
+After `npm run build`, `npm run e2e` regenerates them with `UPDATE_SCREENSHOTS=1`
+(workspaces) or `UPDATE_README_SCREENSHOTS=1` (the ones above, from the bundled
+examples only).
 
 ## Licence
 
