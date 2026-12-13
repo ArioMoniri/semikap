@@ -34,12 +34,23 @@
  *
  * Many slices. When a slice would get less than 3 px, slices share columns
  * of 4 px or more, and a note under the strip says how many ("1 column = 12
- * slices"; the last column takes the slices left over). A column is drawn
- * as the slice in it that most needs a look:
- * hollow over hatched over solid, so one gap among hundreds of slices still
- * shows. A column of value bars is drawn at its lowest value (`combine`).
- * Marks, the keyboard and tooltips then go by column; the table and the CSV
- * always list every slice.
+ * slices (the last one 15); the table lists each slice."; the last column
+ * takes the slices left over). A column is drawn as the slice in it that
+ * most needs a look: hollow over hatched over solid, so one gap among
+ * hundreds of slices still shows. A column of value bars is drawn at its
+ * lowest value (`combine`). Marks, the keyboard and tooltips then go by
+ * column, and a column names the slice to look at ("gap on slice 2502"; for
+ * several, the first and how many more). A click on a column and Enter on it
+ * both go to that slice. The table and the CSV always list every slice.
+ *
+ * Slices without a cell. A row may list only the slices it is on. With one
+ * slice a column, a slice that has no cell is simply not drawn: the track
+ * shows through. Once slices share columns that hole would be lost, so
+ * between a row's first and last cell a slice without a cell counts like a
+ * cell marked `outline`: its column is drawn hollow and says "nothing on
+ * slice 79", and the key calls the shape `markTitles.outline`, or the first
+ * note of a hollow cell, or "Nothing there". Slices before the row's first
+ * cell and after its last are not holes.
  *
  * - `summary` is the chart's accessible name. `empty` is the line shown when
  *   there are no rows.
@@ -61,7 +72,10 @@
  *   not in the table when the table is given the same range.
  * - `current` draws the playhead; outside `range`, a note says where it is.
  *   With `onSelect`, a click anywhere on a row and Enter or Space on a cell
- *   call it with the index (from 0) and the row id.
+ *   call it with the index (from 0) and the row id. On a column of several
+ *   slices both give the same index: the slice the column names, or its
+ *   first slice when all are alike. A click from a screen reader on a cell
+ *   does the same as Enter.
  * - Keyboard: the strip is one Tab stop; Left and Right move along a row,
  *   Up and Down change row, Home and End go to the row's ends. Focus and
  *   hover show the same tooltip.
@@ -155,6 +169,8 @@ const NO_TITLES: Partial<Record<SliceMark, string>> = {};
 const KEY_ORDER: SliceMark[] = ['solid', 'outline', 'hatch', 'dot'];
 const KEY_SHAPE: Record<SliceMark, KeyShape> = { solid: 'solid', outline: 'outline', hatch: 'hatch', dot: 'none' };
 const defaultIndexLabel = (index: number) => String(sliceNumber(index));
+/** What the key calls a hollow column that stands for slices without a cell, when the caller has no word for it. */
+const NOTHING_THERE = 'Nothing there';
 
 interface StripMark {
   key: string;
@@ -240,6 +256,8 @@ function layOut(p: LayoutInput, room: number, measure: Measure) {
   const barH = (v: number) => Math.max(2, Math.round(((Math.min(v1, Math.max(v0, v)) - v0) / (v1 - v0 || 1)) * rowH));
   const where = (c: SliceColumn) =>
     per === 1 ? `${indexTitle} ${indexLabel(c.pick)}` : `${indexTitle} ${indexLabel(c.from)} to ${indexLabel(c.to)}`;
+  const one = indexTitle.toLowerCase();
+  const many = p.indexPlural ?? `${one}s`;
 
   const marks: StripMark[] = [];
   const rowStart: number[] = [];
@@ -257,11 +275,19 @@ function layOut(p: LayoutInput, room: number, measure: Measure) {
       const x = edge(column.from);
       const box = { x, y: rowY(r) + rowH - h, width: Math.max(1, edge(column.to + 1) - x - gap), height: h };
 
-      // What the column's cells say in words; for several slices, on how many of them.
-      const covered = column.to - column.from + 1;
-      const said = new Map<string, number>();
-      for (const c of column.cells) if (c.note) said.set(c.note, (said.get(c.note) ?? 0) + 1);
-      const notes = [...said].map(([note, n]) => (per === 1 ? note : `${note} on ${n} of ${covered}`));
+      // What the column's cells say in words; for several slices, on which one (the first, and how many more).
+      // What the column is drawn as is said first: it is the slice a click or Enter goes to.
+      const said = new Map<string, { first: number; n: number; drawn: boolean }>();
+      const say = (note: string, index: number, mark: SliceMark) => {
+        const was = said.get(note);
+        if (was) was.n++;
+        else said.set(note, { first: index, n: 1, drawn: mark === column.mark });
+      };
+      for (const c of column.cells) if (c.note) say(c.note, c.index, c.mark ?? 'solid');
+      for (const index of column.absent) say('nothing', index, 'outline');
+      const notes = [...said]
+        .sort((a, b) => Number(b[1].drawn) - Number(a[1].drawn))
+        .map(([note, on]) => (per === 1 ? note : `${note} on ${one} ${indexLabel(on.first)}${on.n > 1 ? ` and ${on.n - 1} more` : ''}`));
       if (off) notes.push(p.offScaleTitle.toLowerCase());
       const note = notes.join(', ') || undefined;
       const several = column.cells.filter((c) => c.value !== undefined).length > 1;
@@ -293,17 +319,25 @@ function layOut(p: LayoutInput, room: number, measure: Measure) {
   const tickAt = axisTicks('linear', numbered ? [first + shift, last + shift] : [first, last], tickCount)
     .filter(Number.isInteger)
     .map((t) => (numbered ? t - shift : t));
+  // The tick line is over its slice. The number is centred on it where it fits, and moved in where it would be cut at an edge.
+  // Numbers on the axis are set with figures of one width, each as wide as "0": measured as written, "150" comes out too narrow.
+  const numberW = (text: string, weight?: number) => measure(text.replace(/\d/g, '0'), TICK, weight);
+  const inside = (x: number, text: string, weight?: number) => {
+    const half = Math.ceil(numberW(text, weight) / 2) + 1;
+    return Math.max(half, Math.min(x, width - half));
+  };
   const ticks = spacedTicks(
-    tickAt.map((t) => ({ x: centre(t), text: indexLabel(t) })),
+    tickAt.map((t) => ({ line: centre(t), x: inside(centre(t), indexLabel(t)), text: indexLabel(t) })),
     (t) => t.x,
-    (t) => measure(t.text, TICK)
+    (t) => numberW(t.text)
   );
 
   // The key: what each shape that is drawn means, in the caller's words or in the first note that says it.
   const drawn = new Set(marks.map((m) => m.column.mark));
   const noteOf = (mark: SliceMark) => marks.find((m) => m.column.mark === mark)?.column.cells.find((c) => (c.mark ?? 'solid') === mark)?.note;
+  const holes = marks.some((m) => m.column.absent.length > 0);
   const titled = KEY_ORDER.filter((mark) => drawn.has(mark)).flatMap((mark) => {
-    const label = p.markTitles[mark] ?? noteOf(mark);
+    const label = p.markTitles[mark] ?? noteOf(mark) ?? (mark === 'outline' && holes ? NOTHING_THERE : undefined);
     return label ? [{ shape: KEY_SHAPE[mark], label }] : [];
   });
   if (marks.some((m) => m.off)) titled.push({ shape: 'off', label: p.offScaleTitle });
@@ -315,22 +349,27 @@ function layOut(p: LayoutInput, room: number, measure: Measure) {
   const key: KeyEntry[] = titled.map((t, i) => ({ ...t, ...places[i]! }));
   const keyLines = key.length ? Math.max(...key.map((k) => k.line)) + 1 : 0;
 
-  const one = indexTitle.toLowerCase();
-  const many = p.indexPlural ?? `${one}s`;
+  const slots = sliceSlots(first, last, per);
   const said: string[] = [];
   if (per > 1) {
-    said.push(
-      hasValues
-        ? `1 column = ${per} ${many}, drawn at its ${p.combine} value.`
-        : `1 column = ${per} ${many}; a column shows any ${one} in it that is not solid.`
-    );
+    // The last column takes the slices left over; say so when it holds more than the others.
+    const lastHolds = span - (slots - 1) * per;
+    const columnIs = `1 column = ${per} ${many}${lastHolds === per ? '' : ` (the last one ${lastHolds})`}`;
+    said.push(`${columnIs}${hasValues ? `, drawn at its ${p.combine} value` : ''}; the table lists each ${one}.`);
   }
-  if (notNumbers) said.push(`${notNumbers} ${notNumbers === 1 ? 'value is not a number and is' : 'values are not numbers and are'} not drawn.`);
+  if (notNumbers) said.push(`${notNumbers} ${notNumbers === 1 ? 'value' : 'values'} cannot be drawn (not a number or infinite).`);
   const playing = p.current !== undefined && p.current >= first && p.current <= last;
   if (p.current !== undefined && !playing) {
     said.push(`${indexTitle} ${indexLabel(p.current)} is ${p.current < first ? 'before' : 'after'} the ${many} shown here.`);
   }
-  const notes = said.flatMap((s) => wrapText(s, width, TICK, measure));
+  // A note too long for one line breaks after its semicolon when that takes no more lines: no line is left with a single word.
+  const notes = said.flatMap((s) => {
+    const whole = wrapText(s, width, TICK, measure);
+    const parts = s.split('; ');
+    if (whole.length === 1 || parts.length === 1) return whole;
+    const atSemicolon = parts.flatMap((part, i) => wrapText(i < parts.length - 1 ? `${part};` : part, width, TICK, measure));
+    return atSemicolon.length <= whole.length ? atSemicolon : whole;
+  });
   const keyY = bottom + AXIS_H;
 
   return {
@@ -340,7 +379,7 @@ function layOut(p: LayoutInput, room: number, measure: Measure) {
     last,
     span,
     per,
-    slots: sliceSlots(first, last, per),
+    slots,
     x0,
     stripW,
     rowH,
@@ -363,7 +402,14 @@ function layOut(p: LayoutInput, room: number, measure: Measure) {
         : null,
     ticks,
     indexTitle,
-    playhead: playing ? { x: centre(p.current!), text: indexLabel(p.current!) } : null,
+    playhead: playing
+      ? {
+          x: centre(p.current!),
+          // The number stays over the strip, and inside the drawing where the strip ends at its edge.
+          textX: inside(Math.min(Math.max(centre(p.current!), x0 + 12), x0 + stripW - 12), indexLabel(p.current!), 600),
+          text: indexLabel(p.current!),
+        }
+      : null,
     key,
     keyY,
     notes,
@@ -542,7 +588,7 @@ export function SliceStrip({
           </text>
           {L.ticks.map((t) => (
             <g key={t.text} data-testid="slice-tick">
-              <line x1={t.x} x2={t.x} y1={bottom + 1} y2={bottom + 4} className={GRID} strokeWidth={1} />
+              <line x1={t.line} x2={t.line} y1={bottom + 1} y2={bottom + 4} className={GRID} strokeWidth={1} />
               <text x={t.x} y={bottom + 14} textAnchor="middle">
                 {t.text}
               </text>
@@ -560,7 +606,7 @@ export function SliceStrip({
               className="stroke-fg forced-colors:stroke-[color:Highlight]"
             />
             <text
-              x={Math.min(Math.max(L.playhead.x, x0 + 12), x0 + stripW - 12)}
+              x={L.playhead.textX}
               y={TOP - 8}
               textAnchor="middle"
               fontSize={TICK}
@@ -600,7 +646,12 @@ export function SliceStrip({
       hint={onSelect ? 'Arrow keys move between cells. Enter goes to the slice.' : 'Arrow keys move between cells.'}
       tip={shown ? { box: shown.box, tip: shown.tip } : null}
       svgRef={marks.rootProps.ref}
-      svgProps={{ onFocus: marks.rootProps.onFocus, onBlur: marks.rootProps.onBlur, onKeyDown: marks.rootProps.onKeyDown }}
+      svgProps={{
+        onFocus: marks.rootProps.onFocus,
+        onBlur: marks.rootProps.onBlur,
+        onKeyDown: marks.rootProps.onKeyDown,
+        onClick: marks.rootProps.onClick,
+      }}
       className={className}
     >
       {drawing}
@@ -623,7 +674,9 @@ export function SliceStrip({
           onClick={(e) => {
             const hit = at(e, r);
             if (hit.mark !== null) marks.select(hit.mark);
-            onSelect?.(hit.index, rows[r]!.id);
+            // On a column of several slices a click goes where Enter goes: to the slice the column names.
+            const column = hit.mark === null || L.per === 1 ? null : flat[hit.mark]!.column;
+            onSelect?.(column ? column.pick : hit.index, rows[r]!.id);
           }}
         />
       ))}

@@ -140,6 +140,29 @@ function sliceMap(state: KitState, m: Measured) {
   };
 }
 
+/**
+ * The brightest band the way a caller with sparse data passes it: a cell for
+ * each slice that has voxels of the band, and nothing for the slices that
+ * have none. The slice map above lists those as cells marked hollow; here
+ * they are simply absent, and the strip has to show them all the same.
+ */
+function sparse(state: KitState, m: Measured) {
+  const band = BANDS.length - 1;
+  const cells: { index: number }[] = [];
+  for (let k = 0; k < m.slices && state !== 'empty'; k++) if (m.counts[band]![k]! > 0) cells.push({ index: k });
+  const [first, last] = [cells[0]?.index ?? 0, cells.at(-1)?.index ?? 0];
+  const without = cells.length ? last - first + 1 - cells.length : 0;
+  return {
+    title: 'Brightest band, listed slices only',
+    caption: 'Only the slices with voxels at 500 or more are listed. A slice between them with none has no cell.',
+    summary: `Slices with voxels at 500 or more: ${cells.length} between slice ${shown(first)} and slice ${shown(last)}, ${without} without.`,
+    empty: 'Open an image to see which slices hold its brightest band.',
+    rows: state === 'empty' ? [] : [{ id: BANDS[band]!.id, label: BANDS[band]!.label, cells }],
+    range: [0, m.slices - 1] as [number, number],
+    titles: { rowTitle: 'Brightness' },
+  };
+}
+
 /** By slice: of the voxels at 100 or more, the share at 300 or more. */
 function share(state: KitState, m: Measured) {
   const cells: { index: number; value?: number; mark?: 'dot'; note?: string }[] = [];
@@ -225,7 +248,14 @@ function counts(state: KitState, m: Measured) {
 /** Everything the page draws in one state. */
 export function kitData(state: KitState) {
   const m = measure();
-  return { grid: grid(state, m), sliceMap: sliceMap(state, m), share: share(state, m), volumes: volumes(state, m), counts: counts(state, m) };
+  return {
+    grid: grid(state, m),
+    sliceMap: sliceMap(state, m),
+    sparse: sparse(state, m),
+    share: share(state, m),
+    volumes: volumes(state, m),
+    counts: counts(state, m),
+  };
 }
 export type KitData = ReturnType<typeof kitData>;
 
@@ -236,6 +266,7 @@ export function plotted(state: KitState) {
   return {
     grid: d.grid.data.rows.length * d.grid.data.columns.length,
     sliceMap: cells(d.sliceMap.rows),
+    sparse: cells(d.sparse.rows),
     share: cells(d.share.rows),
     volumes: d.volumes.rows.reduce((n, r) => n + r.points.length, 0),
     counts: d.counts.rows.reduce((n, r) => n + r.points.length, 0),

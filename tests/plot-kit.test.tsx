@@ -41,6 +41,7 @@ import {
   sliceColumns,
   sliceNumber,
   sliceStripTable,
+  tickLabel,
   tipText,
   wrapText,
   type DotStripRow,
@@ -170,7 +171,22 @@ describe('rampStep', () => {
     expect(rampStep(-3)).toBe(1);
     expect(rampStep(7)).toBe(5);
     expect(rampStep(150, [100, 200])).toBe(3);
-    expect(rampStep(1, [1, 1])).toBe(1);
+  });
+
+  it('a domain given high end first turns the ramp round: the low value takes the top step', () => {
+    // [1, 0]: lower is better. 1 is the ramp's low end and 0 its top.
+    expect([1, 0.95, 0.8, 0.5, 0.2, 0.05, 0].map((v) => rampStep(v, [1, 0]))).toEqual([1, 1, 2, 3, 5, 5, 5]);
+    // The mirror of the same domain the usual way round.
+    for (const v of [0, 0.1, 0.33, 0.61, 0.99, 1]) expect(rampStep(v, [1, 0]), String(v)).toBe(rampStep(1 - v, [0, 1]));
+    // Beyond either end it is clamped to that end.
+    expect(rampStep(1.4, [1, 0])).toBe(1);
+    expect(rampStep(-0.2, [1, 0])).toBe(5);
+    expect(rampStep(180, [200, 100])).toBe(2);
+  });
+
+  it('a domain with no width has one step to give: the middle one', () => {
+    expect([0, 0.5, 1, 7].map((v) => rampStep(v, [0.5, 0.5]))).toEqual([3, 3, 3, 3]);
+    expect(rampStep(1, [1, 1])).toBe(3);
   });
 
   it('puts a value on a bin edge in the higher bin, on a domain that does not start at 0', () => {
@@ -313,6 +329,23 @@ describe('HeatGrid (criteria 1, 2, 7)', () => {
     expect(scale([-0.3, 0.9])).toEqual(['≤ 0.00', '1.00', 'Share']);
     // A value that only rounds to the end of the domain is not outside it.
     expect(scale([-0.001, 1.004])).toEqual(['0.00', '1.00', 'Share']);
+  });
+
+  it('a domain given high end first (lower is better) turns the ramp round, and the scale reads the way it was given', () => {
+    const html = renderToStaticMarkup(<HeatGrid rows={['a']} columns={['1', '2', '3', '4']} values={[[0.05, 0.5, 0.95, 1.3]]} domain={[1, 0]} valueTitle="Distance" summary="s" />);
+    // 0.05 is near the best end: the top step. 0.95 and 1.3 take the low step.
+    expect([...html.matchAll(/class="fill-\[rgb\(var\(--ramp-(\d)\)\)\] forced-colors:fill/g)].map((m) => Number(m[1]))).toEqual([5, 3, 1, 1]);
+    // The scale starts at the end given first; 1.3 lies beyond that end.
+    expect(keyWords(html)).toEqual(['≥ 1.00', '0.00', 'Distance']);
+    const under = renderToStaticMarkup(<HeatGrid rows={['a']} columns={['1', '2']} values={[[-0.2, 0.5]]} domain={[1, 0]} summary="s" />);
+    expect(keyWords(under)).toEqual(['1.00', '≤ 0.00']);
+  });
+
+  it('a domain with no width draws every value in the one middle step, with no "≤" or "≥"', () => {
+    const html = renderToStaticMarkup(<HeatGrid rows={['a']} columns={['1', '2', '3']} values={[[0.2, 0.5, 0.9]]} domain={[0.5, 0.5]} valueTitle="Share" summary="s" />);
+    expect([...html.matchAll(/class="fill-\[rgb\(var\(--ramp-(\d)\)\)\] forced-colors:fill/g)].map((m) => Number(m[1]))).toEqual([3, 3, 3]);
+    expect(keyWords(html)).toEqual(['0.50', 'Share']);
+    expect(html).not.toMatch(/[≤≥]/);
   });
 
   it('drops the ramp for outlined boxes in forced colours, and the scale keeps only its numbers', () => {
@@ -608,7 +641,7 @@ describe('SliceStrip (criteria 1, 7)', () => {
     expect(html).toMatch(/data-mark="1"[^>]*>.*?<path data-off-scale=""/);
     expect(html).not.toMatch(/data-mark="3"[^>]*><rect[^>]*><\/rect><path data-off-scale/);
     expect(keyWords(html)).toEqual(['Off scale']);
-    expect(notes(html)).toEqual(['2 values are not numbers and are not drawn.']);
+    expect(notes(html)).toEqual(['2 values cannot be drawn (not a number or infinite).']);
     expect(html).not.toContain('NaN');
     // A reference outside the axis is named, not drawn where it is not.
     expect(html).not.toContain('stroke-dasharray');
@@ -695,10 +728,14 @@ describe('SliceStrip with more slices than pixels', () => {
       expect(count(/data-kind="hatch"[^>]*><rect[^>]*><\/rect><path d="([^"]+)"/.exec(html)![1]!, /M/g)).toBeGreaterThanOrEqual(3);
 
       // The chart says what a column is, and a column says what is in it.
-      expect(notes(html).join(' ')).toBe(`1 column = ${per} slices; a column shows any slice in it that is not solid.`);
+      const lastHolds = n - (Math.floor(n / per) - 1) * per;
+      expect(notes(html).join(' ')).toBe(
+        `1 column = ${per} slices${lastHolds === per ? '' : ` (the last one ${lastHolds})`}; the table lists each slice.`
+      );
+      // The column names the slice that is not solid, so a reader knows which of its slices to open.
       const from = Math.floor(gapAt / per) * per;
-      expect(gaps[0]!.name).toBe(`A: Slice ${from + 1} to ${Math.min(n, from + per)}, gap on 1 of ${Math.min(n, from + per) - from}`);
-      expect(hatched[0]!.name).toMatch(/^A: Slice \d+ to \d+, to check on 1 of \d+$/);
+      expect(gaps[0]!.name).toBe(`A: Slice ${from + 1} to ${Math.min(n, from + per)}, gap on slice ${gapAt + 1}`);
+      expect(hatched[0]!.name).toMatch(new RegExp(`^A: Slice \\d+ to \\d+, to check on slice ${hatchAt + 1}$`));
       // The table still lists every slice.
       expect(sliceStripTable(strip(n, gapAt, hatchAt), {}, [0, n - 1]).rows).toHaveLength(n);
     });
@@ -719,9 +756,139 @@ describe('SliceStrip with more slices than pixels', () => {
     expect(gap).toHaveLength(1);
     expect(gap[0]).toBe(marks.at(-1));
     const from = (slots - 1) * per;
-    expect(gap[0]!.name).toBe(`A: Slice ${from + 1} to ${n}, gap on 1 of ${n - from}`);
+    expect(gap[0]!.name).toBe(`A: Slice ${from + 1} to ${n}, gap on slice ${n}`);
+    expect(notes(html).join(' ')).toBe(`1 column = ${per} slices (the last one ${n - from}); the table lists each slice.`);
     // It ends where the strip ends.
     expect(gap[0]!.x + gap[0]!.width).toBeCloseTo(track(html).x + track(html).width, 0);
+  });
+
+  it('a column with several gaps names the first and says how many more', () => {
+    const rows: SliceStripRow[] = [
+      {
+        id: 'a',
+        label: 'A',
+        cells: Array.from({ length: 2000 }, (_, index): SliceStripCell => ([1001, 1003, 1004].includes(index) ? { index, mark: 'outline', note: 'gap' } : { index })),
+      },
+    ];
+    const html = renderToStaticMarkup(<SliceStrip rows={rows} range={[0, 1999]} width={640} summary="s" />);
+    const gaps = stripMarks(html).filter((m) => m.kind === 'outline');
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]!.name).toMatch(/^A: Slice \d+ to \d+, gap on slice 1002 and 2 more$/);
+  });
+
+  it('a column names the slice it is drawn as first: the gap before a slice to check, whichever comes first in the data', () => {
+    const marked: Record<number, SliceStripCell> = {
+      1000: { index: 1000, mark: 'hatch', note: 'to check' },
+      1001: { index: 1001, mark: 'outline', note: 'gap' },
+      1002: { index: 1002, mark: 'hatch', note: 'to check' },
+    };
+    const rows: SliceStripRow[] = [{ id: 'a', label: 'A', cells: Array.from({ length: 2000 }, (_, index): SliceStripCell => marked[index] ?? { index }) }];
+    const html = renderToStaticMarkup(<SliceStrip rows={rows} range={[0, 1999]} width={640} summary="s" />);
+    const gaps = stripMarks(html).filter((m) => m.kind === 'outline');
+    expect(gaps).toHaveLength(1);
+    // The column is hollow and Enter goes to slice 1002, so that is said first.
+    expect(gaps[0]!.name).toMatch(/^A: Slice \d+ to \d+, gap on slice 1002, to check on slice 1001 and 1 more$/);
+  });
+
+  // A caller with sparse data passes only the slices a label is on. Made-up rows: one slice left out inside the run.
+  const sparse = (n: number, absent: number[]): SliceStripRow[] => [
+    { id: 'a', label: 'A', cells: Array.from({ length: n }, (_, index) => ({ index })).filter((c) => !absent.includes(c.index)) },
+  ];
+
+  it('a slice with no cell inside a run is a hole at one slice a column', () => {
+    const html = renderToStaticMarkup(<SliceStrip rows={sparse(154, [78])} range={[0, 153]} width={640} summary="s" />);
+    const marks = stripMarks(html);
+    expect(marks).toHaveLength(153);
+    expect(marks.map((m) => m.name)).not.toContain('A: Slice 79');
+    // The cells either side stop at the hole: 3 px and more of the track show between them.
+    const [before, after] = [marks.find((m) => m.name === 'A: Slice 78')!, marks.find((m) => m.name === 'A: Slice 80')!];
+    expect(after.x - (before.x + before.width)).toBeGreaterThanOrEqual(3);
+  });
+
+  for (const [n, width] of [
+    [154, 360],
+    [2000, 640],
+    [2000, 360],
+  ] as const) {
+    it(`a slice with no cell inside a run still shows when ${n} slices share columns at ${width} px: its column is hollow`, () => {
+      const at = Math.floor(n / 2) + 1;
+      const html = renderToStaticMarkup(<SliceStrip rows={sparse(n, [at])} range={[0, n - 1]} width={width} summary="s" />);
+      const marks = stripMarks(html);
+      expect(marks.length).toBeLessThanOrEqual(n / 2);
+      const hollow = marks.filter((m) => m.kind === 'outline');
+      expect(hollow).toHaveLength(1);
+      expect(hollow[0]!.width).toBeGreaterThanOrEqual(4);
+      expect(hollow[0]!.name).toMatch(new RegExp(`^A: Slice (\\d+) to (\\d+), nothing on slice ${at + 1}$`));
+      const [, from, to] = /Slice (\d+) to (\d+)/.exec(hollow[0]!.name)!;
+      expect(Number(from)).toBeLessThanOrEqual(at + 1);
+      expect(Number(to)).toBeGreaterThanOrEqual(at + 1);
+      // The key says what a hollow column is, with or without words from the caller.
+      expect(keyWords(html)).toEqual(['Nothing there']);
+      const titled = renderToStaticMarkup(
+        <SliceStrip rows={sparse(n, [at])} range={[0, n - 1]} width={width} markTitles={{ solid: 'Drawn', outline: 'Not drawn' }} summary="s" />
+      );
+      expect(keyWords(titled)).toEqual(['Drawn', 'Not drawn']);
+    });
+  }
+
+  it('slices before a row starts and after it ends are not holes', () => {
+    const rows: SliceStripRow[] = [{ id: 'a', label: 'A', cells: Array.from({ length: 400 }, (_, i) => ({ index: 700 + i })) }];
+    const html = renderToStaticMarkup(<SliceStrip rows={rows} range={[0, 1999]} width={640} summary="s" />);
+    expect(stripMarks(html).filter((m) => m.kind !== 'solid')).toEqual([]);
+    expect(keyWords(html)).toEqual([]);
+  });
+
+  it('sliceColumns: an index with no cell between the first and the last cell makes its column hollow, and Enter goes to it', () => {
+    const cells: SliceStripCell[] = [2, 3, 4, 6, 7, 8, 9, 10, 13].map((index) => ({ index }));
+    expect(sliceColumns(cells, 0, 4, 'lowest', 15).map((c) => [c.from, c.to, c.mark, c.pick, c.absent])).toEqual([
+      // 0 and 1 are before the row starts: not holes.
+      [0, 3, 'solid', 2, []],
+      [4, 7, 'outline', 5, [5]],
+      [8, 11, 'outline', 11, [11]],
+      // 12 is a hole; 14 and 15 are after the row ends.
+      [12, 15, 'outline', 12, [12]],
+    ]);
+    // A column with nothing in it at all, inside the run, is drawn too.
+    const far: SliceStripCell[] = [0, 1, 2, 3, 12, 13].map((index) => ({ index }));
+    expect(sliceColumns(far, 0, 4, 'lowest', 15).map((c) => [c.from, c.to, c.mark, c.pick, c.absent.length])).toEqual([
+      [0, 3, 'solid', 0, 0],
+      [4, 7, 'outline', 4, 4],
+      [8, 11, 'outline', 8, 4],
+      [12, 15, 'solid', 12, 0],
+    ]);
+    // One index a column: every cell on its own, and no column for a hole.
+    expect(sliceColumns(cells, 0, 1, 'lowest', 15).map((c) => c.absent.length)).toEqual(cells.map(() => 0));
+  });
+
+  it('keeps the last tick label inside the drawing when rows have no note', () => {
+    const html = renderToStaticMarkup(<SliceStrip rows={sparse(2000, [])} range={[0, 1999]} width={640} summary="s" />);
+    const width = Number(/viewBox="0 0 ([\d.]+) /.exec(html)![1]);
+    const ticks = [...html.matchAll(/<g data-testid="slice-tick"><line x1="([\d.]+)"[^>]*><\/line><text x="([\d.]+)"[^>]*>([^<]+)<\/text>/g)].map((m) => ({
+      line: Number(m[1]),
+      x: Number(m[2]),
+      text: m[3]!,
+    }));
+    expect(ticks.at(-1)!.text).toBe('2000');
+    // Text is centred on x: half its width must fit before the right edge (11 px text, about 0.56 em a character).
+    for (const t of ticks) expect(t.x + (t.text.length * 11 * 0.56) / 2, t.text).toBeLessThanOrEqual(width);
+    // The tick line stays over its slice; only the label moves in.
+    const t = track(html);
+    expect(ticks.at(-1)!.line).toBeCloseTo(t.x + (1999.5 / 2000) * t.width, 1);
+    expect(ticks.at(-1)!.x).toBeLessThan(ticks.at(-1)!.line);
+  });
+
+  it('draws the playhead over the middle of the current slice, with its number', () => {
+    const html = renderToStaticMarkup(<SliceStrip rows={sparse(120, [])} range={[0, 119]} current={77} width={640} summary="s" />);
+    const t = track(html);
+    const head = /<g aria-hidden="true" data-testid="slice-playhead"><line x1="([\d.]+)" x2="([\d.]+)"[^>]*><\/line><text[^>]*>([^<]+)<\/text>/.exec(html)!;
+    expect(Number(head[1])).toBeCloseTo(t.x + (77.5 / 120) * t.width, 6);
+    expect(head[2]).toBe(head[1]);
+    expect(head[3]).toBe('78');
+    // With slices sharing columns it is still over the slice, not over the column's middle.
+    const many = renderToStaticMarkup(<SliceStrip rows={sparse(2000, [])} range={[0, 1999]} current={1500} width={640} summary="s" />);
+    const tm = track(many);
+    const x = Number(/data-testid="slice-playhead"><line x1="([\d.]+)"/.exec(many)![1]);
+    expect(x).toBeCloseTo(tm.x + (1500.5 / 2000) * tm.width, 6);
   });
 
   it('154 slices at 640 px have 3 px or more each and are not grouped', () => {
@@ -737,7 +904,7 @@ describe('SliceStrip with more slices than pixels', () => {
     // Rows of value bars are 48 px: 0.75 is 36 px and the one column that holds 0.25 is 12 px.
     expect(heights.filter((h) => h === 12)).toHaveLength(1);
     expect(heights.filter((h) => h === 36)).toHaveLength(heights.length - 1);
-    expect(notes(low).join(' ')).toMatch(/^1 column = \d+ slices, drawn at its lowest value\.$/);
+    expect(notes(low).join(' ')).toMatch(/^1 column = \d+ slices(?: \(the last one \d+\))?, drawn at its lowest value; the table lists each slice\.$/);
     expect(decode(low)).toMatch(/aria-label="A · Slice \d+ to \d+: lowest 0\.25"/);
     const high = renderToStaticMarkup(<SliceStrip rows={rows} range={[0, 999]} width={640} combine="highest" summary="s" />);
     expect(new Set(stripMarks(high).map((m) => m.height))).toEqual(new Set([36]));
@@ -752,23 +919,26 @@ describe('SliceStrip with more slices than pixels', () => {
       { index: 4, value: 0.4 },
       { index: 5, mark: 'dot' },
       { index: 6, value: 0.2 },
+      // 7 and 8 have plain cells: an index without a cell inside the run would count as a hole (see the test for that above).
+      { index: 7 },
+      { index: 8 },
       { index: 9, mark: 'hatch' },
     ];
     const columns = sliceColumns(cells, 0, 4);
     expect(columns.map((c) => [c.slot, c.from, c.to, c.mark, c.pick, c.cells.length])).toEqual([
       [0, 0, 3, 'outline', 2, 4],
-      [1, 4, 7, 'dot', 5, 3],
-      [2, 8, 11, 'hatch', 9, 1],
+      [1, 4, 7, 'dot', 5, 4],
+      [2, 8, 11, 'hatch', 9, 2],
     ]);
     expect(columns[1]!.value).toBe(0.2);
     expect(sliceColumns(cells, 0, 4, 'highest')[1]!.value).toBe(0.4);
     // Given the last index, the slices left over join the last column: 10 slices in columns of 4 are 0 to 3 and 4 to 9.
     expect(sliceColumns(cells, 0, 4, 'lowest', 9).map((c) => [c.slot, c.from, c.to, c.mark, c.cells.length])).toEqual([
       [0, 0, 3, 'outline', 4],
-      [1, 4, 9, 'hatch', 4],
+      [1, 4, 9, 'hatch', 6],
     ]);
     // One slice a column: every cell on its own.
-    expect(sliceColumns(cells, 0, 1).map((c) => c.pick)).toEqual([0, 1, 2, 3, 4, 5, 6, 9]);
+    expect(sliceColumns(cells, 0, 1).map((c) => c.pick)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 });
 
@@ -921,6 +1091,20 @@ describe('DotStrip (criteria 1, 7)', () => {
  * check that no two dots that could be told apart are put in one place.
  */
 describe('DotStrip with tied and crowded values', () => {
+  it('draws an outlier ring last among dots of the same value, so no dot covers it', () => {
+    // Seven cases at one value fill the five lanes: two land on others. The outlier is first in the data.
+    const points = Array.from({ length: 7 }, (_, i) => ({ id: `p${i}`, label: `Case ${i}`, value: 50, ...(i === 0 ? { outlier: true } : {}) }));
+    const rows: DotStripRow[] = [{ id: 'a', label: 'Liver', points: [...points, { id: 'low', label: 'Low', value: 10 }, { id: 'high', label: 'High', value: 90 }] }];
+    const marks = dots(renderToStaticMarkup(<DotStrip rows={rows} valueTitle="V" summary="s" />));
+    expect(marks.map((m) => m.kind)).toEqual(['dot', 'dot', 'dot', 'dot', 'dot', 'dot', 'dot', 'ring', 'dot']);
+    expect(marks[7]!.name).toMatch(/^Liver · Case 0: 50, Outlier/);
+    // Whatever shares the ring's place was drawn before it.
+    const ring = marks[7]!;
+    const under = marks.filter((m, i) => i !== 7 && m.x === ring.x && m.y === ring.y);
+    expect(under.length).toBeGreaterThan(0);
+    for (const m of under) expect(marks.indexOf(m)).toBeLessThan(7);
+  });
+
   const row = (values: number[]): DotStripRow[] => [{ id: 'a', label: 'Liver', points: values.map((value, i) => ({ id: `p${i + 1}`, label: `Case ${String(i + 1).padStart(2, '0')}`, value })) }];
   const centres = (html: string) => dots(html).map((d) => `${d.x},${d.y}`);
 
@@ -1005,7 +1189,7 @@ describe('DotStrip with values that have no place on the axis', () => {
     expect(marks[0]!.y).not.toBe(marks[1]!.y);
     expect(marks[0]!.x).toBeLessThan(marks[2]!.x);
     expect(keyWords(html)).toEqual(['Case', 'Off scale']);
-    expect(notes(html)).toEqual(['1 value is not a number and is not drawn.']);
+    expect(notes(html)).toEqual(['1 value cannot be drawn (not a number or infinite).']);
     expect(html).not.toContain('NaN');
     // The count at the end of the row is of all the points, as the table is.
     expect(html).toContain('>7 cases</text>');
@@ -1033,10 +1217,33 @@ describe('DotStrip with values that have no place on the axis', () => {
     const spread = /<line[^>]*stroke-linecap="round"[^>]*>/.exec(/^(.*?)<g[^>]*data-chart-key/s.exec(html)![1]!)![0];
     expect(attr(spread, 'x1')).toBe(x0 + 6);
     expect(attr(spread, 'x2')).toBe(x1 - 6);
+    // Each cut end carries the off-scale triangle, pointing the way the bar goes on.
+    const cuts = [...html.matchAll(/<path data-testid="dot-spread-off" data-side="(low|high)" d="M([\d.]+) ([\d.]+)/g)].map((m) => [m[1], Number(m[2])]);
+    expect(cuts.map((c) => c[0])).toEqual(['low', 'high']);
+    expect(cuts[0]![1]).toBeLessThan(x0 + 6);
+    expect(cuts[0]![1]).toBeGreaterThanOrEqual(x0);
+    expect(cuts[1]![1]).toBeGreaterThan(x1 - 6);
+    expect(cuts[1]![1]).toBeLessThanOrEqual(x1);
     // No coordinate anywhere in the drawing is negative or not a number.
     expect(html).not.toMatch(/ (?:x|y|x1|x2|y1|y2|cx|cy|width|height)="-/);
     expect(html).not.toMatch(/ d="[^"]*-/);
     expect(html).not.toContain('NaN');
+  });
+
+  it('a spread that starts below a log axis is cut at the axis and marked there, and the key says what the mark is', () => {
+    const rows: DotStripRow[] = [
+      { id: 'a', label: 'Liver', median: 40, spread: [-50, 900], points: [10, 40, 900].map((value, i) => ({ id: `p${i}`, label: `c${i}`, value })) },
+    ];
+    const html = renderToStaticMarkup(<DotStrip rows={rows} valueTitle="V" scale="log" summary="s" />);
+    const cuts = [...html.matchAll(/<path data-testid="dot-spread-off" data-side="(low|high)"/g)].map((m) => m[1]);
+    expect(cuts).toEqual(['low']);
+    // No dot is off the axis here: the key entry is there for the bar's cut end.
+    expect(dots(html).map((m) => m.kind)).toEqual(['dot', 'dot', 'dot']);
+    expect(keyWords(html)).toEqual(['Point', 'Off scale', 'Median', 'Spread']);
+    // A spread that fits has no mark and no key entry.
+    const whole = renderToStaticMarkup(<DotStrip rows={[{ ...rows[0]!, spread: [10, 900] }]} valueTitle="V" scale="log" summary="s" />);
+    expect(whole).not.toContain('dot-spread-off');
+    expect(keyWords(whole)).toEqual(['Point', 'Median', 'Spread']);
   });
 });
 
@@ -1141,11 +1348,12 @@ describe('ChartFrame (criterion 4)', () => {
     expect(html).toContain('>500</td>');
     expect(html).not.toContain('>501</td>');
     expect(html.replace(/<!-- -->/g, '')).toContain('Rows 1 to 500 of 1200');
-    const buttons = [...html.matchAll(/<button[^>]*>(Earlier rows|Later rows)<\/button>/g)];
-    expect(buttons.map((b) => b[1])).toEqual(['Earlier rows', 'Later rows']);
-    // On the first page there are no earlier rows.
-    expect(buttons[0]![0]).toContain(' disabled=""');
-    expect(buttons[1]![0]).not.toContain(' disabled=""');
+    const buttons = [...html.matchAll(/<button[^>]*>(First|Earlier rows|Later rows|Last)<\/button>/g)];
+    expect(buttons.map((b) => b[1])).toEqual(['First', 'Earlier rows', 'Later rows', 'Last']);
+    // On the first page there are no earlier rows. The buttons say so and stay focusable: a button that
+    // is switched off while it has focus would drop the keyboard out of the table.
+    expect(buttons.map((b) => / aria-disabled="true"/.test(b[0]))).toEqual([true, true, false, false]);
+    for (const b of buttons) expect(b[0]).not.toContain(' disabled=""');
     // 500 rows fit on one page: no pager.
     const short = renderToStaticMarkup(
       <ChartFrame title="Slice map" table={{ ...long, rows: long.rows.slice(0, 500) }} defaultView="table">
@@ -1188,6 +1396,11 @@ describe('kit helpers', () => {
     expect(formatCell(Number.NaN)).toBe('–');
     expect(formatCell(Number.NEGATIVE_INFINITY)).toBe('–');
     expect(formatCell(-0.0001)).toBe('0');
+  });
+
+  it('tickLabel writes thousands as k and millions as M', () => {
+    expect([0, 0.25, 12, 9999, 10_000, 12_500, 999_000].map(tickLabel)).toEqual(['0', '0.25', '12', '9999', '10k', '12.5k', '999k']);
+    expect([1_000_000, 2_500_000, 30_000_000, -1_000_000].map(tickLabel)).toEqual(['1M', '2.5M', '30M', '-1M']);
   });
 
   it('formatValue never prints a negative zero', () => {

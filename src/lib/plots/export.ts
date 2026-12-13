@@ -17,41 +17,44 @@
 import { csvCell } from '../monitor/csv';
 import { isMissing, type ChartTable } from './kit';
 
+/** Text that is nothing but a number, as a spreadsheet reads it: "-3", "+7", "0.25", "-1e-3". */
+const PLAIN_NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+
 /**
  * A text cell made safe for a spreadsheet: one that starts with =, +, -, @,
  * a tab or a carriage return would be run as a formula there, so it gets a
- * leading apostrophe and is read as text. Quoting is the shared `csvCell`.
+ * leading apostrophe and is read as text. Text that is only a number (a
+ * slice label "-3") is no formula and stays as it is. Quoting is the shared
+ * `csvCell`.
  */
 export function csvText(value: string): string {
-  return csvCell(/^[=+\-@\t\r]/.test(value) ? `'${value}` : value);
+  return csvCell(/^[=+\-@\t\r]/.test(value) && !PLAIN_NUMBER.test(value) ? `'${value}` : value);
 }
 
 /**
- * A number as the CSV writes it: whole numbers in full, others to 6
- * significant digits (0.3333333333333333 is 0.333333) unless `full` is set.
+ * A number as the CSV writes it: every digit it has. 15 significant digits
+ * are kept, which loses nothing a measurement holds and drops the tail that
+ * arithmetic leaves behind (183.42000000000004 is 183.42). With `precision`,
+ * a number that is not whole is rounded to that many significant digits.
  * Nothing for a missing value.
  */
-export function csvNumber(value: number | null, full = false): string {
+export function csvNumber(value: number | null, precision?: number): string {
   if (isMissing(value)) return '';
-  if (full || Number.isInteger(value)) return String(value);
-  return String(Number(value.toPrecision(6)));
-}
-
-export interface CsvOptions {
-  /** Write every number with all its digits instead of 6 significant ones. */
-  full?: boolean;
+  if (Number.isInteger(value)) return String(value);
+  return String(Number(value.toPrecision(precision ?? 15)));
 }
 
 /**
  * RFC 4180 text for a chart's table: a header line and CRLF line ends. A
  * missing value (null or not a finite number) is an empty field; numbers are
- * never changed into text. Save it through `downloadText` with the `bom`
- * option on, so spreadsheet programs read it as UTF-8.
+ * never changed into text, and are written in full unless their column sets
+ * `csvPrecision`. Save it through `downloadText` with the `bom` option on,
+ * so spreadsheet programs read it as UTF-8.
  */
-export function tableToCsv(table: ChartTable, options: CsvOptions = {}): string {
-  const line = (cells: readonly (string | number | null)[]) =>
-    cells.map((c) => (typeof c === 'string' ? csvText(c) : csvNumber(c, options.full))).join(',');
-  return [line(table.columns.map((c) => c.label)), ...table.rows.map(line)].join('\r\n') + '\r\n';
+export function tableToCsv(table: ChartTable): string {
+  const line = (cells: readonly (string | number | null)[], header = false) =>
+    cells.map((c, i) => (typeof c === 'string' ? csvText(c) : csvNumber(c, header ? undefined : table.columns[i]?.csvPrecision))).join(',');
+  return [line(table.columns.map((c) => c.label), true), ...table.rows.map((r) => line(r))].join('\r\n') + '\r\n';
 }
 
 export const CSV_TYPE = 'text/csv;charset=utf-8';

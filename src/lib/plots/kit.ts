@@ -18,6 +18,8 @@ export interface ChartColumn {
   numeric?: boolean;
   /** Decimals shown in the table view (the CSV keeps the full number). Default 3, trailing zeros dropped. */
   digits?: number;
+  /** Significant digits this column's numbers are rounded to in the CSV. Default: none, every digit is written. */
+  csvPrecision?: number;
 }
 
 /** The table behind a chart: what "Show as table" lists and "Download data (CSV)" writes. */
@@ -81,11 +83,12 @@ export type RampStep = 1 | 2 | 3 | 4 | 5;
 
 /**
  * The four values where one ramp step ends and the next begins: the domain
- * cut into five equal bins. Worked out once from the ends of the domain, so
- * a bin edge such as 0.6 on [0.5, 1] is 0.6 and not 0.6000000000000001.
+ * cut into five equal bins, lowest first. Worked out once from the ends of
+ * the domain, so a bin edge such as 0.6 on [0.5, 1] is 0.6 and not
+ * 0.6000000000000001. The order the domain is given in does not matter here.
  */
 export function rampThresholds(domain: readonly [number, number]): [number, number, number, number] {
-  const [lo, hi] = domain;
+  const [lo, hi] = orderedRange(domain);
   const at = (k: number) => Number((lo + ((hi - lo) * k) / 5).toPrecision(12));
   return [at(1), at(2), at(3), at(4)];
 }
@@ -95,11 +98,18 @@ export function rampThresholds(domain: readonly [number, number]): [number, numb
  * belongs to the higher bin and the ends are clamped. With `digits`, the
  * value is first rounded as it is printed, so two cells that print the same
  * number always take the same colour.
+ *
+ * The first end of the domain is the ramp's low step. A domain given high
+ * end first ([1, 0], for a measure where lower is better) therefore turns
+ * the ramp round: 0 takes the top step. A domain with no width has no bins;
+ * every value takes the middle step.
  */
 export function rampStep(value: number, domain: readonly [number, number] = [0, 1], digits?: number): RampStep {
-  const [lo, hi] = domain;
-  if (!(hi > lo)) return 1;
-  const v = digits === undefined ? value : Number(value.toFixed(digits));
+  const [lo, hi] = orderedRange(domain);
+  if (!(hi > lo)) return 3;
+  const printed = digits === undefined ? value : Number(value.toFixed(digits));
+  // Turned round, a value is binned at its mirror in the domain.
+  const v = domain[0] > domain[1] ? lo + hi - printed : printed;
   const slack = (hi - lo) * 1e-9;
   let step = 1;
   for (const t of rampThresholds(domain)) if (v >= t - slack) step++;
@@ -109,6 +119,11 @@ export function rampStep(value: number, domain: readonly [number, number] = [0, 
 /** Whether a value lies below (-1), inside (0) or above (1) a range. */
 export function offRange(value: number, range: readonly [number, number]): -1 | 0 | 1 {
   return value < range[0] ? -1 : value > range[1] ? 1 : 0;
+}
+
+/** A range with its lower end first, whichever way round it was given. */
+export function orderedRange(range: readonly [number, number]): [number, number] {
+  return range[0] <= range[1] ? [range[0], range[1]] : [range[1], range[0]];
 }
 
 type Rgb = readonly [number, number, number];
@@ -219,11 +234,6 @@ export interface SliceStripTitles {
   indexLabel?: (index: number) => string;
 }
 
-/** A range given either way round, lowest first. */
-export function orderedRange(range: readonly [number, number]): [number, number] {
-  return range[0] <= range[1] ? [range[0], range[1]] : [range[1], range[0]];
-}
-
 /**
  * One table row per cell the chart can draw: row label, slice number, value
  * (when any cell has one), note (when any has one). With `range`, cells
@@ -275,9 +285,15 @@ export interface SliceColumn {
   mark: SliceMark;
   /** The lowest (or highest) value among its cells, when any has one. */
   value?: number;
-  /** The index a click or Enter goes to: the first cell that has the column's mark. */
+  /** The index a click or Enter goes to: the first one that has the column's mark. */
   pick: number;
   cells: SliceStripCell[];
+  /**
+   * Indexes of the column that have no cell although the row has cells before
+   * and after them. Only worked out for columns of several indexes: there, a
+   * hole would otherwise be lost among its neighbours.
+   */
+  absent: number[];
 }
 
 /** How many columns of `per` indexes the range from `first` to `last` has; what is left over joins the last one. */
@@ -287,8 +303,11 @@ export function sliceSlots(first: number, last: number, per: number): number {
 
 /**
  * A row's cells as drawn columns of `per` indexes each. With `per` 1 every
- * cell is its own column. With more, a column takes the mark that most needs
- * a look, so one hollow or hatched slice among many solid ones still shows.
+ * cell is its own column, and an index without a cell has none: the track
+ * shows through. With more, a column takes the mark that most needs a look,
+ * so one hollow or hatched slice among many solid ones still shows; and an
+ * index that has no cell, between the row's first and last cell, makes its
+ * column hollow like a cell marked `outline` would (`absent` lists them).
  * `cells` must be sorted by index and lie inside the range that starts at
  * `first`. Give `last`, the range's last index, and the indexes left over at
  * the end join the last column, so no column is narrower than `per`.
@@ -301,14 +320,33 @@ export function sliceColumns(
   last?: number
 ): SliceColumn[] {
   const slots = last === undefined ? Infinity : sliceSlots(first, last, per);
+  const slotOf = (index: number) => Math.min(slots - 1, Math.floor((index - first) / per));
+  const column = (slot: number, mark: SliceMark, pick: number): SliceColumn => {
+    const from = first + slot * per;
+    return { slot, from, to: slot === slots - 1 ? last! : from + per - 1, mark, pick, cells: [], absent: [] };
+  };
   const out: SliceColumn[] = [];
+  let before: number | null = null;
   for (const cell of cells) {
-    const slot = Math.min(slots - 1, Math.floor((cell.index - first) / per));
+    // The indexes skipped since the last cell: holes inside the run. They count only where slices share columns.
+    for (let hole = (before ?? cell.index) + 1; per > 1 && hole < cell.index; hole++) {
+      const slot = slotOf(hole);
+      let col = out[out.length - 1];
+      if (!col || col.slot !== slot) {
+        col = column(slot, 'outline', hole);
+        out.push(col);
+      } else if (col.mark !== 'outline') {
+        col.mark = 'outline';
+        col.pick = hole;
+      }
+      col.absent.push(hole);
+    }
+    before = cell.index;
+    const slot = slotOf(cell.index);
     const mark = cell.mark ?? 'solid';
     let col = out[out.length - 1];
     if (!col || col.slot !== slot) {
-      const from = first + slot * per;
-      col = { slot, from, to: slot === slots - 1 ? last! : from + per - 1, mark, pick: cell.index, cells: [] };
+      col = column(slot, mark, cell.index);
       out.push(col);
     } else if (MARK_RANK[mark] > MARK_RANK[col.mark]) {
       col.mark = mark;
@@ -513,9 +551,10 @@ export function paddedDomain(values: readonly number[], kind: AxisScale): [numbe
   return [lo >= 0 && lo - pad < 0 ? 0 : lo - pad, hi + pad];
 }
 
-/** A short tick label: up to 2 decimals, thousands as "12k". */
+/** A short tick label: up to 2 decimals, thousands as "12k", millions as "1.5M". */
 export function tickLabel(v: number): string {
   if (Math.abs(v) < 1e-12) return '0';
+  if (Math.abs(v) >= 999_950) return `${Number((v / 1_000_000).toFixed(1))}M`;
   if (Math.abs(v) >= 10_000) return `${Number((v / 1000).toFixed(1))}k`;
   return String(Number(v.toFixed(Math.abs(v) < 1 ? 3 : 2)));
 }

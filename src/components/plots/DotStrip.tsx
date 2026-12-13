@@ -42,13 +42,17 @@
  *   the data with a little room. A value outside the axis (zero or less on a
  *   log axis, or outside a `domain` you set) is drawn as a triangle at that
  *   end, with "Off scale" in the key and the tooltip. A value that is not a
- *   finite number is left out and counted in a note. The spread bar is cut at
- *   the axis ends, and a median outside the axis is not drawn.
+ *   finite number is left out and counted in a note. A spread that runs past
+ *   an axis end is cut there and ends in the same triangle, so a cut bar is
+ *   not read as the whole spread; a median outside the axis is not drawn.
+ * - Dots of one value are drawn in the order given, outliers last, so a
+ *   ring is never under a dot of the same value.
  * - Keyboard: the strip is one Tab stop; Left and Right move along a row in
  *   value order, Up and Down change row, Home and End go to the row's ends.
  *   Focus and hover show the same tooltip; the pointer picks the dot whose
  *   centre is nearest. With `onSelect`, a click, Enter or Space on a dot
- *   calls it with the point id and the row id.
+ *   calls it with the point id and the row id; so does a click that a screen
+ *   reader sends to the dot itself.
  */
 import { useMemo, type MouseEvent } from 'react';
 import {
@@ -124,6 +128,8 @@ const CROWD = R * 2 + 1;
 /** How far from a dot's centre the pointer still means that dot. */
 const REACH = 10;
 const MIN_WIDTH = 240;
+/** Half the size of the triangle on a spread bar that is cut at an axis end. */
+const CUT = 3;
 
 interface DotMark {
   key: string;
@@ -178,7 +184,10 @@ function layOut(p: LayoutInput, room: number, measure: Measure) {
   const rowStart: number[] = [];
   const rowCount: number[] = [];
   rows.forEach((row, r) => {
-    const points = row.points.filter((pt) => Number.isFinite(pt.value)).sort((a, b) => a.value - b.value);
+    // By value; among equal values the outliers come last, so a ring is drawn over the dots it shares a place with.
+    const points = row.points
+      .filter((pt) => Number.isFinite(pt.value))
+      .sort((a, b) => a.value - b.value || Number(!!a.outlier) - Number(!!b.outlier));
     notNumbers += row.points.length - points.length;
     const placed = points.map((pt) => place(pt.value));
     const lanes = placeDots(placed.map((pl) => pl.x), CROWD);
@@ -221,10 +230,9 @@ function layOut(p: LayoutInput, room: number, measure: Measure) {
   const axisTitle = fitLabel(scale === 'log' ? `${p.valueTitle}, log scale` : p.valueTitle, width, LABEL, measure);
 
   const rowLabels = rows.map((row, r) => {
-    const spread =
-      row.spread && finite(row.spread[0]) && finite(row.spread[1]) && place(row.spread[1]).off >= 0 && place(row.spread[0]).off <= 0
-        ? ([place(row.spread[0]).x, place(row.spread[1]).x] as const)
-        : null;
+    // The part of the spread that is on the axis, and which of its ends were cut there.
+    const [from, to] = row.spread && finite(row.spread[0]) && finite(row.spread[1]) ? [place(row.spread[0]), place(row.spread[1])] : [null, null];
+    const spread = from && to && to.off >= 0 && from.off <= 0 ? { x1: from.x, x2: to.x, cutLow: from.off < 0, cutHigh: to.off > 0 } : null;
     return {
       y: rowTop(r),
       text: fitLabel(row.label, labelW - 12, LABEL, measure),
@@ -238,7 +246,9 @@ function layOut(p: LayoutInput, room: number, measure: Measure) {
   const shapes: { shape: KeyShape; label: string }[] = [
     { shape: 'dot', label: p.pointTitle },
     ...(marks.some((m) => m.point.outlier) ? [{ shape: 'ring' as const, label: p.outlierTitle }] : []),
-    ...(marks.some((m) => m.off) ? [{ shape: 'off' as const, label: p.offScaleTitle }] : []),
+    ...(marks.some((m) => m.off) || rowLabels.some((r) => r.spread?.cutLow || r.spread?.cutHigh)
+      ? [{ shape: 'off' as const, label: p.offScaleTitle }]
+      : []),
     ...(rowLabels.some((r) => r.median !== null) ? [{ shape: 'median' as const, label: 'Median' }] : []),
     ...(rowLabels.some((r) => r.spread) ? [{ shape: 'spread' as const, label: p.spreadTitle }] : []),
   ];
@@ -255,7 +265,7 @@ function layOut(p: LayoutInput, room: number, measure: Measure) {
   if (covered) {
     said.push(`${covered} ${covered === 1 ? `${one} is` : `${many} are`} drawn on top of another. The table lists every one.`);
   }
-  if (notNumbers) said.push(`${notNumbers} ${notNumbers === 1 ? 'value is not a number and is' : 'values are not numbers and are'} not drawn.`);
+  if (notNumbers) said.push(`${notNumbers} ${notNumbers === 1 ? 'value' : 'values'} cannot be drawn (not a number or infinite).`);
   const notes = said.flatMap((s) => wrapText(s, width, TICK, measure));
   const keyY = bottom + AXIS_H;
 
@@ -369,14 +379,21 @@ export function DotStrip({
               </text>
               {label.spread && (
                 <line
-                  x1={label.spread[0]}
-                  x2={label.spread[1]}
+                  x1={label.spread.x1}
+                  x2={label.spread.x2}
                   y1={label.y + SPREAD_Y}
                   y2={label.y + SPREAD_Y}
                   strokeWidth={2}
                   strokeLinecap="round"
                   className="stroke-muted forced-colors:stroke-[color:CanvasText]"
                 />
+              )}
+              {/* A spread that goes on past the axis ends in the off-scale triangle, pointing the way it goes on. */}
+              {label.spread?.cutLow && (
+                <path data-testid="dot-spread-off" data-side="low" d={offScalePath(label.spread.x1 - 1, label.y + SPREAD_Y, 'left', CUT)} className={INK} />
+              )}
+              {label.spread?.cutHigh && (
+                <path data-testid="dot-spread-off" data-side="high" d={offScalePath(label.spread.x2 + 1, label.y + SPREAD_Y, 'right', CUT)} className={INK} />
               )}
             </g>
           ))}
@@ -478,7 +495,12 @@ export function DotStrip({
       hint={onSelect ? 'Arrow keys move between dots. Enter selects one.' : 'Arrow keys move between dots.'}
       tip={shown ? { box: shown.box, tip: shown.tip } : null}
       svgRef={marks.rootProps.ref}
-      svgProps={{ onFocus: marks.rootProps.onFocus, onBlur: marks.rootProps.onBlur, onKeyDown: marks.rootProps.onKeyDown }}
+      svgProps={{
+        onFocus: marks.rootProps.onFocus,
+        onBlur: marks.rootProps.onBlur,
+        onKeyDown: marks.rootProps.onKeyDown,
+        onClick: marks.rootProps.onClick,
+      }}
       className={className}
     >
       {drawing}

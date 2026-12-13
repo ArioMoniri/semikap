@@ -17,11 +17,17 @@
  * - `table` must hold every value the chart plots: it is the chart's
  *   accessible alternative and what the CSV contains. A missing value (null,
  *   or a number that is not finite) reads "–" in the table and is an empty
- *   field in the CSV. Above 500 rows the table view shows 500 at a time.
+ *   field in the CSV. Above 500 rows the table view shows 500 at a time,
+ *   with First, Earlier rows, Later rows and Last under it. At either end
+ *   the two that lead nowhere are marked unavailable and do nothing, but
+ *   stay in the Tab order: the keyboard is never dropped out of the table.
  * - The CSV starts with a byte-order mark so spreadsheet programs read
  *   non-ASCII labels correctly. Text that a spreadsheet would run as a
- *   formula (it starts with =, +, - or @) gets a leading apostrophe. Numbers
- *   are written to 6 significant digits; set `csvFull` for all of them.
+ *   formula (it starts with =, +, - or @) gets a leading apostrophe; text
+ *   that is only a number ("-3") is left as it is. Numbers are written in
+ *   full (15 significant digits, which drops only the tail that arithmetic
+ *   leaves: 183.42000000000004 is written 183.42). To round a column in the
+ *   CSV, set `csvPrecision` (significant digits) on that column of `table`.
  * - The PNG is the first chart-kit drawing inside the frame (any `<svg>`
  *   otherwise), at twice its size on screen, painted in the page with the
  *   current theme's colours: the title above it, the caption under it and
@@ -61,8 +67,6 @@ export interface ChartFrameProps {
   table: ChartTable;
   /** File name for the downloads, without extension. Default: made from the title. */
   fileName?: string;
-  /** Write every number in the CSV with all its digits. Default: 6 significant digits. */
-  csvFull?: boolean;
   /** Controls that belong to this chart, before the menu. */
   actions?: ReactNode;
   /** Heading level of the title. Default 3. */
@@ -76,6 +80,9 @@ export interface ChartFrameProps {
 
 /** Rows of the table view shown at a time. */
 const PAGE_ROWS = 500;
+/** The look of a pager button that has nowhere to go: the shared Button's disabled look, on `aria-disabled`. */
+const PAGER_OFF =
+  'aria-disabled:cursor-not-allowed aria-disabled:border-line aria-disabled:text-subtle aria-disabled:hover:bg-raised aria-disabled:hover:text-subtle';
 /** Clear space around the chart on the downloaded image, in CSS px. */
 const IMAGE_PADDING = 12;
 
@@ -85,7 +92,6 @@ export function ChartFrame({
   captionText,
   table,
   fileName,
-  csvFull,
   actions,
   level = 3,
   defaultView = 'chart',
@@ -129,7 +135,7 @@ export function ChartFrame({
     {
       label: 'Download data (CSV)',
       icon: <Download aria-hidden />,
-      onSelect: () => downloadText(`${stem}.csv`, tableToCsv(table, { full: csvFull }), CSV_TYPE, { bom: true }),
+      onSelect: () => downloadText(`${stem}.csv`, tableToCsv(table), CSV_TYPE, { bom: true }),
     },
   ];
   const hasData = table.rows.length > 0;
@@ -142,6 +148,13 @@ export function ChartFrame({
     setPage(to);
     tableBox.current?.scrollTo({ top: 0 });
   };
+  const [atStart, atEnd] = [page === 0, page === pages - 1];
+  const pager = [
+    { label: 'First', to: 0, off: atStart },
+    { label: 'Earlier rows', to: page - 1, off: atStart },
+    { label: 'Later rows', to: page + 1, off: atEnd },
+    { label: 'Last', to: pages - 1, off: atEnd },
+  ];
 
   return (
     <section aria-labelledby={id} data-testid="chart-frame" data-view={view} className={cn('space-y-2', className)}>
@@ -193,13 +206,13 @@ export function ChartFrame({
         </div>
       )}
       {view === 'table' && pages > 1 && (
-        <div className="flex items-center gap-2 text-body-sm text-muted" data-testid="chart-table-pages">
-          <Button size="xs" disabled={page === 0} onClick={() => turn(page - 1)}>
-            Earlier rows
-          </Button>
-          <Button size="xs" disabled={page === pages - 1} onClick={() => turn(page + 1)}>
-            Later rows
-          </Button>
+        <div className="flex flex-wrap items-center gap-2 text-body-sm text-muted" data-testid="chart-table-pages">
+          {/* A button with nowhere to go is marked unavailable, not switched off: switched off while it has focus, it would drop the keyboard to the top of the page. */}
+          {pager.map((b) => (
+            <Button key={b.label} size="xs" aria-disabled={b.off || undefined} className={PAGER_OFF} onClick={() => b.off || turn(b.to)}>
+              {b.label}
+            </Button>
+          ))}
           <span aria-live="polite" className="tabular-nums">
             Rows {from + 1} to {from + shownRows.length} of {table.rows.length}
           </span>

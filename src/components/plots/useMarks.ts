@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
   type FocusEvent,
   type KeyboardEvent,
+  type MouseEvent,
 } from 'react';
 import type { Measure } from '../../lib/plots/kit';
 import { currentMeasure, subscribeFonts } from '../../lib/plots/measure';
@@ -73,7 +74,10 @@ export function useMeasure(): Measure {
  *
  * The chart is one Tab stop (a roving tabindex): Tab lands on the mark last
  * used, the arrow keys, Home and End move between marks, Enter or Space
- * activates one, and Esc hides the tooltip. The tooltip is the same on
+ * activates one, and Esc hides the tooltip. A click that lands on a mark
+ * itself activates it too: that is what a screen reader sends for a mark
+ * with the button role. (A chart whose pointer targets lie over its marks
+ * handles the pointer there; such a click never lands on a mark.) The tooltip is the same on
  * keyboard focus and on hover; while both apply, the pointer wins.
  *
  * Marks carry `data-mark={i}`; spread `markProps(i)` on each and `rootProps`
@@ -172,6 +176,10 @@ export function useMarks<E extends Element = SVGSVGElement>({
       e.preventDefault();
       const next = move(i, e.key, e.ctrlKey || e.metaKey);
       if (next !== null && next !== i && next >= 0 && next < count) focusMark(next);
+    },
+    onClick(e: MouseEvent<E>) {
+      const i = markOf(e.target);
+      if (i !== null) onActivate?.(i);
     },
   };
 

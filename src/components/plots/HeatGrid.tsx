@@ -33,6 +33,12 @@
  *   in both themes.
  * - A value outside `domain` keeps its own printed number and takes the end
  *   colour; the scale under the grid then reads "≤" or "≥" at that end.
+ * - `domain` may be given high end first, for a measure where lower is
+ *   better (a distance): `[1, 0]` puts 0 on the strongest step. The ramp is
+ *   turned round, and the scale reads in the order given, "1.00" first.
+ * - A `domain` whose two ends are equal has no steps to tell apart: every
+ *   value takes the middle step, and the scale shows that one step with its
+ *   number and no "≤" or "≥".
  * - null, and any value that is not a finite number, is a missing value: an
  *   outlined cell with "–", "No value" in the tooltip, "–" in the table.
  * - `plain` cells take no ramp colour and print their own text (a diagonal
@@ -51,6 +57,7 @@ import {
   isMissing,
   MISSING,
   offRange,
+  orderedRange,
   rampStep,
   tipText,
   wrapText,
@@ -119,7 +126,6 @@ const GAP = 2;
 const HEAD_LINE = 14;
 const HEAD_GAP = 8;
 const SWATCH = 22;
-const SCALE_W = 5 * SWATCH + 4 * GAP;
 /** Defaults that keep their identity between renders, so the layout is not worked out again for nothing. */
 const UNIT: [number, number] = [0, 1];
 const NO_PLAIN: HeatGridPlainCell[] = [];
@@ -147,6 +153,7 @@ function layOut(
   const { rows, columns, values, domain, format, cellHeight } = p;
   const nCols = columns.length;
   const plainAt = new Map(p.plain.map((c) => [`${c.row}:${c.column}`, c]));
+  const ordered = orderedRange(domain);
   let [below, above] = [false, false];
   const texts = rows.map((_, r) =>
     columns.map((_, c) => {
@@ -154,7 +161,7 @@ function layOut(
       const raw = values[r]?.[c];
       const v = isMissing(raw) ? null : raw;
       if (!plain && v !== null) {
-        const off = offRange(Number(v.toFixed(p.digits)), domain);
+        const off = offRange(Number(v.toFixed(p.digits)), ordered);
         if (off < 0) below = true;
         if (off > 0) above = true;
       }
@@ -204,12 +211,17 @@ function layOut(
     }))
   );
 
-  // The scale under the grid: lowest value, the five steps, highest value, what the number is.
-  const lo = `${below ? '≤ ' : ''}${format(domain[0])}`;
-  const hi = `${above ? '≥ ' : ''}${format(domain[1])}`;
+  // The scale under the grid: the domain's first end, the five steps, its other end, what the number is.
+  // A domain given high end first reads that way round: values beyond its first end are then the ones above it.
+  const turned = domain[0] > domain[1];
+  const flat = ordered[0] === ordered[1];
+  const steps: RampStep[] = flat ? [3] : STEPS;
+  const scaleW = steps.length * SWATCH + (steps.length - 1) * GAP;
+  const lo = flat ? format(domain[0]) : `${turned ? (above ? '≥ ' : '') : below ? '≤ ' : ''}${format(domain[0])}`;
+  const hi = flat ? '' : `${turned ? (below ? '≤ ' : '') : above ? '≥ ' : ''}${format(domain[1])}`;
   const loW = measure(lo, TICK) + 8;
-  const hiX = loW + SCALE_W + 8;
-  const endX = hiX + measure(hi, TICK);
+  const hiX = loW + scaleW + (hi ? 8 : 0);
+  const endX = hiX + (hi ? measure(hi, TICK) : 0);
   const titleW = p.valueTitle ? measure(p.valueTitle, TICK) : 0;
   const view = Math.max(room, bodyW);
   const oneLine = endX + 12 + titleW <= view;
@@ -238,6 +250,7 @@ function layOut(
       hi,
       x: loW,
       hiX,
+      steps,
       title: p.valueTitle
         ? oneLine
           ? { x: endX + 12, y: scaleY + 6, text: p.valueTitle }
@@ -372,7 +385,7 @@ export function HeatGrid({
               {L.scale.lo}
             </text>
             {/* In forced colours the steps would all be the same box: the two numbers say the range. */}
-            {STEPS.map((s, i) => (
+            {L.scale.steps.map((s, i) => (
               <rect
                 key={s}
                 x={L.scale.x + i * (SWATCH + GAP)}
@@ -383,14 +396,16 @@ export function HeatGrid({
                 className={`${STEP_FILL[s]} forced-colors:hidden`}
               />
             ))}
-            <text
-              x={L.scale.hiX}
-              y={L.scale.y + 6}
-              dominantBaseline="central"
-              className={INK_MUTED}
-            >
-              {L.scale.hi}
-            </text>
+            {L.scale.hi && (
+              <text
+                x={L.scale.hiX}
+                y={L.scale.y + 6}
+                dominantBaseline="central"
+                className={INK_MUTED}
+              >
+                {L.scale.hi}
+              </text>
+            )}
             {L.scale.title && (
               <text
                 x={L.scale.title.x}

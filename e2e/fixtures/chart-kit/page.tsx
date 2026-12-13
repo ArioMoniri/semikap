@@ -45,7 +45,7 @@ const selected: string[] = [];
   return btoa(text);
 };
 
-const { grid, sliceMap, share, volumes, counts } = __KIT_DATA__[state];
+const { grid, sliceMap, sparse, share, volumes, counts } = __KIT_DATA__[state];
 
 /**
  * What a caller of the kit does with its points: the median and the 10th to
@@ -89,6 +89,18 @@ createRoot(document.getElementById('root')!).render(
               onSelect={(index, rowId) => selected.push(`${rowId}:${index}`)}
               summary={sliceMap.summary}
               empty={sliceMap.empty}
+            />
+          </ChartFrame>
+        </div>
+        <div data-testid="kit-sparse">
+          <ChartFrame title={sparse.title} caption={sparse.caption} table={sliceStripTable(sparse.rows, sparse.titles, sparse.range)}>
+            <SliceStrip
+              rows={sparse.rows}
+              range={sparse.range}
+              {...sparse.titles}
+              onSelect={(index, rowId) => selected.push(`sparse ${rowId}:${index}`)}
+              summary={sparse.summary}
+              empty={sparse.empty}
             />
           </ChartFrame>
         </div>

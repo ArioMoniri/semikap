@@ -35,31 +35,43 @@ describe('tableToCsv', () => {
     expect(csv).toContain('"one reader\nonly"');
   });
 
-  it('writes numbers to 6 significant digits, whole numbers in full, and leaves a missing value empty', () => {
+  it('writes numbers with every digit they have, without the noise of floating point, and leaves a missing value empty', () => {
     const rows = parseCsvLines(csv).map((r) => r.cells);
     expect(rows[1]).toEqual(['Böbrek (sağ)', '41', '0.8125', '']);
     expect(rows[2]![2]).toBe('');
-    // 1/3 is 0.3333333333333333: sixteen digits a reader of the file has no use for.
-    expect(rows[3]![2]).toBe('0.333333');
+    // 15 significant digits: more than any measurement has, and what a 64-bit number holds exactly.
+    expect(rows[3]![2]).toBe('0.333333333333333');
+    // Rounding to fewer would change the data: a Dice of 0.9999996 must not read as a perfect 1.
+    expect(csvNumber(0.9999996)).toBe('0.9999996');
+    expect(csvNumber(1234567.8)).toBe('1234567.8');
+    expect(csvNumber(123456789.123)).toBe('123456789.123');
+    expect(csvNumber(0.000123456789)).toBe('0.000123456789');
+    // What it does remove is the tail arithmetic leaves behind.
     expect(csvNumber(183.42000000000004)).toBe('183.42');
     expect(csvNumber(412.53000000000003)).toBe('412.53');
-    expect(csvNumber(0.000123456789)).toBe('0.000123457');
+    expect(csvNumber(0.1 + 0.2)).toBe('0.3');
     // A whole number keeps every digit, however long.
     expect(csvNumber(12345678)).toBe('12345678');
     expect(csvNumber(-3)).toBe('-3');
     expect(csvNumber(0)).toBe('0');
   });
 
-  it('writes every digit when asked', () => {
-    const rows = parseCsvLines(tableToCsv(table, { full: true })).map((r) => r.cells);
-    expect(Number(rows[3]![2])).toBe(1 / 3);
-    expect(csvNumber(183.42000000000004, true)).toBe('183.42000000000004');
+  it('rounds a column only when its caller asks, to the significant digits it names', () => {
+    const rounded = { columns: [{ label: 'Case' }, { label: 'Dice', csvPrecision: 3 }, { label: 'Volume' }], rows: [['c1', 1 / 3, 1 / 3], ['c2', 1234.5678, 1234.5678], ['c3', 12345678, null]] };
+    expect(parseCsvLines(tableToCsv(rounded)).map((r) => r.cells)).toEqual([
+      ['Case', 'Dice', 'Volume'],
+      ['c1', '0.333', '0.333333333333333'],
+      ['c2', '1230', '1234.5678'],
+      // A whole number is not rounded.
+      ['c3', '12345678', ''],
+    ]);
+    expect(csvNumber(0.9999996, 3)).toBe('1');
   });
 
   it('writes nothing for a value that is not a finite number', () => {
     expect(tableToCsv({ columns: [{ label: 'v' }], rows: [[Number.NaN], [Number.POSITIVE_INFINITY]] })).toBe('v\r\n\r\n\r\n');
     expect(csvNumber(null)).toBe('');
-    expect(csvNumber(Number.NEGATIVE_INFINITY, true)).toBe('');
+    expect(csvNumber(Number.NEGATIVE_INFINITY, 3)).toBe('');
   });
 
   it('makes text a spreadsheet would run as a formula into plain text, and leaves numbers alone', () => {
@@ -77,6 +89,15 @@ describe('tableToCsv', () => {
     expect(csvText('a=b')).toBe('a=b');
     expect(csvText('10 - 20')).toBe('10 - 20');
     expect(csvText('')).toBe('');
+    // Text that is only a number stays that number: a slice label "-3" is not a formula.
+    expect(csvText('-3')).toBe('-3');
+    expect(csvText('-0.25')).toBe('-0.25');
+    expect(csvText('+7')).toBe('+7');
+    expect(csvText('-1e-3')).toBe('-1e-3');
+    // Anything after the number makes it text a spreadsheet could run.
+    expect(csvText('-3+cmd')).toBe("'-3+cmd");
+    expect(csvText('-3 ')).toBe("'-3 ");
+    expect(csvText('--3')).toBe("'--3");
 
     const risky: ChartTable = {
       columns: [{ label: '=cmd|x' }, { label: 'Value', numeric: true }],

@@ -53,15 +53,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
     wide for its panel scrolls in its own box.
   - Slices are counted from 1 wherever a person reads them, as the viewer does ("78/154");
     `sliceNumber` is the one place that says so. With more slices than pixels, slices share
-    columns, a single gap still shows, and the chart says "1 column = N slices".
-  - A value outside the axis is drawn at the edge with a triangle and "Off scale" in the key; a
-    value that is not a number is left out, counted in a note, and reads "–" in the table.
+    columns and the chart says so ("1 column = 4 slices (the last one 6); the table lists each
+    slice."). A single gap still shows, and so does a slice a row has no cell for: its column is
+    hollow and names the slice ("gap on slice 2502", "nothing on slice 79"). A click on a column and
+    Enter on it open that same slice.
+  - A value outside the axis is drawn at the edge with a triangle and "Off scale" in the key, and a
+    spread bar that runs past the axis ends in the same triangle; a value that is not a number or
+    is infinite is left out, counted in a note, and reads "–" in the table.
+  - A heat grid's `domain` may be given high end first for a measure where lower is better: the
+    ramp is turned round and the scale reads in that order.
+  - Cells and dots that can be selected answer a click sent by a screen reader as they answer
+    Enter.
   - `quantile` gives the median and percentiles numpy gives by default.
   - `ChartFrame` adds the heading, a caption and a menu: Show as table (every plotted value, 500
-    rows at a time), Download image (PNG at twice the size, with the title, the caption and clear
-    space around, painted on this device with no network request) and Download data (CSV with a
-    byte-order mark; text a spreadsheet would run as a formula is made plain text; numbers to 6
-    significant digits unless asked for all).
+    rows at a time, with First, Earlier rows, Later rows and Last; paging never drops keyboard
+    focus), Download image (PNG at twice the size, with the title, the caption and clear space
+    around, painted on this device with no network request) and Download data (CSV with a
+    byte-order mark; text a spreadsheet would run as a formula is made plain text; numbers are
+    written in full, and a column is rounded only when its caller sets `csvPrecision`).
   - New one-hue colour tokens `--ramp-1` to `--ramp-5` with their text colours `--ramp-ink-1` to
     `--ramp-ink-5`, for both themes; no status colour is reused. `downloadText` gains an opt-in
     `{ bom: true }`; existing downloads are unchanged.

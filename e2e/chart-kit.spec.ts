@@ -20,6 +20,7 @@ import { kitData, plotted } from './fixtures/chart-kit/data';
 const CHARTS = [
   { id: 'kit-grid', key: 'grid', file: 'slices-in-common' },
   { id: 'kit-slice-map', key: 'sliceMap', file: 'slice-map' },
+  { id: 'kit-sparse', key: 'sparse', file: 'brightest-band-listed-slices-only' },
   { id: 'kit-share', key: 'share', file: 'brightest-share-by-slice' },
   { id: 'kit-volumes', key: 'volumes', file: 'volume-by-band' },
   { id: 'kit-counts', key: 'counts', file: 'voxels-of-the-brightest-band' },
@@ -33,7 +34,9 @@ const many = kitData('many');
  * the same image (np.median and np.percentile with their defaults, outliers
  * by 1.5 times the interquartile range of log10 of the volume). The page
  * works them out with the kit's `quantile`; these say what it must get.
- * Written as the CSV writes them, to 6 significant digits.
+ * Written as the CSV writes them: in full, without the tail floating point
+ * leaves (the 90th percentile of the third band is 183.42000000000004 in the
+ * page and 183.42 in the file).
  */
 const NUMPY = [
   { label: '100 to 199', n: 22, median: '280', p10: '181.7', p90: '412.53', outliers: 2 },
@@ -119,7 +122,7 @@ test('the test page is not part of the app, and carries the app policy', async (
   const policy = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
   expect(policy).toBe(appCsp());
   expect(policy).toContain("script-src 'self' 'wasm-unsafe-eval'");
-  await expect(page.getByTestId('chart-frame')).toHaveCount(5);
+  await expect(page.getByTestId('chart-frame')).toHaveCount(6);
   expect(await cspViolations(page)).toEqual([]);
 });
 
@@ -130,11 +133,12 @@ test('each primitive is a group named by its summary, drawn from plain props', a
   expect(many.sliceMap.summary).toBe('Where each brightness band lies: 5 bands on slices 1 to 154, 57 gaps in all.');
   const outliers = NUMPY.reduce((n, row) => n + row.outliers, 0);
   expect(outliers).toBe(5);
-  for (const name of [many.grid.summary, many.sliceMap.summary, many.share.summary, volumesSummary(outliers), many.counts.summary]) {
+  expect(many.sparse.summary).toBe('Slices with voxels at 500 or more: 84 between slice 3 and slice 143, 57 without.');
+  for (const name of [many.grid.summary, many.sliceMap.summary, many.sparse.summary, many.share.summary, volumesSummary(outliers), many.counts.summary]) {
     await expect(page.getByRole('group', { name, exact: true })).toBeVisible();
   }
   const counts = plotted('many');
-  expect(counts).toEqual({ grid: 25, sliceMap: 726, share: 154, volumes: 94, counts: 84 });
+  expect(counts).toEqual({ grid: 25, sliceMap: 726, sparse: 84, share: 154, volumes: 94, counts: 84 });
   for (const c of CHARTS) await expect(page.getByTestId(c.id).locator('[data-mark]')).toHaveCount(counts[c.key]);
   // The heat grid prints a value in every cell.
   const texts = await page.getByTestId('kit-grid').locator('[data-cell-text]').allTextContents();
@@ -221,6 +225,56 @@ test('Show as table lists every plotted value, and Show as chart brings the char
   const all = [...firstPage, ...(await rowText())];
   const expected = many.sliceMap.rows.flatMap((row) => row.cells.map((cell) => `${row.label}|${cell.index + 1}|${cell.note ?? ''}`));
   expect(all).toEqual(expected);
+});
+
+test('table view: paging with the keyboard keeps focus on the button that was pressed, at either end too', async ({ page }) => {
+  await open(page);
+  const map = page.getByTestId('kit-slice-map').getByTestId('chart-frame');
+  await choose(page, map, 'Show as table');
+  const pager = map.getByTestId('chart-table-pages');
+  await expect(pager.getByRole('button')).toHaveText(['First', 'Earlier rows', 'Later rows', 'Last']);
+  const button = (name: string) => pager.getByRole('button', { name, exact: true });
+  // The band of the first row on each page: row 1, and row 501 of the 726.
+  const bandOfRow = (n: number) => many.sliceMap.rows.flatMap((row) => row.cells.map(() => row.label))[n - 1]!;
+  const [first, last] = [bandOfRow(1), bandOfRow(501)];
+  expect([first, last]).toEqual(['100 to 199', '400 to 499']);
+  /** Press a pager button with the keyboard; focus must still be on it afterwards, whatever page that leads to. */
+  const press = async (name: string, key: 'Enter' | ' ', rows: string, firstCell: string) => {
+    await page.keyboard.press(key);
+    await expect(pager).toContainText(rows);
+    await expect(map.locator('tbody tr').first().getByRole('cell').first()).toHaveText(firstCell);
+    await expect(button(name), `${name} after ${key}`).toBeFocused();
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+  };
+  // From the table (one Tab stop, so it can be scrolled), Tab goes to the pager: "First" is in the Tab order on the first page too.
+  await map.getByRole('region').focus();
+  await page.keyboard.press('Tab');
+  await expect(button('First')).toBeFocused();
+  await expect(button('First')).toHaveAttribute('aria-disabled', 'true');
+  await expect(button('Earlier rows')).toHaveAttribute('aria-disabled', 'true');
+  // A button with nowhere to go does nothing and keeps focus.
+  await press('First', 'Enter', 'Rows 1 to 500 of 726', first);
+  await page.keyboard.press('Tab');
+  await press('Earlier rows', ' ', 'Rows 1 to 500 of 726', first);
+  await page.keyboard.press('Tab');
+  // "Later rows" reaches the last page and so loses its use while it has focus: it must keep the focus.
+  await press('Later rows', 'Enter', 'Rows 501 to 726 of 726', last);
+  await expect(button('Later rows')).toHaveAttribute('aria-disabled', 'true');
+  await expect(button('Last')).toHaveAttribute('aria-disabled', 'true');
+  await expect(button('First')).not.toHaveAttribute('aria-disabled', 'true');
+  await press('Later rows', 'Enter', 'Rows 501 to 726 of 726', last);
+  await page.keyboard.press('Shift+Tab');
+  await press('Earlier rows', 'Enter', 'Rows 1 to 500 of 726', first);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await press('Last', 'Enter', 'Rows 501 to 726 of 726', last);
+  await press('Last', ' ', 'Rows 501 to 726 of 726', last);
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Shift+Tab');
+  await press('First', 'Enter', 'Rows 1 to 500 of 726', first);
+  // No button is ever switched off: that is what used to drop the focus.
+  expect(await pager.locator('button[disabled]').count()).toBe(0);
 });
 
 for (const theme of ['light', 'dark'] as const) {
@@ -379,6 +433,7 @@ test('every cell and point is reachable with the keyboard, one Tab stop per char
   const rowSizes = {
     grid: many.grid.data.rows.map(() => many.grid.data.columns.length),
     sliceMap: many.sliceMap.rows.map((r) => r.cells.length),
+    sparse: many.sparse.rows.map((r) => r.cells.length),
     share: many.share.rows.map((r) => r.cells.length),
     volumes: many.volumes.rows.map((r) => r.points.length),
     counts: many.counts.rows.map((r) => r.points.length),
@@ -542,6 +597,83 @@ test('dot strip: every dot answers to its own centre, however close the others a
     expect((await selected()).at(-1)).toBe(`b500:${point.id}`);
     expect(await focusedMark(counts)).toBe(dot.mark);
   }
+
+  // Enter and Space select the dot the keyboard is on: its own id, not a neighbour's.
+  const idOf = (name: string) => points.find((pt) => name.startsWith(`500 or more · ${pt.label}:`))!.id;
+  const start = lone.at(-1)!;
+  const asked = (await selected()).length;
+  await page.keyboard.press('Enter');
+  expect(await selected()).toHaveLength(asked + 1);
+  expect((await selected()).at(-1)).toBe(`b500:${idOf(start.name)}`);
+  await page.keyboard.press('Home');
+  expect(await focusedMark(counts)).toBe(0);
+  await page.keyboard.press('Enter');
+  expect((await selected()).at(-1)).toBe(`b500:${idOf(dots[0]!.name)}`);
+  // A dot that shares its place with others: the keyboard still reaches each, and Enter selects the one that has focus.
+  const tied = dots.filter((d) => dots.filter((o) => spot(o) === spot(d)).length > 1);
+  expect(tied.length).toBeGreaterThan(1);
+  for (const dot of tied.slice(0, 2)) {
+    await counts.locator(`[data-mark="${dot.mark}"]`).focus();
+    await page.keyboard.press(' ');
+    expect((await selected()).at(-1), dot.name).toBe(`b500:${idOf(dot.name)}`);
+  }
+  expect(idOf(tied[0]!.name)).not.toBe(idOf(tied[1]!.name));
+  expect(await selected()).toHaveLength(asked + 4);
+});
+
+test('a click sent to a mark itself (a screen reader) selects it, and a pointer click selects once', async ({ page }) => {
+  await open(page);
+  const selected = () => page.evaluate(() => (window as unknown as { __kitSelected: string[] }).__kitSelected);
+
+  // Slice map: marks have the button role, so a screen reader offers "click". The click goes to the mark, not to the row's pointer target.
+  const strip = page.getByTestId('kit-slice-map');
+  const rows = many.sliceMap.rows;
+  const cellMark = strip.locator('[data-mark="7"]');
+  await expect(cellMark).toHaveAttribute('role', 'button');
+  await cellMark.dispatchEvent('click');
+  expect(await selected()).toEqual([`b100:${rows[0]!.cells[7]!.index}`]);
+  // The sparse strip, and a mark in another row.
+  const lastRowStart = rows.slice(0, 4).reduce((n, r) => n + r.cells.length, 0);
+  await strip.locator(`[data-mark="${lastRowStart + 2}"]`).dispatchEvent('click');
+  expect((await selected()).at(-1)).toBe(`b500:${rows[4]!.cells[2]!.index}`);
+  await page.getByTestId('kit-sparse').locator('[data-mark="5"]').dispatchEvent('click');
+  expect((await selected()).at(-1)).toBe(`sparse b500:${many.sparse.rows[0]!.cells[5]!.index}`);
+  expect(await selected()).toHaveLength(3);
+
+  // Dot strip with onSelect.
+  const counts = page.getByTestId('kit-counts');
+  const points = many.counts.rows[0]!.points;
+  const dots = await markCentres(counts);
+  const dot = dots[10]!;
+  const dotMark = counts.locator(`[data-mark="${dot.mark}"]`);
+  await expect(dotMark).toHaveAttribute('role', 'button');
+  await dotMark.dispatchEvent('click');
+  const point = points.find((pt) => dot.name.startsWith(`500 or more · ${pt.label}:`))!;
+  expect(await selected()).toHaveLength(4);
+  expect((await selected()).at(-1)).toBe(`b500:${point.id}`);
+
+  // A real pointer click is taken by the row's target, and by nothing else: exactly one call each.
+  const lone = dots.filter((d) => dots.filter((o) => spot(o) === spot(d)).length === 1)[0]!;
+  await counts.scrollIntoViewIfNeeded();
+  const fresh = (await markCentres(counts)).find((d) => d.mark === lone.mark)!;
+  await page.mouse.click(fresh.x, fresh.y);
+  expect(await selected()).toHaveLength(5);
+  await strip.scrollIntoViewIfNeeded();
+  const box = (await cellMark.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  expect(await selected()).toHaveLength(6);
+  expect((await selected()).at(-1)).toBe(`b100:${rows[0]!.cells[7]!.index}`);
+
+  // Charts that select nothing have marks that are images, and a click on one is not an error.
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  for (const id of ['kit-grid', 'kit-share', 'kit-volumes']) {
+    const mark = page.getByTestId(id).locator('[data-mark="1"]');
+    await expect(mark).toHaveAttribute('role', 'img');
+    await mark.dispatchEvent('click');
+  }
+  expect(await selected()).toHaveLength(6);
+  expect(errors).toEqual([]);
 });
 
 test('an arrow key moves the ring and the Tab stop and leaves every mark as it was', async ({ page }) => {
@@ -644,6 +776,7 @@ test('empty and one-row states: a plain line and no menu when there is nothing t
   const lines = [
     { summary: empty.grid.summary, empty: empty.grid.empty },
     { summary: empty.sliceMap.summary, empty: empty.sliceMap.empty },
+    { summary: empty.sparse.summary, empty: empty.sparse.empty },
     { summary: empty.share.summary, empty: empty.share.empty },
     { summary: volumesSummary(0), empty: empty.volumes.empty },
     { summary: empty.counts.summary, empty: empty.counts.empty },
@@ -705,8 +838,12 @@ test('slice map at 360 px: slices share columns, and every gap in the real image
   await open(page);
   const strip = page.getByTestId('kit-slice-map');
   const note = (await strip.locator('[data-chart-note]').allTextContents()).join(' ');
-  const per = Number(/^1 column = (\d+) slices; a column shows any slice in it that is not solid\.$/.exec(note)?.[1]);
+  const said = /^1 column = (\d+) slices(?: \(the last one (\d+)\))?; the table lists each slice\.$/.exec(note);
+  const per = Number(said?.[1]);
   expect(per).toBeGreaterThan(1);
+  // 154 slices do not divide into whole columns here: the note says how many the last column holds.
+  expect(154 % per).not.toBe(0);
+  expect(Number(said?.[2])).toBe(per + (154 % per));
   const columns = await strip.locator('[data-mark]').evaluateAll((els) =>
     els.map((el) => ({ name: el.getAttribute('aria-label')!, kind: el.getAttribute('data-kind'), width: el.getBoundingClientRect().width }))
   );
@@ -740,10 +877,121 @@ test('slice map at 360 px: slices share columns, and every gap in the real image
   }
   expect(seen).toBe(plotted('many').sliceMap);
   expect(hollow).toBeGreaterThan(0);
-  // A column's tooltip says on how many of its slices the note holds.
+  // A column's tooltip names the slice to look at: its first gap, and how many more it has.
   const gapColumn = columns.findIndex((col) => col.kind === 'outline');
   await strip.locator(`[data-mark="${gapColumn}"]`).focus();
-  expect((await tipLines(strip)).at(-1)).toMatch(/^gap on \d of \d/);
+  expect((await tipLines(strip)).at(-1)).toMatch(/^gap on slice \d+( and \d+ more)?$/);
+});
+
+test('slice map at 360 px: a click on a column and Enter on it open the same slice, the one the column names', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 900 });
+  await open(page);
+  const strip = page.getByTestId('kit-slice-map');
+  const selected = () => page.evaluate(() => (window as unknown as { __kitSelected: string[] }).__kitSelected);
+  const brightest = many.sliceMap.rows[4]!;
+  const target = (await strip.getByTestId('slice-row-target').nth(4).boundingBox())!;
+  const columns = (await markCentres(strip)).filter((col) => col.name.startsWith(`${brightest.label}: Slice `));
+  // From the measurements: for each hollow column of the brightest band, its first gap, and the slice the pointer is over at its middle.
+  const hollow = columns
+    .filter((col) => col.kind === 'outline')
+    .map((col) => {
+      const [, from, to] = /: Slice (\d+) to (\d+)/.exec(col.name)!;
+      const gaps = brightest.cells.filter((cell) => cell.mark === 'outline' && cell.index + 1 >= Number(from) && cell.index + 1 <= Number(to));
+      const under = Math.floor(((col.x - target.x) / target.width) * 154);
+      return { ...col, from: Number(from) - 1, to: Number(to) - 1, gaps, under };
+    });
+  expect(hollow.length).toBeGreaterThan(2);
+  for (const col of hollow) expect(col.gaps.length, col.name).toBeGreaterThan(0);
+  // Columns where the pointer at the middle is over another slice than the first gap: a click must still open the gap.
+  const apart = hollow.filter((col) => col.under !== col.gaps[0]!.index && col.under >= col.from && col.under <= col.to);
+  expect(apart.length).toBeGreaterThan(0);
+  for (const col of apart.slice(0, 3)) {
+    const before = (await selected()).length;
+    await page.mouse.click(col.x, col.y);
+    expect(await selected(), col.name).toHaveLength(before + 1);
+    expect((await selected()).at(-1), `click on ${col.name}`).toBe(`b500:${col.gaps[0]!.index}`);
+    // The click put the keyboard on that column; Enter opens the same slice.
+    expect(await focusedMark(strip)).toBe(col.mark);
+    await page.keyboard.press('Enter');
+    expect((await selected()).at(-1), `Enter on ${col.name}`).toBe(`b500:${col.gaps[0]!.index}`);
+    // So does a click a screen reader sends to the column itself.
+    await strip.locator(`[data-mark="${col.mark}"]`).dispatchEvent('click');
+    expect((await selected()).at(-1), `screen reader click on ${col.name}`).toBe(`b500:${col.gaps[0]!.index}`);
+    expect(await selected()).toHaveLength(before + 3);
+  }
+  // A column of slices that are all alike: click and Enter both open its first slice.
+  const solid = columns.find((col) => col.kind === 'solid')!;
+  const [, from] = /: Slice (\d+) to (\d+)/.exec(solid.name)!;
+  await page.mouse.click(solid.x + 1.5, solid.y);
+  expect((await selected()).at(-1)).toBe(`b500:${Number(from) - 1}`);
+  await page.keyboard.press('Enter');
+  expect((await selected()).at(-1)).toBe(`b500:${Number(from) - 1}`);
+  // The name says which slice that is: the first gap, and how many more the column has.
+  for (const col of hollow) {
+    const more = col.gaps.length > 1 ? ` and ${col.gaps.length - 1} more` : '';
+    const name = `500 or more: Slice ${col.from + 1} to ${col.to + 1}, gap on slice ${col.gaps[0]!.index + 1}${more}`;
+    // A column that also holds a slice with few voxels says that too, after the gap, wherever in the column that slice is.
+    expect(col.name === name || col.name.startsWith(`${name}, under 10 voxels on slice `), col.name).toBe(true);
+  }
+});
+
+test('a slice with no cell: a hole at full width, a hollow column once slices share columns', async ({ page }) => {
+  const cells = many.sparse.rows[0]!.cells.map((cell) => cell.index);
+  const [first, last] = [cells[0]!, cells.at(-1)!];
+  const absent = Array.from({ length: last - first + 1 }, (_, i) => first + i).filter((index) => !cells.includes(index));
+  // The real image: the brightest band is on 84 slices and missing on 57 between them.
+  expect([cells.length, absent.length]).toEqual([84, 57]);
+
+  // Wide: one mark for each listed slice, all solid; the missing slices are holes in the row, and the key has nothing to explain.
+  await open(page);
+  const strip = page.getByTestId('kit-sparse');
+  const wide = await markCentres(strip);
+  expect(wide.map((m) => m.kind)).toEqual(cells.map(() => 'solid'));
+  expect(wide.map((m) => m.name)).toEqual(cells.map((index) => `500 or more: Slice ${index + 1}`));
+  await expect(strip.locator('[data-chart-key] text')).toHaveCount(0);
+  await expect(strip.locator('[data-chart-note]')).toHaveCount(0);
+
+  // Narrow: slices share columns. A column that holds a missing slice must be hollow and say which slice.
+  await page.setViewportSize({ width: 360, height: 900 });
+  await open(page);
+  const selected = () => page.evaluate(() => (window as unknown as { __kitSelected: string[] }).__kitSelected);
+  const note = (await strip.locator('[data-chart-note]').allTextContents()).join(' ');
+  expect(Number(/^1 column = (\d+) slices/.exec(note)?.[1])).toBeGreaterThan(1);
+  const columns = await markCentres(strip);
+  const widths = await strip.locator('[data-mark]').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
+  expect(Math.min(...widths)).toBeGreaterThanOrEqual(4);
+  let hollow = 0;
+  const covered = new Set<number>();
+  for (const col of columns) {
+    const [, a, b] = /^500 or more: Slice (\d+) to (\d+)/.exec(col.name)!;
+    const [from, to] = [Number(a) - 1, Number(b) - 1];
+    const missing = absent.filter((index) => index >= from && index <= to);
+    for (let index = from; index <= to; index++) covered.add(index);
+    expect(col.kind, col.name).toBe(missing.length ? 'outline' : 'solid');
+    if (!missing.length) {
+      expect(col.name).toBe(`500 or more: Slice ${a} to ${b}`);
+      continue;
+    }
+    hollow++;
+    expect(col.name).toBe(`500 or more: Slice ${a} to ${b}, nothing on slice ${missing[0]! + 1}${missing.length > 1 ? ` and ${missing.length - 1} more` : ''}`);
+  }
+  // No missing slice is lost, and no listed one: every index from the band's first slice to its last lies in a column.
+  for (const index of [...cells, ...absent]) expect(covered.has(index), `slice ${index + 1}`).toBe(true);
+  expect(hollow).toBeGreaterThan(0);
+  // With no words from the caller the key still says what a hollow column is, and the note what a column is.
+  await expect(strip.locator('[data-chart-key] text:not([data-chart-note])')).toHaveText(['Nothing there']);
+  expect(note).toMatch(/^1 column = \d+ slices(?: \(the last one \d+\))?; the table lists each slice\.$/);
+  // Click and Enter on a hollow column both open the missing slice it names.
+  const col = columns.find((c) => c.kind === 'outline')!;
+  const want = Number(/nothing on slice (\d+)/.exec(col.name)![1]) - 1;
+  await page.mouse.click(col.x, col.y);
+  expect(await selected()).toEqual([`sparse b500:${want}`]);
+  await page.keyboard.press('Enter');
+  expect(await selected()).toEqual([`sparse b500:${want}`, `sparse b500:${want}`]);
+  // The table lists the slices that have a cell, and only those.
+  const frame = strip.getByTestId('chart-frame');
+  await choose(page, frame, 'Show as table');
+  await expect(frame.locator('tbody tr')).toHaveCount(cells.length);
 });
 
 test('a panel too narrow for a chart: the chart scrolls in its own box and the page does not', async ({ page }) => {
