@@ -301,9 +301,10 @@ describe('under a saved label mapping (five model labels, the Brain AVM example 
     expect(rec!.labelMapping).toEqual({
       list: 'Brain AVM (CT angiography)',
       rows: [
-        { label: 'Vessels', from: ['arteries', 'veins'] },
-        { label: 'AVM nidus', from: ['nidus'] },
-        { label: 'Haemorrhage', from: [] },
+        // `value` (the label's value in the scored mask) is kept since the second review of #196.
+        { label: 'Vessels', from: ['arteries', 'veins'], value: value('Vessels') },
+        { label: 'AVM nidus', from: ['nidus'], value: value('AVM nidus') },
+        { label: 'Haemorrhage', from: [], value: value('Haemorrhage') },
       ],
       leftOut: ['small_vessels', 'bleed'],
     });
