@@ -12,10 +12,20 @@
  * is saved, or it is out of date, the run waits until the reader checks it
  * in the same "Match labels" sheet. It never runs with a stale mapping.
  *
+ * Where to save: files an earlier run wrote there (named in its record and
+ * not changed since) are replaced, and the sheet names them; any other file
+ * of the same name is kept, and the run takes the next free name (`-2`).
+ *
  * While it runs: case n of N, time left after the first case, Stop (the case
- * under way finishes and is written). Then the summary: done, failed (with
- * the reason) and not started. Nothing is uploaded and nothing is kept in the
- * profile but the mapping the reader confirms.
+ * under way finishes and is written). Another view of the app can be opened
+ * meanwhile: the sheet steps aside and the run goes on. Closing or reloading
+ * the tab asks first; the sheet going away (the model removed, the profile
+ * switched) stops the run: the case under way is dropped and the record says
+ * which cases are done.
+ * Then the summary: done, failed (with the reason) and not started, and
+ * where the files are; when the folder stopped taking files, it says so and
+ * names only what was written. Nothing is uploaded and nothing is kept in
+ * the profile but the mapping the reader confirms.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as Comlink from 'comlink';
@@ -30,6 +40,7 @@ import { activeList, type LabelList } from '../../lib/labels/lists';
 import {
   describeRows,
   draftMapping,
+  leftOutText,
   loadMapping,
   mappingApplies,
   modelLabelsOf,
@@ -42,10 +53,10 @@ import { pickDirectory } from '../../lib/fs/filesystem';
 import { downloadBlob } from '../../lib/ui/download';
 import { count } from '../../lib/ui/format';
 import { watchWorker } from '../../lib/diagnostics/crash-log';
-import { outputNames, prelabelCases, type PrelabelCase } from '../../lib/prelabel/cases';
+import { planOutput, prelabelCases, skippedOutputs, PRELABEL_FILE, type OutputFolderState, type OutputPlan, type PrelabelCase } from '../../lib/prelabel/cases';
 import { modelLabelProblem } from '../../lib/prelabel/label-case';
-import { runPrelabel, type PrelabelProgress } from '../../lib/prelabel/run';
-import { folderSink, ZipSink, type PrelabelSink, type WritableDirectory } from '../../lib/prelabel/sinks';
+import { runPrelabel, type PrelabelProgress, type PrelabelRunResult } from '../../lib/prelabel/run';
+import { folderSink, outputFolderState, ZipSink, type PrelabelSink, type WritableDirectory } from '../../lib/prelabel/sinks';
 import type { CaseEntry } from '../../lib/prelabel/report';
 import { Button } from '../ui/Button';
 import { FilePicker } from '../ui/FilePicker';
@@ -60,10 +71,14 @@ import { LabelMappingSheet } from './LabelMappingSheet';
 interface ChosenImages {
   folder: string;
   cases: PrelabelCase[];
+  /** Subfolders at the top of the folder (not read). */
+  subfolders: number;
+  /** Masks and labels files at the top of the folder (not read as images). */
+  skipped: number;
   read(c: PrelabelCase): Promise<Uint8Array>;
 }
 
-type Output = { kind: 'folder'; folder: string; dir: WritableDirectory; replaces: number } | { kind: 'zip' };
+type Output = { kind: 'folder'; folder: string; dir: WritableDirectory } | { kind: 'zip' };
 
 interface DirHandle extends WritableDirectory {
   name: string;
@@ -75,12 +90,16 @@ const canPickFolder = () => typeof window !== 'undefined' && 'showDirectoryPicke
 /** The top-level files of a folder handle, read lazily. */
 async function imagesOfHandle(dir: DirHandle): Promise<ChosenImages> {
   const files = new Map<string, () => Promise<File>>();
+  let subfolders = 0;
   for await (const entry of dir.values()) {
     if (entry.kind === 'file' && entry.getFile) files.set(entry.name, () => entry.getFile!());
+    else if (entry.kind === 'directory') subfolders++;
   }
   return {
     folder: dir.name,
     cases: prelabelCases([...files.keys()]),
+    subfolders,
+    skipped: skippedOutputs([...files.keys()]),
     read: async (c) => new Uint8Array(await (await files.get(c.imageName)!()).arrayBuffer()),
   };
 }
@@ -88,29 +107,49 @@ async function imagesOfHandle(dir: DirHandle): Promise<ChosenImages> {
 /** Files from a folder input (`webkitdirectory`): the ones at its top level. */
 function imagesOfInput(list: readonly File[]): ChosenImages | null {
   const files = new Map<string, File>();
+  const subfolders = new Set<string>();
   let folder = '';
   for (const f of list) {
     const parts = (f.webkitRelativePath || f.name).split('/');
-    if (parts.length > 2) continue;
-    folder ||= parts.length === 2 ? parts[0]! : '';
+    folder ||= parts.length >= 2 ? parts[0]! : '';
+    if (parts.length > 2) {
+      subfolders.add(parts[1]!);
+      continue;
+    }
     files.set(f.name, f);
   }
-  if (files.size === 0) return null;
-  return { folder: folder || 'the folder', cases: prelabelCases([...files.keys()]), read: async (c) => new Uint8Array(await files.get(c.imageName)!.arrayBuffer()) };
+  if (files.size === 0 && subfolders.size === 0) return null;
+  return {
+    folder: folder || 'the folder',
+    cases: prelabelCases([...files.keys()]),
+    subfolders: subfolders.size,
+    skipped: skippedOutputs([...files.keys()]),
+    read: async (c) => new Uint8Array(await files.get(c.imageName)!.arrayBuffer()),
+  };
 }
 
-/** How many of these names are already in the folder. */
-async function existingIn(dir: WritableDirectory, names: readonly string[]): Promise<number> {
-  let n = 0;
-  for (const name of names) {
-    try {
-      await dir.getFileHandle(name);
-      n++;
-    } catch {
-      // Not there.
-    }
-  }
-  return n;
+/** What step 1 says about the chosen folder. */
+function imagesText(images: ChosenImages | null): string {
+  if (!images) return 'NIfTI images (.nii, .nii.gz) at the top of a folder.';
+  const n = images.cases.length;
+  const parts = [n > 0 ? `${count(n, 'NIfTI image')} in ${images.folder}.` : `No NIfTI images (.nii, .nii.gz) at the top of ${images.folder}.`];
+  if (images.skipped > 0) parts.push(`${count(images.skipped, 'mask or labels file', 'masks or labels files')} left out.`);
+  if (images.subfolders > 0 || n === 0) parts.push('Subfolders and DICOM files are not read here.');
+  return parts.join(' ');
+}
+
+/** Names in a sentence: "a, b and c", or the first few and how many more. */
+function nameList(names: readonly string[], show = 4): string {
+  const shown = names.slice(0, names.length > show ? show - 1 : show);
+  const rest = names.length - shown.length;
+  if (rest > 0) return `${shown.join(', ')} and ${rest} more`;
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : (shown[0] ?? '');
+}
+
+/** The plan for a folder, with what it already holds: what is replaced, what is kept. */
+async function folderPlan(dir: WritableDirectory, cases: readonly PrelabelCase[]): Promise<{ plan: OutputPlan; state: OutputFolderState }> {
+  const state = await outputFolderState(dir);
+  return { plan: planOutput(cases, state), state };
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => count(n, one, many);
@@ -140,7 +179,43 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
   const [zip, setZip] = useState<Blob | null>(null);
+  const [result, setResult] = useState<PrelabelRunResult | null>(null);
+  const [plan, setPlan] = useState<OutputPlan | null>(null);
   const cancel = useRef(false);
+  const abort = useRef<AbortController | null>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+
+  // Library stays mounted when another view is shown: the sheet is not shown over that view,
+  // and the run goes on; back in Library it is there again.
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const main = anchor.current?.closest('main');
+    if (!main) return;
+    const check = () => setAway(main.hidden);
+    check();
+    const watch = new MutationObserver(check);
+    watch.observe(main, { attributes: true, attributeFilter: ['hidden'] });
+    return () => watch.disconnect();
+  }, []);
+  // The sheet going away (the model removed, the profile switched) stops the run: the case under way is dropped, the record written.
+  useEffect(() => () => abort.current?.abort(), []);
+  // While it runs, closing or reloading the tab asks first.
+  useEffect(() => {
+    if (phase !== 'running') return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [phase]);
+  // Focus follows the footer: Stop while it runs, Close at the end.
+  useEffect(() => {
+    if (phase === 'running') stopButton.current?.focus();
+    if (phase === 'finished') closeButton.current?.focus();
+  }, [phase]);
 
   useEffect(() => {
     if (!profileId) return;
@@ -171,7 +246,7 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
     const names = modelLabelsOf(labels).map((l) => l.name);
     if (!mappingList) {
       const own = names.length ? `The model’s own labels: ${names.join(', ')}.` : 'The model’s own labels.';
-      return { kind: 'none', text: list && names.length < 2 ? `${own} One label, so nothing to match to ${list.schema.name}.` : own };
+      return { kind: 'none', text: list && names.length === 1 ? `${own} Matched to ${list.schema.name} by name, as Review shows it.` : own };
     }
     if (saved === undefined) return { kind: 'loading' };
     const draft = draftMapping(labels, mappingList, saved);
@@ -208,20 +283,22 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
     try {
       const dir = (await pickDirectory()) as unknown as (DirHandle & FileSystemDirectoryHandle) | null;
       if (!dir) return;
-      setOutput({ kind: 'folder', folder: dir.name, dir, replaces: 0 });
+      setOutput({ kind: 'folder', folder: dir.name, dir });
     } catch (e) {
       setError(`That folder cannot be written to: ${(e as Error).message}`);
     }
   }
 
-  // Files of an earlier run in the output folder, for the line that says they will be replaced.
+  // What the output folder holds: the files of an earlier run this one replaces, and files it keeps.
   const outDir = output?.kind === 'folder' ? output.dir : null;
   useEffect(() => {
+    setPlan(null);
     if (!outDir || !images) return;
     let live = true;
-    void existingIn(outDir, outputNames(images.cases)).then((replaces) => {
-      if (live) setOutput((o) => (o?.kind === 'folder' && o.dir === outDir && o.replaces !== replaces ? { ...o, replaces } : o));
-    });
+    void folderPlan(outDir, images.cases).then(
+      (p) => live && setPlan(p.plan),
+      (e: Error) => live && setError(`That folder could not be read: ${e.message}`)
+    );
     return () => {
       live = false;
     };
@@ -237,7 +314,8 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
           ? 'This model’s settings need to be confirmed for this profile. Choose Run in Review and confirm them.'
           : problem;
   const imageCount = images?.cases.length ?? 0;
-  const canRun = !!record && !notReady && imageCount > 0 && !!output && mapping.kind !== 'check' && mapping.kind !== 'loading';
+  const canRun =
+    !!record && !notReady && imageCount > 0 && !!output && (output.kind === 'zip' || !!plan) && mapping.kind !== 'check' && mapping.kind !== 'loading';
 
   async function run() {
     if (!record || !images || !output || !canRun) return;
@@ -245,6 +323,30 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
     setStopping(false);
     setError('');
     setZip(null);
+    setResult(null);
+    // Read the folder again just before writing: a file that came since is kept too.
+    let cases = images.cases;
+    let recordName = PRELABEL_FILE;
+    let earlierFiles: string[] = [];
+    if (output.kind === 'folder') {
+      try {
+        const { plan: now, state } = await folderPlan(output.dir, images.cases);
+        setPlan(now);
+        cases = now.cases;
+        recordName = now.recordName;
+        const writes = new Set([...cases.flatMap((c) => [c.maskName, c.labelsName]), recordName].map((n) => n.toLowerCase()));
+        earlierFiles = [...state.ours].filter((n) => !writes.has(n.toLowerCase()) && !/^prelabel(-\d+)?\.json$/i.test(n)).sort();
+      } catch (e) {
+        setError(`That folder could not be read: ${(e as Error).message}`);
+        return;
+      }
+    }
+    const controller = new AbortController();
+    abort.current = controller;
+    const stopped = new Promise<never>((_, reject) =>
+      controller.signal.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')), { once: true })
+    );
+    stopped.catch(() => {});
     setPhase('running');
     let worker: Worker | null = null;
     let api: Comlink.Remote<InferenceApi> | null = null;
@@ -258,7 +360,8 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
       // The voxels are not needed here once the worker has them: hand them over rather than copy.
       const own = v.byteOffset === 0 && v.byteLength === v.buffer.byteLength;
       try {
-        return await api!.run(own ? Comlink.transfer(inputs, [v.buffer as ArrayBuffer]) : inputs, quiet);
+        // Leaving the sheet does not wait for the model: the worker is stopped and the case dropped.
+        return await Promise.race([api!.run(own ? Comlink.transfer(inputs, [v.buffer as ArrayBuffer]) : inputs, quiet), stopped]);
       } catch (e) {
         // A worker that failed may be out of memory: the next case gets a fresh one.
         worker?.terminate();
@@ -271,35 +374,47 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
     const lock = await (navigator as Navigator & { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock
       ?.request('screen')
       .catch(() => null);
+    const left = () => controller.signal.aborted;
     try {
-      await runPrelabel({
-        cases: images.cases,
+      const res = await runPrelabel({
+        cases,
         read: images.read,
         model: { hash: record.hash, bytes: record.bytes, manifest: record.manifest },
-        mapping: mapping.kind === 'ready' ? { rows: mapping.draft.rows, list: mapping.list } : null,
+        labelList: list,
+        mapping: mappingList ? { list: mappingList, saved: saved ?? null } : null,
         infer,
         sink,
+        recordName,
+        earlierFiles,
+        signal: controller.signal,
         appVersion: __APP_VERSION__,
-        onProgress: setProgress,
+        onProgress: (p) => !left() && setProgress(p),
         shouldCancel: () => cancel.current,
       });
-      if (sink instanceof ZipSink) {
+      if (left()) return;
+      setResult(res);
+      if (sink instanceof ZipSink && !res.outputProblem) {
         const blob = sink.finish();
         setZip(blob);
         downloadBlob(zipName(record.manifest.name), blob);
       }
     } catch (e) {
-      setError(`The run stopped: ${(e as Error).message}`);
+      if (!left()) setError(`The run did not start: ${(e as Error).message}`);
     } finally {
       (worker as Worker | null)?.terminate();
       await lock?.release().catch(() => {});
-      setPhase('finished');
+      if (abort.current === controller) abort.current = null;
+      if (!left()) setPhase('finished');
     }
   }
 
   const title = `Label a folder with ${m.name}`;
+  const anchorEl = <span ref={anchor} hidden />;
+  const anchorOnly = <>{anchorEl}</>;
   if (checking && (mapping.kind === 'check' || mapping.kind === 'ready') && record) {
-    return (
+    return away ? anchorOnly : (
+      <>
+        {anchorEl}
       <LabelMappingSheet
         modelName={record.manifest.name}
         modelLabels={record.manifest.output.labels}
@@ -309,6 +424,7 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
         onConfirm={(rows) => void confirmMapping(rows)}
         onClose={() => setChecking(false)}
       />
+      </>
     );
   }
 
@@ -316,7 +432,10 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
   const finished = entries.filter((e) => e.status !== 'not started').length;
   const failed = entries.filter((e) => e.status === 'failed');
 
+  if (away) return anchorOnly;
   return (
+    <>
+      {anchorEl}
     <Sheet
       title={title}
       description="One mask per image, on the image’s own grid. Everything runs on this device."
@@ -327,7 +446,7 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
       keepOnOutsideClick
       footer={
         phase === 'running' ? (
-          <Button onClick={() => ((cancel.current = true), setStopping(true))} disabled={stopping} data-testid="prelabel-stop">
+          <Button ref={stopButton} onClick={() => ((cancel.current = true), setStopping(true))} aria-disabled={stopping || undefined} data-testid="prelabel-stop">
             <Square /> {stopping ? 'Stopping after this image' : 'Stop after this image'}
           </Button>
         ) : phase === 'finished' ? (
@@ -335,7 +454,7 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
             {zip && record && (
               <Button onClick={() => downloadBlob(zipName(record.manifest.name), zip)}>Download the zip again</Button>
             )}
-            <Button variant="primary" onClick={onClose}>
+            <Button ref={closeButton} variant="primary" onClick={onClose}>
               Close
             </Button>
           </>
@@ -359,7 +478,12 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
           <Step n={1} title="Images">
             <div className="flex flex-wrap items-center gap-2">
               {canPickFolder() ? (
-                <Button size="xs" onClick={() => void chooseImages()} data-testid="prelabel-choose-images">
+                <Button
+                  size="xs"
+                  onClick={() => void chooseImages()}
+                  aria-label={images ? 'Choose another folder of images' : 'Choose a folder of images'}
+                  data-testid="prelabel-choose-images"
+                >
                   <FolderOpen /> {images ? 'Choose another folder' : 'Choose a folder'}
                 </Button>
               ) : (
@@ -368,7 +492,7 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
                   hideLabel
                   directory
                   chosen={null}
-                  buttonLabel={images ? 'Choose another folder' : 'Choose a folder'}
+                  buttonLabel={images ? 'Choose another folder of images' : 'Choose a folder of images'}
                   testId="prelabel-folder-input"
                   onFiles={(files) => {
                     setError('');
@@ -378,11 +502,7 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
                 />
               )}
               <span className="text-body-sm text-muted" data-testid="prelabel-images">
-                {images
-                  ? imageCount > 0
-                    ? `${plural(imageCount, 'NIfTI image')} in ${images.folder}.`
-                    : `No NIfTI images (.nii, .nii.gz) at the top of ${images.folder}.`
-                  : 'NIfTI images (.nii, .nii.gz) at the top of a folder.'}
+                {imagesText(images)}
               </span>
             </div>
           </Step>
@@ -390,7 +510,12 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
             {canPickFolder() ? (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button size="xs" onClick={() => void chooseOutput()} data-testid="prelabel-choose-output">
+                  <Button
+                    size="xs"
+                    onClick={() => void chooseOutput()}
+                    aria-label={output?.kind === 'folder' ? 'Choose another folder to save into' : 'Choose a folder to save into'}
+                    data-testid="prelabel-choose-output"
+                  >
                     <FolderOpen /> {output?.kind === 'folder' ? 'Choose another folder' : 'Choose a folder'}
                   </Button>
                   <span className="text-body-sm text-muted" data-testid="prelabel-output">
@@ -401,10 +526,19 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
                         : 'It can be the folder of the images.'}
                   </span>
                 </div>
-                {output?.kind === 'folder' && output.replaces > 0 && (
-                  <InlineMessage tone="warning" role="note">
-                    {plural(output.replaces, 'file')} of an earlier run there will be replaced.
-                  </InlineMessage>
+                {output?.kind === 'folder' && plan && plan.replaces.length > 0 && (
+                  <div data-testid="prelabel-replaces">
+                    <InlineMessage tone="warning" role="note">
+                      Replaces {plural(plan.replaces.length, 'file')} an earlier run of Label a folder wrote there: {nameList(plan.replaces)}.
+                    </InlineMessage>
+                  </div>
+                )}
+                {output?.kind === 'folder' && plan && plan.kept.length > 0 && (
+                  <div data-testid="prelabel-kept">
+                    <InlineMessage tone="neutral" role="note">
+                      {keptText(plan, images?.cases ?? [])}
+                    </InlineMessage>
+                  </div>
                 )}
                 {output?.kind !== 'zip' && (
                   <button type="button" className="text-body-sm text-accent underline-offset-2 hover:underline" onClick={() => setOutput({ kind: 'zip' })}>
@@ -459,12 +593,22 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
             </div>
             <Progress value={entries.length ? Math.round((finished / entries.length) * 100) : 0} aria-label="Images finished" />
           </div>
-          {phase === 'finished' && (
+          {phase === 'finished' && result && (
             <p className="text-body-sm text-muted" data-testid="prelabel-summary">
-              {summaryText(entries)}{' '}
-              {output?.kind === 'folder'
-                ? `Masks, labels files and prelabel.json are in ${output.folder}.`
-                : 'Masks, labels files and prelabel.json are in the zip.'}
+              {summaryText(entries)} {whereText(result, output, entries)}
+            </p>
+          )}
+          {phase === 'finished' && result?.outputProblem && (
+            <div data-testid="prelabel-output-problem">
+              <InlineMessage tone="danger" role="alert">
+                {output?.kind === 'folder' ? `${output.folder} stopped taking files: ` : 'The zip could not take more files: '}
+                {result.outputProblem}. {output?.kind === 'folder' ? 'Choose another folder and run again.' : 'Choose a folder to save into instead.'}
+              </InlineMessage>
+            </div>
+          )}
+          {phase === 'finished' && leftOutOf(entries) && (
+            <p className="text-body-sm text-muted" data-testid="prelabel-left-out">
+              {leftOutOf(entries)}
             </p>
           )}
           {failed.length > 0 && (
@@ -507,7 +651,40 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
         </InlineMessage>
       )}
     </Sheet>
+    </>
   );
+}
+
+/** The files kept in the output folder, and the names this run writes instead. */
+function keptText(plan: OutputPlan, cases: readonly PrelabelCase[]): string {
+  const before = new Map(cases.map((c) => [c.imageName, c.maskName]));
+  const instead = plan.cases.filter((c) => before.get(c.imageName) !== c.maskName).map((c) => c.maskName);
+  if (plan.recordName !== PRELABEL_FILE) instead.push(plan.recordName);
+  return `Kept: ${nameList(plan.kept)}, not written by this tool or changed since. This run writes ${nameList(instead)} instead.`;
+}
+
+/** Where the files are, naming only what was written. */
+function whereText(result: PrelabelRunResult, output: Output | null, entries: readonly CaseEntry[]): string {
+  const done = entries.filter((e) => e.status === 'done').length;
+  const record = result.recordWritten ? result.recordName : null;
+  const what = done > 0 ? `Masks and labels files${record ? ` and ${record}` : ''}` : record;
+  if (!what) return output?.kind === 'folder' ? `Nothing was written to ${output.folder}.` : 'Nothing was written.';
+  const verb = done > 0 || !record ? 'are' : 'is';
+  return output?.kind === 'folder' ? `${what} ${verb} in ${output.folder}.` : `${what} ${verb} in the zip.`;
+}
+
+/** "Left out, as mapped: …" over the done cases, as Review says it after a run. */
+function leftOutOf(entries: readonly CaseEntry[]): string {
+  const sum = new Map<number, { value: number; name: string; voxels: number }>();
+  for (const e of entries) {
+    if (e.status !== 'done') continue;
+    for (const l of e.leftOut ?? []) {
+      const s = sum.get(l.value) ?? { value: l.value, name: l.name, voxels: 0 };
+      s.voxels += l.voxels;
+      sum.set(l.value, s);
+    }
+  }
+  return leftOutText([...sum.values()]);
 }
 
 function zipName(model: string): string {

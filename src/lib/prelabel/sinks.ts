@@ -9,18 +9,85 @@
  * Chromium). Nothing is uploaded.
  */
 import { crc32 } from '../export/zip';
+import { PRELABEL_SCHEMA } from './report';
+import type { OutputFolderState } from './cases';
 
 export interface PrelabelSink {
   /** Folder: files can be written again (the record is rewritten after each case). Zip: each name once. */
   readonly rewrites: boolean;
   write(name: string, data: Uint8Array | string): Promise<void>;
+  /** Take a file of this run away again (a mask whose labels file could not be written). */
+  remove?(name: string): Promise<void>;
 }
 
 /** The part of a FileSystemDirectoryHandle a folder sink uses. */
 export interface WritableDirectory {
   getFileHandle(name: string, options?: { create?: boolean }): Promise<{
     createWritable(): Promise<{ write(data: Uint8Array<ArrayBuffer>): Promise<void>; close(): Promise<void> }>;
+    getFile?(): Promise<File>;
   }>;
+  removeEntry?(name: string): Promise<void>;
+  /** Top-level entries (a FileSystemDirectoryHandle's `values()`). */
+  values?(): AsyncIterable<{ kind: string; name: string; getFile?(): Promise<File> }>;
+}
+
+/**
+ * A write that failed, in plain words: the folder is read-only, the disk is
+ * full, the browser no longer may write there, or the browser's own words.
+ */
+export function writeProblem(e: unknown): string {
+  const name = (e as { name?: string })?.name ?? '';
+  if (name === 'QuotaExceededError') return 'the disk or the browser’s storage is full';
+  if (name === 'NotAllowedError' || name === 'SecurityError') return 'the browser is not allowed to write to that folder';
+  if (name === 'NoModificationAllowedError' || name === 'InvalidModificationError') return 'the folder or the file is read-only';
+  if (name === 'NotFoundError') return 'the folder is no longer there';
+  const msg = ((e as Error)?.message ?? '').trim().replace(/\.$/, '');
+  return msg ? `the folder did not take the file (${msg})` : 'the folder did not take the file';
+}
+
+/** Slack between a file's time and its record's: file systems keep times to 1 or 2 s. */
+const TIME_SLACK_MS = 2000;
+const RECORD = /^prelabel(-\d+)?\.json$/i;
+
+/**
+ * What the output folder holds: every top-level name, and the files an
+ * earlier run wrote there, unchanged since. A file is an earlier run's when a
+ * record of that run (`prelabel.json`, or `prelabel-N.json` when that name was
+ * taken, with schema tamias.prelabel.v1) names it, and it is not newer than
+ * the record: a mask a person corrected and saved over is theirs.
+ */
+export async function outputFolderState(dir: WritableDirectory): Promise<OutputFolderState> {
+  const existing = new Set<string>();
+  const files = new Map<string, () => Promise<File>>();
+  if (dir.values) {
+    for await (const e of dir.values()) {
+      existing.add(e.name);
+      if (e.kind === 'file' && e.getFile) files.set(e.name, () => e.getFile!());
+    }
+  }
+  const ours = new Set<string>();
+  for (const [name, get] of files) {
+    if (!RECORD.test(name)) continue;
+    try {
+      const record = await get();
+      const parsed = JSON.parse(await record.text()) as { schema?: unknown; cases?: unknown; earlierFiles?: unknown };
+      if (parsed.schema !== PRELABEL_SCHEMA || !Array.isArray(parsed.cases)) continue;
+      ours.add(name);
+      const named = [
+        ...parsed.cases.flatMap((c: { mask?: unknown; labelsFile?: unknown }) => [c?.mask, c?.labelsFile]),
+        ...(Array.isArray(parsed.earlierFiles) ? parsed.earlierFiles : []),
+      ].filter((n): n is string => typeof n === 'string' && !n.includes('/') && !n.includes('\\'));
+      for (const n of named) {
+        const file = files.get(n);
+        if (!file) continue;
+        const f = await file().catch(() => null);
+        if (f && f.lastModified <= record.lastModified + TIME_SLACK_MS) ours.add(n);
+      }
+    } catch {
+      // Not a record of this tool: a person's own file.
+    }
+  }
+  return { existing, ours };
 }
 
 const enc = new TextEncoder();
@@ -40,6 +107,7 @@ export function folderSink(dir: WritableDirectory): PrelabelSink {
         await w.close();
       }
     },
+    ...(dir.removeEntry ? { remove: (name: string) => dir.removeEntry!(name) } : {}),
   };
 }
 

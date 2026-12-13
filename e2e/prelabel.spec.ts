@@ -1,8 +1,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { inflateRawSync } from 'node:zlib';
+import { gunzipSync, gzipSync, inflateRawSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
-import { addFolder, allowReads, fakeFolders, pick, readFolder } from './fixtures/prelabel-folders';
+import { addFolder, allowReads, fakeFolders, pick, readFolder, readOnly, touchFile } from './fixtures/prelabel-folders';
+import { addModelInReview, addModelInSheet, captureSaves, dropFiles, example, ohifFrame, savedFile, viewportInk, waitForViewer } from './fixtures/ohif';
 import { countOnes, cutSlices, readNodeNifti, thresholdLabels, voxelMm3, type ThresholdModel } from './fixtures/prelabel';
 
 /**
@@ -117,8 +118,13 @@ test.describe('Label a folder', () => {
     await expect(sheet(page).getByTestId('prelabel-output')).toHaveText('Into masks.');
     await expect(sheet(page).getByTestId('prelabel-mapping')).toHaveText('The model’s own labels: over_150_HU.');
     await sheet(page).getByTestId('prelabel-run').click();
+    // M6: Run gives way to Stop, which takes the focus; at the end Close has it.
+    await expect(sheet(page).getByTestId('prelabel-stop')).toBeFocused();
 
     await expect(sheet(page).getByTestId('prelabel-summary')).toContainText('3 done, 1 failed, 0 not started.', { timeout: 240_000 });
+    await expect(sheet(page).getByRole('button', { name: 'Close', exact: true }).last()).toBeFocused();
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('BUTTON');
+    await expect(sheet(page).getByTestId('prelabel-summary')).toContainText('Masks and labels files and prelabel.json are in masks.');
     await expect(sheet(page).getByTestId('prelabel-failed')).toContainText('broken.nii.gz');
     await expect(sheet(page).getByTestId('prelabel-failed')).toContainText('The file could not be read as a NIfTI image: it is damaged or cut short.');
 
@@ -171,10 +177,22 @@ test.describe('Label a folder', () => {
     const progress = sheet(page).getByTestId('prelabel-progress');
     await expect(progress).toContainText('Image 3 of 4', { timeout: 120_000 });
     await expect(sheet(page).getByTestId('prelabel-time-left')).toHaveText(/^(under a minute left|about \d+ min left)$/);
+    // M5: while it runs, closing or reloading the tab asks first.
+    expect(await page.evaluate(() => {
+      const e = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    })).toBe(true);
     await sheet(page).getByTestId('prelabel-stop').click();
     await expect(sheet(page).getByTestId('prelabel-stop')).toHaveText(/Stopping after this image/);
     await allowReads(page, Infinity);
     await expect(sheet(page).getByTestId('prelabel-summary')).toContainText('2 done, 1 failed, 1 not started.', { timeout: 120_000 });
+    // Not running any more: nothing to ask on leaving.
+    expect(await page.evaluate(() => {
+      const e = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    })).toBe(false);
     await expect(sheet(page).getByTestId('prelabel-cases').locator('[data-status="not started"]')).toContainText('CT_AVM.nii.gz');
 
     const out = await readFolder(page, 'scans');
@@ -199,10 +217,161 @@ test.describe('Label a folder', () => {
     await details(page).getByRole('button', { name: 'Label a folder' }).click();
     await pick(page, 'scans');
     await sheet(page).getByTestId('prelabel-choose-images').click();
-    await expect(sheet(page).getByTestId('prelabel-images')).toHaveText('4 NIfTI images in scans.');
+    await expect(sheet(page).getByTestId('prelabel-images')).toHaveText('4 NIfTI images in scans. 4 masks or labels files left out.');
     await pick(page, 'scans');
     await sheet(page).getByTestId('prelabel-choose-output').click();
-    await expect(sheet(page).getByRole('note')).toContainText('5 files of an earlier run there will be replaced.');
+    // M7: the files this tool wrote there are named; nothing of anyone else's is touched.
+    await expect(sheet(page).getByTestId('prelabel-replaces')).toHaveText(
+      'Replaces 5 files an earlier run of Label a folder wrote there: chest_ct.seg.nii.gz, chest_ct.seg.labels.json, chest_upper20.seg.nii.gz and 2 more.'
+    );
+    await expect(sheet(page).getByTestId('prelabel-kept')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('a person’s own chest_ct.seg.nii.gz is kept byte for byte; the run writes chest_ct-2 and says so (H1)', async ({ page }) => {
+    const errors = watchErrors(page);
+    await fakeFolders(page, { picker: true });
+    await openDemoDetails(page);
+    // The person's reference mask for the chest CT: a real mask on its grid (the run's own result, made earlier elsewhere).
+    const theirs = gzipMask('chest_ct.nii.gz');
+    await addFolder(page, 'case', { 'chest_ct.nii.gz': FILES['chest_ct.nii.gz']!, 'chest_ct.seg.nii.gz': theirs });
+    await details(page).getByRole('button', { name: 'Label a folder' }).click();
+    await pick(page, 'case');
+    await sheet(page).getByTestId('prelabel-choose-images').click();
+    await expect(sheet(page).getByTestId('prelabel-images')).toHaveText('1 NIfTI image in case. 1 mask or labels file left out.');
+    await pick(page, 'case');
+    await sheet(page).getByTestId('prelabel-choose-output').click();
+    await expect(sheet(page).getByTestId('prelabel-kept')).toHaveText(
+      'Kept: chest_ct.seg.nii.gz, not written by this tool or changed since. This run writes chest_ct-2.seg.nii.gz instead.'
+    );
+    await expect(sheet(page).getByTestId('prelabel-replaces')).toHaveCount(0);
+    await sheet(page).getByTestId('prelabel-run').click();
+    await expect(sheet(page).getByTestId('prelabel-summary')).toContainText('1 done, 0 failed, 0 not started.', { timeout: 240_000 });
+    const out = await readFolder(page, 'case');
+    expect(out['chest_ct.seg.nii.gz']!.equals(theirs)).toBe(true);
+    checkMask('chest_ct.nii.gz', out['chest_ct-2.seg.nii.gz']!);
+    const rec = JSON.parse(out['prelabel.json']!.toString('utf8')) as Record_;
+    expect(rec.cases[0]).toMatchObject({ image: 'chest_ct.nii.gz', mask: 'chest_ct-2.seg.nii.gz' });
+
+    // Again: its own files are replaced and named; the person then corrects the run's mask, which makes it theirs.
+    await sheet(page).getByRole('button', { name: 'Close', exact: true }).last().click();
+    await details(page).getByRole('button', { name: 'Label a folder' }).click();
+    await pick(page, 'case');
+    await sheet(page).getByTestId('prelabel-choose-images').click();
+    await pick(page, 'case');
+    await sheet(page).getByTestId('prelabel-choose-output').click();
+    await expect(sheet(page).getByTestId('prelabel-replaces')).toHaveText(
+      'Replaces 3 files an earlier run of Label a folder wrote there: chest_ct-2.seg.nii.gz, chest_ct-2.seg.labels.json and prelabel.json.'
+    );
+    await sheet(page).getByRole('button', { name: 'Cancel' }).click();
+    await touchFile(page, 'case', 'chest_ct-2.seg.nii.gz', theirs);
+    await details(page).getByRole('button', { name: 'Label a folder' }).click();
+    await pick(page, 'case');
+    await sheet(page).getByTestId('prelabel-choose-images').click();
+    await pick(page, 'case');
+    await sheet(page).getByTestId('prelabel-choose-output').click();
+    await expect(sheet(page).getByTestId('prelabel-kept')).toContainText('This run writes chest_ct-3.seg.nii.gz instead.');
+    expect(errors).toEqual([]);
+  });
+
+  test('a folder that will not take files: found before the model runs, and nothing is said to be there (M2)', async ({ page }) => {
+    const errors = watchErrors(page);
+    await fakeFolders(page, { picker: true });
+    await openDemoDetails(page);
+    await addFolder(page, 'scans', { 'a.nii.gz': FILES['chest_ct.nii.gz']!, 'b.nii.gz': FILES['chest_ct.nii.gz']! });
+    await addFolder(page, 'ro', {});
+    await readOnly(page, 'ro');
+    await details(page).getByRole('button', { name: 'Label a folder' }).click();
+    await pick(page, 'scans');
+    await sheet(page).getByTestId('prelabel-choose-images').click();
+    await pick(page, 'ro');
+    await sheet(page).getByTestId('prelabel-choose-output').click();
+    await sheet(page).getByTestId('prelabel-run').click();
+    await expect(sheet(page).getByTestId('prelabel-summary')).toHaveText('0 done, 0 failed, 2 not started. Nothing was written to ro.', { timeout: 60_000 });
+    await expect(sheet(page).getByTestId('prelabel-output-problem')).toHaveText('ro stopped taking files: the folder or the file is read-only. Choose another folder and run again.');
+    // No image was read: the model never ran.
+    expect(await page.evaluate(() => (window as unknown as { __fs: { state: { reads: number } } }).__fs.state.reads)).toBe(0);
+    await expect(sheet(page).getByText(/The run stopped/)).toHaveCount(0);
+    expect(Object.keys(await readFolder(page, 'ro'))).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('another view during a run: the sheet steps aside, the run goes on, and it is there on coming back (M5)', async ({ page }) => {
+    const errors = watchErrors(page);
+    await fakeFolders(page, { picker: true });
+    await openDemoDetails(page);
+    await addFolder(page, 'scans', { 'a.nii.gz': FILES['chest_upper20.nii.gz']!, 'b.nii.gz': FILES['chest_upper20.nii.gz']!, 'c.nii.gz': FILES['chest_upper20.nii.gz']! });
+    await addFolder(page, 'out', {});
+    await details(page).getByRole('button', { name: 'Label a folder' }).click();
+    await pick(page, 'scans');
+    await sheet(page).getByTestId('prelabel-choose-images').click();
+    await pick(page, 'out');
+    await sheet(page).getByTestId('prelabel-choose-output').click();
+    await allowReads(page, 2);
+    await sheet(page).getByTestId('prelabel-run').click();
+    await expect(sheet(page).getByTestId('prelabel-progress')).toContainText('Image 3 of 3', { timeout: 120_000 });
+    // Evaluate, while the third image waits to be read: no sheet over it, and the tab still asks before closing.
+    await page.evaluate(() => (location.hash = '#/evaluate'));
+    await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
+    await expect(sheet(page)).toHaveCount(0);
+    expect(await page.evaluate(() => {
+      const e = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    })).toBe(true);
+    await allowReads(page, Infinity);
+    await expect
+      .poll(async () => JSON.parse((await readFolder(page, 'out'))['prelabel.json']!.toString('utf8')).endedAt, { timeout: 120_000 })
+      .not.toBeNull();
+    await page.evaluate(() => (location.hash = '#/library/models'));
+    await expect(sheet(page).getByTestId('prelabel-summary')).toContainText('3 done, 0 failed, 0 not started.');
+    const rec = JSON.parse((await readFolder(page, 'out'))['prelabel.json']!.toString('utf8')) as Record_;
+    expect(rec.cancelled).toBe(false);
+    expect(rec.cases.map((c) => c.status)).toEqual(['done', 'done', 'done']);
+    expect(errors).toEqual([]);
+  });
+
+  test('a model of five labels under a label list: the mapping step, then the mapped masks and what was left out (M7, L1)', async ({ page }) => {
+    const errors = watchErrors(page);
+    await fakeFolders(page, { picker: true });
+    await page.goto('/#/library/labels');
+    await page.getByRole('region', { name: 'Label lists' }).getByRole('button', { name: 'Brain AVM (CT angiography)' }).click();
+    await page.goto('/#/library/models');
+    await library(page).getByTestId('library-add').click();
+    await addModelInSheet(page, [example('label-mapping/vessel_bands.onnx'), example('label-mapping/vessel_bands.json')]);
+    const row = library(page).getByTestId('library-row').filter({ hasText: 'Vessel bands' });
+    await row.getByRole('button', { name: /Vessel bands/ }).first().click();
+    await addFolder(page, 'scans', { 'CT_AVM.nii.gz': FILES['CT_AVM.nii.gz']! });
+    await addFolder(page, 'out', {});
+    await details(page).getByRole('button', { name: 'Label a folder' }).click();
+    await pick(page, 'scans');
+    await sheet(page).getByTestId('prelabel-choose-images').click();
+    await pick(page, 'out');
+    await sheet(page).getByTestId('prelabel-choose-output').click();
+    // No mapping saved for this model and list: the run waits for the check.
+    await expect(sheet(page).getByTestId('prelabel-mapping')).toContainText('Not checked yet for Brain AVM (CT angiography).');
+    await expect(sheet(page).getByTestId('prelabel-run')).toBeDisabled();
+    await sheet(page).getByTestId('prelabel-check-mapping').click();
+    const match = page.getByRole('dialog', { name: 'Match labels' });
+    await expect(match).toBeVisible();
+    await match.getByLabel('Model label for Vessels').selectOption({ label: 'arteries' });
+    await match.getByRole('button', { name: 'Save' }).click();
+    await expect(sheet(page).getByTestId('prelabel-mapping')).toContainText('Saved mapping to Brain AVM (CT angiography):');
+    await expect(sheet(page).getByTestId('prelabel-run')).toBeEnabled();
+    await sheet(page).getByTestId('prelabel-run').click();
+    await expect(sheet(page).getByTestId('prelabel-summary')).toContainText('1 done, 0 failed, 0 not started.', { timeout: 240_000 });
+    await expect(sheet(page).getByTestId('prelabel-left-out')).toHaveText('Left out, as mapped: small_vessels, veins.');
+    const out = await readFolder(page, 'out');
+    const rec = JSON.parse(out['prelabel.json']!.toString('utf8')) as Record_ & { labelList: { name: string }; cases: Array<{ leftOut?: Array<{ name: string; voxels: number }> }> };
+    expect(rec.labelList.name).toBe('Brain AVM (CT angiography)');
+    expect(rec.cases[0]!.leftOut!.map((l) => l.name)).toEqual(['small_vessels', 'veins']);
+    // The vessel bands' own counts for this scan (e2e/label-mapping.spec.ts).
+    expect(rec.cases[0]!.leftOut!.map((l) => l.voxels)).toEqual([81236, 65054]);
+    expect(rec.cases[0]!.labels!.map((l) => [l.name, l.voxels])).toEqual([
+      ['Vessels', 39576],
+      ['AVM nidus', 10830],
+      ['Haemorrhage', 37768],
+    ]);
     expect(errors).toEqual([]);
   });
 
@@ -231,6 +400,111 @@ test.describe('Label a folder', () => {
     expect(errors).toEqual([]);
   });
 });
+
+test.describe('Label a folder next to Review', () => {
+  test.setTimeout(600_000);
+
+  for (const name of ['chest_ct.nii.gz', 'CT_AVM.nii.gz']) {
+    test(`${name}: the labels file is the one Review › Export writes for the same model (M4)`, async ({ page }) => {
+      const errors = watchErrors(page);
+      await captureSaves(page);
+      await fakeFolders(page, { picker: true });
+      await page.goto('/#/radiology');
+      await waitForViewer(page);
+      await dropFiles(page.getByTestId('image-dropzone'), [{ name, base64: FILES[name]!.toString('base64') }]);
+      await expect(page.getByRole('status', { name: 'Study' })).toContainText(name, { timeout: 180_000 });
+      const frame = await ohifFrame(page);
+      await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+      await page.getByRole('tab', { name: 'Run' }).click();
+      await addModelInReview(page, [example('threshold_seg.onnx'), { name: 'threshold_demo.json', base64: readFileSync('examples/offline/threshold_demo.json').toString('base64') }]);
+      const run = page.getByRole('button', { name: 'Run model on this series' });
+      await expect(run).toBeEnabled({ timeout: 30_000 });
+      await run.click();
+      await expect(frame.getByText('over_150_HU').first()).toBeVisible({ timeout: 240_000 });
+      await page.getByRole('tab', { name: 'Export' }).click();
+      const panel = page.getByRole('tabpanel', { name: 'Export' });
+      await expect(panel.getByRole('table', { name: 'Label volumes' }).locator('tbody tr')).toHaveCount(1, { timeout: 60_000 });
+      await panel.getByRole('button', { name: /labels file/i }).click();
+      const review = JSON.parse((await savedFile(page, /\.labels\.json$/)).toString('utf8')) as Record<string, unknown> & { labels: object[] };
+
+      // The same model, from Library, over a folder holding the same file.
+      await addFolder(page, 'scans', { [name]: FILES[name]! });
+      await addFolder(page, 'out', {});
+      await page.evaluate(() => (location.hash = '#/library/models'));
+      const row = library(page).getByTestId('library-row').filter({ hasText: DEMO.name });
+      await row.getByRole('button', { name: DEMO.name }).first().click();
+      await details(page).getByRole('button', { name: 'Label a folder' }).click();
+      await pick(page, 'scans');
+      await sheet(page).getByTestId('prelabel-choose-images').click();
+      await pick(page, 'out');
+      await sheet(page).getByTestId('prelabel-choose-output').click();
+      await sheet(page).getByTestId('prelabel-run').click();
+      await expect(sheet(page).getByTestId('prelabel-summary')).toContainText('1 done', { timeout: 240_000 });
+      const out = await readFolder(page, 'out');
+      const ours = JSON.parse(out[name.replace('.nii.gz', '.seg.labels.json')]!.toString('utf8')) as typeof review;
+      for (const key of Object.keys(review)) expect(ours[key], key).toEqual(review[key]);
+      expect(ours).toEqual(review);
+      checkMask(name, out[name.replace('.nii.gz', '.seg.nii.gz')]!);
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test('after a Review run on the chest CT in the same tab, Label a folder on the same file and model finishes (M3)', async ({ page }) => {
+    const errors = watchErrors(page);
+    let crashed = false;
+    page.on('crash', () => (crashed = true));
+    await fakeFolders(page, { picker: true });
+    await page.goto('/#/library/labels');
+    await page.getByRole('region', { name: 'Label lists' }).getByRole('button', { name: 'Brain AVM (CT angiography)' }).click();
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    await dropFiles(page.getByTestId('image-dropzone'), [{ name: 'chest_ct.nii.gz', base64: FILES['chest_ct.nii.gz']!.toString('base64') }]);
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText('chest_ct.nii.gz', { timeout: 180_000 });
+    await page.getByRole('tab', { name: 'Run' }).click();
+    await addModelInReview(page, [example('label-mapping/vessel_bands.onnx'), example('label-mapping/vessel_bands.json')]);
+    const run = page.getByRole('button', { name: 'Run model on this series' });
+    await expect(run).toBeEnabled({ timeout: 30_000 });
+    await run.click();
+    const match = page.getByRole('dialog', { name: 'Match labels' });
+    await match.getByLabel('Model label for Vessels').selectOption({ label: 'arteries' });
+    await match.getByRole('button', { name: 'Run' }).click();
+    // The result is in the viewer, and the app has moved on to Export.
+    const frame = await ohifFrame(page);
+    await expect(frame.getByText('AVM nidus').first()).toBeVisible({ timeout: 480_000 });
+    await page.getByRole('tab', { name: 'Run' }).click();
+    await expect(page.getByText(/Left out, as mapped/)).toBeVisible();
+
+    await addFolder(page, 'scans', { 'chest_ct.nii.gz': FILES['chest_ct.nii.gz']! });
+    await addFolder(page, 'out', {});
+    await page.evaluate(() => (location.hash = '#/library/models'));
+    const row = library(page).getByTestId('library-row').filter({ hasText: 'Vessel bands' });
+    await row.getByRole('button', { name: /Vessel bands/ }).first().click();
+    await details(page).getByRole('button', { name: 'Label a folder' }).click();
+    await pick(page, 'scans');
+    await sheet(page).getByTestId('prelabel-choose-images').click();
+    await pick(page, 'out');
+    await sheet(page).getByTestId('prelabel-choose-output').click();
+    // The mapping confirmed in Review is the one the folder run uses.
+    await expect(sheet(page).getByTestId('prelabel-mapping')).toContainText('Saved mapping to Brain AVM (CT angiography):');
+    await sheet(page).getByTestId('prelabel-run').click();
+    await expect(sheet(page).getByTestId('prelabel-summary')).toContainText('1 done, 0 failed, 0 not started.', { timeout: 480_000 });
+    expect(crashed).toBe(false);
+    const rec = JSON.parse((await readFolder(page, 'out'))['prelabel.json']!.toString('utf8')) as Record_;
+    expect(rec.counts).toEqual({ done: 1, failed: 0, notStarted: 0 });
+    expect(errors).toEqual([]);
+  });
+});
+
+/** A one-byte mask on a file's grid (its header, as uint8), gzipped: the person's own reference mask in the H1 test. */
+function gzipMask(name: string): Buffer {
+  const raw = gunzipSync(FILES[name]!);
+  const head = Buffer.from(raw.subarray(0, raw.readFloatLE(108)));
+  head.writeInt16LE(2, 70);
+  head.writeInt16LE(8, 72);
+  head.writeFloatLE(1, 112);
+  head.writeFloatLE(0, 116);
+  return gzipSync(Buffer.concat([head, Buffer.from(expected[name]!)]));
+}
 
 /** Entries of a zip, read by hand from its central directory. */
 function unzip(zip: Buffer): Map<string, Buffer> {

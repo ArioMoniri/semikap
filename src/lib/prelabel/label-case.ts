@@ -19,7 +19,15 @@
  *     flip (exact, no interpolation). Review instead maps the same labels to
  *     the viewer's display grid; both are permutations of one lattice;
  *  5. the saved label mapping, if any, applied by label name exactly as
- *     Review applies it (`applyMapping`, src/lib/labels/mapping.ts).
+ *     Review applies it (`applyMapping`, src/lib/labels/mapping.ts); with a
+ *     label list in use and no mapping (a one-label model), the labels
+ *     matched to the list by name as Review shows them (`schemaSegments`).
+ *
+ * The labels file gives slice numbers along the viewer's stack, as Review's
+ * Export writes them: the file shown as Review converts it (`displayVolume`,
+ * src/lib/ohif/nifti-to-dicom.ts) with its slices in the viewer's order (see
+ * {@link viewerGeometry}), the grid made by Review's own `measuredGrid` and
+ * `gridOnSource`, and the mask's own slices beside them.
  *
  * Checks that make a case fail with a plain reason (and the run go on):
  * the file cannot be read, the image holds values that are not numbers, the
@@ -31,13 +39,18 @@
 import type { Bytes, ModelManifest } from '../../types';
 import type { InferenceInputs } from '../../workers/inference.worker';
 import { readNifti, type ScalarVolume } from '../ohif/volume-readers';
-import type { Affine, Vec3 } from '../ohif/geometry';
+import { affineRasToLps, cross, dot, geometryFromImagePlanes, sliceGeometry, sliceSpacingWarning, type Affine, type ImagePlane, type Vec3, type VolumeGeometry } from '../ohif/geometry';
+import { displayVolume } from '../ohif/nifti-to-dicom';
+import { resampleLabelsToGeometry, segmentSpecsFromManifest } from '../ohif/bridge-core';
 import { affineSpacing, axisCodes, modelInput, reorientVolume, type ModelInput } from '../inference/orientation';
 import { applyMapping, type LeftOut, type MappingRow } from '../labels/mapping';
 import type { LabelList } from '../labels/lists';
-import { labelStats, type LabelGrid, type LabelStat } from '../export/stats';
+import { schemaSegments, type LabelSchema } from '../labels/schema';
+import type { SegmentLabelRef } from '../labels/dicom';
+import { gridOnSource, labelStats, measuredGrid, type LabelStat } from '../export/stats';
 import { gzipBytes, writeNifti1Uint8 } from '../export/nifti';
-import { buildLabelsSidecar, labelsSidecarJson, type LabelDetail } from '../export/labels-sidecar';
+import { count } from '../ui/format';
+import { buildLabelsSidecar, labelDetails, labelsSidecarJson } from '../export/labels-sidecar';
 import type { SegmentOrigin } from '../ohif/seg-provenance';
 
 /** The model of a run: its file and the manifest this profile added it with. */
@@ -95,16 +108,44 @@ function maskOnImageGrid(mask: Uint8Array, input: Pick<ModelInput, 'dims' | 'aff
   return back.voxels as Uint8Array;
 }
 
-/** The image's own grid for volumes: its dims, steps and LPS directions. */
-function imageGrid(image: Pick<ScalarVolume, 'dims' | 'affineRas'>): LabelGrid {
-  const a = image.affineRas;
-  const spacing = affineSpacing(a);
-  const direction: number[] = [];
-  for (let c = 0; c < 3; c++) {
-    const lps = [-a[0]![c]!, -a[1]![c]!, a[2]![c]!];
-    direction.push(...lps.map((v) => (spacing[c]! > 0 ? v / spacing[c]! || 0 : 0)));
-  }
-  return { dims: [image.dims[0], image.dims[1], image.dims[2]], spacing, direction };
+/** Six decimals, as the converted DICOM series writes its geometry (nifti-to-dicom). */
+const round6 = (v: number) => {
+  const r = Number(v.toFixed(6));
+  return Object.is(r, -0) ? 0 : r;
+};
+
+/**
+ * The viewer's grid for a NIfTI image, as Review › Run maps labels onto it:
+ * the file in display order as Review converts it (`displayVolume`), one
+ * plane per slice with the geometry the converted series writes, the planes
+ * in the order the viewer stacks them, then Review's `geometryFromImagePlanes`.
+ *
+ * The viewer (OHIF, public/ohif: `sortImagesByPatientPosition`) sorts a
+ * series' slices by their position along the normal of the image plane
+ * (row × column direction), the furthest first: an axial series head first.
+ */
+function viewerGeometry(image: Pick<ScalarVolume, 'dims' | 'affineRas'>): { geometry: VolumeGeometry; spacingWarning: string | null } {
+  // Only the grid is wanted: one byte per voxel stands in for the image.
+  const shown = displayVolume({ dims: image.dims, affineRas: image.affineRas, voxels: new Uint8Array(image.dims[0] * image.dims[1] * image.dims[2]) });
+  const [nx, ny, nz] = shown.dims;
+  const geo = sliceGeometry(affineRasToLps(shown.affineRas), nz);
+  const row = geo.rowCosines.map(round6) as Vec3;
+  const col = geo.columnCosines.map(round6) as Vec3;
+  const [rowSpacing, colSpacing] = geo.pixelSpacing.map(round6) as [number, number];
+  const planes: ImagePlane[] = geo.positions.map((p) => ({
+    imagePositionPatient: p.map(round6) as Vec3,
+    rowCosines: row,
+    columnCosines: col,
+    rowPixelSpacing: rowSpacing,
+    columnPixelSpacing: colSpacing,
+    rows: ny,
+    columns: nx,
+  }));
+  const normal = cross(row, col);
+  const ref = planes[0]!.imagePositionPatient;
+  const along = (p: ImagePlane) => dot(normal, [p.imagePositionPatient[0] - ref[0], p.imagePositionPatient[1] - ref[1], p.imagePositionPatient[2] - ref[2]]);
+  const sorted = planes.map((p) => ({ p, d: along(p) })).sort((a, b) => b.d - a.d).map((x) => x.p);
+  return { geometry: geometryFromImagePlanes(sorted), spacingWarning: sliceSpacingWarning(sorted.map((p) => p.imagePositionPatient)) };
 }
 
 /** What one case gives. */
@@ -121,28 +162,6 @@ export interface CaseResult {
   affineRas: Affine;
 }
 
-/** The labels a case's table lists: the mapping's list labels, or the model's own. */
-function segmentsOf(manifest: ModelManifest, mapping: PrelabelMapping | null): { index: number; label: string }[] {
-  if (mapping) {
-    const names = new Map(mapping.list.schema.labels.map((l) => [l.value, l.name]));
-    return [...new Set(mapping.rows.filter((r) => r.from.length > 0 && names.has(r.to)).map((r) => r.to))]
-      .sort((a, b) => a - b)
-      .map((index) => ({ index, label: names.get(index)! }));
-  }
-  return Object.entries(manifest.output.labels)
-    .map(([k, label]) => ({ index: Number(k), label }))
-    .filter((s) => Number.isInteger(s.index) && s.index > 0)
-    .sort((a, b) => a.index - b.index);
-}
-
-/** Colours for the labels file: the list's under a mapping, else the model's. */
-function detailsOf(manifest: ModelManifest, mapping: PrelabelMapping | null): Map<number, LabelDetail> {
-  const out = new Map<number, LabelDetail>();
-  if (mapping) for (const l of mapping.list.schema.labels) out.set(l.value, { color: l.color });
-  else for (const [k, color] of Object.entries(manifest.output.colors ?? {})) out.set(Number(k), { color });
-  return out;
-}
-
 /**
  * Read, run and write one case. Everything this holds (the volume, the
  * model input, the labels) is released when it returns; only the written
@@ -153,7 +172,9 @@ export async function labelCase(
   model: PrelabelModel,
   mapping: PrelabelMapping | null,
   infer: Infer,
-  appVersion: string
+  appVersion: string,
+  /** The active label list's schema, applied by name when there is no mapping (as Review shows a result). */
+  schema: LabelSchema | null = null
 ): Promise<CaseResult> {
   const problem = modelLabelProblem(model.manifest);
   if (problem) throw new Error(problem);
@@ -166,10 +187,12 @@ export async function labelCase(
     const why = !msg || e instanceof TypeError ? 'it is damaged or cut short' : msg;
     throw new Error(`The file could not be read as a NIfTI image: ${why}.`);
   }
+  await breathe();
   const bad = nonFiniteVoxels(image.voxels);
-  if (bad > 0) throw new Error(`The image holds ${bad} voxels that are not numbers; it was not run.`);
+  if (bad > 0) throw new Error(`The image holds ${count(bad, 'voxel')} that ${bad === 1 ? 'is not a number' : 'are not numbers'}; it was not run.`);
 
   const { manifest } = model;
+  await breathe();
   const input = modelInput(image, manifest.orientation ?? 'native');
   const res = await infer({
     voxels: input.voxels,
@@ -179,19 +202,72 @@ export async function labelCase(
     modelBytes: model.bytes,
     manifest,
   });
+  await breathe();
   const onImage = maskOnImageGrid(res.mask, input, image);
+  // The values and segments Review gives the same labels (InferencePanel.handleRun).
   const mapped = mapping ? applyMapping(onImage, mapping.rows, mapping.list, manifest.output.labels) : null;
-  const labels = mapped ? mapped.labels : onImage;
+  const named = !mapped && schema ? schemaSegments(onImage, manifest.output.labels, schema, manifest.output.colors) : null;
+  const labels: Uint8Array = mapped?.labels ?? named?.labels ?? onImage;
+  const segments: { index: number; label: string }[] = mapped?.segments ?? named?.segments ?? segmentSpecsFromManifest(manifest, countValues(onImage));
+  const refs = new Map<number, SegmentLabelRef>(mapped ? mapped.segments.map((sg) => [sg.index, { labelListId: sg.labelListId, labelValue: sg.labelValue }]) : []);
 
-  const grid = imageGrid(image);
-  const stats = labelStats(labels, grid, segmentsOf(manifest, mapping));
+  await breathe();
+  // Rows as Review's Export counts them: on the viewer's grid, with the file's own steps.
+  const { geometry, spacingWarning } = viewerGeometry(image);
+  const grid = gridOnSource(measuredGrid(geometry, spacingWarning), image);
+  const onViewer = resampleLabelsToGeometry({ labels, dims: image.dims, affineRas: image.affineRas }, geometry);
+  const stats = labelStats(onViewer, grid, segments);
+  await breathe();
+  const onMask = labelStats(labels, { dims: image.dims, spacing: null }, segments);
+  await breathe();
+
   const a = image.affineRas;
   const row = (r: number) => [a[r]![0]!, a[r]![1]!, a[r]![2]!, a[r]![3]!] as [number, number, number, number];
-  const maskFile = await gzipBytes(
-    writeNifti1Uint8({ mask: labels, dims: grid.dims, spacing: grid.spacing!, origin: [a[0]![3]!, a[1]![3]!, a[2]![3]!], srowX: row(0), srowY: row(1), srowZ: row(2) })
-  );
+  const spacing = affineSpacing(a);
+  const nifti = writeNifti1Uint8({
+    mask: labels,
+    dims: image.dims,
+    spacing,
+    origin: [a[0]![3]!, a[1]![3]!, a[2]![3]!],
+    srowX: row(0),
+    srowY: row(1),
+    srowZ: row(2),
+  });
+  nifti.set(maskDescription(manifest), DESCRIP_OFFSET);
+  const maskFile = await gzipBytes(nifti);
   const algorithm = { name: manifest.name, version: manifest.version };
-  const origins = new Map<number, SegmentOrigin>(stats.map((s) => [s.index, { type: 'AUTOMATIC', algorithm }]));
-  const labelsFile = labelsSidecarJson(buildLabelsSidecar({ appVersion, grid, stats, origins, details: detailsOf(manifest, mapping) }));
-  return { maskFile, labelsFile, stats, leftOut: mapped?.leftOut ?? [], dims: grid.dims, affineRas: a };
+  const origins = new Map<number, SegmentOrigin>(stats.map((st) => [st.index, { type: 'AUTOMATIC', algorithm }]));
+  const details = labelDetails(segments, {
+    schema: mapping?.list.schema ?? schema,
+    lists: mapping ? [mapping.list] : [],
+    refs,
+    ...(manifest.output.colors ? { colors: manifest.output.colors } : {}),
+  });
+  const labelsFile = labelsSidecarJson(buildLabelsSidecar({ appVersion, grid, stats, mask: { dims: image.dims, stats: onMask }, origins, details }));
+  return { maskFile, labelsFile, stats, leftOut: mapped?.leftOut ?? [], dims: image.dims, affineRas: a };
+}
+
+/** Hand the page back between the long steps of a case (each a pass over every voxel), so it stays responsive. */
+const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/** NIfTI-1 `descrip`: 80 bytes at offset 148. */
+const DESCRIP_OFFSET = 148;
+const DESCRIP_BYTES = 80;
+
+/**
+ * The mask's `descrip` field, so a mask opened later says where it came from:
+ * "TAMIAS label mask; model <name> <version>", printable ASCII, cut to fit
+ * (79 bytes and a closing zero). The model's name only: nothing of the image.
+ */
+function maskDescription(manifest: Pick<ModelManifest, 'name' | 'version'>): Uint8Array {
+  const text = `TAMIAS label mask; model ${manifest.name} ${manifest.version}`.replace(/[^\x20-\x7e]/g, '?').trim().slice(0, DESCRIP_BYTES - 1);
+  const out = new Uint8Array(DESCRIP_BYTES);
+  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
+  return out;
+}
+
+function countValues(labels: ArrayLike<number>): Record<number, number> {
+  const out: Record<number, number> = {};
+  for (let i = 0; i < labels.length; i++) if (labels[i]) out[labels[i]!] = (out[labels[i]!] ?? 0) + 1;
+  return out;
 }

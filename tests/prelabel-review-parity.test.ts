@@ -74,6 +74,12 @@ const { EXAMPLE_LABEL_SCHEMAS } = await import('../src/lib/labels/examples');
 const { parseLabelSchema } = await import('../src/lib/labels/schema');
 const lists = await import('../src/lib/labels/lists');
 const { labelCase } = await import('../src/lib/prelabel/label-case');
+const { displayReorders } = await import('../src/lib/ohif/nifti-to-dicom');
+const { segmentSpecsFromManifest } = await import('../src/lib/ohif/bridge-core');
+const { gridOnSource, labelStats, measuredGrid } = await import('../src/lib/export/stats');
+const { maskForExport } = await import('../src/lib/export/mask-grid');
+const { buildLabelsSidecar, labelDetails, labelsSidecarJson } = await import('../src/lib/export/labels-sidecar');
+const { sliceSpacingWarning } = await import('../src/lib/ohif/geometry');
 
 const IMAGES = { 'chest CT (LPS)': 'examples/real/chest_ct.nii.gz', 'head and neck CT (RAS)': 'examples/CT_AVM.nii.gz' } as const;
 
@@ -145,6 +151,8 @@ describe.each(Object.entries(IMAGES))('%s', (_, file) => {
   it.each(Object.entries(models))('%s: the folder mask is Review’s, voxel for voxel, in both stacking orders', async (_name, make) => {
     const m = make();
     const vol = await readNifti(bytes);
+    // Since #171 Review shows a file in display order: the RAS file is turned round for the viewer, the LPS one is not.
+    expect(displayReorders(vol.affineRas)).toBe(file === IMAGES['head and neck CT (RAS)']);
     for (const reversed of [false, true]) {
       const display = displayGeometry(vol, reversed);
       expect(display.dims[0] * display.dims[1] * display.dims[2]).toBe(vol.dims[0] * vol.dims[1] * vol.dims[2]);
@@ -207,5 +215,78 @@ describe('under a saved label mapping (five model labels, the Brain AVM example 
     expect(Object.keys(counts(review)).length).toBeGreaterThan(2);
     expect(counts(folder)).toEqual(counts(review));
     expect(Buffer.from(folder).equals(Buffer.from(review))).toBe(true);
+  }, 600_000);
+});
+
+/**
+ * The viewer's own order (OHIF, public/ohif `sortImagesByPatientPosition`):
+ * slices sorted by their position along row × column, the furthest first.
+ * Written here from the DICOM the file is converted to, apart from the app's
+ * code for the folder run.
+ */
+function viewerOrder(vol: ScalarVolume): { geometry: VolumeGeometry; warning: string | null } {
+  let n = 0;
+  const series = volumeToDicomSeries(vol, { name: 'x', modality: 'CT', uid: () => `2.25.${++n}` });
+  const planes: ImagePlane[] = series.instances.map(({ metadata: md }) => {
+    const iop = md.ImageOrientationPatient as number[];
+    const ps = md.PixelSpacing as [number, number];
+    return {
+      imagePositionPatient: md.ImagePositionPatient as Vec3,
+      rowCosines: iop.slice(0, 3) as Vec3,
+      columnCosines: iop.slice(3, 6) as Vec3,
+      rowPixelSpacing: ps[0],
+      columnPixelSpacing: ps[1],
+      rows: md.Rows as number,
+      columns: md.Columns as number,
+    };
+  });
+  const [r, c] = [planes[0]!.rowCosines, planes[0]!.columnCosines];
+  const normal = [r[1] * c[2] - r[2] * c[1], r[2] * c[0] - r[0] * c[2], r[0] * c[1] - r[1] * c[0]];
+  const ref = planes[0]!.imagePositionPatient;
+  const d = (p: ImagePlane) => normal.reduce((s, v, i) => s + v * (p.imagePositionPatient[i]! - ref[i]!), 0);
+  const sorted = [...planes].sort((a, b) => d(b) - d(a));
+  return { geometry: geometryFromImagePlanes(sorted), warning: sliceSpacingWarning(sorted.map((p) => p.imagePositionPatient)) };
+}
+
+describe('the labels file is the one Review › Export writes for the same mask (M4)', () => {
+  it.each(Object.entries(IMAGES))('%s: field by field', async (_name, file) => {
+    const bytes = new Uint8Array(readFileSync(file));
+    const m = models['the bundled example model (native, 3.5 × 3.5 × 4.5 mm)']();
+    const vol = await readNifti(bytes);
+    const { geometry, warning } = viewerOrder(vol);
+    // Review: the run's labels on the viewer's grid, then Export's table and labels file (ExportPanel).
+    const input = modelInput({ voxels: vol.voxels, dims: vol.dims, affineRas: vol.affineRas }, m.manifest.orientation ?? 'native');
+    const res = await exposed.api!.run(
+      { voxels: input.voxels, dims: input.dims, spacing: input.spacing, origin: input.origin, modelBytes: m.bytes, manifest: m.manifest },
+      () => {}
+    );
+    const labels = resampleLabelsToGeometry({ labels: res.mask, dims: res.dims, affineRas: input.affineRas }, geometry) as Uint8Array;
+    const segments = segmentSpecsFromManifest(m.manifest, res.labelCounts);
+    const grid = gridOnSource(measuredGrid(geometry, warning), vol);
+    const rows = labelStats(labels, grid, segments);
+    const out = maskForExport({ ...geometry, labels }, vol);
+    const onMask = labelStats(out.labels, { dims: out.dims, spacing: null }, segments);
+    const algorithm = { name: m.manifest.name, version: m.manifest.version };
+    const review = buildLabelsSidecar({
+      appVersion: 'test',
+      grid,
+      stats: rows,
+      mask: { dims: out.dims, stats: onMask },
+      origins: new Map(rows.map((row) => [row.index, { type: 'AUTOMATIC' as const, algorithm }])),
+      details: labelDetails(segments, { schema: null, lists: [], refs: new Map(), ...(m.manifest.output.colors ? { colors: m.manifest.output.colors } : {}) }),
+    });
+
+    const folder = await labelCase(bytes, m, null, (inputs) => exposed.api!.run(inputs, () => {}), 'test');
+    const theirs = JSON.parse(labelsSidecarJson(review)) as typeof review;
+    const ours = JSON.parse(folder.labelsFile) as typeof review;
+    expect(ours.grid).toEqual(theirs.grid);
+    expect(ours.mask).toEqual(theirs.mask);
+    expect(ours.labels.length).toBeGreaterThan(0);
+    for (const [i, label] of theirs.labels.entries()) expect(ours.labels[i], label.name).toEqual(label);
+    expect(ours).toEqual(theirs);
+    // Both files run feet to head; the viewer lists them head first (e2e/label-volumes.spec.ts).
+    expect(ours.grid.sliceDirection).toEqual([0, 0, -1]);
+    const l = ours.labels[0]!;
+    expect(l.firstSlice! + l.mask.lastSlice!).toBe(vol.dims[2] + 1);
   }, 600_000);
 });

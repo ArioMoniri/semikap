@@ -3,23 +3,39 @@ import type { Page } from '@playwright/test';
 /**
  * Stand-in folders on window.__fs: `add(name, files)` makes one, the next
  * showDirectoryPicker() returns the next of `queue`. `allow` caps how many
- * images may be read so far (the test lets the run go case by case).
+ * images (.nii, .nii.gz) may be read so far (the test lets the run go case by
+ * case). Files keep the time they were written (`lastModified`); a folder in
+ * `readonly` refuses every write as Chromium does for a read-only folder.
  */
 export async function fakeFolders(page: Page, opts: { picker: boolean }): Promise<void> {
   await page.addInitScript((picker: boolean) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const w = window as any;
-    const fs = { dirs: {} as Record<string, Map<string, Uint8Array>>, queue: [] as string[], reads: 0, allow: Infinity };
+    const fs = {
+      dirs: {} as Record<string, Map<string, Uint8Array>>,
+      times: {} as Record<string, Map<string, number>>,
+      readonly: [] as string[],
+      queue: [] as string[],
+      reads: 0,
+      allow: Infinity,
+    };
+    const image = /\.(nii|nii\.gz)$/i;
+    const output = /\.seg\.(nii\.gz|nii)$/i;
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const fileHandle = (files: Map<string, Uint8Array>, name: string) => ({
+    const fileHandle = (dir: string, name: string) => ({
       kind: 'file',
       name,
       async getFile() {
-        while (fs.reads >= fs.allow) await sleep(25);
-        fs.reads++;
-        return new File([files.get(name)! as Uint8Array<ArrayBuffer>], name);
+        const files = fs.dirs[dir]!;
+        if (image.test(name) && !output.test(name)) {
+          while (fs.reads >= fs.allow) await sleep(25);
+          fs.reads++;
+        }
+        return new File([files.get(name)! as Uint8Array<ArrayBuffer>], name, { lastModified: fs.times[dir]!.get(name) ?? 0 });
       },
       async createWritable() {
+        const files = fs.dirs[dir]!;
+        if (fs.readonly.includes(dir)) throw new DOMException('The request is not allowed by the user agent or the platform in the current context.', 'NoModificationAllowedError');
         const parts: Uint8Array[] = [];
         return {
           write: async (d: Uint8Array) => void parts.push(new Uint8Array(d)),
@@ -28,6 +44,7 @@ export async function fakeFolders(page: Page, opts: { picker: boolean }): Promis
             let o = 0;
             for (const p of parts) all.set(p, (o += p.length) - p.length);
             files.set(name, all);
+            fs.times[dir]!.set(name, Date.now());
           },
         };
       },
@@ -38,12 +55,17 @@ export async function fakeFolders(page: Page, opts: { picker: boolean }): Promis
         kind: 'directory',
         name,
         async *values() {
-          for (const n of [...files.keys()]) yield fileHandle(files, n);
+          for (const n of [...files.keys()]) yield fileHandle(name, n);
         },
         async getFileHandle(n: string, o?: { create?: boolean }) {
           if (!files.has(n) && !o?.create) throw new DOMException('not found', 'NotFoundError');
+          if (!files.has(n) && fs.readonly.includes(name)) throw new DOMException('read-only', 'NoModificationAllowedError');
           if (!files.has(n)) files.set(n, new Uint8Array());
-          return fileHandle(files, n);
+          return fileHandle(name, n);
+        },
+        async removeEntry(n: string) {
+          files.delete(n);
+          fs.times[name]!.delete(n);
         },
         queryPermission: async () => 'granted',
         requestPermission: async () => 'granted',
@@ -55,6 +77,13 @@ export async function fakeFolders(page: Page, opts: { picker: boolean }): Promis
         const m = new Map<string, Uint8Array>();
         for (const [n, b64] of Object.entries(files)) m.set(n, Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
         fs.dirs[name] = m;
+        // Files that were there before: a day old.
+        fs.times[name] = new Map([...m.keys()].map((n) => [n, Date.now() - 86_400_000]));
+      },
+      /** A person saves over a file now (a minute later than anything the run wrote). */
+      touch(dir: string, name: string, b64: string) {
+        fs.dirs[dir]!.set(name, Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+        fs.times[dir]!.set(name, Date.now() + 60_000);
       },
       read(name: string): Record<string, string> {
         const out: Record<string, string> = {};
@@ -94,3 +123,10 @@ export const pick = (page: Page, name: string) =>
 export const allowReads = (page: Page, n: number) =>
   page.evaluate((x) => void ((window as unknown as { __fs: { state: { allow: number } } }).__fs.state.allow = x), n);
 
+
+/** A person saves their own file over one in a folder, a minute after the run. */
+export const touchFile = (page: Page, dir: string, name: string, data: Buffer) =>
+  page.evaluate(([d, n, b]) => (window as unknown as { __fs: { touch(d: string, n: string, b: string): void } }).__fs.touch(d, n, b), [dir, name, data.toString('base64')] as const);
+/** Every write to this folder fails as on a read-only folder. */
+export const readOnly = (page: Page, dir: string) =>
+  page.evaluate((d) => void (window as unknown as { __fs: { state: { readonly: string[] } } }).__fs.state.readonly.push(d), dir);

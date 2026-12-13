@@ -19,7 +19,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   saved, or the saved one is out of date, the sheet says so and offers to check it. A damaged
   image, or an image with values that are not numbers, fails with a plain reason, and the run goes
   on. The sheet shows progress and the time left after the first image. "Stop after this image"
-  keeps the masks already written.
+  keeps the masks already written. A file in the output folder that this tool did not write, or
+  that was changed after the run that wrote it, is never replaced: the sheet names it and the
+  run uses the next free name (`<name>-2.seg.nii.gz`). The files an earlier run wrote are named
+  before they are replaced. The run checks the folder can take files before the model runs. It
+  stops at the first write that fails, says why (read-only, disk full) and names only what was
+  written. The labels file numbers slices along the viewer's stack, as Review › Export does. The
+  mask's description names the model. `prelabel.json` lists the model labels the mapping left out.
+  The tab asks before it is closed during a run. The run goes on while another view is open.
 - **Review › Run: match a model's labels to your label list (#128).** With a label list in use, a
   model of two or more labels opens "Match labels" when you press Run. Each of your labels gets a
   row; the model's labels are matched by name, by another name the list gives, by side written

@@ -7,14 +7,16 @@
  * when the run started and ended, and per case: the image's file name in
  * the chosen folder, the mask and labels file written, its status (done,
  * failed, not started) with the reason for a failure, and per label its
- * value, name, voxels and mL.
+ * value, name, voxels and mL, and the model labels the mapping left out.
+ * The names of files an earlier run wrote there and this one did not write
+ * again, so the next run still knows them for its own.
  *
  * Nothing else: no folder or path (only names the user's own folder holds),
  * no DICOM fields, nothing from the image header. {@link buildPrelabelRecord}
  * copies the fields one by one, so nothing a caller holds can get in.
  */
 import type { LabelList } from '../labels/lists';
-import type { MappingRow } from '../labels/mapping';
+import type { LeftOut, MappingRow } from '../labels/mapping';
 import type { LabelStat } from '../export/stats';
 import type { PrelabelCase } from './cases';
 
@@ -43,6 +45,8 @@ export interface PrelabelCaseRecord {
   /** Seconds the case took (done and failed cases). */
   seconds?: number;
   labels?: PrelabelLabel[];
+  /** Model labels the mapping left out of the mask, with their voxels (done cases under a mapping). */
+  leftOut?: Array<{ value: number; name: string; voxels: number }>;
 }
 
 export interface PrelabelMappingRecord {
@@ -66,6 +70,8 @@ export interface PrelabelRecord {
   cancelled: boolean;
   counts: { done: number; failed: number; notStarted: number };
   cases: PrelabelCaseRecord[];
+  /** Files an earlier run wrote here, unchanged, that this run did not write again. */
+  earlierFiles: string[];
 }
 
 /** What a case's entry is built from. */
@@ -75,6 +81,7 @@ export interface CaseEntry {
   reason?: string;
   ms?: number;
   stats?: readonly LabelStat[];
+  leftOut?: readonly LeftOut[];
 }
 
 export interface PrelabelRecordInput {
@@ -85,6 +92,8 @@ export interface PrelabelRecordInput {
   endedAt: string | null;
   cancelled: boolean;
   entries: readonly CaseEntry[];
+  /** Names only: files of an earlier run still in the folder and not written again. */
+  earlierFiles?: readonly string[];
 }
 
 /** The mapping by name and value: each list label with the model labels that fill it. */
@@ -113,6 +122,7 @@ export function buildPrelabelRecord(input: PrelabelRecordInput): PrelabelRecord 
     if (e.status === 'done' && e.stats) {
       rec.labels = e.stats.map((s) => ({ value: s.index, name: s.label, voxels: s.voxels, volumeMl: s.ml }));
     }
+    if (e.status === 'done' && input.mapping) rec.leftOut = (e.leftOut ?? []).map((l) => ({ value: l.value, name: l.name, voxels: l.voxels }));
     return rec;
   });
   const count = (s: CaseStatus) => cases.filter((c) => c.status === s).length;
@@ -128,6 +138,7 @@ export function buildPrelabelRecord(input: PrelabelRecordInput): PrelabelRecord 
     cancelled: input.cancelled,
     counts: { done: count('done'), failed: count('failed'), notStarted: count('not started') },
     cases,
+    earlierFiles: [...(input.earlierFiles ?? [])].map(String),
   };
 }
 
