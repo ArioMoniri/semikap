@@ -8,6 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Evaluate › Readers: agreement by slice, and a reader-pair grid (#132).** After "Compare
+  readers", a closed row "Agreement by slice" names the slices with the lowest agreement. Opened,
+  it shows a bar per drawn slice (the lowest Dice of any two readers there, with a dashed line at
+  the whole-volume mean), a dot for a slice only one reader drew ("one reader only"), nothing for
+  a slice nobody drew, and a label chooser when there are several labels. Slice numbers count
+  from 1 along the series grid's own slice axis, named (axial, coronal or sagittal) in the
+  caption. A pair where one reader drew and the other did not has Dice 0; a pair where neither
+  drew is left out. Under it, a grid of mean pairwise Dice per pair of readers (the same values
+  as the reader range), with the number in every cell and the reader who agrees least named;
+  above 8 readers, a table of pairs ranked from the lowest. Both have a table view and image and
+  CSV downloads; the CSV holds slice numbers, reader names as typed and numbers only. The work is
+  one pass per slice over the masks in the metrics worker, with the whole-volume agreement.
+
 - **Review › Radiology › Export: label volumes for every segmentation (#131).** The label table is
   shown for any segmentation, including one drawn by hand with no model run (it used to appear
   only after a run). Columns: label, volume in mL, slices (first to last, as the stack position

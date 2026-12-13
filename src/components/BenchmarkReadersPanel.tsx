@@ -18,6 +18,20 @@ import { readVolumeFile } from '../lib/ohif/volume-readers';
 import { watchWorker } from '../lib/diagnostics/crash-log';
 import type { MetricsApi } from '../workers/metrics.worker';
 import { pairMacro, segmentationAgreement, type SegmentationAgreement } from '../lib/agreement/segmentation';
+import {
+  GRID_READERS,
+  ONE_READER,
+  pairText,
+  pairView,
+  readerMeans,
+  rowSummary,
+  sliceAgreementAll,
+  sliceOrientation,
+  sliceTable,
+  trackSummary,
+  type SliceAgreementResult,
+  type SliceTrack,
+} from '../lib/agreement/slice-agreement';
 import { readerBand } from '../lib/agreement/reader-band';
 import { volumeCaseKey } from '../lib/agreement/case-key';
 import { profileSalt } from '../lib/workspace/profiles';
@@ -36,6 +50,12 @@ import { FilePicker } from './ui/FilePicker';
 import { Checkbox, Field, Input, Select } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
 import { Table, THead, Td, Th, Tr } from './ui/Table';
+import { CollapsibleSection } from './ui/Collapsible';
+import { useRememberedOpen } from './ui/useRememberedOpen';
+import { ChartFrame } from './plots/ChartFrame';
+import { HeatGrid } from './plots/HeatGrid';
+import { SliceStrip } from './plots/SliceStrip';
+import { formatValue, heatGridTable, type SliceStripCell, type SliceStripRow } from '../lib/plots/kit';
 
 interface ReaderInput {
   reader: string;
@@ -43,6 +63,8 @@ interface ReaderInput {
   dims: [number, number, number];
   spacing: [number, number, number];
   names?: LabelNames;
+  /** Row-major i, j, k directions of the grid, when known: names the slice axis. */
+  direction?: number[];
 }
 
 interface Built {
@@ -115,6 +137,7 @@ interface ReaderFile {
   mask: Uint8Array;
   dims: [number, number, number];
   spacing: [number, number, number];
+  direction: number[];
 }
 
 export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r: ReferenceSnapshot, message: string): void }) {
@@ -130,7 +153,12 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
   const [files, setFiles] = useState<ReaderFile[]>([]);
   // Names typed for chosen readers, by segmentation id or file key.
   const [typed, setTyped] = useState<Record<string, string>>({});
-  const [agreement, setAgreement] = useState<{ result: SegmentationAgreement; names: Array<LabelNames | undefined> } | null>(null);
+  const [agreement, setAgreement] = useState<{
+    result: SegmentationAgreement;
+    names: Array<LabelNames | undefined>;
+    slices: SliceAgreementResult;
+    orientation: string | null;
+  } | null>(null);
   const [method, setMethod] = useState<ConsensusMethod>('majority');
   const [built, setBuilt] = useState<Built | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -177,7 +205,7 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
           labels[i] = v;
         }
         const mask = Uint8Array.from(resampleLabelsToGeometry({ labels, dims: src.dims, affineRas: src.affineRas }, grid));
-        added.push({ key: crypto.randomUUID(), fileName: file.name, mask, dims: grid.dims, spacing: grid.spacing });
+        added.push({ key: crypto.randomUUID(), fileName: file.name, mask, dims: grid.dims, spacing: grid.spacing, direction: grid.direction });
       }
       setFiles((f) => [...f, ...added]);
     } catch (e) {
@@ -211,9 +239,13 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
       const top = maxValue(seg.labels);
       if (top > MAX_LABEL) throw labelTooLarge(`"${reader}"`, top);
       // A copy: the viewer's own buffer must never be transferred away.
-      add({ reader, dims: seg.dims, spacing: seg.spacing, names: segmentNameMap(seg.segments) }, new Uint8Array(seg.labels), true);
+      add(
+        { reader, dims: seg.dims, spacing: seg.spacing, names: segmentNameMap(seg.segments), direction: seg.direction },
+        new Uint8Array(seg.labels),
+        true
+      );
     }
-    for (const f of files) add({ reader: labels[out.length]!, dims: f.dims, spacing: f.spacing }, f.mask, false);
+    for (const f of files) add({ reader: labels[out.length]!, dims: f.dims, spacing: f.spacing, direction: f.direction }, f.mask, false);
     if (out.length < 2) throw new Error('Choose at least two readers.');
     return out;
   }
@@ -244,13 +276,15 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
       const readers = await collectReaders();
       const grid = { dims: readers[0]!.dims, spacing: readers[0]!.spacing };
       const names = readers.map((r) => r.names);
+      const orientation = sliceOrientation(readers[0]!.direction);
       const masks = readers.map(({ reader, mask }) => ({ reader, mask }));
-      const result = await inWorker(
-        (api) => api.computeReaderAgreement(Comlink.transfer(masks, masks.map((m) => m.mask.buffer)), grid),
-        () => segmentationAgreement(masks, grid),
+      // Slices are cut across the grid's third axis (k), the series' own slices; one read of the masks gives both results.
+      const { agreement: result, slices } = await inWorker(
+        (api) => api.computeReaderAgreementBySlice(Comlink.transfer(masks, masks.map((m) => m.mask.buffer)), grid, 2),
+        () => ({ agreement: segmentationAgreement(masks, grid), slices: sliceAgreementAll(masks, grid.dims, 2) }),
         signal
       );
-      setAgreement({ result, names });
+      setAgreement({ result, names, slices, orientation });
       const pairs = pairMacro(result);
       const mean = pairs.reduce((s, p) => s + p.value, 0) / Math.max(1, pairs.length);
       if (!pairs.length) {
@@ -498,6 +532,12 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
         </Table>
       )}
 
+      <SliceAgreementSection
+        data={agreement ? { slices: agreement.slices, pairs: pairMacro(agreement.result), names: agreement.names, orientation: agreement.orientation } : null}
+        readerCount={readerCount}
+        profileId={profileId}
+      />
+
       {band && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-line bg-raised px-2 py-1 text-body-sm">
           <span>
@@ -666,6 +706,147 @@ function CaseAgreementTable({ agreement: a }: { agreement: CaseAgreement }) {
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  );
+}
+
+/** What the slice section is built from: the masks' slices, pairMacro's pairs and the label names. */
+interface SliceData {
+  slices: SliceAgreementResult;
+  pairs: Array<{ a: string; b: string; value: number }>;
+  names: Array<LabelNames | undefined>;
+  /** What the grid's slice axis is closest to (axial, coronal, sagittal), when known. */
+  orientation: string | null;
+}
+
+const SLICES_EMPTY = 'Add masks from at least two readers to see where they differ.';
+
+/**
+ * Agreement by slice (level 2): a collapsed row that names the slices with
+ * the lowest agreement, opening to the strip and the reader-pair grid.
+ */
+function SliceAgreementSection({ data, readerCount, profileId }: { data: SliceData | null; readerCount: number; profileId: string | null }) {
+  const open = useRememberedOpen('readers.slices', profileId);
+  const [label, setLabel] = useState<number | null>(null);
+  if (!data) {
+    // Nothing to open yet: a line of text, not a control.
+    return (
+      <p className="flex min-h-8 flex-wrap items-center gap-x-1.5 rounded-sm border border-line px-3 text-body-sm" data-testid="slice-agreement-empty">
+        <span className="font-medium text-fg">Agreement by slice:</span>{' '}
+        <span className="text-muted">{readerCount < 2 ? SLICES_EMPTY : 'Compare readers to see it.'}</span>
+      </p>
+    );
+  }
+  const shown = label !== null && data.slices.byLabel[label] ? label : null;
+  const track = shown === null ? data.slices.all : data.slices.byLabel[shown]!;
+  return (
+    <CollapsibleSection
+      open={open.value}
+      onOpenChange={open.set}
+      title="Agreement by slice"
+      trailing={rowSummary(track)}
+      className="rounded-sm border"
+      data-testid="slice-agreement"
+    >
+      <SliceAgreementView data={data} label={shown} onLabel={setLabel} />
+    </CollapsibleSection>
+  );
+}
+
+/** The open section: the strip of the lowest Dice per slice, and the reader-pair grid (or ranked pairs). */
+export function SliceAgreementView({ data, label, onLabel }: { data: SliceData; label: number | null; onLabel(label: number | null): void }) {
+  const { slices } = data;
+  const readers = slices.readers.length;
+  const track: SliceTrack = label === null ? slices.all : (slices.byLabel[label] ?? { rows: [], mean: NaN });
+  const labelTitle = label === null ? 'All labels' : labelName(label, data.names);
+  const cells: SliceStripCell[] = track.rows.map((r) =>
+    r.oneReader
+      ? { index: r.slice, mark: 'dot', note: ONE_READER }
+      : { index: r.slice, value: r.lowest, note: r.drew.length < readers ? `${pairText(r.pair)}; ${r.drew.length} of ${readers} drew` : pairText(r.pair) }
+  );
+  const rows: SliceStripRow[] = cells.length ? [{ id: 'lowest', label: labelTitle, cells }] : [];
+  const range: [number, number] = track.rows.length ? [track.rows[0]!.slice, track.rows.at(-1)!.slice] : [0, Math.max(0, slices.slices - 1)];
+  const sentence = trackSummary(track);
+  const axis = `Slice numbers run 1 to ${slices.slices} along the series grid's slice axis${data.orientation ? ` (${data.orientation})` : ''}.`;
+  const reference = Number.isFinite(track.mean) ? { value: track.mean, label: `mean ${formatValue(track.mean)}` } : undefined;
+
+  const view = pairView(slices.readers, data.pairs);
+  const means = readerMeans(slices.readers, data.pairs);
+  const outlier = means.length > 2 && means[0]!.mean < means[1]!.mean - 1e-12 ? means[0]! : null;
+  const lowestPair = [...data.pairs].sort((x, y) => x.value - y.value)[0];
+  const pairCaption = `Mean Dice of each pair of readers over the labels either drew.${outlier ? ` ${outlier.reader} agrees least with the others (mean ${formatValue(outlier.mean)}).` : ''}`;
+
+  return (
+    <div className="space-y-4">
+      <ChartFrame
+        title="Lowest Dice by slice"
+        level={4}
+        caption={`Bars: the lowest Dice of any two readers on the slice; dashed line: the whole-volume mean. ${axis}`}
+        table={sliceTable(track)}
+        fileName="reader-agreement-by-slice"
+        actions={
+          slices.labels.length > 1 ? (
+            <Select
+              aria-label="Label for agreement by slice"
+              value={label === null ? 'all' : String(label)}
+              onChange={(e) => onLabel(e.target.value === 'all' ? null : Number(e.target.value))}
+              className="h-7 w-auto"
+            >
+              <option value="all">All labels</option>
+              {slices.labels.map((l) => (
+                <option key={l} value={l}>
+                  {labelName(l, data.names)}
+                </option>
+              ))}
+            </Select>
+          ) : undefined
+        }
+      >
+        <SliceStrip
+          rows={rows}
+          range={range}
+          summary={`Lowest Dice between two readers on each drawn slice, ${labelTitle.toLowerCase()}: ${sentence}.`}
+          rowTitle="Label"
+          valueTitle="Lowest Dice"
+          reference={reference}
+          markTitles={{ solid: 'Lowest Dice', dot: 'One reader only', outline: 'Nobody drew' }}
+          empty="No reader drew this label."
+        />
+      </ChartFrame>
+      {view.kind === 'grid' ? (
+        <ChartFrame title="Agreement between readers" level={4} caption={pairCaption} table={heatGridTable(view.data)} fileName="reader-pair-agreement">
+          <HeatGrid
+            {...view.data}
+            summary={`Mean Dice of each pair of readers${lowestPair ? `; lowest ${formatValue(lowestPair.value)}, ${pairText([lowestPair.a, lowestPair.b])}` : ''}.`}
+            empty="No reader drew any label."
+          />
+        </ChartFrame>
+      ) : (
+        <section className="space-y-2" aria-label="Reader pairs">
+          <h4 className="text-title font-semibold text-fg">Agreement between readers</h4>
+          <p className="text-body-sm text-muted">
+            More than {GRID_READERS} readers: pairs ranked from the lowest mean Dice. {outlier ? `${outlier.reader} agrees least with the others.` : ''}
+          </p>
+          <Table aria-label="Reader pairs ranked by mean Dice">
+            <THead>
+              <tr>
+                <Th numeric>Rank</Th>
+                <Th>Pair</Th>
+                <Th numeric>Mean Dice</Th>
+              </tr>
+            </THead>
+            <tbody>
+              {view.pairs.map((p, i) => (
+                <Tr key={`${p.a}\u0000${p.b}`}>
+                  <Td numeric>{i + 1}</Td>
+                  <Td>{pairText([p.a, p.b])}</Td>
+                  <Td numeric>{f3(p.value)}</Td>
+                </Tr>
+              ))}
+            </tbody>
+          </Table>
+        </section>
       )}
     </div>
   );
