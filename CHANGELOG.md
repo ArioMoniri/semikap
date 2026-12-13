@@ -28,6 +28,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   label list, or a model of one label, Run starts as before. A small test model with five labels
   for the example head and neck CT is in `examples/label-mapping` (intensity bands, test only, not
   a clinical model; `scripts/build_vessel_bands_onnx.py`).
+- **Review › Radiology › Export: label volumes for every segmentation (#131).** The label table is
+  shown for any segmentation, including one drawn by hand with no model run (it used to appear
+  only after a run). Columns: label, volume in mL, slices (first to last, as the stack position
+  the viewer shows; with the slice count when slices in between are empty, "1–154 (3 slices)")
+  and origin: "tool", "tool, edited", "assisted", "hand", or "not recorded" when TAMIAS has no
+  record of how the label was made (the viewer's own brush and tools, or a segmentation opened
+  from a file, a model's DICOM-SEG included). "Copy" puts the table on the clipboard as
+  tab-separated rows, with the label value, voxels and slice count as well. "Save labels file
+  (JSON)" writes `<mask>_seg.labels.json` to keep next to the NIfTI mask: value, name, colour,
+  codes from the label list, voxels, mL, slices along the viewer's stack and along the saved
+  mask's own third axis, and origin per label, the grid's size and spacing, the mask's size and
+  the app version, and nothing about the patient (`tamias.labels.v1`, described in
+  `docs/EVALUATION.md`). Volume is voxels times the voxel volume of the source grid: the file's
+  own affine for a NIfTI or NRRD source (the converted series the viewer shows keeps six
+  decimals), and the distance between slice planes when a stack is tilted. When the slices are
+  unevenly spaced, all lie at one position, or there is one slice only, the table shows voxels
+  with the spacing warning instead of mL. After an edit the table says it is updating until the
+  new numbers are read. The table is read only while the Export step is on screen. The count is
+  done in short chunks; reading the mask from the viewer and checking the origins after an edit
+  are not, and take a moment on a large volume. The NIfTI mask itself is unchanged.
 - **A real, openly licensed chest CT for the examples (part of #143).** `examples/real/chest_ct.nii.gz`
   (2.35 MB, 256 × 196 × 41 voxels at 1.32 × 1.32 × 5 mm, int16 Hounsfield units) is derived from one CT
   series of the collection Lung-PET-CT-Dx in the public archive IDC, licence CC BY 4.0.
