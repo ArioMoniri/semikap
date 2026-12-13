@@ -65,6 +65,7 @@ import type { Comparison } from '../lib/benchmark/comparisons';
 import { ComparisonsList } from './evaluate/ComparisonsList';
 import { ComparisonPage, type ComparisonViews } from './evaluate/ComparisonPage';
 import { NewComparison } from './evaluate/NewComparison';
+import { ManyModelsPage } from './evaluate/ManyModelsPage';
 import { count } from '../lib/ui/format';
 import { downloadText } from '../lib/ui/download';
 import { alignToLabelSchema, labelName, segmentNameMap, type LabelNames } from '../lib/benchmark/label-names';
@@ -1413,6 +1414,14 @@ export function BenchmarkWorkspace({
               onClear={openClear}
             />
           )}
+        </Page>
+
+        <Page
+          active={page === 'many-models'}
+          title="Many models"
+          description="Models scored on the same cases, ranked and tested per dataset, then compared across datasets."
+        >
+          <ManyModelsPage />
         </Page>
 
         <Page active={page === 'tasks'} title="Classification and detection">

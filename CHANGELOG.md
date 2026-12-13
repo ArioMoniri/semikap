@@ -8,9 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Evaluate › Many models (#192).** A new Evaluate page ranks every model scored on the same
+  cases, dataset by dataset: a one-line verdict (Friedman test, Nemenyi groups only when it
+  rejects), a table and a rank diagram. Scores per case, how sure the ranking is, pairs of models
+  (Holm-corrected Wilcoxon) and the cases needed open on request, as do the comparison across
+  datasets (Mann-Whitney U) and the manuscript figures of 0.16.2 (volume agreement, run time,
+  lesions found, tumour inside the liver outline, case features, post-processing). Figures are
+  drawn with the chart kit in the theme's colours. Every figure downloads as a 300-dpi PNG, an SVG
+  or a CSV, and Export saves all figures or the report tables as a zip. Downloads are made from
+  pseudonymised records (the profile's salt): no case id, dataset or file name, or patient id.
+  The page also adds result files exported by 0.16.2 and later (NDJSON or a JSON array), several
+  at once: results already here are skipped, damaged lines and records of a newer version are
+  counted and named by line, and messages name files by position, never by name. Four files of
+  1,700 results each are added and ranked in about 2 s (0.16.2: about 4.5 s).
 - **Multi-model statistics in the code, not yet on a screen (#192).** Ported from 0.16.2: Friedman
   and Nemenyi ranks, Holm-corrected Wilcoxon, Mann-Whitney U across datasets, label groups, NSD,
-  lesion detection, volume agreement and report tables (pseudonymised). A later slice shows them.
+  lesion detection, volume agreement and report tables (pseudonymised). Evaluate › Many models
+  shows them.
   Corrected on the way: exact Wilcoxon and Mann-Whitney tests for small samples, the
   Iman-Davenport F with Nemenyi only after it rejects, an accurate normal tail for every z-based
   p-value, one-to-one lesion matching, structures named from the records rather than by label
