@@ -12,6 +12,8 @@ import { startResultsSync } from './lib/state/results-sync';
 import { migrateSharedProfileData } from './lib/state/profile-migration';
 import { removeLegacyExampleFolders } from './lib/fs/legacy-cleanup';
 import { pruneStaleCachesAtStartup } from './lib/offline/assets';
+import { startNativeOrtBridge } from './lib/inference/native-backend';
+import { useAppStore } from './lib/state/store';
 import '@fontsource-variable/inter/wght.css';
 import './index.css';
 
@@ -20,6 +22,9 @@ startCrashReporting(toast);
 // Desktop: say so when the app could not use its local address (limited mode).
 startDesktopNotices(toast);
 initTheme();
+// Desktop app only: the inference worker runs segmentation models with native ONNX Runtime
+// through this window; the status bar says whether that runtime loaded.
+startNativeOrtBridge({ onStatus: (s) => useAppStore.getState().setNativeOrt(s) });
 // Loaded models join the profile's registry; the open study and last model are remembered.
 startModelRegistrySync();
 // Recent files and stored foundation models used to be shared: they become the Local profile's (once).

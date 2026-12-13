@@ -3,6 +3,7 @@ import { useAppStore } from '../../lib/state/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { getProfile } from '../../lib/workspace/profiles';
 import { PRIVACY_NOTE } from '../../lib/ui/privacy';
+import { segmentationRuntime } from '../../lib/inference/where-models-run';
 import { TimeLeftTracker } from '../../lib/ui/time-left';
 import { StatusDot } from '../ui/Tag';
 import { cn } from '../../lib/ui/cn';
@@ -64,12 +65,15 @@ function useTimeLeft(): string | null {
 }
 
 /**
- * 24px status bar (spec 3.2): compute backend, WASM threading, the running
+ * 24px status bar (spec 3.2): compute backend, WASM threading, where segmentation
+ * models run in the desktop app (native ONNX Runtime or the web view), the running
  * job, active profile, network state, research-use notice and version. It
  * replaces the GPU card, the No-upload badge and the header badges.
  */
 export function StatusBar() {
   const backend = useAppStore((s) => s.backend);
+  const nativeOrt = useAppStore((s) => s.nativeOrt);
+  const runMeta = useAppStore((s) => s.runMeta);
   const progress = useAppStore((s) => s.progress);
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const online = useOnline();
@@ -77,6 +81,8 @@ export function StatusBar() {
   const profile = profileId ? getProfile(profileId) : null;
 
   const threads = backend?.wasmThreads ?? (backend?.crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 1, 8) : 1);
+  // Desktop app: where segmentation models run (native ONNX Runtime, or the web view and why).
+  const segmentation = segmentationRuntime(nativeOrt, runMeta);
   const pct = progress.fraction >= 0 ? ` ${Math.round(progress.fraction * 100)}%` : '';
 
   return (
@@ -108,6 +114,11 @@ export function StatusBar() {
             ) : (
               <StatusDot status="warning">CPU 1 thread</StatusDot>
             )}
+          </Item>
+        )}
+        {segmentation && (
+          <Item title={segmentation.title}>
+            <StatusDot status={segmentation.status}>{segmentation.label}</StatusDot>
           </Item>
         )}
         {/* With #168's flat row (#136 reconcile): percentage first and never cut ("27% inference"), the stage

@@ -45,6 +45,7 @@ import { RUN_MODEL_EVENT } from '../lib/ui/commands';
 import { offlineExplanation } from '../lib/offline/assets';
 import { holdFocus } from '../lib/ui/focus';
 import { getEntry } from '../lib/registry/registry';
+import { providerLabel } from '../lib/inference/where-models-run';
 
 /** The mapping a run uses: the rows the reader confirmed, and the list they are for. */
 interface RunMapping {
@@ -215,7 +216,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
       });
       const tDone = performance.now();
       const timings = { readMs, ...res.timings, renderMs: tDone - tRender, totalMs: tDone - t0 };
-      setRunMeta({ provider: res.provider, attempted: res.attempted, startedAt, timings });
+      setRunMeta({ provider: res.provider, attempted: res.attempted, startedAt, timings, ...(res.nativeError ? { nativeError: res.nativeError } : {}) });
       if (profileId) {
         void logRun(profileId, backend, {
           at: startedAt,
@@ -241,7 +242,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         active: false,
         stage: 'done',
         fraction: 1,
-        message: `on ${res.provider} in ${(res.elapsedMs / 1000).toFixed(1)} s · input ${input.axes}${
+        message: `on ${providerLabel(res.provider)} in ${(res.elapsedMs / 1000).toFixed(1)} s · input ${input.axes}${
           model.manifest.orientation === 'native' || !model.manifest.orientation ? ' (native)' : ''
         }`,
       });

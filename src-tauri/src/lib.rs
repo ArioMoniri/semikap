@@ -3,7 +3,8 @@
 // The Tauri shell embeds the same Vite-built TAMIAS frontend as the PWA. The
 // only difference is that the user gets a real OS application window with no
 // browser chrome and no need to install/start a server. Inference still runs
-// 100% locally inside the embedded WebView (WebGPU on macOS, Windows, Linux).
+// 100% locally: in the embedded WebView, or for segmentation models in this
+// process with native ONNX Runtime (native_ort.rs), falling back to the WebView.
 //
 // The auto-updater is wired in via the official Tauri updater plugin. It
 // polls a manifest URL (configured in tauri.conf.json's `plugins.updater`),
@@ -18,6 +19,7 @@
 // "Desktop app origin".
 
 mod localhost;
+pub mod native_ort;
 
 use std::fs;
 use std::path::PathBuf;
@@ -147,7 +149,13 @@ pub fn run() {
             create_main_window(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![take_native_crashes])
+        .invoke_handler(tauri::generate_handler![
+            take_native_crashes,
+            native_ort::ort_available,
+            native_ort::ort_create,
+            native_ort::ort_run,
+            native_ort::ort_release,
+        ])
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_shell::init())

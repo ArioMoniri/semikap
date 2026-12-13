@@ -1,0 +1,10 @@
+# Native ONNX Runtime (src/native_ort.rs). The app page is served from
+# http://127.0.0.1 (src/localhost.rs), which Tauri treats as remote, so these
+# commands are refused unless a capability allows them. They take model bytes
+# and float32 tiles from the page and give tiles back; none opens a file or a
+# connection.
+
+[[permission]]
+identifier = "allow-native-ort"
+description = "Run segmentation models with ONNX Runtime in the app process instead of the web view."
+commands.allow = ["ort_available", "ort_create", "ort_run", "ort_release"]
