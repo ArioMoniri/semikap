@@ -656,6 +656,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Evaluate reads a DICOM-SEG reference correctly (#174).** A DICOM-SEG given as the reference
+  in Score cases was read in frame order, ignoring where each frame lies, and an 8-bit SEG was read
+  as FRACTIONAL, so the LABELMAP SEG that TAMIAS itself exports came out empty: the same model
+  result scored Dice 0.000 against its own SEG. Now BINARY (1 bit), FRACTIONAL (at or above half of
+  the Maximum Fractional Value) and LABELMAP (8 or 16 bits, the value is the segment number) are
+  each read by their own rule, uncompressed or RLE; several segments per file keep their numbers
+  and names; every frame is placed by its own position and orientation and the result is put on the
+  open series' grid, so frames in any order and left-out empty slices are handled. The slice step
+  is Spacing Between Slices (or the frames' own even step when the header value is off by rounding,
+  under 0.5 %), else the open series' step when the frames lie on its slices, else the
+  step from the gaps between frames (the load message says which was inferred); Slice Thickness is
+  not taken as a step. A SEG is refused with one plain sentence, never scored on a guess, when its
+  geometry is missing or inconsistent (no positions, Dimension Index Values only, frames at one
+  position, uneven or mismatched spacing), when its pixel data or an RLE frame is cut short or
+  damaged (checked before memory is allocated, with a 268-million-voxel cap), when one segment lies
+  entirely inside another, or when it is big-endian or deflated. Partial overlaps and a SEG that
+  names no series to check are read with a note. Round trip on both CTs in
+  `examples/`, opened as NIfTI and as DICOM: Dice 1.000 (`e2e/seg-reference.spec.ts`,
+  `tests/dicom-seg-geometry.test.ts`, `tests/dicom-seg-review.test.ts`, and
+  `tests/dicom-seg-real-ct.test.ts` against an independent nearest-neighbour resampling of both
+  CTs; rules in docs/EVALUATION.md).
+  **Run again:** any evaluation whose reference was a DICOM-SEG file (Score cases with a `.dcm`
+  SEG as ground truth, and the leaderboard rows made from it). NIfTI, RTSTRUCT, viewer and
+  model-result references are not affected.
 - **Review › Radiology: the viewer keeps its layout, and the image keeps its room (#139).** Leaving
   Review with a study open and coming back no longer breaks the viewer: its columns went from
   33 / 754 / 280 px to 787 / 271 / 9 px and stayed that way, with the image in a narrow strip. A

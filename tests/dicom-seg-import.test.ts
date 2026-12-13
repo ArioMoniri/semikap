@@ -19,6 +19,8 @@ function segFile(segments: Array<Record<string, unknown>>): Uint8Array {
   const frame = (segment: number, z: number) => ({
     SegmentIdentificationSequence: [{ ReferencedSegmentNumber: segment }],
     FrameContentSequence: [{ DimensionIndexValues: [segment, z] }],
+    // Placed by its position (issue #174): slice z at 3 mm per slice.
+    PlanePositionSequence: [{ ImagePositionPatient: [0, 0, 3 * (z - 1)] }],
   });
   dict.dict = dcmjs.data.DicomMetaDictionary.denaturalizeDataset({
     SOPClassUID: SEG_STORAGE,
@@ -35,6 +37,12 @@ function segFile(segments: Array<Record<string, unknown>>): Uint8Array {
     PixelRepresentation: 0,
     SegmentationType: 'FRACTIONAL',
     SegmentSequence: segments,
+    SharedFunctionalGroupsSequence: [
+      {
+        PlaneOrientationSequence: [{ ImageOrientationPatient: [1, 0, 0, 0, 1, 0] }],
+        PixelMeasuresSequence: [{ PixelSpacing: [1, 1], SliceThickness: 3 }],
+      },
+    ],
     PerFrameFunctionalGroupsSequence: [frame(1, 1), frame(2, 2)],
     PixelData: [new Uint8Array([255, 0, 0, 0, 0, 0, 0, 255]).buffer],
     _vrMap: { PixelData: 'OB' },
@@ -51,6 +59,7 @@ describe('readDicomSeg', () => {
       ])
     );
     expect(out.dims).toEqual([2, 2, 2]);
+    expect(out.spacing).toEqual([1, 1, 3]);
     expect(Array.from(out.mask)).toEqual([1, 0, 0, 0, 0, 0, 0, 2]);
     expect(out.segmentNames).toEqual({ 1: 'liver', 2: 'tumour' });
   });

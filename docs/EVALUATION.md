@@ -550,6 +550,72 @@ implemented from the publications cited below, not from any other tool's code.
 | What is the reference when there are several readers? | Majority vote, intersection, union, STAPLE | `buildConsensus`, `src/lib/consensus/fusion.ts` |
 | Is a model within reader variability? | Model's mean Dice against the range of reader-pair means on the same cases; paired difference with a t interval | `src/lib/agreement/reader-band.ts` |
 
+### Reference masks: NIfTI, DICOM-SEG and RTSTRUCT
+
+Evaluate → Score cases takes the reference ("ground truth") from the viewer, from
+another model's result, or from a file: NIfTI (`.nii`, `.nii.gz`), DICOM-SEG or
+RTSTRUCT (`.dcm`). Every reference is put on the grid of the series open in the
+viewer before it is scored, through patient coordinates, so it lines up voxel for
+voxel with the model result.
+
+A DICOM-SEG is read by its own rules (`src/lib/datasets/dicom-seg-import.ts`):
+
+| Segmentation Type | Pixels | In the segment |
+|---|---|---|
+| BINARY | 1 bit, packed across frames (8 bits from some writers) | any value above 0 |
+| FRACTIONAL | 8 bits | at or above half of the Maximum Fractional Value (255 if not given): 128 of 255 |
+| LABELMAP | 8 or 16 bits (what TAMIAS and OHIF export) | the value is the segment number; 0 is none |
+
+- Each segment's Segment Number is its label value, and its Segment Label is the name
+  shown in the scores. A reference holds one label per voxel, so where segments overlap
+  the higher number is kept, and the message after loading says how many voxels that
+  was. If one segment lies entirely inside another, so that it would vanish, the file is
+  refused and the message asks for the segments as separate files.
+- Every frame is placed by its own Image Position and Image Orientation (the frame's
+  functional group, else the shared one), never by the order of the frames. Frames can
+  come in any order, and slices left out of the file (often the empty ones) are empty.
+  The frames are then resampled onto the open series by nearest neighbour.
+- The slice step is worked out in this order:
+  1. Spacing Between Slices, when the file gives it. A value rounded when it was
+     written (0.703125 printed as 0.703) adds up to a visible error over a long stack,
+     so when the frames lie on one even step less than 0.5 % from it, that step is used
+     and the message after loading gives both numbers. If the frame positions are further
+     off (1 % or more), the file is refused.
+  2. Otherwise, when the frames lie on the open series' grid (same orientation and
+     pixel spacing, on its pixels and on its slices), the open series' step. If that
+     leaves slices with no frame between the first and the last, they are read as empty
+     and the message after loading says so.
+  3. Otherwise the step is taken from the gaps between the frames (the span divided
+     into whole steps of about the smallest gap), and the message after loading gives
+     the step it used. If the frames do not fall on whole steps, the file is refused.
+
+  Slice Thickness is not used as the step: a slice can be thicker or thinner than the
+  distance between slices. It is only used to tell that frames one thickness apart
+  form a coarser stack than the open series, so that they are not read with gaps.
+- A SEG is refused, with one sentence that says why and what to do instead (for a
+  file whose geometry cannot be worked out: export it again from the program that made
+  it, or save it as NIfTI), when:
+  - it was made for another series or frame of reference than the open one;
+  - a frame has no position, or the file gives no orientation or pixel spacing (Dimension
+    Index Values alone do not say where a frame lies);
+  - its frames differ in orientation, pixel spacing or Spacing Between Slices, are
+    shifted against each other, or two frames of one segment lie at the same position;
+  - its pixel data is shorter than its frames need, or an RLE frame is cut short or
+    damaged (a file cut short when copied is refused, not read as partly empty);
+  - it holds more than 268 million voxels, or uses a segment number above 255;
+  - it has no frames or no Rows and Columns, does not say its Segmentation Type, or its
+    bits per pixel do not fit that type;
+  - it is big-endian, deflate-compressed, compressed other than RLE Lossless, or 1-bit
+    and RLE-compressed.
+- When the SEG names neither its source series nor a frame of reference that can be
+  compared with the open one, it is placed by its positions alone, and the message after
+  loading asks you to check that it belongs to this study.
+- Uncompressed (implicit or explicit little endian) and RLE Lossless files are read.
+
+Before issue #174, DICOM-SEG references were read in frame order and an 8-bit SEG as
+FRACTIONAL, so a SEG exported by TAMIAS scored Dice 0. Scores against a DICOM-SEG
+reference made before that fix should be run again.
+
 ### Label schemas
 
 Readers and models often number the same structure differently. A label schema
