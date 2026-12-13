@@ -20,7 +20,7 @@ interface Box {
 /**
  * A segmentation made in the viewer itself, as its brush does: OHIF creates
  * the labelmap and the voxels are set in its slice images. TAMIAS did not
- * write it, so its labels count as drawn by hand.
+ * write it, so it has no record of how its labels were made: "not recorded".
  */
 async function drawByHand(frame: Frame, name: string, segments: { index: number; label: string }[], boxes: Box[]): Promise<string> {
   return frame.evaluate(
@@ -77,6 +77,69 @@ const VESSEL_VOXELS = 10 * 5 * 3;
  * change by a byte.
  */
 const NIFTI_SHA256 = '2a5e8a593a819525cdd830ab13a680b799d68bb0b30aa9c75dc2f59de0e7aa04';
+
+/** Set `value` on a box of voxels on viewer slices `slices` of an existing segmentation, as a brush stroke does. */
+async function paintMore(frame: Frame, value: number, slices: number[], x: [number, number], y: [number, number]): Promise<void> {
+  await frame.evaluate(
+    ({ value, slices, x, y }) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      const s = w.services;
+      const seg = s.segmentationService.getSegmentations()[0];
+      const lm = seg.representationData.Labelmap;
+      const vpId = s.viewportGridService.getActiveViewportId();
+      const ds = s.displaySetService.getDisplaySetByUID(s.viewportGridService.getDisplaySetsUIDsForViewport(vpId)[0]);
+      const refIndex = new Map<string, number>(ds.imageIds.map((imageId: string, k: number) => [imageId, k]));
+      lm.imageIds.forEach((segImageId: string, idx: number) => {
+        const ref = lm.referencedImageIds?.[idx];
+        const k = ref !== undefined ? refIndex.get(ref) ?? -1 : idx;
+        if (!slices.includes(k)) return;
+        const img = w.cornerstone.cache.getImage(segImageId);
+        const px = img.voxelManager ? img.voxelManager.getScalarData() : img.getPixelData();
+        const cols: number = img.columns ?? img.width;
+        for (let yy = y[0]; yy <= y[1]; yy++) for (let xx = x[0]; xx <= x[1]; xx++) px[yy * cols + xx] = value;
+      });
+      w.cornerstoneTools.segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(seg.segmentationId);
+    },
+    { value, slices, x, y }
+  );
+}
+
+/**
+ * Where each label is in a saved NIfTI-1 mask (8-bit): its voxels and the
+ * slices along the array's third axis that hold it, numbered from 1.
+ */
+function niftiLabelSlices(file: Buffer): Map<number, { voxels: number; slices: number[] }> {
+  const raw = file[0] === 0x1f ? gunzipSync(file) : file;
+  const v = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  const [nx, ny, nz] = [v.getInt16(42, true), v.getInt16(44, true), v.getInt16(46, true)];
+  expect(v.getInt16(70, true)).toBe(2); // DT_UINT8
+  const offset = v.getFloat32(108, true);
+  const out = new Map<number, { voxels: number; slices: Set<number> }>();
+  for (let k = 0; k < nz; k++) {
+    const slice = raw.subarray(offset + k * nx * ny, offset + (k + 1) * nx * ny);
+    for (const value of slice) {
+      if (!value) continue;
+      const e = out.get(value) ?? { voxels: 0, slices: new Set<number>() };
+      e.voxels++;
+      e.slices.add(k + 1);
+      out.set(value, e);
+    }
+  }
+  return new Map([...out].map(([k, e]) => [k, { voxels: e.voxels, slices: [...e.slices].sort((a, b) => a - b) }]));
+}
+
+/** The labels file and the NIfTI mask beside it agree on the voxels and on the mask slices that hold each label. */
+function expectFileMatchesMask(file: { labels: { value: number; voxels: number; mask: { firstSlice: number | null; lastSlice: number | null; sliceCount: number } }[] }, nifti: Buffer) {
+  const onMask = niftiLabelSlices(nifti);
+  for (const l of file.labels) {
+    const m = onMask.get(l.value);
+    expect(l.voxels, `label ${l.value} voxels`).toBe(m?.voxels ?? 0);
+    expect(l.mask, `label ${l.value} slices on the mask`).toEqual(
+      m ? { firstSlice: m.slices[0], lastSlice: m.slices[m.slices.length - 1], sliceCount: m.slices.length } : { firstSlice: null, lastSlice: null, sliceCount: 0 }
+    );
+  }
+}
 
 /** Voxel volume in mm³ of a NIfTI-1 file: |det| of its srow matrix. */
 function niftiVoxelMm3(file: Buffer): number {
@@ -151,12 +214,17 @@ test.describe('label volumes in Export', () => {
     // 2.0760655 mL and 150 voxels are 0.0778525 mL.
     const voxMm3 = niftiVoxelMm3(readFileSync('examples/CT_AVM.nii.gz'));
     expect(voxMm3).toBeCloseTo(0.519016, 5);
+    // TAMIAS did not see these drawn, so their origin is not recorded (never "hand").
+    // Lined up on the point: "2.08" is padded with a figure space to the three places of "0.078".
     expect(await tableRows(page)).toEqual([
-      ['Lesion', '2.08', '41–50', 'hand'],
-      ['Vessel', '0.078', '61–64', 'hand'],
+      ['Lesion', '2.08', '41–50', 'not recorded'],
+      ['Vessel', '0.078', '61–64 (3 slices)', 'not recorded'],
     ]);
-    // Screen readers get the range and the slice count in words.
-    await expect(table.locator('tbody tr').nth(1).locator('td').nth(2)).toContainText('slices 61 to 64, on 3');
+    // Screen readers get the range and the slice count in words, and the voxels with the volume.
+    await expect(table.locator('tbody tr').nth(1).locator('td').nth(2)).toContainText('slices 61 to 64, on 3 slices');
+    await expect(table.locator('tbody tr').nth(1).locator('td').nth(1)).toContainText('150 voxels');
+    const volumes = await table.locator('tbody tr td:nth-child(2) [data-cell]').allTextContents();
+    expect(volumes).toEqual(['2.08\u2007', '0.078']);
     await expect(panel.getByText(/Research use only; not for clinical decisions/)).toBeVisible();
 
     // The four columns fit the panel at its default width: nothing to scroll sideways.
@@ -173,8 +241,8 @@ test.describe('label volumes in Export', () => {
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     expect(copied.split('\n')).toEqual([
       'Value\tLabel\tVoxels\tVolume (mL)\tFirst slice\tLast slice\tSlices\tOrigin',
-      '1\tLesion\t4000\t2.0761\t41\t50\t10\thand',
-      '2\tVessel\t150\t0.0779\t61\t64\t3\thand',
+      '1\tLesion\t4000\t2.0761\t41\t50\t10\tnot recorded',
+      '2\tVessel\t150\t0.0779\t61\t64\t3\tnot recorded',
     ]);
 
     // Labels file: what each value means, and nothing about the patient.
@@ -192,8 +260,9 @@ test.describe('label volumes in Export', () => {
       firstSlice: 41,
       lastSlice: 50,
       sliceCount: 10,
-      origin: 'manual',
+      origin: 'not-recorded',
     });
+    expect(file.labels[0].algorithm).toBeUndefined();
     // Exactly the file's own voxel size: not the six decimals of the converted series the viewer shows.
     expect(file.labels[0].volumeMl).toBeCloseTo((LESION_VOXELS * voxMm3) / 1000, 10);
     expect(file.grid.voxelVolumeMm3).toBeCloseTo(voxMm3, 10);
@@ -206,6 +275,49 @@ test.describe('label volumes in Export', () => {
     await panel.getByRole('button', { name: /Save NIfTI/ }).click();
     const nifti = gunzipSync(await savedFile(page, /^CT_AVM_Reader_1_seg\.nii\.gz$/));
     expect(createHash('sha256').update(nifti).digest('hex')).toBe(NIFTI_SHA256);
+    // The file says where each label is in that mask: the CT's file runs feet to head, the viewer head to feet.
+    expect(file.mask.size).toEqual([256, 242, 154]);
+    expect(file.labels[0].mask).toEqual({ firstSlice: 105, lastSlice: 114, sliceCount: 10 });
+    expectFileMatchesMask(file, nifti);
+  });
+
+  test('a label on slices 1, 6 and 154 shows its slice count; the file agrees with the mask; an edit shows the table updating', async ({ page }) => {
+    await captureSaves(page);
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    const frame = await openCtAvm(page);
+    await drawByHand(frame, 'Gaps', [{ index: 1, label: 'Nodule' }], [{ index: 1, slices: [0, 5, 153], x: [100, 104], y: [100, 103] }]);
+
+    const panel = await openExport(page);
+    const table = panel.getByRole('table', { name: 'Label volumes' });
+    await expect(table.locator('tbody tr')).toHaveCount(1, { timeout: 30_000 });
+    // The range alone would read as 154 slices: the count is on screen, not only in a tooltip.
+    await expect.poll(async () => (await tableRows(page))[0]?.[2]).toBe('1–154 (3 slices)');
+    const cell = table.locator('tbody tr').first().locator('td').nth(2);
+    await expect(cell).toBeVisible();
+    await expect(cell.getByText('1–154 (3 slices)')).toBeVisible();
+    await expect(cell).toContainText('slices 1 to 154, on 3 slices');
+    await expect(table).toHaveAttribute('aria-busy', 'false');
+
+    // The labels file and the NIfTI mask saved beside it name the same slices.
+    await panel.getByRole('button', { name: /labels file/i }).click();
+    const file = JSON.parse((await savedFile(page, /^CT_AVM_Gaps_seg\.labels\.json$/)).toString('utf8'));
+    expect(file.labels[0]).toMatchObject({ voxels: 60, firstSlice: 1, lastSlice: 154, sliceCount: 3 });
+    await panel.getByRole('button', { name: /Save NIfTI/ }).click();
+    const nifti = await savedFile(page, /^CT_AVM_Gaps_seg\.nii\.gz$/);
+    // Viewer slices 1, 6 and 154 are slices 154, 149 and 1 of the mask.
+    expect(niftiLabelSlices(nifti).get(1)?.slices).toEqual([1, 149, 154]);
+    expect(file.labels[0].mask).toEqual({ firstSlice: 1, lastSlice: 154, sliceCount: 3 });
+    expectFileMatchesMask(file, nifti);
+
+    // An edit: from the change until the re-read lands, the table says it is updating.
+    await paintMore(frame, 1, [76], [100, 104], [100, 103]);
+    await expect(table).toHaveAttribute('aria-busy', 'true');
+    await expect(panel.getByText(/Updating: the viewer changed/)).toBeVisible();
+    await expect(table).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 });
+    await expect(panel.getByText(/Read from the viewer, so your edits are included/)).toBeVisible();
+    expect((await tableRows(page))[0]?.[2]).toBe('1–154 (4 slices)');
   });
 
   test('a model result reads "tool", and "tool, edited" once a voxel is changed', async ({ page }) => {
@@ -230,6 +342,8 @@ test.describe('label volumes in Export', () => {
     await expect.poll(async () => (await tableRows(page))[0]?.[3]).toBe('tool');
     const before = (await tableRows(page))[0]!;
     expect(before[0]).toBe('bright_voxels');
+    // The threshold model leaves slices out: the range shows the slice count.
+    expect(before[2]).toMatch(/^\d+–154 \(\d+ slices\)$/);
 
     // Erase one labelled voxel, as the eraser does.
     await frame.evaluate(() => {
@@ -247,6 +361,52 @@ test.describe('label volumes in Export', () => {
       w.cornerstoneTools.segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(seg.segmentationId);
     });
     await expect.poll(async () => (await tableRows(page))[0]?.[3], { timeout: 30_000 }).toBe('tool, edited');
+  });
+
+  test('a model result saved as DICOM-SEG and opened again reads "not recorded", not "hand"', async ({ page }) => {
+    page.on('dialog', (d) => void d.accept());
+    await captureSaves(page);
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    let frame = await openCtAvm(page);
+    const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8'));
+    manifest.spacing = [0.72, 0.721, 1];
+    await page.getByRole('tab', { name: 'Run' }).click();
+    await addModelInReview(page, [
+      example('threshold_seg.onnx'),
+      { name: 'threshold_seg.json', base64: Buffer.from(JSON.stringify(manifest)).toString('base64') },
+    ]);
+    const run = page.getByRole('button', { name: 'Run model on this series' });
+    await expect(run).toBeEnabled({ timeout: 60_000 });
+    await run.click();
+    await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 180_000 });
+    let panel = await openExport(page);
+    await expect(panel.getByRole('table', { name: 'Label volumes' }).locator('tbody tr')).toHaveCount(1, { timeout: 60_000 });
+    await expect.poll(async () => (await tableRows(page))[0]?.[3]).toBe('tool');
+    const before = (await tableRows(page))[0]!;
+
+    // Save the result as DICOM-SEG with the series it refers to, and open both again.
+    await panel.getByRole('button', { name: /DICOM-SEG/ }).click();
+    const seg = await savedFile(page, /_seg\.dcm$/);
+    await panel.getByRole('button', { name: /Converted DICOM series/ }).click();
+    const series = unzipStored(await savedFile(page, /__dicom_series\.zip$/));
+    await page.getByRole('tab', { name: 'Open' }).click();
+    await dropFiles(page.getByTestId('image-dropzone'), [...series, { name: 'model_seg.dcm', base64: seg.toString('base64') }]);
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText('series 1', { timeout: 180_000 });
+    frame = await ohifFrame(page);
+    await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+    await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 180_000 });
+
+    panel = await openExport(page);
+    await expect(panel.getByRole('table', { name: 'Label volumes' }).locator('tbody tr')).toHaveCount(1, { timeout: 60_000 });
+    // The same voxels as the run; TAMIAS did not write this segmentation, so it does not claim to know who made it.
+    await expect.poll(async () => (await tableRows(page))[0]?.[3], { timeout: 30_000 }).toBe('not recorded');
+    const after = (await tableRows(page))[0]!;
+    expect(after.slice(0, 3)).toEqual(before.slice(0, 3));
+    await panel.getByRole('button', { name: /labels file/i }).click();
+    const file = JSON.parse((await savedFile(page, /\.labels\.json$/)).toString('utf8'));
+    expect(file.labels[0]).toMatchObject({ name: 'bright_voxels', origin: 'not-recorded' });
+    expect(file.labels[0].origin).not.toBe('manual');
   });
 
   test('a series with uneven slice spacing shows voxels instead of mL, with the spacing warning', async ({ page }) => {
@@ -273,8 +433,8 @@ test.describe('label volumes in Export', () => {
     await expect(table.locator('tbody tr')).toHaveCount(2, { timeout: 30_000 });
     await expectHeaders(table, ['Label', 'Voxels', 'Slices', 'Origin']);
     expect(await tableRows(page)).toEqual([
-      ['Lesion', LESION_VOXELS.toLocaleString('en'), '41–50', 'hand'],
-      ['Vessel', VESSEL_VOXELS.toLocaleString('en'), '61–64', 'hand'],
+      ['Lesion', LESION_VOXELS.toLocaleString('en'), '41–50', 'not recorded'],
+      ['Vessel', VESSEL_VOXELS.toLocaleString('en'), '61–64 (3 slices)', 'not recorded'],
     ]);
     await expect(panel.getByRole('note').filter({ hasText: /Slice spacing in this series is not uniform/ })).toBeVisible();
     await expect(panel.getByText(/Volumes are left out/)).toBeVisible();

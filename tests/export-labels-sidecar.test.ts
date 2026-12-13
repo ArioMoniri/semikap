@@ -66,11 +66,21 @@ const SCHEMA: LabelSchema = {
   ],
 };
 
+/** The same label map with its slices in the other order, as a NIfTI mask can hold them against the viewer's stack. */
+function reversed(map: Uint8Array, dims: readonly number[]): Uint8Array {
+  const per = dims[0]! * dims[1]!;
+  const out = new Uint8Array(map.length);
+  for (let k = 0; k < dims[2]!; k++) out.set(map.subarray(k * per, (k + 1) * per), (dims[2]! - 1 - k) * per);
+  return out;
+}
+
 function input(over: Partial<LabelsSidecarInput> = {}): LabelsSidecarInput {
   return {
     appVersion: '0.15.0',
     grid: GRID,
     stats: labelStats(labels(), GRID, SEGMENTS),
+    // The mask saved beside the file: here its slices run the other way.
+    mask: { dims: GRID.dims, stats: labelStats(reversed(labels(), GRID.dims), { dims: GRID.dims, spacing: null }, SEGMENTS) },
     origins: ORIGINS,
     details: labelDetails(SEGMENTS, { schema: SCHEMA }),
     ...over,
@@ -90,6 +100,7 @@ describe('buildLabelsSidecar', () => {
         voxelVolumeMm3: 0.5,
         sliceDirection: [0, 0, -1],
       },
+      mask: { size: [4, 3, 5] },
       labels: [
         {
           value: 1,
@@ -105,6 +116,8 @@ describe('buildLabelsSidecar', () => {
           firstSlice: 1,
           lastSlice: 2,
           sliceCount: 2,
+          // Viewer slices 1 and 2 of 5 are slices 5 and 4 of the mask.
+          mask: { firstSlice: 4, lastSlice: 5, sliceCount: 2 },
           origin: 'automatic',
           algorithm: { name: 'Liver model', version: '1.2' },
         },
@@ -121,6 +134,7 @@ describe('buildLabelsSidecar', () => {
           firstSlice: 3,
           lastSlice: 5,
           sliceCount: 2,
+          mask: { firstSlice: 1, lastSlice: 3, sliceCount: 2 },
           origin: 'semi-automatic',
           algorithm: { name: 'Liver model', version: '1.2' },
         },
@@ -133,6 +147,7 @@ describe('buildLabelsSidecar', () => {
           firstSlice: null,
           lastSlice: null,
           sliceCount: 0,
+          mask: { firstSlice: null, lastSlice: null, sliceCount: 0 },
           origin: 'manual',
         },
       ],
@@ -147,10 +162,34 @@ describe('buildLabelsSidecar', () => {
     expect(file.labels.map((l) => l.voxels)).toEqual([3, 2, 0]);
   });
 
-  it('counts labels nobody recorded an origin for as drawn by hand', () => {
+  it('writes "not-recorded", never "manual", for labels nobody recorded an origin for', () => {
+    // The viewer's brush and tools, or a segmentation opened from a file: TAMIAS did not see them made.
     const file = buildLabelsSidecar(input({ origins: new Map(), details: new Map() }));
-    expect(file.labels.map((l) => l.origin)).toEqual(['manual', 'manual', 'manual']);
+    expect(file.labels.map((l) => l.origin)).toEqual(['not-recorded', 'not-recorded', 'not-recorded']);
     expect(file.labels.every((l) => !('algorithm' in l) && !('codes' in l) && l.color === null)).toBe(true);
+    expect(parseLabelsSidecar(JSON.parse(labelsSidecarJson(file)))).toEqual(file);
+  });
+
+  it('keeps "manual" for a label recorded as drawn by hand, and names the tool of an assisted one', () => {
+    const sam = { name: 'SAM', version: '2.1', type: 'SEMIAUTOMATIC' as const };
+    const file = buildLabelsSidecar(
+      input({ origins: new Map<number, SegmentOrigin>([[1, { type: 'MANUAL' }], [2, { type: 'SEMIAUTOMATIC', algorithm: sam }]]) })
+    );
+    expect(file.labels.map((l) => l.origin)).toEqual(['manual', 'semi-automatic', 'not-recorded']);
+    expect(file.labels[1]!.algorithm).toEqual({ name: 'SAM', version: '2.1' });
+  });
+
+  it('names a segment with a blank name after its value, so the reader accepts the file', () => {
+    const segments = [{ index: 1, label: '' }, { index: 2, label: ' ' }];
+    const file = buildLabelsSidecar(input({ stats: labelStats(labels(), GRID, segments), mask: undefined }));
+    expect(file.labels.map((l) => l.name)).toEqual(['Label 1', 'Label 2']);
+    expect(() => parseLabelsSidecar(JSON.parse(labelsSidecarJson(file)))).not.toThrow();
+  });
+
+  it('without a separate mask grid, the mask is the viewer grid', () => {
+    const file = buildLabelsSidecar(input({ mask: undefined }));
+    expect(file.mask.size).toEqual([4, 3, 5]);
+    expect(file.labels.map((l) => l.mask)).toEqual(file.labels.map((l) => ({ firstSlice: l.firstSlice, lastSlice: l.lastSlice, sliceCount: l.sliceCount })));
   });
 
   it('is plain JSON that reads back the same', () => {
@@ -219,6 +258,81 @@ describe('parseLabelsSidecar (the schema)', () => {
     expect(() => parseLabelsSidecar(withCodeKey)).toThrow(/note/);
   });
 
+  it('rejects a DICOM patient attribute added at any level (the key lists are exact)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const levels: Array<[string, (f: Record<string, any>) => Record<string, unknown>]> = [
+      ['the file', (f) => f],
+      ['app', (f) => f.app],
+      ['grid', (f) => f.grid],
+      ['mask', (f) => f.mask],
+      ['labels[0]', (f) => f.labels[0]],
+      ['labels[0].mask', (f) => f.labels[0].mask],
+      ['labels[0].codes', (f) => f.labels[0].codes],
+      ['labels[0].codes.type', (f) => f.labels[0].codes.type],
+      ['labels[0].algorithm', (f) => f.labels[0].algorithm],
+    ];
+    for (const [where, at] of levels) {
+      for (const key of ['patientName', 'PatientID', 'StudyInstanceUID', 'seriesDescription']) {
+        const f = good();
+        at(f)[key] = 'x';
+        expect(() => parseLabelsSidecar(f), `${key} in ${where}`).toThrow(new RegExp(`${where.replace(/[[\].]/g, '\\$&')} has an unknown key "${key}"`));
+      }
+    }
+  });
+
+  it('needs the keys a reader relies on', () => {
+    const without = (path: string[]) => {
+      const f = good();
+      let at = f as Record<string, unknown>;
+      for (const p of path.slice(0, -1)) at = at[p] as Record<string, unknown>;
+      delete at[path[path.length - 1]!];
+      return () => parseLabelsSidecar(f);
+    };
+    expect(without(['mask'])).toThrow(/mask/);
+    expect(without(['grid', 'sliceDirection'])).toThrow(/sliceDirection/);
+    expect(without(['labels', '0', 'mask'])).toThrow(/mask/);
+    expect(without(['labels', '0', 'sliceCount'])).toThrow(/sliceCount/);
+  });
+
+  it('rejects numbers that do not agree with each other or are out of range', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    type F = { grid: Record<string, unknown>; mask: Record<string, unknown>; labels: Record<string, any>[] };
+    const bad = (edit: (f: F) => void) => {
+      const f = good() as unknown as F;
+      edit(f);
+      return () => parseLabelsSidecar(f);
+    };
+    // More voxels than the grid has (4 × 3 × 5 = 60).
+    expect(bad((f) => (f.labels[0]!.voxels = 61))).toThrow(/voxels/);
+    // A volume that does not follow from the voxels.
+    expect(bad((f) => (f.labels[0]!.volumeMl = 7))).toThrow(/volumeMl/);
+    // A voxel volume larger than the spacings allow, or far smaller.
+    expect(bad((f) => (f.grid.voxelVolumeMm3 = 5))).toThrow(/voxelVolumeMm3/);
+    expect(bad((f) => (f.grid.voxelVolumeMm3 = 0.01))).toThrow(/voxelVolumeMm3/);
+    // On more slices than it has voxels.
+    expect(bad((f) => ((f.labels[1]!.voxels = 1), (f.labels[1]!.volumeMl = 0.0005)))).toThrow(/sliceCount/);
+    // A label value no label map holds (8 or 16 bits).
+    expect(bad((f) => (f.labels[0]!.value = 2 ** 60))).toThrow(/value/);
+    expect(bad((f) => (f.labels[0]!.value = 65536))).toThrow(/value/);
+    // A direction that is not a unit vector.
+    expect(bad((f) => (f.grid.sliceDirection = [0, 0, 0]))).toThrow(/sliceDirection/);
+    expect(bad((f) => (f.grid.sliceDirection = [0, 0.5, 0.5]))).toThrow(/sliceDirection/);
+    // A grid too large to be a series.
+    expect(bad((f) => (f.grid.size = [4, 3, 2 ** 40]))).toThrow(/size/);
+    // A mask grid with another number of voxels than the series grid.
+    expect(bad((f) => (f.mask.size = [4, 3, 6]))).toThrow(/mask\.size/);
+    // Mask slices outside the mask, or not matching the voxels.
+    expect(bad((f) => (f.labels[0]!.mask.lastSlice = 6))).toThrow(/mask\.lastSlice/);
+    expect(bad((f) => (f.labels[2]!.mask.firstSlice = 1))).toThrow(/mask/);
+    expect(bad((f) => (f.labels[0]!.mask.sliceCount = 3))).toThrow(/mask\.sliceCount/);
+  });
+
+  it('refuses a file with more labels than a label map can hold, before reading them', () => {
+    const f = good() as { labels: unknown[] };
+    f.labels = new Array(65536).fill(0);
+    expect(() => parseLabelsSidecar(f)).toThrow(/at most 65535 labels/);
+  });
+
   it('rejects wrong types and impossible values', () => {
     const bad = (edit: (f: { grid: Record<string, unknown>; labels: Record<string, unknown>[] }) => void) => {
       const f = good() as { grid: Record<string, unknown>; labels: Record<string, unknown>[] };
@@ -229,6 +343,8 @@ describe('parseLabelsSidecar (the schema)', () => {
     expect(bad((f) => (f.labels[0]!.voxels = -1))).toThrow(/voxels/);
     expect(bad((f) => (f.labels[0]!.volumeMl = '1.5'))).toThrow(/volumeMl/);
     expect(bad((f) => (f.labels[0]!.origin = 'hand'))).toThrow(/origin/);
+    expect(bad((f) => (f.labels[0]!.origin = 'not recorded'))).toThrow(/origin/);
+    expect(bad((f) => (f.labels[0]!.name = ''))).toThrow(/name/);
     expect(bad((f) => (f.labels[0]!.color = 'green'))).toThrow(/color/);
     expect(bad((f) => (f.labels[0]!.firstSlice = 0))).toThrow(/firstSlice/);
     expect(bad((f) => (f.labels[0]!.lastSlice = 9))).toThrow(/lastSlice/);
@@ -251,7 +367,8 @@ describe('the documented example', () => {
     expect(liver!.volumeMl).toBeCloseTo((liver!.voxels * file.grid.voxelVolumeMm3!) / 1000, 6);
     expect(file.grid.voxelVolumeMm3).toBeCloseTo(file.grid.spacingMm![0] * file.grid.spacingMm![1] * file.grid.spacingMm![2], 6);
     // Every field of the table under the example is a key the builder writes.
-    for (const key of ['spacingMm', 'voxelVolumeMm3', 'sliceDirection', 'firstSlice', 'lastSlice', 'sliceCount', 'origin', 'algorithm', 'codes']) {
+    expect(liver!.mask).toBeTruthy();
+    for (const key of ['spacingMm', 'voxelVolumeMm3', 'sliceDirection', 'mask.size', 'mask.firstSlice', 'firstSlice', 'lastSlice', 'sliceCount', 'origin', 'algorithm', 'codes', 'not-recorded']) {
       expect(section).toContain(key);
     }
   });
@@ -364,6 +481,7 @@ describe('the labels file holds nothing about the patient', () => {
         'grid',
         'labels',
         'lastSlice',
+        'mask',
         'meaning',
         'name',
         'origin',

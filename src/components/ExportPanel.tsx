@@ -18,7 +18,9 @@ import {
   labelStatsChunked,
   labelTableTsv,
   measuredGrid,
+  mlDecimals,
   originWord,
+  sliceGapText,
   sliceRangeText,
   voxelVolumeMm3,
   type LabelGrid,
@@ -27,6 +29,8 @@ import {
 } from '../lib/export/stats';
 import { buildLabelsSidecar, labelDetails, labelsFileName, labelsSidecarJson } from '../lib/export/labels-sidecar';
 import type { SegmentLabelRef } from '../lib/labels/dicom';
+import { dicomSeriesLabel } from '../lib/ohif/bridge-core';
+import type { ReadSegmentationResult } from '../lib/ohif/bridge';
 import type { SegmentOrigin } from '../lib/ohif/seg-provenance';
 import { isBundledStudy } from '../lib/fs/bundled-examples';
 import { EmptyState } from './ui/EmptyState';
@@ -41,6 +45,8 @@ const KNOWN_EXT = /\.(nii\.gz|nii|nrrd|dcm|dicom)$/i;
 /** What the label table shows for one segmentation, as read from the viewer. */
 interface LabelTable {
   id: string;
+  /** The series the segmentation was made on (not necessarily the one on screen). */
+  seriesInstanceUID: string;
   grid: LabelGrid;
   rows: LabelStat[];
   segments: { index: number; label: string }[];
@@ -51,21 +57,26 @@ interface LabelTable {
 }
 
 /**
- * Read a segmentation from the viewer and measure its labels. The count is
- * chunked (it hands control back every few milliseconds), so a large volume
- * does not hold up the page. `signal` stops it when the answer is no longer
- * wanted.
+ * Measure the labels of a segmentation read from the viewer. The count is
+ * chunked (it hands control back every few milliseconds); the read before it
+ * (`readSegmentation`, one copy of the whole label map) and the origin check
+ * (`segmentOrigins`, which reads the labels again and fingerprints them after
+ * an edit) are viewer-bridge code and run in one go on the page's main thread.
+ * `signal` stops the count when the answer is no longer wanted.
  */
-async function readLabelTable(id: string, signal?: AbortSignal): Promise<LabelTable> {
-  const seg = await ohifBridge.readSegmentation(id);
+async function tableOf(id: string, seg: ReadSegmentationResult, signal?: AbortSignal): Promise<LabelTable> {
   const ds = ohifBridge.findDisplaySetForSeries(seg.seriesInstanceUID);
   const spacingWarning = ds ? ohifBridge.spacingWarningOf(ds) : null;
   // A local NIfTI / NRRD file: the steps of the file itself, not of the converted series the viewer shows.
   const grid = gridOnSource(measuredGrid(seg, spacingWarning), sourceVolumeFor(seg.seriesInstanceUID));
   const rows = await labelStatsChunked(seg.labels, grid, seg.segments, signal ? { signal } : {});
-  // Who made each label. A segmentation TAMIAS did not write has no record: the viewer's own brush.
+  // Who made each label. A segmentation TAMIAS did not write has no record: "not recorded".
   const origins = await ohifBridge.segmentOrigins(id).catch(() => new Map<number, SegmentOrigin>());
-  return { id, grid, rows, segments: seg.segments, origins, refs: ohifBridge.segmentLabelRefs(id), spacingWarning };
+  return { id, seriesInstanceUID: seg.seriesInstanceUID, grid, rows, segments: seg.segments, origins, refs: ohifBridge.segmentLabelRefs(id), spacingWarning };
+}
+
+async function readLabelTable(id: string, signal?: AbortSignal): Promise<LabelTable> {
+  return tableOf(id, await ohifBridge.readSegmentation(id), signal);
 }
 
 /** A label name that may wrap after an underscore, hyphen, slash or dot, as model outputs name their labels. */
@@ -151,9 +162,12 @@ export function ExportPanel() {
   // brush stroke would slow drawing down for a table nobody is looking at.
   const [table, setTable] = useState<LabelTable | null>(null);
   const [readError, setReadError] = useState<{ id: string; message: string } | null>(null);
+  // From a change in the viewer until the re-read lands, the numbers shown are the old ones: say so.
+  const [updating, setUpdating] = useState(false);
   const tableId = useRef('');
   useEffect(() => {
     if (!segmentationId || !shown) return;
+    if (tableId.current === segmentationId) setUpdating(true);
     const stop = new AbortController();
     // The first read of a segmentation starts at once; later ones wait for the edits to settle.
     const t = setTimeout(
@@ -164,10 +178,12 @@ export function ExportPanel() {
             tableId.current = next.id;
             setTable(next);
             setReadError(null);
+            setUpdating(false);
           })
           .catch((e: unknown) => {
             if (stop.signal.aborted) return;
             setReadError({ id: segmentationId, message: (e as Error).message });
+            setUpdating(false);
           });
       },
       tableId.current === segmentationId ? 300 : 0
@@ -182,6 +198,19 @@ export function ExportPanel() {
     const v = volume?.name ?? 'tamias';
     return v.replace(/ \(\+\d+ more\)$/, '').replace(KNOWN_EXT, '');
   }, [volume]);
+  // Masks are named after the series the segmentation was made on, which
+  // need not be the one on screen: the name the study was opened under for
+  // that series, as the Open step showed it.
+  const seriesNameOf = useCallback(
+    (seriesUID: string | undefined): string => {
+      if (!seriesUID || seriesUID === volume?.seriesInstanceUID) return volume?.name ?? baseName;
+      const conv = convertedSeriesFor(seriesUID);
+      if (conv) return conv.name;
+      const ds = ohifBridge.findDisplaySetForSeries(seriesUID);
+      return ds ? dicomSeriesLabel(ds) : 'series';
+    },
+    [volume, baseName]
+  );
   // Export names carry the model when the mask is the latest model output.
   const modelOf = useCallback(
     (id: string) => (result?.segmentationId === id ? model?.manifest.name ?? null : null),
@@ -206,7 +235,7 @@ export function ExportPanel() {
       const [srowX, srowY, srowZ] = out.affineRas.map((r) => [r[0]!, r[1]!, r[2]!, r[3]!] as [number, number, number, number]);
       const meta = { dims: out.dims, spacing: affineSpacing(out.affineRas) };
       const bytes = await gzipBytes(writeNifti1Uint8({ mask: out.labels, dims: out.dims, spacing: meta.spacing, srowX: srowX!, srowY: srowY!, srowZ: srowZ! }));
-      const suggested = maskExportName({ series: volume?.name ?? baseName, model: modelOf(segmentationId), segmentation: segLabel, kind: 'nifti' });
+      const suggested = maskExportName({ series: seriesNameOf(seg.seriesInstanceUID), model: modelOf(segmentationId), segmentation: segLabel, kind: 'nifti' });
       const ok = await saveBytes(bytes, suggested, 'NIfTI label mask', '.gz');
       if (ok) {
         await appendAudit({
@@ -226,7 +255,7 @@ export function ExportPanel() {
     } finally {
       setBusy(null);
     }
-  }, [segmentationId, segLabel, baseName, volume, modelOf, model, pushError]);
+  }, [segmentationId, segLabel, seriesNameOf, modelOf, model, pushError]);
 
   // Colours and codes of the labels: from the label list a segment was made
   // from, else by name in the active list, else the colours the model declares.
@@ -238,24 +267,31 @@ export function ExportPanel() {
   );
 
   // The labels file: what each value in the mask means. Read afresh, so it
-  // describes the same voxels a mask saved now holds.
+  // describes the same voxels a mask saved now holds, and counted again on
+  // that mask's own grid (the source file's voxel order for a NIfTI / NRRD
+  // source), so its slices are where a script reading the NIfTI finds them.
   const handleExportLabels = useCallback(async () => {
     if (!segmentationId) return;
     setBusy('labels');
     try {
       await ensureStudyDisplayed();
-      const fresh = await readLabelTable(segmentationId);
+      const seg = await ohifBridge.readSegmentation(segmentationId);
+      const fresh = await tableOf(segmentationId, seg);
       tableId.current = fresh.id;
       setTable(fresh);
       setReadError(null);
+      setUpdating(false);
+      const out = maskForExport(seg, sourceVolumeFor(seg.seriesInstanceUID));
+      const onMask = await labelStatsChunked(out.labels, { dims: out.dims, spacing: null }, seg.segments);
       const file = buildLabelsSidecar({
         appVersion: __APP_VERSION__,
         grid: fresh.grid,
         stats: fresh.rows,
+        mask: { dims: out.dims, stats: onMask },
         origins: fresh.origins,
         details: detailsOf(fresh),
       });
-      const mask = maskExportName({ series: volume?.name ?? baseName, model: modelOf(segmentationId), segmentation: segLabel, kind: 'nifti' });
+      const mask = maskExportName({ series: seriesNameOf(seg.seriesInstanceUID), model: modelOf(segmentationId), segmentation: segLabel, kind: 'nifti' });
       const suggested = labelsFileName(mask);
       const ok = await saveBytes(new TextEncoder().encode(labelsSidecarJson(file)), suggested, 'TAMIAS labels file', '.json');
       if (ok) {
@@ -270,7 +306,7 @@ export function ExportPanel() {
     } finally {
       setBusy(null);
     }
-  }, [segmentationId, segLabel, baseName, volume, modelOf, model, detailsOf, pushError]);
+  }, [segmentationId, segLabel, seriesNameOf, modelOf, model, detailsOf, pushError]);
 
   // A NIfTI / NRRD source is shown as a DICOM series TAMIAS converted (UIDs
   // derived from the file). DICOM-SEG references that series, so offer it
@@ -312,7 +348,8 @@ export function ExportPanel() {
       await ensureStudyDisplayed();
       const labels = useLabelSchemaStore.getState();
       const bytes = await ohifBridge.dicomSegBytes(segmentationId, { schema: labels.schema, lists: labels.lists });
-      const suggested = maskExportName({ series: volume?.name ?? baseName, model: modelOf(segmentationId), segmentation: segLabel, kind: 'dicom-seg' });
+      const series = table?.id === segmentationId ? table.seriesInstanceUID : undefined;
+      const suggested = maskExportName({ series: seriesNameOf(series), model: modelOf(segmentationId), segmentation: segLabel, kind: 'dicom-seg' });
       if (await saveBytes(bytes, suggested, 'DICOM Segmentation', '.dcm')) {
         await appendAudit({
           kind: 'export',
@@ -323,7 +360,7 @@ export function ExportPanel() {
     } catch (e) {
       pushError(`DICOM-SEG export failed: ${(e as Error).message}`);
     }
-  }, [segmentationId, segLabel, baseName, volume, modelOf, model, pushError]);
+  }, [segmentationId, segLabel, seriesNameOf, table, modelOf, model, pushError]);
 
   const handleExportRepro = useCallback(async () => {
     if (!result || !volume || !model) return;
@@ -432,6 +469,8 @@ export function ExportPanel() {
   const rows: LabelRow[] = current ? current.rows.map((r) => ({ ...r, origin: originWord(current.origins.get(r.index)) })) : [];
   // Without a trusted voxel size there are no volumes: the table shows voxels.
   const inMl = current ? voxelVolumeMm3(current.grid) !== null : true;
+  // One number of decimals for the column, so the volumes line up on the point.
+  const decimals = mlDecimals(rows.map((r) => r.ml));
   const anyColor = !!details && rows.some((r) => details.get(r.index)?.color);
 
   const copyTable = async () => {
@@ -455,7 +494,7 @@ export function ExportPanel() {
               size="sm"
               onClick={handleExportLabels}
               disabled={busy !== null}
-              title="What each value in the mask means: name, colour, codes, volume, slices and origin. Nothing about the patient."
+              title="What each value in the mask means: name, colour, codes, volume, slices, origin. Named like the mask; nothing on the patient."
             >
               <FileJson /> {busy === 'labels' ? 'Saving' : 'Save labels file (JSON)'}
             </Button>
@@ -504,12 +543,17 @@ export function ExportPanel() {
           {current && rows.length === 0 && <p className="text-body-sm text-muted">This segmentation has no labels yet.</p>}
           {current && rows.length > 0 && (
             <>
-              <Table aria-label="Label volumes" className="table-fixed">
+              <Table
+                aria-label="Label volumes"
+                aria-busy={updating}
+                aria-describedby="label-volumes-state"
+                className={updating ? 'table-fixed opacity-60 transition-opacity' : 'table-fixed transition-opacity'}
+              >
                 <colgroup>
                   <col />
-                  <col className="w-[58px]" />
-                  <col className="w-[66px]" />
-                  <col className="w-[54px]" />
+                  <col className="w-[62px]" />
+                  <col className="w-[64px]" />
+                  <col className="w-[64px]" />
                 </colgroup>
                 <THead>
                   <tr>
@@ -517,7 +561,11 @@ export function ExportPanel() {
                     <Th numeric className="h-auto whitespace-normal px-1.5 py-1 leading-tight">
                       {inMl ? 'Volume (mL)' : 'Voxels'}
                     </Th>
-                    <Th numeric className="px-1.5" title="First and last slice the label is on, as the viewer numbers them">
+                    <Th
+                      numeric
+                      className="px-1.5"
+                      title="First and last slice the label is on: the position in the stack, the viewer's number in brackets (78/154)"
+                    >
                       Slices
                     </Th>
                     <Th className="px-1.5">
@@ -529,6 +577,7 @@ export function ExportPanel() {
                   {rows.map((r) => {
                     const color = details?.get(r.index)?.color;
                     const slices = sliceRangeText(r);
+                    const gap = sliceGapText(r);
                     return (
                       <Tr key={r.index}>
                         <Td className="px-1.5 py-1 leading-tight">
@@ -551,15 +600,19 @@ export function ExportPanel() {
                           </span>
                         </Td>
                         <Td numeric className="px-1.5" title={`${r.voxels.toLocaleString('en')} voxels`}>
-                          {inMl && r.ml !== null ? formatMl(r.ml) : r.voxels.toLocaleString('en')}
+                          <span data-cell>{inMl && r.ml !== null ? formatMl(r.ml, decimals) : r.voxels.toLocaleString('en')}</span>
+                          {inMl && <span className="sr-only">, {r.voxels.toLocaleString('en')} voxels</span>}
                         </Td>
-                        <Td numeric className="px-1.5" title={r.sliceCount ? `On ${r.sliceCount} ${r.sliceCount === 1 ? 'slice' : 'slices'}` : 'On no slice'}>
+                        <Td numeric className="px-1.5 leading-tight" title={r.sliceCount ? `On ${r.sliceCount} ${r.sliceCount === 1 ? 'slice' : 'slices'}` : 'On no slice'}>
+                          {/* A label with gaps shows its slice count: "1–154" alone would read as 154 slices. */}
                           <span data-cell aria-hidden={r.sliceCount > 0}>
                             {slices}
+                            {gap && <span className="block whitespace-normal text-caption text-muted">{` ${gap}`}</span>}
                           </span>
                           {r.sliceCount > 0 && (
                             <span className="sr-only">
-                              {r.firstSlice === r.lastSlice ? `slice ${slices}` : `slices ${r.firstSlice! + 1} to ${r.lastSlice! + 1}`}, on {r.sliceCount}
+                              {r.firstSlice === r.lastSlice ? `slice ${slices}` : `slices ${r.firstSlice! + 1} to ${r.lastSlice! + 1}`}, on {r.sliceCount}{' '}
+                              {r.sliceCount === 1 ? 'slice' : 'slices'}
                             </span>
                           )}
                         </Td>
@@ -578,8 +631,11 @@ export function ExportPanel() {
                       : 'This series does not give a usable voxel size. Volumes are left out; the table counts voxels.'}
                 </InlineMessage>
               )}
-              <p className="text-caption text-subtle">
-                Read from the viewer, so your edits are included. Research use only; not for clinical decisions.
+              <p id="label-volumes-state" role="status" className="text-caption text-subtle">
+                {updating
+                  ? 'Updating: the viewer changed, so these numbers are being read again.'
+                  : 'Read from the viewer, so your edits are included.'}{' '}
+                Research use only; not for clinical decisions.
               </p>
             </>
           )}

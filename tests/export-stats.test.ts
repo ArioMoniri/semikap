@@ -9,12 +9,14 @@ import {
   labelStatsChunked,
   labelTableTsv,
   measuredGrid,
+  mlDecimals,
   originWord,
+  sliceGapText,
   sliceRangeText,
   voxelVolumeMm3,
   type LabelGrid,
 } from '../src/lib/export/stats';
-import { geometryFromImagePlanes, type ImagePlane, type Vec3 } from '../src/lib/ohif/geometry';
+import { geometryFromImagePlanes, sliceSpacingWarning, type ImagePlane, type Vec3 } from '../src/lib/ohif/geometry';
 
 /*
  * Made-up data on purpose: these tests need hand-computed ground truth, so the
@@ -139,6 +141,14 @@ describe('labelStats', () => {
     ]);
   });
 
+  it('names a segment with a blank name after its value', () => {
+    const stats = labelStats(Uint8Array.from([1, 2]), grid([2, 1, 1], [1, 1, 1]), [
+      { index: 1, label: '' },
+      { index: 2, label: '  ' },
+    ]);
+    expect(stats.map((s) => s.label)).toEqual(['Label 1', 'Label 2']);
+  });
+
   it('has no volume when the spacing is not known', () => {
     const [row] = labelStats(Uint8Array.from([1, 1, 0, 0]), grid([2, 2, 1], null), []);
     expect(row).toEqual({ index: 1, label: 'Label 1', voxels: 2, ml: null, firstSlice: 0, lastSlice: 0, sliceCount: 1 });
@@ -236,6 +246,26 @@ describe('measuredGrid', () => {
 
   it('drops the spacing of a single slice: the step to the next slice was never measured', () => {
     expect(measuredGrid({ ...geometry, dims: [4, 4, 1], spacing: [0.5, 0.5, 1] }, null).spacing).toBeNull();
+  });
+
+  it('has no volume for slices that all share one position (the 1 mm step is made up)', () => {
+    // Two and six copies of a slice at one position, as the viewer's bridge sees them.
+    for (const n of [2, 6]) {
+      const planes: ImagePlane[] = Array.from({ length: n }, () => ({
+        imagePositionPatient: [0, 0, 7] as Vec3,
+        rowCosines: [1, 0, 0] as Vec3,
+        columnCosines: [0, 1, 0] as Vec3,
+        rowPixelSpacing: 0.5,
+        columnPixelSpacing: 0.5,
+        rows: 4,
+        columns: 4,
+      }));
+      const g = geometryFromImagePlanes(planes);
+      expect(g.spacing[2]).toBe(1);
+      const shown = measuredGrid(g, sliceSpacingWarning(planes.map((p) => p.imagePositionPatient)));
+      expect(shown.spacing, `${n} slices`).toBeNull();
+      expect(labelStats(new Uint8Array(16 * n).fill(1), shown, [])[0]!.ml).toBeNull();
+    }
   });
 });
 
@@ -356,13 +386,20 @@ describe('labelStatsChunked', () => {
 
 describe('the table text', () => {
   it('names the origin in plain words', () => {
-    expect(originWord(undefined)).toBe('hand');
     expect(originWord({ type: 'MANUAL' })).toBe('hand');
     expect(originWord({ type: 'AUTOMATIC', algorithm: { name: 'nnU-Net', version: '2' } })).toBe('tool');
     // A model's output that a person changed.
     expect(originWord({ type: 'SEMIAUTOMATIC', algorithm: { name: 'nnU-Net', version: '2' } })).toBe('tool, edited');
-    // A tool a person steered (a click model): its output as written.
-    expect(originWord({ type: 'SEMIAUTOMATIC', algorithm: { name: 'SAM', version: '2.1', type: 'SEMIAUTOMATIC' } })).toBe('tool');
+  });
+
+  it('says "not recorded" for a label nobody recorded an origin for, never "hand"', () => {
+    // The viewer's brush and its own tools, and a segmentation opened from a file (a model's DICOM-SEG too).
+    expect(originWord(undefined)).toBe('not recorded');
+  });
+
+  it('says "assisted" for a tool a person steered, before and after hand edits (they are not tracked apart)', () => {
+    const sam = { name: 'SAM', version: '2.1', type: 'SEMIAUTOMATIC' as const };
+    expect(originWord({ type: 'SEMIAUTOMATIC', algorithm: sam })).toBe('assisted');
   });
 
   it('writes slices as the viewer numbers them, from 1', () => {
@@ -378,6 +415,46 @@ describe('the table text', () => {
     expect(formatMl(2.0760655)).toBe('2.08');
     expect(formatMl(99.994)).toBe('99.99');
     expect(formatMl(1523.44)).toBe('1523.4');
+  });
+
+  it('never prints a label that has voxels as zero', () => {
+    // 0.519 mm³ (one voxel of the example CT) is 0.000519 mL.
+    expect(formatMl(0.000519)).toBe('0.001');
+    expect(formatMl(0.0004)).toBe('<0.001');
+    expect(formatMl(0.0000005)).toBe('<0.001');
+    expect(formatMl(0.0004, 2)).toBe('<0.01');
+  });
+
+  it('lines a column of volumes up on the point, without digits that mean nothing', () => {
+    // Decimals for the column: what the smallest volume needs, leaving at most six digits for the largest.
+    expect(mlDecimals([2.0760655, 0.07785])).toBe(3);
+    expect(mlDecimals([2.0760655, 45])).toBe(2);
+    expect(mlDecimals([150, 1523.44])).toBe(1);
+    expect(mlDecimals([2.0760655, 0.07785, 1523.44])).toBe(2);
+    expect(mlDecimals([0.07785, 151234.5])).toBe(1);
+    // Empty labels and unknown volumes do not decide it.
+    expect(mlDecimals([0, null, 150])).toBe(1);
+    expect(mlDecimals([])).toBe(2);
+    // Each value keeps its own digits and is padded with figure spaces (as wide as a digit) to the column's.
+    const F = '\u2007';
+    expect([2.0760655, 0.07785, 1523.44, 0].map((v) => formatMl(v, 2))).toEqual(['2.08', '0.08', `1523.4${F}`, '0.00']);
+    expect([2.0760655, 0.07785].map((v) => formatMl(v, 3))).toEqual([`2.08${F}`, '0.078']);
+    // Same width for every cell, so right-aligned they line up on the point.
+    const cells = [2.0760655, 0.07785, 45.5].map((v) => formatMl(v, 3));
+    expect(cells.map((c) => c.length - c.indexOf('.'))).toEqual([4, 4, 4]);
+    expect(formatMl(0.0004, 2)).toBe('<0.01');
+  });
+
+  it('gives the slice count when slices in between are empty, so the range does not read as every slice', () => {
+    const row = { index: 1, label: 'L', voxels: 9, ml: 1 };
+    const cell = (r: Parameters<typeof sliceGapText>[0]) => [sliceRangeText(r), sliceGapText(r)].filter(Boolean).join(' ');
+    // On slices 1, 6 and 154 only.
+    expect(cell({ ...row, firstSlice: 0, lastSlice: 153, sliceCount: 3 })).toBe('1–154 (3 slices)');
+    expect(cell({ ...row, firstSlice: 0, lastSlice: 2, sliceCount: 2 })).toBe('1–3 (2 slices)');
+    // No gap: the range says it all.
+    expect(sliceGapText({ ...row, firstSlice: 40, lastSlice: 96, sliceCount: 57 })).toBe('');
+    expect(sliceGapText({ ...row, firstSlice: 7, lastSlice: 7, sliceCount: 1 })).toBe('');
+    expect(sliceGapText({ ...row, voxels: 0, firstSlice: null, lastSlice: null, sliceCount: 0 })).toBe('');
   });
 
   it('copies as tab-separated rows with a header, one row per label', () => {

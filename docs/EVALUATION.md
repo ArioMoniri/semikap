@@ -565,7 +565,8 @@ active schema, removed with the profile. Four example schemas are in
 A NIfTI mask holds numbers only. Review › Radiology › Export › "Save labels file (JSON)"
 writes a small file to keep next to it (`<mask>_seg.labels.json`) that says what each
 value means and how large it is. The same numbers are in the Export step's "Label
-volumes" table, for any segmentation: drawn by hand, made with a tool, or a model result.
+volumes" table, for any segmentation: drawn by hand, made with a tool, opened from a
+file, or a model result.
 
 ```json
 {
@@ -579,6 +580,7 @@ volumes" table, for any segmentation: drawn by hand, made with a tool, or a mode
     "voxelVolumeMm3": 0.51912,
     "sliceDirection": [0, 0, -1]
   },
+  "mask": { "size": [256, 242, 154] },
   "labels": [
     {
       "value": 1,
@@ -590,6 +592,7 @@ volumes" table, for any segmentation: drawn by hand, made with a tool, or a mode
       "firstSlice": 41,
       "lastSlice": 97,
       "sliceCount": 57,
+      "mask": { "firstSlice": 58, "lastSlice": 114, "sliceCount": 57 },
       "origin": "semi-automatic",
       "algorithm": { "name": "Liver model", "version": "1.2" }
     }
@@ -601,45 +604,63 @@ volumes" table, for any segmentation: drawn by hand, made with a tool, or a mode
 |---|---|---|
 | `schema`, `schemaVersion` | `"tamias.labels.v1"`, `1` | a reader refuses a version it does not know |
 | `app.version` | string | the TAMIAS version that wrote the file |
-| `grid.size` | three whole numbers | columns, rows and slices of the series the labels were made on |
+| `grid.size` | three whole numbers | columns, rows and slices of the series the labels were made on, in the viewer's order |
 | `grid.spacingMm` | three numbers, or `null` | column step, row step and slice step; `null` when not known (see below) |
-| `grid.voxelVolumeMm3` | number, or `null` | volume of one voxel |
-| `grid.sliceDirection` | three numbers, or `null` | patient direction (LPS unit vector) in which slice numbers grow |
-| `labels[].value` | whole number from 1 | the value in the mask; each appears once, sorted |
-| `labels[].name` | string | the segment's name in the viewer |
+| `grid.voxelVolumeMm3` | number, or `null` | volume of one voxel: the product of the spacings, or less for a tilted stack |
+| `grid.sliceDirection` | three numbers, or `null` | patient direction (LPS unit vector) in which the viewer's slice numbers grow |
+| `mask.size` | three whole numbers | the shape of the NIfTI mask array saved beside the file (the source file's own grid for a NIfTI or NRRD source); as many voxels as `grid.size` |
+| `labels[].value` | whole number, 1 to 65535 | the value in the mask; each appears once, sorted |
+| `labels[].name` | string | the segment's name in the viewer; `Label <value>` when it has none |
 | `labels[].color` | `#rrggbb`, or `null` | from the label list, else the model; `null` when neither gives one |
 | `labels[].codes` | object, optional | `category`, `type`, `typeModifier`, `anatomicRegion`, each `{ scheme, value, meaning }`; only when a label list gives codes for the label |
-| `labels[].voxels` | whole number | 0 for a label that was erased |
+| `labels[].voxels` | whole number | 0 for a label that was erased; never more than the grid holds |
 | `labels[].volumeMl` | number, or `null` | `voxels × grid.voxelVolumeMm3 / 1000`; `null` when the spacing is not known |
-| `labels[].firstSlice`, `lastSlice` | whole number from 1, or `null` | first and last slice the label is on; `null` for an empty label |
+| `labels[].firstSlice`, `lastSlice` | whole number from 1, or `null` | first and last slice the label is on, along the viewer's stack; `null` for an empty label |
 | `labels[].sliceCount` | whole number | slices the label is on; smaller than `lastSlice − firstSlice + 1` when slices in between are empty |
-| `labels[].origin` | `manual` \| `semi-automatic` \| `automatic` | as DICOM's Segment Algorithm Type |
-| `labels[].algorithm` | `{ name, version }`, optional | the model or tool, unless the label is manual |
+| `labels[].mask` | `{ firstSlice, lastSlice, sliceCount }` | the same, along the third axis of the mask array, numbered from 1 (`mask.firstSlice` 58 is index 57 in nibabel) |
+| `labels[].origin` | `manual` \| `semi-automatic` \| `automatic` \| `not-recorded` | who made the label (below) |
+| `labels[].algorithm` | `{ name, version }`, optional | the model or tool, for `automatic` and `semi-automatic` |
 
 Volume is the voxel count times the volume of one voxel of the series grid. One voxel is
 the box spanned by the grid's three steps, so its volume is the product of the spacings
 for any straight grid, rotated or not, and smaller when the slice step is not at a right
 angle to the slice plane (a CT gantry tilt): the absolute determinant of the voxel-to-
 patient matrix. The spacing, and with it every volume, is `null` when the series has one
-slice only or its slices are unevenly spaced; the table then shows voxels and the
-spacing warning.
+slice only, its slices are unevenly spaced, or all its slices lie at one position; the
+table then shows voxels and the spacing warning.
 
-Slices are counted along the series' own slice axis (the stack the viewer scrolls
-through), whatever its direction in the patient, and numbered from 1 as the viewer
-numbers them. For a NIfTI source the mask file keeps the source file's voxel order
-(`docs/MODEL_LOADING.md` §10), which can run the other way: use `grid.sliceDirection` to
-relate the two.
+Slices: `firstSlice`, `lastSlice` and `sliceCount` follow the viewer's stack, the order
+the viewer scrolls through, numbered from 1 like the position the viewer shows for the
+slice on screen (the number in brackets, for example 78/154). The NIfTI mask keeps the
+source file's voxel order (`docs/MODEL_LOADING.md` §10), which often runs the other way:
+on the example head and neck CT, viewer slice 1 is slice 154 of the mask. `labels[].mask`
+gives the slices along the mask's own third axis, counted on the mask as it is saved, so
+a script that reads the NIfTI finds the label exactly there. For a DICOM or IDC series the
+mask is written on the viewer's grid and the two agree.
 
-Origin: `manual` is drawn by a person (the table says "hand"); `automatic` is a model's
-output nobody has changed ("tool"); `semi-automatic` is the output of a tool a person
-steered ("tool"), or a model's output a person has changed since ("tool, edited"). A
-segmentation TAMIAS did not write itself (the viewer's own brush, or a segmentation
-file that was opened) has no record and counts as manual.
+Origin comes from the record TAMIAS keeps of what it wrote into the viewer:
+
+| `origin` | Table | Meaning |
+|---|---|---|
+| `automatic` | tool | a model's output nobody has changed |
+| `semi-automatic` | tool, edited | a model's output a person has changed since |
+| `semi-automatic` | assisted | the output of a tool a person steered (a click model); hand edits after it are not told apart |
+| `manual` | hand | recorded as drawn by a person: a segment added by hand to a segmentation TAMIAS wrote |
+| `not-recorded` | not recorded | no record: drawn with the viewer's own brush or tools, or opened from a file (a DICOM-SEG a model wrote too) |
+
+A label with no record is never counted as drawn by hand. Until the viewer bridge records
+the strokes of the viewer's own brush, a plain brush drawing reads "not recorded".
 
 The file holds nothing about the patient or the study: no names, ids, UIDs, dates, file
 names or positions. `tests/export-labels-sidecar.test.ts` fails if a DICOM patient
 attribute name appears in it, and `parseLabelsSidecar`
-(`src/lib/export/labels-sidecar.ts`) is the strict reader: unknown keys are rejected.
+(`src/lib/export/labels-sidecar.ts`) is the strict reader: unknown keys are rejected at
+every level, and the numbers must agree (voxels within the grid, the volume following from
+the voxels, slices within the grid and no more than the voxels, at most 65535 labels).
+The file's own name is the mask's: the series name the study was opened under and the
+segmentation or model name, as the NIfTI and DICOM-SEG exports use. It names the series
+the segmentation was made on, not the one on screen. Rename both files before sharing if
+that series name says more than it should.
 
 ### Agreement between readers' segmentations
 

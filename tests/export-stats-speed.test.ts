@@ -7,9 +7,13 @@ import { labelStats, labelStatsChunked, type LabelGrid } from '../src/lib/export
  * the chunked count on the page's main thread, so what matters there is the
  * longest stretch without a pause, not the total.
  *
- * The times are printed (run with `npx vitest run tests/export-stats-speed.test.ts`).
- * The limits asserted are loose, so a busy CI machine does not fail them;
- * the numbers measured while writing this are in the pull request of #131.
+ * The times are printed (run with `npx vitest run tests/export-stats-speed.test.ts`)
+ * but not asserted: on a loaded machine a clock limit fails for reasons that
+ * have nothing to do with the code. What is asserted is the work between two
+ * pauses, with a clock that counts its own readings: the chunked count looks
+ * at the clock after every slice of this volume (262,144 voxels), so it can
+ * never count more than one slice before it hands control back. The numbers
+ * measured while writing this are in the pull request of #131.
  *
  * Made-up data on purpose: the label maps are generated here so their voxel
  * counts are known exactly and the size is fixed. No image is involved.
@@ -53,6 +57,23 @@ function median(xs: number[]): number {
   return [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
 }
 
+/**
+ * The chunked count with a clock that moves 1 ms per reading and a budget of
+ * 1 ms: every look at the clock ends a chunk. Returns the pauses and the rows.
+ */
+async function workBetweenPauses(labels: Uint8Array) {
+  let t = 0;
+  let pauses = 0;
+  const rows = await labelStatsChunked(labels, GRID, [], { budgetMs: 1, now: () => (t += 1), pause: async () => void pauses++ });
+  return { pauses, rows, expected: labelStats(labels, GRID, []) };
+}
+
+/** 300 slices, a pause after each but the last: never more than one slice (262,144 voxels) without handing control back. */
+function expectOneSlicePerChunk(r: Awaited<ReturnType<typeof workBetweenPauses>>) {
+  expect(r.rows).toEqual(r.expected);
+  expect(r.pauses).toBe(DIMS[2] - 1);
+}
+
 describe('label count on 512 × 512 × 300', () => {
   it('a typical mask (about 3% labelled)', { timeout: 120_000 }, async () => {
     const labels = organs();
@@ -89,8 +110,7 @@ describe('label count on 512 × 512 × 300', () => {
     console.info(
       `[label count, typical] one go: ${oneGo.toFixed(0)} ms; chunked: ${chunked.toFixed(0)} ms in ${pauses + 1} chunks, longest ${longest.toFixed(1)} ms`
     );
-    expect(oneGo).toBeLessThan(2_000);
-    expect(longest).toBeLessThan(250);
+    expectOneSlicePerChunk(await workBetweenPauses(labels));
   });
 
   it('a fully labelled mask (worst case)', { timeout: 120_000 }, async () => {
@@ -117,7 +137,6 @@ describe('label count on 512 × 512 × 300', () => {
 
     console.info(`[label count, worst case] one go: ${oneGo.toFixed(0)} ms; chunked: ${pauses + 1} chunks, longest ${longest.toFixed(1)} ms`);
     // In one go this is far over 100 ms, which is why the page uses the chunked count.
-    expect(pauses).toBeGreaterThan(0);
-    expect(longest).toBeLessThan(250);
+    expectOneSlicePerChunk(await workBetweenPauses(labels));
   });
 });

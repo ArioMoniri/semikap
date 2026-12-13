@@ -66,9 +66,10 @@ export function voxelVolumeMm3(grid: Pick<LabelGrid, 'spacing' | 'direction'>): 
 
 /**
  * The grid of a viewer geometry, with the spacing dropped when the slice
- * step cannot be trusted: the series' slices are unevenly spaced
- * (`spacingWarning`, the viewer bridge's own check), or there is one slice
- * only, so the step to the next slice was never measured.
+ * step cannot be trusted: the series' slices are unevenly spaced or all lie
+ * at one position (`spacingWarning`, from `sliceSpacingWarning`, the viewer
+ * bridge's own check), or there is one slice only, so the step to the next
+ * slice was never measured.
  */
 export function measuredGrid(geometry: Pick<VolumeGeometry, 'dims' | 'spacing' | 'direction'>, spacingWarning: string | null): LabelGrid {
   const known = !spacingWarning && geometry.dims[2] > 1;
@@ -208,7 +209,8 @@ function rowsOf(t: Tally, grid: LabelGrid, segments: readonly { index: number; l
       const voxels = t.voxels[index] ?? 0;
       return {
         index,
-        label: names.get(index) ?? `Label ${index}`,
+        // A segment with a blank name is called after its value, as one with no segment is.
+        label: names.get(index)?.trim() || `Label ${index}`,
         voxels,
         ml: voxMm3 === null ? null : Number(((voxels * voxMm3) / 1000).toPrecision(12)),
         firstSlice: voxels > 0 ? t.first[index]! : null,
@@ -274,18 +276,27 @@ export async function labelStatsChunked(
 /* ------------------------------ table text ------------------------------ */
 
 /** Who made a label, as the table says it. */
-export type OriginWord = 'hand' | 'tool' | 'tool, edited';
+export type OriginWord = 'hand' | 'tool' | 'tool, edited' | 'assisted' | 'not recorded';
 
 /**
- * A label's origin in plain words: "hand" for one drawn by a person (and
- * for one nobody recorded an origin for: the viewer's own brush), "tool" for
- * the output of a model or of a tool a person steered, as it was written,
- * and "tool, edited" for a model's output a person has changed since.
+ * A label's origin in plain words, from the record TAMIAS keeps of what it
+ * wrote (`segmentOrigins`):
+ *
+ *  - "hand": recorded as drawn by a person (a segment added by hand to a
+ *    segmentation TAMIAS wrote);
+ *  - "tool": a model's output, as it was written;
+ *  - "tool, edited": a model's output a person has changed since;
+ *  - "assisted": the output of a tool a person steered (a click model). Hand
+ *    edits after it are not told apart, so it stays "assisted";
+ *  - "not recorded": no record. TAMIAS did not write the label: it was drawn
+ *    with the viewer's own brush or tools, or opened from a file (a DICOM-SEG
+ *    a model wrote too). It is never counted as "hand".
  */
 export function originWord(origin: SegmentOrigin | undefined): OriginWord {
-  if (!origin || origin.type === 'MANUAL') return 'hand';
-  if (origin.type === 'AUTOMATIC') return 'tool';
-  return origin.algorithm?.type === 'SEMIAUTOMATIC' ? 'tool' : 'tool, edited';
+  if (!origin) return 'not recorded';
+  if (origin.type === 'MANUAL') return 'hand';
+  if (origin.algorithm?.type === 'SEMIAUTOMATIC') return 'assisted';
+  return origin.type === 'AUTOMATIC' ? 'tool' : 'tool, edited';
 }
 
 /** First and last slice as the viewer numbers them (from 1): "41–97", "8", or a dash for an empty label. */
@@ -294,10 +305,54 @@ export function sliceRangeText(s: Pick<LabelStat, 'firstSlice' | 'lastSlice'>): 
   return s.firstSlice === s.lastSlice ? String(s.firstSlice + 1) : `${s.firstSlice + 1}–${s.lastSlice + 1}`;
 }
 
-/** Millilitres for the table: three decimals under 1 mL, two under 100 mL, one above. */
-export function formatMl(ml: number): string {
-  if (ml > 0 && ml < 1) return ml.toFixed(3);
-  return ml < 100 ? ml.toFixed(2) : ml.toFixed(1);
+/**
+ * The slice count, for a label that skips slices between its first and last
+ * ("(3 slices)"): the range alone ("1–154") would read as every slice in it.
+ * Empty when there is no gap.
+ */
+export function sliceGapText(s: Pick<LabelStat, 'firstSlice' | 'lastSlice' | 'sliceCount'>): string {
+  if (s.firstSlice === null || s.lastSlice === null || s.sliceCount >= s.lastSlice - s.firstSlice + 1) return '';
+  return `(${s.sliceCount} ${s.sliceCount === 1 ? 'slice' : 'slices'})`;
+}
+
+/** Decimals a volume needs: three under 1 mL, two under 100 mL, one above. */
+function decimalsFor(ml: number): number {
+  return ml < 1 ? 3 : ml < 100 ? 2 : 1;
+}
+
+/** At most this many digits in a volume cell, so the column stays narrow enough for the side panel. */
+const MAX_DIGITS = 6;
+
+/**
+ * Decimals for a whole column of volumes: as many as its smallest non-empty
+ * volume needs, but no more than leave {@link MAX_DIGITS} digits for the
+ * largest ("1523.44" and "0.08", not "1523.440" and "0.078"). Every cell is
+ * then padded to this many places (see {@link formatMl}), so the numbers line
+ * up on the point. Empty labels and unknown volumes do not count; 2 when
+ * none is left.
+ */
+export function mlDecimals(volumes: readonly (number | null)[]): number {
+  const known = volumes.filter((v): v is number => v !== null && v > 0);
+  if (!known.length) return 2;
+  const intDigits = String(Math.floor(Math.max(...known))).length;
+  return Math.max(1, Math.min(Math.max(...known.map(decimalsFor)), MAX_DIGITS - intDigits));
+}
+
+/** U+2007 FIGURE SPACE: as wide as a digit in tabular figures, so padding keeps the points aligned. */
+const FIGURE_SPACE = '\u2007';
+
+/**
+ * Millilitres for the table: the digits the value needs (three under 1 mL,
+ * two under 100 mL, one above), no more than `decimals`, then padded with
+ * figure spaces to `decimals` places so a column lines up on the point
+ * without showing digits that mean nothing ("1523.4" beside "2.08"). A label
+ * that has voxels never reads as zero: below the last place it reads "<0.001".
+ */
+export function formatMl(ml: number, decimals = ml > 0 ? decimalsFor(ml) : 2): string {
+  const own = ml > 0 ? Math.min(decimalsFor(ml), decimals) : decimals;
+  let text = ml.toFixed(own);
+  if (ml > 0 && Number(text) === 0) text = `<${(10 ** -own).toFixed(own)}`;
+  return text + FIGURE_SPACE.repeat(decimals - own);
 }
 
 /** A table row: the label's size and who made it. */

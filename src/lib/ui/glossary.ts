@@ -94,8 +94,8 @@ const ENTRIES = [
     id: 'label-origin',
     label: 'Origin',
     technical: 'Segment Algorithm Type',
-    definition:
-      'hand: drawn by a person. tool: made by a model or an assisted tool. tool, edited: a model result changed by hand.',
+    definition: "tool: a model's result. tool, edited: changed by hand since. assisted: a tool a person steered; edits not tracked.",
+    whenToUse: 'hand: recorded as drawn here. not recorded: drawn with a viewer tool or opened from a file, so TAMIAS has no record.',
     direction: 'n/a',
     docs: 'EVALUATION.md#labels-file',
   },
