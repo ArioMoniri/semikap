@@ -4,7 +4,8 @@ import type { Page } from '@playwright/test';
  * Stand-in folders on window.__fs: `add(name, files)` makes one, the next
  * showDirectoryPicker() returns the next of `queue`. `allow` caps how many
  * images (.nii, .nii.gz) may be read so far (the test lets the run go case by
- * case). Files keep the time they were written (`lastModified`); a folder in
+ * case). Files keep the time they were last saved (`lastModified`: the
+ * clock's time then, as on a real disk); a folder in
  * `readonly` refuses every write as Chromium does for a read-only folder.
  */
 export async function fakeFolders(page: Page, opts: { picker: boolean }): Promise<void> {
@@ -38,6 +39,7 @@ export async function fakeFolders(page: Page, opts: { picker: boolean }): Promis
         if (fs.readonly.includes(dir)) throw new DOMException('The request is not allowed by the user agent or the platform in the current context.', 'NoModificationAllowedError');
         const parts: Uint8Array[] = [];
         return {
+          abort: async () => void (parts.length = 0),
           write: async (d: Uint8Array) => void parts.push(new Uint8Array(d)),
           close: async () => {
             const all = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
@@ -80,10 +82,10 @@ export async function fakeFolders(page: Page, opts: { picker: boolean }): Promis
         // Files that were there before: a day old.
         fs.times[name] = new Map([...m.keys()].map((n) => [n, Date.now() - 86_400_000]));
       },
-      /** A person saves over a file now (a minute later than anything the run wrote). */
+      /** A person saves over a file now: its time is now, as a real save's is (a run may write after it). */
       touch(dir: string, name: string, b64: string) {
         fs.dirs[dir]!.set(name, Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
-        fs.times[dir]!.set(name, Date.now() + 60_000);
+        fs.times[dir]!.set(name, Date.now());
       },
       read(name: string): Record<string, string> {
         const out: Record<string, string> = {};
@@ -124,7 +126,7 @@ export const allowReads = (page: Page, n: number) =>
   page.evaluate((x) => void ((window as unknown as { __fs: { state: { allow: number } } }).__fs.state.allow = x), n);
 
 
-/** A person saves their own file over one in a folder, a minute after the run. */
+/** A person saves their own file over one in a folder, now (during a run, or after it). */
 export const touchFile = (page: Page, dir: string, name: string, data: Buffer) =>
   page.evaluate(([d, n, b]) => (window as unknown as { __fs: { touch(d: string, n: string, b: string): void } }).__fs.touch(d, n, b), [dir, name, data.toString('base64')] as const);
 /** Every write to this folder fails as on a read-only folder. */

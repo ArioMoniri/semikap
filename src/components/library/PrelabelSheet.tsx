@@ -12,9 +12,10 @@
  * is saved, or it is out of date, the run waits until the reader checks it
  * in the same "Match labels" sheet. It never runs with a stale mapping.
  *
- * Where to save: files an earlier run wrote there (named in its record and
- * not changed since) are replaced, and the sheet names them; any other file
- * of the same name is kept, and the run takes the next free name (`-2`).
+ * Where to save: files an earlier run wrote there (listed in its record with
+ * the size and SHA-256 they still have) are replaced, and the sheet names
+ * them; any other file of the same name is kept, and the run takes the next
+ * free name (`-2`). Names compare without case or Unicode form.
  *
  * While it runs: case n of N, time left after the first case, Stop (the case
  * under way finishes and is written). Another view of the app can be opened
@@ -24,7 +25,7 @@
  * which cases are done.
  * Then the summary: done, failed (with the reason) and not started, and
  * where the files are; when the folder stopped taking files, it says so and
- * names only what was written. Nothing is uploaded and nothing is kept in
+ * names only what was written (src/lib/prelabel/summary.ts). Nothing is uploaded and nothing is kept in
  * the profile but the mapping the reader confirms.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -53,7 +54,8 @@ import { pickDirectory } from '../../lib/fs/filesystem';
 import { downloadBlob } from '../../lib/ui/download';
 import { count } from '../../lib/ui/format';
 import { watchWorker } from '../../lib/diagnostics/crash-log';
-import { planOutput, prelabelCases, skippedOutputs, PRELABEL_FILE, type OutputFolderState, type OutputPlan, type PrelabelCase } from '../../lib/prelabel/cases';
+import { dicomFiles, earlierFilesOf, planOutput, prelabelCases, skippedOutputs, PRELABEL_FILE, type FileDigest, type OutputFolderState, type OutputPlan, type PrelabelCase } from '../../lib/prelabel/cases';
+import { imagesText, nameList, problemText, whereText } from '../../lib/prelabel/summary';
 import { modelLabelProblem } from '../../lib/prelabel/label-case';
 import { runPrelabel, type PrelabelProgress, type PrelabelRunResult } from '../../lib/prelabel/run';
 import { folderSink, outputFolderState, ZipSink, type PrelabelSink, type WritableDirectory } from '../../lib/prelabel/sinks';
@@ -75,6 +77,8 @@ interface ChosenImages {
   subfolders: number;
   /** Masks and labels files at the top of the folder (not read as images). */
   skipped: number;
+  /** DICOM files at the top of the folder (not read). */
+  dicom: number;
   read(c: PrelabelCase): Promise<Uint8Array>;
 }
 
@@ -100,6 +104,7 @@ async function imagesOfHandle(dir: DirHandle): Promise<ChosenImages> {
     cases: prelabelCases([...files.keys()]),
     subfolders,
     skipped: skippedOutputs([...files.keys()]),
+    dicom: dicomFiles([...files.keys()]),
     read: async (c) => new Uint8Array(await (await files.get(c.imageName)!()).arrayBuffer()),
   };
 }
@@ -124,26 +129,9 @@ function imagesOfInput(list: readonly File[]): ChosenImages | null {
     cases: prelabelCases([...files.keys()]),
     subfolders: subfolders.size,
     skipped: skippedOutputs([...files.keys()]),
+    dicom: dicomFiles([...files.keys()]),
     read: async (c) => new Uint8Array(await files.get(c.imageName)!.arrayBuffer()),
   };
-}
-
-/** What step 1 says about the chosen folder. */
-function imagesText(images: ChosenImages | null): string {
-  if (!images) return 'NIfTI images (.nii, .nii.gz) at the top of a folder.';
-  const n = images.cases.length;
-  const parts = [n > 0 ? `${count(n, 'NIfTI image')} in ${images.folder}.` : `No NIfTI images (.nii, .nii.gz) at the top of ${images.folder}.`];
-  if (images.skipped > 0) parts.push(`${count(images.skipped, 'mask or labels file', 'masks or labels files')} left out.`);
-  if (images.subfolders > 0 || n === 0) parts.push('Subfolders and DICOM files are not read here.');
-  return parts.join(' ');
-}
-
-/** Names in a sentence: "a, b and c", or the first few and how many more. */
-function nameList(names: readonly string[], show = 4): string {
-  const shown = names.slice(0, names.length > show ? show - 1 : show);
-  const rest = names.length - shown.length;
-  if (rest > 0) return `${shown.join(', ')} and ${rest} more`;
-  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : (shown[0] ?? '');
 }
 
 /** The plan for a folder, with what it already holds: what is replaced, what is kept. */
@@ -327,15 +315,14 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
     // Read the folder again just before writing: a file that came since is kept too.
     let cases = images.cases;
     let recordName = PRELABEL_FILE;
-    let earlierFiles: string[] = [];
+    let earlierFiles: FileDigest[] = [];
     if (output.kind === 'folder') {
       try {
         const { plan: now, state } = await folderPlan(output.dir, images.cases);
         setPlan(now);
         cases = now.cases;
         recordName = now.recordName;
-        const writes = new Set([...cases.flatMap((c) => [c.maskName, c.labelsName]), recordName].map((n) => n.toLowerCase()));
-        earlierFiles = [...state.ours].filter((n) => !writes.has(n.toLowerCase()) && !/^prelabel(-\d+)?\.json$/i.test(n)).sort();
+        earlierFiles = earlierFilesOf(state, now);
       } catch (e) {
         setError(`That folder could not be read: ${(e as Error).message}`);
         return;
@@ -502,7 +489,7 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
                 />
               )}
               <span className="text-body-sm text-muted" data-testid="prelabel-images">
-                {imagesText(images)}
+                {imagesText(images && { folder: images.folder, images: images.cases.length, skipped: images.skipped, subfolders: images.subfolders, dicom: images.dicom })}
               </span>
             </div>
           </Step>
@@ -595,14 +582,13 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
           </div>
           {phase === 'finished' && result && (
             <p className="text-body-sm text-muted" data-testid="prelabel-summary">
-              {summaryText(entries)} {whereText(result, output, entries)}
+              {summaryText(entries)} {whereText(result, output?.kind === 'folder' ? output.folder : null)}
             </p>
           )}
-          {phase === 'finished' && result?.outputProblem && (
+          {phase === 'finished' && result && problemText(result, output?.kind === 'folder' ? output.folder : null) && (
             <div data-testid="prelabel-output-problem">
-              <InlineMessage tone="danger" role="alert">
-                {output?.kind === 'folder' ? `${output.folder} stopped taking files: ` : 'The zip could not take more files: '}
-                {result.outputProblem}. {output?.kind === 'folder' ? 'Choose another folder and run again.' : 'Choose a folder to save into instead.'}
+              <InlineMessage tone={result.outputProblem ? 'danger' : 'warning'} role="alert">
+                {problemText(result, output?.kind === 'folder' ? output.folder : null)}
               </InlineMessage>
             </div>
           )}
@@ -661,16 +647,6 @@ function keptText(plan: OutputPlan, cases: readonly PrelabelCase[]): string {
   const instead = plan.cases.filter((c) => before.get(c.imageName) !== c.maskName).map((c) => c.maskName);
   if (plan.recordName !== PRELABEL_FILE) instead.push(plan.recordName);
   return `Kept: ${nameList(plan.kept)}, not written by this tool or changed since. This run writes ${nameList(instead)} instead.`;
-}
-
-/** Where the files are, naming only what was written. */
-function whereText(result: PrelabelRunResult, output: Output | null, entries: readonly CaseEntry[]): string {
-  const done = entries.filter((e) => e.status === 'done').length;
-  const record = result.recordWritten ? result.recordName : null;
-  const what = done > 0 ? `Masks and labels files${record ? ` and ${record}` : ''}` : record;
-  if (!what) return output?.kind === 'folder' ? `Nothing was written to ${output.folder}.` : 'Nothing was written.';
-  const verb = done > 0 || !record ? 'are' : 'is';
-  return output?.kind === 'folder' ? `${what} ${verb} in ${output.folder}.` : `${what} ${verb} in the zip.`;
 }
 
 /** "Left out, as mapped: …" over the done cases, as Review says it after a run. */

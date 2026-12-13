@@ -19,12 +19,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   saved, or the saved one is out of date, the sheet says so and offers to check it. A damaged
   image, or an image with values that are not numbers, fails with a plain reason, and the run goes
   on. The sheet shows progress and the time left after the first image. "Stop after this image"
-  keeps the masks already written. A file in the output folder that this tool did not write, or
-  that was changed after the run that wrote it, is never replaced: the sheet names it and the
-  run uses the next free name (`<name>-2.seg.nii.gz`). The files an earlier run wrote are named
-  before they are replaced. The run checks the folder can take files before the model runs. It
-  stops at the first write that fails, says why (read-only, disk full) and names only what was
-  written. The labels file numbers slices along the viewer's stack, as Review › Export does. The
+  keeps the masks already written. `prelabel.json` keeps the size and SHA-256 of each file the run
+  wrote. A file in the output folder is replaced only while its size and hash are still those, so
+  a person's correction is never replaced, whatever its time (saved during the run, copied in with
+  an old time). Any other file is kept: the sheet names it and the run uses the next free name
+  (`<name>-2.seg.nii.gz`). The run's labels file beside a corrected mask is kept with it. Names
+  compare without case or Unicode form, and a long name is shortened to fit 255 bytes. The files
+  an earlier run wrote are named before they are replaced. The run checks the folder can take
+  files before the model runs. It stops at the first write that fails, says why (read-only, disk
+  full), removes the empty file the failed write made and names only what was written. When only
+  the record at the end cannot be saved, the sheet says that every file was written. Step 1 counts
+  the subfolders and DICOM files it does not read. The labels file numbers slices along the viewer's stack, as Review › Export does. The
   mask's description names the model. `prelabel.json` lists the model labels the mapping left out.
   The tab asks before it is closed during a run. The run goes on while another view is open.
 - **Evaluate: label statistics across cases (#134).** A closed section "Labels in this set" under

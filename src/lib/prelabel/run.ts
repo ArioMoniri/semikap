@@ -11,6 +11,8 @@
  * When the output can be rewritten (a folder), `prelabel.json` is written
  * again after every case, so a run cut short (tab closed, laptop asleep)
  * still leaves a record of what was written. A zip gets it once, at the end.
+ * The record holds the size and SHA-256 of each file written, so a later
+ * run replaces a file only while it is still the bytes this run wrote.
  *
  * A folder that does not take files stops the run at once: the record is
  * written before the first case (so a read-only folder or a full disk is
@@ -26,10 +28,10 @@
  */
 import { runBatch } from '../benchmark/batch-runner';
 import type { BatchCase } from '../benchmark/batch';
-import { PRELABEL_FILE, type PrelabelCase } from './cases';
+import { PRELABEL_FILE, type FileDigest, type PrelabelCase } from './cases';
 import { labelCase, type Infer, type PrelabelMapping, type PrelabelModel } from './label-case';
 import { buildPrelabelRecord, prelabelJson, type CaseEntry, type PrelabelRecord } from './report';
-import { writeProblem, type PrelabelSink } from './sinks';
+import { digestOf, writeProblem, type PrelabelSink } from './sinks';
 import { timeLeftText } from './eta';
 import { draftMapping, mappingApplies, type SavedMapping } from '../labels/mapping';
 import type { LabelList } from '../labels/lists';
@@ -76,8 +78,8 @@ export interface PrelabelRunOptions {
   sink: PrelabelSink;
   /** Name of the record in the output (prelabel.json unless that name is not this tool's). */
   recordName?: string;
-  /** Files of an earlier run left in the folder and not written again (names only). */
-  earlierFiles?: readonly string[];
+  /** Files of an earlier run left in the folder and not written again, with their size and SHA-256. */
+  earlierFiles?: readonly FileDigest[];
   /** Abort: the case under way is dropped (left "not started"), no case starts, the record is written. */
   signal?: AbortSignal;
   appVersion: string;
@@ -93,10 +95,14 @@ export interface PrelabelRunOptions {
 export interface PrelabelRunResult {
   record: PrelabelRecord;
   entries: CaseEntry[];
-  /** Why the output stopped taking files, in plain words; null when every write went through. */
+  /** Why the output stopped taking files, in plain words; null when every case's write went through. */
   outputProblem: string | null;
+  /** Every case's files went through, but the record at the end did not: why, in plain words. */
+  recordProblem: string | null;
   /** The record is in the output (false when the folder would not take it). */
   recordWritten: boolean;
+  /** Files of this run that failed and could not be removed again (empty, cut short, or a mask without its labels file). */
+  leftBehind: string[];
   /** The record's name in the output. */
   recordName: string;
 }
@@ -111,6 +117,8 @@ export async function runPrelabel(opts: PrelabelRunOptions): Promise<PrelabelRun
   let current: number | null = null;
   let cancelled = false;
   let outputProblem: string | null = null;
+  const leftBehind = new Set<string>();
+  const left = () => [...new Set([...(opts.sink.leftBehind ?? []), ...leftBehind])];
   const { manifest } = opts.model;
   // Before anything runs: never with a stale mapping, or without one where the list asks for it.
   const mapping = mappingForRun(manifest.output.labels, opts.labelList, opts.mapping);
@@ -136,12 +144,15 @@ export async function runPrelabel(opts: PrelabelRunOptions): Promise<PrelabelRun
       // The case under way is still "not started" in the entries: it counts as one case left.
       timeLeft: timeLeftText(finished, entries.filter((e) => e.status === 'not started').length),
     });
-  const writeRecord = async (endedAt: string | null) => {
+  let recordProblem: string | null = null;
+  const writeRecord = async (endedAt: string | null, last = false) => {
     try {
       await opts.sink.write(recordName, prelabelJson(record(endedAt)));
       return true;
     } catch (e) {
-      outputProblem ??= writeProblem(e);
+      // The last write alone failing does not undo the cases: it is the record that is missing.
+      if (last && !outputProblem && opts.sink.rewrites) recordProblem = writeProblem(e);
+      else outputProblem ??= writeProblem(e);
       return false;
     }
   };
@@ -150,7 +161,7 @@ export async function runPrelabel(opts: PrelabelRunOptions): Promise<PrelabelRun
   // The record first: a folder that does not take files is found before any model time is spent.
   if (opts.sink.rewrites && !(await writeRecord(null))) {
     report();
-    return { record: record(null), entries, outputProblem, recordWritten: false, recordName };
+    return { record: record(null), entries, outputProblem, recordProblem, recordWritten: false, recordName, leftBehind: left() };
   }
 
   const batch: BatchCase[] = opts.cases.map((c) => ({ caseId: c.maskName, imageName: c.imageName }));
@@ -172,10 +183,14 @@ export async function runPrelabel(opts: PrelabelRunOptions): Promise<PrelabelRun
         } catch (e) {
           outputProblem = writeProblem(e);
           // A mask without its labels file is not left behind as if it were done.
-          if (wrote) await opts.sink.remove?.(c.maskName).catch(() => {});
+          if (wrote) {
+            const gone = await (opts.sink.remove?.(c.maskName).then(() => true) ?? Promise.resolve(false)).catch(() => false);
+            if (!gone && opts.sink.rewrites) leftBehind.add(c.maskName);
+          }
           throw new Error(`The mask could not be written: ${outputProblem}.`);
         }
-        entries[i] = { case: c, status: 'done', ms: clock() - t0, stats: res.stats, leftOut: res.leftOut };
+        const written = { mask: await digestOf(c.maskName, res.maskFile), labels: await digestOf(c.labelsName, res.labelsFile) };
+        entries[i] = { case: c, status: 'done', ms: clock() - t0, stats: res.stats, leftOut: res.leftOut, written };
       } catch (e) {
         // Dropped on abort: the case under way counts as not started.
         if (!aborted()) entries[i] = { case: c, status: 'failed', ms: clock() - t0, reason: (e as Error).message };
@@ -199,7 +214,7 @@ export async function runPrelabel(opts: PrelabelRunOptions): Promise<PrelabelRun
   );
   cancelled = cancelled && entries.some((e) => e.status === 'not started');
   const done = record(now().toISOString());
-  const recordWritten = await writeRecord(done.endedAt);
+  const recordWritten = await writeRecord(done.endedAt, true);
   report();
-  return { record: done, entries, outputProblem, recordWritten, recordName };
+  return { record: done, entries, outputProblem, recordProblem, recordWritten, recordName, leftBehind: left() };
 }

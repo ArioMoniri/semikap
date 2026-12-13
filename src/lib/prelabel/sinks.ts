@@ -10,7 +10,7 @@
  */
 import { crc32 } from '../export/zip';
 import { PRELABEL_SCHEMA } from './report';
-import type { OutputFolderState } from './cases';
+import { isRecordName, nameKey, type FileDigest, type OutputFolderState } from './cases';
 
 export interface PrelabelSink {
   /** Folder: files can be written again (the record is rewritten after each case). Zip: each name once. */
@@ -18,12 +18,21 @@ export interface PrelabelSink {
   write(name: string, data: Uint8Array | string): Promise<void>;
   /** Take a file of this run away again (a mask whose labels file could not be written). */
   remove?(name: string): Promise<void>;
+  /** Files a failed write made (empty or cut short) that could not be removed again. */
+  readonly leftBehind?: readonly string[];
+}
+
+/** The part of a FileSystemWritableFileStream a folder sink uses. */
+interface Writable {
+  write(data: Uint8Array<ArrayBuffer>): Promise<void>;
+  close(): Promise<void>;
+  abort?(): Promise<void>;
 }
 
 /** The part of a FileSystemDirectoryHandle a folder sink uses. */
 export interface WritableDirectory {
   getFileHandle(name: string, options?: { create?: boolean }): Promise<{
-    createWritable(): Promise<{ write(data: Uint8Array<ArrayBuffer>): Promise<void>; close(): Promise<void> }>;
+    createWritable(): Promise<Writable>;
     getFile?(): Promise<File>;
   }>;
   removeEntry?(name: string): Promise<void>;
@@ -45,66 +54,115 @@ export function writeProblem(e: unknown): string {
   return msg ? `the folder did not take the file (${msg})` : 'the folder did not take the file';
 }
 
-/** Slack between a file's time and its record's: file systems keep times to 1 or 2 s. */
-const TIME_SLACK_MS = 2000;
-const RECORD = /^prelabel(-\d+)?\.json$/i;
+const enc = new TextEncoder();
+const asBytes = (data: Uint8Array | string): Uint8Array<ArrayBuffer> =>
+  typeof data === 'string' ? enc.encode(data) : (new Uint8Array(data) as Uint8Array<ArrayBuffer>);
+
+/** SHA-256 of bytes, as lower-case hex (Web Crypto: on this device). */
+async function sha256Hex(data: Uint8Array | string): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', asBytes(data));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** The digest a record keeps for a file written with these bytes. */
+export async function digestOf(name: string, data: Uint8Array | string): Promise<FileDigest> {
+  const bytes = asBytes(data);
+  return { name, sha256: await sha256Hex(bytes), bytes: bytes.byteLength };
+}
+
+const MASK = /\.seg\.nii\.gz$/i;
+const LABELS = /\.seg\.labels\.json$/i;
+const HEX64 = /^[0-9a-f]{64}$/;
 
 /**
  * What the output folder holds: every top-level name, and the files an
- * earlier run wrote there, unchanged since. A file is an earlier run's when a
- * record of that run (`prelabel.json`, or `prelabel-N.json` when that name was
- * taken, with schema tamias.prelabel.v1) names it, and it is not newer than
- * the record: a mask a person corrected and saved over is theirs.
+ * earlier run wrote there, unchanged since. A record of that run
+ * (`prelabel.json`, or `prelabel-N.json` when that name was taken, with
+ * schema tamias.prelabel.v1) is this tool's. A file it lists in `files` is
+ * an earlier run's while its size and SHA-256 are still the ones listed;
+ * a labels file only while its mask is one too (beside a person's mask it
+ * describes the model's, not theirs). Times are not used: a correction saved
+ * during a run, or copied in with an old time, is the person's. A record
+ * without hashes (an earlier version) vouches for nothing.
  */
 export async function outputFolderState(dir: WritableDirectory): Promise<OutputFolderState> {
   const existing = new Set<string>();
-  const files = new Map<string, () => Promise<File>>();
+  const files = new Map<string, { name: string; get: () => Promise<File> }>();
   if (dir.values) {
     for await (const e of dir.values()) {
       existing.add(e.name);
-      if (e.kind === 'file' && e.getFile) files.set(e.name, () => e.getFile!());
+      if (e.kind === 'file' && e.getFile) files.set(nameKey(e.name), { name: e.name, get: () => e.getFile!() });
     }
   }
-  const ours = new Set<string>();
-  for (const [name, get] of files) {
-    if (!RECORD.test(name)) continue;
+  const records = new Set<string>();
+  const listed = new Map<string, FileDigest[]>();
+  for (const { name, get } of files.values()) {
+    if (!isRecordName(name)) continue;
     try {
-      const record = await get();
-      const parsed = JSON.parse(await record.text()) as { schema?: unknown; cases?: unknown; earlierFiles?: unknown };
+      const parsed = JSON.parse(await (await get()).text()) as { schema?: unknown; cases?: unknown; files?: unknown };
       if (parsed.schema !== PRELABEL_SCHEMA || !Array.isArray(parsed.cases)) continue;
-      ours.add(name);
-      const named = [
-        ...parsed.cases.flatMap((c: { mask?: unknown; labelsFile?: unknown }) => [c?.mask, c?.labelsFile]),
-        ...(Array.isArray(parsed.earlierFiles) ? parsed.earlierFiles : []),
-      ].filter((n): n is string => typeof n === 'string' && !n.includes('/') && !n.includes('\\'));
-      for (const n of named) {
-        const file = files.get(n);
-        if (!file) continue;
-        const f = await file().catch(() => null);
-        if (f && f.lastModified <= record.lastModified + TIME_SLACK_MS) ours.add(n);
+      records.add(name);
+      for (const f of Array.isArray(parsed.files) ? (parsed.files as Array<Partial<FileDigest> | null>) : []) {
+        if (typeof f?.name !== 'string' || f.name.includes('/') || f.name.includes('\\')) continue;
+        if (typeof f.sha256 !== 'string' || !HEX64.test(f.sha256) || typeof f.bytes !== 'number') continue;
+        const k = nameKey(f.name);
+        listed.set(k, [...(listed.get(k) ?? []), { name: f.name, sha256: f.sha256, bytes: f.bytes }]);
       }
     } catch {
       // Not a record of this tool: a person's own file.
     }
   }
-  return { existing, ours };
+  const digests = new Map<string, FileDigest>();
+  for (const [k, wants] of listed) {
+    const file = files.get(k);
+    if (!file) continue;
+    const f = await file.get().catch(() => null);
+    if (!f || !wants.some((w) => w.bytes === f.size)) continue;
+    const sha = await sha256Hex(new Uint8Array(await f.arrayBuffer())).catch(() => null);
+    if (wants.some((w) => w.bytes === f.size && w.sha256 === sha)) digests.set(file.name, { name: file.name, sha256: sha!, bytes: f.size });
+  }
+  // A labels file is ours only beside a mask that is ours.
+  for (const name of [...digests.keys()]) {
+    if (!LABELS.test(name)) continue;
+    const mask = nameKey(name.replace(LABELS, '.seg.nii.gz'));
+    if (![...digests.keys()].some((n) => MASK.test(n) && nameKey(n) === mask)) digests.delete(name);
+  }
+  return { existing, ours: new Set([...records, ...digests.keys()]), digests };
 }
 
-const enc = new TextEncoder();
-const asBytes = (data: Uint8Array | string): Uint8Array<ArrayBuffer> =>
-  typeof data === 'string' ? enc.encode(data) : (new Uint8Array(data) as Uint8Array<ArrayBuffer>);
-
-/** Write into a folder: each file is created, or replaced. */
+/**
+ * Write into a folder: each file is created, or replaced. A write that fails
+ * leaves no file it made behind (getFileHandle({ create: true }) makes an
+ * empty one at once): it is removed again, and named in `leftBehind` when
+ * even that fails. A file that was there keeps its old bytes (the browser
+ * writes to a copy and swaps it in on close).
+ */
 export function folderSink(dir: WritableDirectory): PrelabelSink {
+  const leftBehind: string[] = [];
   return {
     rewrites: true,
+    leftBehind,
     async write(name, data) {
-      const handle = await dir.getFileHandle(name, { create: true });
-      const w = await handle.createWritable();
+      const existed = await dir.getFileHandle(name).then(
+        () => true,
+        () => false
+      );
       try {
-        await w.write(asBytes(data));
-      } finally {
+        const handle = await dir.getFileHandle(name, { create: true });
+        const w = await handle.createWritable();
+        try {
+          await w.write(asBytes(data));
+        } catch (e) {
+          await w.abort?.().catch(() => {});
+          throw e;
+        }
         await w.close();
+      } catch (e) {
+        if (!existed) {
+          const gone = await (dir.removeEntry?.(name).then(() => true) ?? Promise.resolve(false)).catch(() => false);
+          if (!gone && (await dir.getFileHandle(name).then(() => true, () => false))) leftBehind.push(name);
+        }
+        throw e;
       }
     },
     ...(dir.removeEntry ? { remove: (name: string) => dir.removeEntry!(name) } : {}),

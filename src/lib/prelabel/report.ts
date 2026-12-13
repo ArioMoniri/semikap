@@ -9,7 +9,10 @@
  * failed, not started) with the reason for a failure, and per label its
  * value, name, voxels and mL, and the model labels the mapping left out.
  * The names of files an earlier run wrote there and this one did not write
- * again, so the next run still knows them for its own.
+ * again. And `files`: the size and SHA-256 of every mask and labels file
+ * the record vouches for (this run's and those earlier ones). A later run
+ * replaces a file only while its size and hash are still these: anything
+ * else, a person's correction above all, is kept, whatever its time.
  *
  * Nothing else: no folder or path (only names the user's own folder holds),
  * no DICOM fields, nothing from the image header. {@link buildPrelabelRecord}
@@ -18,7 +21,7 @@
 import type { LabelList } from '../labels/lists';
 import type { LeftOut, MappingRow } from '../labels/mapping';
 import type { LabelStat } from '../export/stats';
-import type { PrelabelCase } from './cases';
+import type { FileDigest, PrelabelCase } from './cases';
 
 export const PRELABEL_SCHEMA = 'tamias.prelabel.v1';
 const STATEMENT = 'Research use only; not for clinical decisions. Masks are a model’s output, to be checked and corrected.';
@@ -72,6 +75,8 @@ export interface PrelabelRecord {
   cases: PrelabelCaseRecord[];
   /** Files an earlier run wrote here, unchanged, that this run did not write again. */
   earlierFiles: string[];
+  /** Every file this record vouches for as this tool's, with its size and SHA-256 when written. */
+  files: FileDigest[];
 }
 
 /** What a case's entry is built from. */
@@ -82,6 +87,8 @@ export interface CaseEntry {
   ms?: number;
   stats?: readonly LabelStat[];
   leftOut?: readonly LeftOut[];
+  /** The size and SHA-256 of the two files written (done cases). */
+  written?: { mask: FileDigest; labels: FileDigest };
 }
 
 export interface PrelabelRecordInput {
@@ -92,8 +99,8 @@ export interface PrelabelRecordInput {
   endedAt: string | null;
   cancelled: boolean;
   entries: readonly CaseEntry[];
-  /** Names only: files of an earlier run still in the folder and not written again. */
-  earlierFiles?: readonly string[];
+  /** Files of an earlier run still in the folder and not written again. */
+  earlierFiles?: readonly FileDigest[];
 }
 
 /** The mapping by name and value: each list label with the model labels that fill it. */
@@ -138,7 +145,11 @@ export function buildPrelabelRecord(input: PrelabelRecordInput): PrelabelRecord 
     cancelled: input.cancelled,
     counts: { done: count('done'), failed: count('failed'), notStarted: count('not started') },
     cases,
-    earlierFiles: [...(input.earlierFiles ?? [])].map(String),
+    earlierFiles: (input.earlierFiles ?? []).map((f) => String(f.name)),
+    files: [
+      ...input.entries.flatMap((e) => (e.status === 'done' && e.written ? [e.written.mask, e.written.labels] : [])),
+      ...(input.earlierFiles ?? []),
+    ].map((f) => ({ name: String(f.name), sha256: String(f.sha256), bytes: Number(f.bytes) })),
   };
 }
 

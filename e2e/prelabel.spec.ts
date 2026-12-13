@@ -19,13 +19,15 @@ import { countOnes, cutSlices, readNodeNifti, thresholdLabels, voxelMm3, type Th
  * the app reads and writes them through the same calls.
  *
  * The model is the example model that comes with the app (threshold_seg.onnx
- * with examples/offline/threshold_demo.json: the file's own voxel order,
- * 3.5 × 3.5 × 4.5 mm, window 150 / 100). Each written mask must be the
+ * with examples/offline/threshold_demo_chest.json, the manifest Library's
+ * example models use: the file's own voxel order, the chest CT's 1.32 × 1.32
+ * × 5 mm, window 150 / 100). Each written mask must be the
  * labels worked out here from the voxels (e2e/fixtures/prelabel.ts), on the
  * image's own grid and affine.
  */
 
-const DEMO = JSON.parse(readFileSync('examples/offline/threshold_demo.json', 'utf8')) as {
+const DEMO_MANIFEST = 'examples/offline/threshold_demo_chest.json';
+const DEMO = JSON.parse(readFileSync(DEMO_MANIFEST, 'utf8')) as {
   name: string;
   spacing: [number, number, number];
   normalization: { level: number; width: number };
@@ -274,6 +276,54 @@ test.describe('Label a folder', () => {
     expect(errors).toEqual([]);
   });
 
+  test('a correction saved while the run is still going is kept by the next run (H1, by hash)', async ({ page }) => {
+    const errors = watchErrors(page);
+    await fakeFolders(page, { picker: true });
+    await openDemoDetails(page);
+    const theirs = gzipMask('chest_ct.nii.gz');
+    await addFolder(page, 'scans', { 'chest_ct.nii.gz': FILES['chest_ct.nii.gz']!, 'chest_upper20.nii.gz': FILES['chest_upper20.nii.gz']! });
+    await addFolder(page, 'out', {});
+    await details(page).getByRole('button', { name: 'Label a folder' }).click();
+    await pick(page, 'scans');
+    await sheet(page).getByTestId('prelabel-choose-images').click();
+    await pick(page, 'out');
+    await sheet(page).getByTestId('prelabel-choose-output').click();
+    // chest_ct is written, then the run waits for the second image.
+    await allowReads(page, 1);
+    await sheet(page).getByTestId('prelabel-run').click();
+    await expect(sheet(page).getByTestId('prelabel-progress')).toContainText('Image 2 of 2', { timeout: 120_000 });
+    expect(Object.keys(await readFolder(page, 'out'))).toContain('chest_ct.seg.nii.gz');
+    // The person saves their correction over chest_ct's mask now; the run then rewrites prelabel.json after it.
+    await touchFile(page, 'out', 'chest_ct.seg.nii.gz', theirs);
+    await allowReads(page, Infinity);
+    await expect(sheet(page).getByTestId('prelabel-summary')).toContainText('2 done, 0 failed, 0 not started.', { timeout: 240_000 });
+    const times = await page.evaluate(() => Object.fromEntries((window as unknown as { __fs: { state: { times: Record<string, Map<string, number>> } } }).__fs.state.times.out!));
+    expect(times['prelabel.json']).toBeGreaterThanOrEqual(times['chest_ct.seg.nii.gz']!);
+
+    // Run again into the same folder: their mask (and the labels file of the run's mask beside it) is kept.
+    await sheet(page).getByRole('button', { name: 'Close', exact: true }).last().click();
+    await details(page).getByRole('button', { name: 'Label a folder' }).click();
+    await pick(page, 'scans');
+    await sheet(page).getByTestId('prelabel-choose-images').click();
+    await pick(page, 'out');
+    await sheet(page).getByTestId('prelabel-choose-output').click();
+    await expect(sheet(page).getByTestId('prelabel-kept')).toHaveText(
+      'Kept: chest_ct.seg.nii.gz and chest_ct.seg.labels.json, not written by this tool or changed since. This run writes chest_ct-2.seg.nii.gz instead.'
+    );
+    await expect(sheet(page).getByTestId('prelabel-replaces')).toHaveText(
+      'Replaces 3 files an earlier run of Label a folder wrote there: chest_upper20.seg.nii.gz, chest_upper20.seg.labels.json and prelabel.json.'
+    );
+    await sheet(page).getByTestId('prelabel-run').click();
+    await expect(sheet(page).getByTestId('prelabel-summary')).toContainText('2 done, 0 failed, 0 not started.', { timeout: 240_000 });
+    const out = await readFolder(page, 'out');
+    expect(out['chest_ct.seg.nii.gz']!.equals(theirs)).toBe(true);
+    checkMask('chest_ct.nii.gz', out['chest_ct-2.seg.nii.gz']!);
+    const rec = JSON.parse(out['prelabel.json']!.toString('utf8')) as Record_ & { files: Array<{ name: string; sha256: string; bytes: number }> };
+    expect(rec.files.map((f) => f.name).sort()).toEqual(['chest_ct-2.seg.labels.json', 'chest_ct-2.seg.nii.gz', 'chest_upper20.seg.labels.json', 'chest_upper20.seg.nii.gz']);
+    expect(rec.files.find((f) => f.name === 'chest_ct-2.seg.nii.gz')!.bytes).toBe(out['chest_ct-2.seg.nii.gz']!.length);
+    expect(errors).toEqual([]);
+  });
+
   test('a folder that will not take files: found before the model runs, and nothing is said to be there (M2)', async ({ page }) => {
     const errors = watchErrors(page);
     await fakeFolders(page, { picker: true });
@@ -416,7 +466,7 @@ test.describe('Label a folder next to Review', () => {
       const frame = await ohifFrame(page);
       await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
       await page.getByRole('tab', { name: 'Run' }).click();
-      await addModelInReview(page, [example('threshold_seg.onnx'), { name: 'threshold_demo.json', base64: readFileSync('examples/offline/threshold_demo.json').toString('base64') }]);
+      await addModelInReview(page, [example('threshold_seg.onnx'), { name: 'threshold_demo.json', base64: readFileSync(DEMO_MANIFEST).toString('base64') }]);
       const run = page.getByRole('button', { name: 'Run model on this series' });
       await expect(run).toBeEnabled({ timeout: 30_000 });
       await run.click();
