@@ -15,6 +15,11 @@
  *     example model was never pinned and was wrong (54,314 shown, 17,206 right).
  *
  * "Before the fix" is tests/fixtures/sliding-window-before-148.ts, the old code unchanged.
+ *
+ * The threshold model looks at one voxel at a time, so its counts are the same whatever the
+ * padding holds; each is checked with the default (constant 0) and with edge padding. The
+ * neighbourhood model tests/fixtures/onnx/box3_mean.onnx (a 3 × 3 × 3 mean, no weights) is not:
+ * on the chest CT it is checked against an independent numpy reference for both settings.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -24,13 +29,14 @@ import { modelInput } from '../src/lib/inference/orientation';
 import type { ort as Ort } from '../src/lib/inference/ort-runtime';
 import { labelCounts, resampleNearest } from '../src/lib/inference/postprocess';
 import { preparePreprocessing } from '../src/lib/inference/preprocess';
-import { slidingWindowInference, slidingWindowScores } from '../src/lib/inference/sliding-window';
+import { manifestWindowOptions, slidingWindowInference, slidingWindowScores, type PaddingSpec } from '../src/lib/inference/sliding-window';
 import { readNifti, type ScalarVolume } from '../src/lib/ohif/volume-readers';
 import { slidingWindowBefore148 } from './fixtures/sliding-window-before-148';
 
 const HEAD_NECK = 'examples/CT_AVM.nii.gz';
 const CHEST = 'examples/real/chest_ct.nii.gz';
 const DRAWN = 'examples/offline/synthetic_ct.nii.gz';
+const BOX3 = 'tests/fixtures/onnx/box3_mean.onnx';
 
 type Dims = [number, number, number];
 type RawManifest = Record<string, unknown>;
@@ -63,6 +69,8 @@ interface Run {
   input: Float32Array;
   /** Labels on the model grid, now and with the code before the fix. */
   mask: Uint8Array;
+  /** Labels with the other padding setting (edge when the manifest says constant, and back). */
+  otherMask: Uint8Array;
   before: { mask: Uint8Array; sums: Float32Array; weights: Float32Array };
   sums: Float32Array;
   weights: Float32Array;
@@ -81,8 +89,12 @@ async function run(vol: ScalarVolume, onnxFile: string, rawManifest: RawManifest
   const s = await session(onnxFile);
   const input = modelInput(vol, manifest.orientation ?? 'native');
   const pre = preparePreprocessing(input.voxels, input.dims, input.spacing, manifest);
-  const opts = { patch: manifest.inference.patch, overlap: manifest.inference.overlap };
+  // The options the inference worker passes for this manifest.
+  const opts = manifestWindowOptions(manifest.inference);
   const { mask } = await slidingWindowInference(s, pre.data, pre.dims, opts);
+  // The same run with the other padding setting: for a per-voxel model, the same labels.
+  const other: PaddingSpec = opts.padding.mode === 'edge' ? { mode: 'constant', value: 0 } : { mode: 'edge' };
+  const otherMask = (await slidingWindowInference(s, pre.data, pre.dims, { ...opts, padding: other })).mask;
   const { sums, weights } = await slidingWindowScores(s, pre.data, pre.dims, opts);
   const before = await slidingWindowBefore148(s, pre.data, pre.dims, opts);
   const onImage = resampleNearest(mask, pre.dims, input.dims);
@@ -93,6 +105,7 @@ async function run(vol: ScalarVolume, onnxFile: string, rawManifest: RawManifest
     grid: pre.dims,
     input: pre.data,
     mask,
+    otherMask,
     before,
     sums,
     weights,
@@ -130,6 +143,7 @@ describe('real head and neck CT, larger than the patch on every axis: nothing ch
     expect(r.markedBefore).toBe(marked);
     expect(r.hashBefore).toBe(hash);
     expect(r.hash).toBe(hash);
+    expect(bytes(r.otherMask).equals(bytes(r.mask))).toBe(true);
   }, 240_000);
 
   it('the threshold model on the file grid marks exactly the voxels over the threshold, as before', async () => {
@@ -140,6 +154,7 @@ describe('real head and neck CT, larger than the patch on every axis: nothing ch
     expect(bytes(r.mask).equals(bytes(r.before.mask))).toBe(true);
     expect(r.marked).toBe(overHalf(r.input));
     expect(r.marked).toBe(157_535);
+    expect(bytes(r.otherMask).equals(bytes(r.mask))).toBe(true);
   }, 240_000);
 });
 
@@ -158,6 +173,7 @@ describe('real head and neck CT cut to a 40-slice slab: smaller than the patch a
     expect(r.marked).toBe(overHalf(r.input));
     expect(r.marked).toBe(33_596);
     expect(r.markedBefore).toBe(706_754);
+    expect(bytes(r.otherMask).equals(bytes(r.mask))).toBe(true);
     // Label by label, not only the count.
     expect(r.mask.every((label, i) => label === (r.input[i]! > 0.5 ? 1 : 0))).toBe(true);
   }, 240_000);
@@ -176,6 +192,7 @@ describe.skipIf(!existsSync(DRAWN))('the example that ships with the app (drawn,
     expect(r.mL).toBeCloseTo(948.5, 1);
     expect(r.mask.every((label, i) => label === (r.input[i]! > 0.5 ? 1 : 0))).toBe(true);
     expect(r.markedBefore).toBe(54_314);
+    expect(bytes(r.otherMask).equals(bytes(r.mask))).toBe(true);
   }, 240_000);
 });
 
@@ -193,6 +210,39 @@ describe.skipIf(!existsSync(CHEST))(`real chest CT (256 × 196 × 41), 41 slices
     expect(r.mL).toBeCloseTo(776.7, 1);
     expect(r.mask.every((label, i) => label === (r.input[i]! > 0.5 ? 1 : 0))).toBe(true);
     expect(r.markedBefore).toBe(578_837);
+    expect(bytes(r.otherMask).equals(bytes(r.mask))).toBe(true);
+  }, 240_000);
+
+  /**
+   * A model that looks at a neighbourhood: tests/fixtures/onnx/box3_mean.onnx, label 1 where the
+   * 3 × 3 × 3 mean of the input is over 0.5. The manifest is the one of the browser test
+   * (e2e/sliding-window-thin-slab.spec.ts): the image's own spacing, RAS, window 150 / 100,
+   * patch 64³. Expected: the independent numpy reference of the reviewer of PR #166
+   * (ref.py + chest_box_ref.py, the same graph run by onnxruntime in Python), its count and
+   * the SHA-256 of its labels on the model grid (RAS, x fastest). Edge and constant 0 differ in
+   * 2,314 voxels, all on the first and the last slice.
+   */
+  it.each([
+    { name: 'default padding (constant 0)', padding: undefined, marked: 66_425, hash: 'fc95a56ba1982e5bbdb658bc77e6f6364ce8f65cdc4da416db01e6f693d620bc' },
+    { name: 'edge padding', padding: 'edge', marked: 68_739, hash: '50b86e1ae86b5add6ca5925f993cd6b5e3054e5d4ee857efeab9a6a10d8e65d5' },
+  ])('a 3 × 3 × 3 mean model with $name: $marked voxels, the labels of the reference', async ({ padding, marked, hash }) => {
+    const vol = await open(CHEST);
+    const raw = readJson('examples/threshold_seg.json');
+    const manifest = parseManifest({
+      ...raw,
+      name: 'Box-Mean-Test',
+      spacing: modelInput(vol, 'native').spacing,
+      normalization: { type: 'window', level: 150, width: 100 },
+      inference: { ...(raw.inference as RawManifest), ...(padding ? { padding } : {}) },
+      sha256: sha256(new Uint8Array(readFileSync(BOX3))),
+    });
+    if (manifest.inference.type !== 'sliding_window') throw new Error('expected a sliding-window manifest');
+    const input = modelInput(vol, manifest.orientation);
+    const pre = preparePreprocessing(input.voxels, input.dims, input.spacing, manifest);
+    expect(pre.dims).toEqual([256, 196, 41]);
+    const { mask } = await slidingWindowInference(await session(BOX3), pre.data, pre.dims, manifestWindowOptions(manifest.inference));
+    expect(labelCounts(mask)[1]).toBe(marked);
+    expect(sha256(mask)).toBe(hash);
   }, 240_000);
 
   it('with the unchanged 1 mm manifest (205 slices after resampling): 108,414 voxels, 939.4 mL, as before the fix', async () => {
@@ -201,6 +251,7 @@ describe.skipIf(!existsSync(CHEST))(`real chest CT (256 × 196 × 41), 41 slices
     expect(bytes(r.mask).equals(bytes(r.before.mask))).toBe(true);
     expect(r.marked).toBe(108_414);
     expect(r.markedBefore).toBe(108_414);
+    expect(bytes(r.otherMask).equals(bytes(r.mask))).toBe(true);
     expect(r.mL).toBeCloseTo(939.4, 1);
   }, 240_000);
 });

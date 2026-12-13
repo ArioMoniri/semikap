@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { expect, test } from '@playwright/test';
@@ -13,6 +14,11 @@ import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, savedFil
  *   - examples/real/chest_ct.nii.gz (a chest CT from the public archive IDC, CC BY 4.0,
  *     256 × 196 × 41), the image the bug was found on: the 89,644 voxels over 150 HU,
  *     776.7 mL. Before the fix: 578,837.
+ * The threshold model looks at one voxel at a time, so what the padding holds does not change
+ * its mask. A model that averages a 3 × 3 × 3 neighbourhood (tests/fixtures/onnx/box3_mean.onnx)
+ * does: on the chest CT it is run with the default padding (the constant 0, as MONAI and
+ * nnU-Net pad) and with "padding": "edge" in its manifest, and each saved mask must be the
+ * labels of an independent numpy reference, voxel for voxel (by SHA-256).
  */
 
 const FROM = 60;
@@ -175,3 +181,60 @@ test('the real chest CT, 41 slices under a 64-slice patch, gets the 89,644 voxel
   expect((marked * spacing[0]! * spacing[1]! * spacing[2]!) / 1000).toBeCloseTo(776.7, 1);
   expect(errors).toEqual([]);
 });
+
+const BOX3 = 'tests/fixtures/onnx/box3_mean.onnx';
+
+/**
+ * Labels of the reviewer's numpy reference for PR #166 (ref.py + chest_box_ref.py: box3_mean.onnx
+ * run by onnxruntime in Python over the same patches), in the file's voxel order: their count and
+ * the SHA-256 of the one-byte labels.
+ */
+for (const { name, padding, marked, hash } of [
+  { name: 'the default padding (constant 0)', padding: undefined, marked: 66_425, hash: '26e3ae22aace8f7d0ea076e8880627bf1a7773a32da5f8e3358bafe9e684d01a' },
+  { name: '"padding": "edge"', padding: 'edge', marked: 68_739, hash: '98074eaeb6c43fb83f71a3900f369a157fdf3dc5ff9452830a5d1111f7bcac7d' },
+]) {
+  test(`the real chest CT through a 3 × 3 × 3 mean model with ${name}: the ${marked.toLocaleString('en-US')} voxels of the reference`, async ({ page }) => {
+    test.skip(!existsSync(CHEST), `${CHEST} is not in this tree`);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await captureSaves(page);
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+
+    const gz = readFileSync(CHEST);
+    const raw = gunzipSync(gz);
+    const header = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    const spacing = [header.getFloat32(80, true), header.getFloat32(84, true), header.getFloat32(88, true)];
+    await dropFiles(page.getByTestId('image-dropzone'), [{ name: 'chest_ct.nii.gz', base64: gz.toString('base64') }]);
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText('256 × 196 × 41', { timeout: 120_000 });
+    const frame = await ohifFrame(page);
+    await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+
+    // The chest test's manifest above, for this model: own spacing, RAS, window 150 / 100, patch 64³.
+    const model = readFileSync(BOX3);
+    const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8'));
+    manifest.name = 'Box-Mean-Test';
+    manifest.spacing = spacing;
+    manifest.normalization = { type: 'window', level: 150, width: 100 };
+    manifest.output.labels = { 0: 'background', 1: 'mean_over_half' };
+    manifest.sha256 = createHash('sha256').update(model).digest('hex');
+    if (padding) manifest.inference.padding = padding;
+    await page.getByRole('tab', { name: 'Run' }).click();
+    await addModelInReview(page, [
+      { name: 'box3_mean.onnx', base64: model.toString('base64') },
+      { name: 'box3_mean.json', base64: Buffer.from(JSON.stringify(manifest)).toString('base64') },
+    ]);
+    const run = page.getByRole('button', { name: 'Run model on this series' });
+    await expect(run).toBeEnabled({ timeout: 30_000 });
+    await run.click();
+    await expect(frame.getByText('mean_over_half').first()).toBeVisible({ timeout: 120_000 });
+
+    await page.getByRole('tab', { name: 'Export' }).click();
+    await page.getByRole('button', { name: /Save NIfTI/ }).click();
+    const out = readMask(await savedFile(page, /^chest_ct_Box-Mean-Test_seg\.nii\.gz$/));
+    expect(out.dims).toEqual([256, 196, 41]);
+    expect(out.labels.reduce((n, l) => n + (l === 1 ? 1 : 0), 0)).toBe(marked);
+    expect(createHash('sha256').update(out.labels).digest('hex')).toBe(hash);
+    expect(errors).toEqual([]);
+  });
+}

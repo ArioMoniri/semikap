@@ -500,29 +500,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
-- **Model runs on a study smaller than the model's patch gave a wrong mask (#148).** A
-  sliding-window model whose patch is larger than the study along an axis (few slices, a thin
-  slab, a small crop) got a wrong mask with no warning: the part of the patch past the volume
-  was read and written with flat indexes, so on z the model was given zeros (or the tile before)
-  there and one label's output for it was added to the first slices of the next label; on x and y
-  rows ran on into the next row or slice. The patch is now padded on each such axis (the volume
-  in the middle, the padding a copy of its nearest voxel, so no value is invented) and only the
-  voxels of the volume are written back, for every label and for the blending weights. Checked
-  with the test kit's threshold model: the example scan that comes with the app (56 slices,
-  patch 64) showed 54,314 voxels and now shows the 17,206 over 150 HU; a real chest CT of 41
-  slices showed 578,837 where 89,644 (776.7 mL) are over the threshold; a 40-slice slab of the
-  real head and neck CT showed 706,754 for 33,596. **Runs where the study is at least as large
-  as the patch on every axis are unchanged, bit for bit** (the real head and neck CT with the
-  three test-kit models gives the same class sums, weights and mask as before).
-  **Results to run again:** any earlier model run or evaluation result (single run, batch
-  comparison, exported mask, Dice or volume) from a sliding-window model on a study that, on the
-  model's grid, has fewer voxels than the patch along an axis. To tell: the study's extent in mm
-  on an axis divided by the manifest's `spacing` on that axis, rounded, is the voxel count there;
-  if it is below the manifest's `patch` on that axis, the result was affected. Stored results do
-  not record the study's size, so the app cannot mark them for you. Whole-volume models
-  (`"type": "whole"`) and pathology models were not affected. Also new: a model whose output is
-  not the size of its patch, a volume whose length does not match its grid and a patch size that
-  is not a whole number of at least 1 are refused with a message instead of giving a wrong mask.
+- **Model runs on a study smaller than the model's patch gave a wrong mask (#148).** Where a
+  sliding-window model's patch was larger than the study along an axis, the part of the patch past
+  the volume was read and written with flat indexes: one label's output landed on the next
+  label's first slices and rows ran on into the next row. The volume now sits in the middle of the
+  patch, the rest is padded and only the volume's voxels are written back. Padding is the
+  constant 0 by default, as in MONAI and nnU-Net; a manifest can set `"inference": {…,
+  "padding": "edge"}` (copies of the nearest voxel) or `{"mode": "constant", "value": <number>}`,
+  in the model's input space (docs/MODEL_LOADING.md, section 11); other values are refused when
+  the model is added. With the test kit's threshold model (one voxel at a time, so the same with
+  any padding): the app's example scan, 56 slices, 54,314 voxels before, now the 17,206 over
+  150 HU; a real 41-slice chest CT, 578,837 before, now 89,644 (776.7 mL); a 40-slice slab of the
+  real head and neck CT, 706,754 before, now 33,596. **Studies at least as large as the patch on
+  every axis give the same result, bit for bit, with any padding.**
+  **Results to run again:** earlier results (single run, batch, exported mask, Dice, volume) of a
+  sliding-window model on a study with fewer voxels than the patch on one of the model's axes:
+  voxel count × voxel size ÷ manifest `spacing`, rounded, on the axes after the manifest's
+  `orientation`. Stored results do not record the study's size. Whole-volume and pathology models
+  are not affected. A model output not the size of its patch, a volume that does not match its
+  grid, a patch that is not a whole number of at least 1, and more than 256 classes (a mask holds
+  labels 0 to 255) are now refused with a message.
 - **A study opened offline after using the viewer online no longer says "Connect once" (#124).**
   Opening the same study again restarts the viewer. The check for a viewer that cannot start
   offline, set when the earlier viewer document loaded, could fire while the new one was starting,
