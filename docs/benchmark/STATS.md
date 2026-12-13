@@ -89,3 +89,40 @@ values in `tests/`):
   see [EVALUATION.md](../EVALUATION.md#2-decision-aware-scoring).
 
 All local / on-device — the on-prem invariant guard covers `src/lib/stats/` and `src/lib/eval/`.
+
+## Several models, several datasets (`multi-model.ts`, `benchmark/compare.ts`, `benchmark/report-tables.ts`)
+
+Ported from the released line (v0.16.2). Pure code with tests; no screen uses it yet.
+Input is a cases × models matrix of one measure on one dataset (`recordsToMatrix`): complete
+cases only, one value per model and case (a later record replaces an earlier one, as in the
+paired comparison), and a value that is not a number (HD95/ASSD with exactly one mask empty)
+is missing, so the case leaves that measure's matrix for every model and is counted under
+"Missing". Each post-processing variant of a dataset (`"<dataset> [lcc]"`) is its own dataset.
+
+| Test or measure | Where | Formula source | Reference values in the tests |
+|---|---|---|---|
+| Friedman χ² with tie correction, mean ranks (1 = best) | `stats/multi-model.ts` `friedmanTest` | Friedman (1937); Demšar (2006) §3.2.2 | `scipy.stats.friedmanchisquare` (`tests/multi-model.test.ts`) |
+| χ² survival function | `chi2Sf` (regularised incomplete gamma) | Numerical Recipes §6.2 series / continued fraction | `scipy.stats.chi2.sf` |
+| Nemenyi critical difference `CD = q₀.₀₅ · sqrt(k(k+1)/(6N))`, k = 2..10 | `nemenyiCriticalDifference` | Demšar (2006) Table 5a | Demšar's worked example (k = 4, N = 14: CD = 1.25); `scipy.stats.studentized_range.ppf(0.95, k, inf)/√2` |
+| Pairwise Wilcoxon signed-rank, Holm-corrected | `pairwiseWilcoxonHolm` (Wilcoxon from `paired-tests.ts`, Holm from `paired-t.ts`) | Holm (1979) | `scipy.stats.wilcoxon(d, correction=True, method="approx")`; R `p.adjust(…, "holm")` |
+| Mann-Whitney U, two-sided, normal approximation with tie and continuity correction; rank-biserial r = 2U/(n₁n₂) − 1 | `mannWhitneyU` | Mann & Whitney (1947) | `scipy.stats.mannwhitneyu(a, b, alternative="two-sided", method="asymptotic", use_continuity=True)` |
+| Percentile bootstrap CI of the median paired difference (2000 resamples, mulberry32 seed 1; descriptive) | `report-tables.ts` `bootstrapMedianCI` | Efron & Tibshirani (1993) | deterministic, brackets the median (`tests/report-tables.test.ts`) |
+| Smallest attainable Wilcoxon p for n pairs | `minWilcoxonP` | same normal approximation | `scipy.stats.wilcoxon(range(1, 11), …)` = 0.00592 |
+| External-only Friedman / Nemenyi (models not trained on the dataset, every case they share) | `buildReportFiles` | as above | `tests/report-tables.test.ts` |
+| Normalised surface Dice at τ = 2 and 5 mm: share of the surface voxels of both masks within τ of the other surface (both empty = 1, one empty = 0) | `metrics/segmentation.ts` `surfaceMetrics` | Nikolov et al. (2021) | hand-counted masks (`tests/benchmark-extensions.test.ts`) |
+| Lesion-wise detection: 26-connected reference components ≥ 0.5 mL, detected when any voxel is predicted; predicted components ≥ 0.5 mL touching no reference are false positives; pooled sensitivity with a Wilson 95% CI | `metrics/lesions.ts`, Wilson from `benchmark/concordance.ts` | Wilson (1927) | hand-counted masks; `scipy.stats.binomtest(8, 10).proportion_ci(method="wilson")` |
+| Tumour inclusion: share of reference tumour voxels the model labels liver or tumour | `metrics/label-groups.ts`, `metrics/score.ts` | — | hand-counted masks |
+| Volume agreement: Bland–Altman bias and 95% limits (bias ± 1.96 SD) and ICC(A,1) | `plots/agreement.ts` `blandAltman`, `agreement/icc.ts` (ICC(2,1) = ICC(A,1)) | Bland & Altman (1986); Shrout & Fleiss (1979); McGraw & Wong (1996) | Shrout & Fleiss Table 2 (ICC(2,1) = 0.29), equal to the released ICC(A,1) to 1e-12 |
+| Label groups (whole liver = liver ∪ tumour; tumour) and FOV (HU ≤ −1500) / largest 6-connected component clean-up | `metrics/label-groups.ts`, `metrics/postprocess.ts` | — | hand-counted masks (`tests/label-groups.test.ts`, `tests/postprocess.test.ts`) |
+
+The report files (`buildReportFiles`) are made from the pseudonymised records of
+`benchmark/export-privacy.ts`: case ids, file names and dataset names appear only as salted
+pseudonyms (`tests/report-tables-privacy.test.ts`).
+
+- Demšar, J. (2006). *Statistical Comparisons of Classifiers over Multiple Data Sets.* JMLR 7, 1–30.
+- Holm, S. (1979). *A Simple Sequentially Rejective Multiple Test Procedure.* Scand. J. Statist. 6, 65–70.
+- Mann, H. B. & Whitney, D. R. (1947). *On a Test of Whether one of Two Random Variables is Stochastically Larger than the Other.* Ann. Math. Statist. 18, 50–60.
+- Nikolov, S. et al. (2021). *Clinically Applicable Segmentation of Head and Neck Anatomy for Radiotherapy.* J. Med. Internet Res. 23(7), e26151.
+- Shrout, P. E. & Fleiss, J. L. (1979). *Intraclass Correlations: Uses in Assessing Rater Reliability.* Psychological Bulletin 86(2), 420–428.
+- McGraw, K. O. & Wong, S. P. (1996). *Forming Inferences about Some Intraclass Correlation Coefficients.* Psychological Methods 1(1), 30–46.
+- Wilson, E. B. (1927). *Probable Inference, the Law of Succession, and Statistical Inference.* JASA 22, 209–212.

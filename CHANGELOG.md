@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Multi-model statistics in the code, not yet on a screen (#192).** Ported from 0.16.2: Friedman
+  and Nemenyi ranks, Holm-corrected Wilcoxon, Mann-Whitney U across datasets, label groups, NSD,
+  lesion detection, volume agreement and report tables (pseudonymised). A later slice shows them.
+
 - **Evaluate › Readers: agreement by slice, and a reader-pair grid (#132).** After "Compare
   readers", a closed row "Agreement by slice" names the slices with the lowest agreement. Opened,
   it shows a bar per drawn slice (the lowest Dice of any two readers there; with several labels,

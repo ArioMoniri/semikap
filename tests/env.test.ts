@@ -100,3 +100,26 @@ describe('describeEnv', () => {
     ).toBe('webgpu · apple');
   });
 });
+
+describe('captureEnv hardware fields (ported from v0.16.2)', () => {
+  it('records visible cores and never claims a browser runner outside a window', () => {
+    const env = captureEnv(null, '0.16.0');
+    if (typeof globalThis.navigator?.hardwareConcurrency === 'number') expect(env.cpuCores).toBe(globalThis.navigator.hardwareConcurrency);
+    expect(env.runner).toBeUndefined();
+  });
+  it('keeps only the OS family the runtime log keeps, never the platform string', () => {
+    const ua = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { userAgent: ua, hardwareConcurrency: 8, deviceMemory: 8, platform: 'MacIntel' },
+    });
+    try {
+      const env = captureEnv(null, '1.0.0');
+      expect(env).toMatchObject({ cpuCores: 8, memoryGb: 8, os: 'macOS' });
+      expect(JSON.stringify(env)).not.toContain('MacIntel');
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'navigator', original);
+    }
+  });
+});
