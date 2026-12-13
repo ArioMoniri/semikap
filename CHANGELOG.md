@@ -408,12 +408,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   a tool wrote is reported as semi-automatic, and as edited once a person changes it. A
   segmentation id from before the viewer restarted fails with a plain message; nothing is written.
   A segmentation can be marked as a tool's scratch layer.
+  After review: a plane write is one step of the viewer's undo history, in order with brush strokes
+  (`writePlanesIntoSegmentation` writes several planes as one step, one repaint, one event).
+  `readSegmentationPlane` reads one plane back. `goToSlice` and `getSliceInfo` take a `viewportId`,
+  and `getSliceInfo` / `readerSliceNumber` give the slice number the viewer's overlay shows.
+  Events say who made a change (`source`, `token`); the viewer's late statistics echo of a bridge
+  write is not passed on. A segment a tool wrote into that holds a person's voxels stays
+  semi-automatic and edited, and names every algorithm that wrote into it. Scratch layers stay out
+  of the app's lists, Export and the close-study warning, cannot be exported, and are the only ones
+  `removeSegmentation` removes unless told otherwise. Plane indices that are not whole numbers and
+  masks that hold anything but 0 and 1 are refused before anything is written.
 - **Measurement list from the viewer.** `listMeasurements()` gave "[object Object]" as a
   measurement's value, because OHIF 3.13 keeps the text as two lists of lines. It now gives the
   value the viewer shows ("37.9 mm"), with the viewer's second line apart. Each row also says
   which slice and plane the mark is on (axial, coronal, sagittal or oblique) and carries the
   numbers behind the text with their units: length and width for line tools; area, mean, SD and
-  max for regions. No study, series or image identifier is passed on.
+  max for regions, and the slice number the reader sees. Raw floating point in the text is rounded
+  and a line with no number yet (NaN) is left out. No study, series or image identifier is passed on.
 
 ### Changed
 

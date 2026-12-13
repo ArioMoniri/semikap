@@ -3,8 +3,12 @@ import {
   extractPlane,
   insertPlane,
   neighbourPlanes,
+  netChangedVoxels,
   planeFromCamera,
+  readPlaneFromSlices,
+  replayChanges,
   samPromptsForPlane,
+  VoxelChangeLog,
   writePlaneIntoSlices,
 } from '../src/lib/ohif/planes';
 import { annotationsToPrompts } from '../src/lib/ohif/bridge-core';
@@ -202,5 +206,97 @@ describe('writePlaneIntoSlices', () => {
     // A sagittal plane needs every slice.
     expect(() => writePlaneIntoSlices(holed, DIMS, { axis: 0, index: 0 }, new Uint8Array(12).fill(1), 1, 'replace')).toThrow(/slice 2/i);
     expect(copy(slices)).toEqual(before);
+  });
+
+  it('refuses a plane that is not a whole plane of the grid, before writing anything (#149 review, H3)', () => {
+    const slices = grid();
+    const before = copy(slices);
+    const bad: Array<[unknown, RegExp]> = [
+      [{ axis: 1, index: 1.5 }, /whole number, not 1.5/],
+      [{ axis: 0, index: 1.5 }, /whole number, not 1.5/],
+      [{ axis: 2, index: Number.NaN }, /whole number, not NaN/],
+      [{ axis: 2, index: '1' }, /whole number, not 1/],
+      [{ axis: 3, index: 0 }, /axis must be 0, 1 or 2/],
+      [{ axis: '2', index: 0 }, /axis must be 0, 1 or 2/],
+      [{ axis: 2, index: -1 }, /outside the volume \(0 to 2/],
+      [undefined, /No plane/],
+    ];
+    for (const [plane, msg] of bad) {
+      expect(() => writePlaneIntoSlices(slices, DIMS, plane as never, MASK, 1, 'replace'), JSON.stringify(plane)).toThrow(msg);
+    }
+    expect(copy(slices)).toEqual(before);
+  });
+
+  it('refuses a mask that is missing, not a list, or holds anything but 0 and 1 (#149 review, L2)', () => {
+    const slices = grid();
+    const before = copy(slices);
+    for (const mask of [undefined, null, 'x'.repeat(16), 7, { length: 'sixteen' }]) {
+      expect(() => writePlaneIntoSlices(slices, DIMS, { axis: 2, index: 1 }, mask as never, 1, 'replace'), String(mask)).toThrow(/must be a list of numbers/);
+    }
+    for (const v of [-1, 0.5, 1e-9, 2, 255, Number.NaN]) {
+      const mask = new Float32Array(16);
+      mask[5] = v;
+      expect(() => writePlaneIntoSlices(slices, DIMS, { axis: 2, index: 1 }, mask, 1, 'fill-empty-and-same'), String(v)).toThrow(/only 0 \(outside\) and 1 \(inside\)/);
+    }
+    expect(() => writePlaneIntoSlices(slices, DIMS, { axis: 2, index: 1 }, [true, ...new Array(15).fill(0)] as never, 1, 'replace')).toThrow(/holds true at pixel 0/);
+    expect(copy(slices)).toEqual(before);
+    // A typed array of 0 and 1 is fine.
+    expect(writePlaneIntoSlices(slices, DIMS, { axis: 2, index: 1 }, Uint8Array.from(MASK), 1, 'fill-empty-and-same')).toBe(4);
+  });
+
+  it('logs every change, and replaying the log takes the write back or makes it again, also where planes cross', () => {
+    const slices = grid();
+    const before = copy(slices);
+    const log = new VoxelChangeLog(1, 2);
+    // An axial and a sagittal plane that cross at column 0 of slice 1; the log grows past its first size.
+    writePlaneIntoSlices(slices, DIMS, { axis: 2, index: 1 }, MASK, 3, 'replace', log);
+    writePlaneIntoSlices(slices, DIMS, { axis: 0, index: 0 }, new Uint8Array(12).fill(1), 1, 'replace', log);
+    const after = copy(slices);
+    // Axial: rows 1 and 2 of slice 1 become 3 (8). Sagittal: column 0 of every slice becomes 1 where it was not (4 + 3 + 3).
+    expect(log.length).toBe(8 + 10);
+    expect(Array.from(log.offsets.slice(0, 3))).toEqual([20, 21, 22]);
+    expect(Array.from(log.before.slice(0, 3))).toEqual([1, 1, 2]);
+    expect(Array.from(log.after.slice(0, 3))).toEqual([3, 3, 3]);
+    // Column 0 of row 1 in slice 1 was written twice: 1 → 3 by the axial plane, 3 → 1 by the sagittal one.
+    expect([...log.offsets.slice(0, log.length)].filter((o) => o === 20)).toHaveLength(2);
+    expect(replayChanges(slices, DIMS, log, true)).toEqual(new Set([0, 1, 2]));
+    expect(copy(slices)).toEqual(before);
+    replayChanges(slices, DIMS, log, false);
+    expect(copy(slices)).toEqual(after);
+  });
+});
+
+describe('readPlaneFromSlices', () => {
+  const DIMS: [number, number, number] = [4, 4, 3];
+
+  it('reads back exactly what a replace wrote, in all three axes', () => {
+    for (const plane of [{ axis: 0, index: 2 }, { axis: 1, index: 3 }, { axis: 2, index: 1 }] as const) {
+      const slices = [0, 1, 2].map(() => new Uint8Array(16).fill(2));
+      const size = plane.axis === 2 ? 16 : 12;
+      const mask = Uint8Array.from({ length: size }, (_, i) => (i * 7) % 3 === 0 ? 1 : 0);
+      writePlaneIntoSlices(slices, DIMS, plane, mask, 5, 'replace');
+      expect(Array.from(readPlaneFromSlices(slices, DIMS, plane, 5)), JSON.stringify(plane)).toEqual(Array.from(mask));
+      // Label values, with values that are not a segment left out.
+      const values = readPlaneFromSlices(slices, DIMS, plane, undefined, (v) => v === 5);
+      expect(Array.from(values)).toEqual(Array.from(mask, (m) => (m ? 5 : 0)));
+    }
+  });
+
+  it('refuses a plane that is not a whole plane of the grid', () => {
+    const slices = [0, 1, 2].map(() => new Uint8Array(16));
+    expect(() => readPlaneFromSlices(slices, DIMS, { axis: 2, index: 0.5 })).toThrow(/whole number/);
+    expect(() => readPlaneFromSlices([slices[0], undefined, slices[2]], DIMS, { axis: 1, index: 0 })).toThrow(/Slice 2/);
+  });
+});
+
+describe('netChangedVoxels', () => {
+  it('counts a voxel two planes changed once, and one changed back not at all', () => {
+    const log = new VoxelChangeLog(1, 1);
+    log.push(5, 0, 3);
+    log.push(6, 1, 3);
+    log.push(5, 3, 1); // changed again: still differs from 0
+    log.push(6, 3, 1); // back to 1
+    expect(netChangedVoxels(log)).toBe(1);
+    expect(netChangedVoxels(new VoxelChangeLog())).toBe(0);
   });
 });

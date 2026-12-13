@@ -174,12 +174,42 @@ export interface MeasurementValue {
  */
 export function measurementText(displayText: unknown): { text: string; secondary?: string[] } {
   const lines = (v: unknown): string[] =>
-    (Array.isArray(v) ? v : [v]).filter((x): x is string | number => typeof x === 'string' || typeof x === 'number').map(String);
+    (Array.isArray(v) ? v : [v])
+      .filter((x): x is string | number => typeof x === 'string' || typeof x === 'number')
+      .map((x) => tidyMeasurementLine(String(x)))
+      .filter((x): x is string => x !== null);
   if (displayText && typeof displayText === 'object' && !Array.isArray(displayText)) {
     const { primary, secondary } = displayText as { primary?: unknown; secondary?: unknown };
     return { text: lines(primary).join(' '), ...(secondary === undefined ? {} : { secondary: lines(secondary) }) };
   }
   return { text: lines(displayText).join(' ') };
+}
+
+/** A number written out in full: digits, an optional fraction and exponent. */
+const NUMBER_TOKEN = /-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi;
+/** What JavaScript prints for a number that is not one. */
+const NOT_FINITE = /(^|[^A-Za-z])(-?Infinity|NaN)(?![A-Za-z])/;
+
+/**
+ * One line of a measurement's text, as a person should read it. While a mark
+ * is being drawn the viewer can print raw floating point ("Max:
+ * 0.000003000000106112566 HU"): a number with more than three decimals is
+ * rounded, to two decimals from 1 up and to three significant digits below.
+ * Numbers the viewer writes itself ("46.7 mm", "1104 mm²", "S: 1 I: 114")
+ * are left as they are. A line holding NaN or Infinity says nothing and is
+ * left out (null).
+ */
+export function tidyMeasurementLine(line: string): string | null {
+  if (NOT_FINITE.test(line)) return null;
+  return line.replace(NUMBER_TOKEN, (token) => {
+    const fraction = /\.(\d+)/.exec(token)?.[1] ?? '';
+    if (fraction.length <= 3 && !/e/i.test(token)) return token;
+    const x = Number(token);
+    if (!Number.isFinite(x)) return token;
+    const rounded = Math.abs(x) >= 1 ? Number(x.toFixed(2)) : Number(x.toPrecision(3));
+    // Never an exponent: below a millionth (of a mm or a HU) it is 0.
+    return Math.abs(rounded) < 1e-6 ? '0' : String(rounded);
+  });
 }
 
 /** Which statistics of a measurement are passed on, under which name, and where the viewer keeps each unit. */

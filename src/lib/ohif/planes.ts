@@ -132,12 +132,50 @@ export type PlaneWriteMode = 'fill-empty-and-same' | 'replace';
 export type LabelSlices = ReadonlyArray<{ [i: number]: number; length: number } | undefined>;
 
 /**
- * Throws unless `mask` is the size of `plane` and every slice the plane
- * crosses is in `slices`. Changes nothing.
+ * Throws, in plain words, unless `plane` is a whole plane of a grid of
+ * `dims`: `axis` 0, 1 or 2 and `index` a whole number inside the grid.
+ * A fraction is refused rather than rounded: a write must land on exactly
+ * one plane.
  */
-export function checkPlaneWrite(slices: LabelSlices, dims: Vec3, plane: PlaneRef, mask: ArrayLike<number>): void {
-  const { width, height } = planeOffsets(dims, plane);
-  if (mask.length !== width * height) throw new Error(`Mask is ${mask.length} pixels, the plane is ${width} × ${height}`);
+function checkPlane(dims: Vec3, plane: unknown): asserts plane is PlaneRef {
+  const p = (plane ?? {}) as { axis?: unknown; index?: unknown };
+  if (typeof plane !== 'object' || plane === null) throw new Error('No plane was given (it needs an axis and an index)');
+  if (p.axis !== 0 && p.axis !== 1 && p.axis !== 2) throw new Error(`The plane's axis must be 0, 1 or 2 (columns, rows or slices), not ${String(p.axis)}`);
+  if (typeof p.index !== 'number' || !Number.isInteger(p.index)) throw new Error(`The plane index must be a whole number, not ${String(p.index)}`);
+  if (p.index < 0 || p.index >= dims[p.axis]) throw new Error(`Plane ${p.index} is outside the volume (0 to ${dims[p.axis] - 1} along this axis)`);
+}
+
+/**
+ * Throws, in plain words, unless `mask` is a list of `width × height`
+ * numbers, each 0 (outside) or 1 (inside). Anything else (-1, 0.5, 255, NaN,
+ * a string) is refused: threshold a probability map before calling.
+ */
+function checkMask(mask: unknown, width: number, height: number): asserts mask is ArrayLike<number> {
+  if (mask === null || typeof mask !== 'object' || typeof (mask as { length?: unknown }).length !== 'number') {
+    throw new Error('The mask must be a list of numbers (an array or a typed array), one per pixel of the plane');
+  }
+  const m = mask as ArrayLike<unknown>;
+  if (m.length !== width * height) throw new Error(`Mask is ${m.length} pixels, the plane is ${width} × ${height}`);
+  for (let i = 0; i < m.length; i++) {
+    const v = m[i];
+    if (v !== 0 && v !== 1) throw new Error(`The mask holds ${String(v)} at pixel ${i}; only 0 (outside) and 1 (inside) are allowed. Threshold it first.`);
+  }
+}
+
+/**
+ * Throws unless `plane` is a whole plane of the grid, `mask` is its size and
+ * holds only 0 and 1, and every slice the plane crosses is in `slices`.
+ * Changes nothing.
+ */
+export function checkPlaneWrite(slices: LabelSlices, dims: Vec3, plane: unknown, mask: unknown): asserts plane is PlaneRef {
+  checkPlane(dims, plane);
+  const { width, height } = planeSize(dims, plane.axis);
+  checkMask(mask, width, height);
+  checkSlices(slices, dims, plane);
+}
+
+/** Throws unless every slice `plane` crosses is in `slices`. */
+function checkSlices(slices: LabelSlices, dims: Vec3, plane: PlaneRef): void {
   const per = dims[0] * dims[1];
   // An axial plane lies in one slice; the other two cross every slice.
   const needed = plane.axis === 2 ? [plane.index] : Array.from({ length: dims[2] }, (_, k) => k);
@@ -147,11 +185,89 @@ export function checkPlaneWrite(slices: LabelSlices, dims: Vec3, plane: PlaneRef
 }
 
 /**
- * Merge a 2D mask (non-zero = inside) into one plane of a label volume kept
- * as one array per slice. The mask is the plane's image, row by row
+ * The voxels a write changed, in the order it changed them: the offset of
+ * each in the x-fastest volume, its label before and after. Enough to take
+ * the write back exactly (undo: `before`, last change first) or make it
+ * again (redo: `after`, first change first), even when planes of one batch
+ * cross. Kept in typed arrays: 6 bytes a voxel for 8-bit labels.
+ */
+export class VoxelChangeLog {
+  offsets: Uint32Array;
+  before: Uint8Array | Uint16Array | Uint32Array;
+  after: Uint8Array | Uint16Array | Uint32Array;
+  length = 0;
+  constructor(private readonly bytes: 1 | 2 | 4 = 1, capacity = 1024) {
+    this.offsets = new Uint32Array(capacity);
+    this.before = this.values(capacity);
+    this.after = this.values(capacity);
+  }
+  private values(n: number) {
+    return this.bytes === 1 ? new Uint8Array(n) : this.bytes === 2 ? new Uint16Array(n) : new Uint32Array(n);
+  }
+  push(offset: number, before: number, after: number): void {
+    if (this.length === this.offsets.length) {
+      const n = this.offsets.length * 2;
+      const o = new Uint32Array(n);
+      o.set(this.offsets);
+      const b = this.values(n);
+      b.set(this.before);
+      const a = this.values(n);
+      a.set(this.after);
+      [this.offsets, this.before, this.after] = [o, b, a];
+    }
+    this.offsets[this.length] = offset;
+    this.before[this.length] = before;
+    this.after[this.length] = after;
+    this.length++;
+  }
+}
+
+/**
+ * Voxels whose label differs after the logged writes from before them. A
+ * voxel two planes both wrote counts once, and one written and then put
+ * back by a later plane (1 → 3 → 1) does not count.
+ */
+export function netChangedVoxels(log: VoxelChangeLog): number {
+  const first = new Map<number, number>();
+  const last = new Map<number, number>();
+  for (let i = 0; i < log.length; i++) {
+    const o = log.offsets[i]!;
+    if (!first.has(o)) first.set(o, log.before[i]!);
+    last.set(o, log.after[i]!);
+  }
+  let n = 0;
+  for (const [o, v] of first) if (last.get(o) !== v) n++;
+  return n;
+}
+
+/**
+ * Put the voxels of `log` back as they were before (`undo`) or as the write
+ * left them (`redo`), in a label volume kept as one array per slice. Returns
+ * the slices touched (for a repaint).
+ */
+export function replayChanges(slices: LabelSlices, dims: Vec3, log: VoxelChangeLog, undo: boolean): Set<number> {
+  const per = dims[0] * dims[1];
+  const touched = new Set<number>();
+  const n = log.length;
+  for (let s = 0; s < n; s++) {
+    const j = undo ? n - 1 - s : s;
+    const o = log.offsets[j]!;
+    const k = Math.floor(o / per);
+    const target = slices[k] as { [i: number]: number } | undefined;
+    if (!target) continue;
+    target[o - k * per] = undo ? log.before[j]! : log.after[j]!;
+    touched.add(k);
+  }
+  return touched;
+}
+
+/**
+ * Merge a 2D mask (1 = inside, 0 = outside) into one plane of a label volume
+ * kept as one array per slice. The mask is the plane's image, row by row
  * ({@link planeSize}). Everything is checked before the first voxel is
  * written ({@link checkPlaneWrite}), so a call that throws has changed
- * nothing. Returns the number of voxels that changed.
+ * nothing. Returns the number of voxels that changed; with `log`, each
+ * change is also recorded there.
  */
 export function writePlaneIntoSlices(
   slices: LabelSlices,
@@ -159,7 +275,8 @@ export function writePlaneIntoSlices(
   plane: PlaneRef,
   mask: ArrayLike<number>,
   value: number,
-  mode: PlaneWriteMode
+  mode: PlaneWriteMode,
+  log?: VoxelChangeLog
 ): number {
   checkPlaneWrite(slices, dims, plane, mask);
   const { base, du, dv, width, height } = planeOffsets(dims, plane);
@@ -173,7 +290,7 @@ export function writePlaneIntoSlices(
       const target = slices[k]!;
       const i = o - k * per;
       const current = target[i]!;
-      const inside = !!mask[x + width * y];
+      const inside = mask[x + width * y] === 1;
       let next = current;
       if (inside) {
         if (mode === 'replace' || current === 0) next = value;
@@ -182,11 +299,39 @@ export function writePlaneIntoSlices(
       }
       if (next !== current) {
         target[i] = next;
+        log?.push(o, current, next);
         changed++;
       }
     }
   }
   return changed;
+}
+
+/**
+ * Cut one plane out of a label volume kept as one array per slice, in the
+ * same orientation {@link writePlaneIntoSlices} takes its mask: the plane's
+ * image row by row ({@link planeSize}). With `value`, 1 where the voxel holds
+ * that label and 0 elsewhere; without, the label values (0 where `keep` says
+ * the value is not a segment; 16-bit when the labelmap is). Reads only the
+ * voxels of that plane.
+ */
+export function readPlaneFromSlices(slices: LabelSlices, dims: Vec3, plane: unknown, value?: number, keep?: (v: number) => boolean): Uint8Array | Uint16Array {
+  checkPlane(dims, plane);
+  checkSlices(slices, dims, plane);
+  const { base, du, dv, width, height } = planeOffsets(dims, plane);
+  const per = dims[0] * dims[1];
+  const wide = value === undefined && ((slices.find((s) => s) as { BYTES_PER_ELEMENT?: number } | undefined)?.BYTES_PER_ELEMENT ?? 1) > 1;
+  const out = wide ? new Uint16Array(width * height) : new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const row = base + y * dv;
+    for (let x = 0; x < width; x++) {
+      const o = row + x * du;
+      const k = Math.floor(o / per);
+      const v = slices[k]![o - k * per]!;
+      out[x + width * y] = value === undefined ? (v !== 0 && (!keep || keep(v)) ? v : 0) : v === value ? 1 : 0;
+    }
+  }
+  return out;
 }
 
 /** Annotation labels that mark a point prompt as negative (exclude). */

@@ -43,7 +43,20 @@ import { watchWindow } from '../diagnostics/crash-log';
 import { OfflineAssetsError } from '../offline/assets';
 import { prepareLocalStudy, type LocalStudy, type LocalStudyFile } from './local-study';
 import type { ConvertModality } from './nifti-to-dicom';
-import { checkPlaneWrite, normalAxis, planeFromCamera, writePlaneIntoSlices, type PlaneRef, type PlaneWriteMode, type ViewPlane, type VoxelAxis } from './planes';
+import {
+  checkPlaneWrite,
+  netChangedVoxels,
+  normalAxis,
+  planeFromCamera,
+  readPlaneFromSlices,
+  replayChanges,
+  VoxelChangeLog,
+  writePlaneIntoSlices,
+  type PlaneRef,
+  type PlaneWriteMode,
+  type ViewPlane,
+  type VoxelAxis,
+} from './planes';
 import { geometryFromImagePlanes, sliceSpacingWarning, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
 import { applySegmentOrigins, lo, SegmentProvenance, type SegmentAlgorithm, type SegmentOrigin } from './seg-provenance';
 import { applySchemaToSegDataset, type SegmentLabelRef } from '../labels/dicom';
@@ -118,11 +131,13 @@ export interface OhifWindowLike {
       getActiveViewportId(): string;
       getDisplaySetsUIDsForViewport(viewportId: string): string[] | undefined;
       setDisplaySetsForViewport?(opts: { viewportId: string; displaySetInstanceUIDs: string[] }): void;
+      /** The grid as OHIF holds it: `viewports` by viewport id. */
+      getState?(): { viewports?: Map<string, unknown> | Record<string, unknown> } | undefined;
     };
     segmentationService: PubSub & {
       createLabelmapForDisplaySet(
         ds: OhifDisplaySet,
-        options: { label?: string; segments?: Record<number, { label: string; active?: boolean }> }
+        options: { label?: string; segments?: Record<number, { label: string; active?: boolean }>; segmentationId?: string }
       ): Promise<string>;
       addSegmentationRepresentation(viewportId: string, opts: { segmentationId: string }): Promise<void>;
       getSegmentation(id: string): OhifSegmentation | undefined;
@@ -179,7 +194,11 @@ export interface OhifWindowLike {
     };
     /** Event names cornerstone dispatches on a viewport's element. */
     Enums?: { Events?: Record<string, string | undefined> };
-    utilities?: { jumpToSlice?(element: HTMLElement, opts: { imageIndex: number }): Promise<void> | void };
+    utilities?: {
+      jumpToSlice?(element: HTMLElement, opts: { imageIndex: number }): Promise<void> | void;
+      /** The undo history OHIF's undo and redo commands work on (cornerstone's DefaultHistoryMemo). */
+      HistoryMemo?: { DefaultHistoryMemo?: { push(memo: HistoryMemoItem): unknown } };
+    };
   };
   cornerstoneTools?: {
     segmentation: { triggerSegmentationEvents: { triggerSegmentationDataModified(id: string): void } };
@@ -208,6 +227,21 @@ export interface OhifWindowLike {
   __tamiasBoot?: boolean;
   /** Viewer scripts and stylesheets of this document that failed to load (ohif/tamias-boot.js). */
   __tamiasAssetFailures?: Array<{ url: string; at: number }>;
+  /**
+   * Ids of the segmentations in this viewer document that are a tool's
+   * working layer (see WriteLabelmapInput.scratch). Kept with the document,
+   * so every bridge on it agrees and a restart forgets them with their ids.
+   */
+  __tamiasScratch?: Set<string>;
+  setTimeout?(callback: () => void, ms?: number): unknown;
+}
+
+/** An entry of cornerstone's undo history: taken back with `restoreMemo(true)`, made again with `restoreMemo(false)`. */
+export interface HistoryMemoItem {
+  id: string;
+  operationType: string;
+  segmentationId?: string;
+  restoreMemo(undo?: boolean): void;
 }
 
 /** Registry the boot shim reads manifests from (lives on the shell window). */
@@ -234,9 +268,13 @@ export interface WriteLabelmapInput {
   /** Defaults to the active viewport's display set. */
   displaySetInstanceUID?: string;
   /**
-   * A working layer of a tool (a preview), not a result: marked `scratch` in
-   * {@link OhifBridge.listSegmentations} so lists, counts and exports can
-   * leave it out. Remove it with {@link OhifBridge.removeSegmentation}.
+   * A working layer of a tool (a live preview), not a result. A scratch
+   * segmentation is drawn like any other but is left out of
+   * {@link OhifBridge.listSegmentations} (and so of the app's lists, counts,
+   * the Export step and the close-study warning) unless asked for;
+   * {@link OhifBridge.readSegmentation} and {@link OhifBridge.dicomSegBytes}
+   * refuse it; plane writes into it are not put on the undo history. Remove
+   * it with {@link OhifBridge.removeSegmentation}.
    */
   scratch?: boolean;
 }
@@ -246,29 +284,76 @@ export interface SegmentationSummary {
   label: string;
   segments: { index: number; label: string }[];
   displaySetInstanceUID: string | null;
-  /** Present (true) on a tool's working layer (see {@link WriteLabelmapInput.scratch}). */
+  /** Present (true) on a tool's working layer, listed only with `includeScratch` (see {@link WriteLabelmapInput.scratch}). */
   scratch?: true;
 }
 
-/** Where {@link OhifBridge.goToSlice} put the active viewport. */
+/** Which viewport a slice call is about. */
+export interface ViewportOption {
+  /**
+   * A viewport id of the grid ('default' for one viewport; 'mpr-axial',
+   * 'mpr-sagittal', 'mpr-coronal' in the three-plane layout). Without it the
+   * active viewport, read once OHIF has applied a change of the active
+   * viewport made just before the call.
+   */
+  viewportId?: string;
+}
+
+/** Where {@link OhifBridge.goToSlice} put a viewport. */
 export interface SliceTarget {
-  /** The slice now shown: a plane index of the series' voxel grid along `axis`. */
+  /** The slice now shown: a plane index of the series' voxel grid along `axis` (bridge numbering). */
   index: number;
   /** Voxel axis the viewport looks along (2 for a stack or an axial view). */
   axis: VoxelAxis;
   /** True when the requested slice was outside the series and the nearest end is shown instead. */
   clamped: boolean;
+  /** The viewport that moved. */
+  viewportId: string;
 }
 
-export interface WritePlaneInput {
+/**
+ * A slice as the viewer shows its number to the reader, in the viewport's
+ * overlay: "I: 29 (126/154)", or "116/256" on a reformatted view.
+ */
+export interface ReaderSliceNumber {
+  /** The viewer's own slice number in that viewport, from 1 ("126" of "126/154"). */
+  position: number;
+  /** Slices in that direction ("154" of "126/154"). */
+  count: number;
+  /** DICOM Instance Number of the image, when the slice is an image of the series (axial here). */
+  instanceNumber?: number;
+  /** As the overlay writes it. */
+  text: string;
+}
+
+/** The slice a viewport shows (see {@link OhifBridge.getSliceInfo}). */
+export interface SliceInfo {
+  viewportId: string;
+  /** Voxel axis the viewport looks along. */
+  axis: VoxelAxis;
+  orientation: ViewPlane['orientation'];
+  /** Bridge numbering: the plane of the series' voxel grid, from 0. */
+  index: number;
+  /** Planes along `axis`. */
+  count: number;
+  /** What the reader sees for it. */
+  reader: ReaderSliceNumber;
+}
+
+/** One plane of a write: where, and the mask for it. */
+export interface PlaneMask {
+  /** A plane of the series' voxel grid: axis 0, 1 or 2 and a whole index inside the grid. */
+  plane: PlaneRef;
+  /** The plane's image row by row (planeSize in planes.ts gives its size): 1 inside, 0 outside, nothing else. */
+  mask: ArrayLike<number>;
+}
+
+/** What every plane write takes, whatever the planes. */
+interface PlaneWriteOptions {
   /** An id from {@link OhifBridge.listSegmentations} of the viewer as it is now (ids change when the viewer restarts). */
   segmentationId: string;
   /** Label value to write: the segment's index, 1 or more. A value that is not a segment yet adds one. */
   segmentValue: number;
-  /** The plane of the series' voxel grid to write, as {@link OhifBridge.getViewPlane} returns it. */
-  plane: PlaneRef;
-  /** The plane's mask, row by row (planeSize in planes.ts gives its size); non-zero means inside. */
-  mask: ArrayLike<number>;
   /** See {@link PlaneWriteMode}: add to the label without erasing anything, or make the label exactly the mask. */
   mode: PlaneWriteMode;
   /**
@@ -282,21 +367,49 @@ export interface WritePlaneInput {
    * for a tool a person steered (click segmentation, carrying a mask to the
    * next slices), `automatic` for a model on its own. The segment is then
    * reported that way by {@link OhifBridge.segmentOrigins} and in the
-   * DICOM-SEG, with `edited` once a person changes it. Leave it out for a
-   * preview or a hand-drawn mask (costs one read of the label volume).
+   * DICOM-SEG, after anything that wrote into it before (a model stays its
+   * first algorithm), and as SEMIAUTOMATIC with `edited` when it holds a
+   * person's voxels too. Leave it out for a preview or a hand-drawn mask:
+   * the change then counts as a person's.
    */
   origin?: 'semiautomatic' | 'automatic';
   /** Name and version of that tool or model, for the DICOM-SEG. */
   algorithm?: Pick<SegmentAlgorithm, 'name' | 'version' | 'family'>;
+  /**
+   * Any text: given back in the result and in the `segmentations-changed`
+   * event of this write, so a subscriber can tell its own write from
+   * somebody else's change. One is made up when left out.
+   */
+  token?: string;
+}
+
+export interface WritePlaneInput extends PlaneWriteOptions, PlaneMask {}
+
+export interface WritePlanesInput extends PlaneWriteOptions {
+  /** The planes, written in this order (where they cross, a later plane writes over an earlier one). */
+  planes: readonly PlaneMask[];
 }
 
 export interface WritePlaneResult {
   /** The id written into: always the one passed in. */
   segmentationId: string;
-  /** Voxels whose label changed (0: nothing was written and nobody was told). */
+  /** Voxels whose label is different now (0: nothing was written and nobody was told). */
   changedVoxels: number;
   /** True when `segmentValue` was not a segment before and one was added. */
   addedSegment: boolean;
+  /** The token of this write, as passed in or made up; also in its `segmentations-changed` event. */
+  token: string;
+  /**
+   * True when the write is on the viewer's undo history (one step, in order
+   * with the person's brush strokes). False when nothing changed, for a
+   * scratch segmentation, or when this viewer has no undo history.
+   */
+  undoable: boolean;
+}
+
+export interface WritePlanesResult extends WritePlaneResult {
+  /** Voxels each plane changed when it was written, in the order given (where planes cross, a voxel can count in two). */
+  perPlane: number[];
 }
 
 export interface ReadSegmentationResult extends VolumeGeometry {
@@ -312,39 +425,91 @@ export interface MeasurementSummary {
   uid: string;
   toolName: string;
   label: string;
-  /** The value text the viewer shows next to the mark, on one line. */
+  /** The value text the viewer shows next to the mark, on one line; long raw decimals rounded (see tidyMeasurementLine). */
   text: string;
   /** The viewer's second line (series and image number), when it keeps one. */
   secondary?: string[];
   /**
    * The plane the mark is on, counted along that plane's axis of the series
-   * grid: for a mark on a slice of the series, the same number
-   * {@link OhifBridge.getCurrentSliceIndex} gives when that slice is shown.
+   * grid (bridge numbering): for a mark on a slice of the series, the same
+   * number {@link OhifBridge.getCurrentSliceIndex} gives when that slice is shown.
    */
   sliceIndex?: number;
   /** Anatomical name of that plane; `oblique` when the view was tilted against the grid. */
   plane?: ViewPlane['orientation'] | 'oblique';
+  /** The number the viewer shows the reader for that slice (see {@link OhifBridge.readerSliceNumber}). */
+  readerSlice?: ReaderSliceNumber;
   /** Numbers behind the text; empty when the viewer has worked out none. */
   values?: MeasurementValue[];
 }
 
+/**
+ * Who made a segmentation change: the bridge itself (a write or a removal
+ * through it, with the call's `token`), or the viewer (a person's brush,
+ * undo, a model run through OHIF, a loaded SEG).
+ */
+export type ChangeSource = 'bridge' | 'viewer';
+
 export type BridgeEvent =
-  | { type: 'segmentations-changed' }
+  | {
+      type: 'segmentations-changed';
+      source: ChangeSource;
+      /** The token of the bridge call that made the change. */
+      token?: string;
+      /** The segmentation that changed, when the viewer names one. */
+      segmentationId?: string;
+    }
   | { type: 'measurements-changed' }
   | { type: 'active-display-set-changed' }
   | { type: 'display-sets-added' }
   /**
    * The active viewport shows another slice (scrolled, jumped, or another
    * viewport became active): once per change, not per redraw. `index` and
-   * `axis` are a plane of the series' voxel grid, as {@link OhifBridge.getViewPlane}
-   * gives it and {@link OhifBridge.goToSlice} takes it. Not sent while the view is oblique.
-   * Moves made faster than the viewer draws are reported as one change, to the
-   * slice that ends up shown.
+   * `axis` are a plane of the series' voxel grid (bridge numbering), as
+   * {@link OhifBridge.getViewPlane} gives it and {@link OhifBridge.goToSlice}
+   * takes it. Not sent while the view is oblique. Moves made faster than the
+   * viewer draws are reported as one change, to the slice that ends up shown.
    */
-  | { type: 'slice-changed'; index: number; axis: VoxelAxis };
+  | { type: 'slice-changed'; index: number; axis: VoxelAxis; viewportId: string };
 
 /** A segmentation id the viewer does not have (any more). */
 const SEGMENTATION_GONE = 'The viewer no longer has this segmentation (it was removed, or the study was opened again).';
+
+/** What a viewport shows, in bridge numbering (see the slices section of OhifBridge). */
+interface ViewSlice extends ViewPlane {
+  viewportId: string;
+  ds: OhifDisplaySet | null;
+  count: number;
+  /** The viewport counts its slices against the voxel axis. */
+  mirrored: boolean;
+  /** The viewport's own slice index (from 0). */
+  position: number;
+  /** The images a volume viewport lists, in the order its overlay takes Instance Numbers from them. */
+  volumeImageIds?: string[];
+}
+
+/** Cosine between a view direction and voxel axis `axis` of the grid (negative: they point opposite ways). */
+function alongAxis(g: VolumeGeometry, axis: VoxelAxis, normal: readonly number[]): number {
+  const a = axis * 3;
+  return normal[0]! * g.direction[a]! + normal[1]! * g.direction[a + 1]! + normal[2]! * g.direction[a + 2]!;
+}
+
+/** Anatomical name of a series' own slices (the plane a stack viewport shows). */
+function stackOrientation(g: VolumeGeometry): ViewPlane['orientation'] {
+  return normalAxis(g, g.direction.slice(6, 9))?.orientation ?? 'axial';
+}
+
+/** A fresh random id (a write's token, a scratch segmentation's id). */
+function randomId(): string {
+  const c = (globalThis as { crypto?: { randomUUID?(): string } }).crypto;
+  return c?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/** Why a scratch segmentation cannot be exported or read whole. */
+const SCRATCH_REFUSED = "This is a tool's working layer (a preview), not a result: it cannot be exported or read as a segmentation. Keep the result in a segmentation of your own first.";
+
+/** How long after a bridge write OHIF's own echo of it (new segment statistics) is held back. */
+const ECHO_WINDOW_MS = 10_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -494,8 +659,6 @@ export class OhifBridge {
   private labelRefs = new Map<string, Map<number, SegmentLabelRef>>();
   /** OHIF documents whose segmentation edits are tracked. */
   private editWatched = new WeakSet<object>();
-  /** Working layers of tools (see WriteLabelmapInput.scratch). */
-  private scratch = new Set<string>();
   /** Everyone subscribed to bridge events (see {@link subscribe}). */
   private listeners = new Set<(e: BridgeEvent) => void>();
   /**
@@ -1525,6 +1688,25 @@ export class OhifBridge {
     }
   }
 
+  /* --------------------------------- Slices --------------------------------
+   *
+   * Two numberings, kept apart everywhere:
+   *
+   *  - Bridge numbering (`index`, `sliceIndex`, a plane's `index`): planes of
+   *    the series' voxel grid from 0, along the voxel axis a viewport looks
+   *    along (0 = columns / sagittal, 1 = rows / coronal, 2 = images of the
+   *    series / axial here). goToSlice, slice-changed, getViewPlane,
+   *    readSegmentation, the plane writes and listMeasurements all use it, on
+   *    stack and three-plane views alike. On a stack view it is
+   *    getCurrentSliceIndex().
+   *  - Reader numbering ({@link ReaderSliceNumber}): what the viewport's
+   *    overlay shows the reader, "I: 29 (126/154)". A three-plane viewport
+   *    can count its slices the other way round (on the example CT the
+   *    sagittal viewport's 116/256 is bridge column 140), and the Instance
+   *    Number need not follow the image order (bridge slice 125 is "I: 29").
+   *    Show a reader readerSliceNumber() or SliceInfo.reader, never `index`.
+   */
+
   /** The active cornerstone viewport, or undefined while OHIF has none. */
   private activeViewport() {
     try {
@@ -1535,10 +1717,35 @@ export class OhifBridge {
     }
   }
 
+  /** A cornerstone viewport by id, or undefined. */
+  private viewportById(viewportId: string) {
+    try {
+      return this.services().cornerstoneViewportService?.getCornerstoneViewport(viewportId);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The image display set a viewport shows (its first), or null. */
+  private displaySetOfViewport(viewportId: string): OhifDisplaySet | null {
+    try {
+      const s = this.services();
+      const uid = s.viewportGridService.getDisplaySetsUIDsForViewport(viewportId)?.[0];
+      const ds = (uid && s.displaySetService.getDisplaySetByUID(uid)) || null;
+      return ds ? this.remember(ds) : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** Scroll the active viewport to `index`: cornerstone's jumpToSlice, else the viewport's own API. */
   private async scrollActiveViewport(index: number): Promise<void> {
+    await this.scrollViewport(this.activeViewport(), index);
+  }
+
+  /** Scroll a viewport to its own slice `index` (the viewport's numbering, not the bridge's). */
+  private async scrollViewport(vp: ReturnType<OhifBridge['activeViewport']>, index: number): Promise<void> {
     this.stopLateSettle?.();
-    const vp = this.activeViewport();
     if (!vp?.element) return;
     try {
       const jump = this.win().cornerstone?.utilities?.jumpToSlice;
@@ -1550,65 +1757,196 @@ export class OhifBridge {
   }
 
   /**
-   * The slice the active viewport shows, as a plane of the series' voxel
-   * grid, without waiting for anything. `count` is the number of planes along
-   * `axis`; `mirrored` when the viewport numbers its slices against that
-   * axis (a volume viewport counts along its camera, whichever way the voxel
-   * axis runs). Null when nothing is shown or the view is oblique.
+   * The slice a viewport (default: the active one) shows, in bridge
+   * numbering, without waiting for anything. `count` is the number of planes
+   * along `axis`; `mirrored` when the viewport numbers its slices against
+   * that axis (a volume viewport counts along its camera, whichever way the
+   * voxel axis runs). Null when nothing is shown or the view is oblique.
    */
-  private viewSlice(): { axis: VoxelAxis; index: number; count: number; mirrored: boolean } | null {
+  private viewSlice(viewportId?: string): ViewSlice | null {
     try {
-      const vp = this.activeViewport();
+      const id = viewportId ?? this.services().viewportGridService.getActiveViewportId();
+      const vp = this.viewportById(id);
       const k = vp?.getCurrentImageIdIndex?.();
       if (!vp || typeof k !== 'number') return null;
-      const ds = this.tryActiveDisplaySet();
+      const ds = this.displaySetOfViewport(id);
       const cam = vp.type && vp.type !== 'stack' ? vp.getCamera?.() : undefined;
       if (cam?.viewPlaneNormal && cam.focalPoint && ds?.imageIds?.length) {
         const g = this.gridOf(ds);
         const plane = planeFromCamera(g, cam.viewPlaneNormal, cam.focalPoint);
         if (!plane) return null;
-        const n = cam.viewPlaneNormal;
-        const a = plane.axis * 3;
-        const along = n[0]! * g.direction[a]! + n[1]! * g.direction[a + 1]! + n[2]! * g.direction[a + 2]!;
-        return { axis: plane.axis, index: plane.index, count: g.dims[plane.axis], mirrored: along < 0 };
+        const listed = vp.getImageIds?.();
+        return {
+          viewportId: id,
+          ds,
+          ...plane,
+          count: g.dims[plane.axis],
+          mirrored: alongAxis(g, plane.axis, cam.viewPlaneNormal) < 0,
+          position: k,
+          ...(Array.isArray(listed) && listed.length === g.dims[2] ? { volumeImageIds: listed } : {}),
+        };
       }
       // A stack viewport shows the series' own slices, in their order.
-      return { axis: 2, index: k, count: vp.getImageIds?.().length || ds?.imageIds?.length || 0, mirrored: false };
+      const count = vp.getImageIds?.().length || ds?.imageIds?.length || 0;
+      const orientation = ds?.imageIds?.length ? stackOrientation(this.gridOf(ds)) : 'axial';
+      return { viewportId: id, ds, axis: 2, index: k, orientation, count, mirrored: false, position: k };
     } catch {
       return null; // the viewer is starting, or the series has no patient geometry
     }
   }
 
+  /** The last active viewport OHIF announced (it applies a change a moment before announcing it). */
+  private announcedActive: string | undefined;
+  private activeWatched = new WeakSet<object>();
+
   /**
-   * Show slice `index` in the active viewport and wait until it is shown.
-   *
-   * `index` counts planes of the series' voxel grid along the axis the
-   * viewport looks along: the same numbering as {@link getViewPlane}, the
-   * `slice-changed` event and the planes of {@link readSegmentation}. On a
-   * stack or an axial view that is also {@link getCurrentSliceIndex}. An
-   * index outside the series goes to the nearest end and the result says so
-   * (`clamped`); a fraction goes to the nearest slice.
-   *
-   * Throws, in plain words, when nothing is shown, the view is oblique, or
-   * the viewport did not get there within {@link goToSliceWaitMs}.
+   * The viewport a slice call is about: `viewportId`, or the active one once
+   * OHIF has applied a change of the active viewport made just before.
+   * OHIF's setActiveViewportId changes its state a moment later and
+   * announces the change after that (a timer), so reading the active id at
+   * once can give the viewport that was active before (#149 review, M2).
+   * Waits at most a second.
    */
-  async goToSlice(index: number): Promise<SliceTarget> {
+  private async resolveViewportId(viewportId?: string): Promise<string> {
+    const s = this.services();
+    if (viewportId !== undefined) {
+      if (typeof viewportId !== 'string' || !this.viewportById(viewportId)) throw new Error(`The viewer has no viewport "${String(viewportId)}"`);
+      return viewportId;
+    }
+    const w = this.win();
+    const grid = s.viewportGridService;
+    if (!this.activeWatched.has(w)) {
+      this.activeWatched.add(w);
+      const changed = grid.EVENTS?.ACTIVE_VIEWPORT_ID_CHANGED;
+      if (changed) grid.subscribe(changed, (p) => (this.announcedActive = (p as { viewportId?: string } | undefined)?.viewportId));
+      const layout = grid.EVENTS?.GRID_STATE_CHANGED;
+      if (layout) grid.subscribe(layout, () => (this.announcedActive = undefined));
+    }
+    // Let an announcement OHIF has queued (a timer of the viewer window) arrive first.
+    await new Promise<void>((r) => (w.setTimeout ? w.setTimeout(() => r(), 0) : setTimeout(r, 0)));
+    for (const t0 = Date.now(); this.announcedActive !== undefined && grid.getActiveViewportId() !== this.announcedActive; await sleep(16)) {
+      if (Date.now() - t0 > 1_000) {
+        this.announcedActive = undefined; // never announced as applied: go by what OHIF says now
+        break;
+      }
+    }
+    return grid.getActiveViewportId();
+  }
+
+  /**
+   * Show slice `index` in a viewport (default: the active one) and wait
+   * until it is shown.
+   *
+   * `index` is bridge numbering (see the top of this section): planes of the
+   * series' voxel grid along the axis the viewport looks along. On a stack
+   * or an axial view that is also {@link getCurrentSliceIndex}. An index
+   * outside the series goes to the nearest end and the result says so
+   * (`clamped`); a fraction goes to the nearest slice. Pass `viewportId`
+   * whenever the caller knows which viewport it means (a slice map of the
+   * sagittal view): right after OHIF is told to make another viewport
+   * active, "the active viewport" is not settled yet.
+   *
+   * Throws, in plain words, when the viewport does not exist or shows
+   * nothing, the view is oblique, or the viewport did not get there within
+   * {@link goToSliceWaitMs}.
+   */
+  async goToSlice(index: number, opts: ViewportOption = {}): Promise<SliceTarget> {
     if (!Number.isFinite(index)) throw new Error('The slice number is not a number');
     this.sliceMoves++;
-    if (!this.activeViewport()?.element) throw new Error('No image is shown in the viewer, so there is no slice to go to');
-    const view = this.viewSlice();
+    const viewportId = await this.resolveViewportId(opts.viewportId);
+    const vp = this.viewportById(viewportId);
+    if (!vp?.element) throw new Error('No image is shown in the viewer, so there is no slice to go to');
+    const view = this.viewSlice(viewportId);
     if (!view) throw new Error('The viewport shows an oblique plane, which has no slice number. Use an axial, coronal or sagittal view.');
     const wanted = Math.round(index);
     const target = Math.max(0, view.count > 0 ? Math.min(view.count - 1, wanted) : wanted);
-    await this.scrollActiveViewport(view.mirrored ? view.count - 1 - target : target);
+    await this.scrollViewport(vp, view.mirrored ? view.count - 1 - target : target);
     const arrived = () => {
-      const now = this.viewSlice();
+      const now = this.viewSlice(viewportId);
       return now?.axis === view.axis && now.index === target;
     };
     for (const t0 = Date.now(); !arrived(); await sleep(25)) {
       if (Date.now() - t0 > this.goToSliceWaitMs) throw new Error(`The viewer did not move to slice ${target + 1}. Try again once the image is shown.`);
     }
-    return { index: target, axis: view.axis, clamped: target !== wanted };
+    return { index: target, axis: view.axis, clamped: target !== wanted, viewportId };
+  }
+
+  /**
+   * The slice a viewport (default: the active one, settled as in
+   * {@link goToSlice}) shows: its axis and plane name, the bridge index and
+   * slice count, and the number its overlay shows the reader. Throws when
+   * nothing is shown or the view is oblique.
+   */
+  async getSliceInfo(opts: ViewportOption = {}): Promise<SliceInfo> {
+    const viewportId = await this.resolveViewportId(opts.viewportId);
+    const view = this.viewSlice(viewportId);
+    if (!view) {
+      if (!this.viewportById(viewportId)?.element) throw new Error('No image is shown in the viewer');
+      throw new Error('The viewport shows an oblique plane, which has no slice number. Use an axial, coronal or sagittal view.');
+    }
+    const { axis, orientation, index, count } = view;
+    // Without the series' geometry, the viewport's own count is all there is.
+    const reader = this.readerNumber(view.ds, axis, index, view) ?? { position: view.position + 1, count, text: `${view.position + 1}/${count}` };
+    return { viewportId, axis, orientation, index, count, reader };
+  }
+
+  /**
+   * The number the viewer shows the reader for a plane given in bridge
+   * numbering, for a slice map or a measurement list: as the overlay of
+   * `viewportId` writes it when that viewport looks along the plane's axis,
+   * else of the active viewport or any viewport of the grid that does; with
+   * none, as a stack (axial) or the viewer's default three-plane view
+   * (sagittal, coronal) would number it. Null when no series is shown or
+   * the plane is outside it.
+   */
+  readerSliceNumber(plane: PlaneRef, opts: ViewportOption = {}): ReaderSliceNumber | null {
+    try {
+      const ds = (opts.viewportId ? this.displaySetOfViewport(opts.viewportId) : null) ?? this.tryActiveDisplaySet();
+      if (!ds?.imageIds?.length) return null;
+      return this.readerNumber(ds, plane.axis, plane.index, this.viewAlong(ds, plane.axis, opts.viewportId));
+    } catch {
+      return null;
+    }
+  }
+
+  /** A viewport of the grid showing `ds` along `axis`: `preferred` first, then the active one, then any. */
+  private viewAlong(ds: OhifDisplaySet, axis: VoxelAxis, preferred?: string): ViewSlice | null {
+    const s = this.services();
+    const state = s.viewportGridService.getState?.()?.viewports;
+    const all = state instanceof Map ? [...state.keys()] : state ? Object.keys(state) : [];
+    const ids = [preferred, s.viewportGridService.getActiveViewportId(), ...all].filter((x): x is string => typeof x === 'string');
+    for (const id of new Set(ids)) {
+      const v = this.viewSlice(id);
+      if (v && v.axis === axis && v.ds?.displaySetInstanceUID === ds.displaySetInstanceUID) return v;
+    }
+    return null;
+  }
+
+  /** The reader's number for bridge plane `index` along `axis` of `ds`, numbered the way `view` numbers it. */
+  private readerNumber(ds: OhifDisplaySet | null, axis: VoxelAxis, index: number, view: ViewSlice | null): ReaderSliceNumber | null {
+    if (!ds?.imageIds?.length) return null;
+    const g = this.gridOf(ds);
+    const count = g.dims[axis];
+    if (!Number.isInteger(index) || index < 0 || index >= count) return null;
+    // Without a viewport along that axis: a stack counts the series' images in order; OHIF's
+    // three-plane view looks along these directions (cornerstone's MPR camera defaults).
+    const mirrored = view ? view.mirrored : axis === 2 ? false : alongAxis(g, axis, axis === 0 ? [1, 0, 0] : [0, -1, 0]) < 0;
+    const position = (mirrored ? count - 1 - index : index) + 1;
+    let instanceNumber: number | undefined;
+    if (axis === 2) {
+      // As OHIF's overlay: the image at the viewport's own position in the list the viewport holds. A volume
+      // viewport lists its volume's images, which need not run in the series' order (so the number shown can
+      // be another image's than the one drawn); a stack lists the series' images.
+      const imageId = view?.volumeImageIds ? view.volumeImageIds[position - 1] : ds.imageIds[index];
+      const n = parseInt(String((imageId && (this.win().cornerstone?.metaData.get('generalImageModule', imageId) as { instanceNumber?: unknown } | undefined)?.instanceNumber) ?? ''), 10);
+      if (Number.isFinite(n)) instanceNumber = n;
+    }
+    return {
+      position,
+      count,
+      ...(instanceNumber !== undefined ? { instanceNumber } : {}),
+      text: instanceNumber !== undefined ? `I: ${instanceNumber} (${position}/${count})` : `${position}/${count}`,
+    };
   }
 
   /**
@@ -1710,12 +2048,16 @@ export class OhifBridge {
     specs.forEach((seg, i) => {
       segments[seg.index] = { label: seg.label, ...(i === 0 ? { active: true } : {}) };
     });
+    // A scratch layer is marked before OHIF announces it, so the app's lists never show it.
+    const scratchId = input.scratch ? randomId() : undefined;
+    if (scratchId) this.scratchIds().add(scratchId);
     const segmentationId = await s.segmentationService.createLabelmapForDisplaySet(ds, {
       label: input.name,
       segments,
+      ...(scratchId ? { segmentationId: scratchId } : {}),
     });
     this.trackEdits();
-    if (input.scratch) this.scratch.add(segmentationId);
+    if (input.scratch) this.scratchIds().add(segmentationId);
     if (input.algorithm) this.provenance.recordWrite(segmentationId, input.algorithm, input.labels, specs.map((x) => x.index));
     const refs = new Map<number, SegmentLabelRef>();
     for (const x of specs) {
@@ -1750,6 +2092,8 @@ export class OhifBridge {
         }
       });
     }
+    // OHIF's statistics of the new segments arrive seconds later: an echo of this call, not news (see isEcho).
+    this.recentWrites.set(segmentationId, { until: Date.now() + ECHO_WINDOW_MS, meta: this.segmentationMeta(segmentationId) });
     return segmentationId;
   }
 
@@ -1768,7 +2112,17 @@ export class OhifBridge {
       return typeof id === 'string' ? id : undefined;
     };
     const modified = svc.EVENTS?.SEGMENTATION_DATA_MODIFIED;
-    if (modified) svc.subscribe(modified, (p) => this.provenance.markModified(idOf(p)));
+    if (modified) {
+      svc.subscribe(modified, (p) => {
+        const id = idOf(p);
+        this.provenance.markModified(id);
+        // Labels changed by somebody else (a brush, undo): what follows is no longer only the echo of a bridge write.
+        if (this.quiet === 0) {
+          if (id) this.recentWrites.delete(id);
+          else this.recentWrites.clear();
+        }
+      });
+    }
     const removed = svc.EVENTS?.SEGMENTATION_REMOVED;
     if (removed) {
       svc.subscribe(removed, (p) => {
@@ -1776,18 +2130,141 @@ export class OhifBridge {
         if (id) this.forgetSegmentation(id);
       });
     }
+    const changed = svc.EVENTS?.SEGMENTATION_MODIFIED;
+    if (changed) {
+      svc.subscribe(changed, (p) => {
+        const id = idOf(p);
+        if (id && this.quiet === 0) this.restoreDroppedSegments(id);
+      });
+    }
+  }
+
+  /**
+   * Segments a plane write added, by segmentation, kept for a minute: OHIF
+   * 3.13.18 computes segment statistics on a copy of the segment list taken
+   * when it starts (a second after a change of labels) and writes that copy
+   * back when it is done, seconds later on a large series. A segment added in
+   * between leaves the list while its voxels stay (#149: seen on the example
+   * CT). Such a segment is put back, with its name and colour.
+   */
+  private addedSegments = new Map<string, Map<number, { label?: string; color?: number[]; token: string; until: number }>>();
+
+  /** Put back segments a plane write added that OHIF dropped from the list (see {@link addedSegments}). */
+  private restoreDroppedSegments(segmentationId: string): void {
+    const kept = this.addedSegments.get(segmentationId);
+    const svc = this.getWindow()?.services?.segmentationService;
+    const seg = svc?.getSegmentation(segmentationId);
+    if (!kept || !svc?.addSegment || !seg) return;
+    let token: string | undefined;
+    for (const [value, k] of kept) {
+      if (Date.now() > k.until) {
+        kept.delete(value);
+        continue;
+      }
+      if (seg.segments[String(value)]) continue;
+      // Removed by a person: OHIF clears the segment's voxels with it. Dropped by the statistics: they are still there.
+      let held = false;
+      try {
+        held = this.labelPlanes(segmentationId).slices.some((slice) => {
+          if (!slice) return false;
+          for (let i = 0; i < slice.length; i++) if (slice[i] === value) return true;
+          return false;
+        });
+      } catch {
+        held = false;
+      }
+      if (!held) {
+        kept.delete(value);
+        continue;
+      }
+      const painting = Object.entries(seg.segments).find(([, v]) => v?.active)?.[0];
+      this.quiet++;
+      try {
+        svc.addSegment(segmentationId, { segmentIndex: value, ...(k.label ? { label: k.label } : {}), ...(k.color ? { color: k.color } : {}) });
+        if (painting !== undefined) svc.setActiveSegment?.(segmentationId, Number(painting));
+      } catch {
+        continue;
+      } finally {
+        this.quiet--;
+      }
+      token = k.token;
+    }
+    if (!kept.size) this.addedSegments.delete(segmentationId);
+    if (token !== undefined) {
+      this.recentWrites.set(segmentationId, { until: Date.now() + ECHO_WINDOW_MS, meta: this.segmentationMeta(segmentationId) });
+      this.announce({ type: 'segmentations-changed', source: 'bridge', token, segmentationId });
+    }
   }
 
   /** Drop what the bridge keeps about a segmentation that is gone. */
   private forgetSegmentation(segmentationId: string): void {
     this.provenance.forget(segmentationId);
     this.labelRefs.delete(segmentationId);
-    this.scratch.delete(segmentationId);
+    this.scratchIds().delete(segmentationId);
+    this.recentWrites.delete(segmentationId);
+    this.addedSegments.delete(segmentationId);
   }
 
   /** Tell every subscriber of a change the bridge made itself. */
   private announce(e: BridgeEvent): void {
     for (const cb of [...this.listeners]) cb(e);
+  }
+
+  /* -------------------------- Writing into labels --------------------------
+   *
+   * Scratch rules: a scratch segmentation (WriteLabelmapInput.scratch) is a
+   * tool's live preview. It is drawn, and OHIF's own segmentation panel
+   * lists it (OHIF 3.13.18 offers no way to filter that panel), but the
+   * bridge leaves it out of listSegmentations() unless asked, so the app's
+   * lists, Export step, close-study warning and Benchmark pickers never see
+   * it; readSegmentation() and dicomSegBytes() refuse it; writes into it are
+   * not put on the undo history; removeSegmentation() removes it (and, by
+   * default, only it). A tool keeps the result in the person's segmentation
+   * with writePlane(s)IntoSegmentation and `origin`.
+   */
+
+  /** Ids of the scratch segmentations of the viewer document as it is now. */
+  private scratchIds(): Set<string> {
+    const w = this.getWindow();
+    if (!w) return new Set();
+    if (!w.__tamiasScratch) w.__tamiasScratch = new Set();
+    return w.__tamiasScratch;
+  }
+
+  /** True when `segmentationId` is a tool's working layer (see WriteLabelmapInput.scratch). */
+  isScratch(segmentationId: string): boolean {
+    return this.scratchIds().has(segmentationId);
+  }
+
+  /**
+   * Segmentations the bridge wrote into in the last {@link ECHO_WINDOW_MS},
+   * with what their list entry looked like then: OHIF announces new segment
+   * statistics a few seconds after any change of labels, and those echoes of
+   * a bridge write are not passed on (M3 of the #149 review).
+   */
+  private recentWrites = new Map<string, { until: number; meta: string }>();
+
+  /** What a person can change of a segmentation without touching its labels (name, segments, lock, active segment); statistics left out. */
+  private segmentationMeta(segmentationId: string): string {
+    const seg = this.getWindow()?.services?.segmentationService.getSegmentation(segmentationId);
+    if (!seg) return '';
+    const segments = Object.entries(seg.segments).map(([k, v]) => {
+      const x = v as (OhifSegment & { locked?: unknown; visible?: unknown; color?: unknown }) | undefined;
+      return [k, x?.label ?? null, x?.locked ?? null, x?.active ?? null, x?.visible ?? null, x?.color ?? null];
+    });
+    return JSON.stringify([seg.label ?? null, segments]);
+  }
+
+  /** True for OHIF's late statistics echo of a bridge write: the same list entry, no other change of labels since. */
+  private isEcho(eventName: string, segmentationId: string | undefined): boolean {
+    if (eventName !== 'SEGMENTATION_MODIFIED' || !segmentationId) return false;
+    const r = this.recentWrites.get(segmentationId);
+    if (!r) return false;
+    if (Date.now() > r.until) {
+      this.recentWrites.delete(segmentationId);
+      return false;
+    }
+    return this.segmentationMeta(segmentationId) === r.meta;
   }
 
   /**
@@ -1812,63 +2289,116 @@ export class OhifBridge {
   }
 
   /**
-   * Write a slice mask into one label of a segmentation that exists, in
-   * place: the segmentation keeps its id, its other planes and (unless the
-   * mode says otherwise) its other labels, and the viewer repaints.
-   *
-   * - `mode: 'fill-empty-and-same'` adds the mask to the label and never
-   *   erases a voxel; `'replace'` makes the label on that plane exactly the
-   *   mask and overwrites other labels under it (see {@link PlaneWriteMode}).
-   * - A `segmentValue` that is not a segment yet adds it with `segment`'s
-   *   name and colour. The segment the person paints with stays the active one.
-   * - With `origin`, the segment is recorded as a tool's (see {@link WritePlaneInput.origin}).
-   * - Subscribers get one `segmentations-changed` by the time the call
-   *   returns, or none when no voxel changed. (OHIF sends its own about a
-   *   second later, once it has recomputed the segment statistics.)
-   *
-   * Everything is checked first; a call that throws has changed nothing. The
-   * id is looked up in the viewer as it is now, so an id from before a viewer
-   * restart fails with a plain message instead of writing somewhere else.
-   * Labelmaps only (no contours), axial, coronal or sagittal planes only.
+   * The labelmap of a segmentation that exists, ready to read or write one
+   * plane: its slices, grid and series. Throws in plain words otherwise.
+   * With `value`, refuses a segment OHIF keeps apart from the rest.
    */
-  async writePlaneIntoSegmentation(input: WritePlaneInput): Promise<WritePlaneResult> {
-    const w = this.win();
-    const svc = this.services().segmentationService;
-    const { segmentationId, segmentValue: value, plane, mask, mode } = input;
-    const seg = svc.getSegmentation(segmentationId);
+  private labelPlanes(segmentationId: unknown, value?: number) {
+    if (typeof segmentationId !== 'string') throw new Error(SEGMENTATION_GONE);
+    const seg = this.services().segmentationService.getSegmentation(segmentationId);
     if (!seg) throw new Error(SEGMENTATION_GONE);
-    if (mode !== 'fill-empty-and-same' && mode !== 'replace') throw new Error(`Unknown write mode "${String(mode)}"`);
-    if (!Number.isInteger(value) || value < 1) throw new Error('The label value must be a whole number from 1 up');
     const lm = seg.representationData.Labelmap;
-    if (!lm?.imageIds?.length) throw new Error('Only labelmap segmentations can be written into');
+    if (!lm?.imageIds?.length) throw new Error('Only labelmap segmentations can be written into or read by plane');
     const ds = this.displaySetForSegmentation(seg);
     if (!ds) throw new Error('The series this segmentation belongs to is not loaded');
     // A segment OHIF keeps in another labelmap (it overlaps another segment) is not in these arrays.
-    const binding = lm.segmentBindings?.[String(value)];
+    const binding = value === undefined ? undefined : lm.segmentBindings?.[String(value)];
     if (binding && ((lm.primaryLabelmapId && binding.labelmapId && binding.labelmapId !== lm.primaryLabelmapId) || (binding.labelValue ?? value) !== value)) {
-      throw new Error('This segment overlaps another one and is stored apart from the rest; a slice cannot be written into it');
+      throw new Error('This segment overlaps another one and is stored apart from the rest; a slice cannot be written into it or read from it');
     }
     const { dims } = this.gridOf(ds);
     const slices = this.labelSlices(lm, ds);
     const bytes = slices.find((x) => x)?.BYTES_PER_ELEMENT ?? 1;
-    const max = 2 ** (8 * Math.min(bytes, 4)) - 1;
+    return { seg, lm, ds, dims, slices, bytes: (bytes >= 4 ? 4 : bytes >= 2 ? 2 : 1) as 1 | 2 | 4 };
+  }
+
+  /**
+   * Write a slice mask into one label of a segmentation that exists, in
+   * place: the segmentation keeps its id, its other planes and (unless the
+   * mode says otherwise) its other labels, and the viewer repaints. One
+   * plane of {@link writePlanesIntoSegmentation}, which says what happens.
+   */
+  async writePlaneIntoSegmentation(input: WritePlaneInput): Promise<WritePlaneResult> {
+    const { plane, mask, ...rest } = (input ?? {}) as WritePlaneInput;
+    const r = await this.writePlanesIntoSegmentation({ ...rest, planes: [{ plane, mask }] });
+    return { segmentationId: r.segmentationId, changedVoxels: r.changedVoxels, addedSegment: r.addedSegment, token: r.token, undoable: r.undoable };
+  }
+
+  /**
+   * Write slice masks into one label of a segmentation that exists, in
+   * place, as one change: one repaint, one `segmentations-changed`, one step
+   * of the viewer's undo history.
+   *
+   * - `mode: 'fill-empty-and-same'` adds the masks to the label and never
+   *   erases a voxel; `'replace'` makes the label on each plane exactly its
+   *   mask and overwrites other labels under it (see {@link PlaneWriteMode}).
+   *   Planes are written in order; where two cross, the later one wins.
+   * - A `segmentValue` that is not a segment yet adds it with `segment`'s
+   *   name and colour. The segment the person paints with stays the active one.
+   * - Undo: the write goes on OHIF's undo history (cornerstone's
+   *   DefaultHistoryMemo, the one the viewer's undo and redo work on), in
+   *   order with the person's brush strokes: undo takes back exactly the
+   *   voxels this call changed, redo makes them again. A segment the call
+   *   added stays in the list (empty) on undo. Writes into a scratch
+   *   segmentation are not put on it. `undoable` in the result says which.
+   * - With `origin`, the segment is recorded as a tool's (see
+   *   {@link WritePlaneInput.origin}) before anyone is told: a subscriber
+   *   asking {@link segmentOrigins} on the event already gets it. Costs one
+   *   step per changed voxel, no read of the volume.
+   * - Subscribers get one `segmentations-changed` with `source: 'bridge'`
+   *   and this call's `token` by the time it returns, or none when no voxel
+   *   changed and no segment was added. OHIF's own statistics echo of it,
+   *   seconds later, is held back; a person's edit in that time is not.
+   *
+   * Everything is checked first (planes are whole planes of the grid,
+   * masks hold only 0 and 1 and have the plane's size, the label value
+   * fits); a call that throws has changed nothing, added no segment and told
+   * nobody. The id is looked up in the viewer as it is now, so an id from
+   * before a viewer restart fails with a plain message instead of writing
+   * somewhere else. Labelmaps only (no contours); axial, coronal or sagittal
+   * planes of the series' voxel grid only.
+   */
+  async writePlanesIntoSegmentation(input: WritePlanesInput): Promise<WritePlanesResult> {
+    if (!input || typeof input !== 'object') throw new Error('Nothing to write');
+    const w = this.win();
+    const svc = this.services().segmentationService;
+    const { segmentationId, segmentValue: value, planes, mode } = input;
+    if (typeof segmentationId !== 'string' || !svc.getSegmentation(segmentationId)) throw new Error(SEGMENTATION_GONE);
+    if (mode !== 'fill-empty-and-same' && mode !== 'replace') throw new Error(`Unknown write mode "${String(mode)}"`);
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) throw new Error('The label value must be a whole number from 1 up');
+    if (input.origin !== undefined && input.origin !== 'semiautomatic' && input.origin !== 'automatic') {
+      throw new Error(`Unknown origin "${String(input.origin)}" (semiautomatic or automatic)`);
+    }
+    if (!Array.isArray(planes) || planes.length === 0) throw new Error('No planes to write');
+    const { seg, dims, slices, bytes } = this.labelPlanes(segmentationId, value);
+    const max = 2 ** (8 * bytes) - 1;
     if (value > max) throw new Error(`This segmentation holds label values up to ${max}`);
     const exists = !!seg.segments[String(value)];
     if (!exists && !svc.addSegment) throw new Error('This viewer cannot add a segment to a segmentation');
-    checkPlaneWrite(slices, dims, plane, mask);
+    planes.forEach((p, i) => {
+      try {
+        checkPlaneWrite(slices, dims, (p as PlaneMask | undefined)?.plane, (p as PlaneMask | undefined)?.mask);
+      } catch (e) {
+        throw new Error(planes.length > 1 ? `Plane ${i + 1} of ${planes.length}: ${(e as Error).message}` : (e as Error).message);
+      }
+    });
+    const token = typeof input.token === 'string' && input.token ? input.token : randomId();
+    // Nothing below throws: a call that got here writes.
     this.trackEdits();
 
-    let changedVoxels = 0;
+    const log = new VoxelChangeLog(bytes);
+    const perPlane: number[] = [];
     // No await in here: the viewer's own events of this change are held back, then told once.
     this.quiet++;
     try {
       if (!exists) {
         const painting = Object.entries(seg.segments).find(([, v]) => v?.active)?.[0];
-        svc.addSegment!(segmentationId, {
-          segmentIndex: value,
-          ...(input.segment?.label ? { label: input.segment.label } : {}),
-          ...(input.segment?.color ? { color: hexToRgba(input.segment.color) } : {}),
-        });
+        const label = input.segment?.label || undefined;
+        const color = input.segment?.color ? hexToRgba(input.segment.color) : undefined;
+        svc.addSegment!(segmentationId, { segmentIndex: value, ...(label ? { label } : {}), ...(color ? { color } : {}) });
+        const added = this.addedSegments.get(segmentationId) ?? new Map();
+        added.set(value, { label, color, token, until: Date.now() + 60_000 });
+        this.addedSegments.set(segmentationId, added);
         // OHIF makes a new segment the active one; the person's brush stays on theirs.
         if (painting !== undefined) svc.setActiveSegment?.(segmentationId, Number(painting));
         const { labelListId, labelValue } = input.segment ?? {};
@@ -1878,41 +2408,108 @@ export class OhifBridge {
           this.labelRefs.set(segmentationId, refs);
         }
       }
-      changedVoxels = writePlaneIntoSlices(slices, dims, plane, mask, value, mode);
+      for (const p of planes) perPlane.push(writePlaneIntoSlices(slices, dims, p.plane, p.mask, value, mode, log));
       // Changing the arrays alone repaints nothing: cornerstone redraws the labelmap on this event.
-      if (changedVoxels) w.cornerstoneTools!.segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(segmentationId);
+      if (log.length) w.cornerstoneTools!.segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(segmentationId);
     } finally {
       this.quiet--;
     }
-    if (changedVoxels || !exists) this.announce({ type: 'segmentations-changed' });
-    if (input.origin && (changedVoxels || !exists)) {
+    // One plane changes a voxel at most once; planes that cross can change one twice, or change it back.
+    const changedVoxels = planes.length === 1 ? log.length : netChangedVoxels(log);
+    const recorded = !!input.origin && (changedVoxels > 0 || !exists);
+    if (recorded) {
       const algorithm: SegmentAlgorithm = {
         name: 'Interactive tool',
         version: 'unknown',
         ...input.algorithm,
         type: input.origin === 'automatic' ? 'AUTOMATIC' : 'SEMIAUTOMATIC',
       };
-      this.provenance.recordSegmentWrite(segmentationId, value, algorithm, (await this.readSegmentation(segmentationId)).labels);
+      this.provenance.recordToolWrite(segmentationId, value, algorithm, log);
     }
-    return { segmentationId, changedVoxels, addedSegment: !exists };
+    const undoable = changedVoxels > 0 && !this.isScratch(segmentationId) && this.pushUndo(segmentationId, token, log, recorded);
+    if (changedVoxels || !exists) {
+      this.recentWrites.set(segmentationId, { until: Date.now() + ECHO_WINDOW_MS, meta: this.segmentationMeta(segmentationId) });
+      this.announce({ type: 'segmentations-changed', source: 'bridge', token, segmentationId });
+    }
+    return { segmentationId, changedVoxels, addedSegment: !exists, token, undoable, perPlane };
   }
 
   /**
-   * Remove a segmentation from the viewer: a tool's working layer, or a
-   * result that is being replaced. It leaves {@link listSegmentations},
-   * every viewport stops drawing it, its label images are freed, and
-   * subscribers get one `segmentations-changed`. Not undoable.
+   * Put a write on the viewer's undo history: one entry that takes back
+   * exactly the voxels of `log` (and makes them again on redo), looking the
+   * segmentation up as it is then. False when the viewer has no history.
+   */
+  private pushUndo(segmentationId: string, token: string, log: VoxelChangeLog, recorded: boolean): boolean {
+    const history = this.getWindow()?.cornerstone?.utilities?.HistoryMemo?.DefaultHistoryMemo;
+    if (!history?.push) return false;
+    try {
+      history.push({
+        id: `tamias-plane-write-${token}`,
+        operationType: 'labelmap',
+        segmentationId,
+        restoreMemo: (undo?: boolean) => this.replayWrite(segmentationId, log, undo !== false, recorded),
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Undo (or redo) a write on the viewer's history; nothing when the segmentation is gone. */
+  private replayWrite(segmentationId: string, log: VoxelChangeLog, undo: boolean, recorded: boolean): void {
+    try {
+      const { dims, slices } = this.labelPlanes(segmentationId);
+      replayChanges(slices, dims, log, undo);
+      if (recorded) this.provenance.applyChanges(segmentationId, log, undo);
+      this.win().cornerstoneTools!.segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(segmentationId);
+    } catch {
+      /* removed since, or the viewer restarted: nothing to take back */
+    }
+  }
+
+  /**
+   * One plane of one segmentation, without copying the volume: the plane's
+   * image row by row, in the orientation the plane writes take their mask
+   * (a mask written with `replace` reads back identical). With
+   * `segmentValue`, 1 where the voxel holds that label and 0 elsewhere;
+   * without, the label values (0 for values that are not a segment, such as
+   * an unaccepted preview of OHIF's own tools). Works on scratch
+   * segmentations too. Throws in plain words for a stale id, a plane that is
+   * not a whole plane of the grid, or a segment stored apart.
+   */
+  readSegmentationPlane(input: { segmentationId: string; segmentValue?: number; plane: PlaneRef }): Uint8Array | Uint16Array {
+    const { segmentationId, segmentValue, plane } = (input ?? {}) as { segmentationId: string; segmentValue?: number; plane: PlaneRef };
+    if (segmentValue !== undefined && (typeof segmentValue !== 'number' || !Number.isInteger(segmentValue) || segmentValue < 1)) {
+      throw new Error('The label value must be a whole number from 1 up');
+    }
+    const { seg, dims, slices } = this.labelPlanes(segmentationId, segmentValue);
+    return readPlaneFromSlices(slices, dims, plane, segmentValue, (v) => !!seg.segments[String(v)]);
+  }
+
+  /**
+   * Remove a segmentation from the viewer: by default only a tool's working
+   * layer (scratch). It leaves {@link listSegmentations}, every viewport
+   * stops drawing it, its label images are freed, and subscribers get one
+   * `segmentations-changed` (`source: 'bridge'`, `token` when given). Not
+   * undoable.
+   *
+   * A tool must never pass a person's segmentation. Removing one that is not
+   * scratch (a result being replaced) needs `onlyScratch: false`; without
+   * it the call throws and nothing is removed.
    *
    * Returns false, and tells nobody, when the viewer has no segmentation
    * with this id: it was removed already, or the id is from before the
    * viewer restarted. Nothing else is ever removed in its place.
    */
-  removeSegmentation(segmentationId: string): boolean {
+  removeSegmentation(segmentationId: string, opts: { onlyScratch?: boolean; token?: string } = {}): boolean {
     const svc = this.services().segmentationService;
     const seg = svc.getSegmentation(segmentationId);
     if (!seg) {
       this.forgetSegmentation(segmentationId);
       return false;
+    }
+    if ((opts.onlyScratch ?? true) && !this.isScratch(segmentationId)) {
+      throw new Error("This segmentation is not a tool's working layer; nothing was removed. To remove a person's segmentation, pass { onlyScratch: false }.");
     }
     if (!svc.remove) throw new Error('This viewer cannot remove a segmentation');
     const lm = seg.representationData.Labelmap;
@@ -1934,7 +2531,7 @@ export class OhifBridge {
         }
       }
     }
-    this.announce({ type: 'segmentations-changed' });
+    this.announce({ type: 'segmentations-changed', source: 'bridge', ...(opts.token ? { token: opts.token } : {}), segmentationId });
     return true;
   }
 
@@ -1942,7 +2539,10 @@ export class OhifBridge {
    * Origin of each segment of a segmentation: AUTOMATIC (model output as
    * written), SEMIAUTOMATIC (edited model output, or an interactive tool's)
    * or MANUAL (drawn by hand). Empty for segmentations the bridge did not
-   * write. Reads the labels back only when OHIF reported a change.
+   * write. A segment a tool wrote into names every algorithm that did
+   * (`algorithms`, a model first) and is SEMIAUTOMATIC with `edited` when it
+   * also holds a person's voxels. Reads the labels back when OHIF reported a
+   * change or a tool wrote into a segment.
    */
   async segmentOrigins(segmentationId: string): Promise<Map<number, SegmentOrigin>> {
     const seg = this.services().segmentationService.getSegmentation(segmentationId);
@@ -1953,7 +2553,7 @@ export class OhifBridge {
     let current: ArrayLike<number> | undefined;
     if (this.provenance.needsLabels(segmentationId)) {
       try {
-        current = (await this.readSegmentation(segmentationId)).labels;
+        current = (await this.readSegmentation(segmentationId, { includeScratch: true })).labels;
       } catch {
         // Unreadable: the segments count as edited rather than as untouched.
       }
@@ -1968,26 +2568,39 @@ export class OhifBridge {
     return all.find((d) => d.imageIds?.includes(ref)) ?? null;
   }
 
-  listSegmentations(): SegmentationSummary[] {
+  /**
+   * The segmentations in the viewer, without the scratch ones (a tool's
+   * working layer) unless `includeScratch`: this is what the app mirrors
+   * into its lists, counts and the Export step.
+   */
+  listSegmentations(opts: { includeScratch?: boolean } = {}): SegmentationSummary[] {
     const s = this.getWindow()?.services;
     if (!s) return [];
-    return s.segmentationService.getSegmentations().map((seg) => ({
+    const scratch = this.scratchIds();
+    const all = s.segmentationService.getSegmentations();
+    return (opts.includeScratch ? all : all.filter((seg) => !scratch.has(seg.segmentationId))).map((seg) => ({
       segmentationId: seg.segmentationId,
       label: seg.label ?? seg.segmentationId,
       segments: Object.entries(seg.segments)
         .filter(([, v]) => !!v)
         .map(([k, v]) => ({ index: Number(k), label: v!.label ?? `Segment ${k}` })),
       displaySetInstanceUID: this.displaySetForSegmentation(seg)?.displaySetInstanceUID ?? null,
-      ...(this.scratch.has(seg.segmentationId) ? { scratch: true as const } : {}),
+      ...(scratch.has(seg.segmentationId) ? { scratch: true as const } : {}),
     }));
   }
 
-  /** Read an OHIF labelmap back as a label volume on its source series grid. */
-  async readSegmentation(segmentationId: string): Promise<ReadSegmentationResult> {
+  /**
+   * Read an OHIF labelmap back as a label volume on its source series grid.
+   * Refuses a scratch segmentation (a tool's working layer is not a result)
+   * unless `includeScratch`; a tool reads its own layer by plane with
+   * {@link readSegmentationPlane}.
+   */
+  async readSegmentation(segmentationId: string, opts: { includeScratch?: boolean } = {}): Promise<ReadSegmentationResult> {
     const w = this.win();
     const s = this.services();
     const seg = s.segmentationService.getSegmentation(segmentationId);
     if (!seg) throw new Error('Segmentation not found');
+    if (!opts.includeScratch && this.isScratch(segmentationId)) throw new Error(SCRATCH_REFUSED);
     const ds = this.displaySetForSegmentation(seg);
     if (!ds) throw new Error('The series this segmentation belongs to is not loaded');
     const vol = await this.geometryOf(ds);
@@ -2092,14 +2705,19 @@ export class OhifBridge {
     const s = this.getWindow()?.services;
     const m = s?.measurementService;
     if (!s || !m) return [];
-    return m.getMeasurements().map((x) => ({
-      uid: String(x.uid ?? ''),
-      toolName: String(x.toolName ?? ''),
-      label: String(x.label ?? ''),
-      ...measurementText(x.displayText),
-      ...this.measurementPlace(s, x),
-      values: measurementValues(x.data),
-    }));
+    return m.getMeasurements().map((x) => {
+      const { axis, ds, ...place } = this.measurementPlace(s, x);
+      const reader = axis !== undefined && place.sliceIndex !== undefined && ds ? this.readerNumber(ds, axis, place.sliceIndex, this.viewAlong(ds, axis)) : null;
+      return {
+        uid: String(x.uid ?? ''),
+        toolName: String(x.toolName ?? ''),
+        label: String(x.label ?? ''),
+        ...measurementText(x.displayText),
+        ...place,
+        ...(reader ? { readerSlice: reader } : {}),
+        values: measurementValues(x.data),
+      };
+    });
   }
 
   /**
@@ -2108,7 +2726,10 @@ export class OhifBridge {
    * comes from the view direction and the mark's first point, the way
    * {@link getViewPlane} reads a camera.
    */
-  private measurementPlace(s: NonNullable<OhifWindowLike['services']>, x: Record<string, unknown>): Pick<MeasurementSummary, 'sliceIndex' | 'plane'> {
+  private measurementPlace(
+    s: NonNullable<OhifWindowLike['services']>,
+    x: Record<string, unknown>
+  ): Pick<MeasurementSummary, 'sliceIndex' | 'plane'> & { axis?: VoxelAxis; ds?: OhifDisplaySet } {
     try {
       const ds = typeof x.displaySetInstanceUID === 'string' ? s.displaySetService.getDisplaySetByUID(x.displaySetInstanceUID) : undefined;
       if (!ds?.imageIds?.length) return {};
@@ -2120,13 +2741,13 @@ export class OhifBridge {
       if (!isVec(normal)) {
         // No view direction kept: the image the mark is on is the plane.
         if (image < 0) return {};
-        return { sliceIndex: image, plane: normalAxis(g, g.direction.slice(6, 9))?.orientation ?? 'oblique' };
+        return { sliceIndex: image, plane: normalAxis(g, g.direction.slice(6, 9))?.orientation ?? 'oblique', axis: 2, ds };
       }
       const along = normalAxis(g, normal);
       if (!along) return { plane: 'oblique' };
-      if (along.axis === 2 && image >= 0) return { sliceIndex: image, plane: along.orientation };
+      if (along.axis === 2 && image >= 0) return { sliceIndex: image, plane: along.orientation, axis: 2, ds };
       const index = isVec(point) ? Math.round(worldToVoxel(g, point)[along.axis]) : -1;
-      return index >= 0 && index < g.dims[along.axis] ? { sliceIndex: index, plane: along.orientation } : { plane: along.orientation };
+      return index >= 0 && index < g.dims[along.axis] ? { sliceIndex: index, plane: along.orientation, axis: along.axis, ds } : { plane: along.orientation };
     } catch {
       return {};
     }
@@ -2150,6 +2771,7 @@ export class OhifBridge {
     const cm = this.win().commandsManager;
     if (!cm) throw new Error('OHIF commands are not available');
     if (!this.services().segmentationService.getSegmentation(segmentationId)) throw new Error('Segmentation not found');
+    if (this.isScratch(segmentationId)) throw new Error(SCRATCH_REFUSED);
     const out = (await cm.runCommand('generateSegmentation', { segmentationId })) as { dataset?: Record<string, unknown> } | undefined;
     if (!out?.dataset) throw new Error('The viewer did not produce a DICOM-SEG for this segmentation');
     // Copy into this window's realm: dcmjs tests ArrayBuffer / typed arrays
@@ -2164,9 +2786,18 @@ export class OhifBridge {
   /**
    * Subscribe to the viewer events the shell cares about, in the viewer
    * document as it is now (subscribe again after the viewer restarts).
-   * Returns an unsubscribe. A change the bridge makes itself in several
-   * steps ({@link writePlaneIntoSegmentation}, {@link removeSegmentation})
-   * arrives as one `segmentations-changed` when it is done, not one per step.
+   * Returns an unsubscribe.
+   *
+   * `segmentations-changed` says who made the change (`source`). A change
+   * the bridge makes itself ({@link writePlanesIntoSegmentation},
+   * {@link removeSegmentation}) arrives once, when it is done, as `source:
+   * 'bridge'` with the call's `token`; the viewer's own announcements of its
+   * steps, and its statistics echo seconds later, are held back. A
+   * segmentation {@link writeLabelmap} creates arrives as the viewer
+   * announces it (`source: 'viewer'`); its statistics echo is held back too.
+   * Everything
+   * else (a brush stroke, undo, a SEG loaded, a segment renamed) arrives as
+   * `source: 'viewer'`, also right after a bridge write.
    */
   subscribe(cb: (e: BridgeEvent) => void): () => void {
     const w = this.getWindow();
@@ -2179,9 +2810,16 @@ export class OhifBridge {
         const key = svc.EVENTS?.[n];
         if (!key) continue;
         subs.push(
-          svc.subscribe(key, () => {
-            if (ev.type === 'segmentations-changed' && this.quiet > 0) return;
-            cb(ev);
+          svc.subscribe(key, (payload) => {
+            if (ev.type === 'segmentations-changed') {
+              if (this.quiet > 0) return;
+              const id = (payload as { segmentationId?: unknown } | null | undefined)?.segmentationId;
+              const segmentationId = typeof id === 'string' ? id : undefined;
+              if (this.isEcho(n, segmentationId)) return;
+              cb({ type: 'segmentations-changed', source: 'viewer', ...(segmentationId ? { segmentationId } : {}) });
+            } else {
+              cb(ev);
+            }
             then?.();
           })
         );
@@ -2190,7 +2828,7 @@ export class OhifBridge {
     on(
       s.segmentationService,
       ['SEGMENTATION_ADDED', 'SEGMENTATION_MODIFIED', 'SEGMENTATION_REMOVED', 'SEGMENTATION_DATA_MODIFIED'],
-      { type: 'segmentations-changed' }
+      { type: 'segmentations-changed', source: 'viewer' }
     );
     on(s.measurementService, ['MEASUREMENT_ADDED', 'MEASUREMENT_UPDATED', 'MEASUREMENT_REMOVED', 'MEASUREMENTS_CLEARED'], {
       type: 'measurements-changed',
@@ -2200,14 +2838,14 @@ export class OhifBridge {
     // element, also when it only redraws the slice it had. Compare with the
     // slice last reported, and listen on the window while the event travels
     // down, so a viewport OHIF mounts later is heard too.
-    const key = (v: { axis: VoxelAxis; index: number } | null) => (v ? `${v.axis}:${v.index}` : null);
+    const key = (v: ViewSlice | null) => (v ? `${v.viewportId}:${v.axis}:${v.index}` : null);
     let last = key(this.viewSlice());
     const sliceMayHaveChanged = () => {
       const now = this.viewSlice();
       const k = key(now);
       if (!now || k === last) return;
       last = k;
-      cb({ type: 'slice-changed', index: now.index, axis: now.axis });
+      cb({ type: 'slice-changed', index: now.index, axis: now.axis, viewportId: now.viewportId });
     };
     const onNewImage = (e: Event) => {
       const from = (e as CustomEvent<{ viewportId?: string } | undefined>).detail?.viewportId;
