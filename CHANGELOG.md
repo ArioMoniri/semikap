@@ -8,6 +8,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Review › Run: match a model's labels to your label list (#128).** With a label list in use, a
+  model of two or more labels opens "Match labels" when you press Run. Each of your labels gets a
+  row; the model's labels are matched by name, by another name the list gives, by side written
+  another way ("kidney_left" for "Left kidney"; a left and right pair goes into one label without a
+  side) and as singular or plural. The sheet says "N of M matched automatically" and puts the rows
+  with no match first, each with an icon and the words "No match". A row can take several model
+  labels (they become one segment), or be left empty (no segment). Model labels you do not use are
+  listed under "Model labels not used" and left out of the result; after the run a line names them.
+  The result carries the list's names, numbers, colours and codes. The mapping is kept for that
+  model and that label list, in your profile on this device, so the next run starts at once; the
+  Run options show "Mapping saved" with "Change" to open it again and Reset to forget it. The saved
+  mapping keeps the names of your labels and of the model's labels, and follows the names: the
+  same model with its labels in another order fills the same labels. If a label it uses is retired
+  or renamed, or the model's labels change, the row reads "old" (opened: "Out of date") and Run
+  shows the sheet again with what changed marked, instead of dropping voxels or filling a label
+  by number. A model label another row uses moves only when you choose it (Enter, or leaving the
+  field), not while you browse a list with the arrow keys; the sheet then says what moved. With no
+  label list, or a model of one label, Run starts as before. A small test model with five labels
+  for the example head and neck CT is in `examples/label-mapping` (intensity bands, test only, not
+  a clinical model; `scripts/build_vessel_bands_onnx.py`).
 - **Review › Radiology › Export: label volumes for every segmentation (#131).** The label table is
   shown for any segmentation, including one drawn by hand with no model run (it used to appear
   only after a run). Columns: label, volume in mL, slices (first to last, as the stack position
