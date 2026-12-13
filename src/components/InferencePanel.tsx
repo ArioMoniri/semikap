@@ -484,8 +484,10 @@ function MappingOptions({
     <OptionsSummary
       id="review.run.mapping"
       title="Mapping"
-      // The row has room for one short word beside "Changed" and Reset.
-      settings={[{ label: 'Mapping', value: automatic ? 'automatic' : status, defaultValue: 'automatic', text: status === 'out of date' ? 'old' : status }]}
+      // The row has room for one short word beside the tag and Reset, so an
+      // out-of-date mapping is named by the tag itself.
+      settings={[{ label: 'Mapping', value: automatic ? 'automatic' : status, defaultValue: 'automatic', text: status === 'out of date' ? '' : status }]}
+      stateLabel={status === 'out of date' ? 'Out of date' : undefined}
       onReset={onReset}
     >
       <div className="flex items-start justify-between gap-2" data-testid="mapping-options">

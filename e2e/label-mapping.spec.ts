@@ -280,7 +280,8 @@ test.describe('label mapping for a model run', () => {
     await page.getByRole('table', { name: 'Label lists' }).getByRole('button', { name: LIST, exact: true }).click();
     await page.getByTestId('label-list-details').getByRole('button', { name: 'Retire Haemorrhage' }).click();
     await page.evaluate(() => void (window.location.hash = '#/review/radiology/run'));
-    await expect(mappingRow(page)).toHaveText(/^Mapping\s*old$/);
+    await expect(mappingRow(page)).toHaveText(/^Mapping\s*$/);
+    await expect(mappingRow(page)).toHaveAccessibleDescription('Out of date');
     await expect(page.getByTestId('mapping-options')).toContainText('Out of date: the label list or the model changed since this was saved.');
     await expect(page.getByTestId('mapping-options').getByRole('button', { name: 'Check now' })).toBeVisible();
 
