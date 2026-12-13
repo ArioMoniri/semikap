@@ -1714,12 +1714,23 @@ export class OhifBridge {
     return { loaded, settled: () => settled, stop: () => sub.unsubscribe() };
   }
 
+  private viewerShown = true;
+  private focusOnShow = false;
+  /** The viewer's workspace was shown or hidden (RadiologyWorkspace). */
+  setViewerShown(shown: boolean): void {
+    this.viewerShown = shown;
+    if (shown && this.focusOnShow) this.focusViewer();
+  }
+
   /**
    * Give the viewer keyboard focus after a study opens, so the arrow keys
    * page through slices (OHIF's hotkeys listen on its own document) without
    * a click into the viewport first.
    */
   focusViewer(): void {
+    // Never while its workspace is hidden: keys would go to a viewer nobody sees (#139). It gets focus when shown.
+    this.focusOnShow = !this.viewerShown;
+    if (this.focusOnShow) return;
     try {
       this.getWindow()?.focus?.();
     } catch {

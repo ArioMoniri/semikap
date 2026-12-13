@@ -622,6 +622,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Review › Radiology: the viewer keeps its layout, and the image keeps its room (#139).** Leaving
+  Review with a study open and coming back no longer breaks the viewer: its columns went from
+  33 / 754 / 280 px to 787 / 271 / 9 px and stayed that way, with the image in a narrow strip. A
+  hidden Radiology workspace was `display: none`, the viewer measured its panels at 0 px wide and
+  kept the sizes it worked out from that. It now stays laid out at its real size under the view on
+  screen, invisible (the viewer's own document is inert), so it cannot be focused, clicked or
+  read, and takes no keys. With a study open the image area is at least 480 px wide in every window
+  from 1024x768 to 1920x1080 at 100 to 150 % zoom: the viewer's own segmentation panel starts
+  collapsed and opens when a segmentation is added; a side panel wider than the window allows is
+  drawn narrower; where the side panel and Details do not fit together, opening one closes the
+  other and says so (opening it again undoes it); and below about 940 px of window width the two
+  open over the viewer as drawers with a scrim, which a click, Escape or a newly opened study
+  closes. The side panel keeps its state while closed. The viewer's header no longer repeats the
+  TAMIAS wordmark. The rail's tooltip waits 600 ms on hover and goes away on click. The top bar
+  keeps the file name and drops the dimensions whole when they do not fit (the full text is in its
+  tooltip). In Windows contrast themes the selected tab and the selected segment are marked in the
+  highlight colour and the others carry no line. A study that finishes opening while Review is
+  hidden no longer takes the keyboard: the viewer gets focus once Review is shown again, and if a
+  script in it takes focus while hidden, focus goes straight back to where it was. Narrowing the
+  window into drawers with a study open closes the side panel or Details (and says so) instead of
+  laying it over the image. A drawer takes focus when opened, Escape closes it from anywhere on the
+  page, and focus goes back to what opened it. The drawer's scrim is dark in both themes, and the
+  side panel's resize handle reports the widest it can go in the window.
 - **NIfTI studies open the right way round (#150).** A NIfTI whose voxels are not stored in DICOM
   order (CT_AVM and most converters write RAS) opened turned 180°: P at the top, the patient's left
   on screen left, and only an MPR round trip showed A at the top. The viewer's first (stack) view
