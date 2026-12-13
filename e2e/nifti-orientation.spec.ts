@@ -195,28 +195,17 @@ async function runCommand(frame: Frame, name: string, options: Record<string, un
 }
 
 /**
- * Markers of every viewport, once OHIF has drawn them. OHIF 3.13 draws the
- * markers of a viewport only after its first camera-modified event, which
- * the three MPR viewports do not get when they open; `nudge` sets each
- * camera to itself to send one (the picture does not move).
+ * Markers of every viewport, once the viewer has drawn them. OHIF 3.13 draws
+ * the markers of a viewport only after a camera-modified event, which the
+ * three MPR viewports do not get when they open; the viewer's boot shim
+ * (ohif/tamias-boot.js section 7) sends one, so a person sees the letters
+ * without touching the picture, and so does this.
  */
-async function markersSettled(frame: Frame, count: number, nudge = false): Promise<ViewportState[]> {
+async function markersSettled(frame: Frame, count: number): Promise<ViewportState[]> {
   let last: ViewportState[] = [];
   await expect
     .poll(
       async () => {
-        if (nudge) {
-          await frame.evaluate(() => {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const s = (window as any).services;
-            for (const [id] of s.viewportGridService.getState().viewports) {
-              const vp = s.cornerstoneViewportService.getCornerstoneViewport(id);
-              if (!vp) continue;
-              vp.setCamera(vp.getCamera());
-              vp.render();
-            }
-          });
-        }
         last = await viewports(frame);
         return last.length === count && last.every((v) => v.top && v.left);
       },
@@ -377,7 +366,7 @@ test.describe('NIfTI orientation (issue #150)', () => {
 
     // MPR: axial A/R, sagittal H(ead)/A, coronal H/R (OHIF writes H and F for superior and inferior).
     await runCommand(frame, 'setHangingProtocol', { protocolId: 'mpr' });
-    const mpr = await markersSettled(frame, 3, true);
+    const mpr = await markersSettled(frame, 3);
     const by = (re: RegExp) => mpr.find((v) => re.test(v.id))!;
     expect(by(/axial/)).toMatchObject({ top: 'A', left: 'R' });
     expect(by(/sagittal/)).toMatchObject({ top: 'H', left: 'A' });
@@ -434,7 +423,7 @@ test.describe('NIfTI orientation (issue #150)', () => {
     await check(first!.id);
 
     await runCommand(frame, 'setHangingProtocol', { protocolId: 'mpr' });
-    const mpr = await markersSettled(frame, 3, true);
+    const mpr = await markersSettled(frame, 3);
     expect(mpr.find((v) => /axial/.test(v.id))).toMatchObject({ top: 'A', left: 'R' });
     expect(mpr.find((v) => /sagittal/.test(v.id))).toMatchObject({ top: 'H', left: 'A' });
     expect(mpr.find((v) => /coronal/.test(v.id))).toMatchObject({ top: 'H', left: 'R' });
