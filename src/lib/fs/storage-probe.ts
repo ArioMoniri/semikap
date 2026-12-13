@@ -216,17 +216,18 @@ async function endsWithBytes(fh: FileSystemFileHandle, size: number, data: Uint8
 }
 
 /**
- * The text of a file, or '' when it is not there. Any other failure to read it
- * is thrown: rewriting a file that could not be read would replace it with
- * the new lines alone.
+ * The text of a file: '' when it is not there, null when OPFS refuses the
+ * file itself (no handle, as a private window does). A file that is there but
+ * cannot be read throws: rewriting it would replace it with the new lines alone.
  */
-async function textOf(dir: FileSystemDirectoryHandle, name: string): Promise<string> {
+async function textOf(dir: FileSystemDirectoryHandle, name: string): Promise<string | null> {
+  let fh: FileSystemFileHandle;
   try {
-    return await (await (await dir.getFileHandle(name)).getFile()).text();
+    fh = await dir.getFileHandle(name);
   } catch (e) {
-    if ((e as { name?: unknown } | null)?.name === 'NotFoundError') return '';
-    throw e;
+    return (e as { name?: unknown } | null)?.name === 'NotFoundError' ? '' : null;
   }
+  return (await fh.getFile()).text();
 }
 
 /** `before` with `text` appended as lines (the rule of appendLinesInto). */
@@ -302,13 +303,15 @@ export function sessionStore(name: string | null): SessionStore {
         if (dir === fallback) throw e;
         const before = await textOf(dir, file);
         try {
+          // OPFS refuses the file: nothing there is read or replaced; the lines go to memory below.
+          if (before === null) throw e;
           // No positioned writes here (an older engine): the whole file, still without parsing it.
           await writeFileInto(dir, file, joinLines(before, text));
           return;
         } catch {
           warnStorage(`OPFS folder ${key || '/'}`, e);
           fallback = memory();
-          await writeFileInto(fallback, file, joinLines(before, text));
+          await writeFileInto(fallback, file, joinLines(before ?? '', text));
         }
       }
     },
