@@ -123,6 +123,16 @@ export interface BenchmarkRuntime {
   totalMs: number;
 }
 
+/** A label mapping as a result keeps it: which model labels filled which list label, by name. */
+export interface BenchmarkLabelMapping {
+  /** The label list's name. */
+  list: string;
+  /** One row per label of the list, in the list's order; `from` is empty for a label left empty. */
+  rows: Array<{ label: string; from: string[] }>;
+  /** Model labels no row names: not scored. */
+  leftOut: string[];
+}
+
 export interface BenchmarkRecord {
   schema: 'tamias.benchmark.v1';
   /** Unique record id. */
@@ -152,6 +162,12 @@ export interface BenchmarkRecord {
    */
   labelListId?: string | null;
   labelSchemaHash?: string;
+  /**
+   * The saved label mapping the model's output was scored under (Evaluate's
+   * batch runs and Score cases, lib/labels/mapping.ts): absent when none was
+   * applied. Names only.
+   */
+  labelMapping?: BenchmarkLabelMapping;
   /** Reproducibility environment (Phase 3). */
   env?: ReproEnv;
   /**
