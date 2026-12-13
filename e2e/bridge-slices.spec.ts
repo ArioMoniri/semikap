@@ -524,7 +524,15 @@ test.describe('Viewer bridge: slices and plane writes', () => {
     expect(await list()).toEqual([]);
 
     await drawWith(page, frame, 'Length', '.cornerstone-viewport-element', [0.4, 0.4], [0.6, 0.55]);
-    await expect.poll(async () => (await list())[0]?.text ?? '').toMatch(/^\d+(\.\d+)? mm$/);
+    // The viewer works the number out a moment after the pointer is released, and the first text it
+    // shows can be the one from part-way through the drag. Wait until two reads in a row agree.
+    const settledText = async (): Promise<string> => {
+      const first = (await list())[0]?.text ?? '';
+      await page.waitForTimeout(400);
+      const second = (await list())[0]?.text ?? '';
+      return first !== '' && first === second ? second : '';
+    };
+    await expect.poll(settledText, { timeout: 20_000 }).toMatch(/^\d+(\.\d+)? mm$/);
     const [length] = await list();
     expect(length).toMatchObject({ toolName: 'Length', sliceIndex: 40, plane: 'axial' });
     expect(length.values).toEqual([{ name: 'Length', value: expect.any(Number), unit: 'mm' }]);
