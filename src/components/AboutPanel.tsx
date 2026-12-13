@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { ExternalLink as ExternalLinkIcon, RefreshCw } from 'lucide-react';
+import { SHIPPED_EXAMPLE } from '../lib/fs/shipped-example';
 import { checkDesktopUpdate, desktopInfo, isTauri, type DesktopUpdateInfo } from '../lib/desktop/updater';
 import { Button } from './ui/Button';
 import { InlineMessage, KeyValue } from './ui/Panel';
@@ -66,6 +67,11 @@ export function AboutPanel() {
           ['Licence', 'Apache-2.0'],
         ]}
       />
+      <div className="max-w-prose space-y-1" data-testid="about-example-credit">
+        <h3 className="text-body-sm font-medium text-fg">Example image</h3>
+        <p className="break-words text-body-sm text-muted">{SHIPPED_EXAMPLE.credit}</p>
+        <p className="text-body-sm text-muted">{SHIPPED_EXAMPLE.noEndorsement}</p>
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={() => void handleCheck()} disabled={state.kind === 'checking'}>
           <RefreshCw className={state.kind === 'checking' ? 'animate-spin' : undefined} />

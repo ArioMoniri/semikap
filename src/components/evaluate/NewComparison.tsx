@@ -54,7 +54,10 @@ import { ReadsImport } from './ReadsImport';
 import { addExampleDatasetResults, addExampleResults } from '../../lib/benchmark/example-import';
 import { pairImagesAndMasks } from '../../lib/benchmark/batch';
 import type { BatchProgress } from '../../lib/benchmark/batch-runner';
-import { runModelPair, saveRecords } from '../../lib/benchmark/batch-pair';
+import { mappingNote, runModelPair, saveRecords } from '../../lib/benchmark/batch-pair';
+import { getEntry } from '../../lib/registry/registry';
+import { useLabelSchemaStore } from '../../lib/labels/store';
+import { activeList } from '../../lib/labels/lists';
 import { SETUP_STEPS, SETUP_STEP_NEXT, SETUP_STEP_TITLES, stepNumber, type SetupStep } from '../../lib/ui/evaluate-route';
 import { useAppStore } from '../../lib/state/store';
 import { useComparisonStore } from '../../lib/state/comparisonStore';
@@ -294,6 +297,25 @@ export function NewComparison({
   const [progress, setProgress] = useState<BatchProgress | null>(null);
   const cancelRef = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  // Run on images: the active label list, and what each model's saved label mapping does under it (#170).
+  const labelList = useLabelSchemaStore((s) => activeList(s.record));
+  const [mappingNotes, setMappingNotes] = useState<Array<{ tone: 'note' | 'warning'; text: string }>>([]);
+  const runsOnImages = draft.type === 'segmentation' && draft.source === 'images';
+  const modelsKey = draft.models.join('|');
+  useEffect(() => {
+    if (!profileId || !runsOnImages || step !== 'review') return setMappingNotes([]);
+    let live = true;
+    const models = modelsKey.split('|').flatMap((hash) => {
+      const manifest = getEntry(profileId, hash)?.manifest;
+      return manifest ? [{ hash, manifest }] : [];
+    });
+    void Promise.all(models.map((m) => mappingNote(profileId, m, labelList))).then((notes) => {
+      if (live) setMappingNotes(notes.filter((n) => n !== null));
+    });
+    return () => {
+      live = false;
+    };
+  }, [profileId, runsOnImages, step, modelsKey, labelList]);
 
   // The draft is kept per profile on every change.
   useEffect(() => writeDraft(profileId, draft), [profileId, draft]);
@@ -478,6 +500,7 @@ export function NewComparison({
           onProgress: setProgress,
           shouldCancel: () => cancelRef.current,
           loadModel: (hash) => loadTaskModel(profileId, hash),
+          labelList,
         });
         if (cancelRef.current) {
           setError('Stopped. Nothing was saved.');
@@ -775,6 +798,14 @@ export function NewComparison({
           {n}
         </InlineMessage>
       ))}
+      {runsOnImages &&
+        mappingNotes.map((n) => (
+          <div key={n.text} data-testid="mapping-note">
+            <InlineMessage tone={n.tone === 'warning' ? 'warning' : 'neutral'} role="note">
+              {n.text}
+            </InlineMessage>
+          </div>
+        ))}
     </>
   );
 

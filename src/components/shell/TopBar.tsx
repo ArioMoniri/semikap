@@ -5,6 +5,8 @@ import { convertLocalStudyAs } from '../../lib/ohif/session';
 import { VIEW_TITLES, paletteShortcutLabel } from '../../lib/ui/commands';
 import { isReviewMode, type ReviewMode, type View } from '../../lib/ui/workspace';
 import { Button } from '../ui/Button';
+import { Tag } from '../ui/Tag';
+import { isExampleStudy } from '../../lib/fs/bundled-examples';
 import { IS_MAC } from './useNav';
 import { ThemeToggle } from '../ThemeToggle';
 import { WorkspacePicker } from '../WorkspacePicker';
@@ -46,6 +48,7 @@ export function StudyContext() {
             <span data-study-name="" className="min-w-0 max-w-full truncate text-fg">
               {volume.name}
             </span>
+            {isExampleStudy(volume) && <Tag className="shrink-0 self-center">Example</Tag>}
             {details && (
               <span data-study-details="" className="whitespace-nowrap text-body-sm text-muted tabular-nums">
                 {details}

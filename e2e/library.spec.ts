@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { addModelInReview, addModelInSheet, addModelSheet, dropFiles, example, ohifFrame, waitForViewer, type DropFile } from './fixtures/ohif';
+import { addModelInReview, addModelInSheet, addModelSheet, dropFiles, example, ohifFrame, openShippedExample, waitForViewer, type DropFile } from './fixtures/ohif';
+import { EXAMPLE_CT } from './fixtures/example-ct';
 
 /**
  * Library (UX spec §3.5, PR 13): one list of task and foundation models, one
@@ -120,9 +121,7 @@ test.describe('with no third-party hosts', () => {
     // Open the bundled example series first.
     await page.goto('/#/review/radiology/open');
     await waitForViewer(page);
-    await page.getByRole('radio', { name: 'Examples' }).click();
-    await page.getByRole('button', { name: 'Open the example' }).click();
-    await expect(page.getByRole('status', { name: 'Study' })).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
+    await openShippedExample(page);
 
     // Library, filtered to foundation models (Home's "Try a foundation model").
     await page.goto('/#/library/models?kind=foundation');
@@ -344,12 +343,10 @@ test('the example model loads again from the picker after another model', async 
   const errors = watchErrors(page);
   await page.goto('/#/review/radiology/open');
   await waitForViewer(page);
-  await page.getByRole('radio', { name: 'Examples' }).click();
-  await page.getByRole('button', { name: 'Open the example' }).click();
-  await expect(page.getByRole('status', { name: 'Study' })).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
+  await openShippedExample(page);
   await page.getByRole('button', { name: 'Run the example model' }).click();
   const frame = await ohifFrame(page);
-  await expect(frame.getByText('over_150_HU').first()).toBeVisible({ timeout: 120_000 });
+  await expect(frame.getByText(EXAMPLE_CT.model.label).first()).toBeVisible({ timeout: 120_000 });
 
   await page.getByRole('tab', { name: 'Run' }).click();
   const picker = page.getByTestId('radiology-run-picker');
@@ -374,9 +371,7 @@ test('a model added anyway that cannot start says so plainly', async ({ page }) 
   test.setTimeout(240_000);
   await page.goto('/#/review/radiology/open');
   await waitForViewer(page);
-  await page.getByRole('radio', { name: 'Examples' }).click();
-  await page.getByRole('button', { name: 'Open the example' }).click();
-  await expect(page.getByRole('status', { name: 'Study' })).toContainText('synthetic_ct.nii.gz', { timeout: 120_000 });
+  await openShippedExample(page);
   await page.getByRole('tab', { name: 'Run' }).click();
   const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8')) as Record<string, unknown>;
   delete manifest.sha256;

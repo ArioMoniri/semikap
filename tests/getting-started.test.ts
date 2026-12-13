@@ -9,6 +9,7 @@ import {
   pendingAlarmSummaries,
   pendingStopRules,
   readChecklist,
+  stepActions,
   stepCommand,
   stepsToRecord,
   withHidden,
@@ -35,7 +36,7 @@ const EMPTY: ChecklistState = { done: [], hidden: false };
 describe('getting started checklist', () => {
   it('has the five steps of UX spec §4, each started from a registry command', () => {
     expect(GETTING_STARTED_STEPS.map((s) => s.title)).toEqual([
-      'Open an example study',
+      'Open an example',
       'Run a model on it',
       'Compare two models',
       'Set up monitoring with the sample records',
@@ -61,6 +62,18 @@ describe('getting started checklist', () => {
       kind: 'setting',
       setting: 'model-download-folder',
     });
+  });
+
+  it('the first step offers the two examples that come with the app, one button each', () => {
+    const actions = stepActions('open-example');
+    expect(actions.map((a) => [a.label, a.testId, a.command.id])).toEqual([
+      ['CT scan', 'home-example-ct', 'task:open-example'],
+      ['Tissue slide', 'home-example-slide', 'task:open-example-slide'],
+    ]);
+    for (const a of actions) expect(STATIC_COMMANDS).toContain(a.command);
+    // The other steps keep their single Start.
+    for (const s of GETTING_STARTED_STEPS.slice(1)) expect(stepActions(s.id), s.id).toEqual([]);
+    expect(GETTING_STARTED_STEPS[0]!.hint).toBe('Both come with the app. Nothing is downloaded.');
   });
 
   it('no step is done just because its page was opened', () => {
