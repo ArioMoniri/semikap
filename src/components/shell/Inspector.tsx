@@ -3,6 +3,7 @@ import { useAppStore } from '../../lib/state/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { CollapsibleSection } from '../ui/Collapsible';
 import { KeyValue, PanelHeader } from '../ui/Panel';
+import { MeasurementsList } from '../review/MeasurementsList';
 
 /** Right-hand detail panel (spec 3.2), 320px. */
 export function InspectorFrame({ children, label = 'Details' }: { children: ReactNode; label?: string }) {
@@ -18,7 +19,7 @@ function mm(v: readonly number[], digits = 2) {
   return `${v.map((x) => x.toFixed(digits)).join(' × ')} mm`;
 }
 
-/** Radiology inspector: the open series, the loaded model and its last run. */
+/** Radiology inspector: the open series, its measurements, the loaded model and its last run. */
 export function RadiologyInspector() {
   const volume = useAppStore((s) => s.volume);
   const model = useAppStore((s) => s.model);
@@ -54,6 +55,7 @@ export function RadiologyInspector() {
           />
         </CollapsibleSection>
       )}
+      {volume && <MeasurementsList />}
       {model && (
         <CollapsibleSection title="Model" defaultOpen>
           <KeyValue

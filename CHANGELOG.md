@@ -19,6 +19,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   permutation p, maximum-cardinality lesion matching, structures kept within one label list, and
   masked names that never merge two models. After a third check: an exact p when every case
   ranks the models the same way, and short slashed words such as "Dice/HD95" left unmasked.
+- **Review › Radiology: measurements list, and time left on a model run (#136).** Details shows
+  "Measurements: N" for the open study, closed until opened (remembered per profile) and closed
+  again when there are none. Open, it lists each mark's tool, label, slice ("Axial 41", the number
+  the viewer's overlay shows) and value as the viewer writes it ("37.9 mm"), with Download (JSON),
+  Copy (tab-separated rows) and, under More, a CSV for spreadsheet programs (UTF-8 with a
+  byte-order mark; text that would run as a formula is escaped). The downloads hold the tool, the
+  label, the value text, the numbers behind it with their units, the plane, the slice number and
+  the app version only: no patient, study, series or image identifier, not the viewer's second
+  line (series and image text), and fixed file names. The status bar adds "about 4 min left" next
+  to a model run's percentage: nothing until 3 progress samples at least a second apart and 10
+  percent are done, then the pace of the last 5 steps; rounded to minutes ("under a minute left",
+  "about 15 min left", "more than 12 h left"), never negative, hidden when the run stalls or the
+  estimate passes two days; within a stage it only comes down unless the run really slows, and it
+  starts afresh when progress comes back after an outage. Copy escapes cells that would run as a
+  spreadsheet formula, as the CSV does.
 - **`zscore_volume` normalisation for segmentation models (ported from 0.16.2).** A model
   manifest can ask for nnU-Net's per-study z-score (`{"type": "zscore_volume"}`, optionally with
   `"clip": [low, high]`), so nnU-Net models that use it can be added; before, their manifest was
