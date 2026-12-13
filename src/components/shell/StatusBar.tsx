@@ -93,8 +93,10 @@ function useTimeLeft(): string | null {
       }
     };
     feed(useAppStore.getState().progress);
+    // A store listener runs inside whoever changed the store: it must not throw there. A missing job
+    // is left for the render to report (the error screen), not thrown into the caller's setState.
     const off = useAppStore.subscribe((s, prev) => {
-      if (s.progress !== prev.progress) feed(s.progress);
+      if (s.progress !== prev.progress && s.progress) feed(s.progress);
     });
     return () => {
       off();
