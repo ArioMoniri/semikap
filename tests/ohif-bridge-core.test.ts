@@ -12,6 +12,7 @@ import {
   presentLabels,
   resampleLabelsToGeometry,
   segmentSpecsFromManifest,
+  tidyMeasurementLine,
   volumeMetaFromGeometry,
   worldToVoxel,
 } from '../src/lib/ohif/bridge-core';
@@ -253,5 +254,26 @@ describe('annotationSeriesLabel', () => {
     expect(annotationSeriesLabel(seg({ SegmentSequence: { SegmentLabel: 'liver' } }))).toBe('liver');
     expect(annotationSeriesLabel(seg({}))).toBeNull();
     expect(annotationSeriesLabel({ Modality: 'CT', SeriesDescription: 'Research Derived series' })).toBeNull();
+  });
+});
+
+describe('tidyMeasurementLine', () => {
+  it('rounds the raw floating point the viewer prints while a mark is drawn', () => {
+    expect(tidyMeasurementLine('Max: 0.000003000000106112566 HU')).toBe('Max: 0.000003 HU');
+    expect(tidyMeasurementLine('Mean: 35.123456 HU, SD: -0.04567891 HU')).toBe('Mean: 35.12 HU, SD: -0.0457 HU');
+    expect(tidyMeasurementLine('Area: 1.5e-9 mm²')).toBe('Area: 0 mm²');
+    expect(tidyMeasurementLine('Min: 2.5e3 HU')).toBe('Min: 2500 HU');
+  });
+
+  it('leaves the numbers the viewer writes itself as they are', () => {
+    for (const line of ['46.7 mm', '1104 mm²', 'S: 1 I: 114', 'Max: 236 HU', '-1024 HU', '0.125 mm']) expect(tidyMeasurementLine(line)).toBe(line);
+  });
+
+  it('drops a line that holds no number yet', () => {
+    expect(tidyMeasurementLine('Mean: NaN HU')).toBeNull();
+    expect(tidyMeasurementLine('Area: Infinity mm²')).toBeNull();
+    expect(tidyMeasurementLine('Max: -Infinity HU')).toBeNull();
+    // A word that only contains the letters is not a missing number.
+    expect(tidyMeasurementLine('NaNa 3 mm')).toBe('NaNa 3 mm');
   });
 });
