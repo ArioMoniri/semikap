@@ -245,11 +245,21 @@ export function RadiologyWorkspace({
       setTimeout(takeBack);
     };
     // The frame's window gets `focus`; listen again on each load (a viewer restart replaces it).
+    // Offline it can hold the browser's error page, another origin: any call on that window
+    // throws, which in this effect's cleanup took the whole app down. Nothing there takes focus.
     let win: Window | null = null;
+    const listen = (on: boolean) => {
+      try {
+        if (on) win?.addEventListener('focus', soon);
+        else win?.removeEventListener('focus', soon);
+      } catch {
+        /* not our document */
+      }
+    };
     const watch = () => {
-      win?.removeEventListener('focus', soon);
+      listen(false);
       win = frame()?.contentWindow ?? null;
-      win?.addEventListener('focus', soon);
+      listen(true);
     };
     watch();
     column?.addEventListener('load', watch, true);
@@ -257,7 +267,7 @@ export function RadiologyWorkspace({
     window.addEventListener('blur', soon);
     takeBack();
     return () => {
-      win?.removeEventListener('focus', soon);
+      listen(false);
       column?.removeEventListener('load', watch, true);
       document.removeEventListener('focusin', onFocusIn, true);
       window.removeEventListener('blur', soon);
