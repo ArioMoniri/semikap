@@ -359,7 +359,7 @@ export function formatMl(ml: number, decimals = ml > 0 ? decimalsFor(ml) : 2): s
 export type LabelRow = LabelStat & { origin: OriginWord };
 
 /** Text that stays in its cell when pasted: no tabs or line breaks, and never the start of a formula. */
-function cell(text: string): string {
+export function cell(text: string): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   return /^[=+\-@]/.test(flat) ? `'${flat}` : flat;
 }
