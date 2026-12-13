@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { expect, test, type Frame, type Locator, type Page } from '@playwright/test';
 import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, openCtAvm, savedFile, viewportInk, waitForViewer, type DropFile } from './fixtures/ohif';
@@ -72,11 +72,122 @@ const LESION_VOXELS = 20 * 20 * 10;
 const VESSEL_VOXELS = 10 * 5 * 3;
 
 /**
- * SHA-256 of the uncompressed NIfTI mask that the build before #131 (commit
- * f3c6e6b) saved for SEGMENTS and BOXES on CT_AVM: the mask export must not
- * change by a byte.
+ * SHA-256 of the uncompressed NIfTI mask saved for SEGMENTS and BOXES on
+ * CT_AVM. It pins the header bytes as well; the voxels themselves are checked
+ * against `boxesOnFile` (worked out from the viewer's slice geometry and the
+ * file's own sform, not by the app's export code) before the hash is.
+ *
+ * Changed by #150: CT_AVM is RAS, and its slices are now stored and shown
+ * with A at the top and R on the left, so viewer column x is file i = 255 - x
+ * and viewer row y is file j = 241 - y (before #150: i = x, j = y). The slice
+ * axis did not change: viewer slice v (0-based, OHIF lists head first) is file
+ * k = 153 - v, as before. Before #150 the hash was 2a5e8a59...aa04 (commit
+ * f3c6e6b, build before #131).
  */
-const NIFTI_SHA256 = '2a5e8a593a819525cdd830ab13a680b799d68bb0b30aa9c75dc2f59de0e7aa04';
+const NIFTI_SHA256 = '0f699b9a64224edcb84af502c382123d0520943c1554a9033729f7c30647591f';
+
+/** Voxel → RAS rows of a NIfTI-1 file's sform (gzipped or not). */
+function niftiSrow(file: Buffer): number[][] {
+  const raw = file[0] === 0x1f ? gunzipSync(file) : file;
+  const v = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  expect(v.getInt16(254, true)).toBeGreaterThan(0); // sform_code
+  return [0, 1, 2].map((r) => [0, 1, 2, 3].map((c) => v.getFloat32(280 + 16 * r + 4 * c, true)));
+}
+
+/** The 8-bit label array of a saved NIfTI-1 mask, in the file's own voxel order. */
+function niftiLabels(file: Buffer): { dims: [number, number, number]; data: Uint8Array } {
+  const raw = file[0] === 0x1f ? gunzipSync(file) : file;
+  const v = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  const dims: [number, number, number] = [v.getInt16(42, true), v.getInt16(44, true), v.getInt16(46, true)];
+  const offset = v.getFloat32(108, true);
+  return { dims, data: raw.subarray(offset, offset + dims[0] * dims[1] * dims[2]) };
+}
+
+/**
+ * Where boxes drawn on viewer slices land in a NIfTI source file, worked out
+ * here, not by the app's export code: each box pixel's patient position comes
+ * from the geometry the viewer itself draws that slice with (image position,
+ * row and column directions and pixel spacing, from cornerstone's metadata),
+ * and goes back to a file voxel through the inverse of the file's sform
+ * (LPS → RAS, then voxel = S⁻¹ (ras − t)). Every pixel must land on a voxel
+ * centre (within 0.01 voxel). Returns the label array on the file grid.
+ */
+async function boxesOnFile(frame: Frame, source: Buffer, dims: [number, number, number], boxes: Box[]): Promise<Uint8Array> {
+  const planes = await frame.evaluate((slices: number[]) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = window as any;
+    const s = w.services;
+    const vpId = s.viewportGridService.getActiveViewportId();
+    const ds = s.displaySetService.getDisplaySetByUID(s.viewportGridService.getDisplaySetsUIDsForViewport(vpId)[0]);
+    return slices.map((k) => {
+      const p = w.cornerstone.metaData.get('imagePlaneModule', ds.imageIds[k]);
+      return { k, ipp: p.imagePositionPatient, row: p.rowCosines, col: p.columnCosines, dx: p.columnPixelSpacing, dy: p.rowPixelSpacing };
+    });
+  }, [...new Set(boxes.flatMap((b) => b.slices))]);
+  const srow = niftiSrow(source);
+  const m = srow.map((r) => r.slice(0, 3));
+  const det =
+    m[0]![0]! * (m[1]![1]! * m[2]![2]! - m[1]![2]! * m[2]![1]!) -
+    m[0]![1]! * (m[1]![0]! * m[2]![2]! - m[1]![2]! * m[2]![0]!) +
+    m[0]![2]! * (m[1]![0]! * m[2]![1]! - m[1]![1]! * m[2]![0]!);
+  const inv = [0, 1, 2].map((r) =>
+    [0, 1, 2].map((c) => {
+      const [r1, r2] = [0, 1, 2].filter((x) => x !== c);
+      const [c1, c2] = [0, 1, 2].filter((x) => x !== r);
+      return ((r + c) % 2 ? -1 : 1) * (m[r1!]![c1!]! * m[r2!]![c2!]! - m[r1!]![c2!]! * m[r2!]![c1!]!) / det;
+    })
+  );
+  const out = new Uint8Array(dims[0] * dims[1] * dims[2]);
+  let offCentre = 0;
+  for (const b of boxes) {
+    for (const k of b.slices) {
+      const p = planes.find((q) => q.k === k)!;
+      for (let y = b.y[0]; y <= b.y[1]; y++) {
+        for (let x = b.x[0]; x <= b.x[1]; x++) {
+          const lps = [0, 1, 2].map((a) => p.ipp[a] + x * p.dx * p.row[a] + y * p.dy * p.col[a]);
+          const d = [-lps[0]! - srow[0]![3]!, -lps[1]! - srow[1]![3]!, lps[2]! - srow[2]![3]!];
+          const ijk = inv.map((r) => r[0]! * d[0]! + r[1]! * d[1]! + r[2]! * d[2]!);
+          const n = ijk.map(Math.round);
+          if (ijk.some((v, a) => Math.abs(v - n[a]!) > 0.01)) offCentre++;
+          out[n[0]! + dims[0] * (n[1]! + dims[1] * n[2]!)] = b.index;
+        }
+      }
+    }
+  }
+  expect(offCentre, 'box pixels that do not land on a file voxel centre').toBe(0);
+  return out;
+}
+
+/** Voxels where two label arrays differ. */
+function mismatches(a: Uint8Array, b: Uint8Array): number {
+  expect(a.length).toBe(b.length);
+  let n = 0;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++;
+  return n;
+}
+
+/** The viewer overlay's "I:<InstanceNumber> (<position>/<count>)" for viewer slice `k` (0-based) of the active viewport. */
+async function overlayAt(frame: Frame, k: number): Promise<string> {
+  await frame.evaluate(async (k) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const s = (window as any).services;
+    await s.cornerstoneViewportService.getCornerstoneViewport(s.viewportGridService.getActiveViewportId()).setImageIdIndex(k);
+  }, k);
+  let text = '';
+  await expect
+    .poll(async () => {
+      text = await frame.evaluate(() => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const s = (window as any).services;
+        let el: Element | null = s.cornerstoneViewportService.getCornerstoneViewport(s.viewportGridService.getActiveViewportId()).element;
+        while (el && !/I:\d+ \(/.test(el.textContent ?? '')) el = el.parentElement;
+        return (el?.textContent ?? '').match(/I:\d+ \(\d+\/\d+\)/)?.[0] ?? '';
+      });
+      return text;
+    })
+    .toMatch(new RegExp(`\\(${k + 1}/`));
+  return text;
+}
 
 /** Set `value` on a box of voxels on viewer slices `slices` of an existing segmentation, as a brush stroke does. */
 async function paintMore(frame: Frame, value: number, slices: number[], x: [number, number], y: [number, number]): Promise<void> {
@@ -270,15 +381,77 @@ test.describe('label volumes in Export', () => {
     expect(text).not.toMatch(PATIENT_FIELDS);
     expect(text).not.toContain('CT_AVM');
 
-    // The NIfTI mask is the same file as before this table existed: these
-    // are the bytes the build before #131 wrote for this drawing.
+    // The NIfTI mask holds exactly the file voxels the boxes cover, worked out
+    // from the viewer's geometry and the file's sform (see boxesOnFile); the
+    // hash then pins the header too.
     await panel.getByRole('button', { name: /Save NIfTI/ }).click();
     const nifti = gunzipSync(await savedFile(page, /^CT_AVM_Reader_1_seg\.nii\.gz$/));
+    const source = readFileSync('examples/CT_AVM.nii.gz');
+    expect(niftiSrow(nifti)).toEqual(niftiSrow(source));
+    const saved = niftiLabels(nifti);
+    expect(saved.dims).toEqual([256, 242, 154]);
+    const expected = await boxesOnFile(frame, source, saved.dims, BOXES);
+    // Hand-computed corner: viewer slice 40, column 100, row 80 is file voxel (255 − 100, 241 − 80, 153 − 40).
+    expect(expected[155 + 256 * (161 + 242 * 113)]).toBe(1);
+    expect(mismatches(saved.data, expected)).toBe(0);
+    writeFileSync(test.info().outputPath('CT_AVM_Reader_1_seg.nii'), nifti);
     expect(createHash('sha256').update(nifti).digest('hex')).toBe(NIFTI_SHA256);
-    // The file says where each label is in that mask: the CT's file runs feet to head, the viewer head to feet.
+    // The file says where each label is in that mask: the CT's file runs feet to head, the viewer head to feet,
+    // so viewer slices 41 to 50 are mask slices 154 − 50 + 1 = 105 to 114, and the overlay's instance numbers.
     expect(file.mask.size).toEqual([256, 242, 154]);
     expect(file.labels[0].mask).toEqual({ firstSlice: 105, lastSlice: 114, sliceCount: 10 });
     expectFileMatchesMask(file, nifti);
+    // The table's slice numbers are the overlay's position "(n/154)"; its instance number I: is the mask slice.
+    expect(await overlayAt(frame, 40)).toBe('I:114 (41/154)');
+    expect(await overlayAt(frame, 49)).toBe('I:105 (50/154)');
+    expect(await overlayAt(frame, 63)).toBe('I:91 (64/154)');
+  });
+
+  test('chest CT: table, copied rows, labels file and NIfTI mask name the slices the viewer shows', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await captureSaves(page);
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    const source = readFileSync('examples/real/chest_ct.nii.gz');
+    await dropFiles(page.getByTestId('image-dropzone'), [{ name: 'chest_ct.nii.gz', base64: source.toString('base64') }]);
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText('256 × 196 × 41', { timeout: 120_000 });
+    const frame = await ohifFrame(page);
+    await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+    // The chest CT is LPS, already in display order: viewer column x is file i, row y is file j. Its k runs
+    // feet to head (sform z step +5 mm) and the viewer lists head first, so viewer slice v (0-based) is k = 40 − v.
+    const boxes: Box[] = [{ index: 1, slices: [5, 6, 7], x: [60, 79], y: [100, 109] }];
+    await drawByHand(frame, 'Chest', [{ index: 1, label: 'Mass' }], boxes);
+
+    const panel = await openExport(page);
+    const table = panel.getByRole('table', { name: 'Label volumes' });
+    await expect(table.locator('tbody tr')).toHaveCount(1, { timeout: 30_000 });
+    await expect.poll(async () => (await tableRows(page))[0]?.[2]).toBe('6–8');
+    expect((await tableRows(page))[0]?.[0]).toBe('Mass');
+    await panel.getByRole('button', { name: 'Copy' }).click();
+    const copied = (await page.evaluate(() => navigator.clipboard.readText())).split('\n');
+    expect(copied[1]!.split('\t').slice(0, 3)).toEqual(['1', 'Mass', '600']);
+    expect(copied[1]!.split('\t').slice(4, 7)).toEqual(['6', '8', '3']);
+
+    await panel.getByRole('button', { name: /labels file/i }).click();
+    const file = JSON.parse((await savedFile(page, /_Chest_seg\.labels\.json$/)).toString('utf8'));
+    expect(file.labels[0]).toMatchObject({ voxels: 600, firstSlice: 6, lastSlice: 8, sliceCount: 3 });
+    // Viewer slices 6 to 8 are k = 35, 34, 33: mask slices 34 to 36 (numbered from 1).
+    expect(file.labels[0].mask).toEqual({ firstSlice: 34, lastSlice: 36, sliceCount: 3 });
+    await panel.getByRole('button', { name: /Save NIfTI/ }).click();
+    const nifti = gunzipSync(await savedFile(page, /_Chest_seg\.nii\.gz$/));
+    expect(niftiSrow(nifti)).toEqual(niftiSrow(source));
+    const saved = niftiLabels(nifti);
+    expect(saved.dims).toEqual([256, 196, 41]);
+    const expected = await boxesOnFile(frame, source, saved.dims, boxes);
+    // Hand-computed corner: viewer slice 5, column 60, row 100 is file voxel (60, 100, 35).
+    expect(expected[60 + 256 * (100 + 196 * 35)]).toBe(1);
+    expect(mismatches(saved.data, expected)).toBe(0);
+    writeFileSync(test.info().outputPath('chest_ct_Chest_seg.nii'), nifti);
+    expectFileMatchesMask(file, nifti);
+    // The overlay: position "(n/41)" is the table's number, the instance number I: the mask slice.
+    expect(await overlayAt(frame, 5)).toBe('I:36 (6/41)');
+    expect(await overlayAt(frame, 7)).toBe('I:34 (8/41)');
   });
 
   test('a label on slices 1, 6 and 154 shows its slice count; the file agrees with the mask; an edit shows the table updating', async ({ page }) => {
