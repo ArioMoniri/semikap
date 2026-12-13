@@ -706,6 +706,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Orientation letters on a newly opened viewport, and in MPR.** Now and then, mostly on a busy
+  computer, a study opened with no orientation letters (A, R, …) on the viewport until you scrolled
+  or zoomed, and the three MPR views always opened without them: the viewer draws them only when the
+  view's camera changes, and all of those changes could come before the letters were ready to listen.
+  When a viewport has drawn and its letters are missing, the viewer now gets one camera update that
+  changes nothing on screen, so the letters appear, MPR included.
+
 - **Evaluate's batch runs feed a model what Review feeds it (#167).** The Batch tool and New
   comparison › Run on images gave a model the file's voxels in the order they are stored, while
   Review › Run turns them to the order the model's settings ask for (`orientation`, such as RAS).
@@ -781,6 +788,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   laying it over the image. A drawer takes focus when opened, Escape closes it from anywhere on the
   page, and focus goes back to what opened it. The drawer's scrim is dark in both themes, and the
   side panel's resize handle reports the widest it can go in the window.
+
 - **NIfTI studies open the right way round (#150).** A NIfTI whose voxels are not stored in DICOM
   order (CT_AVM and most converters write RAS) opened turned 180°: P at the top, the patient's left
   on screen left, and only an MPR round trip showed A at the top. The viewer's first (stack) view
