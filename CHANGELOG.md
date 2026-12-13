@@ -8,6 +8,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Chart kit (#126).** Four building blocks for the charts to come (slice map, reader agreement
+  by slice, label statistics); no screen uses them yet. `HeatGrid` prints the value in every cell
+  and picks light or dark text by the cell's lightness (at least 4.5:1 in both themes). `SliceStrip`
+  draws rows of cells along the slices with a line at the current slice; a cell's shape (solid,
+  hollow, hatched, dotted) carries its meaning, not its colour. `DotStrip` draws one dot per case
+  on a linear or log axis with a median tick and a spread bar. Each takes plain data and a
+  `summary` that is its accessible name; every cell or dot is reachable with the keyboard (one Tab
+  stop per chart, then the arrow keys, Home and End) and shows the same tooltip on focus as on
+  hover. `ChartFrame` adds the heading, a caption and a menu: Show as table (every plotted value),
+  Download image (PNG, twice the chart's size, painted on this device with no network request) and
+  Download data (CSV, with a byte-order mark so spreadsheet programs read non-ASCII labels). New
+  one-hue colour tokens `--ramp-1` to `--ramp-5` with their text colours `--ramp-ink-1` to
+  `--ramp-ink-5`, for both themes; no status colour is reused. `downloadText` gains an opt-in
+  `{ bom: true }`; existing downloads are unchanged.
 - **Evaluate › Readers vs AI (#98).** Step 1's Readers vs AI is available. Step 2 imports a table of
   case-level reads from a local file (a row per case, a column per reader, one for the AI and an
   optional reference; "Download template"), or "Use the example reads": 40 made-up cases that come
