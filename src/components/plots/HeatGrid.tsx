@@ -176,8 +176,9 @@ function layOut(
     96,
     Math.max(48, least, Math.ceil(Math.max(0, ...columns.map((c) => measure(c, LABEL)))) + 10)
   );
-  const labelWant = Math.max(40, ...rows.map((r) => measure(r, LABEL))) + 10;
-  const labelW = Math.round(Math.min(148, labelWant, Math.max(56, room * 0.35)));
+  // A row label gets the room it measures (whole pixels, rounded up, so the fit below never cuts it), up to a share of the width.
+  const labelWant = Math.ceil(Math.max(40, ...rows.map((r) => measure(r, LABEL)))) + 10;
+  const labelW = Math.min(labelWant, Math.round(Math.max(56, room * 0.35)));
   const fits = Math.floor((room - labelW - EDGE - (nCols - 1) * GAP) / Math.max(1, nCols));
   const cellW = p.cellWidth ?? Math.max(least, Math.min(natural, fits));
   // A column label that does not fit on one line takes a second; what is still too long is cut.
@@ -242,6 +243,7 @@ function layOut(
     rowLabels: rows.map((label, r) => ({
       y: HEAD + r * (cellHeight + GAP) + cellHeight / 2,
       text: fitLabel(label, labelW - 10, LABEL, measure),
+      full: label,
     })),
     labelW,
     scale: {
@@ -337,6 +339,7 @@ export function HeatGrid({
                 dominantBaseline="central"
               >
                 {label.text}
+                {label.text !== label.full && <title>{label.full}</title>}
               </text>
             ))}
           </g>

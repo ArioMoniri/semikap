@@ -8,6 +8,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Evaluate › Readers: agreement by slice, and a reader-pair grid (#132).** After "Compare
+  readers", a closed row "Agreement by slice" names the slices with the lowest agreement. Opened,
+  it shows a bar per drawn slice (the lowest Dice of any two readers there; with several labels,
+  each pair's Dice averaged over the labels either drew, as the reader range does), a dashed line
+  at the mean pairwise Dice of the whole volume (the number the "Compare readers" line reports), a
+  hatched mark for a slice where the lowest pair does not overlap at all, a dot for a slice only
+  one reader drew ("one reader only", naming the reader), nothing for a slice nobody drew, and a
+  label chooser when there are several labels. Slice numbers are the viewer's position (n of N)
+  and the axis is named. A pair where one reader drew and the other did not has Dice 0; a pair
+  where neither drew is left out. Under it, a grid of mean pairwise Dice per pair of readers, with
+  the number in every cell and the reader who agrees least named; above 8 readers, a table of
+  pairs ranked from the lowest. Both have a table view and image and CSV downloads; the CSV holds
+  slice numbers, reader names as typed ("; " between names) and numbers only, and leaves the
+  grid's diagonal empty. Results are cleared when a new comparison starts, fails or is cancelled
+  and hidden when the chosen readers change. The work is one pass per slice over the masks in the
+  metrics worker. Chart kit: a heat grid's row labels get the room they measure (up to about a
+  third of the width) and a cut label keeps its full name as a tooltip.
+
 - **Review › Run: match a model's labels to your label list (#128).** With a label list in use, a
   model of two or more labels opens "Match labels" when you press Run. Each of your labels gets a
   row; the model's labels are matched by name, by another name the list gives, by side written
@@ -664,6 +682,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Review › Radiology: the viewer keeps its layout, and the image keeps its room (#139).** Leaving
+  Review with a study open and coming back no longer breaks the viewer: its columns went from
+  33 / 754 / 280 px to 787 / 271 / 9 px and stayed that way, with the image in a narrow strip. A
+  hidden Radiology workspace was `display: none`, the viewer measured its panels at 0 px wide and
+  kept the sizes it worked out from that. It now stays laid out at its real size under the view on
+  screen, invisible (the viewer's own document is inert), so it cannot be focused, clicked or
+  read, and takes no keys. With a study open the image area is at least 480 px wide in every window
+  from 1024x768 to 1920x1080 at 100 to 150 % zoom: the viewer's own segmentation panel starts
+  collapsed and opens when a segmentation is added; a side panel wider than the window allows is
+  drawn narrower; where the side panel and Details do not fit together, opening one closes the
+  other and says so (opening it again undoes it); and below about 940 px of window width the two
+  open over the viewer as drawers with a scrim, which a click, Escape or a newly opened study
+  closes. The side panel keeps its state while closed. The viewer's header no longer repeats the
+  TAMIAS wordmark. The rail's tooltip waits 600 ms on hover and goes away on click. The top bar
+  keeps the file name and drops the dimensions whole when they do not fit (the full text is in its
+  tooltip). In Windows contrast themes the selected tab and the selected segment are marked in the
+  highlight colour and the others carry no line. A study that finishes opening while Review is
+  hidden no longer takes the keyboard: the viewer gets focus once Review is shown again, and if a
+  script in it takes focus while hidden, focus goes straight back to where it was. Narrowing the
+  window into drawers with a study open closes the side panel or Details (and says so) instead of
+  laying it over the image. A drawer takes focus when opened, Escape closes it from anywhere on the
+  page, and focus goes back to what opened it. The drawer's scrim is dark in both themes, and the
+  side panel's resize handle reports the widest it can go in the window.
 - **NIfTI studies open the right way round (#150).** A NIfTI whose voxels are not stored in DICOM
   order (CT_AVM and most converters write RAS) opened turned 180°: P at the top, the patient's left
   on screen left, and only an MPR round trip showed A at the top. The viewer's first (stack) view
