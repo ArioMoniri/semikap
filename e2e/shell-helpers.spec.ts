@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, type Frame, type Locator, type Page } from '@playwright/test';
 import { addModelInReview, example, openCtAvm, waitForViewer } from './fixtures/ohif';
 
@@ -328,6 +329,46 @@ test.describe('measurements list (Review › Radiology › Details)', () => {
     await section.getByRole('table').locator('tbody tr').last().scrollIntoViewIfNeeded();
     await expect(section.getByRole('table').locator('tbody tr').last().getByRole('cell').first()).toHaveText('30');
   });
+});
+
+test('screenshots: Details with 0, 1 and 30 measurements, light and dark, 1366 and 1024', async ({ browser }) => {
+  const dir = process.env.SHELL_HELPERS_SHOTS;
+  test.skip(!dir, 'Set SHELL_HELPERS_SHOTS=<dir> to save the screenshots');
+  test.setTimeout(1_200_000);
+  mkdirSync(dir!, { recursive: true });
+  for (const width of [1366, 1024]) {
+    for (const theme of ['light', 'dark'] as const) {
+      const context = await browser.newContext({ viewport: { width, height: 768 }, deviceScaleFactor: 2, colorScheme: theme, serviceWorkers: 'block' });
+      await context.addInitScript((t) => localStorage.setItem('tamias-theme', t), theme);
+      const page = await context.newPage();
+      await page.goto('/#/radiology');
+      await waitForViewer(page);
+      const frame = await openCtAvm(page);
+      // Below about 940 px Details is a drawer over the viewer: it is closed while drawing.
+      const details = page.getByRole('complementary', { name: 'Details' });
+      const section = details.getByTestId('measurements');
+      const shoot = async (n: number) => {
+        await openDetails(page);
+        const row = details.getByRole('button', { name: `Measurements: ${n}` });
+        if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click();
+        if (n === 0) await expect(section.getByText('No measurements yet')).toBeVisible();
+        else await expect(section.getByRole('table').locator('tbody tr')).toHaveCount(n);
+        await page.mouse.move(width - 1, 10);
+        await page.waitForTimeout(400);
+        const name = `details-${n}-${theme}-${width}`;
+        await page.screenshot({ path: join(dir!, `${name}.png`), animations: 'disabled', caret: 'hide' });
+        await details.screenshot({ path: join(dir!, `${name}-panel.png`), animations: 'disabled', caret: 'hide' });
+        test.info().annotations.push({ type: name, description: `controls in Details: ${await countControls(details)}` });
+        await page.getByRole('button', { name: 'Hide details' }).click();
+      };
+      await shoot(0);
+      await drawLengths(page, frame, 1);
+      await shoot(1);
+      await drawLengths(page, frame, 29);
+      await shoot(30);
+      await context.close();
+    }
+  }
 });
 
 test.describe('time left in the status bar', () => {
