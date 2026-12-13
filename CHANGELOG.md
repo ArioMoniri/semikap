@@ -828,6 +828,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Evaluate says when part of a DICOM-SEG reference lies outside the open series (#192, S10).**
+  Frames are placed by their own positions (since #174), but frames that match no slice of the
+  series open in the viewer were dropped without a word, so a SEG made for a longer or shifted
+  scan was scored as a smaller, or empty, reference. This is now judged on the reference that is
+  scored, the way the resampling reads it. A SEG that lands on no voxel of the open series is
+  refused with one sentence. That covers a SEG wholly outside the series, and a finer SEG whose
+  only voxels fall between the series' voxels. A SEG with one segment that lands on no voxel is
+  refused by that segment's number. Otherwise, the load message says how many segmented voxels and
+  slices past the series were left out (the out-of-grid guard of 0.16.0). Messages about
+  overlapping segments now name them by number only. New tests on the real chest CT opened head
+  first cover sparse, shuffled frames whose Dimension Index Values disagree with their positions,
+  two overlapping segments, a frame with no position, and frames past the end of the series. Small
+  grids cover coarser, finer, half-voxel and in-plane-shifted SEGs.
 - **A new app version no longer reloads the page by itself (#138).** In the browser, a new build
   used to take over as soon as it was downloaded and the page reloaded 1 to 2 s later, closing the
   open study, slide or run. The new build now waits: the status bar shows "Update ready", and the
