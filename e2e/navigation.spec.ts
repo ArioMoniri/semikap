@@ -216,6 +216,24 @@ test('aliases and unknown hashes are rewritten in place', async ({ page }) => {
   await expect(page).not.toHaveURL(/nowhere/);
 });
 
+test('an address change that lands while the app is still starting is kept', async ({ page }) => {
+  // The address changes right after the shell's first frame is in the page and
+  // before its effects have run (the moment a link opened at start-up lands in).
+  // The app must show that address, not write its first one back over it.
+  await page.addInitScript(() => {
+    const seen = new MutationObserver(() => {
+      if (!document.querySelector('#root > *')) return;
+      seen.disconnect();
+      window.location.hash = '#/library/models';
+    });
+    seen.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto('/#/home');
+  await expect(page.getByRole('main', { name: 'Library' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Models' })).toBeVisible();
+  await expect(page).toHaveURL(/#\/library\/models$/);
+});
+
 test('old Benchmark and Models links open Evaluate and Library', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/#/benchmark/leaderboard');
