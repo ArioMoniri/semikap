@@ -1,14 +1,16 @@
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Frame, type Locator, type Page } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { addModelInReview, addModelSheet, dropFiles, example, ohifFrame, openCtAvm, waitForViewer } from './fixtures/ohif';
+import { addModelInReview, addModelSheet, dropFiles, example, ohifFrame, openCtAvm, viewportInk, waitForViewer } from './fixtures/ohif';
 
 /**
  * Screenshots of the app in use, for README.md. Opt-in: run after `npm run build` with
  *   UPDATE_README_SCREENSHOTS=1 npm run e2e -- e2e/readme-screenshots.spec.ts
- * Light theme, 1440 × 900 at 2× pixel density. They use only the examples and
- * synthetic data that come with the app, so no patient data ends up in the repo,
- * and every request that leaves the app's origin is refused.
+ * Light theme, 1440 × 900 at 2× pixel density. Every image shown is a real,
+ * public, de-identified one from examples/ (the chest CT and the head and neck
+ * CT angiogram, the colon slide); tables use the made-up example results that
+ * come with the app. No patient data ends up in the repo, and every request
+ * that leaves the app's origin is refused.
  */
 
 test.skip(process.env.UPDATE_README_SCREENSHOTS !== '1', 'set UPDATE_README_SCREENSHOTS=1 to regenerate');
@@ -28,10 +30,14 @@ async function newPage(browser: Browser): Promise<Page> {
   return context.newPage();
 }
 
-async function save(page: Page, name: string): Promise<void> {
-  // Notices ("Added … to Library.") are not part of the screen being shown.
+/** Notices ("Added … to Library.") are not part of the screen being shown. */
+async function dismissNotices(page: Page): Promise<void> {
   const dismiss = page.getByRole('status').getByRole('button', { name: 'Dismiss', exact: true });
   for (let i = 0; i < 10 && (await dismiss.count()) > 0; i++) await dismiss.first().click();
+}
+
+async function save(page: Page, name: string): Promise<void> {
+  await dismissNotices(page);
   // No error anywhere on the page.
   await expect(page.getByRole('alert')).toHaveCount(0);
   // Nothing may still be loading.
@@ -65,31 +71,84 @@ test('home', async ({ browser }) => {
   await save(page, 'readme-home.png');
 });
 
-test('radiology: CT with a model segmentation', async ({ browser }) => {
+/** Set the window of every viewport (OHIF's own VOI), so the picture shows soft tissue or vessels. */
+async function setWindow(frame: Frame, lower: number, upper: number): Promise<void> {
+  await frame.evaluate(
+    ([lo, hi]) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const cs = (window as any).cornerstone;
+      for (const engine of cs.getRenderingEngines()) {
+        for (const vp of engine.getViewports()) {
+          vp.setProperties({ voiRange: { lower: lo, upper: hi } });
+          vp.render();
+        }
+      }
+    },
+    [lower, upper]
+  );
+}
+
+test('radiology: the real chest CT with a model segmentation and its label volumes', async ({ browser }) => {
   test.setTimeout(300_000);
   const page = await newPage(browser);
   await page.goto('/#/review/radiology/open');
   await waitForViewer(page);
-  const frame = await openCtAvm(page);
+  // examples/real/chest_ct.nii.gz: Lung-PET-CT-Dx via IDC, CC BY 4.0 (examples/real/README.md).
+  await dropFiles(page.getByTestId('image-dropzone'), [{ ...example('real/chest_ct.nii.gz'), name: 'chest_ct.nii.gz' }]);
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText('256 × 196 × 41', { timeout: 120_000 });
+  const frame = await ohifFrame(page);
+  await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
   await page.getByRole('tab', { name: 'Run' }).click();
   await addModelInReview(page, [example('threshold_seg.onnx'), example('threshold_seg.json')]);
   const run = page.getByRole('button', { name: 'Run model on this series' });
   await expect(run).toBeEnabled({ timeout: 30_000 });
   await run.click();
   await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
-  // CT_AVM is scaled 0–563; a narrower window shows the vessels against soft tissue.
-  await frame.evaluate(() => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const cs = (window as any).cornerstone;
-    for (const engine of cs.getRenderingEngines()) {
-      for (const vp of engine.getViewports()) {
-        vp.setProperties({ voiRange: { lower: 20, upper: 220 } });
-        vp.render();
-      }
-    }
-  });
-  await (await ohifFrame(page)).locator('canvas').first().hover();
+  await page.getByRole('tab', { name: 'Export' }).click();
+  await expect(page.getByRole('table', { name: 'Label volumes' }).locator('tbody tr')).toHaveCount(1, { timeout: 60_000 });
+  await expect(page.getByText(/updating/i)).toHaveCount(0, { timeout: 30_000 });
+  // Soft-tissue window (W 400, L 40 HU).
+  await setWindow(frame, -160, 240);
   await save(page, 'readme-radiology.png');
+});
+
+test('radiology: the head and neck CT angiogram, matching a model\'s labels to a label list', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const page = await newPage(browser);
+  const list = 'Brain AVM (CT angiography)';
+  await page.goto('/#/library/labels');
+  await page.getByRole('region', { name: 'Label lists' }).getByRole('button', { name: list }).click();
+  await expect(page.getByRole('table', { name: 'Label lists' }).getByRole('row', { name: /Brain AVM/ })).toContainText('Review and Evaluate');
+  await page.goto('/#/review/radiology/open');
+  await waitForViewer(page);
+  const frame = await openCtAvm(page);
+  await page.getByRole('tab', { name: 'Run' }).click();
+  await addModelInReview(page, [example('label-mapping/vessel_bands.onnx'), example('label-mapping/vessel_bands.json')]);
+  const run = page.getByRole('button', { name: 'Run model on this series' });
+  await expect(run).toBeEnabled({ timeout: 30_000 });
+  // CT_AVM is scaled 0 to 563; a narrower window shows the vessels against soft tissue.
+  await setWindow(frame, 20, 220);
+  // Before the sheet opens: a modal sheet keeps clicks off the notices.
+  await dismissNotices(page);
+  await run.click();
+  await expect(page.getByRole('dialog', { name: 'Match labels' })).toBeVisible();
+  await save(page, 'readme-label-mapping.png');
+});
+
+test('pathology: the real example slide with the tissue-mask model', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const page = await newPage(browser);
+  await page.goto('/#/review/pathology/open');
+  const viewer = page.getByRole('region', { name: 'Whole-slide viewer' });
+  await viewer.getByRole('button', { name: 'Open the example' }).click();
+  const panel = page.getByRole('complementary', { name: 'Pathology panel' });
+  const row = panel.getByTestId('example-row');
+  await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('colon_he_cptac_coad.jpg');
+  await row.getByRole('button', { name: 'Run on whole slide' }).click();
+  await expect(panel.getByRole('tab', { name: 'Export', selected: true })).toBeVisible({ timeout: 60_000 });
+  await panel.getByRole('tab', { name: 'Open' }).click();
+  await expect(row).toContainText('The tissue mask is drawn on the slide in green.');
+  await save(page, 'readme-pathology.png');
 });
 
 test('evaluate: a saved comparison of two models on the same cases', async ({ browser }) => {
