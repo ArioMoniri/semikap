@@ -62,6 +62,11 @@ export async function createSession(
       return await ort.InferenceSession.create(bytes, {
         executionProviders: [provider],
         graphOptimizationLevel: 'all',
+        // WASM: the CPU memory arena and the memory-pattern planner grow the
+        // WebAssembly heap to its high-water mark and never give it back. With
+        // 3-D models that took the Linux desktop web view (WebKitGTK) past its
+        // memory limit, which kills the page. Plain allocation keeps it bounded.
+        ...(provider === 'wasm' ? { enableCpuMemArena: false, enableMemPattern: false } : {}),
       });
     } catch (err) {
       console.warn(`[TAMIAS] EP "${provider}" unavailable:`, err);

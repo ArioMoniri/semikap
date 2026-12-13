@@ -17,6 +17,8 @@
  *  - normalised surface Dice (NSD): 1 when both are empty, 0 when exactly one is.
  */
 
+import { directedDistancesEdt } from './edt';
+
 export interface SegMetrics {
   /** Label these metrics were computed for (foreground label; 0 = background excluded). */
   label: number;
@@ -54,7 +56,7 @@ export interface SegMetrics {
 }
 
 export interface SegMetricsOptions {
-  /** Compute HD95/ASSD (O(surfaceA·surfaceB); skip for very large volumes). Default true. */
+  /** Compute HD95/ASSD (an exact distance transform, linear in the voxels the two surfaces span). Default true. */
   surface?: boolean;
 }
 
@@ -123,8 +125,8 @@ export function surfaceVoxels(
 
 /**
  * Directed nearest-surface distances (mm) from every voxel in `from` to the
- * nearest voxel in `to`. Brute force O(|from|·|to|); callers should run this
- * off the main thread for large volumes.
+ * nearest voxel in `to`. Brute force O(|from|·|to|): used only for small
+ * surfaces, where it is quicker than the distance transform.
  */
 function directedDistances(
   from: number[],
@@ -192,6 +194,9 @@ export interface SurfaceMetrics {
 /** NSD tolerances (mm) reported in SegMetrics. */
 const NSD_TOLERANCES_MM = [2, 5] as const;
 
+/** Above this many surface-voxel pairs, distances come from the distance transform (src/lib/metrics/edt.ts). */
+const BRUTE_FORCE_MAX_PAIRS = 4_000_000;
+
 /** HD95 (max of directed 95th percentiles), ASSD (mean of all symmetric distances) and NSD at 2 / 5 mm. */
 export function surfaceMetrics(
   ref: Uint8Array,
@@ -205,11 +210,10 @@ export function surfaceMetrics(
     const nsd = sa.length === sb.length ? 1 : 0;
     return { hd95Mm: NaN, assdMm: NaN, nsd2Mm: nsd, nsd5Mm: nsd };
   }
-  // Brute force, O(surfaceA·surfaceB): about 5 s for one 40k × 40k-surface-voxel structure. PR #195
-  // adds an exact distance transform (src/lib/metrics/edt.ts, directedDistancesEdt) that gives the same
-  // distances far faster; switch these two calls to it once that PR is merged.
-  const dAB = directedDistances(sa, sb, dims, spacing);
-  const dBA = directedDistances(sb, sa, dims, spacing);
+  // Both give the same exact distances; the search is quicker for small surfaces.
+  const dist = sa.length * sb.length > BRUTE_FORCE_MAX_PAIRS ? directedDistancesEdt : directedDistances;
+  const dAB = dist(sa, sb, dims, spacing);
+  const dBA = dist(sb, sa, dims, spacing);
   const sortedAB = [...dAB].sort((a, b) => a - b);
   const sortedBA = [...dBA].sort((a, b) => a - b);
   const hd95 = Math.max(percentile(sortedAB, 95), percentile(sortedBA, 95));
