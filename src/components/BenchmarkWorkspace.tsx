@@ -37,6 +37,7 @@ import { alignToPrediction } from '../lib/metrics/align';
 import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../lib/metrics/mask-diff';
 import { readDicomSeg } from '../lib/datasets/dicom-seg-import';
 import { readRtStruct } from '../lib/datasets/rtstruct-import';
+import { segReferenceProblem } from '../lib/datasets/seg-reference';
 import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } from '../lib/ui/workspace';
 import { comparisonPath, parseComparisonPath, parseSetupPath, setupPath, type SetupStep } from '../lib/ui/evaluate-route';
 import { useComparisonStore } from '../lib/state/comparisonStore';
@@ -754,6 +755,12 @@ const ResultsDetails = memo(function ResultsDetails({
   );
 });
 
+/** FrameOfReferenceUID of a display set's first instance, when OHIF has it. */
+function frameOfReferenceOf(instance: Record<string, unknown> | undefined): string | undefined {
+  const v = instance?.FrameOfReferenceUID;
+  return typeof v === 'string' && v ? v : undefined;
+}
+
 export function BenchmarkWorkspace({
   nav,
   hidden,
@@ -876,6 +883,16 @@ export function BenchmarkWorkspace({
           spacing?: [number, number, number];
           segmentNames?: Record<number, string>;
         };
+        if (volume) {
+          const problem = segReferenceProblem(bytes, {
+            seriesInstanceUID: volume.seriesInstanceUID,
+            frameOfReferenceUID: frameOfReferenceOf(ohifBridge.findDisplaySetForSeries(volume.seriesInstanceUID)?.instance),
+          });
+          if (problem) {
+            setError(problem);
+            return;
+          }
+        }
         try {
           out = readDicomSeg(bytes);
         } catch {
