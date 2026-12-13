@@ -821,6 +821,13 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
     action: { kind: 'reopen', to: { view: 'library', panel: 'datasets' }, picker: 'library-dataset' },
   },
   {
+    id: 'task:label-folder',
+    title: 'Label a folder with a model',
+    description: 'One mask per image of a folder, written on this device; from a segmentation model in Library',
+    keywords: ['label a folder', 'pre-label', 'prelabel', 'batch masks', 'folder of images', 'masks for every image', 'auto-label'],
+    action: { kind: 'go', to: { view: 'library', panel: 'models', sub: 'kind=segmentation' } },
+  },
+  {
     id: 'task:try-foundation',
     title: 'Try a foundation model',
     description: 'Embed an image with an encoder, ask a vision-language model about it, or benchmark encoders',
