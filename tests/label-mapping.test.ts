@@ -4,6 +4,7 @@
  * produces, the saved mapping per model and list, and what happens when the
  * list or the model changed since it was saved.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { LabelList } from '../src/lib/labels/lists';
 import type { MappingRow } from '../src/lib/labels/mapping';
@@ -23,15 +24,21 @@ const { deleteProfileAndData } = await import('../src/lib/state/profile-delete')
 const { profileScope } = await import('../src/lib/workspace/profiles');
 const {
   applyMapping,
+  browseChoice,
+  commitChoice,
   draftMapping,
   forgetMapping,
   leftOutText,
   loadMapping,
   mappingApplies,
   mappingStatus,
+  matchCaption,
   matchModelLabel,
   matchedText,
+  modelLabelName,
   modelLabelsOf,
+  movedText,
+  namedRows,
   saveMapping,
   setRowLabels,
   suggestMapping,
@@ -293,6 +300,13 @@ describe('the saved mapping', () => {
 describe('draftMapping: what the sheet opens with', () => {
   const model = { 0: 'background', 1: 'liver', 2: 'spleen', 3: 'kidneys', 4: 'bone' };
   const fresh = () => lists.addList(lists.emptyLists(), parseLabelSchema(organs), { id: 'll-1', at: AT });
+  /** A mapping as the sheet saves it: each row with the names of its list label and model labels then. */
+  const savedFor = (rows: MappingRow[], m: Record<number, string>, list: LabelList = fresh().lists[0]!) => ({
+    rows: namedRows(rows, m, list),
+    model: Object.fromEntries(modelLabelsOf(m).map((l) => [l.value, l.name])),
+    savedAt: AT,
+  });
+  const six = (fill: Record<number, number[]>): MappingRow[] => [1, 2, 3, 4, 5, 6].map((to) => ({ to, from: fill[to] ?? [] }));
 
   it('without a saved mapping: the suggestion, with the unmatched rows first', () => {
     const d = draftMapping(model, fresh().lists[0]!, null);
@@ -311,7 +325,7 @@ describe('draftMapping: what the sheet opens with', () => {
   });
 
   it('with a saved mapping: the saved rows, in the order of the list, and nothing to ask', () => {
-    const saved = { rows: [{ to: 1, from: [1, 4] }, { to: 2, from: [] }, { to: 3, from: [3] }, { to: 4, from: [] }, { to: 5, from: [] }, { to: 6, from: [] }], model: { 1: 'liver', 2: 'spleen', 3: 'kidneys', 4: 'bone' }, savedAt: AT };
+    const saved = savedFor(six({ 1: [1, 4], 3: [3] }), model);
     const d = draftMapping(model, fresh().lists[0]!, saved);
     expect(d.saved).toBe(true);
     expect(d.stale).toBe(false);
@@ -329,7 +343,7 @@ describe('draftMapping: what the sheet opens with', () => {
   });
 
   it('is out of date when a label it fills was retired: its model labels are listed, not dropped', () => {
-    const saved = { rows: [{ to: 1, from: [1] }, { to: 2, from: [2] }, { to: 3, from: [3] }, { to: 4, from: [] }, { to: 5, from: [] }, { to: 6, from: [] }], model: { 1: 'liver', 2: 'spleen', 3: 'kidneys', 4: 'bone' }, savedAt: AT };
+    const saved = savedFor(six({ 1: [1], 2: [2], 3: [3] }), model);
     const rec = lists.retireListLabel(fresh(), 'll-1', 3, AT);
     const d = draftMapping(model, rec.lists[0]!, saved);
     expect(d.stale).toBe(true);
@@ -341,7 +355,7 @@ describe('draftMapping: what the sheet opens with', () => {
   });
 
   it('is out of date when the list has a new label and a model label is free to fill it; the new row is marked', () => {
-    const saved = { rows: [{ to: 1, from: [1] }, { to: 2, from: [2] }, { to: 3, from: [] }, { to: 4, from: [] }, { to: 5, from: [] }, { to: 6, from: [] }], model: { 1: 'liver', 2: 'spleen', 3: 'kidneys', 4: 'bone' }, savedAt: AT };
+    const saved = savedFor(six({ 1: [1], 2: [2] }), model);
     const rec = lists.addListLabel(fresh(), 'll-1', 'Bone', AT);
     const d = draftMapping(model, rec.lists[0]!, saved);
     expect(d.stale).toBe(true);
@@ -353,29 +367,198 @@ describe('draftMapping: what the sheet opens with', () => {
 
   it('stays as saved when a new list label has no free model label to take', () => {
     const two = { 0: 'background', 1: 'liver', 2: 'spleen' };
-    const saved = { rows: [{ to: 1, from: [1] }, { to: 2, from: [2] }, { to: 3, from: [] }, { to: 4, from: [] }, { to: 5, from: [] }, { to: 6, from: [] }], model: { 1: 'liver', 2: 'spleen' }, savedAt: AT };
+    const saved = savedFor(six({ 1: [1], 2: [2] }), two);
     const rec = lists.addListLabel(fresh(), 'll-1', 'Bone', AT);
     const d = draftMapping(two, rec.lists[0]!, saved);
     expect(d.stale).toBe(false);
     expect(row(d.rows, 7)).toMatchObject({ from: [], noMatch: false });
-    // A rename changes nothing: the value is what the mapping points at.
-    const renamed = lists.updateListLabel(fresh(), 'll-1', 1, { name: 'Liver parenchyma' }, AT);
-    expect(draftMapping(two, renamed.lists[0]!, saved).stale).toBe(false);
   });
 
-  it('is out of date when the model names other labels than when it was saved', () => {
-    const saved = { rows: [{ to: 1, from: [1] }, { to: 2, from: [2] }, { to: 3, from: [] }, { to: 4, from: [] }, { to: 5, from: [] }, { to: 6, from: [] }], model: { 1: 'liver', 2: 'spleen' }, savedAt: AT };
-    // A label more.
-    const more = draftMapping({ 0: 'background', 1: 'liver', 2: 'spleen', 3: 'pancreas' }, fresh().lists[0]!, saved);
-    expect(more.stale).toBe(true);
-    expect(more.newModelLabels).toEqual([3]);
-    // A label gone: its row loses it and is marked.
-    const fewer = draftMapping({ 0: 'background', 1: 'liver', 3: 'x' }, fresh().lists[0]!, saved);
-    expect(fewer.stale).toBe(true);
-    expect(row(fewer.rows, 2)).toMatchObject({ from: [], mark: 'changed' });
-    // Another name for the same value.
-    const renamed = draftMapping({ 0: 'background', 1: 'liver', 2: 'pancreas' }, fresh().lists[0]!, saved);
+  it('a list label renamed in place makes it out of date: the row is marked and says what it was (M2)', () => {
+    const two = { 0: 'background', 1: 'liver', 2: 'spleen' };
+    const saved = savedFor(six({ 1: [1], 2: [2] }), two);
+    const renamed = lists.updateListLabel(fresh(), 'll-1', 1, { name: 'Kidney' }, AT);
+    const d = draftMapping(two, renamed.lists[0]!, saved);
+    expect(d.stale).toBe(true);
+    expect(mappingStatus(d)).toBe('out of date');
+    // Shown first, marked, with the name it had; the reader sees it before it is applied.
+    expect(d.rows[0]).toMatchObject({ to: 1, from: [1], mark: 'renamed', was: 'Liver' });
+    expect(row(d.rows, 2).mark).toBeUndefined();
+  });
+
+  it('follows model label names, not numbers: labels reordered in the model fill the same list labels (H1)', () => {
+    // The test model's labels (examples/label-mapping/vessel_bands.json), then the same names in another order.
+    const avm = listOf(EXAMPLE_LABEL_SCHEMAS.find((s) => s.name === 'Brain AVM (CT angiography)')!);
+    const before = { 0: 'background', 1: 'small_vessels', 2: 'veins', 3: 'arteries', 4: 'nidus', 5: 'bleed' };
+    const vessels = avm.schema.labels.find((l) => l.name === 'Vessels')!.value;
+    const nidus = avm.schema.labels.find((l) => l.name === 'AVM nidus')!.value;
+    const haem = avm.schema.labels.find((l) => l.name === 'Haemorrhage')!.value;
+    const saved = savedFor(
+      [
+        { to: vessels, from: [3, 2] },
+        { to: nidus, from: [4] },
+        { to: haem, from: [5] },
+      ],
+      before,
+      avm
+    );
+    const after = { 0: 'background', 1: 'small_vessels', 2: 'nidus', 3: 'bleed', 4: 'veins', 5: 'arteries' };
+    const d = draftMapping(after, avm, saved);
+    expect(d.stale).toBe(true);
+    expect(row(d.rows, vessels)).toMatchObject({ from: [5, 4], mark: 'changed' });
+    expect(row(d.rows, nidus)).toMatchObject({ from: [2], mark: 'changed' });
+    expect(row(d.rows, haem)).toMatchObject({ from: [3], mark: 'changed' });
+    expect(d.newModelLabels).toEqual([]);
+    // Applied, each list label gets the voxels of the names it was given.
+    const mask = Uint8Array.of(1, 2, 3, 4, 5);
+    expect(Array.from(applyMapping(mask, d.rows, avm, after).labels)).toEqual([0, nidus, haem, vessels, vessels]);
+  });
+
+  it('a model label renamed or removed is dropped from its row, the row is marked, and nothing else fills it (H1)', () => {
+    const saved = savedFor(six({ 1: [1, 3], 2: [2] }), model);
+    // "kidneys" renamed: the value is still there under another name.
+    const renamed = draftMapping({ 0: 'background', 1: 'liver', 2: 'spleen', 3: 'renal', 4: 'bone' }, fresh().lists[0]!, saved);
     expect(renamed.stale).toBe(true);
-    expect(row(renamed.rows, 2)).toMatchObject({ from: [2], mark: 'changed' });
+    expect(row(renamed.rows, 1)).toMatchObject({ from: [1], mark: 'changed', lost: ['kidneys'] });
+    expect(renamed.newModelLabels).toEqual([3]);
+    // "spleen" removed, and its value now names something else that would match another row.
+    const removed = draftMapping({ 0: 'background', 1: 'liver', 2: 'pancreas', 3: 'kidneys' }, fresh().lists[0]!, saved);
+    expect(row(removed.rows, 2)).toMatchObject({ from: [], mark: 'changed', lost: ['spleen'] });
+    // Spleen's row is not pre-filled by number: value 2 is "pancreas" now, new to the model, and goes by its name to Pancreas.
+    expect(row(removed.rows, 5)).toMatchObject({ from: [2], mark: 'changed' });
+    expect(removed.newModelLabels).toEqual([2]);
+    expect(row(removed.rows, 1)).toMatchObject({ from: [1, 3] });
+    expect(row(removed.rows, 1).mark).toBeUndefined();
+    // A label more.
+    const more = draftMapping({ ...model, 5: 'pancreas' }, fresh().lists[0]!, saved);
+    expect(more.stale).toBe(true);
+    expect(more.newModelLabels).toEqual([5]);
+  });
+
+  it('a mapping stored without names (before names were kept) is out of date and suggested again by name, never applied', async () => {
+    const kv = memoryKV();
+    // Written by hand as the first version stored it: values only in the rows.
+    await kv.set(profileScope('p1').key('tamias.data.labelMappings.v1'), {
+      schema: 'tamias.labelmappings.v1',
+      entries: {
+        'model-a|ll-1': { rows: [{ to: 1, from: [2] }, { to: 2, from: [1] }], model: { 1: 'liver', 2: 'spleen', 3: 'kidneys', 4: 'bone' }, savedAt: AT },
+      },
+    });
+    const old = await loadMapping('p1', 'model-a', 'll-1', kv);
+    expect(old).not.toBeNull();
+    const d = draftMapping(model, fresh().lists[0]!, old);
+    expect(d.saved).toBe(true);
+    expect(d.stale).toBe(true);
+    expect(d.resuggested).toBe(true);
+    expect(mappingStatus(d)).toBe('out of date');
+    // The rows are the suggestion by name, not the stored numbers.
+    expect(row(d.rows, 1).from).toEqual([1]);
+    expect(row(d.rows, 2).from).toEqual([2]);
+    expect(d.rows.map((r) => [r.to, r.from])).toEqual(draftMapping(model, fresh().lists[0]!, null).rows.map((r) => [r.to, r.from]));
+  });
+
+  it('saves the names with the values, and reads them back', async () => {
+    const kv = memoryKV();
+    const rows = namedRows(six({ 1: [1, 3] }), model, fresh().lists[0]!);
+    expect(row(rows, 1)).toEqual({ to: 1, from: [1, 3], toName: 'Liver', fromNames: ['liver', 'kidneys'] });
+    await saveMapping('p1', 'model-a', 'll-1', { rows, model }, kv, AT);
+    const back = await loadMapping('p1', 'model-a', 'll-1', kv);
+    expect(row(back!.rows, 1)).toEqual({ to: 1, from: [1, 3], toName: 'Liver', fromNames: ['liver', 'kidneys'] });
+    expect(draftMapping(model, fresh().lists[0]!, back).stale).toBe(false);
+  });
+});
+
+describe('browsing a select with the arrow keys (H2)', () => {
+  // Rows of the example list under the test model: Vessels empty, AVM nidus <- nidus (4), Haemorrhage <- bleed (5).
+  const start: MappingRow[] = [
+    { to: 1, from: [] },
+    { to: 2, from: [4] },
+    { to: 3, from: [5] },
+  ];
+  const others = (rows: readonly MappingRow[]) => rows.filter((r) => r.to !== 1);
+
+  it('five down and two up on one row leave every other row exactly as it was', () => {
+    // What the closed select gives on each press: Leave empty, small_vessels, veins, arteries, nidus, bleed.
+    const presses: Array<number | null> = [1, 2, 3, 4, 5, 4, 3];
+    let rows = start;
+    let held = null as ReturnType<typeof browseChoice>['held'];
+    for (const value of presses) {
+      const r = browseChoice(rows, { to: 1, index: 0, value });
+      rows = r.rows;
+      held = r.held;
+      expect(others(rows)).toEqual(others(start));
+    }
+    expect(held).toBeNull();
+    expect(row(rows, 1).from).toEqual([3]);
+  });
+
+  it('a label another row uses is held while the reader is on it, and moves only when the choice is made', () => {
+    const r = browseChoice(start, { to: 1, index: 0, value: 4 });
+    expect(r.rows).toEqual(start);
+    expect(r.held).toEqual({ to: 1, index: 0, value: 4, from: 2 });
+    const done = commitChoice(r.rows, r.held!);
+    expect(done.rows).toEqual([
+      { to: 1, from: [4] },
+      { to: 2, from: [] },
+      { to: 3, from: [5] },
+    ]);
+    expect(done.moved).toEqual({ value: 4, from: 2, to: 1 });
+    expect(movedText('nidus', 'AVM nidus', 'Vessels')).toBe('nidus moved from AVM nidus to Vessels.');
+  });
+
+  it('a held label for the next chooser of a row joins the row when made, and "Leave empty" empties only that row', () => {
+    const rows: MappingRow[] = [
+      { to: 1, from: [3] },
+      { to: 2, from: [4] },
+    ];
+    const r = browseChoice(rows, { to: 1, index: 1, value: 4 });
+    expect(r.rows).toEqual(rows);
+    expect(commitChoice(r.rows, r.held!).rows).toEqual([
+      { to: 1, from: [3, 4] },
+      { to: 2, from: [] },
+    ]);
+    // A free label for the next chooser joins at once.
+    expect(browseChoice(rows, { to: 1, index: 1, value: 2 }).rows[0]).toEqual({ to: 1, from: [3, 2] });
+    expect(browseChoice(rows, { to: 1, index: 0, value: null }).rows).toEqual([
+      { to: 1, from: [] },
+      { to: 2, from: [4] },
+    ]);
+  });
+});
+
+describe('words in the sheet', () => {
+  it('a model label with no name is shown as "Label n" (L2)', () => {
+    expect(modelLabelName({ 1: '', 2: '  ', 3: 'veins' }, 1)).toBe('Label 1');
+    expect(modelLabelName({ 1: '', 2: '  ', 3: 'veins' }, 2)).toBe('Label 2');
+    expect(modelLabelName({ 1: '', 2: '  ', 3: 'veins' }, 3)).toBe('veins');
+    expect(modelLabelName({}, 9)).toBe('Label 9');
+  });
+
+  it('says which side filled a list label that names no side (L4)', () => {
+    const list = plain(['Femur', 'Kidney', 'Left lung']);
+    const s = suggestMapping({ 1: 'femur_left', 2: 'kidney_left', 3: 'kidney_right', 4: 'lung_left', 5: 'lung_right' }, list);
+    expect(matchCaption(row(s.rows, 1))).toBe('Matched by side: left only');
+    expect(matchCaption(row(s.rows, 2))).toBe('Matched by side: left and right');
+    expect(matchCaption(row(s.rows, 3))).toBe('Matched by name and side');
+    expect(matchCaption({ how: 'synonym' })).toBe('Matched by another name');
+    expect(matchCaption({ how: 'plural' })).toBe('Matched as singular or plural');
+    expect(matchCaption({ how: 'name' })).toBe('');
+    expect(matchCaption({ how: null })).toBe('');
+  });
+});
+
+describe('the test model and its words', () => {
+  it('the manifest says it is for tests only, and examples/README.md lists it (L3)', () => {
+    const manifest = JSON.parse(readFileSync('examples/label-mapping/vessel_bands.json', 'utf8')) as { description?: string };
+    expect(manifest.description).toMatch(/test only, not a clinical model/i);
+    const readme = readFileSync('examples/README.md', 'utf8');
+    expect(readme).toContain('label-mapping/vessel_bands.onnx');
+    expect(readme).toContain('label-mapping/vessel_bands.json');
+  });
+
+  it('the build script does not give the example CT a licence it does not have (M3)', () => {
+    const script = readFileSync('scripts/build_vessel_bands_onnx.py', 'utf8');
+    expect(script).not.toMatch(/CC-BY-SA|CC BY-SA/);
+    expect(script).toMatch(/licence is not stated/);
   });
 });

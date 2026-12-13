@@ -18,13 +18,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   listed under "Model labels not used" and left out of the result; after the run a line names them.
   The result carries the list's names, numbers, colours and codes. The mapping is kept for that
   model and that label list, in your profile on this device, so the next run starts at once; the
-  Run options show "Mapping saved" with "Change" to open it again and Reset to forget it. If a
-  label it uses is retired, or the model's or the list's labels change, the row reads "old"
-  (opened: "Out of date") and Run shows the sheet again with what changed marked, instead of
-  dropping voxels. With no
+  Run options show "Mapping saved" with "Change" to open it again and Reset to forget it. The saved
+  mapping keeps the names of your labels and of the model's labels, and follows the names: the
+  same model with its labels in another order fills the same labels. If a label it uses is retired
+  or renamed, or the model's labels change, the row reads "old" (opened: "Out of date") and Run
+  shows the sheet again with what changed marked, instead of dropping voxels or filling a label
+  by number. A model label another row uses moves only when you choose it (Enter, or leaving the
+  field), not while you browse a list with the arrow keys; the sheet then says what moved. With no
   label list, or a model of one label, Run starts as before. A small test model with five labels
-  for the example head and neck CT is in `examples/label-mapping` (intensity bands, not a medical
-  model; `scripts/build_vessel_bands_onnx.py`).
+  for the example head and neck CT is in `examples/label-mapping` (intensity bands, test only, not
+  a clinical model; `scripts/build_vessel_bands_onnx.py`).
 - **A real, openly licensed chest CT for the examples (part of #143).** `examples/real/chest_ct.nii.gz`
   (2.35 MB, 256 × 196 × 41 voxels at 1.32 × 1.32 × 5 mm, int16 Hounsfield units) is derived from one CT
   series of the collection Lung-PET-CT-Dx in the public archive IDC, licence CC BY 4.0.

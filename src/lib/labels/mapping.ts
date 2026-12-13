@@ -18,8 +18,10 @@
  * hash) and per label list (its id) in the profile data store (IndexedDB)
  * under the profile's namespace, so deleting a profile removes it
  * (lib/state/profile-delete.ts → clearProfileData). It holds label values and
- * the model's label names only. `draftMapping` checks a saved mapping against
- * the list and the model as they are now, and says when it is out of date.
+ * names only: each row keeps the name of its list label and the names of the
+ * model labels that fill it, so a saved mapping follows names, never numbers
+ * alone. `draftMapping` checks a saved mapping against the list and the model
+ * as they are now, and says when it is out of date.
  *
  * Everything above the storage section is pure.
  */
@@ -40,6 +42,11 @@ export function modelLabelsOf(labels: Readonly<Record<number, string>>): ModelLa
     .map(([k, name]) => ({ value: Number(k), name }))
     .filter((l) => Number.isInteger(l.value) && l.value > 0)
     .sort((a, b) => a.value - b.value);
+}
+
+/** The name a model label is shown by: its own, or "Label n" when it has none. */
+export function modelLabelName(labels: Readonly<Record<number, string>>, value: number): string {
+  return labels[value]?.trim() || `Label ${value}`;
 }
 
 /** The mapping sheet is for a model of two or more labels running under a label list that has labels. */
@@ -107,7 +114,7 @@ function keysOf(name: string): NameKeys {
  * a synonym, the side written another way, singular against plural, or a
  * left or right model label for a list label that names no side.
  */
-export function matchModelLabel(schema: LabelSchema, name: string): { label: SchemaLabel; how: MatchRule } | null {
+export function matchModelLabel(schema: LabelSchema, name: string): { label: SchemaLabel; how: MatchRule; side?: Side } | null {
   const exact = findLabel(schema, name);
   if (exact) return { label: exact.label, how: exact.how === 'synonym' ? 'synonym' : 'name' };
   const key = keysOf(name);
@@ -119,7 +126,8 @@ export function matchModelLabel(schema: LabelSchema, name: string): { label: Sch
   const plural = first((k) => k.plural === key.plural);
   if (plural) return { label: plural, how: key.side ? 'side' : 'plural' };
   const pair = key.side ? first((k) => k.side === null && k.bare === key.bare) : undefined;
-  return pair ? { label: pair, how: 'side' } : null;
+  // The side is said: a left label alone fills a list label that names no side.
+  return pair ? { label: pair, how: 'side', side: key.side! } : null;
 }
 
 /** One row of a mapping: the list label (by value) and the model labels (by value) that fill it. */
@@ -132,6 +140,8 @@ export interface MappingRow {
 export interface SuggestedRow extends MappingRow {
   /** The rule that matched; null when no model label matched this label. */
   how: MatchRule | null;
+  /** For a list label that names no side: the sides of the model labels that fill it. */
+  sides?: Side[];
 }
 
 export interface MappingSuggestion {
@@ -146,7 +156,7 @@ export interface MappingSuggestion {
 
 /** The mapping proposed for a model's labels (value → name) under a label list. */
 export function suggestMapping(modelLabels: Readonly<Record<number, string>>, list: LabelList): MappingSuggestion {
-  const hits = new Map<number, { from: number[]; how: MatchRule }>();
+  const hits = new Map<number, { from: number[]; how: MatchRule; sides: Side[] }>();
   const unused: number[] = [];
   for (const m of modelLabelsOf(modelLabels)) {
     const hit = matchModelLabel(list.schema, m.name);
@@ -154,15 +164,31 @@ export function suggestMapping(modelLabels: Readonly<Record<number, string>>, li
       unused.push(m.value);
       continue;
     }
-    const row = hits.get(hit.label.value);
-    if (row) row.from.push(m.value);
-    else hits.set(hit.label.value, { from: [m.value], how: hit.how });
+    const row = hits.get(hit.label.value) ?? { from: [], how: hit.how, sides: [] };
+    row.from.push(m.value);
+    if (hit.side && !row.sides.includes(hit.side)) row.sides.push(hit.side);
+    hits.set(hit.label.value, row);
   }
   const rows = orderedLabels(list).map((l): SuggestedRow => {
     const hit = hits.get(l.value);
-    return { to: l.value, from: hit?.from ?? [], how: hit?.how ?? null };
+    return { to: l.value, from: hit?.from ?? [], how: hit?.how ?? null, ...(hit?.sides.length ? { sides: hit.sides } : {}) };
   });
   return { rows, unused, matched: rows.filter((r) => r.how !== null).length, total: rows.length };
+}
+
+/** Said under a list label matched by anything but its own name; '' for its own name or no match. */
+export function matchCaption(row: Pick<SuggestedRow, 'how' | 'sides'>): string {
+  switch (row.how) {
+    case 'synonym':
+      return 'Matched by another name';
+    case 'plural':
+      return 'Matched as singular or plural';
+    case 'side':
+      if (!row.sides?.length) return 'Matched by name and side';
+      return row.sides.length > 1 ? 'Matched by side: left and right' : `Matched by side: ${row.sides[0]} only`;
+    default:
+      return '';
+  }
 }
 
 /** "7 of 9 matched automatically". */
@@ -179,6 +205,63 @@ export function matchedText(s: { matched: number; total: number }): string {
 export function setRowLabels<R extends MappingRow>(rows: readonly R[], to: number, from: readonly number[]): R[] {
   const next = [...new Set(from)];
   return rows.map((r) => (r.to === to ? { ...r, from: next } : { ...r, from: r.from.filter((v) => !next.includes(v)) }));
+}
+
+/**
+ * One chooser's choice while the reader is still on it (arrow keys on a
+ * closed select change its value at every press). `index` is the chooser in
+ * the row (the row's next, still empty chooser is `from.length`); `value` is
+ * the model label, or null for "Leave empty" (first chooser only).
+ */
+export interface Choice {
+  to: number;
+  index: number;
+  value: number | null;
+}
+
+/** A choice held back: it would take a model label from the row `from`. */
+export interface HeldChoice extends Choice {
+  value: number;
+  from: number;
+}
+
+/** The row's model labels with one chooser set. */
+function withChoice(row: MappingRow, c: Choice): number[] {
+  if (c.value === null) return c.index === 0 ? [] : row.from.filter((_, i) => i !== c.index);
+  const next = [...row.from];
+  next[Math.min(c.index, next.length)] = c.value;
+  return next;
+}
+
+/**
+ * A choice as the reader moves through a select. A choice that touches only
+ * its own row applies at once. One that would take a model label from
+ * another row is held, and the rows stay as they were, until `commitChoice`
+ * (Enter, or leaving the select); moving on to another option drops it. So
+ * browsing a select never changes another row.
+ */
+export function browseChoice<R extends MappingRow>(rows: readonly R[], c: Choice): { rows: R[]; held: HeldChoice | null } {
+  const own = rows.find((r) => r.to === c.to);
+  if (!own) return { rows: [...rows], held: null };
+  const elsewhere = c.value === null ? undefined : rows.find((r) => r.to !== c.to && r.from.includes(c.value!));
+  if (elsewhere && c.value !== null) return { rows: [...rows], held: { ...c, value: c.value, from: elsewhere.to } };
+  return { rows: setRowLabels(rows, c.to, withChoice(own, c)), held: null };
+}
+
+/** Make a held choice: the model label moves to its new row; `moved` says from where. */
+export function commitChoice<R extends MappingRow>(
+  rows: readonly R[],
+  c: HeldChoice
+): { rows: R[]; moved: { value: number; from: number; to: number } | null } {
+  const own = rows.find((r) => r.to === c.to);
+  if (!own) return { rows: [...rows], moved: null };
+  const from = rows.find((r) => r.to !== c.to && r.from.includes(c.value));
+  return { rows: setRowLabels(rows, c.to, withChoice(own, c)), moved: from ? { value: c.value, from: from.to, to: c.to } : null };
+}
+
+/** The sheet's status line after a move: "nidus moved from AVM nidus to Vessels." */
+export function movedText(modelLabel: string, fromLabel: string, toLabel: string): string {
+  return `${modelLabel} moved from ${fromLabel} to ${toLabel}.`;
 }
 
 /** The model labels no row uses. */
@@ -281,19 +364,47 @@ export function leftOutText(leftOut: readonly LeftOut[]): string {
 
 /* ------------------------- Saved mapping against now ---------------------- */
 
-/** A mapping the reader confirmed, with the model's labels as they were then. */
+/** A saved row, with the names it was confirmed with. */
+export interface SavedRow extends MappingRow {
+  /** The list label's name when the mapping was saved. */
+  toName?: string;
+  /** The names of the model labels in `from` when it was saved, one for each value. */
+  fromNames?: string[];
+}
+
+/**
+ * A mapping the reader confirmed, with the model's labels as they were then.
+ * Rows without names (as the first version stored them) are out of date:
+ * `draftMapping` suggests them again by name.
+ */
 export interface SavedMapping {
-  rows: MappingRow[];
+  rows: SavedRow[];
   /** The model's labels (value → name, no background) when it was saved. */
   model: Record<number, string>;
   savedAt: string;
 }
 
+/** The rows with the names of their list label and model labels, as they are kept. */
+export function namedRows(rows: readonly MappingRow[], modelLabels: Readonly<Record<number, string>>, list: LabelList): SavedRow[] {
+  const names = new Map(list.schema.labels.map((l) => [l.value, l.name]));
+  return rows.map((r) => ({ to: r.to, from: [...r.from], toName: names.get(r.to) ?? '', fromNames: r.from.map((v) => modelLabels[v] ?? '') }));
+}
+
+const isNamed = (r: SavedRow): r is Required<SavedRow> =>
+  typeof r.toName === 'string' && Array.isArray(r.fromNames) && r.fromNames.length === r.from.length && r.fromNames.every((n) => typeof n === 'string');
+
 export interface DraftRow extends SuggestedRow {
   /** No model label matched and none was chosen: shown first, with "No match". */
   noMatch: boolean;
-  /** Since the mapping was saved: a label new to the list, or a row whose model labels changed. */
-  mark?: 'new' | 'changed';
+  /**
+   * Since the mapping was saved: a label new to the list, a row whose model
+   * labels changed in the model, or a list label renamed in place.
+   */
+  mark?: 'new' | 'changed' | 'renamed';
+  /** For 'renamed': the list label's name when the mapping was saved. */
+  was?: string;
+  /** Model labels this row had that the model no longer names. */
+  lost?: string[];
 }
 
 /** What the mapping sheet opens with. */
@@ -310,6 +421,8 @@ export interface MappingDraft {
   saved: boolean;
   /** The list or the model changed since it was saved, in a way the reader should check. */
   stale: boolean;
+  /** The saved mapping has no names to check (stored by the first version): the rows are the suggestion again. */
+  resuggested: boolean;
 }
 
 const sameName = (a: string | undefined, b: string | undefined) => normalizeLabelName(a ?? '') === normalizeLabelName(b ?? '');
@@ -318,10 +431,18 @@ const sameName = (a: string | undefined, b: string | undefined) => normalizeLabe
  * The rows for the sheet: the suggestion when nothing is saved, else the
  * saved rows checked against the list and the model as they are now.
  *
- * A saved mapping is out of date when a label it fills is no longer in the
- * list (its model labels would otherwise be dropped without a word), when
- * the model's labels are not the ones it was saved for, or when the list has
- * a new label and a model label is free to fill it.
+ * A saved row is read by names: each model label it holds is looked up by
+ * the name it had, wherever its value is now. A row whose model labels moved
+ * to other values, or whose model label the model no longer names, is
+ * marked; a lost name is dropped and nothing else is put in its place. A list
+ * label renamed in place keeps its row but is marked with the name it had.
+ *
+ * A saved mapping is out of date when any row is marked, when a label it
+ * fills is no longer in the list (its model labels would otherwise be
+ * dropped without a word), when the model's labels are not the ones it was
+ * saved for, or when the list has a new label and a model label is free to
+ * fill it. A mapping stored without names is out of date as a whole: its
+ * rows are the suggestion by name again, never its stored numbers.
  */
 export function draftMapping(modelLabels: Readonly<Record<number, string>>, list: LabelList, saved: SavedMapping | null): MappingDraft {
   const suggestion = suggestMapping(modelLabels, list);
@@ -329,51 +450,85 @@ export function draftMapping(modelLabels: Readonly<Record<number, string>>, list
     const rank = (r: DraftRow) => (r.mark ? 0 : r.noMatch ? 1 : 2);
     return rows.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map((x) => x.r);
   };
+  const asSuggested = (): DraftRow[] => suggestion.rows.map((r): DraftRow => ({ ...r, noMatch: r.how === null }));
   if (!saved) {
-    const rows = suggestion.rows.map((r): DraftRow => ({ ...r, noMatch: r.how === null }));
-    return { rows: sheetOrder(rows), matched: suggestion.matched, total: suggestion.total, orphans: [], newModelLabels: [], saved: false, stale: false };
+    return { rows: sheetOrder(asSuggested()), matched: suggestion.matched, total: suggestion.total, orphans: [], newModelLabels: [], saved: false, stale: false, resuggested: false };
   }
+  if (!saved.rows.every(isNamed)) {
+    return { rows: sheetOrder(asSuggested()), matched: suggestion.matched, total: suggestion.total, orphans: [], newModelLabels: [], saved: true, stale: true, resuggested: true };
+  }
+  const savedRows = saved.rows as Array<Required<SavedRow>>;
 
-  const now = new Map(modelLabelsOf(modelLabels).map((l) => [l.value, l.name]));
-  const renamed = new Set([...now].filter(([v, name]) => v in saved.model && !sameName(saved.model[v], name)).map(([v]) => v));
-  const gone = Object.keys(saved.model).map(Number).filter((v) => !now.has(v));
-  const newModelLabels = [...now.keys()].filter((v) => !(v in saved.model));
-  const savedByTo = new Map(saved.rows.map((r) => [r.to, r]));
+  const now = modelLabelsOf(modelLabels);
+  const nowValues = new Set(now.map((l) => l.value));
+  /** Where a saved model label is now: the value of its name, the same value first when two share it. */
+  const resolve = (name: string, was: number): number | undefined => {
+    const same = now.filter((l) => sameName(l.name, name)).map((l) => l.value);
+    return same.includes(was) ? was : same[0];
+  };
+  const savedNames = [...Object.values(saved.model), ...savedRows.flatMap((r) => r.fromNames)];
+  const newModelLabels = now.filter((l) => !savedNames.some((n) => sameName(n, l.name))).map((l) => l.value);
+  const gone = Object.values(saved.model).filter((n) => !now.some((l) => sameName(l.name, n)));
+  const savedByTo = new Map(savedRows.map((r) => [r.to, r]));
   const suggested = new Map(suggestion.rows.map((r) => [r.to, r]));
   const labels = orderedLabels(list);
   const listed = new Set(labels.map((l) => l.value));
+  const resolved = (r: Required<SavedRow>) => r.from.map((v, i) => ({ was: v, name: r.fromNames[i]!, now: resolve(r.fromNames[i]!, v) }));
 
   // Model labels a saved row still holds, and those free for a new label.
-  const held = new Set(saved.rows.filter((r) => listed.has(r.to)).flatMap((r) => r.from).filter((v) => now.has(v)));
-  const free = [...now.keys()].filter((v) => !held.has(v));
+  const held = new Set(savedRows.filter((r) => listed.has(r.to)).flatMap((r) => resolved(r).flatMap((x) => (x.now === undefined ? [] : [x.now]))));
+  const free = [...nowValues].filter((v) => !held.has(v));
   const newLabels = labels.filter((l) => !savedByTo.has(l.value));
   const askAboutNew = newLabels.length > 0 && free.length > 0;
 
-  const taken = new Set<number>();
+  const taken = new Set<number>(held);
   const rows = labels.map((l): DraftRow => {
     const was = savedByTo.get(l.value);
     const hint = suggested.get(l.value)!;
     if (!was) {
-      const from = hint.from.filter((v) => free.includes(v));
+      const from = hint.from.filter((v) => free.includes(v) && !taken.has(v));
       from.forEach((v) => taken.add(v));
-      return { to: l.value, from, how: from.length ? hint.how : null, noMatch: askAboutNew && from.length === 0, ...(askAboutNew ? { mark: 'new' as const } : {}) };
+      return {
+        to: l.value,
+        from,
+        how: from.length ? hint.how : null,
+        ...(from.length && hint.sides ? { sides: hint.sides } : {}),
+        noMatch: askAboutNew && from.length === 0,
+        ...(askAboutNew ? { mark: 'new' as const } : {}),
+      };
     }
-    const kept = was.from.filter((v) => now.has(v));
+    const res = resolved(was);
+    const kept = res.flatMap((x) => (x.now === undefined ? [] : [x.now]));
+    const lost = res.filter((x) => x.now === undefined).map((x) => x.name.trim() || `Label ${x.was}`);
+    const moved = res.some((x) => x.now !== undefined && x.now !== x.was);
     // A label new to the model goes to the empty row its name matches.
-    const added = kept.length === 0 ? hint.from.filter((v) => newModelLabels.includes(v)) : [];
+    const added = was.from.length === 0 ? hint.from.filter((v) => newModelLabels.includes(v) && !taken.has(v)) : [];
     added.forEach((v) => taken.add(v));
     const from = [...kept, ...added];
-    const changed = kept.length !== was.from.length || added.length > 0 || kept.some((v) => renamed.has(v));
-    const asSuggested = from.length > 0 && from.length === hint.from.length && from.every((v) => hint.from.includes(v));
-    return { to: l.value, from, how: asSuggested ? hint.how : null, noMatch: false, ...(changed ? { mark: 'changed' as const } : {}) };
+    const renamed = !sameName(was.toName, l.name);
+    const changed = lost.length > 0 || moved || added.length > 0;
+    const same = from.length > 0 && from.length === hint.from.length && from.every((v) => hint.from.includes(v));
+    return {
+      to: l.value,
+      from,
+      how: same ? hint.how : null,
+      ...(same && hint.sides ? { sides: hint.sides } : {}),
+      noMatch: false,
+      ...(renamed ? { mark: 'renamed' as const, was: was.toName } : changed ? { mark: 'changed' as const } : {}),
+      ...(lost.length ? { lost } : {}),
+    };
   });
 
   const names = new Map(list.schema.labels.map((l) => [l.value, l.name]));
-  const orphans = saved.rows
+  const orphans = savedRows
     .filter((r) => !listed.has(r.to))
-    .flatMap((r) => r.from.filter((v) => now.has(v) && !taken.has(v)).map((value) => ({ value, was: names.get(r.to) ?? '' })))
+    .flatMap((r) =>
+      resolved(r)
+        .flatMap((x) => (x.now === undefined || taken.has(x.now) ? [] : [x.now]))
+        .map((value) => ({ value, was: names.get(r.to) ?? r.toName }))
+    )
     .sort((a, b) => a.value - b.value);
-  const stale = orphans.length > 0 || askAboutNew || renamed.size > 0 || gone.length > 0 || newModelLabels.length > 0;
+  const stale = orphans.length > 0 || askAboutNew || rows.some((r) => r.mark) || gone.length > 0 || newModelLabels.length > 0;
   return {
     rows: sheetOrder(rows),
     matched: rows.filter((r) => r.from.length > 0).length,
@@ -382,6 +537,7 @@ export function draftMapping(modelLabels: Readonly<Record<number, string>>, list
     newModelLabels,
     saved: true,
     stale,
+    resuggested: false,
   };
 }
 
@@ -410,13 +566,20 @@ const kv = (store?: AsyncKV) => store ?? profileDataKV();
 
 const isValue = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0;
 
+/** A stored row: values, and the names when it has them (a row without names is read, and is out of date). */
+function isSavedRow(r: SavedRow | null | undefined): boolean {
+  if (!r || !isValue(r.to) || !Array.isArray(r.from) || !r.from.every(isValue)) return false;
+  if (r.toName === undefined && r.fromNames === undefined) return true;
+  return isNamed(r);
+}
+
 function isSavedMapping(v: unknown): v is SavedMapping {
   const m = v as Partial<SavedMapping> | null;
   return (
     !!m &&
     typeof m === 'object' &&
     Array.isArray(m.rows) &&
-    m.rows.every((r) => !!r && isValue(r.to) && Array.isArray(r.from) && r.from.every(isValue)) &&
+    m.rows.every(isSavedRow) &&
     !!m.model &&
     typeof m.model === 'object' &&
     Object.entries(m.model).every(([k, name]) => isValue(Number(k)) && typeof name === 'string') &&
@@ -444,12 +607,12 @@ export async function saveMapping(
   profileId: string,
   modelId: string,
   listId: string,
-  mapping: { rows: readonly MappingRow[]; model: Readonly<Record<number, string>> },
+  mapping: { rows: readonly SavedRow[]; model: Readonly<Record<number, string>> },
   store?: AsyncKV,
   at: string = new Date().toISOString()
 ): Promise<void> {
   const entry: SavedMapping = {
-    rows: mapping.rows.map((r) => ({ to: r.to, from: [...r.from] })),
+    rows: mapping.rows.map((r) => (isNamed(r) ? { to: r.to, from: [...r.from], toName: r.toName, fromNames: [...r.fromNames] } : { to: r.to, from: [...r.from] })),
     model: Object.fromEntries(modelLabelsOf(mapping.model).map((l) => [l.value, l.name])),
     savedAt: at,
   };

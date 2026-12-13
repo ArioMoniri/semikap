@@ -249,7 +249,7 @@ test.describe('label mapping for a model run', () => {
     await runButton(page).click();
     await expect(sheet(page)).toContainText('3 of 3 matched automatically');
     await expect(sheet(page).locator('[data-state="no-match"]')).toHaveCount(0);
-    await expect(sheet(page).locator('[data-label-name="Vessels"]')).toContainText('Matched by side (left or right)');
+    await expect(sheet(page).locator('[data-label-name="Vessels"]')).toContainText('Matched by side: left and right');
     await expect(sheet(page).getByLabel('Model label for Vessels')).toHaveValue('2');
     await expect(sheet(page).getByLabel('Model label 2 for Vessels')).toHaveValue('3');
     await expect(sheet(page).locator('[data-label-name="AVM nidus"]')).toContainText('Matched by another name');
@@ -287,7 +287,7 @@ test.describe('label mapping for a model run', () => {
     // Run asks again instead of dropping what filled Haemorrhage.
     await runButton(page).click();
     await expect(sheet(page)).toBeVisible();
-    await expect(sheet(page)).toContainText('The label list or the model changed since this was saved. Check what is marked.');
+    await expect(sheet(page)).toContainText('The saved mapping is out of date. Check the rows that are marked.');
     expect((await rowNames(page)).map((r) => r.split(':')[0])).toEqual(['Vessels', 'AVM nidus']);
     const unused = sheet(page).getByRole('list', { name: 'Model labels not used' });
     await expect(unused.getByRole('listitem')).toHaveText(['haemorrhagesFilled Haemorrhage, which is no longer in the list', 'small_vessels']);
@@ -300,6 +300,124 @@ test.describe('label mapping for a model run', () => {
       .toEqual({ 1: VOXELS.veins + VOXELS.arteries, 2: VOXELS.nidus + VOXELS.bleed });
     await page.getByRole('tab', { name: 'Run' }).click();
     await expect(mappingRow(page)).toHaveText(/^Mapping\s*saved$/);
+    expect(errors).toEqual([]);
+  });
+
+  test('a saved mapping follows the model’s label names: the same model with its labels reordered is marked out of date and filled by name', async ({ page }) => {
+    const errors = watchErrors(page);
+    await addExampleList(page, LIST);
+    const frame = await openRealScan(page);
+    await addModelInReview(page, vesselBands());
+    await expect(runButton(page)).toBeEnabled({ timeout: 30_000 });
+    await runButton(page).click();
+    await sheet(page).getByLabel('Model label for Vessels').selectOption({ label: 'arteries' });
+    await sheet(page).getByRole('button', { name: 'Add another model label to Vessels' }).click();
+    await sheet(page).getByLabel('Model label 2 for Vessels').selectOption({ label: 'veins' });
+    await sheet(page).getByRole('button', { name: 'Run' }).click();
+    await expect.poll(async () => (await segmentations(frame)).length, { timeout: 180_000 }).toBe(1);
+
+    // The same ONNX file, its labels in another order: each name now has another value.
+    await page.getByRole('tab', { name: 'Run' }).click();
+    await addModelInReview(page, vesselBands({ 1: 'small_vessels', 2: 'nidus', 3: 'bleed', 4: 'veins', 5: 'arteries' }));
+    await expect(runButton(page)).toBeEnabled({ timeout: 30_000 });
+    await runButton(page).click();
+    await expect(sheet(page)).toBeVisible();
+    await expect(sheet(page)).toContainText('The saved mapping is out of date. Check the rows that are marked.');
+    // Each row holds the names it was given, at their new values, and says the model changed.
+    await expect(sheet(page).getByLabel('Model label for Vessels')).toHaveValue('5');
+    await expect(sheet(page).getByLabel('Model label 2 for Vessels')).toHaveValue('4');
+    await expect(sheet(page).getByLabel('Model label for AVM nidus')).toHaveValue('2');
+    await expect(sheet(page).getByLabel('Model label for Haemorrhage')).toHaveValue('3');
+    for (const name of ['Vessels', 'AVM nidus', 'Haemorrhage']) await expect(sheet(page).locator(`[data-label-name="${name}"]`)).toContainText('Changed in the model');
+    await sheet(page).getByRole('button', { name: 'Run' }).click();
+    // The graph is the same, so each output value still holds the same band; the manifest only renamed them.
+    // By name, Vessels now takes values 5 and 4 (the bands first called bleed and nidus), and so on.
+    await expect
+      .poll(async () => (await segmentations(frame))[1], { timeout: 180_000 })
+      .toEqual({
+        label: `${MODEL} output`,
+        segments: { 1: 'Vessels', 2: 'AVM nidus', 3: 'Haemorrhage' },
+        voxels: { 1: VOXELS.bleed + VOXELS.nidus, 2: VOXELS.veins, 3: VOXELS.arteries },
+      });
+    expect(errors).toEqual([]);
+  });
+
+  test('keyboard: arrowing through a select leaves the other rows alone; a label moves only when chosen, and the sheet says so; focus stays in the sheet', async ({ page }) => {
+    const errors = watchErrors(page);
+    await addExampleList(page, LIST);
+    const frame = await openRealScan(page);
+    await addModelInReview(page, vesselBands());
+    await expect(runButton(page)).toBeEnabled({ timeout: 30_000 });
+    await runButton(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(sheet(page)).toBeVisible();
+    const vessels = sheet(page).getByLabel('Model label for Vessels');
+    const nidus = sheet(page).getByLabel('Model label for AVM nidus');
+    const haem = sheet(page).getByLabel('Model label for Haemorrhage');
+    const summary = sheet(page).getByTestId('mapping-summary');
+    /** Focus is inside the sheet, on a control. */
+    const focusInSheet = () =>
+      expect.poll(() => page.evaluate(() => !!document.activeElement && document.activeElement !== document.body && !!document.activeElement.closest('[role="dialog"]'))).toBe(true);
+    await expect(vessels).toBeFocused();
+
+    // Five down and two up on the closed select: AVM nidus and Haemorrhage stay as they were at every press.
+    for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'ArrowUp']) {
+      await page.keyboard.press(key);
+      await expect(nidus).toHaveValue('4');
+      await expect(haem).toHaveValue('5');
+    }
+    await expect(vessels).toHaveValue('3');
+    await expect(sheet(page).getByTestId('held-note')).toHaveCount(0);
+    await expect(summary).toHaveText("3 labels filled. 2 of the model's labels are not used.");
+    await expect(vessels).toBeFocused();
+
+    // On nidus, which AVM nidus has: shown here, with where it is, and not taken yet.
+    await page.keyboard.press('ArrowDown');
+    await expect(vessels).toHaveValue('4');
+    await expect(sheet(page).getByTestId('held-note')).toHaveText('In AVM nidus now. Press Enter or leave this field to move it here.');
+    await expect(nidus).toHaveValue('4');
+    // Enter makes the choice: it moves, the status line says so and the row it left is marked.
+    await page.keyboard.press('Enter');
+    await expect(nidus).toHaveValue('');
+    await expect(summary).toContainText('nidus moved from AVM nidus to Vessels.');
+    await expect(sheet(page).locator('[data-label-name="AVM nidus"]')).toContainText('nidus moved to Vessels');
+    await expect(sheet(page).locator('[data-label-name="AVM nidus"]')).toHaveAttribute('data-moved', '');
+    await expect(sheet(page).locator('[data-label-name="AVM nidus"]')).not.toContainText('Matched by another name');
+    await expect(vessels).toBeFocused();
+
+    // Leaving the select makes a held choice too.
+    await page.keyboard.press('ArrowDown');
+    await expect(vessels).toHaveValue('5');
+    await expect(haem).toHaveValue('5');
+    await page.keyboard.press('Tab');
+    await expect(haem).toHaveValue('');
+    await expect(summary).toContainText('bleed moved from Haemorrhage to Vessels.');
+    await expect(sheet(page).locator('[data-label-name="Haemorrhage"]')).toContainText('bleed moved to Vessels');
+    await expect(sheet(page).getByRole('button', { name: 'Add another model label to Vessels' })).toBeFocused();
+
+    // "+" with the keyboard: the new chooser takes focus, and after a choice focus is on the chooser that holds it.
+    await page.keyboard.press('Enter');
+    await expect(sheet(page).getByLabel('Model label 2 for Vessels')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(sheet(page).getByLabel('Model label 2 for Vessels')).toHaveValue('1');
+    await expect(sheet(page).getByLabel('Model label 2 for Vessels')).toBeFocused();
+    await focusInSheet();
+    await page.keyboard.press('ArrowDown');
+    await expect(sheet(page).getByLabel('Model label 2 for Vessels')).toHaveValue('2');
+    await focusInSheet();
+    // Remove it again with the keyboard: focus goes back to the row's first chooser.
+    await page.keyboard.press('Tab');
+    await expect(sheet(page).getByRole('button', { name: 'Remove veins from Vessels' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(vessels).toBeFocused();
+    await focusInSheet();
+    expect(await sheet(page).locator('[data-label-name="Vessels"] select').evaluateAll((els) => els.map((e) => (e as HTMLSelectElement).value))).toEqual(['5']);
+
+    // Run gives what the rows say: Vessels holds the bleed band, the other two are empty.
+    await sheet(page).getByRole('button', { name: 'Run' }).click();
+    await expect
+      .poll(() => segmentations(frame), { timeout: 180_000 })
+      .toEqual([{ label: `${MODEL} output`, segments: { 1: 'Vessels' }, voxels: { 1: VOXELS.bleed } }]);
     expect(errors).toEqual([]);
   });
 });

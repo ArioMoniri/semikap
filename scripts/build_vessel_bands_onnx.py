@@ -6,7 +6,9 @@ its tests. It is not a medical model: each label is an intensity band, and the
 names are only there to give the mapping sheet something to match.
 
 It is made for the real example scan, examples/CT_AVM.nii.gz (a head and neck
-CT angiogram, CC-BY-SA, from niivue-demo-images). That file stores whole
+CT angiogram from niivue-demo-images; that repository's licence is BSD
+2-Clause, but the image's upstream licence is not stated, so it is an interim
+test image only). That file stores whole
 numbers 0..255 with a scale of about 2.21, so the app sees 0..563. With the
 manifest's normalisation (minmax 0..255, as the other CT_AVM example models)
 the bands are, in the file's stored numbers:

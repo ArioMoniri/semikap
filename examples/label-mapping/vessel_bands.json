@@ -1,5 +1,6 @@
 {
   "name": "Vessel bands (label mapping test)",
+  "description": "Test only, not a clinical model: five intensity bands of examples/CT_AVM.nii.gz with vessel-like names, for trying the label mapping sheet. Built by scripts/build_vessel_bands_onnx.py.",
   "version": "1.0.0",
   "license": "CC0-1.0",
   "modality": "CT",
