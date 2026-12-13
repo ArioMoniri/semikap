@@ -1,0 +1,24 @@
+{
+  "name": "Vessel bands (label mapping test)",
+  "description": "Test only, not a clinical model: five intensity bands of examples/CT_AVM.nii.gz with vessel-like names, for trying the label mapping sheet. Built by scripts/build_vessel_bands_onnx.py.",
+  "version": "1.0.0",
+  "license": "CC0-1.0",
+  "modality": "CT",
+  "spacing": [0.72, 0.72, 1.0],
+  "orientation": "native",
+  "normalization": { "type": "minmax", "min": 0, "max": 255 },
+  "inference": { "type": "sliding_window", "patch": [64, 64, 64], "overlap": 0.25 },
+  "output": {
+    "type": "segmentation",
+    "labels": {
+      "0": "background",
+      "1": "small_vessels",
+      "2": "veins",
+      "3": "arteries",
+      "4": "nidus",
+      "5": "bleed"
+    },
+    "colors": { "1": "#56b4e9", "2": "#0072b2", "3": "#d55e00", "4": "#e69f00", "5": "#cc79a7" }
+  },
+  "sha256": "2ead0045ec386cfb8d276b6003f35ea73c8c4d51ea118844c0ed2c7c2aceb876"
+}
