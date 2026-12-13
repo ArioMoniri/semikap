@@ -3,7 +3,7 @@ import * as Comlink from 'comlink';
 import type { Bytes, ModelManifest, RunResult } from '../types';
 import { preparePreprocessing } from '../lib/inference/preprocess';
 import { resampleNearest, labelCounts } from '../lib/inference/postprocess';
-import { slidingWindowInference } from '../lib/inference/sliding-window';
+import { manifestWindowOptions, slidingWindowInference } from '../lib/inference/sliding-window';
 import { createSession, type Provider } from '../lib/inference/ort';
 import type { ort as Ort } from '../lib/inference/ort-runtime';
 
@@ -103,9 +103,9 @@ const api: InferenceApi = {
       modelMask = mask;
       modelDims = [X, Y, Z];
     } else {
+      // Patch, overlap and padding as the manifest says (padding: the constant 0 when it says nothing).
       const sw = await slidingWindowInference(session, pre.data, pre.dims, {
-        patch: inputs.manifest.inference.patch,
-        overlap: inputs.manifest.inference.overlap,
+        ...manifestWindowOptions(inputs.manifest.inference),
         onProgress: (f) => onProgress({ stage: 'inference', fraction: f }),
       });
       modelMask = sw.mask;
