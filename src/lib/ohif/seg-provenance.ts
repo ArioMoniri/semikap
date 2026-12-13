@@ -37,6 +37,12 @@ export interface SegmentOrigin {
   type: SegmentAlgorithmType;
   /** Set unless the segment is MANUAL. */
   algorithm?: SegmentAlgorithm;
+  /**
+   * True when a person changed the segment after a tool last wrote into it.
+   * Only set for segments recorded with {@link SegmentProvenance.recordSegmentWrite};
+   * for a whole model result, an edited segment reads SEMIAUTOMATIC instead of AUTOMATIC.
+   */
+  edited?: boolean;
 }
 
 /**
@@ -76,11 +82,14 @@ export function segmentFingerprints(labels: ArrayLike<number>, indices: Iterable
 }
 
 interface Tracked {
-  algorithm: SegmentAlgorithm;
+  /** What wrote the whole label volume; undefined when only single segments were written into. */
+  algorithm?: SegmentAlgorithm;
   /** Fingerprints of the segments as the algorithm wrote them. */
   written: Map<number, string>;
   /** OHIF reported a data change since the write. */
   touched: boolean;
+  /** Segments a tool wrote into one by one: the tool, and the segment's fingerprint after its last write. */
+  bySegment: Map<number, { algorithm: SegmentAlgorithm; written: string }>;
 }
 
 /** Per-segmentation record of what an algorithm wrote and whether it may have changed since. */
@@ -93,7 +102,23 @@ export class SegmentProvenance {
       algorithm,
       written: segmentFingerprints(labels, segmentIndices),
       touched: false,
+      bySegment: new Map(),
     });
+  }
+
+  /**
+   * Record that a tool wrote into one segment of `segmentationId` (a slice
+   * mask kept into a label). `labels` is the label volume after the write.
+   * The other segments keep what is known about them: a model's stay the
+   * model's, and segments nobody recorded stay unrecorded.
+   */
+  recordSegmentWrite(segmentationId: string, segmentIndex: number, algorithm: SegmentAlgorithm, labels: ArrayLike<number>): void {
+    let t = this.tracked.get(segmentationId);
+    if (!t) {
+      t = { written: new Map(), touched: false, bySegment: new Map() };
+      this.tracked.set(segmentationId, t);
+    }
+    t.bySegment.set(segmentIndex, { algorithm, written: segmentFingerprints(labels, [segmentIndex]).get(segmentIndex)! });
   }
 
   /** OHIF reported changed data; without an id, every tracked segmentation may have changed. */
@@ -124,29 +149,41 @@ export class SegmentProvenance {
    * volume as it is now; it is needed only when {@link needsLabels} is true.
    * Without it, a touched segmentation's segments count as edited.
    * Segmentations the bridge did not write give an empty map (OHIF's own
-   * values stand: MANUAL for its brush).
+   * values stand: MANUAL for its brush); so do the segments nobody recorded
+   * of a segmentation a tool only wrote single segments into.
    */
   origins(segmentationId: string, segmentIndices: readonly number[], current?: ArrayLike<number>): Map<number, SegmentOrigin> {
     const out = new Map<number, SegmentOrigin>();
     const t = this.tracked.get(segmentationId);
     if (!t) return out;
-    const base = t.algorithm.type ?? 'AUTOMATIC';
+    const whole = t.algorithm;
+    const base = whole?.type ?? 'AUTOMATIC';
     // null: untouched since the write; 'unknown': touched, but the labels could not be read.
     const now = !t.touched ? null : current ? segmentFingerprints(current, segmentIndices) : 'unknown';
     for (const idx of segmentIndices) {
+      const own = t.bySegment.get(idx);
+      if (own) {
+        // A tool wrote into this segment after (or without) a whole-volume write.
+        const edited = now === 'unknown' ? true : now ? now.get(idx) !== own.written : false;
+        const type = edited ? 'SEMIAUTOMATIC' : (own.algorithm.type ?? 'AUTOMATIC');
+        out.set(idx, { type, algorithm: own.algorithm, ...(edited ? { edited: true } : {}) });
+        continue;
+      }
+      // Only single segments were recorded: the rest is left as the viewer writes it.
+      if (!whole) continue;
       const before = t.written.get(idx);
       // A segment the algorithm never wrote (or wrote empty) was added by hand.
       if (before === undefined || before.startsWith('0:')) {
         const after = now === 'unknown' ? undefined : now?.get(idx);
         if (before !== undefined && now !== 'unknown' && (!after || after === before)) {
-          out.set(idx, { type: base, algorithm: t.algorithm });
+          out.set(idx, { type: base, algorithm: whole });
         } else {
           out.set(idx, { type: 'MANUAL' });
         }
         continue;
       }
       const edited = now === 'unknown' ? true : now ? now.get(idx) !== before : false;
-      out.set(idx, { type: edited ? 'SEMIAUTOMATIC' : base, algorithm: t.algorithm });
+      out.set(idx, { type: edited ? 'SEMIAUTOMATIC' : base, algorithm: whole });
     }
     return out;
   }

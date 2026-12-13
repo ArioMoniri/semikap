@@ -386,6 +386,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - Accrual and completeness, concordance by use case and algorithm per month with Wilson 95%
     intervals, and a concordant/discordant case list with CSV download, on the Monitoring page.
   - Ages built from years now use the dashboard age groups (<18, 18-29, ..., 70+).
+- **Viewer bridge: slices and plane writes (#125).** For the tools that build on it; no screen
+  changes yet. `goToSlice(k)` shows a slice of the active viewport and says when `k` was out of
+  range. `subscribe` sends `slice-changed` (index and axis) once per change, not per redraw. Slice
+  numbers count planes of the series grid on stack and three-plane views alike.
+  `writePlaneIntoSegmentation` writes a slice mask into one label of a segmentation that exists,
+  in place: `fill-empty-and-same` adds to the label and never erases a voxel, `replace` makes the
+  label on that plane exactly the mask. A label value that is not a segment yet adds one with its
+  name and colour. `removeSegmentation` removes a segmentation and frees its label images. A plane
+  a tool wrote is reported as semi-automatic, and as edited once a person changes it. A
+  segmentation id from before the viewer restarted fails with a plain message; nothing is written.
+  A segmentation can be marked as a tool's scratch layer.
+- **Measurement list from the viewer.** `listMeasurements()` gave "[object Object]" as a
+  measurement's value, because OHIF 3.13 keeps the text as two lists of lines. It now gives the
+  value the viewer shows ("37.9 mm"), with the viewer's second line apart. Each row also says
+  which slice and plane the mark is on (axial, coronal, sagittal or oblique) and carries the
+  numbers behind the text with their units: length and width for line tools; area, mean, SD and
+  max for regions. No study, series or image identifier is passed on.
 
 ### Changed
 

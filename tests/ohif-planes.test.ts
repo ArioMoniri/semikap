@@ -5,6 +5,7 @@ import {
   neighbourPlanes,
   planeFromCamera,
   samPromptsForPlane,
+  writePlaneIntoSlices,
 } from '../src/lib/ohif/planes';
 import { annotationsToPrompts } from '../src/lib/ohif/bridge-core';
 import type { VolumeGeometry } from '../src/lib/ohif/geometry';
@@ -129,5 +130,77 @@ describe('neighbourPlanes', () => {
   it('walks outwards along the plane axis and stays inside the volume', () => {
     expect(neighbourPlanes(AXIAL.dims, { axis: 0, index: 1 }, 5)).toEqual([2, 0, 3]);
     expect(neighbourPlanes(AXIAL.dims, { axis: 2, index: 0 }, 1)).toEqual([1]);
+  });
+});
+
+describe('writePlaneIntoSlices', () => {
+  const DIMS: [number, number, number] = [4, 4, 3];
+  /** A 4 × 4 × 3 label volume kept as one array per slice, the way OHIF keeps a labelmap. */
+  function grid(): Uint8Array[] {
+    const slices = [0, 1, 2].map(() => new Uint8Array(16));
+    // Slice 0: label 2 in the first row. Slice 2: label 1 in the last row.
+    slices[0]!.set([2, 2, 2, 2]);
+    slices[2]!.set([1, 1, 1, 1], 12);
+    // Slice 1: label 1 top left (2 × 2), label 2 top right (2 × 2).
+    slices[1]!.set([1, 1, 2, 2, 1, 1, 2, 2]);
+    return slices;
+  }
+  // Rows 1 and 2 of the plane, all four columns.
+  const MASK = [0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0];
+  const copy = (slices: Uint8Array[]) => slices.map((x) => Array.from(x));
+
+  it('fill-empty-and-same fills empty voxels under the mask and leaves every other label alone', () => {
+    const slices = grid();
+    const before = copy(slices);
+    const changed = writePlaneIntoSlices(slices, DIMS, { axis: 2, index: 1 }, MASK, 1, 'fill-empty-and-same');
+    // Row 1: label 1 stays, label 2 is not erased. Row 2 was empty: filled.
+    expect(Array.from(slices[1]!)).toEqual([1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 1, 1, 0, 0, 0, 0]);
+    expect(changed).toBe(4);
+    expect(Array.from(slices[0]!)).toEqual(before[0]);
+    expect(Array.from(slices[2]!)).toEqual(before[2]);
+  });
+
+  it('replace makes the label on the plane exactly the mask, overwriting other labels under it', () => {
+    const slices = grid();
+    const before = copy(slices);
+    const changed = writePlaneIntoSlices(slices, DIMS, { axis: 2, index: 1 }, MASK, 1, 'replace');
+    // Row 0: label 1 outside the mask is cleared, label 2 outside it stays.
+    // Rows 1 and 2: label 1 everywhere, also where label 2 was.
+    expect(Array.from(slices[1]!)).toEqual([0, 0, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0]);
+    expect(changed).toBe(8);
+    expect(Array.from(slices[0]!)).toEqual(before[0]);
+    expect(Array.from(slices[2]!)).toEqual(before[2]);
+  });
+
+  it('replace with an empty mask clears the label on that plane only', () => {
+    const slices = grid();
+    expect(writePlaneIntoSlices(slices, DIMS, { axis: 2, index: 1 }, new Uint8Array(16), 1, 'replace')).toBe(4);
+    expect(Array.from(slices[1]!)).toEqual([0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(Array.from(slices[2]!.slice(12))).toEqual([1, 1, 1, 1]);
+  });
+
+  it('writes sagittal and coronal planes into the same voxels as insertPlane does on one array', () => {
+    for (const plane of [{ axis: 0, index: 3 }, { axis: 1, index: 2 }] as const) {
+      const slices = [0, 1, 2].map(() => new Uint8Array(16));
+      // 4 wide (the in-plane voxel axis), 3 high (slices).
+      const mask = [1, 0, 0, 1, 0, 1, 1, 0, 1, 1, 0, 0];
+      expect(writePlaneIntoSlices(slices, DIMS, plane, mask, 3, 'replace')).toBe(6);
+      const flat = new Uint8Array(48);
+      insertPlane(flat, DIMS, plane, mask, 3);
+      expect(slices.flatMap((x) => Array.from(x))).toEqual(Array.from(flat));
+    }
+  });
+
+  it('refuses a mask of the wrong size, a plane outside the volume or a missing slice, and changes nothing', () => {
+    const slices = grid();
+    const before = copy(slices);
+    expect(() => writePlaneIntoSlices(slices, DIMS, { axis: 2, index: 1 }, [1, 1, 1], 1, 'replace')).toThrow(/Mask is 3 pixels/);
+    expect(() => writePlaneIntoSlices(slices, DIMS, { axis: 2, index: 3 }, MASK, 1, 'replace')).toThrow(/outside the volume/);
+    expect(() => writePlaneIntoSlices(slices, DIMS, { axis: 0, index: 4 }, new Uint8Array(12), 1, 'replace')).toThrow(/outside the volume/);
+    const holed = [slices[0], undefined, slices[2]];
+    expect(() => writePlaneIntoSlices(holed, DIMS, { axis: 2, index: 1 }, MASK, 1, 'replace')).toThrow(/slice 2/i);
+    // A sagittal plane needs every slice.
+    expect(() => writePlaneIntoSlices(holed, DIMS, { axis: 0, index: 0 }, new Uint8Array(12).fill(1), 1, 'replace')).toThrow(/slice 2/i);
+    expect(copy(slices)).toEqual(before);
   });
 });

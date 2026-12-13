@@ -9,24 +9,29 @@ import { CONNECT_ONCE } from '../src/lib/offline/assets';
  */
 const registries = new WeakMap<OhifWindowLike, TamiasOhifRegistry>();
 
-function fakeOhif() {
+function fakeOhif([nx, ny, nz]: [number, number, number] = [3, 2, 2]) {
   const registry: TamiasOhifRegistry = { manifests: new Map() };
   /** While true, navigation does not change what OHIF shows (a stuck or failed open). */
   const state = { frozen: false };
-  const imageIds = ['img:0', 'img:1'];
-  const planes: Record<string, unknown> = {
-    'img:0': { imagePositionPatient: [0, 0, 10], rowCosines: [1, 0, 0], columnCosines: [0, 1, 0], rowPixelSpacing: 1, columnPixelSpacing: 1, rows: 2, columns: 3 },
-    'img:1': { imagePositionPatient: [0, 0, 8], rowCosines: [1, 0, 0], columnCosines: [0, 1, 0], rowPixelSpacing: 1, columnPixelSpacing: 1, rows: 2, columns: 3 },
-  };
-  const pixels: Record<string, Float32Array> = {
-    'img:0': new Float32Array([0, 1, 2, 3, 4, 5]),
-    'img:1': new Float32Array([6, 7, 8, 9, 10, 11]),
-  };
+  // Slices 2 mm apart going down from z = 10; pixel values count up through the volume.
+  const imageIds = Array.from({ length: nz }, (_, k) => `img:${k}`);
+  const planes: Record<string, unknown> = Object.fromEntries(
+    imageIds.map((id, k) => [
+      id,
+      { imagePositionPatient: [0, 0, 10 - 2 * k], rowCosines: [1, 0, 0], columnCosines: [0, 1, 0], rowPixelSpacing: 1, columnPixelSpacing: 1, rows: ny, columns: nx },
+    ])
+  );
+  const pixels: Record<string, Float32Array> = Object.fromEntries(
+    imageIds.map((id, k) => [id, Float32Array.from({ length: nx * ny }, (_, i) => k * nx * ny + i)])
+  );
   const ds = { displaySetInstanceUID: 'DS1', StudyInstanceUID: 'ST', SeriesInstanceUID: 'SE', Modality: 'CT', imageIds };
   const segImages: Record<string, Uint8Array> = {};
-  const segs = new Map<string, { segmentationId: string; label: string; segments: Record<string, { label: string }>; representationData: { Labelmap: { imageIds: string[]; referencedImageIds: string[] } } }>();
+  const segs = new Map<string, { segmentationId: string; label: string; segments: Record<string, { label: string; active?: boolean }>; representationData: { Labelmap: { imageIds: string[]; referencedImageIds: string[] } } }>();
   const calls: string[] = [];
   const events = new Map<string, Array<(payload?: unknown) => void>>();
+  const emit = (name: string, payload?: unknown) => [...(events.get(`evt:${name}`) ?? [])].forEach((cb) => cb(payload));
+  /** Images dropped from the cornerstone cache. */
+  const freed: string[] = [];
   const pubsub = (names: string[]) => ({
     EVENTS: Object.fromEntries(names.map((n) => [n, `evt:${n}`])),
     subscribe(ev: string, cb: (payload?: unknown) => void) {
@@ -71,11 +76,11 @@ function fakeOhif() {
         async createLabelmapForDisplaySet(d, opts) {
           const id = `seg${segs.size + 1}`;
           const ids = d.imageIds!.map((r) => `${id}:${r}`);
-          ids.forEach((i) => (segImages[i] = new Uint8Array(6)));
+          ids.forEach((i) => (segImages[i] = new Uint8Array(nx * ny)));
           segs.set(id, {
             segmentationId: id,
             label: opts.label ?? '',
-            segments: Object.fromEntries(Object.entries(opts.segments ?? {}).map(([k, v]) => [k, { label: v.label }])),
+            segments: Object.fromEntries(Object.entries(opts.segments ?? {}).map(([k, v]) => [k, { label: v.label, ...(v.active ? { active: true } : {}) }])),
             representationData: { Labelmap: { imageIds: ids, referencedImageIds: [...d.imageIds!] } },
           });
           calls.push(`create:${opts.label}`);
@@ -87,6 +92,31 @@ function fakeOhif() {
         getSegmentation: (id) => segs.get(id),
         getSegmentations: () => [...segs.values()],
         setSegmentColor: (_vp, id, idx, c) => calls.push(`color:${id}:${idx}:${c.join(',')}`),
+        // As OHIF 3.13: the new segment becomes the active one, and several events follow.
+        addSegment(id, config = {}) {
+          const seg = segs.get(id)!;
+          const index = config.segmentIndex!;
+          for (const x of Object.values(seg.segments)) delete x.active;
+          seg.segments = { ...seg.segments, [index]: { label: config.label ?? `Segment ${index}`, active: true } };
+          calls.push(`addSegment:${id}:${index}:${config.label}:${config.color?.join(',') ?? ''}`);
+          for (let i = 0; i < 3; i++) emit('SEGMENTATION_MODIFIED', { segmentationId: id });
+        },
+        setActiveSegment(id, index) {
+          const seg = segs.get(id)!;
+          for (const [k, x] of Object.entries(seg.segments)) {
+            if (Number(k) === index) x.active = true;
+            else delete x.active;
+          }
+          calls.push(`active:${id}:${index}`);
+          emit('SEGMENTATION_MODIFIED', { segmentationId: id });
+        },
+        // As OHIF 3.13: gone first, then announced twice.
+        remove(id) {
+          segs.delete(id);
+          calls.push(`remove:${id}`);
+          emit('SEGMENTATION_REMOVED', { segmentationId: id });
+          emit('SEGMENTATION_REMOVED', { segmentationId: id });
+        },
       },
       cornerstoneViewportService: {
         getCornerstoneViewport: () => ({ getCurrentImageId: () => 'img:0', getCurrentImageIdIndex: () => 1 }),
@@ -98,10 +128,22 @@ function fakeOhif() {
       cache: {
         getImage: (id) =>
           segImages[id] ? { getPixelData: () => segImages[id]!, voxelManager: { getScalarData: () => segImages[id]! } } : undefined,
+        removeImageLoadObject: (id) => {
+          delete segImages[id];
+          freed.push(id);
+        },
       },
     },
     cornerstoneTools: {
-      segmentation: { triggerSegmentationEvents: { triggerSegmentationDataModified: (id) => calls.push(`modified:${id}`) } },
+      segmentation: {
+        triggerSegmentationEvents: {
+          // As cornerstone: the viewer's segmentation service announces the change at once.
+          triggerSegmentationDataModified: (id) => {
+            calls.push(`modified:${id}`);
+            emit('SEGMENTATION_DATA_MODIFIED', { segmentationId: id });
+          },
+        },
+      },
       annotation: {
         state: {
           getAllAnnotations: () => [
@@ -113,7 +155,7 @@ function fakeOhif() {
     },
   };
   registries.set(win, registry);
-  return { win, ds, state, calls, pushed, segImages, events };
+  return { win, ds, state, calls, pushed, segImages, events, emit, freed };
 }
 
 function bridgeWith(win: OhifWindowLike) {
@@ -999,5 +1041,497 @@ describe('OhifBridge', () => {
     segImages[`${id}:img:0`]!.set([255, 0, 0, 0, 0, 255]);
     const back = await bridge.readSegmentation(id);
     expect(Array.from(back.labels.slice(0, 6))).toEqual([255, 0, 0, 0, 0, 255]);
+  });
+});
+
+/* ---------------- Slices, plane writes and scratch layers (#125) ---------------- */
+
+describe('OhifBridge: slices, plane writes and removing a segmentation', () => {
+  const GRID: [number, number, number] = [4, 4, 3];
+  /** Rows 1 and 2 of a 4 × 4 plane. */
+  const MASK = [0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0];
+
+  /**
+   * A viewport of the fake viewer that can be moved and that announces a new
+   * image the way cornerstone does: an event on its element, caught by
+   * listeners on the viewer window while it travels down (capture).
+   */
+  function movableViewport(win: OhifWindowLike, n: number, opts: { type?: string; camera?: () => { viewPlaneNormal: number[]; focalPoint: number[] }; moves?: boolean } = {}) {
+    const state = { index: 0, jumps: [] as number[] };
+    const listeners = new Map<string, Set<(e: Event) => void>>();
+    win.addEventListener = (type, listener) => void listeners.set(type, (listeners.get(type) ?? new Set()).add(listener));
+    win.removeEventListener = (type, listener) => void listeners.get(type)?.delete(listener);
+    const ids = Array.from({ length: n }, (_, k) => `img:${k}`);
+    win.services!.cornerstoneViewportService!.getCornerstoneViewport = () => ({
+      element: {} as HTMLElement,
+      ...(opts.type ? { type: opts.type } : {}),
+      ...(opts.camera ? { getCamera: opts.camera } : {}),
+      getCurrentImageId: () => ids[state.index],
+      getCurrentImageIdIndex: () => state.index,
+      getImageIds: () => ids,
+      setImageIdIndex: (k: number) => void (state.index = k),
+    });
+    (win.cornerstone as unknown as { utilities: unknown }).utilities = {
+      jumpToSlice: async (_el: unknown, o: { imageIndex: number }) => {
+        state.jumps.push(o.imageIndex);
+        if (opts.moves !== false) state.index = o.imageIndex;
+      },
+    };
+    /** What cornerstone dispatches when a viewport shows another image (or draws the same one again). */
+    const announce = (type: 'CORNERSTONE_STACK_NEW_IMAGE' | 'CORNERSTONE_VOLUME_NEW_IMAGE', viewportId = 'vp1') => {
+      for (const cb of listeners.get(type) ?? []) cb({ detail: { viewportId } } as unknown as Event);
+    };
+    return { state, announce, listenerCount: () => [...listeners.values()].reduce((sum, x) => sum + x.size, 0) };
+  }
+
+  it('goes to a slice of the active viewport and says when the request was out of range', async () => {
+    const { win } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const { state } = movableViewport(win, 56);
+    expect(await bridge.goToSlice(40)).toEqual({ index: 40, axis: 2, clamped: false });
+    expect(bridge.getCurrentSliceIndex()).toBe(40);
+    expect(await bridge.goToSlice(99)).toEqual({ index: 55, axis: 2, clamped: true });
+    expect(bridge.getCurrentSliceIndex()).toBe(55);
+    expect(await bridge.goToSlice(-3)).toEqual({ index: 0, axis: 2, clamped: true });
+    expect(state.index).toBe(0);
+    // A fraction goes to the nearest slice; that is not "out of range".
+    expect(await bridge.goToSlice(6.6)).toEqual({ index: 7, axis: 2, clamped: false });
+  });
+
+  it('stays on a slice somebody asked for right after an open, even the first one', async () => {
+    const { win } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const { state } = movableViewport(win, 10);
+    // An open puts the viewport on the middle slice and, for a moment, back on it when the viewer resets to slice 1.
+    await bridge.jumpToMiddleSlice();
+    expect(state.index).toBe(5);
+    await bridge.goToSlice(0);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(state.index).toBe(0);
+    expect(state.jumps).toEqual([5, 0]);
+  });
+
+  it('says in plain words why it cannot go to a slice', async () => {
+    const { win } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    // The base fake viewport has no element: nothing is drawn.
+    await expect(bridge.goToSlice(1)).rejects.toThrow('No image is shown in the viewer');
+    movableViewport(win, 56);
+    await expect(bridge.goToSlice(Number.NaN)).rejects.toThrow('not a number');
+    // A viewport that does not follow (it is being replaced).
+    movableViewport(win, 56, { moves: false });
+    bridge.goToSliceWaitMs = 200;
+    await expect(bridge.goToSlice(9)).rejects.toThrow('The viewer did not move to slice 10');
+  });
+
+  it('counts slices in the series grid on a volume viewport, whichever way the viewport numbers them', async () => {
+    const { win } = fakeOhif(GRID);
+    const { bridge } = bridgeWith(win);
+    // A coronal view looking along -y: the viewport numbers its slices against the voxel rows.
+    const view = { j: 3 };
+    const { state } = movableViewport(win, 3, {
+      type: 'orthographic',
+      camera: () => ({ viewPlaneNormal: [0, -1, 0], focalPoint: [1.5, view.j, 8] }),
+    });
+    const follow = () => (view.j = 3 - state.index);
+    const jump = (win.cornerstone!.utilities as { jumpToSlice(el: unknown, o: { imageIndex: number }): Promise<void> }).jumpToSlice;
+    win.cornerstone!.utilities!.jumpToSlice = async (el, o) => {
+      await jump(el, o);
+      follow();
+    };
+    expect(await bridge.goToSlice(1)).toEqual({ index: 1, axis: 1, clamped: false });
+    // Row 1 of 4 is the viewport's slice 2.
+    expect(state.jumps).toEqual([2]);
+    expect(await bridge.getViewPlane()).toMatchObject({ axis: 1, index: 1 });
+    expect(await bridge.goToSlice(7)).toEqual({ index: 3, axis: 1, clamped: true });
+    expect(state.jumps).toEqual([2, 0]);
+    // An oblique view has no slice number.
+    movableViewport(win, 3, { type: 'orthographic', camera: () => ({ viewPlaneNormal: [0.6, 0, 0.8], focalPoint: [1, 1, 8] }) });
+    await expect(bridge.goToSlice(1)).rejects.toThrow(/oblique/);
+  });
+
+  it('reports a slice change once, and not when the same slice is drawn again', () => {
+    const { win } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const { state, announce, listenerCount } = movableViewport(win, 56);
+    const seen: unknown[] = [];
+    const off = bridge.subscribe((e) => {
+      if (e.type === 'slice-changed') seen.push(e);
+    });
+    // Drawn again on the slice it was on when the caller subscribed: no event.
+    announce('CORNERSTONE_STACK_NEW_IMAGE');
+    expect(seen).toEqual([]);
+    state.index = 12;
+    announce('CORNERSTONE_STACK_NEW_IMAGE');
+    expect(seen).toEqual([{ type: 'slice-changed', index: 12, axis: 2 }]);
+    // More renders of slice 12, and a new image in a viewport that is not the active one.
+    announce('CORNERSTONE_STACK_NEW_IMAGE');
+    announce('CORNERSTONE_VOLUME_NEW_IMAGE');
+    state.index = 13;
+    announce('CORNERSTONE_STACK_NEW_IMAGE', 'another-viewport');
+    expect(seen).toHaveLength(1);
+    announce('CORNERSTONE_STACK_NEW_IMAGE');
+    expect(seen).toEqual([
+      { type: 'slice-changed', index: 12, axis: 2 },
+      { type: 'slice-changed', index: 13, axis: 2 },
+    ]);
+    off();
+    expect(listenerCount()).toBe(0);
+    state.index = 20;
+    announce('CORNERSTONE_STACK_NEW_IMAGE');
+    expect(seen).toHaveLength(2);
+  });
+
+  it('reports the slice of the viewport that becomes active, and the axis of a volume view', () => {
+    const { win, emit } = fakeOhif(GRID);
+    const { bridge } = bridgeWith(win);
+    const { state } = movableViewport(win, 3);
+    const seen: unknown[] = [];
+    bridge.subscribe((e) => {
+      if (e.type === 'slice-changed') seen.push(e);
+    });
+    // The person clicks into a sagittal viewport that shows column 2.
+    movableViewport(win, 4, { type: 'orthographic', camera: () => ({ viewPlaneNormal: [1, 0, 0], focalPoint: [2, 1.5, 8] }) });
+    emit('ACTIVE_VIEWPORT_ID_CHANGED');
+    expect(seen).toEqual([{ type: 'slice-changed', index: 2, axis: 0 }]);
+    // Activating it again changes nothing.
+    emit('ACTIVE_VIEWPORT_ID_CHANGED');
+    expect(seen).toHaveLength(1);
+    expect(state.index).toBe(0);
+  });
+
+  /** A hand-made segmentation on the 4 × 4 × 3 series: label 1 top left and label 2 top right of slice 1, more on slices 0 and 2. */
+  async function gridSegmentation(algorithm?: { name: string; version: string }) {
+    const fake = fakeOhif(GRID);
+    const { bridge } = bridgeWith(fake.win);
+    const labels = new Uint8Array(48);
+    labels.set([2, 2, 2, 2], 0);
+    labels.set([1, 1, 2, 2, 1, 1, 2, 2], 16);
+    labels.set([1, 1, 1, 1], 44);
+    const id = await bridge.writeLabelmap({
+      labels,
+      dims: GRID,
+      name: 'Organs',
+      segments: [
+        { index: 1, label: 'Liver' },
+        { index: 2, label: 'Spleen' },
+      ],
+      ...(algorithm ? { algorithm } : {}),
+    });
+    fake.calls.length = 0;
+    return { ...fake, bridge, id, labels };
+  }
+
+  it('fill-empty-and-same fills the label on one plane; other labels and planes stay byte-identical', async () => {
+    const { bridge, id, labels, calls } = await gridSegmentation();
+    const events: string[] = [];
+    bridge.subscribe((e) => events.push(e.type));
+    const out = await bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 1, plane: { axis: 2, index: 1 }, mask: MASK, mode: 'fill-empty-and-same' });
+    expect(out).toEqual({ segmentationId: id, changedVoxels: 4, addedSegment: false });
+    const back = await bridge.readSegmentation(id);
+    expect(Array.from(back.labels.slice(16, 32))).toEqual([1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 1, 1, 0, 0, 0, 0]);
+    expect(Array.from(back.labels.slice(0, 16))).toEqual(Array.from(labels.slice(0, 16)));
+    expect(Array.from(back.labels.slice(32))).toEqual(Array.from(labels.slice(32)));
+    // The viewer is told to repaint, and listeners hear of the change once.
+    expect(calls).toEqual([`modified:${id}`]);
+    expect(events).toEqual(['segmentations-changed']);
+    expect(bridge.listSegmentations().map((x) => x.segmentationId)).toEqual([id]);
+  });
+
+  it('replace makes the label on the plane exactly the mask; other planes stay byte-identical', async () => {
+    const { bridge, id, labels } = await gridSegmentation();
+    const out = await bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 1, plane: { axis: 2, index: 1 }, mask: MASK, mode: 'replace' });
+    expect(out.changedVoxels).toBe(8);
+    const back = await bridge.readSegmentation(id);
+    expect(Array.from(back.labels.slice(16, 32))).toEqual([0, 0, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0]);
+    expect(Array.from(back.labels.slice(0, 16))).toEqual(Array.from(labels.slice(0, 16)));
+    expect(Array.from(back.labels.slice(32))).toEqual(Array.from(labels.slice(32)));
+  });
+
+  it('writes a sagittal plane across the slices', async () => {
+    const { bridge, id, labels } = await gridSegmentation();
+    // Column 0 of every slice: 4 rows wide, 3 slices high.
+    await bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 2, plane: { axis: 0, index: 0 }, mask: new Uint8Array(12).fill(1), mode: 'replace' });
+    const back = await bridge.readSegmentation(id);
+    const expected = Uint8Array.from(labels);
+    for (let k = 0; k < 3; k++) for (let j = 0; j < 4; j++) expected[k * 16 + j * 4] = 2;
+    expect(Array.from(back.labels)).toEqual(Array.from(expected));
+  });
+
+  it('a write that changes nothing tells nobody', async () => {
+    const { bridge, id, calls } = await gridSegmentation();
+    const events: string[] = [];
+    bridge.subscribe((e) => events.push(e.type));
+    const out = await bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 1, plane: { axis: 2, index: 1 }, mask: new Uint8Array(16), mode: 'fill-empty-and-same' });
+    expect(out.changedVoxels).toBe(0);
+    expect(calls).toEqual([]);
+    expect(events).toEqual([]);
+  });
+
+  it('adds the segment with its name and colour when the label value is new, in the same segmentation', async () => {
+    const { bridge, id, calls, win } = await gridSegmentation();
+    const events: string[] = [];
+    bridge.subscribe((e) => events.push(e.type));
+    const out = await bridge.writePlaneIntoSegmentation({
+      segmentationId: id,
+      segmentValue: 7,
+      plane: { axis: 2, index: 2 },
+      mask: MASK,
+      mode: 'fill-empty-and-same',
+      segment: { label: 'Lesion', color: '#00ff80', labelListId: 'list-1', labelValue: 3 },
+    });
+    expect(out).toEqual({ segmentationId: id, changedVoxels: 8, addedSegment: true });
+    expect(bridge.listSegmentations()).toEqual([
+      {
+        segmentationId: id,
+        label: 'Organs',
+        segments: [
+          { index: 1, label: 'Liver' },
+          { index: 2, label: 'Spleen' },
+          { index: 7, label: 'Lesion' },
+        ],
+        displaySetInstanceUID: 'DS1',
+      },
+    ]);
+    expect(calls).toContain(`addSegment:${id}:7:Lesion:0,255,128,255`);
+    // The segment the person was painting with is still the active one.
+    expect(win.services!.segmentationService.getSegmentation(id)!.segments['1']).toMatchObject({ active: true });
+    expect(win.services!.segmentationService.getSegmentation(id)!.segments['7']).not.toHaveProperty('active');
+    expect(bridge.segmentLabelRefs(id).get(7)).toEqual({ labelListId: 'list-1', labelValue: 3 });
+    const back = await bridge.readSegmentation(id);
+    expect(Array.from(back.labels.slice(32))).toEqual([0, 0, 0, 0, 7, 7, 7, 7, 7, 7, 7, 7, 1, 1, 1, 1]);
+    // One event for the whole change, however many the viewer sent.
+    expect(events).toEqual(['segmentations-changed']);
+    // Without a name the viewer's own naming is used.
+    await bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 9, plane: { axis: 2, index: 0 }, mask: MASK, mode: 'replace' });
+    expect(bridge.listSegmentations()[0]!.segments.at(-1)).toEqual({ index: 9, label: 'Segment 9' });
+  });
+
+  it('refuses a stale segmentation id, a bad label value or a wrong mask in plain words, and writes nothing', async () => {
+    const { bridge, id, labels, calls } = await gridSegmentation();
+    const write = (over: Record<string, unknown>) =>
+      bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 1, plane: { axis: 2, index: 1 }, mask: MASK, mode: 'replace', ...over } as Parameters<typeof bridge.writePlaneIntoSegmentation>[0]);
+    // An id from before the viewer restarted.
+    await expect(write({ segmentationId: 'seg-from-before' })).rejects.toThrow('The viewer no longer has this segmentation (it was removed, or the study was opened again).');
+    await expect(write({ segmentValue: 0 })).rejects.toThrow(/whole number from 1/);
+    await expect(write({ segmentValue: 1.5 })).rejects.toThrow(/whole number from 1/);
+    await expect(write({ segmentValue: 300 })).rejects.toThrow(/up to 255/);
+    await expect(write({ mode: 'overwrite' })).rejects.toThrow(/mode/);
+    await expect(write({ mask: [1, 1] })).rejects.toThrow(/Mask is 2 pixels/);
+    await expect(write({ plane: { axis: 2, index: 3 } })).rejects.toThrow(/outside the volume/);
+    // A new label value with a bad mask: the segment is not added either.
+    await expect(write({ segmentValue: 5, mask: [1] })).rejects.toThrow(/Mask is 1 pixels/);
+    expect(bridge.listSegmentations()[0]!.segments.map((x) => x.index)).toEqual([1, 2]);
+    expect(Array.from((await bridge.readSegmentation(id)).labels)).toEqual(Array.from(labels));
+    expect(calls).toEqual([]);
+  });
+
+  it('removes a segmentation: gone from the list, one event, its images freed; an unknown id is a quiet false', async () => {
+    const { bridge, id, calls, freed } = await gridSegmentation({ name: 'OrganNet', version: '1' });
+    const events: string[] = [];
+    bridge.subscribe((e) => events.push(e.type));
+    expect(bridge.removeSegmentation(id)).toBe(true);
+    expect(bridge.listSegmentations()).toEqual([]);
+    // The viewer announces a removal twice; listeners hear of it once.
+    expect(events).toEqual(['segmentations-changed']);
+    expect(calls).toEqual([`remove:${id}`]);
+    expect(freed).toEqual([`${id}:img:0`, `${id}:img:1`, `${id}:img:2`]);
+    // Already gone (or an id from before the viewer restarted).
+    expect(bridge.removeSegmentation(id)).toBe(false);
+    expect(events).toHaveLength(1);
+    await expect(bridge.segmentOrigins(id)).rejects.toThrow('Segmentation not found');
+  });
+
+  it('marks a scratch segmentation in the list', async () => {
+    const { win } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    const id = await bridge.writeLabelmap({ labels: new Uint8Array(12), dims: [3, 2, 2], name: 'Preview', segments: [{ index: 1, label: 'Preview' }], scratch: true });
+    const kept = await bridge.writeLabelmap({ labels: new Uint8Array(12), dims: [3, 2, 2], name: 'Mine', segments: [{ index: 1, label: 'Liver' }] });
+    expect(bridge.listSegmentations().map((x) => [x.segmentationId, x.scratch])).toEqual([
+      [id, true],
+      [kept, undefined],
+    ]);
+    bridge.removeSegmentation(id);
+    expect(bridge.listSegmentations().map((x) => x.scratch)).toEqual([undefined]);
+  });
+
+  it('a plane a tool wrote is SEMIAUTOMATIC until a person edits it; hand-drawn segments stay as the viewer writes them', async () => {
+    const { bridge, id, segImages, emit } = await gridSegmentation();
+    const sam = { name: 'SAM 2.1 Tiny', version: '2.1' };
+    await bridge.writePlaneIntoSegmentation({
+      segmentationId: id,
+      segmentValue: 1,
+      plane: { axis: 2, index: 1 },
+      mask: MASK,
+      mode: 'fill-empty-and-same',
+      origin: 'semiautomatic',
+      algorithm: sam,
+    });
+    let origins = await bridge.segmentOrigins(id);
+    expect(origins.get(1)).toEqual({ type: 'SEMIAUTOMATIC', algorithm: { ...sam, type: 'SEMIAUTOMATIC' } });
+    // Segment 2 was drawn by hand: no origin recorded, the viewer's MANUAL stands.
+    expect(origins.has(2)).toBe(false);
+    // The person paints one more liver voxel; the viewer announces it.
+    segImages[`${id}:img:1`]![12] = 1;
+    emit('SEGMENTATION_DATA_MODIFIED', { segmentationId: id });
+    origins = await bridge.segmentOrigins(id);
+    expect(origins.get(1)).toEqual({ type: 'SEMIAUTOMATIC', algorithm: { ...sam, type: 'SEMIAUTOMATIC' }, edited: true });
+    // Kept again by the tool: untouched from there on.
+    await bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 1, plane: { axis: 2, index: 0 }, mask: MASK, mode: 'fill-empty-and-same', origin: 'semiautomatic', algorithm: sam });
+    expect((await bridge.segmentOrigins(id)).get(1)).toEqual({ type: 'SEMIAUTOMATIC', algorithm: { ...sam, type: 'SEMIAUTOMATIC' } });
+  });
+
+  it('a tool plane in a model result is SEMIAUTOMATIC; the untouched model segments stay AUTOMATIC', async () => {
+    const model = { name: 'OrganNet', version: '2.3.1' };
+    const { bridge, id } = await gridSegmentation(model);
+    expect([...(await bridge.segmentOrigins(id)).values()].map((o) => o.type)).toEqual(['AUTOMATIC', 'AUTOMATIC']);
+    await bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 1, plane: { axis: 2, index: 1 }, mask: MASK, mode: 'fill-empty-and-same', origin: 'semiautomatic' });
+    const origins = await bridge.segmentOrigins(id);
+    expect(origins.get(1)).toEqual({ type: 'SEMIAUTOMATIC', algorithm: { name: 'Interactive tool', version: 'unknown', type: 'SEMIAUTOMATIC' } });
+    expect(origins.get(2)).toEqual({ type: 'AUTOMATIC', algorithm: model });
+    // Replacing over the spleen changes it: edited model output.
+    await bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 1, plane: { axis: 2, index: 1 }, mask: MASK, mode: 'replace', origin: 'semiautomatic' });
+    expect((await bridge.segmentOrigins(id)).get(2)).toEqual({ type: 'SEMIAUTOMATIC', algorithm: model });
+    // A plane written without an origin (drawn, or a preview) records nothing new.
+    await bridge.writePlaneIntoSegmentation({ segmentationId: id, segmentValue: 2, plane: { axis: 2, index: 2 }, mask: MASK, mode: 'fill-empty-and-same' });
+    expect((await bridge.segmentOrigins(id)).get(2)).toEqual({ type: 'SEMIAUTOMATIC', algorithm: model });
+  });
+});
+
+describe('OhifBridge: the measurement list', () => {
+  /** A fake viewer on a 4 × 4 × 3 grid (1 × 1 × 2 mm, slices going down from z = 10) holding these measurements. */
+  function withMeasurements(list: Array<Record<string, unknown>>) {
+    const { win, ds } = fakeOhif([4, 4, 3]);
+    win.services!.measurementService = { EVENTS: {}, subscribe: () => ({ unsubscribe: () => {} }), getMeasurements: () => list };
+    return { bridge: bridgeWith(win).bridge, ds };
+  }
+  /** What OHIF 3.13 holds for a mark drawn on a slice (the parts the bridge reads, plus identifiers it must not pass on). */
+  const onSlice = (k: number, more: Record<string, unknown> = {}) => ({
+    uid: `m${k}`,
+    toolName: 'Length',
+    label: '',
+    displaySetInstanceUID: 'DS1',
+    SOPInstanceUID: '1.2.3.4',
+    referenceSeriesUID: '1.2.3',
+    referenceStudyUID: '1.2',
+    referencedImageId: `img:${k}`,
+    metadata: { viewPlaneNormal: [0, 0, -1], referencedImageId: `img:${k}`, FrameOfReferenceUID: '1.2.9' },
+    points: [
+      [0, 1, 10 - 2 * k],
+      [3, 2, 10 - 2 * k],
+    ],
+    displayText: { primary: ['37.9 mm'], secondary: ['S: 1 I: 3'] },
+    data: { [`imageId:img:${k}`]: { length: 37.93, unit: 'mm', statsArray: [{ name: 'length', value: 37.93 }] } },
+    ...more,
+  });
+
+  it('gives the value text the viewer shows, whatever shape the viewer keeps it in', () => {
+    const { bridge } = withMeasurements([
+      onSlice(0),
+      onSlice(0, { displayText: { primary: ['1104 mm²', 'Max: 236 HU'], secondary: [] } }),
+      onSlice(0, { displayText: ['12.5 mm', '(axial)'] }),
+      onSlice(0, { displayText: '8 mm' }),
+      onSlice(0, { displayText: undefined }),
+      onSlice(0, { displayText: { primary: '5 mm' } }),
+      onSlice(0, { displayText: { primary: [{ nested: true }, '7 mm', 3] } }),
+      onSlice(0, { displayText: {} }),
+      onSlice(0, { displayText: [{ a: 1 }] }),
+      onSlice(0, { displayText: null }),
+    ]);
+    const rows = bridge.listMeasurements();
+    expect(rows.map((r) => r.text)).toEqual(['37.9 mm', '1104 mm² Max: 236 HU', '12.5 mm (axial)', '8 mm', '', '5 mm', '7 mm 3', '', '', '']);
+    // The viewer's second line stays apart from the value.
+    expect(rows[0]!.secondary).toEqual(['S: 1 I: 3']);
+    expect(rows[1]!.secondary).toEqual([]);
+    expect(rows[2]!.secondary).toBeUndefined();
+    expect(JSON.stringify(rows)).not.toContain('[object Object]');
+    // The fields from before are unchanged.
+    expect(rows[0]).toMatchObject({ uid: 'm0', toolName: 'Length', label: '', text: '37.9 mm' });
+  });
+
+  it('says which slice and plane a mark is on, counted like the current slice', () => {
+    const { bridge } = withMeasurements([
+      onSlice(2),
+      // Drawn on a coronal view of the volume: the viewer names no image, only the view direction and the points.
+      onSlice(0, { uid: 'cor', referencedImageId: undefined, metadata: { viewPlaneNormal: [0, -1, 0] }, points: [[1, 3, 8], [2, 3, 6]] }),
+      onSlice(0, { uid: 'sag', referencedImageId: undefined, metadata: { viewPlaneNormal: [1, 0, 0] }, points: [[2, 1, 8], [2, 3, 6]] }),
+      onSlice(0, { uid: 'obl', referencedImageId: undefined, metadata: { viewPlaneNormal: [0, Math.SQRT1_2, Math.SQRT1_2] }, points: [[2, 1, 8], [2, 3, 6]] }),
+      // An older viewer build: an image but no view direction. A slice of the series is the plane.
+      onSlice(1, { uid: 'bare', metadata: {} }),
+    ]);
+    const rows = bridge.listMeasurements();
+    expect(rows.map((r) => [r.uid, r.sliceIndex, r.plane])).toEqual([
+      ['m2', 2, 'axial'],
+      ['cor', 3, 'coronal'],
+      ['sag', 2, 'sagittal'],
+      ['obl', undefined, 'oblique'],
+      ['bare', 1, 'axial'],
+    ]);
+  });
+
+  it('leaves slice and plane out when they cannot be told, and still lists the mark', () => {
+    const { bridge } = withMeasurements([
+      // On a series the viewer no longer has.
+      onSlice(1, { uid: 'gone', displaySetInstanceUID: 'DS-old' }),
+      // An image that is not in the series, and nothing else to go by.
+      onSlice(1, { uid: 'lost', referencedImageId: 'img:99', metadata: {}, points: undefined }),
+      // A point outside the volume.
+      onSlice(0, { uid: 'out', referencedImageId: undefined, metadata: { viewPlaneNormal: [0, -1, 0] }, points: [[1, 40, 8]] }),
+    ]);
+    const rows = bridge.listMeasurements();
+    expect(rows.map((r) => [r.uid, r.text, r.sliceIndex, r.plane])).toEqual([
+      ['gone', '37.9 mm', undefined, undefined],
+      ['lost', '37.9 mm', undefined, undefined],
+      ['out', '37.9 mm', undefined, 'coronal'],
+    ]);
+  });
+
+  it('gives the numbers behind the text, with their units', () => {
+    const roi = { Modality: 'CT', area: 1103.94, mean: 3.52, max: 236.3, min: 0, stdDev: 20.13, areaUnit: 'mm²', modalityUnit: 'HU', pointsInShape: [] };
+    const { bridge } = withMeasurements([
+      onSlice(0),
+      onSlice(0, { toolName: 'EllipticalROI', data: { 'imageId:img:0': roi } }),
+      onSlice(0, { toolName: 'Bidirectional', data: { 'imageId:img:0': { length: 66.2, width: 44.1, unit: 'mm', widthUnit: 'mm' } } }),
+      // Drawn on a reformatted view: the viewer files the numbers under the volume.
+      onSlice(0, { referencedImageId: undefined, data: { 'volumeId:vol1': { length: 92.75, unit: 'mm' } } }),
+      // Not worked out yet (the viewer shows "NaN"), no numbers at all, and a mark with no numbers kept.
+      onSlice(0, { toolName: 'EllipticalROI', data: { 'volumeId:vol1': { Modality: 'CT', area: NaN, mean: null, max: undefined } } }),
+      onSlice(0, { data: {} }),
+      onSlice(0, { data: undefined }),
+      // No unit from the viewer: none is made up.
+      onSlice(0, { data: { 'imageId:img:0': { length: 12 } } }),
+    ]);
+    const rows = bridge.listMeasurements();
+    expect(rows.map((r) => r.values)).toEqual([
+      [{ name: 'Length', value: 37.93, unit: 'mm' }],
+      [
+        { name: 'Area', value: 1103.94, unit: 'mm²' },
+        { name: 'Mean', value: 3.52, unit: 'HU' },
+        { name: 'SD', value: 20.13, unit: 'HU' },
+        { name: 'Max', value: 236.3, unit: 'HU' },
+      ],
+      [
+        { name: 'Length', value: 66.2, unit: 'mm' },
+        { name: 'Width', value: 44.1, unit: 'mm' },
+      ],
+      [{ name: 'Length', value: 92.75, unit: 'mm' }],
+      [],
+      [],
+      [],
+      [{ name: 'Length', value: 12, unit: '' }],
+    ]);
+  });
+
+  it('passes on no identifier of the study, series or image', () => {
+    const { bridge } = withMeasurements([onSlice(1)]);
+    const [row] = bridge.listMeasurements();
+    expect(Object.keys(row!).sort()).toEqual(['label', 'plane', 'secondary', 'sliceIndex', 'text', 'toolName', 'uid', 'values']);
+    const text = JSON.stringify(row);
+    for (const id of ['DS1', '1.2.3.4', '1.2.3', '1.2.9', 'img:1']) expect(text).not.toContain(id);
+  });
+
+  it('is an empty list when the viewer has no measurement service', () => {
+    const { win } = fakeOhif();
+    expect(bridgeWith(win).bridge.listMeasurements()).toEqual([]);
   });
 });

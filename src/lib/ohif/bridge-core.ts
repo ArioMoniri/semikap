@@ -156,6 +156,63 @@ export function dropPreviewLabels(labels: Uint8Array | Uint16Array, segmentIndic
   return cleared;
 }
 
+/** One number the viewer worked out for a measurement. */
+export interface MeasurementValue {
+  /** Plain name: Length, Width, Area, Mean, SD or Max. */
+  name: string;
+  value: number;
+  /** As the viewer gives it ("mm", "mm²", "HU"); empty when it gives none. */
+  unit: string;
+}
+
+/**
+ * The text the viewer shows for a measurement. OHIF 3.13 keeps it as
+ * `{ primary: string[], secondary: string[] }` (the value, then the series
+ * and image number); older builds kept an array of lines or one string.
+ * Anything that is not text or a number is left out, never printed as an
+ * object.
+ */
+export function measurementText(displayText: unknown): { text: string; secondary?: string[] } {
+  const lines = (v: unknown): string[] =>
+    (Array.isArray(v) ? v : [v]).filter((x): x is string | number => typeof x === 'string' || typeof x === 'number').map(String);
+  if (displayText && typeof displayText === 'object' && !Array.isArray(displayText)) {
+    const { primary, secondary } = displayText as { primary?: unknown; secondary?: unknown };
+    return { text: lines(primary).join(' '), ...(secondary === undefined ? {} : { secondary: lines(secondary) }) };
+  }
+  return { text: lines(displayText).join(' ') };
+}
+
+/** Which statistics of a measurement are passed on, under which name, and where the viewer keeps each unit. */
+const MEASUREMENT_STATS: ReadonlyArray<[field: string, name: string, unitField: string]> = [
+  ['length', 'Length', 'unit'],
+  ['width', 'Width', 'widthUnit'],
+  ['area', 'Area', 'areaUnit'],
+  ['mean', 'Mean', 'modalityUnit'],
+  ['stdDev', 'SD', 'modalityUnit'],
+  ['max', 'Max', 'modalityUnit'],
+];
+
+/**
+ * The numbers behind a measurement, from the statistics the viewer keeps per
+ * image (or per volume, for a mark drawn on a reformatted view): length and
+ * width for line tools; area, mean, SD and max for regions. Numbers the viewer
+ * has not worked out are left out.
+ */
+export function measurementValues(stats: unknown): MeasurementValue[] {
+  if (!stats || typeof stats !== 'object') return [];
+  for (const entry of Object.values(stats as Record<string, unknown>)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const e = entry as Record<string, unknown>;
+    const values = MEASUREMENT_STATS.flatMap(([field, name, unitField]) => {
+      const value = e[field];
+      if (typeof value !== 'number' || !Number.isFinite(value)) return [];
+      return [{ name, value, unit: typeof e[unitField] === 'string' ? (e[unitField] as string) : '' }];
+    });
+    if (values.length) return values;
+  }
+  return [];
+}
+
 /** Inverse of the voxel→LPS affine for a {@link VolumeGeometry}. */
 export function worldToVoxel(g: VolumeGeometry, p: readonly number[]): Vec3 {
   const d = g.direction;

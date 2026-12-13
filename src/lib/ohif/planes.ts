@@ -31,10 +31,10 @@ export interface ViewPlane extends PlaneRef {
 const ALIGNED = 0.99;
 
 /**
- * The volume plane a viewport camera shows, or null when the view is oblique
- * to the voxel grid or the focal point lies outside the volume.
+ * The voxel axis a view direction looks along and the anatomical name of the
+ * planes it shows, or null when the direction is oblique to the voxel grid.
  */
-export function planeFromCamera(g: VolumeGeometry, viewPlaneNormal: readonly number[], focalPoint: readonly number[]): ViewPlane | null {
+export function normalAxis(g: VolumeGeometry, viewPlaneNormal: readonly number[]): Pick<ViewPlane, 'axis' | 'orientation'> | null {
   const n = viewPlaneNormal;
   const len = Math.hypot(n[0]!, n[1]!, n[2]!);
   if (!(len > 0)) return null;
@@ -49,13 +49,22 @@ export function planeFromCamera(g: VolumeGeometry, viewPlaneNormal: readonly num
     }
   }
   if (best < ALIGNED) return null;
-  const index = Math.round(worldToVoxel(g, focalPoint)[axis]);
-  if (index < 0 || index >= g.dims[axis]) return null;
   // Patient-space name: LPS x → sagittal, y → coronal, z → axial.
   const ax = [Math.abs(n[0]!), Math.abs(n[1]!), Math.abs(n[2]!)];
   const major = ax.indexOf(Math.max(...ax));
-  const orientation: SamPromptAxis = major === 0 ? 'sagittal' : major === 1 ? 'coronal' : 'axial';
-  return { axis, index, orientation };
+  return { axis, orientation: major === 0 ? 'sagittal' : major === 1 ? 'coronal' : 'axial' };
+}
+
+/**
+ * The volume plane a viewport camera shows, or null when the view is oblique
+ * to the voxel grid or the focal point lies outside the volume.
+ */
+export function planeFromCamera(g: VolumeGeometry, viewPlaneNormal: readonly number[], focalPoint: readonly number[]): ViewPlane | null {
+  const along = normalAxis(g, viewPlaneNormal);
+  if (!along) return null;
+  const index = Math.round(worldToVoxel(g, focalPoint)[along.axis]);
+  if (index < 0 || index >= g.dims[along.axis]) return null;
+  return { ...along, index };
 }
 
 /** In-plane axes (u = columns, v = rows of the 2D image) for a plane normal. */
@@ -105,6 +114,79 @@ export function insertPlane(
     const row = base + y * dv;
     for (let x = 0; x < width; x++) labels[row + x * du] = mask[x + width * y] ? value : 0;
   }
+}
+
+/**
+ * How a mask is merged into a plane that may already hold labels:
+ *
+ *  - `fill-empty-and-same`: voxels under the mask that are empty become the
+ *    label; nothing else changes. No voxel of any label is ever cleared.
+ *  - `replace`: afterwards the label covers exactly the mask on that plane.
+ *    Voxels under the mask become the label whatever was there (another
+ *    label is overwritten); voxels of the label outside the mask are cleared;
+ *    other labels outside the mask stay. An empty mask clears the label.
+ */
+export type PlaneWriteMode = 'fill-empty-and-same' | 'replace';
+
+/** A label volume kept as one array per slice, the way OHIF keeps a labelmap: `slices[k]` holds slice k, x fastest. */
+export type LabelSlices = ReadonlyArray<{ [i: number]: number; length: number } | undefined>;
+
+/**
+ * Throws unless `mask` is the size of `plane` and every slice the plane
+ * crosses is in `slices`. Changes nothing.
+ */
+export function checkPlaneWrite(slices: LabelSlices, dims: Vec3, plane: PlaneRef, mask: ArrayLike<number>): void {
+  const { width, height } = planeOffsets(dims, plane);
+  if (mask.length !== width * height) throw new Error(`Mask is ${mask.length} pixels, the plane is ${width} × ${height}`);
+  const per = dims[0] * dims[1];
+  // An axial plane lies in one slice; the other two cross every slice.
+  const needed = plane.axis === 2 ? [plane.index] : Array.from({ length: dims[2] }, (_, k) => k);
+  for (const k of needed) {
+    if ((slices[k]?.length ?? 0) < per) throw new Error(`Slice ${k + 1} of the label volume is not available`);
+  }
+}
+
+/**
+ * Merge a 2D mask (non-zero = inside) into one plane of a label volume kept
+ * as one array per slice. The mask is the plane's image, row by row
+ * ({@link planeSize}). Everything is checked before the first voxel is
+ * written ({@link checkPlaneWrite}), so a call that throws has changed
+ * nothing. Returns the number of voxels that changed.
+ */
+export function writePlaneIntoSlices(
+  slices: LabelSlices,
+  dims: Vec3,
+  plane: PlaneRef,
+  mask: ArrayLike<number>,
+  value: number,
+  mode: PlaneWriteMode
+): number {
+  checkPlaneWrite(slices, dims, plane, mask);
+  const { base, du, dv, width, height } = planeOffsets(dims, plane);
+  const per = dims[0] * dims[1];
+  let changed = 0;
+  for (let y = 0; y < height; y++) {
+    const row = base + y * dv;
+    for (let x = 0; x < width; x++) {
+      const o = row + x * du;
+      const k = Math.floor(o / per);
+      const target = slices[k]!;
+      const i = o - k * per;
+      const current = target[i]!;
+      const inside = !!mask[x + width * y];
+      let next = current;
+      if (inside) {
+        if (mode === 'replace' || current === 0) next = value;
+      } else if (mode === 'replace' && current === value) {
+        next = 0;
+      }
+      if (next !== current) {
+        target[i] = next;
+        changed++;
+      }
+    }
+  }
+  return changed;
 }
 
 /** Annotation labels that mark a point prompt as negative (exclude). */

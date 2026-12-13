@@ -62,6 +62,63 @@ describe('segment provenance', () => {
   });
 });
 
+describe('a tool write into one segment', () => {
+  const model = { name: 'Net', version: '1.0' };
+  const sam = { name: 'SAM', version: '2.1.0', type: 'SEMIAUTOMATIC' as const };
+
+  it('is SEMIAUTOMATIC with the tool as its algorithm, and says nothing about segments nobody recorded', () => {
+    const p = new SegmentProvenance();
+    // A segmentation drawn by hand: segment 2 was painted, then a tool filled segment 1.
+    p.recordSegmentWrite('s', 1, sam, new Uint8Array([1, 1, 2, 0]));
+    expect(p.needsLabels('s')).toBe(false);
+    const o = p.origins('s', [1, 2]);
+    expect(o.get(1)).toEqual({ type: 'SEMIAUTOMATIC', algorithm: sam });
+    // Left as the viewer writes it (MANUAL for its brush).
+    expect(o.has(2)).toBe(false);
+  });
+
+  it('is marked edited once a person changes that segment, not when another segment changes', () => {
+    const p = new SegmentProvenance();
+    p.recordSegmentWrite('s', 1, sam, new Uint8Array([1, 1, 2, 0]));
+    p.markModified('s');
+    expect(p.needsLabels('s')).toBe(true);
+    expect(p.origins('s', [1], new Uint8Array([1, 1, 2, 2])).get(1)).toEqual({ type: 'SEMIAUTOMATIC', algorithm: sam });
+    expect(p.origins('s', [1], new Uint8Array([1, 0, 2, 0])).get(1)).toEqual({ type: 'SEMIAUTOMATIC', algorithm: sam, edited: true });
+    // Unreadable labels count as edited.
+    expect(p.origins('s', [1]).get(1)).toEqual({ type: 'SEMIAUTOMATIC', algorithm: sam, edited: true });
+    // The tool writes again: the record starts over from what is there now.
+    p.recordSegmentWrite('s', 1, sam, new Uint8Array([1, 0, 2, 0]));
+    expect(p.origins('s', [1], new Uint8Array([1, 0, 2, 0])).get(1)).toEqual({ type: 'SEMIAUTOMATIC', algorithm: sam });
+  });
+
+  it('keeps the model as the origin of the other segments of a model result', () => {
+    const p = new SegmentProvenance();
+    p.recordWrite('s', model, new Uint8Array([1, 2, 0, 0]), [1, 2]);
+    p.recordSegmentWrite('s', 1, sam, new Uint8Array([1, 2, 1, 0]));
+    p.recordSegmentWrite('s', 4, sam, new Uint8Array([1, 2, 1, 4]));
+    p.markModified('s');
+    const o = p.origins('s', [1, 2, 3, 4], new Uint8Array([1, 2, 1, 4]));
+    expect(o.get(1)).toEqual({ type: 'SEMIAUTOMATIC', algorithm: sam });
+    expect(o.get(2)).toEqual({ type: 'AUTOMATIC', algorithm: model });
+    expect(o.get(3)).toEqual({ type: 'MANUAL' });
+    expect(o.get(4)).toEqual({ type: 'SEMIAUTOMATIC', algorithm: sam });
+    expect(p.algorithmOf('s')).toBe(model);
+    // The model's own segment, edited by hand, reads as before.
+    expect(p.origins('s', [2], new Uint8Array([1, 0, 1, 4])).get(2)).toEqual({ type: 'SEMIAUTOMATIC', algorithm: model });
+  });
+
+  it('is replaced by a later whole-volume write and forgotten with the segmentation', () => {
+    const p = new SegmentProvenance();
+    p.recordSegmentWrite('s', 1, sam, new Uint8Array([1, 0]));
+    expect(p.algorithmOf('s')).toBeUndefined();
+    p.recordWrite('s', model, new Uint8Array([1, 1]), [1]);
+    expect(p.origins('s', [1]).get(1)).toEqual({ type: 'AUTOMATIC', algorithm: model });
+    p.recordSegmentWrite('s', 1, sam, new Uint8Array([1, 1]));
+    p.forget('s');
+    expect(p.origins('s', [1]).size).toBe(0);
+  });
+});
+
 describe('DICOM-SEG segment origins', () => {
   it('writes type, name and the algorithm identification macro', () => {
     const ds: Record<string, unknown> = {
