@@ -666,20 +666,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   differ from a single run on the same file; on the real chest CT (stored LPS) a stand-in model
   asking for RAS input differed in 126,812 voxels. Batch runs now read the file with the viewer's
   reader, turn it as Review does, and put the labels back on the image's own grid before scoring;
-  a batch run now gives the single run's mask voxel for voxel. Run again: batch results and
-  comparisons from Run on images for models whose settings ask for an orientation other than
-  "native" (RAS, LPS…), on files stored in another orientation. Models set to "native" are not
-  affected.
+  a batch run now gives the single run's mask voxel for voxel. The reference mask of a batch case
+  was also read in its stored voxel order; it is now read through its affine, as Score cases
+  reads a mask file, and a mask stored in another voxel order of the image's grid scores the same
+  as the original (a chest CT reference re-stored PIR was off by 133,800 voxels). A reference on
+  another grid is not scored, and the case says so. Run again: batch results and comparisons from
+  Run on images for models whose settings ask for an orientation other than "native" (RAS,
+  LPS…), on files stored in another orientation, and batch cases whose reference was stored in
+  another voxel order than the image.
 - **Evaluate scores a model under its saved label mapping (#170).** Score cases and batch runs
   ignored the mapping saved in Review › Run, so a model could be named one way in Review and
   scored another way in Evaluate. Under the active label list they now apply it, by label name
   as Review does: merged model labels are scored as one list label, labels left out are not
   scored, and the score table shows the list's names. A saved mapping that is out of date (the
   list or the model's labels changed) is never applied: scoring or the run stops and says so in
-  one sentence, as Review asks again before it runs. With no mapping saved, the model's own
-  labels are scored and Run on images says so before you run. Each result records the mapping it
-  was scored under (the list's name and label names only). Run again: evaluations of models with
-  a saved mapping.
+  one sentence, as Review asks again before it runs. With no mapping saved, the model's labels
+  are matched to the list by name in both, and both say so in the same line. A batch scored each
+  model on every label either model gave, so a mapped model paired with an unmapped one got Dice
+  1 for labels it never gives (a mean of 0.841 instead of 0.602); each model is now scored on the
+  reference's labels and its own. Each result records the mapping it was scored under (the list's
+  name and label names only). Run again: evaluations of models with a saved mapping, and batch
+  runs under a label list.
 - **Evaluate reads a DICOM-SEG reference correctly (#174).** A DICOM-SEG given as the reference
   in Score cases was read in frame order, ignoring where each frame lies, and an 8-bit SEG was read
   as FRACTIONAL, so the LABELMAP SEG that TAMIAS itself exports came out empty: the same model

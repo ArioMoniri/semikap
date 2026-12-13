@@ -75,7 +75,7 @@ import { scorePrerequisites } from '../lib/ui/prerequisites';
 import { alphaOptions } from '../lib/ui/options-summary';
 import { RESULTS_TEMPLATE } from '../lib/ui/templates';
 import { addExampleResults } from '../lib/benchmark/example-import';
-import { mappedResult } from '../lib/benchmark/batch-pair';
+import { scoringPair, scoringPrediction } from '../lib/benchmark/batch-pair';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
 import { Button } from './ui/Button';
 import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
@@ -150,18 +150,6 @@ async function runScoring(input: ScoreInputs, signal: AbortSignal): Promise<Mult
   } finally {
     worker.terminate();
   }
-}
-
-function uniqueLabels(mask: Uint8Array, cap = 64): number[] {
-  const set = new Set<number>();
-  for (let i = 0; i < mask.length; i++) {
-    const v = mask[i]!;
-    if (v !== 0) {
-      set.add(v);
-      if (set.size >= cap) break;
-    }
-  }
-  return [...set].sort((a, b) => a - b);
 }
 
 function download(name: string, text: string, type: string): void {
@@ -1006,24 +994,19 @@ export function BenchmarkWorkspace({
             elapsedMs: result!.elapsedMs,
             names: model?.manifest.output.labels as LabelNames | undefined,
           };
-      // The model's result under the label mapping saved for it in Review is the list's labels (#170).
-      const mapped = !predSegId && model ? await mappedResult(profileId!, model, scoringList, raw.mask) : null;
-      // Under a label schema both sides are mapped onto its values first.
-      let pred = mapped ? { ...raw, mask: mapped.mask, names: mapped.names } : raw;
-      let ref = { mask: reference.mask, names: reference.segmentNames as LabelNames | undefined };
-      if (labelSchema) {
-        const [p, r] = alignToLabelSchema(
-          [
-            { mask: pred.mask, ...(pred.names ? { names: pred.names } : {}) },
-            { mask: reference.mask, ...(reference.segmentNames ? { names: reference.segmentNames } : {}) },
-          ],
-          labelSchema
-        );
-        pred = { ...pred, mask: p!.mask, names: p!.names };
-        ref = { mask: r!.mask, names: r!.names };
-      }
-      const labelSet = new Set<number>([...uniqueLabels(ref.mask), ...uniqueLabels(pred.mask)]);
-      const labels = [...labelSet].sort((a, b) => a - b);
+      // The model's result under the label mapping saved for it in Review is the list's labels (#170);
+      // with none saved, its own labels, matched to the list by name as the batch matches them.
+      const prepared = !predSegId && model ? await scoringPrediction(profileId!, model, scoringList, raw.mask) : null;
+      const mapped = prepared?.record ? { record: prepared.record } : null;
+      // Under a label schema both sides are mapped onto its values first (the batch scores the same way).
+      const pair = scoringPair(
+        { mask: prepared?.mask ?? raw.mask, ...((prepared?.names ?? raw.names) ? { names: prepared?.names ?? raw.names } : {}) },
+        { mask: reference.mask, ...(reference.segmentNames ? { names: reference.segmentNames } : {}) },
+        labelSchema
+      );
+      const pred = { ...raw, mask: pair.pred.mask, names: pair.pred.names };
+      const ref = pair.ref;
+      const labels = pair.labels;
       const t0 = performance.now();
       const metrics = await runScoring({
         refMask: ref.mask,
@@ -1077,7 +1060,8 @@ export function BenchmarkWorkspace({
       setLastScore({ result: metrics, names: [pred.names, ref.names] });
       setNotice(
         `Scored ${count(labels.length, 'label')}: mean Dice ${fmt(metrics.macroDice)}. Saved to the leaderboard.` +
-          (mapped ? ` Scored as ${mapped.record.list} labels, with the saved label mapping.` : '')
+          (mapped ? ` Scored as ${mapped.record.list} labels, with the saved label mapping.` : '') +
+          (prepared?.note ? ` ${prepared.note}` : '')
       );
     } catch (e) {
       if (e instanceof ScoringCancelled) setNotice('Scoring cancelled. Nothing was saved.');

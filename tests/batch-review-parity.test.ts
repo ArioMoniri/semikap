@@ -64,7 +64,7 @@ vi.mock('../src/lib/state/profile-data', async (importOriginal) => {
 });
 
 const { parseManifest } = await import('../src/lib/inference/manifest');
-const { modelInput, affineSpacing, lpsAffineToRas } = await import('../src/lib/inference/orientation');
+const { modelInput, affineSpacing, lpsAffineToRas, reorientVolume } = await import('../src/lib/inference/orientation');
 const { readNifti } = await import('../src/lib/ohif/volume-readers');
 const { volumeToDicomSeries } = await import('../src/lib/ohif/nifti-to-dicom');
 const { geometryFromImagePlanes, geometryToAffine, affineRasToLps } = await import('../src/lib/ohif/geometry');
@@ -74,7 +74,9 @@ const { EXAMPLE_LABEL_SCHEMAS } = await import('../src/lib/labels/examples');
 const { parseLabelSchema } = await import('../src/lib/labels/schema');
 const lists = await import('../src/lib/labels/lists');
 const { writeNifti1Uint8 } = await import('../src/lib/export/nifti');
-const { runModelPair } = await import('../src/lib/benchmark/batch-pair');
+const { runModelPair, scoringPrediction } = await import('../src/lib/benchmark/batch-pair');
+const { alignToLabelSchema } = await import('../src/lib/benchmark/label-names');
+const { scoreSegmentation } = await import('../src/lib/metrics/score');
 
 class FakeWorker {
   addEventListener(): void {}
@@ -172,7 +174,7 @@ async function reviewRun(vol: ScalarVolume, m: TestModel, mapping: Mapping | nul
 }
 
 /** A mask in the file's voxel order, as a NIfTI file with the image's grid. */
-function maskFile(name: string, mask: Uint8Array, vol: ScalarVolume): File {
+function maskFile(name: string, mask: Uint8Array, vol: Pick<ScalarVolume, 'dims' | 'affineRas'>): File {
   const a = vol.affineRas;
   const row = (r: number) => [a[r]![0]!, a[r]![1]!, a[r]![2]!, a[r]![3]!] as [number, number, number, number];
   const bytes = writeNifti1Uint8({ mask, dims: vol.dims, spacing: affineSpacing(a), origin: [a[0]![3]!, a[1]![3]!, a[2]![3]!], srowX: row(0), srowY: row(1), srowZ: row(2) });
@@ -180,13 +182,13 @@ function maskFile(name: string, mask: Uint8Array, vol: ScalarVolume): File {
 }
 
 /** The batch run of `m` (paired with a cheap model B) on the file, scored against `reference`. */
-async function batchRun(file: string, m: TestModel, b: TestModel, reference: File, labelList: LabelList | null = null) {
+async function batchRun(file: string | File, m: TestModel, b: TestModel, reference: File, labelList: LabelList | null = null) {
   const byHash = new Map([m, b].map((x) => [x.hash, x]));
   const loadModel = async (hash: string): Promise<ModelLoad<ModelRecord>> => {
     const x = byHash.get(hash)!;
     return { kind: 'loaded', model: { hash, bytes: x.bytes, manifest: x.manifest, source: { name: 'model.onnx', size: x.bytes.length } } as unknown as ModelRecord };
   };
-  const image = new File([readFileSync(file)], 'image.nii.gz');
+  const image = typeof file === 'string' ? new File([readFileSync(file)], 'image.nii.gz') : file;
   const out = await runModelPair({
     profileId: PROFILE,
     backend: null,
@@ -200,6 +202,32 @@ async function batchRun(file: string, m: TestModel, b: TestModel, reference: Fil
     labelList,
   } as Parameters<typeof runModelPair>[0]);
   return out;
+}
+
+/** A mask re-stored in another voxel order (`code`), with the affine that keeps it where it was. */
+function maskStored(name: string, mask: Uint8Array, vol: ScalarVolume, code: string): File {
+  const back = reorientVolume({ voxels: mask, dims: vol.dims, affineRas: vol.affineRas }, code, (n) => new Uint8Array(n));
+  return maskFile(name, back.voxels as Uint8Array, back);
+}
+
+/** An image as a float32 NIfTI-1 file with its affine as the sform (to re-store a real CT in another voxel order). */
+function imageFile(name: string, vol: { voxels: ArrayLike<number>; dims: Vec3; affineRas: number[][] }): File {
+  const n = vol.dims[0] * vol.dims[1] * vol.dims[2];
+  const buf = new ArrayBuffer(352 + 4 * n);
+  const v = new DataView(buf);
+  v.setInt32(0, 348, true);
+  [3, ...vol.dims, 1, 1, 1, 1].forEach((d, i) => v.setInt16(40 + 2 * i, d, true));
+  v.setInt16(70, 16, true);
+  v.setInt16(72, 32, true);
+  const sp = affineSpacing(vol.affineRas);
+  [1, ...sp, 1, 1, 1, 1].forEach((d, i) => v.setFloat32(76 + 4 * i, d, true));
+  v.setFloat32(108, 352, true);
+  v.setFloat32(112, 1, true);
+  v.setInt16(254, 1, true);
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) v.setFloat32(280 + 16 * r + 4 * c, vol.affineRas[r]![c]!, true);
+  [0x6e, 0x2b, 0x31, 0].forEach((b, i) => v.setUint8(344 + i, b));
+  for (let i = 0; i < n; i++) v.setFloat32(352 + 4 * i, vol.voxels[i]!, true);
+  return new File([buf], name);
 }
 
 /** Voxels where the batch result and the reference differ, read from the record (0 exactly when no label has a false positive or negative). */
@@ -293,6 +321,164 @@ describe('under a saved label mapping (five model labels, the Brain AVM example 
     const empty = maskFile('ref.nii', new Uint8Array(vol.voxels.length), vol);
     await expect(batchRun(file, m, partner(affineSpacing(vol.affineRas)), empty, list)).rejects.toThrow(
       'Vessel bands (label mapping test) 1.0.0: the label mapping saved for Brain AVM (CT angiography) is out of date, so it was not used. Check it in Review › Run, then try again.'
+    );
+  }, 900_000);
+});
+
+describe('a reference mask stored in another voxel order is read through its affine', () => {
+  it.each([
+    ['chest CT (stored LPS)', 'RAS', 'PIR'],
+    ['head and neck CT (stored RAS)', 'LPS', 'LAS'],
+  ] as const)('%s, a model asking for %s, the reference re-stored %s: the same score as the original', async (study, orientation, code) => {
+    const file = IMAGES[study];
+    const vol = await readNifti(new Uint8Array(readFileSync(file)));
+    const spacing = affineSpacing(vol.affineRas);
+    const m = rising(orientation, spacing);
+    const review = await reviewRun(vol, m, null);
+    const out = await batchRun(file, m, partner(spacing), maskStored('ref.nii', review, vol, code));
+    expect(out.outcomes[0]).not.toHaveProperty('error');
+    const d = differing(out.records.find((r) => r.model.name === m.manifest.name));
+    process.stderr.write(`[parity] ${study} × stand-in ${orientation}, reference stored ${code}: ${d} voxels differ\n`);
+    expect(d).toBe(0);
+  }, 900_000);
+
+  it('a reference on another grid is not scored: the case says why in one sentence', async () => {
+    const file = IMAGES['chest CT (stored LPS)'];
+    const vol = await readNifti(new Uint8Array(readFileSync(file)));
+    const spacing = affineSpacing(vol.affineRas);
+    const m = rising('RAS', spacing);
+    // The same voxels, written with twice the voxel size: the mask no longer lies on the image.
+    const wide = { dims: vol.dims, affineRas: vol.affineRas.map((row, r) => (r < 3 ? [row[0]! * 2, row[1]! * 2, row[2]! * 2, row[3]!] : row)) };
+    const out = await batchRun(file, m, partner(spacing), maskFile('ref.nii', new Uint8Array(vol.voxels.length), wide));
+    expect(out.outcomes[0]!.error).toBe('The reference mask does not lie on the image’s grid (another size, spacing or position), so this case was not scored. Save it on the image’s grid and run again.');
+    expect(out.records).toEqual([]);
+  }, 900_000);
+});
+
+describe('voxel orders that swap axes, with resampling to an uneven voxel size', () => {
+  it('chest CT, a model asking for ILA input at 2.5 × 1 × 1.5 mm: the batch mask is the single run’s', async () => {
+    const file = IMAGES['chest CT (stored LPS)'];
+    const vol = await readNifti(new Uint8Array(readFileSync(file)));
+    const m = rising('ILA', [2.5, 1, 1.5]);
+    const review = await reviewRun(vol, m, null);
+    expect(counts(review)[1] ?? 0).toBeGreaterThan(1000);
+    const out = await batchRun(file, m, partner(affineSpacing(vol.affineRas)), maskFile('ref.nii', review, vol));
+    const d = differing(out.records.find((r) => r.model.name === m.manifest.name));
+    process.stderr.write(`[parity] chest CT (stored LPS) × stand-in ILA at 2.5 × 1 × 1.5 mm: ${d} voxels differ\n`);
+    expect(d).toBe(0);
+  }, 900_000);
+
+  it('chest CT re-stored PIR, a model asking for RAS input at 1 × 1.5 × 2.25 mm: the batch mask is the single run’s', async () => {
+    const src = await readNifti(new Uint8Array(readFileSync(IMAGES['chest CT (stored LPS)'])));
+    const pir = reorientVolume({ voxels: src.voxels, dims: src.dims, affineRas: src.affineRas }, 'PIR');
+    const file = imageFile('image.nii', pir);
+    const vol = await readNifti(new Uint8Array(await file.arrayBuffer()));
+    expect(vol.dims).toEqual([196, 41, 256]);
+    const m = rising('RAS', [1, 1.5, 2.25]);
+    const review = await reviewRun(vol, m, null);
+    expect(counts(review)[1] ?? 0).toBeGreaterThan(1000);
+    const out = await batchRun(file, m, partner(affineSpacing(vol.affineRas)), maskFile('ref.nii', review, vol));
+    const d = differing(out.records.find((r) => r.model.name === m.manifest.name));
+    process.stderr.write(`[parity] chest CT re-stored PIR × stand-in RAS at 1 × 1.5 × 2.25 mm: ${d} voxels differ\n`);
+    expect(d).toBe(0);
+  }, 900_000);
+});
+
+describe('two models of several labels under the Brain AVM list', () => {
+  const file = IMAGES['head and neck CT (stored RAS)'];
+  const bands = (name: string) => model('examples/label-mapping/vessel_bands.onnx', { ...json('examples/label-mapping/vessel_bands.json'), name });
+  const avmList = () => {
+    const schema = EXAMPLE_LABEL_SCHEMAS.find((s) => s.name === 'Brain AVM (CT angiography)')!;
+    return lists.addList(lists.emptyLists(), parseLabelSchema(schema), { id: 'll-000000000001', at: '2026-12-13T09:00:00.000Z' }).lists[0]!;
+  };
+  /** Arteries and veins into Vessels, nidus to AVM nidus, Haemorrhage left empty; returns the mapping as both runs read it. */
+  async function saveStandard(m: TestModel, list: LabelList): Promise<Mapping> {
+    const labels = m.manifest.output.labels;
+    const value = (n: string) => list.schema.labels.find((l) => l.name === n)!.value;
+    let rows = suggestMapping(labels, list).rows as MappingRow[];
+    rows = setRowLabels(rows, value('Vessels'), [3, 2]);
+    rows = setRowLabels(rows, value('Haemorrhage'), []);
+    await saveMapping(PROFILE, m.hash, list.id, { rows: namedRows(rows, labels, list), model: { ...labels } });
+    return { rows: draftMapping(labels, list, await loadMapping(PROFILE, m.hash, list.id)).rows, list };
+  }
+  /** Reference in the list's values from the file's stored numbers: Vessels (1) 100 to 199, AVM nidus (2) 220 and above. */
+  const slope = 2.208627462387085;
+  const reference = (vol: ScalarVolume) => Uint8Array.from(vol.voxels, (v) => {
+    const s = Math.round(v / slope);
+    return s >= 220 ? 2 : s >= 100 && s < 200 ? 1 : 0;
+  });
+  const dice = (p: ArrayLike<number>, r: ArrayLike<number>, label: number) => {
+    let tp = 0;
+    let np = 0;
+    let nr = 0;
+    for (let i = 0; i < p.length; i++) {
+      if (p[i] === label) np++;
+      if (r[i] === label) nr++;
+      if (p[i] === label && r[i] === label) tp++;
+    }
+    return (2 * tp) / (np + nr);
+  };
+
+  it('a mapped model is scored on its list’s labels only, whatever labels model B brings', async () => {
+    const list = avmList();
+    const a = bands('Vessel bands, mapped');
+    const b = bands('Vessel bands, not mapped');
+    const mapping = await saveStandard(a, list);
+    const vol = await readNifti(new Uint8Array(readFileSync(file)));
+    const ref = reference(vol);
+    const pred = await reviewRun(vol, a, mapping);
+    const expected = [dice(pred, ref, 1), dice(pred, ref, 2)];
+    const out = await batchRun(file, a, b, maskFile('ref.nii', ref, vol), list);
+    const rec = out.records.find((r) => r.model.name === a.manifest.name)!;
+    const mean = rec.segmentation!.reduce((s, l) => s + l.dice, 0) / rec.segmentation!.length;
+    process.stderr.write(`[mapping] mapped model paired with an unmapped one: labels ${rec.segmentation!.map((l) => l.label).join(',')}, mean Dice ${mean.toFixed(3)} (expected ${((expected[0]! + expected[1]!) / 2).toFixed(3)})\n`);
+    expect(rec.segmentation!.map((l) => l.label)).toEqual([1, 2]);
+    rec.segmentation!.forEach((l, i) => expect(l.dice).toBeCloseTo(expected[i]!, 6));
+    expect(mean).toBeCloseTo((expected[0]! + expected[1]!) / 2, 6);
+  }, 900_000);
+
+  it('with no mapping saved, the batch scores as Score cases does (labels matched to the list by name) and says the same line', async () => {
+    const list = avmList();
+    const m = bands('Vessel bands, nothing saved');
+    const vol = await readNifti(new Uint8Array(readFileSync(file)));
+    const ref = reference(vol);
+    const review = await reviewRun(vol, m, null);
+    // Score cases: the reference brought onto the list when it is loaded (adoptReference), then the
+    // model's result and the reference together (BenchmarkWorkspace onScore).
+    const prep = await scoringPrediction(PROFILE, m, list, review);
+    const [loaded] = alignToLabelSchema([{ mask: ref }], list.schema);
+    const [p, r] = alignToLabelSchema([{ mask: prep.mask, names: prep.names }, { mask: loaded!.mask, names: loaded!.names }], list.schema);
+    const labels = [...new Set([...p!.mask, ...r!.mask])].filter((v) => v !== 0).sort((x, y) => x - y);
+    const grid = { dims: vol.dims, spacing: affineSpacing(vol.affineRas) };
+    const scoreCases = scoreSegmentation({ refMask: r!.mask, refGrid: grid, predMask: p!.mask, predGrid: grid, labels, options: { surface: false } });
+    const out = await batchRun(file, m, partner(affineSpacing(vol.affineRas)), maskFile('ref.nii', ref, vol), list);
+    const rec = out.records.find((x) => x.model.name === m.manifest.name)!;
+    process.stderr.write(`[mapping] no mapping saved: batch labels ${rec.segmentation!.map((l) => `${l.label}:${l.dice.toFixed(3)}`).join(' ')}; Score cases ${scoreCases.perLabel.map((l) => `${l.label}:${l.dice.toFixed(3)}`).join(' ')}\n`);
+    expect(rec.segmentation!.map((l) => [l.label, l.tp, l.fp, l.fn])).toEqual(scoreCases.perLabel.map((l) => [l.label, l.tp, l.fp, l.fn]));
+    const line = 'Vessel bands, nothing saved 1.0.0 has no saved label mapping for Brain AVM (CT angiography), so its labels are matched to the list by name. Match them in Review › Run.';
+    expect(prep.note).toBe(line);
+    expect(out.notes).toEqual([line]);
+  }, 900_000);
+
+  it('model B’s saved mapping is applied, and a stale one for model B stops the run', async () => {
+    const list = avmList();
+    const vol = await readNifti(new Uint8Array(readFileSync(file)));
+    const a = partner(affineSpacing(vol.affineRas));
+    const b = bands('Vessel bands, model B');
+    const mapping = await saveStandard(b, list);
+    const review = await reviewRun(vol, b, mapping);
+    const out = await batchRun(file, a, b, maskFile('ref.nii', review, vol), list);
+    const rec = out.records.find((r) => r.model.name === b.manifest.name)!;
+    expect(rec.labelMapping?.list).toBe('Brain AVM (CT angiography)');
+    const d = differing(rec);
+    process.stderr.write(`[parity] head and neck CT × vessel bands as model B under its saved mapping: ${d} voxels differ\n`);
+    expect(d).toBe(0);
+
+    // The model's label 2 renamed since: the mapping saved for B is out of date.
+    const labels = b.manifest.output.labels;
+    const stale = { ...b, manifest: { ...b.manifest, output: { ...b.manifest.output, labels: { ...labels, 2: 'venous' } } } };
+    await expect(batchRun(file, a, stale, maskFile('ref.nii', review, vol), list)).rejects.toThrow(
+      'Vessel bands, model B 1.0.0: the label mapping saved for Brain AVM (CT angiography) is out of date, so it was not used. Check it in Review › Run, then try again.'
     );
   }, 900_000);
 });

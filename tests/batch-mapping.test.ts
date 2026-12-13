@@ -1,6 +1,6 @@
 /**
  * Evaluate scores a model's output under the label mapping saved for it in
- * Review (#170): Score cases (`mappedResult`), and the setup line of Run on
+ * Review (#170): Score cases (`scoringPrediction`), and the setup line of Run on
  * images (`mappingNote`). The batch runs themselves are checked on the real
  * CTs in tests/batch-review-parity.test.ts.
  *
@@ -17,7 +17,7 @@ vi.mock('../src/lib/state/profile-data', async (importOriginal) => {
   return { ...real, profileDataKV: () => store };
 });
 
-const { mappedResult, mappingNote, savedMapping } = await import('../src/lib/benchmark/batch-pair');
+const { mappingNote, savedMapping, scoringPrediction } = await import('../src/lib/benchmark/batch-pair');
 const { namedRows, saveMapping, setRowLabels, suggestMapping } = await import('../src/lib/labels/mapping');
 const { parseLabelSchema } = await import('../src/lib/labels/schema');
 const lists = await import('../src/lib/labels/lists');
@@ -50,13 +50,12 @@ async function save(): Promise<void> {
 }
 
 describe('Score cases under a saved label mapping', () => {
-  it('with no list, or nothing saved, the model’s own labels are scored', async () => {
-    expect(await mappedResult(PROFILE, model, null, [1])).toBeNull();
-    expect(await mappedResult(PROFILE, { ...model, hash: 'n'.repeat(64) }, list, [1])).toBeNull();
-    expect(await mappingNote(PROFILE, { ...model, hash: 'n'.repeat(64) }, list)).toEqual({
-      tone: 'note',
-      text: 'Bands 2 has no saved label mapping for Vessels list, so its own labels are scored. Match them in Review › Run.',
-    });
+  it('with no list, or nothing saved, the model’s own labels and names are scored, with the same line as the batch', async () => {
+    const one = Uint8Array.from([1]);
+    expect(await scoringPrediction(PROFILE, model, null, one)).toEqual({ mask: one, names: labels, record: null, note: null });
+    const line = 'Bands 2 has no saved label mapping for Vessels list, so its labels are matched to the list by name. Match them in Review › Run.';
+    expect(await scoringPrediction(PROFILE, { ...model, hash: 'n'.repeat(64) }, list, one)).toEqual({ mask: one, names: labels, record: null, note: line });
+    expect(await mappingNote(PROFILE, { ...model, hash: 'n'.repeat(64) }, list)).toEqual({ tone: 'note', text: line });
     expect(await mappingNote(PROFILE, model, null)).toBeNull();
   });
 
@@ -65,7 +64,7 @@ describe('Score cases under a saved label mapping', () => {
     // Model output (its own values) and a reference drawn with the list's values.
     const pred = [1, 2, 3, 4, 0, 2, 3, 0];
     const ref = [1, 1, 2, 0, 3, 0, 2, 0];
-    const m = await mappedResult(PROFILE, model, list, pred);
+    const m = await scoringPrediction(PROFILE, model, list, Uint8Array.from(pred));
     expect([...m!.mask]).toEqual([1, 1, 2, 0, 0, 1, 2, 0]);
     expect(m!.names[1]).toBe('Vessels');
     expect(m!.record).toEqual({
@@ -102,7 +101,7 @@ describe('Score cases under a saved label mapping', () => {
     await save();
     const changed = { ...model, manifest: { ...model.manifest, output: { ...model.manifest.output, labels: { ...labels, 2: 'venous' } } } };
     const sentence = 'Bands 2: the label mapping saved for Vessels list is out of date, so it was not used. Check it in Review › Run, then try again.';
-    await expect(mappedResult(PROFILE, changed, list, [1])).rejects.toThrow(sentence);
+    await expect(scoringPrediction(PROFILE, changed, list, Uint8Array.from([1]))).rejects.toThrow(sentence);
     await expect(savedMapping(PROFILE, changed, list)).rejects.toThrow(sentence);
     expect(await mappingNote(PROFILE, changed, list)).toEqual({ tone: 'warning', text: sentence });
   });

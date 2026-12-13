@@ -249,6 +249,18 @@ test.describe('Evaluate batch runs and Review agree', () => {
     const out = await runBatch(page, image, reference, MODEL, 'Example model: threshold demo');
     expect(out.dice).toContain(`${MODEL} 1.0.0: ${((vessels + nidus) / 2).toFixed(3)}`);
     expect(out.notice).toContain(`${MODEL} 1.0.0 was scored with its label mapping for ${LIST}.`);
+
+    // New comparison › Run on images says so before it runs.
+    await page.evaluate(() => void (window.location.hash = '#/evaluate/new/cases?kind=segmentation&source=images'));
+    const setup = page.getByRole('region', { name: 'New comparison' });
+    await setup.getByRole('button', { name: 'Images', exact: true }).setInputFiles(image);
+    await setup.getByRole('button', { name: 'Reference masks', exact: true }).setInputFiles({ ...reference, name: 'CT_AVM.nii.gz' });
+    await setup.getByRole('button', { name: /^Next: choose the models/ }).click();
+    await setup.getByRole('checkbox', { name: new RegExp(`^${MODEL.replace(/[()]/g, '\\$&')}`) }).check();
+    await setup.getByRole('checkbox', { name: /^Example model: threshold demo/ }).check();
+    await setup.getByRole('button', { name: /^Next: review and run/ }).click();
+    await expect(setup.getByTestId('mapping-note')).toHaveCount(1);
+    await expect(setup.getByTestId('mapping-note')).toContainText(`${MODEL} 1.0.0 runs with the label mapping saved for ${LIST}.`);
     expect(errors).toEqual([]);
   });
 });

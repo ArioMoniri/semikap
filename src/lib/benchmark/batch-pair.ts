@@ -17,15 +17,20 @@
  * mapping saved for it in Review, read by label name as Review reads it
  * (lib/labels/mapping.ts), and is scored as the list's labels (#170). A saved
  * mapping that is out of date stops the run before any case, as Review asks
- * again before it runs; with none saved the model's own labels are scored, by
- * value, and the run says so.
+ * again before it runs; with none saved its labels are matched to the list by
+ * name, as Score cases matches them, and the run says so.
+ *
+ * The reference mask is read through its own affine, as Score cases reads a
+ * mask file, and put on the image's grid when it is the same lattice stored in
+ * another voxel order. A mask on another grid is not scored. Each model is
+ * scored on the reference's labels and its own (`scoringPair`), never on
+ * labels only the other model gives.
  */
 
 import * as Comlink from 'comlink';
 import { loadCachedModel } from '../fs/opfs';
 import { backfillEntryManifest, getEntry, sidecarFits } from '../registry/registry';
-import { readNifti, type ScalarVolume } from '../ohif/volume-readers';
-import { readNiftiMask } from '../datasets/nifti-mask';
+import { readNifti, readVolumeFile, type ScalarVolume } from '../ohif/volume-readers';
 import { affineSpacing, axisCodes, modelInput, reorientVolume, type ModelInput } from '../inference/orientation';
 import type { Affine, Vec3 } from '../ohif/geometry';
 import {
@@ -38,6 +43,8 @@ import {
   type MappingRow,
 } from '../labels/mapping';
 import { orderedLabels, type LabelList } from '../labels/lists';
+import type { LabelSchema } from '../labels/schema';
+import { alignToLabelSchema, type LabelNames } from './label-names';
 import { labelListStamp } from '../labels/stamp';
 import type { BatchCase } from './batch';
 import { runBatch, type BatchCaseOutcome, type BatchProgress } from './batch-runner';
@@ -79,18 +86,63 @@ function uniqueForeground(mask: Uint8Array, cap = 64): number[] {
   return [...set].sort((a, b) => a - b);
 }
 
-/** The labels of a model run, on the model's grid (`input`), put back on the image's own grid: the same lattice, axes swapped and flipped back. */
-function maskOnImageGrid(mask: Uint8Array, input: Pick<ModelInput, 'dims' | 'affineRas'>, image: Pick<ScalarVolume, 'dims' | 'affineRas'>): Uint8Array {
+/**
+ * Labels stored on `from`'s grid, put on the image's own grid when it is the
+ * same lattice in another voxel order (axes swapped and flipped, nothing
+ * resampled); otherwise `offGrid` is thrown.
+ */
+function onImageGrid(
+  mask: Uint8Array,
+  from: Pick<ModelInput, 'dims' | 'affineRas'>,
+  image: Pick<ScalarVolume, 'dims' | 'affineRas'>,
+  offGrid: string
+): Uint8Array {
   const n = image.dims[0] * image.dims[1] * image.dims[2];
-  if (mask.length !== n || input.dims[0] * input.dims[1] * input.dims[2] !== n) throw new Error('The model’s result does not fit the image grid.');
+  if (mask.length !== n || from.dims[0] * from.dims[1] * from.dims[2] !== n) throw new Error(offGrid);
   const scale = Math.max(...image.affineRas.slice(0, 3).flat().map(Math.abs), 1);
   const same = (a: Affine, b: Affine, tol: number) => a.every((row, r) => row.every((v, c) => Math.abs(v - b[r]![c]!) <= tol * scale));
-  if (input.dims.every((d, i) => d === image.dims[i]) && same(input.affineRas, image.affineRas, 1e-6)) return mask;
-  const back = reorientVolume({ voxels: mask, dims: input.dims, affineRas: input.affineRas }, axisCodes(image.affineRas), (len) => new Uint8Array(len));
-  if (!back.dims.every((d, i) => d === image.dims[i]) || !same(back.affineRas, image.affineRas, 1e-4)) {
-    throw new Error('The model’s result could not be put back on the image grid.');
-  }
+  if (from.dims.every((d, i) => d === image.dims[i]) && same(from.affineRas, image.affineRas, 1e-6)) return mask;
+  const back = reorientVolume({ voxels: mask, dims: from.dims, affineRas: from.affineRas }, axisCodes(image.affineRas), (len) => new Uint8Array(len));
+  if (!back.dims.every((d, i) => d === image.dims[i]) || !same(back.affineRas, image.affineRas, 1e-4)) throw new Error(offGrid);
   return back.voxels as Uint8Array;
+}
+
+/** A batch reference that does not lie on its image (the case is not scored). */
+export const REFERENCE_OFF_GRID =
+  'The reference mask does not lie on the image’s grid (another size, spacing or position), so this case was not scored. Save it on the image’s grid and run again.';
+
+/**
+ * A reference mask file read as Score cases reads one (BenchmarkWorkspace
+ * onImportReferenceFile: through its affine, values rounded to labels), on
+ * the image's own grid.
+ */
+async function referenceOnImageGrid(name: string, bytes: Uint8Array, image: Pick<ScalarVolume, 'dims' | 'affineRas'>): Promise<Uint8Array> {
+  const src = await readVolumeFile(name, bytes);
+  const labels = new Uint8Array(src.voxels.length);
+  for (let i = 0; i < labels.length; i++) labels[i] = Math.min(255, Math.max(0, Math.round(src.voxels[i] as number)));
+  return onImageGrid(labels, src, image, REFERENCE_OFF_GRID);
+}
+
+/**
+ * The prediction and reference as they are scored, and the labels scored:
+ * under a label list both are brought onto its values by name (an unnamed
+ * mask by value), else values are compared as they are. The labels are those
+ * of these two masks only. Score cases and the batch both score this way.
+ */
+export function scoringPair(
+  pred: { mask: Uint8Array; names?: LabelNames },
+  ref: { mask: Uint8Array; names?: LabelNames },
+  schema: LabelSchema | null
+): { pred: { mask: Uint8Array; names?: LabelNames }; ref: { mask: Uint8Array; names?: LabelNames }; labels: number[] } {
+  let p = pred;
+  let r = ref;
+  if (schema) {
+    const [ap, ar] = alignToLabelSchema([p, r].map((m) => ({ mask: m.mask, ...(m.names ? { names: m.names } : {}) })), schema);
+    p = { mask: ap!.mask, names: ap!.names };
+    r = { mask: ar!.mask, names: ar!.names };
+  }
+  const labels = [...new Set([...uniqueForeground(r.mask), ...uniqueForeground(p.mask)])].sort((x, y) => x - y);
+  return { pred: p, ref: r, labels };
 }
 
 /** The mapping a batch run applies to a model: the rows saved for it under the list, and the list. */
@@ -109,9 +161,11 @@ async function runOnImage(
   model: Pick<LoadedModel, 'bytes' | 'manifest'>,
   mapping: BatchMapping | null
 ): Promise<{ mask: Uint8Array; dims: Vec3; spacing: Vec3; result: Awaited<ReturnType<InferenceApi['run']>> }> {
-  const input = modelInput(image, model.manifest.orientation ?? 'native');
+  const asked = model.manifest.orientation ?? 'native';
+  // Already in the voxel order asked for: the same input without a copy.
+  const input = modelInput(image, asked !== 'native' && axisCodes(image.affineRas) === asked ? 'native' : asked);
   const result = await run({ voxels: input.voxels, dims: input.dims, spacing: input.spacing, origin: input.origin, modelBytes: model.bytes, manifest: model.manifest });
-  const onImage = maskOnImageGrid(result.mask, input, image);
+  const onImage = onImageGrid(result.mask, input, image, 'The model’s result could not be put back on the image grid.');
   const mask = mapping ? applyMapping(onImage, mapping.rows, mapping.list, model.manifest.output.labels).labels : onImage;
   return { mask, dims: [image.dims[0], image.dims[1], image.dims[2]], spacing: affineSpacing(image.affineRas), result };
 }
@@ -275,7 +329,7 @@ export async function savedMapping(
   const draft = draftMapping(labels, list, await loadMapping(profileId, model.hash, list.id));
   const named = `${model.manifest.name} ${model.manifest.version}`;
   if (!draft.saved) {
-    return { mapping: null, note: `${named} has no saved label mapping for ${list.schema.name}, so its own labels are scored. Match them in Review › Run.` };
+    return { mapping: null, note: `${named} has no saved label mapping for ${list.schema.name}, so its labels are matched to the list by name. Match them in Review › Run.` };
   }
   if (draft.stale) {
     throw new Error(`${named}: the label mapping saved for ${list.schema.name} is out of date, so it was not used. Check it in Review › Run, then try again.`);
@@ -302,22 +356,27 @@ export async function mappingNote(
   }
 }
 
+/** The list's labels by value, as a mapped result is named. */
+const listNames = (list: LabelList): Record<number, string> => Object.fromEntries(list.schema.labels.map((l) => [l.value, l.name]));
+
 /**
  * Score cases: the model's latest result (Review keeps it in the model's own
- * values) under the mapping saved for the model and list, with the list's
- * names; null when no mapping applies or none is saved. Stops, in one
- * sentence, when the saved one is out of date.
+ * values) as it is scored under the list. Under the mapping saved for the
+ * model and list it is the list's labels, with their names and what the record
+ * keeps of the mapping; otherwise the model's own labels and names, with the
+ * note the batch shows when nothing is saved. Stops, in one sentence, when the
+ * saved mapping is out of date.
  */
-export async function mappedResult(
+export async function scoringPrediction(
   profileId: string,
   model: { hash: string; manifest: Pick<ModelManifest, 'name' | 'version' | 'output'> },
   list: LabelList | null,
-  mask: ArrayLike<number>
-): Promise<{ mask: Uint8Array<ArrayBuffer>; names: Record<number, string>; record: BenchmarkLabelMapping } | null> {
+  mask: Uint8Array
+): Promise<{ mask: Uint8Array; names: Record<number, string>; record: BenchmarkLabelMapping | null; note: string | null }> {
   const saved = await savedMapping(profileId, model, list);
-  if (!saved.mapping) return null;
+  if (!saved.mapping) return { mask, names: { ...model.manifest.output.labels }, record: null, note: saved.note };
   const mapped = applyMapping(mask, saved.mapping.rows, saved.mapping.list, model.manifest.output.labels);
-  return { mask: mapped.labels, names: Object.fromEntries(saved.mapping.list.schema.labels.map((l) => [l.value, l.name])), record: saved.record };
+  return { mask: mapped.labels, names: listNames(saved.mapping.list), record: saved.record, note: null };
 }
 
 async function withSavedMapping(profileId: string, model: LoadedModel, list: LabelList | null): Promise<{ model: LoadedModel; note: string | null }> {
@@ -376,15 +435,20 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
       if (bc.referenceName) {
         const refFile = maskByName.get(bc.referenceName);
         if (refFile) {
-          const ref = await readNiftiMask(new Uint8Array(await refFile.arrayBuffer()), bc.referenceName);
-          const labels = [...new Set([...uniqueForeground(ref.mask), ...uniqueForeground(rA.mask), ...uniqueForeground(rB.mask)])].sort((x, y) => x - y);
+          const refMask = await referenceOnImageGrid(bc.referenceName, new Uint8Array(await refFile.arrayBuffer()), vol);
+          const schema = list?.schema ?? null;
+          // As Score cases loads a reference: brought onto the list by itself first (adoptReference).
+          const ref = schema ? alignToLabelSchema([{ mask: refMask }], schema)[0]! : { mask: refMask };
           for (const [res, model] of [[rA, mA], [rB, mB]] as const) {
+            // Each model on the reference's labels and its own only.
+            const names = model.mapping ? listNames(model.mapping.list) : model.manifest.output.labels;
+            const pair = scoringPair({ mask: res.mask, names }, ref, schema);
             const m = scoreSegmentation({
-              refMask: ref.mask,
-              refGrid: { dims: ref.dims, spacing: ref.spacing },
-              predMask: res.mask,
+              refMask: pair.ref.mask,
+              refGrid: { dims: res.dims, spacing: res.spacing },
+              predMask: pair.pred.mask,
               predGrid: { dims: res.dims, spacing: res.spacing },
-              labels,
+              labels: pair.labels,
               options: { surface },
             });
             recs.push({
@@ -405,8 +469,9 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
                 ...(res.timings.postprocessMs !== undefined ? { postprocessMs: res.timings.postprocessMs } : {}),
               },
               segmentation: m.perLabel,
-              // Scored as the list's labels under a mapping; the record says which.
-              ...(model.mappingRecord ? { ...labelListStamp(model.mapping!.list), labelMapping: model.mappingRecord } : {}),
+              // Scored under the list, as Score cases stamps it; under a mapping the record says which.
+              ...labelListStamp(list),
+              ...(model.mappingRecord ? { labelMapping: model.mappingRecord } : {}),
               env: { provider: res.provider, appVersion: __APP_VERSION__ },
               importId: runId,
               createdAt: new Date().toISOString(),
