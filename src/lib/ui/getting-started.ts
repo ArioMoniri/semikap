@@ -1,12 +1,15 @@
 /**
  * Home's "Get started" checklist (UX spec §4): five steps that use the
- * bundled examples, a progress count, and a hide switch.
+ * examples that come with the app, a progress count, and a hide switch. The
+ * first step opens an example with one click (a CT scan or a tissue slide).
  *
- * A step is done when the app records that it happened: a study opened or
- * a model run finished (AppShell saves those as they happen), a radiology
- * image in the profile's recent files, two models' scores in its benchmark
- * records, saved monitoring records, a saved model storage choice. Opening a
- * step's page is not enough. What is kept here is small: the steps seen done
+ * A step is done when the app records that it happened: a study or the
+ * example slide opened or a model run finished (the viewers save those as
+ * they happen: AppShell for radiology, PathologyShell for the example slide
+ * and a run on it), a radiology image in the profile's recent files, two
+ * models' scores in its benchmark records, saved monitoring records, a saved
+ * model storage choice. Opening a step's page is not enough. What is kept
+ * here is small: the steps seen done
  * and whether the list is hidden, in the profile's own localStorage namespace
  * (`profileScope`), so deleting a profile removes it
  * (lib/state/profile-delete.ts) and profiles never share a list. A step is
@@ -26,9 +29,14 @@ import { pushTo } from '../collections/group';
 export const GETTING_STARTED_STEPS = [
   {
     id: 'open-example',
-    title: 'Open an example study',
-    hint: 'Opens Review › Radiology › Open › Examples. The synthetic CT comes with the app; no download.',
+    title: 'Open an example',
+    hint: 'Both come with the app. Nothing is downloaded.',
     command: 'task:open-example',
+    // One click each: the viewer opens with the example drawn, then shows the next step.
+    actions: [
+      { label: 'CT scan', command: 'task:open-example', testId: 'home-example-ct' },
+      { label: 'Tissue slide', command: 'task:open-example-slide', testId: 'home-example-slide' },
+    ],
   },
   {
     id: 'run-model',
@@ -59,6 +67,8 @@ export const GETTING_STARTED_STEPS = [
   title: string;
   hint: string;
   command: string;
+  /** Buttons shown in place of the one "Start" (the first is the primary one; it runs `command`). */
+  actions?: ReadonlyArray<{ label: string; command: string; testId: string }>;
 }>;
 
 export type StepId = (typeof GETTING_STARTED_STEPS)[number]['id'];
@@ -66,6 +76,13 @@ export type Step = (typeof GETTING_STARTED_STEPS)[number];
 
 const STEP_IDS: readonly string[] = GETTING_STARTED_STEPS.map((s) => s.id);
 const isStepId = (v: unknown): v is StepId => typeof v === 'string' && STEP_IDS.includes(v);
+
+/** The buttons of a step that offers more than "Start"; none for the others. */
+export function stepActions(id: StepId): ReadonlyArray<{ label: string; command: Command; testId: string }> {
+  const step: Step = GETTING_STARTED_STEPS.find((s) => s.id === id)!;
+  if (!('actions' in step)) return [];
+  return step.actions.map((a) => ({ label: a.label, command: commandById(a.command)!, testId: a.testId }));
+}
 
 /** The registry command a step's Start button runs. */
 export function stepCommand(id: StepId): Command {
@@ -132,8 +149,11 @@ export interface ChecklistInputs {
 
 export function checklistSignals(i: ChecklistInputs): ChecklistSignals {
   return {
-    // A radiology image (the example scan or one from this computer). A
-    // pathology slide is not the study the next step runs a model on.
+    // A radiology image (the example scan or one from this computer). The
+    // example tissue slide is not read from here: the pathology viewer saves
+    // the step itself when the example opens, and the next one when a model
+    // has run on it (PathologyShell's markStep), the way AppShell does for a
+    // study. A slide of one's own is not the example, so it does not count.
     'open-example': i.recentFiles.some((f) => f.kind === 'image' && recentWorkspace(f) === 'radiology'),
     compare: new Set(i.records.map((r) => r.model.name)).size >= 2,
     monitor: i.monitoringRecords > 0,
