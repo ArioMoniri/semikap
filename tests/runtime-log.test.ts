@@ -89,11 +89,37 @@ describe('runtime log storage', () => {
   });
 
   it('keeps the most recent 500 samples', async () => {
+    // Issue #161: 505 appends one by one ran into the 5 s timeout on loaded machines. The log is
+    // filled to 498 directly, then appended to past the cap; the cost is guarded by a ratio below.
     const store = memoryKV();
-    for (let i = 0; i < 505; i++) await appendRuntimeSample('p', sample({ id: String(i) }), store);
+    await store.set('tamias.runtime.v1__u_p', Array.from({ length: 498 }, (_, i) => sample({ id: String(i) })));
+    for (let i = 498; i < 505; i++) await appendRuntimeSample('p', sample({ id: String(i) }), store);
     const all = await listRuntimeSamples('p', store);
     expect(all.length).toBe(500);
     expect(all[0]!.id).toBe('5');
+    expect(all.at(-1)!.id).toBe('504');
+  });
+
+  it('an append to a full log costs less than 6 times linear against a log of 31 (no worse than linear)', async () => {
+    const fill = async (n: number) => {
+      const store = memoryKV();
+      await store.set('tamias.runtime.v1__u_p', Array.from({ length: n }, (_, i) => sample({ id: String(i) })));
+      return store;
+    };
+    const [small, full] = [await fill(31), await fill(500)];
+    const fastest = async (store: Awaited<ReturnType<typeof fill>>) => {
+      let best = Infinity;
+      for (let i = 0; i < 5; i++) {
+        const t0 = performance.now();
+        await appendRuntimeSample('p', sample({ id: `x${i}` }), store);
+        best = Math.min(best, performance.now() - t0);
+      }
+      return best;
+    };
+    await fastest(small);
+    await fastest(full);
+    // 16 times the samples: linear reads about 16, quadratic about 256.
+    expect((await fastest(full)) / Math.max(await fastest(small), 0.01)).toBeLessThan(96);
   });
 
   it('reads garbage as an empty log', async () => {
