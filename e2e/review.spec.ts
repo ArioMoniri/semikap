@@ -39,8 +39,8 @@ async function openExampleStudy(page: Page): Promise<void> {
 async function openExampleSlide(page: Page): Promise<void> {
   await steps(page, 'Pathology').getByRole('tab', { name: 'Open' }).click();
   await page.getByRole('radio', { name: 'Examples' }).click();
-  await page.getByRole('button', { name: 'Load example slide and model' }).click();
-  await expect(slideMeta(page)).toContainText('synthetic_he_512.png');
+  await page.getByTestId('example-row').getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(slideMeta(page)).toContainText('colon_he_cptac_coad.jpg');
 }
 
 /** Switch viewer with the breadcrumb menu. */
@@ -176,11 +176,11 @@ test('switching between Radiology and Pathology keeps the open study and slide, 
   // Leave Review altogether and come back to the viewer used last.
   await rail(page).getByRole('button', { name: 'Evaluate', exact: true }).click();
   await page.keyboard.press('Alt+Shift+2');
-  await expect(slideMeta(page)).toContainText('synthetic_he_512.png');
+  await expect(slideMeta(page)).toContainText('colon_he_cptac_coad.jpg');
   await rail(page).getByRole('button', { name: 'Home', exact: true }).click();
   await rail(page).getByRole('button', { name: 'Review', exact: true }).click();
   await expect(page).toHaveURL(/#\/review\/pathology\//);
-  await expect(slideMeta(page)).toContainText('synthetic_he_512.png');
+  await expect(slideMeta(page)).toContainText('colon_he_cptac_coad.jpg');
   await switchTo(page, 'Radiology');
   await expect(study(page)).toContainText('synthetic_ct.nii.gz');
   expect(errors).toEqual([]);
@@ -309,7 +309,7 @@ test('slide information is in Details', async ({ page }) => {
   await expect(details).toHaveCount(0);
   await page.getByRole('button', { name: 'Show details' }).click();
   await expect(details).toContainText('Pyramid levels');
-  await expect(details).toContainText('0.5000 µm/px');
+  await expect(details).toContainText('4.0000 µm/px (from the sidecar file)');
   await expect(details).toContainText('Tissue mask');
   // The toggle is shared with Radiology.
   await switchTo(page, 'Radiology');

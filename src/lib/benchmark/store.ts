@@ -7,7 +7,8 @@
  * thin wrapper. Where OPFS is unavailable or refuses writes (a private window,
  * an insecure context) the records are kept in memory for the session.
  *
- * Every change rewrites the whole file, so changes take turns: within a tab
+ * An append writes only the new lines (the browser still copies the file to
+ * commit them, so its cost grows with the file); changes still take turns: within a tab
  * (a queue) and across the tabs of one browser (a Web Lock per file, where the
  * browser has Web Locks). After a change the other tabs are told which
  * profile's results changed (BroadcastChannel), so they read them again.
@@ -30,7 +31,8 @@ export function serializeNdjson(records: BenchmarkRecord[]): string {
  * `batch:<model>:<case>:<provider>` from two runs): those are different
  * results, so none is dropped. The first keeps its id and each later one gets
  * `<id>~2`, `<id>~3`… The file is append-only, so the same record gets the same
- * id on every read, and once the file is next rewritten the ids are stored. Pure.
+ * id on every read (and the same ids as when every append rewrote the file
+ * with the ids made unique: making them unique again changes nothing). Pure.
  */
 export function withUniqueIds(records: readonly BenchmarkRecord[]): BenchmarkRecord[] {
   const seen = new Set<string>();
@@ -47,7 +49,11 @@ export function withUniqueIds(records: readonly BenchmarkRecord[]): BenchmarkRec
   });
 }
 
-/** Parse NDJSON back to records, skipping blank/corrupt lines; ids are made unique. Pure. */
+/**
+ * Parse NDJSON back to records, skipping blank/corrupt lines; ids are made
+ * unique. A line cut short by a crash is never a record: no strict prefix of a
+ * JSON object is valid JSON, so it fails to parse and is skipped. Pure.
+ */
 export function parseNdjson(text: string): BenchmarkRecord[] {
   return withUniqueIds(parseLines(text));
 }
@@ -145,14 +151,20 @@ function inTurn(profileId: string, change: () => Promise<void>): Promise<void> {
   return next.then(() => announce(profileId));
 }
 
-/** Append several records with one read and one rewrite of the profile's file. */
+/**
+ * Append records to the end of the profile's file: the app writes only the
+ * new lines and neither reads the file back nor parses it (issue #161:
+ * rewriting it took 3.4 s at 50,000 records). The browser still copies the
+ * file and swaps the copy in on close, so an append costs time in proportion
+ * to the file's size (measured in Chromium's OPFS: one record into 5,000
+ * records 22 ms, into 50,000 174 ms). The bytes are those a rewrite gave (one
+ * record per line, no newline at the end). A last line a crash left unfinished
+ * stays where it is, is skipped when the file is read, and the new records
+ * start on a line of their own.
+ */
 export async function appendRecords(profileId: string, records: readonly BenchmarkRecord[]): Promise<void> {
   if (records.length === 0) return;
-  await inTurn(profileId, async () => {
-    const existing = await listRecords(profileId);
-    existing.push(...records);
-    await store.write(fileName(profileId), serializeNdjson(existing));
-  });
+  await inTurn(profileId, () => store.append(fileName(profileId), serializeNdjson([...records])));
 }
 
 /** List all records for a profile (newest last, as appended). */

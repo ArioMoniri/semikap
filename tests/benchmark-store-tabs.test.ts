@@ -1,6 +1,6 @@
 /**
- * Issue #113: two tabs of one profile write the same results file. Each write
- * rewrites the whole file, so the read-modify-write runs under a Web Lock
+ * Issue #113: two tabs of one profile write the same results file. An append
+ * starts from the file as it is (issue #161), so it runs under a Web Lock
  * (`tamias.results.<file>`) as well as the in-tab queue; after a write the
  * other tabs are told, and refresh their results.
  */
@@ -28,14 +28,24 @@ function sharedOpfs() {
           await new Promise((r) => setTimeout(r, 20));
           return new Blob([text]);
         },
-        async createWritable() {
-          const parts: Uint8Array[] = [];
+        // As OPFS: a copy of the file (with keepExistingData) that replaces it on close, so two
+        // unlocked appends that both start from the old file lose one of them, as in a browser.
+        async createWritable(opts?: { keepExistingData?: boolean }) {
+          let text = opts?.keepExistingData ? files.get(name)! : '';
+          let cursor = 0;
           return {
-            async write(b: Uint8Array | string) {
-              parts.push(typeof b === 'string' ? new TextEncoder().encode(b) : b);
+            async seek(position: number) {
+              cursor = position;
+            },
+            async write(b: Uint8Array | string | { type: 'write'; position: number; data: Uint8Array }) {
+              const positioned = typeof b === 'object' && !(b instanceof Uint8Array);
+              const at = positioned ? b.position : cursor;
+              const add = typeof b === 'string' ? b : new TextDecoder().decode(positioned ? b.data : b);
+              text = text.slice(0, at) + add + text.slice(at + add.length);
+              cursor = at + add.length;
             },
             async close() {
-              files.set(name, new TextDecoder().decode(new Uint8Array(await new Blob(parts).arrayBuffer())));
+              files.set(name, text);
             },
           };
         },
