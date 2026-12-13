@@ -8,6 +8,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Evaluate: label statistics across cases (#134).** A closed section "Labels in this set" under
+  a comparison's Subgroups › More analysis (and Evaluate › Analysis) with a one-line summary. Open,
+  it shows per label the cases that have it (count and share), median, 10th to 90th percentile,
+  smallest and largest volume, and outlier cases (beyond 1.5 × IQR, named in text and drawn as
+  hollow rings); a dot strip of every case's volume on a log axis; and which labels occur
+  together (share of the row label's cases, counts on the diagonal; with more than 12 labels a
+  ranked list of the strongest and weakest pairs). "Volumes from" switches between the reference
+  and one model's predicted volumes. Each view has a table and a CSV download. Stored results
+  only: mL when every row of a label has it, voxels otherwise; several models on one case count
+  the case once. Nothing is written to storage.
+
 - **Review › Radiology › Export: label volumes for every segmentation (#131).** The label table is
   shown for any segmentation, including one drawn by hand with no model run (it used to appear
   only after a run). Columns: label, volume in mL, slices (first to last, as the stack position

@@ -24,6 +24,7 @@ import { EmptyState } from './ui/EmptyState';
 import { Field, Select } from './ui/Input';
 import { Table, THead, Th, Tr, Td } from './ui/Table';
 import { Term } from './ui/Term';
+import { LabelInsights } from './evaluate/LabelInsights';
 
 const ADJ_STATUSES: AdjudicationStatus[] = ['pending', 'agree-ai', 'agree-reference', 'indeterminate'];
 const ADJ_REASONS: DiscordanceReason[] = ['ai-false-positive', 'ai-false-negative', 'labeling-error', 'borderline', 'protocol-difference', 'other'];
@@ -397,6 +398,8 @@ export function BenchmarkAnalysisPanel({
           </figure>
         )}
       </div>
+
+      <LabelInsights records={records} />
 
       {/* Network audit from this session's resource timings (doc §4.10). */}
       <p className={netAudit.uploadedExternally ? 'text-body-sm text-danger' : 'text-body-sm text-muted'}>
