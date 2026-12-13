@@ -537,6 +537,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **README rewritten against the app as it is now,** with new screenshots of the real example images
+  (chest CT, head and neck CT angiogram, colon slide). The old empty-workspace screenshots, which
+  showed the earlier layout, are removed. The #124 entry below is corrected.
 - **No more freezes in Monitor, Evaluate analysis, the Leaderboard and Readers vs AI on large tables
   (#161).** Results are the same to the bit (golden tests in `tests/perf-golden.test.ts` on seeded
   tables up to 50,000 rows and the example results, captured before the change). Thirteen group-bys
@@ -758,8 +761,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   file the viewer used was cached. The check now ends once its document has started, or when
   another document replaces it. The bridge also took 8 s without the viewer starting, or without a
   study appearing, as proof that it cannot: on a busy machine a viewer that starts fine can take
-  that long. It now says "Connect once" only on real evidence: a viewer script or stylesheet that
-  failed to load, the browser's error page, or a viewer page whose first script never ran.
+  that long. While it opens a study, the bridge now says "Connect once" only on evidence (a viewer
+  script or stylesheet that failed to load, the browser's error page, or a viewer page that finished
+  loading without its first script having run) and only when the device is offline with viewer
+  files missing from the cache. Two other paths still say it: the viewer panel's own start check
+  (offline, a viewer page not started 6 s after it loaded, with viewer files missing from the cache;
+  a time check, ended once that page starts), and an open that fails offline with an error that
+  looks like a file that could not be fetched.
 - **An IDC DICOM-SEG opens on a slow connection (#124).** Opened with its CT, the SEG's own data
   can arrive well before the CT's. After 5 s the viewer took it for a SEG opened alone and failed
   with "the viewer loaded only a DICOM-SEG series, which has no images of its own". It now waits
