@@ -270,11 +270,18 @@ describe('M1 (second review): a degenerate Iman-Davenport F never reads as p < 0
     expect(md).toContain('exact permutation p = 0.0313');
     expect(md).toContain('Iman-Davenport F(1, 5) = ∞, p not estimable');
   });
-  it('an infinite F without an exact p (6^8 configurations) leaves Nemenyi off', async () => {
-    const rs = cases(8).flatMap((c, i) => ['A', 'B', 'C'].map((m, j) => rec(m, 'd1', c, [seg(1, 0.9 - 0.1 * j + 0.001 * i)], LT)));
-    const md = (await buildReportFiles(rs, { salt: SALT }))['REPORT.md']!;
-    expect(md).toContain('Iman-Davenport F(2, 14) = ∞, p not estimable');
-    expect(md).toContain('Nemenyi post-hoc not applied (no estimable omnibus p)');
+  it('an infinite F above the enumeration cap still has an exact p, (k!)^(1−N), and Nemenyi is applied', async () => {
+    // Third check of #196 (this test used to expect Nemenyi off at k = 3, N = 8): k = 3, N = 30, every case
+    // ranked the same way, exact p = 6^-29 ≈ 2.7e-23.
+    const rs = cases(30).flatMap((c, i) => ['A', 'B', 'C'].map((m, j) => rec(m, 'd1', c, [seg(1, 0.9 - 0.1 * j + 0.001 * i)], LT)));
+    const f = await buildReportFiles(rs, { salt: SALT });
+    const md = f['REPORT.md']!;
+    expect(md).toContain('Iman-Davenport F(2, 58) = ∞, p not estimable');
+    expect(md).toContain('exact permutation p < 0.001');
+    expect(md).not.toContain('Nemenyi post-hoc not applied');
+    expect(md).toMatch(/Nemenyi CD \(α = 0\.05\) = [\d.]+ ranks → 3 pair\(s\) differ/);
+    const r = row(f['friedman.csv']!, `${await ds('d1')},whole_liver,dice,`)!.split(',');
+    expect(Number(r[17]) / 6 ** -29).toBeCloseTo(1, 4);
   });
 });
 
@@ -334,6 +341,59 @@ describe('M3: structures follow the label list; unnamed labels are not compared 
     const d = await ds('d1');
     expect(f[`pairwise_${d}_liver_dice.csv`]).toBeDefined();
     expect(f[`pairwise_${d}_spleen_dice.csv`]).toBeDefined();
+  });
+});
+
+describe('third check: unpinned fixes and over-masking', () => {
+  it('a label named the same in two label lists stays two structures (the stamp is part of the id)', async () => {
+    const rs = [
+      ...cases(4).flatMap((c, i) => [
+        rec('A', 'd1', c, [seg(1, 0.9 + i / 100)], { labelListId: 'L', labelSchemaHash: 'h', labelNames: { 1: 'Liver' } }),
+        rec('B', 'd1', c, [seg(1, 0.8 + i / 100)], { labelListId: 'L', labelSchemaHash: 'h', labelNames: { 1: 'Liver' } }),
+      ]),
+      ...cases(4).flatMap((c, i) => [
+        rec('A', 'd2', c, [seg(1, 0.7 + i / 100)], { labelListId: 'M', labelSchemaHash: 'g', labelNames: { 1: 'liver' } }),
+        rec('B', 'd2', c, [seg(1, 0.6 + i / 100)], { labelListId: 'M', labelSchemaHash: 'g', labelNames: { 1: 'liver' } }),
+      ]),
+    ];
+    const f = await buildReportFiles(rs, { salt: SALT });
+    const md = f['REPORT.md']!;
+    expect(Object.keys(f).some((k) => k.startsWith('cross_dataset_'))).toBe(false);
+    expect(md).toContain('liver and liver_2 are kept apart: they were scored with different label lists (or without one)');
+    expect(md).toContain(`## ${await ds('d1')} — liver — dice`);
+    expect(md).toContain(`## ${await ds('d2')} — liver_2 — dice`);
+  });
+  it('short slashed words, model names and label names are not paths; real paths still are', async () => {
+    const { sanitizeFreeText } = await import('../src/lib/benchmark/export-privacy');
+    for (const t of ['Dice/HD95 reported per case', 'w/o post-processing', 'TP/FN', 'mL/case', '1/2 dose', 'MONAI/swin_unetr', 'Liver/Tumour', 'a/b'])
+      expect(sanitizeFreeText(t), t).toBe(t);
+    const masked: [string, string][] = [
+      ['/Volumes/PACS/Patients/John Smith 1234567/CT', '<path>'],
+      ['export/Jane_Doe_ct', '<path>'],
+      ['~/scans/jane doe/ct.nii.gz', '<path>'],
+      ['Reader DOE ^ JANE', 'Reader <name>'],
+      ['scans/2024/case_07', '<path>'],
+      ['export/ct.nii.gz', '<path>'],
+      ['./case_07', '<path>'],
+      ['../scans/x', '<path>'],
+      ['~/x', '<path>'],
+    ];
+    for (const [t, want] of masked) expect(sanitizeFreeText(t), t).toBe(want);
+  });
+  it('a model "MONAI/swin_unetr" and a label "Liver/Tumour" print as themselves; a masked label is never "path"', async () => {
+    const rs = cases(3).flatMap((c, i) => [
+      rec('MONAI/swin_unetr', 'd1', c, [seg(1, 0.9 + i / 100), seg(2, 0.5)], { labelNames: { 1: 'Liver/Tumour', 2: '/Users/jdoe/Spleen' } }),
+      rec('B', 'd1', c, [seg(1, 0.8 + i / 100), seg(2, 0.4)], { labelNames: { 1: 'Liver/Tumour', 2: '/Users/jdoe/Spleen' } }),
+    ]);
+    const f = await buildReportFiles(rs, { salt: SALT });
+    const d = await ds('d1');
+    expect(f['REPORT.md']).toContain('MONAI/swin_unetr');
+    expect(f[`pairwise_${d}_liver_tumour_dice.csv`]).toBeDefined();
+    expect(f[`pairwise_${d}_label_2_dice.csv`]).toBeDefined();
+    for (const [name, text] of Object.entries(f)) {
+      expect(name, name).not.toMatch(/_path_|jdoe/);
+      expect(text, name).not.toMatch(/— path —|,path,|jdoe/);
+    }
   });
 });
 

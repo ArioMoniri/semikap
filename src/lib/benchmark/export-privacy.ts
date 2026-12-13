@@ -32,8 +32,23 @@ const URL_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>()]*/gi;
  * last "/" on the line and then to the end of that last name.
  */
 const SPACED_PATH = /(?<=^|[\s"'(=:])(?:~|\.{1,2})?\/(?:[^\n"'<>()]*\/)?[^\s,;"'<>()]*/g;
-/** A relative path: any word with a "/" in it ("export/Jane_Doe_ct"). */
-const RELATIVE_PATH = /[^\s"'<>(),;:/\\]+\/[^\s"'<>(),;]*/g;
+/** A word with a "/" in it; {@link looksLikePath} decides whether it is masked. */
+const SLASHED_WORD = /[^\s"'<>(),;:/\\]+(?:\/[^\s"'<>(),;:/\\]*)+/g;
+/** A file extension on a path's last name ("ct.nii.gz", "case.dcm"). */
+const LAST_EXT = /\.[A-Za-z][A-Za-z0-9]{0,5}$/;
+/** Two capitalised words joined by "_" or "-", as a person's name in a folder ("Jane_Doe_ct"). */
+const NAME_LIKE = /\p{Lu}\p{Ll}+[_-]\p{Lu}\p{Ll}+/u;
+
+/**
+ * A relative path, as opposed to "Dice/HD95", "w/o", "1/2 dose", "MONAI/swin_unetr"
+ * or "Liver/Tumour": three or more names, or a file extension on the last name,
+ * or (to keep "export/Jane_Doe_ct" masked) a name that reads as a person's.
+ * Paths that start with "/", "./", "../" or "~/" are masked by SPACED_PATH.
+ */
+function looksLikePath(word: string): boolean {
+  const names = word.split('/').filter(Boolean);
+  return names.length >= 3 || (names.length >= 2 && (LAST_EXT.test(names[names.length - 1]!) || names.some((n) => NAME_LIKE.test(n))));
+}
 /** A DICOM person name ("DOE^JANE", "DOE^JANE^M", "^JANE", "DOE ^ JANE"): components joined by carets. */
 const CARET_NAME = /[^\s^,;:"'<>()[\]{}|]*(?:\s*\^\s*[^\s^,;:"'<>()[\]{}|]*)+/g;
 
@@ -44,9 +59,13 @@ const CARET_NAME = /[^\s^,;:"'<>()[\]{}|]*(?:\s*\^\s*[^\s^,;:"'<>()[\]{}|]*)+/g;
  * DICOM-style caret names become `<name>`. Other text reads as written. It is
  * applied when text is written out, never to a key the report groups by (two
  * models whose names mask alike stay two models).
+ *
+ * Only paths, file names and caret names are detected. A record number or a
+ * name written as plain text ("MRN 1234567", "smith_john_19620301") is not, so
+ * such identifiers must not be put in free-text fields.
  */
 export function sanitizeFreeText(text: string): string {
-  const paths = String(text).replace(URL_TEXT, '<path>').replace(SPACED_PATH, '<path>').replace(RELATIVE_PATH, '<path>');
+  const paths = String(text).replace(URL_TEXT, '<path>').replace(SPACED_PATH, '<path>').replace(SLASHED_WORD, (w) => (looksLikePath(w) ? '<path>' : w));
   // Punctuation that ends a sentence stays outside the mask ("Reader: DOE^JANE." → "Reader: <name>.").
   return maskPaths(paths).replace(CARET_NAME, (m) => `<name>${/[.]*$/.exec(m)![0]}`);
 }

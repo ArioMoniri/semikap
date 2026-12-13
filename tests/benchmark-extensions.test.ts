@@ -192,6 +192,14 @@ describe('lesion matching is one-to-one, by overlap', () => {
     const pred = new Uint8Array(nx).fill(1, 2, 26).fill(1, 27, 30);
     expect(lesionDetection(ref, pred, [nx, 1, 1], [1, 1, 1], 1e-6)).toMatchObject({ refLesions: 2, tp: 2, fn: 0, fpComponents: 0 });
   });
+  it('maximum cardinality beats a larger single overlap (fails without the pair term)', () => {
+    // Third check of #196. L1 = x 0..11, L2 = x 14..37; P1 = x 2..33 overlaps L1 by 10 and L2 by 20;
+    // P2 = x 35..37 overlaps L2 by 3. Largest total overlap alone picks P1–L2 (20 > 10 + 3): TP 1.
+    const nx = 40;
+    const ref = new Uint8Array(nx).fill(1, 0, 12).fill(1, 14, 38);
+    const pred = new Uint8Array(nx).fill(1, 2, 34).fill(1, 35, 38);
+    expect(lesionDetection(ref, pred, [nx, 1, 1], [1, 1, 1], 1e-6)).toMatchObject({ refLesions: 2, tp: 2, fn: 0, fpComponents: 0 });
+  });
   it('among matchings with as many pairs, the largest total overlap wins, then the lower lesion number', () => {
     // P1 = x 0..9 overlaps L1 (x 0..3, 4 voxels) by 4 and L2 (x 5..9, 5 voxels) by 5: one pair either way;
     // the larger overlap (L2) is the match, so the detected lesion is the 5-voxel one.

@@ -113,10 +113,10 @@ for records scored with the liver/tumour groups (`labelGroups: "liver-tumour"`, 
 | Test or measure | Where | Formula source | Reference values in the tests |
 |---|---|---|---|
 | Friedman χ² with tie correction, mean ranks (1 = best) | `stats/multi-model.ts` `friedmanTest` | Friedman (1937); Demšar (2006) §3.2.2 | `scipy.stats.friedmanchisquare` (`tests/multi-model.test.ts`) |
-| Exact permutation p of the Friedman statistic (each case's ranks permuted independently, (k!)ᴺ configurations, computed when there are at most 10⁶) | `friedmanExactP` | permutation null of Friedman (1937) | brute-force enumeration with `itertools.product` (k = 3, N = 3 all alike: 1/36; k = 2, N = 6: 0.03125 = `scipy.stats.binomtest(6, 6)`) |
+| Exact permutation p of the Friedman statistic (each case's ranks permuted independently, (k!)ᴺ configurations, computed when there are at most 10⁶). When every case ranks the models the same strict way (F = ∞) only the k! configurations with all rows alike reach the observed statistic, so p = (k!)^(1−N) at any N (k = 3, N = 30: 6⁻²⁹ ≈ 2.7·10⁻²³) | `friedmanExactP` | permutation null of Friedman (1937) | brute-force enumeration with `itertools.product` (k = 3, N = 3 all alike: 1/36, equal to the closed form; k = 2, N = 6: 0.03125 = `scipy.stats.binomtest(6, 6)`) |
 | Iman-Davenport F = (N−1)χ² / (N(k−1) − χ²) on k−1 and (k−1)(N−1) df, reported with every Friedman test; when every case ranks the models the same way F is infinite and has no p ("not estimable") | `imanDavenport` (F tail from the incomplete beta) | Iman & Davenport (1980); Demšar (2006) eq. 3 | `scipy.stats.f.sf` (`tests/multi-model.test.ts`, `tests/report-tables-review.test.ts`) |
 | χ² survival function | `chi2Sf` (regularised incomplete gamma) | Numerical Recipes §6.2 series / continued fraction | `scipy.stats.chi2.sf` |
-| Nemenyi critical difference `CD = q₀.₀₅ · sqrt(k(k+1)/(6N))`, k = 2..10; pairs are listed only when the omnibus test rejects at α = 0.05: the exact permutation p where it is computed, else the Iman-Davenport p; an infinite F alone never turns them on | `nemenyiCriticalDifference` | Demšar (2006) Table 5a | Demšar's worked example (k = 4, N = 14: CD = 1.25); `scipy.stats.studentized_range.ppf(0.95, k, inf)/√2` |
+| Nemenyi critical difference `CD = q₀.₀₅ · sqrt(k(k+1)/(6N))`, k = 2..10; pairs are listed only when the omnibus test rejects at α = 0.05: the exact permutation p where it is computed, else the Iman-Davenport p; an infinite F turns them on through its exact p, (k!)^(1−N) | `nemenyiCriticalDifference` | Demšar (2006) Table 5a | Demšar's worked example (k = 4, N = 14: CD = 1.25); `scipy.stats.studentized_range.ppf(0.95, k, inf)/√2` |
 | Pairwise Wilcoxon signed-rank, two-sided, Holm-corrected: exact when no difference is zero or tied and n ≤ 25, else the normal approximation with continuity correction (zero differences dropped); each result says which. The cutoff of 25 is narrower than SciPy's default (`wilcoxon(method="auto")` is exact up to n = 50), and values equal to 12 significant digits count as tied. Values that are not finite numbers throw | `signedRankTest`, `pairwiseWilcoxonHolm` (approximation from `paired-tests.ts`, Holm from `paired-t.ts`) | Wilcoxon (1945); Holm (1979) | `scipy.stats.wilcoxon(d, method="exact")` and `(d, correction=True, method="approx")`; R `p.adjust(…, "holm")` |
 | Holm family: the k(k−1)/2 model pairs of one dataset × structure × measure. There is no correction across measures, structures or datasets | `buildReportFiles` | Holm (1979) | — |
 | Mann-Whitney U, two-sided: exact when there are no ties and each group has at most 25 values, else the normal approximation with tie and continuity correction (SciPy's default `method="auto"` is exact only when a group has at most 8 values; ties detected at 12 significant digits; values that are not finite throw); rank-biserial r = 2U/(n₁n₂) − 1. Only between different datasets with the same post-processing, never a dataset and its own post-processed variant (those are the same cases) | `mannWhitneyU`; pairs from `benchmark/compare.ts` `crossDatasetPairs` | Mann & Whitney (1947) | `scipy.stats.mannwhitneyu(a, b, method="exact")` and `(…, method="asymptotic", use_continuity=True)` |
@@ -140,7 +140,14 @@ The report files (`buildReportFiles`) are made from the pseudonymised records of
 pseudonyms (`tests/report-tables-privacy.test.ts`). Free text the report prints (notes, model
 names and versions, provider and environment strings, label names) goes through
 `sanitizeFreeText`, which masks URLs, file paths to their end (spaces included), relative
-paths, file names and DICOM caret names (`DOE^JANE`, `DOE ^ JANE` → `<name>`). It is applied
+paths, file names and DICOM caret names (`DOE^JANE`, `DOE ^ JANE` → `<name>`). A word with a
+"/" counts as a relative path when it has three or more names, a file extension on the last
+name, a name that reads as a person's (`export/Jane_Doe_ct`), or starts with `./`, `../` or
+`~/`; "Dice/HD95", "w/o", "1/2 dose", "MONAI/swin_unetr" and "Liver/Tumour" read as written.
+A label name that masking hits is printed as `label_<n>`, never as "path". Only paths, file
+names and caret names are detected: a record number or a name written as plain text ("MRN
+1234567", "smith_john_19620301") is not, so do not put such identifiers in notes, model
+names or label names. It is applied
 when text is written, never to a key the report groups by: two models whose names mask
 alike stay two models, printed as `<path> (1)`, `<path> (2)` in the order of their original
 names.

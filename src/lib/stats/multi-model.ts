@@ -151,13 +151,20 @@ const FRIEDMAN_EXACT_CAP = 1_000_000;
  * Exact permutation p of the Friedman test: under the null each case's ranks
  * are permuted independently, so all (k!)^N configurations are equally likely;
  * p is the share whose Σ R_j² (the statistic up to constants, ties kept as
- * observed) is at least the observed one. Null when (k!)^N exceeds 10^6.
+ * observed) is at least the observed one. When every case ranks the models
+ * the same strict way (Iman-Davenport F = ∞), only the k! configurations with
+ * all rows equal reach that maximum, so p = (k!)^(1−N) at any N. Otherwise
+ * null when (k!)^N exceeds 10^6.
  */
 export function friedmanExactP(matrix: readonly (readonly number[])[]): number | null {
   const k = validate(matrix);
   const n = matrix.length;
   let kFact = 1;
   for (let i = 2; i <= k; i++) kFact *= i;
+  const ranked = matrix.map(rankRow);
+  const first = ranked[0]!.join(',');
+  // A tie lowers Σ R² below its maximum, so concordance needs distinct ranks.
+  if (new Set(ranked[0]).size === k && ranked.every((r) => r.join(',') === first)) return kFact ** (1 - n);
   if (kFact ** n > FRIEDMAN_EXACT_CAP) return null;
   const perms: number[][] = [];
   const build = (prefix: number[], rest: number[]) => {
@@ -166,7 +173,7 @@ export function friedmanExactP(matrix: readonly (readonly number[])[]): number |
   };
   build([], Array.from({ length: k }, (_, i) => i));
   // Doubled ranks keep average ranks of ties integer.
-  const rows = matrix.map((r) => rankRow(r).map((v) => Math.round(2 * v)));
+  const rows = ranked.map((r) => r.map((v) => Math.round(2 * v)));
   const observed = rows.reduce((acc, r) => acc.map((s, j) => s + r[j]!), new Array<number>(k).fill(0)).reduce((s, v) => s + v * v, 0);
   // Distribution of the column rank sums, row by row.
   let states = new Map<string, { sums: number[]; w: number }>([['', { sums: new Array<number>(k).fill(0), w: 1 }]]);

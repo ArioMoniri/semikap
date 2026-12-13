@@ -219,7 +219,12 @@ export interface ReportOptions {
    * the other models. Without it no model is marked.
    */
   trainedOn?: (modelKey: string, datasetId: string) => boolean;
-  /** Notes listed under "Datasets and models" (public dataset and model facts only); paths and caret names are masked. */
+  /**
+   * Notes listed under "Datasets and models" (public dataset and model facts only).
+   * Masking covers paths, file names and caret-style names only; a plain-text
+   * identifier such as an MRN or "smith_john_19620301" is not detected, so do
+   * not put one here.
+   */
   methodsNotes?: readonly string[];
 }
 
@@ -311,12 +316,16 @@ interface StructureRef {
 /** The label-list stamp of a record (../labels/stamp): "none" when no list was used or recorded. */
 const stampOf = (r: BenchmarkRecord) => (r.labelListId == null ? 'none' : `${r.labelListId}:${r.labelSchemaHash ?? ''}`);
 
-const slugOf = (name: string) =>
-  sanitizeFreeText(name)
+/** A label name as a structure name; empty when masking hit it, so a label never reads as "path" or "name". */
+const slugOf = (name: string) => {
+  const shown = sanitizeFreeText(name);
+  if (/<(?:path|file|name)>/.test(shown)) return '';
+  return shown
     .trim()
     .toLowerCase()
     .replace(/[^\p{L}\p{N}.-]+/gu, '_')
     .replace(/^[_.]+|_+$/g, '');
+};
 
 /**
  * The structure a record's label stands for: a liver/tumour group for records
@@ -795,7 +804,7 @@ function reportFiles(
       : []),
     `Measures: Dice, IoU, HD95 and ASSD (exact Euclidean distances between surface voxels, with the voxel spacing, mm). Both masks empty: Dice = 1, HD95 = ASSD = 0. A case has no value for a measure when exactly one mask is empty (Dice = 0; HD95, ASSD and NSD undefined) or because surface distances were not computed for it (HD95, ASSD and NSD); such a case is left out of that measure's analysis for every model (complete cases only) and counted per model under Missing.${extraScoring}`,
     '',
-    `Statistics: Friedman test on per-case scores (complete cases; when a model was run on a case more than once, the later record replaces the earlier one), with the Iman-Davenport F (Iman & Davenport 1980), which Demšar (2006) prefers to the χ² approximation; both are approximate for small N, and when every case ranks the models the same way F is infinite and has no p. Where the (k!)ᴺ rank permutations number at most 10^6, the exact permutation p of the Friedman statistic is given too. Mean ranks with the Nemenyi critical difference (Demšar 2006); Nemenyi pairs are listed only when the omnibus test rejects at α = 0.05 — the exact permutation p where it is given, else the Iman-Davenport p — and never on an infinite F alone. Pairwise Wilcoxon signed-rank tests, two-sided: exact (as scipy.stats.wilcoxon method="exact" and R's wilcox.test) when no difference is zero or tied and n ≤ 25, otherwise the normal approximation with continuity correction (zero differences dropped); each section says how many pairs used which. The exact cutoff of 25 is narrower than SciPy's default (method="auto" uses the exact test up to n = 50), and values equal to 12 significant digits count as tied. Holm’s correction is applied within each dataset × structure × measure, over its k(k−1)/2 model pairs; there is no correction across measures, structures or datasets. Paired median difference versus the top-ranked model with a percentile bootstrap 95% CI (2000 resamples, fixed seed; descriptive, not a hypothesis test). Several studies of one patient are treated as independent cases (patient ids are not used), so p-values and intervals are optimistic when a dataset holds repeat studies of a patient.${
+    `Statistics: Friedman test on per-case scores (complete cases; when a model was run on a case more than once, the later record replaces the earlier one), with the Iman-Davenport F (Iman & Davenport 1980), which Demšar (2006) prefers to the χ² approximation; both are approximate for small N, and when every case ranks the models the same way F is infinite and has no p. Where the (k!)ᴺ rank permutations number at most 10^6, the exact permutation p of the Friedman statistic is given too; when every case ranks the models the same way it is (k!)¹⁻ᴺ at any N, since only the k! configurations with all cases alike are as extreme. Mean ranks with the Nemenyi critical difference (Demšar 2006); Nemenyi pairs are listed only when the omnibus test rejects at α = 0.05 — the exact permutation p where it is given, else the Iman-Davenport p. Pairwise Wilcoxon signed-rank tests, two-sided: exact (as scipy.stats.wilcoxon method="exact" and R's wilcox.test) when no difference is zero or tied and n ≤ 25, otherwise the normal approximation with continuity correction (zero differences dropped); each section says how many pairs used which. The exact cutoff of 25 is narrower than SciPy's default (method="auto" uses the exact test up to n = 50), and values equal to 12 significant digits count as tied. Holm’s correction is applied within each dataset × structure × measure, over its k(k−1)/2 model pairs; there is no correction across measures, structures or datasets. Paired median difference versus the top-ranked model with a percentile bootstrap 95% CI (2000 resamples, fixed seed; descriptive, not a hypothesis test). Several studies of one patient are treated as independent cases (patient ids are not used), so p-values and intervals are optimistic when a dataset holds repeat studies of a patient.${
       anyCross
         ? ' Across datasets: two-sided Mann-Whitney U (exact when there are no ties and each group has at most 25 cases, otherwise the normal approximation with tie and continuity correction; SciPy’s default uses the exact test only when a group has at most 8 values) with rank-biserial r per model, only between different datasets with the same post-processing; a dataset is never compared with its own post-processed variant (the same cases: that would be a paired comparison, which this report does not make). The datasets may differ in patients, scanners, slice thickness, contrast phase, disease burden and annotation protocol, so this contrast is descriptive (confounded), not a causal domain-shift estimate.'
         : ''

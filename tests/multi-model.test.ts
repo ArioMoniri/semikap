@@ -211,9 +211,20 @@ describe('exact Friedman permutation p (rows permuted independently, (k!)^N conf
     expect(friedmanExactP([[0.9, 0.8, 0.7], [0.7, 0.9, 0.8], [0.8, 0.7, 0.9], [0.9, 0.8, 0.7]])).toBeCloseTo(1206 / 1296, 14);
     expect(friedmanExactP([[1, 1, 2], [3, 1, 2], [2, 2, 2], [1, 3, 2]])).toBeCloseTo(1152 / 1296, 14);
   });
-  it('is null above the enumeration cap (6^8 configurations > 10^6)', () => {
-    expect(friedmanExactP(Array.from({ length: 8 }, () => [3, 2, 1]))).toBeNull();
+  it('is null above the enumeration cap (6^8 configurations > 10^6) unless every case ranks the models the same way', () => {
+    // Third check of #196: an 8-case matrix with mixed rankings has no exact p; the all-concordant one (formerly
+    // the null case here) has the closed form below.
+    expect(friedmanExactP([[3, 2, 1], [2, 3, 1], [3, 2, 1], [1, 2, 3], [3, 2, 1], [3, 1, 2], [3, 2, 1], [2, 1, 3]])).toBeNull();
     expect(friedmanExactP(Array.from({ length: 7 }, () => [3, 2, 1]))).toBeCloseTo(6 / 6 ** 7, 14);
+  });
+  it('perfect concordance has the closed form (k!)^(1−N) at any N (F = ∞)', () => {
+    // Only the k! configurations with every row the same strict ranking reach the maximum Σ R², so p = k!·(1/k!)^N.
+    const p30 = friedmanExactP(Array.from({ length: 30 }, () => [0.9, 0.8, 0.7]))!;
+    expect(p30 / 6 ** -29).toBeCloseTo(1, 12);
+    expect(friedmanExactP(Array.from({ length: 8 }, () => [3, 2, 1]))! / 6 ** -7).toBeCloseTo(1, 12);
+    // Same as the enumeration where both exist (k = 3, N = 3: 6/216; k = 4, N = 4: 24/24^4).
+    expect(friedmanExactP([[3, 2, 1], [3, 2, 1], [3, 2, 1]])).toBeCloseTo(1 / 36, 14);
+    expect(friedmanExactP(Array.from({ length: 4 }, () => [4, 3, 2, 1]))! / 24 ** -3).toBeCloseTo(1, 12);
   });
 });
 
