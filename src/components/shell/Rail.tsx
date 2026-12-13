@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Activity,
   Boxes,
@@ -91,7 +91,9 @@ function onRailKey(e: KeyboardEvent<HTMLElement>) {
  * nothing has to be recalled from a tooltip. The active workspace's button
  * toggles its left panel; the others switch view. On hover and keyboard focus
  * the status bar, under the rail, gives the keyboard shortcut: a tooltip
- * beside the rail lay on the side panel's first rows (issue #138, F-23).
+ * beside the rail lay on the side panel's first rows (issue #138, F-23). A
+ * click puts it away until the pointer has left the item and come back, so it
+ * does not stay while the panel the click opened is used (#139, L-05).
  * Monitor carries a warning dot while stop-rule alarms wait for a decision
  * (`alerts`).
  */
@@ -108,6 +110,14 @@ export function Rail({
   // Roving tab stop: the button focused last, or else the active one.
   const [stop, setStop] = useState<Destination | null>(null);
   useEffect(() => setStop(null), [nav.view]);
+  // The item whose tooltip a click put away, until the pointer leaves it. A
+  // click moves focus to the page it opens, so blur does not bring the
+  // tooltip back; after Enter or Space (no pointer to leave) blur does.
+  const [quiet, setQuiet] = useState<{ id: Destination; byKey: boolean } | null>(null);
+  // On hover the hint waits 600 ms, so passing over the rail does not flash it (#139, L-05).
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const stopHover = () => window.clearTimeout(hoverTimer.current);
+  useEffect(() => stopHover, []);
   const current = destinationOf(nav.view);
   const tabStop = stop ?? current;
   const button = (item: RailItem) => {
@@ -121,7 +131,14 @@ export function Rail({
       <button
         key={item.id}
         type="button"
-        onClick={() => onSelect(viewOf(item.id, nav))}
+        onClick={(e) => {
+          // A click from the keyboard has no click count.
+          setQuiet({ id: item.id, byKey: e.detail === 0 });
+          stopHover();
+          if (hint) useNotices.getState().setHint('');
+          onSelect(viewOf(item.id, nav));
+        }}
+        onPointerLeave={() => setQuiet((q) => (q?.id === item.id ? null : q))}
         aria-label={item.id === 'review' ? REVIEW_TITLE : railItemLabel(item.id, alerts)}
         aria-current={active ? 'page' : undefined}
         aria-expanded={expanded}
@@ -129,15 +146,19 @@ export function Rail({
         tabIndex={tabStop === item.id ? 0 : -1}
         onFocus={(e) => {
           setStop(item.id);
-          if (hint && e.currentTarget.matches(':focus-visible')) useNotices.getState().setHint(hint);
+          // On keyboard focus at once.
+          if (hint && quiet?.id !== item.id && e.currentTarget.matches(':focus-visible')) useNotices.getState().setHint(hint);
         }}
         onBlur={() => {
+          setQuiet((q) => (q?.id === item.id && q.byKey ? null : q));
           if (hint) useNotices.getState().setHint('');
         }}
         onMouseEnter={() => {
-          if (hint) useNotices.getState().setHint(hint);
+          stopHover();
+          if (hint && quiet?.id !== item.id) hoverTimer.current = window.setTimeout(() => useNotices.getState().setHint(hint), 600);
         }}
         onMouseLeave={(e) => {
+          stopHover();
           if (hint && !e.currentTarget.matches(':focus-visible')) useNotices.getState().setHint('');
         }}
         data-rail-item={item.id}
