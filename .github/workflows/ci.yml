@@ -39,6 +39,9 @@ jobs:
       - name: Unit tests (vitest)
         run: npm test
 
+      - name: Release script tests (python)
+        run: python3 -I -B -m unittest discover -s scripts/release -p 'test_*.py'
+
       - name: Production build
         run: npm run build
 
