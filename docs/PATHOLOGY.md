@@ -9,9 +9,9 @@ switch at the top (or Alt+Shift+2). The left panel has the same four steps as
 Radiology: **Open** (a local slide or an example, and the display window),
 **Run** (model and inference), **Segment** (SAM) and **Export**. Pan, Measure,
 Brush and Eraser are in the floating toolbar over the slide; slide and model
-information is under **Details** in the top bar. Errors from any step (an
-unreadable slide, a failed SAM download) appear in a red box at the top of the
-panel until dismissed. Links: `#/review/pathology/open`, `…/run`, `…/segment`,
+information is under **Details** in the top bar. A slide that cannot be opened is
+said under the button that was used, once, with the file name once; the longer
+explanation is behind **Supported formats** or **What to try**. Links: `#/review/pathology/open`, `…/run`, `…/segment`,
 `…/export`; the old `#/pathology` still works.
 
 DICOM whole-slide images are not opened here; they belong to the DICOM
@@ -37,14 +37,17 @@ viewer. This view uses OpenSeadragon for everything else.
 
 ## Quick start with the example kit
 
-1. In **Open**, choose **Examples** and click **Load example slide and model**. The kit comes
-   with the app (nothing is downloaded): a 512 × 512
-   synthetic H&E image at 0.5 µm/px (from its sidecar) and a 448-byte
-   tissue-mask model.
-2. Click **Run on whole slide** in **Run**. Pixels darker than the
-   ImageNet mean are painted green. The model is a pipeline check, not a
-   tissue detector.
-3. Use the **Export** step to save the result.
+1. Click **Open the example** in the empty viewer (or **Open › Examples › Open**; the palette has
+   "Open the example tissue slide"). The slide and its model open together. The kit comes with
+   the app (nothing is downloaded): a 2560 × 1024 px region of a real H&E slide, a whole section
+   of colon tissue at 4 µm/px (from its sidecar), and a 457-byte tissue-mask model. The
+   slide is from the CPTAC-COAD collection of the public archive IDC, CC BY 4.0; the row shows the
+   source, the licence and the credit line, and
+   [examples/pathology/README.md](../examples/pathology/README.md) says how the file was derived.
+2. The row's next step is **Run on whole slide**, with focus on it. Pixels clearly darker than
+   bare glass are painted green: the tissue section. The model is a pipeline check, not a tissue
+   detector.
+3. The **Export** step opens with the result.
 
 ## Opening your own slides
 
@@ -160,7 +163,7 @@ section of **Details** shows where it came from: the slide file, a sidecar, or m
 entry. When the file has none, the **Run** step asks for it (typical
 values: 0.25 µm/px at 40×, 0.5 at 20×, 1.0 at 10×) and the run buttons stay
 disabled until it is entered. The example kit supplies it with a sidecar
-JSON (`{"mpp": 0.5}`).
+JSON (`{"mpp": 4.0}`).
 
 ## Models
 
@@ -172,9 +175,9 @@ leaves the previous model loaded.
 ```json
 {
   "name": "Tissue mask",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "license": "Apache-2.0",
-  "mpp": 1.0,
+  "mpp": 4.0,
   "patch": [256, 256],
   "stride": [256, 256],
   "channelOrder": "rgb",

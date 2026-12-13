@@ -40,6 +40,7 @@ import { pairedAtDefaults } from './comparison-verdict';
 import { exportStudyDate } from '../datasets/dicom-manifest';
 import { pairedOptions, summarizeOptions } from '../ui/options-summary';
 import { metricInfo } from './verdict';
+import { pushTo } from '../collections/group';
 
 /** The analysis settings that produce the verdict (the paired comparison's options). */
 export interface ComparisonSettings {
@@ -298,7 +299,7 @@ async function filesOf(records: readonly BenchmarkRecord[]): Promise<PinnedFile[
   const by = new Map<string, BenchmarkRecord[]>();
   for (const r of records) {
     const k = resultSetKey(r);
-    by.set(k, [...(by.get(k) ?? []), r]);
+    pushTo(by, k, r);
   }
   const out = await Promise.all([...by].map(async ([key, rs]) => ({ key, records: rs.length, sha256: await contentSha256(rs) })));
   return out.sort((a, b) => a.key.localeCompare(b.key));

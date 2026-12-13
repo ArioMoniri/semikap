@@ -37,6 +37,7 @@ import { alignToPrediction } from '../lib/metrics/align';
 import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../lib/metrics/mask-diff';
 import { readDicomSeg } from '../lib/datasets/dicom-seg-import';
 import { readRtStruct } from '../lib/datasets/rtstruct-import';
+import { segReferenceProblem } from '../lib/datasets/seg-reference';
 import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } from '../lib/ui/workspace';
 import { comparisonPath, parseComparisonPath, parseSetupPath, setupPath, type SetupStep } from '../lib/ui/evaluate-route';
 import { useComparisonStore } from '../lib/state/comparisonStore';
@@ -585,10 +586,11 @@ const ResultsDetails = memo(function ResultsDetails({
   const backend = useAppStore((s) => s.backend);
   // The paired comparison: its answer sits at the top, its details further down.
   const answer = useComparisonAnswer(paired, active);
-  const summary = summarizeSegmentation(records);
+  // Kept until the records or the reader cases change, not redone on every show (issue #161).
+  const summary = useMemo(() => summarizeSegmentation(records), [records]);
   // Reader-to-reader agreement from Score cases, and each model set against it.
-  const band = readerBand(readerCases);
-  const againstReaders = band ? modelsAgainstReaders(records, readerCases) : [];
+  const band = useMemo(() => readerBand(readerCases), [readerCases]);
+  const againstReaders = useMemo(() => (band ? modelsAgainstReaders(records, readerCases) : []), [band, records, readerCases]);
 
   /** The full report: models, data, metrics, case-level outputs, runtime and this environment. */
   async function fullReport(): Promise<string> {
@@ -615,7 +617,7 @@ const ResultsDetails = memo(function ResultsDetails({
     void fullReport().then((html) => download('tamias-benchmark-report.html', html, 'text/html'));
   }
   // One set of counts per task, so every block describes the same records the same way.
-  const byTask = summarizeByTask(records);
+  const byTask = useMemo(() => summarizeByTask(records), [records]);
   const exportButtons = records.length > 0 && (
     <>
       <Button variant="ghost" size="xs" onClick={() => download('tamias-benchmark.csv', recordsToCsv([...all]), 'text/csv')}>
@@ -753,6 +755,12 @@ const ResultsDetails = memo(function ResultsDetails({
   );
 });
 
+/** FrameOfReferenceUID of a display set's first instance, when OHIF has it. */
+function frameOfReferenceOf(instance: Record<string, unknown> | undefined): string | undefined {
+  const v = instance?.FrameOfReferenceUID;
+  return typeof v === 'string' && v ? v : undefined;
+}
+
 export function BenchmarkWorkspace({
   nav,
   hidden,
@@ -875,6 +883,16 @@ export function BenchmarkWorkspace({
           spacing?: [number, number, number];
           segmentNames?: Record<number, string>;
         };
+        if (volume) {
+          const problem = segReferenceProblem(bytes, {
+            seriesInstanceUID: volume.seriesInstanceUID,
+            frameOfReferenceUID: frameOfReferenceOf(ohifBridge.findDisplaySetForSeries(volume.seriesInstanceUID)?.instance),
+          });
+          if (problem) {
+            setError(problem);
+            return;
+          }
+        }
         try {
           out = readDicomSeg(bytes);
         } catch {

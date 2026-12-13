@@ -10,11 +10,13 @@ import { readFileSync, statSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BUNDLED_STUDY_HINT,
+  BUNDLED_SLIDE_NAME,
   BUNDLED_STUDY_NAME,
   bundledModel,
   bundledPathologyExample,
   bundledStudy,
   ensureBundledModel,
+  isBundledSlide,
   isBundledStudy,
 } from '../src/lib/fs/bundled-examples';
 import { dataUrlBytes, toyDemoFiles } from '../src/lib/foundation/toy-demo-data';
@@ -73,8 +75,11 @@ describe('bundled radiology example', () => {
   it('loads the pathology slide, its scale and the tissue model', async () => {
     serveRepo();
     const ex = await bundledPathologyExample();
-    expect(ex.slide.mpp).toBe(0.5);
-    expect(sha256(ex.slide.bytes)).toBe(sha256(readFileSync('examples/pathology/synthetic_he_512.png')));
+    expect(ex.slide.mpp).toBe(4);
+    expect(ex.slide.name).toBe(BUNDLED_SLIDE_NAME);
+    expect(isBundledSlide(ex.slide)).toBe(true);
+    expect(isBundledSlide({ hint: 'slides/colon_he_cptac_coad.jpg' })).toBe(false);
+    expect(sha256(ex.slide.bytes)).toBe(sha256(readFileSync('examples/pathology/colon_he_cptac_coad.jpg')));
     expect(sha256(ex.model.bytes)).toBe(sha256(readFileSync('examples/pathology/tissue_mask.onnx')));
     expect(JSON.parse(new TextDecoder().decode(ex.model.manifest)).name).toBe('Tissue mask (reference manifest)');
   });
@@ -181,13 +186,16 @@ describe('Foundation toy demo', () => {
 });
 
 describe('size of what ships with the app', () => {
-  it('the bundled example files stay within 700 KB together', () => {
+  // The budget was 700 KiB while the pathology example was a drawn 212 KiB PNG.
+  // The real H&E section that replaced it (issue #143) is 494,156 B (483 KiB),
+  // so the files are now 803,698 B (785 KiB) against a budget of 850 KiB.
+  it('the bundled example files stay within 850 KiB together', () => {
     const files = [
       'examples/offline/synthetic_ct.nii.gz',
       'examples/offline/threshold_demo.json',
       'examples/threshold_seg.onnx',
-      'examples/pathology/synthetic_he_512.png',
-      'examples/pathology/synthetic_he_512.json',
+      'examples/pathology/colon_he_cptac_coad.jpg',
+      'examples/pathology/colon_he_cptac_coad.json',
       'examples/pathology/tissue_mask.onnx',
       'examples/pathology/tissue_mask.json',
       'examples/foundation/toy_encoder.json',
@@ -198,6 +206,6 @@ describe('size of what ships with the app', () => {
       ...toyDemoFiles().images.map((f) => `examples/foundation/images/${f.name}`),
     ];
     const total = files.reduce((n, f) => n + statSync(f).size, 0);
-    expect(total).toBeLessThanOrEqual(700 * 1024);
+    expect(total).toBeLessThanOrEqual(850 * 1024);
   });
 });

@@ -18,6 +18,7 @@
 import type { BatchCase } from './batch';
 import type { BenchmarkRecord } from './types';
 import { studentTQuantile } from '../stats/paired-t';
+import { pushTo } from '../collections/group';
 
 /** Compact agreement summary for one case's two model masks. */
 export interface CaseDiffSummary {
@@ -154,7 +155,7 @@ export function batchDiceByModel(outcomes: readonly BatchCaseOutcome[]): {
       if (!Number.isFinite(dice)) continue;
       const model = `${r.model.name} ${r.model.version}`;
       perCase.set(o.caseId, { ...perCase.get(o.caseId), [model]: dice });
-      byModel.set(model, [...(byModel.get(model) ?? []), dice]);
+      pushTo(byModel, model, dice);
     }
   }
   const models = [...byModel].map(([model, xs]): BatchModelDice => {
