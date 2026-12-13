@@ -86,6 +86,9 @@ export function LabelMappingSheet({
   const body = useRef<HTMLDivElement>(null);
   /** Where focus goes after the next render (a chooser that was replaced). */
   const focusNext = useRef<{ to: number; index: number; onlyIfLost: boolean } | null>(null);
+  /** A pointer is down on Run or Save, and whether the blur that press caused moved a label. */
+  const pressing = useRef(false);
+  const movedOnPress = useRef(false);
 
   const model = useMemo(() => modelLabelsOf(modelLabels), [modelLabels]);
   const listLabels = useMemo(() => new Map(list.schema.labels.map((l) => [l.value, l])), [list]);
@@ -161,6 +164,7 @@ export function LabelMappingSheet({
     dropMovedOut(held.to);
     setDirty(true);
     if (r.moved) {
+      if (pressing.current) movedOnPress.current = true;
       const name = modelName_(r.moved.value);
       setMovedOut((cur) => new Map(cur).set(r.moved!.from, `${name} moved to ${listName(r.moved!.to)}`));
       setNews(movedText(name, listName(r.moved.from), listName(r.moved.to)));
@@ -184,8 +188,30 @@ export function LabelMappingSheet({
       : draft.saved
         ? `Saved for this model and list: ${describeRows(draft.rows)}.`
         : `${matchedText(draft)}. ${draft.matched === draft.total ? 'Check the matches, then run.' : 'Choose what fills each of your labels.'}`;
-  /** What Run or Save keeps: the rows with a held choice made, with their names. */
-  const final = () => namedRows(held ? commitChoice(rows, held).rows : rows, modelLabels, list);
+  /**
+   * Run or Save. A press that finds a choice held, or whose own blur just made
+   * one, only makes the move and shows it (status line, marked row), with
+   * focus on the button: nothing runs or is saved until the next press, so a
+   * stray arrow key is never applied unseen.
+   */
+  function confirm() {
+    pressing.current = false;
+    if (held || movedOnPress.current) {
+      movedOnPress.current = false;
+      if (held) commit(true);
+      primary.current?.focus();
+      return;
+    }
+    onConfirm(namedRows(rows, modelLabels, list));
+  }
+  const pressHandlers = {
+    onPointerDown: () => {
+      pressing.current = true;
+      movedOnPress.current = false;
+    },
+    onPointerUp: () => void (pressing.current = false),
+    onPointerCancel: () => void (pressing.current = false),
+  };
 
   return (
     <Sheet
@@ -197,7 +223,7 @@ export function LabelMappingSheet({
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button ref={primary} variant="primary" onClick={() => onConfirm(final())}>
+          <Button ref={primary} variant="primary" onClick={confirm} {...pressHandlers}>
             {action === 'run' ? (
               <>
                 <Play /> Run

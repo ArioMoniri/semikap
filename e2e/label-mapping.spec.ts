@@ -421,4 +421,88 @@ test.describe('label mapping for a model run', () => {
       .toEqual([{ label: `${MODEL} output`, segments: { 1: 'Vessels' }, voxels: { 1: VOXELS.bleed } }]);
     expect(errors).toEqual([]);
   });
+
+  test('Run pressed while a choice is held: the move is shown and nothing runs; the next press runs what the sheet shows', async ({ page }) => {
+    const errors = watchErrors(page);
+    await addExampleList(page, LIST);
+    const frame = await openRealScan(page);
+    await addModelInReview(page, vesselBands());
+    await expect(runButton(page)).toBeEnabled({ timeout: 30_000 });
+    await runButton(page).click();
+    await expect(sheet(page)).toBeVisible();
+    await sheet(page).getByLabel('Model label for Vessels').selectOption({ label: 'arteries' });
+    await sheet(page).getByRole('button', { name: 'Add another model label to Vessels' }).click();
+    await sheet(page).getByLabel('Model label 2 for Vessels').selectOption({ label: 'small_vessels' });
+    // One stray ArrowUp on AVM nidus holds "arteries (in Vessels)".
+    await sheet(page).getByLabel('Model label for AVM nidus').focus();
+    await page.keyboard.press('ArrowUp');
+    await expect(sheet(page).getByTestId('held-note')).toHaveText('In Vessels now. Press Enter or leave this field to move it here.');
+    await expect(sheet(page).getByLabel('Model label for Vessels')).toHaveValue('3');
+
+    // The first press makes the move and shows it; the sheet stays and nothing runs.
+    const run = sheet(page).getByRole('button', { name: 'Run' });
+    await run.click();
+    await expect(sheet(page)).toBeVisible();
+    await expect(sheet(page).getByTestId('mapping-summary')).toContainText('arteries moved from Vessels to AVM nidus.');
+    await expect(sheet(page).locator('[data-label-name="Vessels"]')).toContainText('arteries moved to AVM nidus');
+    await expect(sheet(page).getByLabel('Model label for Vessels')).toHaveValue('1');
+    await expect(sheet(page).getByLabel('Model label for AVM nidus')).toHaveValue('3');
+    await expect(run).toBeFocused();
+    await page.waitForTimeout(1500);
+    expect(await segmentations(frame)).toEqual([]);
+
+    // The second press runs exactly that.
+    await run.click();
+    await expect(sheet(page)).toBeHidden();
+    await expect
+      .poll(() => segmentations(frame), { timeout: 180_000 })
+      .toEqual([
+        {
+          label: `${MODEL} output`,
+          segments: { 1: 'Vessels', 2: 'AVM nidus', 3: 'Haemorrhage' },
+          voxels: { 1: VOXELS.small, 2: VOXELS.arteries, 3: VOXELS.bleed },
+        },
+      ]);
+    expect(errors).toEqual([]);
+  });
+
+  test('Save pressed while a choice is held keeps the sheet open; Tab shows the move first, so Enter on Save then saves at once', async ({ page }) => {
+    const errors = watchErrors(page);
+    await addExampleList(page, LIST);
+    await openRealScan(page);
+    await addModelInReview(page, vesselBands());
+    await expect(runButton(page)).toBeEnabled({ timeout: 30_000 });
+    await mappingRow(page).click();
+    await page.getByTestId('mapping-options').getByRole('button', { name: 'Check now' }).click();
+    await expect(sheet(page)).toBeVisible();
+    const save = sheet(page).getByRole('button', { name: 'Save' });
+    const summary = sheet(page).getByTestId('mapping-summary');
+
+    // Held by the mouse path: the first Save shows the move and keeps the sheet.
+    await sheet(page).getByLabel('Model label for Vessels').focus();
+    await page.keyboard.press('End'); // bleed, which Haemorrhage has
+    await expect(sheet(page).getByTestId('held-note')).toBeVisible();
+    await save.click();
+    await expect(sheet(page)).toBeVisible();
+    await expect(summary).toContainText('bleed moved from Haemorrhage to Vessels.');
+    await expect(sheet(page).locator('[data-label-name="Haemorrhage"]')).toContainText('bleed moved to Vessels');
+    await expect(save).toBeFocused();
+    await expect(mappingRow(page)).toHaveText(/^Mapping\s*not saved$/);
+
+    // Keyboard: Tab from a held select makes the move and shows it before focus reaches Save.
+    await sheet(page).getByLabel('Model label for AVM nidus').focus();
+    await page.keyboard.press('ArrowDown'); // bleed, in Vessels now
+    await expect(sheet(page).getByTestId('held-note')).toHaveText('In Vessels now. Press Enter or leave this field to move it here.');
+    await page.keyboard.press('Tab');
+    await expect(summary).toContainText('bleed moved from Vessels to AVM nidus.');
+    await expect(sheet(page).locator('[data-label-name="Vessels"]')).toContainText('bleed moved to AVM nidus');
+    await expect(sheet(page).getByTestId('held-note')).toHaveCount(0);
+    await save.focus();
+    await page.keyboard.press('Enter');
+    await expect(sheet(page)).toBeHidden();
+    await expect(mappingRow(page)).toHaveText(/^Mapping\s*saved$/);
+    await expect(page.getByTestId('mapping-options')).toContainText(`${LIST}: 1 label filled, 2 left empty.`);
+    expect(errors).toEqual([]);
+  });
 });
+
