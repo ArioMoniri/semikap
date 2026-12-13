@@ -97,7 +97,7 @@ export function StatusPopover({
         if (next && !e.currentTarget.contains(next) && !anchor()?.contains(next)) onClose();
       }}
       className={cn(
-        'fixed z-50 flex cursor-default flex-col overflow-y-auto whitespace-normal rounded-md border border-line-strong bg-raised p-3 text-left text-body-sm font-normal text-fg shadow-overlay -outline-offset-2',
+        'fixed z-50 flex cursor-default flex-col overflow-y-auto [&>*]:shrink-0 whitespace-normal rounded-md border border-line-strong bg-raised p-3 text-left text-body-sm font-normal text-fg shadow-overlay -outline-offset-2',
         className
       )}
     >

@@ -66,7 +66,7 @@ function ProblemsItem() {
     <StatusItem id="problems" label={label} status="danger" help="Show what went wrong" flashOnAppear title="Problems">
       {(close) => (
         <>
-          <ul aria-label="Problems" className="min-h-0">
+          <ul aria-label="Problems" className="min-h-0 overflow-y-auto" style={{ flexShrink: 1 }}>
             {problems.map((p) => (
               <ProblemRow
                 key={p.message}

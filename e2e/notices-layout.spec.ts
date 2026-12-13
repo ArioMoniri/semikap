@@ -223,6 +223,11 @@ test('a study and its errors: nothing on the viewer, its slice index or a contro
       expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
       expect(box.height).toBeLessThanOrEqual(size.height / 2 + 1);
       expect(box.width).toBeLessThanOrEqual(320);
+      // In a short window the list scrolls; "Dismiss all" and "Close" stay below it and draw over none of it.
+      const rows = (await list.getByRole('list', { name: 'Problems' }).boundingBox())!;
+      const dismissAll = (await list.getByRole('button', { name: 'Dismiss all' }).boundingBox())!;
+      expect(rows.y + rows.height).toBeLessThanOrEqual(dismissAll.y);
+      expect(dismissAll.y + dismissAll.height).toBeLessThanOrEqual(box.y + box.height);
       await shot(page, size, '7 problems list open');
       await page.keyboard.press('Escape');
       await expect(list).toHaveCount(0);
