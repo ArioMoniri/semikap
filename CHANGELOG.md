@@ -8,6 +8,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Review › Radiology › Export: label volumes for every segmentation (#131).** The label table is
+  shown for any segmentation, including one drawn by hand with no model run (it used to appear
+  only after a run). Columns: label, volume in mL, slices (first to last, as the stack position
+  the viewer shows; with the slice count when slices in between are empty, "1–154 (3 slices)")
+  and origin: "tool", "tool, edited", "assisted", "hand", or "not recorded" when TAMIAS has no
+  record of how the label was made (the viewer's own brush and tools, or a segmentation opened
+  from a file, a model's DICOM-SEG included). "Copy" puts the table on the clipboard as
+  tab-separated rows, with the label value, voxels and slice count as well. "Save labels file
+  (JSON)" writes `<mask>_seg.labels.json` to keep next to the NIfTI mask: value, name, colour,
+  codes from the label list, voxels, mL, slices along the viewer's stack and along the saved
+  mask's own third axis, and origin per label, the grid's size and spacing, the mask's size and
+  the app version, and nothing about the patient (`tamias.labels.v1`, described in
+  `docs/EVALUATION.md`). Volume is voxels times the voxel volume of the source grid: the file's
+  own affine for a NIfTI or NRRD source (the converted series the viewer shows keeps six
+  decimals), and the distance between slice planes when a stack is tilted. When the slices are
+  unevenly spaced, all lie at one position, or there is one slice only, the table shows voxels
+  with the spacing warning instead of mL. After an edit the table says it is updating until the
+  new numbers are read. The table is read only while the Export step is on screen. The count is
+  done in short chunks; reading the mask from the viewer and checking the origins after an edit
+  are not, and take a moment on a large volume. The NIfTI mask itself is unchanged.
 - **A real, openly licensed chest CT for the examples (part of #143).** `examples/real/chest_ct.nii.gz`
   (2.35 MB, 256 × 196 × 41 voxels at 1.32 × 1.32 × 5 mm, int16 Hounsfield units) is derived from one CT
   series of the collection Lung-PET-CT-Dx in the public archive IDC, licence CC BY 4.0.
@@ -519,6 +539,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   used to take over as soon as it was downloaded and the page reloaded 1 to 2 s later, closing the
   open study, slide or run. The new build now waits: the status bar shows "Update ready", and the
   page reloads only on "Reload now". Another tab applying the update does not reload this one.
+- **A study opened offline after using the viewer online no longer says "Connect once" (#124).**
+  Opening the same study again restarts the viewer. The check for a viewer that cannot start
+  offline, set when the earlier viewer document loaded, could fire while the new one was starting,
+  and the open failed with "Connect once to download the viewer and model runtime" although every
+  file the viewer used was cached. The check now ends once its document has started, or when
+  another document replaces it. The bridge also took 8 s without the viewer starting, or without a
+  study appearing, as proof that it cannot: on a busy machine a viewer that starts fine can take
+  that long. It now says "Connect once" only on real evidence: a viewer script or stylesheet that
+  failed to load, the browser's error page, or a viewer page whose first script never ran.
+- **An IDC DICOM-SEG opens on a slow connection (#124).** Opened with its CT, the SEG's own data
+  can arrive well before the CT's. After 5 s the viewer took it for a SEG opened alone and failed
+  with "the viewer loaded only a DICOM-SEG series, which has no images of its own". It now waits
+  while a series it asked for has not arrived, and only gives up when nothing new came for 5 s. If
+  the image series never arrives, the message says that only the SEG did and which series did not.
 - **Layout and wording polish (#119).** Library's table keeps a licence id such as "CC0-1.0" on one
   line. In Settings only the current section looks current: it takes the accent colour, as in the
   rail, so a section under the pointer no longer looks selected too. A Readers vs AI comparison's
