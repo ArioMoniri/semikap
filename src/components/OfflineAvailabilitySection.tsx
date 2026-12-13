@@ -15,6 +15,7 @@ import {
   type WarmProgress,
 } from '../lib/offline/assets';
 import { useOfflineAvailability } from '../lib/offline/useOfflineAvailability';
+import { useNotices } from '../lib/ui/notice-store';
 import { failureMessage } from '../lib/ui/templates';
 import { Button } from './ui/Button';
 import { InlineMessage } from './ui/Panel';
@@ -57,9 +58,14 @@ export function OfflineAvailabilitySection() {
     setError(null);
     setWarning(storageWarning(await freeStorage(), state.remaining));
     focusStop.current = !!startRef.current && startRef.current === document.activeElement;
-    setProgress({ done: 0, total: 0 });
+    // The status bar's "Offline use" item shows the same percentage while this runs (L5).
+    const show = (p: WarmProgress) => {
+      setProgress(p);
+      useNotices.setState({ offlineSaving: p.total > 0 ? (p.done / p.total) * 100 : -1 });
+    };
+    show({ done: 0, total: 0 });
     try {
-      const status = await warmOfflinePack(state.pack, { lookup, signal: ctl.signal, onProgress: setProgress });
+      const status = await warmOfflinePack(state.pack, { lookup, signal: ctl.signal, onProgress: show });
       if (!PACK_PARTS.every((p) => status[p])) setError(STORAGE_FULL);
       else setWarning(null);
       // Copies an earlier version left behind are no longer needed.
@@ -77,6 +83,7 @@ export function OfflineAvailabilitySection() {
       abort.current = null;
       const hadFocus = !!stopRef.current && stopRef.current === document.activeElement;
       setProgress(null);
+      useNotices.setState({ offlineSaving: null });
       await refresh();
       if (hadFocus) setRefocus((n) => n + 1);
     }

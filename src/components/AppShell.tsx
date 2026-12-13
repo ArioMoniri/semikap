@@ -211,8 +211,10 @@ export function AppShell() {
     setPanel('radiology', 'export');
     // A model result lasts until reload; the checklist keeps the step done.
     markStepDone('run-model');
-    if (viewRef.current !== 'radiology') toast('Model run finished. The result is in Review › Radiology › Export.', 'success');
-  }, [setPanel]);
+    if (viewRef.current !== 'radiology') {
+      toast('Model run finished.', 'success', { action: { label: 'Show result', run: () => openPanel('radiology', 'export') }, durationMs: 10_000 });
+    }
+  }, [setPanel, openPanel]);
   const openEvaluate = useCallback((p: PanelId<'evaluate'>) => openPanel('evaluate', p), [openPanel]);
   // A step of New comparison, or a saved comparison (`#/evaluate/<id>`).
   const routeEvaluate = useCallback(
@@ -383,7 +385,6 @@ export function AppShell() {
         context={view === 'radiology' ? <StudyContext /> : undefined}
         inspector={isReviewMode(view) ? { open: inspectorOpen, toggle: toggleDetails } : undefined}
       />
-      <StorageNotice />
       <div className="flex min-h-0 flex-1">
         <Rail nav={nav} onSelect={select} alerts={alerts} />
         {/* `relative`: a hidden Radiology workspace is laid out under the view on screen. */}
@@ -441,6 +442,8 @@ export function AppShell() {
           )}
         </div>
       </div>
+      {/* Above the status bar: it appears once the storage check answers, and moves nothing in the workspace. */}
+      <StorageNotice />
       <StatusBar />
       <p role="status" aria-live="polite" data-testid="layout-note" className="sr-only">
         {layoutNote}
@@ -458,7 +461,7 @@ export function AppShell() {
       />
       <AddModelSheet />
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
-      <Toaster />
+      <Toaster view={nav.view} />
     </div>
   );
 }
