@@ -152,9 +152,11 @@ export function StatusBar() {
           className={left ? 'min-w-[8.5rem]' : 'min-w-[3.75rem]'}
         >
           <StatusDot status="running" className="min-w-0">
-            {pct && <span className="shrink-0">{pct}</span>}
+            {/* A space after it, or it reads "0%Downloading" to a screen reader and when copied. A plain
+                space, kept at the end of the span (whitespace-pre): a flex row drops one between items. */}
+            {pct && <span className="shrink-0 whitespace-pre">{progress.stage ? `${pct} ` : pct}</span>}
             <span className="min-w-0 truncate">{progress.stage}</span>
-            {left && <span data-testid="time-left" className="shrink-0">&nbsp;· {left}</span>}
+            {left && <span data-testid="time-left" className="shrink-0 whitespace-pre">{` · ${left}`}</span>}
           </StatusDot>
         </Item>
       )}
