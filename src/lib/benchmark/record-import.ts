@@ -46,16 +46,48 @@ type Kind = 'record' | 'newer' | 'other';
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === 'string';
 
-/** What a parsed JSON value is: a record this app reads, one of a newer schema, or something else. */
-function kindOf(v: unknown): Kind {
-  if (!isObject(v)) return 'other';
-  if (v.schema !== SCHEMA) {
-    const m = isText(v.schema) ? SCHEMA_FAMILY.exec(v.schema) : null;
-    return m && Number(m[1]) > 1 ? 'newer' : 'other';
-  }
-  const model = v.model;
-  const kase = v.case;
-  const ok =
+/** A number as the store keeps it: NaN and ±Infinity are written as null. */
+const isStoredNumber = (v: unknown) => v === null || typeof v === 'number';
+const optional = (v: unknown, test: (x: unknown) => boolean) => v === undefined || test(v);
+const isTextList = (v: unknown) => Array.isArray(v) && v.every(isText);
+/** Every value of the object present passes `test` (absent keys are fine). */
+const fields = (o: Record<string, unknown>, test: (x: unknown) => boolean) => Object.values(o).every((x) => x === undefined || test(x));
+
+/** One per-label entry: a finite label and numbers (or null) for every score. */
+function isSegEntry(v: unknown): boolean {
+  if (!isObject(v) || typeof v.label !== 'number' || !Number.isFinite(v.label)) return false;
+  return fields(v, (x) => isStoredNumber(x));
+}
+
+function isLabelMapping(v: unknown): boolean {
+  return (
+    isObject(v) &&
+    Array.isArray(v.rows) &&
+    v.rows.every((r) => isObject(r) && isText(r.label) && optional(r.from, isTextList) && optional(r.value, isStoredNumber)) &&
+    optional(v.list, isText) &&
+    optional(v.leftOut, isTextList)
+  );
+}
+
+function isLesions(v: unknown): boolean {
+  if (!isObject(v)) return false;
+  const { refComponents, ...counts } = v;
+  return (
+    fields(counts, isStoredNumber) &&
+    optional(refComponents, (c) => Array.isArray(c) && c.every((x) => isObject(x) && isStoredNumber(x.volumeMl) && typeof x.detected === 'boolean'))
+  );
+}
+
+/**
+ * Whether a value is a tamias.benchmark.v1 record this app can show: the fields every page
+ * reads, of the types it reads them as. Optional fields, when present, must have their type
+ * too: one record with `segmentation: [null]` or `postprocess: "lcc"` would otherwise break
+ * Evaluate › Many models on every load. The page also leaves out a stored record that fails.
+ */
+export function isUsableRecord(v: unknown): v is BenchmarkRecord {
+  if (!isObject(v) || v.schema !== SCHEMA) return false;
+  const { model, case: kase, runtime } = v;
+  return (
     isText(v.id) &&
     v.id.length > 0 &&
     isText(v.task) &&
@@ -63,11 +95,34 @@ function kindOf(v: unknown): Kind {
     isObject(model) &&
     isText(model.name) &&
     isText(model.version) &&
+    optional(model.sha256, isText) &&
     isObject(kase) &&
     isText(kase.caseId) &&
-    isObject(v.runtime) &&
-    (v.segmentation === undefined || Array.isArray(v.segmentation));
-  return ok ? 'record' : 'other';
+    optional(kase.imageName, isText) &&
+    optional(kase.meta, (m) => isObject(m) && fields(m, (x) => x === null || ['string', 'number', 'boolean'].includes(typeof x))) &&
+    isObject(runtime) &&
+    optional(runtime.provider, isText) &&
+    Object.entries(runtime).every(([k, x]) => x === undefined || (k.endsWith('Ms') ? isStoredNumber(x) : true)) &&
+    optional(v.segmentation, (x) => Array.isArray(x) && x.every(isSegEntry)) &&
+    optional(v.labelNames, (x) => isObject(x) && fields(x, isText)) &&
+    optional(v.labelMapping, isLabelMapping) &&
+    optional(v.postprocess, isTextList) &&
+    optional(v.labelGroups, isText) &&
+    optional(v.tumourInclusion, isStoredNumber) &&
+    optional(v.lesions, isLesions) &&
+    optional(v.env, isObject) &&
+    optional(v.importId, isText)
+  );
+}
+
+/** What a parsed JSON value is: a record this app reads, one of a newer schema, or something else. */
+function kindOf(v: unknown): Kind {
+  if (!isObject(v)) return 'other';
+  if (v.schema !== SCHEMA) {
+    const m = isText(v.schema) ? SCHEMA_FAMILY.exec(v.schema) : null;
+    return m && Number(m[1]) > 1 ? 'newer' : 'other';
+  }
+  return isUsableRecord(v) ? 'record' : 'other';
 }
 
 /** The records in one file's text, and what could not be read. */
@@ -176,8 +231,9 @@ export function planImport(
         continue;
       }
       seen.add(key);
-      importId ??= r.importId ?? opts.newImportId();
-      fresh.push({ ...r, profileId: opts.profileId, importId: r.importId ?? importId });
+      // Records that carry no import id share one new id per file, whatever the others carry.
+      if (r.importId === undefined) importId ??= opts.newImportId();
+      fresh.push({ ...r, profileId: opts.profileId, importId: r.importId ?? importId! });
       outcome.added++;
     }
     return outcome;
@@ -224,8 +280,10 @@ export function importSummary(plan: ImportPlan): { headline: string; details: st
     const text = fileText(f);
     // A clean single file needs no detail line.
     if (f.added > 0 && !f.duplicates && !f.malformed.length && !f.newerSchema && !f.notRecords) return { headline, details: [] };
+    if (f.added > 0 && f.duplicates > 0 && !f.malformed.length && !f.newerSchema && !f.notRecords)
+      return { headline, details: [`${f.duplicates} already here.`] };
     const only = f.added > 0 ? text.replace(/^added \d+(?: \([^)]*\))?;? ?/, '') : text;
-    return { headline, details: only ? [capital(only)] : [] };
+    return { headline, details: only && only !== '.' ? [capital(only)] : [] };
   }
   return { headline, details: plan.files.map((f, i) => `File ${i + 1}: ${fileText(f)}`) };
 }

@@ -65,7 +65,7 @@ export function ManyModelsFigure({
       title={spec.title}
       caption={spec.caption}
       table={spec.table}
-      level={4}
+      level={3}
       onDownload={(format) => onDownload(spec, format)}
     >
       <FigureChart spec={spec} />

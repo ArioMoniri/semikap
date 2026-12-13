@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planImport, readRecordFile, importSummary, type FileRead } from '../src/lib/benchmark/record-import';
+import { isUsableRecord, planImport, readRecordFile, importSummary, type FileRead } from '../src/lib/benchmark/record-import';
 import { parseNdjson, serializeNdjson } from '../src/lib/benchmark/store';
 import type { BenchmarkRecord } from '../src/lib/benchmark/types';
 
@@ -143,6 +143,12 @@ describe('planImport', () => {
     expect(plan.files[0]!.duplicates).toBe(1);
   });
 
+  it('a file of records without an import id gets its own, even after a record that has one', () => {
+    n = 0;
+    const plan = planImport([], [read(rec('b', 'B', 'c1', 0.8, { importId: 'kept' }), rec('a', 'A', 'c1', 0.9))], { profileId: 'me', newImportId: ids });
+    expect(plan.added.map((r) => r.importId)).toEqual(['kept', 'imp1']);
+  });
+
   it('carries each file’s problems into its outcome', () => {
     const bad = readRecordFile([line(rec('a', 'A', 'c1', 0.9)), '{oops', JSON.stringify({ ...rec('n', 'A', 'c1', 0.9), schema: 'tamias.benchmark.v3' })].join('\n'));
     const plan = planImport([], [bad, readRecordFile('')], { profileId: 'me', newImportId: ids });
@@ -168,6 +174,11 @@ describe('importSummary', () => {
       'File 3: nothing added; 1 result was written by a newer version of TAMIAS. Update TAMIAS to read it.',
       'File 4: not a results file (no tamias.benchmark.v1 records).',
     ]);
+    // One clean file, some of it already here: no stray detail line.
+    const clean = importSummary(
+      planImport([{ ...rec('a', 'A', 'c1', 0.9), profileId: 'me' }], [readRecordFile([line(rec('a', 'A', 'c1', 0.9)), line(rec('b', 'B', 'c1', 0.8))].join('\n'))], { profileId: 'me', newImportId: ids })
+    );
+    expect(clean).toEqual({ headline: 'Added 1 result.', details: ['1 already here.'] });
     const one = importSummary(planImport([], [files[0]!], { profileId: 'me', newImportId: ids }));
     expect(one.headline).toBe('Added 2 results.');
     expect(one.details).toEqual(['1 line could not be read (line 3).']);
@@ -177,5 +188,47 @@ describe('importSummary', () => {
     const text = ['{', '{', '{', '{', '{', '{', '{', line(rec('a', 'A', 'c1', 0.9))].join('\n');
     const s = importSummary(planImport([], [readRecordFile(text)], { profileId: 'me', newImportId: () => 'x' }));
     expect(s.details).toEqual(['7 lines could not be read (lines 1, 2, 3, 4, 5 and 2 more).']);
+  });
+});
+
+describe('fields the page reads are checked on import', () => {
+  const base = rec('a', 'A', 'c1', 0.9);
+  const segOf = (extra: Record<string, unknown>) => [{ ...base.segmentation![0]!, ...extra }];
+  const bad: [string, Record<string, unknown>][] = [
+    ['a segmentation entry that is null', { segmentation: [null] }],
+    ['a segmentation label that is text', { segmentation: segOf({ label: '1' }) }],
+    ['a segmentation label that is not finite', { segmentation: segOf({ label: null }) }],
+    ['a score that is text', { segmentation: segOf({ dice: '0.5' }) }],
+    ['label names that are not text', { labelNames: { 1: 5 } }],
+    ['label names that are not an object', { labelNames: ['liver'] }],
+    ['a label mapping without rows', { labelMapping: {} }],
+    ['a label mapping row that is null', { labelMapping: { list: 'x', rows: [null], leftOut: [] } }],
+    ['post-processing as text', { postprocess: 'lcc' }],
+    ['post-processing steps that are not text', { postprocess: [1] }],
+    ['case attributes that are not an object', { case: { caseId: 'c1', imageName: 'c1', meta: 'x' } }],
+    ['lesions that are not an object', { lesions: 'x' }],
+    ['lesion components that are not a list', { lesions: { minVolumeMl: 0.5, refLesions: 1, tp: 1, fn: 0, fpComponents: 0, refComponents: 'x' } }],
+    ['a lesion count that is text', { lesions: { minVolumeMl: 0.5, refLesions: '1', tp: 1, fn: 0, fpComponents: 0 } }],
+    ['a tumour share that is text', { tumourInclusion: '0.5' }],
+    ['a run time that is text', { runtime: { provider: 'cpu', inferMs: '5' } }],
+    ['a model hash that is not text', { model: { name: 'A', version: '1', sha256: 5 } }],
+    ['label groups that are not text', { labelGroups: 5 }],
+    ['an environment that is not an object', { env: 'x' }],
+  ];
+  for (const [what, extra] of bad)
+    it(`refuses ${what}`, () => {
+      const v = { ...base, ...extra };
+      expect(isUsableRecord(v)).toBe(false);
+      const f = readRecordFile(JSON.stringify(v));
+      expect(f.records).toHaveLength(0);
+      expect(f.notRecords).toBe(1);
+    });
+
+  it('takes the records 0.16.2 wrote, NaN stored as null included', () => {
+    expect(isUsableRecord(JSON.parse(RELEASED_LINE))).toBe(true);
+    expect(isUsableRecord({ ...base, segmentation: segOf({ hd95Mm: null, assdMm: null }) })).toBe(true);
+    expect(isUsableRecord({ ...base, segmentation: segOf({ hd95Mm: NaN }) })).toBe(true);
+    expect(isUsableRecord({ ...base, labelMapping: { list: 'x', rows: [{ label: 'liver', from: ['1'], value: 1 }], leftOut: [] } })).toBe(true);
+    expect(isUsableRecord({ ...base, case: { caseId: 'c1', imageName: 'c1', meta: { sliceThicknessMm: 1, sex: 'F' } } })).toBe(true);
   });
 });

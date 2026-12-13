@@ -233,3 +233,106 @@ describe('figures the CT records do not exercise (made-up values)', () => {
     expect(f.points).toHaveLength(10);
   });
 });
+
+describe('edge cases of the page (made-up values)', () => {
+  const seg = (label: number, dice: number): SegMetrics => ({
+    label, dice, iou: dice, precision: dice, recall: dice, f1: dice, tp: 0, fp: 0, fn: 0, refVoxels: 0, predVoxels: 0,
+    volumeDiffMl: 0, volumetricSimilarity: 1, hd95Mm: 10, assdMm: 1,
+  });
+  let n = 0;
+  const rec = (model: string, caseId: string, dice: number, extra: Partial<BenchmarkRecord> = {}): BenchmarkRecord => ({
+    schema: 'tamias.benchmark.v1', id: `e${n++}`, profileId: 'p', datasetName: 'dsA', task: 'segmentation',
+    model: { name: model, version: '1', sha256: model }, case: { caseId, imageName: caseId },
+    runtime: { provider: 'cpu', inferMs: 1000, totalMs: 1000 }, segmentation: [seg(1, dice)], labelNames: { 1: 'liver' },
+    createdAt: '', appVersion: 't', ...extra,
+  });
+  const SALT = 's'.repeat(64);
+
+  it('finds the export copy of every figure of a post-processed dataset', async () => {
+    const recs: BenchmarkRecord[] = [];
+    for (const ds of ['dsA', 'dsB'])
+      for (const [m, b] of [['A', 0.9], ['B', 0.8], ['C', 0.7]] as const)
+        for (let c = 0; c < 6; c++) {
+          recs.push(rec(m, `case${c}`, b - c * 0.01, { datasetName: ds }));
+          recs.push(rec(m, `case${c}`, b - c * 0.01 + 0.003, { datasetName: ds, postprocess: ['lcc'] }));
+        }
+    const q = { metric: 'dice' as const };
+    const page = allFigures(recs, q);
+    expect(page.some((f) => f.datasets.some((d) => d.endsWith('[lcc]')))).toBe(true);
+    const ex = await exportView(recs, SALT, q);
+    expect(page.filter((f) => !ex.find(f)).map((f) => f.id)).toEqual([]);
+    expect(JSON.stringify(ex.figures)).not.toMatch(/dsA|dsB/);
+  });
+
+  it('a dataset where the models do not differ: no groups, and says why', () => {
+    // Each case ranks the three models in turn, so every mean rank is 2.
+    const recs = [0, 1, 2, 3, 4, 5].flatMap((c) =>
+      ['A', 'B', 'C'].map((m, j) => rec(m, `case${c}`, 0.7 + 0.1 * ((j + c) % 3)))
+    );
+    const d = manyModelsView(recs, { metric: 'dice' }).datasets[0]!;
+    expect(d.ok).toBe(true);
+    expect(d.verdict).toMatch(/^No clear difference between the 3 models \(Friedman test, /);
+    const ranks = d.figures.find((f) => f.kind === 'ranks')!;
+    if (ranks.kind !== 'ranks') throw new Error('kind');
+    expect(ranks.applied).toBe(false);
+    expect(ranks.cliques).toEqual([]);
+    expect(ranks.caption).toMatch(/the Friedman test found no difference, so the Nemenyi test is not applied/);
+  });
+
+  it('a model without a single value is left out, not every case', () => {
+    const recs = [0, 1, 2, 3, 4].flatMap((c) => [
+      rec('A', `case${c}`, 0.9 - c * 0.01),
+      rec('B', `case${c}`, 0.8 - c * 0.01),
+      rec('C', `case${c}`, 0.85 - c * 0.02),
+      rec('Empty', `case${c}`, NaN),
+    ]);
+    const d = manyModelsView(recs, { metric: 'dice' }).datasets[0]!;
+    expect(d.ok).toBe(true);
+    expect(d.cases).toBe(5);
+    expect(d.models).toEqual(['A', 'C', 'B']);
+    expect(d.note).toBe('Empty has no Dice values and is left out.');
+  });
+
+  it('a stored record the page cannot read is left out and counted, not a crash', async () => {
+    const good = [0, 1, 2].flatMap((c) => [rec('A', `case${c}`, 0.9 - c * 0.01), rec('B', `case${c}`, 0.8 - c * 0.01)]);
+    const broken = [
+      { ...rec('A', 'case9', 0.5), segmentation: [null] },
+      { ...rec('B', 'case9', 0.5), postprocess: 'lcc' },
+      { ...rec('B', 'case8', 0.5), labelNames: { 1: 5 } },
+    ] as unknown as BenchmarkRecord[];
+    const all = [...good, ...broken];
+    const q = { metric: 'dice' as const };
+    const v = manyModelsView(all, q);
+    expect(v.unreadable).toBe(3);
+    expect(v.datasets[0]!.cases).toBe(3);
+    expect(() => allFigures(all, q)).not.toThrow();
+    expect(() => manuscriptFigures(all, q)).not.toThrow();
+    expect(() => datasetDetails(all, q, 'dsA')).not.toThrow();
+    await expect(exportView(all, SALT, q)).resolves.toBeTruthy();
+  });
+
+  it('two models on one shared case are not ranked', () => {
+    const recs = [rec('A', 'case0', 0.9), rec('B', 'case0', 0.8), rec('A', 'case1', 0.7)];
+    const d = manyModelsView(recs, { metric: 'dice' }).datasets[0]!;
+    expect(d.ok).toBe(false);
+    expect(d.note).toBe('Needs two or more models scored on the same cases (2 models, 1 case).');
+    expect(d.figures).toEqual([]);
+  });
+
+  it('case attributes it does not know are never a figure, on the page or in an export', async () => {
+    const recs = [0, 1, 2, 3, 4, 5].flatMap((c) =>
+      ['A', 'B'].map((m, j) =>
+        rec(m, `case${c}`, 0.8 + 0.01 * c - 0.05 * j, {
+          case: { caseId: `case${c}`, imageName: `case${c}`, meta: { sliceThicknessMm: 1 + (c % 3), accessionNumber: `ACC-${c}` } as never },
+        })
+      )
+    );
+    const q = { metric: 'dice' as const };
+    const page = JSON.stringify(manuscriptFigures(recs, q));
+    expect(page).toContain('Slice thickness');
+    for (const text of [page, JSON.stringify((await exportView(recs, SALT, q)).figures)]) {
+      expect(text).not.toContain('accessionNumber');
+      expect(text).not.toContain('ACC-');
+    }
+  });
+});

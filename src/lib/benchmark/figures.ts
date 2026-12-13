@@ -128,7 +128,7 @@ export function segRecords(records: readonly BenchmarkRecord[]): BenchmarkRecord
 }
 
 /** Finite metric of a record's label, or NaN. */
-function metricValue(r: BenchmarkRecord, label: number, metric: SegMetricKey): number {
+export function metricValue(r: BenchmarkRecord, label: number, metric: SegMetricKey): number {
   const v = r.segmentation?.find((s) => s.label === label)?.[metric];
   return typeof v === 'number' && Number.isFinite(v) ? v : NaN;
 }
@@ -487,8 +487,15 @@ export interface Covariate {
   kind: 'numeric' | 'categorical';
 }
 
+/**
+ * The case attributes that may become a figure, and their names. An allow-list: a key a
+ * results file brings that is not here (an accession number, a free-text note) is never
+ * shown or exported, nor are its values.
+ */
 const META_LABEL: Record<string, string> = {
   sliceThicknessMm: 'Slice thickness (mm)',
+  modality: 'Modality',
+  bodyPart: 'Body part',
   ageYears: 'Age (years)',
   contrast: 'Contrast',
   manufacturer: 'Scanner manufacturer',
@@ -497,8 +504,6 @@ const META_LABEL: Record<string, string> = {
   phase: 'Contrast phase',
 };
 
-/** Case attributes, other than identifiers and dates, that a case id or date could leak through. */
-const NOT_COVARIATES = new Set(['studyDate', 'stationName', 'seriesInstanceUid', 'studyInstanceUid', 'patientId']);
 
 /** Case attributes that vary across the cases (≥ 2 distinct values), and the reference volume of `label`. */
 export function availableCovariates(records: readonly BenchmarkRecord[], label: number): Covariate[] {
@@ -509,7 +514,7 @@ export function availableCovariates(records: readonly BenchmarkRecord[], label: 
   const kinds = new Map<string, Set<string>>();
   for (const r of seg) {
     for (const [k, v] of Object.entries((r.case.meta ?? {}) as Record<string, unknown>)) {
-      if (NOT_COVARIATES.has(k) || v === undefined || v === null || typeof v === 'object') continue;
+      if (!Object.hasOwn(META_LABEL, k) || v === undefined || v === null || typeof v === 'object') continue;
       (values.get(k) ?? values.set(k, new Set()).get(k)!).add(String(v));
       (kinds.get(k) ?? kinds.set(k, new Set()).get(k)!).add(typeof v);
     }
@@ -518,7 +523,7 @@ export function availableCovariates(records: readonly BenchmarkRecord[], label: 
     if (vs.size < 2) continue;
     const numeric = [...kinds.get(k)!].every((t) => t === 'number');
     if (!numeric && vs.size > 12) continue;
-    out.push({ id: `meta.${k}`, label: META_LABEL[k] ?? k, kind: numeric ? 'numeric' : 'categorical' });
+    out.push({ id: `meta.${k}`, label: META_LABEL[k]!, kind: numeric ? 'numeric' : 'categorical' });
   }
   return out;
 }
@@ -541,7 +546,8 @@ export function covariatePoints(records: readonly BenchmarkRecord[], cov: Covari
     let x: number | string | undefined;
     if (cov.id === 'refMl') x = ref.get(`${datasetKey(r)}/${r.case.caseId}`);
     else if (cov.id.startsWith('meta.')) {
-      const v = (r.case.meta as Record<string, unknown> | undefined)?.[cov.id.slice(5)];
+      const key = cov.id.slice(5);
+      const v = Object.hasOwn(META_LABEL, key) ? (r.case.meta as Record<string, unknown> | undefined)?.[key] : undefined;
       if (v !== undefined && v !== null && typeof v !== 'object') x = cov.kind === 'numeric' ? Number(v) : String(v);
     }
     if (x === undefined || (typeof x === 'number' && !Number.isFinite(x))) continue;

@@ -20,7 +20,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   The page also adds result files exported by 0.16.2 and later (NDJSON or a JSON array), several
   at once: results already here are skipped, damaged lines and records of a newer version are
   counted and named by line, and messages name files by position, never by name. Four files of
-  1,700 results each are added and ranked in about 2 s (0.16.2: about 4.5 s).
+  1,700 results each are added and ranked in about 2 s (0.16.2: about 4.5 s). Fields the page
+  reads are checked on import (a malformed record is counted, not stored), and a stored record
+  the page cannot read is left out with a note instead of breaking it. Only known case attributes
+  (slice thickness, scanner, sex, age and a few more) become figures.
 - **Multi-model statistics in the code, not yet on a screen (#192).** Ported from 0.16.2: Friedman
   and Nemenyi ranks, Holm-corrected Wilcoxon, Mann-Whitney U across datasets, label groups, NSD,
   lesion detection, volume agreement and report tables (pseudonymised). Evaluate › Many models

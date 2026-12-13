@@ -17,7 +17,7 @@
  * or a patient id. Messages about imported files say "File 2", never a name.
  * Nothing leaves the device.
  */
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Download, Upload } from 'lucide-react';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { appendRecords } from '../../lib/benchmark/store';
@@ -25,6 +25,7 @@ import { importSummary, planImport, readRecordFile, type FileRead } from '../../
 import {
   datasetDetails,
   exportView,
+  usable,
   manuscriptFigures,
   manyModelsView,
   metricLabel,
@@ -70,6 +71,8 @@ export function ManyModelsPage() {
 
   const query: ManyModelsQuery = useMemo(() => ({ structure, metric }), [structure, metric]);
   const view = useMemo(() => manyModelsView(records, query), [records, query]);
+  // A structure without the chosen measure: show its first measure, not an option the list lacks.
+  if (view.metrics.length > 0 && !view.metrics.includes(metric)) setMetric(view.metrics[0]!);
   const effective: ManyModelsQuery = useMemo(() => ({ structure: view.structure ?? undefined, metric }), [view.structure, metric]);
 
   // The export view is worked out once per set of records and choice, when a download first asks for it.
@@ -193,11 +196,16 @@ export function ManyModelsPage() {
             </Button>
           </div>
 
+          {view.unreadable > 0 && (
+            <InlineMessage tone="warning">
+              {`${count(view.unreadable, 'stored result')} could not be read and ${view.unreadable === 1 ? 'is' : 'are'} left out (a field is missing or of the wrong type).`}
+            </InlineMessage>
+          )}
           {view.datasets.map((d) => (
             <DatasetBlock key={d.dataset} d={d} records={records} query={effective} metric={metric} onDownload={downloadOne} />
           ))}
 
-          <div className="rounded-sm border border-line bg-panel">
+          <HeadedSection title="Across datasets">
             <CollapsibleSection
               className="border-b-0"
               title="Across datasets"
@@ -210,9 +218,9 @@ export function ManyModelsPage() {
                 view.across.map((f) => <ManyModelsFigure key={f.id} spec={f} onDownload={downloadOne} />)
               )}
             </CollapsibleSection>
-          </div>
+          </HeadedSection>
 
-          <div className="rounded-sm border border-line bg-panel">
+          <HeadedSection title="More figures">
             <CollapsibleSection
               className="border-b-0"
               title="More figures"
@@ -221,7 +229,7 @@ export function ManyModelsPage() {
             >
               <MoreFigures records={records} query={effective} onDownload={downloadOne} />
             </CollapsibleSection>
-          </div>
+          </HeadedSection>
         </>
       )}
 
@@ -234,6 +242,19 @@ export function ManyModelsPage() {
         />
       )}
     </div>
+  );
+}
+
+/** A page section with a real heading (for screen readers' heading list) around a collapsible group that shows the same name. */
+function HeadedSection({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="rounded-sm border border-line bg-panel">
+      <h2 id={id} className="sr-only">
+        {title}
+      </h2>
+      {children}
+    </section>
   );
 }
 
@@ -257,10 +278,10 @@ function DatasetBlock({
   return (
     <section className="rounded-sm border border-line bg-panel" aria-label={`Dataset ${d.dataset}`} data-testid="many-models-dataset">
       <div className="border-b border-line px-3 py-2">
-        <h3 className="text-title font-semibold text-fg">{d.dataset}</h3>
+        <h2 className="text-title font-semibold text-fg">{d.dataset}</h2>
         <p className="text-body-sm text-muted">
           {d.ok
-            ? `${count(d.models.length, 'model')} on ${count(d.cases, 'case')}${d.dropped ? ` (${count(d.dropped, 'case')} left out: not every model has a value)` : ''}. ${d.verdict}`
+            ? `${count(d.models.length, 'model')} on ${count(d.cases, 'case')}${d.dropped ? ` (${count(d.dropped, 'case')} left out: not every model has a value)` : ''}. ${d.verdict}${d.note ? ` ${d.note}` : ''}`
             : d.note}
         </p>
       </div>
@@ -347,7 +368,7 @@ function ExportDialog({
     setMessage(null);
     setProgress({ done: 0, total: 1 });
     try {
-      const files = await buildReportFiles(records, { salt: salt() });
+      const files = await buildReportFiles(usable(records), { salt: salt() });
       downloadBlob('many-models-tables.zip', new Blob([reportZip(files)], { type: 'application/zip' }));
       setMessage({ tone: 'success', text: `Saved ${count(Object.keys(files).length, 'table file')}.` });
     } catch (e) {

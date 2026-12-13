@@ -38,6 +38,11 @@ test('imports 0.16.2 record files and ranks the models per dataset', async ({ pa
   await expect(blocks).toHaveCount(2);
   await expect(blocks.nth(0).getByRole('heading', { name: 'chest-ct-lower', exact: true })).toBeVisible();
   await expect(blocks.nth(1).getByRole('heading', { name: 'chest-ct-upper', exact: true })).toBeVisible();
+  // Headings in order: the page (h1), each dataset and each section (h2), each figure (h3).
+  await expect(page.getByRole('heading', { level: 2, name: 'chest-ct-upper', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Across datasets', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('heading', { level: 2, name: 'More figures', exact: true })).toHaveCount(1);
+  await expect(blocks.nth(1).getByRole('heading', { level: 3, name: /^Ranks \(chest-ct-upper/ })).toBeVisible();
 
   await page.getByLabel('Structure').selectOption({ label: 'soft_tissue' });
   const upper = blocks.nth(1);
@@ -66,6 +71,28 @@ test('imports 0.16.2 record files and ranks the models per dataset', async ({ pa
   await page.getByRole('button', { name: /More figures/ }).click();
   await expect(page.getByRole('heading', { name: 'Inference time' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /^Volume agreement \(chest-ct-upper, soft_tissue\)$/ })).toBeVisible();
+});
+
+test('a structure without the chosen measure shows its first one', async ({ page }) => {
+  // The soft-tissue entries without surface distances (as a run with them off would store).
+  const text = readFileSync(`${DIR}/upper.ndjson`, 'utf8').trim();
+  const lines = text.split('\n').map((l) => {
+    const r = JSON.parse(l) as { segmentation: { label: number; hd95Mm: number | null; assdMm: number | null }[] };
+    for (const s of r.segmentation) if (s.label === 1) Object.assign(s, { hd95Mm: null, assdMm: null });
+    return JSON.stringify(r);
+  });
+  const input = await openPage(page);
+  await input.setInputFiles([{ name: 'a.ndjson', mimeType: 'application/x-ndjson', buffer: Buffer.from(lines.join('\n')) }]);
+  await expect(page.getByTestId('many-models-notice')).toContainText('Added 40 results.');
+  const structure = page.getByLabel('Structure');
+  const measure = page.getByLabel('Measure');
+  await structure.selectOption({ label: 'bone' });
+  await measure.selectOption({ label: 'HD95 (mm)' });
+  await expect(page.getByRole('heading', { name: /^Ranks \(chest-ct-upper, bone, HD95 \(mm\)\)$/ })).toBeVisible();
+  await structure.selectOption({ label: 'soft_tissue' });
+  await expect(measure.locator('option')).not.toContainText(['HD95 (mm)']);
+  await expect(measure).toHaveValue('dice');
+  await expect(page.getByRole('heading', { name: /^Ranks \(chest-ct-upper, soft_tissue, Dice\)$/ })).toBeVisible();
 });
 
 test('every download is made from pseudonyms', async ({ page }) => {

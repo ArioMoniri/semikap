@@ -22,6 +22,7 @@ import type { BenchmarkRecord, ReproEnv } from './types';
 import { canonicalDatasetId, datasetKey, latestByDatasetModel, recordsToMatrix, type SegMetricKey } from './compare';
 import { projectStructure, runtimeSummary, structureChoices, volumeAgreementRows, volumesMl } from './report-tables';
 import { sanitizeForExport, sanitizeFreeText } from './export-privacy';
+import { isUsableRecord } from './record-import';
 import {
   availableCovariates,
   bootstrapRanks,
@@ -29,6 +30,7 @@ import {
   covariateTest,
   crossDatasetFigures,
   fmtP,
+  metricValue,
   kendallW,
   lesionStrips,
   nemenyiCliques,
@@ -200,6 +202,16 @@ export interface ManyModelsView {
   across: FigureSpec[];
   /** Why there is no across-datasets figure, when there is none. */
   acrossNote?: string;
+  /** Stored records left out because a field the page reads is missing or of the wrong type. */
+  unreadable: number;
+}
+
+/**
+ * The segmentation records the page can read (./record-import isUsableRecord). Import checks
+ * the same, but a record stored by an older build or another tool must not break the page.
+ */
+export function usable(records: readonly BenchmarkRecord[]): BenchmarkRecord[] {
+  return records.filter((r) => r.task === 'segmentation' && isUsableRecord(r));
 }
 
 interface Scope {
@@ -232,16 +244,38 @@ const describeStats = (xs: number[]) => {
   return { mean, sd, median: quantile(xs, 0.5), q1: quantile(xs, 0.25), q3: quantile(xs, 0.75) };
 };
 
+/**
+ * The score matrix of one dataset, without the models that have no value of the measure on any
+ * case (a model scored without surface distances, say): kept, such a model would leave out every
+ * case. Their names, for a sentence.
+ */
+function datasetMatrix(s: Scope, dataset: string, metric: SegMetricKey) {
+  const inDs = s.records.filter((r) => datasetKey(r) === dataset);
+  const all = new Set(inDs.map(recordModelKey));
+  const scored = new Set(inDs.filter((r) => Number.isFinite(metricValue(r, 1, metric))).map(recordModelKey));
+  const empty = [...all].filter((k) => !scored.has(k)).sort();
+  const m = recordsToMatrix(empty.length ? inDs.filter((r) => scored.has(recordModelKey(r))) : s.records, { dataset, label: 1, metric });
+  return { m, empty };
+}
+
+function emptyNote(s: Scope, empty: readonly string[], metric: SegMetricKey): string | undefined {
+  if (!empty.length) return undefined;
+  const names = empty.map(s.label);
+  const list = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  return `${list} ${names.length === 1 ? 'has' : 'have'} no ${metricLabel(metric)} values and ${names.length === 1 ? 'is' : 'are'} left out.`;
+}
+
 function datasetView(s: Scope, dataset: string, metric: SegMetricKey): DatasetView {
-  const m = recordsToMatrix(s.records, { dataset, label: 1, metric });
+  const { m, empty } = datasetMatrix(s, dataset, metric);
   const k = m.models.length;
   const n = m.cases.length;
+  const left = emptyNote(s, empty, metric);
   const base = { dataset, cases: n, dropped: m.droppedCases.length };
   if (k < 2 || n < 2)
     return {
       ...base,
       ok: false,
-      note: `Needs two or more models scored on the same cases (${count(k, 'model')}, ${count(n, 'case')}).`,
+      note: `Needs two or more models scored on the same cases (${count(k, 'model')}, ${count(n, 'case')}).${left ? ` ${left}` : ''}`,
       models: m.models.map(s.label),
       verdict: '',
       rows: [],
@@ -310,11 +344,12 @@ function datasetView(s: Scope, dataset: string, metric: SegMetricKey): DatasetVi
     scale: 'linear',
     table: dotStripTable(dotRows, titles),
   };
-  return { ...base, ok: true, models: rows.map((r) => r.label), verdict, rows, figures: [ranksFig, perCase] };
+  return { ...base, ok: true, ...(left ? { note: left } : {}), models: rows.map((r) => r.label), verdict, rows, figures: [ranksFig, perCase] };
 }
 
 /** The page: one block per dataset, and the comparison across datasets. Cheap enough to redo on every change. */
-export function manyModelsView(records: readonly BenchmarkRecord[], q: ManyModelsQuery): ManyModelsView {
+export function manyModelsView(all: readonly BenchmarkRecord[], q: ManyModelsQuery): ManyModelsView {
+  const records = usable(all);
   const s = scope(records, q);
   const datasets = [...new Set(s.records.map(datasetKey))].sort();
   const metrics = METRICS.map((x) => x.key).filter((key) =>
@@ -340,6 +375,7 @@ export function manyModelsView(records: readonly BenchmarkRecord[], q: ManyModel
     datasets: datasets.map((d) => datasetView(s, d, q.metric)),
     across,
     acrossNote,
+    unreadable: all.filter((r) => r.task === 'segmentation').length - records.length,
   };
 }
 
@@ -401,12 +437,12 @@ function acrossFigures(s: Scope, datasets: string[], metric: SegMetricKey): Figu
 
 /** The heavier statistics of one dataset: bootstrap ranks, pairwise tests, power. Worked out when asked for. */
 export function datasetDetails(records: readonly BenchmarkRecord[], q: ManyModelsQuery, dataset: string): FigureSpec[] {
-  const s = scope(records, q);
+  const s = scope(usable(records), q);
   return detailsOf(s, dataset, q.metric);
 }
 
 function detailsOf(s: Scope, dataset: string, metric: SegMetricKey): FigureSpec[] {
-  const m = recordsToMatrix(s.records, { dataset, label: 1, metric });
+  const { m } = datasetMatrix(s, dataset, metric);
   const k = m.models.length;
   const n = m.cases.length;
   if (k < 2 || n < 2) return [];
@@ -514,7 +550,8 @@ function byDataset<T extends { dataset: string }>(rows: readonly T[]): [string, 
 }
 
 /** The figures beyond the per-dataset comparison, each only when the records carry its data. */
-export function manuscriptFigures(records: readonly BenchmarkRecord[], q: ManyModelsQuery): FigureSpec[] {
+export function manuscriptFigures(all: readonly BenchmarkRecord[], q: ManyModelsQuery): FigureSpec[] {
+  const records = usable(all);
   return manuscriptOf(scope(records, q), records, q.metric);
 }
 
@@ -720,7 +757,8 @@ function manuscriptOf(s: Scope, all: readonly BenchmarkRecord[], metric: SegMetr
 }
 
 /** Every figure of the page, the details of each dataset included: what "Export figures" writes. */
-export function allFigures(records: readonly BenchmarkRecord[], q: ManyModelsQuery): FigureSpec[] {
+export function allFigures(all: readonly BenchmarkRecord[], q: ManyModelsQuery): FigureSpec[] {
+  const records = usable(all);
   const s = scope(records, q);
   const view = manyModelsView(records, { ...q, structure: s.structure ?? undefined });
   return [
@@ -748,7 +786,7 @@ export async function exportRecords(records: readonly BenchmarkRecord[], salt: s
 }
 
 async function masked(records: readonly BenchmarkRecord[], salt: string): Promise<{ records: BenchmarkRecord[]; datasets: Map<string, string> }> {
-  const canonical = records.filter((r) => r.task === 'segmentation').map((r) => ({ ...r, datasetName: canonicalDatasetId(r.datasetName) }));
+  const canonical = usable(records).map((r) => ({ ...r, datasetName: canonicalDatasetId(r.datasetName) }));
   const safe = (await sanitizeForExport(canonical, null, { salt })).records;
   const keys = [...new Set(canonical.map(recordModelKey))].sort();
   const masked = new Map<string, { name: string; version: string }>();
@@ -762,7 +800,13 @@ async function masked(records: readonly BenchmarkRecord[], salt: string): Promis
   }
   for (const group of byMask.values())
     if (group.length > 1) group.forEach((key, i) => (masked.get(key)!.name = `${masked.get(key)!.name} (${i + 1})`));
-  const datasets = new Map(canonical.map((r, i) => [r.datasetName, safe[i]!.datasetName]));
+  // Figures name a dataset by its key ("dsA [lcc]": ranks, per case, across datasets) or by its
+  // plain name (post-processing, volume agreement): map both.
+  const datasets = new Map<string, string>();
+  canonical.forEach((r, i) => {
+    datasets.set(r.datasetName, safe[i]!.datasetName);
+    datasets.set(datasetKey(r), datasetKey(safe[i]!));
+  });
   const list = safe.map((r, i) => {
     const m = masked.get(recordModelKey(canonical[i]!))!;
     const out: BenchmarkRecord = {
