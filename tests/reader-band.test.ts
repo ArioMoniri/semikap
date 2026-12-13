@@ -69,6 +69,21 @@ describe('readerBand', () => {
     expect(readerBand([c1, c2], new Set([K(2)]))!.pairMeans).toEqual([{ a: 'A', b: 'B', mean: 0.6, cases: 1 }]);
   });
 
+  it('keeps reader pairs apart whose names run together the same way ("ab"–"c" and "a"–"bc")', () => {
+    const c = {
+      caseId: K(1),
+      readers: ['a', 'ab', 'bc', 'c'],
+      pairDice: [
+        { a: 'ab', b: 'c', value: 0.9 },
+        { a: 'a', b: 'bc', value: 0.5 },
+      ],
+    };
+    expect(readerBand([c])!.pairMeans).toEqual([
+      { a: 'ab', b: 'c', mean: 0.9, cases: 1 },
+      { a: 'a', b: 'bc', mean: 0.5, cases: 1 },
+    ]);
+  });
+
   it('is null without any finite pair', () => {
     expect(readerBand([])).toBeNull();
     expect(readerBand([{ caseId: K(1), readers: ['A', 'B'], pairDice: [{ a: 'A', b: 'B', value: NaN }] }])).toBeNull();
@@ -115,6 +130,17 @@ describe('models against readers, like with like', () => {
     const readers = [threeReaders(K(1), 0.7, 0.72, 0.74)];
     expect(modelsAgainstReaders([record('Hi', K(1), [0.9])], readers)[0]!.verdict).toBe('above');
     expect(modelsAgainstReaders([record('Mid', K(1), [0.72])], readers)[0]!.verdict).toBe('within');
+  });
+
+  it('keeps models apart whose name and version run together the same way ("ab" c and "a" bc)', () => {
+    const readers = [threeReaders(K(1), 0.8, 0.8, 0.8)];
+    const one = { ...record('ab', K(1), [0.9]), model: { name: 'ab', version: 'c', sha256: 'x' } };
+    const two = { ...record('a', K(1), [0.5]), model: { name: 'a', version: 'bc', sha256: 'y' } };
+    const out = modelsAgainstReaders([one, two], readers);
+    expect(out.map((m) => [m.modelName, m.modelVersion, m.cases, m.meanDice])).toEqual([
+      ['ab', 'c', 1, 0.9],
+      ['a', 'bc', 1, 0.5],
+    ]);
   });
 
   it('skips classification and empty records', () => {

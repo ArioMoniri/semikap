@@ -23,15 +23,23 @@ function fakeOpfs() {
           stats.reads++;
           return new Blob([files.get(name)!]);
         },
-        async createWritable() {
+        // As OPFS: keepExistingData starts from the file; a write lands at the cursor (seek) or at its position.
+        async createWritable(opts?: { keepExistingData?: boolean }) {
           stats.writes++;
-          const parts: Uint8Array[] = [];
+          let text = opts?.keepExistingData ? files.get(name)! : '';
+          let cursor = 0;
           return {
-            async write(b: Uint8Array) {
-              parts.push(b);
+            async seek(position: number) {
+              cursor = position;
+            },
+            async write(b: Uint8Array | { type: 'write'; position: number; data: Uint8Array }) {
+              const at = b instanceof Uint8Array ? cursor : b.position;
+              const add = new TextDecoder().decode(b instanceof Uint8Array ? b : b.data);
+              text = text.slice(0, at) + add + text.slice(at + add.length);
+              cursor = at + add.length;
             },
             async close() {
-              files.set(name, new TextDecoder().decode(new Uint8Array(await new Blob(parts).arrayBuffer())));
+              files.set(name, text);
             },
           };
         },

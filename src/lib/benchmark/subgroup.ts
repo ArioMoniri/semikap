@@ -11,6 +11,7 @@
 import type { BenchmarkRecord } from './types';
 import { studentTQuantile } from '../stats/paired-t';
 import { casePairing, type CasePairing } from '../eval/compare-records';
+import { pushTo } from '../collections/group';
 
 /** Metadata field a set of records can be stratified by. */
 export type SubgroupKey =
@@ -158,7 +159,7 @@ export function subgroupByModel(
     const buckets = new Map<string, number[]>();
     for (const { bucket, value } of cases.values()) {
       if (!Number.isFinite(value)) continue;
-      buckets.set(bucket, [...(buckets.get(bucket) ?? []), value]);
+      pushTo(buckets, bucket, value);
     }
     const rows: SubgroupCell[] = [...buckets].sort(byKey).map(([bucket, vals]) => {
       const n = vals.length;
